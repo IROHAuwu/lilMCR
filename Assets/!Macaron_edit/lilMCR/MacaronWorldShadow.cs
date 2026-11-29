@@ -79,7 +79,7 @@ namespace liltoon_MCR
         [MenuItem("Macaron/World Shadow ワールド影", true)]
         static bool OpenValidate() { return PcssInstalled; }
 
-        [MenuItem("Macaron/World Shadow ワールド影", false, 50)]
+        [MenuItem("Macaron/World Shadow ワールド影", false, 25)]
         public static void Open()
         {
             if(!PcssInstalled)

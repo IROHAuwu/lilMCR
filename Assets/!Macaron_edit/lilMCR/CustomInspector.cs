@@ -336,18 +336,22 @@ namespace lilToon
         private GenericMenu BuildMenu()
         {
             GenericMenu menu = new GenericMenu();
-            menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, false)));
-            menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, true)));
-            menu.AddSeparator(string.Empty);
+            // Frequent safe actions first (Apple HIG / NN/g Contextual Menu Guidelines)
             menu.AddItem(new GUIContent(ML.T("複製設定")), false, CopySettings);
             GUIContent paste = new GUIContent(ML.T("貼上設定"));
             if(copiedSettings != null) menu.AddItem(paste, false, PasteSettings);
             else menu.AddDisabledItem(paste);
             menu.AddSeparator(string.Empty);
-            menu.AddItem(new GUIContent(ML.T("重新偵測角色方向（從場景）")), false, DetectAvatarAxis);
+            // Workflow & maintenance tools
             menu.AddItem(new GUIContent(ML.T("開啟批次設定視窗")), false, MacaronBatchEditor.Open);
+            menu.AddItem(new GUIContent(ML.T("重新偵測角色方向（從場景）")), false, DetectAvatarAxis);
             menu.AddSeparator(string.Empty);
+            // Preferences
             ML.AddLanguageMenu(menu, "Language/");
+            menu.AddSeparator(string.Empty);
+            // Destructive actions isolated at bottom (Error Prevention)
+            menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, false)));
+            menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, true)));
             return menu;
         }
 

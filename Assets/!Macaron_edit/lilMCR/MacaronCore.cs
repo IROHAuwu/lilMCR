@@ -1672,27 +1672,53 @@ namespace liltoon_MCR
         public static readonly Color Lemon = new Color(0.86f, 0.78f, 0.98f);       // pale lilac (secondary chip / light dot)
         public static readonly Color Neutral = new Color(0.80f, 0.80f, 0.88f);     // grey-lavender (inactive chip)
 
-        private static GUIStyle titleStyle, subtitleStyle, stepStyle, chipStyle, centerMini;
+        private static GUIStyle titleStyle, subtitleStyle, stepStyle, chipStyle, badgeStyle, centerMini, bigButtonStyle;
+        private static Texture2D bannerGradient;
 
         private static void InitStyles()
         {
-            if(titleStyle != null) return;
-            titleStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 16 };
-            titleStyle.normal.textColor = Color.white;
-            subtitleStyle = new GUIStyle(EditorStyles.label) { wordWrap = true };
-            subtitleStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-            stepStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 13 };
-            chipStyle = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter };
-            chipStyle.normal.textColor = new Color(0.12f, 0.12f, 0.12f);
-            centerMini = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
+            if(titleStyle == null)
+            {
+                titleStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 16 };
+                titleStyle.normal.textColor = Color.white;
+                subtitleStyle = new GUIStyle(EditorStyles.label) { wordWrap = true };
+                subtitleStyle.normal.textColor = new Color(1f, 1f, 1f, 0.86f);
+                stepStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 13 };
+                chipStyle = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter };
+                chipStyle.normal.textColor = new Color(0.12f, 0.12f, 0.16f);
+                badgeStyle = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
+                badgeStyle.normal.textColor = new Color(0.14f, 0.12f, 0.24f);
+                centerMini = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
+            }
+            if(bannerGradient == null)
+            {
+                bannerGradient = new Texture2D(1, 16, TextureFormat.RGBA32, false)
+                {
+                    hideFlags = HideFlags.HideAndDontSave,
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear
+                };
+                Color top = new Color(0.49f, 0.46f, 0.74f, 1f);
+                Color bot = new Color(0.37f, 0.35f, 0.59f, 1f);
+                for(int y = 0; y < 16; y++)
+                {
+                    float t = y / 15f;
+                    bannerGradient.SetPixel(0, y, Color.Lerp(bot, top, t));
+                }
+                bannerGradient.Apply();
+            }
         }
 
         public static void Banner(string title, string subtitle)
         {
             InitStyles();
             Rect r = GUILayoutUtility.GetRect(10f, 52f, GUILayout.ExpandWidth(true));
-            EditorGUI.DrawRect(r, AccentDark);
-            EditorGUI.DrawRect(new Rect(r.x, r.yMax - 3f, r.width, 3f), Accent);
+            if(Event.current.type == EventType.Repaint)
+            {
+                GUI.DrawTexture(r, bannerGradient, ScaleMode.StretchToFill);
+                EditorGUI.DrawRect(new Rect(r.x, r.y, r.width, 1f), new Color(1f, 1f, 1f, 0.16f));
+                EditorGUI.DrawRect(new Rect(r.x, r.yMax - 2.5f, r.width, 2.5f), Accent);
+            }
             GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 22f), title, titleStyle);
             GUI.Label(new Rect(r.x + 12f, r.y + 27f, r.width - 24f, 20f), subtitle, subtitleStyle);
             GUILayout.Space(6f);
@@ -1701,18 +1727,42 @@ namespace liltoon_MCR
         public static void Step(int number, string title, string tooltip = null)
         {
             InitStyles();
-            Rect r = GUILayoutUtility.GetRect(10f, 22f, GUILayout.ExpandWidth(true));
-            Rect badge = new Rect(r.x, r.y + 2f, 18f, 18f);
-            EditorGUI.DrawRect(badge, Accent);
-            GUI.Label(badge, number.ToString(), chipStyle);
-            GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), tooltip == null ? new GUIContent(title) : new GUIContent(title, tooltip), stepStyle);
+            Rect r = GUILayoutUtility.GetRect(10f, 24f, GUILayout.ExpandWidth(true));
+            GUIContent content = tooltip == null ? new GUIContent(title) : new GUIContent(title, tooltip);
+            Rect badge = new Rect(r.x + 1f, r.y + 3f, 18f, 18f);
+            if(Event.current.type == EventType.Repaint)
+            {
+                bool pro = EditorGUIUtility.isProSkin;
+                Color oldHandles = Handles.color;
+                Vector3 center = new Vector3(badge.center.x, badge.center.y, 0f);
+                Handles.color = Accent;
+                Handles.DrawSolidDisc(center, Vector3.forward, 9f);
+                Handles.color = pro ? new Color(1f, 1f, 1f, 0.25f) : new Color(0.28f, 0.24f, 0.50f, 0.30f);
+                Handles.DrawWireDisc(center, Vector3.forward, 9f);
+                Handles.color = oldHandles;
+
+                float titleW = stepStyle.CalcSize(content).x;
+                float lineX = r.x + 26f + titleW + 8f;
+                if(lineX < r.xMax - 8f)
+                {
+                    Color rule = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.22f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.25f);
+                    EditorGUI.DrawRect(new Rect(lineX, r.y + 12f, r.xMax - lineX - 2f, 1f), rule);
+                }
+            }
+            GUI.Label(badge, number.ToString(), badgeStyle);
+            GUI.Label(new Rect(r.x + 26f, r.y + 1f, r.width - 26f, r.height - 2f), content, stepStyle);
         }
 
         public static void Chip(string text, Color color, float width, string tooltip = null)
         {
             InitStyles();
             Rect r = GUILayoutUtility.GetRect(width, 20f, GUILayout.Width(width));
-            EditorGUI.DrawRect(r, color);
+            if(Event.current.type == EventType.Repaint)
+            {
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, color, 0f, 4f);
+                Color border = new Color(color.r * 0.62f, color.g * 0.62f, color.b * 0.68f, 0.55f);
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, border, 1f, 4f);
+            }
             GUI.Label(r, tooltip == null ? new GUIContent(text) : new GUIContent(text, tooltip), chipStyle);
         }
 
@@ -1766,9 +1816,13 @@ namespace liltoon_MCR
 
         public static bool BigButton(GUIContent content, float height)
         {
+            if(bigButtonStyle == null)
+            {
+                bigButtonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold, fontSize = 13 };
+            }
             Color old = GUI.backgroundColor;
             GUI.backgroundColor = Accent;
-            bool clicked = GUILayout.Button(content, GUILayout.Height(height));
+            bool clicked = GUILayout.Button(content, bigButtonStyle, GUILayout.Height(height));
             GUI.backgroundColor = old;
             return clicked;
         }
@@ -1820,6 +1874,11 @@ namespace liltoon_MCR
             if(e.type == EventType.Repaint)
             {
                 style.Draw(rect, new GUIContent(title), false, false, false, false);
+                if(open)
+                {
+                    Color bar = EditorGUIUtility.isProSkin ? Accent : AccentDark;
+                    EditorGUI.DrawRect(new Rect(rect.x + 2f, rect.y + 3f, 2.5f, rect.height - 6f), bar);
+                }
                 Rect arrow = new Rect(rect.x + HeaderArrowX, rect.y + Mathf.Max(1f, (rect.height - 13f) * 0.5f - 1f), 13f, 13f);
                 EditorStyles.foldout.Draw(arrow, false, false, open, false);
             }
@@ -1995,9 +2054,16 @@ namespace liltoon_MCR
         private static void DrawPad(Rect pad, Vector2 c, float radius, Vector3 dir, int space, bool mixed)
         {
             bool pro = EditorGUIUtility.isProSkin;
-            EditorGUI.DrawRect(pad, pro ? new Color(0.15f, 0.15f, 0.20f) : new Color(0.84f, 0.84f, 0.93f));
+            Color padBg = pro ? new Color(0.15f, 0.15f, 0.20f, 1f) : new Color(0.86f, 0.86f, 0.94f, 1f);
+            Color padBorder = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.30f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.38f);
+            GUI.DrawTexture(pad, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, padBg, 0f, 4f);
+            GUI.DrawTexture(pad, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, padBorder, 1f, 4f);
 
-            Color guide = pro ? new Color(1f, 1f, 1f, 0.18f) : new Color(0f, 0f, 0f, 0.22f);
+            // Subtle interactive disc surface tint for clear drag affordance
+            Handles.color = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.06f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.08f);
+            Handles.DrawSolidDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius);
+
+            Color guide = pro ? new Color(1f, 1f, 1f, 0.18f) : new Color(0f, 0f, 0f, 0.20f);
             Handles.color = guide;
             Handles.DrawWireDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius);
             Handles.DrawWireDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius * 0.5f);
@@ -2011,7 +2077,7 @@ namespace liltoon_MCR
             {
                 Handles.DrawSolidDisc(new Vector3(c.x, c.y - radius * 0.36f, 0f), Vector3.forward, radius * 0.2f);
                 Rect body = new Rect(c.x - radius * 0.24f, c.y - radius * 0.12f, radius * 0.48f, radius * 0.72f);
-                EditorGUI.DrawRect(body, figure);
+                GUI.DrawTexture(body, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, figure, 0f, 6f);
             }
             else
             {
@@ -2047,13 +2113,16 @@ namespace liltoon_MCR
             // Light
             Handles.color = new Color(1f, 1f, 1f, 0.35f);
             Handles.DrawAAPolyLine(1.5f, new Vector3(c.x, c.y, 0f), new Vector3(lightPx.x, lightPx.y, 0f));
-            Handles.color = front ? Lemon : new Color(Lemon.r, Lemon.g, Lemon.b, 0.5f);
             if(front)
             {
-                Handles.DrawSolidDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 7f);
+                Handles.color = new Color(Lemon.r, Lemon.g, Lemon.b, 0.28f);
+                Handles.DrawSolidDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 10.5f);
+                Handles.color = Lemon;
+                Handles.DrawSolidDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 6.5f);
             }
             else
             {
+                Handles.color = new Color(Lemon.r, Lemon.g, Lemon.b, 0.55f);
                 Handles.DrawWireDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 7f);
                 Handles.DrawWireDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 5f);
             }

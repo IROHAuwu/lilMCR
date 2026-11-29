@@ -17,7 +17,7 @@ namespace lilMCR.PCSS
         private MessageType messageType = MessageType.Info;
         private Vector2 scroll;
 
-        [MenuItem("Macaron/lilMCR PCSS/Setup 設定", false, 40)]
+        [MenuItem("Macaron/lilMCR PCSS/Setup 設定", false, 20)]
         public static void Open()
         {
             LilMCRPcssWindow w = GetWindow<LilMCRPcssWindow>();
