@@ -884,8 +884,14 @@ namespace liltoon_MCR
             string path = AssetDatabase.GetAssetPath(converted);
             AssetImporter importer = string.IsNullOrEmpty(path) ? null : AssetImporter.GetAtPath(path);
             if(importer == null) return;
-            importer.userData = SourceTag + guid + ":" + localId;
-            AssetDatabase.WriteImportSettingsIfDirty(path);
+            string data = SourceTag + guid + ":" + localId;
+            if(importer.userData == data) return;
+            importer.userData = data;
+            // Called after AssetDatabase.SaveAssets(), when the material is no longer edited. A reimport writes the .meta
+            // and keeps the asset database in step with the file (writing only the .meta can leave an older timestamp
+            // in the database, and Unity then logs "Import Error Code:(4)" whenever the material is drawn).
+            AssetDatabase.SaveAssetIfDirty(converted);
+            importer.SaveAndReimport();
         }
 
         // The material a converted one was made from, or null. Materials converted before the source was recorded are

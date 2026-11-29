@@ -828,7 +828,8 @@ namespace liltoon_MCR
             return count;
         }
 
-        // False only for a text-serialized material file that does not mention lilMCR's properties.
+        // False only for a text-serialized material file that neither mentions a lilMCR property nor is a Material
+        // Variant (a variant stores only what it overrides, so it may inherit every lilMCR value from its parent).
         // Binary or unreadable files return true (they are loaded and checked).
         private static bool MayBeMacaronMaterialFile(string path)
         {
@@ -836,7 +837,10 @@ namespace liltoon_MCR
             {
                 string text = System.IO.File.ReadAllText(path);
                 if(!text.StartsWith("%YAML", StringComparison.Ordinal)) return true;
-                return text.IndexOf("_MCR_Active", StringComparison.Ordinal) >= 0;
+                if(text.IndexOf("_MCR_", StringComparison.Ordinal) >= 0) return true;
+                // Plain materials write "m_Parent: {fileID: 0}"; anything else is a variant (older files have no m_Parent).
+                int parent = text.IndexOf("m_Parent:", StringComparison.Ordinal);
+                return parent >= 0 && text.IndexOf("m_Parent: {fileID: 0}", parent, StringComparison.Ordinal) != parent;
             }
             catch(Exception)
             {
@@ -2532,7 +2536,7 @@ namespace liltoon_MCR
     // clears every keyword of a material when it is edited (re-synced only while the lilMCR section is drawn), so the
     // avatar's materials are synced once more right before the upload. Runs before NDMF (-11000), so materials that
     // NDMF tools copy already carry the right keywords.
-    internal sealed class MacaronKeywordAvatarSync : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
+    public sealed class MacaronKeywordAvatarSync : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
     {
         public int callbackOrder { get { return -12000; } }
 
