@@ -35,27 +35,6 @@ void LMP_CasterMask(float2 uv)
 #undef BEFORE_UNPACK_V2F
 #define BEFORE_UNPACK_V2F LIL_UNPACK_TEXCOORD0(input,fd); Macaron_CasterMask(Macaron_MainUV(fd.uv0)); LMP_CasterMask(Macaron_MainUV(fd.uv0));
 
-#if defined(LIL_RENDER) && LIL_RENDER == 2
-void LMP_TransparentDither(inout float alpha, float2 posCS)
-{
-    if(!LMP_IsPcssLightProjection()) return;
-    clip(alpha - _Cutoff);
-    uint2 p = (uint2)floor(posCS) & 7u;
-    uint d = p.x ^ p.y;
-    uint b = ((d & 1u) << 5) | ((p.y & 1u) << 4)
-           | ((d & 2u) << 2) | ((p.y & 2u) << 1)
-           | ((d & 4u) >> 1) | ((p.y & 4u) >> 2);
-    clip(alpha - ((float)b + 0.5) * 0.015625);
-    alpha = 1.0;
-}
-#undef BEFORE_DITHER
-#if defined(MCR_HAS_TRANS_DEPTH_DITHER)
-    #define BEFORE_DITHER Macaron_TransparentDepthDither(fd.col.a, input.positionCS.xy); LMP_TransparentDither(fd.col.a, input.positionCS.xy);
-#else
-    #define BEFORE_DITHER LMP_TransparentDither(fd.col.a, input.positionCS.xy);
-#endif
-#endif
-
 float4 LMP_ShadowBiasAndPack(float4 clipPosition)
 {
     clipPosition = UnityApplyLinearShadowBias(clipPosition);
