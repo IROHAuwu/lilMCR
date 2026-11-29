@@ -154,8 +154,10 @@ namespace liltoon_MCR
             {
                 using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
-                    string createTip = ML.T("遊戲內選單可調整固定／跟隨角色、360° 方向與陰影長短。變更語言後請重新建立／更新，套用遊戲內選單文字。")
-                        + "\n" + ML.T("遠端顯示需要對方保留你的攝影機（好友或 Show Avatar）。請使用更新後的 lilMCR／PCSS；其他角色擋住捕捉視線時，影子可能有缺口。");
+                    string createTip = ML.T("遊戲內選單可調整固定／跟隨角色、360° 方向與陰影長短。變更語言後請重新建立／更新，套用遊戲內選單文字。");
+                    // Shown, not only a tooltip: other players do not see the shadow without it.
+                    EditorGUILayout.LabelField(ML.T("遠端顯示需要對方保留你的攝影機（好友或 Show Avatar）。請使用更新後的 lilMCR／PCSS；其他角色擋住捕捉視線時，影子可能有缺口。"), EditorStyles.wordWrappedMiniLabel);
+                    GUILayout.Space(2f);
                     bool create;
                     using(new EditorGUI.DisabledScope(!pcssReady))
                         create = MacaronGUI.BigButton(new GUIContent(ML.T("建立 / 更新"), createTip), 36f);

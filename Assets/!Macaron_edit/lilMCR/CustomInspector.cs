@@ -342,7 +342,7 @@ namespace lilToon
         private GenericMenu BuildMenu()
         {
             GenericMenu menu = new GenericMenu();
-            // Frequent safe actions first (Apple HIG / NN/g Contextual Menu Guidelines)
+            // Everyday actions first
             menu.AddItem(new GUIContent(ML.T("複製設定")), false, CopySettings);
             GUIContent paste = new GUIContent(ML.T("貼上設定"));
             if(copiedSettings != null) menu.AddItem(paste, false, PasteSettings);
@@ -355,7 +355,7 @@ namespace lilToon
             // Preferences
             ML.AddLanguageMenu(menu, "Language/");
             menu.AddSeparator(string.Empty);
-            // Destructive actions isolated at bottom (Error Prevention)
+            // Resets last, away from the everyday actions
             menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, false)));
             menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, true)));
             return menu;

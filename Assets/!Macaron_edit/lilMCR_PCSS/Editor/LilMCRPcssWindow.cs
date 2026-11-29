@@ -64,6 +64,8 @@ namespace lilMCR.PCSS
 
             // 1. Avatar
             MacaronGUI.Step(1, PcssText.S("選擇角色"));
+            List<Material> mats = null;
+            int pcssCount = 0;
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUI.BeginChangeCheck();
@@ -80,17 +82,16 @@ namespace lilMCR.PCSS
                 }
                 else
                 {
-                    List<Material> matsCheck = LilMCRPcssSetup.AvatarMaterials(avatar);
-                    int pcssCheck = 0;
-                    foreach(Material m in matsCheck) if(LilMCRPcssSetup.IsPcss(m)) pcssCheck++;
+                    mats = LilMCRPcssSetup.AvatarMaterials(avatar);
+                    foreach(Material m in mats) if(LilMCRPcssSetup.IsPcss(m)) pcssCount++;
                     GUILayout.Space(4f);
                     using(new EditorGUILayout.HorizontalScope())
                     {
-                        MacaronGUI.Chip(PcssText.F("Macaron {0}", matsCheck.Count), MacaronGUI.Neutral, 96f);
-                        MacaronGUI.Chip(PcssText.F("PCSS {0}", pcssCheck), pcssCheck > 0 ? MacaronGUI.Mint : MacaronGUI.Neutral, 84f);
+                        MacaronGUI.Chip(PcssText.F("Macaron {0}", mats.Count), MacaronGUI.Neutral, 96f);
+                        MacaronGUI.Chip(PcssText.F("PCSS {0}", pcssCount), pcssCount > 0 ? MacaronGUI.Mint : MacaronGUI.Neutral, 84f);
                         GUILayout.FlexibleSpace();
                     }
-                    if(matsCheck.Count == 0)
+                    if(mats.Count == 0)
                     {
                         EditorGUILayout.HelpBox(PcssText.S("這個角色沒有 Macaron 材質。請先用 Macaron 的轉換工具轉換。"), MessageType.Warning);
                     }
@@ -102,7 +103,7 @@ namespace lilMCR.PCSS
                 }
             }
 
-            if(avatar == null)
+            if(avatar == null || mats == null)
             {
                 GUILayout.Space(8f);
                 DrawMaintenance(false, false);
@@ -110,9 +111,6 @@ namespace lilMCR.PCSS
                 return;
             }
 
-            List<Material> mats = LilMCRPcssSetup.AvatarMaterials(avatar);
-            int pcssCount = 0;
-            foreach(Material m in mats) if(LilMCRPcssSetup.IsPcss(m)) pcssCount++;
             if(mats.Count == 0)
             {
                 GUILayout.Space(8f);
@@ -129,9 +127,10 @@ namespace lilMCR.PCSS
             {
                 selfOnly = LilMCRPcssSharedShadow.Draw(avatar, selfOnly);
                 GUILayout.Space(4f);
-                string applyTip = PcssText.S("加入專用聚光燈（極弱的光，對其他物體和玩家看不出來）並把材質切換成 PCSS 版本。增加 1 盞燈（Performance Rank）。")
-                    + "\n" + PcssText.S("注意：重新執行 Macaron 的轉換後，材質會回到原本的 Macaron 著色器，請再按一次套用。");
+                string applyTip = PcssText.S("加入專用聚光燈（極弱的光，對其他物體和玩家看不出來）並把材質切換成 PCSS 版本。增加 1 盞燈（Performance Rank）。");
                 if(MacaronGUI.BigButton(new GUIContent(PcssText.S("套用"), applyTip), 36f)) RunApply();
+                // Shown, not only a tooltip: the PCSS shadows disappear after a reconversion until Apply is pressed again.
+                EditorGUILayout.LabelField(PcssText.S("注意：重新執行 Macaron 的轉換後，材質會回到原本的 Macaron 著色器，請再按一次套用。"), EditorStyles.wordWrappedMiniLabel);
                 if(LilMCRPcssSetup.FindLight(avatar) != null)
                 {
                     GUILayout.Space(4f);

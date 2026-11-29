@@ -212,7 +212,7 @@ namespace liltoon_MCR
 
             GUILayout.Space(8f);
 
-            // 3. Quality, Options & Convert (all inputs above primary CTA)
+            // 3. Quality, options and Convert (every input above the Convert button)
             MacaronGUI.Step(3, ML.T("品質與轉換"));
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -239,6 +239,10 @@ namespace liltoon_MCR
                             if(next != on) MacaronLightAdjuster.SetItemEnabled(i, next);
                         }
                         EditorGUI.indentLevel--;
+                        if(!MacaronLightAdjuster.AnyItemEnabled)
+                        {
+                            EditorGUILayout.LabelField(ML.T("沒有選擇任何光照項目：只加入埋入用的圖層（自己的視角不推回），不加入選單。"), EditorStyles.wordWrappedMiniLabel);
+                        }
                     }
                 }
                 if(!MacaronLightAdjuster.Available)
@@ -271,7 +275,7 @@ namespace liltoon_MCR
                 }
             }
 
-            // Secondary / Optional tools & Restore (collapsed by default: Progressive Disclosure & Error Prevention)
+            // Optional tools and Restore (folded by default)
             GUILayout.Space(8f);
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {

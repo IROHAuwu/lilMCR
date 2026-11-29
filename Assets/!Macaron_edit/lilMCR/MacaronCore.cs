@@ -773,7 +773,10 @@ namespace liltoon_MCR
             for(int i = 0; i < guids.Length; i++)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guids[i]);
-                if(string.IsNullOrEmpty(path)) continue;
+                // Only .mat files can be lilMCR materials that need a fix (materials inside models are read-only).
+                if(string.IsNullOrEmpty(path) || !path.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) continue;
+                // Loading a material also loads its textures: skip text-serialized files that are not lilMCR.
+                if(!MayBeMacaronMaterialFile(path)) continue;
                 Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
                 if(m == null || !visited.Add(m)) continue;
                 if(SyncShaderKeywords(m))
@@ -785,20 +788,60 @@ namespace liltoon_MCR
             Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
             for(int i = 0; i < renderers.Length; i++)
             {
-                Material[] mats = renderers[i].sharedMaterials;
-                if(mats == null) continue;
-                for(int j = 0; j < mats.Length; j++)
+                count += SyncMaterialKeywords(renderers[i].sharedMaterials, visited);
+            }
+            return count;
+        }
+
+        /// <summary>SyncShaderKeywords for every lilMCR material an avatar uses: on its renderers and anything it
+        /// references (animator controllers, animation clips with material swaps, Modular Avatar components).</summary>
+        public static int SyncAvatarMaterialKeywords(GameObject avatar)
+        {
+            if(avatar == null) return 0;
+            var visited = new HashSet<Material>();
+            int count = 0;
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true)) count += SyncMaterialKeywords(r.sharedMaterials, visited);
+            var mats = new List<Material>();
+            foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatar }))
+            {
+                Material m = o as Material;
+                if(m != null) mats.Add(m);
+            }
+            count += SyncMaterialKeywords(mats, visited);
+            return count;
+        }
+
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited)
+        {
+            if(mats == null) return 0;
+            int count = 0;
+            for(int j = 0; j < mats.Count; j++)
+            {
+                Material m = mats[j];
+                if(m == null || !visited.Add(m)) continue;
+                if(SyncShaderKeywords(m))
                 {
-                    Material m = mats[j];
-                    if(m == null || !visited.Add(m)) continue;
-                    if(SyncShaderKeywords(m))
-                    {
-                        EditorUtility.SetDirty(m);
-                        count++;
-                    }
+                    EditorUtility.SetDirty(m);
+                    count++;
                 }
             }
             return count;
+        }
+
+        // False only for a text-serialized material file that does not mention lilMCR's properties.
+        // Binary or unreadable files return true (they are loaded and checked).
+        private static bool MayBeMacaronMaterialFile(string path)
+        {
+            try
+            {
+                string text = System.IO.File.ReadAllText(path);
+                if(!text.StartsWith("%YAML", StringComparison.Ordinal)) return true;
+                return text.IndexOf("_MCR_Active", StringComparison.Ordinal) >= 0;
+            }
+            catch(Exception)
+            {
+                return true;
+            }
         }
 
         /// <summary>Enables the capture pass only for materials that take part in a world shadow capture.
@@ -2291,7 +2334,7 @@ namespace liltoon_MCR
             GUI.DrawTexture(pad, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, padBg, 0f, 4f);
             GUI.DrawTexture(pad, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, padBorder, 1f, 4f);
 
-            // Subtle interactive disc surface tint for clear drag affordance
+            // Faint tint on the disc: shows where it can be dragged
             Handles.color = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.06f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.08f);
             Handles.DrawSolidDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius);
 
@@ -2483,5 +2526,31 @@ namespace liltoon_MCR
             MacaronCore.SyncAllProjectMaterialKeywords();
         }
     }
+
+#if VRC_SDK_VRCSDK3
+    // VRChat avatar uploads build asset bundles, which do not call IPreprocessBuildWithReport. lilToon's inspector also
+    // clears every keyword of a material when it is edited (re-synced only while the lilMCR section is drawn), so the
+    // avatar's materials are synced once more right before the upload. Runs before NDMF (-11000), so materials that
+    // NDMF tools copy already carry the right keywords.
+    internal sealed class MacaronKeywordAvatarSync : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
+    {
+        public int callbackOrder { get { return -12000; } }
+
+        public bool OnPreprocessAvatar(GameObject avatarGameObject)
+        {
+            try
+            {
+                int n = MacaronCore.SyncAvatarMaterialKeywords(avatarGameObject);
+                if(n > 0) Debug.Log("[lilMCR] " + n + " material(s): shader keywords updated before upload.");
+            }
+            catch(Exception e)
+            {
+                // Never stop an upload because of this.
+                Debug.LogWarning("[lilMCR] " + e.Message);
+            }
+            return true;
+        }
+    }
+#endif
 }
 #endif
