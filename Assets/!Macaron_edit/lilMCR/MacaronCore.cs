@@ -2480,20 +2480,32 @@ namespace liltoon_MCR
 
     // Automatically migrates existing lilMCR materials (and newly imported materials) so _MCR_SKIN_ON and
     // _MCR_MASKS_ON stay in sync without requiring manual clicks.
+    // The whole-project pass loads every lilMCR material (and its textures), which takes a while in a project with
+    // many avatars, so it runs once per project: a stamp in Library/ records that it was done. Raise ScanVersion when
+    // the keyword rules change so updated projects are migrated again. Afterwards the Inspector, lilMCR's own tools
+    // and the upload hook keep the keywords right.
     [InitializeOnLoad]
     internal sealed class MacaronKeywordAutoSync : AssetPostprocessor
     {
-        private const string SessionKey = "lilMCR_KeywordsSynced_v1";
+        private const string ScanVersion = "1";
+        private const string StampPath = "Library/lilMCR_KeywordScan.txt";
 
         static MacaronKeywordAutoSync()
         {
-            if(SessionState.GetBool(SessionKey, false)) return;
+            if(ScanDone()) return;
             EditorApplication.delayCall += () =>
             {
-                if(SessionState.GetBool(SessionKey, false)) return;
-                SessionState.SetBool(SessionKey, true);
+                if(ScanDone()) return;
                 MacaronCore.SyncAllProjectMaterialKeywords();
+                try { System.IO.File.WriteAllText(StampPath, ScanVersion); }
+                catch(Exception e) { Debug.LogWarning("[lilMCR] " + e.Message); }
             };
+        }
+
+        private static bool ScanDone()
+        {
+            try { return System.IO.File.Exists(StampPath) && System.IO.File.ReadAllText(StampPath).Trim() == ScanVersion; }
+            catch(Exception) { return false; }
         }
 
         private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
