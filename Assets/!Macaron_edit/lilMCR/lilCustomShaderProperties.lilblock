@@ -11,6 +11,7 @@
         _MCR_FloorBrightness ("Floor Brightness", Range(0, 1)) = 0
         _MCR_FadeDistance ("Fade Distance (start, end) (m)", Vector) = (0,5,0,0)
         [ToggleUI] _MCR_AlphaAware ("Alpha Aware", Float) = 1
+        _MCR_AlphaShadowCutoff ("Transparent Shadow Threshold", Range(0, 1)) = 0.5
         // Local Only: every lilMCR feature only on the wearer's own client (mcr_local_only.hlsl); others see plain lilToon.
         [ToggleUI] _MCR_LocalOnly ("Local Only", Float) = 0
 
@@ -30,13 +31,13 @@
         [NoScaleOffset] _MCR_OccMask ("Occlusion Mask", 2D) = "white" {}
         _MCR_OccMaskAmount ("Occlusion Mask Amount", Range(0, 1)) = 1
         [ToggleUI] _MCR_OccMaskFlip ("Flip Occlusion Mask", Float) = 0
-        _MCR_SSAOReach ("SSAO Reach (reference px)", Range(1, 40)) = 9.5
-        _MCR_SSAODepthReach ("SSAO Front Distance (m)", Range(0.01, 0.3)) = 0.04
+        _MCR_SSAOReach ("SSAO Reach (reference px)", Range(1, 80)) = 9.5
+        _MCR_SSAODepthReach ("SSAO Front Distance (m)", Range(0.01, 0.8)) = 0.04
         _MCR_SSAOBias ("SSAO Self-Occlusion Tolerance (m)", Range(0, 0.005)) = 0.0008
         _MCR_SSAOSpread ("SSAO Spread", Range(0, 1)) = 0.35
         _MCR_SSAOEdgeReject ("SSAO Edge Rejection", Range(0, 1)) = 0.3
-        _MCR_SoftRadius ("Soft SSAO Radius (m)", Range(0.002, 0.1)) = 0.0165
-        _MCR_SoftDepthReach ("Soft SSAO Front Distance (m)", Range(0.01, 0.3)) = 0.3
+        _MCR_SoftRadius ("Soft SSAO Radius (m)", Range(0.002, 0.3)) = 0.0165
+        _MCR_SoftDepthReach ("Soft SSAO Front Distance (m)", Range(0.01, 0.8)) = 0.3
         _MCR_SoftFocus ("Soft SSAO Focus", Range(0, 1)) = 0.22
         _MCR_SoftLift ("Soft SSAO Lift", Range(0, 1)) = 0.09
         _MCR_SoftBias ("Soft SSAO Self-Occlusion Tolerance (m)", Range(0, 0.01)) = 0.0025
@@ -47,11 +48,11 @@
         _MCR_OccSoftness ("Occlusion Softness", Range(0, 1)) = 1
         _MCR_OccAngle ("Occlusion Angle (deg)", Range(10, 90)) = 60
         _MCR_OccScaleMode ("Occlusion Scale (0 Meters / 1 Screen)", Float) = 0
-        _MCR_GTAOReach ("GTAO Reach (m)", Range(0.0005, 0.05)) = 0.01
-        _MCR_GTAOWideReach ("GTAO Wide Reach (m)", Range(0.005, 0.2)) = 0.06
-        _MCR_GTAODepthReach ("GTAO Front Distance (m)", Range(0.002, 0.3)) = 0.05
+        _MCR_GTAOReach ("GTAO Reach (m)", Range(0.0005, 0.25)) = 0.01
+        _MCR_GTAOWideReach ("GTAO Wide Reach (m)", Range(0.005, 0.6)) = 0.06
+        _MCR_GTAODepthReach ("GTAO Front Distance (m)", Range(0.002, 0.8)) = 0.05
         _MCR_GTAOWideAmount ("GTAO Wide Amount", Range(0, 1)) = 0
-        _MCR_GTAOSoftness ("GTAO Edge Gradient", Range(0, 1)) = 0.6
+        _MCR_GTAOSoftness ("GTAO Edge Gradient", Range(0, 3)) = 0.6
 
 
         // Contact Shadow (fixed light direction)

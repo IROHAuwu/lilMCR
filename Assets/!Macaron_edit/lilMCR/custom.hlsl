@@ -21,6 +21,7 @@
     float _MCR_FloorBrightness; \
     float4 _MCR_FadeDistance; \
     float _MCR_AlphaAware; \
+    float _MCR_AlphaShadowCutoff; \
     float _MCR_OccEnable; \
     float _MCR_OccMethod; \
     float _MCR_OccQuality; \

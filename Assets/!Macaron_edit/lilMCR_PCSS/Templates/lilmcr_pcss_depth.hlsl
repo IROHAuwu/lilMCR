@@ -30,6 +30,7 @@
     float _lilMCRPCSS_ConeEdge; \
     float _lilMCRPCSS_Reach; \
     float _lilMCRPCSS_MaxLevel; \
-    float _lilMCRPCSS_MaskAmount;
+    float _lilMCRPCSS_MaskAmount; \
+    float _lilMCRPCSS_CasterMaskAmount;
 
 #endif

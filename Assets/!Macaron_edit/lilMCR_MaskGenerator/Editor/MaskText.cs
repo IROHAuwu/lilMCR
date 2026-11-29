@@ -98,6 +98,9 @@ namespace LilMCR.MaskGenerator
             { "部位細節遮罩", new[] { "Part Detail mask", "部位ディテールマスク", "부위 디테일 마스크" } },
             { "選中的 UV 面 → 黑色 → 排除部位細節", new[] { "Selected UV faces → black → excluded from Part Detail", "選択した UV 面 → 黒 → 部位ディテールの対象外", "선택한 UV 면 → 검은색 → 부위 디테일 제외" } },
             { "白色 = 有部位細節效果／黑色 = 排除（不套用細紋與高光）。選中的面輸出為黑色，其餘為白色。", new[] { "White = Part Detail on / Black = excluded (no detail or highlight). Selected faces are exported black, the rest white.", "白 = 部位ディテール効果あり／黒 = 対象外（凹凸とハイライトを適用しない）。選択した面は黒、それ以外は白で出力します。", "흰색 = 부위 디테일 적용 / 검은색 = 제외 (요철과 하이라이트 미적용). 선택한 면은 검은색, 나머지는 흰색으로 출력됩니다." } },
+            { "PCSS 不產生陰影遮罩", new[] { "PCSS no-shadow casting mask", "PCSS 影を生成しないマスク", "PCSS 그림자 생성 제외 마스크" } },
+            { "選中的 UV 面 → 黑色 → 不產生 PCSS 影子", new[] { "Selected UV faces → black → no PCSS shadow cast", "選択した UV 面 → 黒 → PCSS の影を生成しない", "선택한 UV 면 → 검은색 → PCSS 그림자를 드리우지 않음" } },
+            { "白色 = 正常產生 PCSS 影子／黑色 = 不產生 PCSS 影子（只影響 PCSS 專用光源，不影響 AO、Contact Shadow 與其他光源）。選中的面輸出為黑色，其餘為白色。", new[] { "White = casts PCSS shadow / Black = no PCSS shadow cast (dedicated PCSS light only; AO, Contact Shadow and other lights are not affected). Selected faces are exported black, the rest white.", "白 = 通常どおり PCSS の影を生成／黒 = PCSS の影を生成しない（PCSS 専用ライトのみ。AO・Contact Shadow・その他のライトには影響しません）。選択した面は黒、それ以外は白で出力します。", "흰색 = PCSS 그림자를 드리움 / 검은색 = PCSS 그림자를 드리우지 않음 (PCSS 전용 라이트만 해당, AO·Contact Shadow 및 다른 라이트에는 영향 없음). 선택한 면은 검은색, 나머지는 흰색으로 출력됩니다." } },
         };
     }
 }

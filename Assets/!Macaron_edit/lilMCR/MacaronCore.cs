@@ -204,6 +204,7 @@ namespace liltoon_MCR
             basic.Props.Add(P("_MCR_NormalSmooth", "法線平滑", MacaronPropKind.Slider, "以平滑法線判斷遮蔽，消除沿著多邊形出現的一格一格陰影。通常保持 1。"));
             basic.Props.Add(Adv(Pair("_MCR_FadeDistance", "距離淡出 (m)", "開始", "結束", 0f, 50f, "從「開始」到「結束」之間效果逐漸消失。結束 ≤ 開始 = 不淡出。")));
             basic.Props.Add(Adv(P("_MCR_AlphaAware", "半透明時避開被遮住的部分", MacaronPropKind.Toggle, "半透明材質：被不透明物體擋住的地方不加遮蔽與接觸陰影。")));
+            basic.Props.Add(P("_MCR_AlphaShadowCutoff", "半透明陰影門檻", MacaronPropKind.Slider, "半透明材質寫入深度（產生 AO／接觸影）的透明度門檻。低於此值不產生陰影，高於此值以抖動漸進過渡到完全不透明；1 = 僅完全不透明部分產生陰影。"));
             MacaronProp globalMask = Adv(P("_MCR_GlobalMask", "整體遮罩", MacaronPropKind.Texture, "白 = 有效果、黑 = 無效果（R 通道）。"));
             globalMask.TextureExtra = "_MCR_GlobalMaskAmount";
             globalMask.ScaleOffset = true;
@@ -268,9 +269,9 @@ namespace liltoon_MCR
             occ.Props.Add(When(Adv(P("_MCR_OccAngle", "角度範圍 (度)", MacaronPropKind.Slider, "只看法線周圍這個角度內的遮蔽。")), IsRay));
             occ.Props.Add(When(Adv(Popup("_MCR_OccScaleMode", "範圍單位", new[] { "公尺（固定大小）", "畫面（跟隨縮放）" }, new[] { 0f, 1f },
                 "畫面：鏡頭拉近（FOV 變小）時範圍跟著放大，在畫面上看起來一樣大。")), IsMetric));
-            occ.Props.Add(When(Adv(P("_MCR_GTAOWideAmount", "大範圍遮蔽強度", MacaronPropKind.Slider,
-                "在「範圍」之外再加一圈較大的柔和遮蔽（例如手臂、頭髮在身體上的大片陰影）。0 = 關閉。")), IsGTAO));
-            occ.Props.Add(When(Adv(P("_MCR_GTAOWideReach", "大範圍遮蔽範圍 (m)", MacaronPropKind.Slider)),
+            occ.Props.Add(When(P("_MCR_GTAOWideAmount", "大範圍遮蔽強度", MacaronPropKind.Slider,
+                "在「範圍」之外再加一圈較大的柔和遮蔽（例如手臂、頭髮在身體上的大片陰影）。0 = 關閉。"), IsGTAO));
+            occ.Props.Add(When(P("_MCR_GTAOWideReach", "大範圍遮蔽範圍 (m)", MacaronPropKind.Slider),
                 g => IsGTAO(g) && g("_MCR_GTAOWideAmount") > 0f));
 
             occ.Props.Add(Head(P("_MCR_OccTintNear", "近處顏色", MacaronPropKind.Color), "顏色"));
@@ -921,6 +922,7 @@ namespace liltoon_MCR
             T("_MCR_AdjSaturation", 1f, 0f, 0f, 0f),
             T("_MCR_AdjTemperature", 0f, 0f, 0f, 0f),
             T("_MCR_AlphaAware", 1f, 0f, 0f, 0f),
+            T("_MCR_AlphaShadowCutoff", 0.5f, 0f, 0f, 0f),
             T("_MCR_Amount", 1f, 0f, 0f, 0f),
             T("_MCR_CasterMaskAmount", 1f, 0f, 0f, 0f),
             T("_MCR_FloorBrightness", 0f, 0f, 0f, 0f),

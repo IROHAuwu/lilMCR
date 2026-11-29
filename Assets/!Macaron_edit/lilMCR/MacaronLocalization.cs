@@ -398,6 +398,8 @@ namespace liltoon_MCR
             new[] { "從「開始」到「結束」之間效果逐漸消失。結束 ≤ 開始 = 不淡出。", "The effect fades out between Start and End. End ≤ Start = no fade.", "「開始」から「終了」の間で効果が消えていきます。終了 ≤ 開始 = フェードなし。", "\"시작\"부터 \"끝\" 사이에서 효과가 점점 사라집니다. 끝 ≤ 시작 = 페이드 없음." },
             new[] { "半透明時避開被遮住的部分", "Transparent: skip covered parts", "半透明時は隠れた部分を除外", "반투명일 때 가려진 부분 제외" },
             new[] { "半透明材質：被不透明物體擋住的地方不加遮蔽與接觸陰影。", "Transparent materials: no occlusion or contact shadow where an opaque object covers the surface.", "半透明マテリアル：不透明な物体に隠れた部分には遮蔽と接触影を付けません。", "반투명 머티리얼: 불투명한 물체에 가려진 곳에는 차폐와 접촉 그림자를 넣지 않습니다." },
+            new[] { "半透明陰影門檻", "Transparent shadow threshold", "半透明の影しきい値", "반투명 그림자 임계값" },
+            new[] { "半透明材質寫入深度（產生 AO／接觸影）的透明度門檻。低於此值不產生陰影，高於此值以抖動漸進過渡到完全不透明；1 = 僅完全不透明部分產生陰影。", "Alpha threshold for transparent materials to cast AO / contact shadows. Below this value no shadow is cast; above it coverage ramps smoothly to opaque via dithering; 1 = opaque parts only.", "半透明マテリアルが深度を書き込む（AO／接触影を落とす）透明度のしきい値。この値未満は影を落とさず、超えるとディザで不透明まで滑らかに移行します。1 = 完全不透明部分のみ。", "반투명 머티리얼이 깊이를 기록(AO / 접촉 그림자 생성)하는 투명도 임계값. 이 값 미만은 그림자를 만들지 않고, 이상부터는 디더로 불투명까지 부드럽게 전환됩니다. 1 = 완전 불투명 부분만." },
             new[] { "遮蔽（環境光遮蔽）", "Occlusion (ambient occlusion)", "遮蔽（アンビエントオクルージョン）", "차폐 (앰비언트 오클루전)" },
             new[] { "對比", "Contrast", "コントラスト", "대비" },
             new[] { "-1 = 淡的遮蔽也明顯、0 = 不變、1 = 淡的更淡、濃的更濃。", "-1 = faint occlusion stands out, 0 = unchanged, 1 = faint gets fainter and strong gets stronger.", "-1 = 薄い遮蔽も目立つ、0 = そのまま、1 = 薄い所はより薄く、濃い所はより濃く。", "-1 = 옅은 차폐도 뚜렷하게, 0 = 그대로, 1 = 옅은 것은 더 옅게, 진한 것은 더 진하게." },

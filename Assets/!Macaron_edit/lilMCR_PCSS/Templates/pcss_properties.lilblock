@@ -25,6 +25,10 @@
         // Independent of Macaron's global mask (which still applies too). Made with the Mask Generator ("PCSS mask").
         [NoScaleOffset] _lilMCRPCSS_Mask ("PCSS Mask", 2D) = "white" {}
         _lilMCRPCSS_MaskAmount ("PCSS Mask Amount", Range(0, 1)) = 1
+        // PCSS-only caster mask (main UV, red channel): white = casts PCSS shadow, black = no PCSS shadow cast.
+        // Affects only the dedicated PCSS light's shadow map (not AO, Contact Shadow, or world lights).
+        [NoScaleOffset] _lilMCRPCSS_CasterMask ("PCSS No-Shadow Casting Mask", 2D) = "white" {}
+        _lilMCRPCSS_CasterMaskAmount ("PCSS No-Shadow Casting Mask Amount", Range(0, 1)) = 1
         [HideInInspector] _lilMCRPCSS_Reach ("Dedicated Light Reach (m)", Float) = 4
         [HideInInspector] _lilMCRPCSS_LightId ("Dedicated Light ID", Float) = 0
         [HideInInspector] _lilMCRPCSS_MaxLevel ("Dedicated Light Max Level", Float) = 0.0005

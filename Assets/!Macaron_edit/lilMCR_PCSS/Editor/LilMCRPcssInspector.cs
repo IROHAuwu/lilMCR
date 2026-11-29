@@ -124,18 +124,31 @@ namespace lilToon
                 EditorGUILayout.LabelField(PcssText.S("基礎偏移為 0.002 m；此值為額外偏移，0 即使用基礎值。條紋出現時調高，影子分離時調低。"), EditorStyles.wordWrappedMiniLabel);
         }
 
-        // PCSS-only mask: where this add-on's shadow appears (Macaron's global mask still applies as well).
+        // PCSS-only masks: receiver mask (where PCSS shadow appears) and caster mask (where PCSS shadow is cast).
         private void DrawMask()
         {
             MaterialProperty mask = P("Mask");
             MaterialProperty amount = P("MaskAmount");
-            if(mask == null) return;
-            m_MaterialEditor.TexturePropertySingleLine(new GUIContent(PcssText.S("PCSS 遮罩"), PcssText.S("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（R 通道，主貼圖 UV）。")), mask, amount);
-            EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 影子；Macaron 的全域遮罩仍會一起套用。可用遮罩生成器的「PCSS 遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
-            if(GUILayout.Button(PcssText.S("開啟遮罩生成器")))
+            if(mask != null)
             {
-                if(!EditorApplication.ExecuteMenuItem(MaskGeneratorMenu))
-                    EditorUtility.DisplayDialog("lilMCR PCSS", PcssText.S("請匯入獨立的 lilMCR_MaskGenerator 資料夾以使用此功能。"), "OK");
+                m_MaterialEditor.TexturePropertySingleLine(new GUIContent(PcssText.S("PCSS 遮罩"), PcssText.S("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（R 通道，主貼圖 UV）。")), mask, amount);
+                EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 影子；Macaron 的全域遮罩仍會一起套用。可用遮罩生成器的「PCSS 遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
+            }
+            MaterialProperty casterMask = P("CasterMask");
+            MaterialProperty casterAmount = P("CasterMaskAmount");
+            if(casterMask != null)
+            {
+                GUILayout.Space(4f);
+                m_MaterialEditor.TexturePropertySingleLine(new GUIContent(PcssText.S("PCSS 不產生陰影遮罩"), PcssText.S("白色 = 產生 PCSS 影子／黑色 = 不產生 PCSS 影子（R 通道，主貼圖 UV）。")), casterMask, casterAmount);
+                EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 專用光源的落影，不影響 AO、接觸影與其他光源。可用遮罩生成器的「PCSS 不產生陰影遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
+            }
+            if(mask != null || casterMask != null)
+            {
+                if(GUILayout.Button(PcssText.S("開啟遮罩生成器")))
+                {
+                    if(!EditorApplication.ExecuteMenuItem(MaskGeneratorMenu))
+                        EditorUtility.DisplayDialog("lilMCR PCSS", PcssText.S("請匯入獨立的 lilMCR_MaskGenerator 資料夾以使用此功能。"), "OK");
+                }
             }
         }
 

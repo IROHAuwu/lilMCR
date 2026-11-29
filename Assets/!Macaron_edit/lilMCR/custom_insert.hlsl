@@ -45,9 +45,7 @@ void Macaron_CasterMask(float2 uv)
 // only, the mesh is written at its real position (the shell is undone); light shadow maps keep lilToon's outline.
 //   The camera depth render is the only ShadowCaster render whose view sits at the camera (light shadow maps look from
 //   the light). The tolerance covers the eye offset in VR.
-#if defined(LIL_OUTLINE) && defined(LIL_PASS_SHADOWCASTER)
-static float4 mcrMeshPositionOS = 0.0;
-
+#if defined(LIL_PASS_SHADOWCASTER)
 bool Macaron_IsCameraDepthView()
 {
     float3x3 rot = (float3x3)LIL_MATRIX_V;
@@ -55,11 +53,53 @@ bool Macaron_IsCameraDepthView()
     float3 d = viewPos - _WorldSpaceCameraPos;
     return abs(LIL_MATRIX_P._m33) < 0.5 && dot(d, d) < 0.01;
 }
+#endif
+
+#if defined(LIL_OUTLINE) && defined(LIL_PASS_SHADOWCASTER)
+static float4 mcrMeshPositionOS = 0.0;
 
 // Before lilToon's outline offset: remember the real position. After it: put it back for the camera depth texture,
 // in the input too, since the shadow caster clip position is built from it.
 #define LIL_CUSTOM_VERTEX_OS mcrMeshPositionOS = positionOS;
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_IsCameraDepthView()) { input.positionOS = mcrMeshPositionOS; vertexInput = lilGetVertexPositionInputs(mcrMeshPositionOS); }
+#endif
+
+// Semi-transparent materials and the camera depth texture
+//
+// lilToon's Transparent shaders carry RenderType = TransparentCutout so they can still cast shadows; BRP therefore
+// renders them into _CameraDepthTexture via ShadowCaster, where perspective views skip lilToon's dither and fall back
+// to a hard binary clip at _SubpassCutoff (default 0.5).
+//   For the camera depth texture only, remap alpha above _MCR_AlphaShadowCutoff into coverage 0..1 and apply 8x8 Bayer
+// ordered dithering (64 levels): smooth gradient with uniform dot spacing (no white-noise needles).
+// Because 8x8 Bayer is recursive, every (x % 4 == 0, y % 4 == 3) slot holds 60..63/64 (>= 0.945) and every
+// (x % 4 == 2, y % 4 == 1) slot holds 56..59/64 (>= 0.883), matching MCR_ReadOpaqueDepth directly.
+#if (defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)) && defined(LIL_RENDER) && LIL_RENDER == 2
+float Macaron_Bayer8x8(float2 posCS)
+{
+    uint2 p = (uint2)floor(posCS) & 7u;
+    uint d = p.x ^ p.y;
+    uint b = ((d & 1u) << 5) | ((p.y & 1u) << 4)
+           | ((d & 2u) << 2) | ((p.y & 2u) << 1)
+           | ((d & 4u) >> 1) | ((p.y & 4u) >> 2);
+    return ((float)b + 0.5) * 0.015625;
+}
+
+void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
+{
+#if defined(LIL_PASS_SHADOWCASTER)
+    if(!Macaron_IsCameraDepthView()) return;
+#endif
+    clip(alpha - _Cutoff);
+    float threshold = saturate(_MCR_AlphaShadowCutoff);
+    float coverage = threshold >= 0.999
+        ? (alpha >= 0.999 ? 1.0 : 0.0)
+        : saturate((alpha - threshold) / (1.0 - threshold));
+    clip(coverage - Macaron_Bayer8x8(posCS));
+    alpha = 1.0;
+}
+#define MCR_HAS_TRANS_DEPTH_DITHER 1
+#undef BEFORE_DITHER
+#define BEFORE_DITHER Macaron_TransparentDepthDither(fd.col.a, input.positionCS.xy);
 #endif
 
 // Uzumore (see Macaron_UzumoreOS below). Compiled into the color passes only: not the whole Fur SubShader (the shells
@@ -354,6 +394,30 @@ float MCR_ReadDepth(float2 eyePx, MCRDepthInfo di)
     float raw = MCR_RawDepthAt(eyePx, di);
     if(abs(raw - MCR_EmptyRawDepth()) < 0.000001) return 1e6;
     return LIL_TO_LINEARDEPTH(raw, eyePx);
+}
+
+// Like MCR_ReadDepth, but ignores 8x8 Bayer-dithered semi-transparent geometry in front of surfaceDepth.
+// In Macaron_Bayer8x8, every (x % 4 == 0, y % 4 == 3) slot holds 60..63/64 (>= 0.945) and diagonally opposite
+// (x % 4 == 2, y % 4 == 1) holds 56..59/64 (>= 0.883). Sampling the nearest (0, 3) first and falling back to
+// the nearest (2, 1) avoids both the dither grid and 1-3 px boundary fringes, while opaque occluders fill both.
+float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, MCRDepthInfo di)
+{
+    float d = MCR_ReadDepth(eyePx, di);
+    [branch]
+    if(surfaceDepth - d > 0.0)
+    {
+        float2 lo = 0.5.xx;
+        float2 hi = di.screenSize - 0.5;
+        float2 r1 = clamp(round((eyePx - float2(0.5, 3.5)) * 0.25) * 4.0 + float2(0.5, 3.5), lo, hi);
+        d = max(d, MCR_ReadDepth(r1, di));
+        [branch]
+        if(surfaceDepth - d > 0.0)
+        {
+            float2 r2 = clamp(round((eyePx - float2(2.5, 1.5)) * 0.25) * 4.0 + float2(2.5, 1.5), lo, hi);
+            d = max(d, MCR_ReadDepth(r2, di));
+        }
+    }
+    return d;
 }
 
 bool MCR_InsideEye(float2 eyePx, MCRDepthInfo di)
@@ -905,7 +969,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di)
         float slopePx = s.depth * length(s.nView.xy) / (di.focalPx * max(facingRay, 0.05));
         bias += (s.depth * 0.0003 + min(slopePx, 0.02)) * clean;
         // The depth texture can hold this surface slightly closer to the camera than this pass draws it.
-        float offset = s.depth - MCR_ReadDepth(s.centerCS, di);
+        float offset = s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, di);
         depthBias = offset > 0.0 && offset < 0.01 ? offset * clean : 0.0;
     }
     float invRadius = 1.0 / radius;
@@ -1258,7 +1322,7 @@ float MCR_GTAOFalloff(float x, float focus)
 #define MCR_GTAO_GRADIENT_POWER 2.5
 float MCR_GTAOEdgeFade(float f, float soft)
 {
-    float s = saturate((1.0 - f) / max(soft, 0.001));
+    float s = saturate((1.0 - f) / max(min(soft, 1.0), 0.001));
     float edge = s * s * (3.0 - 2.0 * s);
     // max(): pow(0, 0) is NaN on some GPUs (soft = 0 at the band end); the edge term is 0 there anyway.
     float curve = pow(max(1.0 - f, 0.00001), MCR_GTAO_GRADIENT_POWER * soft);
@@ -1312,16 +1376,17 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     int inner = min(steps, max(1, (int)floor(reachLenPx)));
     int total = inner + (int)wideSteps;
     float wideAmount = saturate(_MCR_GTAOWideAmount);
+    float wideScale = reach / max(wideReach, reach);
     [loop]
-    for(int i = 0; i < MCR_GTAO_MAX_STEPS + MCR_GTAO_MAX_STEPS / 2; i++)
+    for(int i = 0; i < MCR_GTAO_MAX_STEPS * 2; i++)
     {
         if(i >= total) break;
         bool wide = i >= inner;
-        // Inner band: squared spacing (denser near the surface). Wide band: linear from Reach to Wide Reach.
+        // Inner band: squared spacing (denser near the surface). Wide band: gentle power spacing from Reach to Wide Reach.
         float t = wide ? ((float)(i - inner) + 0.5 + jitter) / max(wideSteps, 1.0)
                        : ((float)i + 0.5 + jitter) / (float)inner;
         t = saturate(t);
-        float distPx = wide ? lerp(1.0, wideReach / reach, t) : t * t;
+        float distPx = wide ? lerp(1.0, wideReach / reach, pow(t, 1.35)) : t * t;
         // Inner band: at least one new pixel per step, so the first steps do not read this pixel again (never past
         // Reach, see inner above).
         // (The caller skips slices whose Reach is under half a pixel, so reachLenPx >= 0.5 here.)
@@ -1347,11 +1412,12 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
         float rise = dot(v, s.nFacet);
         v -= s.nFacet * clamp(rise, 0.0, dist * MCR_GTAO_POLY_TOLERANCE * s.smoothing);
         float sampleCos = dot(v, viewDir) / max(length(v), MCR_EPS);
-        // Influence of this occluder by its distance (Focus), by band, and by its sideways place in the band (Edge
-        // Gradient; distPx is the fraction of Reach in the inner band, t the fraction of the wide band).
+        // Influence of this occluder by its distance (Focus) and by its sideways place (Edge Gradient).
+        // When the wide band is on, both bands share one continuous envelope out to Wide Reach so there is no seam at Reach.
         float x = dist / (wide ? max(wideReach, farDist) : farDist);
-        float w = MCR_GTAOFalloff(x, focus) * (wide ? wideAmount * MCR_GTAOEdgeFade(t, edgeSoft)
-                                                    : MCR_GTAOEdgeFade(distPx, edgeSoft));
+        float wideFade = wideAmount > 0.0 ? wideAmount * MCR_GTAOEdgeFade(saturate(distPx * wideScale), edgeSoft) : 0.0;
+        float bandFade = wide ? wideFade : max(MCR_GTAOEdgeFade(distPx, edgeSoft), wideFade);
+        float w = MCR_GTAOFalloff(x, focus) * bandFade;
         float candidate = lerp(lowCos, sampleCos, w);
         [flatten]
         if(candidate > horizonCos)
@@ -1383,11 +1449,11 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
     // Same scale as reach (Screen scale mode, near-camera cap) so the wide band keeps its ratio to the main band.
     float reachScale = reach / max(_MCR_GTAOReach, MCR_TINY);
     float wideReach = max(_MCR_GTAOWideReach * reachScale, reach);
-    float wideSteps = _MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05 ? (float)max(steps >> 1, 2) : 0.0;
+    float wideSteps = _MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05 ? (float)max(steps, 4) : 0.0;
     float2 noise = MCR_OccNoiseValues(s.centerCS);
     float focus = saturate(_MCR_OccFocus);
     float decay = MCR_GTAO_THIN_RELAX;
-    float edgeSoft = saturate(_MCR_GTAOSoftness);
+    float edgeSoft = max(_MCR_GTAOSoftness, 0.0);
 
     float3 viewDir = -s.positionVS * rsqrt(max(dot(s.positionVS, s.positionVS), MCR_EPS));
     float3 origin = s.positionVS + s.nFacet * (0.0005 + s.depth * 0.0004);
@@ -1659,7 +1725,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, out float backShade)
     // below that offset. It is measured at this pixel and taken off every read of the ray. Only small offsets in
     // front count: a larger difference is another surface (transparent materials, something in front).
     {
-        float centerScene = MCR_ReadDepth(s.centerCS, di);
+        float centerScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, di);
         float bias = s.depth - centerScene;
         r.depthBias = bias > 0.0 && bias < 0.01 ? bias : 0.0;
     }
@@ -2301,7 +2367,7 @@ void Macaron_Apply(inout lilFragData fd)
             if(_MCR_AlphaAware > 0.5)
             {
                 float tolerance = 0.001 + s.depth * 0.001;
-                visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadDepth(s.centerCS, di));
+                visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, di));
             }
         #endif
         covered = visibleFactor <= 0.0;
@@ -2314,7 +2380,7 @@ void Macaron_Apply(inout lilFragData fd)
         // are simply not skipped.
         // A material that is not in the depth texture reads what is behind it and is never skipped.
         #if !(defined(LIL_RENDER) && LIL_RENDER == 2)
-            float centerScene = MCR_ReadDepth(s.centerCS, di);
+            float centerScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, di);
             bool selfVisible = s.depth - centerScene < 0.01 + 0.01 * s.depth;
             covered = covered || !selfVisible;
         #endif
