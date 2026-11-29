@@ -53,7 +53,7 @@ namespace LilMCR.MaskGenerator
         // Index of the lilMCR PCSS caster mask target (PCSS-only no-shadow casting mask; lilMCR PCSS materials only).
         const int PcssCasterTarget = 7;
 
-        [MenuItem("Macaron/Mask Generator マスク生成", false, 40)]
+        [MenuItem("Macaron/Mask Generator マスク生成", false, 30)]
         static void Open() { GetWindow<UvMaskWindow>(MaskText.T("UV 遮罩生成器")).minSize = new Vector2(600, 650); }
 
         // Called by the converter through reflection; the add-on remains optional.

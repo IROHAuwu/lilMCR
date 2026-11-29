@@ -69,7 +69,7 @@ namespace lilMCR.PCSS
         private bool hasDirection;
         private Vector3 direction = Vector3.forward;
 
-        [MenuItem("Macaron/lilMCR PCSS/Batch Settings 一括設定", false, 21)]
+        [MenuItem("Macaron/lilMCR PCSS/Batch Settings 一括設定", false, 6)]
         public static void Open()
         {
             LilMCRPcssBatch w = GetWindow<LilMCRPcssBatch>();

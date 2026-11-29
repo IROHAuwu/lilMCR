@@ -380,7 +380,7 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Menu
 
-        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Add or Update 追加・更新 (Selected Avatar)", false, 20)]
+        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Add or Update 追加・更新 (Selected Avatar)", false, 31)]
         private static void MenuAdd()
         {
             GameObject avatar = SelectedAvatar();
@@ -396,7 +396,7 @@ namespace liltoon_MCR
             return SelectedAvatar() != null;
         }
 
-        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Remove 削除 (Selected Avatar)", false, 21)]
+        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Remove 削除 (Selected Avatar)", false, 32)]
         private static void MenuRemove()
         {
             GameObject avatar = SelectedAvatar();

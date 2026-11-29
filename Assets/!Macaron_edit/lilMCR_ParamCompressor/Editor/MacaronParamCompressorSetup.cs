@@ -78,7 +78,7 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Menu (the same as the notice's "Add" button, for adding it before an upload fails)
 
-        [MenuItem(MenuPath, false, 40)]
+        [MenuItem(MenuPath, false, 33)]
         private static void AddToSelected()
         {
             Transform root = MacaronCore.FindAvatarRoot(Selection.activeGameObject.transform);
