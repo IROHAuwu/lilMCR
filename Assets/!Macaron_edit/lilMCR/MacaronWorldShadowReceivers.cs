@@ -236,7 +236,11 @@ namespace liltoon_MCR
             }
             if(importer.userData == data) return;
             importer.userData = data;
-            AssetDatabase.WriteImportSettingsIfDirty(path);
+            // Save the material first, then write the .meta through a reimport. Writing only the .meta right after
+            // CreateAsset left the asset database with an older timestamp than the file, and Unity logged
+            // "Import Error Code:(4)" every time the material was drawn until it was reimported.
+            AssetDatabase.SaveAssetIfDirty(copy);
+            importer.SaveAndReimport();
         }
 
         // Moves a copy into the avatar's receiver folder (same GUID: every reference stays).
