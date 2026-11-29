@@ -1683,10 +1683,31 @@ namespace liltoon_MCR
                 titleStyle.normal.textColor = Color.white;
                 subtitleStyle = new GUIStyle(EditorStyles.label) { wordWrap = true };
                 subtitleStyle.normal.textColor = new Color(1f, 1f, 1f, 0.86f);
-                stepStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 13 };
-                chipStyle = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter };
+                stepStyle = new GUIStyle(EditorStyles.boldLabel)
+                {
+                    fontSize = 13,
+                    alignment = TextAnchor.MiddleLeft,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    margin = new RectOffset(0, 0, 0, 0),
+                    contentOffset = Vector2.zero
+                };
+                chipStyle = new GUIStyle(EditorStyles.miniBoldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    margin = new RectOffset(0, 0, 0, 0),
+                    contentOffset = Vector2.zero
+                };
                 chipStyle.normal.textColor = new Color(0.12f, 0.12f, 0.16f);
-                badgeStyle = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
+                badgeStyle = new GUIStyle(EditorStyles.boldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 11,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    margin = new RectOffset(0, 0, 0, 0),
+                    contentOffset = Vector2.zero,
+                    clipping = TextClipping.Overflow
+                };
                 badgeStyle.normal.textColor = new Color(0.14f, 0.12f, 0.24f);
                 centerMini = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
             }
@@ -1733,24 +1754,20 @@ namespace liltoon_MCR
             if(Event.current.type == EventType.Repaint)
             {
                 bool pro = EditorGUIUtility.isProSkin;
-                Color oldHandles = Handles.color;
-                Vector3 center = new Vector3(badge.center.x, badge.center.y, 0f);
-                Handles.color = Accent;
-                Handles.DrawSolidDisc(center, Vector3.forward, 9f);
-                Handles.color = pro ? new Color(1f, 1f, 1f, 0.25f) : new Color(0.28f, 0.24f, 0.50f, 0.30f);
-                Handles.DrawWireDisc(center, Vector3.forward, 9f);
-                Handles.color = oldHandles;
+                GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, Accent, 0f, 9f);
+                Color ring = pro ? new Color(1f, 1f, 1f, 0.25f) : new Color(0.28f, 0.24f, 0.50f, 0.30f);
+                GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, ring, 1f, 9f);
 
                 float titleW = stepStyle.CalcSize(content).x;
                 float lineX = r.x + 26f + titleW + 8f;
                 if(lineX < r.xMax - 8f)
                 {
                     Color rule = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.22f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.25f);
-                    EditorGUI.DrawRect(new Rect(lineX, r.y + 12f, r.xMax - lineX - 2f, 1f), rule);
+                    EditorGUI.DrawRect(new Rect(lineX, badge.center.y, r.xMax - lineX - 2f, 1f), rule);
                 }
             }
             GUI.Label(badge, number.ToString(), badgeStyle);
-            GUI.Label(new Rect(r.x + 26f, r.y + 1f, r.width - 26f, r.height - 2f), content, stepStyle);
+            GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), content, stepStyle);
         }
 
         public static void Chip(string text, Color color, float width, string tooltip = null)
