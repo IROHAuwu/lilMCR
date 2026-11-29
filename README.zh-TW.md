@@ -4,7 +4,7 @@
 
 **以 lilToon 為基礎的 VRChat 角色著色器與工具組**
 
-![version](https://img.shields.io/badge/version-v1.6.3-ff8fab)
+![version](https://img.shields.io/badge/version-v1.6.4-ff8fab)
 ![lilToon](https://img.shields.io/badge/lilToon-2.x-8ecae6)
 ![platform](https://img.shields.io/badge/VRChat-Avatar-b8a1ff)
 ![UI](https://img.shields.io/badge/UI-繁中%20%7C%20English%20%7C%20日本語%20%7C%20한국어-lightgrey)
@@ -22,7 +22,7 @@ lilMCR（Macaron）是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自�
 | 功能 | 說明 |
 |---|---|
 | **接觸陰影** Contact Shadow | 依光源方向在角色身上產生貼近的陰影，可用遮罩控制範圍 |
-| **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。有四種方式可選（SSAO、柔和 SSAO、GTAO、Ray March），可用遮罩控制範圍 |
+| **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。有四種方式可選（SSAO、柔和 SSAO、GTAO、Ray March），並提供半透明陰影門檻控制半透明材質的深度陰影過渡，可用遮罩控制範圍 |
 | **部位細節** Part Detail | 在材質上加上細紋與柔和高光：皮膚（細紋與毛孔）、布料纖維（織紋）或自備法線貼圖。由 lilMCR 自己繪製，不會更動材質原本的 lilToon 設定 |
 | **埋入** Uzumore | 鏡頭進入網格內部時，把頂點推回鏡頭前方，避免穿模看穿 |
 | **僅自己可見** Local Only | lilMCR 的效果只在自己的畫面顯示，其他玩家看到的是一般 lilToon |
@@ -44,7 +44,7 @@ lilMCR（Macaron）是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自�
 ### 附加元件
 | 資料夾 | 說明 |
 |---|---|
-| **lilMCR PCSS** | PCSS 軟陰影（距離越遠越柔和的陰影），可切換成 PCF（輕量），並可用底色為影子邊緣著色（半影著色）。選單：`Macaron/lilMCR PCSS` |
+| **lilMCR PCSS** | PCSS 軟陰影（距離越遠越柔和的陰影），可切換成 PCF（輕量）、用底色為影子邊緣著色（半影著色），並提供 PCSS 專用的不產生陰影遮罩。選單：`Macaron/lilMCR PCSS` |
 | **lilMCR Param Compressor** | 上傳時若同步參數超過 VRChat 上限，自動壓縮；未超過則完全不更動 |
 
 附加元件都是獨立資料夾，不需要的可以直接刪除。

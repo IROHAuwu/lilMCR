@@ -4,7 +4,7 @@
 
 **A lilToon-based avatar shader and toolset for VRChat**
 
-![version](https://img.shields.io/badge/version-v1.6.3-ff8fab)
+![version](https://img.shields.io/badge/version-v1.6.4-ff8fab)
 ![lilToon](https://img.shields.io/badge/lilToon-2.x-8ecae6)
 ![platform](https://img.shields.io/badge/VRChat-Avatar-b8a1ff)
 ![UI](https://img.shields.io/badge/UI-English%20%7C%20繁中%20%7C%20日本語%20%7C%20한국어-lightgrey)
@@ -22,7 +22,7 @@ It keeps lilToon's look and settings and adds contact shadows, occlusion and lig
 | Feature | Description |
 |---|---|
 | **Contact Shadow** | Tight shadows on the avatar that follow the light direction. The affected area can be limited with a mask |
-| **Occlusion** | Darkens creases and areas where surfaces meet for more depth. Four methods to choose from (SSAO, Soft SSAO, GTAO, Ray March). The affected area can be limited with a mask |
+| **Occlusion** | Darkens creases and areas where surfaces meet for more depth. Four methods to choose from (SSAO, Soft SSAO, GTAO, Ray March), with a Transparent Shadow Threshold slider for semi-transparent materials. The affected area can be limited with a mask |
 | **Part Detail** | Adds fine surface detail and a soft highlight to a material: skin (fine lines and pores), cloth fiber (woven threads), or your own normal map. Drawn by lilMCR itself, without changing the material's lilToon settings |
 | **Uzumore** | When the camera goes inside a mesh, vertices are pushed back in front of the camera so you can't see through it |
 | **Local Only** | lilMCR effects are shown only on your own client; other players see regular lilToon |
@@ -44,7 +44,7 @@ Found under **`Macaron`** in the Unity menu bar.
 ### Add-ons
 | Folder | Description |
 |---|---|
-| **lilMCR PCSS** | Percentage-closer soft shadows: shadows get softer the farther they are from the caster, with an optional PCF (light) type and a penumbra tint taken from the base color. Menu: `Macaron/lilMCR PCSS` |
+| **lilMCR PCSS** | Percentage-closer soft shadows: shadows get softer the farther they are from the caster, with an optional PCF (light) type, a penumbra tint taken from the base color, and a PCSS-only no-shadow casting mask. Menu: `Macaron/lilMCR PCSS` |
 | **lilMCR Param Compressor** | Compresses synced parameters at upload when they exceed VRChat's limit. Avatars within the limit are not changed |
 
 Each add-on is a separate folder. Delete the ones you don't need.

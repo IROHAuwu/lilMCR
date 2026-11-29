@@ -97,7 +97,6 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
     clip(coverage - Macaron_Bayer8x8(posCS));
     alpha = 1.0;
 }
-#define MCR_HAS_TRANS_DEPTH_DITHER 1
 #undef BEFORE_DITHER
 #define BEFORE_DITHER Macaron_TransparentDepthDither(fd.col.a, input.positionCS.xy);
 #endif
@@ -396,22 +395,22 @@ float MCR_ReadDepth(float2 eyePx, MCRDepthInfo di)
     return LIL_TO_LINEARDEPTH(raw, eyePx);
 }
 
-// Like MCR_ReadDepth, but ignores 8x8 Bayer-dithered semi-transparent geometry in front of surfaceDepth.
+// Like MCR_ReadDepth, but ignores 8x8 Bayer-dithered semi-transparent geometry in front of surfaceDepth - tol.
 // In Macaron_Bayer8x8, every (x % 4 == 0, y % 4 == 3) slot holds 60..63/64 (>= 0.945) and diagonally opposite
 // (x % 4 == 2, y % 4 == 1) holds 56..59/64 (>= 0.883). Sampling the nearest (0, 3) first and falling back to
 // the nearest (2, 1) avoids both the dither grid and 1-3 px boundary fringes, while opaque occluders fill both.
-float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, MCRDepthInfo di)
+float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthInfo di)
 {
     float d = MCR_ReadDepth(eyePx, di);
     [branch]
-    if(surfaceDepth - d > 0.0)
+    if(surfaceDepth - d > tol)
     {
         float2 lo = 0.5.xx;
         float2 hi = di.screenSize - 0.5;
         float2 r1 = clamp(round((eyePx - float2(0.5, 3.5)) * 0.25) * 4.0 + float2(0.5, 3.5), lo, hi);
         d = max(d, MCR_ReadDepth(r1, di));
         [branch]
-        if(surfaceDepth - d > 0.0)
+        if(surfaceDepth - d > tol)
         {
             float2 r2 = clamp(round((eyePx - float2(2.5, 1.5)) * 0.25) * 4.0 + float2(2.5, 1.5), lo, hi);
             d = max(d, MCR_ReadDepth(r2, di));
@@ -969,7 +968,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di)
         float slopePx = s.depth * length(s.nView.xy) / (di.focalPx * max(facingRay, 0.05));
         bias += (s.depth * 0.0003 + min(slopePx, 0.02)) * clean;
         // The depth texture can hold this surface slightly closer to the camera than this pass draws it.
-        float offset = s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, di);
+        float offset = s.depth - MCR_ReadDepth(s.centerCS, di);
         depthBias = offset > 0.0 && offset < 0.01 ? offset * clean : 0.0;
     }
     float invRadius = 1.0 / radius;
@@ -1725,7 +1724,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, out float backShade)
     // below that offset. It is measured at this pixel and taken off every read of the ray. Only small offsets in
     // front count: a larger difference is another surface (transparent materials, something in front).
     {
-        float centerScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, di);
+        float centerScene = MCR_ReadDepth(s.centerCS, di);
         float bias = s.depth - centerScene;
         r.depthBias = bias > 0.0 && bias < 0.01 ? bias : 0.0;
     }
@@ -2367,7 +2366,7 @@ void Macaron_Apply(inout lilFragData fd)
             if(_MCR_AlphaAware > 0.5)
             {
                 float tolerance = 0.001 + s.depth * 0.001;
-                visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, di));
+                visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, tolerance, di));
             }
         #endif
         covered = visibleFactor <= 0.0;
@@ -2380,8 +2379,9 @@ void Macaron_Apply(inout lilFragData fd)
         // are simply not skipped.
         // A material that is not in the depth texture reads what is behind it and is never skipped.
         #if !(defined(LIL_RENDER) && LIL_RENDER == 2)
-            float centerScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, di);
-            bool selfVisible = s.depth - centerScene < 0.01 + 0.01 * s.depth;
+            float selfTol = 0.01 + 0.01 * s.depth;
+            float centerScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, selfTol, di);
+            bool selfVisible = s.depth - centerScene < selfTol;
             covered = covered || !selfVisible;
         #endif
 
