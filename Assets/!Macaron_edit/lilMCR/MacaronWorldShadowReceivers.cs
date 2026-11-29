@@ -128,6 +128,7 @@ namespace liltoon_MCR
                         if(keyed) copy.SetVector("_MCR_WorldCapture", capture.Value);
                         // Capture key set -> capture pass on; copies without a key keep it off.
                         MacaronCore.SyncCapturePass(copy);
+                        MacaronCore.SyncShaderKeywords(copy);
                         if(inPlace)
                         {
                             EditorUtility.SetDirty(copy);

@@ -50,6 +50,7 @@ namespace lilToon
             {
                 if(MacaronCore.SyncCapturePass(m)) EditorUtility.SetDirty(m);
                 if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
+                if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
             }
 
             if(!SectionFoldout("main", "Macaron", true, true)) return;
@@ -66,6 +67,10 @@ namespace lilToon
             finally
             {
                 EditorGUIUtility.labelWidth = labelWidth;
+                foreach(Material m in Targets())
+                {
+                    if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                }
             }
         }
 
@@ -289,6 +294,7 @@ namespace lilToon
             foreach(Material m in targets)
             {
                 edit(m);
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
         }

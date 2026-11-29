@@ -579,6 +579,7 @@ namespace liltoon_MCR
             {
                 // Method / Part Detail kind change: each material updates its related settings.
                 if(!isSwitch || !MacaronCore.SwitchPopup(m, prop.Name, switchValue)) MacaronCore.CopyProperty(work, m, prop.Name);
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             // A method or Part Detail kind change also updates related settings: show them.
@@ -686,6 +687,7 @@ namespace liltoon_MCR
                     if(MacaronCore.IsAvatarDataProp(name) || MacaronCore.IsPerMeshProp(name)) continue;
                     MacaronCore.CopyProperty(work, m, name);
                 }
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             if(source == Source.Avatar && avatar != null) MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
@@ -703,6 +705,7 @@ namespace liltoon_MCR
             foreach(Material m in mats)
             {
                 MacaronCore.ResetToDefaults(m, true);
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             AssetDatabase.SaveAssets();

@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -717,6 +719,88 @@ namespace liltoon_MCR
             return true;
         }
 
+        public const string KeywordSkin = "_MCR_SKIN_ON";
+        public const string KeywordMasks = "_MCR_MASKS_ON";
+
+        private static readonly string[] MaskTextureProps =
+        {
+            "_MCR_GlobalMask",
+            "_MCR_CasterMask",
+            "_MCR_OccMask",
+            "_MCR_ShadowMask",
+            "_MCR_UzuMask",
+            "_MCR_SkinMask",
+        };
+
+        /// <summary>Keeps lilMCR's local feature keywords in sync with material properties so unused
+        /// textures are compiled out of heavy passes (staying within the 64-texture-parameter GPU limit).
+        /// Returns true when the material was changed.</summary>
+        public static bool SyncShaderKeywords(Material m)
+        {
+            if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
+            bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
+            bool wantMasks = false;
+            for(int i = 0; i < MaskTextureProps.Length; i++)
+            {
+                string prop = MaskTextureProps[i];
+                if(m.HasProperty(prop) && m.GetTexture(prop) != null)
+                {
+                    wantMasks = true;
+                    break;
+                }
+            }
+            bool changed = false;
+            if(m.IsKeywordEnabled(KeywordSkin) != wantSkin)
+            {
+                if(wantSkin) m.EnableKeyword(KeywordSkin); else m.DisableKeyword(KeywordSkin);
+                changed = true;
+            }
+            if(m.IsKeywordEnabled(KeywordMasks) != wantMasks)
+            {
+                if(wantMasks) m.EnableKeyword(KeywordMasks); else m.DisableKeyword(KeywordMasks);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>SyncShaderKeywords for every lilMCR material under Assets/ and loaded scenes.
+        /// Only marks materials dirty when a keyword actually changes.</summary>
+        public static int SyncAllProjectMaterialKeywords()
+        {
+            int count = 0;
+            var visited = new HashSet<Material>();
+            string[] guids = AssetDatabase.FindAssets("t:Material", new[] { "Assets" });
+            for(int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if(string.IsNullOrEmpty(path)) continue;
+                Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if(m == null || !visited.Add(m)) continue;
+                if(SyncShaderKeywords(m))
+                {
+                    EditorUtility.SetDirty(m);
+                    count++;
+                }
+            }
+            Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+            for(int i = 0; i < renderers.Length; i++)
+            {
+                Material[] mats = renderers[i].sharedMaterials;
+                if(mats == null) continue;
+                for(int j = 0; j < mats.Length; j++)
+                {
+                    Material m = mats[j];
+                    if(m == null || !visited.Add(m)) continue;
+                    if(SyncShaderKeywords(m))
+                    {
+                        EditorUtility.SetDirty(m);
+                        count++;
+                    }
+                }
+            }
+            return count;
+        }
+
         /// <summary>Enables the capture pass only for materials that take part in a world shadow capture.
         /// Returns true when the material was changed (the caller records Undo / marks dirty).</summary>
         public static bool SyncCapturePass(Material m)
@@ -785,6 +869,7 @@ namespace liltoon_MCR
             int space;
             Vector3 direction;
             if(TryGetConvertedDirection(m, out space, out direction)) ApplyDirection(m, space, direction);
+            SyncShaderKeywords(m);
         }
 
         //------------------------------------------------------------------------------------------
@@ -2343,6 +2428,59 @@ namespace liltoon_MCR
             string hs = h < 0 ? "左" : (h > 0 ? "右" : "");
             if(hs.Length == 0 && vs.Length == 0) return center;
             return hs + vs;
+        }
+    }
+
+    // Automatically migrates existing lilMCR materials (and newly imported materials) so _MCR_SKIN_ON and
+    // _MCR_MASKS_ON stay in sync without requiring manual clicks.
+    [InitializeOnLoad]
+    internal sealed class MacaronKeywordAutoSync : AssetPostprocessor
+    {
+        private const string SessionKey = "lilMCR_KeywordsSynced_v1";
+
+        static MacaronKeywordAutoSync()
+        {
+            if(SessionState.GetBool(SessionKey, false)) return;
+            EditorApplication.delayCall += () =>
+            {
+                if(SessionState.GetBool(SessionKey, false)) return;
+                SessionState.SetBool(SessionKey, true);
+                MacaronCore.SyncAllProjectMaterialKeywords();
+            };
+        }
+
+        private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
+            if(importedAssets == null || importedAssets.Length == 0) return;
+            List<string> matPaths = null;
+            for(int i = 0; i < importedAssets.Length; i++)
+            {
+                string p = importedAssets[i];
+                if(p != null && p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
+                {
+                    if(matPaths == null) matPaths = new List<string>();
+                    matPaths.Add(p);
+                }
+            }
+            if(matPaths == null) return;
+            EditorApplication.delayCall += () =>
+            {
+                for(int i = 0; i < matPaths.Count; i++)
+                {
+                    Material m = AssetDatabase.LoadAssetAtPath<Material>(matPaths[i]);
+                    if(m != null && MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                }
+            };
+        }
+    }
+
+    internal sealed class MacaronKeywordBuildSync : IPreprocessBuildWithReport
+    {
+        public int callbackOrder { get { return 0; } }
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            MacaronCore.SyncAllProjectMaterialKeywords();
         }
     }
 }

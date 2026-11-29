@@ -697,6 +697,7 @@ namespace liltoon_MCR
                         // Converter again after adding clothes does not throw away the Mask Generator's work.
                         MacaronCore.ResetToDefaults(e.Material, false);
                         if(MacaronCore.SyncCapturePass(e.Material)) EditorUtility.SetDirty(e.Material);
+                        if(MacaronCore.SyncShaderKeywords(e.Material)) EditorUtility.SetDirty(e.Material);
                         output = e.Material;
                         reset++;
                         log.AppendLine(ML.F("重置  {0}", e.Material.name));
@@ -718,6 +719,7 @@ namespace liltoon_MCR
                 MacaronCore.ApplyDirection(output, space, direction);
                 MacaronCore.SetConvertedDirection(output, space, direction);
                 MacaronCore.WriteAvatarBasis(output, e.Renderer, avatar.transform);
+                MacaronCore.SyncShaderKeywords(output);
                 EditorUtility.SetDirty(output);
                 result[e.Material] = output;
             }
@@ -800,6 +802,7 @@ namespace liltoon_MCR
             // copied from the source and turn the capture pass off.
             if(copy.HasProperty("_MCR_WorldCapture")) copy.SetVector("_MCR_WorldCapture", Vector4.zero);
             MacaronCore.SyncCapturePass(copy);
+            MacaronCore.SyncShaderKeywords(copy);
             return Save(copy, folder);
         }
 
