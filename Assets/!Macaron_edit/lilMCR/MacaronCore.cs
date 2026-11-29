@@ -1674,6 +1674,7 @@ namespace liltoon_MCR
 
         private static GUIStyle titleStyle, subtitleStyle, stepStyle, chipStyle, badgeStyle, centerMini, bigButtonStyle;
         private static Texture2D bannerGradient;
+        private static readonly Texture2D[] stepBadges = new Texture2D[10];
 
         private static void InitStyles()
         {
@@ -1705,8 +1706,7 @@ namespace liltoon_MCR
                     fontSize = 11,
                     padding = new RectOffset(0, 0, 0, 0),
                     margin = new RectOffset(0, 0, 0, 0),
-                    contentOffset = Vector2.zero,
-                    clipping = TextClipping.Overflow
+                    contentOffset = Vector2.zero
                 };
                 badgeStyle.normal.textColor = new Color(0.14f, 0.12f, 0.24f);
                 centerMini = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
@@ -1730,6 +1730,130 @@ namespace liltoon_MCR
             }
         }
 
+        private static float SdSegment(float px, float py, float ax, float ay, float bx, float by)
+        {
+            float pax = px - ax, pay = py - ay;
+            float bax = bx - ax, bay = by - ay;
+            float h = Mathf.Clamp01((pax * bax + pay * bay) / (bax * bax + bay * bay + 1e-9f));
+            float dx = pax - bax * h, dy = pay - bay * h;
+            return Mathf.Sqrt(dx * dx + dy * dy);
+        }
+
+        private static float Dist2(float dx, float dy) { return Mathf.Sqrt(dx * dx + dy * dy); }
+
+        private static float SdArcSafe(float px, float py, float cx, float cy, float r, float a0Deg, float a1Deg)
+        {
+            float ang = Mathf.Atan2(py - cy, px - cx) * Mathf.Rad2Deg;
+            float d = ((ang - a0Deg) % 360f + 360f) % 360f;
+            float span = ((a1Deg - a0Deg) % 360f + 360f) % 360f;
+            if(span <= 0.001f) span = 360f;
+            if(d <= span) return Mathf.Abs(Dist2(px - cx, py - cy) - r);
+            float r0 = a0Deg * Mathf.Deg2Rad, r1 = a1Deg * Mathf.Deg2Rad;
+            float d0 = Dist2(px - (cx + r * Mathf.Cos(r0)), py - (cy + r * Mathf.Sin(r0)));
+            float d1 = Dist2(px - (cx + r * Mathf.Cos(r1)), py - (cy + r * Mathf.Sin(r1)));
+            return Mathf.Min(d0, d1);
+        }
+
+        private static float DigitDist(int n, float x, float y)
+        {
+            switch(n)
+            {
+                case 1:
+                    return Mathf.Min(
+                        SdSegment(x, y, 0.03f, -0.43f, 0.03f, 0.43f),
+                        Mathf.Min(
+                            SdSegment(x, y, 0.03f, 0.43f, -0.17f, 0.27f),
+                            SdSegment(x, y, -0.18f, -0.43f, 0.22f, -0.43f)));
+                case 2:
+                {
+                    float prx = 0.24f * Mathf.Cos(-15f * Mathf.Deg2Rad);
+                    float pry = 0.19f + 0.24f * Mathf.Sin(-15f * Mathf.Deg2Rad);
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, 0.19f, 0.24f, -15f, 165f),
+                        Mathf.Min(
+                            SdSegment(x, y, prx, pry, -0.25f, -0.42f),
+                            SdSegment(x, y, -0.25f, -0.42f, 0.26f, -0.42f)));
+                }
+                case 3:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, -0.02f, 0.22f, 0.21f, -90f, 155f),
+                        Mathf.Min(
+                            SdArcSafe(x, y, -0.02f, -0.21f, 0.23f, -155f, 90f),
+                            SdSegment(x, y, -0.07f, 0.01f, -0.02f, 0.01f)));
+                case 4:
+                    return Mathf.Min(
+                        SdSegment(x, y, 0.12f, -0.43f, 0.12f, 0.43f),
+                        Mathf.Min(
+                            SdSegment(x, y, 0.12f, 0.43f, -0.27f, -0.14f),
+                            SdSegment(x, y, -0.27f, -0.14f, 0.28f, -0.14f)));
+                case 5:
+                    return Mathf.Min(
+                        SdSegment(x, y, 0.22f, 0.42f, -0.20f, 0.42f),
+                        Mathf.Min(
+                            SdSegment(x, y, -0.20f, 0.42f, -0.22f, 0.04f),
+                            SdArcSafe(x, y, -0.01f, -0.18f, 0.25f, -155f, 115f)));
+                case 6:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, -0.18f, 0.24f, 0f, 360f),
+                        SdArcSafe(x, y, 0.04f, 0.02f, 0.28f, 75f, 200f));
+                case 7:
+                    return Mathf.Min(
+                        SdSegment(x, y, -0.25f, 0.42f, 0.25f, 0.42f),
+                        SdSegment(x, y, 0.25f, 0.42f, -0.08f, -0.43f));
+                case 8:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, 0.22f, 0.20f, 0f, 360f),
+                        SdArcSafe(x, y, 0f, -0.20f, 0.23f, 0f, 360f));
+                case 9:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, 0.18f, 0.24f, 0f, 360f),
+                        SdArcSafe(x, y, -0.04f, -0.02f, 0.28f, -105f, 20f));
+                default:
+                    return 10f;
+            }
+        }
+
+        private static Texture2D GetStepBadge(int n)
+        {
+            if(n < 1 || n > 9) return null;
+            if(stepBadges[n] != null) return stepBadges[n];
+            const int sz = 64;
+            Texture2D tex = new Texture2D(sz, sz, TextureFormat.RGBA32, true)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear
+            };
+            Color ink = new Color(0.14f, 0.12f, 0.24f, 1f);
+            Color ringCol = Color.white;
+            const float stroke = 0.095f;
+            const float aa = 2.2f / sz;
+            Color[] pixels = new Color[sz * sz];
+            for(int j = 0; j < sz; j++)
+            {
+                float y = ((j + 0.5f) / sz) * 2f - 1f;
+                int row = j * sz;
+                for(int i = 0; i < sz; i++)
+                {
+                    float x = ((i + 0.5f) / sz) * 2f - 1f;
+                    float r = Dist2(x, y);
+                    float circA = Mathf.Clamp01((0.94f - r) / aa + 0.5f);
+                    if(circA <= 0f) { pixels[row + i] = Color.clear; continue; }
+                    float rim = Mathf.Clamp01(1f - Mathf.Abs(r - 0.89f) / (aa * 1.4f)) * 0.22f;
+                    Color baseCol = Color.Lerp(Accent, ringCol, rim);
+                    float dd = DigitDist(n, x, y);
+                    float digA = Mathf.Clamp01((stroke - dd) / (aa * 1.1f) + 0.5f);
+                    Color finalCol = Color.Lerp(baseCol, ink, digA);
+                    finalCol.a = circA;
+                    pixels[row + i] = finalCol;
+                }
+            }
+            tex.SetPixels(pixels);
+            tex.Apply(true);
+            stepBadges[n] = tex;
+            return tex;
+        }
+
         public static void Banner(string title, string subtitle)
         {
             InitStyles();
@@ -1751,12 +1875,18 @@ namespace liltoon_MCR
             Rect r = GUILayoutUtility.GetRect(10f, 24f, GUILayout.ExpandWidth(true));
             GUIContent content = tooltip == null ? new GUIContent(title) : new GUIContent(title, tooltip);
             Rect badge = new Rect(r.x + 1f, r.y + 3f, 18f, 18f);
+            Texture2D badgeTex = GetStepBadge(number);
             if(Event.current.type == EventType.Repaint)
             {
                 bool pro = EditorGUIUtility.isProSkin;
-                GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, Accent, 0f, 9f);
-                Color ring = pro ? new Color(1f, 1f, 1f, 0.25f) : new Color(0.28f, 0.24f, 0.50f, 0.30f);
-                GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, ring, 1f, 9f);
+                if(badgeTex != null)
+                {
+                    GUI.DrawTexture(badge, badgeTex, ScaleMode.ScaleToFit, true);
+                }
+                else
+                {
+                    GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, Accent, 0f, 9f);
+                }
 
                 float titleW = stepStyle.CalcSize(content).x;
                 float lineX = r.x + 26f + titleW + 8f;
@@ -1766,7 +1896,7 @@ namespace liltoon_MCR
                     EditorGUI.DrawRect(new Rect(lineX, badge.center.y, r.xMax - lineX - 2f, 1f), rule);
                 }
             }
-            GUI.Label(badge, number.ToString(), badgeStyle);
+            if(badgeTex == null) GUI.Label(badge, number.ToString(), badgeStyle);
             GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), content, stepStyle);
         }
 
