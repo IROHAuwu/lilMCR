@@ -75,11 +75,11 @@ namespace lilMCR.PCSS
             bool value = materials.Count == 0 ? fallback : materials[0].GetFloat(Property) > 0.5f;
             EditorGUI.showMixedValue = materials.Any(m => (m.GetFloat(Property) > 0.5f) != value);
             EditorGUI.BeginChangeCheck();
-            bool next = EditorGUILayout.Toggle(PcssText.S("僅自身陰影"), value);
+            GUIContent label = new GUIContent(PcssText.S("僅自身陰影"), PcssText.S("角色共用：修改此項會同步所有 PCSS 材質。"));
+            bool next = EditorGUILayout.Toggle(label, value);
             bool changed = EditorGUI.EndChangeCheck();
             EditorGUI.showMixedValue = false;
             if(changed) Set(materials, next);
-            EditorGUILayout.LabelField(PcssText.S("角色共用：修改此項會同步所有 PCSS 材質。"), EditorStyles.wordWrappedMiniLabel);
             return next;
         }
     }

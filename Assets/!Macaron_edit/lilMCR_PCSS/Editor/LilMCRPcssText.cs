@@ -191,6 +191,7 @@ namespace lilMCR.PCSS
             { "注意：重新執行 Macaron 的轉換後，材質會回到原本的 Macaron 著色器，請再按一次套用。",
               new[] { "Note: after running Macaron's converter again the materials are back on the original Macaron shaders; press Apply again.",
                       "注意：Macaron の変換を再実行するとマテリアルは元の Macaron シェーダーに戻ります。もう一度「適用」を押してください。", "주의: Macaron 변환을 다시 실행하면 머티리얼이 원래 Macaron 셰이더로 돌아가므로 \"적용\"을 한 번 더 누르세요." } },
+            { "進階與移除", new[] { "Advanced & Remove", "詳細・削除", "고급 및 제거" } },
         };
     }
 }

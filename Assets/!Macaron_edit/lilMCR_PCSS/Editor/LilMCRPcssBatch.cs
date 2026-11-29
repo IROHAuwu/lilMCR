@@ -151,53 +151,62 @@ namespace lilMCR.PCSS
 
             // 1. Avatar and materials
             MacaronGUI.Step(1, PcssText.S("選擇角色"));
-            EditorGUI.BeginChangeCheck();
-            GameObject a = (GameObject)EditorGUILayout.ObjectField(avatar, typeof(GameObject), true, GUILayout.Height(20f));
-            if(EditorGUI.EndChangeCheck())
+            List<Material> all = null;
+            bool pcssReady = false;
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if(a != null && EditorUtility.IsPersistent(a)) a = null;
-                if(a != null) a = LilMCRPcssSetup.FindAvatarRoot(a.transform).gameObject;
-                SetAvatar(a);
+                EditorGUI.BeginChangeCheck();
+                GameObject a = (GameObject)EditorGUILayout.ObjectField(avatar, typeof(GameObject), true, GUILayout.Height(20f));
+                if(EditorGUI.EndChangeCheck())
+                {
+                    if(a != null && EditorUtility.IsPersistent(a)) a = null;
+                    if(a != null) a = LilMCRPcssSetup.FindAvatarRoot(a.transform).gameObject;
+                    SetAvatar(a);
+                }
+                if(avatar == null)
+                {
+                    EditorGUILayout.LabelField(PcssText.S("請選擇場景中的角色。"), EditorStyles.wordWrappedMiniLabel);
+                }
+                else
+                {
+                    all = LilMCRPcssSetup.AvatarMaterials(avatar).Where(LilMCRPcssSetup.IsPcss).ToList();
+                    if(all.Count == 0 || LilMCRPcssSetup.FindLight(avatar) == null)
+                    {
+                        EditorGUILayout.HelpBox(PcssText.S("這個角色還沒有套用 lilMCR PCSS。請先在 Setup 按「套用」。"), MessageType.Warning);
+                        if(MacaronGUI.BigButton(PcssText.S("開啟 Setup"), 28f)) LilMCRPcssWindow.Open();
+                    }
+                    else
+                    {
+                        pcssReady = true;
+                        GUILayout.Space(4f);
+                        LilMCRPcssSetup.PreviewButton(avatar);
+                        DrawMaterials(all);
+                    }
+                }
             }
-            if(avatar == null)
+            if(!pcssReady)
             {
-                EditorGUILayout.LabelField(PcssText.S("請選擇場景中的角色。"), EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.EndScrollView();
                 return;
             }
 
-            List<Material> all = LilMCRPcssSetup.AvatarMaterials(avatar).Where(LilMCRPcssSetup.IsPcss).ToList();
-            if(all.Count == 0 || LilMCRPcssSetup.FindLight(avatar) == null)
-            {
-                EditorGUILayout.HelpBox(PcssText.S("這個角色還沒有套用 lilMCR PCSS。請先在 Setup 按「套用」。"), MessageType.Warning);
-                if(MacaronGUI.BigButton(PcssText.S("開啟 Setup"), 28f)) LilMCRPcssWindow.Open();
-                EditorGUILayout.EndScrollView();
-                return;
-            }
-
-            GUILayout.Space(4f);
-            LilMCRPcssSetup.PreviewButton(avatar);
-            EditorGUILayout.LabelField(PcssText.S("PCSS：柔和度為 0 時只使用最小模糊；大於 0 時離遮擋物越遠越柔。PCF：柔和度是整體固定的寬度（相當於 PCSS 在遮擋物距離 0.1 m 時），不使用遮擋物搜尋範圍。最小模糊以陰影貼圖像素計算。"), EditorStyles.wordWrappedMiniLabel);
-            DrawMaterials(all);
             List<Material> targets = Targets(all);
 
-            GUILayout.Space(10f);
+            GUILayout.Space(8f);
 
             // 2. Light direction
             MacaronGUI.Step(2, PcssText.S("光源方向"));
             DrawDirection();
 
-            GUILayout.Space(10f);
+            GUILayout.Space(8f);
 
             // 3. Macaron features that overlap with PCSS
             MacaronGUI.Step(3, PcssText.S("lilMCR 功能"));
             using(new EditorGUI.DisabledScope(targets.Count == 0))
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                DrawToggle(targets, MacaronContactShadow, PcssText.S("接觸陰影"));
-                EditorGUILayout.LabelField(PcssText.S("效能消耗非常高，且和 PCSS 的功能相近，建議關閉。"), EditorStyles.wordWrappedMiniLabel);
-                DrawToggle(targets, MacaronOcclusion, PcssText.S("全體 AO（環境光遮蔽）"));
-                EditorGUILayout.LabelField(PcssText.S("可依喜好開或關。"), EditorStyles.wordWrappedMiniLabel);
+                DrawToggle(targets, MacaronContactShadow, PcssText.S("接觸陰影"), PcssText.S("效能消耗非常高，且和 PCSS 的功能相近，建議關閉。"));
+                DrawToggle(targets, MacaronOcclusion, PcssText.S("全體 AO（環境光遮蔽）"), PcssText.S("可依喜好開或關。"));
                 GUILayout.Space(4f);
                 // Macaron quality tiers: Macaron and lilMCR PCSS values of these materials and the light's shadow map resolution.
                 EditorGUILayout.LabelField(PcssText.S("一鍵套用品質檔次"), EditorStyles.boldLabel);
@@ -209,30 +218,30 @@ namespace lilMCR.PCSS
                     AssetDatabase.SaveAssets();
                 }
             }
-            GUILayout.Space(10f);
-
-            LilMCRPcssSharedShadow.Draw(avatar, true);
+            GUILayout.Space(8f);
 
             // 4. Shadow / 5. Advanced
             using(new EditorGUI.DisabledScope(targets.Count == 0))
             {
                 int step = 4;
-                foreach(Section s in Sections)
+                for(int si = 0; si < Sections.Length; si++)
                 {
+                    Section s = Sections[si];
                     MacaronGUI.Step(step++, PcssText.S(s.Title));
-                    DrawSection(s, targets);
-                    GUILayout.Space(10f);
+                    DrawSection(s, targets, si == 0);
+                    GUILayout.Space(8f);
                 }
             }
 
             using(new EditorGUILayout.HorizontalScope())
             {
+                if(GUILayout.Button(PcssText.S("開啟 Setup"))) LilMCRPcssWindow.Open();
+                GUILayout.FlexibleSpace();
                 if(GUILayout.Button(PcssText.S("全部恢復預設值")) && targets.Count > 0
                 && EditorUtility.DisplayDialog("lilMCR PCSS", PcssText.F("把 {0} 個材質的 lilMCR PCSS 設定恢復成預設值？（可用 Ctrl+Z 復原）", targets.Count), "OK", PcssText.S("取消")))
                 {
                     ResetAll(targets);
                 }
-                if(GUILayout.Button(PcssText.S("開啟 Setup"))) LilMCRPcssWindow.Open();
             }
             EditorGUILayout.EndScrollView();
         }
@@ -241,7 +250,7 @@ namespace lilMCR.PCSS
         private const string MacaronContactShadow = "_MCR_ShadowEnable";
         private const string MacaronOcclusion = "_MCR_OccEnable";
 
-        private static void DrawToggle(List<Material> targets, string prop, string label)
+        private static void DrawToggle(List<Material> targets, string prop, string label, string tooltip = null)
         {
             List<Material> ms = propertyTargets;
             ms.Clear();
@@ -250,7 +259,7 @@ namespace lilMCR.PCSS
             bool on = ms[0].GetFloat(prop) > 0.5f;
             EditorGUI.showMixedValue = ms.Any(m => (m.GetFloat(prop) > 0.5f) != on);
             EditorGUI.BeginChangeCheck();
-            bool next = EditorGUILayout.ToggleLeft(label, on, EditorStyles.boldLabel);
+            bool next = EditorGUILayout.ToggleLeft(tooltip == null ? new GUIContent(label) : new GUIContent(label, tooltip), on, EditorStyles.boldLabel);
             EditorGUI.showMixedValue = false;
             if(EditorGUI.EndChangeCheck())
             {
@@ -262,7 +271,7 @@ namespace lilMCR.PCSS
         private void DrawMaterials(List<Material> all)
         {
             int on = all.Count(m => !excluded.Contains(m));
-            showMaterials = EditorGUILayout.Foldout(showMaterials, PcssText.F("調整對象：{0} / {1} 個材質", on, all.Count), true);
+            showMaterials = MacaronGUI.InsetFoldout(showMaterials, PcssText.F("調整對象：{0} / {1} 個材質", on, all.Count));
             if(!showMaterials) return;
             EditorGUI.indentLevel++;
             foreach(Material m in all)
@@ -278,12 +287,13 @@ namespace lilMCR.PCSS
             EditorGUI.indentLevel--;
         }
 
-        private void DrawSection(Section s, List<Material> targets)
+        private void DrawSection(Section s, List<Material> targets, bool includeSharedShadow = false)
         {
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 float lw = EditorGUIUtility.labelWidth;
                 EditorGUIUtility.labelWidth = Mathf.Min(170f, position.width * 0.42f);
+                if(includeSharedShadow) LilMCRPcssSharedShadow.Draw(avatar, true);
                 foreach(Row r in s.Rows) DrawRow(r, targets);
                 EditorGUIUtility.labelWidth = lw;
             }
@@ -298,7 +308,13 @@ namespace lilMCR.PCSS
             if(ms.Count == 0) return;
             Shader shader = ms[0].shader;
             int idx = shader.FindPropertyIndex(prop);
-            GUIContent label = new GUIContent(PcssText.S(r.Label), r.Help != null ? PcssText.S(r.Help) : null);
+            string helpTip = r.Help != null ? PcssText.S(r.Help) : null;
+            if(r.Kind == Kind.Type)
+            {
+                string modeNote = PcssText.S("PCSS：柔和度為 0 時只使用最小模糊；大於 0 時離遮擋物越遠越柔。PCF：柔和度是整體固定的寬度（相當於 PCSS 在遮擋物距離 0.1 m 時），不使用遮擋物搜尋範圍。最小模糊以陰影貼圖像素計算。");
+                helpTip = string.IsNullOrEmpty(helpTip) ? modeNote : helpTip + "\n" + modeNote;
+            }
+            GUIContent label = new GUIContent(PcssText.S(r.Label), helpTip);
 
             if(r.Kind == Kind.Type)
             {
@@ -351,7 +367,6 @@ namespace lilMCR.PCSS
                     foreach(Material m in ms) { m.SetFloat(prop, n); EditorUtility.SetDirty(m); }
                 }
             }
-            if(r.Help != null) EditorGUILayout.LabelField(PcssText.S(r.Help), EditorStyles.wordWrappedMiniLabel);
         }
 
         private void DrawDirection()
@@ -359,7 +374,6 @@ namespace lilMCR.PCSS
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 if(!hasDirection) ReadDirection();
-                EditorGUILayout.LabelField(PcssText.S("拖動圓盤調整專用光源的方向（以角色為基準）。"), EditorStyles.wordWrappedMiniLabel);
                 Vector3 d = direction;
                 // "恢復預設方向" goes back to the add-on's default light direction (LilMCRPcssSetup.DefaultDirection).
                 if(MacaronGUI.DirectionPad(ref d, 0, false, LilMCRPcssSetup.ConvertedDirection(avatar)))
@@ -374,12 +388,14 @@ namespace lilMCR.PCSS
 
                 int res = LilMCRPcssSetup.GetShadowResolution(avatar);
                 int[] values = LilMCRPcssSetup.ShadowResolutions;
-                string[] labels = values.Select(v => v.ToString()).ToArray();
+                GUIContent[] labels = values.Select(v => new GUIContent(v.ToString())).ToArray();
                 int sel = System.Array.IndexOf(values, res);
                 EditorGUI.BeginChangeCheck();
-                int nsel = EditorGUILayout.Popup(PcssText.S("陰影貼圖解析度"), sel < 0 ? System.Array.IndexOf(values, LilMCRPcssSetup.DefaultShadowResolution) : sel, labels);
+                GUIContent resLabel = new GUIContent(
+                    PcssText.S("陰影貼圖解析度"),
+                    PcssText.S("解析度越高，影子越接近遮擋物的形狀；但看到你的每個人都要多用顯示記憶體與效能。"));
+                int nsel = EditorGUILayout.Popup(resLabel, sel < 0 ? System.Array.IndexOf(values, LilMCRPcssSetup.DefaultShadowResolution) : sel, labels);
                 if(EditorGUI.EndChangeCheck()) LilMCRPcssSetup.SetShadowResolution(avatar, values[nsel]);
-                EditorGUILayout.LabelField(PcssText.S("解析度越高，影子越接近遮擋物的形狀；但看到你的每個人都要多用顯示記憶體與效能。"), EditorStyles.wordWrappedMiniLabel);
 
                 EditorGUI.BeginChangeCheck();
                 float cov = EditorGUILayout.Slider(new GUIContent(PcssText.S("照射範圍"), PcssText.S("光錐涵蓋角色的範圍。越小，同樣的解析度下影子越細緻；太小時手腳、頭頂、尾巴等會超出範圍而沒有影子。")),
@@ -389,7 +405,6 @@ namespace lilMCR.PCSS
                     LilMCRPcssSetup.SetCoverage(avatar, cov);
                     LilMCRPcssSetup.SetDirection(avatar, direction);
                 }
-                EditorGUILayout.LabelField(PcssText.S("光錐涵蓋角色的範圍。越小，同樣的解析度下影子越細緻；太小時手腳、頭頂、尾巴等會超出範圍而沒有影子。"), EditorStyles.wordWrappedMiniLabel);
                 using(new EditorGUILayout.HorizontalScope())
                 {
                     MacaronGUI.Chip(PcssText.F("目前精度：約 {0:0.00} mm / 像素", LilMCRPcssSetup.TexelSizeMM(avatar)), MacaronGUI.Mint, 220f);

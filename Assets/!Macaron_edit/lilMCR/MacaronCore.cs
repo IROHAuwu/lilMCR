@@ -1698,22 +1698,22 @@ namespace liltoon_MCR
             GUILayout.Space(6f);
         }
 
-        public static void Step(int number, string title)
+        public static void Step(int number, string title, string tooltip = null)
         {
             InitStyles();
             Rect r = GUILayoutUtility.GetRect(10f, 22f, GUILayout.ExpandWidth(true));
             Rect badge = new Rect(r.x, r.y + 2f, 18f, 18f);
             EditorGUI.DrawRect(badge, Accent);
             GUI.Label(badge, number.ToString(), chipStyle);
-            GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), title, stepStyle);
+            GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), tooltip == null ? new GUIContent(title) : new GUIContent(title, tooltip), stepStyle);
         }
 
-        public static void Chip(string text, Color color, float width)
+        public static void Chip(string text, Color color, float width, string tooltip = null)
         {
             InitStyles();
             Rect r = GUILayoutUtility.GetRect(width, 20f, GUILayout.Width(width));
             EditorGUI.DrawRect(r, color);
-            GUI.Label(r, text, chipStyle);
+            GUI.Label(r, tooltip == null ? new GUIContent(text) : new GUIContent(text, tooltip), chipStyle);
         }
 
         // Style buttons per row (the block grows by rows as styles are added).
@@ -1761,9 +1761,14 @@ namespace liltoon_MCR
 
         public static bool BigButton(string text, float height)
         {
+            return BigButton(new GUIContent(text), height);
+        }
+
+        public static bool BigButton(GUIContent content, float height)
+        {
             Color old = GUI.backgroundColor;
             GUI.backgroundColor = Accent;
-            bool clicked = GUILayout.Button(text, GUILayout.Height(height));
+            bool clicked = GUILayout.Button(content, GUILayout.Height(height));
             GUI.backgroundColor = old;
             return clicked;
         }
@@ -1920,10 +1925,9 @@ namespace liltoon_MCR
             }
 
             GUILayout.Space(4f);
-            if(mixed) EditorGUILayout.LabelField(ML.T("（多個材質的方向不同）"), EditorStyles.wordWrappedMiniLabel);
-            else EditorGUILayout.LabelField(Describe(dir, space), EditorStyles.wordWrappedLabel);
-            GUILayout.Space(2f);
-            EditorGUILayout.LabelField(ML.T(space == 0 ? "以「從正面看角色」時的左右為準。" : (space == 1 ? "以畫面的上下左右為準。" : "圓盤 = 世界 X / Y，前後 = 世界 Z。")), EditorStyles.wordWrappedMiniLabel);
+            string axisTip = ML.T(space == 0 ? "以「從正面看角色」時的左右為準。" : (space == 1 ? "以畫面的上下左右為準。" : "圓盤 = 世界 X / Y，前後 = 世界 Z。"));
+            if(mixed) EditorGUILayout.LabelField(new GUIContent(ML.T("（多個材質的方向不同）"), axisTip), EditorStyles.wordWrappedMiniLabel);
+            else EditorGUILayout.LabelField(new GUIContent(Describe(dir, space), axisTip), EditorStyles.wordWrappedLabel);
             GUILayout.FlexibleSpace();
             if(GUILayout.Button(ML.T("恢復預設方向"), EditorStyles.miniButton))
             {

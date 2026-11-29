@@ -27,6 +27,7 @@ namespace liltoon_MCR
         string status;
         MessageType statusType;
         Vector2 scroll;
+        bool showMaintenance;
         ML.Language statusLanguage;
 
         // ---- lilMCR PCSS dependency ------------------------------------------------------------
@@ -115,13 +116,16 @@ namespace liltoon_MCR
             titleContent.text = ML.T("Macaron 世界落影");
             scroll = EditorGUILayout.BeginScrollView(scroll);
             MacaronGUI.Step(1, ML.T("選擇角色"));
-            EditorGUI.BeginChangeCheck();
-            avatar = (GameObject)EditorGUILayout.ObjectField(ML.T("角色"), avatar, typeof(GameObject), true);
-            if(EditorGUI.EndChangeCheck()) status = null;
-            if(avatar == null)
-                EditorGUILayout.HelpBox(ML.T("從 Hierarchy 拖曳角色到上方欄位。"), MessageType.Info);
-            else if(EditorUtility.IsPersistent(avatar))
-                EditorGUILayout.HelpBox(ML.T("請放入場景（Hierarchy）中的角色，而不是 Project 裡的 Prefab。"), MessageType.Warning);
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUI.BeginChangeCheck();
+                avatar = (GameObject)EditorGUILayout.ObjectField(ML.T("角色"), avatar, typeof(GameObject), true);
+                if(EditorGUI.EndChangeCheck()) status = null;
+                if(avatar == null)
+                    EditorGUILayout.LabelField(ML.T("從 Hierarchy 拖曳角色到上方欄位。"), EditorStyles.wordWrappedMiniLabel);
+                else if(EditorUtility.IsPersistent(avatar))
+                    EditorGUILayout.HelpBox(ML.T("請放入場景（Hierarchy）中的角色，而不是 Project 裡的 Prefab。"), MessageType.Warning);
+            }
 
             bool pcssInstalled = PcssInstalled;
             bool pcssReady = pcssInstalled && avatar != null && !EditorUtility.IsPersistent(avatar) && HasPcss(avatar);
@@ -130,60 +134,76 @@ namespace liltoon_MCR
             else if(avatar != null && !EditorUtility.IsPersistent(avatar) && !pcssReady)
             {
                 EditorGUILayout.HelpBox(ML.T("此角色尚未套用 lilMCR PCSS。請先用 lilMCR PCSS 設定套用後，再建立世界落影。"), MessageType.Warning);
-                if(GUILayout.Button(ML.T("開啟 lilMCR PCSS 設定"))) OpenPcssSetup();
+                if(GUILayout.Button(ML.T("開啟 lilMCR PCSS 設定"), GUILayout.Height(26f))) OpenPcssSetup();
             }
 
-            GUILayout.Space(12f);
+            GUILayout.Space(8f);
             MacaronGUI.Step(2, ML.T("世界落影設定"));
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            directionSource = EditorGUILayout.Popup(ML.T("方向來源"), directionSource, ML.TA(new[] { "lilMCR 預設光向（45°）", "沿用材質接觸陰影方向" }));
-            resolution = EditorGUILayout.IntPopup(ML.T("品質"), resolution, ML.TA(new[] {"輕量 512", "標準 1024", "精細 2048"}), new[] {512,1024,2048});
-            strength = EditorGUILayout.Slider(ML.T("強度"), strength, 0, 1);
-            softness = EditorGUILayout.Slider(ML.T("柔度"), softness, 0, 6);
-            tint = EditorGUILayout.ColorField(ML.T("陰影透射色"), tint);
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.HelpBox(ML.T("遊戲內選單可調整固定／跟隨角色、360° 方向與陰影長短。變更語言後請重新建立／更新，套用遊戲內選單文字。"), MessageType.Info);
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                directionSource = EditorGUILayout.Popup(ML.T("方向來源"), directionSource, ML.TA(new[] { "lilMCR 預設光向（45°）", "沿用材質接觸陰影方向" }));
+                resolution = EditorGUILayout.IntPopup(ML.T("品質"), resolution, ML.TA(new[] {"輕量 512", "標準 1024", "精細 2048"}), new[] {512,1024,2048});
+                strength = EditorGUILayout.Slider(ML.T("強度"), strength, 0, 1);
+                softness = EditorGUILayout.Slider(ML.T("柔度"), softness, 0, 6);
+                tint = EditorGUILayout.ColorField(ML.T("陰影透射色"), tint);
+            }
 
-            EditorGUILayout.HelpBox(ML.T("遠端顯示需要對方保留你的攝影機（好友或 Show Avatar）。請使用更新後的 lilMCR／PCSS；其他角色擋住捕捉視線時，影子可能有缺口。"), MessageType.Info);
-
-            GUILayout.Space(12f);
-            MacaronGUI.Step(3, ML.T("建立與維護"));
+            GUILayout.Space(8f);
+            MacaronGUI.Step(3, ML.T("建立 / 更新"));
             using(new EditorGUI.DisabledScope(avatar == null || EditorUtility.IsPersistent(avatar)))
             {
-                bool create;
-                using(new EditorGUI.DisabledScope(!pcssReady))
-                    create = GUILayout.Button(ML.T("建立 / 更新"), GUILayout.Height(32f));
-                if(create)
+                using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
-                    try
+                    string createTip = ML.T("遊戲內選單可調整固定／跟隨角色、360° 方向與陰影長短。變更語言後請重新建立／更新，套用遊戲內選單文字。")
+                        + "\n" + ML.T("遠端顯示需要對方保留你的攝影機（好友或 Show Avatar）。請使用更新後的 lilMCR／PCSS；其他角色擋住捕捉視線時，影子可能有缺口。");
+                    bool create;
+                    using(new EditorGUI.DisabledScope(!pcssReady))
+                        create = MacaronGUI.BigButton(new GUIContent(ML.T("建立 / 更新"), createTip), 36f);
+                    if(create)
                     {
-                        Vector3 direction; int space;
-                        if(directionSource == 0) { direction = DefaultLightDirection(); space = 0; }
-                        else ReadDirection(avatar, out direction, out space);
-                        status = Generate(avatar, MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name), space, direction, resolution, strength, softness, tint);
-                        statusType = MessageType.Info;
+                        try
+                        {
+                            Vector3 direction; int space;
+                            if(directionSource == 0) { direction = DefaultLightDirection(); space = 0; }
+                            else ReadDirection(avatar, out direction, out space);
+                            status = Generate(avatar, MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name), space, direction, resolution, strength, softness, tint);
+                            statusType = MessageType.Info;
+                        }
+                        catch(Exception e) { status = e.Message; statusType = MessageType.Error; Debug.LogException(e); }
                     }
-                    catch(Exception e) { status = e.Message; statusType = MessageType.Error; Debug.LogException(e); }
+                    if(!string.IsNullOrEmpty(status))
+                    {
+                        GUILayout.Space(4f);
+                        EditorGUILayout.HelpBox(status, statusType);
+                    }
                 }
-                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-                if(GUILayout.Button(ML.T("修復角色接收 / 共用深度光（保留投影設定）")))
+
+                GUILayout.Space(8f);
+                using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
-                    try { status = RepairExisting(avatar); statusType = MessageType.Info; }
-                    catch(Exception e) { status = e.Message; statusType = MessageType.Error; Debug.LogException(e); }
+                    showMaintenance = MacaronGUI.InsetFoldout(showMaintenance, ML.T("維護與移除"));
+                    if(showMaintenance)
+                    {
+                        GUILayout.Space(2f);
+                        if(GUILayout.Button(ML.T("修復角色接收 / 共用深度光（保留投影設定）")))
+                        {
+                            try { status = RepairExisting(avatar); statusType = MessageType.Info; }
+                            catch(Exception e) { status = e.Message; statusType = MessageType.Error; Debug.LogException(e); }
+                        }
+                        GUILayout.Space(4f);
+                        if(GUILayout.Button(ML.T("移除世界落影")))
+                        {
+                            Undo.IncrementCurrentGroup();
+                            int group = Undo.GetCurrentGroup();
+                            var old = avatar.transform.Find(ObjectName);
+                            if(old != null) Undo.DestroyObjectImmediate(old.gameObject);
+                            ClearCaptureKeys(avatar);
+                            Undo.CollapseUndoOperations(group);
+                            status = ML.T("已移除場景物件，產生的資產保留。"); statusType = MessageType.Info;
+                        }
+                    }
                 }
-                if(GUILayout.Button(ML.T("移除世界落影")))
-                {
-                    Undo.IncrementCurrentGroup();
-                    int group = Undo.GetCurrentGroup();
-                    var old = avatar.transform.Find(ObjectName);
-                    if(old != null) Undo.DestroyObjectImmediate(old.gameObject);
-                    ClearCaptureKeys(avatar);
-                    Undo.CollapseUndoOperations(group);
-                    status = ML.T("已移除場景物件，產生的資產保留。"); statusType = MessageType.Info;
-                }
-                EditorGUILayout.EndVertical();
             }
-            if(!string.IsNullOrEmpty(status)) EditorGUILayout.HelpBox(status, statusType);
             EditorGUILayout.EndScrollView();
         }
 

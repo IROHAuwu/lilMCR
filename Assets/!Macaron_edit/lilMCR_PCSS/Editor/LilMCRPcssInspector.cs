@@ -169,8 +169,6 @@ namespace lilToon
 
                     using(new EditorGUILayout.VerticalScope(boxInner))
                     {
-                        EditorGUILayout.LabelField(PcssText.S("使用 Macaron > lilMCR PCSS > Setup 為角色建立專用光源，用「Batch Settings」一次調整整個角色。"), EditorStyles.wordWrappedMiniLabel);
-
                         MaterialProperty id = P("LightId");
                         MaterialProperty reach = P("Reach");
                         if(id != null && reach != null && !id.hasMixedValue)
@@ -199,7 +197,6 @@ namespace lilToon
                                 Row("BackShadow");
                                 Row("Mode");
                                 Row("LightSize");
-                                EditorGUILayout.LabelField(PcssText.S("PCSS：柔和度為 0 時只使用最小模糊；大於 0 時離遮擋物越遠越柔。PCF：柔和度是整體固定的寬度（相當於 PCSS 在遮擋物距離 0.1 m 時），不使用遮擋物搜尋範圍。最小模糊以陰影貼圖像素計算。"), EditorStyles.wordWrappedMiniLabel);
                                 Row("BlockerRange");
                                 Row("Quality");
                                 Row("MinBlur");
