@@ -614,6 +614,12 @@ namespace liltoon_MCR
             new[] { "埋入遮罩", "Uzumore mask", "埋もれマスク", "파묻힘 마스크" },
             new[] { "白 = 有埋入效果（推回）、黑 = 排除（不推回）（R 通道）。可用遮罩生成器製作。", "White = Uzumore on (pushed back), black = excluded (not pushed back) (R channel). Can be made with the Mask Generator.", "白 = 埋もれ効果あり（押し戻す）、黒 = 対象外（押し戻さない）（R チャンネル）。マスク生成で作成できます。", "흰색 = 파묻힘 적용 (밀어냄), 검은색 = 제외 (밀어내지 않음) (R 채널). 마스크 생성기로 만들 수 있습니다." },
             new[] { "埋入遮罩強度", "Uzumore mask strength", "埋もれマスクの強さ", "파묻힘 마스크 강도" },
+
+            // Streamlined UI foldouts / steps
+            new[] { "品質與轉換", "Quality & Convert", "品質と変換", "품질 및 변환" },
+            new[] { "從其他材質複製設定", "Copy settings from another material", "別のマテリアルから設定をコピー", "다른 머티리얼에서 설정 복사" },
+            new[] { "還原原本的材質", "Restore original materials", "元のマテリアルに戻す", "원래 머티리얼로 복원" },
+            new[] { "維護與移除", "Maintenance & Remove", "メンテナンスと削除", "유지 관리 및 제거" },
         };
 
         /// <summary>Every key of the table.</summary>

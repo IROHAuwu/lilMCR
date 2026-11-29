@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -717,6 +719,135 @@ namespace liltoon_MCR
             return true;
         }
 
+        public const string KeywordSkin = "_MCR_SKIN_ON";
+        public const string KeywordMasks = "_MCR_MASKS_ON";
+
+        private static readonly string[] MaskTextureProps =
+        {
+            "_MCR_GlobalMask",
+            "_MCR_CasterMask",
+            "_MCR_OccMask",
+            "_MCR_ShadowMask",
+            "_MCR_UzuMask",
+            "_MCR_SkinMask",
+        };
+
+        /// <summary>Keeps lilMCR's local feature keywords in sync with material properties so unused
+        /// textures are compiled out of heavy passes (staying within the 64-texture-parameter GPU limit).
+        /// Returns true when the material was changed.</summary>
+        public static bool SyncShaderKeywords(Material m)
+        {
+            if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
+            bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
+            bool wantMasks = false;
+            for(int i = 0; i < MaskTextureProps.Length; i++)
+            {
+                string prop = MaskTextureProps[i];
+                if(m.HasProperty(prop) && m.GetTexture(prop) != null)
+                {
+                    wantMasks = true;
+                    break;
+                }
+            }
+            bool changed = false;
+            if(m.IsKeywordEnabled(KeywordSkin) != wantSkin)
+            {
+                if(wantSkin) m.EnableKeyword(KeywordSkin); else m.DisableKeyword(KeywordSkin);
+                changed = true;
+            }
+            if(m.IsKeywordEnabled(KeywordMasks) != wantMasks)
+            {
+                if(wantMasks) m.EnableKeyword(KeywordMasks); else m.DisableKeyword(KeywordMasks);
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>SyncShaderKeywords for every lilMCR material under Assets/ and loaded scenes.
+        /// Only marks materials dirty when a keyword actually changes.</summary>
+        public static int SyncAllProjectMaterialKeywords()
+        {
+            int count = 0;
+            var visited = new HashSet<Material>();
+            string[] guids = AssetDatabase.FindAssets("t:Material", new[] { "Assets" });
+            for(int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                // Only .mat files can be lilMCR materials that need a fix (materials inside models are read-only).
+                if(string.IsNullOrEmpty(path) || !path.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) continue;
+                // Loading a material also loads its textures: skip text-serialized files that are not lilMCR.
+                if(!MayBeMacaronMaterialFile(path)) continue;
+                Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if(m == null || !visited.Add(m)) continue;
+                if(SyncShaderKeywords(m))
+                {
+                    EditorUtility.SetDirty(m);
+                    count++;
+                }
+            }
+            Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+            for(int i = 0; i < renderers.Length; i++)
+            {
+                count += SyncMaterialKeywords(renderers[i].sharedMaterials, visited);
+            }
+            return count;
+        }
+
+        /// <summary>SyncShaderKeywords for every lilMCR material an avatar uses: on its renderers and anything it
+        /// references (animator controllers, animation clips with material swaps, Modular Avatar components).</summary>
+        public static int SyncAvatarMaterialKeywords(GameObject avatar)
+        {
+            if(avatar == null) return 0;
+            var visited = new HashSet<Material>();
+            int count = 0;
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true)) count += SyncMaterialKeywords(r.sharedMaterials, visited);
+            var mats = new List<Material>();
+            foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatar }))
+            {
+                Material m = o as Material;
+                if(m != null) mats.Add(m);
+            }
+            count += SyncMaterialKeywords(mats, visited);
+            return count;
+        }
+
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited)
+        {
+            if(mats == null) return 0;
+            int count = 0;
+            for(int j = 0; j < mats.Count; j++)
+            {
+                Material m = mats[j];
+                if(m == null || !visited.Add(m)) continue;
+                if(SyncShaderKeywords(m))
+                {
+                    EditorUtility.SetDirty(m);
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        // False only for a text-serialized material file that neither mentions a lilMCR property nor is a Material
+        // Variant (a variant stores only what it overrides, so it may inherit every lilMCR value from its parent).
+        // Binary or unreadable files return true (they are loaded and checked).
+        private static bool MayBeMacaronMaterialFile(string path)
+        {
+            try
+            {
+                string text = System.IO.File.ReadAllText(path);
+                if(!text.StartsWith("%YAML", StringComparison.Ordinal)) return true;
+                if(text.IndexOf("_MCR_", StringComparison.Ordinal) >= 0) return true;
+                // Plain materials write "m_Parent: {fileID: 0}"; anything else is a variant (older files have no m_Parent).
+                int parent = text.IndexOf("m_Parent:", StringComparison.Ordinal);
+                return parent >= 0 && text.IndexOf("m_Parent: {fileID: 0}", parent, StringComparison.Ordinal) != parent;
+            }
+            catch(Exception)
+            {
+                return true;
+            }
+        }
+
         /// <summary>Enables the capture pass only for materials that take part in a world shadow capture.
         /// Returns true when the material was changed (the caller records Undo / marks dirty).</summary>
         public static bool SyncCapturePass(Material m)
@@ -785,6 +916,7 @@ namespace liltoon_MCR
             int space;
             Vector3 direction;
             if(TryGetConvertedDirection(m, out space, out direction)) ApplyDirection(m, space, direction);
+            SyncShaderKeywords(m);
         }
 
         //------------------------------------------------------------------------------------------
@@ -1672,48 +1804,245 @@ namespace liltoon_MCR
         public static readonly Color Lemon = new Color(0.86f, 0.78f, 0.98f);       // pale lilac (secondary chip / light dot)
         public static readonly Color Neutral = new Color(0.80f, 0.80f, 0.88f);     // grey-lavender (inactive chip)
 
-        private static GUIStyle titleStyle, subtitleStyle, stepStyle, chipStyle, centerMini;
+        private static GUIStyle titleStyle, subtitleStyle, stepStyle, chipStyle, badgeStyle, centerMini, bigButtonStyle;
+        private static Texture2D bannerGradient;
+        private static readonly Texture2D[] stepBadges = new Texture2D[10];
 
         private static void InitStyles()
         {
-            if(titleStyle != null) return;
-            titleStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 16 };
-            titleStyle.normal.textColor = Color.white;
-            subtitleStyle = new GUIStyle(EditorStyles.label) { wordWrap = true };
-            subtitleStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-            stepStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 13 };
-            chipStyle = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter };
-            chipStyle.normal.textColor = new Color(0.12f, 0.12f, 0.12f);
-            centerMini = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
+            if(titleStyle == null)
+            {
+                titleStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 16 };
+                titleStyle.normal.textColor = Color.white;
+                subtitleStyle = new GUIStyle(EditorStyles.label) { wordWrap = true };
+                subtitleStyle.normal.textColor = new Color(1f, 1f, 1f, 0.86f);
+                stepStyle = new GUIStyle(EditorStyles.boldLabel)
+                {
+                    fontSize = 13,
+                    alignment = TextAnchor.MiddleLeft,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    margin = new RectOffset(0, 0, 0, 0),
+                    contentOffset = Vector2.zero
+                };
+                chipStyle = new GUIStyle(EditorStyles.miniBoldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    margin = new RectOffset(0, 0, 0, 0),
+                    contentOffset = Vector2.zero
+                };
+                chipStyle.normal.textColor = new Color(0.12f, 0.12f, 0.16f);
+                badgeStyle = new GUIStyle(EditorStyles.boldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 11,
+                    padding = new RectOffset(0, 0, 0, 0),
+                    margin = new RectOffset(0, 0, 0, 0),
+                    contentOffset = Vector2.zero
+                };
+                badgeStyle.normal.textColor = new Color(0.14f, 0.12f, 0.24f);
+                centerMini = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
+            }
+            if(bannerGradient == null)
+            {
+                bannerGradient = new Texture2D(1, 16, TextureFormat.RGBA32, false)
+                {
+                    hideFlags = HideFlags.HideAndDontSave,
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear
+                };
+                Color top = new Color(0.49f, 0.46f, 0.74f, 1f);
+                Color bot = new Color(0.37f, 0.35f, 0.59f, 1f);
+                for(int y = 0; y < 16; y++)
+                {
+                    float t = y / 15f;
+                    bannerGradient.SetPixel(0, y, Color.Lerp(bot, top, t));
+                }
+                bannerGradient.Apply();
+            }
+        }
+
+        private static float SdSegment(float px, float py, float ax, float ay, float bx, float by)
+        {
+            float pax = px - ax, pay = py - ay;
+            float bax = bx - ax, bay = by - ay;
+            float h = Mathf.Clamp01((pax * bax + pay * bay) / (bax * bax + bay * bay + 1e-9f));
+            float dx = pax - bax * h, dy = pay - bay * h;
+            return Mathf.Sqrt(dx * dx + dy * dy);
+        }
+
+        private static float Dist2(float dx, float dy) { return Mathf.Sqrt(dx * dx + dy * dy); }
+
+        private static float SdArcSafe(float px, float py, float cx, float cy, float r, float a0Deg, float a1Deg)
+        {
+            float ang = Mathf.Atan2(py - cy, px - cx) * Mathf.Rad2Deg;
+            float d = ((ang - a0Deg) % 360f + 360f) % 360f;
+            float span = ((a1Deg - a0Deg) % 360f + 360f) % 360f;
+            if(span <= 0.001f) span = 360f;
+            if(d <= span) return Mathf.Abs(Dist2(px - cx, py - cy) - r);
+            float r0 = a0Deg * Mathf.Deg2Rad, r1 = a1Deg * Mathf.Deg2Rad;
+            float d0 = Dist2(px - (cx + r * Mathf.Cos(r0)), py - (cy + r * Mathf.Sin(r0)));
+            float d1 = Dist2(px - (cx + r * Mathf.Cos(r1)), py - (cy + r * Mathf.Sin(r1)));
+            return Mathf.Min(d0, d1);
+        }
+
+        private static float DigitDist(int n, float x, float y)
+        {
+            switch(n)
+            {
+                case 1:
+                    return Mathf.Min(
+                        SdSegment(x, y, 0.03f, -0.43f, 0.03f, 0.43f),
+                        Mathf.Min(
+                            SdSegment(x, y, 0.03f, 0.43f, -0.17f, 0.27f),
+                            SdSegment(x, y, -0.18f, -0.43f, 0.22f, -0.43f)));
+                case 2:
+                {
+                    float prx = 0.24f * Mathf.Cos(-15f * Mathf.Deg2Rad);
+                    float pry = 0.19f + 0.24f * Mathf.Sin(-15f * Mathf.Deg2Rad);
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, 0.19f, 0.24f, -15f, 165f),
+                        Mathf.Min(
+                            SdSegment(x, y, prx, pry, -0.25f, -0.42f),
+                            SdSegment(x, y, -0.25f, -0.42f, 0.26f, -0.42f)));
+                }
+                case 3:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, -0.02f, 0.22f, 0.21f, -90f, 155f),
+                        Mathf.Min(
+                            SdArcSafe(x, y, -0.02f, -0.21f, 0.23f, -155f, 90f),
+                            SdSegment(x, y, -0.07f, 0.01f, -0.02f, 0.01f)));
+                case 4:
+                    return Mathf.Min(
+                        SdSegment(x, y, 0.12f, -0.43f, 0.12f, 0.43f),
+                        Mathf.Min(
+                            SdSegment(x, y, 0.12f, 0.43f, -0.27f, -0.14f),
+                            SdSegment(x, y, -0.27f, -0.14f, 0.28f, -0.14f)));
+                case 5:
+                    return Mathf.Min(
+                        SdSegment(x, y, 0.22f, 0.42f, -0.20f, 0.42f),
+                        Mathf.Min(
+                            SdSegment(x, y, -0.20f, 0.42f, -0.22f, 0.04f),
+                            SdArcSafe(x, y, -0.01f, -0.18f, 0.25f, -155f, 115f)));
+                case 6:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, -0.18f, 0.24f, 0f, 360f),
+                        SdArcSafe(x, y, 0.04f, 0.02f, 0.28f, 75f, 200f));
+                case 7:
+                    return Mathf.Min(
+                        SdSegment(x, y, -0.25f, 0.42f, 0.25f, 0.42f),
+                        SdSegment(x, y, 0.25f, 0.42f, -0.08f, -0.43f));
+                case 8:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, 0.22f, 0.20f, 0f, 360f),
+                        SdArcSafe(x, y, 0f, -0.20f, 0.23f, 0f, 360f));
+                case 9:
+                    return Mathf.Min(
+                        SdArcSafe(x, y, 0f, 0.18f, 0.24f, 0f, 360f),
+                        SdArcSafe(x, y, -0.04f, -0.02f, 0.28f, -105f, 20f));
+                default:
+                    return 10f;
+            }
+        }
+
+        private static Texture2D GetStepBadge(int n)
+        {
+            if(n < 1 || n > 9) return null;
+            if(stepBadges[n] != null) return stepBadges[n];
+            const int sz = 64;
+            Texture2D tex = new Texture2D(sz, sz, TextureFormat.RGBA32, true)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear
+            };
+            Color ink = new Color(0.14f, 0.12f, 0.24f, 1f);
+            Color ringCol = Color.white;
+            const float stroke = 0.095f;
+            const float aa = 2.2f / sz;
+            Color[] pixels = new Color[sz * sz];
+            for(int j = 0; j < sz; j++)
+            {
+                float y = ((j + 0.5f) / sz) * 2f - 1f;
+                int row = j * sz;
+                for(int i = 0; i < sz; i++)
+                {
+                    float x = ((i + 0.5f) / sz) * 2f - 1f;
+                    float r = Dist2(x, y);
+                    float circA = Mathf.Clamp01((0.94f - r) / aa + 0.5f);
+                    if(circA <= 0f) { pixels[row + i] = Color.clear; continue; }
+                    float rim = Mathf.Clamp01(1f - Mathf.Abs(r - 0.89f) / (aa * 1.4f)) * 0.22f;
+                    Color baseCol = Color.Lerp(Accent, ringCol, rim);
+                    float dd = DigitDist(n, x, y);
+                    float digA = Mathf.Clamp01((stroke - dd) / (aa * 1.1f) + 0.5f);
+                    Color finalCol = Color.Lerp(baseCol, ink, digA);
+                    finalCol.a = circA;
+                    pixels[row + i] = finalCol;
+                }
+            }
+            tex.SetPixels(pixels);
+            tex.Apply(true);
+            stepBadges[n] = tex;
+            return tex;
         }
 
         public static void Banner(string title, string subtitle)
         {
             InitStyles();
             Rect r = GUILayoutUtility.GetRect(10f, 52f, GUILayout.ExpandWidth(true));
-            EditorGUI.DrawRect(r, AccentDark);
-            EditorGUI.DrawRect(new Rect(r.x, r.yMax - 3f, r.width, 3f), Accent);
+            if(Event.current.type == EventType.Repaint)
+            {
+                GUI.DrawTexture(r, bannerGradient, ScaleMode.StretchToFill);
+                EditorGUI.DrawRect(new Rect(r.x, r.y, r.width, 1f), new Color(1f, 1f, 1f, 0.16f));
+                EditorGUI.DrawRect(new Rect(r.x, r.yMax - 2.5f, r.width, 2.5f), Accent);
+            }
             GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 22f), title, titleStyle);
             GUI.Label(new Rect(r.x + 12f, r.y + 27f, r.width - 24f, 20f), subtitle, subtitleStyle);
             GUILayout.Space(6f);
         }
 
-        public static void Step(int number, string title)
+        public static void Step(int number, string title, string tooltip = null)
         {
             InitStyles();
-            Rect r = GUILayoutUtility.GetRect(10f, 22f, GUILayout.ExpandWidth(true));
-            Rect badge = new Rect(r.x, r.y + 2f, 18f, 18f);
-            EditorGUI.DrawRect(badge, Accent);
-            GUI.Label(badge, number.ToString(), chipStyle);
-            GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), title, stepStyle);
+            Rect r = GUILayoutUtility.GetRect(10f, 24f, GUILayout.ExpandWidth(true));
+            GUIContent content = tooltip == null ? new GUIContent(title) : new GUIContent(title, tooltip);
+            Rect badge = new Rect(r.x + 1f, r.y + 3f, 18f, 18f);
+            Texture2D badgeTex = GetStepBadge(number);
+            if(Event.current.type == EventType.Repaint)
+            {
+                bool pro = EditorGUIUtility.isProSkin;
+                if(badgeTex != null)
+                {
+                    GUI.DrawTexture(badge, badgeTex, ScaleMode.ScaleToFit, true);
+                }
+                else
+                {
+                    GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, Accent, 0f, 9f);
+                }
+
+                float titleW = stepStyle.CalcSize(content).x;
+                float lineX = r.x + 26f + titleW + 8f;
+                if(lineX < r.xMax - 8f)
+                {
+                    Color rule = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.22f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.25f);
+                    EditorGUI.DrawRect(new Rect(lineX, badge.center.y, r.xMax - lineX - 2f, 1f), rule);
+                }
+            }
+            if(badgeTex == null) GUI.Label(badge, number.ToString(), badgeStyle);
+            GUI.Label(new Rect(r.x + 26f, r.y, r.width - 26f, r.height), content, stepStyle);
         }
 
-        public static void Chip(string text, Color color, float width)
+        public static void Chip(string text, Color color, float width, string tooltip = null)
         {
             InitStyles();
             Rect r = GUILayoutUtility.GetRect(width, 20f, GUILayout.Width(width));
-            EditorGUI.DrawRect(r, color);
-            GUI.Label(r, text, chipStyle);
+            if(Event.current.type == EventType.Repaint)
+            {
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, color, 0f, 4f);
+                Color border = new Color(color.r * 0.62f, color.g * 0.62f, color.b * 0.68f, 0.55f);
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, border, 1f, 4f);
+            }
+            GUI.Label(r, tooltip == null ? new GUIContent(text) : new GUIContent(text, tooltip), chipStyle);
         }
 
         // Style buttons per row (the block grows by rows as styles are added).
@@ -1761,9 +2090,18 @@ namespace liltoon_MCR
 
         public static bool BigButton(string text, float height)
         {
+            return BigButton(new GUIContent(text), height);
+        }
+
+        public static bool BigButton(GUIContent content, float height)
+        {
+            if(bigButtonStyle == null)
+            {
+                bigButtonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold, fontSize = 13 };
+            }
             Color old = GUI.backgroundColor;
             GUI.backgroundColor = Accent;
-            bool clicked = GUILayout.Button(text, GUILayout.Height(height));
+            bool clicked = GUILayout.Button(content, bigButtonStyle, GUILayout.Height(height));
             GUI.backgroundColor = old;
             return clicked;
         }
@@ -1815,6 +2153,11 @@ namespace liltoon_MCR
             if(e.type == EventType.Repaint)
             {
                 style.Draw(rect, new GUIContent(title), false, false, false, false);
+                if(open)
+                {
+                    Color bar = EditorGUIUtility.isProSkin ? Accent : AccentDark;
+                    EditorGUI.DrawRect(new Rect(rect.x + 2f, rect.y + 3f, 2.5f, rect.height - 6f), bar);
+                }
                 Rect arrow = new Rect(rect.x + HeaderArrowX, rect.y + Mathf.Max(1f, (rect.height - 13f) * 0.5f - 1f), 13f, 13f);
                 EditorStyles.foldout.Draw(arrow, false, false, open, false);
             }
@@ -1920,10 +2263,9 @@ namespace liltoon_MCR
             }
 
             GUILayout.Space(4f);
-            if(mixed) EditorGUILayout.LabelField(ML.T("（多個材質的方向不同）"), EditorStyles.wordWrappedMiniLabel);
-            else EditorGUILayout.LabelField(Describe(dir, space), EditorStyles.wordWrappedLabel);
-            GUILayout.Space(2f);
-            EditorGUILayout.LabelField(ML.T(space == 0 ? "以「從正面看角色」時的左右為準。" : (space == 1 ? "以畫面的上下左右為準。" : "圓盤 = 世界 X / Y，前後 = 世界 Z。")), EditorStyles.wordWrappedMiniLabel);
+            string axisTip = ML.T(space == 0 ? "以「從正面看角色」時的左右為準。" : (space == 1 ? "以畫面的上下左右為準。" : "圓盤 = 世界 X / Y，前後 = 世界 Z。"));
+            if(mixed) EditorGUILayout.LabelField(new GUIContent(ML.T("（多個材質的方向不同）"), axisTip), EditorStyles.wordWrappedMiniLabel);
+            else EditorGUILayout.LabelField(new GUIContent(Describe(dir, space), axisTip), EditorStyles.wordWrappedLabel);
             GUILayout.FlexibleSpace();
             if(GUILayout.Button(ML.T("恢復預設方向"), EditorStyles.miniButton))
             {
@@ -1991,9 +2333,16 @@ namespace liltoon_MCR
         private static void DrawPad(Rect pad, Vector2 c, float radius, Vector3 dir, int space, bool mixed)
         {
             bool pro = EditorGUIUtility.isProSkin;
-            EditorGUI.DrawRect(pad, pro ? new Color(0.15f, 0.15f, 0.20f) : new Color(0.84f, 0.84f, 0.93f));
+            Color padBg = pro ? new Color(0.15f, 0.15f, 0.20f, 1f) : new Color(0.86f, 0.86f, 0.94f, 1f);
+            Color padBorder = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.30f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.38f);
+            GUI.DrawTexture(pad, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, padBg, 0f, 4f);
+            GUI.DrawTexture(pad, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, padBorder, 1f, 4f);
 
-            Color guide = pro ? new Color(1f, 1f, 1f, 0.18f) : new Color(0f, 0f, 0f, 0.22f);
+            // Faint tint on the disc: shows where it can be dragged
+            Handles.color = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.06f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.08f);
+            Handles.DrawSolidDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius);
+
+            Color guide = pro ? new Color(1f, 1f, 1f, 0.18f) : new Color(0f, 0f, 0f, 0.20f);
             Handles.color = guide;
             Handles.DrawWireDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius);
             Handles.DrawWireDisc(new Vector3(c.x, c.y, 0f), Vector3.forward, radius * 0.5f);
@@ -2007,7 +2356,7 @@ namespace liltoon_MCR
             {
                 Handles.DrawSolidDisc(new Vector3(c.x, c.y - radius * 0.36f, 0f), Vector3.forward, radius * 0.2f);
                 Rect body = new Rect(c.x - radius * 0.24f, c.y - radius * 0.12f, radius * 0.48f, radius * 0.72f);
-                EditorGUI.DrawRect(body, figure);
+                GUI.DrawTexture(body, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, figure, 0f, 6f);
             }
             else
             {
@@ -2043,13 +2392,16 @@ namespace liltoon_MCR
             // Light
             Handles.color = new Color(1f, 1f, 1f, 0.35f);
             Handles.DrawAAPolyLine(1.5f, new Vector3(c.x, c.y, 0f), new Vector3(lightPx.x, lightPx.y, 0f));
-            Handles.color = front ? Lemon : new Color(Lemon.r, Lemon.g, Lemon.b, 0.5f);
             if(front)
             {
-                Handles.DrawSolidDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 7f);
+                Handles.color = new Color(Lemon.r, Lemon.g, Lemon.b, 0.28f);
+                Handles.DrawSolidDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 10.5f);
+                Handles.color = Lemon;
+                Handles.DrawSolidDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 6.5f);
             }
             else
             {
+                Handles.color = new Color(Lemon.r, Lemon.g, Lemon.b, 0.55f);
                 Handles.DrawWireDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 7f);
                 Handles.DrawWireDisc(new Vector3(lightPx.x, lightPx.y, 0f), Vector3.forward, 5f);
             }
@@ -2125,5 +2477,84 @@ namespace liltoon_MCR
             return hs + vs;
         }
     }
+
+    // Automatically migrates existing lilMCR materials (and newly imported materials) so _MCR_SKIN_ON and
+    // _MCR_MASKS_ON stay in sync without requiring manual clicks.
+    [InitializeOnLoad]
+    internal sealed class MacaronKeywordAutoSync : AssetPostprocessor
+    {
+        private const string SessionKey = "lilMCR_KeywordsSynced_v1";
+
+        static MacaronKeywordAutoSync()
+        {
+            if(SessionState.GetBool(SessionKey, false)) return;
+            EditorApplication.delayCall += () =>
+            {
+                if(SessionState.GetBool(SessionKey, false)) return;
+                SessionState.SetBool(SessionKey, true);
+                MacaronCore.SyncAllProjectMaterialKeywords();
+            };
+        }
+
+        private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
+            if(importedAssets == null || importedAssets.Length == 0) return;
+            List<string> matPaths = null;
+            for(int i = 0; i < importedAssets.Length; i++)
+            {
+                string p = importedAssets[i];
+                if(p != null && p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
+                {
+                    if(matPaths == null) matPaths = new List<string>();
+                    matPaths.Add(p);
+                }
+            }
+            if(matPaths == null) return;
+            EditorApplication.delayCall += () =>
+            {
+                for(int i = 0; i < matPaths.Count; i++)
+                {
+                    Material m = AssetDatabase.LoadAssetAtPath<Material>(matPaths[i]);
+                    if(m != null && MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                }
+            };
+        }
+    }
+
+    internal sealed class MacaronKeywordBuildSync : IPreprocessBuildWithReport
+    {
+        public int callbackOrder { get { return 0; } }
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            MacaronCore.SyncAllProjectMaterialKeywords();
+        }
+    }
+
+#if VRC_SDK_VRCSDK3
+    // VRChat avatar uploads build asset bundles, which do not call IPreprocessBuildWithReport. lilToon's inspector also
+    // clears every keyword of a material when it is edited (re-synced only while the lilMCR section is drawn), so the
+    // avatar's materials are synced once more right before the upload. Runs before NDMF (-11000), so materials that
+    // NDMF tools copy already carry the right keywords.
+    public sealed class MacaronKeywordAvatarSync : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
+    {
+        public int callbackOrder { get { return -12000; } }
+
+        public bool OnPreprocessAvatar(GameObject avatarGameObject)
+        {
+            try
+            {
+                int n = MacaronCore.SyncAvatarMaterialKeywords(avatarGameObject);
+                if(n > 0) Debug.Log("[lilMCR] " + n + " material(s): shader keywords updated before upload.");
+            }
+            catch(Exception e)
+            {
+                // Never stop an upload because of this.
+                Debug.LogWarning("[lilMCR] " + e.Message);
+            }
+            return true;
+        }
+    }
+#endif
 }
 #endif

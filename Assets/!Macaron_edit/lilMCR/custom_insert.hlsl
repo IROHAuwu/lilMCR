@@ -26,6 +26,7 @@ float2 Macaron_MainUV(float2 uv0)
 // orthographic world capture, never the normal color pass. uv = main texture UV (Macaron_MainUV).
 void Macaron_CasterMask(float2 uv)
 {
+#if defined(_MCR_MASKS_ON) || defined(LIL_LITE) || defined(LIL_FUR) || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
     bool capture = Macaron_IsWorldCapture();
 #if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
     capture = true;
@@ -36,6 +37,7 @@ void Macaron_CasterMask(float2 uv)
             uv * _MCR_CasterMask_ST.xy + _MCR_CasterMask_ST.zw).r;
         clip(lerp(1.0, mask, saturate(_MCR_CasterMaskAmount)) - 0.5);
     }
+#endif
 }
 // Outline materials and the camera depth texture
 //
@@ -1932,11 +1934,13 @@ void Macaron_UzumoreOS(float3 normalOS, float2 uvMain, inout float4 positionOS)
         float back = dot(normalOS, front) * rsqrt(frontLen2 * normalLen2);
         weight *= lerp(1.0, smoothstep(-0.7, -0.2, back), saturate(_MCR_UzuBackReject));
     }
+#if defined(_MCR_MASKS_ON) || defined(LIL_LITE)
     // Mask (main UV, like every Macaron mask). Not read at all when its amount is 0 (uniform).
     if(_MCR_UzuMaskAmount > 0.0)
     {
         weight *= MCR_MaskFactor(LIL_SAMPLE_2D_LOD(_MCR_UzuMask, lil_sampler_linear_repeat, uvMain, 0).r, _MCR_UzuMaskAmount);
     }
+#endif
 
     float reach = max(_MCR_UzuAmount, 0.0) * weight;
     [branch]
@@ -2043,7 +2047,7 @@ void Macaron_MarkSpecEnd(inout lilFragData fd)
 // Width of the glow along the shadow edge, as a range of N.L around 0.
 #define MCR_SKIN_EDGE_WIDTH 0.38
 
-#if !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_FUR) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS)
+#if defined(_MCR_SKIN_ON) && !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_FUR) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS)
 #define MCR_SKIN_COMPILED 1
 #else
 #define MCR_SKIN_COMPILED 0
@@ -2085,10 +2089,12 @@ void Macaron_SkinBegin(inout lilFragData fd)
         wide = Macaron_SkinTexel(LIL_SAMPLE_2D(_MCR_SkinTex, lil_sampler_linear_repeat, uvWide));
     }
     float mask = 1.0;
+#if defined(_MCR_MASKS_ON)
     if(_MCR_SkinMaskAmount > 0.0)
     {
         mask = MCR_MaskFactor(LIL_SAMPLE_2D(_MCR_SkinMask, lil_sampler_linear_repeat, fd.uvMain).r, _MCR_SkinMaskAmount);
     }
+#endif
 
     // Surface frame of the main UV from screen derivatives (no vertex tangent needed).
     float3 N = fd.N;
@@ -2283,6 +2289,7 @@ void Macaron_Apply(inout lilFragData fd)
     float globalMask = 1.0;
     float occMask = 1.0;
     float shadowMask = 1.0;
+#if defined(_MCR_MASKS_ON) || defined(LIL_LITE)
     if(_MCR_GlobalMaskAmount > 0.0)
     {
         float2 globalUV = fd.uvMain * _MCR_GlobalMask_ST.xy + _MCR_GlobalMask_ST.zw;
@@ -2297,6 +2304,12 @@ void Macaron_Apply(inout lilFragData fd)
     {
         shadowMask = MCR_MaskFactor(LIL_SAMPLE_2D(_MCR_ShadowMask, lil_sampler_linear_repeat, fd.uvMain).r, _MCR_ShadowMaskAmount);
     }
+#else
+    if(useOcc && _MCR_OccMaskAmount > 0.0 && _MCR_OccMaskFlip > 0.5)
+    {
+        occMask = MCR_MaskFactor(0.0, _MCR_OccMaskAmount);
+    }
+#endif
 
     // Triangle plane for the SSAO facet floor: screen derivatives, taken here while the control flow is still uniform.
     float3 facetWS = cross(ddy(fd.positionWS), ddx(fd.positionWS));

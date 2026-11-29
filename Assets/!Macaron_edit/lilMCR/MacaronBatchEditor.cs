@@ -34,6 +34,7 @@ namespace liltoon_MCR
         private readonly Dictionary<string, bool> sectionOpen = new Dictionary<string, bool>();
         private readonly Dictionary<string, bool> sectionAdvanced = new Dictionary<string, bool>();
         private Material loadFrom;
+        private bool showCopyFrom;
         private Vector2 scroll;
         private string status;
         // IsMixed results of the current Layout / Repaint pair (rebuilt on every Layout event).
@@ -123,50 +124,49 @@ namespace liltoon_MCR
 
             // 1. Targets
             MacaronGUI.Step(1, ML.T("要修改哪些材質"));
-            EditorGUI.BeginChangeCheck();
-            source = (Source)GUILayout.Toolbar((int)source, ML.TA(SourceLabels));
-            switch(source)
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                case Source.Avatar:
-                    avatar = (GameObject)EditorGUILayout.ObjectField(ML.T("角色"), avatar, typeof(GameObject), true);
-                    break;
-                case Source.Folder:
-                    folder = (DefaultAsset)EditorGUILayout.ObjectField(ML.T("資料夾"), folder, typeof(DefaultAsset), false);
-                    if(folder == null && GUILayout.Button(ML.F("使用轉換資料夾（{0}）", MacaronCore.ConvertedFolder), EditorStyles.miniButton))
-                    {
-                        folder = AssetDatabase.LoadAssetAtPath<DefaultAsset>(MacaronCore.ConvertedFolder);
-                    }
-                    break;
-                default:
-                    EditorGUILayout.LabelField(ML.T("Assets 內所有使用 Macaron 著色器的材質。"), EditorStyles.wordWrappedMiniLabel);
-                    break;
-            }
-            if(EditorGUI.EndChangeCheck())
-            {
-                excluded.Clear();
-                CollectTargets();
-                activeCache = ActiveTargets();
-                lilCache = LilScopeTargets();
+                EditorGUI.BeginChangeCheck();
+                source = (Source)GUILayout.Toolbar((int)source, ML.TA(SourceLabels));
+                switch(source)
+                {
+                    case Source.Avatar:
+                        avatar = (GameObject)EditorGUILayout.ObjectField(ML.T("角色"), avatar, typeof(GameObject), true);
+                        break;
+                    case Source.Folder:
+                        folder = (DefaultAsset)EditorGUILayout.ObjectField(ML.T("資料夾"), folder, typeof(DefaultAsset), false);
+                        if(folder == null && GUILayout.Button(ML.F("使用轉換資料夾（{0}）", MacaronCore.ConvertedFolder), EditorStyles.miniButton))
+                        {
+                            folder = AssetDatabase.LoadAssetAtPath<DefaultAsset>(MacaronCore.ConvertedFolder);
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                if(EditorGUI.EndChangeCheck())
+                {
+                    excluded.Clear();
+                    CollectTargets();
+                    activeCache = ActiveTargets();
+                    lilCache = LilScopeTargets();
+                }
+
+                int active = activeCache.Count;
+                showTargets = MacaronGUI.InsetFoldout(showTargets, ML.F("找到 {0} 個 Macaron 材質（{1} 個會被修改）", targets.Count, active));
+                if(showTargets) DrawTargetList();
             }
 
-            int active = activeCache.Count;
-            showTargets = EditorGUILayout.Foldout(showTargets, ML.F("找到 {0} 個 Macaron 材質（{1} 個會被修改）", targets.Count, active), true);
-            if(showTargets) DrawTargetList();
-
-            GUILayout.Space(10f);
+            int activeCount = activeCache.Count;
+            GUILayout.Space(8f);
 
             // 2. Values (written immediately)
-            MacaronGUI.Step(2, ML.T("修改設定（立即套用）"));
-            if(active == 0)
+            MacaronGUI.Step(2, ML.T("修改設定（立即套用）"), ML.T("顯示的是第一個材質的數值；顯示「—」的項目代表各材質的數值不同，修改後會統一。"));
+            if(activeCount == 0)
             {
                 EditorGUILayout.HelpBox(ML.T("沒有要修改的材質。請先在上面選擇角色、資料夾或整個專案。"), MessageType.Info);
             }
-            else
-            {
-                EditorGUILayout.LabelField(ML.T("顯示的是第一個材質的數值；顯示「—」的項目代表各材質的數值不同，修改後會統一。"), EditorStyles.wordWrappedMiniLabel);
-            }
             // One-click quality tiers for every active material.
-            using(new EditorGUI.DisabledScope(active == 0))
+            using(new EditorGUI.DisabledScope(activeCount == 0))
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(ML.T("一鍵套用品質檔次"), EditorStyles.boldLabel);
@@ -180,19 +180,27 @@ namespace liltoon_MCR
                     status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", ML.T(MacaronCore.TierLabels[tier]), n);
                 }
             }
+
             GUILayout.Space(4f);
-            EditorGUILayout.BeginHorizontal();
-            loadFrom = (Material)EditorGUILayout.ObjectField(loadFrom, typeof(Material), false);
-            using(new EditorGUI.DisabledScope(active == 0 || loadFrom == null || !MacaronCore.IsMacaronMaterial(loadFrom)))
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if(GUILayout.Button(ML.T("套用這個材質的全部設定"), EditorStyles.miniButton, GUILayout.Width(170f))) ApplyAllFrom(loadFrom);
+                showCopyFrom = MacaronGUI.InsetFoldout(showCopyFrom, ML.T("從其他材質複製設定"));
+                if(showCopyFrom)
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    loadFrom = (Material)EditorGUILayout.ObjectField(loadFrom, typeof(Material), false);
+                    using(new EditorGUI.DisabledScope(activeCount == 0 || loadFrom == null || !MacaronCore.IsMacaronMaterial(loadFrom)))
+                    {
+                        if(GUILayout.Button(ML.T("套用這個材質的全部設定"), EditorStyles.miniButton, GUILayout.Width(170f))) ApplyAllFrom(loadFrom);
+                    }
+                    EditorGUILayout.EndHorizontal();
+                }
             }
-            EditorGUILayout.EndHorizontal();
             GUILayout.Space(4f);
 
             float oldLabel = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = Mathf.Min(180f, position.width * 0.38f);
-            using(new EditorGUI.DisabledScope(active == 0))
+            using(new EditorGUI.DisabledScope(activeCount == 0))
             {
                 foreach(MacaronSection section in MacaronCore.Sections) DrawSection(section);
             }
@@ -204,17 +212,18 @@ namespace liltoon_MCR
 
             EditorGUILayout.EndScrollView();
 
-            // Tools (fixed at the bottom)
+            // Tools (fixed at the bottom: safe maintenance left, destructive reset isolated right)
             GUILayout.Space(4f);
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.BeginHorizontal();
-            using(new EditorGUI.DisabledScope(active == 0))
+            using(new EditorGUI.DisabledScope(activeCount == 0))
             {
-                if(GUILayout.Button(ML.T("全部材質重置為預設值"), EditorStyles.miniButton)) ResetTargets();
                 using(new EditorGUI.DisabledScope(source != Source.Avatar || avatar == null))
                 {
                     if(GUILayout.Button(ML.T("重新偵測角色方向"), EditorStyles.miniButton)) RefreshAxis();
                 }
+                GUILayout.FlexibleSpace();
+                if(GUILayout.Button(ML.T("全部材質重置為預設值"), EditorStyles.miniButton)) ResetTargets();
             }
             EditorGUILayout.EndHorizontal();
             if(!string.IsNullOrEmpty(status)) EditorGUILayout.LabelField(status, EditorStyles.wordWrappedMiniLabel);
@@ -250,12 +259,12 @@ namespace liltoon_MCR
             if(!sectionOpen.TryGetValue(section.Id, out open)) open = false;     // sections start folded
 
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            open = EditorGUILayout.Foldout(open, section.DisplayTitle, true, EditorStyles.foldoutHeader);
+            GUIContent header = new GUIContent(section.DisplayTitle, section.Help != null ? ML.T(section.Help) : null);
+            open = EditorGUILayout.Foldout(open, header, true, EditorStyles.foldoutHeader);
             sectionOpen[section.Id] = open;
 
             if(open)
             {
-                if(drawingLil && section.Help != null) EditorGUILayout.LabelField(ML.T(section.Help), EditorStyles.wordWrappedMiniLabel);
                 if(section.EnableProp != null) DrawRow(new MacaronProp { Name = section.EnableProp, Label = "啟用", Kind = MacaronPropKind.Toggle });
 
                 bool hasAdvanced = false;
@@ -570,6 +579,7 @@ namespace liltoon_MCR
             {
                 // Method / Part Detail kind change: each material updates its related settings.
                 if(!isSwitch || !MacaronCore.SwitchPopup(m, prop.Name, switchValue)) MacaronCore.CopyProperty(work, m, prop.Name);
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             // A method or Part Detail kind change also updates related settings: show them.
@@ -629,7 +639,6 @@ namespace liltoon_MCR
             lilOpen = MacaronGUI.ParentFoldout(ML.T("lilToon 標準設定"), lilOpen);
             if(!lilOpen) return;
 
-            EditorGUILayout.LabelField(ML.T("統一調整 lilToon 本身的設定（光照、陰影、邊緣光、背光、輪廓線、色調）。不會改動 Macaron 的設定。"), EditorStyles.wordWrappedMiniLabel);
             EditorGUI.BeginChangeCheck();
             includePlainLil = EditorGUILayout.ToggleLeft(ML.F("也套用到未轉換的 lilToon 材質（{0} 個）", lilTargets.Count), includePlainLil);
             if(EditorGUI.EndChangeCheck())
@@ -678,6 +687,7 @@ namespace liltoon_MCR
                     if(MacaronCore.IsAvatarDataProp(name) || MacaronCore.IsPerMeshProp(name)) continue;
                     MacaronCore.CopyProperty(work, m, name);
                 }
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             if(source == Source.Avatar && avatar != null) MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
@@ -695,6 +705,7 @@ namespace liltoon_MCR
             foreach(Material m in mats)
             {
                 MacaronCore.ResetToDefaults(m, true);
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             AssetDatabase.SaveAssets();

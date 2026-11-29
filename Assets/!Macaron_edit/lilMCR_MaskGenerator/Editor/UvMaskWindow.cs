@@ -53,7 +53,7 @@ namespace LilMCR.MaskGenerator
         // Index of the lilMCR PCSS caster mask target (PCSS-only no-shadow casting mask; lilMCR PCSS materials only).
         const int PcssCasterTarget = 7;
 
-        [MenuItem("Macaron/Mask Generator マスク生成", false, 60)]
+        [MenuItem("Macaron/Mask Generator マスク生成", false, 40)]
         static void Open() { GetWindow<UvMaskWindow>(MaskText.T("UV 遮罩生成器")).minSize = new Vector2(600, 650); }
 
         // Called by the converter through reflection; the add-on remains optional.
@@ -103,27 +103,30 @@ namespace LilMCR.MaskGenerator
                 : target == SkinTarget ? MaskText.T("選中的 UV 面 → 黑色 → 排除部位細節")
                 : target == PcssCasterTarget ? MaskText.T("選中的 UV 面 → 黑色 → 不產生 PCSS 影子")
                 : MaskText.T("選中的 UV 面 → 黑色遮罩 → 不受效果影響"), EditorStyles.boldLabel);
-            EditorGUI.BeginChangeCheck();
-            source = (Renderer)EditorGUILayout.ObjectField(MaskText.T("模型 Renderer"), source, typeof(Renderer), true);
-            if(EditorGUI.EndChangeCheck()) { slot = 0; Load(); }
-            using(new EditorGUILayout.HorizontalScope())
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if(GUILayout.Button(MaskText.T("使用目前選取物件")))
-                {
-                    source = Selection.activeGameObject == null ? null : Selection.activeGameObject.GetComponent<Renderer>();
-                    slot = 0; Load();
-                }
-                if(GUILayout.Button(MaskText.T("重新讀取 UV"))) Load();
-                if(GUILayout.Button(MaskText.T("重設視野"))) { zoom = 1; pan = Vector2.zero; }
-            }
-            if(source != null)
-            {
-                var mats = source.sharedMaterials;
-                string[] labels = new string[mats.Length];
-                for(int i = 0; i < mats.Length; i++) labels[i] = i + ": " + (mats[i] == null ? MaskText.T("無材質") : mats[i].name);
                 EditorGUI.BeginChangeCheck();
-                slot = EditorGUILayout.Popup(MaskText.T("材質槽 / Submesh"), slot, labels);
-                if(EditorGUI.EndChangeCheck()) Load();
+                source = (Renderer)EditorGUILayout.ObjectField(MaskText.T("模型 Renderer"), source, typeof(Renderer), true);
+                if(EditorGUI.EndChangeCheck()) { slot = 0; Load(); }
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    if(GUILayout.Button(MaskText.T("使用目前選取物件")))
+                    {
+                        source = Selection.activeGameObject == null ? null : Selection.activeGameObject.GetComponent<Renderer>();
+                        slot = 0; Load();
+                    }
+                    if(GUILayout.Button(MaskText.T("重新讀取 UV"))) Load();
+                    if(GUILayout.Button(MaskText.T("重設視野"))) { zoom = 1; pan = Vector2.zero; }
+                }
+                if(source != null)
+                {
+                    var mats = source.sharedMaterials;
+                    string[] labels = new string[mats.Length];
+                    for(int i = 0; i < mats.Length; i++) labels[i] = i + ": " + (mats[i] == null ? MaskText.T("無材質") : mats[i].name);
+                    EditorGUI.BeginChangeCheck();
+                    slot = EditorGUILayout.Popup(MaskText.T("材質槽 / Submesh"), slot, labels);
+                    if(EditorGUI.EndChangeCheck()) Load();
+                }
             }
             if(!string.IsNullOrEmpty(error)) EditorGUILayout.HelpBox(MaskText.T(error), MessageType.Warning);
             using(new EditorGUILayout.HorizontalScope())
@@ -139,30 +142,36 @@ namespace LilMCR.MaskGenerator
                 using(new EditorGUI.DisabledScope(history.Count == 0))
                     if(GUILayout.Button(MaskText.T("復原"))) { selected = history.Last.Value; history.RemoveLast(); selectedCount = 0; foreach(bool v in selected) if(v) selectedCount++; exported = null; }
             }
-            brushSize = EditorGUILayout.Slider(MaskText.T("筆刷大小"), brushSize, MinBrush, MaxBrush);
-            EditorGUILayout.LabelField(MaskText.T("左鍵拖曳以圓形筆刷選取；Shift＋左鍵取消；[ / ] 調整筆刷大小；中鍵移動；滾輪縮放。重疊 UV 共用遮罩。"), EditorStyles.wordWrappedMiniLabel);
+            GUIContent brushLabel = new GUIContent(MaskText.T("筆刷大小"), MaskText.T("左鍵拖曳以圓形筆刷選取；Shift＋左鍵取消；[ / ] 調整筆刷大小；中鍵移動；滾輪縮放。重疊 UV 共用遮罩。"));
+            brushSize = EditorGUILayout.Slider(brushLabel, brushSize, MinBrush, MaxBrush);
             Rect canvas = GUILayoutUtility.GetRect(100, 100, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             DrawCanvas(canvas);
             int count = selectedCount;
-            EditorGUILayout.LabelField(string.Format(MaskText.T("已選 {0} / {1} 個三角面（橘色）"), count, selected == null ? 0 : selected.Length));
-            sizeIndex = EditorGUILayout.Popup(MaskText.T("輸出大小"), sizeIndex, new[] { "512", "1024", "2048", "4096" });
-            padding = EditorGUILayout.IntSlider(MaskText.T("黑色區域擴張（像素）"), padding, 0, 16);
-            target = EditorGUILayout.Popup(MaskText.T("套用目標"), target, Array.ConvertAll(Targets, MaskText.T));
-            // What black / white mean for the chosen target.
-            EditorGUILayout.LabelField(target == UzumoreTarget
-                ? MaskText.T("白色 = 有埋入效果（鏡頭穿入時推回）／黑色 = 排除（不推回，例如脖子、背後）。選中的面輸出為黑色，其餘為白色。")
-                : target == 3
-                    ? MaskText.T("白色 = 正常產生陰影／黑色 = 不產生陰影。選中的面輸出為黑色，其餘為白色。")
-                : target == PcssTarget
-                    ? MaskText.T("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（只影響 PCSS，不影響 AO 與 Contact Shadow）。選中的面輸出為黑色，其餘為白色。")
-                : target == SkinTarget
-                    ? MaskText.T("白色 = 有部位細節效果／黑色 = 排除（不套用細紋與高光）。選中的面輸出為黑色，其餘為白色。")
-                : target == PcssCasterTarget
-                    ? MaskText.T("白色 = 正常產生 PCSS 影子／黑色 = 不產生 PCSS 影子（只影響 PCSS 專用光源，不影響 AO、Contact Shadow 與其他光源）。選中的面輸出為黑色，其餘為白色。")
-                    : MaskText.T("白色 = 有效果／黑色 = 排除效果。選中的面輸出為黑色，其餘為白色。"), EditorStyles.wordWrappedMiniLabel);
-            using(new EditorGUI.DisabledScope(selected == null || material == null || !material.HasProperty(Properties[target])))
-                if(GUILayout.Button(MaskText.T("生成 PNG 並自動套用…"), GUILayout.Height(28))) Export();
-            EditorGUILayout.HelpBox(MaskText.T("生成成功後會自動套用至目前材質的指定遮罩，強度設為 1；AO 遮罩反轉設為關閉。共用此材質的物件都會受影響，材質修改可用 Unity Undo 復原。"), MessageType.Info);
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(string.Format(MaskText.T("已選 {0} / {1} 個三角面（橘色）"), count, selected == null ? 0 : selected.Length), EditorStyles.miniBoldLabel);
+                sizeIndex = EditorGUILayout.Popup(MaskText.T("輸出大小"), sizeIndex, new[] { "512", "1024", "2048", "4096" });
+                padding = EditorGUILayout.IntSlider(MaskText.T("黑色區域擴張（像素）"), padding, 0, 16);
+                string targetTip = target == UzumoreTarget
+                    ? MaskText.T("白色 = 有埋入效果（鏡頭穿入時推回）／黑色 = 排除（不推回，例如脖子、背後）。選中的面輸出為黑色，其餘為白色。")
+                    : target == 3
+                        ? MaskText.T("白色 = 正常產生陰影／黑色 = 不產生陰影。選中的面輸出為黑色，其餘為白色。")
+                    : target == PcssTarget
+                        ? MaskText.T("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（只影響 PCSS，不影響 AO 與 Contact Shadow）。選中的面輸出為黑色，其餘為白色。")
+                    : target == SkinTarget
+                        ? MaskText.T("白色 = 有部位細節效果／黑色 = 排除（不套用細紋與高光）。選中的面輸出為黑色，其餘為白色。")
+                    : target == PcssCasterTarget
+                        ? MaskText.T("白色 = 正常產生 PCSS 影子／黑色 = 不產生 PCSS 影子（只影響 PCSS 專用光源，不影響 AO、Contact Shadow 與其他光源）。選中的面輸出為黑色，其餘為白色。")
+                        : MaskText.T("白色 = 有效果／黑色 = 排除效果。選中的面輸出為黑色，其餘為白色。");
+                GUIContent[] targetOptions = Array.ConvertAll(Targets, t => new GUIContent(MaskText.T(t)));
+                target = EditorGUILayout.Popup(new GUIContent(MaskText.T("套用目標"), targetTip), target, targetOptions);
+                GUILayout.Space(2f);
+                GUIContent exportBtn = new GUIContent(
+                    MaskText.T("生成 PNG 並自動套用…"),
+                    MaskText.T("生成成功後會自動套用至目前材質的指定遮罩，強度設為 1；AO 遮罩反轉設為關閉。共用此材質的物件都會受影響，材質修改可用 Unity Undo 復原。"));
+                using(new EditorGUI.DisabledScope(selected == null || material == null || !material.HasProperty(Properties[target])))
+                    if(GUILayout.Button(exportBtn, GUILayout.Height(30))) Export();
+            }
             if(material != null && !material.HasProperty(Properties[target]))
                 EditorGUILayout.HelpBox(MaskText.T(target == PcssTarget || target == PcssCasterTarget
                     ? "PCSS 遮罩只適用於 lilMCR PCSS 材質（Macaron/PCSS）。請先用 lilMCR PCSS Setup 轉換材質。"
@@ -559,6 +568,7 @@ namespace LilMCR.MaskGenerator
             Undo.RecordObject(material, "Apply lilMCR UV mask");
             string prop = Properties[target];
             material.SetTexture(prop, exported);
+            if(prop.StartsWith("_MCR_")) material.EnableKeyword("_MCR_MASKS_ON");
             if(material.HasProperty(prop + "Amount")) material.SetFloat(prop + "Amount", 1);
             if(target == 0 || target == 3) { material.SetTextureScale(prop, Vector2.one); material.SetTextureOffset(prop, Vector2.zero); }
             if(target == 1 && material.HasProperty("_MCR_OccMaskFlip")) material.SetFloat("_MCR_OccMaskFlip", 0);

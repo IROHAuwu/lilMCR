@@ -50,6 +50,7 @@ namespace lilToon
             {
                 if(MacaronCore.SyncCapturePass(m)) EditorUtility.SetDirty(m);
                 if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
+                if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
             }
 
             if(!SectionFoldout("main", "Macaron", true, true)) return;
@@ -66,6 +67,10 @@ namespace lilToon
             finally
             {
                 EditorGUIUtility.labelWidth = labelWidth;
+                foreach(Material m in Targets())
+                {
+                    if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                }
             }
         }
 
@@ -141,12 +146,13 @@ namespace lilToon
             MaterialProperty enable = Find(section.EnableProp);
             bool disabled = enable != null && !enable.hasMixedValue && enable.floatValue <= 0.5f;
 
+            GUIContent titleContent = new GUIContent(title, section.Help != null ? ML.T(section.Help) : null);
             using(new EditorGUILayout.VerticalScope(boxOuter))
             {
                 using(new EditorGUILayout.HorizontalScope())
                 {
-                    if(enable != null) ToggleProperty(enable, on => EditorGUILayout.ToggleLeft(title, on, customToggleFont));
-                    else EditorGUILayout.LabelField(title, customToggleFont);
+                    if(enable != null) ToggleProperty(enable, on => EditorGUILayout.ToggleLeft(titleContent, on, customToggleFont));
+                    else EditorGUILayout.LabelField(titleContent, customToggleFont);
 
                     GUIContent reset = new GUIContent(ML.T("重置"), ML.T("把這個區塊恢復成預設值"));
                     if(GUILayout.Button(reset, EditorStyles.miniButton, GUILayout.Width(64f))) ResetSection(section);
@@ -155,8 +161,6 @@ namespace lilToon
                 using(new EditorGUILayout.VerticalScope(boxInner))
                 using(new EditorGUI.DisabledScope(disabled))
                 {
-                    if(section.Help != null) EditorGUILayout.LabelField(ML.T(section.Help), EditorStyles.wordWrappedMiniLabel);
-
                     bool hasAdvanced = false;
                     foreach(MacaronProp prop in section.Props)
                     {
@@ -262,14 +266,12 @@ namespace lilToon
         private void DrawDirection(MaterialProperty p, MacaronProp prop)
         {
             int space = Mathf.RoundToInt(ValueOf(prop.SpaceProp ?? MacaronCore.PropShadowSpace));
-            EditorGUILayout.LabelField(new GUIContent(ML.T("光源方向"), ML.T("點擊或拖曳圓盤設定光從哪裡照過來，影子會落在相反方向。")));
+            string tip = ML.T("點擊或拖曳圓盤設定光從哪裡照過來，影子會落在相反方向。");
+            if(space == 0) tip += "\n" + ML.T("角色的正面方向由轉換工具自動寫入。改變了角色或骨架的方向時，請從右上角選單執行「重新偵測角色方向」。");
+            EditorGUILayout.LabelField(new GUIContent(ML.T("光源方向"), tip));
             Vector3 dir = p.vectorValue;
             Vector3 reset = MacaronCore.DefaultDirectionFor(activeMaterial, space);
             if(MacaronGUI.DirectionPad(ref dir, space, p.hasMixedValue, reset)) p.vectorValue = new Vector4(dir.x, dir.y, dir.z, 0f);
-            if(space == 0)
-            {
-                EditorGUILayout.LabelField(ML.T("角色的正面方向由轉換工具自動寫入。改變了角色或骨架的方向時，請從右上角選單執行「重新偵測角色方向」。"), EditorStyles.wordWrappedMiniLabel);
-            }
         }
 
         //------------------------------------------------------------------------------------------
@@ -292,6 +294,7 @@ namespace lilToon
             foreach(Material m in targets)
             {
                 edit(m);
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
         }
@@ -339,18 +342,22 @@ namespace lilToon
         private GenericMenu BuildMenu()
         {
             GenericMenu menu = new GenericMenu();
-            menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, false)));
-            menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, true)));
-            menu.AddSeparator(string.Empty);
+            // Everyday actions first
             menu.AddItem(new GUIContent(ML.T("複製設定")), false, CopySettings);
             GUIContent paste = new GUIContent(ML.T("貼上設定"));
             if(copiedSettings != null) menu.AddItem(paste, false, PasteSettings);
             else menu.AddDisabledItem(paste);
             menu.AddSeparator(string.Empty);
-            menu.AddItem(new GUIContent(ML.T("重新偵測角色方向（從場景）")), false, DetectAvatarAxis);
+            // Workflow & maintenance tools
             menu.AddItem(new GUIContent(ML.T("開啟批次設定視窗")), false, MacaronBatchEditor.Open);
+            menu.AddItem(new GUIContent(ML.T("重新偵測角色方向（從場景）")), false, DetectAvatarAxis);
             menu.AddSeparator(string.Empty);
+            // Preferences
             ML.AddLanguageMenu(menu, "Language/");
+            menu.AddSeparator(string.Empty);
+            // Resets last, away from the everyday actions
+            menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, false)));
+            menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, true)));
             return menu;
         }
 

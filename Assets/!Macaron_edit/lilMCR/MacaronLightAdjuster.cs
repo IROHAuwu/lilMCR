@@ -80,15 +80,17 @@ namespace liltoon_MCR
             SetMember(parameters, "parameters", list, true); Dirty(parameters);
             Dirty(GetOrAdd(root, MAType("ModularAvatarMenuInstaller")));
             var item = GetOrAdd(root, MAType("ModularAvatarMenuItem"));
-            SetSubMenu(item, ML.T("世界落影")); Dirty(item);
+            SetSubMenu(item, ML.T("世界落影"), LoadMenuIcon("MCR_Icon_WorldShadowRoot")); Dirty(item);
             var toggle = GetOrAdd(CreateChild(root.transform, ML.T("開關")), MAType("ModularAvatarMenuItem"));
             SetMember(toggle, "Control", new VRCExpressionsMenu.Control {
-                name = ML.T("開關"), type = VRCExpressionsMenu.Control.ControlType.Toggle,
+                name = ML.T("開關"), icon = LoadMenuIcon("MCR_Icon_ShadowToggle"),
+                type = VRCExpressionsMenu.Control.ControlType.Toggle,
                 parameter = new VRCExpressionsMenu.Control.Parameter { name = parameter }, value = 1,
                 subParameters = new VRCExpressionsMenu.Control.Parameter[0], labels = new VRCExpressionsMenu.Control.Label[0]
             }, true);
             Dirty(toggle);
             string[] names = {ML.T("強度"), ML.T("柔度"), ML.T("方向（360°）"), ML.T("長短與傾角"), ML.T("固定方向")};
+            string[] icons = {"MCR_Icon_ShadowStrength", "MCR_Icon_ShadowSoftness", "MCR_Icon_ShadowYaw", "MCR_Icon_ShadowPitch", "MCR_Icon_ShadowFreeze"};
             string[] props = {"_Strength", "_Softness"};
             var projection = MacaronWorldShadow.FindProjection(root.transform).GetComponent<Renderer>();
             var aim = root.transform.Find("Heading/Direction");
@@ -141,7 +143,8 @@ namespace liltoon_MCR
                 SetField(setting,"defaultValue",value,true); SetField(setting,"hasExplicitDefaultValue",true,false); SetField(setting,"saved",true,false); list.Add(setting);
                 var radial=GetOrAdd(CreateChild(root.transform,names[i]),MAType("ModularAvatarMenuItem"));
                 SetMember(radial,"Control",new VRCExpressionsMenu.Control {
-                    name=names[i], type=i == 4 ? VRCExpressionsMenu.Control.ControlType.Toggle : VRCExpressionsMenu.Control.ControlType.RadialPuppet,
+                    name=names[i], icon=LoadMenuIcon(icons[i]),
+                    type=i == 4 ? VRCExpressionsMenu.Control.ControlType.Toggle : VRCExpressionsMenu.Control.ControlType.RadialPuppet,
                     parameter=new VRCExpressionsMenu.Control.Parameter {name=i == 4 ? key : ""}, value=1,
                     subParameters=i == 4 ? new VRCExpressionsMenu.Control.Parameter[0] : new[] { new VRCExpressionsMenu.Control.Parameter { name=key } },
                     labels=new VRCExpressionsMenu.Control.Label[0]
@@ -212,6 +215,7 @@ namespace liltoon_MCR
             public bool Direction;    // in the "light direction" sub menu
             public bool Toggle;       // on / off menu toggle (parameter 0 / 1) instead of a radial puppet
             public bool OffByDefault; // item not selected in the Converter until the user turns it on
+            public string Icon;       // texture filename (without .png) in lilMCR/Icons/
         }
 
         private static readonly Control[] Controls =
@@ -219,29 +223,29 @@ namespace liltoon_MCR
             // Lightweight switch: off skips every lilMCR rendering feature (occlusion, contact shadow and any later feature).
             // The light adjustments below are cheap and stay active.
             new Control { Label = "lilMCR 總開關", Parameter = "Macaron/Active", Property = "_MCR_AdjActive", Default = 1f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Toggle = true },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Toggle = true, Icon = "MCR_Icon_MasterSwitch" },
             // Local Only from the menu (mcr_local_only.hlsl): on = lilMCR only on the wearer's own client. A synced Bool,
             // so other players' clients know it. Off in game by default, and the item itself is not added unless chosen.
             new Control { Label = "僅自己可見", Parameter = "Macaron/LocalOnly", Property = "_MCR_AdjLocalOnly", Default = 0f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Toggle = true, OffByDefault = true },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Toggle = true, OffByDefault = true, Icon = "MCR_Icon_LocalOnly" },
             new Control { Label = "亮度", Parameter = "Macaron/Brightness", Property = "_MCR_AdjBrightness", Default = 0.5f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(0.5f, 1f), new Vector2(1f, 5f) } },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(0.5f, 1f), new Vector2(1f, 5f) }, Icon = "MCR_Icon_Brightness" },
             new Control { Label = "固定亮度", Parameter = "Macaron/FixedBrightness", Property = "_MCR_AdjFixedBrightness", Default = 0f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) } },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Icon = "MCR_Icon_FixedBrightness" },
             new Control { Label = "光源顏色影響", Parameter = "Macaron/LightColorInfluence", Property = "_MCR_AdjLightColorInfluence", Default = 1f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) } },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Icon = "MCR_Icon_LightColor" },
             new Control { Label = "色溫", Parameter = "Macaron/ColorTemperature", Property = "_MCR_AdjTemperature", Default = 0.5f,
-                          Keys = new[] { new Vector2(0f, -1f), new Vector2(1f, 1f) } },
+                          Keys = new[] { new Vector2(0f, -1f), new Vector2(1f, 1f) }, Icon = "MCR_Icon_Temperature" },
             new Control { Label = "彩度", Parameter = "Macaron/Saturation", Property = "_MCR_AdjSaturation", Default = 0.5f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(0.5f, 1f), new Vector2(1f, 2f) } },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(0.5f, 1f), new Vector2(1f, 2f) }, Icon = "MCR_Icon_Saturation" },
             // Direction defaults match the shader (strength 0 = off, pitch 45°), so the avatar looks the same with or
             // without the menu until the user changes it.
             new Control { Label = "固定方向強度", Parameter = "Macaron/LightFix", Property = "_MCR_AdjLightStrength", Default = 0f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Direction = true },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Direction = true, Icon = "MCR_Icon_LightFix" },
             new Control { Label = "左右", Parameter = "Macaron/LightYaw", Property = "_MCR_AdjLightYaw", Default = 0.5f,
-                          Keys = new[] { new Vector2(0f, -180f), new Vector2(1f, 180f) }, Direction = true },
+                          Keys = new[] { new Vector2(0f, -180f), new Vector2(1f, 180f) }, Direction = true, Icon = "MCR_Icon_Yaw" },
             new Control { Label = "上下", Parameter = "Macaron/LightPitch", Property = "_MCR_AdjLightPitch", Default = 0.75f,
-                          Keys = new[] { new Vector2(0f, -90f), new Vector2(1f, 90f) }, Direction = true },
+                          Keys = new[] { new Vector2(0f, -90f), new Vector2(1f, 90f) }, Direction = true, Icon = "MCR_Icon_Pitch" },
         };
 
         //------------------------------------------------------------------------------------------
@@ -251,6 +255,32 @@ namespace liltoon_MCR
 
         private const string MANamespace = "nadena.dev.modular_avatar.core.";
         private static readonly Dictionary<string, Type> typeCache = new Dictionary<string, Type>();
+#if VRC_SDK_VRCSDK3
+        private static readonly Dictionary<string, Texture2D> iconCache = new Dictionary<string, Texture2D>();
+
+        private static Texture2D LoadMenuIcon(string name)
+        {
+            if(string.IsNullOrEmpty(name)) return null;
+            Texture2D tex;
+            if(iconCache.TryGetValue(name, out tex) && tex != null) return tex;
+            tex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/!Macaron_edit/lilMCR/Icons/" + name + ".png");
+            if(tex == null)
+            {
+                string file = name + ".png";
+                foreach(string guid in AssetDatabase.FindAssets(name + " t:Texture2D"))
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(guid);
+                    if(path.EndsWith("/" + file, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                        if(tex != null) break;
+                    }
+                }
+            }
+            if(tex != null) iconCache[name] = tex;
+            return tex;
+        }
+#endif
 
         private static Type FindType(string fullName)
         {
@@ -350,7 +380,7 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Menu
 
-        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Add or Update 追加・更新 (Selected Avatar)", false, 70)]
+        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Add or Update 追加・更新 (Selected Avatar)", false, 20)]
         private static void MenuAdd()
         {
             GameObject avatar = SelectedAvatar();
@@ -366,7 +396,7 @@ namespace liltoon_MCR
             return SelectedAvatar() != null;
         }
 
-        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Remove 削除 (Selected Avatar)", false, 71)]
+        [MenuItem(MacaronCore.MenuRoot + "Light Adjuster 光調整/Remove 削除 (Selected Avatar)", false, 21)]
         private static void MenuRemove()
         {
             GameObject avatar = SelectedAvatar();
@@ -517,7 +547,7 @@ namespace liltoon_MCR
             Dirty(GetOrAdd(go, tInstaller));
             Component root = GetOrAdd(go, tItem);
             Undo.RecordObject(root, "Macaron Light Adjuster");
-            SetSubMenu(root, RootLabel);
+            SetSubMenu(root, RootLabel, LoadMenuIcon("MCR_Icon_LightRoot"));
             Dirty(root);
 
             GameObject dirMenu = null;
@@ -530,17 +560,19 @@ namespace liltoon_MCR
                     {
                         dirMenu = CreateChild(go.transform, ML.T("光源方向"));
                         Component dm = dirMenu.AddComponent(tItem);
-                        SetSubMenu(dm, ML.T("光源方向"));
+                        SetSubMenu(dm, ML.T("光源方向"), LoadMenuIcon("MCR_Icon_DirectionSub"));
                         Dirty(dm);
                     }
                     parent = dirMenu.transform;
                 }
                 GameObject item = CreateChild(parent, ML.T(c.Label));
                 Component mi = item.AddComponent(tItem);
+                Texture2D icon = LoadMenuIcon(c.Icon);
                 VRCExpressionsMenu.Control control = c.Toggle
                     ? new VRCExpressionsMenu.Control
                     {
                         name = ML.T(c.Label),
+                        icon = icon,
                         type = VRCExpressionsMenu.Control.ControlType.Toggle,
                         parameter = new VRCExpressionsMenu.Control.Parameter { name = c.Parameter },
                         subParameters = new VRCExpressionsMenu.Control.Parameter[0],
@@ -550,6 +582,7 @@ namespace liltoon_MCR
                     : new VRCExpressionsMenu.Control
                     {
                         name = ML.T(c.Label),
+                        icon = icon,
                         type = VRCExpressionsMenu.Control.ControlType.RadialPuppet,
                         parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
                         subParameters = new[] { new VRCExpressionsMenu.Control.Parameter { name = c.Parameter } },
@@ -593,11 +626,12 @@ namespace liltoon_MCR
             if(PrefabUtility.IsPartOfPrefabInstance(c)) PrefabUtility.RecordPrefabInstancePropertyModifications(c);
         }
 
-        private static void SetSubMenu(Component mi, string label)
+        private static void SetSubMenu(Component mi, string label, Texture2D icon = null)
         {
             SetMember(mi, "Control", new VRCExpressionsMenu.Control
             {
                 name = label,
+                icon = icon,
                 type = VRCExpressionsMenu.Control.ControlType.SubMenu,
                 parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
                 subParameters = new VRCExpressionsMenu.Control.Parameter[0],

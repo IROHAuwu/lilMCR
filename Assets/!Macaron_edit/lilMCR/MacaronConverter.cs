@@ -41,7 +41,9 @@ namespace liltoon_MCR
         // again after adding clothes does not ask for them again.
         [SerializeField] private List<Material> excluded = new List<Material>();
         private bool excludedLoaded;
-        private bool showExcluded = true;
+        private bool showExcluded;
+        private bool showMask;
+        private bool showRestore;
         private string excludeMessage;
         private const string ConfigExcluded = "Macaron.Converter.Excluded";
         // The avatar the list was made for: putting another avatar in empties the list.
@@ -159,103 +161,132 @@ namespace liltoon_MCR
 
             // 1. Avatar
             MacaronGUI.Step(1, ML.T("選擇角色"));
-            EditorGUI.BeginChangeCheck();
-            avatar = (GameObject)EditorGUILayout.ObjectField(avatar, typeof(GameObject), true, GUILayout.Height(20f));
-            if(EditorGUI.EndChangeCheck())
+            bool isPrefab = false;
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                planDirty = true;
-                resultMessage = null;
-            }
+                EditorGUI.BeginChangeCheck();
+                avatar = (GameObject)EditorGUILayout.ObjectField(avatar, typeof(GameObject), true, GUILayout.Height(20f));
+                if(EditorGUI.EndChangeCheck())
+                {
+                    planDirty = true;
+                    resultMessage = null;
+                }
 
-            if(avatar != null && EditorUtility.IsPersistent(avatar))
+                if(avatar != null && EditorUtility.IsPersistent(avatar))
+                {
+                    EditorGUILayout.HelpBox(ML.T("請放入場景（Hierarchy）中的角色，而不是 Project 裡的 Prefab。"), MessageType.Error);
+                    isPrefab = true;
+                }
+                else if(avatar == null)
+                {
+                    EditorGUILayout.LabelField(ML.T("從 Hierarchy 拖曳角色到上方欄位。"), EditorStyles.wordWrappedMiniLabel);
+                }
+                else
+                {
+                    if(planDirty) BuildPlan();
+                    DrawPlanSummary();
+                    DrawExcluded();
+                }
+            }
+            if(isPrefab)
             {
-                EditorGUILayout.HelpBox(ML.T("請放入場景（Hierarchy）中的角色，而不是 Project 裡的 Prefab。"), MessageType.Error);
                 EditorGUILayout.EndScrollView();
                 return;
             }
 
-            if(avatar == null)
-            {
-                EditorGUILayout.LabelField(ML.T("從 Hierarchy 拖曳角色到上方欄位。"), EditorStyles.wordWrappedMiniLabel);
-            }
-            else
-            {
-                if(planDirty) BuildPlan();
-                DrawPlanSummary();
-                DrawExcluded();
-            }
-
-            GUILayout.Space(12f);
+            GUILayout.Space(8f);
 
             // 2. Shadow direction
-            MacaronGUI.Step(2, ML.T("影子方向"));
-            space = GUILayout.Toolbar(space, ML.TA(MacaronCore.SpaceLabels));
-            EditorGUILayout.LabelField(ML.T(MacaronCore.SpaceHelp[space]), EditorStyles.wordWrappedMiniLabel);
-            GUILayout.Space(4f);
-            MacaronGUI.DirectionPad(ref direction, space, false);
-
-            GUILayout.Space(14f);
-
-            // 3. Convert
-            MacaronGUI.Step(3, ML.T("轉換"));
-            EditorGUILayout.LabelField(ML.T("轉換時統一最低亮度 0.06、最高亮度 1；Fur 材質關閉 AO 與接觸陰影。"), EditorStyles.wordWrappedMiniLabel);
-            // Quality tier written to every converted / reset material.
-            EditorGUILayout.LabelField(ML.T("品質檔次"), EditorStyles.boldLabel);
-            int tier = Mathf.Clamp(EditorPrefs.GetInt(PrefTier, MacaronCore.TierStandard), 0, MacaronCore.TierMax);
-            int picked = MacaronGUI.TierButtons(tier);
-            if(picked >= 0) EditorPrefs.SetInt(PrefTier, picked);
-            GUILayout.Space(4f);
-            int work = CountWork();
-            using(new EditorGUI.DisabledScope(avatar == null || work == 0))
+            MacaronGUI.Step(2, ML.T("影子方向"), ML.T(MacaronCore.SpaceHelp[space]));
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if(MacaronGUI.BigButton(work > 0 ? ML.F("開始轉換（{0} 個材質）", work) : ML.T("開始轉換"), 36f))
+                GUIContent[] spaceBtns = new GUIContent[MacaronCore.SpaceLabels.Length];
+                for(int i = 0; i < MacaronCore.SpaceLabels.Length; i++)
                 {
-                    Run();
+                    spaceBtns[i] = new GUIContent(ML.T(MacaronCore.SpaceLabels[i]), ML.T(MacaronCore.SpaceHelp[i]));
                 }
+                space = GUILayout.Toolbar(space, spaceBtns);
+                GUILayout.Space(4f);
+                MacaronGUI.DirectionPad(ref direction, space, false);
             }
-            EditorGUILayout.LabelField(ML.F("轉換後的材質存放在 {0}/<角色名稱>，原本的材質不會被修改。可用 Ctrl+Z 復原。", MacaronCore.ConvertedFolder), EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField(ML.T("同時會在角色底下建立 MCR_DepthSource（讓 Unity 產生深度貼圖用的光源，已經有就不會重複建立）。"), EditorStyles.wordWrappedMiniLabel);
-            using(new EditorGUI.DisabledScope(!MacaronLightAdjuster.Available))
-            {
-                bool add = EditorPrefs.GetBool(PrefAddAdjuster, true);
-                bool now = EditorGUILayout.ToggleLeft(ML.T("加入光照調節器（Modular Avatar 選單）"), add && MacaronLightAdjuster.Available);
-                if(MacaronLightAdjuster.Available && now != add) EditorPrefs.SetBool(PrefAddAdjuster, now);
-                if(now && MacaronLightAdjuster.Available)
-                {
-                    EditorGUI.indentLevel++;
-                    for(int i = 0; i < MacaronLightAdjuster.ItemCount; i++)
-                    {
-                        bool on = MacaronLightAdjuster.ItemEnabled(i);
-                        bool next = EditorGUILayout.ToggleLeft(MacaronLightAdjuster.ItemLabel(i), on);
-                        if(next != on) MacaronLightAdjuster.SetItemEnabled(i, next);
-                    }
-                    EditorGUI.indentLevel--;
-                    if(!MacaronLightAdjuster.AnyItemEnabled)
-                    {
-                        EditorGUILayout.LabelField(ML.T("沒有選擇任何光照項目：只加入埋入用的圖層（自己的視角不推回），不加入選單。"), EditorStyles.wordWrappedMiniLabel);
-                    }
-                }
-            }
-            if(!MacaronLightAdjuster.Available)
-            {
-                EditorGUILayout.LabelField(ML.T("需要 Modular Avatar 才能使用光照調節器。"), EditorStyles.wordWrappedMiniLabel);
-            }
-            // Uzumore (MacaronUzumore.cs): on by default, switched in Batch Settings.
-            EditorGUILayout.LabelField(ML.T("埋入（鏡頭穿入）預設開啟，自己的視角預設不推回（需要光照調節器）。推回範圍依角色身高、圖層間距依網格自動設定。可在批次設定中開關。"), EditorStyles.wordWrappedMiniLabel);
 
-            if(!string.IsNullOrEmpty(resultMessage))
+            GUILayout.Space(8f);
+
+            // 3. Quality, options and Convert (every input above the Convert button)
+            MacaronGUI.Step(3, ML.T("品質與轉換"));
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
+                // Quality tier written to every converted / reset material.
+                EditorGUILayout.LabelField(ML.T("品質檔次"), EditorStyles.boldLabel);
+                int tier = Mathf.Clamp(EditorPrefs.GetInt(PrefTier, MacaronCore.TierStandard), 0, MacaronCore.TierMax);
+                int picked = MacaronGUI.TierButtons(tier);
+                if(picked >= 0) EditorPrefs.SetInt(PrefTier, picked);
+
                 GUILayout.Space(6f);
-                EditorGUILayout.HelpBox(resultMessage, resultType);
-                if(GUILayout.Button(ML.T("開啟批次設定（一次調整全部材質）")))
+                using(new EditorGUI.DisabledScope(!MacaronLightAdjuster.Available))
                 {
-                    MacaronBatchEditor.OpenFor(avatar);
+                    bool add = EditorPrefs.GetBool(PrefAddAdjuster, true);
+                    string adjTip = ML.T("埋入（鏡頭穿入）預設開啟，自己的視角預設不推回（需要光照調節器）。推回範圍依角色身高、圖層間距依網格自動設定。可在批次設定中開關。");
+                    bool now = EditorGUILayout.ToggleLeft(new GUIContent(ML.T("加入光照調節器（Modular Avatar 選單）"), adjTip), add && MacaronLightAdjuster.Available);
+                    if(MacaronLightAdjuster.Available && now != add) EditorPrefs.SetBool(PrefAddAdjuster, now);
+                    if(now && MacaronLightAdjuster.Available)
+                    {
+                        EditorGUI.indentLevel++;
+                        for(int i = 0; i < MacaronLightAdjuster.ItemCount; i++)
+                        {
+                            bool on = MacaronLightAdjuster.ItemEnabled(i);
+                            bool next = EditorGUILayout.ToggleLeft(MacaronLightAdjuster.ItemLabel(i), on);
+                            if(next != on) MacaronLightAdjuster.SetItemEnabled(i, next);
+                        }
+                        EditorGUI.indentLevel--;
+                        if(!MacaronLightAdjuster.AnyItemEnabled)
+                        {
+                            EditorGUILayout.LabelField(ML.T("沒有選擇任何光照項目：只加入埋入用的圖層（自己的視角不推回），不加入選單。"), EditorStyles.wordWrappedMiniLabel);
+                        }
+                    }
+                }
+                if(!MacaronLightAdjuster.Available)
+                {
+                    EditorGUILayout.LabelField(ML.T("需要 Modular Avatar 才能使用光照調節器。"), EditorStyles.wordWrappedMiniLabel);
+                }
+
+                GUILayout.Space(8f);
+                int work = CountWork();
+                string convertTip = ML.F("轉換後的材質存放在 {0}/<角色名稱>，原本的材質不會被修改。可用 Ctrl+Z 復原。", MacaronCore.ConvertedFolder)
+                    + "\n" + ML.T("同時會在角色底下建立 MCR_DepthSource（讓 Unity 產生深度貼圖用的光源，已經有就不會重複建立）。")
+                    + "\n" + ML.T("轉換時統一最低亮度 0.06、最高亮度 1；Fur 材質關閉 AO 與接觸陰影。");
+                using(new EditorGUI.DisabledScope(avatar == null || work == 0))
+                {
+                    string ctaLabel = work > 0 ? ML.F("開始轉換（{0} 個材質）", work) : ML.T("開始轉換");
+                    if(MacaronGUI.BigButton(new GUIContent(ctaLabel, convertTip), 38f))
+                    {
+                        Run();
+                    }
+                }
+
+                if(!string.IsNullOrEmpty(resultMessage))
+                {
+                    GUILayout.Space(6f);
+                    EditorGUILayout.HelpBox(resultMessage, resultType);
+                    if(GUILayout.Button(ML.T("開啟批次設定（一次調整全部材質）"), GUILayout.Height(26f)))
+                    {
+                        MacaronBatchEditor.OpenFor(avatar);
+                    }
                 }
             }
 
-            GUILayout.Space(14f);
-            MacaronGUI.Step(4, ML.T("遮罩生成器（選用）"));
-            MacaronMaskLauncher.Draw(avatar);
+            // Optional tools and Restore (folded by default)
+            GUILayout.Space(8f);
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                showMask = MacaronGUI.InsetFoldout(showMask, ML.T("遮罩生成器（選用）"));
+                if(showMask)
+                {
+                    GUILayout.Space(2f);
+                    MacaronMaskLauncher.Draw(avatar);
+                }
+            }
+
             if(avatar != null) DrawRestore();
 
             EditorGUILayout.EndScrollView();
@@ -263,23 +294,31 @@ namespace liltoon_MCR
 
         private void DrawRestore()
         {
-            GUILayout.Space(14f);
-            EditorGUILayout.LabelField(ML.T("額外操作（選用）"), EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(ML.T("還原"), EditorStyles.miniBoldLabel);
-            using(new EditorGUI.DisabledScope(restoreMap.Count == 0))
+            GUILayout.Space(4f);
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if(GUILayout.Button(restoreMap.Count > 0 ? ML.F("換回原本的材質（{0} 個）", restoreMap.Count) : ML.T("換回原本的材質"), GUILayout.Height(24f)))
+                showRestore = MacaronGUI.InsetFoldout(showRestore, ML.T("還原原本的材質"));
+                if(!showRestore) return;
+
+                GUILayout.Space(2f);
+                bool cleanup = EditorPrefs.GetBool(PrefRestoreCleanup, true);
+                bool nextCleanup = EditorGUILayout.ToggleLeft(ML.T("同時移除 MCR_DepthSource、光照調節器和世界落影"), cleanup);
+                if(nextCleanup != cleanup) EditorPrefs.SetBool(PrefRestoreCleanup, nextCleanup);
+
+                GUILayout.Space(2f);
+                using(new EditorGUI.DisabledScope(restoreMap.Count == 0))
                 {
-                    Restore();
+                    string label = restoreMap.Count > 0 ? ML.F("換回原本的材質（{0} 個）", restoreMap.Count) : ML.T("換回原本的材質");
+                    GUIContent btn = new GUIContent(label, ML.T("只會換回角色上的材質，轉換產生的材質檔不會刪除。可用 Ctrl+Z 復原。"));
+                    if(GUILayout.Button(btn, GUILayout.Height(24f)))
+                    {
+                        Restore();
+                    }
                 }
-            }
-            bool cleanup = EditorPrefs.GetBool(PrefRestoreCleanup, true);
-            bool nextCleanup = EditorGUILayout.ToggleLeft(ML.T("同時移除 MCR_DepthSource、光照調節器和世界落影"), cleanup);
-            if(nextCleanup != cleanup) EditorPrefs.SetBool(PrefRestoreCleanup, nextCleanup);
-            EditorGUILayout.LabelField(ML.T("只會換回角色上的材質，轉換產生的材質檔不會刪除。可用 Ctrl+Z 復原。"), EditorStyles.wordWrappedMiniLabel);
-            if(restoreMissing > 0)
-            {
-                EditorGUILayout.LabelField(ML.F("有 {0} 個 Macaron 材質找不到原本的材質（原本的材質已被刪除或改名，或本來就是 Macaron 材質），會保持不變。", restoreMissing), EditorStyles.wordWrappedMiniLabel);
+                if(restoreMissing > 0)
+                {
+                    EditorGUILayout.HelpBox(ML.F("有 {0} 個 Macaron 材質找不到原本的材質（原本的材質已被刪除或改名，或本來就是 Macaron 材質），會保持不變。", restoreMissing), MessageType.Warning);
+                }
             }
         }
 
@@ -307,18 +346,15 @@ namespace liltoon_MCR
             GUILayout.Space(4f);
             EditorGUILayout.BeginHorizontal();
             MacaronGUI.Chip(ML.F("轉換 {0}", convert), MacaronGUI.Mint, 84f);
-            MacaronGUI.Chip(ML.F("重置 {0}", reset), MacaronGUI.Lemon, 84f);
+            MacaronGUI.Chip(ML.F("重置 {0}", reset), MacaronGUI.Lemon, 84f,
+                reset > 0 ? ML.T("「重置」= 已經是 Macaron 的材質，設定會恢復成預設值並套用下面的影子方向（遮罩貼圖會保留）。") : null);
             MacaronGUI.Chip(ML.F("不支援 {0}", skip), MacaronGUI.Neutral, 96f);
             if(exclude > 0) MacaronGUI.Chip(ML.F("除外 {0}", exclude), MacaronGUI.Neutral, 84f);
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
 
-            if(reset > 0)
-            {
-                EditorGUILayout.LabelField(ML.T("「重置」= 已經是 Macaron 的材質，設定會恢復成預設值並套用下面的影子方向（遮罩貼圖會保留）。"), EditorStyles.wordWrappedMiniLabel);
-            }
-
-            showList = EditorGUILayout.Foldout(showList, ML.F("材質清單（{0}）", plan.Count), true);
+            GUILayout.Space(2f);
+            showList = MacaronGUI.InsetFoldout(showList, ML.F("材質清單（{0}）", plan.Count));
             if(!showList) return;
 
             Material toggle = null;
@@ -488,15 +524,15 @@ namespace liltoon_MCR
         {
             LoadExcluded();
             excluded.RemoveAll(m => m == null);
-            GUILayout.Space(6f);
-            showExcluded = EditorGUILayout.Foldout(showExcluded, ML.F("除外的材質（{0}）", excluded.Count), true);
+            showExcluded = MacaronGUI.InsetFoldout(showExcluded, ML.F("除外的材質（{0}）", excluded.Count));
             if(!showExcluded) return;
-            EditorGUILayout.LabelField(ML.T("除外的材質不會被轉換，也不會被重置或改動，維持現在的樣子。換成另一個角色時清單會清空。"), EditorStyles.wordWrappedMiniLabel);
 
             // Drop area: materials, or objects (a whole parent) whose materials are collected.
-            Rect drop = GUILayoutUtility.GetRect(0f, 44f, GUILayout.ExpandWidth(true));
+            Rect drop = GUILayoutUtility.GetRect(0f, 36f, GUILayout.ExpandWidth(true));
             GUIStyle box = new GUIStyle(EditorStyles.helpBox) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
-            GUI.Box(drop, ML.T("把材質拖到這裡，或直接拖入物件（可以是整個母級）：底下用到的材質會全部加入"), box);
+            GUI.Box(drop, new GUIContent(
+                ML.T("把材質拖到這裡，或直接拖入物件（可以是整個母級）：底下用到的材質會全部加入"),
+                ML.T("除外的材質不會被轉換，也不會被重置或改動，維持現在的樣子。換成另一個角色時清單會清空。")), box);
             Event ev = Event.current;
             if((ev.type == EventType.DragUpdated || ev.type == EventType.DragPerform) && drop.Contains(ev.mousePosition))
             {
@@ -665,6 +701,7 @@ namespace liltoon_MCR
                         // Converter again after adding clothes does not throw away the Mask Generator's work.
                         MacaronCore.ResetToDefaults(e.Material, false);
                         if(MacaronCore.SyncCapturePass(e.Material)) EditorUtility.SetDirty(e.Material);
+                        if(MacaronCore.SyncShaderKeywords(e.Material)) EditorUtility.SetDirty(e.Material);
                         output = e.Material;
                         reset++;
                         log.AppendLine(ML.F("重置  {0}", e.Material.name));
@@ -686,6 +723,7 @@ namespace liltoon_MCR
                 MacaronCore.ApplyDirection(output, space, direction);
                 MacaronCore.SetConvertedDirection(output, space, direction);
                 MacaronCore.WriteAvatarBasis(output, e.Renderer, avatar.transform);
+                MacaronCore.SyncShaderKeywords(output);
                 EditorUtility.SetDirty(output);
                 result[e.Material] = output;
             }
@@ -768,6 +806,7 @@ namespace liltoon_MCR
             // copied from the source and turn the capture pass off.
             if(copy.HasProperty("_MCR_WorldCapture")) copy.SetVector("_MCR_WorldCapture", Vector4.zero);
             MacaronCore.SyncCapturePass(copy);
+            MacaronCore.SyncShaderKeywords(copy);
             return Save(copy, folder);
         }
 
@@ -845,8 +884,14 @@ namespace liltoon_MCR
             string path = AssetDatabase.GetAssetPath(converted);
             AssetImporter importer = string.IsNullOrEmpty(path) ? null : AssetImporter.GetAtPath(path);
             if(importer == null) return;
-            importer.userData = SourceTag + guid + ":" + localId;
-            AssetDatabase.WriteImportSettingsIfDirty(path);
+            string data = SourceTag + guid + ":" + localId;
+            if(importer.userData == data) return;
+            importer.userData = data;
+            // Called after AssetDatabase.SaveAssets(), when the material is no longer edited. A reimport writes the .meta
+            // and keeps the asset database in step with the file (writing only the .meta can leave an older timestamp
+            // in the database, and Unity then logs "Import Error Code:(4)" whenever the material is drawn).
+            AssetDatabase.SaveAssetIfDirty(converted);
+            importer.SaveAndReimport();
         }
 
         // The material a converted one was made from, or null. Materials converted before the source was recorded are

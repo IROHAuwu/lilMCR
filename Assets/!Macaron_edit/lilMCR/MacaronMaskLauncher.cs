@@ -30,10 +30,10 @@ namespace liltoon_MCR
         {
             var method = OpenFor;
             bool available = method != null;
-            EditorGUILayout.LabelField(ML.T("轉換後可選取 UV 網格，生成遮罩並自動套用。"), EditorStyles.wordWrappedMiniLabel);
             using(new EditorGUI.DisabledScope(avatar == null || !available))
             {
-                if(GUILayout.Button(ML.T("開啟遮罩生成器"), GUILayout.Height(28)))
+                GUIContent btn = new GUIContent(ML.T("開啟遮罩生成器"), ML.T("轉換後可選取 UV 網格，生成遮罩並自動套用。"));
+                if(GUILayout.Button(btn, GUILayout.Height(26)))
                 {
                     method.Invoke(null, new object[] { avatar });
                 }
