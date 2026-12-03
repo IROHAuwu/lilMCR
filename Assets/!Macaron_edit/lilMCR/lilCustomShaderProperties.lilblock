@@ -79,6 +79,17 @@
         [NoScaleOffset] _MCR_ShadowMask ("Shadow Mask", 2D) = "white" {}
         _MCR_ShadowMaskAmount ("Shadow Mask Amount", Range(0, 1)) = 1
 
+        // Depth Rim Light: depth-aware silhouette separation rim lighting.
+        _MCR_DepthRimEnable ("Depth Rim Enable", Int) = 0
+        _MCR_DepthRimColor ("Depth Rim Color", Color) = (1,1,1,1)
+        _MCR_DepthRimIntensity ("Depth Rim Intensity", Range(0, 3)) = 0.85
+        _MCR_DepthRimDirection ("Depth Rim Direction", Int) = 1
+        _MCR_DepthRimWidth ("Depth Rim Width (px)", Range(0.5, 8)) = 2
+        _MCR_DepthRimThreshold ("Depth Jump Threshold (m)", Range(0.005, 0.25)) = 0.03
+        _MCR_DepthRimPower ("Depth Rim Fresnel Power", Range(0.5, 8)) = 2.5
+        _MCR_DepthRimAlbedoTint ("Depth Rim Albedo Tint", Range(0, 1)) = 0.25
+        _MCR_DepthRimMaskAmount ("Depth Rim Mask Amount", Range(0, 1)) = 1
+
         // Uzumore (camera inside the mesh): the surface the camera went through is pushed back in front of it.
         [ToggleUI] _MCR_UzuEnable ("Uzumore", Float) = 1
         _MCR_UzuAmount ("Uzumore Reach (m)", Range(0, 0.5)) = 0.15
@@ -91,12 +102,12 @@
         // Skin (custom_insert.hlsl, Macaron_Skin): fine detail, highlight and scattering drawn by lilMCR itself.
         [ToggleUI] _MCR_SkinEnable ("Skin", Float) = 0
         [NoScaleOffset] _MCR_SkinTex ("Skin Detail (RG normal, B cavity, A color variation)", 2D) = "gray" {}
-        _MCR_SkinTiling ("Skin Detail Tiling", Range(1, 80)) = 30
+        _MCR_SkinTiling ("Skin Detail Tiling", Range(0.25, 80)) = 30
         [ToggleUI] _MCR_SkinEven ("Skin Even Density", Float) = 1
         _MCR_SkinKind ("Skin Detail Kind (0 skin, 1 cloth, 2 normal map, 3 stocking, 4 silk, 5 knit, 6 leather, 7 brushed metal, 8 hair strand)", Float) = 0
         _MCR_SkinWide ("Skin Large Detail", Range(0, 1)) = 0
-        _MCR_SkinSize ("Skin Detail Size (m)", Range(0.005, 0.5)) = 0.04
-        _MCR_SkinDetail ("Skin Detail Strength", Range(0, 2)) = 1
+        _MCR_SkinSize ("Skin Detail Size (m)", Range(0.005, 2)) = 0.04
+        _MCR_SkinDetail ("Skin Detail Strength", Range(0, 5)) = 1
         _MCR_SkinSpecular ("Skin Highlight", Range(0, 4)) = 1.5
         _MCR_SkinSmoothness ("Skin Smoothness", Range(0, 1)) = 0.5
         _MCR_SkinAniso ("Skin Anisotropy", Range(-0.9, 0.9)) = 0
@@ -104,6 +115,12 @@
         _MCR_SkinSheen ("Skin Sheen", Range(0, 1)) = 0.3
         _MCR_SkinScatter ("Skin Scattering", Range(0, 1)) = 0.5
         _MCR_SkinScatterColor ("Skin Scattering Color", Color) = (1,0.24,0.17,1)
+        _MCR_SkinCoat ("Clearcoat Strength", Range(0, 1)) = 0
+        _MCR_SkinCoatSmoothness ("Clearcoat Smoothness", Range(0.5, 0.995)) = 0.92
+        _MCR_SkinCoatWetDarken ("Wetness Darkening", Range(0, 1)) = 0
+        _MCR_SkinSheer ("Sheer / Denier Strength", Range(0, 1)) = 0
+        _MCR_SkinSheerColor ("Sheer Rim Color", Color) = (0.12,0.10,0.14,1)
+        _MCR_SkinSheerPower ("Sheer Edge Tightness", Range(0.5, 6)) = 2.2
         _MCR_SkinMottle ("Skin Mottling", Range(0, 1)) = 0.35
         _MCR_SkinMottleColor ("Skin Mottling Color", Color) = (0.8,0.52,0.48,1)
         [NoScaleOffset] _MCR_SkinMask ("Skin Mask", 2D) = "white" {}

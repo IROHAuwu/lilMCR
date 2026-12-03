@@ -242,7 +242,19 @@ namespace lilToon
             else if(prop.Kind == MacaronPropKind.Texture) DrawTexture(p, prop);
             else if(prop.Kind == MacaronPropKind.Direction) DrawDirection(p, prop);
             else if(prop.Kind == MacaronPropKind.Range2) DrawPair(p, prop);
+            else if(prop.InverseScale) DrawInverseScale(p, prop);
             else m_MaterialEditor.ShaderProperty(p, prop.Content);
+        }
+
+        private static void DrawInverseScale(MaterialProperty p, MacaronProp prop)
+        {
+            float tiling = Mathf.Max(p.floatValue, 0.25f);
+            float uvSize = 1f / tiling;
+            EditorGUI.showMixedValue = p.hasMixedValue;
+            EditorGUI.BeginChangeCheck();
+            float next = EditorGUILayout.Slider(prop.Content, uvSize, 0.0125f, 2f);
+            if(EditorGUI.EndChangeCheck()) p.floatValue = Mathf.Clamp(1f / Mathf.Max(next, 0.0125f), 0.25f, 80f);
+            EditorGUI.showMixedValue = false;
         }
 
         private void DrawTexture(MaterialProperty p, MacaronProp prop)

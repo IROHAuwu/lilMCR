@@ -1918,6 +1918,83 @@ float3 MCR_AlbedoChroma(float3 albedo)
     return clamp(c, 0.0, 2.0);
 }
 
+// Screen-space depth-rim light: detects real silhouette depth discontinuities using tangent-plane slope prediction
+// so slanted flat polygons do not false-trigger and viewport borders never invent artificial halos.
+float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
+{
+    float intensity = max(_MCR_DepthRimIntensity, 0.0) * mask;
+    if(intensity <= MCR_EPS || !di.present) return 0.0;
+
+    float vLen2 = dot(s.positionVS, s.positionVS);
+    float3 V = vLen2 > MCR_EPS ? (-s.positionVS * rsqrt(vLen2)) : float3(0.0, 0.0, 1.0);
+    float ndv = saturate(dot(s.nView, V));
+    float graz = saturate(1.0 - ndv);
+    if(graz <= 1e-4) return 0.0;
+    float fresnel = pow(graz, clamp(_MCR_DepthRimPower, 0.5, 8.0));
+
+    float3 lightVS = MCR_ShadowLightDirView();
+    int dirMode = (int)round(_MCR_DepthRimDirection);
+    float dirSurfaceWeight = 1.0;
+    if(dirMode == 1)
+    {
+        dirSurfaceWeight = smoothstep(-0.35, 0.45, dot(s.nView, lightVS));
+    }
+    else if(dirMode == 2)
+    {
+        dirSurfaceWeight = smoothstep(-0.2, 0.6, dot(V, -lightVS));
+    }
+    if(dirSurfaceWeight <= MCR_EPS) return 0.0;
+
+    float resScale = max(di.screenSize.y / 1080.0, 1.0);
+    float wPx = clamp(_MCR_DepthRimWidth, 0.5, 8.0) * resScale;
+    float subPxFade = MCR_SubPixelFade(wPx);
+    if(subPxFade <= MCR_EPS) return 0.0;
+
+    float thresh = max(_MCR_DepthRimThreshold, 0.002) * (1.0 + s.viewDepth * 0.05);
+    float planeD = dot(s.positionVS, s.nView);
+    float2 light2D = float2(lightVS.x * LIL_MATRIX_P._m00, lightVS.y * LIL_MATRIX_P._m11);
+    #if UNITY_UV_STARTS_AT_TOP
+        light2D.y = -light2D.y;
+    #endif
+    float hasLight2D = dot(light2D, light2D) > 0.0025 ? 1.0 : 0.0;
+    float2 L2D = hasLight2D > 0.5 ? normalize(light2D) : float2(0.0, 1.0);
+
+    static const float2 kHex[6] = {
+        float2( 1.0,  0.0),
+        float2( 0.5,  0.8660254),
+        float2(-0.5,  0.8660254),
+        float2(-1.0,  0.0),
+        float2(-0.5, -0.8660254),
+        float2( 0.5, -0.8660254)
+    };
+
+    float rimSum = 0.0;
+    [unroll]
+    for(int i = 0; i < 6; i++)
+    {
+        float2 dir2D = kHex[i];
+        float2 samplePx = s.centerCS + dir2D * wPx;
+        if(!MCR_InsideEye(samplePx, di)) continue;
+
+        float sampleDepth = MCR_ReadDepth(samplePx, di);
+        float3 ray = MCR_ViewRay(samplePx, di);
+        float rayDotN = dot(ray, s.nView);
+        float expectedDepth = rayDotN < -0.08 ? min(planeD / rayDotN, s.depth * 1.25) : (s.depth * 1.15);
+        float stepBehind = sampleDepth - max(s.depth, expectedDepth);
+        float edgeHit = smoothstep(thresh * 0.5, thresh * 1.5, stepBehind);
+
+        float tapW = 1.0;
+        if(dirMode == 1 && hasLight2D > 0.5)
+        {
+            tapW = smoothstep(-0.2, 0.65, dot(dir2D, L2D));
+        }
+        rimSum += edgeHit * tapW;
+    }
+
+    float rimEdge = saturate(rimSum / 2.2);
+    return rimEdge * fresnel * dirSurfaceWeight * subPxFade * intensity;
+}
+
 //------------------------------------------------------------------------------------------------------------------------------
 // Uzumore: when a camera goes inside the mesh (a face buried in hair or a chest, a hand through the head), the surface it
 // went through is pushed back in front of that camera, so the viewer sees the surface instead of the inside of the mesh.
@@ -2219,7 +2296,7 @@ void Macaron_SkinBegin(inout lilFragData fd)
     // which would tilt the whole surface normal sideways). Treat a <= 4 px texture as flat and skip the detail reads.
     float2 skinTexSize = lilGetWidthAndHeight(_MCR_SkinTex);
     bool emptyNormalMap = isCustomNormal && min(skinTexSize.x, skinTexSize.y) <= 4.0;
-    float tiling = max(_MCR_SkinTiling, 1.0);
+    float tiling = max(_MCR_SkinTiling, 0.25);
     float2 uvFine = fd.uvMain * tiling;
 
     float3 px = cross(dpy, N);
@@ -2267,7 +2344,7 @@ void Macaron_SkinBegin(inout lilFragData fd)
             float det = dux.x * duy.y - dux.y * duy.x;
             float absDet = max(abs(det), 1e-12);
             float2 uvMeter = float2(length(dpx * duy.y - dpy * dux.y), length(dpy * dux.x - dpx * duy.x)) / absDet;
-            float2 level = clamp(log2(max(uvMeter / max(_MCR_SkinSize, 0.001), 1e-6)), -2.0, 12.0);
+            float2 level = clamp(log2(max(uvMeter / max(_MCR_SkinSize, 0.001), 1e-6)), -5.0, 12.0);
             effScale = exp2(level);
             float2 lower = floor(level);
             float2 f = level - lower;
@@ -2306,7 +2383,7 @@ void Macaron_SkinBegin(inout lilFragData fd)
     float detailVar = saturate(dot(slope, slope) * detail * detail * 0.25) * smoothstep(0.5, 4.0, texelsPerPx);
     mcrSkinSpecVar = saturate(geoVar + detailVar);
 
-    float cavity = fine.z * saturate(detail);
+    float cavity = fine.z * min(detail, 2.5);
     float variation = wide.a * 2.0 - 1.0;
     float mottle = saturate(-variation);
     float vessel = saturate(variation);
@@ -2322,8 +2399,18 @@ void Macaron_SkinBegin(inout lilFragData fd)
     col *= lerp(1.0.xxx, _MCR_SkinMottleColor.rgb, saturate(mottle * _MCR_SkinMottleColor.a) * variationAmount);
     if(kind == 0)
         col *= lerp(1.0.xxx, MCR_SKIN_VESSEL_TINT, vessel * variationAmount);
-    col *= 1.0 - cavity * brdf.cavityDark;
+    col *= max(1.0 - cavity * brdf.cavityDark, 0.25);
     col *= clamp(1.0 + (dot(Nd, L) - nl) * (0.9 * lerp(0.25, 1.0, saturate(fd.shadowmix))), 0.6, 1.4);
+
+    // Wetness darkening: absorbed internal reflections deepen midtone saturation under a liquid/lacquer clearcoat.
+    float coatMaskBegin = saturate(_MCR_SkinCoat) * mask;
+    float wet = saturate(_MCR_SkinCoatWetDarken) * coatMaskBegin;
+    if(wet > 0.001)
+    {
+        float3 satC = saturate(col);
+        float3 wetCol = pow(max(satC, 1e-4.xxx), 1.45) * 0.82 + max(col - 1.0, 0.0) * 0.82;
+        col = lerp(col, min(col, wetCol), wet);
+    }
 
     // 2. Light passing through the surface: a warm band along the shadow edge, and a glow on thin edges seen against
     //    the light. Both use the base color, so they stay inside the material's own palette.
@@ -2334,6 +2421,21 @@ void Macaron_SkinBegin(inout lilFragData fd)
     float nvInv = 1.0 - saturate(dot(N, V));
     float through = (vlBack * vlBack * vlBack) * (nvInv * nvInv);
     col += fd.albedo * _MCR_SkinScatterColor.rgb * light * (band * 0.35 + through * 0.6) * scatter;
+
+    // 3. Sheer / Denier Fresnel: head-on view reveals base/skin albedo, grazing view blends toward tinted yarn density
+    //    scaled by scene lighting ratio so fabrics/stockings obey shadows and world brightness naturally.
+    float sheer = saturate(_MCR_SkinSheer) * saturate(_MCR_SkinSheerColor.a) * mask;
+    if(sheer > 0.001)
+    {
+        float grazSheer = saturate(1.0 - saturate(dot(N, V)));
+        float edgeWeight = grazSheer > 1e-4 ? pow(grazSheer, clamp(_MCR_SkinSheerPower, 0.5, 6.0)) : 0.0;
+        float baseLuma = max(dot(max(fd.albedo, 0.0), float3(0.299, 0.587, 0.114)), 0.04);
+        float colLuma = dot(max(col, 0.0), float3(0.299, 0.587, 0.114));
+        float illum = clamp(colLuma / baseLuma, 0.05, 2.0);
+        float3 colRatio = clamp(col / max(max(fd.albedo, 0.04.xxx), 0.04.xxx), 0.0, 2.0);
+        float3 sheerShade = _MCR_SkinSheerColor.rgb * lerp(illum.xxx, colRatio, 0.35);
+        col = lerp(col, sheerShade, saturate(edgeWeight * sheer));
+    }
     fd.col.rgb = col;
 
     mcrSkinActive = true;
@@ -2446,7 +2548,44 @@ void Macaron_SkinEnd(inout lilFragData fd)
         fresnel = nv1 > 1e-4 ? pow(nv1, brdf.sheenPow) : 0.0;
     }
     highlight += light * specColor * (fresnel * saturate(_MCR_SkinSheen) * brdf.sheenScale * lerp(0.4, 1.0, saturate(dot(N, L) * 0.5 + 0.5)));
-    fd.col.rgb += highlight * (1.0 - cavity * 0.5) * mcrSkinMask;
+
+    // Dual-lobe dielectric clearcoat over the smooth base normal N (energy-conserving F0 = 0.04 Fresnel + GGX lobe).
+    float3 coatAdd = 0.0;
+    float coat = saturate(_MCR_SkinCoat) * mcrSkinMask;
+    if(coat > 0.001)
+    {
+        float coatSmooth = clamp(_MCR_SkinCoatSmoothness, 0.5, 0.995);
+        float coatRough = saturate((1.0 - coatSmooth) * 1.45 + 0.04);
+        float coatAlpha = max(coatRough * coatRough, 0.002);
+        float coatAlpha2 = saturate(coatAlpha * coatAlpha + mcrSkinSpecVar * 0.35);
+        float nhCoat = saturate(dot(N, H));
+        float nvCoat = saturate(dot(N, V));
+        float nlCoat = saturate(dot(N, L));
+
+        float dDenom = nhCoat * nhCoat * (coatAlpha2 - 1.0) + 1.0;
+        float coatD = coatAlpha2 / max(3.14159265 * dDenom * dDenom, 1e-5);
+        float hvCoat = max(dot(H, V), 0.05);
+        float coatV = 0.25 / (hvCoat * hvCoat);
+
+        float omh = saturate(1.0 - hvCoat);
+        float omh2 = omh * omh;
+        float fCoatH = 0.04 + 0.96 * (omh2 * omh2 * omh);
+
+        float omv = saturate(1.0 - nvCoat);
+        float omv2 = omv * omv;
+        float fCoatV = 0.04 + 0.96 * (omv2 * omv2 * omv);
+
+        float3 coatSpec = light * (min(coatD * coatV * fCoatH, 24.0) * nlCoat * lit * coat);
+        float3 envFill = max(light * 0.25, max(fd.col.rgb, 0.0) * 0.35);
+        float3 coatEnv = envFill * (fCoatV * coat * lerp(0.15, 0.85, coatSmooth));
+
+        float atten = 1.0 - fCoatV * coat;
+        highlight *= atten;
+        fd.col.rgb *= lerp(1.0, atten, 0.35);
+        coatAdd = coatSpec + coatEnv;
+    }
+
+    fd.col.rgb += highlight * saturate(1.0 - cavity * 0.5) * mcrSkinMask + coatAdd;
 #endif
 }
 
@@ -2477,7 +2616,8 @@ void Macaron_Apply(inout lilFragData fd)
     float amount = MCR_MenuActive() && _MCR_Active > 0.5 && Macaron_LocalVisible() ? saturate(_MCR_Amount) : 0.0;
     bool useOcc = amount > 0.0 && _MCR_OccEnable > 0.5 && _MCR_OccAmount > 0.0;
     bool useShadow = amount > 0.0 && _MCR_ShadowEnable > 0.5 && _MCR_ShadowIntensity > 0.0;
-    if(!(useOcc || useShadow)) return;
+    bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && _MCR_DepthRimIntensity > 0.0;
+    if(!(useOcc || useShadow || useRim)) return;
     int method = (int)round(_MCR_OccMethod);   // 0 SSAO, 1 Ray March, 2 GTAO, 3 Soft SSAO
 
     // Masks are sampled before any per-pixel early return (implicit gradients), and only for the features in use
@@ -2485,16 +2625,20 @@ void Macaron_Apply(inout lilFragData fd)
     float globalMask = 1.0;
     float occMask = 1.0;
     float shadowMask = 1.0;
+    float rimMask = 1.0;
 #if defined(_MCR_MASKS_ON) || defined(LIL_LITE)
     if(_MCR_GlobalMaskAmount > 0.0)
     {
         float2 globalUV = fd.uvMain * _MCR_GlobalMask_ST.xy + _MCR_GlobalMask_ST.zw;
         globalMask = MCR_MaskFactor(LIL_SAMPLE_2D(_MCR_GlobalMask, lil_sampler_linear_repeat, globalUV).r, _MCR_GlobalMaskAmount);
     }
-    if(useOcc && _MCR_OccMaskAmount > 0.0)
+    if((useOcc && _MCR_OccMaskAmount > 0.0) || (useRim && _MCR_DepthRimMaskAmount > 0.0))
     {
         float m = LIL_SAMPLE_2D(_MCR_OccMask, lil_sampler_linear_repeat, fd.uvMain).r;
-        occMask = MCR_MaskFactor(_MCR_OccMaskFlip > 0.5 ? 1.0 - m : m, _MCR_OccMaskAmount);
+        if(useOcc && _MCR_OccMaskAmount > 0.0)
+            occMask = MCR_MaskFactor(_MCR_OccMaskFlip > 0.5 ? 1.0 - m : m, _MCR_OccMaskAmount);
+        if(useRim && _MCR_DepthRimMaskAmount > 0.0)
+            rimMask = MCR_MaskFactor(m, _MCR_DepthRimMaskAmount);
     }
     if(useShadow && _MCR_ShadowMaskAmount > 0.0)
     {
@@ -2522,9 +2666,10 @@ void Macaron_Apply(inout lilFragData fd)
     // All implicit-gradient mask reads are complete before these per-pixel branches.
     useOcc = useOcc && occMask > 0.0 && alive;
     useShadow = useShadow && shadowMask > 0.0 && alive;
+    useRim = useRim && rimMask > 0.0 && alive;
 #if !MCR_QUAD_SHARE
     [branch]
-    if(!(useOcc || useShadow)) return;
+    if(!(useOcc || useShadow || useRim)) return;
 #endif
     // Quad share build: no per-pixel return until the quad exchange below. Pixels with nothing to do skip the heavy
     // work through the branches and only take part in the exchange.
@@ -2555,7 +2700,7 @@ void Macaron_Apply(inout lilFragData fd)
     //--------------------------------------------------------------------------------------------------------------------------
     // 1. Per-pixel setup (cheap): surface, Alpha Aware, Ray March reach / weight / budget.
     // No depth texture -> effect off (no fake darkening that could turn the avatar black).
-    bool active = di.present && (useOcc || useShadow);
+    bool active = di.present && (useOcc || useShadow || useRim);
     MCRSurface s = (MCRSurface)0;
     bool covered = true;
     float reach = 0.0;
@@ -2695,6 +2840,13 @@ void Macaron_Apply(inout lilFragData fd)
         castShadow = MCR_CalcContactShadow(s, di, centerScene, backShade);
     }
 
+    float depthRim = 0.0;
+    [branch]
+    if(active && useRim && !covered)
+    {
+        depthRim = MCR_CalcDepthRim(s, di, rimMask);
+    }
+
 #if MCR_QUAD_SHARE
     //--------------------------------------------------------------------------------------------------------------------------
     // 4. Sum exchange (uniform control flow). A sharing pixel adds the own directions of its 3 partners with tent
@@ -2706,7 +2858,7 @@ void Macaron_Apply(inout lilFragData fd)
         if(raySet.share) raySums = ownSums + ox.xyz * quadW.x + oy.xyz * quadW.y + od.xyz * quadW.z;
     }
     [branch]
-    if(!(useOcc || useShadow)) return;
+    if(!(useOcc || useShadow || useRim)) return;
 #endif
     if(rayWeight > 0.0)
     {
@@ -2791,6 +2943,13 @@ void Macaron_Apply(inout lilFragData fd)
     }
     // Floor Brightness: never darker than this fraction of the original color (after every darkening step).
     col = max(col, baseCol * saturate(_MCR_FloorBrightness));
+
+    // Depth-Rim Light: applied after darkening & floor clamp so silhouette separation stays crisp.
+    if(useRim && depthRim > 0.0)
+    {
+        float3 rimCol = lerp(_MCR_DepthRimColor.rgb, albedoChroma * _MCR_DepthRimColor.rgb, saturate(_MCR_DepthRimAlbedoTint));
+        col += rimCol * (saturate(_MCR_DepthRimColor.a) * depthRim * weight);
+    }
     fd.col.rgb = col;
 #endif
 }

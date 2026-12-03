@@ -37,6 +37,7 @@ namespace liltoon_MCR
         public string[] VecLabels;          // Vec4 rows: labels of .x / .y / .z / .w
         public float[] VecMin, VecMax;      // Vec4 rows: slider range per value
         public bool Hdr;                    // Color rows: HDR color picker (lilToon [lilHDR] colors)
+        public bool InverseScale;           // Slider stored as tiling multiplier, displayed inversely as UV scale (1 / tiling)
         public bool Lil;                    // Label / SubHeader / Options are lilToon's own text keys (LilLoc), not Macaron's
         public Func<Func<string, float>, bool> Visible;
         public Func<Func<string, float>, float, bool> OptionHidden;   // Popup rows: options (by value) not offered right now
@@ -327,6 +328,24 @@ namespace liltoon_MCR
             list.Add(shadow);
 
             //--------------------------------------------------------------------------------------
+            MacaronSection rim = new MacaronSection
+            {
+                Id = "rim", Title = "深度輪廓光", EnableProp = "_MCR_DepthRimEnable",
+                Help = "利用畫面深度偵測前景與背景的真實邊界，只在幾何分離處產生俐落的邊緣光，避免整顆材質像氣球發光。"
+            };
+            rim.Props.Add(P("_MCR_DepthRimColor", "輪廓光顏色", MacaronPropKind.Color));
+            rim.Props.Add(P("_MCR_DepthRimIntensity", "輪廓光強度", MacaronPropKind.Slider));
+            rim.Props.Add(Popup("_MCR_DepthRimDirection", "照射方向",
+                new[] { "全輪廓", "朝向光源", "逆光限定" }, new[] { 0f, 1f, 2f },
+                "全輪廓：所有前後景交界都會發光；朝向光源：跟隨固定方向光源，只在受光側亮起；逆光限定：僅在背對鏡頭的光線下亮出髮絲與邊緣光暈。"));
+            rim.Props.Add(P("_MCR_DepthRimWidth", "輪廓光寬度 (px)", MacaronPropKind.Slider, "邊緣往內偵測深度斷差的像素寬度。"));
+            rim.Props.Add(P("_MCR_DepthRimThreshold", "深度斷差門檻 (m)", MacaronPropKind.Slider, "相鄰像素深度差超過此距離才判定為輪廓邊界，避開斜坡面誤觸。"));
+            rim.Props.Add(P("_MCR_DepthRimPower", "邊緣收斂", MacaronPropKind.Slider, "越高則輪廓光越貼緊極邊緣；越低則光暈越柔和寬厚。"));
+            rim.Props.Add(P("_MCR_DepthRimAlbedoTint", "輪廓光帶入底色", MacaronPropKind.Slider, "讓輪廓光帶入材質本身的色相。"));
+            rim.Props.Add(Adv(P("_MCR_DepthRimMaskAmount", "共用遮蔽遮罩強度", MacaronPropKind.Slider, "重複利用遮蔽遮罩貼圖限制輪廓光範圍（0 = 不受遮罩限制）。")));
+            list.Add(rim);
+
+            //--------------------------------------------------------------------------------------
             // Uzumore (custom_insert.hlsl, Macaron_UzumoreOS). On / Brightness are part of every quality tier; Reach and
             // Layer Offset are per avatar (MacaronUzumore.Setup: Converter, or Batch Settings when it is turned on).
             MacaronSection uzu = new MacaronSection
@@ -368,7 +387,9 @@ namespace liltoon_MCR
             skin.Props.Add(Adv(P("_MCR_SkinWide", "大範圍起伏", MacaronPropKind.Slider, "把同一張貼圖放大、轉個角度再疊一層，讓細紋不會看起來太規律。這一層固定跟著 UV，不受「均勻密度」控制，所以預設是 0。")));
             skin.Props.Add(P("_MCR_SkinEven", "均勻密度", MacaronPropKind.Toggle, "不管 UV 怎麼拉伸（包含形態鍵造成的拉伸），細紋在表面上都保持同樣的大小。會多讀 3 次貼圖。關閉時細紋直接跟著 UV，拉伸的地方紋路也會被拉長。"));
             skin.Props.Add(When(P("_MCR_SkinSize", "細紋大小 (m)", MacaronPropKind.Slider, "一張細紋貼圖在表面上蓋住的寬度。數值越小紋路越細。"), g => g("_MCR_SkinEven") > 0.5f));
-            skin.Props.Add(When(P("_MCR_SkinTiling", "細紋密度", MacaronPropKind.Slider, "細紋貼圖在 UV 上重複的次數。數值越大紋路越細。"), g => g("_MCR_SkinEven") <= 0.5f));
+            MacaronProp skinUvSize = When(P("_MCR_SkinTiling", "細紋大小 (UV)", MacaronPropKind.Slider, "單張細紋在 UV 空間佔據的相對大小。往左拉變小（更密）、往右拉變大（更疏），與開啟均勻密度時方向一致。"), g => g("_MCR_SkinEven") <= 0.5f);
+            skinUvSize.InverseScale = true;
+            skin.Props.Add(skinUvSize);
             skin.Props.Add(P("_MCR_SkinSpecular", "高光強度", MacaronPropKind.Slider));
             skin.Props.Add(P("_MCR_SkinSmoothness", "光滑度", MacaronPropKind.Slider, "數值越大高光越小越亮（像出汗或上油），越小越霧面。"));
             skin.Props.Add(P("_MCR_SkinAniso", "各向異性", MacaronPropKind.Slider,
@@ -378,6 +399,12 @@ namespace liltoon_MCR
             skin.Props.Add(P("_MCR_SkinSheen", "邊緣柔光", MacaronPropKind.Slider, "斜看皮膚時邊緣的一層淡淡反光。"));
             skin.Props.Add(P("_MCR_SkinScatter", "透光感", MacaronPropKind.Slider, "明暗交界處的暖色，以及逆光時邊緣的透光。"));
             skin.Props.Add(Adv(P("_MCR_SkinScatterColor", "透光顏色", MacaronPropKind.Color)));
+            skin.Props.Add(Head(P("_MCR_SkinCoat", "透明漆強度", MacaronPropKind.Slider, "在表層細紋之上再疊加一層獨立的介電質透明反光膜，適合汗水、唇蜜、漆皮與乳膠。"), "透明漆與濕潤層"));
+            skin.Props.Add(When(Adv(P("_MCR_SkinCoatSmoothness", "透明漆光滑度", MacaronPropKind.Slider, "表層透明薄膜的銳利程度；即使底層有毛孔或皮革紋，這層反光依然光滑。")), g => g("_MCR_SkinCoat") > 0.001f));
+            skin.Props.Add(When(Adv(P("_MCR_SkinCoatWetDarken", "濕潤深邃度", MacaronPropKind.Slider, "模擬水分或油脂滲入後折射率變化帶來的底色加深與飽滿感。")), g => g("_MCR_SkinCoat") > 0.001f));
+            skin.Props.Add(Head(P("_MCR_SkinSheer", "透膚丹數感", MacaronPropKind.Slider, "正視時透出底層膚色與材質，斜看邊緣時漸變為濃郁紗線色；適合黑絲襪、薄紗、絲絨。"), "透膚／丹數邊緣"));
+            skin.Props.Add(When(Adv(P("_MCR_SkinSheerColor", "邊緣紗線顏色", MacaronPropKind.Color)), g => g("_MCR_SkinSheer") > 0.001f));
+            skin.Props.Add(When(Adv(P("_MCR_SkinSheerPower", "透膚邊緣收斂", MacaronPropKind.Slider, "控制正視透明區域與斜角濃密邊緣的過渡陡峭度。")), g => g("_MCR_SkinSheer") > 0.001f));
             skin.Props.Add(When(P("_MCR_SkinMottle", "膚色斑駁", MacaronPropKind.Slider, "讓膚色有自然的深淺不均、小斑點與淡淡的微血管。"), g => Mathf.Abs(g(PropSkinKind) - 2f) > 0.5f));
             skin.Props.Add(When(Adv(P("_MCR_SkinMottleColor", "斑駁顏色", MacaronPropKind.Color)), g => Mathf.Abs(g(PropSkinKind) - 2f) > 0.5f));
             skin.Props.Add(Adv(P("_MCR_SkinTex", "細紋貼圖", MacaronPropKind.Texture, "RG = 法線、B = 凹陷、A = 顏色變化（低於 0.5 = 斑駁、高於 0.5 = 微血管）。留空時開啟會自動填入內附的貼圖。")));
@@ -681,28 +708,28 @@ namespace liltoon_MCR
         private struct SkinKindPreset
         {
             public string TexGuid;
-            public float Detail, LilNormal, Even, Size, Tiling, Wide, Specular, Smoothness, Aniso, SpecTint, Sheen, Scatter, Mottle;
-            public Color MottleColor;
+            public float Detail, LilNormal, Even, Size, Tiling, Wide, Specular, Smoothness, Aniso, SpecTint, Sheen, Scatter, Coat, CoatSmooth, CoatWet, Sheer, SheerPower, Mottle;
+            public Color MottleColor, SheerColor;
         }
 
         private static readonly Dictionary<int, SkinKindPreset> SkinKindPresets = new Dictionary<int, SkinKindPreset>
         {
             // 0: Skin
-            { 0, new SkinKindPreset { TexGuid = SkinTexGuid, Detail = 1.0f, LilNormal = 1.0f, Even = 1f, Size = 0.04f, Tiling = 30f, Wide = 0f, Specular = 1.5f, Smoothness = 0.5f, Aniso = 0f, SpecTint = 0f, Sheen = 0.3f, Scatter = 0.5f, Mottle = 0.35f, MottleColor = new Color(0.8f, 0.52f, 0.48f, 1f) } },
+            { 0, new SkinKindPreset { TexGuid = SkinTexGuid, Detail = 1.0f, LilNormal = 1.0f, Even = 1f, Size = 0.04f, Tiling = 30f, Wide = 0f, Specular = 1.5f, Smoothness = 0.5f, Aniso = 0f, SpecTint = 0f, Sheen = 0.3f, Scatter = 0.5f, Coat = 0f, CoatSmooth = 0.92f, CoatWet = 0f, Sheer = 0f, SheerColor = new Color(0.12f, 0.10f, 0.14f, 1f), SheerPower = 2.2f, Mottle = 0.35f, MottleColor = new Color(0.8f, 0.52f, 0.48f, 1f) } },
             // 1: Cloth Fiber
-            { 1, new SkinKindPreset { TexGuid = ClothTexGuid, Detail = 1.0f, LilNormal = 0.8f, Even = 1f, Size = 0.06f, Tiling = 16f, Wide = 0f, Specular = 0.25f, Smoothness = 0.15f, Aniso = 0f, SpecTint = 0.25f, Sheen = 0.65f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 1, new SkinKindPreset { TexGuid = ClothTexGuid, Detail = 1.0f, LilNormal = 0.8f, Even = 1f, Size = 0.06f, Tiling = 16f, Wide = 0f, Specular = 0.25f, Smoothness = 0.15f, Aniso = 0f, SpecTint = 0.25f, Sheen = 0.65f, Scatter = 0f, Coat = 0f, CoatSmooth = 0.85f, CoatWet = 0f, Sheer = 0.15f, SheerColor = new Color(0.90f, 0.90f, 0.92f, 1f), SheerPower = 3.2f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 3: Stocking (fine sheer weft-knit nylon)
-            { 3, new SkinKindPreset { TexGuid = StockingTexGuid, Detail = 0.90f, LilNormal = 0.65f, Even = 1f, Size = 0.18f, Tiling = 10f, Wide = 0f, Specular = 1.1f, Smoothness = 0.55f, Aniso = 0.55f, SpecTint = 0.35f, Sheen = 0.85f, Scatter = 0.10f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 3, new SkinKindPreset { TexGuid = StockingTexGuid, Detail = 0.90f, LilNormal = 0.65f, Even = 1f, Size = 0.18f, Tiling = 10f, Wide = 0f, Specular = 1.1f, Smoothness = 0.55f, Aniso = 0.55f, SpecTint = 0.35f, Sheen = 0.85f, Scatter = 0.10f, Coat = 0f, CoatSmooth = 0.90f, CoatWet = 0f, Sheer = 0.75f, SheerColor = new Color(0.10f, 0.09f, 0.12f, 1f), SheerPower = 2.0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 4: Silk / Satin (fine diagonal satin twill weave)
-            { 4, new SkinKindPreset { TexGuid = SilkTexGuid, Detail = 0.55f, LilNormal = 0.55f, Even = 1f, Size = 0.20f, Tiling = 10f, Wide = 0f, Specular = 1.85f, Smoothness = 0.78f, Aniso = 0.72f, SpecTint = 0.55f, Sheen = 0.55f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 4, new SkinKindPreset { TexGuid = SilkTexGuid, Detail = 0.55f, LilNormal = 0.55f, Even = 1f, Size = 0.20f, Tiling = 10f, Wide = 0f, Specular = 1.85f, Smoothness = 0.78f, Aniso = 0.72f, SpecTint = 0.55f, Sheen = 0.55f, Scatter = 0f, Coat = 0.15f, CoatSmooth = 0.88f, CoatWet = 0f, Sheer = 0.40f, SheerColor = new Color(0.96f, 0.94f, 0.98f, 1f), SheerPower = 2.4f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 5: Knit / Wool (chunky interlocking knit loops)
-            { 5, new SkinKindPreset { TexGuid = KnitTexGuid, Detail = 1.25f, LilNormal = 1.0f, Even = 1f, Size = 0.22f, Tiling = 6f, Wide = 0.15f, Specular = 0.20f, Smoothness = 0.10f, Aniso = -0.35f, SpecTint = 0.45f, Sheen = 0.85f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 5, new SkinKindPreset { TexGuid = KnitTexGuid, Detail = 1.25f, LilNormal = 1.0f, Even = 1f, Size = 0.22f, Tiling = 6f, Wide = 0.15f, Specular = 0.20f, Smoothness = 0.10f, Aniso = -0.35f, SpecTint = 0.45f, Sheen = 0.85f, Scatter = 0f, Coat = 0f, CoatSmooth = 0.80f, CoatWet = 0f, Sheer = 0.35f, SheerColor = new Color(0.95f, 0.93f, 0.90f, 1f), SheerPower = 2.8f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 6: Leather (uniform organic pebble grain)
-            { 6, new SkinKindPreset { TexGuid = LeatherTexGuid, Detail = 1.15f, LilNormal = 1.0f, Even = 1f, Size = 0.20f, Tiling = 7f, Wide = 0.25f, Specular = 1.65f, Smoothness = 0.62f, Aniso = 0f, SpecTint = 0.10f, Sheen = 0.25f, Scatter = 0f, Mottle = 0.12f, MottleColor = new Color(0.45f, 0.40f, 0.36f, 1f) } },
+            { 6, new SkinKindPreset { TexGuid = LeatherTexGuid, Detail = 1.15f, LilNormal = 1.0f, Even = 1f, Size = 0.20f, Tiling = 7f, Wide = 0.25f, Specular = 1.65f, Smoothness = 0.62f, Aniso = 0f, SpecTint = 0.10f, Sheen = 0.25f, Scatter = 0f, Coat = 0.45f, CoatSmooth = 0.86f, CoatWet = 0.15f, Sheer = 0f, SheerColor = new Color(0.12f, 0.10f, 0.14f, 1f), SheerPower = 2.2f, Mottle = 0.12f, MottleColor = new Color(0.45f, 0.40f, 0.36f, 1f) } },
             // 7: Brushed Metal (directional brushed hairline + scratches)
-            { 7, new SkinKindPreset { TexGuid = BrushedMetalTexGuid, Detail = 0.85f, LilNormal = 0.90f, Even = 0f, Size = 0.20f, Tiling = 6f, Wide = 0f, Specular = 2.40f, Smoothness = 0.72f, Aniso = 0.78f, SpecTint = 0.95f, Sheen = 0.20f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 7, new SkinKindPreset { TexGuid = BrushedMetalTexGuid, Detail = 0.85f, LilNormal = 0.90f, Even = 0f, Size = 0.20f, Tiling = 6f, Wide = 0f, Specular = 2.40f, Smoothness = 0.72f, Aniso = 0.78f, SpecTint = 0.95f, Sheen = 0.20f, Scatter = 0f, Coat = 0.20f, CoatSmooth = 0.94f, CoatWet = 0f, Sheer = 0f, SheerColor = new Color(0.12f, 0.10f, 0.14f, 1f), SheerPower = 2.2f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 8: Hair Strand (multi-lock silky vertical strands)
-            { 8, new SkinKindPreset { TexGuid = HairTexGuid, Detail = 0.85f, LilNormal = 0.50f, Even = 0f, Size = 0.18f, Tiling = 8f, Wide = 0f, Specular = 1.50f, Smoothness = 0.65f, Aniso = -0.75f, SpecTint = 0.55f, Sheen = 0.30f, Scatter = 0.15f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 8, new SkinKindPreset { TexGuid = HairTexGuid, Detail = 0.85f, LilNormal = 0.50f, Even = 0f, Size = 0.18f, Tiling = 8f, Wide = 0f, Specular = 1.50f, Smoothness = 0.65f, Aniso = -0.75f, SpecTint = 0.55f, Sheen = 0.30f, Scatter = 0.15f, Coat = 0.15f, CoatSmooth = 0.90f, CoatWet = 0f, Sheer = 0f, SheerColor = new Color(0.12f, 0.10f, 0.14f, 1f), SheerPower = 2.2f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
         };
 
         private static void SetFloatIfPresent(Material m, string prop, float val)
@@ -738,6 +765,12 @@ namespace liltoon_MCR
             SetFloatIfPresent(m, "_MCR_SkinSpecTint", p.SpecTint);
             SetFloatIfPresent(m, "_MCR_SkinSheen", p.Sheen);
             SetFloatIfPresent(m, "_MCR_SkinScatter", p.Scatter);
+            SetFloatIfPresent(m, "_MCR_SkinCoat", p.Coat);
+            SetFloatIfPresent(m, "_MCR_SkinCoatSmoothness", p.CoatSmooth);
+            SetFloatIfPresent(m, "_MCR_SkinCoatWetDarken", p.CoatWet);
+            SetFloatIfPresent(m, "_MCR_SkinSheer", p.Sheer);
+            SetFloatIfPresent(m, "_MCR_SkinSheerPower", p.SheerPower);
+            if(m.HasProperty("_MCR_SkinSheerColor")) m.SetColor("_MCR_SkinSheerColor", p.SheerColor);
             SetFloatIfPresent(m, "_MCR_SkinMottle", p.Mottle);
             if(m.HasProperty("_MCR_SkinMottleColor")) m.SetColor("_MCR_SkinMottleColor", p.MottleColor);
             if(!m.HasProperty("_MCR_SkinTex")) return;

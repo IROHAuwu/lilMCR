@@ -404,6 +404,13 @@ namespace liltoon_MCR
                 default:
                 {
                     float value = work.GetFloat(prop.Name);
+                    if(prop.InverseScale)
+                    {
+                        float uvSize = 1f / Mathf.Max(value, 0.25f);
+                        uvSize = EditorGUILayout.Slider(label, uvSize, 0.0125f, 2f);
+                        if(EditorGUI.EndChangeCheck()) { work.SetFloat(prop.Name, Mathf.Clamp(1f / Mathf.Max(uvSize, 0.0125f), 0.25f, 80f)); ApplyToTargets(prop); }
+                        break;
+                    }
                     Vector2 range;
                     if(TryGetRange(prop.Name, out range)) value = EditorGUILayout.Slider(label, value, range.x, range.y);
                     else value = EditorGUILayout.FloatField(label, value);

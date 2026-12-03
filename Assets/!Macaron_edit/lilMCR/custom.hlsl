@@ -121,7 +121,22 @@
     float _MCR_SkinKind; \
     float _MCR_SkinSize; \
     float _MCR_SkinAniso; \
-    float _MCR_SkinSpecTint;
+    float _MCR_SkinSpecTint; \
+    float _MCR_DepthRimEnable; \
+    float4 _MCR_DepthRimColor; \
+    float _MCR_DepthRimIntensity; \
+    float _MCR_DepthRimDirection; \
+    float _MCR_DepthRimWidth; \
+    float _MCR_DepthRimThreshold; \
+    float _MCR_DepthRimPower; \
+    float _MCR_DepthRimAlbedoTint; \
+    float _MCR_DepthRimMaskAmount; \
+    float _MCR_SkinCoat; \
+    float _MCR_SkinCoatSmoothness; \
+    float _MCR_SkinCoatWetDarken; \
+    float _MCR_SkinSheer; \
+    float4 _MCR_SkinSheerColor; \
+    float _MCR_SkinSheerPower;
 
 // Textures only. Sampled with lilToon's shared sampler (lil_sampler_linear_repeat), so no sampler is added.
 #define LIL_CUSTOM_TEXTURES \
