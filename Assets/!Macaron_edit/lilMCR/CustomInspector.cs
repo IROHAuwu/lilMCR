@@ -246,15 +246,34 @@ namespace lilToon
             else m_MaterialEditor.ShaderProperty(p, prop.Content);
         }
 
-        private static void DrawInverseScale(MaterialProperty p, MacaronProp prop)
+        private void DrawInverseScale(MaterialProperty p, MacaronProp prop)
         {
             float tiling = Mathf.Max(p.floatValue, 0.25f);
             float uvSize = 1f / tiling;
-            EditorGUI.showMixedValue = p.hasMixedValue;
-            EditorGUI.BeginChangeCheck();
-            float next = EditorGUILayout.Slider(prop.Content, uvSize, 0.0125f, 2f);
-            if(EditorGUI.EndChangeCheck()) p.floatValue = Mathf.Clamp(1f / Mathf.Max(next, 0.0125f), 0.25f, 80f);
-            EditorGUI.showMixedValue = false;
+            Rect rect = EditorGUILayout.GetControlRect(true, MaterialEditor.GetDefaultPropertyHeight(p), EditorStyles.layerMaskField);
+#if UNITY_2022_1_OR_NEWER
+            MaterialEditor.BeginProperty(rect, p);
+#endif
+            float oldLabelWidth = EditorGUIUtility.labelWidth;
+            float oldFieldWidth = EditorGUIUtility.fieldWidth;
+            try
+            {
+                if(m_MaterialEditor != null) m_MaterialEditor.SetDefaultGUIWidths();
+                EditorGUIUtility.labelWidth = 0f;
+                EditorGUI.showMixedValue = p.hasMixedValue;
+                EditorGUI.BeginChangeCheck();
+                float next = EditorGUI.Slider(rect, prop.Content, uvSize, 0.0125f, 2f);
+                if(EditorGUI.EndChangeCheck()) p.floatValue = Mathf.Clamp(1f / Mathf.Max(next, 0.0125f), 0.25f, 80f);
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = false;
+                EditorGUIUtility.labelWidth = oldLabelWidth;
+                EditorGUIUtility.fieldWidth = oldFieldWidth;
+#if UNITY_2022_1_OR_NEWER
+                MaterialEditor.EndProperty();
+#endif
+            }
         }
 
         private void DrawTexture(MaterialProperty p, MacaronProp prop)
