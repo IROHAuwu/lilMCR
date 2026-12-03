@@ -221,60 +221,20 @@ void MCR_OrthoBasis(float3 n, out float3 t, out float3 b)
 
 struct MCRDepthInfo
 {
-    float2 screenSize;  // pixels of one eye (_ScreenParams)
-    float2 depthSize;   // pixels of _CameraDepthTexture
-    float4 eyeST;       // rectangle of this eye in a double-wide target (scale xy, offset zw)
-    bool sideBySide;    // the depth texture stores both eyes next to each other
-    float focalPx;      // pixels per meter at 1 m
+    float2 screenSize;      // pixels of one eye (_ScreenParams)
+    float2 invScreenSize;   // rcp(screenSize)
+    float2 depthSize;       // pixels of _CameraDepthTexture
+    float2 invDepthSize;    // rcp(depthSize)
+    float4 eyeST;           // rectangle of this eye in a double-wide target (scale xy, offset zw)
+    float2 tLo;             // inclusive minimum integer texel of current eye
+    float2 tHi;             // inclusive maximum integer texel of current eye
+    float2 rayScale;        // eyePx -> view ray xy scale
+    float2 rayBias;         // eyePx -> view ray xy bias
+    bool sideBySide;        // the depth texture stores both eyes next to each other
+    bool depthFlipY;        // cached MCR_DepthFlipY()
+    float focalPx;          // pixels per meter at 1 m
     bool present;
 };
-
-MCRDepthInfo MCR_GetDepthInfo()
-{
-    MCRDepthInfo di;
-    di.screenSize = max(LIL_SCREENPARAMS.xy, float2(1.0, 1.0));
-    di.eyeST = float4(1.0, 1.0, 0.0, 0.0);
-    di.sideBySide = false;
-    #if defined(UNITY_SINGLE_PASS_STEREO)
-        di.eyeST = unity_StereoScaleOffset[unity_StereoEyeIndex];
-    #endif
-    #if defined(LIL_HDRP)
-        di.depthSize = di.screenSize;
-        di.present = LIL_ENABLED_DEPTH_TEX;
-    #else
-        // Texture2DArray (one slice per eye) in Single Pass Instanced, Texture2D otherwise.
-        di.depthSize = max(lilGetWidthAndHeight(_CameraDepthTexture), float2(1.0, 1.0));
-        di.present = min(di.depthSize.x, di.depthSize.y) > 16.0;
-        #if defined(UNITY_SINGLE_PASS_STEREO)
-            // Double-wide target: a depth texture about twice as wide as one eye holds both eyes.
-            di.sideBySide = di.depthSize.x > di.screenSize.x * 1.5;
-        #endif
-    #endif
-    di.focalPx = 0.5 * di.screenSize.y * abs(LIL_MATRIX_P._m11);
-    return di;
-}
-
-// SV_Position.xy -> eye-local pixel.
-float2 MCR_EyePixel(float2 positionCS, MCRDepthInfo di)
-{
-    #if defined(UNITY_SINGLE_PASS_STEREO)
-        // SV_Position addresses the double-wide target (two eye widths).
-        float2 targetUV = positionCS / (di.screenSize * float2(2.0, 1.0));
-        return (targetUV - di.eyeST.zw) / max(di.eyeST.xy, float2(MCR_TINY, MCR_TINY)) * di.screenSize;
-    #else
-        return positionCS;
-    #endif
-}
-
-// Raw value of an empty depth texel (far plane).
-float MCR_EmptyRawDepth()
-{
-    #if UNITY_REVERSED_Z
-        return 0.0;
-    #else
-        return 1.0;
-    #endif
-}
 
 #if !defined(LIL_HDRP)
 // The BRP depth texture is stored upside down relative to SV_Position on some setups.
@@ -305,7 +265,72 @@ void MCR_EyeDepthBounds(MCRDepthInfo di, out float2 tLo, out float2 tHi)
     }
 #endif
 }
+#endif
 
+MCRDepthInfo MCR_GetDepthInfo()
+{
+    MCRDepthInfo di;
+    di.screenSize = max(LIL_SCREENPARAMS.xy, float2(1.0, 1.0));
+    di.invScreenSize = rcp(di.screenSize);
+    di.eyeST = float4(1.0, 1.0, 0.0, 0.0);
+    di.sideBySide = false;
+    #if defined(UNITY_SINGLE_PASS_STEREO)
+        di.eyeST = unity_StereoScaleOffset[unity_StereoEyeIndex];
+    #endif
+    #if defined(LIL_HDRP)
+        di.depthSize = di.screenSize;
+        di.invDepthSize = di.invScreenSize;
+        di.present = LIL_ENABLED_DEPTH_TEX;
+        di.tLo = float2(0.0, 0.0);
+        di.tHi = max(di.depthSize - 1.0, 0.0.xx);
+        di.depthFlipY = false;
+    #else
+        // Texture2DArray (one slice per eye) in Single Pass Instanced, Texture2D otherwise.
+        di.depthSize = max(lilGetWidthAndHeight(_CameraDepthTexture), float2(1.0, 1.0));
+        di.invDepthSize = rcp(di.depthSize);
+        di.present = min(di.depthSize.x, di.depthSize.y) > 16.0;
+        #if defined(UNITY_SINGLE_PASS_STEREO)
+            // Double-wide target: a depth texture about twice as wide as one eye holds both eyes.
+            di.sideBySide = di.depthSize.x > di.screenSize.x * 1.5;
+        #endif
+        di.depthFlipY = MCR_DepthFlipY();
+        MCR_EyeDepthBounds(di, di.tLo, di.tHi);
+    #endif
+    float flipSign = 1.0;
+    #if UNITY_UV_STARTS_AT_TOP
+        flipSign = -1.0;
+    #endif
+    float invP00 = rcp(abs(LIL_MATRIX_P._m00) > MCR_EPS ? LIL_MATRIX_P._m00 : 1.0);
+    float invP11 = rcp(abs(LIL_MATRIX_P._m11) > MCR_EPS ? LIL_MATRIX_P._m11 : 1.0);
+    di.rayScale = float2(2.0 * di.invScreenSize.x * invP00, 2.0 * flipSign * di.invScreenSize.y * invP11);
+    di.rayBias = float2((-1.0 + LIL_MATRIX_P._m02) * invP00, (-flipSign + LIL_MATRIX_P._m12) * invP11);
+    di.focalPx = 0.5 * di.screenSize.y * abs(LIL_MATRIX_P._m11);
+    return di;
+}
+
+// SV_Position.xy -> eye-local pixel.
+float2 MCR_EyePixel(float2 positionCS, MCRDepthInfo di)
+{
+    #if defined(UNITY_SINGLE_PASS_STEREO)
+        // SV_Position addresses the double-wide target (two eye widths).
+        float2 targetUV = positionCS * di.invScreenSize * float2(0.5, 1.0);
+        return (targetUV - di.eyeST.zw) / max(di.eyeST.xy, float2(MCR_TINY, MCR_TINY)) * di.screenSize;
+    #else
+        return positionCS;
+    #endif
+}
+
+// Raw value of an empty depth texel (far plane).
+float MCR_EmptyRawDepth()
+{
+    #if UNITY_REVERSED_Z
+        return 0.0;
+    #else
+        return 1.0;
+    #endif
+}
+
+#if !defined(LIL_HDRP)
 // Nearest integer texel with (coord % 4 == phase) strictly inside [tLo, tHi].
 float2 MCR_SnapBayerTexel(float2 texel, float2 phase, float2 tLo, float2 tHi)
 {
@@ -321,10 +346,8 @@ float2 MCR_DepthTexel(float2 uv, MCRDepthInfo di)
 #if defined(UNITY_SINGLE_PASS_STEREO)
     if(di.sideBySide) uv = uv * di.eyeST.xy + di.eyeST.zw;
 #endif
-    if(MCR_DepthFlipY()) uv.y = 1.0 - uv.y;
-    float2 tLo, tHi;
-    MCR_EyeDepthBounds(di, tLo, tHi);
-    return clamp(floor(uv * di.depthSize), tLo, tHi);
+    if(di.depthFlipY) uv.y = 1.0 - uv.y;
+    return clamp(floor(uv * di.depthSize), di.tLo, di.tHi);
 }
 #endif
 
@@ -336,8 +359,8 @@ float2 MCR_DepthTexel(float2 uv, MCRDepthInfo di)
 // Eye-local pixel of the center of a known depth texel (the texel comes from MCR_DepthTexel).
 float2 MCR_DepthTexelToEyeCenter(float2 texel, MCRDepthInfo di)
 {
-    float2 c = (texel + 0.5) / di.depthSize;
-    if(MCR_DepthFlipY()) c.y = 1.0 - c.y;
+    float2 c = (texel + 0.5) * di.invDepthSize;
+    if(di.depthFlipY) c.y = 1.0 - c.y;
 #if defined(UNITY_SINGLE_PASS_STEREO)
     if(di.sideBySide) c = (c - di.eyeST.zw) / max(di.eyeST.xy, float2(MCR_TINY, MCR_TINY));
 #endif
@@ -350,14 +373,14 @@ float2 MCR_DepthTexelCenter(float2 eyePx, MCRDepthInfo di)
 #if defined(LIL_HDRP)
     return floor(eyePx) + 0.5;
 #else
-    return MCR_DepthTexelToEyeCenter(MCR_DepthTexel(eyePx / di.screenSize, di), di);
+    return MCR_DepthTexelToEyeCenter(MCR_DepthTexel(eyePx * di.invScreenSize, di), di);
 #endif
 }
 
 // Raw depth texture value at an eye-local pixel (empty outside the eye).
 float MCR_RawDepthAt(float2 eyePx, MCRDepthInfo di)
 {
-    float2 uv = eyePx / di.screenSize;
+    float2 uv = eyePx * di.invScreenSize;
     if(any(uv < 0.0) || any(uv >= 1.0)) return MCR_EmptyRawDepth();
 #if defined(LIL_HDRP)
     return LIL_GET_DEPTH_TEX_CS(eyePx);
@@ -382,7 +405,7 @@ float MCR_ReadDepthCached(float2 eyePx, MCRDepthInfo di, inout MCRDepthCache cac
     // HDRP uses its own depth addressing.
     raw = MCR_RawDepthAt(eyePx,di);
 #else
-    float2 uv = eyePx / di.screenSize;
+    float2 uv = eyePx * di.invScreenSize;
     if(any(uv < 0.0) || any(uv >= 1.0)) return 1e6;
     float2 texel = MCR_DepthTexel(uv,di);
     [branch]
@@ -407,7 +430,7 @@ float MCR_ReadDepthCached(float2 eyePx, MCRDepthInfo di, inout MCRDepthCache cac
 // "nothing drawn". The linearization uses eyePx. Keep the cache / linearization in sync with MCR_ReadDepthCached.
 float MCR_ReadDepthTexelCached(float2 texel, float2 eyePx, MCRDepthInfo di, inout MCRDepthCache cache)
 {
-    float2 uv = eyePx / di.screenSize;
+    float2 uv = eyePx * di.invScreenSize;
     if(any(uv < 0.0) || any(uv >= 1.0)) return 1e6;
     [branch]
     if(!cache.valid || any(texel != cache.texel))
@@ -454,20 +477,18 @@ float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthI
             d = max(d, MCR_ReadDepth(r2, di));
         }
 #else
-        float2 uv = eyePx / di.screenSize;
+        float2 uv = eyePx * di.invScreenSize;
         if(all(uv >= 0.0) && all(uv < 1.0))
         {
             float2 texel = MCR_DepthTexel(uv, di);
-            float2 tLo, tHi;
-            MCR_EyeDepthBounds(di, tLo, tHi);
-            float2 r1 = MCR_SnapBayerTexel(texel, float2(0.0, 3.0), tLo, tHi);
+            float2 r1 = MCR_SnapBayerTexel(texel, float2(0.0, 3.0), di.tLo, di.tHi);
             float raw1 = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, r1).r;
             float d1 = abs(raw1 - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw1, MCR_DepthTexelToEyeCenter(r1, di));
             d = max(d, d1);
             [branch]
             if(surfaceDepth - d > tol)
             {
-                float2 r2 = MCR_SnapBayerTexel(texel, float2(2.0, 1.0), tLo, tHi);
+                float2 r2 = MCR_SnapBayerTexel(texel, float2(2.0, 1.0), di.tLo, di.tHi);
                 float raw2 = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, r2).r;
                 float d2 = abs(raw2 - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw2, MCR_DepthTexelToEyeCenter(r2, di));
                 d = max(d, d2);
@@ -493,7 +514,7 @@ float MCR_ProjectPx(float px, float viewDepth, MCRDepthInfo di)
 // Eye-local pixel <-> NDC xy (y follows the platform's SV_Position orientation).
 float2 MCR_PixelToNDC(float2 eyePx, MCRDepthInfo di)
 {
-    float2 ndc = eyePx / di.screenSize * 2.0 - 1.0;
+    float2 ndc = eyePx * di.invScreenSize * 2.0 - 1.0;
     #if UNITY_UV_STARTS_AT_TOP
         ndc.y = -ndc.y;
     #endif
@@ -512,8 +533,7 @@ float2 MCR_NDCToPixel(float2 ndc, MCRDepthInfo di)
 // off-center VR frustum and flipped projections are handled).
 float3 MCR_ViewRay(float2 eyePx, MCRDepthInfo di)
 {
-    float2 ndc = MCR_PixelToNDC(eyePx, di);
-    return float3((ndc.x + LIL_MATRIX_P._m02) / LIL_MATRIX_P._m00, (ndc.y + LIL_MATRIX_P._m12) / LIL_MATRIX_P._m11, -1.0);
+    return float3(eyePx * di.rayScale + di.rayBias, -1.0);
 }
 
 // Clip position -> eye-local pixel.
@@ -1129,7 +1149,7 @@ float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, i
     float sceneDepth = MCR_ReadDepthCached(px, di, cache);
 #else
     // The texel is computed once: this read (at px, as MCR_ReadDepthCached) and the center rebuild below share it.
-    float2 texel = MCR_DepthTexel(px / di.screenSize, di);
+    float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
     float sceneDepth = MCR_ReadDepthTexelCached(texel, px, di, cache);
 #endif
     float gap = clip.w - sceneDepth - hp.bias;               // > 0: the point is hidden
@@ -1441,20 +1461,30 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     int total = inner + (int)wideSteps;
     float wideAmount = saturate(_MCR_GTAOWideAmount);
     float wideScale = reach / max(wideReach, reach);
+    float invInner = rcp((float)inner);
+    float invWideSteps = rcp(max(wideSteps, 1.0));
+    float wideRatio = wideReach / max(reach, MCR_TINY);
+    float invReachLen = rcp(max(reachLenPx, 0.5));
+    float maxInnerDistPx = max(1.0, invReachLen);
+    float invFarDist = rcp(farDist);
+    float invWideFarDist = rcp(max(wideReach, farDist));
+    float invFalloffSpan = rcp(max(1.0 - lerp(0.9, 0.2, focus), 0.05));
+    float invEdgeSoft = rcp(max(min(edgeSoft, 1.0), 0.001));
+    float edgeGradPow = MCR_GTAO_GRADIENT_POWER * edgeSoft;
     [loop]
     for(int i = 0; i < MCR_GTAO_MAX_STEPS * 2; i++)
     {
         if(i >= total) break;
         bool wide = i >= inner;
         // Inner band: squared spacing (denser near the surface). Wide band: gentle power spacing from Reach to Wide Reach.
-        float t = wide ? ((float)(i - inner) + 0.5 + jitter) / max(wideSteps, 1.0)
-                       : ((float)i + 0.5 + jitter) / (float)inner;
+        float t = wide ? ((float)(i - inner) + 0.5 + jitter) * invWideSteps
+                       : ((float)i + 0.5 + jitter) * invInner;
         t = saturate(t);
-        float distPx = wide ? lerp(1.0, wideReach / reach, pow(t, 1.35)) : t * t;
+        float distPx = wide ? lerp(1.0, wideRatio, pow(t, 1.35)) : t * t;
         // Inner band: at least one new pixel per step, so the first steps do not read this pixel again (never past
         // Reach, see inner above).
         // (The caller skips slices whose Reach is under half a pixel, so reachLenPx >= 0.5 here.)
-        if(!wide) distPx = min(max(distPx, ((float)i + 1.0) / max(reachLenPx, 0.5)), max(1.0, 1.0 / max(reachLenPx, 0.5)));
+        if(!wide) distPx = min(max(distPx, ((float)i + 1.0) * invReachLen), maxInnerDistPx);
         float2 px = s.centerCS + stepPx * distPx;
         if(!MCR_InsideEye(px, di)) break;
         // Rebuild the point where its depth was actually stored (see MCR_DepthTexelCenter). The step is at least one
@@ -1464,7 +1494,7 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
         float sceneDepth = MCR_ReadDepthCached(px, di, cache);
 #else
         // The texel is computed once and read directly (MCR_ReadDepthTexelCached), not recomputed from the center.
-        float2 texel = MCR_DepthTexel(px / di.screenSize, di);
+        float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
         px = MCR_DepthTexelToEyeCenter(texel, di);
         float sceneDepth = MCR_ReadDepthTexelCached(texel, px, di, cache);
 #endif
@@ -1475,13 +1505,28 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
         // plane. That rise is not an occluder; only what rises more than MCR_GTAO_POLY_TOLERANCE x distance counts.
         float rise = dot(v, s.nFacet);
         v -= s.nFacet * clamp(rise, 0.0, dist * MCR_GTAO_POLY_TOLERANCE * s.smoothing);
-        float sampleCos = dot(v, viewDir) * rsqrt(max(dot(v, v), MCR_EPS));
+        float sampleCos = dot(v, viewDir) * rsqrt(max(dot(v, v), 1e-12));
         // Influence of this occluder by its distance (Focus) and by its sideways place (Edge Gradient).
         // When the wide band is on, both bands share one continuous envelope out to Wide Reach so there is no seam at Reach.
-        float x = dist / (wide ? max(wideReach, farDist) : farDist);
-        float wideFade = wideAmount > 0.0 ? wideAmount * MCR_GTAOEdgeFade(saturate(distPx * wideScale), edgeSoft) : 0.0;
-        float bandFade = wide ? wideFade : max(MCR_GTAOEdgeFade(distPx, edgeSoft), wideFade);
-        float w = MCR_GTAOFalloff(x, focus) * bandFade;
+        float x = dist * (wide ? invWideFarDist : invFarDist);
+        float wideFade = 0.0;
+        if(wideAmount > 0.0)
+        {
+            float wf = saturate(distPx * wideScale);
+            float ws = saturate((1.0 - wf) * invEdgeSoft);
+            float wedge = ws * ws * (3.0 - 2.0 * ws);
+            float wcurve = pow(max(1.0 - wf, 0.00001), edgeGradPow);
+            wideFade = wideAmount * wedge * wcurve;
+        }
+        float bandFade = wideFade;
+        if(!wide)
+        {
+            float bs = saturate((1.0 - distPx) * invEdgeSoft);
+            float bedge = bs * bs * (3.0 - 2.0 * bs);
+            float bcurve = pow(max(1.0 - distPx, 0.00001), edgeGradPow);
+            bandFade = max(bedge * bcurve, wideFade);
+        }
+        float w = saturate((1.0 - x) * invFalloffSpan) * bandFade;
         float candidate = lerp(lowCos, sampleCos, w);
         [flatten]
         if(candidate > horizonCos)
@@ -1513,7 +1558,12 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
     // Same scale as reach (Screen scale mode, near-camera cap) so the wide band keeps its ratio to the main band.
     float reachScale = reach / max(_MCR_GTAOReach, MCR_TINY);
     float wideReach = max(_MCR_GTAOWideReach * reachScale, reach);
-    float wideSteps = _MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05 ? (float)max(steps, 4) : 0.0;
+    float wideSteps = 0.0;
+    if(_MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05)
+    {
+        float wideRatioSpan = (wideReach - reach) / max(reach, MCR_TINY);
+        wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
+    }
     float2 noise = MCR_OccNoiseValues(s.centerCS);
     float focus = saturate(_MCR_OccFocus);
     float decay = MCR_GTAO_THIN_RELAX;
@@ -1693,7 +1743,7 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, in
     float sceneDepth = MCR_ReadDepthCached(samplePx, di, cache) + r.depthBias;
 #else
     // The texel is computed once: this read (at samplePx, as MCR_ReadDepthCached) and the center rebuild below share it.
-    float2 sampleTexel = MCR_DepthTexel(samplePx / di.screenSize, di);
+    float2 sampleTexel = MCR_DepthTexel(samplePx * di.invScreenSize, di);
     float sceneDepth = MCR_ReadDepthTexelCached(sampleTexel, samplePx, di, cache) + r.depthBias;
 #endif
     // > 0: the depth texture has something in front of the ray point.
@@ -1942,33 +1992,43 @@ float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
     float graz = saturate(1.0 - ndv);
     if(graz <= 1e-4) return 0.0;
     float fresnel = pow(graz, clamp(_MCR_DepthRimPower, 0.5, 8.0));
+    if(fresnel * intensity < 0.003) return 0.0;
 
-    float3 lightVS = MCR_ShadowLightDirView();
     int dirMode = (int)round(_MCR_DepthRimDirection);
     float dirSurfaceWeight = 1.0;
-    if(dirMode == 1)
+    float2 L2D = float2(0.0, 1.0);
+    float hasLight2D = 0.0;
+    if(dirMode != 0)
     {
-        dirSurfaceWeight = smoothstep(-0.35, 0.45, dot(s.nView, lightVS));
+        float3 lightVS = MCR_ShadowLightDirView();
+        if(dirMode == 1)
+        {
+            dirSurfaceWeight = smoothstep(-0.35, 0.45, dot(s.nView, lightVS));
+            float2 light2D = float2(lightVS.x * LIL_MATRIX_P._m00, lightVS.y * LIL_MATRIX_P._m11);
+            #if UNITY_UV_STARTS_AT_TOP
+                light2D.y = -light2D.y;
+            #endif
+            float l2Len2 = dot(light2D, light2D);
+            if(l2Len2 > 0.0025)
+            {
+                hasLight2D = 1.0;
+                L2D = light2D * rsqrt(l2Len2);
+            }
+        }
+        else if(dirMode == 2)
+        {
+            dirSurfaceWeight = smoothstep(-0.2, 0.6, dot(V, -lightVS));
+        }
+        if(dirSurfaceWeight <= MCR_EPS) return 0.0;
     }
-    else if(dirMode == 2)
-    {
-        dirSurfaceWeight = smoothstep(-0.2, 0.6, dot(V, -lightVS));
-    }
-    if(dirSurfaceWeight <= MCR_EPS) return 0.0;
 
-    float resScale = max(di.screenSize.y / 1080.0, 1.0);
+    float resScale = max(di.screenSize.y * (1.0 / 1080.0), 1.0);
     float wPx = clamp(_MCR_DepthRimWidth, 0.5, 8.0) * resScale;
     float subPxFade = MCR_SubPixelFade(wPx);
     if(subPxFade <= MCR_EPS) return 0.0;
 
     float thresh = max(_MCR_DepthRimThreshold, 0.002) * (1.0 + s.viewDepth * 0.05);
     float planeD = dot(s.positionVS, s.nView);
-    float2 light2D = float2(lightVS.x * LIL_MATRIX_P._m00, lightVS.y * LIL_MATRIX_P._m11);
-    #if UNITY_UV_STARTS_AT_TOP
-        light2D.y = -light2D.y;
-    #endif
-    float hasLight2D = dot(light2D, light2D) > 0.0025 ? 1.0 : 0.0;
-    float2 L2D = hasLight2D > 0.5 ? normalize(light2D) : float2(0.0, 1.0);
 
     static const float2 kHex[6] = {
         float2( 1.0,  0.0),
@@ -1980,7 +2040,7 @@ float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
     };
 
     float rimSum = 0.0;
-    [unroll]
+    [loop]
     for(int i = 0; i < 6; i++)
     {
         float2 dir2D = kHex[i];
@@ -2893,12 +2953,14 @@ void Macaron_Apply(inout lilFragData fd)
     float4 tint = lerp(_MCR_OccTintNear, _MCR_OccTintFar, occDistance);
     // Albedo Tint follows how dark the tint is: full at the default gray (0.37) and darker, none at white, so a
     // white tint really means "no darkening" instead of the saturated base hue. Never brighter than the base.
-    float3 albedoChroma = MCR_AlbedoChroma(fd.albedo);
     float tintDark = saturate((1.0 - dot(tint.rgb, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);
     float chromaWeight = saturate(_MCR_OccAlbedoTint) * tintDark;
-    tint.rgb = min(tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight), 1.0);
     float3 shadowTint = _MCR_ShadowColor.rgb;
     float shadowAlbedoTint = saturate(_MCR_ShadowAlbedoTint);
+    bool needAlbedoChroma = chromaWeight > 0.0 || shadowAlbedoTint > 0.0 || (useRim && depthRim > 0.0 && _MCR_DepthRimAlbedoTint > 0.0);
+    float3 albedoChroma = needAlbedoChroma ? MCR_AlbedoChroma(fd.albedo) : 1.0.xxx;
+    if(chromaWeight > 0.0)
+        tint.rgb = min(tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight), 1.0);
     if(shadowAlbedoTint > 0.0)
     {
         float shadowDark = saturate((1.0 - dot(shadowTint, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);

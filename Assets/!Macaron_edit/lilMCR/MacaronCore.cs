@@ -1,7 +1,11 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -1962,6 +1966,73 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Cross-avatar asset ownership (unloaded Prefabs, Scenes, AnimatorControllers, AnimationClips)
 
+        private const double OwnershipCacheTtlSeconds = 2.0;
+        private static int s_ownershipCacheAvatarId;
+        private static double s_ownershipCacheExpiresAt;
+        private static readonly Dictionary<string, bool> s_ownershipDiskCache = new Dictionary<string, bool>(StringComparer.Ordinal);
+        private static readonly HashSet<string> s_ownershipProtectedPaths = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly int[] HexNibbleLut = CreateHexNibbleLut();
+
+        private sealed class GuidNeedle
+        {
+            public byte[] Bytes;
+            public List<string> CandidatePaths;
+        }
+
+        private static int[] CreateHexNibbleLut()
+        {
+            var lut = new int[256];
+            for(int i = 0; i < lut.Length; i++) lut[i] = -1;
+            for(int c = '0'; c <= '9'; c++) lut[c] = c - '0';
+            for(int c = 'a'; c <= 'f'; c++) lut[c] = 10 + c - 'a';
+            return lut;
+        }
+
+        /// <summary>Clears cached cross-avatar disk scan results after asset topology changes.</summary>
+        public static void InvalidateOwnershipCache()
+        {
+            s_ownershipCacheExpiresAt = 0.0;
+            s_ownershipDiskCache.Clear();
+            s_ownershipProtectedPaths.Clear();
+        }
+
+        internal static void MarkAssetExclusiveForAvatar(string assetPath, GameObject avatar)
+        {
+            if(string.IsNullOrEmpty(assetPath)) return;
+            int avatarId = avatar != null ? avatar.GetInstanceID() : 0;
+            double now = EditorApplication.timeSinceStartup;
+            if(s_ownershipCacheAvatarId != avatarId || now >= s_ownershipCacheExpiresAt)
+            {
+                s_ownershipDiskCache.Clear();
+                s_ownershipProtectedPaths.Clear();
+                s_ownershipCacheAvatarId = avatarId;
+            }
+            s_ownershipDiskCache[assetPath] = false;
+            s_ownershipProtectedPaths.Add(assetPath);
+            s_ownershipCacheExpiresAt = now + OwnershipCacheTtlSeconds;
+        }
+
+        internal static bool ShouldInvalidateOwnershipCache(string[] importedAssets, string[] deletedAssets, string[] movedAssets)
+        {
+            if((deletedAssets != null && deletedAssets.Length > 0) || (movedAssets != null && movedAssets.Length > 0))
+                return true;
+            if(importedAssets == null || importedAssets.Length == 0) return false;
+            for(int i = 0; i < importedAssets.Length; i++)
+            {
+                string p = importedAssets[i];
+                if(string.IsNullOrEmpty(p) || s_ownershipProtectedPaths.Contains(p)) continue;
+                string ext = System.IO.Path.GetExtension(p);
+                if(string.Equals(ext, ".prefab", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".unity", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".controller", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".overrideController", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".anim", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".mat", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>True when assetPath is referenced by any Renderer, Animator/MA MergeAnimator, Prefab, unloaded Scene, or unattached animation asset outside avatar.</summary>
         public static bool IsAssetReferencedOutsideAvatar(string assetPath, GameObject avatar)
         {
@@ -1988,38 +2059,7 @@ namespace liltoon_MCR
 
             Type mergeType = FindReflectionType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator", "ModularAvatarMergeAnimator");
 
-            string selfPrefabPath = null;
-            if(avatar != null)
-            {
-#if UNITY_2021_2_OR_NEWER
-                var stage = PrefabStageUtility.GetPrefabStage(avatar);
-                if(stage != null && !string.IsNullOrEmpty(stage.assetPath) && avatar.transform == stage.prefabContentsRoot.transform)
-                    selfPrefabPath = stage.assetPath;
-#endif
-                if(string.IsNullOrEmpty(selfPrefabPath) && PrefabUtility.GetNearestPrefabInstanceRoot(avatar) == avatar)
-                    selfPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(avatar);
-            }
-
-            var openScenePaths = new HashSet<string>(StringComparer.Ordinal);
-            for(int i = 0; i < SceneManager.sceneCount; i++)
-            {
-                string sp = SceneManager.GetSceneAt(i).path;
-                if(!string.IsNullOrEmpty(sp)) openScenePaths.Add(sp);
-            }
-
-            // Collect animation assets / controllers owned directly by avatar so unattached-asset scan skips avatar's own clips
-            // (shared clips used by another Prefab/Scene/Animator will still be caught via recursive dependency checks below).
-            var selfOwnedAnimAssets = new HashSet<string>(StringComparer.Ordinal);
-            if(avatar != null)
-            {
-                CollectComponentAnimatorPaths(avatar.transform, mergeType, p =>
-                {
-                    if(selfOwnedAnimAssets.Add(p))
-                        foreach(string dep in AssetDatabase.GetDependencies(p, true)) selfOwnedAnimAssets.Add(dep);
-                });
-            }
-
-            // 1. Live objects in open scenes outside avatar (captures unsaved edits in loaded scenes).
+            // 1. Live objects in open scenes outside avatar (captures unsaved edits in loaded scenes, < 1 ms).
             foreach(Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
             {
                 if(r == null || EditorUtility.IsPersistent(r)) continue;
@@ -2032,6 +2072,12 @@ namespace liltoon_MCR
                 }
             }
 
+            bool allControllers = true;
+            foreach(string cp in candidates)
+            {
+                if(!IsControllerAssetPath(cp)) { allControllers = false; break; }
+            }
+
             var checkedExternalAnimAssets = new HashSet<string>(StringComparer.Ordinal);
             Action<UnityEngine.Object> checkExternalAnimAsset = obj =>
             {
@@ -2040,10 +2086,23 @@ namespace liltoon_MCR
                 if(!string.IsNullOrEmpty(p) && checkedExternalAnimAssets.Add(p))
                 {
                     if(candidates.Contains(p)) external.Add(p);
-                    foreach(string dep in AssetDatabase.GetDependencies(p, true))
+                    if(!allControllers)
                     {
-                        if(candidates.Contains(dep)) external.Add(dep);
+                        foreach(string dep in AssetDatabase.GetDependencies(p, false))
+                        {
+                            if(candidates.Contains(dep)) external.Add(dep);
+                        }
                     }
+                }
+                if(allControllers)
+                {
+                    var ov = obj as AnimatorOverrideController;
+                    if(ov != null && ov.runtimeAnimatorController != null)
+                    {
+                        string bp = AssetDatabase.GetAssetPath(ov.runtimeAnimatorController);
+                        if(!string.IsNullOrEmpty(bp) && candidates.Contains(bp)) external.Add(bp);
+                    }
+                    return;
                 }
                 var rc = obj as RuntimeAnimatorController;
                 if(rc != null)
@@ -2054,7 +2113,7 @@ namespace liltoon_MCR
                         string cp = AssetDatabase.GetAssetPath(clip);
                         if(string.IsNullOrEmpty(cp) || !checkedExternalAnimAssets.Add(cp)) continue;
                         if(candidates.Contains(cp)) external.Add(cp);
-                        foreach(string dep in AssetDatabase.GetDependencies(cp, true))
+                        foreach(string dep in AssetDatabase.GetDependencies(cp, false))
                         {
                             if(candidates.Contains(dep)) external.Add(dep);
                         }
@@ -2090,7 +2149,382 @@ namespace liltoon_MCR
             }
             if(external.Count == candidates.Count) return external;
 
-            // 2. All Prefabs (including Prefab Variants) and unloaded Scenes on disk (recursive -> catches nested Animator/Clip->Material refs).
+            int avatarId = avatar != null ? avatar.GetInstanceID() : 0;
+            double now = EditorApplication.timeSinceStartup;
+            bool cacheValid = s_ownershipCacheAvatarId == avatarId && now < s_ownershipCacheExpiresAt;
+            if(!cacheValid)
+            {
+                s_ownershipDiskCache.Clear();
+                s_ownershipProtectedPaths.Clear();
+                s_ownershipCacheAvatarId = avatarId;
+            }
+
+            var diskQuery = new HashSet<string>(StringComparer.Ordinal);
+            foreach(string cp in candidates)
+            {
+                if(external.Contains(cp)) continue;
+                bool cachedDiskExt;
+                if(cacheValid && s_ownershipDiskCache.TryGetValue(cp, out cachedDiskExt))
+                {
+                    if(cachedDiskExt) external.Add(cp);
+                }
+                else
+                {
+                    diskQuery.Add(cp);
+                }
+            }
+            if(diskQuery.Count == 0) return external;
+
+            string selfPrefabPath = null;
+            if(avatar != null)
+            {
+#if UNITY_2021_2_OR_NEWER
+                var stage = PrefabStageUtility.GetPrefabStage(avatar);
+                if(stage != null && !string.IsNullOrEmpty(stage.assetPath) && avatar.transform == stage.prefabContentsRoot.transform)
+                    selfPrefabPath = stage.assetPath;
+#endif
+                if(string.IsNullOrEmpty(selfPrefabPath) && PrefabUtility.GetNearestPrefabInstanceRoot(avatar) == avatar)
+                    selfPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(avatar);
+            }
+
+            var openScenePaths = new HashSet<string>(StringComparer.Ordinal);
+            for(int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                string sp = SceneManager.GetSceneAt(i).path;
+                if(!string.IsNullOrEmpty(sp)) openScenePaths.Add(sp);
+            }
+
+            // Collect animation assets / controllers owned directly by avatar with shallow direct dependencies (fast).
+            var selfOwnedAnimAssets = new HashSet<string>(StringComparer.Ordinal);
+            if(avatar != null)
+            {
+                var pendingSelf = new Queue<string>();
+                Action<string> enqueueSelf = path =>
+                {
+                    if(!string.IsNullOrEmpty(path) && selfOwnedAnimAssets.Add(path))
+                        pendingSelf.Enqueue(path);
+                };
+                CollectComponentAnimatorPaths(avatar.transform, mergeType, enqueueSelf);
+                while(pendingSelf.Count > 0)
+                {
+                    string sp = pendingSelf.Dequeue();
+                    foreach(string dep in AssetDatabase.GetDependencies(sp, false))
+                    {
+                        if(IsAnimationAssetPath(dep)) enqueueSelf(dep);
+                    }
+                }
+            }
+
+            HashSet<string> diskExternal = EditorSettings.serializationMode == SerializationMode.ForceText
+                ? FindDiskExternalReferencesFast(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets)
+                : FindDiskExternalReferencesFallback(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets);
+
+            double expiresAt = EditorApplication.timeSinceStartup + OwnershipCacheTtlSeconds;
+            s_ownershipCacheAvatarId = avatarId;
+            s_ownershipCacheExpiresAt = expiresAt;
+            foreach(string cp in diskQuery)
+            {
+                bool isExt = diskExternal.Contains(cp);
+                s_ownershipDiskCache[cp] = isExt;
+                if(isExt) external.Add(cp);
+            }
+            return external;
+        }
+
+        private static bool IsControllerAssetPath(string path)
+        {
+            return path.EndsWith(".controller", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".overrideController", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsAnimationAssetPath(string path)
+        {
+            return IsControllerAssetPath(path) || path.EndsWith(".anim", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static HashSet<string> FindDiskExternalReferencesFast(
+            HashSet<string> diskQuery,
+            HashSet<string> allCandidates,
+            string selfPrefabPath,
+            HashSet<string> openScenePaths,
+            HashSet<string> selfOwnedAnimAssets)
+        {
+            var foundExternal = new HashSet<string>(StringComparer.Ordinal);
+            var guidMap = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            var fallbackNeedles = new HashSet<string>(StringComparer.Ordinal);
+            bool controllersOnly = true;
+
+            Action<string, string> addGuidMapping = (guid, targetCandidate) =>
+            {
+                if(string.IsNullOrEmpty(guid) || guid.Length != 32) return;
+                guid = guid.ToLowerInvariant();
+                for(int i = 0; i < 32; i++)
+                {
+                    if(HexNibbleLut[guid[i]] < 0) return;
+                }
+                List<string> list;
+                if(!guidMap.TryGetValue(guid, out list))
+                {
+                    list = new List<string>(1);
+                    guidMap.Add(guid, list);
+                }
+                if(!list.Contains(targetCandidate)) list.Add(targetCandidate);
+            };
+
+            foreach(string cp in diskQuery)
+            {
+                if(!IsControllerAssetPath(cp)) controllersOnly = false;
+                string g = AssetDatabase.AssetPathToGUID(cp);
+                if(!string.IsNullOrEmpty(g) && g.Length == 32) addGuidMapping(g, cp);
+                else fallbackNeedles.Add(cp);
+            }
+
+            // Propagate references through avatar's own controllers/clips so shared clips used by external prefabs are still caught.
+            if(selfOwnedAnimAssets.Count > 0)
+            {
+                var directDepsCache = new Dictionary<string, string[]>(StringComparer.Ordinal);
+                var selfToCandidates = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                var reverseSelfEdges = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                var bfs = new Queue<string>();
+
+                foreach(string selfPath in selfOwnedAnimAssets)
+                {
+                    if(allCandidates.Contains(selfPath)) continue;
+                    string[] deps = AssetDatabase.GetDependencies(selfPath, false);
+                    directDepsCache[selfPath] = deps;
+                    for(int i = 0; i < deps.Length; i++)
+                    {
+                        string d = deps[i];
+                        if(diskQuery.Contains(d))
+                        {
+                            List<string> mapped;
+                            if(!selfToCandidates.TryGetValue(selfPath, out mapped))
+                            {
+                                mapped = new List<string>(1);
+                                selfToCandidates.Add(selfPath, mapped);
+                                bfs.Enqueue(selfPath);
+                            }
+                            if(!mapped.Contains(d)) mapped.Add(d);
+                        }
+                        if(selfOwnedAnimAssets.Contains(d) && !string.Equals(d, selfPath, StringComparison.Ordinal))
+                        {
+                            List<string> parents;
+                            if(!reverseSelfEdges.TryGetValue(d, out parents))
+                            {
+                                parents = new List<string>(1);
+                                reverseSelfEdges.Add(d, parents);
+                            }
+                            if(!parents.Contains(selfPath)) parents.Add(selfPath);
+                        }
+                    }
+                }
+
+                while(bfs.Count > 0)
+                {
+                    string child = bfs.Dequeue();
+                    List<string> childTargets = selfToCandidates[child];
+                    List<string> parents;
+                    if(!reverseSelfEdges.TryGetValue(child, out parents)) continue;
+                    for(int i = 0; i < parents.Count; i++)
+                    {
+                        string parent = parents[i];
+                        List<string> pTargets;
+                        if(!selfToCandidates.TryGetValue(parent, out pTargets))
+                        {
+                            pTargets = new List<string>(childTargets.Count);
+                            selfToCandidates.Add(parent, pTargets);
+                            bfs.Enqueue(parent);
+                        }
+                        for(int j = 0; j < childTargets.Count; j++)
+                        {
+                            if(!pTargets.Contains(childTargets[j])) pTargets.Add(childTargets[j]);
+                        }
+                    }
+                }
+
+                foreach(var kv in selfToCandidates)
+                {
+                    string sg = AssetDatabase.AssetPathToGUID(kv.Key);
+                    if(string.IsNullOrEmpty(sg) || sg.Length != 32) continue;
+                    for(int i = 0; i < kv.Value.Count; i++) addGuidMapping(sg, kv.Value[i]);
+                }
+            }
+
+            if(guidMap.Count > 0 && fallbackNeedles.Count == 0)
+            {
+                var buckets = new List<GuidNeedle>[256];
+                foreach(var kv in guidMap)
+                {
+                    int b0 = HexNibbleLut[kv.Key[0]];
+                    int b1 = HexNibbleLut[kv.Key[1]];
+                    int idx = (b0 << 4) | b1;
+                    if(buckets[idx] == null) buckets[idx] = new List<GuidNeedle>(1);
+                    buckets[idx].Add(new GuidNeedle
+                    {
+                        Bytes = Encoding.ASCII.GetBytes(kv.Key),
+                        CandidatePaths = kv.Value
+                    });
+                }
+                var bucketArrays = new GuidNeedle[256][];
+                for(int i = 0; i < 256; i++)
+                {
+                    if(buckets[i] != null) bucketArrays[i] = buckets[i].ToArray();
+                }
+
+                string dataDir = System.IO.Path.GetFullPath(Application.dataPath);
+                string projectRoot = System.IO.Path.GetDirectoryName(dataDir);
+                var skipFullPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                Action<string> addSkipAssetPath = ap =>
+                {
+                    if(string.IsNullOrEmpty(ap)) return;
+                    try
+                    {
+                        skipFullPaths.Add(System.IO.Path.GetFullPath(System.IO.Path.Combine(projectRoot, ap)));
+                    }
+                    catch(Exception) { }
+                };
+                addSkipAssetPath(selfPrefabPath);
+                foreach(string sp in openScenePaths) addSkipAssetPath(sp);
+                foreach(string cp in allCandidates) addSkipAssetPath(cp);
+                foreach(string sa in selfOwnedAnimAssets) addSkipAssetPath(sa);
+
+                var filesToScan = new List<string>();
+                foreach(string full in Directory.EnumerateFiles(dataDir, "*", SearchOption.AllDirectories))
+                {
+                    string ext = System.IO.Path.GetExtension(full);
+                    bool match = string.Equals(ext, ".prefab", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(ext, ".unity", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(ext, ".overrideController", StringComparison.OrdinalIgnoreCase);
+                    if(!match && !controllersOnly)
+                    {
+                        match = string.Equals(ext, ".controller", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(ext, ".anim", StringComparison.OrdinalIgnoreCase);
+                    }
+                    if(match && !skipFullPaths.Contains(full)) filesToScan.Add(full);
+                }
+
+                var nonYamlFiles = new ConcurrentBag<string>();
+                object hitLock = new object();
+                int targetCount = diskQuery.Count;
+                bool allFound = false;
+
+                Parallel.ForEach(filesToScan, () => new byte[65536], (file, loopState, buf) =>
+                {
+                    if(loopState.ShouldExitCurrentIteration || System.Threading.Volatile.Read(ref allFound)) return buf;
+                    try
+                    {
+                        using(var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan))
+                        {
+                            int read = fs.Read(buf, 0, buf.Length);
+                            if(read <= 0) return buf;
+                            int headerOffset = (read >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF) ? 3 : 0;
+                            bool isYaml = read >= headerOffset + 5
+                                && buf[headerOffset] == (byte)'%'
+                                && buf[headerOffset + 1] == (byte)'Y'
+                                && buf[headerOffset + 2] == (byte)'A'
+                                && buf[headerOffset + 3] == (byte)'M'
+                                && buf[headerOffset + 4] == (byte)'L';
+                            if(!isYaml)
+                            {
+                                nonYamlFiles.Add(file);
+                                return buf;
+                            }
+
+                            int carry = 0;
+                            bool firstChunk = true;
+                            while(true)
+                            {
+                                if(!firstChunk)
+                                {
+                                    read = fs.Read(buf, carry, buf.Length - carry);
+                                    if(read <= 0) break;
+                                }
+                                firstChunk = false;
+                                int total = carry + read;
+                                int limit = total - 38;
+                                for(int i = 0; i <= limit; i++)
+                                {
+                                    if(buf[i] == (byte)'g' && buf[i + 5] == (byte)' '
+                                        && buf[i + 1] == (byte)'u' && buf[i + 2] == (byte)'i'
+                                        && buf[i + 3] == (byte)'d' && buf[i + 4] == (byte)':')
+                                    {
+                                        int h0 = HexNibbleLut[buf[i + 6]];
+                                        int h1 = HexNibbleLut[buf[i + 7]];
+                                        if(h0 >= 0 && h1 >= 0)
+                                        {
+                                            GuidNeedle[] bucket = bucketArrays[(h0 << 4) | h1];
+                                            if(bucket != null)
+                                            {
+                                                for(int b = 0; b < bucket.Length; b++)
+                                                {
+                                                    byte[] nb = bucket[b].Bytes;
+                                                    bool eq = true;
+                                                    for(int j = 2; j < 32; j++)
+                                                    {
+                                                        if(buf[i + 6 + j] != nb[j]) { eq = false; break; }
+                                                    }
+                                                    if(eq)
+                                                    {
+                                                        lock(hitLock)
+                                                        {
+                                                            List<string> cands = bucket[b].CandidatePaths;
+                                                            for(int c = 0; c < cands.Count; c++) foundExternal.Add(cands[c]);
+                                                            if(foundExternal.Count >= targetCount)
+                                                            {
+                                                                System.Threading.Volatile.Write(ref allFound, true);
+                                                                loopState.Stop();
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        i += 37;
+                                    }
+                                }
+                                if(loopState.ShouldExitCurrentIteration || System.Threading.Volatile.Read(ref allFound)) break;
+                                carry = total < 37 ? total : 37;
+                                Buffer.BlockCopy(buf, total - carry, buf, 0, carry);
+                            }
+                        }
+                    }
+                    catch(Exception)
+                    {
+                        nonYamlFiles.Add(file);
+                    }
+                    return buf;
+                }, _ => { });
+
+                if(foundExternal.Count < targetCount && !nonYamlFiles.IsEmpty)
+                {
+                    int projPrefixLen = projectRoot.TrimEnd('\\', '/').Length + 1;
+                    foreach(string nyFull in nonYamlFiles)
+                    {
+                        if(foundExternal.Count >= targetCount) break;
+                        if(nyFull.Length <= projPrefixLen) continue;
+                        string assetPath = nyFull.Substring(projPrefixLen).Replace('\\', '/');
+                        foreach(string dep in AssetDatabase.GetDependencies(assetPath, true))
+                        {
+                            if(diskQuery.Contains(dep)) foundExternal.Add(dep);
+                        }
+                    }
+                }
+                return foundExternal;
+            }
+
+            return FindDiskExternalReferencesFallback(diskQuery, allCandidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets);
+        }
+
+        private static HashSet<string> FindDiskExternalReferencesFallback(
+            HashSet<string> diskQuery,
+            HashSet<string> allCandidates,
+            string selfPrefabPath,
+            HashSet<string> openScenePaths,
+            HashSet<string> selfOwnedAnimAssets)
+        {
+            var external = new HashSet<string>(StringComparer.Ordinal);
+
+            // 2. All Prefabs (including Prefab Variants) and unloaded Scenes on disk.
             foreach(string guid in AssetDatabase.FindAssets("t:Prefab t:Scene", new[] { "Assets" }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
@@ -2098,9 +2532,9 @@ namespace liltoon_MCR
                 if(path == selfPrefabPath || openScenePaths.Contains(path)) continue;
                 foreach(string dep in AssetDatabase.GetDependencies(path, true))
                 {
-                    if(candidates.Contains(dep)) external.Add(dep);
+                    if(diskQuery.Contains(dep)) external.Add(dep);
                 }
-                if(external.Count == candidates.Count) return external;
+                if(external.Count == diskQuery.Count) return external;
             }
 
             // 3. Standalone / unattached AnimatorControllers & AnimationClips not owned by avatar.
@@ -2108,12 +2542,12 @@ namespace liltoon_MCR
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if(string.IsNullOrEmpty(path)) continue;
-                if(candidates.Contains(path) || selfOwnedAnimAssets.Contains(path)) continue;
+                if(allCandidates.Contains(path) || selfOwnedAnimAssets.Contains(path)) continue;
                 foreach(string dep in AssetDatabase.GetDependencies(path, true))
                 {
-                    if(candidates.Contains(dep)) external.Add(dep);
+                    if(diskQuery.Contains(dep)) external.Add(dep);
                 }
-                if(external.Count == candidates.Count) return external;
+                if(external.Count == diskQuery.Count) return external;
             }
 
             return external;
@@ -2929,6 +3363,8 @@ namespace liltoon_MCR
 
         private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
         {
+            if(MacaronCore.ShouldInvalidateOwnershipCache(importedAssets, deletedAssets, movedAssets))
+                MacaronCore.InvalidateOwnershipCache();
             if(importedAssets == null || importedAssets.Length == 0) return;
             List<string> matPaths = null;
             for(int i = 0; i < importedAssets.Length; i++)

@@ -145,6 +145,7 @@ namespace liltoon_MCR
                     if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
                 }
             }
+            if(copies.Count > 0) MacaronCore.InvalidateOwnershipCache();
             return skipped.Count == 0 ? ML.T(" 已排除角色接收世界落影。") :
                 ML.F(" 以下材質未能自動排除（不支援或已有自訂 Stencil）：{0}。這些部位仍可能收到投影；動畫切換材質亦須使用已排除版本。", string.Join(", ",skipped));
         }

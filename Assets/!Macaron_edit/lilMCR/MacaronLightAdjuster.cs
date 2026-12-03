@@ -477,6 +477,7 @@ namespace liltoon_MCR
             }
             string controllerPath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
             AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore);
+            MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
 
             bool added = existing == null;
             GameObject go;
@@ -919,6 +920,7 @@ namespace liltoon_MCR
             AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
             EditorUtility.SetDirty(ctrl);
             AssetDatabase.SaveAssets();
+            MacaronCore.MarkAssetExclusiveForAvatar(ctrlPath, avatar);
 #endif
         }
 
