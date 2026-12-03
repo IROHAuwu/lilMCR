@@ -692,17 +692,17 @@ namespace liltoon_MCR
             // 1: Cloth Fiber
             { 1, new SkinKindPreset { TexGuid = ClothTexGuid, Detail = 1.0f, LilNormal = 0.8f, Even = 1f, Size = 0.06f, Tiling = 16f, Wide = 0f, Specular = 0.25f, Smoothness = 0.15f, Aniso = 0f, SpecTint = 0.25f, Sheen = 0.65f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 3: Stocking (fine sheer weft-knit nylon)
-            { 3, new SkinKindPreset { TexGuid = StockingTexGuid, Detail = 0.90f, LilNormal = 0.65f, Even = 1f, Size = 0.020f, Tiling = 45f, Wide = 0f, Specular = 1.1f, Smoothness = 0.55f, Aniso = 0.55f, SpecTint = 0.35f, Sheen = 0.85f, Scatter = 0.10f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 3, new SkinKindPreset { TexGuid = StockingTexGuid, Detail = 0.90f, LilNormal = 0.65f, Even = 1f, Size = 0.18f, Tiling = 10f, Wide = 0f, Specular = 1.1f, Smoothness = 0.55f, Aniso = 0.55f, SpecTint = 0.35f, Sheen = 0.85f, Scatter = 0.10f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 4: Silk / Satin (fine diagonal satin twill weave)
-            { 4, new SkinKindPreset { TexGuid = SilkTexGuid, Detail = 0.55f, LilNormal = 0.55f, Even = 1f, Size = 0.018f, Tiling = 50f, Wide = 0f, Specular = 1.85f, Smoothness = 0.78f, Aniso = 0.72f, SpecTint = 0.55f, Sheen = 0.55f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 4, new SkinKindPreset { TexGuid = SilkTexGuid, Detail = 0.55f, LilNormal = 0.55f, Even = 1f, Size = 0.20f, Tiling = 10f, Wide = 0f, Specular = 1.85f, Smoothness = 0.78f, Aniso = 0.72f, SpecTint = 0.55f, Sheen = 0.55f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 5: Knit / Wool (chunky interlocking knit loops)
-            { 5, new SkinKindPreset { TexGuid = KnitTexGuid, Detail = 1.25f, LilNormal = 1.0f, Even = 1f, Size = 0.045f, Tiling = 16f, Wide = 0.15f, Specular = 0.20f, Smoothness = 0.10f, Aniso = -0.35f, SpecTint = 0.45f, Sheen = 0.85f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 5, new SkinKindPreset { TexGuid = KnitTexGuid, Detail = 1.25f, LilNormal = 1.0f, Even = 1f, Size = 0.22f, Tiling = 6f, Wide = 0.15f, Specular = 0.20f, Smoothness = 0.10f, Aniso = -0.35f, SpecTint = 0.45f, Sheen = 0.85f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 6: Leather (uniform organic pebble grain)
-            { 6, new SkinKindPreset { TexGuid = LeatherTexGuid, Detail = 1.15f, LilNormal = 1.0f, Even = 1f, Size = 0.055f, Tiling = 20f, Wide = 0.25f, Specular = 1.65f, Smoothness = 0.62f, Aniso = 0f, SpecTint = 0.10f, Sheen = 0.25f, Scatter = 0f, Mottle = 0.12f, MottleColor = new Color(0.45f, 0.40f, 0.36f, 1f) } },
+            { 6, new SkinKindPreset { TexGuid = LeatherTexGuid, Detail = 1.15f, LilNormal = 1.0f, Even = 1f, Size = 0.20f, Tiling = 7f, Wide = 0.25f, Specular = 1.65f, Smoothness = 0.62f, Aniso = 0f, SpecTint = 0.10f, Sheen = 0.25f, Scatter = 0f, Mottle = 0.12f, MottleColor = new Color(0.45f, 0.40f, 0.36f, 1f) } },
             // 7: Brushed Metal (directional brushed hairline + scratches)
-            { 7, new SkinKindPreset { TexGuid = BrushedMetalTexGuid, Detail = 0.85f, LilNormal = 0.90f, Even = 0f, Size = 0.04f, Tiling = 24f, Wide = 0f, Specular = 2.40f, Smoothness = 0.72f, Aniso = 0.78f, SpecTint = 0.95f, Sheen = 0.20f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 7, new SkinKindPreset { TexGuid = BrushedMetalTexGuid, Detail = 0.85f, LilNormal = 0.90f, Even = 0f, Size = 0.20f, Tiling = 6f, Wide = 0f, Specular = 2.40f, Smoothness = 0.72f, Aniso = 0.78f, SpecTint = 0.95f, Sheen = 0.20f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
             // 8: Hair Strand (multi-lock silky vertical strands)
-            { 8, new SkinKindPreset { TexGuid = HairTexGuid, Detail = 0.85f, LilNormal = 0.50f, Even = 0f, Size = 0.03f, Tiling = 28f, Wide = 0f, Specular = 1.50f, Smoothness = 0.65f, Aniso = -0.75f, SpecTint = 0.55f, Sheen = 0.30f, Scatter = 0.15f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            { 8, new SkinKindPreset { TexGuid = HairTexGuid, Detail = 0.85f, LilNormal = 0.50f, Even = 0f, Size = 0.18f, Tiling = 8f, Wide = 0f, Specular = 1.50f, Smoothness = 0.65f, Aniso = -0.75f, SpecTint = 0.55f, Sheen = 0.30f, Scatter = 0.15f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
         };
 
         private static void SetFloatIfPresent(Material m, string prop, float val)

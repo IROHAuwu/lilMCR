@@ -29,6 +29,28 @@ namespace lilToon
         //------------------------------------------------------------------------------------------
         // lilToon hooks
 
+        public override void OnGUI(MaterialEditor materialEditor, MaterialProperty[] properties)
+        {
+            try
+            {
+                base.OnGUI(materialEditor, properties);
+            }
+            finally
+            {
+                // lilToonInspector.DrawAllGUI calls lilMaterialUtils.RemoveShaderKeywords(material) on every
+                // EndChangeCheck(), stripping _MCR_SKIN_ON and _MCR_MASKS_ON while dragging any slider.
+                // Re-syncing immediately after base.OnGUI restores them before Scene View renders (no flicker).
+                if(materialEditor != null && materialEditor.targets != null)
+                {
+                    foreach(UnityEngine.Object obj in materialEditor.targets)
+                    {
+                        Material m = obj as Material;
+                        if(m != null && MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                    }
+                }
+            }
+        }
+
         protected override void LoadCustomProperties(MaterialProperty[] properties, Material material)
         {
             isCustomShader = true;
