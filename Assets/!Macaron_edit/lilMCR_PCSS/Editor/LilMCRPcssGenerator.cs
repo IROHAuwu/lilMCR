@@ -321,14 +321,24 @@ namespace lilMCR.PCSS
             // 1. Shader / inspector names, pass insertion.
             StringBuilder sb = new StringBuilder();
             bool hasPassPost = false, hasUsePassPost = false;
+            HashSet<string> patchedUsePassFiles = new HashSet<string>(StringComparer.Ordinal);
             foreach(string raw in plan[DataFile].Replace("\r\n", "\n").Split('\n'))
             {
                 string t = raw.TrimStart();
                 if(t.StartsWith("ShaderName", StringComparison.Ordinal)) { sb.Append("ShaderName \"" + PcssShaderName + "\"\n"); continue; }
                 if(t.StartsWith("EditorName", StringComparison.Ordinal)) { sb.Append("EditorName \"" + InspectorName + "\"\n"); continue; }
-                // Macaron already inserts passes there (lilToon reads one file per tag): add ours to its file.
-                if(t.StartsWith("InsertPassPost", StringComparison.Ordinal)) { hasPassPost = true; AppendToInsert(plan, LastQuoted(t), passFiles[PassFile]); }
-                if(t.StartsWith("InsertUsePassPost", StringComparison.Ordinal)) { hasUsePassPost = true; AppendToInsert(plan, LastQuoted(t), passFiles[UsePassFile]); }
+                // Macaron already inserts passes there (lilToon reads one file per tag): add ours to its file(s).
+                if(t.StartsWith("InsertPassPost", StringComparison.Ordinal))
+                {
+                    if(!hasPassPost && AppendToInsert(plan, LastQuoted(t), passFiles[PassFile])) hasPassPost = true;
+                }
+                if(t.StartsWith("InsertUsePassPost", StringComparison.Ordinal))
+                {
+                    string file = LastQuoted(t);
+                    if(!string.IsNullOrEmpty(file) && patchedUsePassFiles.Add(file) && HasUsePassDirective(plan, file)
+                       && AppendToInsert(plan, file, passFiles[UsePassFile]))
+                        hasUsePassPost = true;
+                }
                 sb.Append(raw).Append('\n');
             }
             string data = sb.ToString().TrimEnd('\n');
@@ -369,6 +379,10 @@ namespace lilMCR.PCSS
                 plan[support] = File.ReadAllText(templates + "/" + support);
 
             plan[ModuleFile] = File.ReadAllText(templates + "/" + ModuleFile);
+            foreach(string key in new List<string>(plan.Keys))
+            {
+                plan[key] = plan[key].Replace("\r\n", "\n").Replace("\r", "\n");
+            }
             return true;
         }
 
@@ -381,14 +395,23 @@ namespace lilMCR.PCSS
             return false;
         }
 
-        // Appends the add-on's pass to Macaron's own insert file (the BRP variant when Macaron has one).
-        private static void AppendToInsert(Dictionary<string, string> plan, string name, string content)
+        private static bool HasUsePassDirective(Dictionary<string, string> plan, string name)
         {
-            if(name == null) return;
+            if(name == null) return false;
             string brp = Path.GetFileNameWithoutExtension(name) + "BRP" + Path.GetExtension(name);
             string target = plan.ContainsKey(brp) ? brp : name;
-            if(!plan.ContainsKey(target)) return;
+            return plan.ContainsKey(target) && Regex.IsMatch(plan[target], @"^\s*UsePass\b", RegexOptions.Multiline);
+        }
+
+        // Appends the add-on's pass to Macaron's own insert file (the BRP variant when Macaron has one).
+        private static bool AppendToInsert(Dictionary<string, string> plan, string name, string content)
+        {
+            if(name == null) return false;
+            string brp = Path.GetFileNameWithoutExtension(name) + "BRP" + Path.GetExtension(name);
+            string target = plan.ContainsKey(brp) ? brp : name;
+            if(!plan.ContainsKey(target)) return false;
             plan[target] = plan[target].Replace("\r\n", "\n").TrimEnd('\n') + "\n" + content.Replace("\r\n", "\n");
+            return true;
         }
 
         private static string FirstQuoted(string line)
@@ -438,7 +461,7 @@ namespace lilMCR.PCSS
             {
                 string generated = GeneratedFolder;
                 string templates = TemplatesFolder;
-                string src = sourceFolder;   // last known location (the property re-searches after a move)
+                string src = sourceFolder ?? SourceFolder;
                 if(Touches(imported, src, templates, generated) || Touches(deleted, src, templates, generated)
                 || Touches(moved, src, templates, generated) || Touches(movedFrom, src, templates, generated))
                 {

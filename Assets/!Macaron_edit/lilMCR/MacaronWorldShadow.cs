@@ -402,8 +402,9 @@ namespace liltoon_MCR
             renderer.allowOcclusionWhenDynamic = false;
             renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off; renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            // Projection is saved inactive; the Animator on Direction plays Direction.anim, which turns it on.
-            // If animations do not run on this avatar (e.g. blocked by Safety), the projection volume stays hidden.
+            // Capture and Projection are saved inactive; the Animator on Direction plays Direction.anim, which turns them on.
+            // If animations do not run on this avatar (e.g. blocked by Safety), the capture camera and volume stay off.
+            capture.SetActive(false);
             volume.SetActive(false);
             var directionAnimator = aim.AddComponent<Animator>();
             directionAnimator.runtimeAnimatorController = DirectionController(assets);
@@ -426,6 +427,7 @@ namespace liltoon_MCR
         static UnityEditor.Animations.AnimatorController DirectionController(string folder)
         {
             var clip = new AnimationClip { name = "Direction" };
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Capture", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Projection", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
             AssetDatabase.CreateAsset(clip, folder + "/Direction.anim");
             var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(folder + "/Direction.controller");

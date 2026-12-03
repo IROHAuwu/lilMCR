@@ -59,6 +59,8 @@
         [ToggleUI] _MCR_ShadowEnable ("Contact Shadow", Float) = 1
         _MCR_ShadowIntensity ("Shadow Intensity", Range(0, 1)) = 0.5
         _MCR_ShadowColor ("Shadow Color", Color) = (0.21960777,0.21960777,0.21960777,1)
+        _MCR_ShadowAlbedoTint ("Shadow Albedo Tint", Range(0, 1)) = 0
+        _MCR_ShadowEdgeWarmth ("Shadow Edge Saturation Tint", Range(0, 3)) = 0
         _MCR_ShadowSpace ("Light Space (0 Avatar / 1 Camera / 2 World)", Float) = 0
         _MCR_ShadowDirection ("Light Direction", Vector) = (-0.35820895,0.23880596,0.9025841,0)
         [HideInInspector] _MCR_AvatarBasisX ("Avatar Axis X (object space)", Vector) = (-1,0,0,0)
@@ -91,12 +93,14 @@
         [NoScaleOffset] _MCR_SkinTex ("Skin Detail (RG normal, B cavity, A color variation)", 2D) = "gray" {}
         _MCR_SkinTiling ("Skin Detail Tiling", Range(1, 80)) = 30
         [ToggleUI] _MCR_SkinEven ("Skin Even Density", Float) = 1
-        _MCR_SkinKind ("Skin Detail Kind (0 skin, 1 cloth fiber, 2 normal map)", Float) = 0
+        _MCR_SkinKind ("Skin Detail Kind (0 skin, 1 cloth, 2 normal map, 3 stocking, 4 silk, 5 knit, 6 leather, 7 brushed metal, 8 hair strand)", Float) = 0
         _MCR_SkinWide ("Skin Large Detail", Range(0, 1)) = 0
         _MCR_SkinSize ("Skin Detail Size (m)", Range(0.005, 0.2)) = 0.04
         _MCR_SkinDetail ("Skin Detail Strength", Range(0, 2)) = 1
         _MCR_SkinSpecular ("Skin Highlight", Range(0, 4)) = 1.5
         _MCR_SkinSmoothness ("Skin Smoothness", Range(0, 1)) = 0.5
+        _MCR_SkinAniso ("Skin Anisotropy", Range(-0.9, 0.9)) = 0
+        _MCR_SkinSpecTint ("Skin Highlight Albedo Tint", Range(0, 1)) = 0
         _MCR_SkinSheen ("Skin Sheen", Range(0, 1)) = 0.3
         _MCR_SkinScatter ("Skin Scattering", Range(0, 1)) = 0.5
         _MCR_SkinScatterColor ("Skin Scattering Color", Color) = (1,0.24,0.17,1)

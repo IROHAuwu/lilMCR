@@ -165,6 +165,17 @@ namespace liltoon_MCR
             {
                 EditorGUILayout.HelpBox(ML.T("沒有要修改的材質。請先在上面選擇角色、資料夾或整個專案。"), MessageType.Info);
             }
+            else
+            {
+                foreach(Material m in activeCache)
+                {
+                    if(MacaronCore.Exceeds64TextureBudget(m))
+                    {
+                        EditorGUILayout.HelpBox(ML.T("此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。"), MessageType.Warning);
+                        break;
+                    }
+                }
+            }
             // One-click quality tiers for every active material.
             using(new EditorGUI.DisabledScope(activeCount == 0))
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -242,6 +253,8 @@ namespace liltoon_MCR
                 {
                     if(now) excluded.Remove(m); else excluded.Add(m);
                     activeCache = ActiveTargets();
+                    lilCache = LilScopeTargets();
+                    mixedCache.Clear();
                     LoadFromFirstTarget();
                 }
                 using(new EditorGUI.DisabledScope(true))
@@ -623,7 +636,11 @@ namespace liltoon_MCR
             foreach(Material m in mats)
             {
                 MacaronCore.CopyProperty(work, m, prop.Name);
-                if(m.shader.name.Contains("Multi")) global::lilToon.lilMaterialUtils.SetupMultiMaterial(m);
+                if(m.shader.name.Contains("Multi"))
+                {
+                    global::lilToon.lilMaterialUtils.SetupMultiMaterial(m);
+                    MacaronCore.SyncShaderKeywords(m);
+                }
                 EditorUtility.SetDirty(m);
             }
             mixedCache.Clear();
@@ -691,6 +708,7 @@ namespace liltoon_MCR
                 EditorUtility.SetDirty(m);
             }
             if(source == Source.Avatar && avatar != null) MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+            mixedCache.Clear();
             AssetDatabase.SaveAssets();
             status = ML.F("已把「{0}」的設定套用到 {1} 個材質。（可用 Ctrl+Z 復原）", sourceMaterial.name, mats.Count);
         }
@@ -709,6 +727,7 @@ namespace liltoon_MCR
                 EditorUtility.SetDirty(m);
             }
             AssetDatabase.SaveAssets();
+            mixedCache.Clear();
             LoadFromFirstTarget();
             status = ML.F("{0} 個材質已重置為預設值。", mats.Count);
         }

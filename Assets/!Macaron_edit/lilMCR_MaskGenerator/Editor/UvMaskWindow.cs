@@ -22,7 +22,7 @@ namespace LilMCR.MaskGenerator
         float zoom = 1;
         bool painting, panning, erase;
         Vector3[] lines, screenUV;
-        readonly Vector3[] polygon = new Vector3[3];
+        static Material overlayMat;
         const int GridSize = 64;
         List<int>[] cells;
         readonly List<int> broadTriangles = new List<int>();
@@ -176,6 +176,8 @@ namespace LilMCR.MaskGenerator
                 EditorGUILayout.HelpBox(MaskText.T(target == PcssTarget || target == PcssCasterTarget
                     ? "PCSS 遮罩只適用於 lilMCR PCSS 材質（Macaron/PCSS）。請先用 lilMCR PCSS Setup 轉換材質。"
                     : "目前材質不支援此遮罩目標，請選擇 lilMCR 或 lilMCR PCSS 材質。"), MessageType.Warning);
+            if(material != null && Exceeds64TextureBudget(material))
+                EditorGUILayout.HelpBox(MaskText.T("此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。"), MessageType.Warning);
         }
 
         void Load()
@@ -212,7 +214,7 @@ namespace LilMCR.MaskGenerator
                 {
                     var p = coords[v];
                     if(float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsInfinity(p.x) || float.IsInfinity(p.y)
-                       || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1)
+                       || p.x < -1e-4f || p.x > 1.0001f || p.y < -1e-4f || p.y > 1.0001f)
                         throw new InvalidOperationException("目前支援 0–1 範圍 UV。此材質經 MainTex Tiling/Offset 後超出範圍；不會自動裁切或錯誤輸出。請使用一般 0–1 UV 材質。");
                 }
                 uv = coords; indices = tris; selected = new bool[tris.Length / 3];
@@ -391,6 +393,23 @@ namespace LilMCR.MaskGenerator
             return area > 0 ? x >= -1e-8f && y >= -1e-8f && z >= -1e-8f : x <= 1e-8f && y <= 1e-8f && z <= 1e-8f;
         }
 
+        static Material OverlayMaterial()
+        {
+            if(overlayMat == null)
+            {
+                Shader s = Shader.Find("Hidden/Internal-Colored");
+                if(s != null)
+                {
+                    overlayMat = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
+                    overlayMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    overlayMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                    overlayMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+                    overlayMat.SetInt("_ZWrite", 0);
+                }
+            }
+            return overlayMat;
+        }
+
         void DrawCanvas(Rect canvas)
         {
             GUI.Box(canvas, GUIContent.none);
@@ -407,19 +426,31 @@ namespace LilMCR.MaskGenerator
                     if(background != null) GUI.DrawTexture(image, background, ScaleMode.StretchToFill, false);
                     if(indices != null)
                     {
+                        if(showWire || selectedCount > 0) UpdateScreenCache(image);
+                        if(ev.type == EventType.Repaint && selectedCount > 0)
+                        {
+                            Material mat = OverlayMaterial();
+                            if(mat != null)
+                            {
+                                mat.SetPass(0);
+                                GL.Begin(GL.TRIANGLES);
+                                GL.Color(new Color(1, 0.55f, 0, 0.45f));
+                                for(int t = 0; t < selected.Length; t++) if(selected[t])
+                                {
+                                    Vector3 v0 = screenUV[indices[t * 3]];
+                                    Vector3 v1 = screenUV[indices[t * 3 + 1]];
+                                    Vector3 v2 = screenUV[indices[t * 3 + 2]];
+                                    GL.Vertex3(v0.x, v0.y, 0f);
+                                    GL.Vertex3(v1.x, v1.y, 0f);
+                                    GL.Vertex3(v2.x, v2.y, 0f);
+                                }
+                                GL.End();
+                            }
+                        }
                         Handles.BeginGUI();
                         Color old = Handles.color;
                         try
                         {
-                            if(showWire || selectedCount > 0) UpdateScreenCache(image);
-                            if(selectedCount > 0) for(int t = 0; t < selected.Length; t++) if(selected[t])
-                            {
-                                polygon[0] = screenUV[indices[t * 3]];
-                                polygon[1] = screenUV[indices[t * 3 + 1]];
-                                polygon[2] = screenUV[indices[t * 3 + 2]];
-                                Handles.color = new Color(1, 0.55f, 0, 0.45f);
-                                Handles.DrawAAConvexPolygon(polygon);
-                            }
                             if(showWire) { Handles.color = new Color(1, 0.15f, 0.15f, 0.85f); Handles.DrawLines(lines); }
                             if(hovering && !panning && selected != null)
                             {
@@ -562,16 +593,40 @@ namespace LilMCR.MaskGenerator
             finally { if(tex != null) DestroyImmediate(tex); EditorUtility.ClearProgressBar(); }
         }
 
+        static bool Exceeds64TextureBudget(Material m)
+        {
+            if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
+            if(!m.HasProperty("_MCR_SkinEnable") || m.GetFloat("_MCR_SkinEnable") <= 0.5f) return false;
+            bool hasMasks = false;
+            foreach(string prop in new[] { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_UzuMask" })
+            {
+                if(m.HasProperty(prop) && m.GetTexture(prop) != null) { hasMasks = true; break; }
+            }
+            if(!hasMasks) return false;
+            string sn = m.shader.name;
+            if(sn.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               sn.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               sn.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               sn.IndexOf("OutlineOnly", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+            return sn.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   sn.IndexOf("Overlay", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   (sn.IndexOf("Multi", StringComparison.OrdinalIgnoreCase) >= 0 && m.renderQueue >= 2450);
+        }
+
         void Apply()
         {
             if(exported == null || material == null || !material.HasProperty(Properties[target])) return;
             Undo.RecordObject(material, "Apply lilMCR UV mask");
             string prop = Properties[target];
             material.SetTexture(prop, exported);
-            if(prop.StartsWith("_MCR_")) material.EnableKeyword("_MCR_MASKS_ON");
+            if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask") material.EnableKeyword("_MCR_MASKS_ON");
             if(material.HasProperty(prop + "Amount")) material.SetFloat(prop + "Amount", 1);
             if(target == 0 || target == 3) { material.SetTextureScale(prop, Vector2.one); material.SetTextureOffset(prop, Vector2.zero); }
             if(target == 1 && material.HasProperty("_MCR_OccMaskFlip")) material.SetFloat("_MCR_OccMaskFlip", 0);
+            if(Exceeds64TextureBudget(material))
+                Debug.LogWarning("[lilMCR] " + material.name + ": " + MaskText.T("此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。"));
             EditorUtility.SetDirty(material); AssetDatabase.SaveAssets();
         }
     }

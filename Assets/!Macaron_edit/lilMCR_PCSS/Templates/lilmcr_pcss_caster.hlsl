@@ -15,7 +15,8 @@ bool LMP_IsPcssLightProjection()
     return abs(UNITY_MATRIX_P._m33) < 0.000001
         && abs(UNITY_MATRIX_P._m02) + abs(UNITY_MATRIX_P._m12) < 0.000001
         && abs(abs(UNITY_MATRIX_P._m00) - focal) < signature.y
-        && abs(focal - signature.x) < signature.y;
+        && abs(focal - signature.x) < signature.y
+        && !Macaron_IsCameraDepthView();
 }
 
 bool LMP_MatchesCasterProjection()

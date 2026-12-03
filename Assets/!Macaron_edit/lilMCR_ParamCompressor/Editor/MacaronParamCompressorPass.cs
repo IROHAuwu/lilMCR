@@ -158,15 +158,15 @@ namespace liltoon_MCR
 
         public static void Execute(BuildContext ctx)
         {
-            MacaronParamCompressor settings = ctx.AvatarRootObject.GetComponentInChildren<MacaronParamCompressor>(true);
-            if(settings == null) return;
+            MacaronParamCompressor[] all = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
+            if(all.Length == 0) return;
             try
             {
-                Run(ctx, settings);
+                Run(ctx, all[0]);
             }
             finally
             {
-                RemoveSettings(settings);
+                for(int i = 0; i < all.Length; i++) RemoveSettings(all[i]);
             }
         }
 
@@ -310,21 +310,27 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Animator
 
+        private static void CountWriteDefaults(AnimatorStateMachine sm, ref int on, ref int off)
+        {
+            if(sm == null) return;
+            foreach(ChildAnimatorState s in sm.states)
+            {
+                if(s.state == null || s.state.name.StartsWith("Warning from VRCFury", StringComparison.Ordinal)) continue;
+                if(s.state.writeDefaultValues) on++; else off++;
+            }
+            foreach(ChildAnimatorStateMachine sub in sm.stateMachines)
+            {
+                CountWriteDefaults(sub.stateMachine, ref on, ref off);
+            }
+        }
+
         private static void Build(BuildContext ctx, AnimatorController fx, VRCExpressionParameters exprParams, Plan plan)
         {
             UnityEngine.Object holder = ctx.AssetContainer;
 
-            // Write Defaults: follow most of the avatar's states.
+            // Write Defaults: follow most of the avatar's states (including sub-state machines).
             int on = 0, off = 0;
-            foreach(AnimatorControllerLayer l in fx.layers)
-            {
-                if(l.stateMachine == null) continue;
-                foreach(ChildAnimatorState s in l.stateMachine.states)
-                {
-                    if(s.state == null || s.state.name.StartsWith("Warning from VRCFury", StringComparison.Ordinal)) continue;
-                    if(s.state.writeDefaultValues) on++; else off++;
-                }
-            }
+            foreach(AnimatorControllerLayer l in fx.layers) CountWriteDefaults(l.stateMachine, ref on, ref off);
             bool wd = on > off;
 
             // Parameters
@@ -360,9 +366,10 @@ namespace liltoon_MCR
             entry.motion = DummyClip(holder, "Entry Selector");
             machine.defaultState = entry;
 
-            bool isLocalBool = fx.parameters.Any(x => x.name == IsLocalName && x.type == AnimatorControllerParameterType.Bool);
-            AnimatorStateMachine local = SubMachine(machine, entry, false, isLocalBool);
-            AnimatorStateMachine remote = SubMachine(machine, entry, true, isLocalBool);
+            AnimatorControllerParameter isLocalParam = fx.parameters.FirstOrDefault(x => x.name == IsLocalName);
+            AnimatorControllerParameterType isLocalType = isLocalParam != null ? isLocalParam.type : AnimatorControllerParameterType.Bool;
+            AnimatorStateMachine local = SubMachine(machine, entry, false, isLocalType);
+            AnimatorStateMachine remote = SubMachine(machine, entry, true, isLocalType);
 
             // States: local "Set" cycles through the batches and copies values into the shared sync parameters,
             // remote "Get" reads the pointer and copies them back.
@@ -453,7 +460,7 @@ namespace liltoon_MCR
             list.Add(new VRCExpressionParameters.Parameter { name = name, valueType = type, saved = false, defaultValue = 0f, networkSynced = true });
         }
 
-        private static AnimatorStateMachine SubMachine(AnimatorStateMachine parent, AnimatorState entry, bool remote, bool isLocalBool)
+        private static AnimatorStateMachine SubMachine(AnimatorStateMachine parent, AnimatorState entry, bool remote, AnimatorControllerParameterType isLocalType)
         {
             AnimatorStateMachine m = parent.AddStateMachine(remote ? "Remote User (Get)" : "Local User (Set)", new Vector3(remote ? 200 : -200, 160));
             m.entryPosition = new Vector3(remote ? -260 : 20, -30);
@@ -467,8 +474,12 @@ namespace liltoon_MCR
             t.hasFixedDuration = true;
             t.duration = 0f;
             t.offset = 0f;
-            if(isLocalBool) t.AddCondition(remote ? AnimatorConditionMode.IfNot : AnimatorConditionMode.If, 0, IsLocalName);
-            else t.AddCondition(remote ? AnimatorConditionMode.Less : AnimatorConditionMode.Greater, remote ? 0.992f : 0.008f, IsLocalName);
+            if(isLocalType == AnimatorControllerParameterType.Bool)
+                t.AddCondition(remote ? AnimatorConditionMode.IfNot : AnimatorConditionMode.If, 0, IsLocalName);
+            else if(isLocalType == AnimatorControllerParameterType.Int)
+                t.AddCondition(remote ? AnimatorConditionMode.Less : AnimatorConditionMode.Greater, remote ? 1f : 0f, IsLocalName);
+            else
+                t.AddCondition(remote ? AnimatorConditionMode.Less : AnimatorConditionMode.Greater, remote ? 0.992f : 0.008f, IsLocalName);
             return m;
         }
 
@@ -484,11 +495,11 @@ namespace liltoon_MCR
             return t;
         }
 
-        // A state needs a motion with some length so "exit time" advances.
+        // A state needs a 1-second motion clip so normalized "exit time" (0.1) advances by 0.1 s instead of 1 frame.
         private static AnimationClip DummyClip(UnityEngine.Object holder, string name)
         {
             var clip = new AnimationClip { name = name + "_dummy" };
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("_lilMCR_dummy", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, 1f)));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("_lilMCR_dummy", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(1f, 1f)));
             AssetDatabase.AddObjectToAsset(clip, holder);
             return clip;
         }

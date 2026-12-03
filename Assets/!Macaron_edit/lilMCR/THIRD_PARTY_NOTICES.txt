@@ -28,3 +28,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Skin / Material Detail Textures (Textures/MCR_*.png)
+
+- MCR_StockingDetail.png: Derived from "Cotton Jersey" (cotton_jersey) by Poly Haven
+  (https://polyhaven.com/a/cotton_jersey), CC0 1.0 Universal.
+- MCR_SilkDetail.png: Derived from "Crepe Satin" (crepe_satin) by Poly Haven
+  (https://polyhaven.com/a/crepe_satin), CC0 1.0 Universal.
+- MCR_KnitDetail.png: Derived from "Knitted Fleece" (knitted_fleece) by Poly Haven
+  (https://polyhaven.com/a/knitted_fleece), CC0 1.0 Universal.
+- MCR_LeatherDetail.png: Derived from "Leather 026" (Leather026) by ambientCG
+  (https://ambientcg.com/view?id=Leather026), CC0 1.0 Universal.
+- MCR_BrushedMetalDetail.png: Derived from "Metal 009" (Metal009) by ambientCG
+  (https://ambientcg.com/view?id=Metal009), CC0 1.0 Universal.
+
+Channel-packed into lilMCR's RGBA detail format (RG = tangent-space normal XY, B = cavity,
+A = color variation) for bundled distribution.
+- MCR_HairDetail.png: Original seamless hair-strand detail texture created for lilMCR.

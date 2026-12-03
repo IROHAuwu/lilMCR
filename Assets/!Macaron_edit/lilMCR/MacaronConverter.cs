@@ -1001,6 +1001,12 @@ namespace liltoon_MCR
                     Undo.DestroyObjectImmediate(adjuster.gameObject);
                     message.Append("\n").Append(ML.T("已移除光照調節器。"));
                 }
+                Transform pcssLight = avatar.transform.Find("lilMCR_PCSS_Light");
+                if(pcssLight != null)
+                {
+                    Undo.DestroyObjectImmediate(pcssLight.gameObject);
+                    message.Append("\n").Append(ML.T("已移除 lilMCR_PCSS_Light。"));
+                }
             }
 
             Undo.CollapseUndoOperations(undoGroup);

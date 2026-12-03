@@ -230,7 +230,7 @@ namespace liltoon_MCR
             occ.Props.Add(HideOptions(Popup("_MCR_OccQuality", "品質", new[] { "輕量", "標準", "標準（無 2×2）", "精細", "最高" }, new[] { 0f, 1f, 4f, 2f, 3f },
                 "Ray March（DX11）：標準 = 相鄰 2×2 像素各打約一半光線再合併，輕量 = 各約 1/4；輪廓、深度落差、折角處自動完整採樣。標準（無 2×2）= 標準的採樣數但每個像素自己完整計算，不會因合併而模糊。精細、最高不分攤。"),
                 (g, v) => Mathf.Approximately(v, OccQualityNo2x2) && !IsRay(g), v => OccQualityStandard));
-            occ.Props.Add(Adv(P("_MCR_OccScreenLOD", "依畫面大小調整品質", MacaronPropKind.Toggle, "減少看不出差別的採樣：Ray March 範圍在畫面上很小時減少採樣、近看時限制範圍在畫面上的大小。關閉可保留原本的品質與範圍。")));
+            occ.Props.Add(When(Adv(P("_MCR_OccScreenLOD", "依畫面大小調整品質", MacaronPropKind.Toggle, "減少看不出差別的採樣：Ray March 範圍在畫面上很小時減少採樣、近看時限制範圍在畫面上的大小。關閉可保留原本的品質與範圍。")), g => !IsSSAO(g)));
             occ.Props.Add(P("_MCR_OccAmount", "濃度", MacaronPropKind.Slider));
             occ.Props.Add(P("_MCR_OccContrast", "對比", MacaronPropKind.Slider, "-1 = 淡的遮蔽也明顯、0 = 不變、1 = 淡的更淡、濃的更濃。"));
 
@@ -300,6 +300,10 @@ namespace liltoon_MCR
             };
             shadow.Props.Add(P("_MCR_ShadowIntensity", "濃度", MacaronPropKind.Slider));
             shadow.Props.Add(P("_MCR_ShadowColor", "顏色", MacaronPropKind.Color));
+            shadow.Props.Add(P("_MCR_ShadowAlbedoTint", "帶入底色", MacaronPropKind.Slider,
+                "0 = 固定陰影顏色、1 = 帶入材質本身的底色色相，避免接觸陰影顯灰髒。"));
+            shadow.Props.Add(P("_MCR_ShadowEdgeWarmth", "陰影邊緣飽和色", MacaronPropKind.Slider,
+                "在柔和接觸陰影的半影邊緣帶入高飽和底色（需配合柔和度），讓影子落點邊緣貼合物件本身顏色。0 = 關閉。"));
             shadow.Props.Add(Popup(PropShadowSpace, "方向基準", SpaceLabels, new[] { 0f, 1f, 2f }));
             shadow.Props.Add(P(PropShadowDirection, "光源方向", MacaronPropKind.Direction, "點擊或拖曳圓盤設定光從哪裡照過來。影子會落在相反方向。"));
             shadow.Props.Add(P("_MCR_ShadowLength", "影子長度 (m)", MacaronPropKind.Slider));
@@ -353,10 +357,12 @@ namespace liltoon_MCR
             MacaronSection skin = new MacaronSection
             {
                 Id = "skin", Title = "部位細節", EnableProp = "_MCR_SkinEnable",
-                Help = "在皮膚或布料上加上細紋與柔和高光（皮膚另有明暗交界的透光感）。全部由 lilMCR 自己繪製，不會更動材質原本的 lilToon 設定。用「種類」選擇皮膚或布料纖維，建議只開在需要的材質上。"
+                Help = "在皮膚、布料、絲襪、皮革、拉絲金屬或頭髮上加上細紋與對應材質的專屬高光。全部由 lilMCR 自己繪製，不會更動材質原本的 lilToon 設定。用「種類」選擇材質預設，建議只開在需要的材質上。"
             };
-            skin.Props.Add(Popup(PropSkinKind, "種類", new[] { "皮膚", "布料纖維", "自備法線貼圖" }, new[] { 0f, 1f, 2f },
-                "切換時會換成對應的細紋貼圖，並把下面的數值設成該種類的起始值。布料纖維：平織的經緯線，沒有透光感與微血管，高光較弱、邊緣柔光較強。自備法線貼圖：把自己的法線貼圖放進「細紋貼圖」時使用，只取凹凸；放入後會自動切到這一項。"));
+            skin.Props.Add(Popup(PropSkinKind, "種類",
+                new[] { "皮膚", "布料纖維", "黑絲／絲襪", "絲綢／緞面", "針織／毛線", "皮革", "金屬刮痕", "頭髮流線", "自備法線貼圖" },
+                new[] { 0f, 1f, 3f, 4f, 5f, 6f, 7f, 8f, 2f },
+                "切換時會換成對應的細紋貼圖、獨立高光模型與該種類的起始數值（布料與其他材質不再共用皮膚高光）。自備法線貼圖：把自己的法線貼圖放進「細紋貼圖」時使用，只取凹凸；放入後會自動切到這一項。"));
             skin.Props.Add(P("_MCR_SkinDetail", "細紋強度", MacaronPropKind.Slider, "皮膚紋理與毛孔的凹凸感。0 = 沒有細紋。"));
             skin.Props.Add(P("_MCR_SkinLilNormal", "套用到 lilToon 的反光", MacaronPropKind.Slider, "讓 lilToon 本身的反射、MatCap、邊緣光也跟著細紋起伏。0 = 只有部位細節自己的高光有細紋。"));
             skin.Props.Add(Adv(P("_MCR_SkinWide", "大範圍起伏", MacaronPropKind.Slider, "把同一張貼圖放大、轉個角度再疊一層，讓細紋不會看起來太規律。這一層固定跟著 UV，不受「均勻密度」控制，所以預設是 0。")));
@@ -365,11 +371,15 @@ namespace liltoon_MCR
             skin.Props.Add(When(P("_MCR_SkinTiling", "細紋密度", MacaronPropKind.Slider, "細紋貼圖在 UV 上重複的次數。數值越大紋路越細。"), g => g("_MCR_SkinEven") <= 0.5f));
             skin.Props.Add(P("_MCR_SkinSpecular", "高光強度", MacaronPropKind.Slider));
             skin.Props.Add(P("_MCR_SkinSmoothness", "光滑度", MacaronPropKind.Slider, "數值越大高光越小越亮（像出汗或上油），越小越霧面。"));
+            skin.Props.Add(P("_MCR_SkinAniso", "各向異性", MacaronPropKind.Slider,
+                "0 = 圓形高光；正值沿 U 方向拉長、負值沿 V 方向拉長（黑絲、絲綢、金屬刮痕、頭髮流線）。若方向垂直於預期可切換正負號。"));
+            skin.Props.Add(P("_MCR_SkinSpecTint", "高光帶入底色", MacaronPropKind.Slider,
+                "讓高光與邊緣柔光帶入材質底色。0 = 中性白光（皮膚／皮革）；布料、絲綢、頭髮可設中段；金屬刮痕建議調高。"));
             skin.Props.Add(P("_MCR_SkinSheen", "邊緣柔光", MacaronPropKind.Slider, "斜看皮膚時邊緣的一層淡淡反光。"));
             skin.Props.Add(P("_MCR_SkinScatter", "透光感", MacaronPropKind.Slider, "明暗交界處的暖色，以及逆光時邊緣的透光。"));
             skin.Props.Add(Adv(P("_MCR_SkinScatterColor", "透光顏色", MacaronPropKind.Color)));
-            skin.Props.Add(P("_MCR_SkinMottle", "膚色斑駁", MacaronPropKind.Slider, "讓膚色有自然的深淺不均、小斑點與淡淡的微血管。"));
-            skin.Props.Add(Adv(P("_MCR_SkinMottleColor", "斑駁顏色", MacaronPropKind.Color)));
+            skin.Props.Add(When(P("_MCR_SkinMottle", "膚色斑駁", MacaronPropKind.Slider, "讓膚色有自然的深淺不均、小斑點與淡淡的微血管。"), g => Mathf.Abs(g(PropSkinKind) - 2f) > 0.5f));
+            skin.Props.Add(When(Adv(P("_MCR_SkinMottleColor", "斑駁顏色", MacaronPropKind.Color)), g => Mathf.Abs(g(PropSkinKind) - 2f) > 0.5f));
             skin.Props.Add(Adv(P("_MCR_SkinTex", "細紋貼圖", MacaronPropKind.Texture, "RG = 法線、B = 凹陷、A = 顏色變化（低於 0.5 = 斑駁、高於 0.5 = 微血管）。留空時開啟會自動填入內附的貼圖。")));
             MacaronProp skinMask = Adv(P("_MCR_SkinMask", "部位細節遮罩", MacaronPropKind.Texture, "白 = 有部位細節效果、黑 = 排除（R 通道）。可用遮罩生成器製作。"));
             skinMask.TextureExtra = "_MCR_SkinMaskAmount";
@@ -609,13 +619,44 @@ namespace liltoon_MCR
 
         // Cloth fiber: plain weave (Textures/MCR_ClothDetail.png), same channel layout as the skin texture.
         public const string ClothTexGuid = "d4b2e1c3a8f55d70ab69e2f3148c75bb";
+
+        // Dedicated per-kind detail textures (RG normal, B cavity, A variation):
+        //   Stocking / Silk / Knit: packed from Poly Haven CC0 scans (cotton_jersey, crepe_satin, knitted_fleece).
+        //   Leather / Brushed Metal: packed from ambientCG CC0 scans (Leather026, Metal009 + scratches).
+        //   Hair Strand: procedural seamless multi-lock strand detail texture.
+        public const string StockingTexGuid     = "a1c3e5f7091b42d48e6a2c4d8f01b2c3";
+        public const string SilkTexGuid         = "b2d4f6a8102c43e59f7b3d5e9a12c3d4";
+        public const string KnitTexGuid         = "c3e5a7b9213d44f6a08c4e6fab23d4e5";
+        public const string LeatherTexGuid      = "d4f6b8ca324e45a7b19d5f70bc34e5f6";
+        public const string BrushedMetalTexGuid = "e5a7c9db435f46b8c2ae6081cd45f6a7";
+        public const string HairTexGuid         = "f6b8daec546047c9d3bf7192de56a7b8";
+
         public const string PropSkinKind = "_MCR_SkinKind";
+
+        private static readonly Dictionary<string, float> BundledSkinKindByGuid = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+        {
+            { SkinTexGuid, 0f },
+            { ClothTexGuid, 1f },
+            { StockingTexGuid, 3f },
+            { SilkTexGuid, 4f },
+            { KnitTexGuid, 5f },
+            { LeatherTexGuid, 6f },
+            { BrushedMetalTexGuid, 7f },
+            { HairTexGuid, 8f },
+        };
 
         private static bool IsBundledSkinTexture(Texture t)
         {
             if(t == null) return false;
             string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(t));
-            return guid == SkinTexGuid || guid == ClothTexGuid;
+            return !string.IsNullOrEmpty(guid) && BundledSkinKindByGuid.ContainsKey(guid);
+        }
+
+        /// <summary>Clears _MCR_SkinTex when it holds one of lilMCR's bundled detail textures (preserving custom user textures).</summary>
+        public static void ClearBundledSkinTexture(Material m)
+        {
+            if(m == null || !m.HasProperty("_MCR_SkinTex")) return;
+            if(IsBundledSkinTexture(m.GetTexture("_MCR_SkinTex"))) m.SetTexture("_MCR_SkinTex", null);
         }
 
         private static bool IsNormalMapAsset(Texture t)
@@ -625,31 +666,56 @@ namespace liltoon_MCR
             return importer != null && importer.textureType == TextureImporterType.NormalMap;
         }
 
-        private static string SkinKindTexGuid(Material m)
+        private static bool IsCustomNormalKind(float kind)
         {
-            return m.HasProperty(PropSkinKind) && m.GetFloat(PropSkinKind) > 0.5f ? ClothTexGuid : SkinTexGuid;
+            return Mathf.Abs(kind - 2f) < 0.5f;
         }
 
-        // Starting values of each kind: { property, skin, cloth }.
-        private static readonly object[][] SkinKindFloats =
+        private static string SkinKindTexGuid(Material m)
         {
-            new object[] { "_MCR_SkinDetail", 1f, 1f },
-            new object[] { "_MCR_SkinSize", 0.04f, 0.06f },
-            new object[] { "_MCR_SkinTiling", 30f, 16f },
-            new object[] { "_MCR_SkinWide", 0f, 0f },
-            new object[] { "_MCR_SkinSpecular", 1.5f, 0.35f },
-            new object[] { "_MCR_SkinSmoothness", 0.5f, 0.1f },
-            new object[] { "_MCR_SkinSheen", 0.3f, 0.7f },
-            new object[] { "_MCR_SkinScatter", 0.5f, 0f },
-            new object[] { "_MCR_SkinMottle", 0.35f, 0f },
+            int kind = m.HasProperty(PropSkinKind) ? Mathf.RoundToInt(m.GetFloat(PropSkinKind)) : 0;
+            SkinKindPreset p;
+            return SkinKindPresets.TryGetValue(kind, out p) ? p.TexGuid : SkinTexGuid;
+        }
+
+        private struct SkinKindPreset
+        {
+            public string TexGuid;
+            public float Detail, LilNormal, Even, Size, Tiling, Wide, Specular, Smoothness, Aniso, SpecTint, Sheen, Scatter, Mottle;
+            public Color MottleColor;
+        }
+
+        private static readonly Dictionary<int, SkinKindPreset> SkinKindPresets = new Dictionary<int, SkinKindPreset>
+        {
+            // 0: Skin
+            { 0, new SkinKindPreset { TexGuid = SkinTexGuid, Detail = 1.0f, LilNormal = 1.0f, Even = 1f, Size = 0.04f, Tiling = 30f, Wide = 0f, Specular = 1.5f, Smoothness = 0.5f, Aniso = 0f, SpecTint = 0f, Sheen = 0.3f, Scatter = 0.5f, Mottle = 0.35f, MottleColor = new Color(0.8f, 0.52f, 0.48f, 1f) } },
+            // 1: Cloth Fiber
+            { 1, new SkinKindPreset { TexGuid = ClothTexGuid, Detail = 1.0f, LilNormal = 0.8f, Even = 1f, Size = 0.06f, Tiling = 16f, Wide = 0f, Specular = 0.25f, Smoothness = 0.15f, Aniso = 0f, SpecTint = 0.25f, Sheen = 0.65f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            // 3: Stocking (fine sheer weft-knit nylon)
+            { 3, new SkinKindPreset { TexGuid = StockingTexGuid, Detail = 0.90f, LilNormal = 0.65f, Even = 1f, Size = 0.020f, Tiling = 45f, Wide = 0f, Specular = 1.1f, Smoothness = 0.55f, Aniso = 0.55f, SpecTint = 0.35f, Sheen = 0.85f, Scatter = 0.10f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            // 4: Silk / Satin (fine diagonal satin twill weave)
+            { 4, new SkinKindPreset { TexGuid = SilkTexGuid, Detail = 0.55f, LilNormal = 0.55f, Even = 1f, Size = 0.018f, Tiling = 50f, Wide = 0f, Specular = 1.85f, Smoothness = 0.78f, Aniso = 0.72f, SpecTint = 0.55f, Sheen = 0.55f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            // 5: Knit / Wool (chunky interlocking knit loops)
+            { 5, new SkinKindPreset { TexGuid = KnitTexGuid, Detail = 1.25f, LilNormal = 1.0f, Even = 1f, Size = 0.045f, Tiling = 16f, Wide = 0.15f, Specular = 0.20f, Smoothness = 0.10f, Aniso = -0.35f, SpecTint = 0.45f, Sheen = 0.85f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            // 6: Leather (uniform organic pebble grain)
+            { 6, new SkinKindPreset { TexGuid = LeatherTexGuid, Detail = 1.15f, LilNormal = 1.0f, Even = 1f, Size = 0.055f, Tiling = 20f, Wide = 0.25f, Specular = 1.65f, Smoothness = 0.62f, Aniso = 0f, SpecTint = 0.10f, Sheen = 0.25f, Scatter = 0f, Mottle = 0.12f, MottleColor = new Color(0.45f, 0.40f, 0.36f, 1f) } },
+            // 7: Brushed Metal (directional brushed hairline + scratches)
+            { 7, new SkinKindPreset { TexGuid = BrushedMetalTexGuid, Detail = 0.85f, LilNormal = 0.90f, Even = 0f, Size = 0.04f, Tiling = 24f, Wide = 0f, Specular = 2.40f, Smoothness = 0.72f, Aniso = 0.78f, SpecTint = 0.95f, Sheen = 0.20f, Scatter = 0f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
+            // 8: Hair Strand (multi-lock silky vertical strands)
+            { 8, new SkinKindPreset { TexGuid = HairTexGuid, Detail = 0.85f, LilNormal = 0.50f, Even = 0f, Size = 0.03f, Tiling = 28f, Wide = 0f, Specular = 1.50f, Smoothness = 0.65f, Aniso = -0.75f, SpecTint = 0.55f, Sheen = 0.30f, Scatter = 0.15f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
         };
+
+        private static void SetFloatIfPresent(Material m, string prop, float val)
+        {
+            if(m.HasProperty(prop)) m.SetFloat(prop, val);
+        }
 
         /// <summary>Kind popup changed: sets the starting values of that kind and swaps the detail texture, unless the
         /// slot holds a texture of the user's own. The caller records Undo / marks dirty.</summary>
         public static void SwitchSkinKind(Material m, float kind)
         {
             if(m == null || !m.HasProperty(PropSkinKind)) return;
-            if(kind > 1.5f)
+            if(IsCustomNormalKind(kind))
             {
                 // A normal map of the user's own: the values stay, only the bundled texture leaves the slot (it is not
                 // in the normal map layout).
@@ -657,20 +723,28 @@ namespace liltoon_MCR
                 if(m.HasProperty("_MCR_SkinTex") && IsBundledSkinTexture(m.GetTexture("_MCR_SkinTex"))) m.SetTexture("_MCR_SkinTex", null);
                 return;
             }
-            bool cloth = kind > 0.5f;
-            m.SetFloat(PropSkinKind, cloth ? 1f : 0f);
-            foreach(object[] row in SkinKindFloats)
-            {
-                string name = (string)row[0];
-                if(m.HasProperty(name)) m.SetFloat(name, (float)row[cloth ? 2 : 1]);
-            }
-            if(m.HasProperty("_MCR_SkinMottleColor"))
-                m.SetColor("_MCR_SkinMottleColor", cloth ? new Color(0.55f, 0.55f, 0.55f, 1f) : new Color(0.8f, 0.52f, 0.48f, 1f));
+            int k = Mathf.RoundToInt(kind);
+            if(!SkinKindPresets.TryGetValue(k, out SkinKindPreset p)) { k = 0; p = SkinKindPresets[0]; }
+            m.SetFloat(PropSkinKind, k);
+            SetFloatIfPresent(m, "_MCR_SkinDetail", p.Detail);
+            SetFloatIfPresent(m, "_MCR_SkinLilNormal", p.LilNormal);
+            SetFloatIfPresent(m, "_MCR_SkinEven", p.Even);
+            SetFloatIfPresent(m, "_MCR_SkinSize", p.Size);
+            SetFloatIfPresent(m, "_MCR_SkinTiling", p.Tiling);
+            SetFloatIfPresent(m, "_MCR_SkinWide", p.Wide);
+            SetFloatIfPresent(m, "_MCR_SkinSpecular", p.Specular);
+            SetFloatIfPresent(m, "_MCR_SkinSmoothness", p.Smoothness);
+            SetFloatIfPresent(m, "_MCR_SkinAniso", p.Aniso);
+            SetFloatIfPresent(m, "_MCR_SkinSpecTint", p.SpecTint);
+            SetFloatIfPresent(m, "_MCR_SkinSheen", p.Sheen);
+            SetFloatIfPresent(m, "_MCR_SkinScatter", p.Scatter);
+            SetFloatIfPresent(m, "_MCR_SkinMottle", p.Mottle);
+            if(m.HasProperty("_MCR_SkinMottleColor")) m.SetColor("_MCR_SkinMottleColor", p.MottleColor);
             if(!m.HasProperty("_MCR_SkinTex")) return;
             // A detail texture of the user's own (lilMCR layout) stays; a normal map cannot be used by these kinds.
             Texture held = m.GetTexture("_MCR_SkinTex");
             if(held != null && !IsBundledSkinTexture(held) && !IsNormalMapAsset(held)) return;
-            Texture tex = AssetDatabase.LoadAssetAtPath<Texture>(AssetDatabase.GUIDToAssetPath(cloth ? ClothTexGuid : SkinTexGuid));
+            Texture tex = AssetDatabase.LoadAssetAtPath<Texture>(AssetDatabase.GUIDToAssetPath(p.TexGuid));
             if(tex != null) m.SetTexture("_MCR_SkinTex", tex);
         }
 
@@ -700,11 +774,13 @@ namespace liltoon_MCR
                 // bundled textures never are. Read in the wrong layout, part of a normal map ended up in the color
                 // variation, which follows the UV whatever Even Density says (two patterns at once).
                 if(!m.HasProperty(PropSkinKind)) return false;
-                bool asNormalMap = m.GetFloat(PropSkinKind) > 1.5f;
+                bool asNormalMap = IsCustomNormalKind(m.GetFloat(PropSkinKind));
                 if(IsBundledSkinTexture(held))
                 {
                     if(!asNormalMap) return false;
-                    m.SetFloat(PropSkinKind, AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(held)) == ClothTexGuid ? 1f : 0f);
+                    string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(held));
+                    float restoredKind;
+                    m.SetFloat(PropSkinKind, BundledSkinKindByGuid.TryGetValue(guid, out restoredKind) ? restoredKind : 0f);
                     return true;
                 }
                 if(asNormalMap || !IsNormalMapAsset(held)) return false;
@@ -712,7 +788,7 @@ namespace liltoon_MCR
                 return true;
             }
             if(m.GetFloat("_MCR_SkinEnable") <= 0.5f) return false;
-            if(m.HasProperty(PropSkinKind) && m.GetFloat(PropSkinKind) > 1.5f) return false;    // waits for the user's normal map
+            if(m.HasProperty(PropSkinKind) && IsCustomNormalKind(m.GetFloat(PropSkinKind))) return false;    // waits for the user's normal map
             Texture tex = AssetDatabase.LoadAssetAtPath<Texture>(AssetDatabase.GUIDToAssetPath(SkinKindTexGuid(m)));
             if(tex == null) return false;
             m.SetTexture("_MCR_SkinTex", tex);
@@ -722,15 +798,40 @@ namespace liltoon_MCR
         public const string KeywordSkin = "_MCR_SKIN_ON";
         public const string KeywordMasks = "_MCR_MASKS_ON";
 
+        // Mask textures gated by _MCR_MASKS_ON (in ForwardBase).
+        // _MCR_CasterMask is only sampled in ShadowCaster/Depth/MCR_WORLD_CAPTURE; _MCR_SkinMask is gated by _MCR_SKIN_ON.
         private static readonly string[] MaskTextureProps =
         {
             "_MCR_GlobalMask",
-            "_MCR_CasterMask",
             "_MCR_OccMask",
             "_MCR_ShadowMask",
             "_MCR_UzuMask",
-            "_MCR_SkinMask",
         };
+
+        /// <summary>True when a heavy transparent/refraction shader enables both _MCR_SKIN_ON and _MCR_MASKS_ON,
+        /// which can exceed DX11's 64-texture-parameter limit.</summary>
+        public static bool Exceeds64TextureBudget(Material m)
+        {
+            if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
+            if(!m.HasProperty("_MCR_SkinEnable") || m.GetFloat("_MCR_SkinEnable") <= 0.5f) return false;
+            bool hasMasks = false;
+            for(int i = 0; i < MaskTextureProps.Length; i++)
+            {
+                string prop = MaskTextureProps[i];
+                if(m.HasProperty(prop) && m.GetTexture(prop) != null) { hasMasks = true; break; }
+            }
+            if(!hasMasks) return false;
+            string sn = m.shader.name;
+            if(sn.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               sn.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               sn.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               sn.IndexOf("OutlineOnly", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+            return sn.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   sn.IndexOf("Overlay", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   (sn.IndexOf("Multi", StringComparison.OrdinalIgnoreCase) >= 0 && m.renderQueue >= 2450);
+        }
 
         /// <summary>Keeps lilMCR's local feature keywords in sync with material properties so unused
         /// textures are compiled out of heavy passes (staying within the 64-texture-parameter GPU limit).
@@ -793,22 +894,32 @@ namespace liltoon_MCR
             return count;
         }
 
+        private static List<Material> CollectAvatarMaterials(GameObject avatar)
+        {
+            var result = new List<Material>();
+            if(avatar == null) return result;
+            var seen = new HashSet<Material>();
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
+            {
+                if(r == null) continue;
+                foreach(Material m in r.sharedMaterials)
+                    if(m != null && seen.Add(m)) result.Add(m);
+            }
+            foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatar }))
+            {
+                Material m = o as Material;
+                if(m != null && seen.Add(m)) result.Add(m);
+            }
+            return result;
+        }
+
         /// <summary>SyncShaderKeywords for every lilMCR material an avatar uses: on its renderers and anything it
         /// references (animator controllers, animation clips with material swaps, Modular Avatar components).</summary>
         public static int SyncAvatarMaterialKeywords(GameObject avatar)
         {
             if(avatar == null) return 0;
             var visited = new HashSet<Material>();
-            int count = 0;
-            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true)) count += SyncMaterialKeywords(r.sharedMaterials, visited);
-            var mats = new List<Material>();
-            foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatar }))
-            {
-                Material m = o as Material;
-                if(m != null) mats.Add(m);
-            }
-            count += SyncMaterialKeywords(mats, visited);
-            return count;
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited);
         }
 
         private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited)
@@ -831,7 +942,7 @@ namespace liltoon_MCR
         // False only for a text-serialized material file that neither mentions a lilMCR property nor is a Material
         // Variant (a variant stores only what it overrides, so it may inherit every lilMCR value from its parent).
         // Binary or unreadable files return true (they are loaded and checked).
-        private static bool MayBeMacaronMaterialFile(string path)
+        internal static bool MayBeMacaronMaterialFile(string path)
         {
             try
             {
@@ -867,17 +978,15 @@ namespace liltoon_MCR
             return m.GetShaderPassEnabled(CaptureLightMode) != want;
         }
 
-        /// <summary>SyncCapturePass for every material of an avatar, with Undo. Returns the number changed.</summary>
+        /// <summary>SyncCapturePass for every material of an avatar (renderers and animation/dependency materials), with Undo. Returns the number changed.</summary>
         public static int SyncCapturePasses(GameObject avatar)
         {
             if(avatar == null) return 0;
-            var done = new HashSet<Material>();
             int changed = 0;
-            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
-            foreach(Material m in r.sharedMaterials)
+            foreach(Material m in CollectAvatarMaterials(avatar))
             {
                 bool want;
-                if(m == null || !done.Add(m) || !CapturePassNeedsChange(m, out want)) continue;
+                if(m == null || !CapturePassNeedsChange(m, out want)) continue;
                 Undo.RecordObject(m, "Macaron Capture Pass");
                 m.SetShaderPassEnabled(CaptureLightMode, want);
                 EditorUtility.SetDirty(m);
@@ -907,6 +1016,7 @@ namespace liltoon_MCR
                 if(IsAvatarDataProp(name)) continue;
                 SetToDefault(m, shader, i, includeTextures);
             }
+            if(!includeTextures) ClearBundledSkinTexture(m);
             ClearOccMethodStore(m);
             m.SetOverrideTag(TierTag, "");
             m.SetOverrideTag(LegacyTierTag, "");
@@ -1080,6 +1190,8 @@ namespace liltoon_MCR
             T("_MCR_OccThickness", 0.015f, 0f, 0f, 0f),
             T("_MCR_SSAOReach", 9.5f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 1f, 0f, 0f, 0f),
+            T("_MCR_ShadowAlbedoTint", 0f, 0f, 0f, 0f),
+            T("_MCR_ShadowEdgeWarmth", 0.4f, 0f, 0f, 0f),
             T("_MCR_ShadowEnable", 1f, 0f, 0f, 0f),
             T("_MCR_ShadowIntensity", 0.5f, 0f, 0f, 0f),
             T("_MCR_ShadowJitter", 0f, 0f, 0f, 0f),
@@ -1132,11 +1244,9 @@ namespace liltoon_MCR
             T("_MCR_GTAOSoftness", 0.6f, 0f, 0f, 0f),
             T("_MCR_GTAOWideAmount", 0f, 0f, 0f, 0f),
             T("_MCR_GTAOWideReach", 0.06f, 0f, 0f, 0f),
-            // Uzumore: every option back to the shader defaults in every tier. Reach / Layer Offset are then set per
-            // avatar again by ApplyTierToAvatar (MacaronUzumore.Setup). The mask texture is kept, like every mask.
+            // Uzumore: reset non-mesh options back to defaults, keeping per-mesh Layer Offset (_MCR_UzuBias) and
+            // avatar-scaled Reach (_MCR_UzuAmount) intact for Folder/Project batch edits.
             T("_MCR_UzuEnable", 1f, 0f, 0f, 0f),
-            T("_MCR_UzuAmount", 0.15f, 0f, 0f, 0f),
-            T("_MCR_UzuBias", 0.001f, 0f, 0f, 0f),
             T("_MCR_UzuBrightness", 0.2f, 0f, 0f, 0f),
             T("_MCR_UzuBackReject", 0.5f, 0f, 0f, 0f),
             T("_MCR_UzuSelf", 0f, 0f, 0f, 0f),
@@ -1230,6 +1340,7 @@ namespace liltoon_MCR
             T("_MCR_ShadowQuality", 2f, 0f, 0f, 0f),
             T("_MCR_ShadowJitter", 1f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 0f, 0f, 0f, 0f),
+            T("_MCR_ShadowEdgeWarmth", 0f, 0f, 0f, 0f),
         });
 
         // Soft pink: Soft SSAO at its best quality with a wide, gentle falloff, and a thin contact shadow without the
@@ -1252,6 +1363,7 @@ namespace liltoon_MCR
             T("_MCR_ShadowColor", 0.896f, 0.706f, 0.769f, 1f),
             T("_MCR_ShadowJitter", 1f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 0f, 0f, 0f, 0f),
+            T("_MCR_ShadowEdgeWarmth", 0f, 0f, 0f, 0f),
         };
         private static readonly KeyValuePair<string, Vector4>[] TierStylePink_ = WithOverrides(StylePinkOverrides);
 
@@ -1291,6 +1403,7 @@ namespace liltoon_MCR
             T("_MCR_ShadowQuality", 2f, 0f, 0f, 0f),
             T("_MCR_ShadowJitter", 0.5f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 0.75f, 0f, 0f, 0f),
+            T("_MCR_ShadowEdgeWarmth", 0f, 0f, 0f, 0f),
         });
 
         // The base table with the override lists applied in order (a later list wins).
@@ -1327,6 +1440,7 @@ namespace liltoon_MCR
         public static void ApplyTier(Material m, int tier)
         {
             if(m == null || m.shader == null || !m.HasProperty(PropOccMethod)) return;
+            bool isFur = m.shader.name.IndexOf("Fur", StringComparison.OrdinalIgnoreCase) >= 0;
             KeyValuePair<string, Vector4>[] values = TierValues(tier);
             foreach(var kv in values)
             {
@@ -1335,13 +1449,12 @@ namespace liltoon_MCR
             foreach(var kv in values)
             {
                 if(kv.Key == PropOccMethod) continue;
+                if(isFur && (kv.Key == "_MCR_OccEnable" || kv.Key == "_MCR_ShadowEnable")) continue;
                 SetValue(m, kv.Key, kv.Value);
             }
             int applied = tier >= TierLightest && tier <= TierMax ? tier : TierStandard;
             m.SetOverrideTag(TierTag, applied.ToString(System.Globalization.CultureInfo.InvariantCulture));
             m.SetOverrideTag(LegacyTierTag, "");
-            // Uzumore Reach / Layer Offset are back at the defaults until MacaronUzumore.Setup runs for the avatar.
-            if(m.HasProperty("_MCR_UzuAmount")) m.SetOverrideTag(MacaronUzumore.SetupTag, "");
         }
 
         // The tier last applied to a material is kept in an override tag, so lilMCR PCSS can follow it when it is set up later.
@@ -1507,7 +1620,7 @@ namespace liltoon_MCR
             return (cur - def).sqrMagnitude < 1e-10f;
         }
 
-        public static void ResetPropertyToDefault(Material m, string name)
+        public static void ResetPropertyToDefault(Material m, string name, bool includeTextures = true)
         {
             if(m == null || m.shader == null) return;
             int i = m.shader.FindPropertyIndex(name);
@@ -1521,7 +1634,7 @@ namespace liltoon_MCR
                 else m.SetFloat(name, space);
                 return;
             }
-            SetToDefault(m, m.shader, i, true);
+            SetToDefault(m, m.shader, i, includeTextures);
         }
 
         private static void SetToDefault(Material m, Shader shader, int i, bool includeTextures)
@@ -2487,7 +2600,7 @@ namespace liltoon_MCR
     [InitializeOnLoad]
     internal sealed class MacaronKeywordAutoSync : AssetPostprocessor
     {
-        private const string ScanVersion = "1";
+        private const string ScanVersion = "2";
         private const string StampPath = "Library/lilMCR_KeywordScan.txt";
 
         static MacaronKeywordAutoSync()
@@ -2496,7 +2609,7 @@ namespace liltoon_MCR
             EditorApplication.delayCall += () =>
             {
                 if(ScanDone()) return;
-                MacaronCore.SyncAllProjectMaterialKeywords();
+                if(MacaronCore.SyncAllProjectMaterialKeywords() > 0) AssetDatabase.SaveAssets();
                 try { System.IO.File.WriteAllText(StampPath, ScanVersion); }
                 catch(Exception e) { Debug.LogWarning("[lilMCR] " + e.Message); }
             };
@@ -2515,7 +2628,9 @@ namespace liltoon_MCR
             for(int i = 0; i < importedAssets.Length; i++)
             {
                 string p = importedAssets[i];
-                if(p != null && p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
+                if(p != null && p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+                    && p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)
+                    && MacaronCore.MayBeMacaronMaterialFile(p))
                 {
                     if(matPaths == null) matPaths = new List<string>();
                     matPaths.Add(p);
@@ -2557,7 +2672,8 @@ namespace liltoon_MCR
             try
             {
                 int n = MacaronCore.SyncAvatarMaterialKeywords(avatarGameObject);
-                if(n > 0) Debug.Log("[lilMCR] " + n + " material(s): shader keywords updated before upload.");
+                n += MacaronCore.SyncCapturePasses(avatarGameObject);
+                if(n > 0) Debug.Log("[lilMCR] " + n + " material(s): shader keywords / capture pass updated before upload.");
             }
             catch(Exception e)
             {

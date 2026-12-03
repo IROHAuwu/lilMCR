@@ -46,18 +46,32 @@ namespace lilToon
         {
             activeMaterial = material;
             // Derived state (capture key -> capture pass), also fixes materials made before this setting existed.
-            foreach(Material m in Targets())
+            Material[] targets = Targets();
+            if(Event.current.type == EventType.Layout)
             {
-                if(MacaronCore.SyncCapturePass(m)) EditorUtility.SetDirty(m);
-                if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
-                if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                foreach(Material m in targets)
+                {
+                    if(MacaronCore.SyncCapturePass(m)) EditorUtility.SetDirty(m);
+                    if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
+                    if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                }
             }
 
             if(!SectionFoldout("main", "Macaron", true, true)) return;
 
+            foreach(Material m in targets)
+            {
+                if(MacaronCore.Exceeds64TextureBudget(m))
+                {
+                    EditorGUILayout.HelpBox(ML.T("此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。"), MessageType.Warning);
+                    break;
+                }
+            }
+
             ML.LanguagePopup();
             float labelWidth = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = Mathf.Min(190f, EditorGUIUtility.currentViewWidth * 0.4f);
+            EditorGUI.BeginChangeCheck();
             try
             {
                 foreach(MacaronSection section in MacaronCore.Sections) DrawSection(section);
@@ -66,10 +80,15 @@ namespace lilToon
             }
             finally
             {
+                bool changed = EditorGUI.EndChangeCheck();
                 EditorGUIUtility.labelWidth = labelWidth;
-                foreach(Material m in Targets())
+                if(changed)
                 {
-                    if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                    foreach(Material m in targets)
+                    {
+                        if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
+                        if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                    }
                 }
             }
         }
@@ -303,10 +322,11 @@ namespace lilToon
         {
             EditTargets("Reset Macaron Section", m =>
             {
-                if(section.EnableProp != null) MacaronCore.ResetPropertyToDefault(m, section.EnableProp);
-                foreach(MacaronProp prop in section.Props) MacaronCore.ResetPropertyToDefault(m, prop.Name);
+                if(section.EnableProp != null) MacaronCore.ResetPropertyToDefault(m, section.EnableProp, false);
+                foreach(MacaronProp prop in section.Props) MacaronCore.ResetPropertyToDefault(m, prop.Name, false);
                 if(section.Id == "occ") MacaronCore.ClearOccMethodStore(m);
                 else if(section.Id == "uzu") m.SetOverrideTag(MacaronUzumore.SetupTag, "");
+                else if(section.Id == "skin") MacaronCore.ClearBundledSkinTexture(m);
             });
         }
 
@@ -397,60 +417,128 @@ namespace lilToon
         //------------------------------------------------------------------------------------------
         // lilToon custom shader template: the shader variants of this custom shader.
 
+        private static readonly Dictionary<string, Shader[]> shaderCache = new Dictionary<string, Shader[]>();
+
+        private static readonly string[] ShaderFormats =
+        {
+            "{0}/lilToon",
+            "Hidden/{0}/Cutout",
+            "Hidden/{0}/Transparent",
+            "Hidden/{0}/OnePassTransparent",
+            "Hidden/{0}/TwoPassTransparent",
+            "Hidden/{0}/OpaqueOutline",
+            "Hidden/{0}/CutoutOutline",
+            "Hidden/{0}/TransparentOutline",
+            "Hidden/{0}/OnePassTransparentOutline",
+            "Hidden/{0}/TwoPassTransparentOutline",
+            "{0}/[Optional] OutlineOnly/Opaque",
+            "{0}/[Optional] OutlineOnly/Cutout",
+            "{0}/[Optional] OutlineOnly/Transparent",
+            "Hidden/{0}/Tessellation/Opaque",
+            "Hidden/{0}/Tessellation/Cutout",
+            "Hidden/{0}/Tessellation/Transparent",
+            "Hidden/{0}/Tessellation/OnePassTransparent",
+            "Hidden/{0}/Tessellation/TwoPassTransparent",
+            "Hidden/{0}/Tessellation/OpaqueOutline",
+            "Hidden/{0}/Tessellation/CutoutOutline",
+            "Hidden/{0}/Tessellation/TransparentOutline",
+            "Hidden/{0}/Tessellation/OnePassTransparentOutline",
+            "Hidden/{0}/Tessellation/TwoPassTransparentOutline",
+            "{0}/lilToonLite",
+            "Hidden/{0}/Lite/Cutout",
+            "Hidden/{0}/Lite/Transparent",
+            "Hidden/{0}/Lite/OnePassTransparent",
+            "Hidden/{0}/Lite/TwoPassTransparent",
+            "Hidden/{0}/Lite/OpaqueOutline",
+            "Hidden/{0}/Lite/CutoutOutline",
+            "Hidden/{0}/Lite/TransparentOutline",
+            "Hidden/{0}/Lite/OnePassTransparentOutline",
+            "Hidden/{0}/Lite/TwoPassTransparentOutline",
+            "Hidden/{0}/Refraction",
+            "Hidden/{0}/RefractionBlur",
+            "Hidden/{0}/Fur",
+            "Hidden/{0}/FurCutout",
+            "Hidden/{0}/FurTwoPass",
+            "{0}/[Optional] FurOnly/Transparent",
+            "{0}/[Optional] FurOnly/Cutout",
+            "{0}/[Optional] FurOnly/TwoPass",
+            "Hidden/{0}/Gem",
+            "{0}/[Optional] FakeShadow",
+            "{0}/[Optional] Overlay",
+            "{0}/[Optional] OverlayOnePass",
+            "{0}/[Optional] LiteOverlay",
+            "{0}/[Optional] LiteOverlayOnePass",
+            "{0}/lilToonMulti",
+            "Hidden/{0}/MultiOutline",
+            "Hidden/{0}/MultiRefraction",
+            "Hidden/{0}/MultiFur",
+            "Hidden/{0}/MultiGem",
+        };
+
         protected override void ReplaceToCustomShaders()
         {
-            lts         = Shader.Find(shaderName + "/lilToon");
-            ltsc        = Shader.Find("Hidden/" + shaderName + "/Cutout");
-            ltst        = Shader.Find("Hidden/" + shaderName + "/Transparent");
-            ltsot       = Shader.Find("Hidden/" + shaderName + "/OnePassTransparent");
-            ltstt       = Shader.Find("Hidden/" + shaderName + "/TwoPassTransparent");
-            ltso        = Shader.Find("Hidden/" + shaderName + "/OpaqueOutline");
-            ltsco       = Shader.Find("Hidden/" + shaderName + "/CutoutOutline");
-            ltsto       = Shader.Find("Hidden/" + shaderName + "/TransparentOutline");
-            ltsoto      = Shader.Find("Hidden/" + shaderName + "/OnePassTransparentOutline");
-            ltstto      = Shader.Find("Hidden/" + shaderName + "/TwoPassTransparentOutline");
-            ltsoo       = Shader.Find(shaderName + "/[Optional] OutlineOnly/Opaque");
-            ltscoo      = Shader.Find(shaderName + "/[Optional] OutlineOnly/Cutout");
-            ltstoo      = Shader.Find(shaderName + "/[Optional] OutlineOnly/Transparent");
-            ltstess     = Shader.Find("Hidden/" + shaderName + "/Tessellation/Opaque");
-            ltstessc    = Shader.Find("Hidden/" + shaderName + "/Tessellation/Cutout");
-            ltstesst    = Shader.Find("Hidden/" + shaderName + "/Tessellation/Transparent");
-            ltstessot   = Shader.Find("Hidden/" + shaderName + "/Tessellation/OnePassTransparent");
-            ltstesstt   = Shader.Find("Hidden/" + shaderName + "/Tessellation/TwoPassTransparent");
-            ltstesso    = Shader.Find("Hidden/" + shaderName + "/Tessellation/OpaqueOutline");
-            ltstessco   = Shader.Find("Hidden/" + shaderName + "/Tessellation/CutoutOutline");
-            ltstessto   = Shader.Find("Hidden/" + shaderName + "/Tessellation/TransparentOutline");
-            ltstessoto  = Shader.Find("Hidden/" + shaderName + "/Tessellation/OnePassTransparentOutline");
-            ltstesstto  = Shader.Find("Hidden/" + shaderName + "/Tessellation/TwoPassTransparentOutline");
-            ltsl        = Shader.Find(shaderName + "/lilToonLite");
-            ltslc       = Shader.Find("Hidden/" + shaderName + "/Lite/Cutout");
-            ltslt       = Shader.Find("Hidden/" + shaderName + "/Lite/Transparent");
-            ltslot      = Shader.Find("Hidden/" + shaderName + "/Lite/OnePassTransparent");
-            ltsltt      = Shader.Find("Hidden/" + shaderName + "/Lite/TwoPassTransparent");
-            ltslo       = Shader.Find("Hidden/" + shaderName + "/Lite/OpaqueOutline");
-            ltslco      = Shader.Find("Hidden/" + shaderName + "/Lite/CutoutOutline");
-            ltslto      = Shader.Find("Hidden/" + shaderName + "/Lite/TransparentOutline");
-            ltsloto     = Shader.Find("Hidden/" + shaderName + "/Lite/OnePassTransparentOutline");
-            ltsltto     = Shader.Find("Hidden/" + shaderName + "/Lite/TwoPassTransparentOutline");
-            ltsref      = Shader.Find("Hidden/" + shaderName + "/Refraction");
-            ltsrefb     = Shader.Find("Hidden/" + shaderName + "/RefractionBlur");
-            ltsfur      = Shader.Find("Hidden/" + shaderName + "/Fur");
-            ltsfurc     = Shader.Find("Hidden/" + shaderName + "/FurCutout");
-            ltsfurtwo   = Shader.Find("Hidden/" + shaderName + "/FurTwoPass");
-            ltsfuro     = Shader.Find(shaderName + "/[Optional] FurOnly/Transparent");
-            ltsfuroc    = Shader.Find(shaderName + "/[Optional] FurOnly/Cutout");
-            ltsfurotwo  = Shader.Find(shaderName + "/[Optional] FurOnly/TwoPass");
-            ltsgem      = Shader.Find("Hidden/" + shaderName + "/Gem");
-            ltsfs       = Shader.Find(shaderName + "/[Optional] FakeShadow");
-            ltsover     = Shader.Find(shaderName + "/[Optional] Overlay");
-            ltsoover    = Shader.Find(shaderName + "/[Optional] OverlayOnePass");
-            ltslover    = Shader.Find(shaderName + "/[Optional] LiteOverlay");
-            ltsloover   = Shader.Find(shaderName + "/[Optional] LiteOverlayOnePass");
-            ltsm        = Shader.Find(shaderName + "/lilToonMulti");
-            ltsmo       = Shader.Find("Hidden/" + shaderName + "/MultiOutline");
-            ltsmref     = Shader.Find("Hidden/" + shaderName + "/MultiRefraction");
-            ltsmfur     = Shader.Find("Hidden/" + shaderName + "/MultiFur");
-            ltsmgem     = Shader.Find("Hidden/" + shaderName + "/MultiGem");
+            Shader[] c;
+            if(!shaderCache.TryGetValue(shaderName, out c) || c == null || c.Length != ShaderFormats.Length)
+            {
+                c = new Shader[ShaderFormats.Length];
+                shaderCache[shaderName] = c;
+            }
+            for(int i = 0; i < ShaderFormats.Length; i++)
+            {
+                if(c[i] == null) c[i] = Shader.Find(string.Format(ShaderFormats[i], shaderName));
+            }
+            lts         = c[0];
+            ltsc        = c[1];
+            ltst        = c[2];
+            ltsot       = c[3];
+            ltstt       = c[4];
+            ltso        = c[5];
+            ltsco       = c[6];
+            ltsto       = c[7];
+            ltsoto      = c[8];
+            ltstto      = c[9];
+            ltsoo       = c[10];
+            ltscoo      = c[11];
+            ltstoo      = c[12];
+            ltstess     = c[13];
+            ltstessc    = c[14];
+            ltstesst    = c[15];
+            ltstessot   = c[16];
+            ltstesstt   = c[17];
+            ltstesso    = c[18];
+            ltstessco   = c[19];
+            ltstessto   = c[20];
+            ltstessoto  = c[21];
+            ltstesstto  = c[22];
+            ltsl        = c[23];
+            ltslc       = c[24];
+            ltslt       = c[25];
+            ltslot      = c[26];
+            ltsltt      = c[27];
+            ltslo       = c[28];
+            ltslco      = c[29];
+            ltslto      = c[30];
+            ltsloto     = c[31];
+            ltsltto     = c[32];
+            ltsref      = c[33];
+            ltsrefb     = c[34];
+            ltsfur      = c[35];
+            ltsfurc     = c[36];
+            ltsfurtwo   = c[37];
+            ltsfuro     = c[38];
+            ltsfuroc    = c[39];
+            ltsfurotwo  = c[40];
+            ltsgem      = c[41];
+            ltsfs       = c[42];
+            ltsover     = c[43];
+            ltsoover    = c[44];
+            ltslover    = c[45];
+            ltsloover   = c[46];
+            ltsm        = c[47];
+            ltsmo       = c[48];
+            ltsmref     = c[49];
+            ltsmfur     = c[50];
+            ltsmgem     = c[51];
         }
     }
 }

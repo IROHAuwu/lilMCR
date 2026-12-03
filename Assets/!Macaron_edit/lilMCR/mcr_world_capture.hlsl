@@ -72,7 +72,7 @@ float4 mcrCaptureFrag(mcrCaptureV2F input) : SV_Target
 #if LIL_RENDER == 1
     clip(alpha - _Cutoff);
 #else
-    clip(alpha - 0.5);
+    clip(alpha - saturate(_MCR_AlphaShadowCutoff));
 #endif
 #endif
     if(_MCR_CasterMaskAmount > 0.0)

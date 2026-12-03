@@ -47,17 +47,30 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.pos = UnityObjectToClipPos(v.vertex);
-                // VRChat may put avatar children on Player layers. Suppress our volume in
-                // its own capture even then, avoiding a read/write feedback on the depth RT.
-                if(unity_OrthoParams.w > 0.5 && distance(_WorldSpaceCameraPos, unity_ObjectToWorld._m03_m13_m23) < 0.001)
-                    o.pos = float4(0,0,0,1);
+                // Suppress the projection volume only in World Shadow capture cameras (ours or another lilMCR avatar's),
+                // keeping Scene View orthographic mode and ordinary orthographic cameras working.
+                if(unity_OrthoParams.w > 0.5)
+                {
+                    float orthoY = max(unity_OrthoParams.y, 1e-5);
+                    float k = orthoY / max(_Extent, 1e-5);
+                    bool isOwnCapture = _CaptureKey > 0.5 && k > 0.01 && k < 1000.0
+                        && abs(_ProjectionParams.y / k - _Near) < 1e-4
+                        && abs(_ProjectionParams.z / k - _Far) < 0.01;
+                    bool isSquareOrtho = abs(unity_OrthoParams.x - unity_OrthoParams.y) < max(orthoY, 1.0) * 1e-4;
+                    // Every lilMCR World Shadow capture camera has aspect 1, far/extent == (3 + 2/0.15) / 1.5 == 98/9, and tiny near/extent (< 0.04).
+                    bool isAnyMcrCapture = isSquareOrtho
+                        && abs(_ProjectionParams.z / orthoY - (98.0 / 9.0)) < 0.02
+                        && (_ProjectionParams.y / orthoY) < 0.04;
+                    if(isOwnCapture || isAnyMcrCapture)
+                        o.pos = float4(0,0,0,1);
+                }
                 // Keep this eye-local; apply the stereo texture rectangle exactly once in frag.
                 o.screen = ComputeNonStereoScreenPos(o.pos);
                 return o;
             }
             float sampleShadow(float2 uv, float receiver)
             {
-                if(any(uv <= 0) || any(uv >= 1)) return 0;
+                if(!(all(uv > 0) && all(uv < 1))) return 0;
                 float4 data = tex2D(_ShadowMap, uv);
                 // Ordinary avatar/world colors cannot become depth samples. A stale map
                 // also stops casting if VRChat removed or disabled its capture camera.
@@ -69,9 +82,11 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
             FragmentOutput frag(v2f i)
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                if(abs(i.screen.w) < 1e-6) discard;
                 float2 uv = i.screen.xy / i.screen.w;
-                // One read: deviceDepth is written back unchanged as SV_Depth, raw is converted for the projection.
+                // One read: deviceDepth is written back with a small MSAA slope bias as SV_Depth; raw is converted for projection.
                 float deviceDepth = UNITY_SAMPLE_SCREENSPACE_TEXTURE(_CameraDepthTexture, UnityStereoTransformScreenSpaceTex(uv)).r;
+                float depthBiasMSAA = min(0.5 * fwidth(deviceDepth), 1e-5);
                 float raw = deviceDepth;
                 #if defined(UNITY_REVERSED_Z)
                     if(raw < 0.000001) discard;
@@ -92,33 +107,80 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                 else
                 {
                     float2 ray = -(ndc + float2(UNITY_MATRIX_P._m02,UNITY_MATRIX_P._m12)) / float2(UNITY_MATRIX_P._m00,UNITY_MATRIX_P._m11);
-                    view.z = -UNITY_MATRIX_P._m23 / (raw + dot(float2(UNITY_MATRIX_P._m20,UNITY_MATRIX_P._m21),ray) + UNITY_MATRIX_P._m22);
+                    float denom = raw + dot(float2(UNITY_MATRIX_P._m20,UNITY_MATRIX_P._m21),ray) + UNITY_MATRIX_P._m22;
+                    if(abs(denom) < 1e-6) discard;
+                    view.z = -UNITY_MATRIX_P._m23 / denom;
                     view.xy = ray * view.z;
                 }
                 float3 world = mul(UNITY_MATRIX_I_V, float4(view, 1)).xyz;
                 float3 p = mul(unity_WorldToObject, float4(world,1)).xyz;
                 float2 suv = p.xy / (2 * _Extent) + 0.5;
-                if(any(suv <= 0) || any(suv >= 1) || p.z <= _Near || p.z >= _Far) discard;
+                if(!(all(suv > 0) && all(suv < 1) && p.z > _Near && p.z < _Far)) discard;
                 float edge = min(min(suv.x, suv.y), min(1-suv.x, 1-suv.y));
                 float fade = smoothstep(0, _EdgeFade, edge) * (1-smoothstep(_Far*0.85, _Far, p.z));
                 suv.y = lerp(suv.y, 1-suv.y, _FlipY);
-                float2 texel = abs(_ShadowMap_TexelSize.xy) * _Softness;
+                float2 texelStep = abs(_ShadowMap_TexelSize.xy);
                 float shadow = 0;
                 if(_Softness <= 0.0)
-                    shadow = sampleShadow(suv, p.z) * 16.0;
+                {
+                    shadow = sampleShadow(suv, p.z);
+                }
+                else if(_Softness <= 1.0)
+                {
+                    // 4-tap manual bilinear depth comparison: removes blocky Point texels without 9-tap cost.
+                    float2 mapSize = rcp(max(texelStep, 1e-6));
+                    float2 coord = suv * mapSize - 0.5;
+                    float2 baseUV = (floor(coord) + 0.5) * texelStep;
+                    float2 f = frac(coord);
+                    float s00 = sampleShadow(baseUV, p.z);
+                    float s10 = sampleShadow(baseUV + float2(texelStep.x, 0), p.z);
+                    float s01 = sampleShadow(baseUV + float2(0, texelStep.y), p.z);
+                    float s11 = sampleShadow(baseUV + texelStep, p.z);
+                    float bilerp = lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
+                    float nearest = f.x < 0.5 ? (f.y < 0.5 ? s00 : s01) : (f.y < 0.5 ? s10 : s11);
+                    shadow = lerp(nearest, bilerp, saturate(_Softness));
+                }
                 else
                 {
-                // A bounded 9-tap tent filter for nonzero softness.
-                [unroll] for(int y=-1; y<=1; y++)
-                [unroll] for(int x=-1; x<=1; x++)
-                    shadow += sampleShadow(suv + float2(x,y)*texel, p.z) * (x==0?2:1) * (y==0?2:1);
+                    // Center + 8-point Vogel disk rotated by object-space quantized IGN (VR stereo invariant, zero axial ghosting).
+                    static const float2 vogel8[8] = {
+                        float2( 0.23570226,  0.00000000),
+                        float2(-0.30102958,  0.27576776),
+                        float2( 0.04607740, -0.52502824),
+                        float2( 0.37942829,  0.49489702),
+                        float2(-0.69629758, -0.12316524),
+                        float2( 0.65959386, -0.41957962),
+                        float2(-0.22062124,  0.82070000),
+                        float2(-0.42074862, -0.81012587)
+                    };
+                    float angle = frac(52.9829189 * frac(dot(floor(p.xy * 128.0), float2(0.06711056, 0.00583715)))) * 6.2831853;
+                    float2 rot;
+                    sincos(angle, rot.y, rot.x);
+                    float2 radius = texelStep * _Softness;
+                    shadow = sampleShadow(suv, p.z);
+                    [unroll] for(int k = 0; k < 8; k++)
+                    {
+                        float2 o = vogel8[k];
+                        float2 r = float2(o.x * rot.x - o.y * rot.y, o.x * rot.y + o.y * rot.x);
+                        shadow += sampleShadow(suv + r * radius, p.z);
+                    }
+                    shadow *= (1.0 / 9.0);
                 }
-                shadow *= 0.0625 * saturate(_Strength) * fade;
+                shadow *= saturate(_Strength) * fade;
+                half3 outCol = lerp(1.0.xxx, saturate(_Tint.rgb), shadow);
+                if(shadow > 0.001)
+                {
+                    float ign = frac(52.9829189 * frac(dot(floor(i.pos.xy), float2(0.06711056, 0.00583715))));
+                    outCol = saturate(outCol + (ign - 0.5) / 255.0);
+                }
                 FragmentOutput output;
-                output.color = half4(lerp(1.0.xxx, saturate(_Tint.rgb), shadow), 1);
-                // Compare reconstructed receiver depth to the LIVE depth buffer.
-                // Missing/stale background depth must not draw over foreground geometry.
-                output.depth = deviceDepth;
+                output.color = half4(outCol, 1);
+                // Compare reconstructed receiver depth to the LIVE depth buffer (with tiny MSAA slope tolerance).
+                #if defined(UNITY_REVERSED_Z)
+                    output.depth = saturate(deviceDepth + depthBiasMSAA);
+                #else
+                    output.depth = saturate(deviceDepth - depthBiasMSAA);
+                #endif
                 return output;
             }
             ENDCG

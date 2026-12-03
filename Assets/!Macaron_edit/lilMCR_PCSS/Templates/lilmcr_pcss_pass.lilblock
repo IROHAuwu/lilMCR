@@ -38,10 +38,10 @@
             #pragma multi_compile_instancing
             // lilToonMulti: rendering mode (LIL_RENDER) and the alpha mask come from keywords, converted with
             // lil_replace_keywords.hlsl as in lilToon's own Multi passes. Unused by the other variants.
-            #pragma shader_feature_local UNITY_UI_ALPHACLIP
-            #pragma shader_feature_local UNITY_UI_CLIP_RECT
-            #pragma shader_feature_local _COLOROVERLAY_ON
             #if defined(LIL_MULTI)
+                #pragma shader_feature_local UNITY_UI_ALPHACLIP
+                #pragma shader_feature_local UNITY_UI_CLIP_RECT
+                #pragma shader_feature_local _COLOROVERLAY_ON
                 #include "Includes/lil_replace_keywords.hlsl"
             #endif
 

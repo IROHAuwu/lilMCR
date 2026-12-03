@@ -22,16 +22,12 @@ float2 Macaron_MainUV(float2 uv0)
 #endif
 }
 
-// Caster mask, independent of the receiver / effect masks. It clips the shadow / depth passes and the dedicated
-// orthographic world capture, never the normal color pass. uv = main texture UV (Macaron_MainUV).
+// Caster mask, independent of the receiver / effect masks. It clips the shadow / depth passes; orthographic world capture
+// uses its own dedicated pass (mcr_world_capture.hlsl). uv = main texture UV (Macaron_MainUV).
 void Macaron_CasterMask(float2 uv)
 {
-#if defined(_MCR_MASKS_ON) || defined(LIL_LITE) || defined(LIL_FUR) || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
-    bool capture = Macaron_IsWorldCapture();
 #if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
-    capture = true;
-#endif
-    if(capture && _MCR_CasterMaskAmount > 0.0)
+    if(_MCR_CasterMaskAmount > 0.0)
     {
         float mask = LIL_SAMPLE_2D(_MCR_CasterMask, lil_sampler_linear_repeat,
             uv * _MCR_CasterMask_ST.xy + _MCR_CasterMask_ST.zw).r;
@@ -46,14 +42,18 @@ void Macaron_CasterMask(float2 uv)
 // shell a few millimeters in front of the real surface (dark rims along every silhouette). For the camera depth texture
 // only, the mesh is written at its real position (the shell is undone); light shadow maps keep lilToon's outline.
 //   The camera depth render is the only ShadowCaster render whose view sits at the camera (light shadow maps look from
-//   the light). The tolerance covers the eye offset in VR.
+//   the light). Under stereo matrices, compare against the active eye position so large avatar scaling works too.
 #if defined(LIL_PASS_SHADOWCASTER)
 bool Macaron_IsCameraDepthView()
 {
     float3x3 rot = (float3x3)LIL_MATRIX_V;
     float3 viewPos = -mul(transpose(rot), LIL_MATRIX_V._m03_m13_m23);
+#if defined(USING_STEREO_MATRICES)
+    float3 d = viewPos - unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex];
+#else
     float3 d = viewPos - _WorldSpaceCameraPos;
-    return abs(LIL_MATRIX_P._m33) < 0.5 && dot(d, d) < 0.01;
+#endif
+    return abs(LIL_MATRIX_P._m33) < 0.5 && dot(d, d) < 0.0001;
 }
 #endif
 
@@ -137,32 +137,41 @@ bool Macaron_SkipBlackForwardAdd()
     if(_StencilComp < 0.5) return true;
     return _StencilPass < 2.5 && _StencilFail < 2.5 && _StencilZFail < 2.5;
 }
-#define LIL_CUSTOM_VERTEX_WS if(Macaron_SkipBlackForwardAdd()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
+#define LIL_CUSTOM_VERTEX_WS if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
+#elif defined(LIL_PASS_FORWARD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
+#define LIL_CUSTOM_VERTEX_WS if(Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
 #endif
 
-#if defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD) || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
+#if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
 #undef BEFORE_UNPACK_V2F
-// The UV member differs per pass (uv01 packed / uv0), and LIL_FUR covers the whole Fur SubShader, including its normal
-// FORWARD pass whose v2f has uv01. LIL_UNPACK_TEXCOORD0 is expanded inside each frag, after lilToon has chosen the
-// right member for that pass, so one definition works everywhere.
+// The UV member differs per pass (uv01 packed / uv0). LIL_UNPACK_TEXCOORD0 is expanded inside each frag,
+// after lilToon has chosen the right member for that pass, so one definition works everywhere.
 #define BEFORE_UNPACK_V2F LIL_UNPACK_TEXCOORD0(input,fd); Macaron_CasterMask(Macaron_MainUV(fd.uv0));
 #endif
 
 // Set only by the fur shell pass (lil_pass_forward_fur.hlsl): in the forward passes BEFORE_FUR exists only there.
-// The world capture records the body mesh, never the fur shells.
+// Kept for compatibility; dedicated MCR_WORLD_CAPTURE handles world shadow capture.
 static bool mcrFurShell = false;
 #undef BEFORE_FUR
 #define BEFORE_FUR mcrFurShell = true;
 
-// Return immediately after fog, before any standard output conversion. The RT
-// is linear ARGBFloat; G identifies the owner and B records capture time.
-// Preserve cutout/transparent silhouette, but do not blend data as visual color.
+// Dedicated MCR_WORLD_CAPTURE writes packed depth/owner to the capture RT; forward passes skip it completely
+// so no forward/transparent/FakeShadow/Overlay pass can double-shade or pollute the capture RT.
 #if defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)
 #undef BEFORE_OUTPUT
-#if defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE)
-    #define BEFORE_OUTPUT if(Macaron_IsWorldCapture()) { clip(-1); }
+#define BEFORE_OUTPUT if(Macaron_IsWorldCapture()) { clip(-1); }
+#endif
+
+// FakeShadow has its own vert/frag without BEFORE_OUTPUT or LIL_CUSTOM_VERTEX_WS; reject World Capture at both
+// vertex and fragment stages while keeping normal camera rendering unchanged.
+#if defined(LIL_FAKESHADOW)
+#undef LIL_VERTEX_POSITION_INPUTS
+#define LIL_VERTEX_POSITION_INPUTS(positionOS,o) if(Macaron_IsWorldCapture()) { output.positionCS = float4(0,0,0,1); return output; } lilVertexPositionInputs o = lilGetVertexPositionInputs(positionOS.xyz)
+#undef LIL_HDRP_DEEXPOSURE
+#if defined(LIL_HDRP) && !LIL_SRP_VERSION_LOWER(11, 0)
+#define LIL_HDRP_DEEXPOSURE(col) if(Macaron_IsWorldCapture()) { clip(-1); } col.rgb *= _DeExposureMultiplier
 #else
-    #define BEFORE_OUTPUT if(Macaron_IsWorldCapture()) { clip(mcrFurShell ? -1.0 : fd.col.a - 0.5); float mcrDepth = (-mul(LIL_MATRIX_V, float4(fd.positionWS,1)).z - _ProjectionParams.y) / (_ProjectionParams.z - _ProjectionParams.y); return float4(mcrDepth, -_MCR_WorldCapture.w, -1 - _Time.y, 1); }
+#define LIL_HDRP_DEEXPOSURE(col) if(Macaron_IsWorldCapture()) { clip(-1); }
 #endif
 #endif
 
@@ -177,22 +186,10 @@ static bool mcrFurShell = false;
 #define MCR_REF_DEPTH 1.5
 #define MCR_MAX_RADIUS_PX 128.0
 
-// Per-pixel random value 0..1. The integer pixel coordinate and a per-use seed are folded into one word and
-// scrambled with a PCG output permutation (one LCG step + xorshift-multiply), so every feature that needs its
-// own random stream just passes a different seed instead of offsetting the coordinate.
-float MCR_PixelRandom(float2 pixel, uint seed)
-{
-    uint2 q = (uint2)(int2)floor(pixel);
-    uint v = q.x + q.y * 0x9E3779B1u + seed;
-    v = v * 747796405u + 2891336453u;
-    v = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
-    v ^= v >> 22u;
-    return (float)(v >> 8u) * (1.0 / 16777216.0);
-}
-
 // Interleaved gradient noise (Jimenez 2014)
 float MCR_IGN(float2 coord)
 {
+    coord = floor(coord);
     return frac(52.9829189 * frac(dot(coord, float2(0.06711056, 0.00583715))));
 }
 
@@ -283,6 +280,30 @@ bool MCR_DepthFlipY()
 #endif
 }
 
+// Exclusive integer texel bounds [tLo, tHi] for the current eye (exact non-overlapping partition on odd-width double-wide SPS).
+void MCR_EyeDepthBounds(MCRDepthInfo di, out float2 tLo, out float2 tHi)
+{
+    tLo = float2(0.0, 0.0);
+    tHi = max(di.depthSize - 1.0, 0.0.xx);
+#if defined(UNITY_SINGLE_PASS_STEREO)
+    if(di.sideBySide)
+    {
+        float maxX = max(di.depthSize.x - 1.0, 0.0);
+        tLo.x = clamp(floor(di.eyeST.z * di.depthSize.x), 0.0, maxX);
+        tHi.x = clamp(floor((di.eyeST.z + di.eyeST.x) * di.depthSize.x) - 1.0, tLo.x, maxX);
+    }
+#endif
+}
+
+// Nearest integer texel with (coord % 4 == phase) strictly inside [tLo, tHi].
+float2 MCR_SnapBayerTexel(float2 texel, float2 phase, float2 tLo, float2 tHi)
+{
+    float2 kMin = ceil((tLo - phase) * 0.25);
+    float2 kMax = floor((tHi - phase) * 0.25);
+    float2 k = clamp(round((texel - phase) * 0.25), kMin, max(kMin, kMax));
+    return clamp(k * 4.0 + phase, tLo, tHi);
+}
+
 // Shared address calculation for cached and uncached depth reads.
 float2 MCR_DepthTexel(float2 uv, MCRDepthInfo di)
 {
@@ -290,7 +311,9 @@ float2 MCR_DepthTexel(float2 uv, MCRDepthInfo di)
     if(di.sideBySide) uv = uv * di.eyeST.xy + di.eyeST.zw;
 #endif
     if(MCR_DepthFlipY()) uv.y = 1.0 - uv.y;
-    return clamp(floor(uv * di.depthSize), float2(0.0,0.0), di.depthSize - 1.0);
+    float2 tLo, tHi;
+    MCR_EyeDepthBounds(di, tLo, tHi);
+    return clamp(floor(uv * di.depthSize), tLo, tHi);
 }
 #endif
 
@@ -399,14 +422,16 @@ float MCR_ReadDepth(float2 eyePx, MCRDepthInfo di)
 
 // Like MCR_ReadDepth, but ignores 8x8 Bayer-dithered semi-transparent geometry in front of surfaceDepth - tol.
 // In Macaron_Bayer8x8, every (x % 4 == 0, y % 4 == 3) slot holds 60..63/64 (>= 0.945) and diagonally opposite
-// (x % 4 == 2, y % 4 == 1) holds 56..59/64 (>= 0.883). Sampling the nearest (0, 3) first and falling back to
-// the nearest (2, 1) avoids both the dither grid and 1-3 px boundary fringes, while opaque occluders fill both.
-float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthInfo di)
+// (x % 4 == 2, y % 4 == 1) holds 56..59/64 (>= 0.883) in depth RT texel space. Snapping in depthSize integer
+// texel space stays exact under Y-flip, dynamic resolution, and odd-width double-wide SPS.
+float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthInfo di, out float centerRawDepth)
 {
     float d = MCR_ReadDepth(eyePx, di);
+    centerRawDepth = d;
     [branch]
     if(surfaceDepth - d > tol)
     {
+#if defined(LIL_HDRP)
         float2 lo = 0.5.xx;
         float2 hi = di.screenSize - 0.5;
         float2 r1 = clamp(round((eyePx - float2(0.5, 3.5)) * 0.25) * 4.0 + float2(0.5, 3.5), lo, hi);
@@ -417,6 +442,27 @@ float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthI
             float2 r2 = clamp(round((eyePx - float2(2.5, 1.5)) * 0.25) * 4.0 + float2(2.5, 1.5), lo, hi);
             d = max(d, MCR_ReadDepth(r2, di));
         }
+#else
+        float2 uv = eyePx / di.screenSize;
+        if(all(uv >= 0.0) && all(uv < 1.0))
+        {
+            float2 texel = MCR_DepthTexel(uv, di);
+            float2 tLo, tHi;
+            MCR_EyeDepthBounds(di, tLo, tHi);
+            float2 r1 = MCR_SnapBayerTexel(texel, float2(0.0, 3.0), tLo, tHi);
+            float raw1 = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, r1).r;
+            float d1 = abs(raw1 - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw1, MCR_DepthTexelToEyeCenter(r1, di));
+            d = max(d, d1);
+            [branch]
+            if(surfaceDepth - d > tol)
+            {
+                float2 r2 = MCR_SnapBayerTexel(texel, float2(2.0, 1.0), tLo, tHi);
+                float raw2 = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, r2).r;
+                float d2 = abs(raw2 - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw2, MCR_DepthTexelToEyeCenter(r2, di));
+                d = max(d, d2);
+            }
+        }
+#endif
     }
     return d;
 }
@@ -697,11 +743,14 @@ bool MCR_QuadPartner(float4 geo, float size, float4 meGeo, float meSize)
 #endif
 
 // Per-pixel noise: x = rotation, y = step offset (-0.5..0.5).
+// Uses decorrelated IGN + R2 quasi-random sequence to prevent diagonal banding.
 float2 MCR_OccNoiseValues(float2 centerCS)
 {
     float amount = saturate(_MCR_OccNoise);
-    float n = MCR_IGN(centerCS);
-    return float2(n, frac(n * 1.6180339887 + 0.37) - 0.5) * amount;
+    float2 p = floor(centerCS);
+    float n1 = MCR_IGN(p);
+    float n2 = frac(dot(p, float2(0.75487767, 0.56984029))) - 0.5;
+    return float2(n1, n2) * amount;
 }
 
 // Occlusion Contrast (-1..1, 0 = unchanged). Below 0 a rational bias curve brings up faint occlusion; above 0
@@ -765,18 +814,22 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
     // Depth texture precision drops with distance: the self-occlusion tolerance follows it.
     float bias = max(_MCR_SSAOBias, 0.0) + s.depth * 0.0003;
     float spread = saturate(_MCR_SSAOSpread);
-    float rotate = MCR_PixelRandom(s.centerCS, 0xA341u) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_IGN(s.centerCS) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Hemisphere frame in clip space: a sample is origin + T*a + B*b + N*c (3 multiply-adds, no matrix per sample).
+    // Pre-scale T, B, N and facetH by the constant Spread normalization factor outside the loop.
+    float invDirLen = rsqrt(max((1.0 - spread) * (1.0 - spread) + spread * spread, MCR_EPS));
+    float sideScale = (1.0 - spread) * invDirLen;
+    float normScale = spread * invDirLen;
     float3 axisT;
     float3 axisB;
     MCR_OrthoBasis(s.nView, axisT, axisB);
     float4 clipO = mul(LIL_MATRIX_P, float4(s.positionVS, 1.0));
-    float4 clipT = mul(LIL_MATRIX_P, float4(axisT * reach, 0.0));
-    float4 clipB = mul(LIL_MATRIX_P, float4(axisB * reach, 0.0));
-    float4 clipN = mul(LIL_MATRIX_P, float4(s.nView * reach, 0.0));
+    float4 clipT = mul(LIL_MATRIX_P, float4(axisT * (reach * sideScale), 0.0));
+    float4 clipB = mul(LIL_MATRIX_P, float4(axisB * (reach * sideScale), 0.0));
+    float4 clipN = mul(LIL_MATRIX_P, float4(s.nView * (reach * normScale), 0.0));
     // Facet floor: height of the frame axes above the triangle plane, and the clip-space step along its normal.
-    float3 facetH = float3(dot(axisT, s.nFacet), dot(axisB, s.nFacet), dot(s.nView, s.nFacet));
+    float3 facetH = float3(dot(axisT, s.nFacet) * sideScale, dot(axisB, s.nFacet) * sideScale, dot(s.nView, s.nFacet) * normScale);
     float4 clipF = mul(LIL_MATRIX_P, float4(s.nFacet * reach, 0.0));
     // Projection of this surface can differ from SV_Position by a fraction of a pixel.
     float2 pxFix = s.centerCS - MCR_ClipToEyePixel(clipO, di);
@@ -791,9 +844,7 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
         float sn;
         float cs;
         sincos((float)i * 2.39996323 + rotate, sn, cs);
-        // Lift along the normal with Spread (direction normalized so every point stays inside the hemisphere).
-        float3 d = float3(cs * (1.0 - spread), sn * (1.0 - spread), spread);
-        d *= r * rsqrt(max(dot(d, d), MCR_EPS));
+        float3 d = float3(cs, sn, 1.0) * r;
         float lift = max(r * MCR_SSAO_FACET_LIFT - dot(d, facetH), 0.0);
         float4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
         [branch]
@@ -948,7 +999,7 @@ float MCR_OccCapReach(float reach, float viewDepth, MCRDepthInfo di)
 // Occlusion at Occlusion Amount 1 for the average coverage.
 #define MCR_SOFT_GAIN 2.5
 
-float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di)
+float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene)
 {
     float radius = MCR_OccCapReach(max(_MCR_SoftRadius, 0.0005), s.viewDepth, di);
     float pixelWeight = MCR_SubPixelFade(radius * di.focalPx / s.viewDepth);
@@ -967,10 +1018,10 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di)
         // point by up to ~0.7 px of the surface's depth slope (see MCR_CalcContactShadow).
         float3 viewRay = MCR_ViewRay(s.centerCS, di);
         float facingRay = abs(dot(s.nView, viewRay)) * rsqrt(max(dot(viewRay, viewRay), MCR_EPS));
-        float slopePx = s.depth * length(s.nView.xy) / (di.focalPx * max(facingRay, 0.05));
+        float slopePx = s.depth * length(s.nView.xy) / (max(di.focalPx, MCR_EPS) * max(facingRay, 0.05));
         bias += (s.depth * 0.0003 + min(slopePx, 0.02)) * clean;
         // The depth texture can hold this surface slightly closer to the camera than this pass draws it.
-        float offset = s.depth - MCR_ReadDepth(s.centerCS, di);
+        float offset = s.depth - centerScene;
         depthBias = offset > 0.0 && offset < 0.01 ? offset * clean : 0.0;
     }
     float invRadius = 1.0 / radius;
@@ -982,17 +1033,20 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di)
     float liftAmount = saturate(_MCR_SoftLift);
     float rotate = MCR_IGN(s.centerCS) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
-    // Sample frame in clip space: a sample is origin + T*a + B*b + N*c (3 multiply-adds, no matrix per sample).
+    // Sample frame in clip space: pre-scale T, B, N and facetH outside the loop.
+    float invDirLen = rsqrt(max((1.0 - liftAmount) * (1.0 - liftAmount) + liftAmount * liftAmount, MCR_EPS));
+    float sideScale = (1.0 - liftAmount) * invDirLen;
+    float normScale = liftAmount * invDirLen;
     float3 axisT;
     float3 axisB;
     MCR_OrthoBasis(s.nView, axisT, axisB);
     float4 clipO = mul(LIL_MATRIX_P, float4(s.positionVS, 1.0));
-    float4 clipT = mul(LIL_MATRIX_P, float4(axisT * radius, 0.0));
-    float4 clipB = mul(LIL_MATRIX_P, float4(axisB * radius, 0.0));
-    float4 clipN = mul(LIL_MATRIX_P, float4(s.nView * radius, 0.0));
+    float4 clipT = mul(LIL_MATRIX_P, float4(axisT * (radius * sideScale), 0.0));
+    float4 clipB = mul(LIL_MATRIX_P, float4(axisB * (radius * sideScale), 0.0));
+    float4 clipN = mul(LIL_MATRIX_P, float4(s.nView * (radius * normScale), 0.0));
     float2 pxFix = s.centerCS - MCR_ClipToEyePixel(clipO, di);
     // Facet floor (as MCR_CalcSSAO): the points follow the smooth normal, the depth texture holds the triangles.
-    float3 facetH = float3(dot(axisT, s.nFacet), dot(axisB, s.nFacet), dot(s.nView, s.nFacet));
+    float3 facetH = float3(dot(axisT, s.nFacet) * sideScale, dot(axisB, s.nFacet) * sideScale, dot(s.nView, s.nFacet) * normScale);
     float4 clipF = mul(LIL_MATRIX_P, float4(s.nFacet * radius, 0.0));
 
     float occ = 0.0;
@@ -1007,9 +1061,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di)
         float sn;
         float cs;
         sincos((float)i * 2.39996323 + rotate, sn, cs);
-        // Lifted along the normal (as Spread in MCR_CalcSSAO); normalized, so every point is exactly len x Radius away.
-        float3 d = float3(cs * (1.0 - liftAmount), sn * (1.0 - liftAmount), liftAmount);
-        d *= len * rsqrt(max(dot(d, d), MCR_EPS));
+        float3 d = float3(cs, sn, 1.0) * len;
         float lift = max(len * MCR_SSAO_FACET_LIFT - dot(d, facetH), 0.0) * clean;
         float4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
         [branch]
@@ -1194,9 +1246,9 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
         // Cosine-weighted directions inside the Angle cone: evenly spaced azimuths (rotated per pixel / quad),
         // elevations from a golden-ratio sequence so that the few rays do not all lean the same way.
         // Phase B is offset by half a step so that it does not repeat phase A's directions.
-        float u = frac(ray * MCR_GOLDEN_RATIO + (phaseA ? 0.5 : 0.25) + noise.y);
+        float u = frac(ray * MCR_GOLDEN_RATIO + (phaseA ? 0.5 : 0.25) + noise.x * 0.5);
         float sinTheta = sqrt(u) * sinMax;
-        float cosTheta = sqrt(1.0 - sinTheta * sinTheta);
+        float cosTheta = sqrt(max(1.0 - sinTheta * sinTheta, 0.0));
         float phi = phaseA ? (ray + noise.x) * azimuthA : (ray + noise.x + 0.5) * azimuthB;
         float sp;
         float cp;
@@ -1412,7 +1464,7 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
         // plane. That rise is not an occluder; only what rises more than MCR_GTAO_POLY_TOLERANCE x distance counts.
         float rise = dot(v, s.nFacet);
         v -= s.nFacet * clamp(rise, 0.0, dist * MCR_GTAO_POLY_TOLERANCE * s.smoothing);
-        float sampleCos = dot(v, viewDir) / max(length(v), MCR_EPS);
+        float sampleCos = dot(v, viewDir) * rsqrt(max(dot(v, v), MCR_EPS));
         // Influence of this occluder by its distance (Focus) and by its sideways place (Edge Gradient).
         // When the wide band is on, both bands share one continuous envelope out to Wide Reach so there is no seam at Reach.
         float x = dist / (wide ? max(wideReach, farDist) : farDist);
@@ -1472,9 +1524,11 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
         sincos(phi, dir.y, dir.x);
         dir.z = 0.0;
 
-        // Slice plane: view direction and dir. The normal is projected into it.
+        // Slice plane: view direction and dir. Both orthoDir and axis have the exact same pre-normalized length |dir x viewDir|.
         float3 orthoDir = dir - dot(dir, viewDir) * viewDir;
-        float3 axis = normalize(cross(dir, viewDir));
+        float invOrtho = rsqrt(max(dot(orthoDir, orthoDir), MCR_EPS));
+        orthoDir *= invOrtho;
+        float3 axis = cross(dir, viewDir) * invOrtho;
         float3 projN = s.nView - axis * dot(s.nView, axis);
         float projLen = length(projN);
         [branch]
@@ -1486,19 +1540,20 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
         // Triangle tangent in this slice (falls back to the smooth one when the triangle is edge-on to the slice).
         float3 projF = s.nFacet - axis * dot(s.nFacet, axis);
         float projFLen = length(projF);
-        float nf = projFLen > 0.001
-            ? (dot(orthoDir, projF) >= 0.0 ? 1.0 : -1.0) * acos(saturate(dot(projF, viewDir) / projFLen))
-            : n;
-        // Floor horizons: the higher of the two tangents on each side.
-        float lowCos0 = max(cos(n + MCR_HALF_PI), cos(nf + MCR_HALF_PI));
-        float lowCos1 = max(cos(n - MCR_HALF_PI), cos(nf - MCR_HALF_PI));
-        float h0Open = n + clamp(acos(lowCos0) - n, -MCR_HALF_PI, MCR_HALF_PI);
-        float h1Open = n + clamp(-acos(lowCos1) - n, -MCR_HALF_PI, MCR_HALF_PI);
+        float cosNf = projFLen > 0.001 ? saturate(dot(projF, viewDir) / projFLen) : cosN;
+        float signNf = dot(orthoDir, projF) >= 0.0 ? 1.0 : -1.0;
+        float sinNf = projFLen > 0.001 ? signNf * sqrt(max(1.0 - cosNf * cosNf, 0.0)) : sinN;
+        float nf = projFLen > 0.001 ? signNf * acos(cosNf) : n;
+        // Floor horizons: cos(a + pi/2) = -sin(a), cos(a - pi/2) = +sin(a).
+        float lowCos0 = max(-sinN, -sinNf);
+        float lowCos1 = max(sinN, sinNf);
+        float h0Open = clamp(min(n, nf) + MCR_HALF_PI, n - MCR_HALF_PI, n + MCR_HALF_PI);
+        float h1Open = clamp(max(n, nf) - MCR_HALF_PI, n - MCR_HALF_PI, n + MCR_HALF_PI);
         float openArc = MCR_GTAOArc(h0Open, n, cosN, sinN) + MCR_GTAOArc(h1Open, n, cosN, sinN);
         openSum += projLen * openArc;
 
         // Screen extent of Reach along this slice (projected, so flipped / off-center projections stay correct).
-        float2 stepPx = MCR_ViewToEyePixel(s.positionVS + orthoDir * reach, di) - MCR_ViewToEyePixel(s.positionVS, di);
+        float2 stepPx = MCR_ViewToEyePixel(s.positionVS + orthoDir * reach, di) - s.centerCS;
         [branch]
         if(dot(stepPx, stepPx) < 0.25)
         {
@@ -1654,15 +1709,17 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, in
     // next, and inside a cast shadow single triangles were cut out of it (light triangle-shaped shards, e.g. in the hair
     // shadow on the shoulder). The tolerance grows with the distance by the bend allowed between the smooth plane and
     // the triangles, so the neighbors of a curved low-poly surface still count as the surface, with a soft ramp.
-    float facetTolerance = r.thickness + length(toOccluder) * MCR_FACET_BEND;
+    float occLen = length(toOccluder);
+    float occHeight = dot(toOccluder, s.nView);
+    float facetTolerance = r.thickness + occLen * MCR_FACET_BEND;
     // r.turnedAway lifts the test where the surface turns away from the light (see MCR_CalcContactShadow).
     // Only for an occluder some distance away: what the test is there to remove (this surface read again at a flat
     // angle) sits right next to the ray origin.
     // And it has to stand above the plane of the smooth normal: a rounded shape stays below its own tangent plane
     // (the far side of a chin or an arm is no occluder), the chin over the neck rises above it.
-    float lifted = r.turnedAway * smoothstep(r.liftNear, r.liftNear * 2.0, length(toOccluder))
-                 * smoothstep(0.5, 1.0, dot(toOccluder, s.nView) / (r.thickness + length(toOccluder) * 0.08) - 1.0);
-    h *= max(smoothstep(facetTolerance, facetTolerance * MCR_FACET_RAMP, dot(toOccluder, s.nView)), lifted);
+    float lifted = r.turnedAway * smoothstep(r.liftNear, r.liftNear * 2.0, occLen)
+                 * smoothstep(0.5, 1.0, occHeight / (r.thickness + occLen * 0.08) - 1.0);
+    h *= max(smoothstep(facetTolerance, facetTolerance * MCR_FACET_RAMP, occHeight), lifted);
     // Smooth tangent plane: the occluder must also rise above it by more than the polygon / curvature error.
     [branch]
     if(s.smoothing <= 0.0 || h <= 0.0) return h;
@@ -1670,7 +1727,7 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, in
 }
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
-float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, out float backShade)
+float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, out float backShade)
 {
     float3 lightVS = MCR_ShadowLightDirView();
     float ndl = dot(s.nLight, lightVS);
@@ -1702,7 +1759,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, out float backShade)
     float3 viewRay = MCR_ViewRay(s.centerCS, di);
     float facing = abs(dot(s.nView, viewRay)) * rsqrt(max(dot(viewRay, viewRay), MCR_EPS));
     {
-        float slopePx = s.depth * length(s.nView.xy) / (di.focalPx * max(facing, 0.05));
+        float slopePx = s.depth * length(s.nView.xy) / (max(di.focalPx, MCR_EPS) * max(facing, 0.05));
         r.thickness += min(slopePx * 0.75, 0.04);
     }
     // Nearly edge-on (extreme angles): the depth texture cannot resolve the surface at all there, so the shadow fades
@@ -1726,7 +1783,6 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, out float backShade)
     // below that offset. It is measured at this pixel and taken off every read of the ray. Only small offsets in
     // front count: a larger difference is another surface (transparent materials, something in front).
     {
-        float centerScene = MCR_ReadDepth(s.centerCS, di);
         float bias = s.depth - centerScene;
         r.depthBias = bias > 0.0 && bias < 0.01 ? bias : 0.0;
     }
@@ -1934,7 +1990,7 @@ void Macaron_UzumoreOS(float3 normalOS, float2 uvMain, inout float4 positionOS)
         float back = dot(normalOS, front) * rsqrt(frontLen2 * normalLen2);
         weight *= lerp(1.0, smoothstep(-0.7, -0.2, back), saturate(_MCR_UzuBackReject));
     }
-#if defined(_MCR_MASKS_ON) || defined(LIL_LITE)
+#if defined(_MCR_MASKS_ON) || defined(LIL_LITE) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE)
     // Mask (main UV, like every Macaron mask). Not read at all when its amount is 0 (uniform).
     if(_MCR_UzuMaskAmount > 0.0)
     {
@@ -2047,7 +2103,7 @@ void Macaron_MarkSpecEnd(inout lilFragData fd)
 // Width of the glow along the shadow edge, as a range of N.L around 0.
 #define MCR_SKIN_EDGE_WIDTH 0.38
 
-#if defined(_MCR_SKIN_ON) && !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_FUR) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS)
+#if defined(_MCR_SKIN_ON) && !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS)
 #define MCR_SKIN_COMPILED 1
 #else
 #define MCR_SKIN_COMPILED 0
@@ -2055,17 +2111,72 @@ void Macaron_MarkSpecEnd(inout lilFragData fd)
 
 // Handed from Macaron_SkinBegin to Macaron_SkinEnd.
 static bool mcrSkinActive = false;
+static int mcrSkinKind = 0;
 static float3 mcrSkinBaseN = 0.0;      // lilToon's normal before the detail
 static float3 mcrSkinDetailN = 0.0;
+static float3 mcrSkinT = float3(1.0, 0.0, 0.0);
+static float3 mcrSkinB = float3(0.0, 1.0, 0.0);
 static float mcrSkinCavity = 0.0;
 static float mcrSkinMask = 0.0;
+static float mcrSkinSpecVar = 0.0;
+
+float3 MCR_SafeNormalize(float3 v, float3 fallback)
+{
+    float len2 = dot(v, v);
+    return len2 > MCR_EPS ? v * rsqrt(len2) : fallback;
+}
+
+int MCR_SkinKindId()
+{
+    return (int)floor(_MCR_SkinKind + 0.5);
+}
+
+// Per-kind shading parameters (IDs 0, 1, 2 fixed for backward compatibility):
+// 0 Skin, 1 Cloth Fiber, 2 Your Own Normal Map, 3 Stocking, 4 Silk, 5 Knit, 6 Leather, 7 Brushed Metal, 8 Hair Strand.
+struct MCRSkinBrdf
+{
+    float roughMin;
+    float roughMax;
+    float f0;
+    float cavityRough;
+    float cavityDark;
+    float sheenScale;
+    float sheenPow;
+    float tangentShift;
+    bool isMetal;
+};
+
+MCRSkinBrdf MCR_GetSkinBrdf(int kind)
+{
+    MCRSkinBrdf b;
+    // Default: Kind 0 (Skin) — exact match to original skin shading when _MCR_SkinAniso == 0 and _MCR_SkinSpecTint == 0.
+    b.roughMin = 0.42; b.roughMax = 0.80; b.f0 = MCR_SKIN_F0; b.cavityRough = 0.30; b.cavityDark = 0.10;
+    b.sheenScale = 0.20; b.sheenPow = 4.0; b.tangentShift = 0.0; b.isMetal = false;
+    if(kind == 1)      // Cloth Fiber: matte woven fabric, soft grazing sheen, no glossy skin highlight
+    { b.roughMin = 0.56; b.roughMax = 0.94; b.f0 = 0.022; b.cavityRough = 0.25; b.cavityDark = 0.12; b.sheenScale = 0.30; b.sheenPow = 2.8; }
+    else if(kind == 2) // Your Own Normal Map: versatile dielectric range
+    { b.roughMin = 0.22; b.roughMax = 0.82; b.f0 = 0.040; b.cavityRough = 0.00; b.cavityDark = 0.00; b.sheenScale = 0.22; b.sheenPow = 3.5; }
+    else if(kind == 3) // Stocking: fine nylon with pronounced denier grazing contour sheen
+    { b.roughMin = 0.28; b.roughMax = 0.74; b.f0 = 0.036; b.cavityRough = 0.20; b.cavityDark = 0.08; b.sheenScale = 0.42; b.sheenPow = 2.4; }
+    else if(kind == 4) // Silk / Satin: sharp lustrous anisotropic ribbon highlight
+    { b.roughMin = 0.18; b.roughMax = 0.62; b.f0 = 0.045; b.cavityRough = 0.18; b.cavityDark = 0.06; b.sheenScale = 0.34; b.sheenPow = 3.0; }
+    else if(kind == 5) // Knit / Wool: cozy matte wool with deep stitch cavity & wide velvety sheen
+    { b.roughMin = 0.60; b.roughMax = 0.96; b.f0 = 0.018; b.cavityRough = 0.35; b.cavityDark = 0.16; b.sheenScale = 0.40; b.sheenPow = 2.2; }
+    else if(kind == 6) // Leather: crisp semi-gloss dielectric highlight & deeper pebble creases
+    { b.roughMin = 0.20; b.roughMax = 0.72; b.f0 = 0.048; b.cavityRough = 0.35; b.cavityDark = 0.14; b.sheenScale = 0.22; b.sheenPow = 4.0; }
+    else if(kind == 7) // Brushed Metal: sharp conductor anisotropic streak tinted by metallic albedo
+    { b.roughMin = 0.12; b.roughMax = 0.54; b.f0 = 0.220; b.cavityRough = 0.25; b.cavityDark = 0.10; b.sheenScale = 0.25; b.sheenPow = 4.0; b.isMetal = true; }
+    else if(kind == 8) // Hair Strand: shifted-tangent anisotropic hair sheen band (angel ring)
+    { b.roughMin = 0.18; b.roughMax = 0.58; b.f0 = 0.055; b.cavityRough = 0.20; b.cavityDark = 0.08; b.sheenScale = 0.24; b.sheenPow = 3.2; b.tangentShift = 0.16; }
+    return b;
+}
 
 // One read of the detail texture in the layout the rest works with: xy = normal xy (0..1), z = cavity, w = color
 // variation (0.5 = none). Kind 2 = a normal map of the user's own as Unity imports it (x in A for DXT5nm, in R
 // otherwise, so R * A covers both): only the normal is taken, a normal map has no cavity or color variation.
-float4 Macaron_SkinTexel(float4 t)
+float4 Macaron_SkinTexel(float4 t, bool isCustomNormal)
 {
-    if(_MCR_SkinKind > 1.5) return float4(t.r * t.a, t.g, 0.0, 0.5);
+    if(isCustomNormal) return float4(t.r * t.a, t.g, 0.0, 0.5);
     return t;
 }
 
@@ -2076,32 +2187,41 @@ void Macaron_SkinBegin(inout lilFragData fd)
     if(!(_MCR_SkinEnable > 0.5 && _MCR_Active > 0.5 && MCR_MenuActive() && Macaron_LocalVisible())) return;
     if(Macaron_IsWorldCapture()) return;
 
-    // Kind 2 ("Your Own Normal Map") with an empty slot falls back to Unity's 4x4 "gray" texture (R * A = 0.25,
-    // which would tilt the whole surface normal sideways). Treat a <= 4 px texture as flat and skip the detail reads.
-    float2 skinTexSize = lilGetWidthAndHeight(_MCR_SkinTex);
-    bool emptyNormalMap = _MCR_SkinKind > 1.5 && min(skinTexSize.x, skinTexSize.y) <= 4.0;
-    float tiling = max(_MCR_SkinTiling, 1.0);
-    float2 uvFine = fd.uvMain * tiling;
-    float2 uvWide = float2(uvFine.x * MCR_SKIN_WIDE_COS - uvFine.y * MCR_SKIN_WIDE_SIN, uvFine.x * MCR_SKIN_WIDE_SIN + uvFine.y * MCR_SKIN_WIDE_COS) * MCR_SKIN_WIDE_SCALE + 0.37;
-    float4 wide = float4(0.5, 0.5, 0.0, 0.5);
-    if(!emptyNormalMap)
-    {
-        wide = Macaron_SkinTexel(LIL_SAMPLE_2D(_MCR_SkinTex, lil_sampler_linear_repeat, uvWide));
-    }
     float mask = 1.0;
-#if defined(_MCR_MASKS_ON)
     if(_MCR_SkinMaskAmount > 0.0)
     {
         mask = MCR_MaskFactor(LIL_SAMPLE_2D(_MCR_SkinMask, lil_sampler_linear_repeat, fd.uvMain).r, _MCR_SkinMaskAmount);
     }
-#endif
 
-    // Surface frame of the main UV from screen derivatives (no vertex tangent needed).
+    // Surface frame derivatives + geometric normal variance must run in uniform control flow before per-pixel early out.
     float3 N = fd.N;
     float3 dpx = ddx(fd.positionWS);
     float3 dpy = ddy(fd.positionWS);
     float2 dux = ddx(fd.uvMain);
     float2 duy = ddy(fd.uvMain);
+    float3 dNdx = ddx(N);
+    float3 dNdy = ddy(N);
+    float geoVar = min(2.0 * (dot(dNdx, dNdx) + dot(dNdy, dNdy)), 0.18);
+
+    #if defined(LIL_RENDER) && LIL_RENDER == 2
+        mask *= saturate(fd.col.a);
+    #endif
+    // Fades with the rest of lilMCR (Fade Distance, total Amount).
+    mask *= MCR_FadeOut(fd.positionCS.w) * saturate(_MCR_Amount);
+    [branch]
+    if(mask <= 0.0) return;
+
+    int kind = MCR_SkinKindId();
+    bool isCustomNormal = (kind == 2);
+    MCRSkinBrdf brdf = MCR_GetSkinBrdf(kind);
+
+    // Kind 2 ("Your Own Normal Map") with an empty slot falls back to Unity's 4x4 "gray" texture (R * A = 0.25,
+    // which would tilt the whole surface normal sideways). Treat a <= 4 px texture as flat and skip the detail reads.
+    float2 skinTexSize = lilGetWidthAndHeight(_MCR_SkinTex);
+    bool emptyNormalMap = isCustomNormal && min(skinTexSize.x, skinTexSize.y) <= 4.0;
+    float tiling = max(_MCR_SkinTiling, 1.0);
+    float2 uvFine = fd.uvMain * tiling;
+
     float3 px = cross(dpy, N);
     float3 py = cross(N, dpx);
     float3 T = px * dux.x + py * duy.x;
@@ -2110,12 +2230,30 @@ void Macaron_SkinBegin(inout lilFragData fd)
     // UVs and on the face side. The triangle's own winding on screen (against the shading normal) tells which, so
     // a groove of the texture is always a groove on the surface.
     float frameSign = dot(cross(dpx, dpy), N) < 0.0 ? -1.0 : 1.0;
-    float frameScale = frameSign * rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
-    T *= frameScale;
-    B *= frameScale;
+    if(_MCR_SkinEven > 0.5 || isCustomNormal)
+    {
+        T *= frameSign * rsqrt(max(dot(T, T), 1e-20));
+        B *= frameSign * rsqrt(max(dot(B, B), 1e-20));
+    }
+    else
+    {
+        float frameScale = frameSign * rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
+        T *= frameScale;
+        B *= frameScale;
+    }
+
+    float4 wide = float4(0.5, 0.5, 0.0, 0.5);
+    if(!emptyNormalMap && (_MCR_SkinWide > 0.0 || (_MCR_SkinMottle > 0.0 && !isCustomNormal)))
+    {
+        float2 uvWide = float2(uvFine.x * MCR_SKIN_WIDE_COS - uvFine.y * MCR_SKIN_WIDE_SIN, uvFine.x * MCR_SKIN_WIDE_SIN + uvFine.y * MCR_SKIN_WIDE_COS) * MCR_SKIN_WIDE_SCALE + 0.37;
+        float2 duWide = float2(dux.x * MCR_SKIN_WIDE_COS - dux.y * MCR_SKIN_WIDE_SIN, dux.x * MCR_SKIN_WIDE_SIN + dux.y * MCR_SKIN_WIDE_COS) * (tiling * MCR_SKIN_WIDE_SCALE);
+        float2 dvWide = float2(duy.x * MCR_SKIN_WIDE_COS - duy.y * MCR_SKIN_WIDE_SIN, duy.x * MCR_SKIN_WIDE_SIN + duy.y * MCR_SKIN_WIDE_COS) * (tiling * MCR_SKIN_WIDE_SCALE);
+        wide = Macaron_SkinTexel(LIL_SAMPLE_2D_GRAD(_MCR_SkinTex, lil_sampler_linear_repeat, uvWide, duWide, dvWide), isCustomNormal);
+    }
 
     // Fine read (explicit gradients, so it can sit inside a branch): x, y = slope, z = cavity.
     float3 fine = 0.0;
+    float2 effScale = tiling.xx;
     [branch]
     if(!emptyNormalMap)
     {
@@ -2127,10 +2265,10 @@ void Macaron_SkinBegin(inout lilFragData fd)
             // derivatives, so each axis gets the tiling that draws one tile per Size meters there. Tilings are powers of
             // two (the texture stays seamless); the two nearest ones are blended on each axis, 4 reads in all.
             float det = dux.x * duy.y - dux.y * duy.x;
-            float invDet = 1.0 / (abs(det) > 1e-20 ? det : 1e-20);
-            float3 Pu = (dpx * duy.y - dpy * dux.y) * invDet;
-            float3 Pv = (dpy * dux.x - dpx * duy.x) * invDet;
-            float2 level = clamp(log2(max(float2(length(Pu), length(Pv)) / max(_MCR_SkinSize, 0.001), 1e-6)), -2.0, 12.0);
+            float absDet = max(abs(det), 1e-12);
+            float2 uvMeter = float2(length(dpx * duy.y - dpy * dux.y), length(dpy * dux.x - dpx * duy.x)) / absDet;
+            float2 level = clamp(log2(max(uvMeter / max(_MCR_SkinSize, 0.001), 1e-6)), -2.0, 12.0);
+            effScale = exp2(level);
             float2 lower = floor(level);
             float2 f = level - lower;
             float2 scaleLow = exp2(lower);
@@ -2142,31 +2280,32 @@ void Macaron_SkinBegin(inout lilFragData fd)
                 float2 pick = float2(i & 1, i >> 1);
                 float2 scale = scaleLow * (1.0 + pick);
                 float2 wgt2 = lerp(1.0 - f, f, pick);
-                float4 t = Macaron_SkinTexel(LIL_SAMPLE_2D_GRAD(_MCR_SkinTex, lil_sampler_linear_repeat, fd.uvMain * scale, dux * scale, duy * scale));
+                float4 t = Macaron_SkinTexel(LIL_SAMPLE_2D_GRAD(_MCR_SkinTex, lil_sampler_linear_repeat, fd.uvMain * scale, dux * scale, duy * scale), isCustomNormal);
                 fine += float3((t.xy * 2.0 - 1.0) * slopeLow * (1.0 + pick), t.b) * (wgt2.x * wgt2.y);
             }
         }
         else
         {
-            float4 t = Macaron_SkinTexel(LIL_SAMPLE_2D_GRAD(_MCR_SkinTex, lil_sampler_linear_repeat, uvFine, dux * tiling, duy * tiling));
+            float4 t = Macaron_SkinTexel(LIL_SAMPLE_2D_GRAD(_MCR_SkinTex, lil_sampler_linear_repeat, uvFine, dux * tiling, duy * tiling), isCustomNormal);
             fine = float3(t.xy * 2.0 - 1.0, t.b);
         }
     }
-
-    #if defined(LIL_RENDER) && LIL_RENDER == 2
-        mask *= saturate(fd.col.a);
-    #endif
-    // Fades with the rest of lilMCR (Fade Distance, total Amount).
-    mask *= MCR_FadeOut(fd.positionCS.w) * saturate(_MCR_Amount);
-    [branch]
-    if(mask <= 0.0) return;
 
     // Detail normal: the fine read plus a part of the wide one (turned back into the fine read's frame).
     float2 w = wide.xy * 2.0 - 1.0;
     float2 slope = fine.xy + float2(w.x * MCR_SKIN_WIDE_COS + w.y * MCR_SKIN_WIDE_SIN, w.y * MCR_SKIN_WIDE_COS - w.x * MCR_SKIN_WIDE_SIN) * _MCR_SkinWide;
     float detail = max(_MCR_SkinDetail, 0.0) * mask;
     float3 bend = (T * slope.x + B * slope.y) * detail;
-    float3 Nd = normalize(N + bend);
+    float3 Nd = MCR_SafeNormalize(N + bend, N);
+    float3 fallbackT = abs(Nd.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 anisoT = MCR_SafeNormalize(T - Nd * dot(T, Nd), MCR_SafeNormalize(cross(fallbackT, Nd), float3(1.0, 0.0, 0.0)));
+    float3 anisoB = cross(Nd, anisoT);
+    float2 txX = dux * effScale * skinTexSize;
+    float2 txY = duy * effScale * skinTexSize;
+    float texelsPerPx = sqrt(max(max(dot(txX, txX), dot(txY, txY)), 0.0));
+    float detailVar = saturate(dot(slope, slope) * detail * detail * 0.25) * smoothstep(0.5, 4.0, texelsPerPx);
+    mcrSkinSpecVar = saturate(geoVar + detailVar);
+
     float cavity = fine.z * saturate(detail);
     float variation = wide.a * 2.0 - 1.0;
     float mottle = saturate(-variation);
@@ -2175,40 +2314,47 @@ void Macaron_SkinBegin(inout lilFragData fd)
     float3 L = fd.L;
     float3 V = fd.V;
     float nl = dot(N, L);
-    float3 light = fd.lightColor;
+    float3 light = max(fd.lightColor, 0.0);
     float3 col = fd.col.rgb;
 
-    // 1. Surface color: mottling, capillaries, darker skin lines, and the relief of the detail normal against the light.
+    // 1. Surface color: mottling, skin-only capillaries, darker cavity lines, and the relief of the detail normal against the light.
     float variationAmount = saturate(_MCR_SkinMottle) * mask;
     col *= lerp(1.0.xxx, _MCR_SkinMottleColor.rgb, saturate(mottle * _MCR_SkinMottleColor.a) * variationAmount);
-    col *= lerp(1.0.xxx, MCR_SKIN_VESSEL_TINT, vessel * variationAmount);
-    col *= 1.0 - cavity * 0.10;
-    col *= clamp(1.0 + (dot(Nd, L) - nl) * 0.9, 0.6, 1.4);
+    if(kind == 0)
+        col *= lerp(1.0.xxx, MCR_SKIN_VESSEL_TINT, vessel * variationAmount);
+    col *= 1.0 - cavity * brdf.cavityDark;
+    col *= clamp(1.0 + (dot(Nd, L) - nl) * (0.9 * lerp(0.25, 1.0, saturate(fd.shadowmix))), 0.6, 1.4);
 
-    // 2. Light passing through the skin: a warm band along the shadow edge, and a glow on thin edges seen against
+    // 2. Light passing through the surface: a warm band along the shadow edge, and a glow on thin edges seen against
     //    the light. Both use the base color, so they stay inside the material's own palette.
     float scatter = saturate(_MCR_SkinScatter) * saturate(_MCR_SkinScatterColor.a) * mask;
     float edge = nl + 0.08;
     float band = exp(-(edge * edge) / (MCR_SKIN_EDGE_WIDTH * MCR_SKIN_EDGE_WIDTH));
-    float through = pow(saturate(dot(V, -L)), 3.0) * pow(1.0 - saturate(dot(N, V)), 2.0);
+    float vlBack = saturate(dot(V, -L));
+    float nvInv = 1.0 - saturate(dot(N, V));
+    float through = (vlBack * vlBack * vlBack) * (nvInv * nvInv);
     col += fd.albedo * _MCR_SkinScatterColor.rgb * light * (band * 0.35 + through * 0.6) * scatter;
     fd.col.rgb = col;
 
     mcrSkinActive = true;
+    mcrSkinKind = kind;
     mcrSkinBaseN = N;
     mcrSkinDetailN = Nd;
+    mcrSkinT = anisoT;
+    mcrSkinB = anisoB;
     mcrSkinCavity = cavity;
     mcrSkinMask = mask;
 
-    // 3. Detail on lilToon: the normals lilToon uses from here on (reflection, MatCap, rim light) get the same bend.
+    // 3. Detail on lilToon: the normals lilToon uses from here on (reflection, MatCap, rim light) get the same bend,
+    //    attenuated past Nyquist so sub-pixel texels do not shimmer in VR / MSAA.
     float onLil = saturate(_MCR_SkinLilNormal);
     if(onLil > 0.0)
     {
-        float3 lilBend = bend * onLil;
-        fd.N = normalize(N + lilBend);
-        fd.reflectionN = normalize(fd.reflectionN + lilBend);
-        fd.matcapN = normalize(fd.matcapN + lilBend);
-        fd.matcap2ndN = normalize(fd.matcap2ndN + lilBend);
+        float3 lilBend = bend * (onLil * (1.0 - smoothstep(1.5, 4.0, texelsPerPx)));
+        fd.N = MCR_SafeNormalize(N + lilBend, N);
+        fd.reflectionN = MCR_SafeNormalize(fd.reflectionN + lilBend, fd.reflectionN);
+        fd.matcapN = MCR_SafeNormalize(fd.matcapN + lilBend, fd.matcapN);
+        fd.matcap2ndN = MCR_SafeNormalize(fd.matcap2ndN + lilBend, fd.matcap2ndN);
         fd.nv = saturate(dot(fd.N, V));
         fd.nvabs = abs(dot(fd.N, V));
         fd.uvRim = float2(fd.nvabs, fd.nvabs);
@@ -2229,27 +2375,77 @@ void Macaron_SkinEnd(inout lilFragData fd)
     fd.nvabs = abs(dot(N, V));
     fd.uvRim = float2(fd.nvabs, fd.nvabs);
 
-    // Highlight: one GGX lobe on the detail normal, rougher inside the skin lines, plus a soft sheen at grazing angles.
+    // Highlight: per-kind isotropic or anisotropic GGX lobe on the detail normal, plus grazing sheen.
+    MCRSkinBrdf brdf = MCR_GetSkinBrdf(mcrSkinKind);
     float3 Nd = mcrSkinDetailN;
     float cavity = mcrSkinCavity;
     float3 L = fd.L;
-    float3 light = fd.lightColor;
+    float3 light = max(fd.lightColor, 0.0);
     float3 hv = L + V;
     float3 H = hv * rsqrt(max(dot(hv, hv), MCR_EPS));
-    float nh = saturate(dot(Nd, H));
+    float aniso = clamp(_MCR_SkinAniso, -0.9, 0.9);
+    float3 NdSpec = Nd;
+    float3 anisoT = mcrSkinT;
+    float3 anisoB = mcrSkinB;
+    if(brdf.tangentShift > 0.0)
+    {
+        float3 strandAxis = aniso <= 0.0 ? mcrSkinB : mcrSkinT;
+        float shift = brdf.tangentShift * (0.65 - cavity * 0.5);
+        NdSpec = MCR_SafeNormalize(Nd + strandAxis * shift, Nd);
+        anisoT = MCR_SafeNormalize(mcrSkinT - NdSpec * dot(mcrSkinT, NdSpec), mcrSkinT);
+        anisoB = cross(NdSpec, anisoT);
+    }
+    float nh = saturate(dot(NdSpec, H));
     float lh = saturate(dot(L, H));
     float nlD = saturate(dot(Nd, L));
     float nvD = saturate(dot(Nd, V));
-    float rough = saturate(lerp(0.8, 0.42, saturate(_MCR_SkinSmoothness)) + cavity * 0.3);
+    float rough = saturate(lerp(brdf.roughMax, brdf.roughMin, saturate(_MCR_SkinSmoothness)) + cavity * brdf.cavityRough);
     float a = rough * rough;
-    float a2 = a * a;
-    float d = nh * nh * (a2 - 1.0) + 1.0;
-    float lobe = a2 / (d * d * max(lh * lh, 0.1) * (a * 4.0 + 2.0));
+    float lobe;
+    if(abs(aniso) < 0.001)
+    {
+        float a2 = saturate(a * a + mcrSkinSpecVar);
+        float d = nh * nh * (a2 - 1.0) + 1.0;
+        lobe = a2 / (max(d * d, MCR_EPS) * max(lh * lh, 0.1) * (a * 4.0 + 2.0));
+    }
+    else
+    {
+        float aspect = sqrt(max(1.0 - 0.9 * abs(aniso), 0.1));
+        float aT = aniso >= 0.0 ? a / aspect : a * aspect;
+        float aB = aniso >= 0.0 ? a * aspect : a / aspect;
+        aT = max(sqrt(saturate(aT * aT + mcrSkinSpecVar)), 0.04);
+        aB = max(sqrt(saturate(aB * aB + mcrSkinSpecVar)), 0.04);
+        float th = dot(anisoT, H);
+        float bh = dot(anisoB, H);
+        float invAT = 1.0 / aT;
+        float invAB = 1.0 / aB;
+        float dAniso = (th * invAT) * (th * invAT) + (bh * invAB) * (bh * invAB) + nh * nh;
+        lobe = 1.0 / (max(aT * aB * dAniso * dAniso, MCR_EPS) * max(lh * lh, 0.1) * (a * 4.0 + 2.0));
+    }
     // In lilToon's shadow the main light does not reach the surface (shadowmix: 1 lit, 0 shadow).
     float lit = lerp(0.15, 1.0, saturate(fd.shadowmix));
-    float3 highlight = light * (min(lobe, 16.0) * MCR_SKIN_F0 * nlD * lit * max(_MCR_SkinSpecular, 0.0));
-    float fresnel = pow(1.0 - nvD, 4.0);
-    highlight += light * (fresnel * saturate(_MCR_SkinSheen) * 0.2 * lerp(0.4, 1.0, saturate(dot(N, L) * 0.5 + 0.5)));
+    float specTintAmt = saturate(_MCR_SkinSpecTint);
+    float3 specColor = 1.0.xxx;
+    if(specTintAmt > 0.0)
+    {
+        if(brdf.isMetal)
+            specColor = lerp(1.0.xxx, max(saturate(fd.albedo), 0.12.xxx), specTintAmt);
+        else
+            specColor = lerp(1.0.xxx, saturate(MCR_AlbedoChroma(fd.albedo) * 0.5 + 0.5), specTintAmt);
+    }
+    float3 highlight = light * specColor * (min(lobe, 16.0) * brdf.f0 * nlD * lit * max(_MCR_SkinSpecular, 0.0));
+    float nv1 = 1.0 - nvD;
+    float fresnel;
+    if(brdf.sheenPow == 4.0)
+    {
+        float nv2 = nv1 * nv1;
+        fresnel = nv2 * nv2;
+    }
+    else
+    {
+        fresnel = nv1 > 1e-4 ? pow(nv1, brdf.sheenPow) : 0.0;
+    }
+    highlight += light * specColor * (fresnel * saturate(_MCR_SkinSheen) * brdf.sheenScale * lerp(0.4, 1.0, saturate(dot(N, L) * 0.5 + 0.5)));
     fd.col.rgb += highlight * (1.0 - cavity * 0.5) * mcrSkinMask;
 #endif
 }
@@ -2366,6 +2562,7 @@ void Macaron_Apply(inout lilFragData fd)
     float rayWeight = 0.0;       // mask x sub-pixel fade; > 0 = this pixel marches
     float rayVRComp = 1.0;       // VR step compensation of this pixel's Ray March budget (1 on desktop)
     bool partner = false;        // quad set: this pixel is really visible (may share with its neighbors)
+    float centerScene = 1e6;
     [branch]
     if(active)
     {
@@ -2378,8 +2575,15 @@ void Macaron_Apply(inout lilFragData fd)
         #if defined(LIL_RENDER) && LIL_RENDER == 2
             if(_MCR_AlphaAware > 0.5)
             {
-                float tolerance = 0.001 + s.depth * 0.001;
-                visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, tolerance, di));
+                float3 aaRay = MCR_ViewRay(s.centerCS, di);
+                float aaFacing = abs(dot(s.nView, aaRay)) * rsqrt(max(dot(aaRay, aaRay), MCR_EPS));
+                float aaSlope = s.depth * length(s.nView.xy) / (max(di.focalPx, MCR_EPS) * max(aaFacing, 0.05));
+                float tolerance = 0.001 + s.depth * 0.001 + min(aaSlope * 0.5, 0.008);
+                visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, tolerance, di, centerScene));
+            }
+            else if((useOcc && method == 3 && _MCR_SoftClean > 0.0) || useShadow)
+            {
+                centerScene = MCR_ReadDepth(s.centerCS, di);
             }
         #endif
         covered = visibleFactor <= 0.0;
@@ -2393,8 +2597,8 @@ void Macaron_Apply(inout lilFragData fd)
         // A material that is not in the depth texture reads what is behind it and is never skipped.
         #if !(defined(LIL_RENDER) && LIL_RENDER == 2)
             float selfTol = 0.01 + 0.01 * s.depth;
-            float centerScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, selfTol, di);
-            bool selfVisible = s.depth - centerScene < selfTol;
+            float opaqueScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, selfTol, di, centerScene);
+            bool selfVisible = s.depth - opaqueScene < selfTol;
             covered = covered || !selfVisible;
         #endif
 
@@ -2419,7 +2623,7 @@ void Macaron_Apply(inout lilFragData fd)
                 [branch]
                 if(partner)
                 {
-                    partner = abs(centerScene - s.depth) < MCR_QUAD_VISIBLE_BASE + MCR_QUAD_VISIBLE_REL * s.depth;
+                    partner = abs(opaqueScene - s.depth) < MCR_QUAD_VISIBLE_BASE + MCR_QUAD_VISIBLE_REL * s.depth;
                 }
             #endif
         }
@@ -2429,6 +2633,7 @@ void Macaron_Apply(inout lilFragData fd)
     //--------------------------------------------------------------------------------------------------------------------------
     // 2. Partner exchange (uniform control flow): share only when all 3 neighbors are partners.
     // raySet.quadSet depends only on material constants (uniform per draw); skip both exchanges when no quad set is used.
+    float3 quadW = float3(0.5, 0.5, 0.25);
     [branch] if(raySet.quadSet)
     {
         float4 meGeo = float4(s.nView, partner ? s.depth : -1.0);
@@ -2437,10 +2642,14 @@ void Macaron_Apply(inout lilFragData fd)
         MCR_QuadExchange(meGeo, quadSign, gx, gy, gd);
         float4 sx, sy, sd;
         MCR_QuadExchange(float4(meSize, 0.0, 0.0, 0.0), quadSign, sx, sy, sd);
+        float dotX = dot(gx.xyz, meGeo.xyz);
+        float dotY = dot(gy.xyz, meGeo.xyz);
+        float dotD = dot(gd.xyz, meGeo.xyz);
         raySet.share = partner
             && MCR_QuadPartner(gx, sx.x, meGeo, meSize)
             && MCR_QuadPartner(gy, sy.x, meGeo, meSize)
             && MCR_QuadPartner(gd, sd.x, meGeo, meSize);
+        quadW *= smoothstep(MCR_QUAD_NORMAL_COS, 0.94, float3(dotX, dotY, dotD));
     }
 #endif
 
@@ -2463,7 +2672,7 @@ void Macaron_Apply(inout lilFragData fd)
     [branch]
     if(active && useOcc && !covered && method == 3)
     {
-        occ = MCR_CalcSoftAO(s, di) * occMask;
+        occ = MCR_CalcSoftAO(s, di, centerScene) * occMask;
     }
 
     [branch]
@@ -2483,20 +2692,18 @@ void Macaron_Apply(inout lilFragData fd)
     [branch]
     if(active && useShadow && !covered)
     {
-        castShadow = MCR_CalcContactShadow(s, di, backShade);
+        castShadow = MCR_CalcContactShadow(s, di, centerScene, backShade);
     }
 
 #if MCR_QUAD_SHARE
     //--------------------------------------------------------------------------------------------------------------------------
     // 4. Sum exchange (uniform control flow). A sharing pixel adds the own directions of its 3 partners with tent
-    //    weights (itself 1, side neighbors 1/2, diagonal 1/4): every subset is an unbiased estimate on its own, and
-    //    weighting itself higher keeps the 4 pixels of a quad different instead of one flat 2x2 block. A fallback
-    //    pixel keeps its own result. Neighbors only ever hand over their own directions.
+    //    weights (itself 1, side neighbors 1/2, diagonal 1/4) softened by normal similarity.
     [branch] if(raySet.quadSet)
     {
         float4 ox, oy, od;
         MCR_QuadExchange(float4(ownSums, 0.0), quadSign, ox, oy, od);
-        if(raySet.share) raySums = ownSums + (ox.xyz + oy.xyz) * 0.5 + od.xyz * 0.25;
+        if(raySet.share) raySums = ownSums + ox.xyz * quadW.x + oy.xyz * quadW.y + od.xyz * quadW.z;
     }
     [branch]
     if(!(useOcc || useShadow)) return;
@@ -2522,15 +2729,55 @@ void Macaron_Apply(inout lilFragData fd)
     float4 tint = lerp(_MCR_OccTintNear, _MCR_OccTintFar, occDistance);
     // Albedo Tint follows how dark the tint is: full at the default gray (0.37) and darker, none at white, so a
     // white tint really means "no darkening" instead of the saturated base hue. Never brighter than the base.
+    float3 albedoChroma = MCR_AlbedoChroma(fd.albedo);
     float tintDark = saturate((1.0 - dot(tint.rgb, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);
     float chromaWeight = saturate(_MCR_OccAlbedoTint) * tintDark;
-    tint.rgb = min(tint.rgb * lerp(1.0.xxx, MCR_AlbedoChroma(fd.albedo), chromaWeight), 1.0);
+    tint.rgb = min(tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight), 1.0);
+    float3 shadowTint = _MCR_ShadowColor.rgb;
+    float shadowAlbedoTint = saturate(_MCR_ShadowAlbedoTint);
+    if(shadowAlbedoTint > 0.0)
+    {
+        float shadowDark = saturate((1.0 - dot(shadowTint, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);
+        shadowTint = min(shadowTint * lerp(1.0.xxx, albedoChroma, shadowAlbedoTint * shadowDark), 1.0);
+    }
     occ *= weight;
     shadow *= weight;
+    if(occ > 0.001 || shadow > 0.001)
+    {
+        float2 dp = floor(s.centerCS);
+        float dither = (MCR_IGN(dp) + frac(dot(dp, float2(0.75487767, 0.56984029))) - 1.0) * (0.5 / 255.0);
+        if(occ > 0.001) occ = max(occ + dither, 0.0);
+        if(shadow > 0.001) shadow = saturate(shadow + dither);
+    }
 
     float3 baseCol = fd.col.rgb;
-    float3 col = MCR_Composite(baseCol, tint.rgb, occ * saturate(tint.a), _MCR_OccBlend);
-    col = MCR_Composite(col, _MCR_ShadowColor.rgb, shadow * saturate(_MCR_ShadowColor.a), 0.0);
+    float3 colBeforeShadow = MCR_Composite(baseCol, tint.rgb, occ * saturate(tint.a), _MCR_OccBlend);
+    float shadowAlpha = saturate(_MCR_ShadowColor.a);
+    float3 col = MCR_Composite(colBeforeShadow, shadowTint, shadow * shadowAlpha, 0.0);
+    float edgeStrength = max(_MCR_ShadowEdgeWarmth, 0.0);
+    [branch]
+    if(useShadow && edgeStrength > 0.0 && shadow > 0.001)
+    {
+        // Saturated albedo band along the cast shadow penumbra edge (strongest at castShadow = 0.5, zero in full light or full cast shadow).
+        float backCover = saturate(backShade * saturate(_MCR_ShadowBackShade));
+        float edgeBand = 4.0 * castShadow * (1.0 - castShadow) * (1.0 - backCover);
+        float bandAmt = saturate(edgeBand * saturate(_MCR_ShadowIntensity * 2.0) * shadowMask * weight * shadowAlpha * edgeStrength);
+        if(bandAmt > 0.0)
+        {
+            // Pure receiver albedo with strength-scaled saturation, normalized so brightest channel = 1 (never brightens any
+            // channel, never darker than the full shadow floor, and matches the surface color wherever the shadow lands).
+            float3 edgeAlb = saturate(fd.albedo);
+            float edgeLum = dot(edgeAlb, float3(0.2126, 0.7152, 0.0722));
+            float satBoost = 1.0 + 3.0 * edgeStrength;
+            float3 edgeHue = max(lerp(edgeLum.xxx, edgeAlb, satBoost), 0.0);
+            float edgeMax = max(max(edgeHue.r, edgeHue.g), edgeHue.b);
+            edgeHue = edgeMax > 1e-4 ? edgeHue / edgeMax : 1.0.xxx;
+            float fullWeight = saturate(saturate(_MCR_ShadowIntensity) * shadowMask * weight * shadowAlpha);
+            float floorWeight = saturate(fullWeight * max(1.0, edgeStrength));
+            float3 fullFloor = min(col, MCR_Composite(colBeforeShadow, shadowTint, floorWeight, 0.0));
+            col = max(col * lerp(1.0.xxx, edgeHue, bandAmt), fullFloor);
+        }
+    }
 
     // Occlusion on Reflections: the darkening above already scales the reflected light like everything else;
     // this removes more of it in occluded areas, up to all of it at half occlusion.
@@ -2594,10 +2841,14 @@ void Macaron_AdjustLightColor(inout lilFragData fd)
     #endif
     }
 
-    float3 k = MCR_TemperatureTint(_MCR_AdjTemperature) * max(_MCR_AdjBrightness, 0.0);
-    fd.lightColor *= k;
-    fd.indLightColor *= k;
-    fd.addLightColor *= k;
+    [branch]
+    if(abs(_MCR_AdjTemperature) > 1e-4 || abs(_MCR_AdjBrightness - 1.0) > 1e-4)
+    {
+        float3 k = MCR_TemperatureTint(_MCR_AdjTemperature) * max(_MCR_AdjBrightness, 0.0);
+        fd.lightColor *= k;
+        fd.indLightColor *= k;
+        fd.addLightColor *= k;
+    }
 }
 
 void Macaron_Adjust(inout lilFragData fd)
@@ -2606,11 +2857,22 @@ void Macaron_Adjust(inout lilFragData fd)
     // Local Only: another player's client keeps lilToon's own color, lighting and light direction.
     if(!Macaron_LocalVisible()) return;
     // Saturation of the base color (before lighting, emission is not affected). fd.albedo == fd.col.rgb here.
-    float sat = max(_MCR_AdjSaturation, 0.0);
-    float lumA = dot(fd.albedo, float3(0.2126, 0.7152, 0.0722));
-    float lumC = dot(fd.col.rgb, float3(0.2126, 0.7152, 0.0722));
-    fd.albedo = max(lerp(lumA.xxx, fd.albedo, sat), 0.0);
-    fd.col.rgb = max(lerp(lumC.xxx, fd.col.rgb, sat), 0.0);
+    [branch]
+    if(abs(_MCR_AdjSaturation - 1.0) > 1e-4)
+    {
+        float sat = max(_MCR_AdjSaturation, 0.0);
+        float lumA = dot(fd.albedo, float3(0.2126, 0.7152, 0.0722));
+        float lumC = dot(fd.col.rgb, float3(0.2126, 0.7152, 0.0722));
+        float3 satA = max(lerp(lumA.xxx, fd.albedo, sat), 0.0);
+        float3 satC = max(lerp(lumC.xxx, fd.col.rgb, sat), 0.0);
+        if(sat > 1.0)
+        {
+            satA = min(satA, max(fd.albedo, 1.0.xxx));
+            satC = min(satC, max(fd.col.rgb, 1.0.xxx));
+        }
+        fd.albedo = satA;
+        fd.col.rgb = satC;
+    }
 
     Macaron_AdjustLightColor(fd);
 

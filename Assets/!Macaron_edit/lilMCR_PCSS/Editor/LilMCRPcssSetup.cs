@@ -300,13 +300,16 @@ namespace lilMCR.PCSS
             return n;
         }
 
-        // Shader swap that keeps every value (same property names) and the render queue.
+        // Shader swap that keeps every value (same property names) and the render queue,
+        // and keeps lilMCR local keywords / world capture pass state in sync.
         private static void SwapShader(Material m, Shader s)
         {
             int queue = m.renderQueue;
             bool custom = queue != m.shader.renderQueue;
             m.shader = s;
             if(custom) m.renderQueue = queue;
+            liltoon_MCR.MacaronCore.SyncShaderKeywords(m);
+            liltoon_MCR.MacaronCore.SyncCapturePass(m);
         }
 
         private static Transform FindChild(GameObject avatar, string name)
@@ -418,13 +421,22 @@ namespace lilMCR.PCSS
             EditorUtility.SetDirty(rig);
 
             // Reach: farthest object-space origin of a renderer (what the shader compares against) plus a margin.
+            // Normalize by each renderer's world X-axis scale so the shader's scale-adjusted reach stays valid
+            // both for sub-meshes with non-unit scale at setup time and under runtime Avatar Scaling.
             float reach = 0f;
             foreach(Renderer r in TargetRenderers(avatar))
             {
-                reach = Mathf.Max(reach, Vector3.Distance(ObjectSpaceTransform(r).position, lightWS));
+                Transform t = ObjectSpaceTransform(r);
+                float dist = Vector3.Distance(t.position, lightWS);
+                float scaleX = Mathf.Max(t.localToWorldMatrix.GetColumn(0).magnitude, 0.01f);
+                reach = Mathf.Max(reach, (dist + ReachMargin) / scaleX);
             }
-            if(reach <= 0f) reach = distance + radius;
-            return reach + ReachMargin;
+            if(reach <= 0f)
+            {
+                float rootScale = Mathf.Max(avatar.transform.localToWorldMatrix.GetColumn(0).magnitude, 0.01f);
+                reach = (distance + radius + ReachMargin) / rootScale;
+            }
+            return reach;
         }
 
         // Computed once per avatar (it walks the renderers) and written to every material.

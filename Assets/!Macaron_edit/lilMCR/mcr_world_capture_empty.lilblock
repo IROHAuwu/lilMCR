@@ -1,0 +1,1 @@
+// OutlineOnly and FurOnly shaders do not emit MCR_WORLD_CAPTURE.

@@ -101,6 +101,7 @@ namespace LilMCR.MaskGenerator
             { "PCSS 不產生陰影遮罩", new[] { "PCSS no-shadow casting mask", "PCSS 影を生成しないマスク", "PCSS 그림자 생성 제외 마스크" } },
             { "選中的 UV 面 → 黑色 → 不產生 PCSS 影子", new[] { "Selected UV faces → black → no PCSS shadow cast", "選択した UV 面 → 黒 → PCSS の影を生成しない", "선택한 UV 면 → 검은색 → PCSS 그림자를 드리우지 않음" } },
             { "白色 = 正常產生 PCSS 影子／黑色 = 不產生 PCSS 影子（只影響 PCSS 專用光源，不影響 AO、Contact Shadow 與其他光源）。選中的面輸出為黑色，其餘為白色。", new[] { "White = casts PCSS shadow / Black = no PCSS shadow cast (dedicated PCSS light only; AO, Contact Shadow and other lights are not affected). Selected faces are exported black, the rest white.", "白 = 通常どおり PCSS の影を生成／黒 = PCSS の影を生成しない（PCSS 専用ライトのみ。AO・Contact Shadow・その他のライトには影響しません）。選択した面は黒、それ以外は白で出力します。", "흰색 = PCSS 그림자를 드리움 / 검은색 = PCSS 그림자를 드리우지 않음 (PCSS 전용 라이트만 해당, AO·Contact Shadow 및 다른 라이트에는 영향 없음). 선택한 면은 검은색, 나머지는 흰색으로 출력됩니다." } },
+            { "此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。", new[] { "Enabling Part Detail together with general masks on this transparent / refraction material may exceed the GPU's 64-texture limit. Turn off one of them or use an opaque material.", "この半透明／屈折マテリアルで「部位ディテール」と一般マスクを同時に有効にすると、GPU の 64 テクスチャ上限を超える場合があります。どちらか一方をオフにするか、不透明マテリアルを使用してください。", "이 반투명/굴절 머티리얼에서 '부위 디테일'과 일반 마스크를 함께 켜면 GPU의 64 텍스처 제한을 초과할 수 있습니다. 둘 중 하나를 끄거나 불투명 머티리얼을 사용하세요." } },
         };
     }
 }

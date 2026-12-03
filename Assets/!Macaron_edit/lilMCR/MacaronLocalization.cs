@@ -23,15 +23,20 @@ namespace liltoon_MCR
         public enum Language { Auto = 0, ChineseTraditional = 1, English = 2, Japanese = 3, Korean = 4 }
 
         private const string PrefKey = "Macaron.Language";
+        private static int cachedSetting = -1;
 
         public static Language Setting
         {
             get
             {
-                int v = EditorPrefs.GetInt(PrefKey, 0);
-                return v >= 0 && v <= 4 ? (Language)v : Language.Auto;
+                if(cachedSetting < 0) cachedSetting = EditorPrefs.GetInt(PrefKey, 0);
+                return cachedSetting >= 0 && cachedSetting <= 4 ? (Language)cachedSetting : Language.Auto;
             }
-            set { EditorPrefs.SetInt(PrefKey, (int)value); }
+            set
+            {
+                cachedSetting = (int)value;
+                EditorPrefs.SetInt(PrefKey, cachedSetting);
+            }
         }
 
         /// <summary>The language the UI is drawn in now (never Auto).</summary>
@@ -284,7 +289,7 @@ namespace liltoon_MCR
             new[] { "方式", "Method", "方式", "방식" },
             new[] { "SSAO（輕量）", "SSAO (light)", "SSAO（軽量）", "SSAO (가벼움)" },
             new[] { "部位細節", "Part Detail", "部位ディテール", "부위 디테일" },
-            new[] { "在皮膚或布料上加上細紋與柔和高光（皮膚另有明暗交界的透光感）。全部由 lilMCR 自己繪製，不會更動材質原本的 lilToon 設定。用「種類」選擇皮膚或布料纖維，建議只開在需要的材質上。", "Adds fine surface detail and a soft highlight to skin or cloth (skin also gets a translucent glow along the shadow edge). Everything is drawn by lilMCR itself; the material's own lilToon settings are not changed. Pick skin or cloth fiber with Kind; turning it on only for the materials that need it is recommended.", "肌や布に細かな凹凸とやわらかいハイライトを加えます（肌には明暗の境目の透け感も加わります）。すべて lilMCR 自身が描画し、マテリアル本来の lilToon 設定は変更しません。「種類」で肌か布の繊維を選びます。必要なマテリアルだけでオンにすることをおすすめします。", "피부나 천에 미세한 요철과 부드러운 하이라이트를 더합니다(피부에는 명암 경계의 투과감도 더해집니다). 모두 lilMCR이 직접 그리며, 머티리얼 본래의 lilToon 설정은 바꾸지 않습니다. '종류'에서 피부 또는 천 섬유를 고릅니다. 필요한 머티리얼에만 켜는 것을 권장합니다." },
+            new[] { "在皮膚、布料、絲襪、皮革、拉絲金屬或頭髮上加上細紋與對應材質的專屬高光。全部由 lilMCR 自己繪製，不會更動材質原本的 lilToon 設定。用「種類」選擇材質預設，建議只開在需要的材質上。", "Adds fine surface detail and a dedicated material highlight to skin, cloth, stockings, leather, brushed metal, or hair. Everything is drawn by lilMCR itself; the material's own lilToon settings are not changed. Pick a material preset with Kind; turning it on only for the materials that need it is recommended.", "肌・布・ストッキング・革・ヘアライン金属・髪に細かな凹凸と各材質専用のハイライトを加えます。すべて lilMCR 自身が描画し、マテリアル本来の lilToon 設定は変更しません。「種類」で材質プリセットを選びます。必要なマテリアルだけでオンにすることをおすすめします。", "피부, 천, 스타킹, 가죽, 헤어라인 금속, 머리카락에 미세한 요철과 재질별 전용 하이라이트를 더합니다. 모두 lilMCR이 직접 그리며, 머티리얼 본래의 lilToon 설정은 바꾸지 않습니다. '종류'에서 재질 프리셋을 선택하세요. 필요한 머티리얼에만 켜는 것을 권장합니다." },
             new[] { "細紋強度", "Detail Strength", "凹凸の強さ", "요철 강도" },
             new[] { "皮膚紋理與毛孔的凹凸感。0 = 沒有細紋。", "Relief of the skin texture and pores. 0 = no detail.", "肌理と毛穴の凹凸感。0 = 凹凸なし。", "피부결과 모공의 요철감. 0 = 요철 없음." },
             new[] { "套用到 lilToon 的反光", "Detail on lilToon", "lilToon の反射にも適用", "lilToon 반사에도 적용" },
@@ -293,9 +298,15 @@ namespace liltoon_MCR
             new[] { "種類", "Kind", "種類", "종류" },
             new[] { "皮膚", "Skin", "肌", "피부" },
             new[] { "布料纖維", "Cloth Fiber", "布の繊維", "천 섬유" },
+            new[] { "黑絲／絲襪", "Stockings / Nylon", "ストッキング", "스타킹" },
+            new[] { "絲綢／緞面", "Silk / Satin", "シルク／サテン", "실크 / 새틴" },
+            new[] { "針織／毛線", "Knit / Wool", "ニット／ウール", "니트 / 울" },
+            new[] { "皮革", "Leather", "レザー", "가죽" },
+            new[] { "金屬刮痕", "Brushed Metal", "ヘアライン金属", "브러시드 메탈" },
+            new[] { "頭髮流線", "Hair Strand", "髪のツヤ帯", "머리카락 결" },
             new[] { "自備法線貼圖", "Your Own Normal Map", "自前のノーマルマップ", "직접 준비한 노멀 맵" },
             new[] { "大範圍起伏", "Large Detail", "大きな起伏", "큰 굴곡" },
-            new[] { "切換時會換成對應的細紋貼圖，並把下面的數值設成該種類的起始值。布料纖維：平織的經緯線，沒有透光感與微血管，高光較弱、邊緣柔光較強。自備法線貼圖：把自己的法線貼圖放進「細紋貼圖」時使用，只取凹凸；放入後會自動切到這一項。", "Switching swaps in the matching detail texture and sets the values below to the starting values of that kind. Cloth Fiber: plain-weave threads, no scattering or capillaries, a weaker highlight and a stronger edge sheen. Your Own Normal Map: for a normal map of your own placed in Detail Texture; only its bumps are used. Placing one there selects this automatically.", "切り替えると対応するディテールテクスチャに入れ替わり、下の数値がその種類の初期値になります。布の繊維：平織りの縦糸と横糸で、透過感と毛細血管はなく、ハイライトは弱め、エッジの柔らかい光は強めです。自前のノーマルマップ：「凹凸テクスチャ」に自分のノーマルマップを入れるときに使います。凹凸だけを使い、入れると自動でこの項目に切り替わります。", "전환하면 해당 디테일 텍스처로 바뀌고 아래 값이 그 종류의 시작값으로 설정됩니다. 천 섬유: 평직의 날실과 씨실로, 투과감과 모세혈관이 없고 하이라이트는 약하며 가장자리 광택은 강합니다. 직접 준비한 노멀 맵: '요철 텍스처'에 자신의 노멀 맵을 넣을 때 사용합니다. 요철만 사용하며, 넣으면 자동으로 이 항목으로 바뀝니다." },
+            new[] { "切換時會換成對應的細紋貼圖、獨立高光模型與該種類的起始數值（布料與其他材質不再共用皮膚高光）。自備法線貼圖：把自己的法線貼圖放進「細紋貼圖」時使用，只取凹凸；放入後會自動切到這一項。", "Switching swaps in the matching detail texture, dedicated highlight model, and the starting values of that kind (cloth and other materials no longer share the skin highlight). Your Own Normal Map: for a normal map of your own placed in Detail Texture; only its bumps are used. Placing one there selects this automatically.", "切り替えると対応するディテールテクスチャ・専用のハイライトモデル・その種類の初期値に切り替わります（布などの材質が肌のハイライトを共用しなくなります）。自前のノーマルマップ：「凹凸テクスチャ」に自分のノーマルマップを入れるときに使います。凹凸だけを使い、入れると自動でこの項目に切り替わります。", "전환하면 해당 디테일 텍스처와 전용 하이라이트 모델, 그 종류의 시작값으로 설정됩니다(천 등의 재질이 피부 하이라이트를 공유하지 않습니다). 직접 준비한 노멀 맵: '요철 텍스처'에 자신의 노멀 맵을 넣을 때 사용합니다. 요철만 사용하며, 넣으면 자동으로 이 항목으로 바뀝니다." },
             new[] { "把同一張貼圖放大、轉個角度再疊一層，讓細紋不會看起來太規律。這一層固定跟著 UV，不受「均勻密度」控制，所以預設是 0。", "Adds the same texture once more, enlarged and turned, so the detail does not look too regular. This layer always follows the UV and is not affected by Even Density, so it is 0 by default.", "同じテクスチャを拡大し、角度を変えてもう一層重ね、模様が規則的に見えないようにします。この層は常に UV に従い、「密度を均一にする」の影響を受けないため、初期値は 0 です。", "같은 텍스처를 확대하고 각도를 바꿔 한 겹 더 겹쳐서 무늬가 너무 규칙적으로 보이지 않게 합니다. 이 층은 항상 UV를 따르며 '균일한 밀도'의 영향을 받지 않으므로 기본값은 0입니다." },
             new[] { "不管 UV 怎麼拉伸（包含形態鍵造成的拉伸），細紋在表面上都保持同樣的大小。會多讀 3 次貼圖。關閉時細紋直接跟著 UV，拉伸的地方紋路也會被拉長。", "The detail keeps the same size on the surface however the UV is stretched (blend shapes included). Costs 3 more texture reads. Off: the detail follows the UV, so it is stretched wherever the UV is.", "UV がどう伸びていても（シェイプキーによる伸びも含む）、凹凸は表面上で同じ大きさを保ちます。テクスチャの読み取りが 3 回増えます。オフでは凹凸が UV にそのまま従い、伸びた所では模様も伸びます。", "UV가 어떻게 늘어나든(셰이프 키로 인한 늘어남 포함) 요철이 표면에서 같은 크기를 유지합니다. 텍스처 읽기가 3회 늘어납니다. 끄면 요철이 UV를 그대로 따라가 늘어난 곳에서는 무늬도 늘어납니다." },
             new[] { "細紋大小 (m)", "Detail Size (m)", "凹凸の大きさ (m)", "요철 크기 (m)" },
@@ -305,6 +316,10 @@ namespace liltoon_MCR
             new[] { "高光強度", "Highlight", "ハイライトの強さ", "하이라이트 강도" },
             new[] { "光滑度", "Smoothness", "なめらかさ", "매끄러움" },
             new[] { "數值越大高光越小越亮（像出汗或上油），越小越霧面。", "Larger = a smaller, brighter highlight (sweaty or oiled); smaller = more matte.", "大きいほどハイライトが小さく明るく（汗やオイルのように）、小さいほどマットになります。", "클수록 하이라이트가 작고 밝아지며(땀이나 오일처럼), 작을수록 매트해집니다." },
+            new[] { "各向異性", "Anisotropy", "異方性", "이방성" },
+            new[] { "0 = 圓形高光；正值沿 U 方向拉長、負值沿 V 方向拉長（黑絲、絲綢、金屬刮痕、頭髮流線）。若方向垂直於預期可切換正負號。", "0 = isotropic highlight; positive stretches along U and negative along V (stockings, silk, brushed metal, hair strand). Flip the sign if perpendicular to your UV direction.", "0 = 等方ハイライト。正の値で U 方向、負の値で V 方向に伸びます（ストッキング、シルク、ヘアライン金属、髪のツヤ帯）。向きが逆の場合は符号を反転してください。", "0 = 원형 하이라이트. 양수는 U 방향, 음수는 V 방향으로 길어집니다(스타킹, 실크, 헤어라인 금속, 머리카락 결). 방향이 반대로 보이면 부호를 반전하세요." },
+            new[] { "高光帶入底色", "Highlight Albedo Tint", "ハイライトにベース色を反映", "하이라이트 베이스 색 반영" },
+            new[] { "讓高光與邊緣柔光帶入材質底色。0 = 中性白光（皮膚／皮革）；布料、絲綢、頭髮可設中段；金屬刮痕建議調高。", "Tints the highlight and sheen with the material's albedo. 0 = neutral white (skin / leather); use medium for cloth, silk, and hair; set high for brushed metal.", "ハイライトとふちの柔らかい光にベースカラーを反映します。0 = 無彩色の白（肌／革）。布・シルク・髪は中間値、ヘアライン金属は高めがおすすめです。", "하이라이트와 가장자리 광택에 베이스 색상을 반영합니다. 0 = 중성 백색(피부 / 가죽), 천·실크·머리카락은 중간값, 브러시드 메탈은 높게 설정하는 것을 권장합니다." },
             new[] { "邊緣柔光", "Sheen", "ふちの柔らかい光", "가장자리 광택" },
             new[] { "斜看皮膚時邊緣的一層淡淡反光。", "A faint reflection along the edges where the skin is seen at a grazing angle.", "肌を斜めから見たときに、ふちに出る淡い反射。", "피부를 비스듬히 볼 때 가장자리에 생기는 옅은 반사." },
             new[] { "透光感", "Scattering", "透け感", "투과감" },
@@ -384,6 +399,9 @@ namespace liltoon_MCR
             new[] { "陰影遮罩", "Shadow mask", "影マスク", "그림자 마스크" },
             new[] { "白 = 有陰影、黑 = 無陰影（R 通道）。", "White = shadow, black = no shadow (R channel).", "白 = 影あり、黒 = 影なし（R チャンネル）。", "흰색 = 그림자 있음, 검은색 = 그림자 없음 (R 채널)." },
             new[] { "陰影遮罩強度", "Shadow mask strength", "影マスクの強さ", "그림자 마스크 강도" },
+            new[] { "0 = 固定陰影顏色、1 = 帶入材質本身的底色色相，避免接觸陰影顯灰髒。", "0 = fixed shadow color, 1 = inherits the material's own albedo hue so contact shadows do not look muddy gray.", "0 = 固定の影色、1 = マテリアル自身のベース色相を反映し、接触影が濁った灰色になるのを防ぎます。", "0 = 고정 그림자 색, 1 = 머티리얼 본래의 베이스 색상을 반영해 접촉 그림자가 탁한 회색이 되는 것을 방지합니다." },
+            new[] { "陰影邊緣飽和色", "Shadow Edge Saturation Tint", "影の縁の高彩度ベース色", "그림자 경계 고채도 베이스 색" },
+            new[] { "在柔和接觸陰影的半影邊緣帶入高飽和底色（需配合柔和度），讓影子落點邊緣貼合物件本身顏色。0 = 關閉。", "Applies a high-saturation albedo hue to the soft contact shadow penumbra edge (requires Softness > 0) so the shadow edge stays true to the receiver surface color. 0 = off.", "ソフトな接触影の半影エッジに高彩度のベースカラーを反映し（柔らかさ > 0 が必要）、影の落ち際をオブジェクト本来の色になじませます。0 = オフ。", "부드러운 접촉 그림자의 반영 경계에 고채도 베이스 색상을 반영해(부드러움 > 0 필요) 그림자 경계가 오브젝트 본래 색상에 어울리게 합니다. 0 = 끔." },
 
             // ---- Sections: occlusion and options ------------------------------------------------
             new[] { "同時會在角色底下建立 MCR_DepthSource（讓 Unity 產生深度貼圖用的光源，已經有就不會重複建立）。", "MCR_DepthSource (a light that makes Unity render the depth texture) is also created under the avatar (not twice).", "アバターの下に MCR_DepthSource（Unity に深度テクスチャを描画させるライト）も作成します（すでにある場合は作成しません）。", "아바타 아래에 MCR_DepthSource (Unity가 깊이 텍스처를 만들게 하는 라이트)도 함께 생성합니다 (이미 있으면 중복 생성하지 않음)." },
@@ -620,6 +638,8 @@ namespace liltoon_MCR
             new[] { "從其他材質複製設定", "Copy settings from another material", "別のマテリアルから設定をコピー", "다른 머티리얼에서 설정 복사" },
             new[] { "還原原本的材質", "Restore original materials", "元のマテリアルに戻す", "원래 머티리얼로 복원" },
             new[] { "維護與移除", "Maintenance & Remove", "メンテナンスと削除", "유지 관리 및 제거" },
+            new[] { "已移除 lilMCR_PCSS_Light。", "Removed lilMCR_PCSS_Light.", "lilMCR_PCSS_Light を削除しました。", "lilMCR_PCSS_Light 를 제거했습니다." },
+            new[] { "此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。", "This transparent / refraction material enables both Part Detail and masks, which may exceed DX11's 64-texture limit. Consider switching to Cutout, removing masks, or disabling Part Detail.", "この半透明／屈折マテリアルは「部位ディテール」とマスクを同時に使用しており、DX11 の 64 テクスチャ上限を超える可能性があります。Cutout への変更、マスクの削除、または部位ディテールの無効化をおすすめします。", "이 반투명/굴절 머티리얼은 '부위 디테일'과 마스크를 함께 켜 DX11의 64 텍스처 상한을 초과할 수 있습니다. Cutout으로 변경하거나 마스크 제거 또는 부위 디테일 해제를 권장합니다." },
         };
 
         /// <summary>Every key of the table.</summary>

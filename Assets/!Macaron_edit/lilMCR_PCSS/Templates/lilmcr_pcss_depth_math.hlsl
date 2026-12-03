@@ -19,7 +19,7 @@ float2 LMP_StoredProjection(float A, float B, float nearZ, float farZ)
     if(!LMP_DepthEnabled()) return float2(A,B);
     float ratio=clamp(_lilMCRPCSS_Projection.z,0.001,0.95);
     float sourceOffset=(farZ-A)/ratio;
-    float gain=(farZ-nearZ)*0.0625/((farZ-A)-sourceOffset);
+    float gain=(farZ-nearZ)*0.5/((farZ-A)-sourceOffset);
     return float2(nearZ-sourceOffset*gain, B*gain);
 }
 #endif

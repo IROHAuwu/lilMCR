@@ -61,6 +61,8 @@
     float _MCR_ShadowEnable; \
     float _MCR_ShadowIntensity; \
     float4 _MCR_ShadowColor; \
+    float _MCR_ShadowAlbedoTint; \
+    float _MCR_ShadowEdgeWarmth; \
     float _MCR_ShadowSpace; \
     float4 _MCR_ShadowDirection; \
     float4 _MCR_AvatarBasisX; \
@@ -117,7 +119,9 @@
     float _MCR_SkinEven; \
     float _MCR_SkinWide; \
     float _MCR_SkinKind; \
-    float _MCR_SkinSize;
+    float _MCR_SkinSize; \
+    float _MCR_SkinAniso; \
+    float _MCR_SkinSpecTint;
 
 // Textures only. Sampled with lilToon's shared sampler (lil_sampler_linear_repeat), so no sampler is added.
 #define LIL_CUSTOM_TEXTURES \
