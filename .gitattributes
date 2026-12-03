@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.meta text eol=lf
+*.lilcontainer text eol=lf
+*.lilblock text eol=lf
+*.hlsl text eol=lf
+*.shader text eol=lf
+*.cs text eol=lf
+*.asmdef text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.png binary
