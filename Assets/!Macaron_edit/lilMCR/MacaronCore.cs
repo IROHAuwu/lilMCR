@@ -1290,6 +1290,17 @@ namespace liltoon_MCR
             T("_MCR_UzuBackReject", 0.5f, 0f, 0f, 0f),
             T("_MCR_UzuSelf", 0f, 0f, 0f, 0f),
             T("_MCR_UzuMaskAmount", 1f, 0f, 0f, 0f),
+            // Depth Rim Light: enabled on all quality tiers (0..4), disabled on POI styles (5..8).
+            // Written explicitly on every tier so applying a tier always resets custom edits.
+            T("_MCR_DepthRimEnable", 1f, 0f, 0f, 0f),
+            T("_MCR_DepthRimColor", 1f, 1f, 1f, 1f),
+            T("_MCR_DepthRimIntensity", 0.85f, 0f, 0f, 0f),
+            T("_MCR_DepthRimDirection", 1f, 0f, 0f, 0f),
+            T("_MCR_DepthRimWidth", 2f, 0f, 0f, 0f),
+            T("_MCR_DepthRimThreshold", 0.03f, 0f, 0f, 0f),
+            T("_MCR_DepthRimPower", 2.5f, 0f, 0f, 0f),
+            T("_MCR_DepthRimAlbedoTint", 0.25f, 0f, 0f, 0f),
+            T("_MCR_DepthRimMaskAmount", 1f, 0f, 0f, 0f),
         };
 
         // The other tiers are the base (High) tier with these values changed.
@@ -1380,6 +1391,7 @@ namespace liltoon_MCR
             T("_MCR_ShadowJitter", 1f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 0f, 0f, 0f, 0f),
             T("_MCR_ShadowEdgeWarmth", 0f, 0f, 0f, 0f),
+            T("_MCR_DepthRimEnable", 0f, 0f, 0f, 0f),
         });
 
         // Soft pink: Soft SSAO at its best quality with a wide, gentle falloff, and a thin contact shadow without the
@@ -1403,6 +1415,7 @@ namespace liltoon_MCR
             T("_MCR_ShadowJitter", 1f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 0f, 0f, 0f, 0f),
             T("_MCR_ShadowEdgeWarmth", 0f, 0f, 0f, 0f),
+            T("_MCR_DepthRimEnable", 0f, 0f, 0f, 0f),
         };
         private static readonly KeyValuePair<string, Vector4>[] TierStylePink_ = WithOverrides(StylePinkOverrides);
 
@@ -1443,6 +1456,7 @@ namespace liltoon_MCR
             T("_MCR_ShadowJitter", 0.5f, 0f, 0f, 0f),
             T("_MCR_ShadowBackShade", 0.75f, 0f, 0f, 0f),
             T("_MCR_ShadowEdgeWarmth", 0f, 0f, 0f, 0f),
+            T("_MCR_DepthRimEnable", 0f, 0f, 0f, 0f),
         });
 
         // The base table with the override lists applied in order (a later list wins).
@@ -1488,7 +1502,7 @@ namespace liltoon_MCR
             foreach(var kv in values)
             {
                 if(kv.Key == PropOccMethod) continue;
-                if(isFur && (kv.Key == "_MCR_OccEnable" || kv.Key == "_MCR_ShadowEnable")) continue;
+                if(isFur && (kv.Key == "_MCR_OccEnable" || kv.Key == "_MCR_ShadowEnable" || kv.Key == "_MCR_DepthRimEnable")) continue;
                 SetValue(m, kv.Key, kv.Value);
             }
             int applied = tier >= TierLightest && tier <= TierMax ? tier : TierStandard;
@@ -1644,6 +1658,9 @@ namespace liltoon_MCR
             var type = m.shader.GetPropertyType(i);
             if(type == UnityEngine.Rendering.ShaderPropertyType.Color) m.SetColor(name, new Color(v.x, v.y, v.z, v.w));
             else if(type == UnityEngine.Rendering.ShaderPropertyType.Vector) m.SetVector(name, v);
+#if UNITY_2021_1_OR_NEWER
+            else if(type == UnityEngine.Rendering.ShaderPropertyType.Int) m.SetInt(name, Mathf.RoundToInt(v.x));
+#endif
             else if(type == UnityEngine.Rendering.ShaderPropertyType.Float || type == UnityEngine.Rendering.ShaderPropertyType.Range) m.SetFloat(name, v.x);
         }
 
