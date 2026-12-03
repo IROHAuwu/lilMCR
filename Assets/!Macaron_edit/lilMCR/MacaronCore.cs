@@ -1,11 +1,17 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+#if VRC_SDK_VRCSDK3
+using VRC.SDK3.Avatars.Components;
+#endif
 
 namespace liltoon_MCR
 {
@@ -1934,6 +1940,256 @@ namespace liltoon_MCR
             for(int i = 0; i < chars.Length; i++) if(InvalidFileChars.Contains(chars[i])) chars[i] = '_';
             string safe = new string(chars).Trim();
             return safe.Length == 0 ? "Avatar" : safe;
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Cross-avatar asset ownership (unloaded Prefabs, Scenes, AnimatorControllers, AnimationClips)
+
+        /// <summary>True when assetPath is referenced by any Renderer, Animator/MA MergeAnimator, Prefab, unloaded Scene, or unattached animation asset outside avatar.</summary>
+        public static bool IsAssetReferencedOutsideAvatar(string assetPath, GameObject avatar)
+        {
+            if(string.IsNullOrEmpty(assetPath)) return false;
+            return FindExternallyReferencedAssets(avatar, new[] { assetPath }).Contains(assetPath);
+        }
+
+        /// <summary>
+        /// Returns the subset of candidateAssetPaths referenced outside avatar (in open scenes, other Prefabs/Variants,
+        /// unloaded Scenes, or standalone AnimatorControllers/AnimationClips not owned by avatar).
+        /// Excludes avatar's own live references, own Prefab asset, and own animator dependency tree so repeated updates preserve GUIDs.
+        /// </summary>
+        public static HashSet<string> FindExternallyReferencedAssets(GameObject avatar, IEnumerable<string> candidateAssetPaths)
+        {
+            var external = new HashSet<string>(StringComparer.Ordinal);
+            if(candidateAssetPaths == null) return external;
+
+            var candidates = new HashSet<string>(StringComparer.Ordinal);
+            foreach(string p in candidateAssetPaths)
+            {
+                if(!string.IsNullOrEmpty(p)) candidates.Add(p);
+            }
+            if(candidates.Count == 0) return external;
+
+            Type mergeType = FindReflectionType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator", "ModularAvatarMergeAnimator");
+
+            string selfPrefabPath = null;
+            if(avatar != null)
+            {
+#if UNITY_2021_2_OR_NEWER
+                var stage = PrefabStageUtility.GetPrefabStage(avatar);
+                if(stage != null && !string.IsNullOrEmpty(stage.assetPath) && avatar.transform == stage.prefabContentsRoot.transform)
+                    selfPrefabPath = stage.assetPath;
+#endif
+                if(string.IsNullOrEmpty(selfPrefabPath) && PrefabUtility.GetNearestPrefabInstanceRoot(avatar) == avatar)
+                    selfPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(avatar);
+            }
+
+            var openScenePaths = new HashSet<string>(StringComparer.Ordinal);
+            for(int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                string sp = SceneManager.GetSceneAt(i).path;
+                if(!string.IsNullOrEmpty(sp)) openScenePaths.Add(sp);
+            }
+
+            // Collect animation assets / controllers owned directly by avatar so unattached-asset scan skips avatar's own clips
+            // (shared clips used by another Prefab/Scene/Animator will still be caught via recursive dependency checks below).
+            var selfOwnedAnimAssets = new HashSet<string>(StringComparer.Ordinal);
+            if(avatar != null)
+            {
+                CollectComponentAnimatorPaths(avatar.transform, mergeType, p =>
+                {
+                    if(selfOwnedAnimAssets.Add(p))
+                        foreach(string dep in AssetDatabase.GetDependencies(p, true)) selfOwnedAnimAssets.Add(dep);
+                });
+            }
+
+            // 1. Live objects in open scenes outside avatar (captures unsaved edits in loaded scenes).
+            foreach(Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
+            {
+                if(r == null || EditorUtility.IsPersistent(r)) continue;
+                if(avatar != null && r.transform.IsChildOf(avatar.transform)) continue;
+                foreach(Material m in r.sharedMaterials)
+                {
+                    if(m == null) continue;
+                    string mp = AssetDatabase.GetAssetPath(m);
+                    if(!string.IsNullOrEmpty(mp) && candidates.Contains(mp)) external.Add(mp);
+                }
+            }
+
+            var checkedExternalAnimAssets = new HashSet<string>(StringComparer.Ordinal);
+            Action<UnityEngine.Object> checkExternalAnimAsset = obj =>
+            {
+                if(obj == null) return;
+                string p = AssetDatabase.GetAssetPath(obj);
+                if(!string.IsNullOrEmpty(p) && checkedExternalAnimAssets.Add(p))
+                {
+                    if(candidates.Contains(p)) external.Add(p);
+                    foreach(string dep in AssetDatabase.GetDependencies(p, true))
+                    {
+                        if(candidates.Contains(dep)) external.Add(dep);
+                    }
+                }
+                var rc = obj as RuntimeAnimatorController;
+                if(rc != null)
+                {
+                    foreach(AnimationClip clip in rc.animationClips)
+                    {
+                        if(clip == null) continue;
+                        string cp = AssetDatabase.GetAssetPath(clip);
+                        if(string.IsNullOrEmpty(cp) || !checkedExternalAnimAssets.Add(cp)) continue;
+                        if(candidates.Contains(cp)) external.Add(cp);
+                        foreach(string dep in AssetDatabase.GetDependencies(cp, true))
+                        {
+                            if(candidates.Contains(dep)) external.Add(dep);
+                        }
+                    }
+                }
+            };
+
+            foreach(Animator anim in UnityEngine.Object.FindObjectsOfType<Animator>(true))
+            {
+                if(anim == null || EditorUtility.IsPersistent(anim)) continue;
+                if(avatar != null && anim.transform.IsChildOf(avatar.transform)) continue;
+                if(anim.runtimeAnimatorController != null)
+                    checkExternalAnimAsset(anim.runtimeAnimatorController);
+            }
+#if VRC_SDK_VRCSDK3
+            foreach(VRCAvatarDescriptor desc in UnityEngine.Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
+            {
+                if(desc == null || EditorUtility.IsPersistent(desc)) continue;
+                if(avatar != null && desc.transform.IsChildOf(avatar.transform)) continue;
+                CollectVrcDescriptorControllers(desc, checkExternalAnimAsset);
+            }
+#endif
+            if(mergeType != null)
+            {
+                foreach(UnityEngine.Object obj in UnityEngine.Object.FindObjectsOfType(mergeType, true))
+                {
+                    Component c = obj as Component;
+                    if(c == null || EditorUtility.IsPersistent(c)) continue;
+                    if(avatar != null && c.transform.IsChildOf(avatar.transform)) continue;
+                    UnityEngine.Object ctrl = ReadObjectMember(c, "animator");
+                    if(ctrl != null) checkExternalAnimAsset(ctrl);
+                }
+            }
+            if(external.Count == candidates.Count) return external;
+
+            // 2. All Prefabs (including Prefab Variants) and unloaded Scenes on disk (recursive -> catches nested Animator/Clip->Material refs).
+            foreach(string guid in AssetDatabase.FindAssets("t:Prefab t:Scene", new[] { "Assets" }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if(string.IsNullOrEmpty(path)) continue;
+                if(path == selfPrefabPath || openScenePaths.Contains(path)) continue;
+                foreach(string dep in AssetDatabase.GetDependencies(path, true))
+                {
+                    if(candidates.Contains(dep)) external.Add(dep);
+                }
+                if(external.Count == candidates.Count) return external;
+            }
+
+            // 3. Standalone / unattached AnimatorControllers & AnimationClips not owned by avatar.
+            foreach(string guid in AssetDatabase.FindAssets("t:AnimatorController t:AnimatorOverrideController t:AnimationClip", new[] { "Assets" }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if(string.IsNullOrEmpty(path)) continue;
+                if(candidates.Contains(path) || selfOwnedAnimAssets.Contains(path)) continue;
+                foreach(string dep in AssetDatabase.GetDependencies(path, true))
+                {
+                    if(candidates.Contains(dep)) external.Add(dep);
+                }
+                if(external.Count == candidates.Count) return external;
+            }
+
+            return external;
+        }
+
+        private static void CollectComponentAnimatorPaths(Transform root, Type mergeType, Action<string> onPath)
+        {
+            Action<UnityEngine.Object> visitController = obj =>
+            {
+                if(obj == null) return;
+                string p = AssetDatabase.GetAssetPath(obj);
+                if(!string.IsNullOrEmpty(p)) onPath(p);
+                var rc = obj as RuntimeAnimatorController;
+                if(rc != null)
+                {
+                    foreach(AnimationClip clip in rc.animationClips)
+                    {
+                        if(clip == null) continue;
+                        string cp = AssetDatabase.GetAssetPath(clip);
+                        if(!string.IsNullOrEmpty(cp)) onPath(cp);
+                    }
+                }
+            };
+
+            foreach(Animator anim in root.GetComponentsInChildren<Animator>(true))
+            {
+                if(anim != null && anim.runtimeAnimatorController != null)
+                    visitController(anim.runtimeAnimatorController);
+            }
+#if VRC_SDK_VRCSDK3
+            foreach(VRCAvatarDescriptor desc in root.GetComponentsInChildren<VRCAvatarDescriptor>(true))
+            {
+                if(desc != null) CollectVrcDescriptorControllers(desc, visitController);
+            }
+#endif
+            if(mergeType != null)
+            {
+                foreach(Component c in root.GetComponentsInChildren(mergeType, true))
+                {
+                    if(c == null) continue;
+                    UnityEngine.Object ctrl = ReadObjectMember(c, "animator");
+                    if(ctrl != null) visitController(ctrl);
+                }
+            }
+        }
+
+#if VRC_SDK_VRCSDK3
+        private static void CollectVrcDescriptorControllers(VRCAvatarDescriptor desc, Action<UnityEngine.Object> onController)
+        {
+            CollectAnimLayers(desc.baseAnimationLayers, onController);
+            CollectAnimLayers(desc.specialAnimationLayers, onController);
+        }
+
+        private static void CollectAnimLayers(VRCAvatarDescriptor.CustomAnimLayer[] layers, Action<UnityEngine.Object> onController)
+        {
+            if(layers == null) return;
+            for(int i = 0; i < layers.Length; i++)
+            {
+                if(layers[i].isDefault || layers[i].animatorController == null) continue;
+                onController(layers[i].animatorController);
+            }
+        }
+#endif
+
+        private static Type FindReflectionType(string fullName, string shortName)
+        {
+            foreach(Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type t = a.GetType(fullName, false);
+                if(t != null) return t;
+            }
+            foreach(Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    foreach(Type t in a.GetTypes())
+                    {
+                        if(t.Name == shortName) return t;
+                    }
+                }
+                catch(ReflectionTypeLoadException) { }
+            }
+            return null;
+        }
+
+        private static UnityEngine.Object ReadObjectMember(object obj, string name)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Type t = obj.GetType();
+            PropertyInfo p = t.GetProperty(name, flags);
+            if(p != null) return p.GetValue(obj, null) as UnityEngine.Object;
+            FieldInfo f = t.GetField(name, flags);
+            return f != null ? f.GetValue(obj) as UnityEngine.Object : null;
         }
     }
 

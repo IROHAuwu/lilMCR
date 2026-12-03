@@ -200,9 +200,11 @@ namespace LilMCR.MaskGenerator
             try
             {
                 if(mesh.GetTopology(slot) != UnityEngine.MeshTopology.Triangles) throw new InvalidOperationException("只支援三角形拓撲。");
+                var verts = mesh.vertices;
                 var coords = mesh.uv;
                 var tris = mesh.GetTriangles(slot);
-                if(coords.Length != mesh.vertexCount || tris.Length == 0) throw new InvalidOperationException("沒有有效的 UV0 或三角面。");
+                if(verts.Length != mesh.vertexCount || coords.Length != mesh.vertexCount || tris.Length == 0)
+                    throw new InvalidOperationException("沒有有效的 UV0 或三角面。");
                 Vector2 scale = Vector2.one, offset = Vector2.zero;
                 if(material.HasProperty("_MainTex"))
                 {
@@ -219,7 +221,7 @@ namespace LilMCR.MaskGenerator
                 }
                 uv = coords; indices = tris; selected = new bool[tris.Length / 3];
                 visitStamp = new int[selected.Length]; stamp = 0;
-                islands = BuildIslands(coords, tris); lines = new Vector3[tris.Length * 2];
+                islands = BuildIslands(verts, coords, tris); lines = new Vector3[tris.Length * 2];
                 screenUV = new Vector3[coords.Length];
                 BuildPickGrid();
                 error = "使用 UV0 與 MainTex Tiling/Offset。UV 動畫、旋轉、Parallax 或其他動態 UV 變形不在本工具預覽範圍內。";
@@ -233,17 +235,53 @@ namespace LilMCR.MaskGenerator
             return a;
         }
 
-        // UV-coordinate edge adjacency also connects vertices split by normals at the same UV edge.
-        static int[] BuildIslands(Vector2[] coords, int[] tris)
+        private readonly struct PosUvKey : IEquatable<PosUvKey>
+        {
+            private readonly float px, py, pz, ux, uy;
+
+            public PosUvKey(Vector3 pos, Vector2 uvCoord)
+            {
+                px = pos.x == 0f ? 0f : pos.x;
+                py = pos.y == 0f ? 0f : pos.y;
+                pz = pos.z == 0f ? 0f : pos.z;
+                ux = uvCoord.x == 0f ? 0f : uvCoord.x;
+                uy = uvCoord.y == 0f ? 0f : uvCoord.y;
+            }
+
+            public bool Equals(PosUvKey other)
+            {
+                return px == other.px && py == other.py && pz == other.pz && ux == other.ux && uy == other.uy;
+            }
+
+            public override bool Equals(object obj) { return obj is PosUvKey other && Equals(other); }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = px.GetHashCode();
+                    h = h * 397 ^ py.GetHashCode();
+                    h = h * 397 ^ pz.GetHashCode();
+                    h = h * 397 ^ ux.GetHashCode();
+                    h = h * 397 ^ uy.GetHashCode();
+                    return h;
+                }
+            }
+        }
+
+        // Adjacency matches both 3D vertex position and UV0 so hard-normal splits stay connected while separate mesh parts touching in UV do not merge.
+        internal static int[] BuildIslands(Vector3[] verts, Vector2[] coords, int[] tris)
         {
             int n = tris.Length / 3;
             var parents = new int[n];
-            var points = new Dictionary<Vector2, int>();
+            var points = new Dictionary<PosUvKey, int>();
             var edges = new Dictionary<ulong, int>();
             for(int i = 0; i < n; i++) parents[i] = i;
             for(int t = 0; t < n; t++) for(int e = 0; e < 3; e++)
             {
-                Vector2 a = coords[tris[t * 3 + e]], b = coords[tris[t * 3 + (e + 1) % 3]];
+                int va = tris[t * 3 + e], vb = tris[t * 3 + (e + 1) % 3];
+                var a = new PosUvKey(verts[va], coords[va]);
+                var b = new PosUvKey(verts[vb], coords[vb]);
                 int ia, ib;
                 if(!points.TryGetValue(a, out ia)) { ia = points.Count; points.Add(a, ia); }
                 if(!points.TryGetValue(b, out ib)) { ib = points.Count; points.Add(b, ib); }

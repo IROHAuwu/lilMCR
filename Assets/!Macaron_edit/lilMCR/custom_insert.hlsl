@@ -27,6 +27,7 @@ float2 Macaron_MainUV(float2 uv0)
 void Macaron_CasterMask(float2 uv)
 {
 #if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
+    if(!Macaron_LocalVisible()) return;
     if(_MCR_CasterMaskAmount > 0.0)
     {
         float mask = LIL_SAMPLE_2D(_MCR_CasterMask, lil_sampler_linear_repeat,
@@ -88,6 +89,7 @@ float Macaron_Bayer8x8(float2 posCS)
 
 void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 {
+    if(!Macaron_LocalVisible()) return;
 #if defined(LIL_PASS_SHADOWCASTER)
     if(!Macaron_IsCameraDepthView()) return;
 #endif
@@ -124,7 +126,9 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 //   - the light color is exactly 0 (lilToon's ForwardAdd output is then black),
 //   - color blending keeps the target for a black source: destination factor One, BlendOp Add / RevSub / Max
 //     (lilToon's ForwardAdd alpha blending is fixed to "Zero One"),
-//   - the stencil is off, or every stencil op is Keep / Zero / Replace (the base pass already wrote the same result),
+//   - stencil cannot modify the buffer (Comp Disabled, WriteMask 0, or Pass/Fail/ZFail all Keep),
+//     OR Base already wrote the exact same constant stencil value to every pixel ForwardAdd (ZTest LEqual) can pass
+//     (Comp Always, ZFail Keep, Pass Keep/Zero/Replace, Base ZTest LEqual/Always — preserves World Shadow fast path),
 //   - a plain ForwardAdd pass: outline, one-pass outline, fur, tessellation, gem, refraction and fake shadow are left as
 //     they are. lilMCR PCSS's own multiply pass is a separate pass and is not affected.
 #if defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
@@ -134,8 +138,15 @@ bool Macaron_SkipBlackForwardAdd()
     int dst = (int)round(_DstBlendFA);
     int op = (int)round(_BlendOpFA);
     if(dst != 1 || !(op == 0 || op == 2 || op == 4)) return false;
-    if(_StencilComp < 0.5) return true;
-    return _StencilPass < 2.5 && _StencilFail < 2.5 && _StencilZFail < 2.5;
+    int comp = (int)round(_StencilComp);
+    int writeMask = (int)round(_StencilWriteMask);
+    int passOp = (int)round(_StencilPass);
+    int failOp = (int)round(_StencilFail);
+    int zfailOp = (int)round(_StencilZFail);
+    if(comp == 0 || writeMask == 0 || (passOp == 0 && failOp == 0 && zfailOp == 0)) return true;
+    int zTest = (int)round(_ZTest);
+    if(comp == 8 && zfailOp == 0 && passOp <= 2 && (zTest == 4 || zTest == 8)) return true;
+    return false;
 }
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
 #elif defined(LIL_PASS_FORWARD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
@@ -2024,6 +2035,7 @@ static float mcrUzuFade = 0.0;      // fragment stage: 0..1, how much Macaron's 
 bool MCR_UzuActive()
 {
     if(_MCR_UzuEnable < 0.5 || _MCR_UzuAmount <= 0.0) return false;
+    if(_MCR_AdjActive < 0.5) return false;
     if(!Macaron_LocalVisible()) return false;                       // Local Only: another player's client
     if(_MCR_UzuIsLocal > 0.5 && _MCR_UzuSelf < 0.5) return false;   // the wearer's own view (Light Adjuster IsLocal layer)
     if(abs(LIL_MATRIX_P._m33) > 0.5) return false;     // orthographic

@@ -91,7 +91,9 @@
     float _MCR_AdjLightPitch; \
     float _DstBlendFA; \
     float _BlendOpFA; \
+    float _ZTest; \
     float _StencilComp; \
+    float _StencilWriteMask; \
     float _StencilPass; \
     float _StencilFail; \
     float _StencilZFail; \

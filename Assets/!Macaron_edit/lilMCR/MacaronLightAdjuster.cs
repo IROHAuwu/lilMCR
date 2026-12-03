@@ -33,6 +33,8 @@ namespace liltoon_MCR
     {
         public const string ObjectName = "Macaron Light Adjuster";
         public const string ControllerName = "MacaronLightAdjuster.controller";
+        private const string PcssRigName = "lilMCR_PCSS_Light";
+        private const string DepthLightLayerName = "Macaron Depth Light";
 
         // Enable cameras through animation on both local and remote avatars.
         // Capture ownership is checked in the shaders, not by IsLocal.
@@ -470,16 +472,8 @@ namespace liltoon_MCR
                 reuse = oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null;
                 string reusePath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : "";
                 if(string.IsNullOrEmpty(reusePath) || !System.IO.Path.GetFileName(reusePath).StartsWith("MacaronLightAdjuster")) reuse = null;
-                // A duplicated avatar still points at the original's controller: give it its own file instead.
-                if(reuse != null)
-                {
-                    foreach(UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(tMerge, true))
-                    {
-                        Component other = o as Component;
-                        if(other == null || other == oldMerge || other.transform.IsChildOf(avatar.transform)) continue;
-                        if(GetMember(other, "animator") as AnimatorController == reuse) { reuse = null; break; }
-                    }
-                }
+                // A duplicated avatar still points at the original's controller (including unloaded Prefabs/Scenes): give it its own file instead.
+                if(reuse != null && MacaronCore.IsAssetReferencedOutsideAvatar(reusePath, avatar)) reuse = null;
             }
             string controllerPath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
             AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore);
@@ -757,22 +751,44 @@ namespace liltoon_MCR
         //     either the menu item (Macaron/LocalOnly) or the material switch on every Macaron material of the avatar
         //     (checked when this is generated: run "Add / Update" again after changing the material switch).
         // No layer when none of these can happen. A client whose animator does not run keeps the light on, as before.
+        private static List<Light> FindManagedLights(Transform avatarRoot)
+        {
+            var lights = new List<Light>();
+            var seen = new HashSet<Light>();
+            if(avatarRoot == null) return lights;
+            foreach(string rigName in new[] { MacaronCore.DepthSourceName, PcssRigName })
+            {
+                Transform holder = avatarRoot.Find(rigName);
+                if(holder == null) continue;
+                foreach(Light l in holder.GetComponentsInChildren<Light>(true))
+                {
+                    if(l != null && seen.Add(l)) lights.Add(l);
+                }
+            }
+            return lights;
+        }
+
+        // Depth Light & PCSS Light: disabled while nothing on this client can use them (main switch off, or Local Only on remote clients).
         private static void AddDepthLightLayer(AnimatorController controller, Transform avatarRoot, List<Renderer> renderers, Control[] controls)
         {
-            Transform holder = avatarRoot.Find(MacaronCore.DepthSourceName);
-            Light light = holder != null ? holder.GetComponentInChildren<Light>(true) : null;
-            if(light == null) return;
-
-            const string activeParam = "Macaron/Active";
-            const string localOnlyParam = "Macaron/LocalOnly";
-            const string isLocalParam = "IsLocal";
             bool hasActive = false;
             bool hasLocalOnly = false;
             foreach(Control c in controls)
             {
-                if(c.Parameter == activeParam) hasActive = true;
-                if(c.Parameter == localOnlyParam) hasLocalOnly = true;
+                if(c.Parameter == "Macaron/Active") hasActive = true;
+                if(c.Parameter == "Macaron/LocalOnly") hasLocalOnly = true;
             }
+            AddDepthLightLayer(controller, avatarRoot, renderers, hasActive, hasLocalOnly);
+        }
+
+        private static void AddDepthLightLayer(AnimatorController controller, Transform avatarRoot, List<Renderer> renderers, bool hasActive, bool hasLocalOnly)
+        {
+            List<Light> lights = FindManagedLights(avatarRoot);
+            if(lights.Count == 0) return;
+
+            const string activeParam = "Macaron/Active";
+            const string localOnlyParam = "Macaron/LocalOnly";
+            const string isLocalParam = "IsLocal";
             bool anyMaterial = false;
             bool allLocalOnly = true;
             foreach(Renderer r in renderers)
@@ -794,19 +810,22 @@ namespace liltoon_MCR
                 if(!hasParam) controller.AddParameter(isLocalParam, AnimatorControllerParameterType.Bool);
             }
 
-            controller.AddLayer("Macaron Depth Light");
+            controller.AddLayer(DepthLightLayerName);
             AnimatorControllerLayer[] ls = controller.layers;
             int index = ls.Length - 1;
             ls[index].defaultWeight = 1f;
             AnimatorStateMachine sm = ls[index].stateMachine;
 
-            string path = AnimationUtility.CalculateTransformPath(light.transform, avatarRoot);
             AnimatorState[] states = new AnimatorState[2];
             for(int i = 0; i < 2; i++)
             {
                 AnimationClip clip = new AnimationClip { name = i == 0 ? "Depth Light Off" : "Depth Light On" };
-                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Light), "m_Enabled"),
-                    AnimationCurve.Constant(0f, 1f / 60f, i));
+                foreach(Light light in lights)
+                {
+                    string path = AnimationUtility.CalculateTransformPath(light.transform, avatarRoot);
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Light), "m_Enabled"),
+                        AnimationCurve.Constant(0f, 1f / 60f, i));
+                }
                 AssetDatabase.AddObjectToAsset(clip, controller);
                 states[i] = sm.AddState(i == 0 ? "Off" : "On");
                 states[i].motion = clip;
@@ -842,6 +861,86 @@ namespace liltoon_MCR
                 else if(hasLocalOnly) t.AddCondition(a == 0 ? AnimatorConditionMode.IfNot : AnimatorConditionMode.If, 0f, a == 0 ? localOnlyParam : isLocalParam);
             }
             controller.layers = ls;
+        }
+
+        /// <summary>
+        /// Refreshes the Light Adjuster controller's managed-light layer (Depth Light + PCSS Light) after adding or removing
+        /// a light independently (for example running PCSS Setup after Light Adjuster was already created).
+        /// Respects cross-avatar controller ownership so duplicated avatars are never overwritten in place.
+        /// </summary>
+        public static void SyncManagedLights(GameObject avatar)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null) return;
+            Transform existing = FindAdjuster(avatar);
+            if(existing == null) return;
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            Component merge = tMerge != null ? existing.GetComponent(tMerge) : null;
+            AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
+            string ctrlPath = ctrl != null ? AssetDatabase.GetAssetPath(ctrl) : "";
+            if(string.IsNullOrEmpty(ctrlPath) || !System.IO.Path.GetFileName(ctrlPath).StartsWith("MacaronLightAdjuster")) return;
+
+            if(MacaronCore.IsAssetReferencedOutsideAvatar(ctrlPath, avatar))
+            {
+                string folder = MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name);
+                MacaronCore.EnsureFolder(folder);
+                string copyPath = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
+                if(!AssetDatabase.CopyAsset(ctrlPath, copyPath)) return;
+                AnimatorController cloned = AssetDatabase.LoadAssetAtPath<AnimatorController>(copyPath);
+                if(cloned == null) return;
+                Undo.RecordObject(merge, "Macaron Light Adjuster Sync");
+                SetMember(merge, "animator", cloned, true);
+                Dirty(merge);
+                ctrl = cloned;
+                ctrlPath = copyPath;
+            }
+
+            Undo.RecordObject(ctrl, "Macaron Light Adjuster Sync Lights");
+            AnimatorControllerLayer[] ls = ctrl.layers;
+            for(int i = ls.Length - 1; i >= 0; i--)
+            {
+                if(ls[i].name != DepthLightLayerName) continue;
+                var sm = ls[i].stateMachine;
+                List<UnityEngine.Object> ownedSubAssets = CollectOwnedLayerSubAssets(sm, ctrlPath);
+                ctrl.RemoveLayer(i);
+                foreach(UnityEngine.Object sub in ownedSubAssets)
+                {
+                    if(sub != null && sub != ctrl) UnityEngine.Object.DestroyImmediate(sub, true);
+                }
+            }
+
+            bool hasActive = false;
+            bool hasLocalOnly = false;
+            foreach(AnimatorControllerParameter p in ctrl.parameters)
+            {
+                if(p.name == "Macaron/Active") hasActive = true;
+                else if(p.name == "Macaron/LocalOnly") hasLocalOnly = true;
+            }
+            AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
+            EditorUtility.SetDirty(ctrl);
+            AssetDatabase.SaveAssets();
+#endif
+        }
+
+        private static List<UnityEngine.Object> CollectOwnedLayerSubAssets(AnimatorStateMachine sm, string controllerPath)
+        {
+            var result = new List<UnityEngine.Object>();
+            var seen = new HashSet<UnityEngine.Object>();
+            if(sm == null || string.IsNullOrEmpty(controllerPath)) return result;
+            Action<UnityEngine.Object> addIfOwned = obj =>
+            {
+                if(obj != null && AssetDatabase.GetAssetPath(obj) == controllerPath && seen.Add(obj)) result.Add(obj);
+            };
+            addIfOwned(sm);
+            foreach(ChildAnimatorState cs in sm.states)
+            {
+                AnimatorState st = cs.state;
+                if(st == null) continue;
+                addIfOwned(st);
+                if(st.motion != null) addIfOwned(st.motion);
+                foreach(AnimatorStateTransition tr in st.transitions) addIfOwned(tr);
+            }
+            return result;
         }
 
         private static AnimatorController BuildController(Transform avatarRoot, List<Renderer> renderers, Control[] controls, string path, AnimatorController reuse, bool uzumore)

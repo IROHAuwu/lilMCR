@@ -711,6 +711,9 @@ float4 lmpFrag(lmpV2F input) : SV_Target
 #if LIL_RENDER == 1
     clip(baseAlpha - _Cutoff);
 #else
+#if !defined(LIL_REFRACTION)
+    clip(baseAlpha - _Cutoff);
+#endif
     alpha = saturate(baseAlpha);
 #endif
 #endif

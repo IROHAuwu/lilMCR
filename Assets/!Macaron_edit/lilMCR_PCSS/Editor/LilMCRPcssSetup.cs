@@ -205,6 +205,7 @@ namespace lilMCR.PCSS
             }
 
             LilMCRPcssSharedShadow.Set(LilMCRPcssSharedShadow.Materials(avatar), sharedSelfOnly);
+            liltoon_MCR.MacaronLightAdjuster.SyncManagedLights(avatar);
             Undo.CollapseUndoOperations(group);
             AssetDatabase.SaveAssets();
             return res;
@@ -295,6 +296,7 @@ namespace lilMCR.PCSS
             }
             Transform rig = FindChild(avatar, RigName);
             if(rig != null) Undo.DestroyObjectImmediate(rig.gameObject);
+            liltoon_MCR.MacaronLightAdjuster.SyncManagedLights(avatar);
             Undo.CollapseUndoOperations(group);
             AssetDatabase.SaveAssets();
             return n;

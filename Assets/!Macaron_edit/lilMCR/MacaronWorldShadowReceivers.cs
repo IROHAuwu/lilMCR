@@ -39,12 +39,12 @@ namespace liltoon_MCR
             var copies = new Dictionary<Material, Material>();
             var skipped = new HashSet<string>();
             Transform module = avatar.transform.Find(MacaronWorldShadow.ObjectName);
-            HashSet<Material> shared = null;    // materials also used outside this avatar (built on first need)
             Dictionary<string, Material> stored = null;     // copies already in the folder, by their source
             HashSet<Material> worn = null;                  // materials on this avatar's renderers right now
+            HashSet<string> externalPaths = CollectExternalCopyPaths(avatar, module, folder);
             // An avatar that already has its receiver folder keeps it (a renamed avatar, Create / Update and Repair
             // would otherwise point at different folders and move the copies back and forth).
-            folder = HomeFolder(avatar, module, folder);
+            folder = HomeFolder(avatar, module, folder, externalPaths);
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(module != null && r.transform.IsChildOf(module)) continue;
@@ -55,12 +55,7 @@ namespace liltoon_MCR
                     bool canMark = CanMark(source);
                     bool keyed = capture.HasValue && source.HasProperty("_MCR_WorldCapture");
                     if(!canMark) skipped.Add(source.name);
-                    bool own = false;
-                    if(IsOwnCopy(source))
-                    {
-                        if(shared == null) shared = UsedOutside(avatar);
-                        own = !shared.Contains(source);
-                    }
+                    bool own = IsOwnCopy(source) && !IsExternal(source, externalPaths);
                     // Nothing to change on this material.
                     if(canMark ? IsMarked(source) && !capture.HasValue : !keyed && !ReadsMarkBit(source))
                     {
@@ -81,8 +76,7 @@ namespace liltoon_MCR
                             Material found;
                             if(stored.TryGetValue(sourceKey, out found) && found != null)
                             {
-                                if(shared == null) shared = UsedOutside(avatar);
-                                if(!shared.Contains(found))
+                                if(!IsExternal(found, externalPaths))
                                 {
                                     copy = found;
                                     // Still worn by the avatar (a part added later was given the source instead of
@@ -195,15 +189,54 @@ namespace liltoon_MCR
             return result;
         }
 
-        // The receiver folder the avatar already uses (where one of its own copies is), else the given one.
-        static string HomeFolder(GameObject avatar, Transform module, string folder)
+        // Collects all candidate _WSR copies (on avatar + stored in candidate folders) and queries cross-avatar ownership once.
+        static HashSet<string> CollectExternalCopyPaths(GameObject avatar, Transform module, string defaultFolder)
         {
+            var candidateFolders = new HashSet<string>(System.StringComparer.Ordinal);
+            if(!string.IsNullOrEmpty(defaultFolder)) candidateFolders.Add(defaultFolder);
+            var candidatePaths = new HashSet<string>(System.StringComparer.Ordinal);
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(module != null && r.transform.IsChildOf(module)) continue;
                 foreach(Material m in r.sharedMaterials)
                 {
                     if(m == null || !IsOwnCopy(m)) continue;
+                    string mp = AssetDatabase.GetAssetPath(m);
+                    if(!string.IsNullOrEmpty(mp))
+                    {
+                        candidatePaths.Add(mp);
+                        string dir = System.IO.Path.GetDirectoryName(mp).Replace('\\', '/');
+                        if(System.IO.Path.GetFileName(dir) == MaterialFolderName) candidateFolders.Add(dir);
+                    }
+                }
+            }
+            foreach(string dir in candidateFolders)
+            {
+                if(!AssetDatabase.IsValidFolder(dir)) continue;
+                foreach(string guid in AssetDatabase.FindAssets("t:Material", new[] { dir }))
+                {
+                    string p = AssetDatabase.GUIDToAssetPath(guid);
+                    if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
+                }
+            }
+            return MacaronCore.FindExternallyReferencedAssets(avatar, candidatePaths);
+        }
+
+        static bool IsExternal(Material m, HashSet<string> externalPaths)
+        {
+            string p = m != null ? AssetDatabase.GetAssetPath(m) : null;
+            return !string.IsNullOrEmpty(p) && externalPaths != null && externalPaths.Contains(p);
+        }
+
+        // The receiver folder the avatar already uses (where one of its own non-shared copies is), else the given one.
+        static string HomeFolder(GameObject avatar, Transform module, string folder, HashSet<string> externalPaths)
+        {
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
+            {
+                if(module != null && r.transform.IsChildOf(module)) continue;
+                foreach(Material m in r.sharedMaterials)
+                {
+                    if(m == null || !IsOwnCopy(m) || IsExternal(m, externalPaths)) continue;
                     string dir = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(m)).Replace('\\','/');
                     if(dir != folder && System.IO.Path.GetFileName(dir) == MaterialFolderName) return dir;
                 }
@@ -270,19 +303,6 @@ namespace liltoon_MCR
                 foreach(Material m in r.sharedMaterials) if(m != null) worn.Add(m);
             }
             return worn;
-        }
-
-        // Materials of the loaded scenes that a renderer outside the avatar uses (a duplicate of the avatar, another
-        // avatar sharing the copies): those get their own copy instead of an in-place edit.
-        static HashSet<Material> UsedOutside(GameObject avatar)
-        {
-            var used = new HashSet<Material>();
-            foreach(Renderer r in Object.FindObjectsOfType<Renderer>(true))
-            {
-                if(r.transform.IsChildOf(avatar.transform)) continue;
-                foreach(Material m in r.sharedMaterials) if(m != null) used.Add(m);
-            }
-            return used;
         }
 
         // Writes bit 128, keeping a value the material already writes (Always + Replace) in the lower bits.

@@ -72,6 +72,9 @@ float4 mcrCaptureFrag(mcrCaptureV2F input) : SV_Target
 #if LIL_RENDER == 1
     clip(alpha - _Cutoff);
 #else
+#if !defined(LIL_REFRACTION)
+    clip(alpha - _Cutoff);
+#endif
     clip(alpha - saturate(_MCR_AlphaShadowCutoff));
 #endif
 #endif

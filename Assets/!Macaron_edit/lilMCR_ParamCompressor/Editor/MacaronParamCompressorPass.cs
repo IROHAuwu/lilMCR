@@ -134,12 +134,13 @@ namespace liltoon_MCR
             return plan;
         }
 
-        // Fewest steps first (least delay), and within one step count the smallest change (Bools only, numbers only, both).
+        // Fewest actual states first (least delay), then fewest compressed parameters, then most bits saved.
         internal static Plan ChoosePlan(List<VRCExpressionParameters.Parameter> numbers, List<VRCExpressionParameters.Parameter> bools,
             int cost, int limit, int maxSteps)
         {
             var none = new List<VRCExpressionParameters.Parameter>();
-            Plan best = null;
+            Plan bestFit = null;
+            Plan bestOverflow = null;
             for(int steps = 2; steps <= maxSteps; steps++)
             {
                 Plan[] variants = { MakePlan(none, bools, steps), MakePlan(numbers, none, steps), MakePlan(numbers, bools, steps) };
@@ -147,11 +148,26 @@ namespace liltoon_MCR
                 {
                     // Per-state caps (MaxNumbersPerState / MaxBoolsPerState) can need more steps than allowed.
                     if(p.StateCount == 0 || p.StateCount > maxSteps || p.Saved <= 0) continue;
-                    if(cost - p.Saved <= limit) return p;
-                    if(best == null || p.Saved > best.Saved) best = p;
+                    if(cost - p.Saved <= limit)
+                    {
+                        if(bestFit == null || IsBetterFit(p, bestFit)) bestFit = p;
+                    }
+                    else if(bestOverflow == null || p.Saved > bestOverflow.Saved)
+                    {
+                        bestOverflow = p;
+                    }
                 }
             }
-            return best;       // does not fit: the most that can be saved (the SDK will still report the error)
+            return bestFit ?? bestOverflow;       // overflow: the most that can be saved (the SDK will still report the error)
+        }
+
+        private static bool IsBetterFit(Plan candidate, Plan current)
+        {
+            if(candidate.StateCount != current.StateCount) return candidate.StateCount < current.StateCount;
+            int candCount = candidate.Numbers.Count + candidate.Bools.Count;
+            int curCount = current.Numbers.Count + current.Bools.Count;
+            if(candCount != curCount) return candCount < curCount;
+            return candidate.Saved > current.Saved;
         }
 
         //------------------------------------------------------------------------------------------
