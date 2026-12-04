@@ -35,6 +35,7 @@ namespace liltoon_MCR
         public const string ControllerName = "MacaronLightAdjuster.controller";
         private const string PcssRigName = "lilMCR_PCSS_Light";
         private const string DepthLightLayerName = "Macaron Depth Light";
+        private const string PcssLightLayerName = "Macaron PCSS Light";
 
         // Enable cameras through animation on both local and remote avatars.
         // Capture ownership is checked in the shaders, not by IsLocal.
@@ -752,19 +753,16 @@ namespace liltoon_MCR
         //     either the menu item (Macaron/LocalOnly) or the material switch on every Macaron material of the avatar
         //     (checked when this is generated: run "Add / Update" again after changing the material switch).
         // No layer when none of these can happen. A client whose animator does not run keeps the light on, as before.
-        private static List<Light> FindManagedLights(Transform avatarRoot)
+        private static List<Light> FindRigLights(Transform avatarRoot, string rigName)
         {
             var lights = new List<Light>();
             var seen = new HashSet<Light>();
-            if(avatarRoot == null) return lights;
-            foreach(string rigName in new[] { MacaronCore.DepthSourceName, PcssRigName })
+            if(avatarRoot == null || string.IsNullOrEmpty(rigName)) return lights;
+            Transform holder = avatarRoot.Find(rigName);
+            if(holder == null) return lights;
+            foreach(Light l in holder.GetComponentsInChildren<Light>(true))
             {
-                Transform holder = avatarRoot.Find(rigName);
-                if(holder == null) continue;
-                foreach(Light l in holder.GetComponentsInChildren<Light>(true))
-                {
-                    if(l != null && seen.Add(l)) lights.Add(l);
-                }
+                if(l != null && seen.Add(l)) lights.Add(l);
             }
             return lights;
         }
@@ -784,25 +782,110 @@ namespace liltoon_MCR
 
         private static void AddDepthLightLayer(AnimatorController controller, Transform avatarRoot, List<Renderer> renderers, bool hasActive, bool hasLocalOnly)
         {
-            List<Light> lights = FindManagedLights(avatarRoot);
-            if(lights.Count == 0) return;
+            List<Light> depthLights = FindRigLights(avatarRoot, MacaronCore.DepthSourceName);
+            List<Light> pcssLights = FindRigLights(avatarRoot, PcssRigName);
+            if(depthLights.Count == 0 && pcssLights.Count == 0) return;
+
+            bool anyMacaron = false;
+            bool allMacaronLocalOnly = true;
+            bool anyPcss = false;
+            bool allPcssLocalOnly = true;
+
+            var uniqueMaterials = new HashSet<Material>();
+            if(renderers != null)
+            {
+                foreach(Renderer r in renderers)
+                {
+                    if(r == null || r.sharedMaterials == null) continue;
+                    foreach(Material m in r.sharedMaterials)
+                    {
+                        if(m != null) uniqueMaterials.Add(m);
+                    }
+                }
+            }
+            if(avatarRoot != null)
+            {
+                foreach(Material m in MacaronCore.CollectAvatarMaterials(avatarRoot.gameObject))
+                {
+                    if(m != null) uniqueMaterials.Add(m);
+                }
+            }
+
+            foreach(Material m in uniqueMaterials)
+            {
+                if(!MacaronCore.IsMacaronMaterial(m)) continue;
+                bool localOnly = m.HasProperty("_MCR_LocalOnly") && m.GetFloat("_MCR_LocalOnly") >= 0.5f;
+                anyMacaron = true;
+                if(!localOnly) allMacaronLocalOnly = false;
+                if(m.HasProperty("_lilMCRPCSS_Enable"))
+                {
+                    anyPcss = true;
+                    if(!localOnly) allPcssLocalOnly = false;
+                }
+            }
+
+            if(avatarRoot != null && (allMacaronLocalOnly || allPcssLocalOnly))
+            {
+                string selfControllerPath = controller != null ? AssetDatabase.GetAssetPath(controller) : null;
+                foreach(UnityEngine.Object dep in EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatarRoot.gameObject }))
+                {
+                    AnimationClip clip = dep as AnimationClip;
+                    if(clip == null) continue;
+                    if(!string.IsNullOrEmpty(selfControllerPath) && string.Equals(AssetDatabase.GetAssetPath(clip), selfControllerPath, StringComparison.Ordinal))
+                        continue;
+                    EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
+                    if(bindings == null) continue;
+                    bool animatesLocalOnly = false;
+                    for(int i = 0; i < bindings.Length; i++)
+                    {
+                        if(string.Equals(bindings[i].propertyName, "material._MCR_LocalOnly", StringComparison.Ordinal))
+                        {
+                            animatesLocalOnly = true;
+                            break;
+                        }
+                    }
+                    if(animatesLocalOnly)
+                    {
+                        allMacaronLocalOnly = false;
+                        allPcssLocalOnly = false;
+                        break;
+                    }
+                }
+            }
+
+            bool depthStaticLocalOnly = anyMacaron && allMacaronLocalOnly;
+            bool pcssStaticLocalOnly = anyPcss && allPcssLocalOnly;
+
+            if(depthLights.Count > 0 && pcssLights.Count > 0 && depthStaticLocalOnly == pcssStaticLocalOnly)
+            {
+                var merged = new List<Light>(depthLights.Count + pcssLights.Count);
+                var seen = new HashSet<Light>();
+                foreach(Light l in depthLights) if(seen.Add(l)) merged.Add(l);
+                foreach(Light l in pcssLights) if(seen.Add(l)) merged.Add(l);
+                AddManagedLightLayer(controller, avatarRoot, merged, DepthLightLayerName, "Depth Light", hasActive, hasLocalOnly, depthStaticLocalOnly);
+                return;
+            }
+
+            AddManagedLightLayer(controller, avatarRoot, depthLights, DepthLightLayerName, "Depth Light", hasActive, hasLocalOnly, depthStaticLocalOnly);
+            AddManagedLightLayer(controller, avatarRoot, pcssLights, PcssLightLayerName, "PCSS Light", hasActive, hasLocalOnly, pcssStaticLocalOnly);
+        }
+
+        private static void AddManagedLightLayer(
+            AnimatorController controller,
+            Transform avatarRoot,
+            List<Light> lights,
+            string layerName,
+            string clipPrefix,
+            bool hasActive,
+            bool hasLocalOnly,
+            bool staticLocalOnly)
+        {
+            if(lights == null || lights.Count == 0) return;
+            if(!hasActive && !hasLocalOnly && !staticLocalOnly) return;
 
             const string activeParam = "Macaron/Active";
             const string localOnlyParam = "Macaron/LocalOnly";
             const string isLocalParam = "IsLocal";
-            bool anyMaterial = false;
-            bool allLocalOnly = true;
-            foreach(Renderer r in renderers)
-            {
-                foreach(Material m in r.sharedMaterials)
-                {
-                    if(!MacaronCore.IsMacaronMaterial(m)) continue;
-                    anyMaterial = true;
-                    if(!m.HasProperty("_MCR_LocalOnly") || m.GetFloat("_MCR_LocalOnly") < 0.5f) allLocalOnly = false;
-                }
-            }
-            bool staticLocalOnly = anyMaterial && allLocalOnly;
-            if(!hasActive && !hasLocalOnly && !staticLocalOnly) return;
 
             if(hasLocalOnly || staticLocalOnly)
             {
@@ -811,7 +894,7 @@ namespace liltoon_MCR
                 if(!hasParam) controller.AddParameter(isLocalParam, AnimatorControllerParameterType.Bool);
             }
 
-            controller.AddLayer(DepthLightLayerName);
+            controller.AddLayer(layerName);
             AnimatorControllerLayer[] ls = controller.layers;
             int index = ls.Length - 1;
             ls[index].defaultWeight = 1f;
@@ -820,7 +903,7 @@ namespace liltoon_MCR
             AnimatorState[] states = new AnimatorState[2];
             for(int i = 0; i < 2; i++)
             {
-                AnimationClip clip = new AnimationClip { name = i == 0 ? "Depth Light Off" : "Depth Light On" };
+                AnimationClip clip = new AnimationClip { name = clipPrefix + (i == 0 ? " Off" : " On") };
                 foreach(Light light in lights)
                 {
                     string path = AnimationUtility.CalculateTransformPath(light.transform, avatarRoot);
@@ -900,7 +983,7 @@ namespace liltoon_MCR
             AnimatorControllerLayer[] ls = ctrl.layers;
             for(int i = ls.Length - 1; i >= 0; i--)
             {
-                if(ls[i].name != DepthLightLayerName) continue;
+                if(ls[i].name != DepthLightLayerName && ls[i].name != PcssLightLayerName) continue;
                 var sm = ls[i].stateMachine;
                 List<UnityEngine.Object> ownedSubAssets = CollectOwnedLayerSubAssets(sm, ctrlPath);
                 ctrl.RemoveLayer(i);

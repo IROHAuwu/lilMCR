@@ -22,52 +22,74 @@ namespace lilMCR.PCSS
         }
         public static void Set(IEnumerable<Material> seeds, bool enabled)
         {
-            var targets = new HashSet<Material>(seeds.Where(m => m != null && m.HasProperty(Property)));
-            if(targets.Count == 0) return;
-            var roots = new HashSet<GameObject>();
+            var seedSet = new HashSet<Material>(seeds.Where(m => m != null && m.HasProperty(Property)));
+            if(seedSet.Count == 0) return;
+
+            var matchedRoots = new HashSet<GameObject>();
             foreach(var renderer in Resources.FindObjectsOfTypeAll<Renderer>())
             {
                 if(EditorUtility.IsPersistent(renderer) || !renderer.gameObject.scene.IsValid()) continue;
-                if(!renderer.sharedMaterials.Any(LilMCRPcssSetup.IsPcss)) continue;
+                if(!renderer.sharedMaterials.Any(seedSet.Contains)) continue;
                 // The dedicated rig identifies the configured root even without the SDK.
                 Transform root = null;
                 for(var t = renderer.transform; t != null; t = t.parent)
                     if(LilMCRPcssSetup.FindLight(t.gameObject) != null) { root = t; break; }
                 if(root == null) root = LilMCRPcssSetup.FindAvatarRoot(renderer.transform);
-                if(root != null) roots.Add(root.gameObject);
+                if(root != null) matchedRoots.Add(root.gameObject);
             }
-            // Index material -> owner groups once, then visit each connected owner once.
-            var owners = new Dictionary<Material, List<int>>();
-            var groups = roots.Select(Materials).Where(ms => ms.Count > 0).ToList();
-            for(int i = 0; i < groups.Count; i++)
-                foreach(var material in groups[i])
-                {
-                    List<int> ids;
-                    if(!owners.TryGetValue(material, out ids)) owners[material] = ids = new List<int>();
-                    ids.Add(i);
-                }
-            var pending = new Queue<Material>(targets);
-            var visited = new HashSet<int>();
-            while(pending.Count > 0)
+
+            if(matchedRoots.Count == 1)
             {
-                List<int> ids;
-                if(!owners.TryGetValue(pending.Dequeue(), out ids)) continue;
-                foreach(int id in ids)
+                var owner = matchedRoots.First();
+                var ownerMaterials = new HashSet<Material>(Materials(owner));
+                if(seedSet.All(ownerMaterials.Contains))
                 {
-                    if(!visited.Add(id)) continue;
-                    foreach(var material in groups[id])
-                        if(targets.Add(material)) pending.Enqueue(material);
+                    var seedPaths = new HashSet<string>(
+                        seedSet.Select(AssetDatabase.GetAssetPath).Where(p => !string.IsNullOrEmpty(p)),
+                        System.StringComparer.Ordinal);
+                    if(seedPaths.Count == 0 || liltoon_MCR.MacaronCore.FindExternallyReferencedAssets(owner, seedPaths).Count == 0)
+                    {
+                        SetForAvatar(owner, enabled);
+                        return;
+                    }
                 }
             }
-            var edits = targets.Where(m => m.GetFloat(Property) != (enabled ? 1f : 0f)).ToArray();
+
+            float want = enabled ? 1f : 0f;
+            var edits = seedSet.Where(m => m.GetFloat(Property) != want).ToArray();
             if(edits.Length == 0) return;
             Undo.RecordObjects(edits, "lilMCR PCSS Shared Self Shadow");
             foreach(var material in edits)
             {
-                material.SetFloat(Property, enabled ? 1f : 0f);
+                material.SetFloat(Property, want);
                 EditorUtility.SetDirty(material);
             }
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+        }
+        public static void SetForAvatar(GameObject avatar, bool enabled)
+        {
+            if(avatar == null) return;
+            var materials = Materials(avatar);
+            if(materials.Count == 0) return;
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR PCSS Shared Self Shadow");
+            int group = Undo.GetCurrentGroup();
+
+            var targets = LilMCRPcssSetup.IsolateSharedMaterials(avatar, materials, "lilMCR PCSS Shared Self Shadow");
+            float want = enabled ? 1f : 0f;
+            var edits = targets.Where(m => m != null && m.HasProperty(Property) && m.GetFloat(Property) != want).ToArray();
+            if(edits.Length > 0)
+            {
+                Undo.RecordObjects(edits, "lilMCR PCSS Shared Self Shadow");
+                foreach(var material in edits)
+                {
+                    material.SetFloat(Property, want);
+                    EditorUtility.SetDirty(material);
+                }
+                UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            }
+            Undo.CollapseUndoOperations(group);
         }
         public static bool Draw(GameObject avatar, bool fallback)
         {
@@ -79,7 +101,7 @@ namespace lilMCR.PCSS
             bool next = EditorGUILayout.Toggle(label, value);
             bool changed = EditorGUI.EndChangeCheck();
             EditorGUI.showMixedValue = false;
-            if(changed) Set(materials, next);
+            if(changed) SetForAvatar(avatar, next);
             return next;
         }
     }

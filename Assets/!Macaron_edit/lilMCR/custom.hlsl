@@ -89,8 +89,13 @@
     float _MCR_AdjLightStrength; \
     float _MCR_AdjLightYaw; \
     float _MCR_AdjLightPitch; \
+    float _SrcBlendAlpha; \
+    float _DstBlendAlpha; \
+    float _BlendOpAlpha; \
     float _DstBlendFA; \
     float _BlendOpFA; \
+    float _BlendOpAlphaFA; \
+    float _ColorMask; \
     float _ZTest; \
     float _StencilComp; \
     float _StencilWriteMask; \

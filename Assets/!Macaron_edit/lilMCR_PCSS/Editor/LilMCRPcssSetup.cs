@@ -161,10 +161,12 @@ namespace lilMCR.PCSS
         public static Result Apply(GameObject avatar, bool? selfOnly = null)
         {
             bool sharedSelfOnly = selfOnly ?? LilMCRPcssSharedShadow.Get(avatar);
-            Result res = new Result { Missing = new List<string>(), SharedWith = SharedUsers(avatar) };
+            Result res = new Result { Missing = new List<string>(), SharedWith = new List<string>() };
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("lilMCR PCSS Apply");
             int group = Undo.GetCurrentGroup();
+
+            List<Material> targets = IsolateSharedMaterials(avatar, AvatarMaterials(avatar), "lilMCR PCSS Apply");
 
             Vector3 direction;
             // An existing light keeps its direction (set in Batch Settings); a new one starts from the default direction.
@@ -178,7 +180,7 @@ namespace lilMCR.PCSS
                 SetShadowResolution(avatar, TierShadowResolution(avatarTier));
             Vector4? signature = ProjectionSignature(FindLight(avatar), avatar);
 
-            foreach(Material m in AvatarMaterials(avatar))
+            foreach(Material m in targets)
             {
                 Undo.RecordObject(m, "lilMCR PCSS Apply");
                 if(IsMacaron(m))
@@ -199,37 +201,155 @@ namespace lilMCR.PCSS
                 m.SetFloat(PropReach, reach);
                 SetProjectionSignature(m, signature);
                 m.SetFloat(PropLightId, lightId);
+                if(m.HasProperty(LilMCRPcssSharedShadow.Property)) m.SetFloat(LilMCRPcssSharedShadow.Property, sharedSelfOnly ? 1f : 0f);
                 if(m.HasProperty(PropMaxLevel)) m.SetFloat(PropMaxLevel, MaxLevel);
                 EditorUtility.SetDirty(m);
                 res.Materials++;
             }
 
-            LilMCRPcssSharedShadow.Set(LilMCRPcssSharedShadow.Materials(avatar), sharedSelfOnly);
+            if(targets.Count > 0) UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
             liltoon_MCR.MacaronLightAdjuster.SyncManagedLights(avatar);
             Undo.CollapseUndoOperations(group);
             AssetDatabase.SaveAssets();
             return res;
         }
 
-        // Names of renderers outside the avatar (open scenes) that share one of its Macaron / PCSS materials.
-        private static List<string> SharedUsers(GameObject avatar)
+        // Clones any material still referenced outside avatar (open scenes, unloaded prefabs/variants, animations) into
+        // an avatar-exclusive folder and rebinds avatar's renderers, so neither Apply nor Remove mutates another avatar.
+        internal static List<Material> IsolateSharedMaterials(GameObject avatar, List<Material> materials, string undoName)
         {
-            List<string> names = new List<string>();
-            HashSet<Material> mine = new HashSet<Material>(AvatarMaterials(avatar));
-            if(mine.Count == 0) return names;
-            foreach(Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
+            var resolved = new List<Material>();
+            if(avatar == null || materials == null || materials.Count == 0) return resolved;
+
+            var candidatePaths = new HashSet<string>(StringComparer.Ordinal);
+            foreach(Material m in materials)
             {
-                if(r == null || r.transform.IsChildOf(avatar.transform) || EditorUtility.IsPersistent(r)) continue;
-                foreach(Material m in r.sharedMaterials)
+                if(m == null) continue;
+                string p = AssetDatabase.GetAssetPath(m);
+                if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
+            }
+
+            HashSet<string> externalPaths = candidatePaths.Count > 0
+                ? liltoon_MCR.MacaronCore.FindExternallyReferencedAssets(avatar, candidatePaths)
+                : new HashSet<string>(StringComparer.Ordinal);
+
+            var remap = new Dictionary<Material, Material>();
+            string matFolder = AvatarFolder(avatar) + "/Materials";
+            bool ensuredFolder = false;
+
+            foreach(Material m in materials)
+            {
+                if(m == null) continue;
+                string srcPath = AssetDatabase.GetAssetPath(m);
+                if(string.IsNullOrEmpty(srcPath) || !externalPaths.Contains(srcPath))
                 {
-                    if(m == null || !mine.Contains(m)) continue;
-                    Transform owner = FindAvatarRoot(r.transform);
-                    string name = (owner != null ? owner : r.transform.root).name;
-                    if(!names.Contains(name)) names.Add(name);
-                    break;
+                    resolved.Add(m);
+                    continue;
+                }
+
+                Material clone = CloneMaterialAsset(m);
+                if(clone == null)
+                {
+                    Debug.LogWarning("[lilMCR PCSS] Skipped shared material (failed to isolate copy): " + m.name);
+                    continue;
+                }
+
+                if(!ensuredFolder)
+                {
+                    liltoon_MCR.MacaronCore.EnsureFolder(matFolder);
+                    ensuredFolder = true;
+                }
+                string copyPath = AssetDatabase.GenerateUniqueAssetPath(matFolder + "/" + liltoon_MCR.MacaronCore.SafeFileName(m.name) + ".mat");
+                try { AssetDatabase.CreateAsset(clone, copyPath); }
+                catch(Exception) { }
+                if(string.IsNullOrEmpty(AssetDatabase.GetAssetPath(clone)))
+                {
+                    UnityEngine.Object.DestroyImmediate(clone);
+                    Debug.LogWarning("[lilMCR PCSS] Skipped shared material (failed to save copy): " + m.name);
+                    continue;
+                }
+                PreserveMaterialSourceMetadata(clone, copyPath, m, srcPath);
+                liltoon_MCR.MacaronCore.MarkAssetExclusiveForAvatar(copyPath, avatar);
+                remap[m] = clone;
+                resolved.Add(clone);
+            }
+
+            if(remap.Count > 0)
+            {
+                foreach(Renderer r in AvatarRenderers(avatar))
+                {
+                    Material[] slots = r.sharedMaterials;
+                    bool changed = false;
+                    for(int i = 0; i < slots.Length; i++)
+                    {
+                        Material replacement;
+                        if(slots[i] != null && remap.TryGetValue(slots[i], out replacement))
+                        {
+                            slots[i] = replacement;
+                            changed = true;
+                        }
+                    }
+                    if(changed)
+                    {
+                        Undo.RecordObject(r, undoName);
+                        r.sharedMaterials = slots;
+                        EditorUtility.SetDirty(r);
+                    }
                 }
             }
-            return names;
+            return resolved;
+        }
+
+        private static Material CloneMaterialAsset(Material source)
+        {
+            if(source == null || source.shader == null) return null;
+            Material copy = null;
+            bool orphan = source.isVariant && source.parent == null;
+            if(!orphan)
+            {
+                try { copy = new Material(source); }
+                catch(Exception) { copy = null; }
+                if(copy != null && copy.isVariant) copy.parent = null;
+                if(copy != null && copy.isVariant)
+                {
+                    UnityEngine.Object.DestroyImmediate(copy);
+                    copy = null;
+                }
+            }
+            if(copy == null)
+            {
+                try
+                {
+                    copy = new Material(source.shader);
+                    copy.CopyPropertiesFromMaterial(source);
+                    if(copy.isVariant) copy.parent = null;
+                }
+                catch(Exception) { copy = null; }
+            }
+            if(copy != null && source.renderQueue != source.shader.renderQueue)
+                copy.renderQueue = source.renderQueue;
+            return copy;
+        }
+
+        private static void PreserveMaterialSourceMetadata(Material copy, string copyPath, Material source, string sourcePath)
+        {
+            if(copy == null || string.IsNullOrEmpty(copyPath)) return;
+            var dstImporter = AssetImporter.GetAtPath(copyPath);
+            if(dstImporter == null) return;
+
+            var srcImporter = !string.IsNullOrEmpty(sourcePath) ? AssetImporter.GetAtPath(sourcePath) : null;
+            string data = srcImporter != null ? srcImporter.userData : null;
+            if(string.IsNullOrEmpty(data) || !data.StartsWith(liltoon_MCR.MacaronConverter.SourceTag, StringComparison.Ordinal))
+            {
+                string guid;
+                long localId;
+                if(AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out guid, out localId) && !string.IsNullOrEmpty(guid))
+                    data = liltoon_MCR.MacaronConverter.SourceTag + guid + ":" + localId;
+            }
+            if(string.IsNullOrEmpty(data) || dstImporter.userData == data) return;
+            dstImporter.userData = data;
+            AssetDatabase.SaveAssetIfDirty(copy);
+            dstImporter.SaveAndReimport();
         }
 
         /// <summary>
@@ -243,7 +363,7 @@ namespace lilMCR.PCSS
             int n = Remove(avatar);
             if(deleteFiles)
             {
-                if(!string.IsNullOrEmpty(cookiePath) && cookiePath.StartsWith(AssetFolder + "/", StringComparison.Ordinal) && !CookieInUse(cookiePath))
+                if(!string.IsNullOrEmpty(cookiePath) && cookiePath.StartsWith(AssetFolder + "/", StringComparison.Ordinal) && !CookieInUse(cookiePath, avatar))
                 {
                     string folder = Path.GetDirectoryName(cookiePath).Replace('\\', '/');
                     AssetDatabase.DeleteAsset(cookiePath);
@@ -258,24 +378,16 @@ namespace lilMCR.PCSS
             return n;
         }
 
-        // Another light in the open scenes, or a saved scene / prefab, still references the cookie: keep it.
-        private static bool CookieInUse(string cookiePath)
+        // Another light in the open scenes, or another prefab/variant/scene on disk, still references the cookie: keep it.
+        private static bool CookieInUse(string cookiePath, GameObject avatar)
         {
             foreach(Light l in UnityEngine.Object.FindObjectsOfType<Light>(true))
             {
-                if(l != null && l.cookie != null && AssetDatabase.GetAssetPath(l.cookie) == cookiePath) return true;
+                if(l == null || EditorUtility.IsPersistent(l)) continue;
+                if(avatar != null && l.transform.IsChildOf(avatar.transform)) continue;
+                if(l.cookie != null && AssetDatabase.GetAssetPath(l.cookie) == cookiePath) return true;
             }
-            HashSet<string> open = new HashSet<string>();
-            for(int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
-                open.Add(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).path);
-            foreach(string guid in AssetDatabase.FindAssets("t:Scene t:Prefab", new[] { "Assets" }))
-            {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                if(open.Contains(path)) continue;   // open scenes were checked above (unsaved state)
-                foreach(string dep in AssetDatabase.GetDependencies(path, false))
-                    if(dep == cookiePath) return true;
-            }
-            return false;
+            return liltoon_MCR.MacaronCore.IsAssetReferencedOutsideAvatar(cookiePath, null);
         }
 
         public static int Remove(GameObject avatar)
@@ -284,7 +396,17 @@ namespace lilMCR.PCSS
             Undo.SetCurrentGroupName("lilMCR PCSS Remove");
             int group = Undo.GetCurrentGroup();
             int n = 0;
+
+            var pcssTargets = new List<Material>();
             foreach(Material m in AvatarMaterials(avatar))
+            {
+                if(!IsPcss(m)) continue;
+                if(Shader.Find(LilMCRPcssGenerator.ToSourceName(m.shader.name)) != null)
+                    pcssTargets.Add(m);
+            }
+
+            List<Material> targets = IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Remove");
+            foreach(Material m in targets)
             {
                 if(!IsPcss(m)) continue;
                 Shader s = Shader.Find(LilMCRPcssGenerator.ToSourceName(m.shader.name));
@@ -539,10 +661,16 @@ namespace lilMCR.PCSS
         public static void SetDirection(GameObject avatar, Vector3 direction)
         {
             if(FindLight(avatar) == null) return;
+            var pcssTargets = new List<Material>();
+            foreach(Material m in AvatarMaterials(avatar))
+            {
+                if(IsPcss(m) && m.HasProperty(PropReach)) pcssTargets.Add(m);
+            }
+            List<Material> targets = IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Direction");
             int id;
             float reach = EnsureRig(avatar, direction, true, out id);
             Vector4? signature = ProjectionSignature(FindLight(avatar), avatar);
-            foreach(Material m in AvatarMaterials(avatar))
+            foreach(Material m in targets)
             {
                 if(!IsPcss(m) || !m.HasProperty(PropReach)) continue;
                 Undo.RecordObject(m, "lilMCR PCSS Direction");

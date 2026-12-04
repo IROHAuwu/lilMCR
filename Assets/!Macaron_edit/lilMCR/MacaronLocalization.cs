@@ -219,6 +219,7 @@ namespace liltoon_MCR
             new[] { "修復角色接收 / 共用深度光（保留投影設定）", "Repair receivers / shared depth light (keep settings)", "影の受け取り・共通深度ライトを修復（設定を保持）", "아바타 수신 / 공유 깊이 라이트 복구 (투영 설정 유지)" },
             new[] { "移除世界落影", "Remove world shadow", "ワールド影を削除", "월드 그림자 제거" },
             new[] { "已移除場景物件，產生的資產保留。", "Scene object removed. Generated assets are retained.", "シーン内のオブジェクトを削除しました。生成済みのアセットは保持します。", "씬 오브젝트를 제거했습니다. 생성된 에셋은 남아 있습니다." },
+            new[] { "已移除場景物件，產生的資產保留。有 {0} 個材質仍被其他角色共用，未清除其投影資料。", "Scene object removed. Generated assets are retained. Kept capture data on {0} shared material(s) still used by another avatar.", "シーン内のオブジェクトを削除しました。生成済みのアセットは保持します。他のアバターと共有されている {0} 個のマテリアルの投影データは維持しました。", "씬 오브젝트를 제거했습니다. 생성된 에셋은 남아 있습니다. 다른 아바타와 공유 중인 {0}개 머티리얼의 투영 데이터는 유지했습니다." },
             new[] { "角色尚未建立世界落影，請使用建立 / 更新。", "This avatar has no world shadow yet. Use Create / update.", "このアバターにはワールド影がありません。「作成・更新」を使用してください。", "이 아바타에는 아직 월드 그림자가 없습니다. 생성 / 업데이트를 사용하세요." },
             new[] { "已修復接收設定並統一深度方向光；保留原本的投影方向、品質與顏色。", "Receiver settings and the shared depth light were repaired. Projection direction, quality and color were preserved.", "影の受け取り設定と共通深度ライトを修復しました。投影方向・品質・色は保持しています。", "수신 설정을 복구하고 공유 깊이 라이트를 통일했습니다. 기존 투영 방향, 품질, 색상은 유지됩니다." },
             new[] { "角色材質的陰影方向不一致。請先用角色轉換器統一方向。", "Avatar materials have different shadow directions. Unify them in Avatar Converter first.", "アバターのマテリアル間で影の方向が異なります。先にアバター変換で方向を統一してください。", "아바타 머티리얼의 그림자 방향이 서로 다릅니다. 먼저 아바타 변환기에서 방향을 통일하세요." },

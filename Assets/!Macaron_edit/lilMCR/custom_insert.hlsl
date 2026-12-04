@@ -124,8 +124,11 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 // The mesh is collapsed to one point in the vertex shader, so no pixel is drawn. Draw call, vertex work and the light's
 // shadow map stay. Only done where skipping the draw provably leaves the frame unchanged:
 //   - the light color is exactly 0 (lilToon's ForwardAdd output is then black),
-//   - color blending keeps the target for a black source: destination factor One, BlendOp Add / RevSub / Max
-//     (lilToon's ForwardAdd alpha blending is fixed to "Zero One"),
+//   - color blending keeps the target for a black source on enabled channels (_ColorMask):
+//     RGB (bits 2..14) requires destination factor One and BlendOp Add / RevSub / Max;
+//     Alpha (bit 1) allows _BlendOpAlphaFA Add / RevSub (0 / 2, under lilToon's fixed "Zero One" alpha factors),
+//     or Max (4, which ignores blend factors on D3D11/Vulkan) only when Base Pass (_ZTest LEqual/Always, Stencil Always/Disabled)
+//     already wrote >= srcAlpha monotonically across all fragments (no One Zero overwrite, no Transparent Distance Fade scaling Base alpha below ForwardAdd alpha),
 //   - stencil cannot modify the buffer (Comp Disabled, WriteMask 0, or Pass/Fail/ZFail all Keep),
 //     OR Base already wrote the exact same constant stencil value to every pixel ForwardAdd (ZTest LEqual) can pass
 //     (Comp Always, ZFail Keep, Pass Keep/Zero/Replace, Base ZTest LEqual/Always — preserves World Shadow fast path),
@@ -135,16 +138,41 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 bool Macaron_SkipBlackForwardAdd()
 {
     if(any(_LightColor0.rgb != 0.0)) return false;
-    int dst = (int)round(_DstBlendFA);
-    int op = (int)round(_BlendOpFA);
-    if(dst != 1 || !(op == 0 || op == 2 || op == 4)) return false;
+    int colorMask = (int)round(_ColorMask);
+    if((colorMask & 14) != 0)
+    {
+        int dst = (int)round(_DstBlendFA);
+        int op = (int)round(_BlendOpFA);
+        if(dst != 1 || !(op == 0 || op == 2 || op == 4)) return false;
+    }
+    int zTest = (int)round(_ZTest);
     int comp = (int)round(_StencilComp);
+    if((colorMask & 1) != 0)
+    {
+        int alphaOp = (int)round(_BlendOpAlphaFA);
+        if(alphaOp == 4)
+        {
+            #if defined(LIL_FEATURE_DISTANCE_FADE) && !defined(LIL_LITE) && defined(LIL_RENDER) && LIL_RENDER == 2
+                if(_DistanceFade.z != 0.0 && _DistanceFadeColor.a != 1.0) return false;
+            #endif
+            int baseAlphaOp = (int)round(_BlendOpAlpha);
+            int baseSrcA = (int)round(_SrcBlendAlpha);
+            int baseDstA = (int)round(_DstBlendAlpha);
+            bool baseWroteAlpha = (zTest == 4 || zTest == 8)
+                && (comp == 8 || comp == 0)
+                && (baseAlphaOp == 4 || (baseAlphaOp == 0 && baseSrcA == 1 && (baseDstA == 1 || baseDstA == 10)));
+            if(!baseWroteAlpha) return false;
+        }
+        else if(!(alphaOp == 0 || alphaOp == 2))
+        {
+            return false;
+        }
+    }
     int writeMask = (int)round(_StencilWriteMask);
     int passOp = (int)round(_StencilPass);
     int failOp = (int)round(_StencilFail);
     int zfailOp = (int)round(_StencilZFail);
     if(comp == 0 || writeMask == 0 || (passOp == 0 && failOp == 0 && zfailOp == 0)) return true;
-    int zTest = (int)round(_ZTest);
     if(comp == 8 && zfailOp == 0 && passOp <= 2 && (zTest == 4 || zTest == 8)) return true;
     return false;
 }
@@ -2091,11 +2119,19 @@ float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
 
 static float mcrUzuFade = 0.0;      // fragment stage: 0..1, how much Macaron's occlusion is faded out here
 
+// Lightweight switch of the avatar menu (Light Adjuster, 1 = on). Off turns off every lilMCR rendering feature
+// (occlusion, contact shadow, uzumore and any later feature). The light adjustments (brightness, fixed brightness,
+// light color, temperature, saturation, light direction) are cheap and stay active.
+bool MCR_MenuActive()
+{
+    return _MCR_AdjActive > 0.5;
+}
+
 // Uniform per draw and camera.
 bool MCR_UzuActive()
 {
     if(_MCR_UzuEnable < 0.5 || _MCR_UzuAmount <= 0.0) return false;
-    if(_MCR_AdjActive < 0.5) return false;
+    if(!MCR_MenuActive()) return false;
     if(!Macaron_LocalVisible()) return false;                       // Local Only: another player's client
     if(_MCR_UzuIsLocal > 0.5 && _MCR_UzuSelf < 0.5) return false;   // the wearer's own view (Light Adjuster IsLocal layer)
     if(abs(LIL_MATRIX_P._m33) > 0.5) return false;     // orthographic
@@ -2191,14 +2227,6 @@ void Macaron_UzumoreFS(inout lilFragData fd)
 // Reflection range: lilToon adds reflection, MatCap, rim light and glitter between BEFORE_REFLECTION / BEFORE_MATCAP
 // and BEFORE_EMISSION_1ST. The color before and after that range gives the added light, which Occlusion on
 // Reflections removes inside occluded areas (a crease does not see the environment either).
-
-// Lightweight switch of the avatar menu (Light Adjuster, 1 = on). Off turns off every lilMCR rendering feature
-// (occlusion, contact shadow and any later feature). The light adjustments (brightness, fixed brightness, light color,
-// temperature, saturation, light direction) are cheap and stay active.
-bool MCR_MenuActive()
-{
-    return _MCR_AdjActive > 0.5;
-}
 
 static float3 mcrSpecStart = 0.0;
 static float3 mcrSpecEnd = 0.0;
@@ -2959,8 +2987,7 @@ void Macaron_Apply(inout lilFragData fd)
     float shadowAlbedoTint = saturate(_MCR_ShadowAlbedoTint);
     bool needAlbedoChroma = chromaWeight > 0.0 || shadowAlbedoTint > 0.0 || (useRim && depthRim > 0.0 && _MCR_DepthRimAlbedoTint > 0.0);
     float3 albedoChroma = needAlbedoChroma ? MCR_AlbedoChroma(fd.albedo) : 1.0.xxx;
-    if(chromaWeight > 0.0)
-        tint.rgb = min(tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight), 1.0);
+    tint.rgb = min(chromaWeight > 0.0 ? tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight) : tint.rgb, 1.0);
     if(shadowAlbedoTint > 0.0)
     {
         float shadowDark = saturate((1.0 - dot(shadowTint, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);

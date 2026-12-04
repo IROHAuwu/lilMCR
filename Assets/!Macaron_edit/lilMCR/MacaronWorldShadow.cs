@@ -199,9 +199,12 @@ namespace liltoon_MCR
                             int group = Undo.GetCurrentGroup();
                             var old = avatar.transform.Find(ObjectName);
                             if(old != null) Undo.DestroyObjectImmediate(old.gameObject);
-                            ClearCaptureKeys(avatar);
+                            int skippedShared = ClearCaptureKeys(avatar);
                             Undo.CollapseUndoOperations(group);
-                            status = ML.T("已移除場景物件，產生的資產保留。"); statusType = MessageType.Info;
+                            status = skippedShared > 0
+                                ? ML.F("已移除場景物件，產生的資產保留。有 {0} 個材質仍被其他角色共用，未清除其投影資料。", skippedShared)
+                                : ML.T("已移除場景物件，產生的資產保留。");
+                            statusType = MessageType.Info;
                         }
                     }
                 }
@@ -209,21 +212,43 @@ namespace liltoon_MCR
             EditorGUILayout.EndScrollView();
         }
 
-        // Without the module nothing captures: drop the capture keys so the capture pass turns off again.
-        // The receiver stencil bit stays (harmless, and Create / Update reuses it).
-        static void ClearCaptureKeys(GameObject avatar)
+        // Without the module nothing captures: drop the capture keys on avatar-exclusive materials so their capture pass
+        // turns off again. Shared materials referenced by another avatar / prefab keep their keys untouched.
+        static int ClearCaptureKeys(GameObject avatar)
         {
-            var done = new HashSet<Material>();
-            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
-            foreach(Material m in r.sharedMaterials)
+            var candidates = new List<Material>();
+            var candidatePaths = new HashSet<string>(StringComparer.Ordinal);
+            foreach(Material m in MacaronCore.CollectAvatarMaterials(avatar))
             {
-                if(m == null || !done.Add(m) || !m.HasProperty("_MCR_WorldCapture") || m.GetVector("_MCR_WorldCapture") == Vector4.zero) continue;
+                if(m == null || !m.HasProperty("_MCR_WorldCapture") || m.GetVector("_MCR_WorldCapture") == Vector4.zero) continue;
+                candidates.Add(m);
+                string path = AssetDatabase.GetAssetPath(m);
+                if(!string.IsNullOrEmpty(path)) candidatePaths.Add(path);
+            }
+            if(candidates.Count == 0) return 0;
+
+            HashSet<string> externalPaths = candidatePaths.Count > 0
+                ? MacaronCore.FindExternallyReferencedAssets(avatar, candidatePaths)
+                : new HashSet<string>(StringComparer.Ordinal);
+
+            int cleared = 0;
+            int skippedShared = 0;
+            foreach(Material m in candidates)
+            {
+                string path = AssetDatabase.GetAssetPath(m);
+                if(!string.IsNullOrEmpty(path) && externalPaths.Contains(path))
+                {
+                    skippedShared++;
+                    continue;
+                }
                 Undo.RecordObject(m, "Macaron Remove World Shadow");
                 m.SetVector("_MCR_WorldCapture", Vector4.zero);
+                MacaronCore.SyncCapturePass(m);
                 EditorUtility.SetDirty(m);
+                cleared++;
             }
-            MacaronCore.SyncCapturePasses(avatar);
-            AssetDatabase.SaveAssets();
+            if(cleared > 0) AssetDatabase.SaveAssets();
+            return skippedShared;
         }
 
         public static string RepairExisting(GameObject avatar)

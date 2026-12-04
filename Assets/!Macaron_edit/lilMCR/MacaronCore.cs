@@ -937,7 +937,7 @@ namespace liltoon_MCR
             return count;
         }
 
-        private static List<Material> CollectAvatarMaterials(GameObject avatar)
+        internal static List<Material> CollectAvatarMaterials(GameObject avatar)
         {
             var result = new List<Material>();
             if(avatar == null) return result;
@@ -1996,7 +1996,7 @@ namespace liltoon_MCR
             s_ownershipProtectedPaths.Clear();
         }
 
-        internal static void MarkAssetExclusiveForAvatar(string assetPath, GameObject avatar)
+        public static void MarkAssetExclusiveForAvatar(string assetPath, GameObject avatar)
         {
             if(string.IsNullOrEmpty(assetPath)) return;
             int avatarId = avatar != null ? avatar.GetInstanceID() : 0;
@@ -2277,6 +2277,19 @@ namespace liltoon_MCR
                 string g = AssetDatabase.AssetPathToGUID(cp);
                 if(!string.IsNullOrEmpty(g) && g.Length == 32) addGuidMapping(g, cp);
                 else fallbackNeedles.Add(cp);
+            }
+
+            // Catch unloaded Prefab Variants / Scenes that reference candidates indirectly via selfPrefabPath.
+            if(!string.IsNullOrEmpty(selfPrefabPath))
+            {
+                string selfPrefabGuid = AssetDatabase.AssetPathToGUID(selfPrefabPath);
+                if(!string.IsNullOrEmpty(selfPrefabGuid) && selfPrefabGuid.Length == 32)
+                {
+                    foreach(string dep in AssetDatabase.GetDependencies(selfPrefabPath, true))
+                    {
+                        if(diskQuery.Contains(dep)) addGuidMapping(selfPrefabGuid, dep);
+                    }
+                }
             }
 
             // Propagate references through avatar's own controllers/clips so shared clips used by external prefabs are still caught.
