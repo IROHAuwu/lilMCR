@@ -473,6 +473,9 @@ namespace liltoon_MCR
                 reuse = oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null;
                 string reusePath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : "";
                 if(string.IsNullOrEmpty(reusePath) || !System.IO.Path.GetFileName(reusePath).StartsWith("MacaronLightAdjuster")) reuse = null;
+                // The file name alone does not prove the contents are generated: a controller with any layer or
+                // parameter this tool never writes is the user's own and is kept; this avatar gets a new file.
+                if(reuse != null && !IsGeneratedController(reuse)) reuse = null;
                 // A duplicated avatar still points at the original's controller (including unloaded Prefabs/Scenes): give it its own file instead.
                 if(reuse != null && MacaronCore.IsAssetReferencedOutsideAvatar(reusePath, avatar)) reuse = null;
             }
@@ -963,6 +966,7 @@ namespace liltoon_MCR
             AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
             string ctrlPath = ctrl != null ? AssetDatabase.GetAssetPath(ctrl) : "";
             if(string.IsNullOrEmpty(ctrlPath) || !System.IO.Path.GetFileName(ctrlPath).StartsWith("MacaronLightAdjuster")) return;
+            if(!IsGeneratedController(ctrl)) return;
 
             if(MacaronCore.IsAssetReferencedOutsideAvatar(ctrlPath, avatar))
             {
@@ -1005,6 +1009,30 @@ namespace liltoon_MCR
             AssetDatabase.SaveAssets();
             MacaronCore.MarkAssetExclusiveForAvatar(ctrlPath, avatar);
 #endif
+        }
+
+        // True when every layer and parameter of the controller is one the Light Adjuster writes (BuildController,
+        // AddDepthLightLayer / AddManagedLightLayer, MacaronUzumore.AddIsLocalLayer): its contents can be rebuilt.
+        // Legacy controllers made by earlier versions match too (same names), so they keep their GUID.
+        private static bool IsGeneratedController(AnimatorController controller)
+        {
+            if(controller == null) return false;
+            foreach(AnimatorControllerLayer l in controller.layers)
+            {
+                string n = l != null ? l.name : null;
+                if(string.IsNullOrEmpty(n)) return false;
+                if(n == "Base Layer") continue;   // left by CreateAnimatorControllerAtPath when no menu item is chosen
+                if(!n.StartsWith("Macaron ", StringComparison.Ordinal)) return false;
+                if(l.syncedLayerIndex >= 0 || l.avatarMask != null) return false;
+            }
+            foreach(AnimatorControllerParameter p in controller.parameters)
+            {
+                string n = p != null ? p.name : null;
+                if(string.IsNullOrEmpty(n)) return false;
+                if(n == "IsLocal") continue;
+                if(!n.StartsWith("Macaron/", StringComparison.Ordinal)) return false;
+            }
+            return true;
         }
 
         private static List<UnityEngine.Object> CollectOwnedLayerSubAssets(AnimatorStateMachine sm, string controllerPath)

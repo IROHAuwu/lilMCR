@@ -31,6 +31,10 @@ namespace liltoon_MCR
 
         protected override void Configure()
         {
+            // The settings are read and the component removed first, so Avatar Optimizer never meets an unknown
+            // component ("unknown component" warning, and less optimization around it).
+            InPhase(BuildPhase.Resolving)
+                .Run("lilMCR Param Compressor: read settings", ctx => MacaronParamCompressorPass.TakeSettings(ctx));
             // After Modular Avatar / Avatar Optimizer have finished, so the merged parameters are final.
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("nadena.dev.modular-avatar")
@@ -172,21 +176,55 @@ namespace liltoon_MCR
 
         //------------------------------------------------------------------------------------------
 
-        public static void Execute(BuildContext ctx)
+        // The component's values, kept for the Optimizing pass after the component itself is gone.
+        internal sealed class Settings
         {
-            MacaronParamCompressor[] all = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
-            if(all.Length == 0) return;
-            try
+            public int maxSyncSteps = 8;
+            public bool excludeBools, excludeInts, excludeFloats;
+            public string[] excludedPrefixes, excludedSuffixes;
+
+            public static Settings From(MacaronParamCompressor c)
             {
-                Run(ctx, all[0]);
-            }
-            finally
-            {
-                for(int i = 0; i < all.Length; i++) RemoveSettings(all[i]);
+                if(c == null) return null;
+                return new Settings
+                {
+                    maxSyncSteps = c.maxSyncSteps,
+                    excludeBools = c.excludeBools,
+                    excludeInts = c.excludeInts,
+                    excludeFloats = c.excludeFloats,
+                    excludedPrefixes = c.excludedPrefixes != null ? (string[])c.excludedPrefixes.Clone() : null,
+                    excludedSuffixes = c.excludedSuffixes != null ? (string[])c.excludedSuffixes.Clone() : null,
+                };
             }
         }
 
-        private static void Run(BuildContext ctx, MacaronParamCompressor settings)
+        private sealed class BuildState
+        {
+            public Settings Settings;
+        }
+
+        // Resolving: remember the settings and remove every component.
+        public static void TakeSettings(BuildContext ctx)
+        {
+            MacaronParamCompressor[] all = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
+            if(all.Length == 0) return;
+            BuildState state = ctx.GetState<BuildState>();
+            if(state.Settings == null) state.Settings = Settings.From(all[0]);
+            for(int i = 0; i < all.Length; i++) RemoveSettings(all[i]);
+        }
+
+        public static void Execute(BuildContext ctx)
+        {
+            BuildState state = ctx.GetState<BuildState>();
+            // A component that reached the avatar after Resolving (added by another tool) still counts.
+            MacaronParamCompressor[] late = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
+            if(state.Settings == null && late.Length > 0) state.Settings = Settings.From(late[0]);
+            for(int i = 0; i < late.Length; i++) RemoveSettings(late[i]);
+            if(state.Settings == null) return;
+            Run(ctx, state.Settings);
+        }
+
+        private static void Run(BuildContext ctx, Settings settings)
         {
             VRCAvatarDescriptor descriptor = ctx.AvatarRootObject.GetComponent<VRCAvatarDescriptor>();
             VRCExpressionParameters source = descriptor != null ? descriptor.expressionParameters : null;
@@ -250,7 +288,7 @@ namespace liltoon_MCR
         }
 
         // s may be null (estimate for an avatar without the component: default settings).
-        internal static bool IsExcluded(string name, VRCExpressionParameters.ValueType type, MacaronParamCompressor s)
+        internal static bool IsExcluded(string name, VRCExpressionParameters.ValueType type, Settings s)
         {
             if(name.StartsWith(Root, StringComparison.Ordinal)) return true;
             if(VRChatParams.Contains(name) || VRCFTv4Params.Contains(name)) return true;

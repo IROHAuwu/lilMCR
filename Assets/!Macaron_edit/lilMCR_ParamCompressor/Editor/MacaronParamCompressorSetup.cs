@@ -60,19 +60,51 @@ namespace liltoon_MCR
         private static GameObject LoadOrCreatePrefab()
         {
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
-            if(prefab != null && prefab.GetComponent<MacaronParamCompressor>() != null) return prefab;
+            if(IsCompressorPrefab(prefab)) return prefab;
+
+            // The fixed path is taken by something else (another prefab, or a file that is not a prefab): never overwrite
+            // it. Reuse a compressor prefab saved under a numbered name earlier, or save a new one under a free name.
+            string savePath = PrefabPath;
+            if(prefab != null || System.IO.File.Exists(PrefabPath) || AssetDatabase.IsValidFolder(PrefabPath))
+            {
+                if(AssetDatabase.IsValidFolder(PrefabFolder))
+                {
+                    foreach(string guid in AssetDatabase.FindAssets("t:Prefab " + ObjectName, new[] { PrefabFolder }))
+                    {
+                        string p = AssetDatabase.GUIDToAssetPath(guid);
+                        if(p == PrefabPath || System.IO.Path.GetDirectoryName(p).Replace('\\', '/') != PrefabFolder) continue;
+                        GameObject other = AssetDatabase.LoadAssetAtPath<GameObject>(p);
+                        if(IsCompressorPrefab(other)) return other;
+                    }
+                }
+                savePath = AssetDatabase.GenerateUniqueAssetPath(PrefabPath);
+                Debug.LogWarning("[lilMCR] " + PrefabPath + " is not a Param Compressor prefab; it was left untouched and " + savePath + " is used instead.");
+            }
 
             MacaronCore.EnsureFolder(PrefabFolder);
             var temp = new GameObject(ObjectName);
             try
             {
                 temp.AddComponent<MacaronParamCompressor>();
-                return PrefabUtility.SaveAsPrefabAsset(temp, PrefabPath);
+                return PrefabUtility.SaveAsPrefabAsset(temp, savePath);
             }
             finally
             {
                 Object.DestroyImmediate(temp);
             }
+        }
+
+        // A prefab made by this tool: only the compressor component (and its Transform) on a root without children.
+        private static bool IsCompressorPrefab(GameObject prefab)
+        {
+            if(prefab == null || prefab.transform.childCount != 0) return false;
+            Component[] components = prefab.GetComponents<Component>();
+            if(components.Length != 2) return false;
+            foreach(Component c in components)
+            {
+                if(!(c is Transform) && !(c is MacaronParamCompressor)) return false;
+            }
+            return true;
         }
 
         //------------------------------------------------------------------------------------------

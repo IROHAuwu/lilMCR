@@ -53,11 +53,12 @@ namespace liltoon_MCR
 
             var numbers = new List<VRCExpressionParameters.Parameter>();
             var bools = new List<VRCExpressionParameters.Parameter>();
+            MacaronParamCompressorPass.Settings filter = MacaronParamCompressorPass.Settings.From(settings);
             foreach(KeyValuePair<string, VRCExpressionParameters.ValueType> kv in synced)
             {
                 if(kv.Value == VRCExpressionParameters.ValueType.Bool) r.BoolBits += 1;
                 else r.NumberBits += 8;
-                if(MacaronParamCompressorPass.IsExcluded(kv.Key, kv.Value, settings)) continue;
+                if(MacaronParamCompressorPass.IsExcluded(kv.Key, kv.Value, filter)) continue;
                 var p = new VRCExpressionParameters.Parameter { name = kv.Key, valueType = kv.Value, networkSynced = true };
                 if(kv.Value == VRCExpressionParameters.ValueType.Bool) bools.Add(p);
                 else numbers.Add(p);

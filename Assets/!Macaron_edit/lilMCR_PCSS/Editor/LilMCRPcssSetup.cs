@@ -166,7 +166,9 @@ namespace lilMCR.PCSS
             Undo.SetCurrentGroupName("lilMCR PCSS Apply");
             int group = Undo.GetCurrentGroup();
 
-            List<Material> targets = IsolateSharedMaterials(avatar, AvatarMaterials(avatar), "lilMCR PCSS Apply");
+            // A Material Variant cannot change its shader (Unity 2022): one that needs the PCSS shader gets an ordinary
+            // copy with every inherited value, like the Converter does.
+            List<Material> targets = IsolateSharedMaterials(avatar, AvatarMaterials(avatar), "lilMCR PCSS Apply", m => m.isVariant && IsMacaron(m));
 
             Vector3 direction;
             // An existing light keeps its direction (set in Batch Settings); a new one starts from the default direction.
@@ -188,7 +190,11 @@ namespace lilMCR.PCSS
                     string target = LilMCRPcssGenerator.ToPcssName(m.shader.name);
                     Shader s = Shader.Find(target);
                     if(s == null) { if(!res.Missing.Contains(target)) res.Missing.Add(target); continue; }
-                    SwapShader(m, s);
+                    if(!SwapShader(m, s))
+                    {
+                        Debug.LogWarning("[lilMCR PCSS] Could not switch the shader of " + m.name + " to " + target + "; left as it is.", m);
+                        continue;
+                    }
                     // Initialize only a conversion into PCSS, not an update of an existing PCSS material.
                     // Explicit assignment also clears stale saved values from earlier shader swaps.
                     if(m.HasProperty("_lilMCRPCSS_MinBlur")) m.SetFloat("_lilMCRPCSS_MinBlur", 3f);
@@ -216,7 +222,10 @@ namespace lilMCR.PCSS
 
         // Clones any material still referenced outside avatar (open scenes, unloaded prefabs/variants, animations) into
         // an avatar-exclusive folder and rebinds avatar's renderers, so neither Apply nor Remove mutates another avatar.
-        internal static List<Material> IsolateSharedMaterials(GameObject avatar, List<Material> materials, string undoName)
+        // mustCopy: materials that need an avatar-exclusive ordinary copy even when nothing else uses them (a Material Variant
+        // whose shader has to change). The copies are also bound in the avatar's own animation clips that swap materials,
+        // so an outfit toggle does not put the original back.
+        internal static List<Material> IsolateSharedMaterials(GameObject avatar, List<Material> materials, string undoName, Func<Material, bool> mustCopy = null)
         {
             var resolved = new List<Material>();
             if(avatar == null || materials == null || materials.Count == 0) return resolved;
@@ -241,7 +250,8 @@ namespace lilMCR.PCSS
             {
                 if(m == null) continue;
                 string srcPath = AssetDatabase.GetAssetPath(m);
-                if(string.IsNullOrEmpty(srcPath) || !externalPaths.Contains(srcPath))
+                bool copyNeeded = !string.IsNullOrEmpty(srcPath) && (externalPaths.Contains(srcPath) || (mustCopy != null && mustCopy(m)));
+                if(!copyNeeded)
                 {
                     resolved.Add(m);
                     continue;
@@ -294,10 +304,23 @@ namespace lilMCR.PCSS
                         Undo.RecordObject(r, undoName);
                         r.sharedMaterials = slots;
                         EditorUtility.SetDirty(r);
+                        if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
                     }
                 }
+                RemapAvatarClips(avatar, remap, undoName);
             }
             return resolved;
+        }
+
+        // Material-swap keys in the avatar's own clips follow the copies; a shared or read-only clip is reported.
+        private static void RemapAvatarClips(GameObject avatar, Dictionary<Material, Material> remap, string undoName)
+        {
+            List<string> kept = liltoon_MCR.MacaronCore.RemapAvatarClipMaterials(avatar, remap, undoName);
+            if(kept.Count > 0)
+            {
+                Debug.LogWarning("[lilMCR PCSS] These animation clips are shared with other avatars (or read-only), so they still switch to the original material; "
+                    + "that part shows no lilMCR PCSS shadow while the clip is active. Give this avatar its own copy of the clip to fix it:\n" + string.Join("\n", kept));
+            }
         }
 
         private static Material CloneMaterialAsset(Material source)
@@ -405,14 +428,18 @@ namespace lilMCR.PCSS
                     pcssTargets.Add(m);
             }
 
-            List<Material> targets = IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Remove");
+            List<Material> targets = IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Remove", m => m.isVariant);
             foreach(Material m in targets)
             {
                 if(!IsPcss(m)) continue;
                 Shader s = Shader.Find(LilMCRPcssGenerator.ToSourceName(m.shader.name));
                 if(s == null) continue;
                 Undo.RecordObject(m, "lilMCR PCSS Remove");
-                SwapShader(m, s);
+                if(!SwapShader(m, s))
+                {
+                    Debug.LogWarning("[lilMCR PCSS] Could not switch the shader of " + m.name + " back to " + s.name + "; left as it is.", m);
+                    continue;
+                }
                 EditorUtility.SetDirty(m);
                 n++;
             }
@@ -426,14 +453,20 @@ namespace lilMCR.PCSS
 
         // Shader swap that keeps every value (same property names) and the render queue,
         // and keeps lilMCR local keywords / world capture pass state in sync.
-        private static void SwapShader(Material m, Shader s)
+        // False (nothing changed) when the material refuses the shader, e.g. a Material Variant.
+        private static bool SwapShader(Material m, Shader s)
         {
+            if(m == null || s == null) return false;
+            if(m.shader == s) return true;
+            if(m.isVariant) return false;   // Unity 2022 refuses and logs "Trying to set shader on a Material Variant"
             int queue = m.renderQueue;
             bool custom = queue != m.shader.renderQueue;
             m.shader = s;
+            if(m.shader != s) return false;
             if(custom) m.renderQueue = queue;
             liltoon_MCR.MacaronCore.SyncShaderKeywords(m);
             liltoon_MCR.MacaronCore.SyncCapturePass(m);
+            return true;
         }
 
         private static Transform FindChild(GameObject avatar, string name)

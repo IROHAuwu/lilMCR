@@ -676,6 +676,12 @@ namespace liltoon_MCR
             List<Material> leftAlone = new List<Material>();
             StringBuilder log = new StringBuilder();
 
+            // Reset changes the lilMCR material in place. A material another avatar also uses (open scenes, unloaded
+            // Prefabs/Scenes, animations, Material Variants that inherit from it) gets a copy for this avatar instead,
+            // so the other avatar keeps its settings. Avatar-exclusive materials keep their GUID.
+            HashSet<string> sharedResetPaths = SharedResetMaterials(avatar);
+            var isolatedSources = new List<KeyValuePair<Material, Material>>();
+
             foreach(Entry e in plan)
             {
                 Material output = null;
@@ -696,16 +702,38 @@ namespace liltoon_MCR
                         log.AppendLine(ML.F("轉換  {0} : {1} → {2}", e.Material.name, e.Material.shader.name, e.Target));
                         break;
                     case Job.Reset:
-                        Undo.RecordObject(e.Material, "Macaron Reset");
+                    {
+                        Material target = e.Material;
+                        bool shared = sharedResetPaths.Contains(AssetDatabase.GetAssetPath(e.Material));
+                        if(shared)
+                        {
+                            try { target = IsolateForReset(e.Material, folder); }
+                            catch(Exception ex) { target = null; Debug.LogException(ex, e.Material); }
+                            if(target == null)
+                            {
+                                failed++;
+                                log.AppendLine(ML.F("失敗  {0} : 其他角色也在使用這個材質，但無法為這個角色建立副本，保持原樣。", e.Material.name));
+                                break;
+                            }
+                            MacaronCore.MarkAssetExclusiveForAvatar(AssetDatabase.GetAssetPath(target), avatar);
+                            isolatedSources.Add(new KeyValuePair<Material, Material>(target, e.Material));
+                        }
+                        else
+                        {
+                            Undo.RecordObject(target, "Macaron Reset");
+                        }
                         // Values only: the mask textures stay (as the quality tiers leave them), so running the
                         // Converter again after adding clothes does not throw away the Mask Generator's work.
-                        MacaronCore.ResetToDefaults(e.Material, false);
-                        if(MacaronCore.SyncCapturePass(e.Material)) EditorUtility.SetDirty(e.Material);
-                        if(MacaronCore.SyncShaderKeywords(e.Material)) EditorUtility.SetDirty(e.Material);
-                        output = e.Material;
+                        MacaronCore.ResetToDefaults(target, false);
+                        if(MacaronCore.SyncCapturePass(target)) EditorUtility.SetDirty(target);
+                        if(MacaronCore.SyncShaderKeywords(target)) EditorUtility.SetDirty(target);
+                        output = target;
                         reset++;
-                        log.AppendLine(ML.F("重置  {0}", e.Material.name));
+                        log.AppendLine(shared
+                            ? ML.F("重置  {0} : 其他角色也在使用，已為這個角色建立副本（原材質未變更）", e.Material.name)
+                            : ML.F("重置  {0}", e.Material.name));
                         break;
+                    }
                     case Job.Exclude:
                         left++;
                         leftAlone.Add(e.Material);
@@ -740,6 +768,15 @@ namespace liltoon_MCR
                 if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
             }
 
+            // Outfit toggles and other material swaps in the avatar's own clips follow the Reset copies.
+            if(isolatedSources.Count > 0)
+            {
+                var clipRemap = new Dictionary<Material, Material>();
+                foreach(KeyValuePair<Material, Material> kv in isolatedSources) clipRemap[kv.Value] = kv.Key;
+                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, clipRemap, "Macaron Assign Materials"))
+                    log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
+            }
+
             WarnSharedAxis(result, log);
             // Per-avatar part of the tier: Uzumore per-avatar values (Reach / Layer Offset) and lilMCR PCSS light
             // resolution (when that add-on and its light exist).
@@ -764,6 +801,7 @@ namespace liltoon_MCR
                 Material output;
                 if(e.Action == Job.Convert && result.TryGetValue(e.Material, out output)) RecordSource(output, e.Material);
             }
+            foreach(KeyValuePair<Material, Material> kv in isolatedSources) RecordIsolatedSource(kv.Key, kv.Value);
             sourceCache.Clear();
 
             Debug.Log("[Macaron] " + avatar.name + "\n" + log);
@@ -776,6 +814,51 @@ namespace liltoon_MCR
                             (string.IsNullOrEmpty(uzumoreMessage) ? string.Empty : "\n" + uzumoreMessage) +
                             "\n" + ML.T("詳細內容已輸出到 Console。");
             planDirty = true;
+        }
+
+        // lilMCR materials the Reset step would change that are also referenced outside the avatar.
+        private HashSet<string> SharedResetMaterials(GameObject owner)
+        {
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach(Entry e in plan)
+            {
+                if(e.Action != Job.Reset || e.Material == null) continue;
+                string p = AssetDatabase.GetAssetPath(e.Material);
+                if(!string.IsNullOrEmpty(p)) paths.Add(p);
+            }
+            if(paths.Count == 0) return paths;
+            return MacaronCore.FindExternallyReferencedAssets(owner, paths);
+        }
+
+        // An ordinary (not variant) copy of a shared lilMCR material in the avatar's converted folder, with every value
+        // the original shows (inherited ones included) and its render queue. Null when it cannot be copied.
+        private static Material IsolateForReset(Material source, string folder)
+        {
+            if(source == null || source.shader == null) return null;
+            bool keepQueue = source.renderQueue != source.shader.renderQueue;
+            int queue = source.renderQueue;
+            Material copy = Duplicate(source, source.shader);
+            if(copy == null) return null;
+            copy.name = source.name.Replace(" (Instance)", string.Empty).TrimEnd();
+            copy.renderQueue = keepQueue ? queue : -1;
+            return Save(copy, folder);
+        }
+
+        // The copy's Restore source: the original's own recorded source when it has one (so Restore still returns to the
+        // lilToon material), otherwise the shared original itself (FindOriginal follows it further when it can).
+        private static void RecordIsolatedSource(Material copy, Material original)
+        {
+            string originalPath = AssetDatabase.GetAssetPath(original);
+            AssetImporter srcImporter = string.IsNullOrEmpty(originalPath) ? null : AssetImporter.GetAtPath(originalPath);
+            string data = srcImporter != null ? srcImporter.userData : null;
+            if(string.IsNullOrEmpty(data) || !data.StartsWith(SourceTag, StringComparison.Ordinal))
+            {
+                string guid;
+                long localId;
+                if(!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(original, out guid, out localId)) return;
+                data = SourceTag + guid + ":" + localId;
+            }
+            WriteSourceData(copy, data);
         }
 
         // Used for both new conversions and re-converting/resetting existing lilMCR materials.
@@ -881,11 +964,14 @@ namespace liltoon_MCR
             string guid;
             long localId;
             if(!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out guid, out localId)) return;   // not an asset
+            WriteSourceData(converted, SourceTag + guid + ":" + localId);
+        }
+
+        private static void WriteSourceData(Material converted, string data)
+        {
             string path = AssetDatabase.GetAssetPath(converted);
             AssetImporter importer = string.IsNullOrEmpty(path) ? null : AssetImporter.GetAtPath(path);
-            if(importer == null) return;
-            string data = SourceTag + guid + ":" + localId;
-            if(importer.userData == data) return;
+            if(importer == null || importer.userData == data) return;
             importer.userData = data;
             // Called after AssetDatabase.SaveAssets(), when the material is no longer edited. A reimport writes the .meta
             // and keeps the asset database in step with the file (writing only the .meta can leave an older timestamp

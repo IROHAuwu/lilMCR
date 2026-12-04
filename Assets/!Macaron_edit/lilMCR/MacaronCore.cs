@@ -1994,6 +1994,119 @@ namespace liltoon_MCR
             s_ownershipCacheExpiresAt = 0.0;
             s_ownershipDiskCache.Clear();
             s_ownershipProtectedPaths.Clear();
+            s_variantChildren = null;
+        }
+
+        // Material Variant tree of the project: parent .mat path -> child variant .mat paths (direct children only).
+        // Built from the "m_Parent:" line of each .mat (text) or its direct dependencies (binary), cached until an
+        // asset import/move/delete invalidates the ownership cache, or for VariantMapTtlSeconds at most.
+        private const double VariantMapTtlSeconds = 30.0;
+        private static Dictionary<string, List<string>> s_variantChildren;
+        private static double s_variantChildrenExpiresAt;
+
+        private static Dictionary<string, List<string>> MaterialVariantChildren()
+        {
+            double now = EditorApplication.timeSinceStartup;
+            if(s_variantChildren != null && now < s_variantChildrenExpiresAt) return s_variantChildren;
+
+            var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            string[] guids = AssetDatabase.FindAssets("t:Material", new[] { "Assets" });
+            var matPaths = new List<string>(guids.Length);
+            for(int i = 0; i < guids.Length; i++)
+            {
+                string p = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if(!string.IsNullOrEmpty(p) && p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) matPaths.Add(p);
+            }
+
+            // child path -> parent GUID (text files, read in parallel); binary files resolved on the main thread.
+            var parentGuidOf = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+            var binary = new ConcurrentBag<string>();
+            // Only the head of each file is read: Unity writes m_Parent right after m_Name / m_Shader of the material, so a
+            // project with thousands of materials is not read in full every time (files without it are not variants).
+            Parallel.ForEach(matPaths, () => new byte[4096], (p, loopState, buf) =>
+            {
+                try
+                {
+                    int read;
+                    using(var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096))
+                        read = fs.Read(buf, 0, buf.Length);
+                    string text = Encoding.UTF8.GetString(buf, 0, Math.Max(read, 0));
+                    if(!text.StartsWith("%YAML", StringComparison.Ordinal)) { binary.Add(p); return buf; }
+                    int at = text.IndexOf("m_Parent: {fileID: ", StringComparison.Ordinal);
+                    if(at < 0) return buf;
+                    int g = text.IndexOf("guid: ", at, Math.Min(96, text.Length - at), StringComparison.Ordinal);
+                    if(g < 0 || g + 6 + 32 > text.Length) return buf;   // "m_Parent: {fileID: 0}" = not a variant
+                    string guid = text.Substring(g + 6, 32);
+                    parentGuidOf[p] = guid;
+                }
+                catch(Exception) { binary.Add(p); }
+                return buf;
+            }, _ => { });
+
+            foreach(var kv in parentGuidOf)
+            {
+                string parentPath = AssetDatabase.GUIDToAssetPath(kv.Value);
+                if(string.IsNullOrEmpty(parentPath)) continue;
+                AddVariantEdge(map, parentPath, kv.Key);
+            }
+            foreach(string p in binary)
+            {
+                foreach(string dep in AssetDatabase.GetDependencies(p, false))
+                {
+                    if(dep != p && dep.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) AddVariantEdge(map, dep, p);
+                }
+            }
+
+            s_variantChildren = map;
+            s_variantChildrenExpiresAt = now + VariantMapTtlSeconds;
+            return map;
+        }
+
+        private static void AddVariantEdge(Dictionary<string, List<string>> map, string parentPath, string childPath)
+        {
+            List<string> list;
+            if(!map.TryGetValue(parentPath, out list))
+            {
+                list = new List<string>(1);
+                map.Add(parentPath, list);
+            }
+            if(!list.Contains(childPath)) list.Add(childPath);
+        }
+
+        // Every Material Variant that inherits (directly or through other variants) from a candidate material, mapped
+        // to the candidates it inherits from. A change to a candidate shows up in all of them, so a reference to any of
+        // them outside the avatar counts as a reference to the candidate. Null when no candidate is a .mat.
+        private static Dictionary<string, List<string>> CollectVariantDescendants(HashSet<string> candidates)
+        {
+            bool anyMaterial = false;
+            foreach(string cp in candidates)
+            {
+                if(cp.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) { anyMaterial = true; break; }
+            }
+            if(!anyMaterial) return null;
+
+            Dictionary<string, List<string>> children = MaterialVariantChildren();
+            if(children.Count == 0) return null;
+            var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach(string cp in candidates)
+            {
+                if(!cp.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)) continue;
+                var visited = new HashSet<string>(StringComparer.Ordinal) { cp };
+                var queue = new Queue<string>();
+                queue.Enqueue(cp);
+                while(queue.Count > 0)
+                {
+                    List<string> kids;
+                    if(!children.TryGetValue(queue.Dequeue(), out kids)) continue;
+                    foreach(string kid in kids)
+                    {
+                        if(!visited.Add(kid)) continue;   // also guards against a broken parent cycle
+                        queue.Enqueue(kid);
+                        AddVariantEdge(result, kid, cp);
+                    }
+                }
+            }
+            return result.Count > 0 ? result : null;
         }
 
         public static void MarkAssetExclusiveForAvatar(string assetPath, GameObject avatar)
@@ -2059,6 +2172,19 @@ namespace liltoon_MCR
 
             Type mergeType = FindReflectionType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator", "ModularAvatarMergeAnimator");
 
+            // Material Variants inheriting from a candidate: a reference to one of them is a reference to the candidate.
+            Dictionary<string, List<string>> variantOf = CollectVariantDescendants(candidates);
+            Action<string> hit = p =>
+            {
+                if(string.IsNullOrEmpty(p)) return;
+                if(candidates.Contains(p)) external.Add(p);
+                List<string> ancestors;
+                if(variantOf != null && variantOf.TryGetValue(p, out ancestors))
+                {
+                    for(int i = 0; i < ancestors.Count; i++) external.Add(ancestors[i]);
+                }
+            };
+
             // 1. Live objects in open scenes outside avatar (captures unsaved edits in loaded scenes, < 1 ms).
             foreach(Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>(true))
             {
@@ -2067,8 +2193,15 @@ namespace liltoon_MCR
                 foreach(Material m in r.sharedMaterials)
                 {
                     if(m == null) continue;
-                    string mp = AssetDatabase.GetAssetPath(m);
-                    if(!string.IsNullOrEmpty(mp) && candidates.Contains(mp)) external.Add(mp);
+                    hit(AssetDatabase.GetAssetPath(m));
+                    // In-memory parent chain too (covers a variant that is not saved yet, or not a .mat file).
+                    Material parent = m.isVariant ? m.parent : null;
+                    for(int depth = 0; parent != null && depth < 16; depth++)
+                    {
+                        string pp = AssetDatabase.GetAssetPath(parent);
+                        if(!string.IsNullOrEmpty(pp) && candidates.Contains(pp)) external.Add(pp);
+                        parent = parent.isVariant ? parent.parent : null;
+                    }
                 }
             }
 
@@ -2085,13 +2218,10 @@ namespace liltoon_MCR
                 string p = AssetDatabase.GetAssetPath(obj);
                 if(!string.IsNullOrEmpty(p) && checkedExternalAnimAssets.Add(p))
                 {
-                    if(candidates.Contains(p)) external.Add(p);
+                    hit(p);
                     if(!allControllers)
                     {
-                        foreach(string dep in AssetDatabase.GetDependencies(p, false))
-                        {
-                            if(candidates.Contains(dep)) external.Add(dep);
-                        }
+                        foreach(string dep in AssetDatabase.GetDependencies(p, false)) hit(dep);
                     }
                 }
                 if(allControllers)
@@ -2112,11 +2242,8 @@ namespace liltoon_MCR
                         if(clip == null) continue;
                         string cp = AssetDatabase.GetAssetPath(clip);
                         if(string.IsNullOrEmpty(cp) || !checkedExternalAnimAssets.Add(cp)) continue;
-                        if(candidates.Contains(cp)) external.Add(cp);
-                        foreach(string dep in AssetDatabase.GetDependencies(cp, false))
-                        {
-                            if(candidates.Contains(dep)) external.Add(dep);
-                        }
+                        hit(cp);
+                        foreach(string dep in AssetDatabase.GetDependencies(cp, false)) hit(dep);
                     }
                 }
             };
@@ -2216,8 +2343,8 @@ namespace liltoon_MCR
             }
 
             HashSet<string> diskExternal = EditorSettings.serializationMode == SerializationMode.ForceText
-                ? FindDiskExternalReferencesFast(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets)
-                : FindDiskExternalReferencesFallback(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets);
+                ? FindDiskExternalReferencesFast(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets, variantOf)
+                : FindDiskExternalReferencesFallback(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets, variantOf);
 
             double expiresAt = EditorApplication.timeSinceStartup + OwnershipCacheTtlSeconds;
             s_ownershipCacheAvatarId = avatarId;
@@ -2247,7 +2374,8 @@ namespace liltoon_MCR
             HashSet<string> allCandidates,
             string selfPrefabPath,
             HashSet<string> openScenePaths,
-            HashSet<string> selfOwnedAnimAssets)
+            HashSet<string> selfOwnedAnimAssets,
+            Dictionary<string, List<string>> variantOf)
         {
             var foundExternal = new HashSet<string>(StringComparer.Ordinal);
             var guidMap = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -2279,6 +2407,37 @@ namespace liltoon_MCR
                 else fallbackNeedles.Add(cp);
             }
 
+            // A Prefab/Scene/clip that references a Material Variant of a candidate (B -> V -> M) is caught through V's GUID.
+            // The variants themselves are not skipped by the scan below, but .mat files are not scanned (the variant tree
+            // already covers material-to-material references).
+            Func<string, List<string>> diskTargetsOf = path =>
+            {
+                List<string> targets = null;
+                if(diskQuery.Contains(path)) targets = new List<string> { path };
+                List<string> ancestors;
+                if(variantOf != null && variantOf.TryGetValue(path, out ancestors))
+                {
+                    for(int i = 0; i < ancestors.Count; i++)
+                    {
+                        if(!diskQuery.Contains(ancestors[i])) continue;
+                        if(targets == null) targets = new List<string>(1);
+                        if(!targets.Contains(ancestors[i])) targets.Add(ancestors[i]);
+                    }
+                }
+                return targets;
+            };
+            if(variantOf != null)
+            {
+                foreach(var kv in variantOf)
+                {
+                    List<string> targets = diskTargetsOf(kv.Key);
+                    if(targets == null) continue;
+                    string vg = AssetDatabase.AssetPathToGUID(kv.Key);
+                    if(string.IsNullOrEmpty(vg) || vg.Length != 32) continue;
+                    for(int i = 0; i < targets.Count; i++) addGuidMapping(vg, targets[i]);
+                }
+            }
+
             // Catch unloaded Prefab Variants / Scenes that reference candidates indirectly via selfPrefabPath.
             if(!string.IsNullOrEmpty(selfPrefabPath))
             {
@@ -2308,7 +2467,8 @@ namespace liltoon_MCR
                     for(int i = 0; i < deps.Length; i++)
                     {
                         string d = deps[i];
-                        if(diskQuery.Contains(d))
+                        List<string> dTargets = diskTargetsOf(d);
+                        if(dTargets != null)
                         {
                             List<string> mapped;
                             if(!selfToCandidates.TryGetValue(selfPath, out mapped))
@@ -2317,7 +2477,10 @@ namespace liltoon_MCR
                                 selfToCandidates.Add(selfPath, mapped);
                                 bfs.Enqueue(selfPath);
                             }
-                            if(!mapped.Contains(d)) mapped.Add(d);
+                            for(int t = 0; t < dTargets.Count; t++)
+                            {
+                                if(!mapped.Contains(dTargets[t])) mapped.Add(dTargets[t]);
+                            }
                         }
                         if(selfOwnedAnimAssets.Contains(d) && !string.Equals(d, selfPath, StringComparison.Ordinal))
                         {
@@ -2516,16 +2679,13 @@ namespace liltoon_MCR
                         if(foundExternal.Count >= targetCount) break;
                         if(nyFull.Length <= projPrefixLen) continue;
                         string assetPath = nyFull.Substring(projPrefixLen).Replace('\\', '/');
-                        foreach(string dep in AssetDatabase.GetDependencies(assetPath, true))
-                        {
-                            if(diskQuery.Contains(dep)) foundExternal.Add(dep);
-                        }
+                        foreach(string dep in AssetDatabase.GetDependencies(assetPath, true)) AddDiskHit(dep, diskQuery, variantOf, foundExternal);
                     }
                 }
                 return foundExternal;
             }
 
-            return FindDiskExternalReferencesFallback(diskQuery, allCandidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets);
+            return FindDiskExternalReferencesFallback(diskQuery, allCandidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets, variantOf);
         }
 
         private static HashSet<string> FindDiskExternalReferencesFallback(
@@ -2533,7 +2693,8 @@ namespace liltoon_MCR
             HashSet<string> allCandidates,
             string selfPrefabPath,
             HashSet<string> openScenePaths,
-            HashSet<string> selfOwnedAnimAssets)
+            HashSet<string> selfOwnedAnimAssets,
+            Dictionary<string, List<string>> variantOf)
         {
             var external = new HashSet<string>(StringComparer.Ordinal);
 
@@ -2543,10 +2704,7 @@ namespace liltoon_MCR
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if(string.IsNullOrEmpty(path)) continue;
                 if(path == selfPrefabPath || openScenePaths.Contains(path)) continue;
-                foreach(string dep in AssetDatabase.GetDependencies(path, true))
-                {
-                    if(diskQuery.Contains(dep)) external.Add(dep);
-                }
+                foreach(string dep in AssetDatabase.GetDependencies(path, true)) AddDiskHit(dep, diskQuery, variantOf, external);
                 if(external.Count == diskQuery.Count) return external;
             }
 
@@ -2556,14 +2714,129 @@ namespace liltoon_MCR
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if(string.IsNullOrEmpty(path)) continue;
                 if(allCandidates.Contains(path) || selfOwnedAnimAssets.Contains(path)) continue;
-                foreach(string dep in AssetDatabase.GetDependencies(path, true))
-                {
-                    if(diskQuery.Contains(dep)) external.Add(dep);
-                }
+                foreach(string dep in AssetDatabase.GetDependencies(path, true)) AddDiskHit(dep, diskQuery, variantOf, external);
                 if(external.Count == diskQuery.Count) return external;
             }
 
             return external;
+        }
+
+        // dep is a candidate, or a Material Variant inheriting from candidates: record the candidates still queried.
+        private static void AddDiskHit(string dep, HashSet<string> diskQuery, Dictionary<string, List<string>> variantOf, HashSet<string> external)
+        {
+            if(diskQuery.Contains(dep)) external.Add(dep);
+            List<string> ancestors;
+            if(variantOf == null || !variantOf.TryGetValue(dep, out ancestors)) return;
+            for(int i = 0; i < ancestors.Count; i++)
+            {
+                if(diskQuery.Contains(ancestors[i])) external.Add(ancestors[i]);
+            }
+        }
+
+        // Material-swap keys (outfit toggles...) in the avatar's own clips that still point at an isolated original are
+        // rebound to the copy. Only clips nothing outside the avatar uses are edited; a shared or read-only clip is kept
+        // as it is and returned ("name (path)"): it still puts the original material back when it plays.
+        public static List<string> RemapAvatarClipMaterials(GameObject avatar, Dictionary<Material, Material> remap, string undoName)
+        {
+            var kept = new List<string>();
+            if(avatar == null || remap == null || remap.Count == 0) return kept;
+            var affected = new List<AnimationClip>();
+            foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
+            {
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    bool uses = false;
+                    foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                    {
+                        Material km = k.value as Material;
+                        if(km != null && remap.ContainsKey(km)) { uses = true; break; }
+                    }
+                    if(uses) { affected.Add(clip); break; }
+                }
+            }
+            if(affected.Count == 0) return kept;
+
+            var clipPaths = new HashSet<string>(StringComparer.Ordinal);
+            foreach(AnimationClip clip in affected)
+            {
+                string p = AssetDatabase.GetAssetPath(clip);
+                if(!string.IsNullOrEmpty(p)) clipPaths.Add(p);
+            }
+            HashSet<string> sharedClipPaths = clipPaths.Count > 0
+                ? FindExternallyReferencedAssets(avatar, clipPaths)
+                : new HashSet<string>(StringComparer.Ordinal);
+
+            foreach(AnimationClip clip in affected)
+            {
+                string p = AssetDatabase.GetAssetPath(clip);
+                bool editable = !string.IsNullOrEmpty(p) && p.StartsWith("Assets/", StringComparison.Ordinal)
+                    && (p.EndsWith(".anim", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".controller", StringComparison.OrdinalIgnoreCase))
+                    && !sharedClipPaths.Contains(p);
+                if(!editable)
+                {
+                    kept.Add(clip.name + (string.IsNullOrEmpty(p) ? "" : " (" + p + ")"));
+                    continue;
+                }
+                Undo.RecordObject(clip, undoName);
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                    bool changed = false;
+                    for(int i = 0; i < keys.Length; i++)
+                    {
+                        Material km = keys[i].value as Material;
+                        Material replacement;
+                        if(km != null && remap.TryGetValue(km, out replacement))
+                        {
+                            keys[i].value = replacement;
+                            changed = true;
+                        }
+                    }
+                    if(changed) AnimationUtility.SetObjectReferenceCurve(clip, b, keys);
+                }
+                EditorUtility.SetDirty(clip);
+                MarkAssetExclusiveForAvatar(p, avatar);
+            }
+            return kept;
+        }
+
+        /// <summary>Animation clips of the controllers on avatar (Animators, VRC descriptor layers, MA Merge Animator),
+        /// each once. Clips of an AnimatorOverrideController are the overriding ones.</summary>
+        public static List<AnimationClip> CollectAvatarAnimationClips(GameObject avatar)
+        {
+            var result = new List<AnimationClip>();
+            if(avatar == null) return result;
+            var seen = new HashSet<AnimationClip>();
+            Type mergeType = FindReflectionType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator", "ModularAvatarMergeAnimator");
+            Action<UnityEngine.Object> visit = obj =>
+            {
+                var rc = obj as RuntimeAnimatorController;
+                if(rc == null) return;
+                foreach(AnimationClip clip in rc.animationClips)
+                {
+                    if(clip != null && seen.Add(clip)) result.Add(clip);
+                }
+            };
+            foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
+            {
+                if(anim != null && anim.runtimeAnimatorController != null) visit(anim.runtimeAnimatorController);
+            }
+#if VRC_SDK_VRCSDK3
+            foreach(VRCAvatarDescriptor desc in avatar.GetComponentsInChildren<VRCAvatarDescriptor>(true))
+            {
+                if(desc != null) CollectVrcDescriptorControllers(desc, visit);
+            }
+#endif
+            if(mergeType != null)
+            {
+                foreach(Component c in avatar.GetComponentsInChildren(mergeType, true))
+                {
+                    if(c == null) continue;
+                    UnityEngine.Object ctrl = ReadObjectMember(c, "animator");
+                    if(ctrl != null) visit(ctrl);
+                }
+            }
+            return result;
         }
 
         private static void CollectComponentAnimatorPaths(Transform root, Type mergeType, Action<string> onPath)

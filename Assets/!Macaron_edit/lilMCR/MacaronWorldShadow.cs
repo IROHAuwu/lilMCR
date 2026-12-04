@@ -268,7 +268,9 @@ namespace liltoon_MCR
             string result=MacaronWorldShadowReceivers.Apply(avatar,folder);
             MacaronCore.SyncCapturePasses(avatar);
             var capture = module.GetComponentInChildren<Camera>(true);
-            if(capture != null && renderer.sharedMaterial.GetFloat("_CaptureKey") > 0)
+            // A module made before the owner-key capture has no key on its projection material.
+            bool legacyModule = !renderer.sharedMaterial.HasProperty("_CaptureKey") || renderer.sharedMaterial.GetFloat("_CaptureKey") <= 0;
+            if(capture != null && !legacyModule)
             {
                 Undo.RecordObject(capture, "Repair capture layers");
                 capture.renderingPath = RenderingPath.Forward;
@@ -276,7 +278,7 @@ namespace liltoon_MCR
             }
             Undo.RecordObject(renderer.sharedMaterial, "Repair projection queue");
             renderer.sharedMaterial.renderQueue = 2499;
-            result += ML.T(" 舊版模組請執行建立 / 更新，以換成支援遠端顯示的角色識別捕捉與選單。");
+            if(legacyModule) result += ML.T(" 舊版模組請執行建立 / 更新，以換成支援遠端顯示的角色識別捕捉與選單。");
             Undo.CollapseUndoOperations(group); AssetDatabase.SaveAssets();
             return ML.T("已修復接收設定並統一深度方向光；保留原本的投影方向、品質與顏色。")+result;
         }
