@@ -137,10 +137,22 @@ namespace liltoon_MCR
         public const string ShaderRoot = "Macaron";
         public const string ShaderMain = ShaderRoot + "/lilToon";
         public const string PropPrefix = "_MCR_";
-        public const string ConvertedFolder = "Assets/liltoon_MCR_ConvertedMaterials";
+        public const string ConvertedMaterialsDir = "Assets/lilMCR/ConvertedMaterials";
+        public const string LegacyConvertedMaterialsDir = "Assets/liltoon_MCR_ConvertedMaterials";
+        public const string GeneratedDir = "Assets/lilMCR/Generated";
+        public const string LegacyGeneratedDir = "Assets/liltoon_MCR_Generated";
+        public const string ConvertedFolder = ConvertedMaterialsDir;
         public const string ConvertedSuffix = "_MCR";
-        public const string DepthSourceName = "MCR_DepthSource";   // object with the light that makes Unity render the depth texture
+        public const string DepthSourceName = MacaronContainer.LegacyDepthSourceName;   // legacy constant; new code uses MacaronContainer.DepthSourceName
         public const string MenuRoot = "Macaron/";
+
+        /// <summary>True when path lies inside either the current (Assets/lilMCR/ConvertedMaterials) or legacy converted materials directory.</summary>
+        public static bool IsConvertedMaterialsPath(string path)
+        {
+            if(string.IsNullOrEmpty(path)) return false;
+            return path.StartsWith(ConvertedMaterialsDir + "/", StringComparison.Ordinal)
+                || path.StartsWith(LegacyConvertedMaterialsDir + "/", StringComparison.Ordinal);
+        }
 
         public const string PropShadowSpace = "_MCR_ShadowSpace";
         public const string PropShadowDirection = "_MCR_ShadowDirection";
@@ -644,7 +656,7 @@ namespace liltoon_MCR
             }
             result = always == 1 && hasCapture;
             if(always > 1 && warnedAlways.Add(shader.name))
-                Debug.LogWarning("[Macaron] " + shader.name + ": more than one \"Always\" pass; the world capture pass is left enabled.");
+                Debug.LogWarning("[lilMCR] " + shader.name + ": more than one \"Always\" pass; the world capture pass is left enabled.");
 #else
             result = false;
 #endif
@@ -840,10 +852,11 @@ namespace liltoon_MCR
 
         public const string KeywordSkin = "_MCR_SKIN_ON";
         public const string KeywordMasks = "_MCR_MASKS_ON";
+        public const string KeywordNoDepthFx = "_MCR_NO_DEPTH_FX";
 
         // Mask textures gated by _MCR_MASKS_ON (in ForwardBase).
         // _MCR_CasterMask is only sampled in ShadowCaster/Depth/MCR_WORLD_CAPTURE; _MCR_SkinMask is gated by _MCR_SKIN_ON.
-        private static readonly string[] MaskTextureProps =
+        public static readonly string[] MaskTextureProps =
         {
             "_MCR_GlobalMask",
             "_MCR_OccMask",
@@ -851,12 +864,23 @@ namespace liltoon_MCR
             "_MCR_UzuMask",
         };
 
-        /// <summary>True when a heavy transparent/refraction shader enables both _MCR_SKIN_ON and _MCR_MASKS_ON,
-        /// which can exceed DX11's 64-texture-parameter limit.</summary>
+        /// <summary>True when any depth-dependent lilMCR feature (Occlusion, Contact Shadow, Depth Rim) is enabled on m.</summary>
+        public static bool UsesDepthFeatures(Material m)
+        {
+            if(m == null) return false;
+            bool occ = m.HasProperty("_MCR_OccEnable") && m.GetFloat("_MCR_OccEnable") >= 0.5f;
+            bool shd = m.HasProperty("_MCR_ShadowEnable") && m.GetFloat("_MCR_ShadowEnable") >= 0.5f;
+            bool rim = m.HasProperty("_MCR_DepthRimEnable") && m.GetFloat("_MCR_DepthRimEnable") >= 0.5f;
+            return occ || shd || rim;
+        }
+
+        /// <summary>True when a heavy transparent/refraction shader enables both _MCR_SKIN_ON and _MCR_MASKS_ON
+        /// while depth effects are active (when _MCR_NO_DEPTH_FX is active, 4 fragment texture slots are compiled out).</summary>
         public static bool Exceeds64TextureBudget(Material m)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             if(!m.HasProperty("_MCR_SkinEnable") || m.GetFloat("_MCR_SkinEnable") <= 0.5f) return false;
+            if(!UsesDepthFeatures(m)) return false;
             bool hasMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
             {
@@ -877,9 +901,19 @@ namespace liltoon_MCR
         }
 
         /// <summary>Keeps lilMCR's local feature keywords in sync with material properties so unused
-        /// textures are compiled out of heavy passes (staying within the 64-texture-parameter GPU limit).
-        /// Returns true when the material was changed.</summary>
+        /// textures and depth-effect passes are compiled out. Returns true when the material was changed.</summary>
         public static bool SyncShaderKeywords(Material m)
+        {
+            return SyncShaderKeywords(m, false, true);
+        }
+
+        /// <summary>SyncShaderKeywords with optional forceAllowDepthFx (keeps _MCR_NO_DEPTH_FX disabled for animated materials).</summary>
+        public static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx)
+        {
+            return SyncShaderKeywords(m, forceAllowDepthFx, true);
+        }
+
+        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
@@ -904,11 +938,121 @@ namespace liltoon_MCR
                 if(wantMasks) m.EnableKeyword(KeywordMasks); else m.DisableKeyword(KeywordMasks);
                 changed = true;
             }
+            if(syncNoDepthFx)
+            {
+                bool wantNoDepthFx = !forceAllowDepthFx && !UsesDepthFeatures(m);
+                if(m.IsKeywordEnabled(KeywordNoDepthFx) != wantNoDepthFx)
+                {
+                    if(wantNoDepthFx) m.EnableKeyword(KeywordNoDepthFx); else m.DisableKeyword(KeywordNoDepthFx);
+                    changed = true;
+                }
+            }
             return changed;
         }
 
+        /// <summary>True when any non-LightAdjuster animation clip on avatar animates _MCR_OccEnable, _MCR_ShadowEnable, or _MCR_DepthRimEnable.</summary>
+        public static bool HasAnimatedDepthProps(GameObject avatar)
+        {
+            if(avatar == null) return false;
+            string adjusterCtrlPath = AdjusterControllerPath(avatar);
+            foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
+            {
+                if(clip == null) continue;
+                if(!string.IsNullOrEmpty(adjusterCtrlPath) && string.Equals(AssetDatabase.GetAssetPath(clip), adjusterCtrlPath, StringComparison.Ordinal))
+                    continue;
+                EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
+                if(bindings == null) continue;
+                for(int i = 0; i < bindings.Length; i++)
+                {
+                    if(IsAnimatedDepthPropName(bindings[i].propertyName)) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Returns the set of materials on avatar whose depth feature enable switches are animated by any clip
+        /// (falls back conservatively to all avatar materials if a binding path cannot be resolved directly).</summary>
+        public static HashSet<Material> CollectAnimatedDepthMaterials(GameObject avatar)
+        {
+            var result = new HashSet<Material>();
+            if(avatar == null) return result;
+            string adjusterCtrlPath = AdjusterControllerPath(avatar);
+            var animatedPaths = new HashSet<string>(StringComparer.Ordinal);
+            bool unresolvedBinding = false;
+
+            foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
+            {
+                if(clip == null) continue;
+                if(!string.IsNullOrEmpty(adjusterCtrlPath) && string.Equals(AssetDatabase.GetAssetPath(clip), adjusterCtrlPath, StringComparison.Ordinal))
+                    continue;
+                EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
+                if(bindings == null) continue;
+                for(int i = 0; i < bindings.Length; i++)
+                {
+                    if(!IsAnimatedDepthPropName(bindings[i].propertyName)) continue;
+                    string path = bindings[i].path ?? "";
+                    animatedPaths.Add(path);
+                    Transform t = string.IsNullOrEmpty(path) ? avatar.transform : avatar.transform.Find(path);
+                    if(t == null)
+                    {
+                        unresolvedBinding = true;
+                        continue;
+                    }
+                    foreach(Renderer r in t.GetComponents<Renderer>())
+                    {
+                        if(r == null) continue;
+                        foreach(Material m in r.sharedMaterials)
+                            if(m != null) result.Add(m);
+                    }
+                }
+            }
+
+            if(unresolvedBinding)
+            {
+                foreach(Material m in CollectAvatarMaterials(avatar))
+                    if(m != null) result.Add(m);
+                return result;
+            }
+
+            // Include materials swapped onto those same renderer paths by material-swap clips.
+            if(animatedPaths.Count > 0)
+            {
+                foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
+                {
+                    if(clip == null) continue;
+                    foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                    {
+                        if(!animatedPaths.Contains(b.path ?? "")) continue;
+                        foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                        {
+                            Material km = k.value as Material;
+                            if(km != null) result.Add(km);
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
+        private static bool IsAnimatedDepthPropName(string propName)
+        {
+            return string.Equals(propName, "material._MCR_OccEnable", StringComparison.Ordinal)
+                || string.Equals(propName, "material._MCR_ShadowEnable", StringComparison.Ordinal)
+                || string.Equals(propName, "material._MCR_DepthRimEnable", StringComparison.Ordinal);
+        }
+
+        private static string AdjusterControllerPath(GameObject avatar)
+        {
+            Transform adj = MacaronContainer.FindLightAdjuster(avatar);
+            if(adj == null) return null;
+            Type mergeType = MacaronLightAdjuster.MAType("ModularAvatarMergeAnimator");
+            Component merge = mergeType != null ? adj.GetComponent(mergeType) : null;
+            UnityEngine.Object ctrl = merge != null ? MacaronLightAdjuster.GetMember(merge, "animator") as UnityEngine.Object : null;
+            return ctrl != null ? AssetDatabase.GetAssetPath(ctrl) : null;
+        }
+
         /// <summary>SyncShaderKeywords for every lilMCR material under Assets/ and loaded scenes.
-        /// Only marks materials dirty when a keyword actually changes.</summary>
+        /// Keeps _MCR_NO_DEPTH_FX untouched during whole-project background scans so animated materials and Material Variants stay safe.</summary>
         public static int SyncAllProjectMaterialKeywords()
         {
             int count = 0;
@@ -923,7 +1067,7 @@ namespace liltoon_MCR
                 if(!MayBeMacaronMaterialFile(path)) continue;
                 Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
                 if(m == null || !visited.Add(m)) continue;
-                if(SyncShaderKeywords(m))
+                if(SyncShaderKeywords(m, false, false))
                 {
                     EditorUtility.SetDirty(m);
                     count++;
@@ -932,7 +1076,7 @@ namespace liltoon_MCR
             Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
             for(int i = 0; i < renderers.Length; i++)
             {
-                count += SyncMaterialKeywords(renderers[i].sharedMaterials, visited);
+                count += SyncMaterialKeywords(renderers[i].sharedMaterials, visited, null, false);
             }
             return count;
         }
@@ -957,15 +1101,17 @@ namespace liltoon_MCR
         }
 
         /// <summary>SyncShaderKeywords for every lilMCR material an avatar uses: on its renderers and anything it
-        /// references (animator controllers, animation clips with material swaps, Modular Avatar components).</summary>
+        /// references (animator controllers, animation clips with material swaps, Modular Avatar components).
+        /// Disables _MCR_NO_DEPTH_FX on materials whose depth enable switches are animated.</summary>
         public static int SyncAvatarMaterialKeywords(GameObject avatar)
         {
             if(avatar == null) return 0;
             var visited = new HashSet<Material>();
-            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited);
+            HashSet<Material> animatedDepthMats = CollectAnimatedDepthMaterials(avatar);
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true);
         }
 
-        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited)
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx)
         {
             if(mats == null) return 0;
             int count = 0;
@@ -973,7 +1119,8 @@ namespace liltoon_MCR
             {
                 Material m = mats[j];
                 if(m == null || !visited.Add(m)) continue;
-                if(SyncShaderKeywords(m))
+                bool allowDepth = forceAllowDepthFxMats != null && forceAllowDepthFxMats.Contains(m);
+                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx))
                 {
                     EditorUtility.SetDirty(m);
                     count++;
@@ -1512,6 +1659,7 @@ namespace liltoon_MCR
             int applied = tier >= TierLightest && tier <= TierMax ? tier : TierStandard;
             m.SetOverrideTag(TierTag, applied.ToString(System.Globalization.CultureInfo.InvariantCulture));
             m.SetOverrideTag(LegacyTierTag, "");
+            SyncShaderKeywords(m);
         }
 
         // The tier last applied to a material is kept in an override tag, so lilMCR PCSS can follow it when it is set up later.
@@ -3670,7 +3818,7 @@ namespace liltoon_MCR
                 for(int i = 0; i < matPaths.Count; i++)
                 {
                     Material m = AssetDatabase.LoadAssetAtPath<Material>(matPaths[i]);
-                    if(m != null && MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                    if(m != null && MacaronCore.SyncShaderKeywords(m, false, false)) EditorUtility.SetDirty(m);
                 }
             };
         }

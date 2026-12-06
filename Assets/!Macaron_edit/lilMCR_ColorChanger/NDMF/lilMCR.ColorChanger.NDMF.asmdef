@@ -1,0 +1,29 @@
+{
+    "name": "lilMCR.ColorChanger.NDMF",
+    "rootNamespace": "liltoon_MCR.ColorChanger",
+    "references": [
+        "lilMCR.ColorChanger.Runtime",
+        "lilMCR.ColorChanger.Editor",
+        "nadena.dev.ndmf",
+        "nadena.dev.ndmf.runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "LILMCR_NDMF"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        }
+    ],
+    "noEngineReferences": false
+}

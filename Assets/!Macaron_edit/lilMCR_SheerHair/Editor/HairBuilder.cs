@@ -1,0 +1,902 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using liltoon_MCR;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+[assembly: InternalsVisibleTo("lilMCR.SheerHair.NDMF")]
+
+namespace Macaron.Hair
+{
+    /// <summary>Mesh and materials of one renderer, before or after the build.</summary>
+    internal sealed class RendererState
+    {
+        public Mesh mesh;
+        public Material[] materials;
+        public RendererState(Mesh mesh, Material[] materials) { this.mesh = mesh; this.materials = materials; }
+    }
+
+    internal static class HairInput
+    {
+        public static IEnumerable<Renderer> Renderers(MacaronSheerHair s)
+        {
+            var set = new List<Renderer>();
+            if (s.face != null) set.Add(s.face);
+            if (s.hair != null)
+                foreach (var h in s.hair)
+                    if (h != null && h.renderer != null && !set.Contains(h.renderer)) set.Add(h.renderer);
+            return set;
+        }
+
+        public static Dictionary<Renderer, RendererState> FromRenderers(MacaronSheerHair s)
+        {
+            var d = new Dictionary<Renderer, RendererState>();
+            foreach (var r in Renderers(s)) d[r] = new RendererState(HairBuilder.GetMesh(r), r.sharedMaterials);
+            return d;
+        }
+
+        public static void Assign(Renderer r, RendererState state)
+        {
+            if (r is SkinnedMeshRenderer smr) smr.sharedMesh = state.mesh;
+            else { var f = r.GetComponent<MeshFilter>(); if (f) f.sharedMesh = state.mesh; }
+            r.sharedMaterials = state.materials;
+        }
+    }
+
+    /// <summary>Last preview message per component, shown in the inspector.</summary>
+    internal static class HairPreviewStatus
+    {
+        static readonly Dictionary<int, string> messages = new Dictionary<int, string>();
+        public static void Set(MacaronSheerHair s, string message)
+        {
+            if (s == null) return;
+            if (message == null) messages.Remove(s.GetInstanceID()); else messages[s.GetInstanceID()] = message;
+        }
+        public static string Get(MacaronSheerHair s)
+        {
+            return s != null && messages.TryGetValue(s.GetInstanceID(), out var m) ? m : null;
+        }
+    }
+
+    internal sealed class HairBuildResult
+    {
+        public readonly Dictionary<Renderer, RendererState> outputs = new Dictionary<Renderer, RendererState>();
+        public readonly List<Object> created = new List<Object>();
+        public readonly List<string> warnings = new List<string>();
+
+        public void Destroy()
+        {
+            foreach (var o in created) if (o != null && !EditorUtility.IsPersistent(o)) Object.DestroyImmediate(o);
+            created.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Builds the sheer hair and the fake shadow. Pure function of the settings and the input meshes /
+    /// materials: the NDMF build pass and the NDMF preview both call it.
+    ///
+    /// Stencil bits: M marker (8), S sheer area (16), F shadow receiver (64), D already shaded (32),
+    /// 1 / 2 sheer level; bit 128 (lilMCR World Shadow) is kept as the materials wrote it.
+    ///
+    /// Draw order (render queue, Qf = latest face queue involved, Qh = latest hair queue):
+    ///   face                     receivers write M|F and clear S|D            (queue unchanged)
+    ///   Qf+1  eye / brow mask    writes M|S|level                             (sheer only)
+    ///   fake shadow              where M|F is set and D is not: multiply, flip D
+    ///   hair                     skips M|S                                    (queue unchanged when possible)
+    ///   translucent hair         over M|S|level, blended, flip S
+    /// The shadow sits just before the hair when the hair already draws after the face, so the hair covers it
+    /// with its real alpha. When hair and face share a queue, opaque / cutout hair keeps its queue: it clears F
+    /// where it is drawn and the shadow is drawn after it. Only translucent hair in the face's queue is moved.
+    /// </summary>
+    internal static class HairBuilder
+    {
+        public const int BitMarker = 8, BitSee = 16, BitShaded = 32, BitFace = 64, BitWorldShadow = 128, LevelMask = 3;
+        public const string MaskShaderName = "Hidden/Macaron/HairMask";
+        public const string ShadowShaderName = "Hidden/Macaron/HairFakeShadow";
+        public const string DepthShaderName = "Hidden/Macaron/HairDepth";
+        const int ForwardChannel = 7;
+
+
+        public static bool IsLilToonMaterial(Material m)
+        {
+            return m != null && m.shader != null && m.HasProperty("_lilToonVersion") && m.HasProperty("_StencilRef");
+        }
+
+        public static bool IsFakeShadowMaterial(Material m)
+        {
+            return m != null && m.shader != null && m.shader.name.IndexOf("FakeShadow", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static Mesh GetMesh(Renderer r)
+        {
+            if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
+            if (r is MeshRenderer) { var f = r.GetComponent<MeshFilter>(); return f ? f.sharedMesh : null; }
+            return null;
+        }
+
+        public static Transform FindAvatarRoot(Transform t)
+        {
+            Transform found = null;
+            for (var p = t; p != null; p = p.parent)
+                foreach (var c in p.GetComponents<Component>())
+                    if (c != null && c.GetType().Name == "VRCAvatarDescriptor") found = p;
+            if (found) return found;
+            var animator = t.GetComponentInParent<Animator>();
+            return animator ? animator.transform : t.root;
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Build
+
+        /// <param name="input">Current state of every renderer the settings reference (keys are the settings' renderers).</param>
+        public static HairBuildResult Build(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input)
+        {
+            var result = new HairBuildResult();
+            works.Clear();
+            try { BuildInto(s, input, result); }
+            catch { result.Destroy(); throw; }
+            finally { works.Clear(); }
+            return result;
+        }
+
+        sealed class Work
+        {
+            public Renderer renderer;
+            public Mesh mesh;                       // writable copy
+            public List<Material> materials;        // one per sub mesh
+            public int originalSubMeshes;
+        }
+
+        static void BuildInto(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input, HairBuildResult result)
+        {
+            if (s.face == null || !input.ContainsKey(s.face)) throw new InvalidOperationException("請指定臉部 Renderer。");
+            var faceIn = input[s.face];
+            if (faceIn.mesh == null) throw new InvalidOperationException("臉部 Renderer 沒有網格。");
+
+            var hairTargets = (s.hair ?? new List<HairTarget>())
+                .Where(h => h != null && h.renderer != null && h.renderer != s.face && input.ContainsKey(h.renderer) && input[h.renderer].mesh != null)
+                .GroupBy(h => h.renderer).Select(g => g.First()).ToList();
+            if (hairTargets.Count == 0) throw new InvalidOperationException("請至少選擇一個頭髮 Renderer。");
+
+            var faceGeometry = faceIn.mesh;
+            var selection = ValidSelection(s, faceGeometry, result.warnings);
+            bool see = s.sheerBangs && selection.Count > 0;
+            bool shadow = s.castShadow;
+            if (s.sheerBangs && !see) result.warnings.Add("透髮：尚未選取眼睛／眉毛區域，透髮未套用。");
+            if (!see && !shadow) return;
+
+            var faceMats = PadMaterials(faceIn.materials, faceGeometry.subMeshCount);
+            var look = ShadowLook.From(s);
+            var receivers = new List<int>();
+
+            // An avatar's own lilToon FakeShadow expects the hair to overwrite the face's stencil value with whatever
+            // the hair material was set to; the sheer hair rewrites the hair's stencil settings, so that shadow
+            // could show on the hair. It is drawn here instead, with its own color / texture / direction, on the
+            // face materials that write its stencil value.
+            bool adopted = false;
+            if (see && !shadow)
+            {
+                var own = FindFakeShadow(hairTargets.Select(h => input[h.renderer]));
+                if (own != null)
+                {
+                    look = ShadowLook.From(own, s.shadowUseHairAlpha);
+                    for (int i = 0; i < faceGeometry.subMeshCount; i++)
+                        if (WritesStencilFor(faceMats[i], own)) receivers.Add(i);
+                    if (receivers.Count == 0)
+                        for (int i = 0; i < faceGeometry.subMeshCount; i++)
+                            if (s.IsReceiver(i) && faceMats[i] != null) receivers.Add(i);
+                    shadow = adopted = receivers.Count > 0;
+                }
+            }
+
+            // Face receivers (fake shadow)
+            if (shadow && !adopted)
+                for (int i = 0; i < faceGeometry.subMeshCount; i++)
+                    if (s.IsReceiver(i) && faceMats[i] != null) receivers.Add(i);
+            if (shadow && receivers.Count == 0) { result.warnings.Add("假影：沒有勾選接收假影的臉部材質，假影未套用。"); shadow = false; }
+            if (!see && !shadow) return;
+
+            int qFace = 0;
+            foreach (int i in receivers) qFace = Math.Max(qFace, faceMats[i].renderQueue);
+            if (see) foreach (var sel in selection) if (faceMats[sel.subMesh] != null) qFace = Math.Max(qFace, faceMats[sel.subMesh].renderQueue);
+            if (qFace <= 0) qFace = 2000;
+            int qMask = qFace + 1;
+            // The sheer mask has to draw between the face and the hair.
+            int qHairFloor = see ? qMask + 1 : 0;
+
+            // Where the shadow goes. Hair drawn after the shadow covers it with its real alpha, which is the best
+            // look for translucent hair; hair drawn before it clears the receiver mark instead (exact for opaque /
+            // cutout hair). So:
+            //   - the hair already comes after the face (and mask): shadow just before the earliest hair;
+            //   - otherwise, opaque / cutout hair: shadow after the hair, the hair clears the mark;
+            //   - otherwise (translucent hair in the face's queue): the hair is moved after the shadow.
+            var hairSlots = new List<Material>();
+            foreach (var target in hairTargets)
+            {
+                var mats = input[target.renderer].materials ?? Array.Empty<Material>();
+                for (int i = 0; i < mats.Length; i++)
+                    if (target.Has(i) && mats[i] != null && IsLilToonMaterial(mats[i]) && !IsFakeShadowMaterial(mats[i])) hairSlots.Add(mats[i]);
+            }
+            int qHairMinSrc = hairSlots.Count > 0 ? hairSlots.Min(m => Math.Max(m.renderQueue, qHairFloor)) : qFace + 2;
+            bool translucentHair = hairSlots.Any(m => IsSemiTransparent(m));
+            int qShadowEarly = qHairMinSrc - 1;
+            bool shadowBefore = shadow && qShadowEarly > Math.Max(qFace, see ? qMask : 0);
+            bool shadowAfter = shadow && !shadowBefore && !translucentHair;
+            if (shadow && !shadowBefore && !shadowAfter)
+            {
+                qHairFloor = Math.Max(qHairFloor, (see ? qMask : qFace) + 2);
+                qShadowEarly = qHairFloor - 1;
+                shadowBefore = true;
+            }
+            if (qHairFloor > 2500)
+                result.warnings.Add("臉部材質的 Render Queue 太大（" + qFace + "），頭髮需要排到 2500 之後，不會寫入深度貼圖（lilMCR 的 AO／接觸影可能變淡）。");
+
+            var clones = new Dictionary<(Material, string), Material>();
+            Material Cached(Material src, string role, Func<Material, Material> make)
+            {
+                if (!clones.TryGetValue((src, role), out var m))
+                {
+                    m = make(src);
+                    m.name = src.name + " (" + role + ")";
+                    result.created.Add(m);
+                    clones.Add((src, role), m);
+                }
+                return m;
+            }
+
+            // ---- Face
+            var face = Begin(s.face, faceIn, result, shadow, false);
+            foreach (int i in receivers)
+            {
+                var src = face.materials[i];
+                if (!IsLilToonMaterial(src)) { result.warnings.Add("假影：臉部材質 " + src.name + " 不是 lilToon／lilMCR，略過。"); continue; }
+                bool noCS = s.receiverContactShadowOff && !adopted;
+                face.materials[i] = Cached(src, noCS ? "Hair Receiver NoCS" : "Hair Receiver", m => MakeReceiver(m, noCS));
+            }
+            if (see)
+            {
+                AddMask(s, face, selection, receivers, qMask, result);
+                if (s.areaOcclusionOff) SplitArea(face, selection, face.originalSubMeshes, src => Cached(src, "Hair Area", MakeAreaMaterial));
+            }
+
+            // ---- Hair
+            var translucentWork = new List<(Work work, int slot, Material src)>();
+            var shadowWork = new List<(Work work, int slot, Material src)>();
+            int qHairMax = 0;
+            foreach (var target in hairTargets)
+            {
+                var w = Begin(target.renderer, input[target.renderer], result, shadow, true, !adopted);
+                bool any = false;
+                for (int i = 0; i < w.originalSubMeshes; i++)
+                {
+                    if (!target.Has(i)) continue;
+                    var src = w.materials[i];
+                    if (src == null) continue;
+                    if (IsFakeShadowMaterial(src)) continue;
+                    if (!IsLilToonMaterial(src)) { result.warnings.Add("頭髮材質 " + src.name + " 不是 lilToon／lilMCR，略過。"); continue; }
+                    if (w.mesh.GetTopology(i) != MeshTopology.Triangles) continue;
+                    any = true;
+                    int q = Math.Max(src.renderQueue, qHairFloor);
+                    qHairMax = Math.Max(qHairMax, q);
+                    string role = "Hair " + q + (see ? " See" : "") + (shadowAfter ? " Mark" : "");
+                    w.materials[i] = Cached(src, role, m => MakeHair(m, q, see, shadowAfter));
+                    if (shadow) shadowWork.Add((w, i, src));
+                    if (see) translucentWork.Add((w, i, src));
+                }
+                if (!any) result.warnings.Add(target.renderer.name + "：沒有可用的 lilToon 頭髮材質。");
+            }
+
+            // The shadow after every hair draw, then the translucent copies (else a later hair would cover the eyes again).
+            int qAfterHair = Math.Max(Math.Max(qHairMax, qFace), qHairFloor) + 1;
+            int qShadow = shadowBefore ? qShadowEarly : qAfterHair;
+            foreach (var (w, slot, src) in shadowWork)
+                AddSubMesh(w, w.mesh.GetTriangles(slot), Cached(src, "Hair Fake Shadow", m => MakeShadow(look, m, qShadow)));
+            if (see)
+            {
+                // After the face's own overlays too (eye highlights etc.): the hair depth written below would hide them.
+                int qFaceLast = face.materials.Where(m => m != null && m.shader != null && m.shader.name != MaskShaderName).Select(m => m.renderQueue).DefaultIfEmpty(0).Max();
+                int qDepth = Math.Max(Math.Max(qAfterHair, qShadow + 1), qFaceLast + 1);
+                int qT = qDepth + 1;
+                var depthShader = ShaderOrFail(DepthShaderName);
+                foreach (var (w, slot, src) in translucentWork)
+                {
+                    var tris = w.mesh.GetTriangles(slot);
+                    // Nearest hair surface first, so only it is blended over the eyes (see MacaronHairDepth.shader).
+                    AddSubMesh(w, tris, Cached(src, "Hair Sheer Depth", m => MakeDepth(depthShader, m, qDepth)));
+                    foreach (int level in Levels(s))
+                    {
+                        float opacity = LevelOpacity(s, level);
+                        bool occOff = s.areaOcclusionOff;
+                        var mat = Cached(src, "Hair Sheer " + level, m => MakeTranslucent(m, level, opacity, qT, occOff, result.warnings));
+                        if (mat != null) AddSubMesh(w, tris, mat);
+                    }
+                }
+            }
+
+            foreach (var w in works.Values)
+            {
+                w.mesh.UploadMeshData(false);
+                result.outputs[w.renderer] = new RendererState(w.mesh, w.materials.ToArray());
+            }
+            works.Clear();
+        }
+
+        // Works are collected per build call; Build is not re-entrant (editor main thread only).
+        static readonly Dictionary<Renderer, Work> works = new Dictionary<Renderer, Work>();
+
+        static Work Begin(Renderer r, RendererState state, HairBuildResult result, bool dropFakeShadow, bool isHair, bool reportDrop = true)
+        {
+            if (works.TryGetValue(r, out var existing)) return existing;
+            var mesh = Object.Instantiate(state.mesh);
+            mesh.name = state.mesh.name + " (lilMCR Sheer Hair)";
+            result.created.Add(mesh);
+            int sub = mesh.subMeshCount;
+            var mats = (state.materials ?? Array.Empty<Material>()).ToList();
+            var extras = mats.Count > sub ? mats.GetRange(sub, mats.Count - sub) : new List<Material>();
+            if (mats.Count > sub) mats.RemoveRange(sub, mats.Count - sub);
+            while (mats.Count < sub) mats.Add(null);
+            var w = new Work { renderer = r, mesh = mesh, materials = mats, originalSubMeshes = sub };
+            // Materials beyond the sub mesh count draw the last sub mesh again. New sub meshes are added below, so
+            // turn those into explicit sub meshes first. An existing FakeShadow material on the hair is replaced.
+            foreach (var extra in extras)
+            {
+                if (extra == null) continue;
+                if (dropFakeShadow && isHair && IsFakeShadowMaterial(extra)) continue;
+                if (sub > 0) AddSubMesh(w, mesh.GetTriangles(sub - 1), extra);
+            }
+            if (dropFakeShadow && isHair)
+                for (int i = 0; i < sub; i++)
+                    if (IsFakeShadowMaterial(mats[i]))
+                    {
+                        mats[i] = null;
+                        if (reportDrop) result.warnings.Add(r.name + "：原本的 FakeShadow 材質已由本工具的假影取代。");
+                    }
+            works[r] = w;
+            return w;
+        }
+
+        static void AddSubMesh(Work w, int[] triangles, Material material)
+        {
+            var m = w.mesh;
+            int index = m.subMeshCount;
+            m.subMeshCount = index + 1;
+            m.SetTriangles(triangles, index, false);
+            w.materials.Add(material);
+        }
+
+        static List<Material> PadMaterials(Material[] mats, int count)
+        {
+            var list = (mats ?? Array.Empty<Material>()).Take(count).ToList();
+            while (list.Count < count) list.Add(null);
+            return list;
+        }
+
+        static List<FaceSelection> ValidSelection(MacaronSheerHair s, Mesh mesh, List<string> warnings)
+        {
+            var list = new List<FaceSelection>();
+            if (s.selection == null) return list;
+            foreach (var sel in s.selection)
+            {
+                if (sel == null || sel.triangles == null || sel.triangles.Length == 0) continue;
+                if (sel.subMesh < 0 || sel.subMesh >= mesh.subMeshCount || mesh.GetTopology(sel.subMesh) != MeshTopology.Triangles) continue;
+                int count = (int)(mesh.GetIndexCount(sel.subMesh) / 3);
+                if (sel.triangleCount != 0 && sel.triangleCount != count)
+                {
+                    warnings.Add("透髮：臉部網格（子網格 " + sel.subMesh + "）已變更，請重新選取區域。");
+                    continue;
+                }
+                list.Add(sel);
+            }
+            return list;
+        }
+
+        //------------------------------------------------------------------------------------------
+        // lilMCR: the hair is in the camera depth texture over the eyes, so lilMCR's occlusion / contact shadow would
+        // darken the eyes seen through it (and print the dither of transparent hair depth). The selected triangles
+        // move to their own sub mesh whose material copy has lilMCR's effect off (_MCR_Active = 0).
+
+        static void SplitArea(Work face, List<FaceSelection> selection, int originalSubMeshes, Func<Material, Material> areaMaterial)
+        {
+            var mesh = face.mesh;
+            var positions = mesh.vertices;
+            var picks = new Dictionary<int, HashSet<int>>();
+            // The selected triangles.
+            var bounds = new Bounds();
+            bool hasBounds = false;
+            foreach (var sel in selection)
+            {
+                var tris = mesh.GetTriangles(sel.subMesh);
+                int count = tris.Length / 3;
+                var set = new HashSet<int>(sel.triangles.Where(t => t >= 0 && t < count));
+                if (set.Count == 0) continue;
+                picks[sel.subMesh] = set;
+                foreach (int t in set)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        var p = positions[tris[t * 3 + k]];
+                        if (!hasBounds) { bounds = new Bounds(p, Vector3.zero); hasBounds = true; } else bounds.Encapsulate(p);
+                    }
+            }
+            if (!hasBounds) return;
+            // Semi-transparent face materials drawn over the area (eye highlights, lash / eye shading overlays) read the
+            // same depth texture and print the same dots: their triangles over the area get the copy too.
+            bounds.Expand(bounds.size.magnitude * 0.05f);
+            for (int i = 0; i < originalSubMeshes; i++)
+            {
+                if (picks.ContainsKey(i) || mesh.GetTopology(i) != MeshTopology.Triangles) continue;
+                var src = face.materials[i];
+                if (src == null || !src.HasProperty("_MCR_Active") || !IsSemiTransparent(src)) continue;
+                var tris = mesh.GetTriangles(i);
+                var set = new HashSet<int>();
+                for (int t = 0; t < tris.Length / 3; t++)
+                {
+                    var c = (positions[tris[t * 3]] + positions[tris[t * 3 + 1]] + positions[tris[t * 3 + 2]]) / 3f;
+                    if (bounds.Contains(c)) set.Add(t);
+                }
+                if (set.Count > 0) picks[i] = set;
+            }
+            foreach (var pair in picks)
+            {
+                int sub = pair.Key;
+                var picked = pair.Value;
+                var src = face.materials[sub];
+                if (src == null || !src.HasProperty("_MCR_Active")) continue;
+                var tris = mesh.GetTriangles(sub);
+                int count = tris.Length / 3;
+                var mat = areaMaterial(src);
+                if (picked.Count == count) { face.materials[sub] = mat; continue; }
+                var keep = new List<int>((count - picked.Count) * 3);
+                var moved = new List<int>(picked.Count * 3);
+                for (int t = 0; t < count; t++)
+                {
+                    var list = picked.Contains(t) ? moved : keep;
+                    list.Add(tris[t * 3]); list.Add(tris[t * 3 + 1]); list.Add(tris[t * 3 + 2]);
+                }
+                mesh.SetTriangles(keep, sub, false);
+                AddSubMesh(face, moved.ToArray(), mat);
+            }
+        }
+
+        static bool IsSemiTransparent(Material m)
+        {
+            return m.renderQueue > 2450 || m.shader.name.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static Material CloneStandalone(Material src, Shader overrideShader = null)
+        {
+            var m = overrideShader != null ? new Material(overrideShader) : new Material(src);
+            if (m.isVariant) m.parent = null;
+            if (overrideShader != null)
+            {
+                m.CopyPropertiesFromMaterial(src);
+                m.shaderKeywords = src.shaderKeywords;
+                m.renderQueue = src.renderQueue;
+                m.enableInstancing = src.enableInstancing;
+                m.doubleSidedGI = src.doubleSidedGI;
+            }
+            return m;
+        }
+
+        static void DisableDepthFxAndSync(Material m, bool clearMasks = false)
+        {
+            if (m.HasProperty("_MCR_Active")) m.SetFloat("_MCR_Active", 0f);
+            if (m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
+            if (m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+            if (m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
+            if (clearMasks)
+            {
+                // _MCR_Active == 0 disables occlusion, contact shadow, depth rim, and uzumore:
+                // clear unused general mask refs so SyncShaderKeywords disables _MCR_MASKS_ON (64-texture budget).
+                foreach (var prop in MacaronCore.MaskTextureProps)
+                    if (m.HasProperty(prop)) m.SetTexture(prop, null);
+            }
+            if (MacaronCore.IsMacaronMaterial(m))
+                MacaronCore.SyncShaderKeywords(m);
+            else if (m.HasProperty("_MCR_Active"))
+            {
+                m.EnableKeyword("_MCR_NO_DEPTH_FX");
+                if (clearMasks) m.DisableKeyword("_MCR_MASKS_ON");
+            }
+        }
+
+        static Material MakeAreaMaterial(Material src)
+        {
+            var m = CloneStandalone(src);
+            DisableDepthFxAndSync(m, true);
+            if (MacaronCore.IsMacaronMaterial(m)) MacaronCore.SyncCapturePass(m);
+            return m;
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Mask (eye / brow area)
+
+        static void AddMask(MacaronSheerHair s, Work face, List<FaceSelection> selection, List<int> receivers, int queue, HairBuildResult result)
+        {
+            var mesh = face.mesh;
+            var onReceivers = new List<int>();
+            var elsewhere = new List<int>();
+            var used = new HashSet<int>();
+            int cull = 2;
+            foreach (var sel in selection)
+            {
+                var tris = mesh.GetTriangles(sel.subMesh);
+                int count = tris.Length / 3;
+                var target = receivers.Contains(sel.subMesh) ? onReceivers : elsewhere;
+                foreach (int t in sel.triangles)
+                {
+                    if (t < 0 || t >= count) continue;
+                    for (int k = 0; k < 3; k++) { target.Add(tris[t * 3 + k]); used.Add(tris[t * 3 + k]); }
+                }
+                var src = face.materials[sel.subMesh];
+                if (src != null && src.HasProperty("_Cull") && src.GetInt("_Cull") == 0) cull = 0;
+            }
+            if (used.Count == 0) return;
+
+            if (s.angleFade) WriteForward(s, mesh, used, result);
+
+            var shader = ShaderOrFail(MaskShaderName);
+            // On receivers the face already wrote M|F: add S + level. Elsewhere (eye materials) also clear F, so a
+            // stale bit from whatever was drawn there before cannot let the fake shadow onto the eyes.
+            foreach (int level in Levels(s))
+            {
+                if (onReceivers.Count > 0) AddSubMesh(face, onReceivers.ToArray(), MakeMask(s, shader, level, BitMarker | BitSee | LevelMask, cull, queue, result));
+                if (elsewhere.Count > 0) AddSubMesh(face, elsewhere.ToArray(), MakeMask(s, shader, level, BitMarker | BitSee | LevelMask | BitFace, cull, queue, result));
+            }
+        }
+
+        /// <summary>Sheer levels: 1..3 with the side fade (3 = front), only 3 without.</summary>
+        public static int[] Levels(MacaronSheerHair s) { return s.angleFade ? new[] { 1, 2, 3 } : new[] { 3 }; }
+
+        static float LevelOpacity(MacaronSheerHair s, int level)
+        {
+            return Mathf.Lerp(1f, Mathf.Clamp01(s.hairOpacity), level / 3f);
+        }
+
+        static Material MakeMask(MacaronSheerHair s, Shader shader, int level, int writeMask, int cull, int queue, HairBuildResult result)
+        {
+            var m = new Material(shader) { name = "lilMCR Sheer Hair Mask " + level, renderQueue = queue };
+            m.SetInt("_MHRef", BitMarker | BitSee | level);
+            m.SetFloat("_MHLevel", level);
+            m.SetInt("_MHWrite", writeMask);
+            m.SetInt("_MHCull", cull);
+            float a = Mathf.Clamp(s.fadeStart, 0f, 89f), b = Mathf.Clamp(Mathf.Max(s.fadeEnd, a + 1f), 1f, 90f);
+            m.SetVector("_MHFade", new Vector4(s.angleFade ? 1f : 0f, Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Cos(b * Mathf.Deg2Rad), 0f));
+            result.created.Add(m);
+            return m;
+        }
+
+        // TEXCOORD7.xyz = the avatar's forward direction in each selected vertex's tangent frame. The mask shader
+        // rebuilds it from the skinned normal / tangent, so the fade follows the head.
+        static void WriteForward(MacaronSheerHair s, Mesh mesh, HashSet<int> vertices, HairBuildResult result)
+        {
+            var root = FindAvatarRoot(s.transform);
+            var forward = s.face.transform.InverseTransformDirection(root.forward).normalized;
+            if (forward.sqrMagnitude < 0.5f) forward = Vector3.forward;
+            if (!mesh.HasVertexAttribute(VertexAttribute.Normal)) mesh.RecalculateNormals();
+            if (!mesh.HasVertexAttribute(VertexAttribute.Tangent)) mesh.RecalculateTangents();
+            var normals = mesh.normals;
+            var tangents = mesh.tangents;
+            var data = new List<Vector4>();
+            if (mesh.HasVertexAttribute(VertexAttribute.TexCoord7))
+            {
+                mesh.GetUVs(ForwardChannel, data);
+                result.warnings.Add("臉部網格的 UV8 原本有資料，選取區域的頂點已被側面淡出使用。");
+            }
+            if (data.Count != mesh.vertexCount) { data.Clear(); data.AddRange(new Vector4[mesh.vertexCount]); }
+            foreach (int v in vertices)
+            {
+                var n = normals[v].normalized;
+                var t4 = tangents[v];
+                var t = new Vector3(t4.x, t4.y, t4.z);
+                t = (t - n * Vector3.Dot(n, t)).normalized;
+                if (t.sqrMagnitude < 0.5f) { data[v] = new Vector4(0, 0, 0, 0); continue; }
+                var b = Vector3.Cross(n, t) * (t4.w < 0 ? -1f : 1f);
+                data[v] = new Vector4(Vector3.Dot(forward, t), Vector3.Dot(forward, b), Vector3.Dot(forward, n), 1f);
+            }
+            mesh.SetUVs(ForwardChannel, data);
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Materials
+
+        static Shader ShaderOrFail(string name)
+        {
+            var shader = Shader.Find(name);
+            if (shader == null) throw new InvalidOperationException("找不到 Shader「" + name + "」。請確認 lilMCR_SheerHair 已完整匯入。");
+            return shader;
+        }
+
+        static bool WritesWorldShadow(Material m, string g)
+        {
+            return m.HasProperty(g + "Ref") && m.HasProperty(g + "Comp") && m.HasProperty(g + "Pass") && m.HasProperty(g + "WriteMask")
+                && m.GetInt(g + "Comp") == (int)CompareFunction.Always && m.GetInt(g + "Pass") == (int)StencilOp.Replace
+                && (m.GetInt(g + "Ref") & BitWorldShadow) != 0 && (m.GetInt(g + "WriteMask") & BitWorldShadow) != 0;
+        }
+
+        static void SetStencil(Material m, string g, int reference, int read, int write, CompareFunction comp, StencilOp pass)
+        {
+            if (!m.HasProperty(g + "Ref")) return;
+            m.SetInt(g + "Ref", reference);
+            if (m.HasProperty(g + "ReadMask")) m.SetInt(g + "ReadMask", read);
+            if (m.HasProperty(g + "WriteMask")) m.SetInt(g + "WriteMask", write);
+            if (m.HasProperty(g + "Comp")) m.SetInt(g + "Comp", (int)comp);
+            if (m.HasProperty(g + "Pass")) m.SetInt(g + "Pass", (int)pass);
+            if (m.HasProperty(g + "Fail")) m.SetInt(g + "Fail", (int)StencilOp.Keep);
+            if (m.HasProperty(g + "ZFail")) m.SetInt(g + "ZFail", (int)StencilOp.Keep);
+        }
+
+        // Face slots that receive the shadow: always write M|F (and clear S). The World Shadow bit stays.
+        static Material MakeReceiver(Material src, bool contactShadowOff)
+        {
+            var m = CloneStandalone(src);
+            // lilMCR's contact shadow under the bangs doubles the fake shadow: optional off on the receivers.
+            if (contactShadowOff && m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+            int ws = WritesWorldShadow(src, "_Stencil") ? BitWorldShadow : 0;
+            SetStencil(m, "_Stencil", BitMarker | BitFace | ws, 255, BitMarker | BitFace | BitSee | BitShaded | LevelMask | ws, CompareFunction.Always, StencilOp.Replace);
+            if (MacaronCore.IsMacaronMaterial(m))
+            {
+                MacaronCore.SyncShaderKeywords(m);
+                MacaronCore.SyncCapturePass(m);
+            }
+            return m;
+        }
+
+        // Every stencil group a material has (lilToon: _Stencil, _OutlineStencil, and the extra pass groups of some
+        // variants), found from its shader's properties.
+        static IEnumerable<string> StencilGroupsOf(Material m)
+        {
+            var sh = m.shader;
+            int n = sh.GetPropertyCount();
+            for (int i = 0; i < n; i++)
+            {
+                string name = sh.GetPropertyName(i);
+                if (name.EndsWith("StencilRef", StringComparison.Ordinal)) yield return name.Substring(0, name.Length - 3);
+            }
+        }
+
+        // Hair: with the shadow on, every pass clears the receiver bit F where it is drawn (so the shadow drawn
+        // later stays off the hair); with sheer on, it skips the eye mark M|S. World Shadow receivers keep
+        // writing bit 128.
+        static Material MakeHair(Material src, int queue, bool see, bool clearsReceiver)
+        {
+            var m = CloneStandalone(src);
+            m.renderQueue = queue;
+            if (!see && !clearsReceiver) return m;
+            foreach (var g in StencilGroupsOf(m).ToList())
+            {
+                bool ws = WritesWorldShadow(src, g);
+                int write = (clearsReceiver ? BitFace : 0) | (ws ? BitWorldShadow : 0);
+                int reference = (see ? BitMarker | BitSee : 0) | (ws ? BitWorldShadow : 0);
+                SetStencil(m, g, reference, see ? BitMarker | BitSee : 0, write,
+                    see ? CompareFunction.NotEqual : CompareFunction.Always, write != 0 ? StencilOp.Replace : StencilOp.Keep);
+            }
+            return m;
+        }
+
+        /// <summary>Color / texture / direction of a fake shadow: from the component, or from an existing FakeShadow material.</summary>
+        internal sealed class ShadowLook
+        {
+            public Color color;
+            public Texture texture;
+            public Vector2 textureScale = Vector2.one, textureOffset = Vector2.zero;
+            public Vector4 vector;
+            public bool useHairAlpha;
+
+            public static ShadowLook From(MacaronSheerHair s)
+            {
+                return new ShadowLook
+                {
+                    color = s.shadowTint, texture = s.shadowTexture, useHairAlpha = s.shadowUseHairAlpha,
+                    vector = new Vector4(s.shadowDirection.x, s.shadowDirection.y, s.shadowDirection.z, s.shadowOffset),
+                };
+            }
+
+            public static ShadowLook From(Material m, bool useHairAlpha)
+            {
+                var look = new ShadowLook { color = Color.white, useHairAlpha = useHairAlpha, vector = new Vector4(0f, 0f, 1f, 0f) };
+                if (m.HasProperty("_Color")) look.color = m.GetColor("_Color");
+                if (m.HasProperty("_MainTex"))
+                {
+                    look.texture = m.GetTexture("_MainTex");
+                    look.textureScale = m.GetTextureScale("_MainTex");
+                    look.textureOffset = m.GetTextureOffset("_MainTex");
+                }
+                if (m.HasProperty("_FakeShadowVector")) look.vector = m.GetVector("_FakeShadowVector");
+                return look;
+            }
+        }
+
+        /// <summary>The first lilToon FakeShadow material on the hair renderers, if any.</summary>
+        static Material FindFakeShadow(IEnumerable<RendererState> hair)
+        {
+            foreach (var state in hair)
+                if (state.materials != null)
+                    foreach (var m in state.materials)
+                        if (IsFakeShadowMaterial(m) && m.HasProperty("_FakeShadowVector")) return m;
+            return null;
+        }
+
+        /// <summary>True when the face material writes the stencil value the FakeShadow material tests for.</summary>
+        static bool WritesStencilFor(Material face, Material shadow)
+        {
+            if (face == null || shadow == null || !face.HasProperty("_StencilRef") || !shadow.HasProperty("_StencilRef")) return false;
+            if (shadow.GetInt("_StencilComp") != (int)CompareFunction.Equal) return false;
+            int read = shadow.HasProperty("_StencilReadMask") ? shadow.GetInt("_StencilReadMask") : 255;
+            int write = face.HasProperty("_StencilWriteMask") ? face.GetInt("_StencilWriteMask") : 255;
+            return face.GetInt("_StencilComp") == (int)CompareFunction.Always && face.GetInt("_StencilPass") == (int)StencilOp.Replace
+                && (write & read) == read && (face.GetInt("_StencilRef") & read) == (shadow.GetInt("_StencilRef") & read);
+        }
+
+        static float CopyAlphaMask(Material hair, Material target)
+        {
+            float mode = hair.HasProperty("_AlphaMaskMode") ? hair.GetFloat("_AlphaMaskMode") : 0f;
+            if (mode > 0.5f && hair.HasProperty("_AlphaMask"))
+            {
+                var maskTex = hair.GetTexture("_AlphaMask");
+                target.SetTexture("_MHAlphaMask", maskTex != null ? maskTex : Texture2D.whiteTexture);
+                target.SetTextureScale("_MHAlphaMask", hair.GetTextureScale("_AlphaMask"));
+                target.SetTextureOffset("_MHAlphaMask", hair.GetTextureOffset("_AlphaMask"));
+                target.SetFloat("_MHAlphaMaskMode", mode);
+                target.SetFloat("_MHAlphaMaskScale", hair.HasProperty("_AlphaMaskScale") ? hair.GetFloat("_AlphaMaskScale") : 1f);
+                target.SetFloat("_MHAlphaMaskValue", hair.HasProperty("_AlphaMaskValue") ? hair.GetFloat("_AlphaMaskValue") : 0f);
+                return mode;
+            }
+            target.SetFloat("_MHAlphaMaskMode", 0f);
+            return 0f;
+        }
+
+        static Material MakeShadow(ShadowLook s, Material hair, int queue)
+        {
+            var m = new Material(ShaderOrFail(ShadowShaderName)) { renderQueue = queue };
+            m.SetColor("_Color", s.color);
+            m.SetTexture("_MainTex", s.texture);
+            m.SetTextureScale("_MainTex", s.textureScale);
+            m.SetTextureOffset("_MainTex", s.textureOffset);
+            var tex = hair.HasProperty("_MainTex") ? hair.GetTexture("_MainTex") : null;
+            m.SetTexture("_MHAlphaTex", tex);
+            if (hair.HasProperty("_MainTex"))
+            {
+                m.SetTextureScale("_MHAlphaTex", hair.GetTextureScale("_MainTex"));
+                m.SetTextureOffset("_MHAlphaTex", hair.GetTextureOffset("_MainTex"));
+            }
+            m.SetColor("_MHAlphaColor", hair.HasProperty("_Color") ? hair.GetColor("_Color") : Color.white);
+            float alphaMaskMode = CopyAlphaMask(hair, m);
+            bool usesAlpha = !IsOpaqueShader(hair.shader) && (tex != null || alphaMaskMode > 0.5f);
+            float cutoff = hair.HasProperty("_Cutoff") ? hair.GetFloat("_Cutoff") : 0.5f;
+            m.SetFloat("_MHCutoff", IsCutoutShader(hair.shader) ? cutoff : Mathf.Max(cutoff, 0.5f));
+            m.SetFloat("_MHUseAlpha", s.useHairAlpha && usesAlpha ? 1f : 0f);
+            m.SetVector("_FakeShadowVector", s.vector);
+            m.SetInt("_MHCull", (int)UnityEngine.Rendering.CullMode.Back);   // front faces only
+            // Receiver mark present, not yet shaded; the first draw flips D.
+            m.SetInt("_MHRef", BitMarker | BitFace);
+            m.SetInt("_MHRead", BitMarker | BitFace | BitShaded);
+            m.SetInt("_MHWrite", BitShaded);
+            return m;
+        }
+
+        // Depth only, over the eye mark (any level), alpha-tested like the hair so the soft strand edges stay blended.
+        static Material MakeDepth(Shader shader, Material hair, int queue)
+        {
+            var m = new Material(shader) { renderQueue = queue };
+            var tex = hair.HasProperty("_MainTex") ? hair.GetTexture("_MainTex") : null;
+            m.SetTexture("_MainTex", tex);
+            if (hair.HasProperty("_MainTex"))
+            {
+                m.SetTextureScale("_MainTex", hair.GetTextureScale("_MainTex"));
+                m.SetTextureOffset("_MainTex", hair.GetTextureOffset("_MainTex"));
+            }
+            m.SetColor("_Color", hair.HasProperty("_Color") ? hair.GetColor("_Color") : Color.white);
+            float alphaMaskMode = CopyAlphaMask(hair, m);
+            bool usesAlpha = !IsOpaqueShader(hair.shader) && (tex != null || alphaMaskMode > 0.5f);
+            float cutoff = hair.HasProperty("_Cutoff") ? hair.GetFloat("_Cutoff") : 0.5f;
+            m.SetFloat("_MHUseAlpha", usesAlpha ? 1f : 0f);
+            m.SetFloat("_MHCutoff", IsCutoutShader(hair.shader) ? cutoff : Mathf.Max(cutoff, 0.5f));
+            m.SetInt("_MHCull", hair.HasProperty("_Cull") ? hair.GetInt("_Cull") : (int)CullMode.Back);
+            m.SetInt("_MHRef", BitMarker | BitSee);
+            m.SetInt("_MHRead", BitMarker | BitSee);
+            return m;
+        }
+
+        static Material MakeTranslucent(Material src, int level, float opacity, int queue, bool occlusionOff, List<string> warnings)
+        {
+            var shader = TransparentVariant(src.shader);
+            if (shader == null)
+            {
+                warnings.Add("透髮：找不到 " + src.shader.name + " 的透明版本，" + src.name + " 在眼睛前會維持不透明。");
+                shader = src.shader;
+            }
+            var m = CloneStandalone(src, shader);
+            m.renderQueue = queue;
+            if (m.HasProperty("_Color")) { var c = src.GetColor("_Color"); c.a *= opacity; m.SetColor("_Color", c); }
+            if (m.HasProperty("_Cutoff"))
+            {
+                float cut = IsCutoutShader(src.shader) ? src.GetFloat("_Cutoff") * opacity
+                    : IsOpaqueShader(src.shader) ? 0.001f : Mathf.Max(0.001f, src.GetFloat("_Cutoff") * opacity);
+                m.SetFloat("_Cutoff", cut);
+            }
+            if (m.HasProperty("_TransparentMode")) m.SetFloat("_TransparentMode", 2f);
+            m.SetInt("_ZWrite", 0);
+            if (m.HasProperty("_ZTest")) m.SetInt("_ZTest", (int)CompareFunction.LessEqual);
+            if (m.HasProperty("_AlphaToMask")) m.SetInt("_AlphaToMask", 0);
+            SetIf(m, "_SrcBlend", (int)BlendMode.One);
+            SetIf(m, "_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            SetIf(m, "_SrcBlendAlpha", (int)BlendMode.One);
+            SetIf(m, "_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha);
+            SetIf(m, "_BlendOp", (int)BlendOp.Add);
+            SetIf(m, "_BlendOpAlpha", (int)BlendOp.Add);
+            m.SetOverrideTag("RenderType", "Transparent");
+            // Over the eye mark only; Invert clears S, so overlapping layers / back faces blend once.
+            SetStencil(m, "_Stencil", BitMarker | BitSee | level, BitMarker | BitSee | LevelMask, BitSee, CompareFunction.Equal, StencilOp.Invert);
+            // Not in shadow maps, depth texture, World Shadow capture, or PCSS shadow pass: the opaque hair already is.
+            m.SetShaderPassEnabled("ShadowCaster", false);
+            if (m.HasProperty("_MCR_WorldCapture")) m.SetVector("_MCR_WorldCapture", Vector4.zero);
+            if (MacaronCore.IsMacaronMaterial(m))
+            {
+                MacaronCore.SyncShaderKeywords(m);
+                MacaronCore.SyncCapturePass(m);
+            }
+            m.SetShaderPassEnabled("MCR_WORLD_CAPTURE", false);
+            m.SetShaderPassEnabled("LILMCR_PCSS_SHADOW", false);
+            // lilMCR on this layer would read the camera depth texture, where (semi-)transparent hair is stored with
+            // lilMCR's 8x8 ordered dither: its occlusion / contact shadow prints that pattern as dark squares on the
+            // hair over the eyes. The layer is only a tint over the eyes, so lilMCR's depth fx are off on it.
+            if (occlusionOff) DisableDepthFxAndSync(m, true);
+            return m;
+        }
+
+        static void SetIf(Material m, string p, int v) { if (m.HasProperty(p)) m.SetInt(p, v); }
+
+        //------------------------------------------------------------------------------------------
+        // lilToon / lilMCR shader variants
+
+        static string Kind(Shader shader, out string root, out bool lite, out bool tess, out bool outline, out bool lilToonNaming)
+        {
+            string n = shader.name;
+            lilToonNaming = false; root = null;
+            lite = n.Contains("Lite");
+            tess = n.Contains("Tessellation");
+            outline = n.Contains("Outline") && !n.Contains("OutlineOnly");
+            if (n.Contains("Transparent")) return "Transparent";
+            if (n.Contains("Multi") || n.Contains("Fur") || n.Contains("Gem") || n.Contains("Refraction") || n.Contains("Overlay") || n.Contains("OutlineOnly") || n.Contains("FakeShadow")) return "Unsupported";
+            string kind = n.Contains("Cutout") ? "Cutout" : "Opaque";
+            string body = n.StartsWith("Hidden/", StringComparison.Ordinal) ? n.Substring(7) : n;
+            if (body.StartsWith("lilToon", StringComparison.Ordinal)) { lilToonNaming = true; root = "lilToon"; return kind; }
+            string[] suffixes =
+            {
+                "/lilToonLite", "/lilToon", "/Lite/CutoutOutline", "/Lite/OpaqueOutline", "/Lite/Cutout",
+                "/Tessellation/CutoutOutline", "/Tessellation/OpaqueOutline", "/Tessellation/Cutout", "/Tessellation/Opaque",
+                "/CutoutOutline", "/OpaqueOutline", "/Cutout"
+            };
+            foreach (var suffix in suffixes)
+                if (body.EndsWith(suffix, StringComparison.Ordinal)) { root = body.Substring(0, body.Length - suffix.Length); return kind; }
+            return "Unsupported";
+        }
+
+        public static bool IsOpaqueShader(Shader s) { return s != null && Kind(s, out _, out _, out _, out _, out _) == "Opaque"; }
+        public static bool IsCutoutShader(Shader s) { return s != null && Kind(s, out _, out _, out _, out _, out _) == "Cutout"; }
+
+        /// <summary>Transparent variant (without outline) of a lilToon / lilMCR shader; null when unknown.</summary>
+        public static Shader TransparentVariant(Shader shader)
+        {
+            string kind = Kind(shader, out string root, out bool lite, out bool tess, out bool outline, out bool lilToonNaming);
+            if (kind == "Transparent")
+            {
+                if (!outline) return shader;
+                var plain = Shader.Find(shader.name.Replace("TransparentOutline", "Transparent"));
+                return plain != null ? plain : shader;
+            }
+            if (kind == "Unsupported") return null;
+            string name = lilToonNaming
+                ? "Hidden/lilToon" + (lite ? "Lite" : "") + (tess ? "Tessellation" : "") + "Transparent"
+                : "Hidden/" + root + (lite ? "/Lite" : "") + (tess ? "/Tessellation" : "") + "/Transparent";
+            var found = Shader.Find(name);
+            if (found == null && !lilToonNaming && root.EndsWith("/PCSS", StringComparison.Ordinal))
+                found = Shader.Find("Hidden/" + root.Substring(0, root.Length - 5) + (lite ? "/Lite" : "") + (tess ? "/Tessellation" : "") + "/Transparent");
+            return found;
+        }
+    }
+}

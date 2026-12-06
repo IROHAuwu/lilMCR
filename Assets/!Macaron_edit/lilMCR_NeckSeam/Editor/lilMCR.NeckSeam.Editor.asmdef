@@ -1,0 +1,18 @@
+{
+    "name": "lilMCR.NeckSeam.Editor",
+    "rootNamespace": "liltoon_MCR.NeckSeam",
+    "references": [
+        "liltoon_MCR.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

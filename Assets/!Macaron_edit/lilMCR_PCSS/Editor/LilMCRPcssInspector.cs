@@ -132,7 +132,7 @@ namespace lilToon
             if(mask != null)
             {
                 m_MaterialEditor.TexturePropertySingleLine(new GUIContent(PcssText.S("PCSS 遮罩"), PcssText.S("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（R 通道，主貼圖 UV）。")), mask, amount);
-                EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 影子；Macaron 的全域遮罩仍會一起套用。可用遮罩生成器的「PCSS 遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 影子；lilMCR 的全域遮罩仍會一起套用。可用遮罩生成器的「PCSS 遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
             }
             MaterialProperty casterMask = P("CasterMask");
             MaterialProperty casterAmount = P("CasterMaskAmount");
@@ -162,10 +162,10 @@ namespace lilToon
             {
                 using(new EditorGUILayout.VerticalScope(boxOuter))
                 {
-                    // One switch: lilMCR PCSS follows Macaron's master switch (_MCR_Active).
+                    // One switch: lilMCR PCSS follows lilMCR's master switch (_MCR_Active).
                     bool disabled = material.HasProperty(MasterSwitch) && material.GetFloat(MasterSwitch) <= 0.5f;
                     EditorGUILayout.LabelField("PCSS", customToggleFont);
-                    EditorGUILayout.LabelField(PcssText.S(disabled ? "開關：跟隨 Macaron 總開關（目前關閉）" : "開關：跟隨 Macaron 總開關（目前開啟）"), EditorStyles.miniLabel);
+                    EditorGUILayout.LabelField(PcssText.S(disabled ? "開關：跟隨 lilMCR 總開關（目前關閉）" : "開關：跟隨 lilMCR 總開關（目前開啟）"), EditorStyles.miniLabel);
 
                     using(new EditorGUILayout.VerticalScope(boxInner))
                     {

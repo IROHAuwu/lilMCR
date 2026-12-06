@@ -180,6 +180,17 @@ namespace lilMCR.PCSS
                         pcssReady = true;
                         GUILayout.Space(4f);
                         LilMCRPcssSetup.PreviewButton(avatar);
+                        int legacyCount = MacaronContainer.FindLegacyRootObjects(avatar).Count;
+                        if(legacyCount > 0)
+                        {
+                            GUILayout.Space(4f);
+                            EditorGUILayout.HelpBox(PcssText.F("偵測到 {0} 個舊版根目錄 lilMCR 物件（可維持現狀正常運作，或一鍵整理進 lilMCR/ 資料夾）。", legacyCount), MessageType.Info);
+                            if(GUILayout.Button(PcssText.S("一鍵整理至 lilMCR/ 資料夾"), GUILayout.Height(22f)))
+                            {
+                                MacaronContainer.MigrateLegacyObjects(avatar, true);
+                                Repaint();
+                            }
+                        }
                         DrawMaterials(all);
                     }
                 }
@@ -200,22 +211,70 @@ namespace lilMCR.PCSS
 
             GUILayout.Space(8f);
 
-            // 3. Macaron features that overlap with PCSS
+            // 3. lilMCR features that overlap with PCSS
             MacaronGUI.Step(3, PcssText.S("lilMCR 功能"));
-            using(new EditorGUI.DisabledScope(targets.Count == 0))
+            DepthSourceStatus depthStatus = MacaronPrereqCache.GetDepthStatus(avatar);
+            bool depthLocked = MacaronPrereqCache.IsDepthLocked(depthStatus);
+            bool anyDepthEnabled = MacaronPrereqCache.HasAnyDepthFeatureEnabled(targets);
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                DrawToggle(targets, MacaronContactShadow, PcssText.S("接觸陰影"), PcssText.S("效能消耗非常高，且和 PCSS 的功能相近，建議關閉。"));
-                DrawToggle(targets, MacaronOcclusion, PcssText.S("全體 AO（環境光遮蔽）"), PcssText.S("可依喜好開或關。"));
-                GUILayout.Space(4f);
-                // Macaron quality tiers: Macaron and lilMCR PCSS values of these materials and the light's shadow map resolution.
-                EditorGUILayout.LabelField(PcssText.S("一鍵套用品質檔次"), EditorStyles.boldLabel);
-                int tier = MacaronGUI.TierButtons();
-                if(tier >= 0)
+                // Always draw warning and 1-click unlock/switch actions OUTSIDE DisabledScope (IMGUI DisabledScope cannot unlock an outer disabled group).
+                if(depthLocked)
                 {
-                    MacaronCore.ApplyTier(targets, tier);
-                    MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);     // shadow map resolution of the light
-                    AssetDatabase.SaveAssets();
+                    EditorGUILayout.HelpBox(
+                        PcssText.S(depthStatus == DepthSourceStatus.Disabled
+                            ? "深度光源已停用：AO、接觸陰影與深度輪廓光已鎖定（PCSS 與埋入不受影響）。"
+                            : "缺少深度光源（目前為純 PCSS 模式）：AO、接觸陰影與深度輪廓光已鎖定，PCSS 與埋入不受影響。"),
+                        MessageType.Warning);
+                    using(new EditorGUILayout.HorizontalScope())
+                    {
+                        string unlockLabel = PcssText.S(depthStatus == DepthSourceStatus.Disabled ? "一鍵重新啟用深度光源並解鎖" : "一鍵安裝深度光源並解鎖");
+                        if(GUILayout.Button(unlockLabel, GUILayout.Height(24f)))
+                        {
+                            MacaronDepthSource.InstallAndSync(avatar);
+                            Repaint();
+                        }
+                        if(anyDepthEnabled)
+                        {
+                            if(GUILayout.Button(PcssText.S("關閉深度功能（切換為純 PCSS）"), GUILayout.Height(24f)))
+                            {
+                                MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar, excluded);
+                                Repaint();
+                            }
+                        }
+                    }
+                    GUILayout.Space(4f);
+                }
+                else if(depthStatus == DepthSourceStatus.Ready && (anyDepthEnabled || MacaronContainer.FindDepthSource(avatar) != null))
+                {
+                    if(GUILayout.Button(new GUIContent(
+                        PcssText.S("切換為僅 PCSS（移除深度光源）"),
+                        PcssText.S("關閉 AO／接觸陰影／深度輪廓光並移除深度光源（有世界落影時保留深度光源），省下深度貼圖成本並維持 1 盞燈。")), GUILayout.Height(24f)))
+                    {
+                        MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar, excluded);
+                        Repaint();
+                    }
+                    GUILayout.Space(4f);
+                }
+
+                using(new EditorGUI.DisabledScope(targets.Count == 0))
+                {
+                    using(new EditorGUI.DisabledScope(depthLocked))
+                    {
+                        DrawToggle(targets, MacaronContactShadow, PcssText.S("接觸陰影"), PcssText.S("效能消耗非常高，且和 PCSS 的功能相近，建議關閉。"));
+                        DrawToggle(targets, MacaronOcclusion, PcssText.S("全體 AO（環境光遮蔽）"), PcssText.S("可依喜好開或關。"));
+                        DrawToggle(targets, MacaronDepthRim, PcssText.S("深度輪廓光"), PcssText.S("利用深度偵測前後景邊界的輪廓光（需要深度光源）。"));
+                    }
+                    DrawToggle(targets, MacaronUzumore, PcssText.S("埋入（鏡頭穿入）"), PcssText.S("鏡頭穿入網格時將表面推回前方（不需要深度光源）。"));
+
+                    GUILayout.Space(4f);
+                    // lilMCR quality tiers: lilMCR and lilMCR PCSS values of these materials and the light's shadow map resolution.
+                    EditorGUILayout.LabelField(PcssText.S("一鍵套用品質檔次"), EditorStyles.boldLabel);
+                    int tier = MacaronGUI.TierButtons();
+                    if(tier >= 0)
+                    {
+                        ApplyTierGuarded(targets, tier, depthLocked);
+                    }
                 }
             }
             GUILayout.Space(8f);
@@ -246,9 +305,85 @@ namespace lilMCR.PCSS
             EditorGUILayout.EndScrollView();
         }
 
-        // Macaron's own switches (property names only; rows are hidden when Macaron has no such property).
+        // lilMCR's own switches (property names only; rows are hidden when lilMCR has no such property).
         private const string MacaronContactShadow = "_MCR_ShadowEnable";
         private const string MacaronOcclusion = "_MCR_OccEnable";
+        private const string MacaronDepthRim = "_MCR_DepthRimEnable";
+        private const string MacaronUzumore = "_MCR_UzuEnable";
+
+        private void ApplyTierGuarded(List<Material> targets, int tier, bool depthLocked)
+        {
+            if(!depthLocked)
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.SetCurrentGroupName("lilMCR PCSS Quality Tier");
+                int g = Undo.GetCurrentGroup();
+                MacaronCore.ApplyTier(targets, tier);
+                MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+                Undo.CollapseUndoOperations(g);
+                AssetDatabase.SaveAssets();
+                return;
+            }
+
+            int choice = EditorUtility.DisplayDialogComplex(
+                "lilMCR PCSS",
+                PcssText.S("此品質檔次會開啟 AO 與接觸陰影等深度功能，但目前角色尚未啟用深度光源。\n要安裝深度光源並套用完整檔次，還是只套用 PCSS 品質與解析度（維持純 PCSS 零深度模式）？"),
+                PcssText.S("安裝深度光源並套用"),
+                PcssText.S("取消"),
+                PcssText.S("僅套用 PCSS 與非深度設定（保持純 PCSS）"));
+
+            if(choice == 1) return;
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR PCSS Quality Tier");
+            int group = Undo.GetCurrentGroup();
+            if(choice == 0)
+            {
+                MacaronDepthSource.Ensure(avatar);
+                MacaronCore.ApplyTier(targets, tier);
+                MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+                MacaronLightAdjuster.SyncManagedLights(avatar);
+                MacaronPrereqCache.Invalidate();
+            }
+            else if(choice == 2)
+            {
+                Undo.RecordObjects(targets.ToArray(), "lilMCR PCSS Quality Tier");
+                foreach(Material m in targets)
+                {
+                    if(m == null) continue;
+                    MacaronCore.ApplyTierValues(m, tier, Prefix);
+                    MacaronCore.SyncShaderKeywords(m);
+                    EditorUtility.SetDirty(m);
+                }
+                LilMCRPcssSetup.SetShadowResolution(avatar, LilMCRPcssSetup.TierShadowResolution(tier));
+            }
+            Undo.CollapseUndoOperations(group);
+            AssetDatabase.SaveAssets();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+        }
+
+        private static bool ReadToggleValue(Material m, string prop)
+        {
+            int idx = m.shader != null ? m.shader.FindPropertyIndex(prop) : -1;
+#if UNITY_2021_1_OR_NEWER
+            if(idx >= 0 && m.shader.GetPropertyType(idx) == UnityEngine.Rendering.ShaderPropertyType.Int)
+                return m.GetInt(prop) != 0;
+#endif
+            return m.GetFloat(prop) > 0.5f;
+        }
+
+        private static void WriteToggleValue(Material m, string prop, bool value)
+        {
+            int idx = m.shader != null ? m.shader.FindPropertyIndex(prop) : -1;
+#if UNITY_2021_1_OR_NEWER
+            if(idx >= 0 && m.shader.GetPropertyType(idx) == UnityEngine.Rendering.ShaderPropertyType.Int)
+            {
+                m.SetInt(prop, value ? 1 : 0);
+                return;
+            }
+#endif
+            m.SetFloat(prop, value ? 1f : 0f);
+        }
 
         private static void DrawToggle(List<Material> targets, string prop, string label, string tooltip = null)
         {
@@ -256,15 +391,21 @@ namespace lilMCR.PCSS
             ms.Clear();
             foreach(Material m in targets) if(m != null && m.HasProperty(prop)) ms.Add(m);
             if(ms.Count == 0) return;
-            bool on = ms[0].GetFloat(prop) > 0.5f;
-            EditorGUI.showMixedValue = ms.Any(m => (m.GetFloat(prop) > 0.5f) != on);
+            bool on = ReadToggleValue(ms[0], prop);
+            EditorGUI.showMixedValue = ms.Any(m => ReadToggleValue(m, prop) != on);
             EditorGUI.BeginChangeCheck();
             bool next = EditorGUILayout.ToggleLeft(tooltip == null ? new GUIContent(label) : new GUIContent(label, tooltip), on, EditorStyles.boldLabel);
             EditorGUI.showMixedValue = false;
             if(EditorGUI.EndChangeCheck())
             {
                 Undo.RecordObjects(ms.ToArray(), "lilMCR PCSS Batch");
-                foreach(Material m in ms) { m.SetFloat(prop, next ? 1f : 0f); EditorUtility.SetDirty(m); }
+                foreach(Material m in ms)
+                {
+                    WriteToggleValue(m, prop, next);
+                    MacaronCore.SyncShaderKeywords(m);
+                    EditorUtility.SetDirty(m);
+                }
+                MacaronPrereqCache.Invalidate();
             }
         }
 

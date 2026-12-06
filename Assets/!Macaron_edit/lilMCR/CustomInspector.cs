@@ -25,6 +25,9 @@ namespace lilToon
 
         private readonly Dictionary<string, MaterialProperty> props = new Dictionary<string, MaterialProperty>();
         private Material activeMaterial;
+        private GameObject currentAvatar;
+        private DepthSourceStatus currentDepthStatus;
+        private bool currentDepthLocked;
 
         //------------------------------------------------------------------------------------------
         // lilToon hooks
@@ -79,7 +82,11 @@ namespace lilToon
                 }
             }
 
-            if(!SectionFoldout("main", "Macaron", true, true)) return;
+            if(!SectionFoldout("main", "lilMCR", true, true)) return;
+
+            currentAvatar = MacaronPrereqCache.ResolveSingleAvatar(targets);
+            currentDepthStatus = currentAvatar != null ? MacaronPrereqCache.GetDepthStatus(currentAvatar) : DepthSourceStatus.Unknown;
+            currentDepthLocked = MacaronPrereqCache.IsDepthLocked(currentDepthStatus);
 
             foreach(Material m in targets)
             {
@@ -91,6 +98,10 @@ namespace lilToon
             }
 
             ML.LanguagePopup();
+            if(currentDepthLocked && currentAvatar != null)
+            {
+                DrawDepthLockBanner(currentAvatar, currentDepthStatus, targets);
+            }
             float labelWidth = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = Mathf.Min(190f, EditorGUIUtility.currentViewWidth * 0.4f);
             EditorGUI.BeginChangeCheck();
@@ -178,11 +189,13 @@ namespace lilToon
         private void DrawSection(MacaronSection section)
         {
             string title = section.DisplayTitle;
+            bool sectionLocked = currentDepthLocked && MacaronPrereqCache.IsDepthDependentSection(section.Id);
+            string headerTitle = sectionLocked ? title + " [" + ML.T("需深度光源") + "]" : title;
             // The child header and the box under it both use lilToon's child box margins (boxOuter).
-            if(ChildSectionFoldout(section.Id, title)) DrawSectionBody(section, title);
+            if(ChildSectionFoldout(section.Id, headerTitle)) DrawSectionBody(section, title, sectionLocked);
         }
 
-        private void DrawSectionBody(MacaronSection section, string title)
+        private void DrawSectionBody(MacaronSection section, string title, bool sectionLocked)
         {
             MaterialProperty enable = Find(section.EnableProp);
             bool disabled = enable != null && !enable.hasMixedValue && enable.floatValue <= 0.5f;
@@ -190,39 +203,73 @@ namespace lilToon
             GUIContent titleContent = new GUIContent(title, section.Help != null ? ML.T(section.Help) : null);
             using(new EditorGUILayout.VerticalScope(boxOuter))
             {
-                using(new EditorGUILayout.HorizontalScope())
+                if(sectionLocked && currentAvatar != null)
                 {
-                    if(enable != null) ToggleProperty(enable, on => EditorGUILayout.ToggleLeft(titleContent, on, customToggleFont));
-                    else EditorGUILayout.LabelField(titleContent, customToggleFont);
-
-                    GUIContent reset = new GUIContent(ML.T("重置"), ML.T("把這個區塊恢復成預設值"));
-                    if(GUILayout.Button(reset, EditorStyles.miniButton, GUILayout.Width(64f))) ResetSection(section);
+                    DrawDepthLockBanner(currentAvatar, currentDepthStatus, Targets());
                 }
 
-                using(new EditorGUILayout.VerticalScope(boxInner))
-                using(new EditorGUI.DisabledScope(disabled))
+                using(new EditorGUI.DisabledScope(sectionLocked))
                 {
-                    bool hasAdvanced = false;
-                    foreach(MacaronProp prop in section.Props)
+                    using(new EditorGUILayout.HorizontalScope())
                     {
-                        if(prop.Advanced) hasAdvanced = true;
-                        else DrawRow(prop);
+                        if(enable != null) ToggleProperty(enable, on => EditorGUILayout.ToggleLeft(titleContent, on, customToggleFont));
+                        else EditorGUILayout.LabelField(titleContent, customToggleFont);
+
+                        GUIContent reset = new GUIContent(ML.T("重置"), ML.T("把這個區塊恢復成預設值"));
+                        if(GUILayout.Button(reset, EditorStyles.miniButton, GUILayout.Width(64f))) ResetSection(section);
                     }
 
-                    if(hasAdvanced)
+                    using(new EditorGUILayout.VerticalScope(boxInner))
+                    using(new EditorGUI.DisabledScope(disabled))
                     {
-                        bool showAdvanced = MacaronGUI.InsetFoldout(openAdvanced.Contains(section.Id), ML.T("進階設定"));
-                        if(showAdvanced) openAdvanced.Add(section.Id);
-                        else openAdvanced.Remove(section.Id);
-                        if(showAdvanced)
+                        bool hasAdvanced = false;
+                        foreach(MacaronProp prop in section.Props)
                         {
-                            EditorGUI.indentLevel++;
-                            foreach(MacaronProp prop in section.Props) if(prop.Advanced) DrawRow(prop);
-                            EditorGUI.indentLevel--;
+                            if(prop.Advanced) hasAdvanced = true;
+                            else DrawRow(prop);
+                        }
+
+                        if(hasAdvanced)
+                        {
+                            bool showAdvanced = MacaronGUI.InsetFoldout(openAdvanced.Contains(section.Id), ML.T("進階設定"));
+                            if(showAdvanced) openAdvanced.Add(section.Id);
+                            else openAdvanced.Remove(section.Id);
+                            if(showAdvanced)
+                            {
+                                EditorGUI.indentLevel++;
+                                foreach(MacaronProp prop in section.Props) if(prop.Advanced) DrawRow(prop);
+                                EditorGUI.indentLevel--;
+                            }
                         }
                     }
                 }
             }
+        }
+
+        private static void DrawDepthLockBanner(GameObject avatar, DepthSourceStatus status, Material[] targets)
+        {
+            string msg = status == DepthSourceStatus.Disabled
+                ? ML.T("此角色的深度光源（lilMCR_DepthSource）目前已停用，遮蔽、接觸陰影與深度輪廓光無法運作。")
+                : ML.T("此角色目前沒有深度光源（僅 PCSS 模式或已移除），遮蔽、接觸陰影與深度輪廓光無法運作。");
+            EditorGUILayout.HelpBox(msg, MessageType.Warning);
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                string installLabel = status == DepthSourceStatus.Disabled
+                    ? ML.T("一鍵重新啟用深度光源")
+                    : ML.T("一鍵安裝深度光源並解鎖");
+                if(GUILayout.Button(installLabel, GUILayout.Height(22f)))
+                {
+                    MacaronDepthSource.InstallAndSync(avatar);
+                }
+                if(MacaronPrereqCache.HasAnyDepthFeatureEnabled(targets))
+                {
+                    if(GUILayout.Button(ML.T("關閉深度功能（切換為純 PCSS）"), GUILayout.Height(22f)))
+                    {
+                        MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar);
+                    }
+                }
+            }
+            GUILayout.Space(2f);
         }
 
         private void DrawRow(MacaronProp prop)
@@ -304,7 +351,7 @@ namespace lilToon
                 if(prop.Name == MacaronCore.PropOccMethod || prop.Name == MacaronCore.PropSkinKind)
                 {
                     // Each method keeps its own shared settings (first switch to SSAO: SSAO starting values).
-                    Undo.RecordObjects(p.targets, prop.Name == MacaronCore.PropSkinKind ? "Macaron Part Detail Kind" : "Macaron Occlusion Method");
+                    Undo.RecordObjects(p.targets, prop.Name == MacaronCore.PropSkinKind ? "lilMCR Part Detail Kind" : "lilMCR Occlusion Method");
                     foreach(UnityEngine.Object o in p.targets)
                     {
                         Material m = o as Material;
@@ -373,7 +420,7 @@ namespace lilToon
 
         private void ResetSection(MacaronSection section)
         {
-            EditTargets("Reset Macaron Section", m =>
+            EditTargets("Reset lilMCR Section", m =>
             {
                 if(section.EnableProp != null) MacaronCore.ResetPropertyToDefault(m, section.EnableProp, false);
                 foreach(MacaronProp prop in section.Props) MacaronCore.ResetPropertyToDefault(m, prop.Name, false);
@@ -396,7 +443,7 @@ namespace lilToon
                 {
                     GUIContent builtin = EditorGUIUtility.IconContent("_Menu");
                     menuIcon = builtin != null && builtin.image != null ? new GUIContent(builtin.image) : new GUIContent("⋮");
-                    menuIcon.tooltip = "Macaron";
+                    menuIcon.tooltip = "lilMCR";
                 }
                 return menuIcon;
             }
@@ -429,9 +476,35 @@ namespace lilToon
             ML.AddLanguageMenu(menu, "Language/");
             menu.AddSeparator(string.Empty);
             // Resets last, away from the everyday actions
-            menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, false)));
-            menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => EditTargets("Reset Macaron", m => MacaronCore.ResetToDefaults(m, true)));
+            menu.AddItem(new GUIContent(ML.T("全部重置為預設值")), false, () => ResetAll(false));
+            menu.AddItem(new GUIContent(ML.T("全部重置為預設值（連遮罩貼圖一起）")), false, () => ResetAll(true));
             return menu;
+        }
+
+        private void ResetAll(bool includeTextures)
+        {
+            bool keepPcssOnly = false;
+            if(currentDepthLocked && currentAvatar != null)
+            {
+                int choice = EditorUtility.DisplayDialogComplex("lilMCR",
+                    ML.T("重置為預設值會開啟深度功能（遮蔽／接觸陰影／深度輪廓光），但此角色目前缺少深度光源。"),
+                    ML.T("安裝深度光源並套用"),
+                    ML.T("取消"),
+                    ML.T("僅套用非深度設定（保持純 PCSS）"));
+                if(choice == 1) return;
+                if(choice == 0) MacaronDepthSource.InstallAndSync(currentAvatar);
+                else keepPcssOnly = true;
+            }
+            EditTargets("Reset lilMCR", m =>
+            {
+                MacaronCore.ResetToDefaults(m, includeTextures);
+                if(keepPcssOnly)
+                {
+                    if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
+                    if(m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+                    if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
+                }
+            });
         }
 
         private void CopySettings()
@@ -445,14 +518,36 @@ namespace lilToon
         {
             Material source = copiedSettings;
             if(source == null || source.shader == null) return;
+            bool skipDepthEnable = false;
+            if(currentDepthLocked && currentAvatar != null && MacaronCore.UsesDepthFeatures(source))
+            {
+                int choice = EditorUtility.DisplayDialogComplex("lilMCR",
+                    ML.T("貼上的設定包含深度功能（遮蔽／接觸陰影／深度輪廓光），但此角色目前缺少深度光源。"),
+                    ML.T("安裝深度光源並套用"),
+                    ML.T("取消"),
+                    ML.T("僅套用非深度設定（保持純 PCSS）"));
+                if(choice == 1) return;
+                if(choice == 0) MacaronDepthSource.InstallAndSync(currentAvatar);
+                else skipDepthEnable = true;
+            }
             string[] names = MacaronCore.McrPropertyIndices(source.shader)
                 .Select(i => source.shader.GetPropertyName(i))
                 .Where(n => !MacaronCore.IsAvatarDataProp(n))      // the avatar axis belongs to each renderer
                 .Where(n => !MacaronCore.IsPerMeshProp(n))         // Uzumore Layer Offset belongs to each mesh
                 .ToArray();
-            EditTargets("Paste Macaron Settings", m =>
+            EditTargets("Paste lilMCR Settings", m =>
             {
-                foreach(string n in names) MacaronCore.CopyProperty(source, m, n);
+                foreach(string n in names)
+                {
+                    if(skipDepthEnable && (n == "_MCR_OccEnable" || n == "_MCR_ShadowEnable" || n == "_MCR_DepthRimEnable")) continue;
+                    MacaronCore.CopyProperty(source, m, n);
+                }
+                if(skipDepthEnable)
+                {
+                    if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
+                    if(m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+                    if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
+                }
             });
         }
 
@@ -460,10 +555,10 @@ namespace lilToon
         {
             Material[] targets = Targets();
             if(targets.Length == 0) return;
-            Undo.RecordObjects(targets, "Refresh Macaron Avatar Axis");
+            Undo.RecordObjects(targets, "Refresh lilMCR Avatar Axis");
             if(MacaronCore.WriteAvatarBasisFromScene(new HashSet<Material>(targets)) == 0)
             {
-                EditorUtility.DisplayDialog("Macaron", ML.T("在目前開啟的場景中找不到使用這個材質的角色。\n請先把角色放進場景再執行。"), "OK");
+                EditorUtility.DisplayDialog("lilMCR", ML.T("在目前開啟的場景中找不到使用這個材質的角色。\n請先把角色放進場景再執行。"), "OK");
             }
         }
 

@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace Macaron.Hair
+{
+    /// <summary>UV islands, baked world positions and ray picking for the selection tools.</summary>
+    internal sealed class FaceMeshCache
+    {
+        public Mesh source;
+        public int[][] triangles;          // per sub mesh, vertex indices
+        public int[][] islands;            // per sub mesh, island id per triangle
+        public Vector2[] uv;
+        public Vector3[] world;            // last baked world positions
+        Mesh baked;
+
+        public static FaceMeshCache Create(Mesh mesh)
+        {
+            var c = new FaceMeshCache { source = mesh, uv = mesh.uv };
+            if (c.uv == null || c.uv.Length != mesh.vertexCount) c.uv = new Vector2[mesh.vertexCount];
+            var positions = mesh.vertices;
+            c.triangles = new int[mesh.subMeshCount][];
+            c.islands = new int[mesh.subMeshCount][];
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                c.triangles[s] = mesh.GetTopology(s) == MeshTopology.Triangles ? mesh.GetTriangles(s) : new int[0];
+                c.islands[s] = BuildIslands(c.triangles[s], c.uv, positions);
+            }
+            return c;
+        }
+
+        /// <summary>Triangles only (no islands, no UV): for hover overlays and hair picking.</summary>
+        public static FaceMeshCache CreateLight(Mesh mesh)
+        {
+            var c = new FaceMeshCache { source = mesh };
+            c.triangles = new int[mesh.subMeshCount][];
+            for (int s = 0; s < mesh.subMeshCount; s++)
+                c.triangles[s] = mesh.GetTopology(s) == MeshTopology.Triangles ? mesh.GetTriangles(s) : new int[0];
+            return c;
+        }
+
+        static int Root(int[] parents, int a)
+        {
+            while (parents[a] != a) { parents[a] = parents[parents[a]]; a = parents[a]; }
+            return a;
+        }
+
+        readonly struct PosUvKey : IEquatable<PosUvKey>
+        {
+            readonly float px, py, pz, ux, uy;
+            public PosUvKey(Vector3 p, Vector2 uv)
+            {
+                px = p.x == 0f ? 0f : p.x; py = p.y == 0f ? 0f : p.y; pz = p.z == 0f ? 0f : p.z;
+                ux = uv.x == 0f ? 0f : uv.x; uy = uv.y == 0f ? 0f : uv.y;
+            }
+            public bool Equals(PosUvKey o) { return px == o.px && py == o.py && pz == o.pz && ux == o.ux && uy == o.uy; }
+            public override bool Equals(object obj) { return obj is PosUvKey o && Equals(o); }
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = px.GetHashCode();
+                    h = h * 397 ^ py.GetHashCode(); h = h * 397 ^ pz.GetHashCode();
+                    h = h * 397 ^ ux.GetHashCode(); h = h * 397 ^ uy.GetHashCode();
+                    return h;
+                }
+            }
+        }
+
+        // Same rule as lilMCR's Mask Generator: triangles sharing an edge (matched by 3D position and UV0) are one
+        // island, so hard-normal splits stay connected and separate parts touching only in UV do not merge.
+        public static int[] BuildIslands(int[] tris, Vector2[] uv, Vector3[] pos)
+        {
+            int n = tris.Length / 3;
+            var parents = new int[n];
+            var points = new Dictionary<PosUvKey, int>();
+            var edges = new Dictionary<ulong, int>();
+            for (int i = 0; i < n; i++) parents[i] = i;
+            for (int t = 0; t < n; t++) for (int e = 0; e < 3; e++)
+            {
+                int va = tris[t * 3 + e], vb = tris[t * 3 + (e + 1) % 3];
+                var a = new PosUvKey(pos[va], uv[va]);
+                var b = new PosUvKey(pos[vb], uv[vb]);
+                if (!points.TryGetValue(a, out int ia)) { ia = points.Count; points.Add(a, ia); }
+                if (!points.TryGetValue(b, out int ib)) { ib = points.Count; points.Add(b, ib); }
+                if (ia == ib) continue;
+                ulong key = ((ulong)(uint)Math.Min(ia, ib) << 32) | (uint)Math.Max(ia, ib);
+                if (edges.TryGetValue(key, out int other)) parents[Root(parents, t)] = Root(parents, other);
+                else edges.Add(key, t);
+            }
+            for (int i = 0; i < n; i++) parents[i] = Root(parents, i);
+            return parents;
+        }
+
+        public void Bake(Renderer r)
+        {
+            if (r is SkinnedMeshRenderer smr)
+            {
+                if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                smr.BakeMesh(baked, false);
+                var v = baked.vertices;
+                var m = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
+                world = new Vector3[v.Length];
+                for (int i = 0; i < v.Length; i++) world[i] = m.MultiplyPoint3x4(v[i]);
+            }
+            else
+            {
+                var v = source.vertices;
+                var m = r.transform.localToWorldMatrix;
+                world = new Vector3[v.Length];
+                for (int i = 0; i < v.Length; i++) world[i] = m.MultiplyPoint3x4(v[i]);
+            }
+        }
+
+        public void Dispose() { if (baked) Object.DestroyImmediate(baked); }
+
+        /// <summary>Nearest triangle hit by the ray: sub mesh, triangle number, hit point.</summary>
+        public bool Raycast(Ray ray, out int subMesh, out int triangle, out Vector3 point)
+        {
+            subMesh = -1; triangle = -1; point = default;
+            if (world == null) return false;
+            float best = float.MaxValue;
+            for (int s = 0; s < triangles.Length; s++)
+            {
+                var tris = triangles[s];
+                for (int t = 0; t < tris.Length / 3; t++)
+                {
+                    if (RayTriangle(ray, world[tris[t * 3]], world[tris[t * 3 + 1]], world[tris[t * 3 + 2]], out float d) && d < best)
+                    {
+                        best = d; subMesh = s; triangle = t;
+                    }
+                }
+            }
+            if (subMesh < 0) return false;
+            point = ray.GetPoint(best);
+            return true;
+        }
+
+        static bool RayTriangle(Ray r, Vector3 a, Vector3 b, Vector3 c, out float dist)
+        {
+            dist = 0;
+            var e1 = b - a; var e2 = c - a;
+            var p = Vector3.Cross(r.direction, e2);
+            float det = Vector3.Dot(e1, p);
+            if (Mathf.Abs(det) < 1e-12f) return false;
+            float inv = 1f / det;
+            var tv = r.origin - a;
+            float u = Vector3.Dot(tv, p) * inv;
+            if (u < 0 || u > 1) return false;
+            var q = Vector3.Cross(tv, e1);
+            float v = Vector3.Dot(r.direction, q) * inv;
+            if (v < 0 || u + v > 1) return false;
+            dist = Vector3.Dot(e2, q) * inv;
+            return dist > 0;
+        }
+
+        public Vector3 Centroid(int sub, int t)
+        {
+            var tris = triangles[sub];
+            return (world[tris[t * 3]] + world[tris[t * 3 + 1]] + world[tris[t * 3 + 2]]) / 3f;
+        }
+
+        public Vector2 UvCentroid(int sub, int t)
+        {
+            var tris = triangles[sub];
+            return (uv[tris[t * 3]] + uv[tris[t * 3 + 1]] + uv[tris[t * 3 + 2]]) / 3f;
+        }
+
+        public IEnumerable<int> Island(int sub, int t)
+        {
+            var ids = islands[sub];
+            int id = ids[t];
+            for (int i = 0; i < ids.Length; i++) if (ids[i] == id) yield return i;
+        }
+
+        /// <summary>Triangle in the sub mesh whose UV contains p (first found), or -1.</summary>
+        public int TriangleAtUv(int sub, Vector2 p)
+        {
+            var tris = triangles[sub];
+            for (int t = 0; t < tris.Length / 3; t++)
+            {
+                Vector2 a = uv[tris[t * 3]], b = uv[tris[t * 3 + 1]], c = uv[tris[t * 3 + 2]];
+                float d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+                if (Mathf.Abs(d) < 1e-12f) continue;
+                float l1 = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / d;
+                float l2 = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / d;
+                if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) return t;
+            }
+            return -1;
+        }
+    }
+
+    internal static class SelectionUtil
+    {
+        public static FaceSelection Get(MacaronSheerHair s, int sub, int triangleCount, bool create)
+        {
+            foreach (var sel in s.selection)
+                if (sel != null && sel.subMesh == sub)
+                {
+                    if (sel.triangleCount != triangleCount && create) { sel.triangleCount = triangleCount; sel.triangles = new int[0]; }
+                    return sel;
+                }
+            if (!create) return null;
+            var n = new FaceSelection { subMesh = sub, triangleCount = triangleCount, triangles = new int[0] };
+            s.selection.Add(n);
+            return n;
+        }
+
+        public static HashSet<int> Set(MacaronSheerHair s, int sub)
+        {
+            var sel = Get(s, sub, 0, false);
+            return sel != null && sel.triangles != null ? new HashSet<int>(sel.triangles) : new HashSet<int>();
+        }
+
+        public static void Store(MacaronSheerHair s, int sub, int triangleCount, HashSet<int> set)
+        {
+            var sel = Get(s, sub, triangleCount, true);
+            sel.triangleCount = triangleCount;
+            var arr = new int[set.Count];
+            set.CopyTo(arr);
+            System.Array.Sort(arr);
+            sel.triangles = arr;
+            if (arr.Length == 0) s.selection.Remove(sel);
+        }
+    }
+}

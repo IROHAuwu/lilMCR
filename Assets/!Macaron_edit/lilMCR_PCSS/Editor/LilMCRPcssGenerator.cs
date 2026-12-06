@@ -109,7 +109,7 @@ namespace lilMCR.PCSS
                 }
                 if(found.Count == 0) return null;
                 found.Sort(StringComparer.Ordinal);
-                if(found.Count > 1) Debug.LogWarning("[lilMCR PCSS] " + PcssText.F("找到多個 Macaron 資料夾，使用：{0}", found[0]));
+                if(found.Count > 1) Debug.LogWarning("[lilMCR PCSS] " + PcssText.F("找到多個 lilMCR 資料夾，使用：{0}", found[0]));
                 sourceFolder = found[0];
                 return sourceFolder;
             }
@@ -180,7 +180,7 @@ namespace lilMCR.PCSS
             string src = SourceFolder;
             if(src == null)
             {
-                return Fail("找不到 Macaron（lilCustomShaderDatas.lilblock 中 ShaderName 為「{0}」的資料夾）。請先匯入 Macaron。", SourceShaderName);
+                return Fail("找不到 lilMCR（lilCustomShaderDatas.lilblock 中 ShaderName 為「{0}」的資料夾）。請先匯入 lilMCR。", SourceShaderName);
             }
 
             Dictionary<string, string> plan;
@@ -286,7 +286,7 @@ namespace lilMCR.PCSS
                 }
             }
 
-            if(!plan.ContainsKey(DataFile)) { error = PcssText.F("找不到 Macaron（lilCustomShaderDatas.lilblock 中 ShaderName 為「{0}」的資料夾）。請先匯入 Macaron。", SourceShaderName); return false; }
+            if(!plan.ContainsKey(DataFile)) { error = PcssText.F("找不到 lilMCR（lilCustomShaderDatas.lilblock 中 ShaderName 為「{0}」的資料夾）。請先匯入 lilMCR。", SourceShaderName); return false; }
 
             // Pass blocks of the add-on (BRP content + empty variants for the other pipelines).
             Dictionary<string, string> passFiles = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace liltoon_MCR.ColorChanger
+{
+    public static class CCOutput
+    {
+        // Everything the color changer writes lives under one root, split by kind.
+        public const string Root = "Assets/lilMCR/ColorChanger";
+        public const string GeneratedFolder = Root + "/Generated";
+        public const string PaletteRoot = Root + "/Palettes";
+
+        public static Dictionary<Material, Material> Persist(CCSession.Result r, Action<UnityEngine.Object> save)
+        {
+            var baked = new Dictionary<RenderTexture, Texture2D>();
+            var map = new Dictionary<Material, Material>();
+            var all = r.materials.Select(kv => kv).Concat(r.perSlot.Select(p => new KeyValuePair<Material, Material>(null, p.material))).ToList();
+            foreach(var kv in all)
+            {
+                Material m = kv.Value;
+                if(m == null) continue;
+                if(m.isVariant) m.parent = null;
+                m.hideFlags = HideFlags.None;
+                foreach(string prop in CCMaterials.TextureProps(m).ToList())
+                {
+                    var rt = m.GetTexture(prop) as RenderTexture;
+                    if(rt == null || !r.textures.Contains(rt)) continue;
+                    Texture2D t;
+                    if(!baked.TryGetValue(rt, out t))
+                    {
+                        Texture2D probe = CCGpu.ReadBack(rt, false);
+                        bool alpha = CCGpu.HasAlpha(probe);
+                        UnityEngine.Object.DestroyImmediate(probe);
+                        t = CCGpu.Bake(rt, rt.name, alpha);
+                        baked[rt] = t;
+                        save(t);
+                    }
+                    m.SetTexture(prop, t);
+                }
+                if(MacaronCore.IsMacaronMaterial(m))
+                {
+                    MacaronCore.SyncShaderKeywords(m);
+                    MacaronCore.SyncCapturePass(m);
+                }
+                save(m);
+                if(kv.Key != null) map[kv.Key] = m;
+            }
+            r.materials.Clear();
+            foreach(var t in r.textures) CCGpu.Release(t);
+            r.textures.Clear();
+            return map;
+        }
+
+        public static void Assign(IEnumerable<CCSlot> slots, Dictionary<Material, Material> map, List<CCSession.SlotMaterial> perSlot, bool undo)
+        {
+            foreach(Renderer rd in slots.Select(s => s.renderer).Distinct())
+            {
+                if(rd == null) continue;
+                Material[] mats = rd.sharedMaterials;
+                bool changed = false;
+                for(int i = 0; i < mats.Length; i++)
+                {
+                    Material n;
+                    Material o = CCPreview.OriginalOf(mats[i]);
+                    var own = perSlot != null ? perSlot.FirstOrDefault(p => p.renderer == rd && p.index == i && p.material != null) : null;
+                    if(own != null) { mats[i] = own.material; changed = true; }
+                    else if(o != null && map.TryGetValue(o, out n)) { mats[i] = n; changed = true; }
+                    else if(o != mats[i]) { mats[i] = o; changed = true; }
+                }
+                if(!changed) continue;
+                if(undo) Undo.RecordObject(rd, "lilMCR Color Changer");
+                rd.sharedMaterials = mats;
+                if(undo) PrefabUtility.RecordPrefabInstancePropertyModifications(rd);
+            }
+        }
+
+        public static string EnsureFolder(string path)
+        {
+            string[] parts = path.Split('/');
+            string cur = parts[0];
+            for(int i = 1; i < parts.Length; i++)
+            {
+                string next = cur + "/" + parts[i];
+                if(!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(cur, parts[i]);
+                cur = next;
+            }
+            return cur;
+        }
+
+        public static string Export(CCSession session, CCSession.Result r, string name)
+        {
+            string folder = EnsureFolder(GeneratedFolder + "/" + CCSession.SafeFileName(name) + "/" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            var written = new Dictionary<RenderTexture, string>();
+            var used = new HashSet<string>();
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach(var rt in r.textures)
+                {
+                    string file = Unique(used, CCSession.SafeFileName(rt.name.Replace(" (lilMCR Color)", "")) + "_Color", ".png");
+                    string path = folder + "/" + file;
+                    Texture2D t = CCGpu.ReadBack(rt, false);
+                    File.WriteAllBytes(path, t.EncodeToPNG());
+                    UnityEngine.Object.DestroyImmediate(t);
+                    written[rt] = path;
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+            }
+            AssetDatabase.Refresh();
+            foreach(var kv in written)
+            {
+                var imp = AssetImporter.GetAtPath(kv.Value) as TextureImporter;
+                if(imp == null) continue;
+                imp.sRGBTexture = true;
+                imp.mipmapEnabled = true;
+                imp.wrapMode = kv.Key.wrapMode;
+                imp.alphaIsTransparency = true;
+                imp.maxTextureSize = Mathf.Max(kv.Key.width, kv.Key.height) > 2048 ? 4096 : 2048;
+                imp.textureCompression = TextureImporterCompression.CompressedHQ;
+                imp.streamingMipmaps = true;
+                imp.SaveAndReimport();
+            }
+
+            var map = new Dictionary<Material, Material>();
+            var matNames = new HashSet<string>();
+            var all = r.materials.Select(kv => kv).Concat(r.perSlot.Select(p => new KeyValuePair<Material, Material>(p.original, p.material))).ToList();
+            var slotMats = new HashSet<Material>(r.perSlot.Select(p => p.material));
+            foreach(var kv in all)
+            {
+                Material m = kv.Value;
+                if(m == null) continue;
+                if(m.isVariant) m.parent = null;
+                foreach(string prop in CCMaterials.TextureProps(m).ToList())
+                {
+                    var rt = m.GetTexture(prop) as RenderTexture;
+                    string p;
+                    if(rt != null && written.TryGetValue(rt, out p)) m.SetTexture(prop, AssetDatabase.LoadAssetAtPath<Texture2D>(p));
+                }
+                if(MacaronCore.IsMacaronMaterial(m))
+                {
+                    MacaronCore.SyncShaderKeywords(m);
+                    MacaronCore.SyncCapturePass(m);
+                }
+                m.hideFlags = HideFlags.None;
+                bool slotOwn = slotMats.Contains(m);
+                string file = Unique(matNames, CCSession.SafeFileName(kv.Key.name) + (slotOwn ? "_Mesh" : "_Color"), ".mat");
+                AssetDatabase.CreateAsset(m, folder + "/" + file);
+                if(!slotOwn) map[kv.Key] = m;
+            }
+            var perSlot = r.perSlot.ToList();
+            r.materials.Clear();
+            r.perSlot.Clear();
+            foreach(var t in r.textures) CCGpu.Release(t);
+            r.textures.Clear();
+            AssetDatabase.SaveAssets();
+
+            CCPreview.Stop();
+            Assign(session.slots, map, perSlot, true);
+            return folder;
+        }
+
+        static string Unique(HashSet<string> used, string stem, string ext)
+        {
+            string n = stem + ext;
+            int i = 2;
+            while(!used.Add(n)) n = stem + "_" + (i++) + ext;
+            return n;
+        }
+
+        public static void ExportMasks(List<KeyValuePair<string, Texture2D>> masks, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            foreach(var kv in masks)
+            {
+                File.WriteAllBytes(Path.Combine(folder, kv.Key), kv.Value.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(kv.Value);
+            }
+            string data = Application.dataPath.Replace('\\', '/');
+            string full = Path.GetFullPath(folder).Replace('\\', '/');
+            if(!full.StartsWith(data)) return;
+            AssetDatabase.Refresh();
+            // Inside the project: VRChat requires Mip Streaming on every mip-mapped avatar texture.
+            string assets = "Assets" + full.Substring(data.Length);
+            foreach(var kv in masks)
+            {
+                var imp = AssetImporter.GetAtPath(assets + "/" + kv.Key) as TextureImporter;
+                if(imp == null || (imp.streamingMipmaps || !imp.mipmapEnabled)) continue;
+                imp.streamingMipmaps = true;
+                imp.SaveAndReimport();
+            }
+        }
+    }
+}

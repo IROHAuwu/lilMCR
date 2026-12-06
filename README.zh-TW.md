@@ -1,6 +1,6 @@
 <div align="center">
 
-# lilMCR (Macaron)
+# lilMCR
 
 **以 lilToon 為基礎的 VRChat 角色著色器與工具組**
 
@@ -13,8 +13,8 @@
 
 </div>
 
-lilMCR（Macaron）是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自訂著色器。
-在保留 lilToon 原有外觀與設定的前提下，加上接觸陰影、遮蔽、光線調整等功能，並附上一鍵轉換與批次設定工具。
+lilMCR 是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自訂著色器與模組化角色工具組。
+在保留 lilToon 原有外觀與設定的前提下，加上接觸陰影、遮蔽、深度輪廓光、部位細節、光線調整、PCSS 軟陰影，並整合多款非破壞性角色製作工具。
 
 ## ✨ 功能
 
@@ -22,30 +22,36 @@ lilMCR（Macaron）是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自�
 | 功能 | 說明 |
 |---|---|
 | **接觸陰影** Contact Shadow | 依光源方向在角色身上產生貼近的陰影，可用遮罩控制範圍 |
-| **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。有四種方式可選（SSAO、柔和 SSAO、GTAO、Ray March），並提供半透明陰影門檻控制半透明材質的深度陰影過渡，可用遮罩控制範圍 |
-| **部位細節** Part Detail | 在材質上加上細紋與柔和高光：皮膚（細紋與毛孔）、布料纖維（織紋）或自備法線貼圖。由 lilMCR 自己繪製，不會更動材質原本的 lilToon 設定 |
+| **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。提供四種方式（SSAO、柔和 SSAO、GTAO、Ray March）與半透明陰影門檻 |
+| **深度輪廓光** Depth Rim Light | 依畫面真實前景／背景深度斷差產生俐落輪廓邊緣光 |
+| **部位細節** Part Detail | 內建皮膚、布料纖維、黑絲、絲綢、針織、皮革、金屬刮痕、頭髮流線與自備法線貼圖的專屬高光模型，並支援透明漆／濕潤層與透膚丹數感 |
 | **埋入** Uzumore | 鏡頭進入網格內部時，把頂點推回鏡頭前方，避免穿模看穿 |
 | **僅自己可見** Local Only | lilMCR 的效果只在自己的畫面顯示，其他玩家看到的是一般 lilToon |
+| **僅 PCSS 模式（零深度負擔）** | 僅需 1 盞 PCSS 專用聚光燈（維持 `Poor` 等級），透過 `_MCR_NO_DEPTH_FX` 編譯期裁除深度採樣且完全不建立深度光源；缺少深度光源時相關 UI 會自動灰階鎖定並提供一鍵補裝／還原 |
 | **自適應畫質** | 依畫面佔比自動調整陰影與遮蔽的品質 |
 
 支援 lilToon 的所有變體（不透明、Cutout、透明、Fur、Gem、Outline、Lite、Multi 等）。
 
 ### 工具
-選單位置：Unity 上方的 **`Macaron`**
+選單位置：Unity 上方的 **`Macaron`**。角色上的附掛物件會整齊收攏在單一 **`lilMCR/`** 根容器底下（完整向後相容舊版角色，並提供一鍵整理遷移）。
 
 | 工具 | 選單 | 說明 |
 |---|---|---|
-| **角色轉換** | `lilMCR/Avatar Converter` | 放入角色、選好影子方向，一鍵把 lilToon 材質轉成 Macaron。品質檔次與風格預設一鍵套用。原始材質不會被修改 |
-| **批次設定** | `lilMCR/Batch Settings` | 一次調整整個角色的 Macaron 材質 |
-| **Light Adjuster** | 由轉換工具加入 | 在 VRChat 選單內調整亮度、色溫、飽和度、光源方向，並可開關 lilMCR |
-| **World Shadow** | `World Shadow` | 世界陰影的設定工具 |
-| **Mask Generator** | `Mask Generator` | 直接在 UV 上畫出遮罩貼圖，不會更動網格與原貼圖 |
+| **角色轉換** | `lilMCR/Avatar Converter` | 放入角色、選擇「完整模式」或「僅 PCSS（零深度・1 燈 Poor）」，一鍵轉換 lilToon 材質。原始材質不會被修改 |
+| **批次設定** | `lilMCR/Batch Settings` | 一次調整整個角色、資料夾或專案的 lilMCR 與 lilToon 材質 |
+| **Light Adjuster** | 由轉換工具加入 / `Light Adjuster` | 在 VRChat 選單（`lilMCR 光照`）調整亮度、色溫、飽和度、光源方向，並可開關 lilMCR |
+| **World Shadow** | `World Shadow` | PC 本地與遠端世界陰影設定工具 |
+| **Mask Generator** | `Mask Generator` | 直接在 UV 上繪製遮罩貼圖，不更動網格與原貼圖 |
+| **Color Changer** | `Color Changer` | 衣裝、頭髮、眼睛換色工具（支援 NDMF 非破壞性建置與匯出烘焙、即時預覽與色票收藏） |
+| **Neck Seam** | `Neck Seam` | 沿頭身接縫自然銜接顏色、法線、材質與骨骼權重 |
+| **Sheer Hair** | `Sheer Hair` | NDMF 非破壞性透髮（眼睛／眉毛透過瀏海）與臉部專用瀏海假影 |
 
 ### 附加元件
 | 資料夾 | 說明 |
 |---|---|
-| **lilMCR PCSS** | PCSS 軟陰影（距離越遠越柔和的陰影），可切換成 PCF（輕量）、用底色為影子邊緣著色（半影著色），並提供 PCSS 專用的不產生陰影遮罩。選單：`Macaron/lilMCR PCSS` |
-| **lilMCR Param Compressor** | 上傳時若同步參數超過 VRChat 上限，自動壓縮；未超過則完全不更動 |
+| **lilMCR PCSS** | 專用聚光燈 PCSS 軟陰影，支援 PCF（輕量）切換、半影著色、原版 lilToon 一鍵純 PCSS 與 PCSS 不產生陰影遮罩。選單：`Macaron/lilMCR PCSS` |
+| **lilMCR Param Compressor** | 上傳時若同步參數超過 VRChat 256 bit 上限自動以 NDMF 壓縮；未超過則完全不更動 |
+| **lilMCR Color Changer / Neck Seam / Sheer Hair** | 獨立模組資料夾，可自由保留或刪除，不影響主著色器 |
 
 附加元件都是獨立資料夾，不需要的可以直接刪除。
 
@@ -54,8 +60,8 @@ lilMCR（Macaron）是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自�
 **需求**
 - [lilToon](https://github.com/lilxyzw/lilToon) 2.x
 - VRChat SDK（Avatars）
-- [Modular Avatar](https://modular-avatar.nadena.dev/)（Light Adjuster 等選單功能需要）
-- [NDMF](https://github.com/bdunderscore/ndmf)（Param Compressor 需要）
+- [Modular Avatar](https://modular-avatar.nadena.dev/)（Light Adjuster 與世界落影遊戲內選單需要）
+- [NDMF](https://github.com/bdunderscore/ndmf)（選用 — Param Compressor、非破壞性 Color Changer 與 Sheer Hair 需要）
 
 **步驟**
 1. 先在專案內裝好 lilToon。
@@ -65,24 +71,27 @@ lilMCR（Macaron）是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自�
 ## 🚀 快速開始
 
 1. 開啟 `Macaron > lilMCR > Avatar Converter`。
-2. 把角色拖進視窗，選擇影子的方向。
-3. 按下轉換。完成後可用 `Batch Settings` 微調。
+2. 把角色拖進視窗，選擇 **完整模式** 或 **僅 PCSS 模式**。
+3. 按下轉換。完成後可用 `Batch Settings` 或 `lilMCR PCSS` 微調。
 
-工具都是非破壞式的：轉換會另外複製材質，選單與參數在上傳時才由 Modular Avatar／NDMF 合併，刪除對應物件即可還原。
+新產生的資產會統一存放在 `Assets/lilMCR/`（`ConvertedMaterials`、`Generated`、`ColorChanger`、`NeckSeam`），並完整相容舊版 `Assets/liltoon_MCR_*` 路徑的讀取與還原。
 
 ## 📁 資料夾結構
 
 ```
 Assets/!Macaron_edit/
-├─ lilMCR/                  主著色器、Inspector、轉換器、World Shadow 等
+├─ lilMCR/                  主著色器、Inspector、轉換器、批次設定、World Shadow、Light Adjuster
 ├─ lilMCR_PCSS/             PCSS 軟陰影附加元件
-├─ lilMCR_ParamCompressor/  參數壓縮工具
-└─ lilMCR_MaskGenerator/    UV 遮罩產生器
+├─ lilMCR_ParamCompressor/  NDMF 參數壓縮工具
+├─ lilMCR_MaskGenerator/    UV 遮罩產生器
+├─ lilMCR_ColorChanger/     衣裝／頭髮／眼睛換色工具
+├─ lilMCR_NeckSeam/         頭身接縫自然銜接工具
+└─ lilMCR_SheerHair/        NDMF 透髮與瀏海假影工具
 ```
 
 ## 🌐 語言
 
-工具介面支援繁體中文、English、日本語、한국어，預設跟隨 lilToon Inspector 的語言設定。
+所有工具介面皆支援繁體中文、English、日本語、한국어，預設跟隨 lilToon Inspector 的語言設定。
 
 ## 📜 授權與致謝
 

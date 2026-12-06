@@ -15,10 +15,12 @@ namespace liltoon_MCR
     // Editor-only authoring tool. The generated objects use only Unity / VRChat components (and Modular Avatar for the menu).
     public class MacaronWorldShadow : EditorWindow
     {
-        public const string ObjectName = "Macaron World Shadow";
+        public const string ObjectName = MacaronContainer.WorldShadowName;
         public const string CapturePath = "Heading/Direction/Capture";
         public const string ProjectionPath = "Heading/Direction/Projection";
         GameObject avatar;
+        List<MacaronContainer.LegacyObjectInfo> legacyRootObjects = new List<MacaronContainer.LegacyObjectInfo>();
+        bool legacyDirty = true;
         public const int DefaultResolution = 1024;
         int resolution = DefaultResolution;
         [SerializeField] int directionSource;
@@ -58,7 +60,7 @@ namespace liltoon_MCR
             LookUpPcss();
             var isPcss = pcssIsPcss;
             if(isPcss == null) return false;
-            var previous = avatar.transform.Find(ObjectName);
+            var previous = MacaronContainer.FindWorldShadow(avatar);
             foreach(var r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(previous != null && r.transform.IsChildOf(previous)) continue;
@@ -84,14 +86,14 @@ namespace liltoon_MCR
         {
             if(!PcssInstalled)
             {
-                EditorUtility.DisplayDialog(ML.T("Macaron 世界落影"), ML.T("世界落影需要 lilMCR PCSS。請先匯入 lilMCR_PCSS 資料夾。"), "OK");
+                EditorUtility.DisplayDialog(ML.T("lilMCR 世界落影"), ML.T("世界落影需要 lilMCR PCSS。請先匯入 lilMCR_PCSS 資料夾。"), "OK");
                 return;
             }
             var w = GetWindow<MacaronWorldShadow>();
             // Unity keeps an EditorWindow's fields (including private ones) across script reloads and layouts, so a
             // window opened before still holds its old value: every open from the menu starts at the default quality.
             w.resolution = DefaultResolution;
-            w.titleContent = new GUIContent(ML.T("Macaron 世界落影"));
+            w.titleContent = new GUIContent(ML.T("lilMCR 世界落影"));
             w.minSize = new Vector2(420f, 500f);
             var selected = Selection.activeGameObject;
             if(selected != null)
@@ -99,32 +101,60 @@ namespace liltoon_MCR
                 var root = MacaronCore.FindAvatarRoot(selected.transform);
                 w.avatar = root != null ? root.gameObject : selected;
             }
+            w.legacyDirty = true;
         }
 
         public static void OpenFor(GameObject target)
         {
             Open();
             if(!PcssInstalled) return;
-            GetWindow<MacaronWorldShadow>().avatar = target;
+            var w = GetWindow<MacaronWorldShadow>();
+            w.avatar = target;
+            w.legacyDirty = true;
         }
+
+        void OnHierarchyChange() { legacyDirty = true; Repaint(); }
+        void OnFocus() { legacyDirty = true; }
 
         void OnGUI()
         {
             if(statusLanguage != ML.Current) { status = null; statusLanguage = ML.Current; }
-            MacaronGUI.Banner(ML.T("世界落影"), ML.T("預設使用 lilMCR 光照方向，可改為沿用材質方向。PC 支援本地與遠端投影。"));
+            MacaronGUI.Banner(ML.T("lilMCR 世界落影"), ML.T("預設使用 lilMCR 光照方向，可改為沿用材質方向。PC 支援本地與遠端投影。"));
             if(ML.LanguagePopup()) status = null;
-            titleContent.text = ML.T("Macaron 世界落影");
+            titleContent.text = ML.T("lilMCR 世界落影");
             scroll = EditorGUILayout.BeginScrollView(scroll);
             MacaronGUI.Step(1, ML.T("選擇角色"));
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUI.BeginChangeCheck();
                 avatar = (GameObject)EditorGUILayout.ObjectField(ML.T("角色"), avatar, typeof(GameObject), true);
-                if(EditorGUI.EndChangeCheck()) status = null;
+                if(EditorGUI.EndChangeCheck()) { status = null; legacyDirty = true; }
                 if(avatar == null)
                     EditorGUILayout.LabelField(ML.T("從 Hierarchy 拖曳角色到上方欄位。"), EditorStyles.wordWrappedMiniLabel);
                 else if(EditorUtility.IsPersistent(avatar))
                     EditorGUILayout.HelpBox(ML.T("請放入場景（Hierarchy）中的角色，而不是 Project 裡的 Prefab。"), MessageType.Warning);
+                else
+                {
+                    if(legacyDirty)
+                    {
+                        legacyRootObjects = MacaronContainer.FindLegacyRootObjects(avatar);
+                        legacyDirty = false;
+                    }
+                    if(legacyRootObjects.Count > 0)
+                    {
+                        EditorGUILayout.HelpBox(ML.F("偵測到 {0} 個舊版根目錄物件，可整合至單一 lilMCR/ 資料夾（不影響既有功能）。", legacyRootObjects.Count), MessageType.Info);
+                        if(GUILayout.Button(ML.T("整理舊版物件至 lilMCR/ 資料夾"), EditorStyles.miniButton, GUILayout.Height(22f)))
+                        {
+                            var mr = MacaronContainer.MigrateLegacyObjects(avatar, true);
+                            if(!mr.Cancelled && !string.IsNullOrEmpty(mr.Summary))
+                            {
+                                status = mr.Summary;
+                                statusType = mr.SkippedPrefabCount > 0 ? MessageType.Warning : MessageType.Info;
+                                legacyDirty = true;
+                            }
+                        }
+                    }
+                }
             }
 
             bool pcssInstalled = PcssInstalled;
@@ -135,6 +165,10 @@ namespace liltoon_MCR
             {
                 EditorGUILayout.HelpBox(ML.T("此角色尚未套用 lilMCR PCSS。請先用 lilMCR PCSS 設定套用後，再建立世界落影。"), MessageType.Warning);
                 if(GUILayout.Button(ML.T("開啟 lilMCR PCSS 設定"), GUILayout.Height(26f))) OpenPcssSetup();
+            }
+            else if(pcssReady && MacaronPrereqCache.IsDepthLocked(MacaronPrereqCache.GetDepthStatus(avatar)))
+            {
+                EditorGUILayout.HelpBox(ML.T("此角色目前沒有深度光源（僅 PCSS 模式）；建立世界落影時會自動加入 lilMCR_DepthSource（+1 盞 Directional Light）。"), MessageType.Info);
             }
 
             GUILayout.Space(8f);
@@ -168,7 +202,7 @@ namespace liltoon_MCR
                             Vector3 direction; int space;
                             if(directionSource == 0) { direction = DefaultLightDirection(); space = 0; }
                             else ReadDirection(avatar, out direction, out space);
-                            status = Generate(avatar, MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name), space, direction, resolution, strength, softness, tint);
+                            status = Generate(avatar, MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(avatar.name), space, direction, resolution, strength, softness, tint);
                             statusType = MessageType.Info;
                         }
                         catch(Exception e) { status = e.Message; statusType = MessageType.Error; Debug.LogException(e); }
@@ -195,16 +229,29 @@ namespace liltoon_MCR
                         GUILayout.Space(4f);
                         if(GUILayout.Button(ML.T("移除世界落影")))
                         {
-                            Undo.IncrementCurrentGroup();
-                            int group = Undo.GetCurrentGroup();
-                            var old = avatar.transform.Find(ObjectName);
-                            if(old != null) Undo.DestroyObjectImmediate(old.gameObject);
-                            int skippedShared = ClearCaptureKeys(avatar);
-                            Undo.CollapseUndoOperations(group);
-                            status = skippedShared > 0
-                                ? ML.F("已移除場景物件，產生的資產保留。有 {0} 個材質仍被其他角色共用，未清除其投影資料。", skippedShared)
-                                : ML.T("已移除場景物件，產生的資產保留。");
-                            statusType = MessageType.Info;
+                            var old = MacaronContainer.FindWorldShadow(avatar);
+                            if(old != null && !MacaronContainer.CanRestructure(old.gameObject))
+                            {
+                                status = ML.T("世界落影物件屬於 Prefab 內部結構，請在 Prefab 模式（Prefab Stage）中移除。");
+                                statusType = MessageType.Warning;
+                            }
+                            else
+                            {
+                                Undo.IncrementCurrentGroup();
+                                int group = Undo.GetCurrentGroup();
+                                if(old != null)
+                                {
+                                    Undo.DestroyObjectImmediate(old.gameObject);
+                                    MacaronContainer.CleanupEmptyRoot(avatar);
+                                }
+                                int skippedShared = ClearCaptureKeys(avatar);
+                                Undo.CollapseUndoOperations(group);
+                                legacyDirty = true;
+                                status = skippedShared > 0
+                                    ? ML.F("已移除場景物件，產生的資產保留。有 {0} 個材質仍被其他角色共用，未清除其投影資料。", skippedShared)
+                                    : ML.T("已移除場景物件，產生的資產保留。");
+                                statusType = MessageType.Info;
+                            }
                         }
                     }
                 }
@@ -253,15 +300,15 @@ namespace liltoon_MCR
 
         public static string RepairExisting(GameObject avatar)
         {
-            var module=avatar.transform.Find(ObjectName);
+            var module=MacaronContainer.FindWorldShadow(avatar);
             if(module==null) throw new InvalidOperationException(ML.T("角色尚未建立世界落影，請使用建立 / 更新。"));
             var projection=FindProjection(module);
             var renderer=projection == null ? null : projection.GetComponent<Renderer>();
             if(renderer == null || renderer.sharedMaterial == null) throw new InvalidOperationException(ML.T("角色尚未建立世界落影，請使用建立 / 更新。"));
             string path=AssetDatabase.GetAssetPath(renderer.sharedMaterial);
             // The projection material sits in its "WorldShadow N" folder: the avatar's folder is the one above it.
-            string folder=string.IsNullOrEmpty(path) ? MacaronCore.ConvertedFolder+"/"+MacaronCore.SafeFileName(avatar.name) : System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(path)).Replace('\\','/');
-            if(string.IsNullOrEmpty(folder) || !folder.StartsWith("Assets", StringComparison.Ordinal)) folder=MacaronCore.ConvertedFolder+"/"+MacaronCore.SafeFileName(avatar.name);
+            string folder=string.IsNullOrEmpty(path) ? MacaronCore.GeneratedDir+"/"+MacaronCore.SafeFileName(avatar.name) : System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(path)).Replace('\\','/');
+            if(string.IsNullOrEmpty(folder) || !folder.StartsWith("Assets", StringComparison.Ordinal)) folder=MacaronCore.GeneratedDir+"/"+MacaronCore.SafeFileName(avatar.name);
             folder=MacaronWorldShadowReceivers.MaterialFolder(folder);
             Undo.IncrementCurrentGroup(); int group=Undo.GetCurrentGroup(); Undo.SetCurrentGroupName("Macaron Repair World Shadow");
             MacaronDepthSource.Ensure(avatar);
@@ -328,7 +375,7 @@ namespace liltoon_MCR
             light.Normalize();
             var bounds = new Bounds(avatar.transform.position + avatar.transform.up, Vector3.one * 0.1f);
             bool hasBounds = false;
-            var previous = avatar.transform.Find(ObjectName);
+            var previous = MacaronContainer.FindWorldShadow(avatar);
             foreach(var r in avatar.GetComponentsInChildren<Renderer>(false))
             {
                 if(previous != null && r.transform.IsChildOf(previous)) continue;
@@ -379,10 +426,16 @@ namespace liltoon_MCR
             // "WorldShadow N" folder then holds nothing the avatar still uses and can be deleted safely.
             string receivers = MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(folder), new Vector4(extent, near, far, captureKey));
             MacaronCore.SyncCapturePasses(avatar);
-            var old = avatar.transform.Find(ObjectName);
-            if(old != null) Undo.DestroyObjectImmediate(old.gameObject);
-            var root = new GameObject(ObjectName);
-            root.transform.SetParent(avatar.transform, false);
+            var old = MacaronContainer.FindWorldShadow(avatar);
+            if(old != null)
+            {
+                if(!MacaronContainer.CanRestructure(old.gameObject))
+                    throw new InvalidOperationException(ML.T("既有的世界落影物件屬於 Prefab 內部結構，請先在 Prefab 模式（Prefab Stage）開啟此角色後再更新。"));
+                Undo.DestroyObjectImmediate(old.gameObject);
+            }
+            Transform container = MacaronContainer.EnsureRoot(avatar);
+            var root = new GameObject(MacaronContainer.WorldShadowName);
+            root.transform.SetParent(container, false);
             Quaternion frame = space == 0 ? avatar.transform.rotation : Quaternion.identity;
             root.transform.SetPositionAndRotation(avatar.transform.position, frame);
             root.transform.localScale = Vector3.one / scale.x;

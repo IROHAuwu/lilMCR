@@ -31,9 +31,9 @@ namespace liltoon_MCR
     /// </summary>
     public static class MacaronLightAdjuster
     {
-        public const string ObjectName = "Macaron Light Adjuster";
+        public const string ObjectName = MacaronContainer.LightAdjusterName;
         public const string ControllerName = "MacaronLightAdjuster.controller";
-        private const string PcssRigName = "lilMCR_PCSS_Light";
+        private const string PcssRigName = MacaronContainer.PcssLightName;
         private const string DepthLightLayerName = "Macaron Depth Light";
         private const string PcssLightLayerName = "Macaron PCSS Light";
 
@@ -201,10 +201,10 @@ namespace liltoon_MCR
                     component == axis ? curve : AnimationCurve.Constant(0,1,0));
         }
 
-        // Menu texts follow the Macaron language setting (Auto = lilToon's language). They are written into the
+        // Menu texts follow the lilMCR language setting (Auto = lilToon's language). They are written into the
         // avatar when it is generated, so run "Add or Update" again after changing the language.
-        private static string RootLabel { get { return ML.T("Macaron 光照"); } }
-        private static string DialogTitle { get { return ML.T("Macaron 光照調節器"); } }
+        private static string RootLabel { get { return ML.T("lilMCR 光照"); } }
+        private static string DialogTitle { get { return ML.T("lilMCR 光照調節器"); } }
 
         public enum Result { Added, Updated, NoModularAvatar, NoMaterials, NoControls }
 
@@ -376,7 +376,7 @@ namespace liltoon_MCR
                 case Result.Updated: return ML.F("已更新光照調節器（Modular Avatar 選單：{0}）。", RootLabel);
                 case Result.NoControls: return ML.T("沒有選擇任何光照項目，沒有加入光照調節器。");
                 case Result.NoModularAvatar: return ML.T("專案沒有 Modular Avatar（或 VRChat Avatars SDK），沒有加入光照調節器。");
-                default: return ML.T("這個角色沒有 Macaron 材質，沒有加入光照調節器。");
+                default: return ML.T("這個角色沒有 lilMCR 材質，沒有加入光照調節器。");
             }
         }
 
@@ -411,7 +411,13 @@ namespace liltoon_MCR
                 return;
             }
             if(!EditorUtility.DisplayDialog(DialogTitle, ML.F("從「{0}」移除光照調節器物件？（可用 Ctrl+Z 復原；產生的動畫檔不會刪除）", avatar.name), ML.T("移除"), ML.T("取消"))) return;
+            if(!MacaronContainer.CanRestructure(t.gameObject))
+            {
+                EditorUtility.DisplayDialog(DialogTitle, ML.T("光照調節器屬於 Prefab 內部結構，請在 Prefab 模式（Prefab Stage）中移除。"), "OK");
+                return;
+            }
             Undo.DestroyObjectImmediate(t.gameObject);
+            MacaronContainer.CleanupEmptyRoot(avatar);
         }
 
         private static GameObject SelectedAvatar()
@@ -424,23 +430,17 @@ namespace liltoon_MCR
 
         public static Transform FindAdjuster(GameObject avatar)
         {
-            if(avatar == null) return null;
-            for(int i = 0; i < avatar.transform.childCount; i++)
-            {
-                Transform c = avatar.transform.GetChild(i);
-                if(c.name == ObjectName) return c;
-            }
-            return null;
+            return MacaronContainer.FindLightAdjuster(avatar);
         }
 
         //------------------------------------------------------------------------------------------
         // Generate
 
-        /// <summary>Adds (or rebuilds) the adjuster on the avatar. Assets go to the avatar's converted folder.</summary>
+        /// <summary>Adds (or rebuilds) the adjuster on the avatar. Assets go to the avatar's generated folder.</summary>
         public static Result Generate(GameObject avatar)
         {
             if(avatar == null) return Result.NoMaterials;
-            string folder = MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name);
+            string folder = MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(avatar.name);
             return Generate(avatar, folder);
         }
 
@@ -487,9 +487,10 @@ namespace liltoon_MCR
             GameObject go;
             if(added)
             {
-                go = new GameObject(ObjectName);
-                Undo.RegisterCreatedObjectUndo(go, "Macaron Add Light Adjuster");
-                Undo.SetTransformParent(go.transform, avatar.transform, "Macaron Add Light Adjuster");
+                Transform container = MacaronContainer.EnsureRoot(avatar);
+                go = new GameObject(MacaronContainer.LightAdjusterName);
+                Undo.RegisterCreatedObjectUndo(go, "lilMCR Add Light Adjuster");
+                Undo.SetTransformParent(go.transform, container, false, "lilMCR Add Light Adjuster");
                 go.transform.localPosition = Vector3.zero;
                 go.transform.localRotation = Quaternion.identity;
                 go.transform.localScale = Vector3.one;
@@ -660,7 +661,7 @@ namespace liltoon_MCR
             if(f != null) { f.SetValue(target, value); return true; }
             PropertyInfo p = t.GetProperty(name, MemberFlags);
             if(p != null && p.CanWrite) { p.SetValue(target, value, null); return true; }
-            if(required) Debug.LogWarning("[Macaron Light Adjuster] Modular Avatar member not found: " + t.FullName + "." + name);
+            if(required) Debug.LogWarning("[lilMCR Light Adjuster] Modular Avatar member not found: " + t.FullName + "." + name);
             return false;
         }
 
@@ -672,12 +673,12 @@ namespace liltoon_MCR
             Type et = f != null ? f.FieldType : (p != null ? p.PropertyType : null);
             if(et == null || !et.IsEnum)
             {
-                if(required) Debug.LogWarning("[Macaron Light Adjuster] Modular Avatar enum member not found: " + t.FullName + "." + name);
+                if(required) Debug.LogWarning("[lilMCR Light Adjuster] Modular Avatar enum member not found: " + t.FullName + "." + name);
                 return false;
             }
             object v;
             try { v = Enum.Parse(et, valueName); }
-            catch { if(required) Debug.LogWarning("[Macaron Light Adjuster] Enum value not found: " + et.FullName + "." + valueName); return false; }
+            catch { if(required) Debug.LogWarning("[lilMCR Light Adjuster] Enum value not found: " + et.FullName + "." + valueName); return false; }
             return SetMember(target, name, v, required);
         }
 
@@ -687,7 +688,7 @@ namespace liltoon_MCR
             FieldInfo f = boxed.GetType().GetField(name, MemberFlags);
             if(f == null)
             {
-                if(required) Debug.LogWarning("[Macaron Light Adjuster] Modular Avatar field not found: " + boxed.GetType().FullName + "." + name);
+                if(required) Debug.LogWarning("[lilMCR Light Adjuster] Modular Avatar field not found: " + boxed.GetType().FullName + "." + name);
                 return false;
             }
             f.SetValue(boxed, value);
@@ -699,7 +700,7 @@ namespace liltoon_MCR
             FieldInfo f = boxed.GetType().GetField(name, MemberFlags);
             if(f == null || !f.FieldType.IsEnum)
             {
-                if(required) Debug.LogWarning("[Macaron Light Adjuster] Modular Avatar field not found: " + boxed.GetType().FullName + "." + name);
+                if(required) Debug.LogWarning("[lilMCR Light Adjuster] Modular Avatar field not found: " + boxed.GetType().FullName + "." + name);
                 return false;
             }
             f.SetValue(boxed, Enum.Parse(f.FieldType, valueName));
@@ -761,7 +762,9 @@ namespace liltoon_MCR
             var lights = new List<Light>();
             var seen = new HashSet<Light>();
             if(avatarRoot == null || string.IsNullOrEmpty(rigName)) return lights;
-            Transform holder = avatarRoot.Find(rigName);
+            Transform holder = (rigName == PcssRigName || rigName == MacaronContainer.LegacyPcssLightName)
+                ? MacaronContainer.FindPcssRig(avatarRoot.gameObject)
+                : MacaronContainer.FindDepthSource(avatarRoot.gameObject);
             if(holder == null) return lights;
             foreach(Light l in holder.GetComponentsInChildren<Light>(true))
             {
@@ -970,7 +973,7 @@ namespace liltoon_MCR
 
             if(MacaronCore.IsAssetReferencedOutsideAvatar(ctrlPath, avatar))
             {
-                string folder = MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name);
+                string folder = MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(avatar.name);
                 MacaronCore.EnsureFolder(folder);
                 string copyPath = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
                 if(!AssetDatabase.CopyAsset(ctrlPath, copyPath)) return;

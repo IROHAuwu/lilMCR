@@ -47,12 +47,14 @@ namespace liltoon_MCR
         private bool lilOpen;
         private bool includePlainLil = true;
         private bool drawingLil;          // true while the lilToon rows are drawn / applied
+        private DepthSourceStatus currentDepthStatus;
+        private bool currentDepthLocked;
 
         [MenuItem("Macaron/lilMCR/Batch Settings 一括設定", false, 1)]
         public static void Open()
         {
             MacaronBatchEditor w = GetWindow<MacaronBatchEditor>();
-            w.titleContent = new GUIContent(ML.T("Macaron 批次設定"));
+            w.titleContent = new GUIContent(ML.T("lilMCR 批次設定"));
             w.minSize = new Vector2(420f, 560f);
             if(w.avatar == null && Selection.activeGameObject != null && !EditorUtility.IsPersistent(Selection.activeGameObject))
             {
@@ -96,7 +98,7 @@ namespace liltoon_MCR
             if(work != null) return true;
             Shader shader = MacaronCore.MainShader;
             if(shader == null) return false;
-            work = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, name = "Macaron Batch (temp)" };
+            work = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, name = "lilMCR Batch (temp)" };
             return true;
         }
 
@@ -105,13 +107,13 @@ namespace liltoon_MCR
 
         private void OnGUI()
         {
-            titleContent.text = ML.T("Macaron 批次設定");
-            MacaronGUI.Banner(ML.T("Macaron 批次設定"), ML.T("一次修改所有已轉換材質的設定。改動會立刻套用到全部目標材質。"));
+            titleContent.text = ML.T("lilMCR 批次設定");
+            MacaronGUI.Banner(ML.T("lilMCR 批次設定"), ML.T("一次修改所有已轉換材質的設定。改動會立刻套用到全部目標材質。"));
             ML.LanguagePopup();
 
             if(!EnsureWork())
             {
-                EditorGUILayout.HelpBox(ML.F("找不到 Macaron 著色器（{0}）。", MacaronCore.ShaderMain), MessageType.Error);
+                EditorGUILayout.HelpBox(ML.F("找不到 lilMCR 著色器（{0}）。", MacaronCore.ShaderMain), MessageType.Error);
                 return;
             }
 
@@ -119,6 +121,11 @@ namespace liltoon_MCR
             activeCache = ActiveTargets();
             lilCache = LilScopeTargets();
             if(Event.current.type == EventType.Layout) mixedCache.Clear();
+
+            currentDepthStatus = (source == Source.Avatar && avatar != null && !EditorUtility.IsPersistent(avatar))
+                ? MacaronPrereqCache.GetDepthStatus(avatar)
+                : DepthSourceStatus.Unknown;
+            currentDepthLocked = MacaronPrereqCache.IsDepthLocked(currentDepthStatus);
 
             scroll = EditorGUILayout.BeginScrollView(scroll);
 
@@ -135,9 +142,12 @@ namespace liltoon_MCR
                         break;
                     case Source.Folder:
                         folder = (DefaultAsset)EditorGUILayout.ObjectField(ML.T("資料夾"), folder, typeof(DefaultAsset), false);
-                        if(folder == null && GUILayout.Button(ML.F("使用轉換資料夾（{0}）", MacaronCore.ConvertedFolder), EditorStyles.miniButton))
+                        if(folder == null && GUILayout.Button(ML.F("使用轉換資料夾（{0}）", MacaronCore.ConvertedMaterialsDir), EditorStyles.miniButton))
                         {
-                            folder = AssetDatabase.LoadAssetAtPath<DefaultAsset>(MacaronCore.ConvertedFolder);
+                            string pickDir = AssetDatabase.IsValidFolder(MacaronCore.ConvertedMaterialsDir)
+                                ? MacaronCore.ConvertedMaterialsDir
+                                : MacaronCore.LegacyConvertedMaterialsDir;
+                            folder = AssetDatabase.LoadAssetAtPath<DefaultAsset>(pickDir);
                         }
                         break;
                     default:
@@ -152,7 +162,7 @@ namespace liltoon_MCR
                 }
 
                 int active = activeCache.Count;
-                showTargets = MacaronGUI.InsetFoldout(showTargets, ML.F("找到 {0} 個 Macaron 材質（{1} 個會被修改）", targets.Count, active));
+                showTargets = MacaronGUI.InsetFoldout(showTargets, ML.F("找到 {0} 個 lilMCR 材質（{1} 個會被修改）", targets.Count, active));
                 if(showTargets) DrawTargetList();
             }
 
@@ -167,6 +177,10 @@ namespace liltoon_MCR
             }
             else
             {
+                if(currentDepthLocked && avatar != null)
+                {
+                    DrawDepthLockBanner(avatar, currentDepthStatus, activeCache);
+                }
                 foreach(Material m in activeCache)
                 {
                     if(MacaronCore.Exceeds64TextureBudget(m))
@@ -184,11 +198,7 @@ namespace liltoon_MCR
                 int tier = MacaronGUI.TierButtons();
                 if(tier >= 0)
                 {
-                    int n = MacaronCore.ApplyTier(ActiveTargets(), tier);
-                    if(source == Source.Avatar) MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
-                    AssetDatabase.SaveAssets();
-                    LoadFromFirstTarget();
-                    status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", ML.T(MacaronCore.TierLabels[tier]), n);
+                    ApplyTierWithDepthGuard(tier);
                 }
             }
 
@@ -271,36 +281,112 @@ namespace liltoon_MCR
             bool open;
             if(!sectionOpen.TryGetValue(section.Id, out open)) open = false;     // sections start folded
 
+            bool sectionLocked = !drawingLil && currentDepthLocked && MacaronPrereqCache.IsDepthDependentSection(section.Id);
+            string displayTitle = sectionLocked ? section.DisplayTitle + " [" + ML.T("需深度光源") + "]" : section.DisplayTitle;
+
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            GUIContent header = new GUIContent(section.DisplayTitle, section.Help != null ? ML.T(section.Help) : null);
+            GUIContent header = new GUIContent(displayTitle, section.Help != null ? ML.T(section.Help) : null);
             open = EditorGUILayout.Foldout(open, header, true, EditorStyles.foldoutHeader);
             sectionOpen[section.Id] = open;
 
             if(open)
             {
-                if(section.EnableProp != null) DrawRow(new MacaronProp { Name = section.EnableProp, Label = "啟用", Kind = MacaronPropKind.Toggle });
-
-                bool hasAdvanced = false;
-                foreach(MacaronProp prop in section.Props)
+                if(sectionLocked && avatar != null)
                 {
-                    if(prop.Advanced) { hasAdvanced = true; continue; }
-                    DrawRow(prop);
+                    DrawDepthLockBanner(avatar, currentDepthStatus, activeCache);
                 }
-                if(hasAdvanced)
+
+                using(new EditorGUI.DisabledScope(sectionLocked))
                 {
-                    bool adv;
-                    sectionAdvanced.TryGetValue(section.Id, out adv);
-                    adv = MacaronGUI.InsetFoldout(adv, ML.T("進階設定"));
-                    sectionAdvanced[section.Id] = adv;
-                    if(adv)
+                    if(section.EnableProp != null) DrawRow(new MacaronProp { Name = section.EnableProp, Label = "啟用", Kind = MacaronPropKind.Toggle });
+
+                    bool hasAdvanced = false;
+                    foreach(MacaronProp prop in section.Props)
                     {
-                        EditorGUI.indentLevel++;
-                        foreach(MacaronProp prop in section.Props) if(prop.Advanced) DrawRow(prop);
-                        EditorGUI.indentLevel--;
+                        if(prop.Advanced) { hasAdvanced = true; continue; }
+                        DrawRow(prop);
+                    }
+                    if(hasAdvanced)
+                    {
+                        bool adv;
+                        sectionAdvanced.TryGetValue(section.Id, out adv);
+                        adv = MacaronGUI.InsetFoldout(adv, ML.T("進階設定"));
+                        sectionAdvanced[section.Id] = adv;
+                        if(adv)
+                        {
+                            EditorGUI.indentLevel++;
+                            foreach(MacaronProp prop in section.Props) if(prop.Advanced) DrawRow(prop);
+                            EditorGUI.indentLevel--;
+                        }
                     }
                 }
             }
             EditorGUILayout.EndVertical();
+        }
+
+        private void DrawDepthLockBanner(GameObject targetAvatar, DepthSourceStatus depthStatus, List<Material> mats)
+        {
+            string msg = depthStatus == DepthSourceStatus.Disabled
+                ? ML.T("此角色的深度光源（lilMCR_DepthSource）目前已停用，遮蔽、接觸陰影與深度輪廓光無法運作。")
+                : ML.T("此角色目前沒有深度光源（僅 PCSS 模式或已移除），遮蔽、接觸陰影與深度輪廓光無法運作。");
+            EditorGUILayout.HelpBox(msg, MessageType.Warning);
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                string installLabel = depthStatus == DepthSourceStatus.Disabled
+                    ? ML.T("一鍵重新啟用深度光源")
+                    : ML.T("一鍵安裝深度光源並解鎖");
+                if(GUILayout.Button(installLabel, GUILayout.Height(22f)))
+                {
+                    MacaronDepthSource.InstallAndSync(targetAvatar);
+                    LoadFromFirstTarget();
+                }
+                if(MacaronPrereqCache.HasAnyDepthFeatureEnabled(mats))
+                {
+                    if(GUILayout.Button(ML.T("關閉深度功能（切換為純 PCSS）"), GUILayout.Height(22f)))
+                    {
+                        MacaronDepthSource.DisableDepthFeaturesForPcssOnly(targetAvatar, excluded);
+                        mixedCache.Clear();
+                        LoadFromFirstTarget();
+                    }
+                }
+            }
+            GUILayout.Space(2f);
+        }
+
+        private void ApplyTierWithDepthGuard(int tier)
+        {
+            bool keepPcssOnly = false;
+            if(currentDepthLocked && avatar != null)
+            {
+                int choice = EditorUtility.DisplayDialogComplex(ML.T("lilMCR 批次設定"),
+                    ML.T("套用品質檔次會開啟深度功能（遮蔽／接觸陰影／深度輪廓光），但此角色目前缺少深度光源。"),
+                    ML.T("安裝深度光源並套用"),
+                    ML.T("取消"),
+                    ML.T("僅套用非深度設定（保持純 PCSS）"));
+                if(choice == 1) return;
+                if(choice == 0) MacaronDepthSource.InstallAndSync(avatar);
+                else keepPcssOnly = true;
+            }
+            List<Material> mats = ActiveTargets();
+            int n = MacaronCore.ApplyTier(mats, tier);
+            if(keepPcssOnly && mats.Count > 0)
+            {
+                Undo.RecordObjects(mats.ToArray(), "lilMCR Quality Tier");
+                foreach(Material m in mats)
+                {
+                    if(m == null) continue;
+                    if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
+                    if(m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+                    if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
+                    MacaronCore.SyncShaderKeywords(m);
+                    EditorUtility.SetDirty(m);
+                }
+            }
+            if(source == Source.Avatar) MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+            AssetDatabase.SaveAssets();
+            mixedCache.Clear();
+            LoadFromFirstTarget();
+            status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", ML.T(MacaronCore.TierLabels[tier]), n);
         }
 
         private float WorkValue(string name)
@@ -592,7 +678,7 @@ namespace liltoon_MCR
             if(mats.Count == 0 || MacaronCore.IsAvatarDataProp(prop.Name)) return;
 
             // Unity merges the records of one drag (slider, color picker, direction pad) into one Undo step.
-            Undo.RecordObjects(mats.ToArray(), "Macaron Batch Settings");
+            Undo.RecordObjects(mats.ToArray(), "lilMCR Batch Settings");
             bool isSwitch = MacaronCore.IsSwitchPopup(prop.Name);
             float switchValue = isSwitch ? work.GetFloat(prop.Name) : 0f;
             foreach(Material m in mats)
@@ -611,7 +697,7 @@ namespace liltoon_MCR
             if(prop.Name == "_MCR_UzuEnable" && work.GetFloat(prop.Name) > 0.5f && source == Source.Avatar && avatar != null
                 && !MacaronUzumore.IsSetUp(mats))
             {
-                Debug.Log("[Macaron] " + avatar.name + "\n" + MacaronUzumore.Setup(avatar, excluded));
+                Debug.Log("[lilMCR] " + avatar.name + "\n" + MacaronUzumore.Setup(avatar, excluded));
                 LoadFromFirstTarget();
             }
 
@@ -698,10 +784,23 @@ namespace liltoon_MCR
         {
             List<Material> mats = ActiveTargets();
             if(sourceMaterial == null || mats.Count == 0) return;
-            if(!EditorUtility.DisplayDialog(ML.T("Macaron 批次設定"), ML.F("把「{0}」的全部 Macaron 設定套用到 {1} 個材質？\n（影子方向的角色軸會保留，可用 Ctrl+Z 復原）", sourceMaterial.name, mats.Count), ML.T("套用"), ML.T("取消"))) return;
+
+            bool keepPcssOnly = false;
+            if(currentDepthLocked && avatar != null && MacaronCore.UsesDepthFeatures(sourceMaterial))
+            {
+                int choice = EditorUtility.DisplayDialogComplex(ML.T("lilMCR 批次設定"),
+                    ML.T("來源材質包含深度功能（遮蔽／接觸陰影／深度輪廓光），但此角色目前缺少深度光源。"),
+                    ML.T("安裝深度光源並套用"),
+                    ML.T("取消"),
+                    ML.T("僅套用非深度設定（保持純 PCSS）"));
+                if(choice == 1) return;
+                if(choice == 0) MacaronDepthSource.InstallAndSync(avatar);
+                else keepPcssOnly = true;
+            }
+            else if(!EditorUtility.DisplayDialog(ML.T("lilMCR 批次設定"), ML.F("把「{0}」的全部 lilMCR 設定套用到 {1} 個材質？\n（影子方向的角色軸會保留，可用 Ctrl+Z 復原）", sourceMaterial.name, mats.Count), ML.T("套用"), ML.T("取消"))) return;
 
             LoadFrom(sourceMaterial);
-            Undo.RecordObjects(mats.ToArray(), "Macaron Batch Settings");
+            Undo.RecordObjects(mats.ToArray(), "lilMCR Batch Settings");
             foreach(Material m in mats)
             {
                 if(m == sourceMaterial) continue;
@@ -709,13 +808,21 @@ namespace liltoon_MCR
                 {
                     string name = work.shader.GetPropertyName(i);
                     if(MacaronCore.IsAvatarDataProp(name) || MacaronCore.IsPerMeshProp(name)) continue;
+                    if(keepPcssOnly && (name == "_MCR_OccEnable" || name == "_MCR_ShadowEnable" || name == "_MCR_DepthRimEnable")) continue;
                     MacaronCore.CopyProperty(work, m, name);
+                }
+                if(keepPcssOnly)
+                {
+                    if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
+                    if(m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+                    if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
                 }
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
             if(source == Source.Avatar && avatar != null) MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
             mixedCache.Clear();
+            LoadFromFirstTarget();
             AssetDatabase.SaveAssets();
             status = ML.F("已把「{0}」的設定套用到 {1} 個材質。（可用 Ctrl+Z 復原）", sourceMaterial.name, mats.Count);
         }
@@ -724,12 +831,31 @@ namespace liltoon_MCR
         {
             List<Material> mats = ActiveTargets();
             if(mats.Count == 0) return;
-            if(!EditorUtility.DisplayDialog(ML.T("Macaron 批次設定"), ML.F("{0} 個材質的 Macaron 設定全部恢復成預設值？\n（影子方向的角色軸會保留，可用 Ctrl+Z 復原）", mats.Count), ML.T("重置"), ML.T("取消"))) return;
 
-            Undo.RecordObjects(mats.ToArray(), "Macaron Batch Reset");
+            bool keepPcssOnly = false;
+            if(currentDepthLocked && avatar != null)
+            {
+                int choice = EditorUtility.DisplayDialogComplex(ML.T("lilMCR 批次設定"),
+                    ML.T("重置為預設值會開啟深度功能（遮蔽／接觸陰影／深度輪廓光），但此角色目前缺少深度光源。"),
+                    ML.T("安裝深度光源並套用"),
+                    ML.T("取消"),
+                    ML.T("僅套用非深度設定（保持純 PCSS）"));
+                if(choice == 1) return;
+                if(choice == 0) MacaronDepthSource.InstallAndSync(avatar);
+                else keepPcssOnly = true;
+            }
+            else if(!EditorUtility.DisplayDialog(ML.T("lilMCR 批次設定"), ML.F("{0} 個材質的 lilMCR 設定全部恢復成預設值？\n（影子方向的角色軸會保留，可用 Ctrl+Z 復原）", mats.Count), ML.T("重置"), ML.T("取消"))) return;
+
+            Undo.RecordObjects(mats.ToArray(), "lilMCR Batch Reset");
             foreach(Material m in mats)
             {
                 MacaronCore.ResetToDefaults(m, true);
+                if(keepPcssOnly)
+                {
+                    if(m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
+                    if(m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
+                    if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
+                }
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
@@ -743,7 +869,7 @@ namespace liltoon_MCR
         {
             List<Material> mats = ActiveTargets();
             if(avatar == null || mats.Count == 0) return;
-            Undo.RecordObjects(mats.ToArray(), "Macaron Refresh Avatar Axis");
+            Undo.RecordObjects(mats.ToArray(), "lilMCR Refresh Avatar Axis");
             int n = MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
             AssetDatabase.SaveAssets();
             status = ML.F("已重新偵測 {0} 個材質的角色方向。", n);

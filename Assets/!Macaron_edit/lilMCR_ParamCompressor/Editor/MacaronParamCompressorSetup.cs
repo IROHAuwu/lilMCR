@@ -11,9 +11,12 @@ namespace liltoon_MCR
     [InitializeOnLoad]
     public static class MacaronParamCompressorSetup
     {
-        public const string ObjectName = "lilMCR Param Compressor";
-        public const string PrefabFolder = "Assets/liltoon_MCR_Generated";
-        public const string PrefabPath = PrefabFolder + "/" + ObjectName + ".prefab";
+        public const string ObjectName = MacaronContainer.ParamCompressorName;
+        public const string PrefabFileName = "lilMCR Param Compressor.prefab";
+        public const string PrefabFolder = MacaronCore.GeneratedDir;
+        public const string LegacyPrefabFolder = MacaronCore.LegacyGeneratedDir;
+        public const string PrefabPath = PrefabFolder + "/" + PrefabFileName;
+        public const string LegacyPrefabPath = LegacyPrefabFolder + "/" + PrefabFileName;
         private const string MenuPath = MacaronCore.MenuRoot + "Param Compressor パラメータ圧縮/Add 追加 (Selected Avatar)";
 
         static MacaronParamCompressorSetup()
@@ -46,9 +49,11 @@ namespace liltoon_MCR
 
             GameObject prefab = LoadOrCreatePrefab();
             if(prefab == null) return null;
+            Transform container = MacaronContainer.EnsureRoot(avatar);
             GameObject instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, avatar.scene);
             Undo.RegisterCreatedObjectUndo(instance, "Add lilMCR Param Compressor");
-            Undo.SetTransformParent(instance.transform, avatar.transform, "Add lilMCR Param Compressor");
+            Undo.SetTransformParent(instance.transform, container, false, "Add lilMCR Param Compressor");
+            instance.name = MacaronContainer.ParamCompressorName;
             instance.transform.localPosition = Vector3.zero;
             instance.transform.localRotation = Quaternion.identity;
             instance.transform.localScale = Vector3.one;
@@ -62,6 +67,10 @@ namespace liltoon_MCR
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
             if(IsCompressorPrefab(prefab)) return prefab;
 
+            // Backward compatibility: reuse an existing legacy prefab from Assets/liltoon_MCR_Generated/ if present.
+            GameObject legacyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LegacyPrefabPath);
+            if(IsCompressorPrefab(legacyPrefab)) return legacyPrefab;
+
             // The fixed path is taken by something else (another prefab, or a file that is not a prefab): never overwrite
             // it. Reuse a compressor prefab saved under a numbered name earlier, or save a new one under a free name.
             string savePath = PrefabPath;
@@ -69,7 +78,7 @@ namespace liltoon_MCR
             {
                 if(AssetDatabase.IsValidFolder(PrefabFolder))
                 {
-                    foreach(string guid in AssetDatabase.FindAssets("t:Prefab " + ObjectName, new[] { PrefabFolder }))
+                    foreach(string guid in AssetDatabase.FindAssets("t:Prefab lilMCR Param Compressor", new[] { PrefabFolder }))
                     {
                         string p = AssetDatabase.GUIDToAssetPath(guid);
                         if(p == PrefabPath || System.IO.Path.GetDirectoryName(p).Replace('\\', '/') != PrefabFolder) continue;
@@ -82,7 +91,7 @@ namespace liltoon_MCR
             }
 
             MacaronCore.EnsureFolder(PrefabFolder);
-            var temp = new GameObject(ObjectName);
+            var temp = new GameObject("lilMCR Param Compressor");
             try
             {
                 temp.AddComponent<MacaronParamCompressor>();

@@ -66,6 +66,10 @@ namespace lilMCR.PCSS
             MacaronGUI.Step(1, PcssText.S("選擇角色"));
             List<Material> mats = null;
             int pcssCount = 0;
+            bool hasLilToon = false;
+            DepthSourceStatus depthStatus = DepthSourceStatus.Unknown;
+            bool anyDepthEnabled = false;
+            int legacyCount = 0;
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUI.BeginChangeCheck();
@@ -84,21 +88,82 @@ namespace lilMCR.PCSS
                 {
                     mats = LilMCRPcssSetup.AvatarMaterials(avatar);
                     foreach(Material m in mats) if(LilMCRPcssSetup.IsPcss(m)) pcssCount++;
+                    hasLilToon = mats.Count == 0 && LilMCRPcssSetup.HasConvertibleLilToonMaterials(avatar);
+                    depthStatus = MacaronPrereqCache.GetDepthStatus(avatar);
+                    anyDepthEnabled = MacaronPrereqCache.HasAnyDepthFeatureEnabled(mats);
+                    legacyCount = MacaronContainer.FindLegacyRootObjects(avatar).Count;
+
                     GUILayout.Space(4f);
                     using(new EditorGUILayout.HorizontalScope())
                     {
-                        MacaronGUI.Chip(PcssText.F("Macaron {0}", mats.Count), MacaronGUI.Neutral, 96f);
+                        MacaronGUI.Chip(PcssText.F("lilMCR {0}", mats.Count), MacaronGUI.Neutral, 96f);
                         MacaronGUI.Chip(PcssText.F("PCSS {0}", pcssCount), pcssCount > 0 ? MacaronGUI.Mint : MacaronGUI.Neutral, 84f);
+                        if(pcssCount > 0 && MacaronPrereqCache.IsDepthLocked(depthStatus) && !anyDepthEnabled)
+                            MacaronGUI.Chip(PcssText.S("純 PCSS（1 燈）"), MacaronGUI.Mint, 112f);
+                        else if(depthStatus == DepthSourceStatus.Ready)
+                            MacaronGUI.Chip(PcssText.S("深度光源：就緒"), MacaronGUI.Neutral, 108f);
+                        else if(depthStatus == DepthSourceStatus.Disabled)
+                            MacaronGUI.Chip(PcssText.S("深度光源：停用"), MacaronGUI.Lemon, 108f);
                         GUILayout.FlexibleSpace();
                     }
+
                     if(mats.Count == 0)
                     {
-                        EditorGUILayout.HelpBox(PcssText.S("這個角色沒有 Macaron 材質。請先用 Macaron 的轉換工具轉換。"), MessageType.Warning);
+                        if(hasLilToon)
+                        {
+                            EditorGUILayout.HelpBox(PcssText.S("偵測到原版 lilToon 材質：可直接在下方一鍵啟用「僅 PCSS 模式」（不建立深度光源、零深度負擔、維持 1 盞燈 Poor 等級）。"), MessageType.Info);
+                        }
+                        else
+                        {
+                            EditorGUILayout.HelpBox(PcssText.S("這個角色沒有 lilMCR 或 lilToon 材質。請先使用 lilMCR 角色轉換器轉換。"), MessageType.Warning);
+                        }
                     }
                     else
                     {
                         GUILayout.Space(4f);
                         LilMCRPcssSetup.PreviewButton(avatar);
+                    }
+
+                    if(mats.Count > 0 && MacaronPrereqCache.IsDepthLocked(depthStatus) && anyDepthEnabled)
+                    {
+                        GUILayout.Space(4f);
+                        EditorGUILayout.HelpBox(
+                            PcssText.S(depthStatus == DepthSourceStatus.Disabled
+                                ? "偵測到深度光源已停用，但角色材質仍開啟了 AO／接觸陰影／深度輪廓光。PCSS 不受影響；若要使用深度功能請重新啟用深度光源，或切換為純 PCSS。"
+                                : "角色沒有深度光源，但材質仍開啟了 AO／接觸陰影／深度輪廓光。PCSS 不受影響；若要使用深度功能請安裝深度光源，或切換為純 PCSS。"),
+                            MessageType.Warning);
+                        using(new EditorGUILayout.HorizontalScope())
+                        {
+                            string fixLabel = PcssText.S(depthStatus == DepthSourceStatus.Disabled ? "重新啟用深度光源" : "安裝深度光源");
+                            if(GUILayout.Button(fixLabel, GUILayout.Height(24f)))
+                            {
+                                MacaronDepthSource.InstallAndSync(avatar);
+                                Repaint();
+                            }
+                            if(GUILayout.Button(PcssText.S("切換為僅 PCSS"), GUILayout.Height(24f)))
+                            {
+                                int count = MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar);
+                                message = PcssText.F("已切換為僅 PCSS 模式（{0} 個材質已關閉深度功能並啟用零深度變體）。", count);
+                                messageType = MessageType.Info;
+                                Repaint();
+                            }
+                        }
+                    }
+
+                    if(legacyCount > 0)
+                    {
+                        GUILayout.Space(4f);
+                        EditorGUILayout.HelpBox(PcssText.F("偵測到 {0} 個舊版根目錄 lilMCR 物件（可維持現狀正常運作，或一鍵整理進 lilMCR/ 資料夾）。", legacyCount), MessageType.Info);
+                        if(GUILayout.Button(PcssText.S("一鍵整理至 lilMCR/ 資料夾"), GUILayout.Height(24f)))
+                        {
+                            MacaronContainer.MigrationResult mr = MacaronContainer.MigrateLegacyObjects(avatar, true);
+                            if(!mr.Cancelled && !string.IsNullOrEmpty(mr.Summary))
+                            {
+                                message = mr.Summary;
+                                messageType = mr.SkippedPrefabCount > 0 ? MessageType.Warning : MessageType.Info;
+                            }
+                            Repaint();
+                        }
                     }
                 }
             }
@@ -111,7 +176,7 @@ namespace lilMCR.PCSS
                 return;
             }
 
-            if(mats.Count == 0)
+            if(mats.Count == 0 && !hasLilToon)
             {
                 GUILayout.Space(8f);
                 DrawMaintenance(false, false);
@@ -125,16 +190,42 @@ namespace lilMCR.PCSS
             MacaronGUI.Step(2, PcssText.S("套用"));
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                selfOnly = LilMCRPcssSharedShadow.Draw(avatar, selfOnly);
-                GUILayout.Space(4f);
-                string applyTip = PcssText.S("加入專用聚光燈（極弱的光，對其他物體和玩家看不出來）並把材質切換成 PCSS 版本。增加 1 盞燈（Performance Rank）。");
-                if(MacaronGUI.BigButton(new GUIContent(PcssText.S("套用"), applyTip), 36f)) RunApply();
-                // Shown, not only a tooltip: the PCSS shadows disappear after a reconversion until Apply is pressed again.
-                EditorGUILayout.LabelField(PcssText.S("注意：重新執行 Macaron 的轉換後，材質會回到原本的 Macaron 著色器，請再按一次套用。"), EditorStyles.wordWrappedMiniLabel);
-                if(LilMCRPcssSetup.FindLight(avatar) != null)
+                if(mats.Count == 0 && hasLilToon)
                 {
+                    selfOnly = EditorGUILayout.Toggle(
+                        new GUIContent(PcssText.S("僅自身陰影"), PcssText.S("角色共用：修改此項會同步所有 PCSS 材質。")),
+                        selfOnly);
                     GUILayout.Space(4f);
-                    if(GUILayout.Button(PcssText.S("開啟統一調整"), GUILayout.Height(26f))) LilMCRPcssBatch.Open(avatar);
+                    string pcssOnlyTip = PcssText.S("將原版 lilToon 材質複製轉換為 lilMCR PCSS（原材質不修改，可用角色轉換器還原），關閉 AO／接觸影／輪廓光／埋入且不建立深度光源，僅新增 1 盞專用聚光燈（零深度負擔）。");
+                    if(MacaronGUI.BigButton(new GUIContent(PcssText.S("一鍵僅啟用 PCSS（零深度負擔・1 盞燈）"), pcssOnlyTip), 36f))
+                        RunConvertAndApplyPcssOnly();
+                    GUILayout.Space(4f);
+                    if(GUILayout.Button(PcssText.S("開啟角色轉換器（使用完整 AO／接觸影／埋入）"), GUILayout.Height(24f)))
+                        MacaronConverter.Open();
+                }
+                else
+                {
+                    selfOnly = LilMCRPcssSharedShadow.Draw(avatar, selfOnly);
+                    GUILayout.Space(4f);
+                    string applyTip = PcssText.S("加入專用聚光燈（極弱的光，對其他物體和玩家看不出來）並把材質切換成 PCSS 版本。增加 1 盞燈（Performance Rank）。");
+                    if(MacaronGUI.BigButton(new GUIContent(PcssText.S("套用"), applyTip), 36f)) RunApply();
+
+                    bool hasDepthSource = MacaronContainer.FindDepthSource(avatar) != null;
+                    if(anyDepthEnabled || hasDepthSource)
+                    {
+                        GUILayout.Space(4f);
+                        string switchTip = PcssText.S("套用 PCSS 同時關閉 AO／接觸陰影／深度輪廓光並移除深度光源（有世界落影時保留深度光源），省下深度貼圖成本並維持 1 盞燈。");
+                        if(GUILayout.Button(new GUIContent(PcssText.S("套用並切換為僅 PCSS（零深度負擔・1 盞燈）"), switchTip), GUILayout.Height(26f)))
+                            RunApplyPcssOnly();
+                    }
+
+                    // Shown, not only a tooltip: the PCSS shadows disappear after a reconversion until Apply is pressed again.
+                    EditorGUILayout.LabelField(PcssText.S("注意：重新執行 lilMCR 的轉換後，材質會回到原本的 lilMCR 著色器，請再按一次套用。"), EditorStyles.wordWrappedMiniLabel);
+                    if(LilMCRPcssSetup.FindLight(avatar) != null)
+                    {
+                        GUILayout.Space(4f);
+                        if(GUILayout.Button(PcssText.S("開啟統一調整"), GUILayout.Height(26f))) LilMCRPcssBatch.Open(avatar);
+                    }
                 }
                 if(!string.IsNullOrEmpty(message))
                 {
@@ -165,7 +256,7 @@ namespace lilMCR.PCSS
                     {
                         GUIContent rmBtn = new GUIContent(
                             PcssText.S("移除 lilMCR PCSS"),
-                            PcssText.S("材質切回原本的 Macaron，並刪除專用光源。可用 Ctrl+Z 復原。"));
+                            PcssText.S("材質切回原本的 lilMCR，並刪除專用光源。可用 Ctrl+Z 復原。"));
                         if(GUILayout.Button(rmBtn, GUILayout.Height(24f))
                         && EditorUtility.DisplayDialog("lilMCR PCSS", PcssText.F("從「{0}」移除 lilMCR PCSS？", avatar.name), PcssText.S("移除"), PcssText.S("取消")))
                         {
@@ -177,7 +268,7 @@ namespace lilMCR.PCSS
 
                 EditorGUILayout.LabelField(PcssText.S("著色器"), EditorStyles.miniBoldLabel);
                 string src = LilMCRPcssGenerator.SourceFolder;
-                EditorGUILayout.LabelField(PcssText.F("Macaron 來源：{0}", src ?? "-"), EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(PcssText.F("lilMCR 來源：{0}", src ?? "-"), EditorStyles.wordWrappedMiniLabel);
                 if(!string.IsNullOrEmpty(LilMCRPcssGenerator.LastMessage))
                     EditorGUILayout.LabelField(LilMCRPcssGenerator.LastMessage, EditorStyles.wordWrappedMiniLabel);
                 GUIContent regenBtn = new GUIContent(
@@ -187,11 +278,51 @@ namespace lilMCR.PCSS
             }
         }
 
+        private void RunConvertAndApplyPcssOnly()
+        {
+            if(!LilMCRPcssGenerator.LastOk) LilMCRPcssGenerator.Regenerate(false);
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR PCSS-Only Setup");
+            int group = Undo.GetCurrentGroup();
+            MacaronConverter.PcssOnlyConvertResult cr = MacaronConverter.ConvertAvatarForPcssOnly(avatar, null, false, false);
+            if(cr.Converted + cr.Reset == 0)
+            {
+                Undo.CollapseUndoOperations(group);
+                message = string.IsNullOrEmpty(cr.Message)
+                    ? PcssText.S("找不到可轉換的 lilToon 材質。")
+                    : cr.Message;
+                messageType = MessageType.Warning;
+                return;
+            }
+            LilMCRPcssSetup.Result r = LilMCRPcssSetup.Apply(avatar, selfOnly);
+            Undo.CollapseUndoOperations(group);
+            BuildApplyMessage(r, true);
+        }
+
+        private void RunApplyPcssOnly()
+        {
+            if(!LilMCRPcssGenerator.LastOk) LilMCRPcssGenerator.Regenerate(false);
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR PCSS-Only Apply");
+            int group = Undo.GetCurrentGroup();
+            LilMCRPcssSetup.Result r = LilMCRPcssSetup.Apply(avatar, selfOnly);
+            MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar);
+            Undo.CollapseUndoOperations(group);
+            BuildApplyMessage(r, true);
+        }
+
         private void RunApply()
         {
             if(!LilMCRPcssGenerator.LastOk) LilMCRPcssGenerator.Regenerate(false);
             LilMCRPcssSetup.Result r = LilMCRPcssSetup.Apply(avatar, selfOnly);
-            message = PcssText.F("已套用 lilMCR PCSS：{0} 個材質，光源 ID {1}。", r.Materials, r.LightId);
+            BuildApplyMessage(r, false);
+        }
+
+        private void BuildApplyMessage(LilMCRPcssSetup.Result r, bool pcssOnly)
+        {
+            message = pcssOnly
+                ? PcssText.F("已套用僅 PCSS 模式：{0} 個材質，光源 ID {1}（未建立深度光源，零深度負擔）。", r.Materials, r.LightId)
+                : PcssText.F("已套用 lilMCR PCSS：{0} 個材質，光源 ID {1}。", r.Materials, r.LightId);
             messageType = MessageType.Info;
             if(r.Missing.Count > 0)
             {
@@ -208,7 +339,7 @@ namespace lilMCR.PCSS
         private void RunRemove()
         {
             int n = LilMCRPcssSetup.Remove(avatar, deleteFiles);
-            message = PcssText.F("已移除 lilMCR PCSS：{0} 個材質切回 Macaron。", n);
+            message = PcssText.F("已移除 lilMCR PCSS：{0} 個材質切回 lilMCR。", n);
             messageType = MessageType.Info;
         }
     }

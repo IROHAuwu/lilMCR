@@ -31,6 +31,11 @@ namespace liltoon_MCR
 
         protected override void Configure()
         {
+            // Keep animated depth-feature materials working in Play Mode (Av3Emulator / Gesture Manager) and NDMF builds
+            // without mutating disk .mat assets.
+            InPhase(BuildPhase.Resolving)
+                .BeforePlugin("nadena.dev.modular-avatar")
+                .Run("lilMCR: sync animated depth keywords", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx));
             // The settings are read and the component removed first, so Avatar Optimizer never meets an unknown
             // component ("unknown component" warning, and less optimization around it).
             InPhase(BuildPhase.Resolving)
@@ -46,6 +51,79 @@ namespace liltoon_MCR
     public static class MacaronParamCompressorPass
     {
         public const string LogPrefix = "[lilMCR Param Compressor]";
+
+        /// <summary>
+        /// Ensures materials whose _MCR_OccEnable / _MCR_ShadowEnable / _MCR_DepthRimEnable are animated by any clip on
+        /// the avatar do not keep _MCR_NO_DEPTH_FX enabled on the NDMF build clone (covers Play Mode / Av3Emulator as well
+        /// as VRChat uploads, without mutating disk .mat assets).
+        /// </summary>
+        public static void SyncAnimatedDepthKeywords(BuildContext ctx)
+        {
+            if(ctx == null || ctx.AvatarRootObject == null) return;
+            HashSet<Material> animated = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
+            if(animated.Count == 0) return;
+
+            var remap = new Dictionary<Material, Material>();
+            foreach(Material m in animated)
+            {
+                if(m == null || !MacaronCore.IsMacaronMaterial(m) || !m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx)) continue;
+                if(AssetDatabase.Contains(m))
+                {
+                    Material clone = CloneStandaloneForBuild(m);
+                    if(clone == null) continue;
+                    clone.DisableKeyword(MacaronCore.KeywordNoDepthFx);
+                    ctx.AssetSaver.SaveAsset(clone);
+                    remap[m] = clone;
+                }
+                else
+                {
+                    m.DisableKeyword(MacaronCore.KeywordNoDepthFx);
+                }
+            }
+            if(remap.Count == 0) return;
+
+            foreach(Renderer r in ctx.AvatarRootObject.GetComponentsInChildren<Renderer>(true))
+            {
+                if(r == null) continue;
+                Material[] mats = r.sharedMaterials;
+                bool changed = false;
+                for(int i = 0; i < mats.Length; i++)
+                {
+                    Material repl;
+                    if(mats[i] != null && remap.TryGetValue(mats[i], out repl))
+                    {
+                        mats[i] = repl;
+                        changed = true;
+                    }
+                }
+                if(changed) r.sharedMaterials = mats;
+            }
+        }
+
+        private static Material CloneStandaloneForBuild(Material source)
+        {
+            if(source == null || source.shader == null) return null;
+            Material copy = null;
+            bool orphan = source.isVariant && source.parent == null;
+            if(!orphan)
+            {
+                try { copy = new Material(source); } catch(Exception) { copy = null; }
+                if(copy != null && copy.isVariant) copy.parent = null;
+            }
+            if(copy == null || copy.isVariant)
+            {
+                if(copy != null) UnityEngine.Object.DestroyImmediate(copy);
+                try
+                {
+                    copy = new Material(source.shader);
+                    copy.CopyPropertiesFromMaterial(source);
+                    if(copy.isVariant) copy.parent = null;
+                }
+                catch(Exception) { copy = null; }
+            }
+            if(copy != null && source.renderQueue != source.shader.renderQueue) copy.renderQueue = source.renderQueue;
+            return copy;
+        }
 
         // Parameter names of the sync layer (kept out of the candidates).
         private const string Root = "lilMCR/ParamSync/";

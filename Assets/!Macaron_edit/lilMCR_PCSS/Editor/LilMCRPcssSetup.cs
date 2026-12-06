@@ -23,8 +23,10 @@ namespace lilMCR.PCSS
     /// </summary>
     public static class LilMCRPcssSetup
     {
-        public const string RigName = "lilMCR_PCSS_Light";
-        public const string AssetFolder = liltoon_MCR.MacaronCore.ConvertedFolder + "/lilMCR_PCSS_Generated";   // light cookies
+        public const string RigName = liltoon_MCR.MacaronContainer.PcssLightName;
+        public const string AssetFolder = liltoon_MCR.MacaronCore.GeneratedDir + "/lilMCR_PCSS";   // light cookies
+        private const string LegacyAssetFolder = liltoon_MCR.MacaronCore.LegacyConvertedMaterialsDir + "/lilMCR_PCSS_Generated";
+        private const string TransitionAssetFolder = liltoon_MCR.MacaronCore.ConvertedMaterialsDir + "/lilMCR_PCSS_Generated";
 
         public const string PropEnable = "_lilMCRPCSS_Enable";
         public const string PropReach = "_lilMCRPCSS_Reach";
@@ -209,12 +211,14 @@ namespace lilMCR.PCSS
                 m.SetFloat(PropLightId, lightId);
                 if(m.HasProperty(LilMCRPcssSharedShadow.Property)) m.SetFloat(LilMCRPcssSharedShadow.Property, sharedSelfOnly ? 1f : 0f);
                 if(m.HasProperty(PropMaxLevel)) m.SetFloat(PropMaxLevel, MaxLevel);
+                liltoon_MCR.MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
                 res.Materials++;
             }
 
             if(targets.Count > 0) UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
             liltoon_MCR.MacaronLightAdjuster.SyncManagedLights(avatar);
+            liltoon_MCR.MacaronPrereqCache.Invalidate();
             Undo.CollapseUndoOperations(group);
             AssetDatabase.SaveAssets();
             return res;
@@ -375,8 +379,24 @@ namespace lilMCR.PCSS
             dstImporter.SaveAndReimport();
         }
 
+        private static bool IsManagedCookiePath(string path, out string matchedRoot)
+        {
+            matchedRoot = null;
+            if(string.IsNullOrEmpty(path)) return false;
+            string[] roots = { AssetFolder, LegacyAssetFolder, TransitionAssetFolder };
+            for(int i = 0; i < roots.Length; i++)
+            {
+                if(path.StartsWith(roots[i] + "/", StringComparison.Ordinal))
+                {
+                    matchedRoot = roots[i];
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>
-        /// Takes lilMCR PCSS off the avatar: materials back to Macaron and the light removed (Undo).
+        /// Takes lilMCR PCSS off the avatar: materials back to lilMCR and the light removed (Undo).
         /// deleteFiles also deletes this light's cookie (no Undo) when nothing else still uses it. Returns the material count.
         /// </summary>
         public static int Remove(GameObject avatar, bool deleteFiles)
@@ -386,15 +406,16 @@ namespace lilMCR.PCSS
             int n = Remove(avatar);
             if(deleteFiles)
             {
-                if(!string.IsNullOrEmpty(cookiePath) && cookiePath.StartsWith(AssetFolder + "/", StringComparison.Ordinal) && !CookieInUse(cookiePath, avatar))
+                string matchedRoot;
+                if(IsManagedCookiePath(cookiePath, out matchedRoot) && !CookieInUse(cookiePath, avatar))
                 {
                     string folder = Path.GetDirectoryName(cookiePath).Replace('\\', '/');
                     AssetDatabase.DeleteAsset(cookiePath);
                     if(AssetDatabase.IsValidFolder(folder) && AssetDatabase.FindAssets("", new[] { folder }).Length == 0)
                         AssetDatabase.DeleteAsset(folder);
+                    if(AssetDatabase.IsValidFolder(matchedRoot) && AssetDatabase.FindAssets("", new[] { matchedRoot }).Length == 0)
+                        AssetDatabase.DeleteAsset(matchedRoot);
                 }
-                if(AssetDatabase.IsValidFolder(AssetFolder) && AssetDatabase.FindAssets("", new[] { AssetFolder }).Length == 0)
-                    AssetDatabase.DeleteAsset(AssetFolder);
                 ForgetCoverage(avatar);
                 AssetDatabase.Refresh();
             }
@@ -443,9 +464,34 @@ namespace lilMCR.PCSS
                 EditorUtility.SetDirty(m);
                 n++;
             }
-            Transform rig = FindChild(avatar, RigName);
-            if(rig != null) Undo.DestroyObjectImmediate(rig.gameObject);
+            Transform rig = FindRig(avatar);
+            if(rig != null)
+            {
+                if(liltoon_MCR.MacaronContainer.CanRestructure(rig.gameObject))
+                {
+                    Undo.DestroyObjectImmediate(rig.gameObject);
+                    liltoon_MCR.MacaronContainer.CleanupEmptyRoot(avatar);
+                }
+                else
+                {
+                    Undo.RecordObject(rig.gameObject, "lilMCR PCSS Remove");
+                    rig.gameObject.SetActive(false);
+                    EditorUtility.SetDirty(rig.gameObject);
+                    if(PrefabUtility.IsPartOfPrefabInstance(rig.gameObject))
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(rig.gameObject);
+                    foreach(Light l in rig.GetComponentsInChildren<Light>(true))
+                    {
+                        if(l == null) continue;
+                        Undo.RecordObject(l, "lilMCR PCSS Remove");
+                        l.enabled = false;
+                        EditorUtility.SetDirty(l);
+                        if(PrefabUtility.IsPartOfPrefabInstance(l))
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(l);
+                    }
+                }
+            }
             liltoon_MCR.MacaronLightAdjuster.SyncManagedLights(avatar);
+            liltoon_MCR.MacaronPrereqCache.Invalidate();
             Undo.CollapseUndoOperations(group);
             AssetDatabase.SaveAssets();
             return n;
@@ -469,21 +515,30 @@ namespace lilMCR.PCSS
             return true;
         }
 
-        private static Transform FindChild(GameObject avatar, string name)
+        public static Transform FindRig(GameObject avatar)
         {
-            if(avatar == null) return null;
-            for(int i = 0; i < avatar.transform.childCount; i++)
-            {
-                Transform c = avatar.transform.GetChild(i);
-                if(c.name == name) return c;
-            }
-            return null;
+            return liltoon_MCR.MacaronContainer.FindPcssRig(avatar);
         }
 
         public static Light FindLight(GameObject avatar)
         {
-            Transform rig = FindChild(avatar, RigName);
+            Transform rig = FindRig(avatar);
             return rig != null ? rig.GetComponentInChildren<Light>(true) : null;
+        }
+
+        /// <summary>True when the avatar has at least one non-lilMCR material using a lilToon shader.</summary>
+        public static bool HasConvertibleLilToonMaterials(GameObject avatar)
+        {
+            if(avatar == null) return false;
+            foreach(Renderer r in AvatarRenderers(avatar))
+            {
+                foreach(Material m in r.sharedMaterials)
+                {
+                    if(m == null || m.shader == null || IsMacaron(m) || IsPcss(m)) continue;
+                    if(m.shader.name.IndexOf("lilToon", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                }
+            }
+            return false;
         }
 
         //------------------------------------------------------------------------------------------
@@ -510,28 +565,33 @@ namespace lilMCR.PCSS
             // Cover the radius plus the soft cone edge, nothing more.
             float spotAngle = Mathf.Clamp(2f * Mathf.Atan(radius * 1.08f / distance) * Mathf.Rad2Deg, 10f, 120f);
 
-            Transform rig = FindChild(avatar, RigName);
+            Transform rig = FindRig(avatar);
             Light light;
             if(rig == null)
             {
+                Transform container = liltoon_MCR.MacaronContainer.EnsureRoot(avatar);
                 GameObject holder = new GameObject(RigName);
                 Undo.RegisterCreatedObjectUndo(holder, "lilMCR PCSS Add Light");
-                holder.transform.SetParent(root, false);
+                Undo.SetTransformParent(holder.transform, container, false, "lilMCR PCSS Add Light");
                 GameObject lightObject = new GameObject("Key Light");
-                lightObject.transform.SetParent(holder.transform, false);
-                light = lightObject.AddComponent<Light>();
+                Undo.RegisterCreatedObjectUndo(lightObject, "lilMCR PCSS Add Light");
+                Undo.SetTransformParent(lightObject.transform, holder.transform, false, "lilMCR PCSS Add Light");
+                light = Undo.AddComponent<Light>(lightObject);
                 rig = holder.transform;
             }
             else
             {
+                if(rig.parent != null && rig.parent.name == liltoon_MCR.MacaronContainer.RootName)
+                    liltoon_MCR.MacaronContainer.EnsureRoot(avatar);
                 light = rig.GetComponentInChildren<Light>(true);
                 if(light == null)
                 {
                     GameObject lightObject = new GameObject("Key Light");
                     Undo.RegisterCreatedObjectUndo(lightObject, "lilMCR PCSS Add Light");
-                    lightObject.transform.SetParent(rig, false);
-                    light = lightObject.AddComponent<Light>();
+                    Undo.SetTransformParent(lightObject.transform, rig, false, "lilMCR PCSS Add Light");
+                    light = Undo.AddComponent<Light>(lightObject);
                 }
+                Undo.RecordObject(rig.gameObject, "lilMCR PCSS Update Light");
                 Undo.RecordObject(rig, "lilMCR PCSS Update Light");
                 Undo.RecordObject(light.transform, "lilMCR PCSS Update Light");
                 Undo.RecordObject(light, "lilMCR PCSS Update Light");
@@ -543,6 +603,7 @@ namespace lilMCR.PCSS
             if(lightId <= 0) lightId = UnityEngine.Random.Range(1, MaxLightId + 1);
 
             Vector3 up = Mathf.Abs(Vector3.Dot(dirWS, root.up)) > 0.98f ? root.forward : root.up;
+            rig.gameObject.SetActive(true);
             rig.localPosition = Vector3.zero;
             rig.localRotation = Quaternion.identity;
             rig.localScale = Vector3.one;
@@ -559,7 +620,8 @@ namespace lilMCR.PCSS
             // Encode the cookie ID in a sub-degree part of the cone angle.
             // Round upward so the original coverage is never reduced.
             light.spotAngle = Mathf.Ceil(spotAngle) + lightId / 1024f;
-            light.cookie = EnsureCookie(AvatarFolder(avatar), lightId);
+            if(light.cookie == null || IdFromCookie(light.cookie) != lightId)
+                light.cookie = EnsureCookie(AvatarFolder(avatar), lightId);
             light.shadows = LightShadows.Hard;                  // filtered by lilMCR PCSS
             light.shadowStrength = 1f;
             light.shadowResolution = UnityEngine.Rendering.LightShadowResolution.VeryHigh;
@@ -575,7 +637,14 @@ namespace lilMCR.PCSS
             light.cullingMask = RuntimeLayers() | (preview ? DefaultLayerBit : 0);   // Apply turns the editor preview off
             EditorUtility.SetDirty(light);
             EditorUtility.SetDirty(light.transform);
+            EditorUtility.SetDirty(light.gameObject);
             EditorUtility.SetDirty(rig);
+            EditorUtility.SetDirty(rig.gameObject);
+            if(PrefabUtility.IsPartOfPrefabInstance(rig.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(rig.gameObject);
+            if(PrefabUtility.IsPartOfPrefabInstance(rig)) PrefabUtility.RecordPrefabInstancePropertyModifications(rig);
+            if(PrefabUtility.IsPartOfPrefabInstance(light.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(light.gameObject);
+            if(PrefabUtility.IsPartOfPrefabInstance(light.transform)) PrefabUtility.RecordPrefabInstancePropertyModifications(light.transform);
+            if(PrefabUtility.IsPartOfPrefabInstance(light)) PrefabUtility.RecordPrefabInstancePropertyModifications(light);
 
             // Reach: farthest object-space origin of a renderer (what the shader compares against) plus a margin.
             // Normalize by each renderer's world X-axis scale so the shader's scale-adjusted reach stays valid

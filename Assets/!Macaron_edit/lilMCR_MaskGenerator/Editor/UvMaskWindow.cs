@@ -635,6 +635,10 @@ namespace LilMCR.MaskGenerator
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             if(!m.HasProperty("_MCR_SkinEnable") || m.GetFloat("_MCR_SkinEnable") <= 0.5f) return false;
+            bool usesDepth = (m.HasProperty("_MCR_OccEnable") && m.GetFloat("_MCR_OccEnable") >= 0.5f)
+                || (m.HasProperty("_MCR_ShadowEnable") && m.GetFloat("_MCR_ShadowEnable") >= 0.5f)
+                || (m.HasProperty("_MCR_DepthRimEnable") && m.GetFloat("_MCR_DepthRimEnable") >= 0.5f);
+            if(!usesDepth) return false;
             bool hasMasks = false;
             foreach(string prop in new[] { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_UzuMask" })
             {

@@ -8,6 +8,9 @@ TEXTURE2D(_lilMCRPCSS_CasterMask);
 
 bool LMP_IsPcssLightProjection()
 {
+#if defined(MCR_LOCAL_ONLY_INCLUDED)
+    if(!Macaron_LocalVisible()) return false;
+#endif
     if(_lilMCRPCSS_Enable < 0.5 || _lilMCRPCSS_Projection.x <= 0.0) return false;
     float4 signature = _lilMCRPCSS_Projection;
     float focal = abs(UNITY_MATRIX_P._m11);
@@ -26,6 +29,9 @@ bool LMP_MatchesCasterProjection()
 
 void LMP_CasterMask(float2 uv)
 {
+#if defined(MCR_LOCAL_ONLY_INCLUDED)
+    if(!Macaron_LocalVisible()) return;
+#endif
     if(_lilMCRPCSS_CasterMaskAmount > 0.0 && LMP_IsPcssLightProjection())
     {
         float mask = LIL_SAMPLE_2D(_lilMCRPCSS_CasterMask, lil_sampler_linear_repeat, uv).r;

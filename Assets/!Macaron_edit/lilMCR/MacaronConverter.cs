@@ -17,6 +17,19 @@ namespace liltoon_MCR
     /// </summary>
     public class MacaronConverter : EditorWindow
     {
+        public enum ConversionMode { Full = 0, PcssOnly = 1 }
+
+        public struct PcssOnlyConvertResult
+        {
+            public int Converted;
+            public int Reset;
+            public int Skipped;
+            public int Failed;
+            public int LeftAlone;
+            public bool PcssApplied;
+            public string Message;
+        }
+
         // Exclude: chosen by the user (the list below the plan). Neither converted nor reset, left exactly as it is.
         private enum Job { Convert, Reset, Skip, Exclude }
 
@@ -35,6 +48,7 @@ namespace liltoon_MCR
         private bool directionInit;
 
         private List<Entry> plan = new List<Entry>();
+        private List<MacaronContainer.LegacyObjectInfo> legacyRootObjects = new List<MacaronContainer.LegacyObjectInfo>();
         private bool planDirty = true;
         private bool showList;
         // Materials the user excluded: kept in the project's user settings (asset GUIDs), so running the Converter
@@ -53,6 +67,8 @@ namespace liltoon_MCR
         // Quality tier of the converted materials: 0 Lightest .. 4 Overkill.
         private const string PrefTier = "Macaron.Converter.Tier5";
         private const string PrefRestoreCleanup = "Macaron.Converter.RestoreCleanup";
+        private const string PrefMode = "Macaron.Converter.Mode";
+        private const string PrefAutoPcss = "Macaron.Converter.AutoApplyPcss";
         // Stored in the .meta (importer userData) of every converted material: "MacaronSource:<guid>:<local id>".
         public const string SourceTag = "MacaronSource:";
         private Dictionary<Material, Material> restoreMap = new Dictionary<Material, Material>();
@@ -62,6 +78,44 @@ namespace liltoon_MCR
         private Vector2 scroll;
         private string resultMessage;
         private MessageType resultType = MessageType.Info;
+
+        // Optional lilMCR_PCSS reflection bridge (zero asmdef dependency).
+        private static bool pcssBridgeChecked;
+        private static System.Reflection.MethodInfo pcssApplyMethod;
+        private static System.Reflection.MethodInfo pcssWindowOpenMethod;
+
+        private static bool IsPcssInstalled()
+        {
+            if(!pcssBridgeChecked)
+            {
+                pcssBridgeChecked = true;
+                Type setupType = Type.GetType("lilMCR.PCSS.LilMCRPcssSetup, lilMCR.PCSS.Editor");
+                if(setupType != null) pcssApplyMethod = setupType.GetMethod("Apply", new[] { typeof(GameObject), typeof(bool?) });
+                Type winType = Type.GetType("lilMCR.PCSS.LilMCRPcssWindow, lilMCR.PCSS.Editor");
+                if(winType != null) pcssWindowOpenMethod = winType.GetMethod("Open", Type.EmptyTypes);
+            }
+            return pcssApplyMethod != null;
+        }
+
+        private static bool TryApplyPcss(GameObject targetAvatar)
+        {
+            if(targetAvatar == null || !IsPcssInstalled()) return false;
+            try
+            {
+                pcssApplyMethod.Invoke(null, new object[] { targetAvatar, null });
+                return true;
+            }
+            catch(Exception ex)
+            {
+                Debug.LogException(ex);
+                return false;
+            }
+        }
+
+        private static void OpenPcssWindow()
+        {
+            if(IsPcssInstalled() && pcssWindowOpenMethod != null) pcssWindowOpenMethod.Invoke(null, null);
+        }
 
         //------------------------------------------------------------------------------------------
         // lilToon 2.x shader name -> Macaron variant of the same kind.
@@ -121,7 +175,7 @@ namespace liltoon_MCR
         public static void Open()
         {
             MacaronConverter w = GetWindow<MacaronConverter>();
-            w.titleContent = new GUIContent(ML.T("Macaron 角色轉換"));
+            w.titleContent = new GUIContent(ML.T("lilMCR 角色轉換"));
             w.minSize = new Vector2(400f, 560f);
             if(Selection.activeGameObject != null && !EditorUtility.IsPersistent(Selection.activeGameObject) && w.avatar == null)
             {
@@ -147,13 +201,13 @@ namespace liltoon_MCR
                 directionInit = true;
             }
 
-            titleContent.text = ML.T("Macaron 角色轉換");
-            MacaronGUI.Banner("Macaron", ML.T("把角色拖進來，選好影子方向，按一下就完成。"));
+            titleContent.text = ML.T("lilMCR 角色轉換");
+            MacaronGUI.Banner("lilMCR", ML.T("把角色拖進來，選好模式與影子方向，按一下就完成。"));
             if(ML.LanguagePopup()) planDirty = true;   // the notes in the plan are written in the current language
 
             if(MacaronCore.MainShader == null)
             {
-                EditorGUILayout.HelpBox(ML.F("找不到 Macaron 著色器（{0}）。\n請確認 lilToon 已安裝，且著色器資料夾裡的 .lilcontainer 檔案完整。", MacaronCore.ShaderMain), MessageType.Error);
+                EditorGUILayout.HelpBox(ML.F("找不到 lilMCR 著色器（{0}）。\n請確認 lilToon 已安裝，且著色器資料夾裡的 .lilcontainer 檔案完整。", MacaronCore.ShaderMain), MessageType.Error);
                 return;
             }
 
@@ -185,6 +239,7 @@ namespace liltoon_MCR
                 {
                     if(planDirty) BuildPlan();
                     DrawPlanSummary();
+                    DrawAvatarHealthAndMigration();
                     DrawExcluded();
                 }
             }
@@ -196,31 +251,71 @@ namespace liltoon_MCR
 
             GUILayout.Space(8f);
 
-            // 2. Shadow direction
-            MacaronGUI.Step(2, ML.T("影子方向"), ML.T(MacaronCore.SpaceHelp[space]));
+            ConversionMode mode = (ConversionMode)Mathf.Clamp(EditorPrefs.GetInt(PrefMode, 0), 0, 1);
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                GUIContent[] spaceBtns = new GUIContent[MacaronCore.SpaceLabels.Length];
-                for(int i = 0; i < MacaronCore.SpaceLabels.Length; i++)
+                EditorGUILayout.LabelField(ML.T("轉換模式"), EditorStyles.boldLabel);
+                GUIContent[] modeBtns =
                 {
-                    spaceBtns[i] = new GUIContent(ML.T(MacaronCore.SpaceLabels[i]), ML.T(MacaronCore.SpaceHelp[i]));
+                    new GUIContent(ML.T("完整模式（AO / 接觸影 / 深度光）"), ML.T("啟用完整 lilMCR 深度功能並建立 lilMCR_DepthSource（使用深度貼圖）。")),
+                    new GUIContent(ML.T("僅 PCSS（零深度・1 燈 Poor）"), ML.T("僅使用 PCSS 柔影，關閉所有深度功能（_MCR_NO_DEPTH_FX）且不建立深度光源，維持 1 盞燈（Poor）與零深度貼圖負擔。")),
+                };
+                int nextMode = GUILayout.Toolbar((int)mode, modeBtns, GUILayout.Height(24f));
+                if(nextMode != (int)mode)
+                {
+                    mode = (ConversionMode)nextMode;
+                    EditorPrefs.SetInt(PrefMode, nextMode);
                 }
-                space = GUILayout.Toolbar(space, spaceBtns);
-                GUILayout.Space(4f);
-                MacaronGUI.DirectionPad(ref direction, space, false);
             }
 
             GUILayout.Space(8f);
 
+            // 2. Shadow direction (Full mode)
+            if(mode == ConversionMode.Full)
+            {
+                MacaronGUI.Step(2, ML.T("影子方向"), ML.T(MacaronCore.SpaceHelp[space]));
+                using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    GUIContent[] spaceBtns = new GUIContent[MacaronCore.SpaceLabels.Length];
+                    for(int i = 0; i < MacaronCore.SpaceLabels.Length; i++)
+                    {
+                        spaceBtns[i] = new GUIContent(ML.T(MacaronCore.SpaceLabels[i]), ML.T(MacaronCore.SpaceHelp[i]));
+                    }
+                    space = GUILayout.Toolbar(space, spaceBtns);
+                    GUILayout.Space(4f);
+                    MacaronGUI.DirectionPad(ref direction, space, false);
+                }
+
+                GUILayout.Space(8f);
+            }
+
             // 3. Quality, options and Convert (every input above the Convert button)
-            MacaronGUI.Step(3, ML.T("品質與轉換"));
+            MacaronGUI.Step(mode == ConversionMode.Full ? 3 : 2, ML.T(mode == ConversionMode.Full ? "品質與轉換" : "僅 PCSS 轉換"));
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                // Quality tier written to every converted / reset material.
-                EditorGUILayout.LabelField(ML.T("品質檔次"), EditorStyles.boldLabel);
-                int tier = Mathf.Clamp(EditorPrefs.GetInt(PrefTier, MacaronCore.TierStandard), 0, MacaronCore.TierMax);
-                int picked = MacaronGUI.TierButtons(tier);
-                if(picked >= 0) EditorPrefs.SetInt(PrefTier, picked);
+                if(mode == ConversionMode.Full)
+                {
+                    // Quality tier written to every converted / reset material.
+                    EditorGUILayout.LabelField(ML.T("品質檔次"), EditorStyles.boldLabel);
+                    int tier = Mathf.Clamp(EditorPrefs.GetInt(PrefTier, MacaronCore.TierStandard), 0, MacaronCore.TierMax);
+                    int picked = MacaronGUI.TierButtons(tier);
+                    if(picked >= 0) EditorPrefs.SetInt(PrefTier, picked);
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox(ML.T("僅 PCSS 模式會關閉 AO、接觸陰影、深度輪廓光與埋入並啟用零深度變體（零 _CameraDepthTexture 負擔），不建立深度光源，讓角色僅保留 1 盞 PCSS 專用燈（維持 Poor 等級）。"), MessageType.Info);
+                    bool pcssInstalled = IsPcssInstalled();
+                    if(pcssInstalled)
+                    {
+                        bool autoPcss = EditorPrefs.GetBool(PrefAutoPcss, true);
+                        bool nextAutoPcss = EditorGUILayout.ToggleLeft(ML.T("轉換後自動套用 lilMCR PCSS（建立專用聚光燈並切換 PCSS 著色器）"), autoPcss);
+                        if(nextAutoPcss != autoPcss) EditorPrefs.SetBool(PrefAutoPcss, nextAutoPcss);
+                    }
+                    else
+                    {
+                        EditorGUILayout.HelpBox(ML.T("尚未偵測到 lilMCR_PCSS 資料夾。仍可轉換為零深度 lilMCR 材質，匯入 lilMCR_PCSS 後再套用即可。"), MessageType.Warning);
+                    }
+                }
 
                 GUILayout.Space(6f);
                 using(new EditorGUI.DisabledScope(!MacaronLightAdjuster.Available))
@@ -252,15 +347,21 @@ namespace liltoon_MCR
 
                 GUILayout.Space(8f);
                 int work = CountWork();
-                string convertTip = ML.F("轉換後的材質存放在 {0}/<角色名稱>，原本的材質不會被修改。可用 Ctrl+Z 復原。", MacaronCore.ConvertedFolder)
-                    + "\n" + ML.T("同時會在角色底下建立 MCR_DepthSource（讓 Unity 產生深度貼圖用的光源，已經有就不會重複建立）。")
-                    + "\n" + ML.T("轉換時統一最低亮度 0.06、最高亮度 1；Fur 材質關閉 AO 與接觸陰影。");
+                string convertTip = mode == ConversionMode.Full
+                    ? ML.F("轉換後的材質存放在 {0}/<角色名稱>，原本的材質不會被修改。可用 Ctrl+Z 復原。", MacaronCore.ConvertedMaterialsDir)
+                        + "\n" + ML.T("同時會在角色底下建立 lilMCR/lilMCR_DepthSource（讓 Unity 產生深度貼圖用的光源，已經有就不會重複建立）。")
+                        + "\n" + ML.T("轉換時統一最低亮度 0.06、最高亮度 1；Fur 材質關閉 AO 與接觸陰影。")
+                    : ML.F("轉換後的材質存放在 {0}/<角色名稱>，原本的材質不會被修改。可用 Ctrl+Z 復原。", MacaronCore.ConvertedMaterialsDir)
+                        + "\n" + ML.T("僅 PCSS 模式不建立深度光源，深度功能全關並啟用零深度變體。");
                 using(new EditorGUI.DisabledScope(avatar == null || work == 0))
                 {
-                    string ctaLabel = work > 0 ? ML.F("開始轉換（{0} 個材質）", work) : ML.T("開始轉換");
+                    string ctaLabel = mode == ConversionMode.Full
+                        ? (work > 0 ? ML.F("開始轉換（{0} 個材質）", work) : ML.T("開始轉換"))
+                        : (work > 0 ? ML.F("開始僅 PCSS 轉換（{0} 個材質）", work) : ML.T("開始僅 PCSS 轉換"));
                     if(MacaronGUI.BigButton(new GUIContent(ctaLabel, convertTip), 38f))
                     {
-                        Run();
+                        if(mode == ConversionMode.Full) Run();
+                        else RunPcssOnly();
                     }
                 }
 
@@ -268,9 +369,16 @@ namespace liltoon_MCR
                 {
                     GUILayout.Space(6f);
                     EditorGUILayout.HelpBox(resultMessage, resultType);
-                    if(GUILayout.Button(ML.T("開啟批次設定（一次調整全部材質）"), GUILayout.Height(26f)))
+                    using(new EditorGUILayout.HorizontalScope())
                     {
-                        MacaronBatchEditor.OpenFor(avatar);
+                        if(GUILayout.Button(ML.T("開啟批次設定（一次調整全部材質）"), GUILayout.Height(26f)))
+                        {
+                            MacaronBatchEditor.OpenFor(avatar);
+                        }
+                        if(mode == ConversionMode.PcssOnly && IsPcssInstalled() && GUILayout.Button(ML.T("開啟 lilMCR PCSS 設定"), GUILayout.Height(26f)))
+                        {
+                            OpenPcssWindow();
+                        }
                     }
                 }
             }
@@ -292,6 +400,69 @@ namespace liltoon_MCR
             EditorGUILayout.EndScrollView();
         }
 
+        private void DrawAvatarHealthAndMigration()
+        {
+            if(avatar == null || EditorUtility.IsPersistent(avatar)) return;
+
+            bool hasLilMcrMats = false;
+            for(int i = 0; i < plan.Count; i++)
+            {
+                if(plan[i].Material != null && MacaronCore.IsMacaronMaterial(plan[i].Material))
+                {
+                    hasLilMcrMats = true;
+                    break;
+                }
+            }
+
+            if(hasLilMcrMats)
+            {
+                DepthSourceStatus depthStatus = MacaronPrereqCache.GetDepthStatus(avatar);
+                GUILayout.Space(4f);
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    if(depthStatus == DepthSourceStatus.Ready)
+                    {
+                        MacaronGUI.Chip(ML.T("深度光源：已就緒"), MacaronGUI.Mint, 128f);
+                    }
+                    else if(depthStatus == DepthSourceStatus.Disabled)
+                    {
+                        MacaronGUI.Chip(ML.T("深度光源：已停用"), MacaronGUI.Lemon, 128f);
+                        if(GUILayout.Button(ML.T("重新啟用深度光源"), EditorStyles.miniButton, GUILayout.Height(20f)))
+                        {
+                            MacaronDepthSource.InstallAndSync(avatar);
+                            planDirty = true;
+                        }
+                    }
+                    else if(depthStatus == DepthSourceStatus.Missing)
+                    {
+                        MacaronGUI.Chip(ML.T("深度光源：未安裝"), MacaronGUI.Neutral, 128f);
+                        if(GUILayout.Button(ML.T("安裝深度光源"), EditorStyles.miniButton, GUILayout.Height(20f)))
+                        {
+                            MacaronDepthSource.InstallAndSync(avatar);
+                            planDirty = true;
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
+                }
+            }
+
+            if(legacyRootObjects.Count > 0)
+            {
+                GUILayout.Space(4f);
+                EditorGUILayout.HelpBox(ML.F("偵測到 {0} 個舊版根目錄物件，可整合至單一 lilMCR/ 資料夾（不影響既有功能）。", legacyRootObjects.Count), MessageType.Info);
+                if(GUILayout.Button(ML.T("整理舊版物件至 lilMCR/ 資料夾"), EditorStyles.miniButton, GUILayout.Height(22f)))
+                {
+                    MacaronContainer.MigrationResult mr = MacaronContainer.MigrateLegacyObjects(avatar, true);
+                    if(!mr.Cancelled && !string.IsNullOrEmpty(mr.Summary))
+                    {
+                        resultMessage = mr.Summary;
+                        resultType = mr.SkippedPrefabCount > 0 ? MessageType.Warning : MessageType.Info;
+                        planDirty = true;
+                    }
+                }
+            }
+        }
+
         private void DrawRestore()
         {
             GUILayout.Space(4f);
@@ -302,7 +473,7 @@ namespace liltoon_MCR
 
                 GUILayout.Space(2f);
                 bool cleanup = EditorPrefs.GetBool(PrefRestoreCleanup, true);
-                bool nextCleanup = EditorGUILayout.ToggleLeft(ML.T("同時移除 MCR_DepthSource、光照調節器和世界落影"), cleanup);
+                bool nextCleanup = EditorGUILayout.ToggleLeft(ML.T("同時移除 lilMCR_DepthSource、光照調節器和世界落影"), cleanup);
                 if(nextCleanup != cleanup) EditorPrefs.SetBool(PrefRestoreCleanup, nextCleanup);
 
                 GUILayout.Space(2f);
@@ -317,7 +488,7 @@ namespace liltoon_MCR
                 }
                 if(restoreMissing > 0)
                 {
-                    EditorGUILayout.HelpBox(ML.F("有 {0} 個 Macaron 材質找不到原本的材質（原本的材質已被刪除或改名，或本來就是 Macaron 材質），會保持不變。", restoreMissing), MessageType.Warning);
+                    EditorGUILayout.HelpBox(ML.F("有 {0} 個 lilMCR 材質找不到原本的材質（原本的材質已被刪除或改名，或本來就是 lilMCR 材質），會保持不變。", restoreMissing), MessageType.Warning);
                 }
             }
         }
@@ -347,7 +518,7 @@ namespace liltoon_MCR
             EditorGUILayout.BeginHorizontal();
             MacaronGUI.Chip(ML.F("轉換 {0}", convert), MacaronGUI.Mint, 84f);
             MacaronGUI.Chip(ML.F("重置 {0}", reset), MacaronGUI.Lemon, 84f,
-                reset > 0 ? ML.T("「重置」= 已經是 Macaron 的材質，設定會恢復成預設值並套用下面的影子方向（遮罩貼圖會保留）。") : null);
+                reset > 0 ? ML.T("「重置」= 已經是 lilMCR 的材質，設定會恢復成預設值並套用下面的影子方向（遮罩貼圖會保留）。") : null);
             MacaronGUI.Chip(ML.F("不支援 {0}", skip), MacaronGUI.Neutral, 96f);
             if(exclude > 0) MacaronGUI.Chip(ML.F("除外 {0}", exclude), MacaronGUI.Neutral, 84f);
             GUILayout.FlexibleSpace();
@@ -594,10 +765,12 @@ namespace liltoon_MCR
             LoadExcluded();
             CheckExcludedOwner();
             plan.Clear();
+            legacyRootObjects.Clear();
             restoreMap.Clear();
             restoreMissing = 0;
             if(avatar == null) return;
 
+            legacyRootObjects = MacaronContainer.FindLegacyRootObjects(avatar);
             HashSet<Material> seen = new HashSet<Material>();
             foreach(Renderer r in MacaronCore.AvatarRenderers(avatar))
             {
@@ -663,14 +836,15 @@ namespace liltoon_MCR
             if(avatar == null) return;
 
             Undo.IncrementCurrentGroup();
-            Undo.SetCurrentGroupName("Macaron Avatar Convert");
+            Undo.SetCurrentGroupName("lilMCR Avatar Convert");
             int undoGroup = Undo.GetCurrentGroup();
 
             bool depthSourceAdded = EnsureDepthSource();
             int tier = Mathf.Clamp(EditorPrefs.GetInt(PrefTier, MacaronCore.TierStandard), 0, MacaronCore.TierMax);
 
             Dictionary<Material, Material> result = new Dictionary<Material, Material>(plan.Count);
-            string folder = MacaronCore.ConvertedFolder + "/" + MacaronCore.SafeFileName(avatar.name);
+            string folder = MacaronCore.ConvertedMaterialsDir + "/" + MacaronCore.SafeFileName(avatar.name);
+            string generatedFolder = MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(avatar.name);
             MacaronCore.EnsureFolder(folder);
             int converted = 0, reset = 0, skipped = 0, failed = 0, left = 0;
             List<Material> leftAlone = new List<Material>();
@@ -679,7 +853,7 @@ namespace liltoon_MCR
             // Reset changes the lilMCR material in place. A material another avatar also uses (open scenes, unloaded
             // Prefabs/Scenes, animations, Material Variants that inherit from it) gets a copy for this avatar instead,
             // so the other avatar keeps its settings. Avatar-exclusive materials keep their GUID.
-            HashSet<string> sharedResetPaths = SharedResetMaterials(avatar);
+            HashSet<string> sharedResetPaths = SharedResetMaterials(avatar, plan);
             var isolatedSources = new List<KeyValuePair<Material, Material>>();
 
             foreach(Entry e in plan)
@@ -720,7 +894,7 @@ namespace liltoon_MCR
                         }
                         else
                         {
-                            Undo.RecordObject(target, "Macaron Reset");
+                            Undo.RecordObject(target, "lilMCR Reset");
                         }
                         // Values only: the mask textures stay (as the quality tiers leave them), so running the
                         // Converter again after adding clothes does not throw away the Mask Generator's work.
@@ -757,37 +931,28 @@ namespace liltoon_MCR
             }
 
             // Swap the converted materials in on every renderer that uses one of the sources.
-            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
-            {
-                Material[] current = r.sharedMaterials;
-                Material[] swapped = current.Select(x => x != null && result.ContainsKey(x) ? result[x] : x).ToArray();
-                if(current.SequenceEqual(swapped)) continue;
-                Undo.RecordObject(r, "Macaron Assign Materials");
-                r.sharedMaterials = swapped;
-                EditorUtility.SetDirty(r);
-                if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
-            }
+            SwapAvatarMaterials(avatar, result);
 
             // Outfit toggles and other material swaps in the avatar's own clips follow the Reset copies.
             if(isolatedSources.Count > 0)
             {
                 var clipRemap = new Dictionary<Material, Material>();
                 foreach(KeyValuePair<Material, Material> kv in isolatedSources) clipRemap[kv.Value] = kv.Key;
-                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, clipRemap, "Macaron Assign Materials"))
+                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, clipRemap, "lilMCR Assign Materials"))
                     log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
             }
 
-            WarnSharedAxis(result, log);
+            WarnSharedAxis(avatar, result, log);
             // Per-avatar part of the tier: Uzumore per-avatar values (Reach / Layer Offset) and lilMCR PCSS light
             // resolution (when that add-on and its light exist).
             string uzumoreMessage;
             MacaronCore.ApplyTierToAvatar(avatar, tier, leftAlone, out uzumoreMessage);
 
-            // Light Adjuster: after the new materials are assigned (it targets renderers with Macaron materials).
+            // Light Adjuster: after the new materials are assigned (it targets renderers with lilMCR materials).
             string adjusterMessage = null;
             if(MacaronLightAdjuster.Available && EditorPrefs.GetBool(PrefAddAdjuster, true))
             {
-                MacaronLightAdjuster.Result ar = MacaronLightAdjuster.Generate(avatar, folder);
+                MacaronLightAdjuster.Result ar = MacaronLightAdjuster.Generate(avatar, generatedFolder);
                 adjusterMessage = MacaronLightAdjuster.ResultMessage(ar);
                 log.AppendLine(adjusterMessage);
             }
@@ -803,24 +968,227 @@ namespace liltoon_MCR
             }
             foreach(KeyValuePair<Material, Material> kv in isolatedSources) RecordIsolatedSource(kv.Key, kv.Value);
             sourceCache.Clear();
+            MacaronPrereqCache.Invalidate();
 
-            Debug.Log("[Macaron] " + avatar.name + "\n" + log);
+            Debug.Log("[lilMCR] " + avatar.name + "\n" + log);
             resultType = failed > 0 ? MessageType.Warning : MessageType.Info;
             resultMessage = ML.F("完成！轉換 {0}、重置 {1}、略過 {2}。", converted, reset, skipped) +
                             (left > 0 ? "\n" + ML.F("除外的 {0} 個材質沒有變更。", left) : string.Empty) +
                             (failed > 0 ? "\n" + ML.F("有 {0} 個材質無法複製，已保持原樣（材質資產可能已損壞，例如找不到父材質的 Material Variant）。", failed) : string.Empty) +
-                            (depthSourceAdded ? "\n" + ML.T("已把 MCR_DepthSource（產生深度貼圖用的光源）加到角色底下。") : string.Empty) +
+                            (depthSourceAdded ? "\n" + ML.T("已把 lilMCR_DepthSource（產生深度貼圖用的光源）加到角色底下。") : string.Empty) +
                             (adjusterMessage != null ? "\n" + adjusterMessage : string.Empty) +
                             (string.IsNullOrEmpty(uzumoreMessage) ? string.Empty : "\n" + uzumoreMessage) +
                             "\n" + ML.T("詳細內容已輸出到 Console。");
             planDirty = true;
         }
 
+        private void RunPcssOnly()
+        {
+            BuildPlan();
+            if(avatar == null) return;
+            bool autoPcss = IsPcssInstalled() && EditorPrefs.GetBool(PrefAutoPcss, true);
+            bool addAdjuster = MacaronLightAdjuster.Available && EditorPrefs.GetBool(PrefAddAdjuster, true);
+            PcssOnlyConvertResult r = ConvertAvatarForPcssOnly(avatar, excluded, autoPcss, addAdjuster);
+            sourceCache.Clear();
+            resultType = r.Failed > 0 ? MessageType.Warning : MessageType.Info;
+            resultMessage = r.Message;
+            planDirty = true;
+        }
+
+        /// <summary>
+        /// Reusable PCSS-Only conversion API shared by Avatar Converter and lilMCR PCSS Setup:
+        /// converts lilToon materials (and resets lilMCR materials) using all 41 shader mappings, Variant unlinking,
+        /// RenderQueue preservation, MacaronSource: metadata, and WriteAvatarBasis, while setting _MCR_Active = 1,
+        /// disabling all depth features (Occ/Shadow/DepthRim/Uzu/Skin = 0 -> _MCR_NO_DEPTH_FX), skipping DepthSource
+        /// and Uzumore setup, and optionally invoking lilMCR PCSS Setup.
+        /// </summary>
+        public static PcssOnlyConvertResult ConvertAvatarForPcssOnly(GameObject targetAvatar, bool alsoSetupPcss = false)
+        {
+            return ConvertAvatarForPcssOnly(targetAvatar, null, alsoSetupPcss, false);
+        }
+
+        public static PcssOnlyConvertResult ConvertAvatarForPcssOnly(GameObject targetAvatar, ICollection<Material> exclude, bool alsoSetupPcss, bool addLightAdjuster)
+        {
+            var summary = new PcssOnlyConvertResult();
+            if(targetAvatar == null || EditorUtility.IsPersistent(targetAvatar)) return summary;
+
+            var entries = new List<Entry>();
+            var seen = new HashSet<Material>();
+            foreach(Renderer r in MacaronCore.AvatarRenderers(targetAvatar))
+            {
+                foreach(Material m in r.sharedMaterials)
+                {
+                    if(m == null || !seen.Add(m)) continue;
+                    bool isExcl = exclude != null && exclude.Contains(m);
+                    entries.Add(isExcl ? new Entry { Material = m, Renderer = r, Action = Job.Exclude } : Classify(m, r));
+                }
+            }
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR PCSS-Only Convert");
+            int undoGroup = Undo.GetCurrentGroup();
+
+            Dictionary<Material, Material> result = new Dictionary<Material, Material>(entries.Count);
+            string folder = MacaronCore.ConvertedMaterialsDir + "/" + MacaronCore.SafeFileName(targetAvatar.name);
+            string generatedFolder = MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(targetAvatar.name);
+            MacaronCore.EnsureFolder(folder);
+            StringBuilder log = new StringBuilder();
+
+            HashSet<string> sharedResetPaths = SharedResetMaterials(targetAvatar, entries);
+            var isolatedSources = new List<KeyValuePair<Material, Material>>();
+
+            foreach(Entry e in entries)
+            {
+                Material output = null;
+                switch(e.Action)
+                {
+                    case Job.Convert:
+                        try { output = ConvertLilToon(e.Material, Shader.Find(e.Target), folder); }
+                        catch(Exception ex) { output = null; Debug.LogException(ex, e.Material); }
+                        if(output == null)
+                        {
+                            summary.Failed++;
+                            log.AppendLine(ML.F("失敗  {0} : 無法複製這個材質（材質資產可能已損壞，例如找不到父材質的 Material Variant），保持原樣。", e.Material.name));
+                            break;
+                        }
+                        summary.Converted++;
+                        MacaronCore.MarkAssetExclusiveForAvatar(AssetDatabase.GetAssetPath(output), targetAvatar);
+                        log.AppendLine(ML.F("轉換  {0} : {1} → {2}", e.Material.name, e.Material.shader.name, e.Target));
+                        break;
+                    case Job.Reset:
+                    {
+                        Material target = e.Material;
+                        bool shared = sharedResetPaths.Contains(AssetDatabase.GetAssetPath(e.Material));
+                        if(shared)
+                        {
+                            try { target = IsolateForReset(e.Material, folder); }
+                            catch(Exception ex) { target = null; Debug.LogException(ex, e.Material); }
+                            if(target == null)
+                            {
+                                summary.Failed++;
+                                log.AppendLine(ML.F("失敗  {0} : 其他角色也在使用這個材質，但無法為這個角色建立副本，保持原樣。", e.Material.name));
+                                break;
+                            }
+                            MacaronCore.MarkAssetExclusiveForAvatar(AssetDatabase.GetAssetPath(target), targetAvatar);
+                            isolatedSources.Add(new KeyValuePair<Material, Material>(target, e.Material));
+                        }
+                        else
+                        {
+                            Undo.RecordObject(target, "lilMCR PCSS-Only Reset");
+                        }
+                        MacaronCore.ResetToDefaults(target, false);
+                        output = target;
+                        summary.Reset++;
+                        log.AppendLine(shared
+                            ? ML.F("重置  {0} : 其他角色也在使用，已為這個角色建立副本（原材質未變更）", e.Material.name)
+                            : ML.F("重置  {0}", e.Material.name));
+                        break;
+                    }
+                    case Job.Exclude:
+                        summary.LeftAlone++;
+                        log.AppendLine(ML.F("除外  {0} : 未變更", e.Material.name));
+                        break;
+                    default:
+                        summary.Skipped++;
+                        log.AppendLine(ML.F("略過  {0} : {1}", e.Material.name, e.Note));
+                        break;
+                }
+                if(output == null) continue;
+
+                ApplyConversionPolicy(output);
+                ApplyPcssOnlyPolicy(output);
+                MacaronCore.WriteAvatarBasis(output, e.Renderer, targetAvatar.transform);
+                MacaronCore.SyncCapturePass(output);
+                MacaronCore.SyncShaderKeywords(output);
+                EditorUtility.SetDirty(output);
+                result[e.Material] = output;
+            }
+
+            SwapAvatarMaterials(targetAvatar, result);
+
+            if(isolatedSources.Count > 0)
+            {
+                var clipRemap = new Dictionary<Material, Material>();
+                foreach(KeyValuePair<Material, Material> kv in isolatedSources) clipRemap[kv.Value] = kv.Key;
+                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(targetAvatar, clipRemap, "lilMCR Assign Materials"))
+                    log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
+            }
+
+            // PCSS-Only: remove unused Depth Source when World Shadow is not present (keeps avatar at 1 light = Poor).
+            if(MacaronContainer.FindWorldShadow(targetAvatar) == null)
+            {
+                MacaronDepthSource.Remove(targetAvatar);
+            }
+
+            WarnSharedAxis(targetAvatar, result, log);
+
+            string adjusterMessage = null;
+            if(addLightAdjuster && MacaronLightAdjuster.Available)
+            {
+                MacaronLightAdjuster.Result ar = MacaronLightAdjuster.Generate(targetAvatar, generatedFolder);
+                adjusterMessage = MacaronLightAdjuster.ResultMessage(ar);
+                log.AppendLine(adjusterMessage);
+            }
+            else
+            {
+                MacaronLightAdjuster.SyncManagedLights(targetAvatar);
+            }
+
+            if(alsoSetupPcss && TryApplyPcss(targetAvatar))
+            {
+                summary.PcssApplied = true;
+            }
+
+            Undo.CollapseUndoOperations(undoGroup);
+            AssetDatabase.SaveAssets();
+            foreach(Entry e in entries)
+            {
+                Material output;
+                if(e.Action == Job.Convert && result.TryGetValue(e.Material, out output)) RecordSource(output, e.Material);
+            }
+            foreach(KeyValuePair<Material, Material> kv in isolatedSources) RecordIsolatedSource(kv.Key, kv.Value);
+            MacaronPrereqCache.Invalidate();
+
+            Debug.Log("[lilMCR] " + targetAvatar.name + " (PCSS-Only)\n" + log);
+            summary.Message = ML.F("僅 PCSS 轉換完成！轉換 {0}、重置 {1}、略過 {2}（未建立深度光源，已啟用零深度變體）。", summary.Converted, summary.Reset, summary.Skipped)
+                + (summary.LeftAlone > 0 ? "\n" + ML.F("除外的 {0} 個材質沒有變更。", summary.LeftAlone) : string.Empty)
+                + (summary.Failed > 0 ? "\n" + ML.F("有 {0} 個材質無法複製，已保持原樣（材質資產可能已損壞，例如找不到父材質的 Material Variant）。", summary.Failed) : string.Empty)
+                + (summary.PcssApplied ? "\n" + ML.T("已自動套用 lilMCR PCSS。") : string.Empty)
+                + (adjusterMessage != null ? "\n" + adjusterMessage : string.Empty)
+                + "\n" + ML.T("詳細內容已輸出到 Console。");
+            return summary;
+        }
+
+        private static void ApplyPcssOnlyPolicy(Material material)
+        {
+            if(material == null) return;
+            if(material.HasProperty("_MCR_Active")) material.SetFloat("_MCR_Active", 1f);
+            if(material.HasProperty("_MCR_OccEnable")) material.SetFloat("_MCR_OccEnable", 0f);
+            if(material.HasProperty("_MCR_ShadowEnable")) material.SetFloat("_MCR_ShadowEnable", 0f);
+            if(material.HasProperty("_MCR_DepthRimEnable")) material.SetFloat("_MCR_DepthRimEnable", 0f);
+            if(material.HasProperty("_MCR_UzuEnable")) material.SetFloat("_MCR_UzuEnable", 0f);
+            if(material.HasProperty("_MCR_SkinEnable")) material.SetFloat("_MCR_SkinEnable", 0f);
+        }
+
+        private static void SwapAvatarMaterials(GameObject targetAvatar, Dictionary<Material, Material> result)
+        {
+            foreach(Renderer r in targetAvatar.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] current = r.sharedMaterials;
+                Material[] swapped = current.Select(x => x != null && result.ContainsKey(x) ? result[x] : x).ToArray();
+                if(current.SequenceEqual(swapped)) continue;
+                Undo.RecordObject(r, "lilMCR Assign Materials");
+                r.sharedMaterials = swapped;
+                EditorUtility.SetDirty(r);
+                if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
+            }
+        }
+
         // lilMCR materials the Reset step would change that are also referenced outside the avatar.
-        private HashSet<string> SharedResetMaterials(GameObject owner)
+        private static HashSet<string> SharedResetMaterials(GameObject owner, List<Entry> entries)
         {
             var paths = new HashSet<string>(StringComparer.Ordinal);
-            foreach(Entry e in plan)
+            foreach(Entry e in entries)
             {
                 if(e.Action != Job.Reset || e.Material == null) continue;
                 string p = AssetDatabase.GetAssetPath(e.Material);
@@ -1026,7 +1394,7 @@ namespace liltoon_MCR
             }
 
             string suffix = MacaronCore.ConvertedSuffix;
-            if(!path.StartsWith(MacaronCore.ConvertedFolder + "/", StringComparison.Ordinal)) return null;
+            if(!MacaronCore.IsConvertedMaterialsPath(path)) return null;
             if(!converted.name.EndsWith(suffix, StringComparison.Ordinal)) return null;
             string core = converted.name.Substring(0, converted.name.Length - suffix.Length);
             if(core.Length == 0) return null;
@@ -1035,7 +1403,7 @@ namespace liltoon_MCR
             foreach(string guid in AssetDatabase.FindAssets(core + " t:Material"))
             {
                 string p = AssetDatabase.GUIDToAssetPath(guid);
-                if(p.StartsWith(MacaronCore.ConvertedFolder + "/", StringComparison.Ordinal)) continue;
+                if(MacaronCore.IsConvertedMaterialsPath(p)) continue;
                 Material m = AssetDatabase.LoadAssetAtPath<Material>(p);
                 if(m == null || m.name != core || MacaronCore.IsMacaronShader(m.shader)) continue;
                 if(found != null && found != m) return null;   // more than one candidate: do not guess
@@ -1050,7 +1418,7 @@ namespace liltoon_MCR
             if(avatar == null || restoreMap.Count == 0) return;
 
             Undo.IncrementCurrentGroup();
-            Undo.SetCurrentGroupName("Macaron Restore Materials");
+            Undo.SetCurrentGroupName("lilMCR Restore Materials");
             int undoGroup = Undo.GetCurrentGroup();
 
             int restored = restoreMap.Count;
@@ -1059,55 +1427,78 @@ namespace liltoon_MCR
                 Material[] current = r.sharedMaterials;
                 Material[] swapped = current.Select(x => x != null && restoreMap.ContainsKey(x) ? restoreMap[x] : x).ToArray();
                 if(current.SequenceEqual(swapped)) continue;
-                Undo.RecordObject(r, "Macaron Restore Materials");
+                Undo.RecordObject(r, "lilMCR Restore Materials");
                 r.sharedMaterials = swapped;
                 EditorUtility.SetDirty(r);
                 if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
             }
 
             StringBuilder message = new StringBuilder(ML.F("已換回 {0} 個原本的材質。", restored));
+            int prefabProtected = 0;
             if(EditorPrefs.GetBool(PrefRestoreCleanup, true))
             {
                 // World Shadow first: the restored materials are not excluded from its projection.
-                Transform worldShadow = avatar.transform.Find(MacaronWorldShadow.ObjectName);
+                Transform worldShadow = MacaronContainer.FindWorldShadow(avatar);
                 if(worldShadow != null)
                 {
-                    Undo.DestroyObjectImmediate(worldShadow.gameObject);
-                    message.Append("\n").Append(ML.T("已移除世界落影。"));
+                    if(MacaronContainer.CanRestructure(worldShadow.gameObject))
+                    {
+                        Undo.DestroyObjectImmediate(worldShadow.gameObject);
+                        message.Append("\n").Append(ML.T("已移除世界落影。"));
+                    }
+                    else prefabProtected++;
                 }
-                Transform depth = avatar.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t != avatar.transform && t.name == MacaronCore.DepthSourceName);
-                if(depth != null && avatar.transform.Find(MacaronWorldShadow.ObjectName) == null)
+                Transform depth = MacaronContainer.FindDepthSource(avatar);
+                if(depth != null && MacaronContainer.FindWorldShadow(avatar) == null)
                 {
-                    Undo.DestroyObjectImmediate(depth.gameObject);
-                    message.Append("\n").Append(ML.T("已移除 MCR_DepthSource。"));
+                    if(MacaronContainer.CanRestructure(depth.gameObject))
+                    {
+                        Undo.DestroyObjectImmediate(depth.gameObject);
+                        message.Append("\n").Append(ML.T("已移除 lilMCR_DepthSource。"));
+                    }
+                    else prefabProtected++;
                 }
-                Transform adjuster = MacaronLightAdjuster.FindAdjuster(avatar);
+                Transform adjuster = MacaronContainer.FindLightAdjuster(avatar);
                 if(adjuster != null)
                 {
-                    Undo.DestroyObjectImmediate(adjuster.gameObject);
-                    message.Append("\n").Append(ML.T("已移除光照調節器。"));
+                    if(MacaronContainer.CanRestructure(adjuster.gameObject))
+                    {
+                        Undo.DestroyObjectImmediate(adjuster.gameObject);
+                        message.Append("\n").Append(ML.T("已移除光照調節器。"));
+                    }
+                    else prefabProtected++;
                 }
-                Transform pcssLight = avatar.transform.Find("lilMCR_PCSS_Light");
+                Transform pcssLight = MacaronContainer.FindPcssRig(avatar);
                 if(pcssLight != null)
                 {
-                    Undo.DestroyObjectImmediate(pcssLight.gameObject);
-                    message.Append("\n").Append(ML.T("已移除 lilMCR_PCSS_Light。"));
+                    if(MacaronContainer.CanRestructure(pcssLight.gameObject))
+                    {
+                        Undo.DestroyObjectImmediate(pcssLight.gameObject);
+                        message.Append("\n").Append(ML.T("已移除 lilMCR_PCSS_Light。"));
+                    }
+                    else prefabProtected++;
+                }
+                MacaronContainer.CleanupEmptyRoot(avatar);
+                if(prefabProtected > 0)
+                {
+                    message.Append("\n").Append(ML.F("有 {0} 個模組屬於 Prefab 內部結構無法直接移除（如需移除請在 Prefab 模式操作）。", prefabProtected));
                 }
             }
 
             Undo.CollapseUndoOperations(undoGroup);
-            resultType = MessageType.Info;
+            MacaronPrereqCache.Invalidate();
+            resultType = prefabProtected > 0 ? MessageType.Warning : MessageType.Info;
             resultMessage = message.ToString();
             planDirty = true;
         }
 
         // One material used by renderers with different object spaces (e.g. body + a hat on the head bone)
         // can only store one avatar axis. Report it so the user can split the material if needed.
-        private void WarnSharedAxis(Dictionary<Material, Material> result, StringBuilder log)
+        private static void WarnSharedAxis(GameObject targetAvatar, Dictionary<Material, Material> result, StringBuilder log)
         {
             Dictionary<Material, Transform> first = new Dictionary<Material, Transform>();
             HashSet<Material> warned = new HashSet<Material>();
-            foreach(Renderer r in MacaronCore.AvatarRenderers(avatar))
+            foreach(Renderer r in MacaronCore.AvatarRenderers(targetAvatar))
             {
                 Transform os = MacaronCore.ObjectSpaceTransform(r);
                 foreach(Material m in r.sharedMaterials)

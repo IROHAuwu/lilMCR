@@ -2234,7 +2234,7 @@ static int mcrSpecState = 0;     // 0 not reached, 1 inside, 2 done
 
 void Macaron_MarkSpecStart(inout lilFragData fd)
 {
-#if !defined(LIL_LITE) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META)
+#if !defined(_MCR_NO_DEPTH_FX) && !defined(LIL_LITE) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META)
     if(mcrSpecState == 0)
     {
         mcrSpecStart = fd.col.rgb;
@@ -2245,7 +2245,7 @@ void Macaron_MarkSpecStart(inout lilFragData fd)
 
 void Macaron_MarkSpecEnd(inout lilFragData fd)
 {
-#if !defined(LIL_LITE) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META)
+#if !defined(_MCR_NO_DEPTH_FX) && !defined(LIL_LITE) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META)
     if(mcrSpecState == 1)
     {
         mcrSpecEnd = fd.col.rgb;
@@ -2694,7 +2694,8 @@ void Macaron_SkinEnd(inout lilFragData fd)
 
 void Macaron_Apply(inout lilFragData fd)
 {
-#if defined(LIL_OUTLINE) || defined(LIL_FUR) || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_META) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS) || defined(LIL_PASS_MOTIONVECTORS) || defined(LIL_PASS_FORWARDADD)
+#if defined(_MCR_NO_DEPTH_FX) || defined(LIL_OUTLINE) || defined(LIL_FUR) || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_META) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS) || defined(LIL_PASS_MOTIONVECTORS) || defined(LIL_PASS_FORWARDADD)
+    // _MCR_NO_DEPTH_FX: Occlusion, Contact Shadow and Depth Rim are all off; compile out depth sampling and VGPR footprint.
     // Outline: lilToon does not compute the normal data in the outline pass, and the outline shell is
     // not in the depth texture. Skipped.
     // Fur (whole Fur SubShader: body pass and shells): occlusion and contact shadow are not compiled at all, to keep
@@ -2717,6 +2718,7 @@ void Macaron_Apply(inout lilFragData fd)
     bool useOcc = amount > 0.0 && _MCR_OccEnable > 0.5 && _MCR_OccAmount > 0.0;
     bool useShadow = amount > 0.0 && _MCR_ShadowEnable > 0.5 && _MCR_ShadowIntensity > 0.0;
     bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && _MCR_DepthRimIntensity > 0.0;
+    [branch]
     if(!(useOcc || useShadow || useRim)) return;
     int method = (int)round(_MCR_OccMethod);   // 0 SSAO, 1 Ray March, 2 GTAO, 3 Soft SSAO
 

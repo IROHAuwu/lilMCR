@@ -38,7 +38,7 @@ namespace liltoon_MCR
         {
             var copies = new Dictionary<Material, Material>();
             var skipped = new HashSet<string>();
-            Transform module = avatar.transform.Find(MacaronWorldShadow.ObjectName);
+            Transform module = MacaronContainer.FindWorldShadow(avatar);
             Dictionary<string, Material> stored = null;     // copies already in the folder, by their source
             HashSet<Material> worn = null;                  // materials on this avatar's renderers right now
             HashSet<string> externalPaths = CollectExternalCopyPaths(avatar, module, folder);
@@ -284,7 +284,7 @@ namespace liltoon_MCR
             if(string.IsNullOrEmpty(current) || !AssetDatabase.IsMainAsset(m)) return;
             if(System.IO.Path.GetDirectoryName(current).Replace('\\','/') == folder) return;
             string error = AssetDatabase.MoveAsset(current, AssetDatabase.GenerateUniqueAssetPath(folder+"/"+System.IO.Path.GetFileName(current)));
-            if(!string.IsNullOrEmpty(error)) Debug.LogWarning("[Macaron World Shadow] " + error);
+            if(!string.IsNullOrEmpty(error)) Debug.LogWarning("[lilMCR World Shadow] " + error);
         }
 
         // A material asset this tool created earlier.
