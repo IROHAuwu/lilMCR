@@ -32,7 +32,6 @@ lilToon の見た目と設定はそのままに、接触影・オクルージョ
 - [機能](#-機能)
 - [導入方法](#-導入方法)
 - [クイックスタート](#-クイックスタート)
-- [旧バージョンからのアップデート](#-旧バージョンからのアップデート)
 - [フォルダ構成](#-フォルダ構成)
 - [対応言語](#-対応言語)
 - [ライセンス・クレジット](#-ライセンスクレジット)
@@ -107,19 +106,6 @@ lilToon の全バリアントに対応：不透明・カットアウト・半透
 
 生成されたアセットは `Assets/lilMCR/`（`ConvertedMaterials`・`Generated`・`ColorChanger`・`NeckSeam`）に保存されます。旧バージョンの `Assets/liltoon_MCR_*` も引き続き読み込み・復元できます。
 
-## 🔄 旧バージョンからのアップデート
-
-v1.7.0 は **v1.6.x** や **lilMCR All Tool v1.0.x** の上にそのままインポートできます。
-
-旧バージョンでセットアップしたアバターは、lilMCR のオブジェクトがアバター直下に散らばっていることがあります。**アバター変換**を開いてアバターを選び、**旧オブジェクトを lilMCR/ フォルダへ整理**を押すと、1 か所にまとめられます。
-
-<div align="center">
-<img src=".github/assets/hierarchy_before_after.png" alt="整理前後の Hierarchy" width="80%">
-</div>
-
-> [!NOTE]
-> 自作のアニメーションが移動対象のオブジェクトを参照している場合は、移動する前に一覧で確認できます。整理は Ctrl+Z で元に戻せます。
-
 ## 📁 フォルダ構成
 
 ```
@@ -146,8 +132,6 @@ Assets/!Macaron_edit/
 サードパーティの表記は各フォルダの `THIRD_PARTY_NOTICES.txt` にあります。
 
 ## 👤 作者
-
-<a href="https://github.com/IROHAuwu"><img src="https://github.com/IROHAuwu.png" width="64" alt="IROHAuwu" style="border-radius:50%"></a>
 
 **Macaron_uwu**（[@IROHAuwu](https://github.com/IROHAuwu)）
 

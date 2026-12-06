@@ -32,7 +32,6 @@ It keeps lilToon's look and settings, and adds contact shadows, occlusion, depth
 - [Features](#-features)
 - [Installation](#-installation)
 - [Quick start](#-quick-start)
-- [Upgrading from older versions](#-upgrading-from-older-versions)
 - [Folder structure](#-folder-structure)
 - [Languages](#-languages)
 - [License and credits](#-license-and-credits)
@@ -107,19 +106,6 @@ Helper objects that the tools add to an avatar are grouped under a single **`lil
 
 Generated assets go to `Assets/lilMCR/` (`ConvertedMaterials`, `Generated`, `ColorChanger`, `NeckSeam`). Older `Assets/liltoon_MCR_*` paths are still read and restored.
 
-## 🔄 Upgrading from older versions
-
-You can import v1.7.0 directly over **v1.6.x** or **lilMCR All Tool v1.0.x**.
-
-Avatars set up with an older version may still have their lilMCR objects scattered under the avatar root. Open the **Avatar Converter**, select the avatar, and press **Organize Legacy Objects into lilMCR/** to move them into one place.
-
-<div align="center">
-<img src=".github/assets/hierarchy_before_after.png" alt="Hierarchy before and after organizing" width="80%">
-</div>
-
-> [!NOTE]
-> If a custom animation of yours refers to one of the moved objects, a dialog lists it before anything is moved. The operation can be undone with Ctrl+Z.
-
 ## 📁 Folder structure
 
 ```
@@ -146,8 +132,6 @@ Every tool UI is available in **English, 繁體中文, 日本語 and 한국어**
 Full third-party notices are in the `THIRD_PARTY_NOTICES.txt` of each folder.
 
 ## 👤 Author
-
-<a href="https://github.com/IROHAuwu"><img src="https://github.com/IROHAuwu.png" width="64" alt="IROHAuwu" style="border-radius:50%"></a>
 
 **Macaron_uwu** ([@IROHAuwu](https://github.com/IROHAuwu))
 

@@ -32,7 +32,6 @@ lilMCR 是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自訂著色器�
 - [功能](#-功能)
 - [安裝](#-安裝)
 - [快速開始](#-快速開始)
-- [從舊版升級](#-從舊版升級)
 - [資料夾結構](#-資料夾結構)
 - [語言](#-語言)
 - [授權與致謝](#-授權與致謝)
@@ -107,19 +106,6 @@ lilMCR 是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自訂著色器�
 
 產生的資產會放在 `Assets/lilMCR/`（`ConvertedMaterials`、`Generated`、`ColorChanger`、`NeckSeam`）。舊版 `Assets/liltoon_MCR_*` 路徑仍可讀取與還原。
 
-## 🔄 從舊版升級
-
-可以直接把 v1.7.0 匯入覆蓋 **v1.6.x** 或 **lilMCR All Tool v1.0.x**。
-
-用舊版設定過的角色，lilMCR 物件可能還散落在角色根目錄。打開**角色轉換**，選擇角色後按下**整理舊版物件至 lilMCR/ 資料夾**，就會一次收進同一個地方。
-
-<div align="center">
-<img src=".github/assets/hierarchy_before_after.png" alt="整理前後的 Hierarchy" width="80%">
-</div>
-
-> [!NOTE]
-> 如果你自己的動畫有用到要搬移的物件，搬移前會先跳出清單讓你確認。整理後也可以用 Ctrl+Z 復原。
-
 ## 📁 資料夾結構
 
 ```
@@ -146,8 +132,6 @@ Assets/!Macaron_edit/
 完整的第三方聲明見各資料夾內的 `THIRD_PARTY_NOTICES.txt`。
 
 ## 👤 作者
-
-<a href="https://github.com/IROHAuwu"><img src="https://github.com/IROHAuwu.png" width="64" alt="IROHAuwu" style="border-radius:50%"></a>
 
 **Macaron_uwu**（[@IROHAuwu](https://github.com/IROHAuwu)）
 
