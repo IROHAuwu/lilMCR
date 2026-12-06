@@ -50,6 +50,19 @@ namespace Macaron.Hair
             { "頭髮", new[] { "Hair", "髪", "머리카락" } },
             { "瀏海、側髮等會擋住臉的頭髮。", new[] { "Bangs, side locks: hair that covers the face.", "前髪・横髪など、顔にかかる髪。", "앞머리, 옆머리 등 얼굴을 가리는 머리카락." } },
             { "點一下加入／移除。滑鼠移到按鈕上會在 Scene 標示該網格。", new[] { "Click to add / remove. Hover a button to highlight the mesh in the Scene.", "クリックで追加／解除。ボタンにマウスを乗せると Scene でメッシュを表示します。", "클릭하여 추가/제거. 버튼에 마우스를 올리면 Scene에서 메시를 표시합니다." } },
+            { "追加網格", new[] { "Add Mesh", "メッシュを追加", "메시 추가" } },
+            { "把這個角色底下的網格拖進來，加入頭髮清單（偵測不到的頭髮可用這個方式加入）。", new[] {
+                "Drag a mesh of this avatar here to add it to the hair list (for hair that is not detected).",
+                "このアバターのメッシュをドラッグして髪リストに追加します（検出されない髪はここから追加できます）。",
+                "이 아바타의 메시를 끌어다 놓아 머리카락 목록에 추가합니다 (감지되지 않는 머리카락은 여기서 추가할 수 있습니다)." } },
+            { "臉部 Renderer 不能加入頭髮清單。", new[] {
+                "The face renderer cannot be added to the hair list.",
+                "顔の Renderer は髪リストに追加できません。",
+                "얼굴 Renderer는 머리카락 목록에 추가할 수 없습니다." } },
+            { "只能加入這個角色底下、有網格的 Skinned Mesh Renderer 或 Mesh Renderer。", new[] {
+                "Only a Skinned Mesh Renderer or Mesh Renderer with a mesh under this avatar can be added.",
+                "このアバターの中にある、メッシュを持つ Skinned Mesh Renderer または Mesh Renderer のみ追加できます。",
+                "이 아바타 안에 있고 메시가 있는 Skinned Mesh Renderer 또는 Mesh Renderer만 추가할 수 있습니다." } },
             { "在 Scene 點選頭髮", new[] { "Pick hair in Scene", "Scene で髪を選択", "Scene에서 머리카락 선택" } },
             { "Scene 點選中…（再按一次結束）", new[] { "Picking in Scene… (click again to finish)", "Scene で選択中…（もう一度押して終了）", "Scene에서 선택 중… (다시 눌러 종료)" } },
             { "清空", new[] { "Clear", "クリア", "비우기" } },

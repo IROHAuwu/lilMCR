@@ -126,23 +126,65 @@ namespace Macaron.Hair
         {
             var head = Head(root);
             if (head == null) return true;
-            if (r.transform.IsChildOf(head)) return true;
+            if (FollowsHead(r.transform, root, head)) return true;
             if (!(r is SkinnedMeshRenderer smr) || smr.sharedMesh == null || smr.bones == null) return false;
             // Bone lists often hold the whole skeleton: look at the bones the vertices are weighted to.
             var key = (smr.sharedMesh.GetInstanceID(), head.GetInstanceID(), smr.GetInstanceID());
-            if (onHeadCache.TryGetValue(key, out bool cached)) return cached;
+            if (onHeadCache.TryGetValue(key, out bool cached) && EditorApplication.timeSinceStartup < onHeadCacheUntil) return cached;
             var bones = smr.bones;
             var used = new HashSet<int>();
             foreach (var w in smr.sharedMesh.GetAllBoneWeights()) if (w.weight > 0.2f) used.Add(w.boneIndex);
             int onHead = 0;
             foreach (int i in used)
-                if (i >= 0 && i < bones.Length && bones[i] != null && (bones[i] == head || bones[i].IsChildOf(head))) onHead++;
+                if (i >= 0 && i < bones.Length && bones[i] != null && FollowsHead(bones[i], root, head)) onHead++;
             bool result = used.Count > 0 && onHead * 2 >= used.Count;
+            if (EditorApplication.timeSinceStartup >= onHeadCacheUntil) { onHeadCache.Clear(); onHeadCacheUntil = EditorApplication.timeSinceStartup + 2.0; }
             onHeadCache[key] = result;
             return result;
         }
 
+        // Short-lived: adding or retargeting a Bone Proxy changes the answer without touching the mesh.
         static readonly Dictionary<(int, int, int), bool> onHeadCache = new Dictionary<(int, int, int), bool>();
+        static double onHeadCacheUntil;
+
+        // Under the head bone, or under an object that a Modular Avatar Bone Proxy attaches to the head (or a bone
+        // below it) at build time. In the editor a Bone Proxy does not reparent anything, so a hair prefab placed at
+        // the avatar root and proxied to the head is not under the head bone yet.
+        static bool FollowsHead(Transform t, Transform root, Transform head)
+        {
+            for (var p = t; p != null && p != root; p = p.parent)
+            {
+                if (p == head) return true;
+                var target = BoneProxyTarget(p, root);
+                if (target != null && (target == head || target.IsChildOf(head))) return true;
+            }
+            return t.IsChildOf(head);
+        }
+
+        // Reflection, so the tool keeps compiling without Modular Avatar.
+        static Transform BoneProxyTarget(Transform t, Transform root)
+        {
+            foreach (var c in t.GetComponents<Component>())
+            {
+                if (c == null || c.GetType().Name != "ModularAvatarBoneProxy") continue;
+                var type = c.GetType();
+                try
+                {
+                    if (type.GetProperty("target")?.GetValue(c) is Transform direct && direct != null) return direct;
+                }
+                catch (Exception) { }
+                // Older Modular Avatar: humanoid bone + sub path.
+                var boneField = type.GetField("boneReference");
+                var subField = type.GetField("subPath");
+                if (boneField == null || !(boneField.GetValue(c) is HumanBodyBones bone) || bone == HumanBodyBones.LastBone) continue;
+                var animator = root.GetComponent<Animator>();
+                var b = animator != null && animator.isHuman ? animator.GetBoneTransform(bone) : null;
+                if (b == null) continue;
+                var sub = subField?.GetValue(c) as string;
+                return string.IsNullOrEmpty(sub) ? b : (b.Find(sub) ?? b);
+            }
+            return null;
+        }
 
         static bool LooksLikeHair(Renderer r)
         {
@@ -404,9 +446,32 @@ namespace Macaron.Hair
                 bool p = GUILayout.Toggle(picking, HT.T(picking ? "Scene 點選中…（再按一次結束）" : "在 Scene 點選頭髮"), "Button", GUILayout.Height(22f));
                 GUI.backgroundColor = old;
                 if (p != picking) SetPicking(p);
-                if (GUILayout.Button(HT.T("清空"), GUILayout.Width(60), GUILayout.Height(22f))) { Undo.RecordObject(s, "Hair"); s.hair.Clear(); EditorUtility.SetDirty(s); }
+                if (GUILayout.Button(HT.T("清空"), GUILayout.Width(60), GUILayout.Height(22f))) { Undo.RecordObject(s, "Hair"); s.hair.Clear(); EditorUtility.SetDirty(s); addError = null; }
             }
+
+            // Manual add: any mesh of this avatar, for hair the detection misses.
+            var added = (Renderer)EditorGUILayout.ObjectField(
+                new GUIContent(HT.T("追加網格"), HT.T("把這個角色底下的網格拖進來，加入頭髮清單（偵測不到的頭髮可用這個方式加入）。")),
+                null, typeof(Renderer), true);
+            if (added != null) addError = AddHairManually(root, added);
+            if (!string.IsNullOrEmpty(addError)) EditorGUILayout.HelpBox(addError, MessageType.Warning);
+
             if (s.hair.Count == 0) EditorGUILayout.HelpBox(HT.T("請至少選擇一個頭髮。"), MessageType.Warning);
+        }
+
+        string addError;
+
+        string AddHairManually(Transform root, Renderer r)
+        {
+            if (r == s.face) return HT.T("臉部 Renderer 不能加入頭髮清單。");
+            if (!(r is SkinnedMeshRenderer || r is MeshRenderer) || HairBuilder.GetMesh(r) == null || EditorUtility.IsPersistent(r)
+                || (r.transform != root && !r.transform.IsChildOf(root)))
+                return HT.T("只能加入這個角色底下、有網格的 Skinned Mesh Renderer 或 Mesh Renderer。");
+            if (s.hair.Any(h => h?.renderer == r)) return null;
+            Undo.RecordObject(s, "Hair");
+            s.hair.Add(new HairTarget { renderer = r, slots = -1 });
+            EditorUtility.SetDirty(s);
+            return null;
         }
 
         //------------------------------------------------------------------------------------------

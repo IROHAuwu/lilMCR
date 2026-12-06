@@ -731,6 +731,20 @@ namespace Macaron.Hair
                 && (write & read) == read && (face.GetInt("_StencilRef") & read) == (shadow.GetInt("_StencilRef") & read);
         }
 
+        // lilToon: mask = saturate(tex * _AlphaMaskScale + _AlphaMaskValue), then 1 Replace (alpha = mask),
+        // 2 Multiply (alpha *= mask), 3 Add, 4 Subtract. Only Multiply keeps _Color.a, so with Replace / Add / Subtract
+        // the opacity has to scale the mask term as well, or the slider does nothing (Replace) or too little.
+        // Exact while tex * scale + value stays within 0..1; above 1 (clamped by lilToon) the pixel ends up at most
+        // min(1, opacity * (tex * scale + value)) instead of opacity.
+        static void ScaleAlphaMask(Material src, Material m, float opacity)
+        {
+            if (!m.HasProperty("_AlphaMaskMode") || !m.HasProperty("_AlphaMaskScale") || !m.HasProperty("_AlphaMaskValue")) return;
+            int mode = Mathf.RoundToInt(src.GetFloat("_AlphaMaskMode"));
+            if (mode != 1 && mode != 3 && mode != 4) return;
+            m.SetFloat("_AlphaMaskScale", src.GetFloat("_AlphaMaskScale") * opacity);
+            m.SetFloat("_AlphaMaskValue", src.GetFloat("_AlphaMaskValue") * opacity);
+        }
+
         static float CopyAlphaMask(Material hair, Material target)
         {
             float mode = hair.HasProperty("_AlphaMaskMode") ? hair.GetFloat("_AlphaMaskMode") : 0f;
@@ -812,6 +826,7 @@ namespace Macaron.Hair
             var m = CloneStandalone(src, shader);
             m.renderQueue = queue;
             if (m.HasProperty("_Color")) { var c = src.GetColor("_Color"); c.a *= opacity; m.SetColor("_Color", c); }
+            ScaleAlphaMask(src, m, opacity);
             if (m.HasProperty("_Cutoff"))
             {
                 float cut = IsCutoutShader(src.shader) ? src.GetFloat("_Cutoff") * opacity
