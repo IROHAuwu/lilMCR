@@ -53,6 +53,7 @@
         _MCR_GTAODepthReach ("GTAO Front Distance (m)", Range(0.002, 0.8)) = 0.05
         _MCR_GTAOWideAmount ("GTAO Wide Amount", Range(0, 1)) = 0
         _MCR_GTAOSoftness ("GTAO Edge Gradient", Range(0, 3)) = 0.6
+        [ToggleUI] _MCR_GTAOFullSteps ("GTAO Full Steps", Float) = 0
 
 
         // Contact Shadow (fixed light direction)
@@ -140,3 +141,35 @@
         [HideInInspector] _MCR_AdjLightStrength ("Adjuster Light Direction Strength", Float) = 0
         [HideInInspector] _MCR_AdjLightYaw ("Adjuster Light Yaw (deg)", Float) = 0
         [HideInInspector] _MCR_AdjLightPitch ("Adjuster Light Pitch (deg)", Float) = 45
+
+        // Contact Indent (VRChat Contacts smooth skin/cloth deformation + proximity shadow)
+        [ToggleUI] _MCR_IndentEnable ("Contact Indent", Float) = 0
+        _MCR_IndentAmount ("Indent Amount", Range(0, 1)) = 1
+        _MCR_IndentMaxDepth ("Max Depth (m)", Range(0.001, 0.04)) = 0.006
+        _MCR_IndentSoftness ("Edge Softness (m)", Range(0.002, 0.05)) = 0.012
+        _MCR_IndentSharpness ("Indent Curve Sharpness", Range(0.25, 2.5)) = 1
+        _MCR_IndentBulge ("Volume Bulge", Range(0, 0.5)) = 0.15
+        _MCR_IndentSideSquish ("Sideways Squish", Range(0, 1)) = 0.35
+        _MCR_IndentNormalStrength ("Normal Strength", Range(0, 2)) = 0.55
+        _MCR_IndentBackFade ("Thin / Backface Protection", Range(0, 1)) = 0.85
+        _MCR_IndentTintStrength ("Pressure Blush / Tint Strength", Range(0, 1)) = 0.22
+        _MCR_IndentTintColor ("Pressure Blush / Tint Color", Color) = (0.96,0.56,0.56,1)
+        [Enum(Soft Blush,0,Multiply,1,Warm Subsurface,2)] _MCR_IndentTintBlend ("Pressure Tint Blend", Float) = 0
+        _MCR_IndentTintFalloff ("Pressure Tint Softness", Range(0.25, 2.5)) = 1
+        _MCR_IndentCreaseStrength ("Crease Shading Strength", Range(0, 1)) = 0.5
+        _MCR_IndentCreaseColor ("Crease Shading Color", Color) = (0.76,0.58,0.58,1)
+        _MCR_IndentRadiusScale ("Finger Radius Scale", Range(0.25, 3)) = 1
+        _MCR_IndentPalmScale ("Palm Scale", Range(0.25, 3)) = 1
+        _MCR_IndentCustomRadius ("Custom Sender Radius (m)", Range(0.002, 0.2)) = 0.02
+        _MCR_IndentCustomHeight ("Custom Sender Height (m)", Range(0, 0.5)) = 0.05
+        [ToggleUI] _MCR_IndentExcludeOwnHands ("Prevent Self-Hand Crush", Float) = 1
+        _MCR_IndentShadowIntensity ("Proximity Shadow Intensity", Range(0, 1)) = 0.35
+        _MCR_IndentShadowColor ("Proximity Shadow Color", Color) = (0.68,0.56,0.58,1)
+        _MCR_IndentShadowAlbedoTint ("Proximity Shadow Albedo Tint", Range(0, 1)) = 0.65
+        _MCR_IndentShadowSoftness ("Proximity Shadow Range", Range(0.5, 3)) = 1.35
+        _MCR_IndentShadowFalloff ("Proximity Shadow Softness", Range(0.3, 2.5)) = 1.2
+        [NoScaleOffset] _MCR_IndentMask ("Indent Mask", 2D) = "white" {}
+        _MCR_IndentMaskAmount ("Indent Mask Amount", Range(0, 1)) = 1
+        [Enum(Dedicated Mask,0,Global Mask G,1)] _MCR_IndentMaskSource ("Indent Mask Source", Float) = 0
+        [HideInInspector] _MCR_IndentAdjActive ("Adjuster Contact Indent Active", Float) = 1
+        [HideInInspector] _MCR_IndentUV6Ready ("Indent UV6 Ready", Float) = 0

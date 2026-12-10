@@ -53,31 +53,46 @@ namespace liltoon_MCR
         public const string LogPrefix = "[lilMCR Param Compressor]";
 
         /// <summary>
-        /// Ensures materials whose _MCR_OccEnable / _MCR_ShadowEnable / _MCR_DepthRimEnable are animated by any clip on
-        /// the avatar do not keep _MCR_NO_DEPTH_FX enabled on the NDMF build clone (covers Play Mode / Av3Emulator as well
-        /// as VRChat uploads, without mutating disk .mat assets).
+        /// Ensures materials whose _MCR_OccEnable / _MCR_ShadowEnable / _MCR_DepthRimEnable or _MCR_IndentEnable are
+        /// animated by any clip on the avatar keep valid local shader keywords on the NDMF build clone (covers Play Mode /
+        /// Av3Emulator as well as VRChat uploads, without mutating disk .mat assets).
         /// </summary>
         public static void SyncAnimatedDepthKeywords(BuildContext ctx)
         {
             if(ctx == null || ctx.AvatarRootObject == null) return;
-            HashSet<Material> animated = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
-            if(animated.Count == 0) return;
+            HashSet<Material> animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
+            HashSet<Material> animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
+            if(animatedDepth.Count == 0 && animatedIndent.Count == 0) return;
+
+            var allAnimated = new HashSet<Material>(animatedDepth);
+            foreach(Material m in animatedIndent) allAnimated.Add(m);
 
             var remap = new Dictionary<Material, Material>();
-            foreach(Material m in animated)
+            foreach(Material m in allAnimated)
             {
-                if(m == null || !MacaronCore.IsMacaronMaterial(m) || !m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx)) continue;
+                if(m == null || !MacaronCore.IsMacaronMaterial(m)) continue;
+                bool needNoDepthOff = animatedDepth.Contains(m) && m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx);
+                bool needIndentOn = animatedIndent.Contains(m) && !m.IsKeywordEnabled(MacaronCore.KeywordIndent);
+                // Off at rest, the dedicated Skin Press mask was left out of _MCR_MASKS_ON: it is sampled once animated on.
+                bool needMasksOn = animatedIndent.Contains(m) && !m.IsKeywordEnabled(MacaronCore.KeywordMasks)
+                    && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null;
+                if(!needNoDepthOff && !needIndentOn && !needMasksOn) continue;
+
                 if(AssetDatabase.Contains(m))
                 {
                     Material clone = CloneStandaloneForBuild(m);
                     if(clone == null) continue;
-                    clone.DisableKeyword(MacaronCore.KeywordNoDepthFx);
+                    if(needNoDepthOff) clone.DisableKeyword(MacaronCore.KeywordNoDepthFx);
+                    if(needIndentOn) clone.EnableKeyword(MacaronCore.KeywordIndent);
+                    if(needMasksOn) clone.EnableKeyword(MacaronCore.KeywordMasks);
                     ctx.AssetSaver.SaveAsset(clone);
                     remap[m] = clone;
                 }
                 else
                 {
-                    m.DisableKeyword(MacaronCore.KeywordNoDepthFx);
+                    if(needNoDepthOff) m.DisableKeyword(MacaronCore.KeywordNoDepthFx);
+                    if(needIndentOn) m.EnableKeyword(MacaronCore.KeywordIndent);
+                    if(needMasksOn) m.EnableKeyword(MacaronCore.KeywordMasks);
                 }
             }
             if(remap.Count == 0) return;

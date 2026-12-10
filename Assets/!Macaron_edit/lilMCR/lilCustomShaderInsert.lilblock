@@ -5,4 +5,7 @@
     #pragma shader_feature_local _ _MCR_MASKS_ON
     #pragma shader_feature_local_fragment _ _MCR_NO_DEPTH_FX
 #endif
+#if !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
+    #pragma shader_feature_local _ _MCR_INDENT_ON
+#endif
 #include "custom_insert.hlsl"

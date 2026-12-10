@@ -36,6 +36,9 @@
             #pragma multi_compile_fwdadd_fullshadows
             #pragma skip_variants POINT POINT_COOKIE DIRECTIONAL DIRECTIONAL_COOKIE SHADOWS_CUBE SHADOWS_SCREEN SHADOWS_SOFT LIGHTMAP_SHADOW_MIXING SHADOWMASK
             #pragma multi_compile_instancing
+            #if !defined(LIL_LITE)
+                #pragma shader_feature_local _ _MCR_INDENT_ON
+            #endif
             // lilToonMulti: rendering mode (LIL_RENDER) and the alpha mask come from keywords, converted with
             // lil_replace_keywords.hlsl as in lilToon's own Multi passes. Unused by the other variants.
             #if defined(LIL_MULTI)

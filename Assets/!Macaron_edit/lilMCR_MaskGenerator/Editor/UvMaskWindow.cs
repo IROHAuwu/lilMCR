@@ -23,6 +23,8 @@ namespace LilMCR.MaskGenerator
         bool painting, panning, erase;
         Vector3[] lines, screenUV;
         static Material overlayMat;
+        readonly Vector2[] clipPolyA = new Vector2[12];
+        readonly Vector2[] clipPolyB = new Vector2[12];
         const int GridSize = 64;
         List<int>[] cells;
         readonly List<int> broadTriangles = new List<int>();
@@ -33,6 +35,9 @@ namespace LilMCR.MaskGenerator
         int selectedCount;
         string error;
         Texture2D exported;
+        Texture2D savedMask;                     // a saved mask being applied again
+        string saveName = "";                    // name the next generated mask is saved under
+        string autoSaveName;                     // the default name last shown (replaced while the user has not typed)
         bool showWire = true;
         float brushSize = 12;                    // brush radius in screen pixels
         const float MinBrush = 1, MaxBrush = 150;
@@ -41,9 +46,9 @@ namespace LilMCR.MaskGenerator
         Vector2 lastPaint;
         bool hasLastPaint;
         static readonly int[] Sizes = { 512, 1024, 2048, 4096 };
-        static readonly string[] Targets = { "全域遮罩（含 PCSS）", "AO 遮罩", "Contact Shadow 遮罩", "不產生陰影遮罩", "埋入遮罩", "PCSS 遮罩", "部位細節遮罩", "PCSS 不產生陰影遮罩" };
-        static readonly string[] Properties = { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_lilMCRPCSS_Mask", "_MCR_SkinMask", "_lilMCRPCSS_CasterMask" };
-        static readonly string[] FileSuffixes = { "_MCR_Mask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_PCSS_Mask", "_MCR_SkinMask", "_PCSS_CasterMask" };
+        static readonly string[] Targets = { "全域遮罩（含 PCSS）", "AO 遮罩", "Contact Shadow 遮罩", "不產生陰影遮罩", "埋入遮罩", "PCSS 遮罩", "部位細節遮罩", "PCSS 不產生陰影遮罩", "肌膚按壓遮罩" };
+        static readonly string[] Properties = { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_lilMCRPCSS_Mask", "_MCR_SkinMask", "_lilMCRPCSS_CasterMask", "_MCR_IndentMask" };
+        static readonly string[] FileSuffixes = { "_MCR_Mask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_PCSS_Mask", "_MCR_SkinMask", "_PCSS_CasterMask", "_IndentMask" };
         // Index of the Uzumore target (white = pushed back, black = excluded).
         const int UzumoreTarget = 4;
         // Index of the lilMCR PCSS target (PCSS-only mask; lilMCR PCSS materials only).
@@ -52,6 +57,8 @@ namespace LilMCR.MaskGenerator
         const int SkinTarget = 6;
         // Index of the lilMCR PCSS caster mask target (PCSS-only no-shadow casting mask; lilMCR PCSS materials only).
         const int PcssCasterTarget = 7;
+        // Index of the Contact Indent mask target (white = indents, black = excluded).
+        const int IndentTarget = 8;
 
         [MenuItem("Macaron/Mask Generator マスク生成", false, 30)]
         static void Open() { GetWindow<UvMaskWindow>(MaskText.T("UV 遮罩生成器")).minSize = new Vector2(600, 650); }
@@ -102,6 +109,7 @@ namespace LilMCR.MaskGenerator
                 : target == PcssTarget ? MaskText.T("選中的 UV 面 → 黑色 → 沒有 PCSS 影子")
                 : target == SkinTarget ? MaskText.T("選中的 UV 面 → 黑色 → 排除部位細節")
                 : target == PcssCasterTarget ? MaskText.T("選中的 UV 面 → 黑色 → 不產生 PCSS 影子")
+                : target == IndentTarget ? MaskText.T("選中的 UV 面 → 黑色 → 排除肌膚按壓凹陷")
                 : MaskText.T("選中的 UV 面 → 黑色遮罩 → 不受效果影響"), EditorStyles.boldLabel);
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -162,22 +170,37 @@ namespace LilMCR.MaskGenerator
                         ? MaskText.T("白色 = 有部位細節效果／黑色 = 排除（不套用細紋與高光）。選中的面輸出為黑色，其餘為白色。")
                     : target == PcssCasterTarget
                         ? MaskText.T("白色 = 正常產生 PCSS 影子／黑色 = 不產生 PCSS 影子（只影響 PCSS 專用光源，不影響 AO、Contact Shadow 與其他光源）。選中的面輸出為黑色，其餘為白色。")
+                    : target == IndentTarget
+                        ? MaskText.T("白色 = 可凹陷／黑色 = 排除（不產生肌膚按壓凹陷）。選中的面輸出為黑色，其餘為白色。")
                         : MaskText.T("白色 = 有效果／黑色 = 排除效果。選中的面輸出為黑色，其餘為白色。");
                 GUIContent[] targetOptions = Array.ConvertAll(Targets, t => new GUIContent(MaskText.T(t)));
                 target = EditorGUILayout.Popup(new GUIContent(MaskText.T("套用目標"), targetTip), target, targetOptions);
                 GUILayout.Space(2f);
+                string autoName = DefaultMaskName();
+                if(string.IsNullOrEmpty(saveName) || saveName == autoSaveName) saveName = autoName;
+                autoSaveName = autoName;
+                saveName = EditorGUILayout.TextField(new GUIContent(MaskText.T("儲存名稱"),
+                    MaskText.T("生成的遮罩用這個名稱儲存。之後可以在「已儲存的遮罩」清單中一鍵套用。")), saveName);
                 GUIContent exportBtn = new GUIContent(
-                    MaskText.T("生成 PNG 並自動套用…"),
+                    MaskText.T("生成並套用"),
                     MaskText.T("生成成功後會自動套用至目前材質的指定遮罩，強度設為 1；AO 遮罩反轉設為關閉。共用此材質的物件都會受影響，材質修改可用 Unity Undo 復原。"));
                 using(new EditorGUI.DisabledScope(selected == null || material == null || !material.HasProperty(Properties[target])))
                     if(GUILayout.Button(exportBtn, GUILayout.Height(30))) Export();
+            }
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(MaskText.T("使用已儲存的遮罩"), EditorStyles.miniBoldLabel);
+                Rect listButton = GUILayoutUtility.GetRect(new GUIContent(MaskText.T("已儲存的遮罩…")), GUI.skin.button, GUILayout.Height(24));
+                if(GUI.Button(listButton, new GUIContent(MaskText.T("已儲存的遮罩…"),
+                    MaskText.T("列出以前儲存的遮罩。按名稱直接套用到目前材質；「編輯」讀回成選取範圍再修改。"))))
+                    PopupWindow.Show(listButton, new MaskLibraryPopup(this));
             }
             if(material != null && !material.HasProperty(Properties[target]))
                 EditorGUILayout.HelpBox(MaskText.T(target == PcssTarget || target == PcssCasterTarget
                     ? "PCSS 遮罩只適用於 lilMCR PCSS 材質（Macaron/PCSS）。請先用 lilMCR PCSS Setup 轉換材質。"
                     : "目前材質不支援此遮罩目標，請選擇 lilMCR 或 lilMCR PCSS 材質。"), MessageType.Warning);
             if(material != null && Exceeds64TextureBudget(material))
-                EditorGUILayout.HelpBox(MaskText.T("此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。"), MessageType.Warning);
+                EditorGUILayout.HelpBox(BudgetWarningText(material), MessageType.Warning);
         }
 
         void Load()
@@ -448,6 +471,141 @@ namespace LilMCR.MaskGenerator
             return overlayMat;
         }
 
+        static bool ClipLineRect(ref Vector2 a, ref Vector2 b, float w, float h)
+        {
+            float dx = b.x - a.x;
+            float dy = b.y - a.y;
+            float t0 = 0f, t1 = 1f;
+            if(!ClipTest(-dx, a.x, ref t0, ref t1)) return false;
+            if(!ClipTest(dx, w - a.x, ref t0, ref t1)) return false;
+            if(!ClipTest(-dy, a.y, ref t0, ref t1)) return false;
+            if(!ClipTest(dy, h - a.y, ref t0, ref t1)) return false;
+            if(t1 < 1f) b = new Vector2(a.x + t1 * dx, a.y + t1 * dy);
+            if(t0 > 0f) a = new Vector2(a.x + t0 * dx, a.y + t0 * dy);
+            return true;
+        }
+
+        static bool ClipTest(float p, float q, ref float t0, ref float t1)
+        {
+            if(Mathf.Abs(p) < 1e-8f) return q >= 0f;
+            float r = q / p;
+            if(p < 0f)
+            {
+                if(r > t1) return false;
+                if(r > t0) t0 = r;
+            }
+            else
+            {
+                if(r < t0) return false;
+                if(r < t1) t1 = r;
+            }
+            return true;
+        }
+
+        internal static int ClipPolygonRect(Vector2 a, Vector2 b, Vector2 c, float w, float h, Vector2[] polyA, Vector2[] polyB)
+        {
+            polyA[0] = a; polyA[1] = b; polyA[2] = c;
+            int n = 3;
+            for(int edge = 0; edge < 4; edge++)
+            {
+                Vector2[] src = (edge & 1) == 0 ? polyA : polyB;
+                Vector2[] dst = (edge & 1) == 0 ? polyB : polyA;
+                int outCount = 0;
+                if(n > 0)
+                {
+                    Vector2 prev = src[n - 1];
+                    bool prevIn = IsInsideClipEdge(prev, edge, w, h);
+                    for(int i = 0; i < n; i++)
+                    {
+                        Vector2 cur = src[i];
+                        bool curIn = IsInsideClipEdge(cur, edge, w, h);
+                        if(curIn)
+                        {
+                            if(!prevIn) dst[outCount++] = IntersectClipEdge(prev, cur, edge, w, h);
+                            dst[outCount++] = cur;
+                        }
+                        else if(prevIn)
+                        {
+                            dst[outCount++] = IntersectClipEdge(prev, cur, edge, w, h);
+                        }
+                        prev = cur;
+                        prevIn = curIn;
+                    }
+                }
+                n = outCount;
+                if(n == 0) return 0;
+            }
+            return n;
+        }
+
+        static bool IsInsideClipEdge(Vector2 p, int edge, float w, float h)
+        {
+            switch(edge)
+            {
+                case 0: return p.x >= 0f;
+                case 1: return p.x <= w;
+                case 2: return p.y >= 0f;
+                default: return p.y <= h;
+            }
+        }
+
+        static Vector2 IntersectClipEdge(Vector2 a, Vector2 b, int edge, float w, float h)
+        {
+            float t;
+            switch(edge)
+            {
+                case 0: t = (0f - a.x) / (b.x - a.x); return new Vector2(0f, a.y + t * (b.y - a.y));
+                case 1: t = (w - a.x) / (b.x - a.x); return new Vector2(w, a.y + t * (b.y - a.y));
+                case 2: t = (0f - a.y) / (b.y - a.y); return new Vector2(a.x + t * (b.x - a.x), 0f);
+                default: t = (h - a.y) / (b.y - a.y); return new Vector2(a.x + t * (b.x - a.x), h);
+            }
+        }
+
+        static void EmitClippedTriangle(Vector2 v0, Vector2 v1, Vector2 v2, float w, float h, Vector2[] bufA, Vector2[] bufB)
+        {
+            float minX = Mathf.Min(v0.x, Mathf.Min(v1.x, v2.x));
+            float maxX = Mathf.Max(v0.x, Mathf.Max(v1.x, v2.x));
+            if(maxX < 0f || minX > w) return;
+            float minY = Mathf.Min(v0.y, Mathf.Min(v1.y, v2.y));
+            float maxY = Mathf.Max(v0.y, Mathf.Max(v1.y, v2.y));
+            if(maxY < 0f || minY > h) return;
+
+            if(minX >= 0f && maxX <= w && minY >= 0f && maxY <= h)
+            {
+                GL.Vertex3(v0.x, v0.y, 0f);
+                GL.Vertex3(v1.x, v1.y, 0f);
+                GL.Vertex3(v2.x, v2.y, 0f);
+                return;
+            }
+
+            int count = ClipPolygonRect(v0, v1, v2, w, h, bufA, bufB);
+            for(int i = 1; i + 1 < count; i++)
+            {
+                GL.Vertex3(bufA[0].x, bufA[0].y, 0f);
+                GL.Vertex3(bufA[i].x, bufA[i].y, 0f);
+                GL.Vertex3(bufA[i + 1].x, bufA[i + 1].y, 0f);
+            }
+        }
+
+        static void DrawClippedCircle(Vector2 center, float radius, float w, float h, int segments = 36)
+        {
+            if(center.x + radius < 0f || center.x - radius > w || center.y + radius < 0f || center.y - radius > h) return;
+            float step = Mathf.PI * 2f / segments;
+            Vector2 prev = new Vector2(center.x + radius, center.y);
+            for(int i = 1; i <= segments; i++)
+            {
+                float ang = i * step;
+                Vector2 next = new Vector2(center.x + Mathf.Cos(ang) * radius, center.y + Mathf.Sin(ang) * radius);
+                Vector2 a = prev, b = next;
+                if(ClipLineRect(ref a, ref b, w, h))
+                {
+                    GL.Vertex3(a.x, a.y, 0f);
+                    GL.Vertex3(b.x, b.y, 0f);
+                }
+                prev = next;
+            }
+        }
+
         void DrawCanvas(Rect canvas)
         {
             GUI.Box(canvas, GUIContent.none);
@@ -455,9 +613,11 @@ namespace LilMCR.MaskGenerator
             try
             {
                 var ev = Event.current;
-                float side = Mathf.Max(1, Mathf.Min(canvas.width, canvas.height) - 16) * zoom;
-                var image = new Rect((canvas.width - side) * 0.5f + pan.x, (canvas.height - side) * 0.5f + pan.y, side, side);
-                bool hovering = new Rect(0, 0, canvas.width, canvas.height).Contains(ev.mousePosition);
+                float cw = canvas.width;
+                float ch = canvas.height;
+                float side = Mathf.Max(1, Mathf.Min(cw, ch) - 16) * zoom;
+                var image = new Rect((cw - side) * 0.5f + pan.x, (ch - side) * 0.5f + pan.y, side, side);
+                bool hovering = new Rect(0, 0, cw, ch).Contains(ev.mousePosition);
                 if(ev.type == EventType.Repaint)
                 {
                     EditorGUI.DrawRect(image, new Color(0.25f, 0.25f, 0.25f));
@@ -465,38 +625,46 @@ namespace LilMCR.MaskGenerator
                     if(indices != null)
                     {
                         if(showWire || selectedCount > 0) UpdateScreenCache(image);
-                        if(ev.type == EventType.Repaint && selectedCount > 0)
+                        Material mat = OverlayMaterial();
+                        if(mat != null)
                         {
-                            Material mat = OverlayMaterial();
-                            if(mat != null)
+                            mat.SetPass(0);
+                            if(selectedCount > 0)
                             {
-                                mat.SetPass(0);
                                 GL.Begin(GL.TRIANGLES);
                                 GL.Color(new Color(1, 0.55f, 0, 0.45f));
                                 for(int t = 0; t < selected.Length; t++) if(selected[t])
                                 {
-                                    Vector3 v0 = screenUV[indices[t * 3]];
-                                    Vector3 v1 = screenUV[indices[t * 3 + 1]];
-                                    Vector3 v2 = screenUV[indices[t * 3 + 2]];
-                                    GL.Vertex3(v0.x, v0.y, 0f);
-                                    GL.Vertex3(v1.x, v1.y, 0f);
-                                    GL.Vertex3(v2.x, v2.y, 0f);
+                                    Vector2 v0 = screenUV[indices[t * 3]];
+                                    Vector2 v1 = screenUV[indices[t * 3 + 1]];
+                                    Vector2 v2 = screenUV[indices[t * 3 + 2]];
+                                    EmitClippedTriangle(v0, v1, v2, cw, ch, clipPolyA, clipPolyB);
                                 }
                                 GL.End();
                             }
-                        }
-                        Handles.BeginGUI();
-                        Color old = Handles.color;
-                        try
-                        {
-                            if(showWire) { Handles.color = new Color(1, 0.15f, 0.15f, 0.85f); Handles.DrawLines(lines); }
+                            if(showWire && lines != null)
+                            {
+                                GL.Begin(GL.LINES);
+                                GL.Color(new Color(1, 0.15f, 0.15f, 0.85f));
+                                for(int i = 0; i + 1 < lines.Length; i += 2)
+                                {
+                                    Vector2 a = lines[i], b = lines[i + 1];
+                                    if(ClipLineRect(ref a, ref b, cw, ch))
+                                    {
+                                        GL.Vertex3(a.x, a.y, 0f);
+                                        GL.Vertex3(b.x, b.y, 0f);
+                                    }
+                                }
+                                GL.End();
+                            }
                             if(hovering && !panning && selected != null)
                             {
-                                Handles.color = erase && painting ? new Color(0.4f, 0.8f, 1f, 0.9f) : new Color(1f, 1f, 1f, 0.9f);
-                                Handles.DrawWireDisc(ev.mousePosition, Vector3.forward, brushSize);
+                                GL.Begin(GL.LINES);
+                                GL.Color(erase && painting ? new Color(0.4f, 0.8f, 1f, 0.9f) : new Color(1f, 1f, 1f, 0.9f));
+                                DrawClippedCircle(ev.mousePosition, brushSize, cw, ch);
+                                GL.End();
                             }
                         }
-                        finally { Handles.color = old; Handles.EndGUI(); }
                     }
                 }
                 if(ev.type == EventType.MouseMove && hovering) Repaint();
@@ -600,8 +768,13 @@ namespace LilMCR.MaskGenerator
         void Export()
         {
             if(selected == null || material == null || !material.HasProperty(Properties[target])) return;
-            string path = EditorUtility.SaveFilePanelInProject(MaskText.T("生成並套用遮罩"), DefaultMaskName(), "png", MaskText.T("選中的區域會輸出為黑色，並自動套用至目前選擇的遮罩目標。"));
-            if(string.IsNullOrEmpty(path)) return;
+            string fileName = SanitizeName(saveName);
+            if(string.IsNullOrEmpty(fileName)) fileName = SanitizeName(DefaultMaskName());
+            EnsureLibraryFolder();
+            string path = LibraryFolder + "/" + fileName + ".png";
+            if(File.Exists(path) && !EditorUtility.DisplayDialog(MaskText.T("名稱已存在"),
+                string.Format(MaskText.T("已經有名為「{0}」的遮罩。要覆蓋嗎？使用它的材質也會一起更新。"), fileName),
+                MaskText.T("覆蓋"), MaskText.T("取消"))) return;
             if(background != null && AssetDatabase.LoadAssetAtPath<Texture>(path) == background) { EditorUtility.DisplayDialog(MaskText.T("無法覆蓋"), MaskText.T("請勿覆蓋目前作為背景的主貼圖。"), MaskText.T("確定")); return; }
             Texture2D tex = null;
             try
@@ -621,6 +794,7 @@ namespace LilMCR.MaskGenerator
                 importer.maxTextureSize = size; importer.mipmapEnabled = true;
                 // The shaders sample masks with lilToon's shared repeat sampler; match it so preview and result agree.
                 importer.wrapMode = TextureWrapMode.Repeat; importer.filterMode = FilterMode.Bilinear;
+                importer.userData = MakeLibraryMeta(target, mesh, indices);
                 importer.SaveAndReimport();
                 exported = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
                 if(exported == null) throw new InvalidOperationException("遮罩匯入失敗，材質未套用。");
@@ -638,11 +812,18 @@ namespace LilMCR.MaskGenerator
             bool usesDepth = (m.HasProperty("_MCR_OccEnable") && m.GetFloat("_MCR_OccEnable") >= 0.5f)
                 || (m.HasProperty("_MCR_ShadowEnable") && m.GetFloat("_MCR_ShadowEnable") >= 0.5f)
                 || (m.HasProperty("_MCR_DepthRimEnable") && m.GetFloat("_MCR_DepthRimEnable") >= 0.5f);
-            if(!usesDepth) return false;
+            bool useIndent = m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f;
+            // Same rule as the core check: an assigned _MCR_IndentMask counts whenever Skin Press is on, whatever the
+            // mask source, because _MCR_MASKS_ON (and so the texture slot) is enabled for it.
+            bool useIndentMask = useIndent;
             bool hasMasks = false;
             foreach(string prop in new[] { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_UzuMask" })
             {
                 if(m.HasProperty(prop) && m.GetTexture(prop) != null) { hasMasks = true; break; }
+            }
+            if(!hasMasks && useIndentMask && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null)
+            {
+                hasMasks = true;
             }
             if(!hasMasks) return false;
             string sn = m.shader.name;
@@ -651,10 +832,235 @@ namespace LilMCR.MaskGenerator
                sn.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0 ||
                sn.IndexOf("OutlineOnly", StringComparison.OrdinalIgnoreCase) >= 0)
                 return false;
+            bool isRefraction = sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0;
+            if(!usesDepth && !(isRefraction && useIndent)) return false;
             return sn.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                   sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   isRefraction ||
                    sn.IndexOf("Overlay", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    (sn.IndexOf("Multi", StringComparison.OrdinalIgnoreCase) >= 0 && m.renderQueue >= 2450);
+        }
+
+        static string BudgetWarningText(Material m)
+        {
+            bool indentMask = m != null
+                && m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f
+                && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null;
+            if(indentMask)
+                return MaskText.T("此半透明／折射材質同時開啟「部位細節」、肌膚按壓凹陷與專用遮罩可能超過 GPU 的 64 貼圖限制。建議將凹陷遮罩改用「共用整體遮罩 G 通道」（並清除專用遮罩），或改用不透明／Cutout 材質。");
+            return MaskText.T("此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。");
+        }
+
+        void ApplySaved()
+        {
+            if(savedMask == null || material == null || !material.HasProperty(Properties[target])) return;
+            if(background != null && savedMask == background) { EditorUtility.DisplayDialog(MaskText.T("無法套用"), MaskText.T("這張是目前材質的主貼圖，不是遮罩。"), MaskText.T("確定")); return; }
+            exported = savedMask;
+            Apply();
+            EditorGUIUtility.PingObject(savedMask);
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Mask library: every generated mask is saved by name in one folder, with what it was made for in the
+        // importer's userData, so it can be applied again from a list instead of searched for among the textures.
+
+        internal const string LibraryFolder = "Assets/lilMCR/MaskLibrary";
+        const string MetaTag = "lilMCRMask";
+
+        internal sealed class LibraryEntry
+        {
+            public string Path, Name, Mesh;
+            public int Target = -1, Triangles = -1;
+            public DateTime Time;
+        }
+
+        static void EnsureLibraryFolder()
+        {
+            if(AssetDatabase.IsValidFolder(LibraryFolder)) return;
+            if(!AssetDatabase.IsValidFolder("Assets/lilMCR")) AssetDatabase.CreateFolder("Assets", "lilMCR");
+            AssetDatabase.CreateFolder("Assets/lilMCR", "MaskLibrary");
+        }
+
+        static string SanitizeName(string name)
+        {
+            if(name == null) return "";
+            foreach(char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+            return name.Trim().TrimEnd('.');
+        }
+
+        static string MakeLibraryMeta(int maskTarget, Mesh m, int[] tris)
+        {
+            string meshName = m != null ? m.name.Replace("|", "_") : "";
+            return MetaTag + "|" + maskTarget + "|" + (tris != null ? tris.Length / 3 : -1) + "|" + meshName;
+        }
+
+        internal static List<LibraryEntry> LoadLibrary()
+        {
+            var list = new List<LibraryEntry>();
+            if(!AssetDatabase.IsValidFolder(LibraryFolder)) return list;
+            foreach(string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { LibraryFolder }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                var entry = new LibraryEntry { Path = path, Name = System.IO.Path.GetFileNameWithoutExtension(path), Mesh = "" };
+                var importer = AssetImporter.GetAtPath(path);
+                string[] meta = importer != null && importer.userData != null ? importer.userData.Split('|') : new string[0];
+                if(meta.Length >= 4 && meta[0] == MetaTag)
+                {
+                    int.TryParse(meta[1], out entry.Target);
+                    int.TryParse(meta[2], out entry.Triangles);
+                    entry.Mesh = meta[3];
+                }
+                try { entry.Time = File.GetLastWriteTime(path); } catch(Exception) { entry.Time = DateTime.MinValue; }
+                list.Add(entry);
+            }
+            return list;
+        }
+
+        internal string CurrentMeshName { get { return mesh != null ? mesh.name : null; } }
+        internal int CurrentTriangles { get { return indices != null ? indices.Length / 3 : -1; } }
+        internal bool CanEditSelection { get { return selected != null; } }
+        internal static string TargetLabel(int maskTarget)
+        {
+            return maskTarget >= 0 && maskTarget < Targets.Length ? MaskText.T(Targets[maskTarget]) : MaskText.T("未知用途");
+        }
+
+        // One click in the list: the mask goes to the slot it was made for (its own target), on the current material.
+        internal void ApplyLibraryEntry(LibraryEntry entry)
+        {
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(entry.Path);
+            if(tex == null) return;
+            if(entry.Target >= 0 && entry.Target < Properties.Length) target = entry.Target;
+            if(material == null || !material.HasProperty(Properties[target]))
+            {
+                ShowNotification(new GUIContent(MaskText.T("目前材質沒有這個遮罩欄位。請先選擇模型與材質槽。")));
+                Repaint();
+                return;
+            }
+            savedMask = tex;
+            ApplySaved();
+            ShowNotification(new GUIContent(string.Format(MaskText.T("已套用「{0}」。"), entry.Name)));
+            Repaint();
+        }
+
+        // "Edit": the mask's black area becomes the selection again; generating saves under the same name.
+        internal void EditLibraryEntry(LibraryEntry entry)
+        {
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(entry.Path);
+            if(tex == null || selected == null) return;
+            if(entry.Target >= 0 && entry.Target < Properties.Length) target = entry.Target;
+            LoadSelectionFromMask(tex);
+            saveName = entry.Name;
+            ShowNotification(new GUIContent(string.Format(MaskText.T("已把「{0}」讀回成選取範圍。"), entry.Name)));
+        }
+
+        internal static bool DeleteLibraryEntry(LibraryEntry entry)
+        {
+            if(!EditorUtility.DisplayDialog(MaskText.T("刪除遮罩"),
+                string.Format(MaskText.T("要刪除「{0}」嗎？正在使用它的材質會失去這張遮罩。"), entry.Name),
+                MaskText.T("刪除"), MaskText.T("取消"))) return false;
+            return AssetDatabase.DeleteAsset(entry.Path);
+        }
+
+        sealed class MaskLibraryPopup : PopupWindowContent
+        {
+            readonly UvMaskWindow owner;
+            List<LibraryEntry> entries;
+            Vector2 scroll;
+
+            public MaskLibraryPopup(UvMaskWindow owner) { this.owner = owner; Refresh(); }
+
+            void Refresh()
+            {
+                entries = LoadLibrary();
+                string meshName = owner.CurrentMeshName;
+                // This model's masks first, newest first.
+                entries.Sort((a, b) =>
+                {
+                    bool am = meshName != null && a.Mesh == meshName, bm = meshName != null && b.Mesh == meshName;
+                    if(am != bm) return am ? -1 : 1;
+                    return b.Time.CompareTo(a.Time);
+                });
+            }
+
+            public override Vector2 GetWindowSize()
+            {
+                int rows = entries == null ? 0 : entries.Count;
+                return new Vector2(420, Mathf.Clamp(34 + Mathf.Max(rows, 1) * 38, 80, 440));
+            }
+
+            public override void OnGUI(Rect rect)
+            {
+                EditorGUILayout.LabelField(MaskText.T("已儲存的遮罩"), EditorStyles.boldLabel);
+                if(entries.Count == 0)
+                {
+                    EditorGUILayout.LabelField(MaskText.T("還沒有儲存的遮罩。用「生成並套用」生成後會出現在這裡。"), EditorStyles.wordWrappedMiniLabel);
+                    return;
+                }
+                string meshName = owner.CurrentMeshName;
+                int tris = owner.CurrentTriangles;
+                scroll = EditorGUILayout.BeginScrollView(scroll);
+                foreach(LibraryEntry e in entries)
+                {
+                    bool sameMesh = meshName != null && e.Mesh == meshName;
+                    bool uvMismatch = sameMesh && e.Triangles >= 0 && tris >= 0 && e.Triangles != tris;
+                    string info = TargetLabel(e.Target) + "　" + (string.IsNullOrEmpty(e.Mesh) ? "" : e.Mesh)
+                        + (sameMesh ? (uvMismatch ? "　" + MaskText.T("（網格已改變）") : "　" + MaskText.T("（目前模型）")) : "");
+                    using(new EditorGUILayout.HorizontalScope())
+                    {
+                        var content = new GUIContent(e.Name + "\n" + info, MaskText.T("按一下直接套用到目前材質。"));
+                        var style = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, richText = false, wordWrap = false, fixedHeight = 34 };
+                        if(GUILayout.Button(content, style)) { owner.ApplyLibraryEntry(e); editorWindow.Close(); GUIUtility.ExitGUI(); }
+                        using(new EditorGUI.DisabledScope(!owner.CanEditSelection))
+                            if(GUILayout.Button(new GUIContent(MaskText.T("編輯"), MaskText.T("把遮罩的黑色部分讀回成橘色選取，可以再修改後用同一個名稱重新生成。")), GUILayout.Width(52), GUILayout.Height(34)))
+                            { owner.EditLibraryEntry(e); editorWindow.Close(); GUIUtility.ExitGUI(); }
+                        if(GUILayout.Button(new GUIContent("✕", MaskText.T("刪除這個遮罩。")), GUILayout.Width(26), GUILayout.Height(34)))
+                        {
+                            // The confirmation dialog takes the focus away and closes the popup; it is reopened afterwards.
+                            DeleteLibraryEntry(e);
+                            editorWindow.Close();
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                }
+                EditorGUILayout.EndScrollView();
+            }
+        }
+
+        // Black (red < 0.5) at a triangle's UV centroid selects it. The texture is read through a render texture so
+        // compressed or non-readable imports work too.
+        void LoadSelectionFromMask(Texture2D tex)
+        {
+            if(tex == null || selected == null) return;
+            bool[] picked = ReadMaskSelection(tex, uv, indices);
+            Remember();
+            for(int t = 0; t < selected.Length; t++) SetSelected(t, picked[t]);
+            Repaint();
+        }
+
+        internal static bool[] ReadMaskSelection(Texture tex, Vector2[] coords, int[] tris)
+        {
+            int w = tex.width, h = tex.height;
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            var previous = RenderTexture.active;
+            var read = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+            Color32[] pixels;
+            try
+            {
+                Graphics.Blit(tex, rt);
+                RenderTexture.active = rt;
+                read.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                read.Apply();
+                pixels = read.GetPixels32();
+            }
+            finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); DestroyImmediate(read); }
+            var result = new bool[tris.Length / 3];
+            for(int t = 0; t < result.Length; t++)
+            {
+                Vector2 c = (coords[tris[t * 3]] + coords[tris[t * 3 + 1]] + coords[tris[t * 3 + 2]]) / 3f;
+                int x = Mathf.Clamp(Mathf.FloorToInt(Mathf.Repeat(c.x, 1f) * w), 0, w - 1);
+                int y = Mathf.Clamp(Mathf.FloorToInt(Mathf.Repeat(c.y, 1f) * h), 0, h - 1);
+                result[t] = pixels[y * w + x].r < 128;
+            }
+            return result;
         }
 
         void Apply()
@@ -663,12 +1069,15 @@ namespace LilMCR.MaskGenerator
             Undo.RecordObject(material, "Apply lilMCR UV mask");
             string prop = Properties[target];
             material.SetTexture(prop, exported);
-            if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask") material.EnableKeyword("_MCR_MASKS_ON");
+            // The Skin Press mask only counts for _MCR_MASKS_ON while Skin Press is on (same rule as the core sync).
+            bool indentOff = prop == "_MCR_IndentMask" && (!material.HasProperty("_MCR_IndentEnable") || material.GetFloat("_MCR_IndentEnable") <= 0.5f);
+            if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask" && !indentOff) material.EnableKeyword("_MCR_MASKS_ON");
             if(material.HasProperty(prop + "Amount")) material.SetFloat(prop + "Amount", 1);
             if(target == 0 || target == 3) { material.SetTextureScale(prop, Vector2.one); material.SetTextureOffset(prop, Vector2.zero); }
             if(target == 1 && material.HasProperty("_MCR_OccMaskFlip")) material.SetFloat("_MCR_OccMaskFlip", 0);
+            if(target == IndentTarget && material.HasProperty("_MCR_IndentMaskSource")) material.SetFloat("_MCR_IndentMaskSource", 0);
             if(Exceeds64TextureBudget(material))
-                Debug.LogWarning("[lilMCR] " + material.name + ": " + MaskText.T("此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。"));
+                Debug.LogWarning("[lilMCR] " + material.name + ": " + BudgetWarningText(material));
             EditorUtility.SetDirty(material); AssetDatabase.SaveAssets();
         }
     }

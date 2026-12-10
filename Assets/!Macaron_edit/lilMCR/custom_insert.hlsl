@@ -10,6 +10,9 @@
 // Single Pass Instanced depth textures are both read at the right place.
 
 #include "mcr_world_capture_match.hlsl"
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
+    #include "mcr_indent.hlsl"
+#endif
 
 // Main texture UV (tiling / offset, scroll and rotation), the space the Mask Generator and the capture pass use.
 float2 Macaron_MainUV(float2 uv0)
@@ -61,9 +64,8 @@ bool Macaron_IsCameraDepthView()
 #if defined(LIL_OUTLINE) && defined(LIL_PASS_SHADOWCASTER)
 static float4 mcrMeshPositionOS = 0.0;
 
-// Before lilToon's outline offset: remember the real position. After it: put it back for the camera depth texture,
-// in the input too, since the shadow caster clip position is built from it.
-#define LIL_CUSTOM_VERTEX_OS mcrMeshPositionOS = positionOS;
+// After optional Contact Indent and before lilToon's outline offset: remember the base position.
+// After it: put it back for the camera depth texture, in the input too, since the shadow caster clip position is built from it.
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_IsCameraDepthView()) { input.positionOS = mcrMeshPositionOS; vertexInput = lilGetVertexPositionInputs(mcrMeshPositionOS); }
 #endif
 
@@ -105,6 +107,25 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 #define BEFORE_DITHER Macaron_TransparentDepthDither(fd.col.a, input.positionCS.xy);
 #endif
 
+// Contact Indent fragment inputs (original world pos + hand tag, baked smooth normal): only on full forward color passes.
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) && !defined(LIL_GEM_PRE) && !defined(LIL_REFRACTION_BLUR2)
+    #define MCR_INDENT_FS_COMPILED 1
+    static float4 mcrIndentPosHandVS = float4(0.0, 0.0, 0.0, 0.0);
+    static float3 mcrIndentSmoothWSVS = float3(0.0, 1.0, 0.0);
+    #define LIL_CUSTOM_V2F_MEMBER(id0,id1,id2,id3,id4,id5,id6,id7) \
+        float4 mcrIndentPosHand : TEXCOORD##id0; \
+        float3 mcrIndentSmoothWS : TEXCOORD##id1;
+    #define LIL_CUSTOM_VERT_COPY \
+        LIL_V2F_OUT_BASE.mcrIndentPosHand = mcrIndentPosHandVS; \
+        LIL_V2F_OUT_BASE.mcrIndentSmoothWS = mcrIndentSmoothWSVS;
+    #define MCR_INDENT_INPUT_POS_HAND input.mcrIndentPosHand
+    #define MCR_INDENT_INPUT_SMOOTH input.mcrIndentSmoothWS
+#else
+    #define MCR_INDENT_FS_COMPILED 0
+    #define MCR_INDENT_INPUT_POS_HAND float4(0.0, 0.0, 0.0, 0.0)
+    #define MCR_INDENT_INPUT_SMOOTH float3(0.0, 1.0, 0.0)
+#endif
+
 // Uzumore (see Macaron_UzumoreOS below). Compiled into the color passes only: not the whole Fur SubShader (the shells
 // would stick out of a pushed surface), FakeShadow, Meta, nor the ShadowCaster / depth passes. The ShadowCaster vertex
 // program with Uzumore crashed Unity's d3d11 shader compiler (UnityShaderCompiler.exe "disappeared"), so the shadow
@@ -113,9 +134,36 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 #if !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) \
     && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS)
     #define MCR_UZU_COMPILED 1
-    #define LIL_CUSTOM_VERTEX_OS Macaron_UzumoreOS(input.normalOS, uvMain, positionOS);
 #else
     #define MCR_UZU_COMPILED 0
+#endif
+
+// Contact Indent vertex displacement (excluded from Lite, FakeShadow, Meta, and MotionVectors/LIL_MODIFY_PREVPOS).
+// Requests appdata TANGENT + TEXCOORD6 only in _MCR_INDENT_ON variants so inactive materials pay zero vertex/skinning cost.
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
+    #define LIL_REQUIRE_APP_TEXCOORD6
+    #define LIL_REQUIRE_APP_TANGENT
+    #if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY)
+        #define MCR_INDENT_UPDATE_NORMALS false
+    #else
+        #define MCR_INDENT_UPDATE_NORMALS true
+    #endif
+    #if MCR_INDENT_FS_COMPILED
+        #define MCR_INDENT_OS_CALL { float mcrIndS = 0.0; float4 mcrIndPH = 0.0; float3 mcrIndN = float3(0.0, 1.0, 0.0); Macaron_IndentOS_Ex(positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, MCR_INDENT_UPDATE_NORMALS, mcrIndS, mcrIndPH, mcrIndN); mcrIndentPosHandVS = mcrIndPH; mcrIndentSmoothWSVS = mcrIndN; }
+    #else
+        #define MCR_INDENT_OS_CALL { float mcrIndS = 0.0; Macaron_IndentOS(positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, MCR_INDENT_UPDATE_NORMALS, mcrIndS); }
+    #endif
+#else
+    #define MCR_INDENT_OS_CALL
+#endif
+
+// Unified LIL_CUSTOM_VERTEX_OS order: Contact Indent -> ShadowCaster Outline snapshot -> Uzumore.
+#if defined(LIL_OUTLINE) && defined(LIL_PASS_SHADOWCASTER)
+    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL mcrMeshPositionOS = positionOS;
+#elif MCR_UZU_COMPILED
+    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL Macaron_UzumoreOS(input.normalOS, uvMain, positionOS);
+#elif defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
+    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL
 #endif
 
 // Black pixel light (the lilMCR PCSS light, or any light whose color is exactly 0) in lilToon's ForwardAdd pass
@@ -1441,12 +1489,21 @@ float MCR_GTAOEdgeFade(float f, float soft)
     return edge * curve;
 }
 
+// Steps per side for quality 0..3 before the adaptive cap (_MCR_GTAOFullSteps: the earlier full count).
+int MCR_GTAOBaseSteps(int q)
+{
+    if(_MCR_GTAOFullSteps > 0.5) return q == 0 ? 4 : (q == 1 ? 6 : (q == 2 ? 8 : 12));
+    return q == 0 ? 3 : (q == 1 ? 4 : (q == 2 ? 6 : 8));
+}
+
 // Slices and steps per side for quality 0..3, lowered by the distance LOD like Ray March.
 void MCR_GTAOBudget(float viewDepth, float reachPx, out int slices, out int steps)
 {
     int q = max(0, MCR_OccQualityLevel() - MCR_DistanceLOD(viewDepth));
     slices = q == 0 ? 2 : (q == 1 ? 3 : (q == 2 ? 4 : 6));
-    steps = q == 0 ? 4 : (q == 1 ? 6 : (q == 2 ? 8 : 12));
+    // Steps per side: 3 / 4 / 6 / 8, or the earlier 4 / 6 / 8 / 12 with Full Steps. The grain comes from the number of
+    // slices, and the per-pixel step jitter hides the coarser steps: about 1.3-1.5x faster, same grain.
+    steps = MCR_GTAOBaseSteps(q);
     if(MCR_OccAdaptive())
     {
         // A few pixels of Reach cannot hold more distinct steps than pixels.
@@ -1459,7 +1516,7 @@ void MCR_GTAOBudget(float viewDepth, float reachPx, out int slices, out int step
 float MCR_GTAOVRComp(float viewDepth, float reachPx, int steps)
 {
     int q = MCR_OccLevelNoVR(viewDepth, 0);
-    int refSteps = q == 0 ? 4 : (q == 1 ? 6 : (q == 2 ? 8 : 12));
+    int refSteps = MCR_GTAOBaseSteps(q);     // same table as MCR_GTAOBudget
     if(MCR_OccAdaptive())
     {
         refSteps = min(refSteps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));
@@ -3167,5 +3224,101 @@ void Macaron_Adjust(inout lilFragData fd)
     #endif
 #endif
 }
+
+#if MCR_INDENT_FS_COMPILED
+float3 MCR_IndentHarmonizeColor(float3 tintRgb, float3 albedoChroma, float albedoTint)
+{
+    if(albedoTint <= 0.0) return tintRgb;
+    float tintLum = dot(tintRgb, float3(0.2126, 0.7152, 0.0722));
+    float shadowDark = saturate((1.0 - tintLum) / 0.65);
+    return min(tintRgb * lerp(1.0.xxx, albedoChroma, albedoTint * shadowDark), 1.0);
+}
+
+void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentSmoothWS)
+{
+    [branch]
+    if(!MCR_IndentActive()) return;
+    if(Macaron_IsWorldCapture()) return;
+    int count = MCR_IndentTargetCount();
+    [branch]
+    if(count <= 0) return;
+
+    int vertexHand = (indentPosHand.w > 0.5) ? 1 : ((indentPosHand.w < -0.5) ? -1 : 0);
+    float sLen2 = dot(indentSmoothWS, indentSmoothWS);
+    float3 smoothWS = sLen2 > 1e-12 ? indentSmoothWS * rsqrt(sLen2) : normalize(fd.origN);
+
+    float pressFactor = 0.0;
+    float slopeFactor = 0.0;
+    float shadowFactor = 0.0;
+    MCR_IndentEvalFS(indentPosHand.xyz, smoothWS, vertexHand, fd.uvMain, pressFactor, slopeFactor, shadowFactor);
+
+    [branch]
+    if(pressFactor <= 0.0001 && shadowFactor <= 0.0001) return;
+
+    float shAmt = saturate(
+        pow(max(shadowFactor, 0.0), max(_MCR_IndentShadowFalloff, 0.3))
+        * saturate(_MCR_IndentShadowIntensity)
+        * saturate(_MCR_IndentShadowColor.a));
+
+#if defined(LIL_PASS_FORWARDADD)
+    fd.col.rgb *= (1.0 - shAmt);
+#else
+    float3 baseCol = fd.col.rgb;
+    float3 col = baseCol;
+
+    float3 alb = max(fd.albedo, 0.0);
+    float maxAlb = max(max(alb.r, alb.g), max(alb.b, 1e-4));
+    float3 albedoChroma = alb / maxAlb;
+    float albedoTint = saturate(_MCR_IndentShadowAlbedoTint);
+
+    // 1. Pressure blush / indentation color tint
+    float tintStr = saturate(_MCR_IndentTintStrength) * saturate(_MCR_IndentTintColor.a);
+    if(tintStr > 0.0001 && pressFactor > 0.0001)
+    {
+        float falloffExp = 1.0 / max(_MCR_IndentTintFalloff, 0.25);
+        float tTint = saturate(pow(saturate(pressFactor), falloffExp) * tintStr);
+        float3 tintCol = saturate(_MCR_IndentTintColor.rgb);
+        int blendMode = (int)round(_MCR_IndentTintBlend);
+        if(blendMode == 1)
+        {
+            col *= lerp(1.0.xxx, tintCol, tTint);
+        }
+        else if(blendMode == 2)
+        {
+            float colLum = dot(col, float3(0.2126, 0.7152, 0.0722));
+            col = lerp(col, col * (0.55 + 0.45 * tintCol) + tintCol * (colLum * 0.22), tTint);
+        }
+        else
+        {
+            float lumAlb = max(dot(alb, float3(0.2126, 0.7152, 0.0722)), 0.05);
+            float lumCol = max(dot(max(col, 0.0), float3(0.2126, 0.7152, 0.0722)), 0.0);
+            float3 lightCh = clamp(col / max(fd.albedo, 0.05.xxx), 0.0, 3.0);
+            float3 lightEst = lerp((lumCol / lumAlb).xxx, lightCh, 0.5);
+            col = lerp(col, tintCol * lightEst, tTint);
+        }
+    }
+
+    // 2. Concave crease / slope shading inside the dented bowl
+    float creaseStr = saturate(_MCR_IndentCreaseStrength) * saturate(_MCR_IndentCreaseColor.a);
+    if(creaseStr > 0.0001 && pressFactor > 0.0001)
+    {
+        float cAmt = saturate((0.65 * pressFactor + 0.35 * slopeFactor) * creaseStr);
+        float3 creaseTint = MCR_IndentHarmonizeColor(saturate(_MCR_IndentCreaseColor.rgb), albedoChroma, albedoTint);
+        col *= lerp(1.0.xxx, creaseTint, cAmt);
+    }
+
+    // 3. Soft proximity hand shadow
+    if(shAmt > 0.0001)
+    {
+        float3 shadowTint = MCR_IndentHarmonizeColor(saturate(_MCR_IndentShadowColor.rgb), albedoChroma, albedoTint);
+        col *= lerp(1.0.xxx, shadowTint, shAmt);
+    }
+
+    fd.col.rgb = max(col, baseCol * saturate(_MCR_FloorBrightness));
+#endif
+}
+#else
+#define Macaron_IndentFS(fd, p, n)
+#endif
 
 #endif

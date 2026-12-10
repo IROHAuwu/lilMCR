@@ -88,8 +88,8 @@ namespace lilMCR.PCSS
             w.Show();
         }
 
-        private void OnEnable() { Undo.undoRedoPerformed += OnUndo; }
-        private void OnDisable() { Undo.undoRedoPerformed -= OnUndo; }
+        private void OnEnable() { UndoHook(true); }
+        private void OnDisable() { UndoHook(false); }
 
         // Closing the window turns the editor preview off (the light must not reach the Default layer when uploading).
         private void OnDestroy() { PreviewOff(avatar); }
@@ -99,6 +99,15 @@ namespace lilMCR.PCSS
             if(a != null && LilMCRPcssSetup.IsEditorPreview(a)) LilMCRPcssSetup.SetEditorPreview(a, false);
         }
         // Same as Macaron's Batch Settings: drop the field being edited so every row shows the restored value.
+        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
+        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
+#if UNITY_2022_2_OR_NEWER
+        void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
+        void UndoEvent(in UndoRedoInfo info) { OnUndo(); }
+#else
+        void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndo; if (on) Undo.undoRedoPerformed += OnUndo; }
+#endif
+
         private void OnUndo()
         {
             GUIUtility.keyboardControl = 0;

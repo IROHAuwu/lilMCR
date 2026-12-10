@@ -481,6 +481,13 @@ namespace Macaron.Hair
             return m;
         }
 
+        // A clone keeps _MCR_INDENT_ON as its source had it: the NDMF build turns it on for a _MCR_IndentEnable that is
+        // 0 at rest but animated on, and a plain sync would turn it (and the Skin Press mask's _MCR_MASKS_ON) back off.
+        static void SyncKeywordsKeepIndent(Material m)
+        {
+            MacaronCore.SyncShaderKeywordsForBuild(m, false, m.IsKeywordEnabled(MacaronCore.KeywordIndent));
+        }
+
         static void DisableDepthFxAndSync(Material m, bool clearMasks = false)
         {
             if (m.HasProperty("_MCR_Active")) m.SetFloat("_MCR_Active", 0f);
@@ -495,7 +502,7 @@ namespace Macaron.Hair
                     if (m.HasProperty(prop)) m.SetTexture(prop, null);
             }
             if (MacaronCore.IsMacaronMaterial(m))
-                MacaronCore.SyncShaderKeywords(m);
+                SyncKeywordsKeepIndent(m);
             else if (m.HasProperty("_MCR_Active"))
             {
                 m.EnableKeyword("_MCR_NO_DEPTH_FX");
@@ -639,7 +646,7 @@ namespace Macaron.Hair
             SetStencil(m, "_Stencil", BitMarker | BitFace | ws, 255, BitMarker | BitFace | BitSee | BitShaded | LevelMask | ws, CompareFunction.Always, StencilOp.Replace);
             if (MacaronCore.IsMacaronMaterial(m))
             {
-                MacaronCore.SyncShaderKeywords(m);
+                SyncKeywordsKeepIndent(m);
                 MacaronCore.SyncCapturePass(m);
             }
             return m;
@@ -751,7 +758,9 @@ namespace Macaron.Hair
             if (mode > 0.5f && hair.HasProperty("_AlphaMask"))
             {
                 var maskTex = hair.GetTexture("_AlphaMask");
-                target.SetTexture("_MHAlphaMask", maskTex != null ? maskTex : Texture2D.whiteTexture);
+                // null falls back to the shader default "white". Never assign Texture2D.whiteTexture: it is a built-in
+                // DontSave texture, NDMF would serialize it into the build assets and destroy it on cleanup (editor crash).
+                target.SetTexture("_MHAlphaMask", maskTex);
                 target.SetTextureScale("_MHAlphaMask", hair.GetTextureScale("_AlphaMask"));
                 target.SetTextureOffset("_MHAlphaMask", hair.GetTextureOffset("_AlphaMask"));
                 target.SetFloat("_MHAlphaMaskMode", mode);
@@ -851,7 +860,7 @@ namespace Macaron.Hair
             if (m.HasProperty("_MCR_WorldCapture")) m.SetVector("_MCR_WorldCapture", Vector4.zero);
             if (MacaronCore.IsMacaronMaterial(m))
             {
-                MacaronCore.SyncShaderKeywords(m);
+                SyncKeywordsKeepIndent(m);
                 MacaronCore.SyncCapturePass(m);
             }
             m.SetShaderPassEnabled("MCR_WORLD_CAPTURE", false);

@@ -25,6 +25,9 @@ namespace liltoon_MCR
         public const string ParamCompressorName = "lilMCR_ParamCompressor";
         public const string ColorChangerName = "lilMCR_ColorChanger";
         public const string SheerHairName = "lilMCR_SheerHair";
+        public const string IndentName = "lilMCR_SkinPress";
+        public const string LegacyIndentName = "lilMCR_Indent";
+        public const string MasterSwitchName = "lilMCR_MasterSwitch";
 
         // Legacy avatar-root names (v1.6.5 / v1.6.6 / All Tool v1.0.1)
         public const string LegacyDepthSourceName = "MCR_DepthSource";
@@ -180,6 +183,13 @@ namespace liltoon_MCR
             return FindByComponentTypeName(avatar, "MacaronSheerHair");
         }
 
+        public static Transform FindIndent(GameObject avatar)
+        {
+            Transform named = FindChild(avatar, IndentName, LegacyIndentName);
+            if(named != null) return named;
+            return FindByComponentTypeName(avatar, "MacaronIndent");
+        }
+
         public static Transform FindColorChanger(GameObject avatar)
         {
             if(avatar == null) return null;
@@ -205,14 +215,40 @@ namespace liltoon_MCR
         }
 
         /// <summary>
-        /// Destroys &lt;AvatarRoot&gt;/lilMCR if it exists, has no remaining children, holds only a Transform, and is restructurable.
+        /// Destroys &lt;AvatarRoot&gt;/lilMCR if it exists, has no remaining module children (ignoring auto-managed
+        /// lilMCR_MasterSwitch and generated MA root-menu components), and is restructurable.
         /// </summary>
         public static bool CleanupEmptyRoot(GameObject avatar)
         {
             Transform root = FindRoot(avatar);
-            if(root == null || root.childCount != 0) return false;
-            if(root.GetComponents<Component>().Length != 1) return false;
+            if(root == null) return false;
+            Transform masterSwitch = null;
+            for(int i = 0; i < root.childCount; i++)
+            {
+                Transform c = root.GetChild(i);
+                if(c != null && c.name == MasterSwitchName) masterSwitch = c;
+                else return false;
+            }
+            if(masterSwitch != null && !CanRestructure(masterSwitch.gameObject)) return false;
+
+            var generatedMenuComps = new List<Component>();
+            foreach(Component c in root.GetComponents<Component>())
+            {
+                if(c == null || c is Transform) continue;
+                string tn = c.GetType().Name;
+                if(tn == "ModularAvatarMenuInstaller" || tn == "ModularAvatarMenuItem" || tn == "ModularAvatarParameters")
+                {
+                    generatedMenuComps.Add(c);
+                    continue;
+                }
+                return false;
+            }
             if(!CanRestructure(root.gameObject)) return false;
+            if(masterSwitch != null) Undo.DestroyObjectImmediate(masterSwitch.gameObject);
+            foreach(Component c in generatedMenuComps)
+            {
+                if(c != null) Undo.DestroyObjectImmediate(c);
+            }
             Undo.DestroyObjectImmediate(root.gameObject);
             return true;
         }
@@ -481,6 +517,7 @@ namespace liltoon_MCR
                 MacaronLightAdjuster.SyncManagedLights(avatar);
                 res.SyncedLightAdjuster = true;
             }
+            MacaronLightAdjuster.ConsolidateRootMenu(avatar);
 
             Undo.CollapseUndoOperations(undoGroup);
             MacaronPrereqCache.Invalidate();

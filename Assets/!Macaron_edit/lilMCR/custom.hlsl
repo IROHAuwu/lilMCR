@@ -9,6 +9,46 @@
 // evaluated too early, so pass filtering is done inside custom_insert.hlsl instead.
 //----------------------------------------------------------------------------------------------------------------------
 
+#if defined(_MCR_INDENT_ON)
+    #define MCR_INDENT_CUSTOM_PROPERTIES \
+        float _MCR_IndentEnable; \
+        float _MCR_IndentAmount; \
+        float _MCR_IndentMaxDepth; \
+        float _MCR_IndentSoftness; \
+        float _MCR_IndentSharpness; \
+        float _MCR_IndentBulge; \
+        float _MCR_IndentSideSquish; \
+        float _MCR_IndentNormalStrength; \
+        float _MCR_IndentBackFade; \
+        float _MCR_IndentTintStrength; \
+        float4 _MCR_IndentTintColor; \
+        float _MCR_IndentTintBlend; \
+        float _MCR_IndentTintFalloff; \
+        float _MCR_IndentCreaseStrength; \
+        float4 _MCR_IndentCreaseColor; \
+        float _MCR_IndentRadiusScale; \
+        float _MCR_IndentPalmScale; \
+        float _MCR_IndentCustomRadius; \
+        float _MCR_IndentCustomHeight; \
+        float _MCR_IndentExcludeOwnHands; \
+        float _MCR_IndentShadowIntensity; \
+        float4 _MCR_IndentShadowColor; \
+        float _MCR_IndentShadowAlbedoTint; \
+        float _MCR_IndentShadowSoftness; \
+        float _MCR_IndentShadowFalloff; \
+        float _MCR_IndentMaskAmount; \
+        float _MCR_IndentMaskSource; \
+        float _MCR_IndentAdjActive; \
+        float _MCR_IndentUV6Ready;
+    #define MCR_INDENT_CUSTOM_TEXTURES \
+        TEXTURE2D(_MCR_IndentMask); \
+        uniform float4x4 _VRChatContact_Transforms_MCR_Indent[9]; \
+        uniform float4 _VRChatContact_Data_MCR_Indent[9];
+#else
+    #define MCR_INDENT_CUSTOM_PROPERTIES
+    #define MCR_INDENT_CUSTOM_TEXTURES
+#endif
+
 #define LIL_CUSTOM_PROPERTIES \
     float _MCR_Active; \
     float _MCR_Amount; \
@@ -58,6 +98,7 @@
     float _MCR_GTAODepthReach; \
     float _MCR_GTAOWideAmount; \
     float _MCR_GTAOSoftness; \
+    float _MCR_GTAOFullSteps; \
     float _MCR_ShadowEnable; \
     float _MCR_ShadowIntensity; \
     float4 _MCR_ShadowColor; \
@@ -143,9 +184,11 @@
     float _MCR_SkinCoatWetDarken; \
     float _MCR_SkinSheer; \
     float4 _MCR_SkinSheerColor; \
-    float _MCR_SkinSheerPower;
+    float _MCR_SkinSheerPower; \
+    MCR_INDENT_CUSTOM_PROPERTIES
 
-// Textures only. Sampled with lilToon's shared sampler (lil_sampler_linear_repeat), so no sampler is added.
+// Textures only (plus optional Skin Press mask and Contact arrays when _MCR_INDENT_ON is compiled).
+// Sampled with lilToon's shared sampler (lil_sampler_linear_repeat), so no sampler is added.
 #define LIL_CUSTOM_TEXTURES \
     TEXTURE2D(_MCR_CasterMask); \
     TEXTURE2D(_MCR_GlobalMask); \
@@ -153,9 +196,11 @@
     TEXTURE2D(_MCR_ShadowMask); \
     TEXTURE2D(_MCR_UzuMask); \
     TEXTURE2D(_MCR_SkinTex); \
-    TEXTURE2D(_MCR_SkinMask);
+    TEXTURE2D(_MCR_SkinMask); \
+    MCR_INDENT_CUSTOM_TEXTURES
 
 // Uzumore (vertex stage of the color passes): main UV for its mask and the object-space normal for the facing test.
+// Skin Press adds TEXCOORD6 / TANGENT conditionally inside custom_insert.hlsl only when _MCR_INDENT_ON is enabled.
 #define LIL_REQUIRE_APP_POSITION
 #define LIL_REQUIRE_APP_TEXCOORD0
 #define LIL_REQUIRE_APP_NORMAL
@@ -168,7 +213,7 @@
 // Applied right before fog, so fog is not darkened.
 // BEFORE_FOG only exists in the forward passes (normal / lite / fur / gem), never in ShadowCaster / Meta.
 // Uzumore first: it darkens what is close to the camera and fades Macaron_Apply's occlusion out there.
-#define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd);
+#define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd); Macaron_IndentFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH);
 
 // Occlusion on Reflections: remembers the color right before reflection / MatCap and right before emission, so the
 // part added in between (reflection, MatCap, rim light, glitter, the Skin highlight) can be occluded separately.

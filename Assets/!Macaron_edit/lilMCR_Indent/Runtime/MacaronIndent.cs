@@ -1,0 +1,84 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace liltoon_MCR.Indent
+{
+    /// <summary>
+    /// lilMCR Skin Press configuration attached under &lt;AvatarRoot&gt;/lilMCR/lilMCR_SkinPress.
+    /// Everything is applied non-destructively at build time by NDMF; the scene avatar is never modified.
+    /// </summary>
+    [DisallowMultipleComponent]
+    [AddComponentMenu("lilMCR/lilMCR Skin Press")]
+    public sealed class MacaronIndent : MonoBehaviour
+#if LILMCR_VRCSDK_AVATARS
+        , VRC.SDKBase.IEditorOnly
+#endif
+    {
+        public const string ObjectName = "lilMCR_SkinPress";
+        public const string LegacyObjectName = "lilMCR_Indent";
+        public const string ParameterBase = "MCR_Indent";
+        public const string MenuParameter = "Macaron/Active";
+        public const int MaxCollisionTags = 16;
+
+        /// <summary>
+        /// Fixed bit order matching mcr_indent.hlsl tag decoding:
+        /// bit 0 = Finger, bit 1 = Hand, bit 2 = FingerLittle, bit 3 = MCR_Indent,
+        /// bit 4 = HandL, bit 5 = HandR, bit 6 = FingerL, bit 7 = FingerR.
+        /// </summary>
+        public static readonly string[] DefaultCollisionTags =
+        {
+            "Finger",
+            "Hand",
+            "FingerLittle",
+            "MCR_Indent",
+            "HandL",
+            "HandR",
+            "FingerL",
+            "FingerR",
+        };
+
+        [Header("Contact Detection")]
+        public bool allowSelf;
+        public bool allowOthers = true;
+        public bool excludeOwnHands = true;
+        public bool localOnly;
+
+        [Header("Build & Menu")]
+        public bool bakeSmoothNormals = true;
+        public bool installMenu = true;
+        public bool syncShaderKeywords = true;
+
+        [Header("Target Renderers")]
+        public bool autoDetectRenderers = false;
+        public List<Renderer> targetRenderers = new List<Renderer>();
+        public List<string> extraTags = new List<string>();
+
+        /// <summary>
+        /// Builds the ordered collision tag list (max 16 tags) preserving DefaultCollisionTags bit positions.
+        /// </summary>
+        public List<string> BuildCollisionTags()
+        {
+            var tags = new List<string>(DefaultCollisionTags.Length);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < DefaultCollisionTags.Length; i++)
+            {
+                string tag = DefaultCollisionTags[i];
+                if (seen.Add(tag)) tags.Add(tag);
+            }
+
+            if (extraTags != null)
+            {
+                for (int i = 0; i < extraTags.Count && tags.Count < MaxCollisionTags; i++)
+                {
+                    string raw = extraTags[i];
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string trimmed = raw.Trim();
+                    if (seen.Add(trimmed)) tags.Add(trimmed);
+                }
+            }
+
+            return tags;
+        }
+    }
+}

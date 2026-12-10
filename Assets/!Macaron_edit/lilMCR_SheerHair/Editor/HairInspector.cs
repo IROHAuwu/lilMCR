@@ -217,18 +217,27 @@ namespace Macaron.Hair
         void OnEnable()
         {
             s = target as MacaronSheerHair;
-            Undo.undoRedoPerformed += OnUndo;
+            UndoHook(true);
             SceneView.duringSceneGui += DrawScene;
         }
 
         void OnDisable()
         {
-            Undo.undoRedoPerformed -= OnUndo;
+            UndoHook(false);
             SceneView.duringSceneGui -= DrawScene;
             cache?.Dispose();
             cache = null;
             if (picker == this) SetPicking(false);
         }
+
+        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
+        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
+#if UNITY_2022_2_OR_NEWER
+        void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
+        void UndoEvent(in UndoRedoInfo info) { OnUndo(); }
+#else
+        void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndo; if (on) Undo.undoRedoPerformed += OnUndo; }
+#endif
 
         void OnUndo() { Repaint(); SceneView.RepaintAll(); HairUvWindow.RepaintIfOpen(); }
 

@@ -40,8 +40,7 @@ namespace liltoon_MCR
         {
             EditorApplication.hierarchyChanged -= Invalidate;
             EditorApplication.hierarchyChanged += Invalidate;
-            Undo.undoRedoPerformed -= Invalidate;
-            Undo.undoRedoPerformed += Invalidate;
+            UndoHook(true);
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneOpened += OnSceneOpened;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
@@ -50,6 +49,15 @@ namespace liltoon_MCR
 
         private static void OnSceneOpened(Scene scene, OpenSceneMode mode) { Invalidate(); }
         private static void OnSceneClosed(Scene scene) { Invalidate(); }
+
+        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
+        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
+#if UNITY_2022_2_OR_NEWER
+        static void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
+        static void UndoEvent(in UndoRedoInfo info) { Invalidate(); }
+#else
+        static void UndoHook(bool on) { Undo.undoRedoPerformed -= Invalidate; if (on) Undo.undoRedoPerformed += Invalidate; }
+#endif
 
         public static void Invalidate()
         {

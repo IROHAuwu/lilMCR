@@ -13,6 +13,10 @@
             #pragma vertex mcrCaptureVert
             #pragma fragment mcrCaptureFrag
             #pragma multi_compile_instancing
+            #if !defined(LIL_LITE)
+                #pragma shader_feature_local _ _MCR_INDENT_ON
+            #endif
+            #define MCR_WORLD_CAPTURE_PASS
             // lilToonMulti: rendering mode (LIL_RENDER) and the alpha mask come from keywords, which lilToon's own
             // Multi passes declare and convert with lil_replace_keywords.hlsl. Unused by the other variants.
             #if defined(LIL_MULTI)

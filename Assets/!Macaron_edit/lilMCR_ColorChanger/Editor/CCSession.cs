@@ -712,7 +712,7 @@ namespace liltoon_MCR.ColorChanger
             small.filterMode = FilterMode.Point;
             Graphics.Blit(j.anchorRT, small);
             j.analysisAnchor = CCGpu.ReadData(small);
-            RenderTexture.ReleaseTemporary(small);
+            ReleaseTemp(small);
         }
 
         // How much of each color the avatar actually shows. The outfit is drawn from six directions (front
@@ -806,6 +806,8 @@ namespace liltoon_MCR.ColorChanger
             }
             finally
             {
+                // The command buffer's SetRenderTarget can leave rt as the active target: never release the active one.
+                if(RenderTexture.active == rt) RenderTexture.active = null;
                 rt.Release();
                 UnityEngine.Object.DestroyImmediate(rt);
                 UnityEngine.Object.DestroyImmediate(read);
@@ -1754,7 +1756,7 @@ namespace liltoon_MCR.ColorChanger
             small.filterMode = FilterMode.Point;
             Graphics.Blit(coverage, small);
             Color[] cov = CCGpu.ReadData(small);
-            RenderTexture.ReleaseTemporary(small);
+            ReleaseTemp(small);
             Color[] px = CCGpu.ReadColors(j.Src, ad.x, ad.y);
             var hair = new List<Vector3>();
             var ear = new List<Vector3>();
@@ -1882,7 +1884,7 @@ namespace liltoon_MCR.ColorChanger
             small.filterMode = FilterMode.Point;
             Graphics.Blit(j.attrB, small);
             Color[] cov = CCGpu.ReadData(small);
-            RenderTexture.ReleaseTemporary(small);
+            ReleaseTemp(small);
             Color[] px = CCGpu.ReadColors(j.Src, ad.x, ad.y);
             var samples = new List<Vector3>();
             var weights = new List<float>();
@@ -2139,6 +2141,13 @@ namespace liltoon_MCR.ColorChanger
             ResetMain(m, outRt);
         }
 
+        // Graphics.Blit leaves its target active: release a temporary only after clearing it from the active slot.
+        static void ReleaseTemp(RenderTexture rt)
+        {
+            if(RenderTexture.active == rt) RenderTexture.active = null;
+            RenderTexture.ReleaseTemporary(rt);
+        }
+
         static long TriKey(int a, int b, int c) { return ((long)a * 73856093L) ^ ((long)b * 19349663L) ^ ((long)c * 83492791L); }
 
         static Vector3 MeanLab(Texture tex, RenderTexture coverage, Color tint)
@@ -2153,7 +2162,7 @@ namespace liltoon_MCR.ColorChanger
                 small.filterMode = FilterMode.Point;
                 Graphics.Blit(coverage, small);
                 cov = CCGpu.ReadData(small);
-                RenderTexture.ReleaseTemporary(small);
+                ReleaseTemp(small);
             }
             var ls = new List<float>();
             Vector2 ab = Vector2.zero; float w = 0f;

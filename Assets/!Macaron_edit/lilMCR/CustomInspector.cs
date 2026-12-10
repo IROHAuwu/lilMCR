@@ -92,7 +92,12 @@ namespace lilToon
             {
                 if(MacaronCore.Exceeds64TextureBudget(m))
                 {
-                    EditorGUILayout.HelpBox(ML.T("此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。"), MessageType.Warning);
+                    bool indentMaskHint = m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f
+                        && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null;
+                    string msg = indentMaskHint
+                        ? ML.T("此半透明／折射材質同時啟用了「部位細節」、凹陷遮罩與其他遮罩，可能超過 DX11 的 64 張貼圖上限。Refraction 材質建議將凹陷遮罩來源改為「共用整體遮罩 G 通道」（並清除專用凹陷遮罩），或改用 Cutout／關閉部位細節。")
+                        : ML.T("此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。");
+                    EditorGUILayout.HelpBox(msg, MessageType.Warning);
                     break;
                 }
             }
@@ -207,6 +212,35 @@ namespace lilToon
                 {
                     DrawDepthLockBanner(currentAvatar, currentDepthStatus, Targets());
                 }
+                else if(section.Id == "indent")
+                {
+                    if(currentAvatar != null && MacaronIndentBridge.IsAvailable)
+                    {
+                        if(!MacaronIndentBridge.HasIndent(currentAvatar))
+                        {
+                            if(GUILayout.Button(ML.T("加入 Skin Press"), GUILayout.Height(24f)))
+                            {
+                                MacaronIndentBridge.AddOrUpdateIndent(currentAvatar, false);
+                            }
+                        }
+                        else
+                        {
+                            if(GUILayout.Button(ML.T("在 lilMCR 統一設定中調整…"), GUILayout.Height(22f)))
+                            {
+                                MacaronBatchEditor.OpenForSection(currentAvatar, "indent");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if(GUILayout.Button(ML.T("在 lilMCR 統一設定中調整…"), GUILayout.Height(22f)))
+                        {
+                            if(currentAvatar != null) MacaronBatchEditor.OpenForSection(currentAvatar, "indent");
+                            else MacaronBatchEditor.Open();
+                        }
+                    }
+                    GUILayout.Space(2f);
+                }
 
                 using(new EditorGUI.DisabledScope(sectionLocked))
                 {
@@ -220,8 +254,25 @@ namespace lilToon
                     }
 
                     using(new EditorGUILayout.VerticalScope(boxInner))
-                    using(new EditorGUI.DisabledScope(disabled))
                     {
+                        if(section.Id == "indent")
+                        {
+                            DrawIndentPreviewCard(!disabled);
+                        }
+                        using(new EditorGUI.DisabledScope(disabled))
+                        {
+                            if(section.Id == "indent")
+                        {
+                            using(new EditorGUILayout.HorizontalScope())
+                            {
+                                EditorGUILayout.LabelField(ML.T("預設風格"), GUILayout.Width(64f));
+                                if(GUILayout.Button(ML.T("柔和臉部"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.SoftFace));
+                                if(GUILayout.Button(ML.T("彈性肌膚"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.SoftSkin));
+                                if(GUILayout.Button(ML.T("Q彈軟綿"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.SquishyCheek));
+                                if(GUILayout.Button(ML.T("布料衣物"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.Cloth));
+                            }
+                            GUILayout.Space(2f);
+                        }
                         bool hasAdvanced = false;
                         foreach(MacaronProp prop in section.Props)
                         {
@@ -240,6 +291,7 @@ namespace lilToon
                                 foreach(MacaronProp prop in section.Props) if(prop.Advanced) DrawRow(prop);
                                 EditorGUI.indentLevel--;
                             }
+                        }
                         }
                     }
                 }
@@ -272,9 +324,37 @@ namespace lilToon
             GUILayout.Space(2f);
         }
 
+        private void DrawIndentPreviewCard(bool enabled)
+        {
+            MaterialProperty pDepth = Find("_MCR_IndentMaxDepth");
+            MaterialProperty pSoft = Find("_MCR_IndentSoftness");
+            MaterialProperty pBulge = Find("_MCR_IndentBulge");
+            MaterialProperty pSharp = Find("_MCR_IndentSharpness");
+            MaterialProperty pTint = Find("_MCR_IndentTintStrength");
+            MaterialProperty pTintCol = Find("_MCR_IndentTintColor");
+            MaterialProperty pShadow = Find("_MCR_IndentShadowIntensity");
+            MaterialProperty pShadowCol = Find("_MCR_IndentShadowColor");
+
+            bool mixed = (pDepth != null && pDepth.hasMixedValue)
+                || (pSoft != null && pSoft.hasMixedValue)
+                || (pBulge != null && pBulge.hasMixedValue);
+
+            MacaronGUI.IndentPreviewCard(
+                enabled,
+                pDepth != null ? pDepth.floatValue : 0.006f,
+                pSoft != null ? pSoft.floatValue : 0.012f,
+                pBulge != null ? pBulge.floatValue : 0.15f,
+                pSharp != null ? pSharp.floatValue : 1.0f,
+                pTint != null ? pTint.floatValue : 0.26f,
+                pTintCol != null ? pTintCol.colorValue : new Color(0.96f, 0.54f, 0.54f, 1f),
+                pShadow != null ? pShadow.floatValue : 0.35f,
+                pShadowCol != null ? pShadowCol.colorValue : new Color(0.68f, 0.56f, 0.58f, 1f),
+                mixed);
+        }
+
         private void DrawRow(MacaronProp prop)
         {
-            if(prop.InlineExtra || !prop.IsVisible(ValueOf)) return;
+            if(prop.InlineExtra || prop.ColorInlineExtra || !prop.IsVisible(ValueOf)) return;
             MaterialProperty p = Find(prop.Name);
             if(p == null) return;
 
@@ -290,7 +370,67 @@ namespace lilToon
             else if(prop.Kind == MacaronPropKind.Direction) DrawDirection(p, prop);
             else if(prop.Kind == MacaronPropKind.Range2) DrawPair(p, prop);
             else if(prop.InverseScale) DrawInverseScale(p, prop);
+            else if(!string.IsNullOrEmpty(prop.ColorExtra)) DrawSliderWithColor(p, prop, Find(prop.ColorExtra));
             else m_MaterialEditor.ShaderProperty(p, prop.Content);
+        }
+
+        private void DrawSliderWithColor(MaterialProperty sliderProp, MacaronProp prop, MaterialProperty colorProp)
+        {
+            if(colorProp == null)
+            {
+                m_MaterialEditor.ShaderProperty(sliderProp, prop.Content);
+                return;
+            }
+            Rect row = EditorGUILayout.GetControlRect(true, EditorGUIUtility.singleLineHeight);
+            const float colorW = 46f;
+            const float gap = 4f;
+            Rect sliderRect = new Rect(row.x, row.y, Mathf.Max(60f, row.width - colorW - gap), row.height);
+            Rect colorRect = new Rect(sliderRect.xMax + gap, row.y, colorW, row.height);
+
+#if UNITY_2022_1_OR_NEWER
+            MaterialEditor.BeginProperty(sliderRect, sliderProp);
+#endif
+            float oldLabelWidth = EditorGUIUtility.labelWidth;
+            float oldFieldWidth = EditorGUIUtility.fieldWidth;
+            try
+            {
+                if(m_MaterialEditor != null) m_MaterialEditor.SetDefaultGUIWidths();
+                EditorGUIUtility.labelWidth = Mathf.Min(oldLabelWidth, sliderRect.width * 0.45f);
+                EditorGUI.showMixedValue = sliderProp.hasMixedValue;
+                EditorGUI.BeginChangeCheck();
+                Vector2 lim = sliderProp.rangeLimits;
+                float val = lim.y > lim.x
+                    ? EditorGUI.Slider(sliderRect, prop.Content, sliderProp.floatValue, lim.x, lim.y)
+                    : EditorGUI.FloatField(sliderRect, prop.Content, sliderProp.floatValue);
+                if(EditorGUI.EndChangeCheck()) sliderProp.floatValue = val;
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = false;
+                EditorGUIUtility.labelWidth = oldLabelWidth;
+                EditorGUIUtility.fieldWidth = oldFieldWidth;
+#if UNITY_2022_1_OR_NEWER
+                MaterialEditor.EndProperty();
+#endif
+            }
+
+#if UNITY_2022_1_OR_NEWER
+            MaterialEditor.BeginProperty(colorRect, colorProp);
+#endif
+            try
+            {
+                EditorGUI.showMixedValue = colorProp.hasMixedValue;
+                EditorGUI.BeginChangeCheck();
+                Color next = EditorGUI.ColorField(colorRect, GUIContent.none, colorProp.colorValue);
+                if(EditorGUI.EndChangeCheck()) colorProp.colorValue = next;
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = false;
+#if UNITY_2022_1_OR_NEWER
+                MaterialEditor.EndProperty();
+#endif
+            }
         }
 
         private void DrawInverseScale(MaterialProperty p, MacaronProp prop)
@@ -534,6 +674,7 @@ namespace lilToon
                 .Select(i => source.shader.GetPropertyName(i))
                 .Where(n => !MacaronCore.IsAvatarDataProp(n))      // the avatar axis belongs to each renderer
                 .Where(n => !MacaronCore.IsPerMeshProp(n))         // Uzumore Layer Offset belongs to each mesh
+                .Where(n => n != "_MCR_IndentAdjActive")           // controlled by the Animator Contact Indent toggle (default 1)
                 .ToArray();
             EditTargets("Paste lilMCR Settings", m =>
             {

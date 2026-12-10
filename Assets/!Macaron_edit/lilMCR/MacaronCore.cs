@@ -28,6 +28,8 @@ namespace liltoon_MCR
     // Vec4: four values of a Vector property, one slider each (Batch Settings only; e.g. lilToon _MainTexHSVG).
     public enum MacaronPropKind { Toggle, Slider, Popup, Color, Texture, Direction, Range2, Vec4 }
 
+    public enum MacaronIndentPreset { SoftFace = 0, SoftSkin = 1, SquishyCheek = 2, Cloth = 3 }
+
     public sealed class MacaronProp
     {
         public string Name;
@@ -40,6 +42,8 @@ namespace liltoon_MCR
         public string SubHeader;            // small heading drawn above this row
         public string TextureExtra;         // Texture rows: property drawn on the same line in the Inspector
         public bool InlineExtra;            // this row is drawn as TextureExtra of a texture row (Inspector skips it)
+        public string ColorExtra;           // Slider rows: color property drawn on the same line
+        public bool ColorInlineExtra;       // this row is drawn as ColorExtra of a slider row (both Inspector & BatchEditor skip it)
         public bool ScaleOffset;            // Texture rows: show Tiling / Offset
         public string SpaceProp;            // Direction rows: the "方向基準" property (null = Contact Shadow's)
         public string[] PairLabels;         // Range2 rows: labels of .x / .y
@@ -288,6 +292,8 @@ namespace liltoon_MCR
                 "遮蔽物最遠可以離這一點多遠（例如稍微離開臉的頭髮、離開胸口的手）。只影響前後，影子往左右擴張的寬度由「範圍」決定。"), IsGTAO));
             occ.Props.Add(When(P("_MCR_GTAOSoftness", "邊緣漸層", MacaronPropKind.Slider,
                 "遮蔽往範圍邊緣淡出的柔和程度。0 = 在範圍邊緣明顯切斷、1 = 從中心開始逐漸變淡。"), IsGTAO));
+            occ.Props.Add(When(P("_MCR_GTAOFullSteps", "完整步數（原版）", MacaronPropKind.Toggle,
+                "每個方向的取樣步數恢復為原版（輕量 4、標準 6、精細 8、最高 12；關閉時為 3／4／6／8）。能抓到更細的遮蔽物，但 GTAO 負擔約增加為 1.3～1.5 倍。關閉時顆粒幾乎相同。"), IsGTAO));
             occ.Props.Add(When(P("_MCR_OccFocus", "集中度", MacaronPropKind.Slider, "0 = 遠處的遮蔽物也有影響、1 = 只有很近的縫隙變暗。"), IsMetric));
             occ.Props.Add(When(Adv(P("_MCR_OccThickness", "遮蔽物厚度 (m)", MacaronPropKind.Slider)), IsMetric));
             occ.Props.Add(When(Adv(P("_MCR_OccSoftness", "柔和度", MacaronPropKind.Slider, "越大雜訊越少、邊緣越柔和；0 = 最銳利。")), IsRay));
@@ -437,6 +443,72 @@ namespace liltoon_MCR
             skinMaskAmount.InlineExtra = true;
             skin.Props.Add(skinMaskAmount);
             list.Add(skin);
+
+            //--------------------------------------------------------------------------------------
+            // Skin Press (VRChat Contacts smooth deformation + per-pixel blush & shading)
+            MacaronSection indent = new MacaronSection
+            {
+                Id = "indent", Title = "肌膚按壓凹陷", EnableProp = "_MCR_IndentEnable",
+                Help = "透過 VRChat Contacts 即時偵測手指與手掌接觸，在皮膚或布料表面產生平滑凹陷、泛紅與接觸暗影。需於角色加上 MacaronIndent 元件並使用 NDMF 建置。"
+            };
+            // Basic (6 intuitive controls + inline blush/shadow colors; visual diagram drawn above)
+            indent.Props.Add(P("_MCR_IndentMaxDepth", "凹陷深度 (m)", MacaronPropKind.Slider,
+                "按下去有多深。臉部建議 0.004~0.006m，身體軟綿部位建議 0.008~0.012m。"));
+            indent.Props.Add(P("_MCR_IndentSoftness", "柔軟範圍 (m)", MacaronPropKind.Slider,
+                "凹陷擴散多寬、邊緣有多柔和。"));
+            indent.Props.Add(P("_MCR_IndentBulge", "周圍擠出", MacaronPropKind.Slider,
+                "手指旁邊微微鼓起的肉感。"));
+            MacaronProp indentTint = P("_MCR_IndentTintStrength", "按壓泛紅", MacaronPropKind.Slider,
+                "受壓處帶出的紅潤或變色程度，右側可選顏色。柔和混合模式會跟隨現場亮度，在暗房不會不自然發亮。");
+            indentTint.ColorExtra = "_MCR_IndentTintColor";
+            indent.Props.Add(indentTint);
+            MacaronProp indentTintColor = P("_MCR_IndentTintColor", "泛紅／變色顏色", MacaronPropKind.Color);
+            indentTintColor.ColorInlineExtra = true;
+            indent.Props.Add(indentTintColor);
+            MacaronProp indentShadow = P("_MCR_IndentShadowIntensity", "接觸陰影", MacaronPropKind.Slider,
+                "手指靠近時的乾淨接觸陰影，右側可選陰影色。");
+            indentShadow.ColorExtra = "_MCR_IndentShadowColor";
+            indent.Props.Add(indentShadow);
+            MacaronProp indentShadowColor = P("_MCR_IndentShadowColor", "手部陰影顏色", MacaronPropKind.Color);
+            indentShadowColor.ColorInlineExtra = true;
+            indent.Props.Add(indentShadowColor);
+            MacaronProp indentMask = When(P("_MCR_IndentMask", "排除遮罩", MacaronPropKind.Texture,
+                "白 = 可凹陷、黑 = 排除（R 通道）。建議將眼皮與睫毛周圍塗黑排除。"), g => g("_MCR_IndentMaskSource") < 0.5f);
+            indentMask.TextureExtra = "_MCR_IndentMaskAmount";
+            indent.Props.Add(indentMask);
+
+            // Advanced (expert fine-tuning, folded by default for 100% backward compatibility)
+            indent.Props.Add(Adv(Head(P("_MCR_IndentAmount", "凹陷總強度", MacaronPropKind.Slider), "變形細節")));
+            indent.Props.Add(Adv(P("_MCR_IndentSharpness", "凹陷曲線軟硬", MacaronPropKind.Slider,
+                "小於 1 較圓潤平緩（適合臉頰），大於 1 較集中俐落（適合布料）。")));
+            indent.Props.Add(Adv(P("_MCR_IndentSideSquish", "橫向擠壓展開", MacaronPropKind.Slider,
+                "被壓處外圍順著表面橫向微微推開，呈現柔軟肉感。")));
+            indent.Props.Add(Adv(P("_MCR_IndentNormalStrength", "法線變形強度", MacaronPropKind.Slider,
+                "控制凹陷內側的光影折角，調低可避免卡通賽璐璐陰影過銳或生硬破面。")));
+            indent.Props.Add(Adv(P("_MCR_IndentBackFade", "薄片／背面防穿透", MacaronPropKind.Slider,
+                "衰減背面與側邊法線方向的位移，避免眼皮、睫毛或薄層衣物在擠壓時反穿破圖。")));
+
+            indent.Props.Add(Adv(Head(Popup("_MCR_IndentTintBlend", "泛紅混合模式", new[] { "柔和混合", "色彩相乘", "柔光提暖" }, new[] { 0f, 1f, 2f }), "泛紅細節")));
+            indent.Props.Add(Adv(P("_MCR_IndentTintFalloff", "泛紅範圍柔和度", MacaronPropKind.Slider)));
+
+            indent.Props.Add(Adv(Head(P("_MCR_IndentCreaseStrength", "凹陷立體陰影", MacaronPropKind.Slider,
+                "在凹陷邊緣與谷底加上乾淨柔和的微陰影，強調按壓立體感。"), "陰影細節")));
+            indent.Props.Add(Adv(P("_MCR_IndentCreaseColor", "立體陰影顏色", MacaronPropKind.Color)));
+            indent.Props.Add(Adv(P("_MCR_IndentShadowAlbedoTint", "陰影帶入底色", MacaronPropKind.Slider,
+                "讓凹陷陰影融合材質原本底色，呈現乾淨通透的膚色加深而非灰黑髒污。")));
+            indent.Props.Add(Adv(P("_MCR_IndentShadowSoftness", "手部陰影範圍", MacaronPropKind.Slider)));
+            indent.Props.Add(Adv(P("_MCR_IndentShadowFalloff", "手部陰影柔和度", MacaronPropKind.Slider)));
+
+            indent.Props.Add(Adv(Head(P("_MCR_IndentRadiusScale", "手指半徑倍率", MacaronPropKind.Slider), "手部大小與遮罩")));
+            indent.Props.Add(Adv(P("_MCR_IndentPalmScale", "手掌大小倍率", MacaronPropKind.Slider)));
+            indent.Props.Add(Adv(P("_MCR_IndentExcludeOwnHands", "避免自己的手壓扁自己", MacaronPropKind.Toggle)));
+            indent.Props.Add(Adv(Popup("_MCR_IndentMaskSource", "遮罩來源", new[] { "專用遮罩貼圖", "共用整體遮罩 G 通道" }, new[] { 0f, 1f })));
+            MacaronProp indentMaskAmount = Adv(P("_MCR_IndentMaskAmount", "凹陷遮罩強度", MacaronPropKind.Slider));
+            indentMaskAmount.InlineExtra = true;
+            indent.Props.Add(indentMaskAmount);
+            indent.Props.Add(Adv(P("_MCR_IndentCustomRadius", "自訂接觸半徑 (m)", MacaronPropKind.Slider)));
+            indent.Props.Add(Adv(P("_MCR_IndentCustomHeight", "自訂接觸高度 (m)", MacaronPropKind.Slider)));
+            list.Add(indent);
 
             return list;
         }
@@ -754,6 +826,133 @@ namespace liltoon_MCR
             { 8, new SkinKindPreset { TexGuid = HairTexGuid, Detail = 0.85f, LilNormal = 0.50f, Even = 0f, Size = 0.18f, Tiling = 8f, Wide = 0f, Specular = 1.50f, Smoothness = 0.65f, Aniso = -0.75f, SpecTint = 0.55f, Sheen = 0.30f, Scatter = 0.15f, Coat = 0.15f, CoatSmooth = 0.90f, CoatWet = 0f, Sheer = 0f, SheerColor = new Color(0.12f, 0.10f, 0.14f, 1f), SheerPower = 2.2f, Mottle = 0f, MottleColor = new Color(0.55f, 0.55f, 0.55f, 1f) } },
         };
 
+        private static void SetColorIfPresent(Material m, string prop, Color val)
+        {
+            if(m.HasProperty(prop)) m.SetColor(prop, val);
+        }
+
+        private struct IndentPresetData
+        {
+            public float MaxDepth, Softness, Sharpness, Bulge, SideSquish, NormalStrength, BackFade;
+            public float TintStrength, TintBlend, TintFalloff;
+            public float CreaseStrength;
+            public float ShadowIntensity, ShadowAlbedoTint, ShadowSoftness, ShadowFalloff;
+            public Color TintColor, CreaseColor, ShadowColor;
+        }
+
+        private static readonly Dictionary<MacaronIndentPreset, IndentPresetData> IndentPresets = new Dictionary<MacaronIndentPreset, IndentPresetData>
+        {
+            {
+                MacaronIndentPreset.SoftFace, new IndentPresetData
+                {
+                    MaxDepth = 0.005f, Softness = 0.010f, Sharpness = 0.90f, Bulge = 0.08f, SideSquish = 0.20f,
+                    NormalStrength = 0.40f, BackFade = 0.95f,
+                    TintStrength = 0.22f, TintColor = new Color(0.98f, 0.58f, 0.58f, 1f), TintBlend = 0f, TintFalloff = 1.10f,
+                    CreaseStrength = 0.5f, CreaseColor = new Color(0.82f, 0.64f, 0.64f, 1f),
+                    ShadowIntensity = 0.28f, ShadowColor = new Color(0.74f, 0.62f, 0.64f, 1f), ShadowAlbedoTint = 0.70f,
+                    ShadowSoftness = 1.25f, ShadowFalloff = 1.30f,
+                }
+            },
+            {
+                MacaronIndentPreset.SoftSkin, new IndentPresetData
+                {
+                    MaxDepth = 0.006f, Softness = 0.012f, Sharpness = 1.00f, Bulge = 0.15f, SideSquish = 0.35f,
+                    NormalStrength = 0.55f, BackFade = 0.85f,
+                    TintStrength = 0.26f, TintColor = new Color(0.96f, 0.54f, 0.54f, 1f), TintBlend = 0f, TintFalloff = 1.00f,
+                    CreaseStrength = 0.5f, CreaseColor = new Color(0.76f, 0.56f, 0.56f, 1f),
+                    ShadowIntensity = 0.35f, ShadowColor = new Color(0.68f, 0.56f, 0.58f, 1f), ShadowAlbedoTint = 0.65f,
+                    ShadowSoftness = 1.35f, ShadowFalloff = 1.20f,
+                }
+            },
+            {
+                MacaronIndentPreset.SquishyCheek, new IndentPresetData
+                {
+                    MaxDepth = 0.010f, Softness = 0.016f, Sharpness = 0.85f, Bulge = 0.25f, SideSquish = 0.40f,
+                    NormalStrength = 0.60f, BackFade = 0.85f,
+                    TintStrength = 0.32f, TintColor = new Color(0.98f, 0.50f, 0.52f, 1f), TintBlend = 0f, TintFalloff = 1.15f,
+                    CreaseStrength = 0.5f, CreaseColor = new Color(0.76f, 0.55f, 0.56f, 1f),
+                    ShadowIntensity = 0.35f, ShadowColor = new Color(0.68f, 0.55f, 0.58f, 1f), ShadowAlbedoTint = 0.65f,
+                    ShadowSoftness = 1.45f, ShadowFalloff = 1.20f,
+                }
+            },
+            {
+                MacaronIndentPreset.Cloth, new IndentPresetData
+                {
+                    MaxDepth = 0.007f, Softness = 0.009f, Sharpness = 1.35f, Bulge = 0.08f, SideSquish = 0.15f,
+                    NormalStrength = 0.75f, BackFade = 0.90f,
+                    TintStrength = 0.00f, TintColor = new Color(0.85f, 0.85f, 0.88f, 1f), TintBlend = 1f, TintFalloff = 1.00f,
+                    CreaseStrength = 0.5f, CreaseColor = new Color(0.64f, 0.64f, 0.70f, 1f),
+                    ShadowIntensity = 0.40f, ShadowColor = new Color(0.58f, 0.58f, 0.64f, 1f), ShadowAlbedoTint = 0.75f,
+                    ShadowSoftness = 1.25f, ShadowFalloff = 1.10f,
+                }
+            },
+        };
+
+        /// <summary>Applies a curated Contact Indent feel/shading preset to m. Caller records Undo / marks dirty.</summary>
+        public static void ApplyIndentPreset(Material m, MacaronIndentPreset preset)
+        {
+            if(m == null || !IndentPresets.TryGetValue(preset, out IndentPresetData d)) return;
+            SetFloatIfPresent(m, "_MCR_IndentMaxDepth", d.MaxDepth);
+            SetFloatIfPresent(m, "_MCR_IndentSoftness", d.Softness);
+            SetFloatIfPresent(m, "_MCR_IndentSharpness", d.Sharpness);
+            SetFloatIfPresent(m, "_MCR_IndentBulge", d.Bulge);
+            SetFloatIfPresent(m, "_MCR_IndentSideSquish", d.SideSquish);
+            SetFloatIfPresent(m, "_MCR_IndentNormalStrength", d.NormalStrength);
+            SetFloatIfPresent(m, "_MCR_IndentBackFade", d.BackFade);
+            SetFloatIfPresent(m, "_MCR_IndentTintStrength", d.TintStrength);
+            SetColorIfPresent(m, "_MCR_IndentTintColor", d.TintColor);
+            SetFloatIfPresent(m, "_MCR_IndentTintBlend", d.TintBlend);
+            SetFloatIfPresent(m, "_MCR_IndentTintFalloff", d.TintFalloff);
+            SetFloatIfPresent(m, "_MCR_IndentCreaseStrength", d.CreaseStrength);
+            SetColorIfPresent(m, "_MCR_IndentCreaseColor", d.CreaseColor);
+            SetFloatIfPresent(m, "_MCR_IndentShadowIntensity", d.ShadowIntensity);
+            SetColorIfPresent(m, "_MCR_IndentShadowColor", d.ShadowColor);
+            SetFloatIfPresent(m, "_MCR_IndentShadowAlbedoTint", d.ShadowAlbedoTint);
+            SetFloatIfPresent(m, "_MCR_IndentShadowSoftness", d.ShadowSoftness);
+            SetFloatIfPresent(m, "_MCR_IndentShadowFalloff", d.ShadowFalloff);
+        }
+
+        /// <summary>True when a material name looks like eyes, eyelashes, teeth, tongue, or hair (typically skipped for skin indentation).</summary>
+        public static bool IsLikelyDelicateNonSkinMaterial(Material m)
+        {
+            if(m == null) return false;
+            string n = m.name.ToLowerInvariant();
+            if(n.IndexOf("lash", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("brow", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("cornea", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("iris", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("pupil", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("highlight", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("sclera", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("tear", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("tooth", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("teeth", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("tongue", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("hair", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("ahoge", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("bangs", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("twintail", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("まつげ", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("まつ毛", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("瞳", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("眉", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("白目", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("歯", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("舌", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("髪", StringComparison.Ordinal) >= 0 ||
+               n.IndexOf("目", StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+            if(n.IndexOf("eye", StringComparison.Ordinal) >= 0 &&
+               n.IndexOf("eyelid", StringComparison.Ordinal) < 0 &&
+               n.IndexOf("face", StringComparison.Ordinal) < 0)
+            {
+                return true;
+            }
+            return false;
+        }
+
         private static void SetFloatIfPresent(Material m, string prop, float val)
         {
             if(m.HasProperty(prop)) m.SetFloat(prop, val);
@@ -853,6 +1052,7 @@ namespace liltoon_MCR
         public const string KeywordSkin = "_MCR_SKIN_ON";
         public const string KeywordMasks = "_MCR_MASKS_ON";
         public const string KeywordNoDepthFx = "_MCR_NO_DEPTH_FX";
+        public const string KeywordIndent = "_MCR_INDENT_ON";
 
         // Mask textures gated by _MCR_MASKS_ON (in ForwardBase).
         // _MCR_CasterMask is only sampled in ShadowCaster/Depth/MCR_WORLD_CAPTURE; _MCR_SkinMask is gated by _MCR_SKIN_ON.
@@ -862,6 +1062,7 @@ namespace liltoon_MCR
             "_MCR_OccMask",
             "_MCR_ShadowMask",
             "_MCR_UzuMask",
+            "_MCR_IndentMask",
         };
 
         /// <summary>True when any depth-dependent lilMCR feature (Occlusion, Contact Shadow, Depth Rim) is enabled on m.</summary>
@@ -874,17 +1075,20 @@ namespace liltoon_MCR
             return occ || shd || rim;
         }
 
-        /// <summary>True when a heavy transparent/refraction shader enables both _MCR_SKIN_ON and _MCR_MASKS_ON
-        /// while depth effects are active (when _MCR_NO_DEPTH_FX is active, 4 fragment texture slots are compiled out).</summary>
+        /// <summary>True when a heavy transparent/refraction shader enables _MCR_SKIN_ON + _MCR_MASKS_ON
+        /// with depth effects active (or Refraction with _MCR_SKIN_ON + _MCR_INDENT_ON + _MCR_MASKS_ON).</summary>
         public static bool Exceeds64TextureBudget(Material m)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
-            if(!m.HasProperty("_MCR_SkinEnable") || m.GetFloat("_MCR_SkinEnable") <= 0.5f) return false;
-            if(!UsesDepthFeatures(m)) return false;
+            bool useSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
+            if(!useSkin) return false;
+            bool useDepth = UsesDepthFeatures(m);
+            bool useIndent = m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f;
             bool hasMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
             {
                 string prop = MaskTextureProps[i];
+                if(!useIndent && prop == "_MCR_IndentMask") continue;
                 if(m.HasProperty(prop) && m.GetTexture(prop) != null) { hasMasks = true; break; }
             }
             if(!hasMasks) return false;
@@ -894,8 +1098,10 @@ namespace liltoon_MCR
                sn.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0 ||
                sn.IndexOf("OutlineOnly", StringComparison.OrdinalIgnoreCase) >= 0)
                 return false;
+            bool isRefraction = sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0;
+            if(!useDepth && !(isRefraction && useIndent)) return false;
             return sn.IndexOf("Transparent", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                   sn.IndexOf("Refraction", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   isRefraction ||
                    sn.IndexOf("Overlay", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    (sn.IndexOf("Multi", StringComparison.OrdinalIgnoreCase) >= 0 && m.renderQueue >= 2450);
         }
@@ -913,14 +1119,23 @@ namespace liltoon_MCR
             return SyncShaderKeywords(m, forceAllowDepthFx, true);
         }
 
-        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx)
+        /// <summary>SyncShaderKeywords for NDMF build clones. forceAllowIndent keeps _MCR_INDENT_ON, and lets _MCR_IndentMask
+        /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.</summary>
+        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent)
+        {
+            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent);
+        }
+
+        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
+            bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
             bool wantMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
             {
                 string prop = MaskTextureProps[i];
+                if(!wantIndent && prop == "_MCR_IndentMask") continue;
                 if(m.HasProperty(prop) && m.GetTexture(prop) != null)
                 {
                     wantMasks = true;
@@ -936,6 +1151,11 @@ namespace liltoon_MCR
             if(m.IsKeywordEnabled(KeywordMasks) != wantMasks)
             {
                 if(wantMasks) m.EnableKeyword(KeywordMasks); else m.DisableKeyword(KeywordMasks);
+                changed = true;
+            }
+            if(m.IsKeywordEnabled(KeywordIndent) != wantIndent)
+            {
+                if(wantIndent) m.EnableKeyword(KeywordIndent); else m.DisableKeyword(KeywordIndent);
                 changed = true;
             }
             if(syncNoDepthFx)
@@ -974,6 +1194,29 @@ namespace liltoon_MCR
         /// (falls back conservatively to all avatar materials if a binding path cannot be resolved directly).</summary>
         public static HashSet<Material> CollectAnimatedDepthMaterials(GameObject avatar)
         {
+            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedDepthPropName);
+        }
+
+        private static bool IsAnimatedDepthPropName(string propName)
+        {
+            return string.Equals(propName, "material._MCR_OccEnable", StringComparison.Ordinal)
+                || string.Equals(propName, "material._MCR_ShadowEnable", StringComparison.Ordinal)
+                || string.Equals(propName, "material._MCR_DepthRimEnable", StringComparison.Ordinal);
+        }
+
+        private static bool IsAnimatedIndentPropName(string propName)
+        {
+            return string.Equals(propName, "material._MCR_IndentEnable", StringComparison.Ordinal);
+        }
+
+        /// <summary>Returns the set of materials on avatar whose _MCR_IndentEnable switch is animated by any clip.</summary>
+        public static HashSet<Material> CollectAnimatedIndentMaterials(GameObject avatar)
+        {
+            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedIndentPropName);
+        }
+
+        private static HashSet<Material> CollectAnimatedMaterialsByProp(GameObject avatar, Func<string, bool> propPredicate)
+        {
             var result = new HashSet<Material>();
             if(avatar == null) return result;
             string adjusterCtrlPath = AdjusterControllerPath(avatar);
@@ -989,7 +1232,7 @@ namespace liltoon_MCR
                 if(bindings == null) continue;
                 for(int i = 0; i < bindings.Length; i++)
                 {
-                    if(!IsAnimatedDepthPropName(bindings[i].propertyName)) continue;
+                    if(!propPredicate(bindings[i].propertyName)) continue;
                     string path = bindings[i].path ?? "";
                     animatedPaths.Add(path);
                     Transform t = string.IsNullOrEmpty(path) ? avatar.transform : avatar.transform.Find(path);
@@ -1014,7 +1257,6 @@ namespace liltoon_MCR
                 return result;
             }
 
-            // Include materials swapped onto those same renderer paths by material-swap clips.
             if(animatedPaths.Count > 0)
             {
                 foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
@@ -1032,13 +1274,6 @@ namespace liltoon_MCR
                 }
             }
             return result;
-        }
-
-        private static bool IsAnimatedDepthPropName(string propName)
-        {
-            return string.Equals(propName, "material._MCR_OccEnable", StringComparison.Ordinal)
-                || string.Equals(propName, "material._MCR_ShadowEnable", StringComparison.Ordinal)
-                || string.Equals(propName, "material._MCR_DepthRimEnable", StringComparison.Ordinal);
         }
 
         private static string AdjusterControllerPath(GameObject avatar)
@@ -1108,10 +1343,11 @@ namespace liltoon_MCR
             if(avatar == null) return 0;
             var visited = new HashSet<Material>();
             HashSet<Material> animatedDepthMats = CollectAnimatedDepthMaterials(avatar);
-            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true);
+            HashSet<Material> animatedIndentMats = CollectAnimatedIndentMaterials(avatar);
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats);
         }
 
-        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx)
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null)
         {
             if(mats == null) return 0;
             int count = 0;
@@ -1120,7 +1356,8 @@ namespace liltoon_MCR
                 Material m = mats[j];
                 if(m == null || !visited.Add(m)) continue;
                 bool allowDepth = forceAllowDepthFxMats != null && forceAllowDepthFxMats.Contains(m);
-                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx))
+                bool allowIndent = forceAllowIndentMats != null && forceAllowIndentMats.Contains(m);
+                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent))
                 {
                     EditorUtility.SetDirty(m);
                     count++;
@@ -1432,6 +1669,7 @@ namespace liltoon_MCR
             T("_MCR_GTAOReach", 0.01f, 0f, 0f, 0f),
             T("_MCR_GTAODepthReach", 0.05f, 0f, 0f, 0f),
             T("_MCR_GTAOSoftness", 0.6f, 0f, 0f, 0f),
+            T("_MCR_GTAOFullSteps", 0f, 0f, 0f, 0f),
             T("_MCR_GTAOWideAmount", 0f, 0f, 0f, 0f),
             T("_MCR_GTAOWideReach", 0.06f, 0f, 0f, 0f),
             // Uzumore: reset non-mesh options back to defaults, keeping per-mesh Layer Offset (_MCR_UzuBias) and
@@ -3081,6 +3319,22 @@ namespace liltoon_MCR
     //==============================================================================================
     // Small GUI pieces shared by the windows and the Inspector
     //==============================================================================================
+    // Cross-assembly optional bridge populated by lilMCR_Indent.Editor when installed.
+    // Keeps liltoon_MCR.Editor compilable if the lilMCR_Indent module is removed.
+    //==============================================================================================
+
+    public static class MacaronIndentBridge
+    {
+        public static Func<GameObject, bool> HasIndent;
+        public static Func<GameObject, bool, string> AddOrUpdateIndent;
+        public static Func<GameObject, string> RemoveIndent;
+        public static Action<GameObject, Action> DrawEmbeddedAvatarPanel;
+        public static Action<GameObject> OpenSetupWindow;
+        public static Action OnUnifiedWindowClosed;
+        public static bool IsAvailable { get { return AddOrUpdateIndent != null; } }
+    }
+
+    //==============================================================================================
 
     public static class MacaronGUI
     {
@@ -3762,6 +4016,214 @@ namespace liltoon_MCR
             string hs = h < 0 ? "左" : (h > 0 ? "右" : "");
             if(hs.Length == 0 && vs.Length == 0) return center;
             return hs + vs;
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Skin Press live 2D cross-section preview diagram
+
+        private const int IndentCurveSamples = 48;
+        private static readonly Vector3[] indentCurvePts = new Vector3[IndentCurveSamples + 1];
+        private static readonly float[] indentCurveY = new float[IndentCurveSamples + 1];
+        private static readonly float[] indentDentArr = new float[IndentCurveSamples + 1];
+        private static readonly float[] indentShadowArr = new float[IndentCurveSamples + 1];
+
+        /// <summary>
+        /// Draws a live cross-section diagram of a finger pressing into skin, reflecting Depth, Softness,
+        /// Bulge, Blush, and Contact Shadow in real time.
+        /// </summary>
+        public static void IndentPreviewCard(
+            bool enabled,
+            float maxDepth,
+            float softness,
+            float bulge,
+            float sharpness,
+            float tintStrength,
+            Color tintColor,
+            float shadowIntensity,
+            Color shadowColor,
+            bool mixed)
+        {
+            InitStyles();
+            Rect card = GUILayoutUtility.GetRect(10f, 108f, GUILayout.ExpandWidth(true));
+            Rect plot = new Rect(card.x + 8f, card.y + 6f, Mathf.Max(40f, card.width - 16f), card.height - 28f);
+            Rect info = new Rect(card.x + 8f, card.yMax - 20f, Mathf.Max(40f, card.width - 16f), 16f);
+
+            if(Event.current.type == EventType.Repaint)
+            {
+                bool pro = EditorGUIUtility.isProSkin;
+                Color bg = pro ? new Color(0.15f, 0.15f, 0.20f, 1f) : new Color(0.89f, 0.89f, 0.95f, 1f);
+                Color border = pro ? new Color(Accent.r, Accent.g, Accent.b, 0.30f) : new Color(AccentDark.r, AccentDark.g, AccentDark.b, 0.38f);
+                GUI.DrawTexture(card, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, bg, 0f, 6f);
+                GUI.DrawTexture(card, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, border, 1f, 6f);
+
+                float effDepth = mixed ? 0.006f : Mathf.Clamp(maxDepth, 0f, 0.025f);
+                float effSoft = mixed ? 0.012f : Mathf.Clamp(softness, 0.003f, 0.045f);
+                float effBulge = mixed ? 0.15f : Mathf.Clamp(bulge, 0f, 0.6f);
+                float effSharp = mixed ? 1f : Mathf.Clamp(sharpness, 0.4f, 2.5f);
+                float effTint = (enabled && !mixed) ? Mathf.Clamp01(tintStrength) : (enabled ? 0.25f : 0.05f);
+                float effShadow = (enabled && !mixed) ? Mathf.Clamp01(shadowIntensity) : (enabled ? 0.35f : 0.05f);
+                Color effTintCol = mixed ? new Color(0.96f, 0.54f, 0.54f, 1f) : tintColor;
+                Color effShadowCol = mixed ? new Color(0.68f, 0.56f, 0.58f, 1f) : shadowColor;
+
+                float restY = plot.y + plot.height * 0.42f;
+                float bottomY = plot.yMax - 2f;
+                float maxDepthPx = Mathf.Max(8f, (bottomY - restY) * 0.68f);
+                float depthPx = (effDepth / 0.020f) * maxDepthPx * (enabled ? 1f : 0.35f);
+                depthPx = Mathf.Clamp(depthPx, enabled ? 2f : 1f, maxDepthPx);
+
+                const float halfSpanM = 0.036f;
+                const float fingerRadiusM = 0.006f;
+                float pxPerM = (plot.width * 0.5f) / halfSpanM;
+                float fingerRPx = Mathf.Clamp(fingerRadiusM * pxPerM, 10f, 20f);
+                float cx = plot.center.x;
+                float tipBottomY = restY + depthPx;
+
+                for(int i = 0; i <= IndentCurveSamples; i++)
+                {
+                    float u = (i / (float)IndentCurveSamples) * 2f - 1f;
+                    float x = cx + u * (plot.width * 0.5f);
+                    float distM = Mathf.Abs(u) * halfSpanM;
+
+                    float dent;
+                    if(distM <= fingerRadiusM)
+                    {
+                        float k = distM / fingerRadiusM;
+                        float cap = Mathf.Sqrt(Mathf.Max(0f, 1f - k * k * 0.72f));
+                        float edgeWeight = Mathf.Clamp01(effSoft / (effSoft + 0.004f));
+                        dent = Mathf.Lerp(cap, 1f - k * k * 0.32f, 0.35f * edgeWeight);
+                    }
+                    else
+                    {
+                        float t = Mathf.Clamp01(1f - (distM - fingerRadiusM) / effSoft);
+                        float smooth = t * t * (3f - 2f * t);
+                        dent = 0.68f * Mathf.Pow(smooth, effSharp);
+                    }
+
+                    // Side bulge peaking cleanly outside finger shoulder
+                    float bDist = Mathf.Max(0f, distM - fingerRadiusM * 0.85f);
+                    float bCenter = effSoft * 0.55f + 0.002f;
+                    float bWidth = Mathf.Max(0.004f, effSoft * 0.55f);
+                    float bArg = (bDist - bCenter) / bWidth;
+                    float bulgeLift = effBulge * Mathf.Exp(-bArg * bArg * 1.6f) * (enabled ? 0.55f : 0.15f);
+
+                    float y = Mathf.Clamp(restY + depthPx * (dent - bulgeLift), plot.y + 8f, bottomY - 3f);
+                    indentCurveY[i] = y;
+                    indentDentArr[i] = Mathf.Clamp01(dent);
+                    indentShadowArr[i] = Mathf.Clamp01(Mathf.Exp(-(distM * distM) / (effSoft * effSoft * 0.75f + 1e-5f)));
+                    indentCurvePts[i] = new Vector3(x, y, 0f);
+                }
+
+                Color prevHandles = Handles.color;
+                try
+                {
+                    // Skin base color & per-slice blush / contact shadow gradient
+                    Color skinBase = pro
+                        ? new Color(0.95f, 0.79f, 0.72f, enabled ? 0.36f : 0.16f)
+                        : new Color(0.96f, 0.78f, 0.70f, enabled ? 0.55f : 0.25f);
+                    for(int i = 0; i < IndentCurveSamples; i++)
+                    {
+                        float x0 = indentCurvePts[i].x;
+                        float x1 = indentCurvePts[i + 1].x;
+                        float y0 = indentCurveY[i];
+                        float y1 = indentCurveY[i + 1];
+                        float dentAvg = 0.5f * (indentDentArr[i] + indentDentArr[i + 1]);
+                        float shdAvg = 0.5f * (indentShadowArr[i] + indentShadowArr[i + 1]);
+
+                        Color slice = skinBase;
+                        if(effTint > 0.001f)
+                        {
+                            Color blush = effTintCol;
+                            blush.a = slice.a;
+                            slice = Color.Lerp(slice, blush, Mathf.Clamp01(dentAvg * effTint * 0.95f));
+                        }
+                        if(effShadow > 0.001f)
+                        {
+                            Color shd = effShadowCol;
+                            shd.a = slice.a;
+                            slice = Color.Lerp(slice, shd, Mathf.Clamp01(shdAvg * effShadow * 0.65f));
+                        }
+
+                        Handles.color = slice;
+                        Handles.DrawAAConvexPolygon(
+                            new Vector3(x0, y0, 0f),
+                            new Vector3(x1, y1, 0f),
+                            new Vector3(x1, bottomY, 0f),
+                            new Vector3(x0, bottomY, 0f));
+                    }
+
+                    // Reference rest-surface line
+                    Handles.color = pro ? new Color(1f, 1f, 1f, 0.14f) : new Color(0f, 0f, 0f, 0.16f);
+                    Handles.DrawLine(new Vector3(plot.x, restY, 0f), new Vector3(plot.xMax, restY, 0f));
+
+                    // Deformed surface contour
+                    Handles.color = enabled
+                        ? (pro ? new Color(0.98f, 0.85f, 0.79f, 0.92f) : new Color(0.45f, 0.30f, 0.26f, 0.92f))
+                        : (pro ? new Color(0.75f, 0.75f, 0.82f, 0.45f) : new Color(0.45f, 0.45f, 0.52f, 0.45f));
+                    Handles.DrawAAPolyLine(2.2f, indentCurvePts);
+
+                    // Stylized fingertip capsule pressing into center pit
+                    float tipCenterY = tipBottomY - fingerRPx * 0.82f;
+                    float stemTopY = Mathf.Max(plot.y + 2f, tipCenterY - fingerRPx * 1.4f);
+                    Color fingerFill = pro
+                        ? new Color(Accent.r, Accent.g, Accent.b, enabled ? 0.28f : 0.12f)
+                        : new Color(AccentDark.r, AccentDark.g, AccentDark.b, enabled ? 0.24f : 0.10f);
+                    Color fingerStroke = pro
+                        ? new Color(Accent.r, Accent.g, Accent.b, enabled ? 0.90f : 0.40f)
+                        : new Color(AccentDark.r, AccentDark.g, AccentDark.b, enabled ? 0.85f : 0.40f);
+
+                    Handles.color = fingerFill;
+                    Handles.DrawSolidDisc(new Vector3(cx, tipCenterY, 0f), Vector3.forward, fingerRPx);
+                    if(tipCenterY > stemTopY)
+                    {
+                        Handles.DrawAAConvexPolygon(
+                            new Vector3(cx - fingerRPx, stemTopY, 0f),
+                            new Vector3(cx + fingerRPx, stemTopY, 0f),
+                            new Vector3(cx + fingerRPx, tipCenterY, 0f),
+                            new Vector3(cx - fingerRPx, tipCenterY, 0f));
+                    }
+                    Handles.color = fingerStroke;
+                    Handles.DrawWireArc(new Vector3(cx, tipCenterY, 0f), Vector3.forward, Vector3.left, 180f, fingerRPx);
+                    Handles.DrawAAPolyLine(1.8f,
+                        new Vector3(cx - fingerRPx, stemTopY, 0f),
+                        new Vector3(cx - fingerRPx, tipCenterY, 0f));
+                    Handles.DrawAAPolyLine(1.8f,
+                        new Vector3(cx + fingerRPx, stemTopY, 0f),
+                        new Vector3(cx + fingerRPx, tipCenterY, 0f));
+                }
+                finally
+                {
+                    Handles.color = prevHandles;
+                }
+
+                // Footer metrics + live blush/shadow color dots
+                string summary;
+                if(mixed) summary = ML.T("多材質數值混合（拖曳下方滑桿可統一）");
+                else if(!enabled) summary = ML.T("目前未啟用（勾選上方開關即可即時預覽效果）");
+                else summary = ML.F("深度 {0:0.0} mm · 柔軟 {1:0.0} mm · 擠出 {2:0}%", maxDepth * 1000f, softness * 1000f, bulge * 100f);
+
+                float dotsW = !mixed ? 96f : 0f;
+                GUI.Label(new Rect(info.x, info.y, info.width - dotsW, info.height), summary, EditorStyles.miniLabel);
+
+                if(!mixed)
+                {
+                    float rx = info.xMax;
+                    Color swatchBorder = pro ? new Color(1f, 1f, 1f, 0.25f) : new Color(0f, 0f, 0f, 0.25f);
+                    Color shdSwatch = new Color(shadowColor.r, shadowColor.g, shadowColor.b, Mathf.Lerp(0.25f, 1f, shadowIntensity));
+                    Rect shdBox = new Rect(rx - 12f, info.y + 3f, 10f, 10f);
+                    GUI.DrawTexture(shdBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, shdSwatch, 0f, 2f);
+                    GUI.DrawTexture(shdBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, swatchBorder, 1f, 2f);
+                    Rect shdLbl = new Rect(shdBox.x - 32f, info.y, 30f, info.height);
+                    GUI.Label(shdLbl, ML.T("陰影"), EditorStyles.miniLabel);
+
+                    Color blushSwatch = new Color(tintColor.r, tintColor.g, tintColor.b, Mathf.Lerp(0.25f, 1f, tintStrength));
+                    Rect blushBox = new Rect(shdLbl.x - 16f, info.y + 3f, 10f, 10f);
+                    GUI.DrawTexture(blushBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, blushSwatch, 0f, 2f);
+                    GUI.DrawTexture(blushBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, swatchBorder, 1f, 2f);
+                    Rect blushLbl = new Rect(blushBox.x - 32f, info.y, 30f, info.height);
+                    GUI.Label(blushLbl, ML.T("泛紅"), EditorStyles.miniLabel);
+                }
+            }
+            GUILayout.Space(4f);
         }
     }
 

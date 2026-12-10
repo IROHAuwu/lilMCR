@@ -1,0 +1,351 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace liltoon_MCR.MeshEditor
+{
+    /// <summary>
+    /// Handles 3D Scene View raycasting, baked world-space geometry caching, and live 3D highlight overlays
+    /// for bidirectional Scene ↔ UV selection synchronization.
+    /// </summary>
+    internal sealed class MeshEditorSceneBridge : IDisposable
+    {
+        private Renderer cachedRenderer;
+        private Mesh cachedMesh;
+        private int cachedSlot = -1;
+        private Vector3[] worldVerts;
+        private int[] slotIndices;
+        private Bounds worldBounds;
+        private Mesh bakeTempMesh;
+        private Matrix4x4 lastRendererMatrix;
+        private Matrix4x4[] lastBoneSig;
+        private float[] lastBlendSig;
+        private Material overlayMat;
+
+        public bool HasValidGeometry
+        {
+            get { return cachedRenderer != null && worldVerts != null && slotIndices != null && slotIndices.Length >= 3; }
+        }
+
+        public void Bind(Renderer renderer, Mesh mesh, int slot, int[] submeshTris)
+        {
+            cachedRenderer = renderer;
+            cachedMesh = mesh;
+            cachedSlot = slot;
+            slotIndices = submeshTris;
+            lastRendererMatrix = Matrix4x4.zero;
+            lastBoneSig = null;
+            lastBlendSig = null;
+            RefreshWorldCache(true);
+        }
+
+        public void Clear()
+        {
+            cachedRenderer = null;
+            cachedMesh = null;
+            cachedSlot = -1;
+            worldVerts = null;
+            slotIndices = null;
+            lastBoneSig = null;
+            lastBlendSig = null;
+        }
+
+        public void RefreshWorldCache(bool force = false)
+        {
+            if (cachedRenderer == null || cachedMesh == null || slotIndices == null || slotIndices.Length == 0)
+            {
+                worldVerts = null;
+                return;
+            }
+
+            if (cachedRenderer is SkinnedMeshRenderer smr)
+            {
+                // Full bone matrices (rotation and scale too) and BlendShape weights decide whether to re-bake.
+                Transform[] bones = smr.bones;
+                bool boneChanged = force || lastBoneSig == null || bones == null || lastBoneSig.Length != bones.Length;
+                if (!boneChanged && bones != null)
+                {
+                    for (int i = 0; i < bones.Length; i++)
+                    {
+                        Matrix4x4 m = bones[i] != null ? bones[i].localToWorldMatrix : Matrix4x4.zero;
+                        if (lastBoneSig[i] != m) { boneChanged = true; break; }
+                    }
+                }
+                int bsCount = cachedMesh.blendShapeCount;
+                if (!boneChanged)
+                {
+                    if (lastBlendSig == null || lastBlendSig.Length != bsCount) boneChanged = true;
+                    else
+                    {
+                        for (int i = 0; i < bsCount; i++)
+                        {
+                            if (lastBlendSig[i] != smr.GetBlendShapeWeight(i)) { boneChanged = true; break; }
+                        }
+                    }
+                }
+                Matrix4x4 rMat = smr.transform.localToWorldMatrix;
+                if (!boneChanged && rMat == lastRendererMatrix && worldVerts != null && worldVerts.Length == cachedMesh.vertexCount)
+                    return;
+
+                lastRendererMatrix = rMat;
+                if (bones != null)
+                {
+                    if (lastBoneSig == null || lastBoneSig.Length != bones.Length) lastBoneSig = new Matrix4x4[bones.Length];
+                    for (int i = 0; i < bones.Length; i++)
+                        lastBoneSig[i] = bones[i] != null ? bones[i].localToWorldMatrix : Matrix4x4.zero;
+                }
+                if (lastBlendSig == null || lastBlendSig.Length != bsCount) lastBlendSig = new float[bsCount];
+                for (int i = 0; i < bsCount; i++) lastBlendSig[i] = smr.GetBlendShapeWeight(i);
+
+                if (bakeTempMesh == null) bakeTempMesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                smr.BakeMesh(bakeTempMesh, true);
+                Vector3[] baked = bakeTempMesh.vertices;
+                if (worldVerts == null || worldVerts.Length != baked.Length) worldVerts = new Vector3[baked.Length];
+
+                // BakeMesh(true) already applies lossyScale; only rotation & translation remain.
+                Matrix4x4 tr = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                for (int i = 0; i < baked.Length; i++) worldVerts[i] = tr.MultiplyPoint3x4(baked[i]);
+            }
+            else
+            {
+                Matrix4x4 l2w = cachedRenderer.transform.localToWorldMatrix;
+                if (!force && l2w == lastRendererMatrix && worldVerts != null && worldVerts.Length == cachedMesh.vertexCount)
+                    return;
+
+                lastRendererMatrix = l2w;
+                Vector3[] src = cachedMesh.vertices;
+                if (worldVerts == null || worldVerts.Length != src.Length) worldVerts = new Vector3[src.Length];
+                for (int i = 0; i < src.Length; i++) worldVerts[i] = l2w.MultiplyPoint3x4(src[i]);
+            }
+
+            if (worldVerts.Length > 0)
+            {
+                Bounds b = new Bounds(worldVerts[slotIndices[0]], Vector3.zero);
+                for (int i = 1; i < slotIndices.Length; i++)
+                {
+                    int idx = slotIndices[i];
+                    if ((uint)idx < (uint)worldVerts.Length) b.Encapsulate(worldVerts[idx]);
+                }
+                b.Expand(0.01f);
+                worldBounds = b;
+            }
+        }
+
+        public bool PickTriangle(Ray ray, out int hitTriIndex)
+        {
+            hitTriIndex = -1;
+            RefreshWorldCache();
+            if (!HasValidGeometry) return false;
+            if (!worldBounds.IntersectRay(ray)) return false;
+
+            int triCount = slotIndices.Length / 3;
+            float bestFrontDist = float.MaxValue;
+            float bestAnyDist = float.MaxValue;
+            int bestFrontTri = -1;
+            int bestAnyTri = -1;
+
+            for (int t = 0; t < triCount; t++)
+            {
+                int i0 = slotIndices[t * 3];
+                int i1 = slotIndices[t * 3 + 1];
+                int i2 = slotIndices[t * 3 + 2];
+                if ((uint)i0 >= (uint)worldVerts.Length || (uint)i1 >= (uint)worldVerts.Length || (uint)i2 >= (uint)worldVerts.Length)
+                    continue;
+
+                Vector3 v0 = worldVerts[i0];
+                Vector3 v1 = worldVerts[i1];
+                Vector3 v2 = worldVerts[i2];
+
+                if (!RayTriangleIntersect(ray, v0, v1, v2, out float dist, out bool frontFacing)) continue;
+                if (frontFacing && dist < bestFrontDist)
+                {
+                    bestFrontDist = dist;
+                    bestFrontTri = t;
+                }
+                if (dist < bestAnyDist)
+                {
+                    bestAnyDist = dist;
+                    bestAnyTri = t;
+                }
+            }
+
+            hitTriIndex = bestFrontTri >= 0 ? bestFrontTri : bestAnyTri;
+            return hitTriIndex >= 0;
+        }
+
+        public bool ComputeSelectionBounds(bool[] selected, out Bounds bounds)
+        {
+            bounds = default;
+            RefreshWorldCache();
+            if (!HasValidGeometry || selected == null) return false;
+
+            int triCount = Mathf.Min(selected.Length, slotIndices.Length / 3);
+            bool any = false;
+            for (int t = 0; t < triCount; t++)
+            {
+                if (!selected[t]) continue;
+                for (int k = 0; k < 3; k++)
+                {
+                    int idx = slotIndices[t * 3 + k];
+                    if ((uint)idx >= (uint)worldVerts.Length) continue;
+                    Vector3 p = worldVerts[idx];
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
+                    else bounds.Encapsulate(p);
+                }
+            }
+            if (any) bounds.Expand(0.02f);
+            return any;
+        }
+
+        public void DrawSceneOverlay(Camera cam, bool[] selected, HashSet<int> hoveredGroup)
+        {
+            if (cam == null || !HasValidGeometry) return;
+            RefreshWorldCache();
+            if (worldVerts == null) return;
+
+            Material mat = GetOverlayMaterial();
+            if (mat == null) return;
+
+            int triCount = slotIndices.Length / 3;
+            bool anySelected = false;
+            if (selected != null)
+            {
+                int limit = Mathf.Min(selected.Length, triCount);
+                for (int t = 0; t < limit; t++) { if (selected[t]) { anySelected = true; break; } }
+            }
+            bool anyHover = hoveredGroup != null && hoveredGroup.Count > 0;
+            if (!anySelected && !anyHover) return;
+
+            mat.SetPass(0);
+            GL.PushMatrix();
+            GL.LoadProjectionMatrix(cam.projectionMatrix);
+            GL.modelview = cam.worldToCameraMatrix;
+
+            if (anySelected)
+            {
+                int limit = Mathf.Min(selected.Length, triCount);
+                GL.Begin(GL.TRIANGLES);
+                GL.Color(new Color(1f, 0.52f, 0f, 0.42f));
+                for (int t = 0; t < limit; t++)
+                {
+                    if (!selected[t]) continue;
+                    EmitWorldTri(t);
+                }
+                GL.End();
+
+                GL.Begin(GL.LINES);
+                GL.Color(new Color(1f, 0.72f, 0.2f, 0.7f));
+                for (int t = 0; t < limit; t++)
+                {
+                    if (!selected[t]) continue;
+                    EmitWorldTriWire(t);
+                }
+                GL.End();
+            }
+
+            if (anyHover)
+            {
+                GL.Begin(GL.TRIANGLES);
+                GL.Color(new Color(0.18f, 0.92f, 1f, 0.52f));
+                foreach (int t in hoveredGroup)
+                {
+                    if ((uint)t >= (uint)triCount) continue;
+                    EmitWorldTri(t);
+                }
+                GL.End();
+
+                GL.Begin(GL.LINES);
+                GL.Color(new Color(0.35f, 1f, 1f, 0.9f));
+                foreach (int t in hoveredGroup)
+                {
+                    if ((uint)t >= (uint)triCount) continue;
+                    EmitWorldTriWire(t);
+                }
+                GL.End();
+            }
+
+            GL.PopMatrix();
+        }
+
+        private void EmitWorldTri(int t)
+        {
+            Vector3 v0 = worldVerts[slotIndices[t * 3]];
+            Vector3 v1 = worldVerts[slotIndices[t * 3 + 1]];
+            Vector3 v2 = worldVerts[slotIndices[t * 3 + 2]];
+            GL.Vertex(v0);
+            GL.Vertex(v1);
+            GL.Vertex(v2);
+        }
+
+        private void EmitWorldTriWire(int t)
+        {
+            Vector3 v0 = worldVerts[slotIndices[t * 3]];
+            Vector3 v1 = worldVerts[slotIndices[t * 3 + 1]];
+            Vector3 v2 = worldVerts[slotIndices[t * 3 + 2]];
+            GL.Vertex(v0); GL.Vertex(v1);
+            GL.Vertex(v1); GL.Vertex(v2);
+            GL.Vertex(v2); GL.Vertex(v0);
+        }
+
+        internal static bool RayTriangleIntersect(Ray ray, Vector3 v0, Vector3 v1, Vector3 v2, out float t, out bool frontFacing)
+        {
+            t = 0f;
+            frontFacing = false;
+            Vector3 e1 = v1 - v0;
+            Vector3 e2 = v2 - v0;
+            Vector3 pvec = Vector3.Cross(ray.direction, e2);
+            float det = Vector3.Dot(e1, pvec);
+            if (Mathf.Abs(det) < 1e-7f) return false;
+
+            // In Unity's left-handed coordinate space (clockwise front faces), det < 0 or dot(normal, ray.dir) < 0:
+            Vector3 geoNormal = Vector3.Cross(e1, e2);
+            frontFacing = Vector3.Dot(geoNormal, ray.direction) < 0f;
+
+            float invDet = 1f / det;
+            Vector3 tvec = ray.origin - v0;
+            float u = Vector3.Dot(tvec, pvec) * invDet;
+            if (u < -1e-4f || u > 1.0001f) return false;
+
+            Vector3 qvec = Vector3.Cross(tvec, e1);
+            float v = Vector3.Dot(ray.direction, qvec) * invDet;
+            if (v < -1e-4f || u + v > 1.0001f) return false;
+
+            t = Vector3.Dot(e2, qvec) * invDet;
+            return t > 1e-4f;
+        }
+
+        private Material GetOverlayMaterial()
+        {
+            if (overlayMat == null)
+            {
+                Shader s = Shader.Find("Hidden/Internal-Colored");
+                if (s != null)
+                {
+                    overlayMat = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
+                    overlayMat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                    overlayMat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                    overlayMat.SetInt("_Cull", (int)CullMode.Off);
+                    overlayMat.SetInt("_ZWrite", 0);
+                    overlayMat.SetInt("_ZTest", (int)CompareFunction.LessEqual);
+                }
+            }
+            return overlayMat;
+        }
+
+        public void Dispose()
+        {
+            if (bakeTempMesh != null)
+            {
+                UnityEngine.Object.DestroyImmediate(bakeTempMesh);
+                bakeTempMesh = null;
+            }
+            if (overlayMat != null)
+            {
+                UnityEngine.Object.DestroyImmediate(overlayMat);
+                overlayMat = null;
+            }
+        }
+    }
+}

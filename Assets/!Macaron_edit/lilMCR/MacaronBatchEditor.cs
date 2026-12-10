@@ -73,7 +73,24 @@ namespace liltoon_MCR
             w.targetsDirty = true;
         }
 
-        private void OnEnable() { targetsDirty = true; Undo.undoRedoPerformed += OnUndo; }
+        public static void OpenForSection(GameObject avatar, string sectionId)
+        {
+            OpenFor(avatar);
+            MacaronBatchEditor w = GetWindow<MacaronBatchEditor>();
+            if(!string.IsNullOrEmpty(sectionId)) w.sectionOpen[sectionId] = true;
+            w.Repaint();
+        }
+
+        private void OnEnable() { targetsDirty = true; UndoHook(true); }
+        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
+        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
+#if UNITY_2022_2_OR_NEWER
+        void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
+        void UndoEvent(in UndoRedoInfo info) { OnUndo(); }
+#else
+        void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndo; if (on) Undo.undoRedoPerformed += OnUndo; }
+#endif
+
         private void OnUndo()
         {
             GUIUtility.keyboardControl = 0;
@@ -85,9 +102,10 @@ namespace liltoon_MCR
         }
         private void OnDisable()
         {
-            Undo.undoRedoPerformed -= OnUndo;
+            UndoHook(false);
             if(work != null) DestroyImmediate(work);
             work = null;
+            if(MacaronIndentBridge.OnUnifiedWindowClosed != null) MacaronIndentBridge.OnUnifiedWindowClosed();
         }
         // Only the avatar source depends on the hierarchy; folder / project sources are rescanned on project changes.
         private void OnHierarchyChange() { if(source == Source.Avatar) { targetsDirty = true; Repaint(); } }
@@ -164,6 +182,29 @@ namespace liltoon_MCR
                 int active = activeCache.Count;
                 showTargets = MacaronGUI.InsetFoldout(showTargets, ML.F("找到 {0} 個 lilMCR 材質（{1} 個會被修改）", targets.Count, active));
                 if(showTargets) DrawTargetList();
+
+                if(source == Source.Avatar && avatar != null && !EditorUtility.IsPersistent(avatar) && active > 0 && MacaronIndentBridge.IsAvailable)
+                {
+                    GUILayout.Space(2f);
+                    bool hasIndent = MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar);
+                    if(!hasIndent)
+                    {
+                        if(GUILayout.Button(ML.T("加入 Skin Press"), EditorStyles.miniButton, GUILayout.Height(20f)))
+                        {
+                            status = MacaronIndentBridge.AddOrUpdateIndent(avatar, false);
+                            sectionOpen["indent"] = true;
+                            mixedCache.Clear();
+                            LoadFromFirstTarget();
+                        }
+                    }
+                    else
+                    {
+                        if(GUILayout.Button(ML.T("展開 Skin Press 設定"), EditorStyles.miniButton, GUILayout.Height(20f)))
+                        {
+                            sectionOpen["indent"] = true;
+                        }
+                    }
+                }
             }
 
             int activeCount = activeCache.Count;
@@ -185,7 +226,12 @@ namespace liltoon_MCR
                 {
                     if(MacaronCore.Exceeds64TextureBudget(m))
                     {
-                        EditorGUILayout.HelpBox(ML.T("此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。"), MessageType.Warning);
+                        bool indentMaskHint = m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f
+                            && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null;
+                        string msg = indentMaskHint
+                            ? ML.T("此半透明／折射材質同時啟用了「部位細節」、凹陷遮罩與其他遮罩，可能超過 DX11 的 64 張貼圖上限。Refraction 材質建議將凹陷遮罩來源改為「共用整體遮罩 G 通道」（並清除專用凹陷遮罩），或改用 Cutout／關閉部位細節。")
+                            : ML.T("此半透明／折射材質同時啟用了「部位細節」與遮罩，可能超過 DX11 的 64 張貼圖上限。建議改用 Cutout、移除遮罩，或關閉部位細節。");
+                        EditorGUILayout.HelpBox(msg, MessageType.Warning);
                         break;
                     }
                 }
@@ -298,6 +344,56 @@ namespace liltoon_MCR
 
                 using(new EditorGUI.DisabledScope(sectionLocked))
                 {
+                    if(!drawingLil && section.Id == "indent" && source == Source.Avatar && avatar != null && !EditorUtility.IsPersistent(avatar) && MacaronIndentBridge.IsAvailable)
+                    {
+                        bool hasIndent = MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar);
+                        if(!hasIndent)
+                        {
+                            if(MacaronGUI.BigButton(ML.T("加入 Skin Press"), 28f))
+                            {
+                                status = MacaronIndentBridge.AddOrUpdateIndent(avatar, false);
+                                mixedCache.Clear();
+                                LoadFromFirstTarget();
+                            }
+                        }
+                        else if(MacaronIndentBridge.DrawEmbeddedAvatarPanel != null)
+                        {
+                            MacaronIndentBridge.DrawEmbeddedAvatarPanel(avatar, () =>
+                            {
+                                mixedCache.Clear();
+                                LoadFromFirstTarget();
+                                Repaint();
+                            });
+                        }
+                        GUILayout.Space(4f);
+                    }
+
+                    if(!drawingLil && section.Id == "indent")
+                    {
+                        bool indentOn = WorkValue("_MCR_IndentEnable") > 0.5f;
+                        bool cardMixed = IsMixed("_MCR_IndentMaxDepth") || IsMixed("_MCR_IndentSoftness") || IsMixed("_MCR_IndentBulge");
+                        MacaronGUI.IndentPreviewCard(
+                            indentOn,
+                            WorkValue("_MCR_IndentMaxDepth"),
+                            WorkValue("_MCR_IndentSoftness"),
+                            WorkValue("_MCR_IndentBulge"),
+                            WorkValue("_MCR_IndentSharpness"),
+                            WorkValue("_MCR_IndentTintStrength"),
+                            work.HasProperty("_MCR_IndentTintColor") ? work.GetColor("_MCR_IndentTintColor") : new Color(0.96f, 0.54f, 0.54f, 1f),
+                            WorkValue("_MCR_IndentShadowIntensity"),
+                            work.HasProperty("_MCR_IndentShadowColor") ? work.GetColor("_MCR_IndentShadowColor") : new Color(0.68f, 0.56f, 0.58f, 1f),
+                            cardMixed);
+                        using(new EditorGUILayout.HorizontalScope())
+                        {
+                            EditorGUILayout.LabelField(ML.T("預設風格"), GUILayout.Width(64f));
+                            if(GUILayout.Button(ML.T("柔和臉部"), EditorStyles.miniButton)) ApplyIndentPresetToTargets(MacaronIndentPreset.SoftFace, ML.T("柔和臉部"));
+                            if(GUILayout.Button(ML.T("彈性肌膚"), EditorStyles.miniButton)) ApplyIndentPresetToTargets(MacaronIndentPreset.SoftSkin, ML.T("彈性肌膚"));
+                            if(GUILayout.Button(ML.T("Q彈軟綿"), EditorStyles.miniButton)) ApplyIndentPresetToTargets(MacaronIndentPreset.SquishyCheek, ML.T("Q彈軟綿"));
+                            if(GUILayout.Button(ML.T("布料衣物"), EditorStyles.miniButton)) ApplyIndentPresetToTargets(MacaronIndentPreset.Cloth, ML.T("布料衣物"));
+                        }
+                        GUILayout.Space(2f);
+                    }
+
                     if(section.EnableProp != null) DrawRow(new MacaronProp { Name = section.EnableProp, Label = "啟用", Kind = MacaronPropKind.Toggle });
 
                     bool hasAdvanced = false;
@@ -396,7 +492,7 @@ namespace liltoon_MCR
 
         private void DrawRow(MacaronProp prop)
         {
-            if(!prop.IsVisible(WorkValue)) return;
+            if(prop.ColorInlineExtra || !prop.IsVisible(WorkValue)) return;
             if(!work.HasProperty(prop.Name)) return;
             if(MacaronCore.IsAvatarDataProp(prop.Name)) return;
 
@@ -495,6 +591,25 @@ namespace liltoon_MCR
                         float uvSize = 1f / Mathf.Max(value, 0.25f);
                         uvSize = EditorGUILayout.Slider(label, uvSize, 0.0125f, 2f);
                         if(EditorGUI.EndChangeCheck()) { work.SetFloat(prop.Name, Mathf.Clamp(1f / Mathf.Max(uvSize, 0.0125f), 0.25f, 80f)); ApplyToTargets(prop); }
+                        break;
+                    }
+                    if(!string.IsNullOrEmpty(prop.ColorExtra) && work.HasProperty(prop.ColorExtra))
+                    {
+                        using(new EditorGUILayout.HorizontalScope())
+                        {
+                            Vector2 crange;
+                            if(TryGetRange(prop.Name, out crange)) value = EditorGUILayout.Slider(label, value, crange.x, crange.y);
+                            else value = EditorGUILayout.FloatField(label, value);
+                            if(EditorGUI.EndChangeCheck()) { work.SetFloat(prop.Name, value); ApplyToTargets(prop); }
+                            EditorGUI.showMixedValue = IsMixed(prop.ColorExtra);
+                            EditorGUI.BeginChangeCheck();
+                            Color nextCol = EditorGUILayout.ColorField(GUIContent.none, work.GetColor(prop.ColorExtra), GUILayout.Width(44f));
+                            if(EditorGUI.EndChangeCheck())
+                            {
+                                work.SetColor(prop.ColorExtra, nextCol);
+                                ApplyPropByName(prop.ColorExtra, prop.Content.text);
+                            }
+                        }
                         break;
                     }
                     Vector2 range;
@@ -674,17 +789,22 @@ namespace liltoon_MCR
         private void ApplyToTargets(MacaronProp prop)
         {
             if(drawingLil) { ApplyLilToTargets(prop); return; }
+            ApplyPropByName(prop.Name, prop.Content.text);
+        }
+
+        private void ApplyPropByName(string propName, string displayLabel)
+        {
             List<Material> mats = ActiveTargets();
-            if(mats.Count == 0 || MacaronCore.IsAvatarDataProp(prop.Name)) return;
+            if(mats.Count == 0 || MacaronCore.IsAvatarDataProp(propName)) return;
 
             // Unity merges the records of one drag (slider, color picker, direction pad) into one Undo step.
             Undo.RecordObjects(mats.ToArray(), "lilMCR Batch Settings");
-            bool isSwitch = MacaronCore.IsSwitchPopup(prop.Name);
-            float switchValue = isSwitch ? work.GetFloat(prop.Name) : 0f;
+            bool isSwitch = MacaronCore.IsSwitchPopup(propName);
+            float switchValue = isSwitch ? work.GetFloat(propName) : 0f;
             foreach(Material m in mats)
             {
                 // Method / Part Detail kind change: each material updates its related settings.
-                if(!isSwitch || !MacaronCore.SwitchPopup(m, prop.Name, switchValue)) MacaronCore.CopyProperty(work, m, prop.Name);
+                if(!isSwitch || !MacaronCore.SwitchPopup(m, propName, switchValue)) MacaronCore.CopyProperty(work, m, propName);
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
@@ -694,7 +814,7 @@ namespace liltoon_MCR
 
             // Uzumore turned on for materials that were never set up (converted before this feature): their per-avatar
             // values (MacaronUzumore.Setup), so the switch alone is enough.
-            if(prop.Name == "_MCR_UzuEnable" && work.GetFloat(prop.Name) > 0.5f && source == Source.Avatar && avatar != null
+            if(propName == "_MCR_UzuEnable" && work.GetFloat(propName) > 0.5f && source == Source.Avatar && avatar != null
                 && !MacaronUzumore.IsSetUp(mats))
             {
                 Debug.Log("[lilMCR] " + avatar.name + "\n" + MacaronUzumore.Setup(avatar, excluded));
@@ -702,19 +822,35 @@ namespace liltoon_MCR
             }
 
             // Part Detail turned on or its detail texture changed: fill the bundled texture or auto-detect a normal map.
-            if((prop.Name == "_MCR_SkinEnable" && work.GetFloat(prop.Name) > 0.5f) || prop.Name == "_MCR_SkinTex")
+            if((propName == "_MCR_SkinEnable" && work.GetFloat(propName) > 0.5f) || propName == "_MCR_SkinTex")
             {
                 foreach(Material m in mats) { if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m); }
                 LoadFromFirstTarget();
             }
 
             // Direction changed on an avatar: refresh its axis too.
-            if(source == Source.Avatar && avatar != null && IsDirectionProp(prop.Name))
+            if(source == Source.Avatar && avatar != null && IsDirectionProp(propName))
             {
                 MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
             }
             activeCache = mats;
-            status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", prop.Content.text, mats.Count);
+            status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", displayLabel, mats.Count);
+        }
+
+        private void ApplyIndentPresetToTargets(MacaronIndentPreset preset, string presetLabel)
+        {
+            List<Material> mats = ActiveTargets();
+            if(mats.Count == 0) return;
+            Undo.RecordObjects(mats.ToArray(), "Apply lilMCR Indent Preset");
+            foreach(Material m in mats)
+            {
+                MacaronCore.ApplyIndentPreset(m, preset);
+                MacaronCore.SyncShaderKeywords(m);
+                EditorUtility.SetDirty(m);
+            }
+            mixedCache.Clear();
+            LoadFromFirstTarget();
+            status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", presetLabel, mats.Count);
         }
 
         // lilToon row -> every lilToon target that has the property. lilToonMulti keeps its features in shader keywords,
@@ -807,7 +943,7 @@ namespace liltoon_MCR
                 foreach(int i in MacaronCore.McrPropertyIndices(work.shader))
                 {
                     string name = work.shader.GetPropertyName(i);
-                    if(MacaronCore.IsAvatarDataProp(name) || MacaronCore.IsPerMeshProp(name)) continue;
+                    if(MacaronCore.IsAvatarDataProp(name) || MacaronCore.IsPerMeshProp(name) || name == "_MCR_IndentAdjActive") continue;
                     if(keepPcssOnly && (name == "_MCR_OccEnable" || name == "_MCR_ShadowEnable" || name == "_MCR_DepthRimEnable")) continue;
                     MacaronCore.CopyProperty(work, m, name);
                 }

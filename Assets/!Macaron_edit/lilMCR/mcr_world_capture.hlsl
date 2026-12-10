@@ -5,10 +5,20 @@
 // Always-depth effects, near-plane intruders and duplicate keys can interfere.
 #define MCR_CAPTURE_DEPTH_BAND (1.0 / 1024.0)
 #include "mcr_world_capture_match.hlsl"
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    #include "mcr_indent.hlsl"
+#endif
 struct mcrCaptureAppdata
 {
     float4 positionOS : POSITION;
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    float3 normalOS : NORMAL;
+    float4 tangentOS : TANGENT;
+#endif
     float2 uv0 : TEXCOORD0;
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    float2 uv6 : TEXCOORD6;
+#endif
     LIL_VERTEX_INPUT_INSTANCE_ID
 };
 struct mcrCaptureV2F
@@ -25,6 +35,14 @@ mcrCaptureV2F mcrCaptureVert(mcrCaptureAppdata input)
     LIL_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
     // Not a world capture, or hidden by lilToon's Invisible switch: collapsed.
     if(_Invisible || !Macaron_IsWorldCapture()) { o.positionCS = float4(0,0,0,1); return o; }
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    float2 uvMain = input.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
+    #if defined(LIL_FEATURE_ANIMATE_MAIN_UV)
+        uvMain = lilCalcUV(input.uv0, _MainTex_ST, _MainTex_ScrollRotate);
+    #endif
+    float unusedShadow = 0.0;
+    Macaron_IndentOS(input.positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, false, unusedShadow);
+#endif
     lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);
     o.positionCS = p.positionCS;
     o.uv0 = input.uv0;

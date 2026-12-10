@@ -1,0 +1,8 @@
+lilMCR Contact Indent (lilMCR_Indent) - third party notices
+
+----------------------------------------------------------------------------------------------------
+This module is an original extension created for lilMCR (Macaron).
+It integrates with the VRChat Avatars SDK Contact system (VRCContactSender / VRCContactReceiver
+Material Contacts) and uses standard octahedral unit-vector encoding (Cigolle et al., 2014,
+"A Survey of Efficient Representations for Independent Unit Vectors", JCGT) for UV6 smooth-normal
+storage.

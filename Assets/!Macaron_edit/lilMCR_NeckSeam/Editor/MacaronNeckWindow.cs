@@ -48,7 +48,7 @@ namespace liltoon_MCR.NeckSeam
             minSize = new Vector2(440, 540);
             titleContent = new GUIContent("lilMCR · " + Title);
             SceneView.duringSceneGui += DrawScene;
-            Undo.undoRedoPerformed += ResetPreview;
+            UndoHook(true);
             EditorApplication.update += Tick;
             NeckLive.Dropped += OnDropped;
         }
@@ -64,7 +64,7 @@ namespace liltoon_MCR.NeckSeam
         void OnDisable()
         {
             SceneView.duringSceneGui -= DrawScene;
-            Undo.undoRedoPerformed -= ResetPreview;
+            UndoHook(false);
             EditorApplication.update -= Tick;
             NeckLive.Dropped -= OnDropped;
             ClearPlan();
@@ -157,6 +157,15 @@ namespace liltoon_MCR.NeckSeam
         }
 
         static Material Original(SkinnedMeshRenderer r, int slot) => NeckLive.OriginalMaterial(r, slot);
+
+        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
+        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
+#if UNITY_2022_2_OR_NEWER
+        void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
+        void UndoEvent(in UndoRedoInfo info) { ResetPreview(); }
+#else
+        void UndoHook(bool on) { Undo.undoRedoPerformed -= ResetPreview; if (on) Undo.undoRedoPerformed += ResetPreview; }
+#endif
 
         void ResetPreview()
         {

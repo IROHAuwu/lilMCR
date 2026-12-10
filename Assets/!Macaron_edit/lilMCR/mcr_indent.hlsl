@@ -1,0 +1,574 @@
+#ifndef MCR_INDENT_INCLUDED
+#define MCR_INDENT_INCLUDED
+// Macaron Contact Indent: penetration-based C2 skin/cloth deformation, thin-mesh backface protection,
+// and per-pixel pressure blush, crease, and proximity shading driven by VRChat Contacts.
+// Self-contained ABI (no package .cginc include) so non-VRChat projects compile cleanly.
+
+#include "mcr_local_only.hlsl"
+
+#ifndef MCR_EPS
+    #define MCR_EPS 0.000001
+#endif
+#ifndef MCR_TINY
+    #define MCR_TINY 0.0001
+#endif
+
+#define MCR_INDENT_MAX_TARGETS      8
+#define MCR_INDENT_SELF_INDEX       8
+#define MCR_INDENT_TAG_FINGER       0u
+#define MCR_INDENT_TAG_HAND         1u
+#define MCR_INDENT_TAG_FINGER_LIT   2u
+#define MCR_INDENT_TAG_CUSTOM       3u
+#define MCR_INDENT_TAG_HAND_L       4u
+#define MCR_INDENT_TAG_HAND_R       5u
+#define MCR_INDENT_TAG_FINGER_L     6u
+#define MCR_INDENT_TAG_FINGER_R     7u
+
+int MCR_IndentTargetCount()
+{
+    return clamp(asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].y), 0, MCR_INDENT_MAX_TARGETS);
+}
+
+bool MCR_IndentActive()
+{
+    return _MCR_IndentEnable > 0.5
+        && _MCR_IndentAdjActive > 0.5
+        && _MCR_Active > 0.5
+        && _MCR_AdjActive > 0.5
+        && Macaron_LocalVisible()
+        && _MCR_IndentAmount > 0.0;
+}
+
+float3 MCR_IndentOctDecodeTS(float2 e)
+{
+    float3 n = float3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    float t = saturate(-n.z);
+    n.x += (n.x >= 0.0) ? -t : t;
+    n.y += (n.y >= 0.0) ? -t : t;
+    float len2 = dot(n, n);
+    return len2 > 1e-12 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
+}
+
+float3 MCR_IndentDecodeUV6(float2 uv6, float3 normalOS, float4 tangentOS, out int vertexHand)
+{
+    vertexHand = 0;
+    float nLen2 = dot(normalOS, normalOS);
+    float3 nOS = nLen2 > 1e-12 ? normalOS * rsqrt(nLen2) : float3(0.0, 1.0, 0.0);
+    if(_MCR_IndentUV6Ready < 0.5) return nOS;
+
+    float ox = uv6.x;
+    float oy = uv6.y;
+    if(uv6.x > 2.0)       { vertexHand =  1; ox -= 4.0; }
+    else if(uv6.x < -2.0) { vertexHand = -1; ox += 4.0; }
+    // Guard triangles straddling the wrist boundary under tessellation barycentric interpolation.
+    if(abs(ox) > 1.02 || abs(oy) > 1.02) { ox = 0.0; oy = 0.0; }
+    ox = clamp(ox, -1.0, 1.0);
+    oy = clamp(oy, -1.0, 1.0);
+
+    float3 tRaw = tangentOS.xyz - nOS * dot(nOS, tangentOS.xyz);
+    float tLen2 = dot(tRaw, tRaw);
+    if(tLen2 <= 1e-12) return nOS;
+
+    float3 tOS = tRaw * rsqrt(tLen2);
+    float3 bOS = cross(nOS, tOS) * (tangentOS.w >= 0.0 ? 1.0 : -1.0);
+    float3 nTS = MCR_IndentOctDecodeTS(float2(ox, oy));
+    float3 smoothOS = tOS * nTS.x + bOS * nTS.y + nOS * nTS.z;
+    float sLen2 = dot(smoothOS, smoothOS);
+    return sLen2 > 1e-12 ? smoothOS * rsqrt(sLen2) : nOS;
+}
+
+float MCR_IndentSampleMask(float2 uvMain)
+{
+    float mask = 1.0;
+#if defined(_MCR_MASKS_ON) || !defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE) || defined(LIL_FUR) || defined(LIL_FAKESHADOW) || defined(LILMCR_PCSS_PASS) || defined(MCR_WORLD_CAPTURE_PASS)
+    if(_MCR_IndentMaskAmount > 0.0)
+    {
+        float m = 1.0;
+        if(_MCR_IndentMaskSource > 0.5)
+        {
+            float2 gUV = uvMain * _MCR_GlobalMask_ST.xy + _MCR_GlobalMask_ST.zw;
+            m = LIL_SAMPLE_2D_LOD(_MCR_GlobalMask, lil_sampler_linear_repeat, gUV, 0).g;
+        }
+        else
+        {
+            m = LIL_SAMPLE_2D_LOD(_MCR_IndentMask, lil_sampler_linear_repeat, uvMain, 0).r;
+        }
+        mask = lerp(1.0, saturate(m), saturate(_MCR_IndentMaskAmount));
+    }
+#endif
+    return mask;
+}
+
+// axisScale: lengths of the contact transform's local X / Y / Z axes.
+void MCR_IndentTargetShape(uint tags, float maxScale, float3 axisScale, out float radius, out float halfSeg)
+{
+    radius = 0.0;
+    halfSeg = 0.0;
+    bool hasFinger = ((tags >> MCR_INDENT_TAG_FINGER) & 1u) != 0u;
+    bool hasHand   = ((tags >> MCR_INDENT_TAG_HAND)   & 1u) != 0u;
+    bool hasLittle = ((tags >> MCR_INDENT_TAG_FINGER_LIT) & 1u) != 0u;
+
+    if(hasHand)
+    {
+        // VRChat CalcPalmCollider baseline (r=0.014m, h=0.056m; Capsule along local +Y).
+        float rBase = 0.014 * max(_MCR_IndentPalmScale, 0.05);
+        float hBase = 0.056 * max(_MCR_IndentPalmScale, 0.05);
+        radius = rBase * maxScale;
+        halfSeg = max(0.0, 0.5 * hBase - rBase) * maxScale;
+    }
+    else if(hasFinger)
+    {
+        // Distal finger phalanx effective contact sphere matching VRChat CalcFingerCollider & preview gizmo (0.6cm).
+        // A transform stretched along its local +Y (the editor test hand's finger) is a capsule along the finger:
+        // the cross-section scale sets the radius, the extra Y length the segment. A uniform scale (every in-game
+        // finger contact) gives the same sphere as before.
+        float rBase = (hasLittle ? 0.0045 : 0.006) * max(_MCR_IndentRadiusScale, 0.05);
+        float crossScale = min(axisScale.x, axisScale.z);
+        radius = rBase * crossScale;
+        halfSeg = max(axisScale.y - crossScale, 0.0) * rBase;
+    }
+    else
+    {
+        // Custom VRCContactSender ("MCR_Indent" tag): Capsule along local +Y (or Sphere when height <= 2*radius).
+        float rBase = max(_MCR_IndentCustomRadius, 0.001);
+        float hBase = max(_MCR_IndentCustomHeight, 0.0);
+        radius = rBase * maxScale;
+        halfSeg = max(0.0, 0.5 * hBase - rBase) * maxScale;
+    }
+}
+
+bool MCR_IndentShouldSkipSelf(uint tags, int pid, int selfPid, int vertexHand, bool excludeOwn)
+{
+    if(!excludeOwn) return false;
+    bool isCustom = ((tags >> MCR_INDENT_TAG_CUSTOM) & 1u) != 0u;
+    bool isSelf = (selfPid >= 0) ? (pid == selfPid) : !isCustom;
+    if(!isSelf) return false;
+
+    bool isLeftSender  = (((tags >> MCR_INDENT_TAG_HAND_L) | (tags >> MCR_INDENT_TAG_FINGER_L)) & 1u) != 0u;
+    bool isRightSender = (((tags >> MCR_INDENT_TAG_HAND_R) | (tags >> MCR_INDENT_TAG_FINGER_R)) & 1u) != 0u;
+    if(vertexHand > 0 && isLeftSender)  return true;
+    if(vertexHand < 0 && isRightSender) return true;
+    return false;
+}
+
+// Smooth radial profile with zero derivative at both t=0 and t=1 for any sharpness in [0.25, 2.5].
+// Also returns gradLatScalar such that dw/d(latVec) = gradLatScalar * latVec (rho cancels cleanly at center).
+float MCR_IndentProfileWeight(float tLat, float funnelR, out float gradLatScalar)
+{
+    float t = saturate(tLat);
+    float u = 1.0 - t;
+    float wBase = u * u * u * (u * (6.0 * u - 15.0) + 10.0);
+    float gBase = (-30.0 * u * u * t) / max(funnelR * funnelR, 1e-10);
+
+    float sharp = clamp(_MCR_IndentSharpness, 0.25, 2.5);
+    if(sharp < 0.999)
+    {
+        float s = saturate((1.0 - sharp) / 0.75);
+        float wSoft = u * u * (3.0 - 2.0 * u);
+        float gSoft = (-6.0 * u) / max(funnelR * funnelR, 1e-10);
+        gradLatScalar = lerp(gBase, gSoft, s);
+        return lerp(wBase, wSoft, s);
+    }
+    if(sharp > 1.001)
+    {
+        float s = saturate((sharp - 1.0) / 1.5);
+        float wSharp = wBase * wBase;
+        float gSharp = 2.0 * wBase * gBase;
+        gradLatScalar = lerp(gBase, gSharp, s);
+        return lerp(wBase, wSharp, s);
+    }
+    gradLatScalar = gBase;
+    return wBase;
+}
+
+// Evaluates tangent-plane contact geometry and soft penetration factor u_i for one target.
+// Returns true if within lateral/front influence; always outputs shadowW and h for fragment shading.
+bool MCR_IndentContactTerms(
+    int index,
+    float3 origPosWS,
+    float3 smoothWS,
+    float selfScale,
+    float softMargin,
+    float maxDepth,
+    out float radius,
+    out float h,
+    out float dAxis,
+    out float3 latVec,
+    out float penSoft,
+    out float funnelR,
+    out float tLat,
+    out float frontGate,
+    out float reach3D,
+    out float u_i,
+    out float gLatScalar)
+{
+    radius = 0.0;
+    h = 0.0;
+    dAxis = 1e6;
+    latVec = float3(0.0, 0.0, 0.0);
+    penSoft = 0.0;
+    funnelR = MCR_TINY;
+    tLat = 2.0;
+    frontGate = 0.0;
+    reach3D = 0.0;
+    u_i = 0.0;
+    gLatScalar = 0.0;
+
+    float4x4 m = _VRChatContact_Transforms_MCR_Indent[index];
+    float3 c0 = m._m00_m10_m20;
+    float3 c1 = m._m01_m11_m21;
+    float3 c2 = m._m02_m12_m22;
+    float len0 = sqrt(max(dot(c0, c0), MCR_EPS));
+    float len1 = sqrt(max(dot(c1, c1), MCR_EPS));
+    float len2 = sqrt(max(dot(c2, c2), MCR_EPS));
+    float maxScale = max(len0, max(len1, len2));
+    if(maxScale <= 0.0001) return false;
+
+    float3 u0 = c0 / len0;
+    float3 u1 = c1 / len1;
+    float3 u2 = c2 / len2;
+    float3 origin = m._m03_m13_m23;
+    float3 delta = origPosWS - origin;
+
+    uint tags = asuint(_VRChatContact_Data_MCR_Indent[index].y);
+    float halfSeg = 0.0;
+    MCR_IndentTargetShape(tags, maxScale, float3(len0, len1, len2), radius, halfSeg);
+
+    float3 q = float3(dot(delta, u0), dot(delta, u1), dot(delta, u2));
+    float3 qClamp = float3(q.x, q.y - clamp(q.y, -halfSeg, halfSeg), q.z);
+    float3 vFromAxis = u0 * qClamp.x + u1 * qClamp.y + u2 * qClamp.z;
+    dAxis = sqrt(max(dot(vFromAxis, vFromAxis), 0.0));
+
+    // Decompose along smooth surface normal: h > 0 means contact center is in front of the surface.
+    h = -dot(vFromAxis, smoothWS);
+    latVec = vFromAxis + smoothWS * h;
+    float rho = sqrt(max(dot(latVec, latVec), 0.0));
+
+    // Thin-sheet / backface gate: suppresses faces whose normal points away from the contact or far behind.
+    float backFade = saturate(_MCR_IndentBackFade);
+    float backAllow = lerp(radius * 2.5 + maxDepth, max(0.55 * radius, 0.55 * maxDepth), backFade);
+    frontGate = smoothstep(-backAllow - 0.35 * radius, 0.12 * radius, h);
+
+    // True contact penetration depth: strictly zero until the sphere/capsule crosses the surface (h < radius).
+    float rawPen = max(0.0, radius - h);
+    if(rawPen <= 0.0 || frontGate <= 0.0001) return false;
+
+    float maxD = max(maxDepth, MCR_TINY);
+    float ratio = rawPen / maxD;
+    penSoft = rawPen * rsqrt(1.0 + ratio * ratio);
+
+    // Physical spherical-cap contact radius plus penetration-scaled skirt (zero at initial touch h = radius).
+    // Prevents oblique normals on convex cheeks/limbs from triggering false indentation or bulge while hovering.
+    float penC = min(rawPen, radius);
+    float patchR = sqrt(max(penC * (2.0 * radius - penC), 0.0));
+    float touchFrac = saturate(rawPen / max(radius, MCR_TINY));
+    funnelR = max(patchR + softMargin * touchFrac, MCR_TINY);
+    tLat = rho / funnelR;
+
+    // Tight 3D surface-gap envelope prevents deep side-approaches from pulling nearby disconnected geometry.
+    float dSurf = max(0.0, dAxis - radius);
+    reach3D = 1.0 - smoothstep(softMargin * 0.45, softMargin * 1.15, dSurf);
+    if(tLat >= 1.0 || reach3D <= 0.0001) return false;
+
+    float wLat = MCR_IndentProfileWeight(tLat, funnelR, gLatScalar);
+    u_i = saturate((penSoft / maxD) * frontGate * wLat * reach3D);
+    return true;
+}
+
+#if defined(_MCR_INDENT_ON)
+void Macaron_IndentOS_Ex(
+    inout float4 positionOS,
+    inout float3 normalOS,
+    inout float4 tangentOS,
+    float2 uv6,
+    float2 uvMain,
+    bool updateNormals,
+    out float outShadow,
+    out float4 outPosHand,
+    out float3 outSmoothWS)
+{
+    outShadow = 0.0;
+    outPosHand = float4(0.0, 0.0, 0.0, 0.0);
+    outSmoothWS = float3(0.0, 1.0, 0.0);
+    [branch]
+    if(!MCR_IndentActive()) return;
+
+    int count = MCR_IndentTargetCount();
+    [branch]
+    if(count <= 0) return;
+
+    int vertexHand = 0;
+    float3 smoothOS = MCR_IndentDecodeUV6(uv6, normalOS, tangentOS, vertexHand);
+    float3 origPosWS = lilTransformOStoWS(positionOS.xyz);
+    float3 smoothWS = lilTransformNormalOStoWS(smoothOS, true);
+    outPosHand = float4(origPosWS, (float)vertexHand);
+    outSmoothWS = smoothWS;
+
+    float mask = MCR_IndentSampleMask(uvMain);
+    [branch]
+    if(mask <= 0.0001) return;
+
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
+    int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
+    bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
+    float sideSquish = saturate(_MCR_IndentSideSquish);
+    bool useBulge = _MCR_IndentBulge > 0.0001;
+
+    float wArr[MCR_INDENT_MAX_TARGETS];
+    float3 gArr[MCR_INDENT_MAX_TARGETS];
+    float prod = 1.0;
+    float bulgeSum = 0.0;
+    float3 bulgeGradWS = float3(0.0, 0.0, 0.0);
+    float3 sidePushWS = float3(0.0, 0.0, 0.0);
+    float shadowProd = 1.0;
+
+    [unroll]
+    for(int k = 0; k < MCR_INDENT_MAX_TARGETS; k++)
+    {
+        wArr[k] = 0.0;
+        gArr[k] = float3(0.0, 0.0, 0.0);
+    }
+
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
+
+        float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
+        float3 latVec;
+        bool inside = MCR_IndentContactTerms(
+            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
+
+        if(dAxis < 1e5)
+        {
+            float shadowFront = smoothstep(-0.45 * radius, 0.20 * radius, h);
+            float rShadow = max((radius + softMargin) * shadowRangeScale, MCR_TINY);
+            float rs = saturate(dAxis / rShadow);
+            float us = 1.0 - rs;
+            float ws = us * us * (3.0 - 2.0 * us) * shadowFront;
+            shadowProd *= (1.0 - ws);
+        }
+
+        if(inside && u_i > 0.0)
+        {
+            wArr[i] = u_i;
+            prod *= (1.0 - clamp(u_i, 0.0, 0.9999));
+
+            if(updateNormals)
+            {
+                float depthRatio = penSoft / max(maxDepth, MCR_TINY);
+                gArr[i] = latVec * (gLatScalar * depthRatio * frontGate * reach3D);
+            }
+
+            if(sideSquish > 0.0001)
+            {
+                float rho2 = dot(latVec, latVec);
+                if(rho2 > 1e-10)
+                {
+                    float3 latDir = latVec * rsqrt(rho2);
+                    float uLat = 1.0 - tLat;
+                    float sideBell = 16.0 * tLat * tLat * uLat * uLat;
+                    sidePushWS += latDir * (penSoft * frontGate * reach3D * sideSquish * 0.45 * sideBell);
+                }
+            }
+        }
+
+        // Optional volume-preserving bulge ring proportional to actual contact penetration.
+        if(useBulge && penSoft > 0.0 && frontGate > 0.0001 && reach3D > 0.0001 && tLat > 0.65 && tLat < 1.35)
+        {
+            float tB = saturate((tLat - 0.65) / 0.7);
+            float omt = 1.0 - tB;
+            float depthFrac = penSoft / max(maxDepth, MCR_TINY);
+            float b = 16.0 * tB * tB * omt * omt * depthFrac * frontGate * reach3D;
+            if(b > bulgeSum)
+            {
+                bulgeSum = b;
+                if(updateNormals)
+                {
+                    float dbdt = 32.0 * tB * omt * (1.0 - 2.0 * tB);
+                    float dbdtLat = dbdt / 0.7;
+                    float divF = max(funnelR * funnelR * max(tLat, MCR_EPS), 1e-10);
+                    bulgeGradWS = latVec * ((dbdtLat * depthFrac * frontGate * reach3D) / divF);
+                }
+            }
+        }
+    }
+
+    float W = saturate(1.0 - prod);
+    float amt = saturate(_MCR_IndentAmount) * mask;
+    outShadow = saturate((1.0 - shadowProd) * amt);
+
+    float indentDepth = maxDepth * amt * W;
+    float bulgeHeight = 0.0;
+    if(useBulge && bulgeSum > 0.0)
+    {
+        float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+        bulgeHeight = maxDepth * amt * bulgeCoeff * bulgeSum * (1.0 - W);
+    }
+
+    sidePushWS *= amt;
+    float sideLen2 = dot(sidePushWS, sidePushWS);
+    float maxSide = maxDepth * amt * 0.55;
+    if(sideLen2 > maxSide * maxSide && sideLen2 > 1e-14)
+    {
+        sidePushWS *= maxSide * rsqrt(sideLen2);
+    }
+
+    float netDisp = indentDepth - bulgeHeight;
+    if(abs(netDisp) > 1e-7 || sideLen2 > 1e-14)
+    {
+        float3 displacedWS = origPosWS - smoothWS * netDisp + sidePushWS;
+        positionOS.xyz = lilTransformWStoOS(displacedWS);
+    }
+
+    if(updateNormals && (W > 0.0001 || bulgeHeight > 0.0))
+    {
+        float3 gradW_WS = float3(0.0, 0.0, 0.0);
+        // Exact O(N) product-rule gradient without division by (1 - w_i): prefix/suffix products.
+        float pref[MCR_INDENT_MAX_TARGETS];
+        float pRun = 1.0;
+        for(int p = 0; p < MCR_INDENT_MAX_TARGETS; p++)
+        {
+            pref[p] = pRun;
+            if(p < count) pRun *= (1.0 - clamp(wArr[p], 0.0, 0.9999));
+        }
+        float suffix = 1.0;
+        for(int j = MCR_INDENT_MAX_TARGETS - 1; j >= 0; j--)
+        {
+            if(j >= count) continue;
+            gradW_WS += (pref[j] * suffix) * gArr[j];
+            suffix *= (1.0 - clamp(wArr[j], 0.0, 0.9999));
+        }
+
+        float3 gradD_WS = (maxDepth * amt) * gradW_WS;
+        if(useBulge && bulgeHeight > 0.0)
+        {
+            float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+            gradD_WS -= (maxDepth * amt * bulgeCoeff * (1.0 - W)) * bulgeGradWS;
+        }
+        gradD_WS *= max(_MCR_IndentNormalStrength, 0.0);
+
+        // Tangent-plane projection with soft slope compression so low-poly rims never flip across cel-shadow thresholds.
+        float3 gradTanWS = gradD_WS - smoothWS * dot(gradD_WS, smoothWS);
+        float g2 = dot(gradTanWS, gradTanWS);
+        if(g2 > 1e-12)
+        {
+            gradTanWS *= rsqrt(1.0 + g2 / 0.4225); // soft slope cap around 0.65 (~33 deg)
+        }
+
+        float3 perturbedWS = smoothWS + gradTanWS;
+        float pLen2 = dot(perturbedWS, perturbedWS);
+        if(pLen2 > 1e-12)
+        {
+            perturbedWS *= rsqrt(pLen2);
+            float3 newNormalOS = mul(perturbedWS, (float3x3)LIL_MATRIX_M);
+            float nnLen2 = dot(newNormalOS, newNormalOS);
+            if(nnLen2 > 1e-12)
+            {
+                normalOS = newNormalOS * rsqrt(nnLen2);
+                float3 tOrtho = tangentOS.xyz - normalOS * dot(normalOS, tangentOS.xyz);
+                float toLen2 = dot(tOrtho, tOrtho);
+                if(toLen2 > 1e-12) tangentOS.xyz = tOrtho * rsqrt(toLen2);
+            }
+        }
+    }
+}
+
+void Macaron_IndentOS(
+    inout float4 positionOS,
+    inout float3 normalOS,
+    inout float4 tangentOS,
+    float2 uv6,
+    float2 uvMain,
+    bool updateNormals,
+    out float outShadow)
+{
+    float4 unusedPosHand;
+    float3 unusedSmoothWS;
+    Macaron_IndentOS_Ex(positionOS, normalOS, tangentOS, uv6, uvMain, updateNormals, outShadow, unusedPosHand, unusedSmoothWS);
+}
+
+// Per-pixel evaluation for blush, crease shading, and proximity hand shadow (eliminates coarse polygon banding).
+void MCR_IndentEvalFS(
+    float3 origPosWS,
+    float3 smoothWS,
+    int vertexHand,
+    float2 uvMain,
+    out float outPress,
+    out float outSlope,
+    out float outShadow)
+{
+    outPress = 0.0;
+    outSlope = 0.0;
+    outShadow = 0.0;
+    [branch]
+    if(!MCR_IndentActive()) return;
+
+    int count = MCR_IndentTargetCount();
+    [branch]
+    if(count <= 0) return;
+
+    float mask = MCR_IndentSampleMask(uvMain);
+    [branch]
+    if(mask <= 0.0001) return;
+
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
+    int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
+    bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
+
+    float pressProd = 1.0;
+    float slopeMax = 0.0;
+    float shadowProd = 1.0;
+
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
+
+        float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
+        float3 latVec;
+        bool inside = MCR_IndentContactTerms(
+            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
+
+        if(dAxis < 1e5)
+        {
+            float shadowFront = smoothstep(-0.45 * radius, 0.20 * radius, h);
+            float rShadow = max((radius + softMargin) * shadowRangeScale, MCR_TINY);
+            float rs = saturate(dAxis / rShadow);
+            float us = 1.0 - rs;
+            float ws = us * us * (3.0 - 2.0 * us) * shadowFront;
+            shadowProd *= (1.0 - ws);
+        }
+
+        if(inside && u_i > 0.0)
+        {
+            pressProd *= (1.0 - clamp(u_i, 0.0, 0.9999));
+            float slopeCue = saturate(3.2 * u_i * (1.0 - u_i) * (1.0 - tLat) + 0.55 * u_i);
+            slopeMax = max(slopeMax, slopeCue);
+        }
+    }
+
+    float amt = saturate(_MCR_IndentAmount) * mask;
+    outPress = saturate((1.0 - pressProd) * amt);
+    outSlope = saturate(slopeMax * mask);
+    outShadow = saturate((1.0 - shadowProd) * amt);
+}
+#endif // _MCR_INDENT_ON
+
+#endif // MCR_INDENT_INCLUDED

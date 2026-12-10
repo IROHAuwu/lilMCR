@@ -242,7 +242,7 @@ namespace liltoon_MCR
                                 if(old != null)
                                 {
                                     Undo.DestroyObjectImmediate(old.gameObject);
-                                    MacaronContainer.CleanupEmptyRoot(avatar);
+                                    MacaronLightAdjuster.CleanupRootMenuIfEmpty(avatar);
                                 }
                                 int skippedShared = ClearCaptureKeys(avatar);
                                 Undo.CollapseUndoOperations(group);

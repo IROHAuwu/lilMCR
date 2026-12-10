@@ -1,0 +1,34 @@
+{
+    "name": "lilMCR.Indent.AAO",
+    "rootNamespace": "liltoon_MCR.Indent",
+    "references": [
+        "lilMCR.Indent.Runtime",
+        "com.anatawa12.avatar-optimizer.api.editor",
+        "nadena.dev.ndmf.runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "LILMCR_AAO_API",
+        "LILMCR_NDMF"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.anatawa12.avatar-optimizer",
+            "expression": "[1.9.0,2.0.0)",
+            "define": "LILMCR_AAO_API"
+        },
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        }
+    ],
+    "noEngineReferences": false
+}

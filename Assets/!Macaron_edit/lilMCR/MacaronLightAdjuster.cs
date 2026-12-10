@@ -155,6 +155,7 @@ namespace liltoon_MCR
             }
             SetMember(parameters,"parameters",list,true); Dirty(parameters);
             AddWorldShadowScaleLayer(controller, avatar, root);
+            ConsolidateRootMenu(avatar);
             return ML.T(" 已加入世界落影選單開關。");
 #else
             return ML.T(" 未安裝 VRChat SDK：僅建立投影，沒有遊戲內開關。");
@@ -417,7 +418,7 @@ namespace liltoon_MCR
                 return;
             }
             Undo.DestroyObjectImmediate(t.gameObject);
-            MacaronContainer.CleanupEmptyRoot(avatar);
+            CleanupRootMenuIfEmpty(avatar);
         }
 
         private static GameObject SelectedAvatar()
@@ -540,6 +541,7 @@ namespace liltoon_MCR
                 if(oldItem != null) Undo.DestroyObjectImmediate(oldItem);
                 Component oldInstaller = go.GetComponent(tInstaller);
                 if(oldInstaller != null) Undo.DestroyObjectImmediate(oldInstaller);
+                CleanupRootMenuIfEmpty(avatar);
                 EditorUtility.SetDirty(go);
                 AssetDatabase.SaveAssets();
                 return added ? Result.Added : Result.Updated;
@@ -596,6 +598,7 @@ namespace liltoon_MCR
                 Dirty(mi);
             }
 
+            ConsolidateRootMenu(avatar);
             EditorUtility.SetDirty(go);
             AssetDatabase.SaveAssets();
             return added ? Result.Added : Result.Updated;
@@ -603,6 +606,476 @@ namespace liltoon_MCR
             return Result.NoModularAvatar;
 #endif
         }
+
+        //------------------------------------------------------------------------------------------
+        // Unified Root Menu & Master Switch (Skin Press shares the single lilMCR Master Switch)
+
+        private const string ActiveOnlyControllerName = "MacaronActiveOnly.controller";
+        private const string ActiveParam = "Macaron/Active";
+        private const string ActiveOnlyLayerName = "Macaron Master Active";
+
+        private static bool IsActiveOnlyController(AnimatorController controller)
+        {
+            if(controller == null || controller.layers == null || controller.layers.Length != 1) return false;
+            return controller.layers[0].name == ActiveOnlyLayerName;
+        }
+
+        private static void StripMasterFallbackMerge(Transform masterTf, Type tMerge)
+        {
+            if(masterTf == null || tMerge == null) return;
+            Component m = masterTf.GetComponent(tMerge);
+            if(m == null) return;
+            AnimatorController ctrl = GetMember(m, "animator") as AnimatorController;
+            if(ctrl == null || IsActiveOnlyController(ctrl))
+            {
+                Undo.DestroyObjectImmediate(m);
+            }
+        }
+
+        private static void StripLegacyIndentMenuComponents(GameObject indentObj)
+        {
+            if(!Available || indentObj == null) return;
+            string[] typeNames = { "ModularAvatarMergeAnimator", "ModularAvatarParameters", "ModularAvatarMenuItem", "ModularAvatarMenuInstaller" };
+            foreach(string tn in typeNames)
+            {
+                Type t = MAType(tn);
+                if(t == null) continue;
+                Component c = indentObj.GetComponent(t);
+                if(c != null) Undo.DestroyObjectImmediate(c);
+            }
+        }
+
+        public static void ConsolidateRootMenu(GameObject avatar)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null) return;
+            Transform rootT = MacaronContainer.FindRoot(avatar);
+            if(rootT == null) return;
+
+            Type tInstaller = MAType("ModularAvatarMenuInstaller");
+            Type tItem = MAType("ModularAvatarMenuItem");
+            Type tParams = MAType("ModularAvatarParameters");
+            Type tConfig = MAType("ParameterConfig");
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            if(tInstaller == null || tItem == null) return;
+
+            // With a Light Adjuster the Skin Press ActiveOnly fallback is never kept: either the adjuster drives
+            // Macaron/Active itself, or the user left the master switch out and lilMCR stays on (intended).
+            if(FindAdjuster(avatar) != null)
+            {
+                StripMasterFallbackMerge(rootT.Find(MacaronContainer.MasterSwitchName), tMerge);
+            }
+            bool masterDriven = IsMasterSwitchDriven(avatar);
+            if(!masterDriven) RemoveRootMasterSwitch(rootT, tItem, tParams);
+
+            var eligibleChildren = new List<Transform>();
+            Transform[] candidates =
+            {
+                FindAdjuster(avatar),
+                MacaronContainer.FindWorldShadow(avatar),
+            };
+            foreach(Transform child in candidates)
+            {
+                if(child == null || child.parent != rootT) continue;
+                if(child.GetComponent(tItem) == null) continue;
+                Component childInst = child.GetComponent(tInstaller);
+                if(childInst == null || IsDefaultMenuInstaller(childInst))
+                {
+                    eligibleChildren.Add(child);
+                }
+            }
+            if(eligibleChildren.Count == 0) return;
+
+            GameObject rootGo = rootT.gameObject;
+            Component rootInstaller = GetOrAdd(rootGo, tInstaller);
+            Dirty(rootInstaller);
+            Component rootItem = GetOrAdd(rootGo, tItem);
+            Undo.RecordObject(rootItem, "lilMCR Unified Root Menu");
+            SetSubMenu(rootItem, "lilMCR", LoadMenuIcon("MCR_Icon_LightRoot"));
+            Dirty(rootItem);
+
+            if(masterDriven) EnsureRootMasterSwitch(rootT, tItem, tParams, tConfig);
+
+            foreach(Transform child in eligibleChildren)
+            {
+                Component childInst = child.GetComponent(tInstaller);
+                if(childInst != null && IsDefaultMenuInstaller(childInst))
+                {
+                    Undo.DestroyObjectImmediate(childInst);
+                }
+                if(child.name == MacaronContainer.LightAdjusterName)
+                {
+                    StripDuplicateActiveItemFromAdjuster(child, tItem);
+                }
+            }
+            EditorUtility.SetDirty(rootGo);
+#endif
+        }
+
+        public static void CleanupRootMenuIfEmpty(GameObject avatar)
+        {
+#if VRC_SDK_VRCSDK3
+            if(avatar == null) return;
+            Transform rootT = MacaronContainer.FindRoot(avatar);
+            if(rootT == null) return;
+
+            Type tInstaller = Available ? MAType("ModularAvatarMenuInstaller") : null;
+            Type tItem = Available ? MAType("ModularAvatarMenuItem") : null;
+            Type tMerge = Available ? MAType("ModularAvatarMergeAnimator") : null;
+
+            bool hasAdjuster = FindAdjuster(avatar) != null;
+            Transform indentTf = MacaronContainer.FindIndent(avatar);
+            bool hasIndentHolder = indentTf != null && indentTf.gameObject != null;
+
+            Transform master = rootT.Find(MacaronContainer.MasterSwitchName);
+            if(hasAdjuster || !hasIndentHolder)
+            {
+                StripMasterFallbackMerge(master, tMerge);
+            }
+            if(master != null && Available && !IsMasterSwitchDriven(avatar))
+            {
+                RemoveRootMasterSwitch(rootT, tItem, MAType("ModularAvatarParameters"));
+                master = rootT.Find(MacaronContainer.MasterSwitchName);
+            }
+
+            bool hasAnyMenuChild = false;
+            for(int i = 0; i < rootT.childCount; i++)
+            {
+                Transform c = rootT.GetChild(i);
+                if(c == null || c.name == MacaronContainer.MasterSwitchName) continue;
+                if(tItem != null && c.GetComponent(tItem) != null)
+                {
+                    hasAnyMenuChild = true;
+                    break;
+                }
+            }
+            bool keepMasterForIndent = master != null && tMerge != null && master.GetComponent(tMerge) != null && hasIndentHolder;
+
+            if(!hasAnyMenuChild && !keepMasterForIndent && MacaronContainer.CanRestructure(rootT.gameObject))
+            {
+                if(master != null && MacaronContainer.CanRestructure(master.gameObject))
+                {
+                    Undo.DestroyObjectImmediate(master.gameObject);
+                }
+                if(tInstaller != null)
+                {
+                    Component inst = rootT.GetComponent(tInstaller);
+                    if(inst != null && IsDefaultMenuInstaller(inst)) Undo.DestroyObjectImmediate(inst);
+                }
+                if(tItem != null)
+                {
+                    Component item = rootT.GetComponent(tItem);
+                    if(item != null) Undo.DestroyObjectImmediate(item);
+                }
+            }
+#endif
+            MacaronContainer.CleanupEmptyRoot(avatar);
+        }
+
+        public static string InstallIndentMenu(GameObject avatar, GameObject indentObj, string folder)
+        {
+#if VRC_SDK_VRCSDK3
+            if(avatar == null || indentObj == null) return "";
+            StripLegacyIndentMenuComponents(indentObj);
+            if(!Available) return ML.T(" 未安裝 Modular Avatar：僅建立元件，沒有遊戲內開關。");
+            if(string.IsNullOrEmpty(folder)) folder = MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(avatar.name);
+
+            Transform rootT = MacaronContainer.EnsureRoot(avatar);
+            if(FindAdjuster(avatar) != null)
+            {
+                // The Light Adjuster owns the master switch. Built without it, no switch is added for Skin Press.
+                ConsolidateRootMenu(avatar);
+                EditorUtility.SetDirty(indentObj);
+                return AdjusterDrivesActive(avatar)
+                    ? ML.T(" 已併入 lilMCR 總開關（不額外新增獨立開關）。")
+                    : ML.T(" 光照調節器未包含總開關：Skin Press 維持常開。");
+            }
+
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            Type tParams = MAType("ModularAvatarParameters");
+            Type tItem = MAType("ModularAvatarMenuItem");
+            Type tInstaller = MAType("ModularAvatarMenuInstaller");
+            Type tConfig = MAType("ParameterConfig");
+            if(tMerge == null || tParams == null || tItem == null || tInstaller == null || tConfig == null)
+                return ML.T(" 未安裝 Modular Avatar：僅建立元件，沒有遊戲內開關。");
+
+            GameObject rootGo = rootT.gameObject;
+            Dirty(GetOrAdd(rootGo, tInstaller));
+            Component rootItem = GetOrAdd(rootGo, tItem);
+            Undo.RecordObject(rootItem, "lilMCR Unified Root Menu");
+            SetSubMenu(rootItem, "lilMCR", LoadMenuIcon("MCR_Icon_LightRoot"));
+            Dirty(rootItem);
+
+            EnsureRootMasterSwitch(rootT, tItem, tParams, tConfig);
+            GameObject masterGo = rootT.Find(MacaronContainer.MasterSwitchName).gameObject;
+
+            MacaronCore.EnsureFolder(folder);
+            Component oldMerge = masterGo.GetComponent(tMerge);
+            AnimatorController reuse = oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null;
+            string reusePath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : "";
+            if(string.IsNullOrEmpty(reusePath) || !System.IO.Path.GetFileName(reusePath).StartsWith("MacaronActiveOnly", StringComparison.Ordinal)) reuse = null;
+            if(reuse != null && !IsActiveOnlyController(reuse)) reuse = null;
+            if(reuse != null && MacaronCore.IsAssetReferencedOutsideAvatar(reusePath, avatar)) reuse = null;
+
+            string controllerPath = reuse != null ? reusePath : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ActiveOnlyControllerName);
+            AnimatorController controller = BuildMasterActiveController(avatar.transform, TargetRenderers(avatar), controllerPath, reuse);
+            MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
+
+            Component merge = GetOrAdd(masterGo, tMerge);
+            Undo.RecordObject(merge, "lilMCR Master Switch");
+            SetMember(merge, "animator", controller, true);
+            SetMember(merge, "layerType", VRCAvatarDescriptor.AnimLayerType.FX, true);
+            SetEnum(merge, "pathMode", "Absolute", true);
+            SetMember(merge, "matchAvatarWriteDefaults", true, false);
+            SetMember(merge, "deleteAttachedAnimator", true, false);
+            Dirty(merge);
+
+            EditorUtility.SetDirty(masterGo);
+            EditorUtility.SetDirty(indentObj);
+            AssetDatabase.SaveAssets();
+            return ML.T(" 已併入 lilMCR 總開關（不額外新增獨立開關）。");
+#else
+            return ML.T(" 未安裝 VRChat SDK：僅建立元件，沒有遊戲內開關。");
+#endif
+        }
+
+        public static void RemoveIndentMenu(GameObject avatar, GameObject indentObj)
+        {
+#if VRC_SDK_VRCSDK3
+            StripLegacyIndentMenuComponents(indentObj);
+            if(avatar != null && FindAdjuster(avatar) == null)
+            {
+                Transform rootT = MacaronContainer.FindRoot(avatar);
+                if(rootT != null)
+                {
+                    StripMasterFallbackMerge(rootT.Find(MacaronContainer.MasterSwitchName), MAType("ModularAvatarMergeAnimator"));
+                }
+            }
+            CleanupRootMenuIfEmpty(avatar);
+#endif
+        }
+
+#if VRC_SDK_VRCSDK3
+        private static bool IsDefaultMenuInstaller(Component installer)
+        {
+            if(installer == null) return false;
+            object enabledObj = GetMember(installer, "enabled");
+            if(enabledObj is bool en && !en) return false;
+            if(GetMember(installer, "menuToAppend") != null) return false;
+            if(GetMember(installer, "installTargetMenu") != null) return false;
+            return true;
+        }
+
+        private static object MakeBoolParamConfig(Type tConfig, string name, float defaultVal)
+        {
+            object cfg = Activator.CreateInstance(tConfig);
+            SetField(cfg, "nameOrPrefix", name, true);
+            SetField(cfg, "remapTo", "", false);
+            SetEnumField(cfg, "syncType", "Bool", true);
+            SetField(cfg, "defaultValue", defaultVal, true);
+            SetField(cfg, "hasExplicitDefaultValue", true, false);
+            SetField(cfg, "saved", true, false);
+            SetField(cfg, "localOnly", false, false);
+            SetField(cfg, "isPrefix", false, false);
+            SetField(cfg, "internalParameter", false, false);
+            return cfg;
+        }
+
+        private static void SetToggleMenuItem(Component mi, string label, string paramName, Texture2D icon)
+        {
+            SetMember(mi, "Control", new VRCExpressionsMenu.Control
+            {
+                name = label,
+                icon = icon,
+                type = VRCExpressionsMenu.Control.ControlType.Toggle,
+                parameter = new VRCExpressionsMenu.Control.Parameter { name = paramName },
+                subParameters = new VRCExpressionsMenu.Control.Parameter[0],
+                labels = new VRCExpressionsMenu.Control.Label[0],
+                value = 1f,
+            }, true);
+            SetMember(mi, "label", label, false);
+            SetMember(mi, "isSynced", true, false);
+            SetMember(mi, "isSaved", true, false);
+        }
+
+        private static void EnsureRootMasterSwitch(Transform rootT, Type tItem, Type tParams, Type tConfig)
+        {
+            Transform existing = rootT.Find(MacaronContainer.MasterSwitchName);
+            GameObject msGo;
+            if(existing == null)
+            {
+                msGo = new GameObject(MacaronContainer.MasterSwitchName);
+                Undo.RegisterCreatedObjectUndo(msGo, "lilMCR Master Switch");
+                Undo.SetTransformParent(msGo.transform, rootT, false, "lilMCR Master Switch");
+            }
+            else
+            {
+                msGo = existing.gameObject;
+            }
+            msGo.transform.SetSiblingIndex(0);
+
+            Component mi = GetOrAdd(msGo, tItem);
+            Undo.RecordObject(mi, "lilMCR Master Switch");
+            SetToggleMenuItem(mi, ML.T("lilMCR 總開關"), ActiveParam, LoadMenuIcon("MCR_Icon_MasterSwitch"));
+            Dirty(mi);
+
+            if(tParams != null && tConfig != null)
+            {
+                Component parameters = GetOrAdd(msGo, tParams);
+                Undo.RecordObject(parameters, "lilMCR Master Switch");
+                IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tConfig));
+                list.Add(MakeBoolParamConfig(tConfig, ActiveParam, 1f));
+                SetMember(parameters, "parameters", list, true);
+                Dirty(parameters);
+            }
+            EditorUtility.SetDirty(msGo);
+        }
+
+        // lilMCR_MasterSwitch is kept only while something really drives Macaron/Active. Decided from the generated
+        // controllers, never from the Light Adjuster item selection (EditorPrefs are per machine): the Light Adjuster's
+        // controller has the parameter, or Skin Press's ActiveOnly fallback is merged on the switch.
+        internal static bool AdjusterDrivesActive(GameObject avatar)
+        {
+            Transform adj = FindAdjuster(avatar);
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            if(adj == null || tMerge == null) return false;
+            Component merge = adj.GetComponent(tMerge);
+            AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
+            if(ctrl == null) return false;
+            foreach(AnimatorControllerParameter p in ctrl.parameters)
+                if(p != null && p.name == ActiveParam) return true;
+            return false;
+        }
+
+        private static bool HasActiveOnlyFallback(Transform masterTf)
+        {
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            if(masterTf == null || tMerge == null) return false;
+            Component merge = masterTf.GetComponent(tMerge);
+            return merge != null && IsActiveOnlyController(GetMember(merge, "animator") as AnimatorController);
+        }
+
+        internal static bool IsMasterSwitchDriven(GameObject avatar)
+        {
+            if(avatar == null) return false;
+            if(AdjusterDrivesActive(avatar)) return true;
+            Transform rootT = MacaronContainer.FindRoot(avatar);
+            return rootT != null && HasActiveOnlyFallback(rootT.Find(MacaronContainer.MasterSwitchName));
+        }
+
+        private static void RemoveRootMasterSwitch(Transform rootT, Type tItem, Type tParams)
+        {
+            Transform master = rootT != null ? rootT.Find(MacaronContainer.MasterSwitchName) : null;
+            if(master == null) return;
+            if(MacaronContainer.CanRestructure(master.gameObject))
+            {
+                Undo.DestroyObjectImmediate(master.gameObject);
+                return;
+            }
+            // Inside a Prefab: the object stays, but it no longer shows a toggle that drives nothing.
+            Component mi = tItem != null ? master.GetComponent(tItem) : null;
+            if(mi != null) Undo.DestroyObjectImmediate(mi);
+            Component ps = tParams != null ? master.GetComponent(tParams) : null;
+            if(ps != null) Undo.DestroyObjectImmediate(ps);
+        }
+
+        private static void StripDuplicateActiveItemFromAdjuster(Transform adj, Type tItem)
+        {
+            for(int i = adj.childCount - 1; i >= 0; i--)
+            {
+                Transform c = adj.GetChild(i);
+                if(c == null) continue;
+                Component item = c.GetComponent(tItem);
+                if(item == null) continue;
+                VRCExpressionsMenu.Control ctrl = GetMember(item, "Control") as VRCExpressionsMenu.Control;
+                if(ctrl != null && ctrl.parameter != null && ctrl.parameter.name == ActiveParam)
+                {
+                    Undo.DestroyObjectImmediate(c.gameObject);
+                }
+            }
+            // If adjuster had ONLY the master switch item, remove its now-empty submenu item (keep MergeAnimator FX layer).
+            bool hasRemainingMenu = false;
+            for(int i = 0; i < adj.childCount; i++)
+            {
+                Transform c = adj.GetChild(i);
+                if(c != null && c.GetComponent(tItem) != null) { hasRemainingMenu = true; break; }
+            }
+            if(!hasRemainingMenu)
+            {
+                Component adjItem = adj.GetComponent(tItem);
+                if(adjItem != null) Undo.DestroyObjectImmediate(adjItem);
+            }
+        }
+
+        private static AnimatorController BuildMasterActiveController(Transform avatarRoot, List<Renderer> renderers, string path, AnimatorController reuse)
+        {
+            AnimatorController controller = reuse;
+            if(controller != null)
+            {
+                foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if(o != null && o != controller) UnityEngine.Object.DestroyImmediate(o, true);
+                controller.layers = new AnimatorControllerLayer[0];
+                controller.parameters = new AnimatorControllerParameter[0];
+            }
+            else
+            {
+                controller = AnimatorController.CreateAnimatorControllerAtPath(path);
+            }
+
+            controller.parameters = new[]
+            {
+                new AnimatorControllerParameter { name = ActiveParam, type = AnimatorControllerParameterType.Bool, defaultBool = true },
+            };
+
+            if(controller.layers.Length == 0) controller.AddLayer(ActiveOnlyLayerName);
+            else
+            {
+                AnimatorControllerLayer[] ls0 = controller.layers;
+                ls0[0].name = ActiveOnlyLayerName;
+                controller.layers = ls0;
+            }
+            AnimatorControllerLayer[] ls = controller.layers;
+            ls[0].defaultWeight = 1f;
+            AnimatorStateMachine sm = ls[0].stateMachine;
+
+            AnimatorState[] states = new AnimatorState[2];
+            for(int i = 0; i < 2; i++)
+            {
+                AnimationClip clip = new AnimationClip { name = ActiveOnlyLayerName + (i == 0 ? " Off" : " On") };
+                AnimationCurve curve = AnimationCurve.Constant(0f, 1f / 60f, i);
+                if(renderers != null)
+                {
+                    foreach(Renderer r in renderers)
+                    {
+                        if(r == null) continue;
+                        string rPath = AnimationUtility.CalculateTransformPath(r.transform, avatarRoot);
+                        clip.SetCurve(rPath, r.GetType(), "material._MCR_AdjActive", curve);
+                    }
+                }
+                AssetDatabase.AddObjectToAsset(clip, controller);
+                states[i] = sm.AddState(i == 0 ? "Off" : "On");
+                states[i].motion = clip;
+                states[i].writeDefaultValues = false;
+            }
+
+            AnimatorState off = states[0];
+            AnimatorState on = states[1];
+            sm.defaultState = on;
+
+            AnimatorStateTransition toOn = off.AddTransition(on);
+            toOn.hasExitTime = false; toOn.duration = 0f;
+            toOn.AddCondition(AnimatorConditionMode.If, 0f, ActiveParam);
+
+            AnimatorStateTransition toOffActive = on.AddTransition(off);
+            toOffActive.hasExitTime = false; toOffActive.duration = 0f;
+            toOffActive.AddCondition(AnimatorConditionMode.IfNot, 0f, ActiveParam);
+
+            controller.layers = ls;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            return controller;
+        }
+#endif
 
 #if VRC_SDK_VRCSDK3
         internal static Component GetOrAdd(GameObject go, Type t)
