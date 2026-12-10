@@ -100,11 +100,13 @@ namespace liltoon_MCR.MeshEditor
                 for (int i = 0; i < bsCount; i++) lastBlendSig[i] = smr.GetBlendShapeWeight(i);
 
                 if (bakeTempMesh == null) bakeTempMesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-                smr.BakeMesh(bakeTempMesh, true);
+                // useScale=false bakes skinned positions with the renderer's lossyScale already applied,
+                // so only rotation & translation remain. (useScale=true divides that scale back out and
+                // put the overlay at the scale-1 position whenever the avatar or renderer was scaled.)
+                smr.BakeMesh(bakeTempMesh, false);
                 Vector3[] baked = bakeTempMesh.vertices;
                 if (worldVerts == null || worldVerts.Length != baked.Length) worldVerts = new Vector3[baked.Length];
 
-                // BakeMesh(true) already applies lossyScale; only rotation & translation remain.
                 Matrix4x4 tr = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
                 for (int i = 0; i < baked.Length; i++) worldVerts[i] = tr.MultiplyPoint3x4(baked[i]);
             }
@@ -218,6 +220,11 @@ namespace liltoon_MCR.MeshEditor
             bool anyHover = hoveredGroup != null && hoveredGroup.Count > 0;
             if (!anySelected && !anyHover) return;
 
+            // Pull the overlay slightly toward the camera so it doesn't z-fight with the mesh it lies on.
+            overlayCamPos = cam.transform.position;
+            overlayPullBase = cam.orthographic ? 0f : 0.003f;
+            overlayPullOrtho = cam.orthographic ? Mathf.Max(cam.farClipPlane - cam.nearClipPlane, 0.01f) * 0.00002f : 0f;
+
             mat.SetPass(0);
             GL.PushMatrix();
             GL.LoadProjectionMatrix(cam.projectionMatrix);
@@ -269,11 +276,26 @@ namespace liltoon_MCR.MeshEditor
             GL.PopMatrix();
         }
 
+        private Vector3 overlayCamPos;
+        private float overlayPullBase;
+        private float overlayPullOrtho;
+
+        private Vector3 Pull(Vector3 p)
+        {
+            Vector3 d = overlayCamPos - p;
+            float dist = d.magnitude;
+            if (dist < 1e-6f) return p;
+            // Perspective: offset grows with distance (depth precision drops with distance); ortho: fixed offset.
+            // A small floor keeps close-up views (where the CPU bake and GPU skinning differ slightly) from z-fighting.
+            float pull = overlayPullBase > 0f ? Mathf.Min(Mathf.Max(dist * overlayPullBase, 0.0005f), dist * 0.5f) : overlayPullOrtho;
+            return p + d * (pull / dist);
+        }
+
         private void EmitWorldTri(int t)
         {
-            Vector3 v0 = worldVerts[slotIndices[t * 3]];
-            Vector3 v1 = worldVerts[slotIndices[t * 3 + 1]];
-            Vector3 v2 = worldVerts[slotIndices[t * 3 + 2]];
+            Vector3 v0 = Pull(worldVerts[slotIndices[t * 3]]);
+            Vector3 v1 = Pull(worldVerts[slotIndices[t * 3 + 1]]);
+            Vector3 v2 = Pull(worldVerts[slotIndices[t * 3 + 2]]);
             GL.Vertex(v0);
             GL.Vertex(v1);
             GL.Vertex(v2);
@@ -281,9 +303,9 @@ namespace liltoon_MCR.MeshEditor
 
         private void EmitWorldTriWire(int t)
         {
-            Vector3 v0 = worldVerts[slotIndices[t * 3]];
-            Vector3 v1 = worldVerts[slotIndices[t * 3 + 1]];
-            Vector3 v2 = worldVerts[slotIndices[t * 3 + 2]];
+            Vector3 v0 = Pull(worldVerts[slotIndices[t * 3]]);
+            Vector3 v1 = Pull(worldVerts[slotIndices[t * 3 + 1]]);
+            Vector3 v2 = Pull(worldVerts[slotIndices[t * 3 + 2]]);
             GL.Vertex(v0); GL.Vertex(v1);
             GL.Vertex(v1); GL.Vertex(v2);
             GL.Vertex(v2); GL.Vertex(v0);
@@ -329,6 +351,9 @@ namespace liltoon_MCR.MeshEditor
                     overlayMat.SetInt("_Cull", (int)CullMode.Off);
                     overlayMat.SetInt("_ZWrite", 0);
                     overlayMat.SetInt("_ZTest", (int)CompareFunction.LessEqual);
+                    // Depth offset toward the camera (slope-scaled + units). Measured in a 4x MSAA HDR Scene View:
+                    // -10 covers the whole selection without z-fighting while a tight thigh strap still hides it.
+                    overlayMat.SetFloat("_ZBias", -10f);
                 }
             }
             return overlayMat;
