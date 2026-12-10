@@ -354,7 +354,7 @@ namespace liltoon_MCR
             new[] { "高品質", "High", "高品質", "고품질" },
             new[] { "最輕量", "Lightest", "最軽量", "최경량" },
             new[] { "預估成本：角色像素 +40～70%（對比 lilMCR 全關）。", "Estimated cost: +40-70% on the avatar's pixels (vs. lilMCR all off).", "推定コスト：アバターのピクセル +40-70%（lilMCR 全オフ比）。", "예상 비용: 아바타 픽셀 +40-70% (lilMCR 전부 끔 대비)." },
-            new[] { "預估成本：角色像素 +60～100%（對比 lilMCR 全關）。", "Estimated cost: +60-100% on the avatar's pixels (vs. lilMCR all off).", "推定コスト：アバターのピクセル +60-100%（lilMCR 全オフ比）。", "예상 비용: 아바타 픽셀 +60-100% (lilMCR 전부 끔 대비)." },
+            new[] { "預估成本：角色像素 +50～90%（對比 lilMCR 全關）。", "Estimated cost: +50-90% on the avatar's pixels (vs. lilMCR all off).", "推定コスト：アバターのピクセル +50-90%（lilMCR 全オフ比）。", "예상 비용: 아바타 픽셀 +50-90% (lilMCR 전부 끔 대비)." },
             new[] { "預估成本：角色像素 +80～140%（對比 lilMCR 全關）。", "Estimated cost: +80-140% on the avatar's pixels (vs. lilMCR all off).", "推定コスト：アバターのピクセル +80-140%（lilMCR 全オフ比）。", "예상 비용: 아바타 픽셀 +80-140% (lilMCR 전부 끔 대비)." },
             new[] { "預估成本：角色像素 +110～190%（對比 lilMCR 全關）。", "Estimated cost: +110-190% on the avatar's pixels (vs. lilMCR all off).", "推定コスト：アバターのピクセル +110-190%（lilMCR 全オフ比）。", "예상 비용: 아바타 픽셀 +110-190% (lilMCR 전부 끔 대비)." },
             new[] { "Overkill", "Overkill", "Overkill", "Overkill" },

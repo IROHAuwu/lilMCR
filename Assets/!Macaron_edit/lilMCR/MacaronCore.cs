@@ -1560,7 +1560,7 @@ namespace liltoon_MCR
         public static readonly string[] TierTooltips =
         {
             "預估成本：角色像素 +40～70%（對比 lilMCR 全關）。",
-            "預估成本：角色像素 +60～100%（對比 lilMCR 全關）。",
+            "預估成本：角色像素 +50～90%（對比 lilMCR 全關）。",
             "預估成本：角色像素 +110～190%（對比 lilMCR 全關）。",
             "預估成本：角色像素 +80～140%（對比 lilMCR 全關）。",
             "預估成本：角色像素 +280～500%（對比 lilMCR 全關），PCSS 陰影貼圖另佔約 256 MB 顯示記憶體。",
@@ -1727,11 +1727,22 @@ namespace liltoon_MCR
             T("_lilMCRPCSS_MinBlur", 2f, 0f, 0f, 0f),
         };
 
-        // Light: the Standard values with GTAO at Light quality and a Low contact shadow.
-        private static readonly KeyValuePair<string, Vector4>[] TierLight_ = WithOverrides(StandardOverrides, new[]
+        // Light: the Lightest SSAO at Standard quality, a Low contact shadow and PCSS minimum blur 2.
+        private static readonly KeyValuePair<string, Vector4>[] TierLight_ = WithOverrides(new[]
         {
-            T("_MCR_OccQuality", 0f, 0f, 0f, 0f),
+            T("_MCR_OccMethod", 0f, 0f, 0f, 0f),
+            T("_MCR_OccQuality", 1f, 0f, 0f, 0f),
+            T("_MCR_OccAmount", 1f, 0f, 0f, 0f),
+            T("_MCR_OccNoise", 0.2f, 0f, 0f, 0f),
+            T("_MCR_OccAlbedoTint", 0.5f, 0f, 0f, 0f),
+            T("_MCR_OccTintNear", 0.5943396f, 0.5943396f, 0.5943396f, 1f),
+            T("_MCR_SSAOReach", 2.5f, 0f, 0f, 0f),
+            T("_MCR_SSAODepthReach", 0.016f, 0f, 0f, 0f),
+            T("_MCR_SSAOBias", 0f, 0f, 0f, 0f),
+            T("_MCR_SSAOSpread", 0.6f, 0f, 0f, 0f),
+            T("_MCR_SSAOEdgeReject", 0f, 0f, 0f, 0f),
             T("_MCR_ShadowQuality", 0f, 0f, 0f, 0f),
+            T("_lilMCRPCSS_MinBlur", 2f, 0f, 0f, 0f),
         });
 
         private static readonly KeyValuePair<string, Vector4>[] TierStandard_ = WithOverrides(StandardOverrides);
