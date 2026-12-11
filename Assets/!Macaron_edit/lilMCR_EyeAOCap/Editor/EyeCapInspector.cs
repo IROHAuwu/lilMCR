@@ -163,6 +163,20 @@ namespace lilMCR.EyeAOCap
             serializedObject.ApplyModifiedProperties();
 
             GUILayout.Space(6);
+            if (c.sourceRenderer != null)
+            {
+                var root = FindAvatarRoot(c.gameObject);
+                // The build applies the first one in hierarchy order (enabled or not is checked there, not here).
+                foreach (var other in root.GetComponentsInChildren<MacaronEyeAOCap>(true))
+                {
+                    if (other == c) break;
+                    if (other.sourceRenderer == c.sourceRenderer && other.enabled && other.gameObject.activeInHierarchy)
+                    {
+                        EditorGUILayout.HelpBox(EyeCapText.F("{0} 已經有另一個 Eye AO Guard，這個不會套用。", c.sourceRenderer.name), MessageType.Warning);
+                        break;
+                    }
+                }
+            }
             DrawPreviewToggle();
             var a = GetAnalysis(c);
             DrawAnalysis(c, a);

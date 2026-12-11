@@ -67,11 +67,22 @@ namespace lilMCR.EdgeFade
             return mats != null && t.slot >= 0 && t.slot < mats.Length ? mats[t.slot] : null;
         }
 
+        static bool IsEdgeFadeMask(string path)
+        {
+            // <folder>/EdgeFade/<name>_EdgeFade[_2]_Mask.png
+            return path.EndsWith("_Mask.png") && path.Contains("/EdgeFade/") && System.IO.Path.GetFileName(path).Contains("_EdgeFade");
+        }
+
         static void BuildTarget(EdgeFadeSettings c, EdgeFadeTarget t, Mesh mesh, Material[] mats, EdgeFadeResult r)
         {
             if (mesh == null) return;
             var mat = SourceMaterial(t, mats);
             if (mat == null) return;
+            // A copy of an applied material (made by an avatar conversion, or duplicated by hand) no longer knows its
+            // original: fading it again stacks a second fade on the first.
+            var oldMask = mat.HasProperty("_AlphaMask") ? mat.GetTexture("_AlphaMask") : null;
+            if (oldMask != null && EdgeFadeApply.ReadInfo(mat) == null && IsEdgeFadeMask(AssetDatabase.GetAssetPath(oldMask)))
+                r.warnings.Add(EFText.F("{0}：這個材質已經含有邊緣淡出的遮罩（可能是轉換或複製出來的），再套用會疊加兩次淡出。請改從原本的材質套用。", mat.name));
             int sub = Mathf.Min(t.slot, mesh.subMeshCount - 1);
             var tris = mesh.GetTriangles(sub);
             if (tris.Length / 3 != t.triangleCount)

@@ -221,6 +221,7 @@ namespace lilMCR.EdgeFade
                 previewRenderer.reflectionProbeUsage = targetRenderer.reflectionProbeUsage;
                 previewRenderer.probeAnchor = targetRenderer.probeAnchor;
                 hiddenRenderer = targetRenderer;
+                PauseNdmfPreview(true);
             }
             var mats = targetRenderer.sharedMaterials;
             if (slot < mats.Length) mats[slot] = m;
@@ -245,8 +246,48 @@ namespace lilMCR.EdgeFade
                 }
         }
 
+        // NDMF draws its own copy of a renderer that any NDMF preview (Sheer Hair, Skin Press, Color Changer ...) touches
+        // and hides everything else drawn in its place, so this preview would not show. NDMF previews are paused while
+        // it is on and turned back on afterwards (also after a script reload, through the session flag).
+        const string NdmfPausedKey = "lilMCR.EdgeFade.NdmfPaused";
+
+        static System.Reflection.PropertyInfo NdmfSwitch()
+        {
+            var t = Type.GetType("nadena.dev.ndmf.preview.NDMFPreview, nadena.dev.ndmf");
+            return t?.GetProperty("EnablePreviewsUI", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        }
+
+        static void PauseNdmfPreview(bool pause)
+        {
+            var p = NdmfSwitch();
+            if (p == null || p.PropertyType != typeof(bool)) return;
+            try
+            {
+                if (pause)
+                {
+                    if (!(bool)p.GetValue(null)) return;
+                    p.SetValue(null, false);
+                    SessionState.SetBool(NdmfPausedKey, true);
+                }
+                else if (SessionState.GetBool(NdmfPausedKey, false))
+                {
+                    SessionState.EraseBool(NdmfPausedKey);
+                    p.SetValue(null, true);
+                }
+            }
+            catch (Exception e) { Debug.LogWarning("[lilMCR Edge Fade] " + e.Message); }
+        }
+
+        [InitializeOnLoadMethod]
+        static void RestoreNdmfAfterReload()
+        {
+            // A preview that was on across a script reload ended without its window: give NDMF its previews back.
+            EditorApplication.delayCall += () => { if (!HasOpenInstances<EdgeFadeWindow>()) PauseNdmfPreview(false); };
+        }
+
         void EndScenePreview()
         {
+            PauseNdmfPreview(false);
             if (hiddenRenderer != null) hiddenRenderer.forceRenderingOff = false;
             hiddenRenderer = null;
             if (previewObject != null) DestroyImmediate(previewObject);
@@ -378,6 +419,7 @@ namespace lilMCR.EdgeFade
             GUILayout.Space(4);
             bool newScene = EditorGUILayout.ToggleLeft(EFText.T("在 Scene 中預覽"), scenePreview);
             if (newScene != scenePreview) { scenePreview = newScene; if (!scenePreview) EndScenePreview(); else RequestPreview(); }
+            if (scenePreview) EditorGUILayout.LabelField(EFText.T("Scene 預覽期間會暫停 NDMF 預覽，關閉預覽或視窗後自動恢復。"), EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUI.DisabledScope(selected.Count == 0))
             using (new EditorGUILayout.HorizontalScope())
             {

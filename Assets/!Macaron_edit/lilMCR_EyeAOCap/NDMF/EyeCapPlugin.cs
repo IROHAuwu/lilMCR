@@ -37,11 +37,16 @@ namespace lilMCR.EyeAOCap
         static void Apply(BuildContext ctx)
         {
             var avatar = ctx.AvatarRootObject;
+            var done = new HashSet<SkinnedMeshRenderer>();      // one lid per face: a second component on it is skipped
             foreach (var c in avatar.GetComponentsInChildren<MacaronEyeAOCap>(true))
             {
                 try
                 {
-                    if (c.enabled && c.gameObject.activeInHierarchy && c.sourceRenderer != null) Process(ctx, c);
+                    if (c.enabled && c.gameObject.activeInHierarchy && c.sourceRenderer != null)
+                    {
+                        if (done.Add(c.sourceRenderer)) Process(ctx, c);
+                        else Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.F("{0} 已經有另一個 Eye AO Guard，這個不會套用。", c.sourceRenderer.name), c);
+                    }
                 }
                 catch (Exception e) { Debug.LogError("[lilMCR Eye AO Guard] " + e, c); }
                 var go = c.gameObject;
