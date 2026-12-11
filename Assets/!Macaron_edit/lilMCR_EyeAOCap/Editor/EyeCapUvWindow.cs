@@ -38,7 +38,11 @@ namespace lilMCR.EyeAOCap
             w.Show();
         }
 
-        void OnEnable() { Undo.undoRedoPerformed += OnUndo; }
+        void OnEnable()
+        {
+            titleContent = new GUIContent(EyeCapText.T("眼洞的 UV 選取"));    // also after a script reload
+            Undo.undoRedoPerformed += OnUndo;
+        }
         void OnDisable() { Undo.undoRedoPerformed -= OnUndo; }
         void OnUndo() { Repaint(); SceneView.RepaintAll(); }
 

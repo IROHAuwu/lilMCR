@@ -89,6 +89,7 @@ namespace lilMCR.EyeAOCap
             { "網格線", new[] { "Wire", "ワイヤー", "와이어" } },
             { "停止 Scene 預覽", new[] { "Stop Scene preview", "Scene プレビューを止める", "Scene 미리보기 중지" } },
             { "在 Scene 中預覽蓋子", new[] { "Preview the lid in the Scene", "Scene でフタをプレビュー", "Scene에서 뚜껑 미리보기" } },
+            { "臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。", new[] { "The face has extra material slots and Modular Avatar is not installed, so the lid cannot be added.", "顔に追加のマテリアル枠があり、Modular Avatar も無いため、蓋を追加できません。", "얼굴에 추가 머티리얼 슬롯이 있고 Modular Avatar도 없어서 뚜껑을 추가할 수 없습니다." } },
             { "選擇其他物件時預覽會自動關閉。", new[] { "The preview turns off when another object is selected.", "他のオブジェクトを選択するとプレビューは自動でオフになります。", "다른 오브젝트를 선택하면 미리보기가 자동으로 꺼집니다." } },
             { "預覽預設關閉（計算較重）。上傳時一定會套用。", new[] { "The preview is off by default (it is heavy to compute). The lid is always applied at upload.", "プレビューは初期状態でオフです（計算が重いため）。アップロード時は必ず適用されます。", "미리보기는 기본적으로 꺼져 있습니다 (계산이 무겁기 때문). 업로드 시에는 항상 적용됩니다." } },
             { "還沒有選取眼洞。請按「開啟 UV 選取視窗」，點選皮膚 UV 上的眼洞。", new[] { "No eye opening is picked yet. Press 'Open UV selection window' and click the eye openings on the skin's UV.", "まだ目の穴が選択されていません。「UV 選択ウィンドウを開く」を押して、肌の UV 上の目の穴をクリックしてください。", "아직 눈 구멍을 선택하지 않았습니다. 'UV 선택 창 열기'를 누르고 피부 UV의 눈 구멍을 클릭하세요." } },

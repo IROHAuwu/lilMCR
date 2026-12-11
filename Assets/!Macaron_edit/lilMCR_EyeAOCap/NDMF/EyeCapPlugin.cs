@@ -73,6 +73,17 @@ namespace lilMCR.EyeAOCap
             ctx.AssetSaver.SaveAsset(mat);
 
             bool separate = c.outputMode == MacaronEyeAOCap.OutputMode.SeparateRenderer;
+            // Extra materials past the last sub mesh draw that sub mesh again (lilToon-style extra passes); a lid sub
+            // mesh appended to the face would be drawn by them too, so such a face gets the lid as its own renderer.
+            if (!separate && face.sharedMaterials.Length > face.sharedMesh.subMeshCount)
+            {
+#if LILMCR_MA
+                separate = true;
+#else
+                Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。"), c);
+                return;
+#endif
+            }
 #if !LILMCR_MA
             if (separate) Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("沒有 Modular Avatar，無法同步表情，改用臉部子網格輸出。"), c);
             separate = false;

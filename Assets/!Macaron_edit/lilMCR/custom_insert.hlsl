@@ -662,6 +662,27 @@ MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di)
     s.depth = max(LIL_TO_LINEARDEPTH(fd.positionCS.z, s.centerCS), MCR_EPS);
     s.viewDepth = max(fd.positionCS.w, MCR_TINY);   // SV_Position.w = view depth
     float3 centerRay = MCR_ViewRay(s.centerCS, di);
+
+    // Depth-only covers (the eye lid of Eye AO Guard) sit in the depth texture in front of a surface that is still
+    // drawn: the eye white behind them. Measured from its own depth that surface is buried under the cover and every
+    // sample around it occludes (black eyes, shadowed eye corners). When the depth texture is clearly closer here and
+    // at four texels around (a solid cover, not the silhouette of something in front or dithered transparency), the
+    // occlusion is measured from the cover instead, as the screen-space AO of the world sees it. One depth read; the
+    // four around only where the center is covered.
+    float coverDepth = MCR_ReadDepth(s.centerCS, di);
+    float coverGap = s.depth - coverDepth;
+    float coverTol = 0.0005 + s.depth * 0.003;
+    [branch]
+    // Below the 1 cm + 1% under which the hidden-fragment skip counts a surface as visible, so that skip is unchanged.
+    if(coverGap > coverTol && coverGap < 0.01 + 0.01 * s.depth)
+    {
+        float2 o = float2(2.0, 0.0);
+        float d1 = MCR_ReadDepth(s.centerCS + o.xy, di);
+        float d2 = MCR_ReadDepth(s.centerCS - o.xy, di);
+        float d3 = MCR_ReadDepth(s.centerCS + o.yx, di);
+        float d4 = MCR_ReadDepth(s.centerCS - o.yx, di);
+        if(max(max(d1, d2), max(d3, d4)) < s.depth - coverTol) s.depth = coverDepth;
+    }
     s.positionVS = centerRay * s.depth;
 
     // Interpolated vertex normal, not the normal-mapped one: smooth over polygons. The Lite pass has no origN.

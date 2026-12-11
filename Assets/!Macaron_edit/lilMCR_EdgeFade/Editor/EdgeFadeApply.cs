@@ -110,7 +110,7 @@ namespace lilMCR.EdgeFade
                 }
                 finally { AssetDatabase.StopAssetEditing(); }
 
-                if (o.mask != null) o.material.SetTexture("_AlphaMask", Import(basePath + "_Mask.png", null, true));
+                if (o.mask != null) o.material.SetTexture("_AlphaMask", Import(basePath + "_Mask.png", source.GetTexture("_MainTex"), true));
                 if (o.main != null) o.material.SetTexture("_MainTex", Import(basePath + "_Main.png", source.GetTexture("_MainTex"), false));
                 var mat = SaveMaterial(o.material, basePath + ".mat");
                 var info = new AppliedInfo
@@ -198,7 +198,8 @@ namespace lilMCR.EdgeFade
                 {
                     importer.sRGBTexture = false;
                     importer.alphaSource = TextureImporterAlphaSource.None;
-                    importer.wrapMode = TextureWrapMode.Repeat;
+                    // Same wrap as the main texture it is sampled with (the preview mask clamps when there is none).
+                    importer.wrapMode = like != null ? like.wrapMode : TextureWrapMode.Clamp;
                     importer.filterMode = FilterMode.Bilinear;
                 }
                 else
@@ -209,8 +210,9 @@ namespace lilMCR.EdgeFade
                     importer.alphaIsTransparency = false;
                     if (src != null) { importer.wrapMode = src.wrapMode; importer.filterMode = src.filterMode; importer.anisoLevel = src.anisoLevel; }
                 }
+                // Never smaller than the file: a texture that is not a power of two (1500 px) keeps its size (2048 cap).
                 var size = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                importer.maxTextureSize = size != null ? Mathf.ClosestPowerOfTwo(Mathf.Max(size.width, size.height)) : 2048;
+                importer.maxTextureSize = size != null ? Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.Max(size.width, size.height)), 32, 8192) : 2048;
                 importer.SaveAndReimport();
             }
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);

@@ -216,7 +216,11 @@ namespace lilMCR.EdgeFade
                 copy.SetTexture("_MainTex", tex);
                 output.main = tex;
             }
-            EdgeFadeMaterials.ApplyRenderMode(copy, c, r.warnings);
+            // Most of the slot left unselected = the brows / lines are painted on the skin: the material keeps a queue
+            // that stays in the depth texture, or the whole face would lose SSAO and contact shadows.
+            int picked = (t.triangles != null ? t.triangles.Length : 0) + (t.edgeTriangles != null ? t.edgeTriangles.Length : 0);
+            bool sharesSlot = t.triangleCount > 0 && picked < t.triangleCount * 0.9f;
+            EdgeFadeMaterials.ApplyRenderMode(copy, c, r.warnings, sharesSlot);
             r.outputs.Add(output);
         }
 

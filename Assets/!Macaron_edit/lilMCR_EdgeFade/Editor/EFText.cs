@@ -28,6 +28,7 @@ namespace lilMCR.EdgeFade
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
             { "0 = 保留原色；1 = 完全扣除混入邊緣的底色。", new[] { "0 = keep the original colors; 1 = fully remove the background mixed into the edges.", "0 = 元の色のまま、1 = 縁に混ざった下地色を完全に取り除きます。", "0 = 원래 색 유지, 1 = 가장자리에 섞인 바탕색을 완전히 제거합니다." } },
+            { "{0}：這個材質還包含皮膚等其他部分，Render Queue 改為 {1}，讓皮膚繼續有 SSAO 和接觸影。", new[] { "{0}: this material also holds skin and other parts, so Render Queue is set to {1} to keep SSAO and contact shadows on the skin.", "{0}：このマテリアルには肌など他の部分も含まれるため、肌の SSAO と接触影を保つよう Render Queue を {1} にしました。", "{0}: 이 머티리얼에는 피부 등 다른 부분도 포함되어 있어, 피부의 SSAO와 접촉 그림자를 유지하도록 Render Queue를 {1}(으)로 설정했습니다." } },
             { "2501 以上不會被畫進深度貼圖，世界 AO 不會在薄片邊緣產生光暈。建議：眉毛 2501、眼線 2502、睫毛 2503。", new[] { "2501 and above is not drawn into the depth texture, so world AO makes no halo around the sheet. Suggested: brows 2501, eye lines 2502, lashes 2503.", "2501 以上は深度テクスチャに描かれないため、ワールドの AO が薄いメッシュの縁に光輪を作りません。おすすめ：眉 2501、アイライン 2502、まつ毛 2503。", "2501 이상은 깊이 텍스처에 그려지지 않아 월드 AO가 얇은 메시 가장자리에 후광을 만들지 않습니다. 권장: 눈썹 2501, 아이라인 2502, 속눈썹 2503." } },
             { "Render Queue", new[] { "Render Queue", "Render Queue", "Render Queue" } },
             { "{0}：不是 lilToon 系列的 Shader，只替換了貼圖，請自行改成半透明模式。", new[] { "{0}: not a lilToon-based shader; only the texture was replaced. Switch it to a transparent mode yourself.", "{0}：lilToon 系のシェーダーではないため、テクスチャだけ置き換えました。半透明モードへの切り替えは手動で行ってください。", "{0}: lilToon 계열 셰이더가 아니어서 텍스처만 교체했습니다. 반투명 모드로 직접 바꿔 주세요." } },

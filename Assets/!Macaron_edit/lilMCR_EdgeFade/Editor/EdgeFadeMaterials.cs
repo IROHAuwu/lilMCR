@@ -12,7 +12,9 @@ namespace lilMCR.EdgeFade
     /// </summary>
     internal static class EdgeFadeMaterials
     {
-        public static void ApplyRenderMode(Material m, EdgeFadeSettings c, List<string> warnings)
+        const int SharedSlotQueue = 2460;   // transparent, still in the depth texture (lilToon uses it for semi-transparent faces too)
+
+        public static void ApplyRenderMode(Material m, EdgeFadeSettings c, List<string> warnings, bool sharesSlot = false)
         {
             if (c.renderMode == EdgeFadeSettings.RenderMode.Keep) return;
             bool lil = m.HasProperty("_lilToonVersion");
@@ -70,7 +72,14 @@ namespace lilMCR.EdgeFade
             Set(m, "_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha);
             Set(m, "_ZWrite", 1);
             Set(m, "_ZTest", 4);
-            m.renderQueue = transparent ? Mathf.Clamp(c.renderQueue, 2501, 3999) : 2450;
+            // 2501+ keeps thin brow / lash sheets out of the depth texture (no AO halo around them). A slot that also
+            // holds skin must stay in it (<= 2500), or that skin gets no SSAO / contact shadow and casts none.
+            if (transparent && sharesSlot)
+            {
+                m.renderQueue = SharedSlotQueue;
+                warnings.Add(EFText.F("{0}：這個材質還包含皮膚等其他部分，Render Queue 改為 {1}，讓皮膚繼續有 SSAO 和接觸影。", m.name, SharedSlotQueue));
+            }
+            else m.renderQueue = transparent ? Mathf.Clamp(c.renderQueue, 2501, 3999) : 2450;
             if (MacaronCore.IsMacaronMaterial(m))
             {
                 MacaronCore.SyncShaderKeywords(m);

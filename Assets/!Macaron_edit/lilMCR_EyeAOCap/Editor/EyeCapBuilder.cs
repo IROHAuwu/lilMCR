@@ -302,12 +302,27 @@ namespace lilMCR.EyeAOCap
             int n = mesh.vertexCount;
             idCount = level == 1 ? n * Mathf.Max(1, mesh.subMeshCount) : n;
             var ids = new int[mesh.subMeshCount][];
+            var pos = level == 2 ? mesh.vertices : null;
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
                 if (mesh.GetTopology(s) != MeshTopology.Triangles) { ids[s] = Array.Empty<int>(); continue; }
                 var t = mesh.GetTriangles(s);
                 var c = new int[t.Length];
-                for (int i = 0; i < t.Length; i++) c[i] = level == 0 ? weld[t[i]] : level == 1 ? weld[t[i]] + s * n : t[i];
+                if (level == 2)
+                {
+                    // Per UV island, closed up along its own UV seams (same as UvHoles): a seam cut into the skin
+                    // would otherwise run out of the opening as a slit and the lid would follow it onto the skin.
+                    var island = Components(new[] { t }, n);
+                    var rep = new Dictionary<(int, Vector3), int>();
+                    for (int i = 0; i < t.Length; i++)
+                    {
+                        int v = t[i];
+                        var key = (island[v], pos[v]);
+                        if (!rep.TryGetValue(key, out int r)) rep[key] = r = v;
+                        c[i] = r;
+                    }
+                }
+                else for (int i = 0; i < t.Length; i++) c[i] = level == 0 ? weld[t[i]] : weld[t[i]] + s * n;
                 ids[s] = c;
             }
             return ids;
