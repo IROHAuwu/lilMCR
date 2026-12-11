@@ -349,7 +349,7 @@ namespace lilMCR.EdgeFade
                 (int)c.maskMode, new[] { new GUIContent(EFText.T("自動（建議）")), new GUIContent(EFText.T("相乘")), new GUIContent(EFText.T("取代")) });
             if (c.renderMode == EdgeFadeSettings.RenderMode.Transparent)
             {
-                c.renderQueue = EditorGUILayout.IntSlider(new GUIContent(EFText.T("Render Queue"), EFText.T("2501 以上不會被畫進深度貼圖，世界 AO 不會在薄片邊緣產生光暈。建議：眉毛 2501、眼線 2502、睫毛 2503。")), c.renderQueue, 2501, 3100);
+                c.renderQueue = EditorGUILayout.IntSlider(new GUIContent(EFText.T("Render Queue"), EFText.T("2501 以上不會被畫進深度貼圖，世界 AO 不會在薄片邊緣產生光暈。建議：眉毛 2501、眼線 2502、睫毛 2503。材質還包含皮膚時會自動改用 2460，讓皮膚保有 SSAO 和接觸影。")), c.renderQueue, 2501, 3100);
                 c.cutoff = Slider("Cutoff", EFText.T("透明度低於這個值的像素不畫。太大會切掉淡出的部分，建議 0.001。"), c.cutoff, 0f, 0.5f);
             }
             int[] sizes = { 512, 1024, 2048, 4096 };
