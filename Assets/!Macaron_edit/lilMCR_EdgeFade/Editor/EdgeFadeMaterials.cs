@@ -1,0 +1,115 @@
+using System.Collections.Generic;
+using liltoon_MCR;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace lilMCR.EdgeFade
+{
+    /// <summary>
+    /// Switches a material copy to a mode that shows the fade: lilToon and lilToon custom shaders (lilMCR included) move
+    /// to their Transparent (or Cutout + Alpha to Coverage) variant, the way lilToon's own Inspector sets it up. Other
+    /// shaders keep their shader; a note asks the user to switch them.
+    /// </summary>
+    internal static class EdgeFadeMaterials
+    {
+        public static void ApplyRenderMode(Material m, EdgeFadeSettings c, List<string> warnings)
+        {
+            if (c.renderMode == EdgeFadeSettings.RenderMode.Keep) return;
+            bool lil = m.HasProperty("_lilToonVersion");
+            if (!lil)
+            {
+                warnings.Add(EFText.F("{0}：不是 lilToon 系列的 Shader，只替換了貼圖，請自行改成半透明模式。", m.name));
+                return;
+            }
+            string name = m.shader.name;
+            if (name.Contains("Multi") || name.Contains("Fur") || name.Contains("Gem") || name.Contains("Refraction") || name.Contains("Overlay") || name.Contains("FakeShadow") || name.Contains("OutlineOnly"))
+            {
+                warnings.Add(EFText.F("{0}：這種 Shader 不會自動切換模式，只替換了貼圖。", m.name));
+                return;
+            }
+            bool transparent = c.renderMode == EdgeFadeSettings.RenderMode.Transparent;
+            if (!(transparent && name.Contains("Transparent")))
+            {
+                var shader = Shader.Find(VariantName(name, transparent ? "Transparent" : "Cutout"));
+                if (shader == null)
+                {
+                    warnings.Add(EFText.F("{0}：找不到對應的半透明 Shader，只替換了貼圖。", m.name));
+                    return;
+                }
+                m.shader = shader;
+            }
+            bool outline = m.shader.name.Contains("Outline");
+            if (transparent)
+            {
+                // lilToon's transparent mode still discards below _Cutoff (0.5 when the material came from Opaque),
+                // which would cut the fade off: keep only the faintest pixels out.
+                if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", Mathf.Clamp(c.cutoff, 0f, 1f));
+                Set(m, "_SrcBlend", (int)BlendMode.One);
+                Set(m, "_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                Set(m, "_AlphaToMask", 0);
+                if (outline)
+                {
+                    Set(m, "_OutlineSrcBlend", (int)BlendMode.SrcAlpha);
+                    Set(m, "_OutlineDstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                    Set(m, "_OutlineAlphaToMask", 0);
+                }
+            }
+            else
+            {
+                Set(m, "_SrcBlend", (int)BlendMode.One);
+                Set(m, "_DstBlend", (int)BlendMode.Zero);
+                Set(m, "_AlphaToMask", 1);
+                if (outline)
+                {
+                    Set(m, "_OutlineSrcBlend", (int)BlendMode.One);
+                    Set(m, "_OutlineDstBlend", (int)BlendMode.Zero);
+                    Set(m, "_OutlineAlphaToMask", 1);
+                }
+            }
+            Set(m, "_SrcBlendAlpha", (int)BlendMode.One);
+            Set(m, "_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha);
+            Set(m, "_ZWrite", 1);
+            Set(m, "_ZTest", 4);
+            m.renderQueue = transparent ? Mathf.Clamp(c.renderQueue, 2501, 3999) : 2450;
+            if (MacaronCore.IsMacaronMaterial(m))
+            {
+                MacaronCore.SyncShaderKeywords(m);
+                MacaronCore.SyncCapturePass(m);
+            }
+        }
+
+        static void Set(Material m, string prop, int value)
+        {
+            if (m.HasProperty(prop)) m.SetFloat(prop, value);
+        }
+
+        /// <summary>
+        /// The same lilToon family variant with another render mode: "lilToon" / "Hidden/lilToonOutline" ->
+        /// "Hidden/lilToonTransparentOutline", "Macaron/lilToon" / "Hidden/Macaron/OpaqueOutline" ->
+        /// "Hidden/Macaron/TransparentOutline" (Lite and Tessellation keep their group).
+        /// </summary>
+        internal static string VariantName(string name, string mode)
+        {
+            bool outline = name.Contains("Outline");
+            bool lite = name.Contains("Lite");
+            bool tess = name.Contains("Tessellation");
+            if (name == "lilToon" || name.StartsWith("Hidden/lilToon"))
+                return "Hidden/lilToon" + (lite ? "Lite" : tess ? "Tessellation" : "") + mode + (outline ? "Outline" : "");
+            string root;
+            if (name.StartsWith("Hidden/"))
+            {
+                string rest = name.Substring(7);
+                int cut = rest.LastIndexOf('/');
+                root = cut > 0 ? rest.Substring(0, cut) : rest;
+                if (root.EndsWith("/Lite")) root = root.Substring(0, root.Length - 5);
+                if (root.EndsWith("/Tessellation")) root = root.Substring(0, root.Length - 13);
+            }
+            else
+            {
+                int cut = name.LastIndexOf('/');
+                root = cut > 0 ? name.Substring(0, cut) : name;
+            }
+            return "Hidden/" + root + "/" + (lite ? "Lite/" : tess ? "Tessellation/" : "") + mode + (outline ? "Outline" : "");
+        }
+    }
+}

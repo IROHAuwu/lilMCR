@@ -1,0 +1,25 @@
+{
+    "name": "lilMCR.EyeAOCap.Editor",
+    "rootNamespace": "lilMCR.EyeAOCap",
+    "references": [
+        "lilMCR.EyeAOCap",
+        "liltoon_MCR.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        }
+    ],
+    "noEngineReferences": false
+}

@@ -1,0 +1,35 @@
+{
+    "name": "lilMCR.EyeAOCap.NDMF",
+    "rootNamespace": "lilMCR.EyeAOCap",
+    "references": [
+        "lilMCR.EyeAOCap",
+        "lilMCR.EyeAOCap.Editor",
+        "nadena.dev.ndmf",
+        "nadena.dev.ndmf.runtime",
+        "nadena.dev.modular-avatar.core"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "LILMCR_NDMF"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        },
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "1.10.0",
+            "define": "LILMCR_MA"
+        }
+    ],
+    "noEngineReferences": false
+}

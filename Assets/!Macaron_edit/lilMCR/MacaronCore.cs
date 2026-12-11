@@ -49,7 +49,8 @@ namespace liltoon_MCR
         public string[] PairLabels;         // Range2 rows: labels of .x / .y
         public float PairMin, PairMax;      // Range2 rows: slider range of both values
         public string[] VecLabels;          // Vec4 rows: labels of .x / .y / .z / .w
-        public float[] VecMin, VecMax;      // Vec4 rows: slider range per value
+        public float[] VecMin, VecMax;      // Vec4 rows: slider range per value (NaN = plain number field for that value)
+        public bool VecLastToggle;          // Vec4 rows: the last value is an on / off switch (lilToon [lilFFFB])
         public bool Hdr;                    // Color rows: HDR color picker (lilToon [lilHDR] colors)
         public bool InverseScale;           // Slider stored as tiling multiplier, displayed inversely as UV scale (1 / tiling)
         public bool Lil;                    // Label / SubHeader / Options are lilToon's own text keys (LilLoc), not Macaron's
@@ -539,6 +540,34 @@ namespace liltoon_MCR
 
         private static bool ShadowMask(Func<string, float> g, int type) { return Mathf.RoundToInt(g("_ShadowMaskType")) == type; }
 
+        // One lilToon MatCap block ("_MatCap" or "_MatCap2nd" prefix). Lite materials only have part of it; the rest is skipped.
+        private static MacaronSection LMatCap(string id, string titleKey, string enableProp, string p)
+        {
+            MacaronSection s = LSection(id, titleKey, enableProp);
+            s.Props.Add(Hdr(L(p + "Color", "sColor", MacaronPropKind.Color)));
+            s.Props.Add(L(p + "Tex", "sMatCap+ (+sTexture+)", MacaronPropKind.Texture));
+            s.Props.Add(L(p + "MainStrength", "sMainColorPower", MacaronPropKind.Slider));
+            s.Props.Add(L(p + "NormalStrength", "sNormalStrength", MacaronPropKind.Slider));
+            s.Props.Add(L(p + "BlendMask", "sMask", MacaronPropKind.Texture));
+            s.Props.Add(L(p + "Blend", "sMask+ +sStrength", MacaronPropKind.Slider));
+            s.Props.Add(L(p + "EnableLighting", "sEnableLighting", MacaronPropKind.Slider));
+            s.Props.Add(L(p + "ShadowMask", "sShadowMask", MacaronPropKind.Slider));
+            s.Props.Add(L(p + "BackfaceMask", "sBackfaceMask", MacaronPropKind.Toggle));
+            s.Props.Add(L(p + "Lod", "sBlur", MacaronPropKind.Slider));
+            s.Props.Add(LPopup(p + "BlendMode", "sBlendMode", new[] { "sBlendModeNormal", "sBlendModeAdd", "sBlendModeScreen", "sBlendModeMul" }, new[] { 0f, 1f, 2f, 3f }));
+            // Less used options open under "Advanced".
+            s.Props.Add(Adv(L(p + "ApplyTransparency", "sApplyTransparency", MacaronPropKind.Toggle)));
+            s.Props.Add(Adv(LVec(p + "BlendUV1", "sBlendUV1", new[] { "X", "Y" }, new[] { 0f, 0f }, new[] { 1f, 1f })));
+            s.Props.Add(Adv(L(p + "ZRotCancel", "sMatCapZRotCancel", MacaronPropKind.Toggle)));
+            s.Props.Add(Adv(L(p + "Perspective", "sFixPerspective", MacaronPropKind.Toggle)));
+            s.Props.Add(Adv(L(p + "VRParallaxStrength", "sVRParallaxStrength", MacaronPropKind.Slider)));
+            s.Props.Add(Adv(L(p + "CustomNormal", "sMatCapCustomNormal", MacaronPropKind.Toggle)));
+            string custom = p + "CustomNormal";
+            s.Props.Add(When(Adv(L(p + "BumpMap", "sNormalMap", MacaronPropKind.Texture)), g => g(custom) > 0.5f));
+            s.Props.Add(When(Adv(L(p + "BumpScale", "sNormalMap+ (+sStrength+)", MacaronPropKind.Slider)), g => g(custom) > 0.5f));
+            return s;
+        }
+
         private static List<MacaronSection> BuildLilToonSections()
         {
             List<MacaronSection> list = new List<MacaronSection>();
@@ -615,6 +644,10 @@ namespace liltoon_MCR
             rimShade.Props.Add(L("_RimShadeFresnelPower", "sFresnelPower", MacaronPropKind.Slider));
             list.Add(rimShade);
 
+            // MatCap 1st / 2nd: lilToon's MatCap block, same rows and order as its Inspector.
+            list.Add(LMatCap("lil_matcap", "sMatCap", "_UseMatCap", "_MatCap"));
+            list.Add(LMatCap("lil_matcap2nd", "sMatCap2nd", "_UseMatCap2nd", "_MatCap2nd"));
+
             MacaronSection rim = LSection("lil_rim", "sRimLight", "_UseRim");
             rim.Props.Add(Hdr(L("_RimColor", "sColor", MacaronPropKind.Color)));
             rim.Props.Add(L("_RimBorder", "sBorder", MacaronPropKind.Slider));
@@ -634,6 +667,18 @@ namespace liltoon_MCR
             outline.Props.Add(L("_OutlineWidth", "sWidth", MacaronPropKind.Slider));
             outline.Props.Add(L("_OutlineEnableLighting", "sEnableLighting", MacaronPropKind.Slider));
             list.Add(outline);
+
+            // Distance Fade: lilToon's block (not drawn by lilToon for Gem; Gem materials are skipped by its Inspector only).
+            MacaronSection fade = LSection("lil_distancefade", "sDistanceFade");
+            fade.Props.Add(Hdr(L("_DistanceFadeColor", "sColor", MacaronPropKind.Color)));
+            MacaronProp fadeSettings = LVec("_DistanceFade", "sDistanceFade", new[] { "sStartDistance", "sEndDistance", "sStrength", "sBackfaceForceShadow" },
+                new[] { float.NaN, float.NaN, 0f, 0f }, new[] { float.NaN, float.NaN, 1f, 1f });
+            fadeSettings.VecLastToggle = true;
+            fade.Props.Add(fadeSettings);
+            fade.Props.Add(LPopup("_DistanceFadeMode", "Mode", new[] { "sVertex", "sDissolveModePosition" }, new[] { 0f, 1f }));
+            fade.Props.Add(Head(Hdr(L("_DistanceFadeRimColor", "sColor", MacaronPropKind.Color)), "sRimLight"));
+            fade.Props.Add(L("_DistanceFadeRimFresnelPower", "sFresnelPower", MacaronPropKind.Slider));
+            list.Add(fade);
 
             MacaronSection color = LSection("lil_color", "sColorAdjust");
             color.Props.Add(LVec("_MainTexHSVG", "sColorAdjust", new[] { "sHue", "sSaturation", "sValue", "sGamma" },

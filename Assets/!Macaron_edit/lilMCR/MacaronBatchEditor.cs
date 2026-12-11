@@ -570,7 +570,9 @@ namespace liltoon_MCR
                     for(int c = 0; c < count; c++)
                     {
                         string vl = prop.Text(prop.VecLabels[c]);
-                        if(prop.VecMin != null && prop.VecMax != null) v[c] = EditorGUILayout.Slider(vl, v[c], prop.VecMin[c], prop.VecMax[c]);
+                        if(prop.VecLastToggle && c == count - 1) v[c] = EditorGUILayout.Toggle(vl, v[c] > 0.5f) ? 1f : 0f;
+                        else if(prop.VecMin != null && prop.VecMax != null && !float.IsNaN(prop.VecMin[c]) && !float.IsNaN(prop.VecMax[c]))
+                            v[c] = EditorGUILayout.Slider(vl, v[c], prop.VecMin[c], prop.VecMax[c]);
                         else v[c] = EditorGUILayout.FloatField(vl, v[c]);
                     }
                     EditorGUI.indentLevel--;
