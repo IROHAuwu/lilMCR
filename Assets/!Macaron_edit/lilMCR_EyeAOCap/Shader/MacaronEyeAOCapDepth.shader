@@ -1,7 +1,8 @@
 // lilMCR Eye AO Guard: depth only. The lid over the eye openings exists only in the camera depth texture (and the
 // DepthNormals texture through RenderType Opaque), which is what post processing ambient occlusion reads. There is no
 // ForwardBase pass, so it writes no color and no main depth: the eye highlights, tears and lashes behind it still draw.
-// The renderer has Cast Shadows Off, so it does not shadow its own eye sockets.
+// It also never writes a light's shadow map: the separate renderer has Cast Shadows Off, and when the lid is a submesh of
+// the face (whose renderer casts shadows) the fragment is discarded in shadow map passes, so it does not shadow the eyes.
 Shader "Hidden/Macaron/EyeAOCapDepth"
 {
     SubShader
@@ -50,6 +51,12 @@ Shader "Hidden/Macaron/EyeAOCapDepth"
             float4 frag(v2f i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                // Point light shadow cube, then directional and spot shadow maps (they set a shadow bias; the camera depth
+                // texture pass leaves it zero).
+                #if defined(SHADOWS_CUBE)
+                discard;
+                #endif
+                if(any(unity_LightShadowBias != 0)) discard;
                 SHADOW_CASTER_FRAGMENT(i)
             }
             ENDCG

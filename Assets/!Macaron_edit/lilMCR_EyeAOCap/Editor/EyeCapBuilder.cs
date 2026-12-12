@@ -91,8 +91,8 @@ namespace lilMCR.EyeAOCap
                 {
                     a.loops = trial.loops; a.left = trial.left; a.right = trial.right;
                     if (level > 0) a.notes.Add(level == 1
-                        ? EyeCapText.T("白目和皮膚是不同材質、以重疊頂點相接，已用材質的分界找到眼洞。")
-                        : EyeCapText.T("白目和皮膚以重疊頂點相接，已用 UV 島的分界找到眼洞。"));
+                        ? EyeCapText.T("眼白和皮膚是不同材質、以重疊頂點相接，已用材質的分界找到眼洞。")
+                        : EyeCapText.T("眼白和皮膚以重疊頂點相接，已用 UV 島的分界找到眼洞。"));
                     break;
                 }
             }
@@ -715,7 +715,8 @@ namespace lilMCR.EyeAOCap
                     continue;
                 }
 
-                // Dome: the ear triangles are subdivided three times (edge midpoints, shared), every new vertex is a
+                // Dome: the ear triangles are subdivided twice (edge midpoints, shared; 16 per ear triangle: the 4 mm
+                // dome is as smooth in the depth texture as with a third level, at a quarter of the triangles), every new vertex is a
                 // linear blend of the rim (weights averaged with the midpoints, exact in the lid plane) and is lifted
                 // toward the viewer by a spherical-cap profile of its distance from the rim: a smooth surface that
                 // continues the curve of the face instead of a flat lid sunk in a bowl.
@@ -724,7 +725,7 @@ namespace lilMCR.EyeAOCap
                 for (int i = 0; i < m; i++) { vp.Add(p2[i]); var w0 = new float[m]; w0[i] = 1f; vw.Add(w0); }
                 var cur = new List<int>();
                 foreach (var t in ears) { cur.Add(t.a); cur.Add(t.b); cur.Add(t.c); }
-                for (int level = 0; level < 3; level++)
+                for (int level = 0; level < 2; level++)
                 {
                     var mids = new Dictionary<long, int>();
                     int Mid(int x, int y)

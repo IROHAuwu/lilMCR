@@ -120,13 +120,13 @@ namespace lilMCR.EyeAOCap
             serializedObject.Update();
             ML.LanguagePopup();
 
-            EditorGUILayout.LabelField(EyeCapText.T("白目 AO 防止"), EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(EyeCapText.T("在眼洞上產生一片只寫入深度貼圖的隱形蓋子，世界的 AO（後處理）不會再把白目壓暗。蓋子跟著眨眼與所有表情變形，不改變外觀。"), MessageType.None);
+            EditorGUILayout.LabelField(EyeCapText.T("眼白 AO 防止"), EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(EyeCapText.T("在眼洞上產生一片只寫入深度貼圖的隱形蓋子，世界的 AO（後處理）不會再把眼白壓暗。蓋子跟著眨眼與所有表情變形，不改變外觀。"), MessageType.None);
 #if !LILMCR_NDMF
             EditorGUILayout.HelpBox(EyeCapText.T("這個元件需要 NDMF 才會在預覽與上傳時套用（安裝 Modular Avatar 等工具時會一起裝好）。"), MessageType.Warning);
 #endif
             if (Shader.Find(ShaderName) == null)
-                EditorGUILayout.HelpBox(EyeCapText.T("找不到白目 AO 防止的 Shader，請重新匯入套件。"), MessageType.Error);
+                EditorGUILayout.HelpBox(EyeCapText.T("找不到眼白 AO 防止的 Shader，請重新匯入套件。"), MessageType.Error);
 
             EditorGUILayout.PropertyField(serializedObject.FindProperty("sourceRenderer"), new GUIContent(EyeCapText.T("臉部 Renderer")));
             if (c.sourceRenderer == null && GUILayout.Button(EyeCapText.T("自動尋找臉部")))

@@ -24,6 +24,7 @@ namespace lilMCR.EyeAOCap
         public override string DisplayName => "lilMCR Eye AO Guard";
 
         public const string LidObjectName = "lilMCR_EyeAOGuard_Lid";
+        public const string MenuParameter = "Macaron/EyeAOGuard";
 
         protected override void Configure()
         {
@@ -60,7 +61,7 @@ namespace lilMCR.EyeAOCap
         {
             var face = c.sourceRenderer;
             var shader = Shader.Find(EyeCapInspector.ShaderName);
-            if (shader == null) { Debug.LogError("[lilMCR Eye AO Guard] " + EyeCapText.T("找不到白目 AO 防止的 Shader，請重新匯入套件。"), c); return; }
+            if (shader == null) { Debug.LogError("[lilMCR Eye AO Guard] " + EyeCapText.T("找不到眼白 AO 防止的 Shader，請重新匯入套件。"), c); return; }
             var anim = ctx.AvatarRootObject.GetComponent<Animator>();
             Transform l = null, r = null, h = null;
             if (anim != null && anim.isHuman)
@@ -144,15 +145,17 @@ namespace lilMCR.EyeAOCap
                 // Base state off; the toggle turns the lid on (default value = defaultOn).
                 lid.SetActive(false);
                 // MA shows the menu item's object name when no label is set.
-                var menu = new GameObject(EyeCapText.T("白目 AO 防止"));
+                var menu = new GameObject(EyeCapText.T("眼白 AO 防止"));
                 menu.transform.SetParent(ctx.AvatarRootObject.transform, false);
                 menu.AddComponent<ModularAvatarMenuInstaller>();
                 var item = menu.AddComponent<ModularAvatarMenuItem>();
                 item.Control = new VRCExpressionsMenu.Control
                 {
-                    name = EyeCapText.T("白目 AO 防止"),
+                    name = EyeCapText.T("眼白 AO 防止"),
                     type = VRCExpressionsMenu.Control.ControlType.Toggle,
-                    parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
+                    // A fixed ASCII name: an automatic parameter would be named after the label, which follows the lilMCR
+                    // language, so switching the language would rename the parameter and drop the saved state.
+                    parameter = new VRCExpressionsMenu.Control.Parameter { name = MenuParameter },
                     value = 1,
                     subParameters = new VRCExpressionsMenu.Control.Parameter[0],
                     labels = new VRCExpressionsMenu.Control.Label[0],
@@ -161,7 +164,7 @@ namespace lilMCR.EyeAOCap
                 item.isSaved = true;
                 item.isDefault = c.defaultOn;
                 item.automaticValue = true;
-                item.label = EyeCapText.T("白目 AO 防止");
+                item.label = EyeCapText.T("眼白 AO 防止");
                 var toggle = menu.AddComponent<ModularAvatarObjectToggle>();
                 toggle.Objects = new List<ToggledObject> { new ToggledObject { Object = new AvatarObjectReference(lid), Active = true } };
             }

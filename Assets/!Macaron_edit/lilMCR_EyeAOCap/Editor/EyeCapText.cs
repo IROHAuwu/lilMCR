@@ -30,8 +30,8 @@ namespace lilMCR.EyeAOCap
         // zh -> { en, ja, ko }
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
-            { "白目 AO 防止", new[] { "Eye AO Guard", "白目のAO対策", "흰자위 AO 방지" } },
-            { "在眼洞上產生一片只寫入深度貼圖的隱形蓋子，世界的 AO（後處理）不會再把白目壓暗。蓋子跟著眨眼與所有表情變形，不改變外觀。", new[] {
+            { "眼白 AO 防止", new[] { "Eye AO Guard", "白目のAO対策", "흰자위 AO 방지" } },
+            { "在眼洞上產生一片只寫入深度貼圖的隱形蓋子，世界的 AO（後處理）不會再把眼白壓暗。蓋子跟著眨眼與所有表情變形，不改變外觀。", new[] {
                 "Adds an invisible lid over the eye openings that only exists in the depth texture, so world AO (post processing) no longer darkens the eye whites. The lid follows blinking and every expression and does not change the look.",
                 "目の穴に深度テクスチャにだけ書き込む見えないふたを作り、ワールドの AO（ポストプロセス）が白目を暗くしないようにします。ふたはまばたきや全ての表情に合わせて変形し、見た目は変わりません。",
                 "눈 구멍 위에 깊이 텍스처에만 기록되는 보이지 않는 덮개를 만들어, 월드 AO(포스트 프로세싱)가 흰자위를 어둡게 하지 않게 합니다. 덮개는 눈 깜빡임과 모든 표정을 따라 변형되며 외형은 바뀌지 않습니다." } },
@@ -39,7 +39,7 @@ namespace lilMCR.EyeAOCap
                 "This component requires NDMF to preview and apply on upload (installed automatically with Modular Avatar or similar tools).",
                 "このコンポーネントのプレビューとアップロード時の適用には NDMF が必要です（Modular Avatar などのツールと一緒にインストールされます）。",
                 "이 컴포넌트는 미리보기 및 업로드 시 적용을 위해 NDMF가 필요합니다 (Modular Avatar 등 도구와 함께 설치됩니다)." } },
-            { "找不到白目 AO 防止的 Shader，請重新匯入套件。", new[] { "The Eye AO Guard shader is missing. Re-import the package.", "白目のAO対策のシェーダーが見つかりません。パッケージを再インポートしてください。", "흰자위 AO 방지 셰이더를 찾을 수 없습니다. 패키지를 다시 가져오세요." } },
+            { "找不到眼白 AO 防止的 Shader，請重新匯入套件。", new[] { "The Eye AO Guard shader is missing. Re-import the package.", "白目のAO対策のシェーダーが見つかりません。パッケージを再インポートしてください。", "흰자위 AO 방지 셰이더를 찾을 수 없습니다. 패키지를 다시 가져오세요." } },
             { "請先在 Hierarchy 選擇角色。", new[] { "Select an avatar in the Hierarchy first.", "先に Hierarchy でアバターを選択してください。", "먼저 Hierarchy에서 아바타를 선택하세요." } },
             { "臉部 Renderer", new[] { "Face Renderer", "顔の Renderer", "얼굴 Renderer" } },
             { "自動尋找臉部", new[] { "Find the face", "顔を自動検出", "얼굴 자동 찾기" } },
@@ -77,8 +77,8 @@ namespace lilMCR.EyeAOCap
                 "Modular Avatar is not installed, so expressions cannot be synced; the face sub mesh output is used instead.",
                 "Modular Avatar がないため表情を同期できません。顔のサブメッシュとして出力します。",
                 "Modular Avatar가 없어 표정을 동기화할 수 없으므로 얼굴 서브메시로 출력합니다." } },
-            { "白目和皮膚是不同材質、以重疊頂點相接，已用材質的分界找到眼洞。", new[] { "The eye whites are a different material joined to the skin by overlapping vertices; the openings were found at the material border.", "白目と肌は別マテリアルで、重なった頂点でつながっています。マテリアルの境目で目の穴を見つけました。", "흰자와 피부는 다른 머티리얼이며 겹친 정점으로 이어져 있습니다. 머티리얼 경계에서 눈 구멍을 찾았습니다." } },
-            { "白目和皮膚以重疊頂點相接，已用 UV 島的分界找到眼洞。", new[] { "The eye whites are joined to the skin by overlapping vertices; the openings were found at the UV island border.", "白目と肌は重なった頂点でつながっています。UV アイランドの境目で目の穴を見つけました。", "흰자와 피부는 겹친 정점으로 이어져 있습니다. UV 섬 경계에서 눈 구멍을 찾았습니다." } },
+            { "眼白和皮膚是不同材質、以重疊頂點相接，已用材質的分界找到眼洞。", new[] { "The eye whites are a different material joined to the skin by overlapping vertices; the openings were found at the material border.", "白目と肌は別マテリアルで、重なった頂点でつながっています。マテリアルの境目で目の穴を見つけました。", "흰자와 피부는 다른 머티리얼이며 겹친 정점으로 이어져 있습니다. 머티리얼 경계에서 눈 구멍을 찾았습니다." } },
+            { "眼白和皮膚以重疊頂點相接，已用 UV 島的分界找到眼洞。", new[] { "The eye whites are joined to the skin by overlapping vertices; the openings were found at the UV island border.", "白目と肌は重なった頂点でつながっています。UV アイランドの境目で目の穴を見つけました。", "흰자와 피부는 겹친 정점으로 이어져 있습니다. UV 섬 경계에서 눈 구멍을 찾았습니다." } },
             { "只找到一隻眼睛的開口。請改用「手動」，在 UV 選取視窗中選取兩隻眼睛。", new[] { "Only one eye's opening was found. Use Manual and pick both eyes in the UV selection window.", "片目の穴しか見つかりませんでした。「手動」にして、UV 選択ウィンドウで両目を選んでください。", "한쪽 눈의 구멍만 찾았습니다. '수동'으로 바꾸고 UV 선택 창에서 양쪽 눈을 선택하세요." } },
             { "臉部網格已變更，請重新選取範圍。", new[] { "The face mesh has changed. Select the area again.", "顔メッシュが変更されました。範囲を選び直してください。", "얼굴 메시가 변경되었습니다. 범위를 다시 선택하세요." } },
             { "開啟 UV 選取視窗", new[] { "Open UV selection window", "UV 選択ウィンドウを開く", "UV 선택 창 열기" } },
