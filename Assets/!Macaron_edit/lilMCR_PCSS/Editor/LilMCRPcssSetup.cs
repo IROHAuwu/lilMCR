@@ -762,13 +762,21 @@ namespace lilMCR.PCSS
         /// <summary>Moves the light to the direction (avatar space) and updates the materials' reach. Keeps the editor preview.</summary>
         public static void SetDirection(GameObject avatar, Vector3 direction)
         {
+            SetDirection(avatar, direction, true);
+        }
+
+        /// <param name="isolate">false while the user drags the direction pad or the coverage slider: the mouse down that
+        /// started the drag has already isolated the materials. The ownership check behind IsolateSharedMaterials reads the
+        /// project's scenes and prefabs (seconds) each time its 2 s cache runs out, which froze the drag every few seconds.</param>
+        public static void SetDirection(GameObject avatar, Vector3 direction, bool isolate)
+        {
             if(FindLight(avatar) == null) return;
             var pcssTargets = new List<Material>();
             foreach(Material m in AvatarMaterials(avatar))
             {
                 if(IsPcss(m) && m.HasProperty(PropReach)) pcssTargets.Add(m);
             }
-            List<Material> targets = IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Direction");
+            List<Material> targets = isolate ? IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Direction") : pcssTargets;
             int id;
             float reach = EnsureRig(avatar, direction, true, out id);
             Vector4? signature = ProjectionSignature(FindLight(avatar), avatar);

@@ -521,6 +521,9 @@ namespace lilMCR.PCSS
 
         private void DrawDirection()
         {
+            // Read before the pad and the slider use the event: while dragging, skip the shared-material check (the mouse
+            // down of the drag did it; repeating it froze the drag every few seconds).
+            bool dragging = Event.current.type == EventType.MouseDrag;
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 if(!hasDirection) ReadDirection();
@@ -529,7 +532,7 @@ namespace lilMCR.PCSS
                 if(MacaronGUI.DirectionPad(ref d, 0, false, LilMCRPcssSetup.ConvertedDirection(avatar)))
                 {
                     direction = d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
-                    LilMCRPcssSetup.SetDirection(avatar, direction);
+                    LilMCRPcssSetup.SetDirection(avatar, direction, !dragging);
                 }
 
                 GUILayout.Space(6f);
@@ -553,7 +556,7 @@ namespace lilMCR.PCSS
                 if(EditorGUI.EndChangeCheck())
                 {
                     LilMCRPcssSetup.SetCoverage(avatar, cov);
-                    LilMCRPcssSetup.SetDirection(avatar, direction);
+                    LilMCRPcssSetup.SetDirection(avatar, direction, !dragging);
                 }
                 using(new EditorGUILayout.HorizontalScope())
                 {
