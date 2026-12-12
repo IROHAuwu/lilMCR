@@ -1681,7 +1681,7 @@ namespace liltoon_MCR
             T("_lilMCRPCSS_ConeEdge", 0.01f, 0f, 0f, 0f),
             T("_lilMCRPCSS_DepthBias", 0f, 0f, 0f, 0f),
             T("_lilMCRPCSS_Enable", 1f, 0f, 0f, 0f),
-            T("_lilMCRPCSS_LightSize", 0.15f, 0f, 0f, 0f),
+            T("_lilMCRPCSS_LightSize", 0.012f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MaxLevel", 0.0005f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MinBlur", 2f, 0f, 0f, 0f),
             T("_lilMCRPCSS_Mode", 0f, 0f, 0f, 0f),
