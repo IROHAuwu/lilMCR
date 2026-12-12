@@ -521,9 +521,14 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
         float searchUV = clamp(lightSize * p.S * (wR - wMin) / max(wR * wMin, LMP_EPS), texel * 1.5, LMP_MAX_UV);
         // Keep a center tap and four local taps as the search expands. Otherwise
         // every Vogel tap moves away and a thin central hair blocker disappears.
-        float outerScale = rsqrt((float)((nBlocker - 5) >> 1));
+        // A wide search spreads the outer taps far apart and the per-pixel rotation turns the blocker distance (and with
+        // it the penumbra width) into a pattern on the skin: a wide search uses at least 21 blocker taps.
+        float searchPx = searchUV / texel;
+        int outerPairs = max((nBlocker - 5) >> 1, searchPx > 6.0 ? 8 : 0);
+        nBlocker = 5 + outerPairs * 2;
+        float outerScale = rsqrt((float)outerPairs);
         float localRadius = min(searchUV, texel * 1.5);
-        float bJitter = (LMP_IGN(centerPx) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.35;
+        float bJitter = (LMP_IGN(centerPx) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.25;
         float2 bRot;
         sincos(bJitter, bRot.y, bRot.x);
         float distanceSum = 0.0;
