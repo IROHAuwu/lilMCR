@@ -39,7 +39,7 @@ namespace liltoon_MCR.NeckSeam
         static readonly HashSet<string> MaterialTools = new HashSet<string>
         {
             "MacaronConverter", "MacaronBatchEditor", "MacaronWorldShadow", "LilMCRPcssWindow", "LilMCRPcssBatch",
-            "UvMaskWindow", "CCWindow"
+            "UvMaskWindow", "CCWindow", "MeshEditorWindow", "EdgeFadeWindow"
         };
 
         internal static bool Active => saved.Count > 0;
@@ -122,24 +122,23 @@ namespace liltoon_MCR.NeckSeam
                 if (i < s.Materials.Length) { mats[i] = s.Materials[i]; touched = true; }
             }
             if (touched) r.sharedMaterials = mats;
-            if (r.sharedMesh == s.ShownMesh && s.ShownMesh != s.Mesh)
-            {
-                r.sharedMesh = s.Mesh;
-                r.bones = s.Bones;
-            }
-            else if (r.sharedMesh == s.Mesh && SameBones(r.bones, s.ShownBones) && !SameBones(s.Bones, s.ShownBones)) r.bones = s.Bones;
+            if (r.sharedMesh == s.ShownMesh && s.ShownMesh != s.Mesh) r.sharedMesh = s.Mesh;
+            // A tool can edit bones independently of the mesh. Only undo our own override.
+            if (r.sharedMesh == s.Mesh && SameBones(r.bones, s.ShownBones) && !SameBones(s.Bones, s.ShownBones)) r.bones = s.Bones;
         }
 
         static bool Showing(Saved s)
         {
             var r = s.Renderer;
-            return r && r.sharedMesh == s.ShownMesh && SameMaterials(r.sharedMaterials, s.ShownMaterials);
+            return r && r.sharedMesh == s.ShownMesh && SameMaterials(r.sharedMaterials, s.ShownMaterials)
+                && SameBones(r.bones, s.ShownBones);
         }
 
         static bool Original(Saved s)
         {
             var r = s.Renderer;
-            return !r || (r.sharedMesh == s.Mesh && SameMaterials(r.sharedMaterials, s.Materials));
+            return !r || (r.sharedMesh == s.Mesh && SameMaterials(r.sharedMaterials, s.Materials)
+                && SameBones(r.bones, s.Bones));
         }
 
         static void Suspend()

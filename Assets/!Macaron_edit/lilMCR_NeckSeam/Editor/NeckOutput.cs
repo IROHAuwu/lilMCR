@@ -145,9 +145,14 @@ namespace liltoon_MCR.NeckSeam
                     if (mine.Count == 0) continue;
                     var built = NeckMesh.Build(renderer, mine);
                     var mesh = built.Mesh;
-                    string path = folder + "/" + Safe(renderer.sharedMesh.name) + "_Neck.asset";
-                    AssetDatabase.CreateAsset(mesh, path);
+                    string stem = folder + "/" + Safe(renderer.sharedMesh.name);
+                    string path = stem + "_Neck.asset";
+                    // Different source renderers may have the same mesh name or sanitize to it.
+                    for (int suffix = 2; File.Exists(path) || !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(path)); ++suffix)
+                        path = stem + "_" + suffix + "_Neck.asset";
                     created.Add(mesh);
+                    AssetDatabase.CreateAsset(mesh, path);
+                    if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != mesh) throw new IOException("Unable to save " + path);
                     newMeshes[renderer] = built;
                 }
                 foreach (var renderer in renderers)

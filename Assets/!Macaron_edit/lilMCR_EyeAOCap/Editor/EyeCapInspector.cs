@@ -177,7 +177,7 @@ namespace lilMCR.EyeAOCap
                     }
                 }
             }
-            DrawPreviewToggle();
+            DrawPreviewToggle(c.sourceRenderer);
             var a = GetAnalysis(c);
             DrawAnalysis(c, a);
         }
@@ -209,12 +209,18 @@ namespace lilMCR.EyeAOCap
         void OnEnable() { SetPreview(false); }    // a value left on from an earlier session never starts by itself
         void OnDisable() { SetPreview(false); }
 
-        static void DrawPreviewToggle()
+        static void DrawPreviewToggle(SkinnedMeshRenderer face)
         {
             object owner;
             var prop = PreviewSwitch(out owner);
             if (prop == null) return;
             bool on = (bool)prop.GetValue(owner);
+            if (face != null && face.sharedMesh != null && face.sharedMaterials.Length > face.sharedMesh.subMeshCount)
+            {
+                if (on) SetPreview(false);
+                EditorGUILayout.HelpBox(EyeCapText.T("臉部有額外材質欄位，為保留原本的額外 Pass，此處不顯示合併預覽。"), MessageType.Info);
+                return;
+            }
             var label = on ? EyeCapText.T("停止 Scene 預覽") : EyeCapText.T("在 Scene 中預覽蓋子");
             if (GUILayout.Button(label, GUILayout.Height(24))) SetPreview(!on);
             EditorGUILayout.LabelField(on ? EyeCapText.T("選擇其他物件時預覽會自動關閉。") : EyeCapText.T("預覽預設關閉（計算較重）。上傳時一定會套用。"), EditorStyles.wordWrappedMiniLabel);

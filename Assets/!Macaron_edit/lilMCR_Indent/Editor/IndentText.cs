@@ -75,6 +75,14 @@ namespace liltoon_MCR.Indent
                 new[] { "Update Skin Press & Master Switch", "Skin Press とマスタースイッチを更新", "Skin Press 및 마스터 스위치 업데이트" }
             },
             {
+                "已保留自訂物件上的 Skin Press；未移動物件或變更選單。",
+                new[] {
+                    "Skin Press was kept on your object. Its position and menus were not changed.",
+                    "既存のオブジェクトに Skin Press を残し、階層やメニューは変更しませんでした。",
+                    "기존 오브젝트에 Skin Press를 유지했습니다. 계층과 메뉴는 변경하지 않았습니다."
+                }
+            },
+            {
                 "從角色移除 lilMCR_Indent",
                 new[] { "Remove Skin Press from Avatar", "アバターから Skin Press を削除", "아바타에서 Skin Press 제거" }
             },

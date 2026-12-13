@@ -84,6 +84,224 @@ namespace liltoon_MCR.Indent
         private static readonly MaterialPropertyBlock SharedBlock = new MaterialPropertyBlock();
         private static readonly HashSet<Renderer> TrackedRenderers = new HashSet<Renderer>();
 
+
+        private sealed class SlotPreview
+        {
+            public Material Source;
+            public Material Temporary;
+            public bool Enabled;
+            public int SourceRevision;
+        }
+        private static readonly Dictionary<(Renderer, int), SlotPreview> SlotPreviews =
+            new Dictionary<(Renderer, int), SlotPreview>();
+
+
+
+        // Preview materials are never assigned to a saved renderer: Unity's Undo snapshots
+        // otherwise retain the temporary object ID when an avatar is deleted.
+        public static event Action<Renderer[]> ScopedPreviewTargetsChanged;
+        private static readonly HashSet<Renderer> PublishedPreviewTargets = new HashSet<Renderer>();
+        private static readonly Dictionary<Renderer, Dictionary<int, (Material Source, Material Temporary)>> ProxySlots =
+            new Dictionary<Renderer, Dictionary<int, (Material, Material)>>();
+        private static readonly List<Material> ProxyMaterialsScratch = new List<Material>();
+        private static readonly HashSet<Renderer> CurrentPreviewTargets = new HashSet<Renderer>();
+
+        private static void PublishPreviewTargets()
+        {
+            CurrentPreviewTargets.Clear();
+            foreach (var key in SlotPreviews.Keys)
+                if (key.Item1 != null) CurrentPreviewTargets.Add(key.Item1);
+            if (PublishedPreviewTargets.SetEquals(CurrentPreviewTargets)) return;
+            PublishedPreviewTargets.Clear();
+            PublishedPreviewTargets.UnionWith(CurrentPreviewTargets);
+            var targets = new Renderer[PublishedPreviewTargets.Count];
+            PublishedPreviewTargets.CopyTo(targets);
+            ScopedPreviewTargetsChanged?.Invoke(targets);
+        }
+
+        public static void ApplyScopedPreviewProxy(Renderer original, Renderer proxy)
+        {
+            if (original == null || proxy == null || original == proxy ||
+                (proxy.gameObject.hideFlags & HideFlags.DontSaveInEditor) == 0) return;
+            proxy.GetSharedMaterials(ProxyMaterialsScratch);
+            for (int slot = 0; slot < ProxyMaterialsScratch.Count; slot++)
+            {
+                if (!SlotPreviews.TryGetValue((original, slot), out SlotPreview p) || p.Temporary == null ||
+                    ProxyMaterialsScratch[slot] != p.Source) continue;
+                if (!ProxySlots.TryGetValue(proxy, out var owned))
+                {
+                    owned = new Dictionary<int, (Material, Material)>();
+                    ProxySlots.Add(proxy, owned);
+                }
+                owned[slot] = (p.Source, p.Temporary);
+                var materials = proxy.sharedMaterials;
+                materials[slot] = p.Temporary;
+                proxy.sharedMaterials = materials;
+            }
+            CopyScopedContacts(original, proxy);
+        }
+
+        private static void CopyScopedContacts(Renderer original, Renderer proxy)
+        {
+            ProxyBlock.Clear();
+            original.GetPropertyBlock(ProxyBlock);
+            ProxyBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
+            ProxyBlock.GetVectorArray(DataPropId, ProxyDataScratch);
+            if (ProxyTransformScratch.Count != BufferSize || ProxyDataScratch.Count != BufferSize) return;
+            ProxyBlock.Clear();
+            proxy.GetPropertyBlock(ProxyBlock);
+            ProxyBlock.SetMatrixArray(TransformsPropId, ProxyTransformScratch);
+            ProxyBlock.SetVectorArray(DataPropId, ProxyDataScratch);
+            proxy.SetPropertyBlock(ProxyBlock);
+        }
+
+        private static void RestoreProxyMaterial(Material temporary)
+        {
+            var stale = new List<Renderer>();
+            foreach (var pair in ProxySlots)
+            {
+                var renderer = pair.Key;
+                if (renderer == null) { stale.Add(renderer); continue; }
+                Material[] slots = null;
+                var remove = new List<int>();
+                foreach (var slot in pair.Value)
+                {
+                    if (slot.Value.Temporary != temporary) continue;
+                    if (slots == null) slots = renderer.sharedMaterials;
+                    if (slot.Key < slots.Length && slots[slot.Key] == temporary) slots[slot.Key] = slot.Value.Source;
+                    remove.Add(slot.Key);
+                }
+                if (slots != null) renderer.sharedMaterials = slots;
+                foreach (int key in remove) pair.Value.Remove(key);
+                if (pair.Value.Count == 0) stale.Add(renderer);
+            }
+            foreach (var renderer in stale) ProxySlots.Remove(renderer);
+        }
+
+        private static readonly HashSet<Material> EditedPreviewSources = new HashSet<Material>();
+
+        internal static Material ResolvePreviewSource(Material material)
+        {
+            if (material == null || (material.hideFlags & HideFlags.DontSaveInEditor) == 0) return material;
+            foreach (var preview in SlotPreviews.Values)
+                if (preview.Temporary == material && preview.Source != null) return preview.Source;
+            return material;
+        }
+
+        internal static void SyncEditablePreviewSources()
+        {
+            bool changed = false;
+            foreach (var preview in SlotPreviews.Values)
+            {
+                if (preview.Source == null || preview.Temporary == null) continue;
+                int revision = EditorUtility.GetDirtyCount(preview.Source);
+                if (revision == preview.SourceRevision) continue;
+                preview.SourceRevision = revision;
+                if (preview.Temporary.shader != preview.Source.shader)
+                    preview.Temporary.shader = preview.Source.shader;
+                preview.Temporary.CopyPropertiesFromMaterial(preview.Source);
+                if (preview.Temporary.HasProperty("_MCR_IndentEnable"))
+                {
+                    preview.Temporary.SetFloat("_MCR_IndentEnable", preview.Enabled ? 1f : 0f);
+                    MacaronCore.SyncShaderKeywords(preview.Temporary);
+                }
+                if (EditorUtility.IsPersistent(preview.Source) && EditorUtility.IsDirty(preview.Source))
+                    EditedPreviewSources.Add(preview.Source);
+                changed = true;
+            }
+            if (changed) SceneView.RepaintAll();
+        }
+
+        private static void SaveEditedPreviewSources()
+        {
+            foreach (Material source in EditedPreviewSources)
+                if (source != null) AssetDatabase.SaveAssetIfDirty(source);
+            EditedPreviewSources.Clear();
+        }
+
+        internal static Material SourceMaterial(Renderer renderer, int slot, Material current)
+        {
+            return renderer != null && SlotPreviews.TryGetValue((renderer, slot), out SlotPreview p) &&
+                current == p.Temporary ? p.Source : current;
+        }
+
+        internal static void SchedulePreviewUpdate()
+        {
+            testHandPreviewDirty = true;
+            if (FindSceneTestHand() != null) SceneView.RepaintAll();
+        }
+
+        private static void RestoreSlotPreviews(HashSet<(Renderer, int)> keep = null)
+        {
+            if (SlotPreviews.Count == 0) return;
+            var remove = new List<(Renderer, int)>();
+            foreach (var pair in SlotPreviews)
+            {
+                if (keep != null && keep.Contains(pair.Key)) continue;
+                if (pair.Value.Temporary != null)
+                {
+                    RestoreProxyMaterial(pair.Value.Temporary);
+                    UnityEngine.Object.DestroyImmediate(pair.Value.Temporary);
+                }
+                remove.Add(pair.Key);
+            }
+            foreach (var key in remove) SlotPreviews.Remove(key);
+            PublishPreviewTargets();
+        }
+
+        private static void UpdateSlotPreviews(GameObject avatar)
+        {
+            var keep = new HashSet<(Renderer, int)>();
+            foreach (var c in avatar.GetComponentsInChildren<MacaronIndent>(true))
+            {
+                if (!c.isActiveAndEnabled || c.materialSlots == null) continue;
+                foreach (var entry in c.materialSlots)
+                {
+                    if (entry == null || entry.renderer == null || entry.source == null || entry.slot < 0 ||
+                        !entry.source.HasProperty("_MCR_IndentEnable") ||
+                        MacaronIndentMaterialSync.IsOn(entry.source) == entry.enabled) continue;
+                    var renderer = entry.renderer;
+                    var slots = renderer.sharedMaterials;
+                    if (entry.slot >= slots.Length || slots[entry.slot] != entry.source)
+                        continue;
+
+                    var key = (renderer, entry.slot);
+                    if (SlotPreviews.TryGetValue(key, out SlotPreview existing) && existing.Source == entry.source)
+                    {
+                        if(existing.Enabled != entry.enabled)
+                        {
+                            existing.Enabled = entry.enabled;
+                            existing.Temporary.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
+                            MacaronCore.SyncShaderKeywords(existing.Temporary);
+                        }
+                    }
+                    else
+                    {
+                        if (existing != null && existing.Temporary != null)
+                        {
+                            RestoreProxyMaterial(existing.Temporary);
+                            UnityEngine.Object.DestroyImmediate(existing.Temporary);
+                        }
+                        var copy = new Material(entry.source) { name = entry.source.name + MacaronIndent.PreviewMaterialSuffix,
+                            hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave };
+                        copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
+                        MacaronCore.SyncShaderKeywords(copy);
+                        SlotPreviews[key] = new SlotPreview { Source = entry.source, Temporary = copy,
+                            Enabled = entry.enabled, SourceRevision = EditorUtility.GetDirtyCount(entry.source) };
+
+                    }
+                    keep.Add(key);
+                }
+            }
+            RestoreSlotPreviews(keep);
+        }
+
+        private static void BeforeSceneSave(UnityEngine.SceneManagement.Scene scene, string path)
+        {
+            RestoreSlotPreviews();
+            testHandPreviewDirty = true;
+        }
+
         private static GameObject activeAvatar;
         private static bool previewEnabled;
         private static PreviewShapeMode shapeMode = PreviewShapeMode.Finger;
@@ -143,6 +361,7 @@ namespace liltoon_MCR.Indent
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.quitting -= OnEditorQuitting;
             EditorApplication.quitting += OnEditorQuitting;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += BeforeSceneSave;
             UndoHook(true);
             MacaronIndentInspector.RegisterBridge();
             EditorApplication.delayCall += () =>
@@ -190,8 +409,9 @@ namespace liltoon_MCR.Indent
         private static void OnEditorUpdate()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            if (sceneTestHandGo == null && !sceneHandLookupDirty && TrackedRenderers.Count == 0) return;
+            if (sceneTestHandGo == null && !sceneHandLookupDirty && TrackedRenderers.Count == 0 && SlotPreviews.Count == 0) return;
             UpdateTestHandLivePreview(false);
+            if (SlotPreviews.Count > 0) SyncEditablePreviewSources();
 
             // NDMF preview (Modular Avatar, AAO, ...) draws hidden proxy copies of the avatar's renderers instead of the
             // originals, and a proxy does not carry the original's MaterialPropertyBlock. Proxies are rebuilt whenever
@@ -562,9 +782,11 @@ namespace liltoon_MCR.Indent
             GameObject testHand = FindSceneTestHand();
             if (testHand == null || !testHand.activeInHierarchy)
             {
-                if (hasCachedTestHandState || TrackedRenderers.Count > 0)
+                if (hasCachedTestHandState || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0)
                 {
+                    SyncEditablePreviewSources();
                     ClearAllTrackedPreviewMPB();
+                    SaveEditedPreviewSources();
                     hasCachedTestHandState = false;
                     SceneView.RepaintAll();
                 }
@@ -576,7 +798,11 @@ namespace liltoon_MCR.Indent
                 GameObject resolved = FindFirstAvatarWithIndentInScene();
                 if (resolved != null) activeAvatar = resolved;
             }
-            if (activeAvatar == null) return false;
+            if (activeAvatar == null || testHand.scene != activeAvatar.scene)
+            {
+                ClearAllTrackedPreviewMPB();
+                return false;
+            }
 
             if (testHand != lastVisualCheckedHand)
             {
@@ -607,6 +833,7 @@ namespace liltoon_MCR.Indent
 
             if (!moved) return false;
 
+            UpdateSlotPreviews(activeAvatar);
             testHandPreviewDirty = false;
             hasCachedTestHandState = true;
 
@@ -800,6 +1027,7 @@ namespace liltoon_MCR.Indent
 
         public static void ClearAllTrackedPreviewMPB()
         {
+            RestoreSlotPreviews();
             if (TrackedRenderers.Count == 0) return;
             var list = new List<Renderer>(TrackedRenderers);
             ClearPreviewMPB(list);
@@ -1301,7 +1529,9 @@ namespace liltoon_MCR.Indent
             sceneHandLookupDirty = false;
             lastVisualCheckedHand = null;
             hasCachedTestHandState = false;
+            SyncEditablePreviewSources();
             ClearAllTrackedPreviewMPB();
+            SaveEditedPreviewSources();
             SceneView.RepaintAll();
         }
 

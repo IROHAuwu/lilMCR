@@ -60,6 +60,20 @@ namespace lilMCR.EyeAOCap
         static void Process(BuildContext ctx, MacaronEyeAOCap c)
         {
             var face = c.sourceRenderer;
+            bool separate = c.outputMode == MacaronEyeAOCap.OutputMode.SeparateRenderer;
+            bool extraPasses = face.sharedMesh != null && face.sharedMaterials.Length > face.sharedMesh.subMeshCount;
+            // Extra materials redraw the last face submesh. Never send those passes to the lid.
+#if LILMCR_MA
+            separate |= extraPasses;
+#else
+            if (extraPasses)
+            {
+                Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。"), c);
+                return;
+            }
+            if (separate) Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("沒有 Modular Avatar，無法同步表情，改用臉部子網格輸出。"), c);
+            separate = false;
+#endif
             var shader = Shader.Find(EyeCapInspector.ShaderName);
             if (shader == null) { Debug.LogError("[lilMCR Eye AO Guard] " + EyeCapText.T("找不到眼白 AO 防止的 Shader，請重新匯入套件。"), c); return; }
             var anim = ctx.AvatarRootObject.GetComponent<Animator>();
@@ -78,22 +92,7 @@ namespace lilMCR.EyeAOCap
             var mat = new Material(shader) { name = "lilMCR_EyeAOGuard" };
             ctx.AssetSaver.SaveAsset(mat);
 
-            bool separate = c.outputMode == MacaronEyeAOCap.OutputMode.SeparateRenderer;
-            // Extra materials past the last sub mesh draw that sub mesh again (lilToon-style extra passes); a lid sub
-            // mesh appended to the face would be drawn by them too, so such a face gets the lid as its own renderer.
-            if (!separate && face.sharedMaterials.Length > face.sharedMesh.subMeshCount)
-            {
-#if LILMCR_MA
-                separate = true;
-#else
-                Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。"), c);
-                return;
-#endif
-            }
-#if !LILMCR_MA
-            if (separate) Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("沒有 Modular Avatar，無法同步表情，改用臉部子網格輸出。"), c);
-            separate = false;
-#endif
+
             if (!separate)
             {
                 var combined = EyeCapBuilder.CombineWithFace(face.sharedMesh, result.cap);
@@ -211,6 +210,8 @@ namespace lilMCR.EyeAOCap
                 var analysis = EyeCapBuilder.Analyze(face, c, l, r, h);
                 // The proxy may already carry other tools' mesh edits; only reuse the analysis when the vertices match.
                 if (face.sharedMesh == null || proxySmr.sharedMesh.vertexCount != face.sharedMesh.vertexCount) break;
+                // This preview filter can only combine meshes, not add a separate Renderer.
+                if (proxySmr.sharedMaterials.Length > proxySmr.sharedMesh.subMeshCount) break;
                 analysis.mesh = proxySmr.sharedMesh;
                 var result = EyeCapBuilder.Build(face, c, analysis);
                 if (result.cap == null) break;
@@ -251,10 +252,12 @@ namespace lilMCR.EyeAOCap
             var mats = smr.sharedMaterials;
             if (smr.sharedMesh != mesh)
             {
+                // Other preview nodes may change the proxy after this node is constructed.
+                // Preserve the current mesh and extra passes when a combined lid is unsafe.
+                if (mats.Length > sub - 1) return;
                 smr.sharedMesh = mesh;
                 var list = new List<Material>(mats);
                 while (list.Count < sub - 1) list.Add(list.Count > 0 ? list[list.Count - 1] : null);
-                if (list.Count > sub - 1) list.RemoveRange(sub - 1, list.Count - (sub - 1));
                 list.Add(mat);
                 smr.sharedMaterials = list.ToArray();
             }

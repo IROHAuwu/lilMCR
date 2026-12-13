@@ -150,8 +150,8 @@ namespace liltoon_MCR
 
         /// <summary>
         /// Disables Occlusion, Contact Shadow, and Depth Rim on avatar's lilMCR materials while keeping _MCR_Active = 1
-        /// (so PCSS continues running), enables _MCR_NO_DEPTH_FX, removes/disables the Depth Source (unless World Shadow
-        /// is installed), and syncs Light Adjuster in a single Undo group.
+        /// (so PCSS continues running), enables _MCR_NO_DEPTH_FX, removes/disables the Depth Source only when
+        /// no remaining material, animation or World Shadow needs it, and syncs Light Adjuster in a single Undo group.
         /// Isolates any material referenced outside avatar (fast YAML ownership check) so other avatars / Prefabs are never mutated.
         /// </summary>
         public static int DisableDepthFeaturesForPcssOnly(GameObject avatar, ICollection<Material> exclude = null)
@@ -268,7 +268,7 @@ namespace liltoon_MCR
                 EditorUtility.SetDirty(m);
             }
 
-            if(MacaronContainer.FindWorldShadow(avatar) == null)
+            if(!NeedsDepthSource(avatar))
             {
                 Remove(avatar);
             }

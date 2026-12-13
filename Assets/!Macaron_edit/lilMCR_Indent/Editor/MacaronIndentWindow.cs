@@ -193,12 +193,32 @@ namespace liltoon_MCR.Indent
             }
         }
 
+        // An Add Component on the avatar, a mesh, or a user object is not ownership of that object.
+        // A holder with children, missing scripts or additional components is also user-managed.
+        private static bool IsDedicatedHolder(GameObject avatarRoot, MacaronIndent comp)
+        {
+            if (comp == null || comp.gameObject == avatarRoot || comp.transform.childCount != 0) return false;
+            if (comp.name != MacaronIndent.ObjectName && comp.name != MacaronIndent.LegacyObjectName) return false;
+            Transform parent = comp.transform.parent;
+            if (parent == null || (parent != avatarRoot.transform && parent != MacaronContainer.FindRoot(avatarRoot))) return false;
+            foreach (Component other in comp.GetComponents<Component>())
+                if (other == null || (!(other is Transform) && other != comp)) return false;
+            return true;
+        }
+
         internal static MacaronIndent AddOrUpdateIndentOnAvatar(GameObject avatarRoot, out string message, bool selectObject = false)
         {
             message = null;
-            if (avatarRoot == null) return null;
+            if (!IsSceneObject(avatarRoot)) return null;
 
             MacaronIndent existing = avatarRoot.GetComponentInChildren<MacaronIndent>(true);
+            if (existing != null && !IsDedicatedHolder(avatarRoot, existing))
+            {
+                // InstallIndentMenu strips legacy MA components from its argument. Never give it a user object.
+                message = IT.T("已保留自訂物件上的 Skin Press；未移動物件或變更選單。");
+                if (selectObject) Selection.activeGameObject = existing.gameObject;
+                return existing;
+            }
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Add or Update lilMCR Skin Press");
@@ -252,9 +272,10 @@ namespace liltoon_MCR.Indent
 
         internal static string RemoveIndentFromAvatar(GameObject avatarRoot, MacaronIndent comp)
         {
-            if (avatarRoot == null || comp == null) return null;
+            if (!IsSceneObject(avatarRoot) || comp == null || !comp.transform.IsChildOf(avatarRoot.transform)) return null;
             GameObject go = comp.gameObject;
-            if (!MacaronContainer.CanRestructure(go))
+            bool canMove = MacaronContainer.CanRestructure(go);
+            if (!canMove && !PrefabUtility.IsAddedComponentOverride(comp))
             {
                 return IT.T("此物件屬於 Prefab 內部結構，無法在場景直接移除，請開啟 Prefab 模式（Prefab Stage）操作。");
             }
@@ -263,9 +284,16 @@ namespace liltoon_MCR.Indent
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Remove lilMCR Skin Press");
             DisableIndentOnTargetMaterials(avatarRoot, comp);
-            MacaronLightAdjuster.RemoveIndentMenu(avatarRoot, go);
-            Undo.DestroyObjectImmediate(go);
-            MacaronContainer.CleanupEmptyRoot(avatarRoot);
+            if (canMove && IsDedicatedHolder(avatarRoot, comp))
+            {
+                MacaronLightAdjuster.RemoveIndentMenu(avatarRoot, go);
+                Undo.DestroyObjectImmediate(go);
+                MacaronContainer.CleanupEmptyRoot(avatarRoot);
+            }
+            else
+            {
+                Undo.DestroyObjectImmediate(comp);
+            }
             MacaronIndentPreview.RefreshActivePreview();
             Undo.CollapseUndoOperations(group);
             return null;
@@ -283,7 +311,7 @@ namespace liltoon_MCR.Indent
             {
                 foreach (Renderer r in renderers)
                 {
-                    if (r == null) continue;
+                    if (r == null || !r.transform.IsChildOf(avatarRoot.transform)) continue;
                     foreach (Material m in r.sharedMaterials)
                     {
                         if (m == null || mats.Contains(m) || !m.HasProperty("_MCR_IndentEnable")) continue;

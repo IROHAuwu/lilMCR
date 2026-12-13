@@ -416,7 +416,7 @@ float2 MCR_SnapBayerTexel(float2 texel, float2 phase, float2 tLo, float2 tHi)
     return clamp(k * 4.0 + phase, tLo, tHi);
 }
 
-// Shared address calculation for cached and uncached depth reads.
+// Shared address calculation for depth reads.
 float2 MCR_DepthTexel(float2 uv, MCRDepthInfo di)
 {
 #if defined(UNITY_SINGLE_PASS_STEREO)
@@ -465,59 +465,15 @@ float MCR_RawDepthAt(float2 eyePx, MCRDepthInfo di)
 #endif
 }
 
-struct MCRDepthCache
-{
-    float2 texel;
-    float raw;
-    bool valid;
-};
-
-// One-entry cache, reset for every ray. Cache only the stored value: oblique
-// projection linearization may depend on the continuous sample position.
-float MCR_ReadDepthCached(float2 eyePx, MCRDepthInfo di, inout MCRDepthCache cache)
-{
-    float raw;
-#if defined(LIL_HDRP)
-    // HDRP uses its own depth addressing.
-    raw = MCR_RawDepthAt(eyePx,di);
-#else
-    float2 uv = eyePx * di.invScreenSize;
-    if(any(uv < 0.0) || any(uv >= 1.0)) return 1e6;
-    float2 texel = MCR_DepthTexel(uv,di);
-    [branch]
-    if(!cache.valid || any(texel != cache.texel))
-    {
-        cache.raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture,texel).r;
-        cache.texel = texel;
-        cache.valid = true;
-    }
-    raw = cache.raw;
-#endif
-    if(abs(raw - MCR_EmptyRawDepth()) < 0.000001) return 1e6;
-    return LIL_TO_LINEARDEPTH(raw, eyePx);
-}
-
 #if !defined(LIL_HDRP)
-// MCR_ReadDepthCached(eyePx) with the texel already known, so its address is not computed again. texel must be
-// MCR_DepthTexel(eyePx / screenSize) of this eyePx, or eyePx the snapped center MCR_DepthTexelToEyeCenter(texel) (a
-// texel center maps back to the same texel, half a texel from every edge). Either way the result is the same as
-// MCR_ReadDepthCached(eyePx). The eye range guard is kept as is: with a double-wide depth texture whose eye boundary does
-// not fall on a texel edge, the center of an edge texel can lie outside the eye, where MCR_ReadDepthCached returns
-// "nothing drawn". The linearization uses eyePx. Keep the cache / linearization in sync with MCR_ReadDepthCached.
-float MCR_ReadDepthTexelCached(float2 texel, float2 eyePx, MCRDepthInfo di, inout MCRDepthCache cache)
+// Direct read for outward walks. A snapped center may cross an odd-width stereo boundary.
+// Keep the eye test and use eyePx for the oblique projection in mirrors.
+float MCR_ReadDepthTexel(float2 texel, float2 eyePx, MCRDepthInfo di)
 {
     float2 uv = eyePx * di.invScreenSize;
-    if(any(uv < 0.0) || any(uv >= 1.0)) return 1e6;
-    [branch]
-    if(!cache.valid || any(texel != cache.texel))
-    {
-        cache.raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture,texel).r;
-        cache.texel = texel;
-        cache.valid = true;
-    }
-    float raw = cache.raw;
-    if(abs(raw - MCR_EmptyRawDepth()) < 0.000001) return 1e6;
-    return LIL_TO_LINEARDEPTH(raw, eyePx);
+    float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
+    return any(uv < 0.0) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
+        ? 1e6 : LIL_TO_LINEARDEPTH(raw, eyePx);
 }
 #endif
 
@@ -530,14 +486,40 @@ float MCR_ReadDepth(float2 eyePx, MCRDepthInfo di)
     return LIL_TO_LINEARDEPTH(raw, eyePx);
 }
 
+// A clamped texel is safe to load in either eye. The eye bounds check in
+// MCR_ReadDepthTexel still discards off-screen samples, and a point behind
+// the near clip cannot contribute. HDRP keeps its own depth addressing.
+float MCR_ReadSpiralDepth(float2 px, float clipW, MCRDepthInfo di, bool standardProjection)
+{
+#if defined(LIL_HDRP)
+    if(clipW <= 0.01) return 1e6;
+    return MCR_ReadDepth(px, di);
+#else
+    float2 uv = px * di.invScreenSize;
+    float2 texel = MCR_DepthTexel(uv, di);
+#if defined(LIL_BRP)
+    // A non-oblique BRP camera has no screen-dependent depth correction.
+    // Keep the original projection-aware path for oblique mirrors.
+    if(standardProjection)
+    {
+        float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
+        return clipW <= 0.01 || any(uv < 0.0) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
+            ? 1e6 : lilLinearEyeDepth(raw);
+    }
+#endif
+    float depth = MCR_ReadDepthTexel(texel, px, di);
+    return clipW > 0.01 ? depth : 1e6;
+#endif
+}
+
 // Like MCR_ReadDepth, but ignores 8x8 Bayer-dithered semi-transparent geometry in front of surfaceDepth - tol.
 // In Macaron_Bayer8x8, every (x % 4 == 0, y % 4 == 3) slot holds 60..63/64 (>= 0.945) and diagonally opposite
 // (x % 4 == 2, y % 4 == 1) holds 56..59/64 (>= 0.883) in depth RT texel space. Snapping in depthSize integer
 // texel space stays exact under Y-flip, dynamic resolution, and odd-width double-wide SPS.
-float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthInfo di, out float centerRawDepth)
+float MCR_ReadOpaqueDepth(float2 eyePx, float surfaceDepth, float tol, MCRDepthInfo di, float centerScene)
 {
-    float d = MCR_ReadDepth(eyePx, di);
-    centerRawDepth = d;
+    // Keep the original linear center depth separate from the Bayer fallback.
+    float d = centerScene;
     [branch]
     if(surfaceDepth - d > tol)
     {
@@ -655,7 +637,7 @@ struct MCRSurface
     float smoothing;    // 0..1
 };
 
-MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di)
+MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di, out float coverDepth)
 {
     MCRSurface s;
     s.centerCS = MCR_EyePixel(fd.positionCS.xy, di);
@@ -669,7 +651,7 @@ MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di)
     // at four texels around (a solid cover, not the silhouette of something in front or dithered transparency), the
     // occlusion is measured from the cover instead, as the screen-space AO of the world sees it. One depth read; the
     // four around only where the center is covered.
-    float coverDepth = MCR_ReadDepth(s.centerCS, di);
+    coverDepth = MCR_ReadDepth(s.centerCS, di);
     float coverGap = s.depth - coverDepth;
     float coverTol = 0.0005 + s.depth * 0.003;
     [branch]
@@ -963,29 +945,32 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
     float2 pxFix = s.centerCS - MCR_ClipToEyePixel(clipO, di);
 
     float occ = 0.0;
+    // All quality levels use an even count. Keep both taps in their original order.
     [loop]
-    for(int i = 0; i < MCR_SSAO_MAX_SAMPLES; i++)
+    for(int first = 0; first < MCR_SSAO_MAX_SAMPLES; first += 2)
     {
-        if(i >= samples) break;
-        // Even coverage of the disc: radius sqrt((i + 0.5) / n), golden-angle turns, rotated per pixel.
-        float r = sqrt(((float)i + 0.5) / (float)samples);
-        float sn;
-        float cs;
-        sincos((float)i * 2.39996323 + rotate, sn, cs);
-        float3 d = float3(cs, sn, 1.0) * r;
-        float lift = max(r * MCR_SSAO_FACET_LIFT - dot(d, facetH), 0.0);
-        float4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
-        [branch]
-        if(clip.w <= 0.01) continue;
-        float2 px = MCR_ClipToEyePixel(clip, di) + pxFix;
-        float sceneDepth = MCR_ReadDepth(px, di);
-        // > 0: the depth texture is in front of the sample point (clip.w = its view depth).
-        float delta = clip.w - sceneDepth - bias;
-        [branch]
-        if(delta <= 0.0) continue;
-        float cover = saturate(delta * invReach);
-        cover *= 1.0 - smoothstep(range - reach * 0.5, range + reach * 0.5, delta);
-        occ += cover;
+        if(first >= samples) break;
+        [unroll]
+        for(int lane = 0; lane < 2; lane++)
+        {
+            int i = first + lane;
+            // Even coverage of the disc: radius sqrt((i + 0.5) / n), golden-angle turns, rotated per pixel.
+            float r = sqrt(((float)i + 0.5) / (float)samples);
+            float sn;
+            float cs;
+            sincos((float)i * 2.39996323 + rotate, sn, cs);
+            float3 d = float3(cs, sn, 1.0) * r;
+            float lift = max(r * MCR_SSAO_FACET_LIFT - dot(d, facetH), 0.0);
+            float4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
+            float2 px = MCR_ClipToEyePixel(clip, di) + pxFix;
+            float sceneDepth = MCR_ReadSpiralDepth(px, clip.w, di, false);
+            // > 0: the depth texture is in front of the sample point (clip.w = its view depth).
+            float delta = clip.w - sceneDepth - bias;
+            // Nonpositive gaps already have zero coverage after saturation.
+            float cover = saturate(delta * invReach);
+            cover *= 1.0 - smoothstep(range - reach * 0.5, range + reach * 0.5, delta);
+            occ += cover;
+        }
     }
     occ /= (float)max(samples, 1);
 
@@ -1127,7 +1112,7 @@ float MCR_OccCapReach(float reach, float viewDepth, MCRDepthInfo di)
 // Occlusion at Occlusion Amount 1 for the average coverage.
 #define MCR_SOFT_GAIN 2.5
 
-float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene)
+float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene, bool standardProjection)
 {
     float radius = MCR_OccCapReach(max(_MCR_SoftRadius, 0.0005), s.viewDepth, di);
     float pixelWeight = MCR_SubPixelFade(radius * di.focalPx / s.viewDepth);
@@ -1178,29 +1163,32 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene)
     float4 clipF = mul(LIL_MATRIX_P, float4(s.nFacet * radius, 0.0));
 
     float occ = 0.0;
+    // All quality levels use an even count. Keep both taps in their original order.
     [loop]
-    for(int i = 0; i < MCR_SOFT_MAX_SAMPLES; i++)
+    for(int first = 0; first < MCR_SOFT_MAX_SAMPLES; first += 2)
     {
-        if(i >= samples) break;
-        float u = ((float)i + 0.5) / (float)samples;
-        // Golden-angle spiral (as MCR_CalcSSAO). Radius exponent 0.5 spreads the points evenly over the disc; a larger
-        // one gathers them near this pixel.
-        float len = pow(u, spiralPower);
-        float sn;
-        float cs;
-        sincos((float)i * 2.39996323 + rotate, sn, cs);
-        float3 d = float3(cs, sn, 1.0) * len;
-        float lift = max(len * MCR_SSAO_FACET_LIFT - dot(d, facetH), 0.0) * clean;
-        float4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
-        [branch]
-        if(clip.w <= 0.01) continue;
-        float2 px = MCR_ClipToEyePixel(clip, di) + pxFix;
-        float sceneDepth = MCR_ReadDepth(px, di);
-        // > 0: the depth texture is in front of the sample point (clip.w = its view depth).
-        float delta = clip.w - sceneDepth - depthBias - bias;
-        [branch]
-        if(delta <= 0.0) continue;
-        occ += smoothstep(0.0, 1.0, delta * invRadius) * (1.0 - smoothstep(rangeStart, rangeEnd, delta));
+        if(first >= samples) break;
+        [unroll]
+        for(int lane = 0; lane < 2; lane++)
+        {
+            int i = first + lane;
+            float u = ((float)i + 0.5) / (float)samples;
+            // Golden-angle spiral (as MCR_CalcSSAO). Radius exponent 0.5 spreads the points evenly over the disc; a larger
+            // one gathers them near this pixel.
+            float len = pow(max(u, 0.0), spiralPower);
+            float sn;
+            float cs;
+            sincos((float)i * 2.39996323 + rotate, sn, cs);
+            float3 d = float3(cs, sn, 1.0) * len;
+            float lift = max(len * MCR_SSAO_FACET_LIFT - dot(d, facetH), 0.0) * clean;
+            float4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
+            float2 px = MCR_ClipToEyePixel(clip, di) + pxFix;
+            float sceneDepth = MCR_ReadSpiralDepth(px, clip.w, di, standardProjection);
+            // > 0: the depth texture is in front of the sample point (clip.w = its view depth).
+            float delta = clip.w - sceneDepth - depthBias - bias;
+            // Nonpositive gaps already have zero coverage after saturation.
+            occ += smoothstep(0.0, 1.0, delta * invRadius) * (1.0 - smoothstep(rangeStart, rangeEnd, delta));
+        }
     }
     occ /= (float)max(samples, 1);
 
@@ -1236,18 +1224,18 @@ struct MCRHitParams
 };
 
 // How much the depth texture hides the ray point at this clip position (0..1).
-float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, inout MCRDepthCache cache, out bool onScreen)
+float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, out bool onScreen)
 {
     float2 px = MCR_ClipToEyePixel(clip, di) + hp.pxFix;
     onScreen = clip.w > 0.01 && MCR_InsideEye(px, di);
     if(!onScreen) return 0.0;
 
 #if defined(LIL_HDRP)
-    float sceneDepth = MCR_ReadDepthCached(px, di, cache);
+    float sceneDepth = MCR_ReadDepth(px, di);
 #else
-    // The texel is computed once: this read (at px, as MCR_ReadDepthCached) and the center rebuild below share it.
+    // The texel is computed once: this read (at px) and the center rebuild below share it.
     float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
-    float sceneDepth = MCR_ReadDepthTexelCached(texel, px, di, cache);
+    float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
 #endif
     float gap = clip.w - sceneDepth - hp.bias;               // > 0: the point is hidden
     [branch]
@@ -1289,8 +1277,8 @@ struct MCRRaySet
 // Own directions per pixel in the quad set.
 int MCR_RayOwnCount(MCRRaySet set)
 {
-    // Unsigned division (both are positive): cheaper than a signed integer divide.
-    return (int)(((uint)set.rays + (uint)set.quadDiv - 1u) / (uint)max(set.quadDiv, 1));
+    // quadDiv is 2 or 4, selected once per material.
+    return set.quadDiv == 4 ? ((set.rays + 3) >> 2) : ((set.rays + 1) >> 1);
 }
 
 // Directions in the whole set (also exchanged so that partners agree on it).
@@ -1365,9 +1353,8 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
     float3 sums = float3(0.0, 0.0, 0.0);
     ownSums = float3(0.0, 0.0, 0.0);
     [loop]
-    for(int n = 0; n < MCR_OCC_MAX_SET; n++)
+    for(int n = 0; n < min(MCR_OCC_MAX_SET, total); n++)
     {
-        if(n >= total) break;
         bool phaseA = n < countA;
         int j = phaseA ? firstA + n * strideA : n - countA;
         float ray = (float)j;
@@ -1392,31 +1379,34 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
         cr.origin = clipOrigin;
         cr.dir = mul(LIL_MATRIX_P, float4(dir, 0.0));
 
-        MCRDepthCache cache = (MCRDepthCache)0;
         float visible = 1.0;
         float rayOcc = 0.0;
         float rayDist = 0.0;
+        // Ray budgets and adaptive caps are even. Keep visibility and distance updates in ray order.
         [loop]
-        for(int i = 0; i < MCR_OCC_MAX_STEPS; i++)
+        for(int first = 0; first < min(MCR_OCC_MAX_STEPS, steps); first += 2)
         {
-            if(i >= steps) break;
-            float f = saturate(((float)i + 0.75 + noise.y) * invSteps);
-            // f=1 has zero falloff for every Focus value; no depth read needed.
-            if(f >= 1.0) break;
-            float x = f * f;
-            float dist = reach * x;             // denser close to the surface
-            bool onScreen;
-            float hit = MCR_RTHitAt(cr.origin + cr.dir * dist, s, di, hp, cache, onScreen);
-            if(!onScreen) break;
-            // A miss contributes nothing; avoid falloff pow and accumulation for it.
-            [branch]
-            if(hit <= 0.0) continue;
-            // x is already the normalized squared step distance.
-            float w = hit * opacity * MCR_OccFalloff(x, k);
-            rayOcc += visible * w;
-            rayDist += visible * w * x;
-            visible *= 1.0 - w;
-            if(visible < 0.02) break;
+            bool stop = false;
+            [unroll]
+            for(int lane = 0; lane < 2; lane++)
+            {
+                int i = first + lane;
+                float f = saturate(((float)i + 0.75 + noise.y) * invSteps);
+                float x = f * f;
+                float dist = reach * x;             // denser close to the surface
+                bool onScreen;
+                float hit = MCR_RTHitAt(cr.origin + cr.dir * dist, s, di, hp, onScreen);
+                stop = stop || !onScreen || f >= 1.0;
+                if(stop) hit = 0.0;
+                // Misses have zero weight. Keep the scalar accumulation in the same order.
+                // x is already the normalized squared step distance.
+                float w = hit * opacity * MCR_OccFalloff(x, k);
+                rayOcc += visible * w;
+                rayDist += visible * w * x;
+                visible *= 1.0 - w;
+                stop = stop || visible < 0.02;
+            }
+            if(stop) break;
         }
         float3 r = float3(rayOcc, rayDist, 1.0);
         sums += r;
@@ -1483,13 +1473,6 @@ float MCR_GTAOArc(float h, float n, float cosN, float sinN)
     return (cosN + 2.0 * h * sinN - cos(2.0 * h - n)) * 0.25;
 }
 
-// Distance falloff of an occluder (x = distance / Reach): 1 up to the Focus start, then linear to 0 at Reach.
-float MCR_GTAOFalloff(float x, float focus)
-{
-    float start = lerp(0.9, 0.2, focus);
-    return saturate((1.0 - x) / max(1.0 - start, 0.05));
-}
-
 // Edge Gradient: sideways fade of an occluder by where it sits in its band (f = 0 at the start of the band, 1 at its
 // end: Reach for the inner band, Wide Reach for the wide one). The distance falloff above is measured against Front
 // Distance, which is usually several times Reach, so without this every occluder inside Reach counts fully and the
@@ -1501,13 +1484,11 @@ float MCR_GTAOFalloff(float x, float focus)
 // A farther occluder only lowers its own weight: a nearer one still sets the horizon, so the shading darkens toward
 // the occluder and fades out smoothly away from it.
 #define MCR_GTAO_GRADIENT_POWER 2.5
-float MCR_GTAOEdgeFade(float f, float soft)
+float MCR_GTAOEdgeFade(float f, float invSoft, float exponent)
 {
-    float s = saturate((1.0 - f) / max(min(soft, 1.0), 0.001));
-    float edge = s * s * (3.0 - 2.0 * s);
-    // max(): pow(0, 0) is NaN on some GPUs (soft = 0 at the band end); the edge term is 0 there anyway.
-    float curve = pow(max(1.0 - f, 0.00001), MCR_GTAO_GRADIENT_POWER * soft);
-    return edge * curve;
+    float s = saturate((1.0 - f) * invSoft);
+    // Avoid pow(0,0) at the outer edge with zero softness.
+    return s * s * (3.0 - 2.0 * s) * pow(max(1.0 - f, 0.00001), exponent);
 }
 
 // Steps per side for quality 0..3 before the adaptive cap (_MCR_GTAOFullSteps: the earlier full count).
@@ -1546,30 +1527,23 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int steps)
 }
 #endif
 
-// cos of the highest occluder seen from this pixel along one screen direction.
-//   lowCos : cos of the tangent plane in this slice (no occluder)
-//   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
-//   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
-float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
-    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
+// Specialize the two bands separately so the inner loop uses only squared spacing.
+// False means the walk left this eye and the next band must not resume it.
+bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
+    float reach, float lowCos, int count, bool wide, bool useOuterFade,
+    float wideReach, float jitter, float focus, float decay, float edgeSoft, float reachLenPx,
+    inout float horizonCos, inout float distOut, inout float occluderDepth)
 {
-    float horizonCos = lowCos;
-    distOut = 0.0;
-    float occluderDepth = -1.0;     // depth of the occluder that set the horizon (-1 = none yet)
     float thickness = max(_MCR_OccThickness, MCR_TINY);
     float farDist = max(_MCR_GTAODepthReach * reach / max(_MCR_GTAOReach, MCR_TINY), reach);
-    MCRDepthCache cache = (MCRDepthCache)0;
-    // Reach of this slice on screen (pixels). Every inner step moves at least one new pixel, so the inner band holds at
-    // most that many steps: otherwise step i would be pushed out to i + 1 pixels, past Reach, and a small Reach could
-    // never shade smaller than the step count in pixels.
-    float reachLenPx = length(stepPx);
-    int inner = min(steps, max(1, (int)floor(reachLenPx)));
-    int total = inner + (int)wideSteps;
-    float wideAmount = saturate(_MCR_GTAOWideAmount);
     float wideScale = reach / max(wideReach, reach);
-    float invInner = rcp((float)inner);
-    float invWideSteps = rcp(max(wideSteps, 1.0));
-    float wideRatio = wideReach / max(reach, MCR_TINY);
+    // At full wide strength the inner pass uses the outer fade. Keep the original
+    // inner radius boundary for the tint transition, even when the weight extends beyond it.
+    float innerFadeScale = !useOuterFade && _MCR_GTAOWideAmount >= 1.0 ? wideScale : 1.0;
+    float invCount = rcp((float)max(count, 1));
+    float wideAmount = saturate(_MCR_GTAOWideAmount);
+    float wideTintWeight = smoothstep(0.0, 0.01, wideAmount);
+    float wideRatio = wideReach / reach;
     float invReachLen = rcp(max(reachLenPx, 0.5));
     float maxInnerDistPx = max(1.0, invReachLen);
     float invFarDist = rcp(farDist);
@@ -1578,31 +1552,23 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     float invEdgeSoft = rcp(max(min(edgeSoft, 1.0), 0.001));
     float edgeGradPow = MCR_GTAO_GRADIENT_POWER * edgeSoft;
     [loop]
-    for(int i = 0; i < MCR_GTAO_MAX_STEPS * 2; i++)
+    for(int i = 0; i < min(MCR_GTAO_MAX_STEPS, count); i++)
     {
-        if(i >= total) break;
-        bool wide = i >= inner;
-        // Inner band: squared spacing (denser near the surface). Wide band: gentle power spacing from Reach to Wide Reach.
-        float t = wide ? ((float)(i - inner) + 0.5 + jitter) * invWideSteps
-                       : ((float)i + 0.5 + jitter) * invInner;
-        t = saturate(t);
+        float t = saturate(((float)i + 0.5 + jitter) * invCount);
         float distPx = wide ? lerp(1.0, wideRatio, pow(t, 1.35)) : t * t;
-        // Inner band: at least one new pixel per step, so the first steps do not read this pixel again (never past
-        // Reach, see inner above).
-        // (The caller skips slices whose Reach is under half a pixel, so reachLenPx >= 0.5 here.)
+        // Advance the inner samples by at least one pixel per step until the reach limit.
+        // A subpixel inner band can still have a visible outer band.
         if(!wide) distPx = min(max(distPx, ((float)i + 1.0) * invReachLen), maxInnerDistPx);
         float2 px = s.centerCS + stepPx * distPx;
-        if(!MCR_InsideEye(px, di)) break;
-        // Rebuild the point where its depth was actually stored (see MCR_DepthTexelCenter). The step is at least one
-        // pixel long, so the snapped point never falls back onto this pixel.
+        if(!MCR_InsideEye(px, di)) return false;
+        // GTAO walks outward. Load directly to avoid a loop-carried cache dependency.
 #if defined(LIL_HDRP)
         px = MCR_DepthTexelCenter(px, di);
-        float sceneDepth = MCR_ReadDepthCached(px, di, cache);
+        float sceneDepth = MCR_ReadDepth(px, di);
 #else
-        // The texel is computed once and read directly (MCR_ReadDepthTexelCached), not recomputed from the center.
         float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
         px = MCR_DepthTexelToEyeCenter(texel, di);
-        float sceneDepth = MCR_ReadDepthTexelCached(texel, px, di, cache);
+        float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
 #endif
         float3 v = MCR_ViewRay(px, di) * sceneDepth - origin;
         float dist = length(v);
@@ -1615,22 +1581,12 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
         // Influence of this occluder by its distance (Focus) and by its sideways place (Edge Gradient).
         // When the wide band is on, both bands share one continuous envelope out to Wide Reach so there is no seam at Reach.
         float x = dist * (wide ? invWideFarDist : invFarDist);
-        float wideFade = 0.0;
-        if(wideAmount > 0.0)
+        float primaryFade = wide ? 0.0 : MCR_GTAOEdgeFade(distPx * innerFadeScale, invEdgeSoft, edgeGradPow);
+        float bandFade = primaryFade;
+        if(useOuterFade)
         {
             float wf = saturate(distPx * wideScale);
-            float ws = saturate((1.0 - wf) * invEdgeSoft);
-            float wedge = ws * ws * (3.0 - 2.0 * ws);
-            float wcurve = pow(max(1.0 - wf, 0.00001), edgeGradPow);
-            wideFade = wideAmount * wedge * wcurve;
-        }
-        float bandFade = wideFade;
-        if(!wide)
-        {
-            float bs = saturate((1.0 - distPx) * invEdgeSoft);
-            float bedge = bs * bs * (3.0 - 2.0 * bs);
-            float bcurve = pow(max(1.0 - distPx, 0.00001), edgeGradPow);
-            bandFade = max(bedge * bcurve, wideFade);
+            bandFade = max(bandFade, wideAmount * MCR_GTAOEdgeFade(wf, invEdgeSoft, edgeGradPow));
         }
         float w = saturate((1.0 - x) * invFalloffSpan) * bandFade;
         float candidate = lerp(lowCos, sampleCos, w);
@@ -1638,13 +1594,57 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
         if(candidate > horizonCos)
         {
             horizonCos = candidate;
-            distOut = wide ? 1.0 : 1.0 - w;
+            // Each side supplies half the slice tint, even if only the opposite
+            // side casts a strong shadow. Ease in a wide-only tint over the first 1%.
+            float tintDist = wide ? 1.0 : 1.0 - w;
+            distOut = primaryFade > 0.0 && (useOuterFade || distPx < 1.0) ? tintDist : lerp(distOut, tintDist, wideTintWeight);
             occluderDepth = sceneDepth;
         }
         else if(occluderDepth > 0.0 && sceneDepth > occluderDepth + thickness)
         {
             // Behind a thin occluder: let the horizon sink back a little toward what this sample sees.
             horizonCos = lerp(horizonCos, max(candidate, lowCos), decay);
+        }
+    }
+    return true;
+}
+
+// cos of the highest occluder seen from this pixel along one screen direction.
+//   lowCos : cos of the tangent plane in this slice (no occluder)
+//   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
+//   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
+float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
+    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
+{
+    float horizonCos = lowCos;
+    distOut = 0.0;
+    float occluderDepth = -1.0;     // depth of the occluder that set the horizon (-1 = none yet)
+    // Reach of this slice on screen (pixels). Every inner step moves at least one new pixel, so the inner band holds at
+    // most that many steps: otherwise step i would be pushed out to i + 1 pixels, past Reach, and a small Reach could
+    // never shade smaller than the step count in pixels.
+    float reachLenPx = length(stepPx);
+    int inner = reachLenPx < 0.5 ? 0 : min(steps, (int)max(1.0, floor(reachLenPx)));
+    // A single fade is enough at both endpoints. At full strength the outer
+    // envelope dominates because its normalized radius never exceeds the inner one.
+    float wideAmount = saturate(_MCR_GTAOWideAmount);
+    bool inside;
+    [branch]
+    if(wideAmount > 0.0 && wideAmount < 1.0)
+        inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
+    else
+        inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
+    [branch]
+    if(inside && wideSteps > 0.0)
+    {
+        float2 innerResult = float2(horizonCos, distOut);
+        MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
+        if(horizonCos < innerResult.x)
+        {
+            horizonCos = innerResult.x;
+            distOut = innerResult.y;
         }
     }
     return horizonCos;
@@ -1661,17 +1661,20 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
         weight *= MCR_GTAOVRComp(s.viewDepth, reachPx, steps);
     #endif
 
-    // Same scale as reach (Screen scale mode, near-camera cap) so the wide band keeps its ratio to the main band.
+    // Both bands share zoom and the near cap. MCR_ScaledReach and the cap keep reach positive.
+    // Do not clamp the scaled denominator to MCR_TINY here or in the trace: at narrow FOVs
+    // that would shrink the outer band relative to the subpixel test in Macaron_Apply.
     float reachScale = reach / max(_MCR_GTAOReach, MCR_TINY);
     float wideReach = max(_MCR_GTAOWideReach * reachScale, reach);
     float wideSteps = 0.0;
     if(_MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05)
     {
-        float wideRatioSpan = (wideReach - reach) / max(reach, MCR_TINY);
+        float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
     }
     float2 noise = MCR_OccNoiseValues(s.centerCS);
     float focus = saturate(_MCR_OccFocus);
+    float extent = wideSteps > 0.0 ? wideReach / reach : 1.0;
     float decay = MCR_GTAO_THIN_RELAX;
     float edgeSoft = max(_MCR_GTAOSoftness, 0.0);
 
@@ -1683,9 +1686,8 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
     float distWeight = 0.0;
 
     [loop]
-    for(int slice = 0; slice < MCR_GTAO_MAX_SLICES; slice++)
+    for(int slice = 0; slice < min(MCR_GTAO_MAX_SLICES, slices); slice++)
     {
-        if(slice >= slices) break;
         float phi = ((float)slice + noise.x) * (MCR_PI / (float)slices);
         float3 dir;
         sincos(phi, dir.y, dir.x);
@@ -1722,19 +1724,28 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight)
         // Screen extent of Reach along this slice (projected, so flipped / off-center projections stay correct).
         float2 stepPx = MCR_ViewToEyePixel(s.positionVS + orthoDir * reach, di) - s.centerCS;
         [branch]
-        if(dot(stepPx, stepPx) < 0.25)
+        if(dot(stepPx, stepPx) * extent * extent < 0.25)
         {
             // Reach under half a pixel in this slice: nothing to find, the slice is open.
             visibility += projLen * openArc;
             continue;
         }
 
-        float d0;
-        float d1;
-        float cos0 = MCR_GTAOHorizon(s, di, origin, stepPx, viewDir, reach, lowCos0, steps, wideSteps, wideReach,
-            noise.y, focus, decay, edgeSoft, d0);
-        float cos1 = MCR_GTAOHorizon(s, di, origin, -stepPx, viewDir, reach, lowCos1, steps, wideSteps, wideReach,
-            -noise.y, focus, decay, edgeSoft, d1);
+        // Run both directions through the same trace. Jitter and tint stay local to each side.
+        float cos0 = lowCos0;
+        float cos1 = lowCos1;
+        float d0 = 0.0;
+        float d1 = 0.0;
+        [loop]
+        for(int side = 0; side < 2; side++)
+        {
+            float d;
+            float h = MCR_GTAOHorizon(s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
+                side == 0 ? lowCos0 : lowCos1, steps, wideSteps, wideReach,
+                side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d);
+            if(side == 0) { cos0 = h; d0 = d; }
+            else          { cos1 = h; d1 = d; }
+        }
 
         // Horizon angles measured from the view direction, kept inside the hemisphere of the projected normal.
         float h0 = n + clamp(acos(clamp(cos0, -1.0, 1.0)) - n, -MCR_HALF_PI, MCR_HALF_PI);
@@ -1829,6 +1840,7 @@ struct MCRShadowRay
 
 // Gradual hit: the hit rises to full over this fraction of the shadow length behind the occluder (plus the thickness).
 #define MCR_SHADOW_EDGE_FRAC 0.15
+#define MCR_SHADOW_FADE_START 0.65
 // tan of the bend between the smooth tangent plane and a neighboring triangle that still counts as one surface (surface
 // plane test in MCR_ShadowBlock, ~7 deg), and the soft ramp above it. The smooth plane lies between the triangles, so it
 // needs less than the triangle plane did (0.18 / x2.5): with that, hair lying close over a concave spot (where the neck
@@ -1836,21 +1848,20 @@ struct MCRShadowRay
 #define MCR_FACET_BEND 0.12
 #define MCR_FACET_RAMP 2.0
 
-float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, inout MCRDepthCache cache, out bool valid)
+float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, out bool valid)
 {
-    valid = true;
     float4 clip = r.clip.origin + r.clip.dir * t;
-    if(clip.w < 0.01) { valid = false; return 0.0; }               // behind the camera
     float2 samplePx = MCR_ClipToEyePixel(clip, di) + r.pxCorrection;
-    if(!MCR_InsideEye(samplePx, di)) { valid = false; return 0.0; }
+    valid = clip.w >= 0.01 && MCR_InsideEye(samplePx, di);
+    if(!valid) return 0.0;
 
     // Moved back by this pixel's own depth texture offset, so the receiver's own surface reads where it really is.
 #if defined(LIL_HDRP)
-    float sceneDepth = MCR_ReadDepthCached(samplePx, di, cache) + r.depthBias;
+    float sceneDepth = MCR_ReadDepth(samplePx, di) + r.depthBias;
 #else
-    // The texel is computed once: this read (at samplePx, as MCR_ReadDepthCached) and the center rebuild below share it.
+    // Share the texel address between the direct read and the center rebuild below.
     float2 sampleTexel = MCR_DepthTexel(samplePx * di.invScreenSize, di);
-    float sceneDepth = MCR_ReadDepthTexelCached(sampleTexel, samplePx, di, cache) + r.depthBias;
+    float sceneDepth = MCR_ReadDepthTexel(sampleTexel, samplePx, di) + r.depthBias;
 #endif
     // > 0: the depth texture has something in front of the ray point.
     float diff = clip.w - sceneDepth - _MCR_ShadowOffset.x;
@@ -1884,13 +1895,13 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, in
     // angle) sits right next to the ray origin.
     // And it has to stand above the plane of the smooth normal: a rounded shape stays below its own tangent plane
     // (the far side of a chin or an arm is no occluder), the chin over the neck rises above it.
+    float surfaceTol = r.thickness + occLen * 0.08;
     float lifted = r.turnedAway * smoothstep(r.liftNear, r.liftNear * 2.0, occLen)
-                 * smoothstep(0.5, 1.0, occHeight / (r.thickness + occLen * 0.08) - 1.0);
+                 * smoothstep(0.5, 1.0, occHeight / surfaceTol - 1.0);
     h *= max(smoothstep(facetTolerance, facetTolerance * MCR_FACET_RAMP, occHeight), lifted);
     // Smooth tangent plane: the occluder must also rise above it by more than the polygon / curvature error.
-    [branch]
-    if(s.smoothing <= 0.0 || h <= 0.0) return h;
-    return h * MCR_AboveSurface(occluderVS, s, r.thickness);
+    // MCR_AboveSurface would reconstruct the same offset, length and height.
+    return h * lerp(1.0, smoothstep(surfaceTol, 2.0 * surfaceTol, occHeight), s.smoothing);
 }
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
@@ -1964,9 +1975,12 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
         lengthPx *= lengthScale;
     }
     float pixelWeight = MCR_SubPixelFade(lengthPx);
-    // Facing away from the light or sub-pixel: no rays (the loop ends at once; backShade was already evaluated). One
-    // exit point only: early returns made the d3d11 compiler warn about a potentially uninitialized return value.
-    if(normalWeight <= 0.0 || pixelWeight <= 0.0 || grazingWeight <= 0.0) rayCount = 0;
+    // Set the budget to zero instead of returning early so backShade remains available.
+    // The maximum cast contribution cannot exceed these three weights. When the
+    // back shade already covers it, only the optional penumbra tint can still use it.
+    float backCover = backShade * saturate(_MCR_ShadowBackShade);
+    float maxCast = saturate(normalWeight * grazingWeight) * pixelWeight;
+    if(maxCast <= 0.0 || (backCover >= maxCast && (_MCR_ShadowEdgeWarmth <= 0.0 || backCover >= 1.0))) rayCount = 0;
     // Gradual hit: a ray that only just passes behind an occluder (the rim of the shadow) is shaded a little, one that
     // goes deeper behind it fully. The depth over which it rises grows with the shadow length, so a long shadow gets
     // a soft rim instead of a hard, stepped one; never narrower than the thickness.
@@ -1991,9 +2005,8 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
 
     float total = 0.0;
     [loop]
-    for(int ray = 0; ray < 4; ray++)
+    for(int ray = 0; ray < min(4, rayCount); ray++)
     {
-        if(ray >= rayCount) break;
         // Soft shadow: with more than one ray the directions sit on a ring inside the light cone, rotated per pixel.
         float2 ring = 0.0;
         if(rayCount > 1)
@@ -2004,17 +2017,15 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
         r.dirVS = normalize(lightVS + tangent * ring.x + bitangent * ring.y);
         r.clip = MCR_MakeClipRay(r.originVS, r.dirVS * r.maxDist);
 
-        MCRDepthCache cache = (MCRDepthCache)0;
         float hit = 0.0;
         float prevT = 0.0;
         float entry = -1.0;     // where the ray enters the nearest occluder (< 0: not found yet)
         [loop]
-        for(int i = 0; i < 48; i++)
+        for(int i = 0; i < min(48, stepCount); i++)
         {
-            if(i >= stepCount) break;
             float t = saturate(((float)i + 0.5 + stepShift) / (float)stepCount);
             bool valid;
-            float h = MCR_ShadowBlock(r, s, di, t, cache, valid);
+            float h = MCR_ShadowBlock(r, s, di, t, valid);
             if(!valid) break;
 
             [branch]
@@ -2022,21 +2033,26 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
             {
                 // First solid hit = nearest occluder. Find where the ray enters it (3 halvings) so the length fade
                 // is continuous instead of jumping from step to step (the layered look of long shadows).
-                float lo = prevT;
                 float hi = t;
-                [unroll]
-                for(int k = 0; k < 3; k++)
+                // Before the fade starts every possible entry has the same weight.
+                // Keep entry = t even when skipping refinement, so later hits cannot replace it.
+                [branch]
+                if(t > MCR_SHADOW_FADE_START)
                 {
-                    if(k >= refineSteps) break;
-                    float mid = (lo + hi) * 0.5;
-                    bool midValid;
-                    if(MCR_ShadowBlock(r, s, di, mid, cache, midValid) > 0.5 && midValid) hi = mid;
-                    else lo = mid;
+                    float lo = prevT;
+                    [loop]
+                    for(int k = 0; k < min(3, refineSteps); k++)
+                    {
+                        float mid = (lo + hi) * 0.5;
+                        bool midValid;
+                        if(MCR_ShadowBlock(r, s, di, mid, midValid) > 0.5 && midValid) hi = mid;
+                        else lo = mid;
+                    }
                 }
                 entry = hi;
             }
             // Fade at the end of the ray, measured where the occluder begins once that is known.
-            hit = max(hit, h * (1.0 - smoothstep(0.65, 1.0, entry >= 0.0 ? entry : t)));
+            hit = max(hit, h * (1.0 - smoothstep(MCR_SHADOW_FADE_START, 1.0, entry >= 0.0 ? entry : t)));
             // Fully behind the occluder: nothing darker can follow. A partial hit marches on, the ray may go deeper.
             if(h > 0.98) break;
             prevT = t;
@@ -2794,6 +2810,7 @@ void Macaron_Apply(inout lilFragData fd)
     // Local Only (mcr_local_only.hlsl): nothing on another player's client.
     float amount = MCR_MenuActive() && _MCR_Active > 0.5 && Macaron_LocalVisible() ? saturate(_MCR_Amount) : 0.0;
     bool useOcc = amount > 0.0 && _MCR_OccEnable > 0.5 && _MCR_OccAmount > 0.0;
+    bool occUniform = useOcc;
     bool useShadow = amount > 0.0 && _MCR_ShadowEnable > 0.5 && _MCR_ShadowIntensity > 0.0;
     bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && _MCR_DepthRimIntensity > 0.0;
     [branch]
@@ -2870,7 +2887,8 @@ void Macaron_Apply(inout lilFragData fd)
     // Uniform per draw: the quad share build, Ray March and the material's Quality setting (not the per-pixel
     // distance LOD, so the 4 pixels of a quad always agree). Best / Fine / Standard (no 2x2): off, Standard: 1/2, Light: 1/4.
     int quadQuality = MCR_OccQualitySetting();
-    raySet.quadSet = MCR_QUAD_SHARE && rayMethod && quadQuality <= 1;
+    // Only draw-uniform values may guard derivatives. Never use masked useOcc here.
+    raySet.quadSet = MCR_QUAD_SHARE && occUniform && rayMethod && quadQuality <= 1;
     raySet.quadDiv = quadQuality == 0 ? 4 : 2;
     raySet.share = false;
     raySet.quadRotation = MCR_IGN(floor(fd.positionCS.xy * 0.5)) * saturate(_MCR_OccNoise);
@@ -2891,7 +2909,7 @@ void Macaron_Apply(inout lilFragData fd)
     [branch]
     if(active)
     {
-        s = MCR_GetSurface(fd, di);
+        s = MCR_GetSurface(fd, di, centerScene);
         MCR_SetFacetNormal(s, facetWS);
 
         // Alpha Aware (transparent only): a transparent surface is not written to the depth texture, which instead
@@ -2906,15 +2924,11 @@ void Macaron_Apply(inout lilFragData fd)
                 float tolerance = 0.001 + s.depth * 0.001 + min(aaSlope * 0.5, 0.008);
                 visibleFactor = 1.0 - smoothstep(tolerance, tolerance * 3.0, s.depth - MCR_ReadOpaqueDepth(s.centerCS, s.depth, tolerance, di, centerScene));
             }
-            else if((useOcc && method == 3 && _MCR_SoftClean > 0.0) || useShadow)
-            {
-                centerScene = MCR_ReadDepth(s.centerCS, di);
-            }
         #endif
         covered = visibleFactor <= 0.0;
         // Hidden fragment (opaque / cutout): something closer is already in the depth texture at this pixel, so this
         // fragment will be drawn over (or was only shaded because it came before its occluder in the draw order).
-        // One depth read instead of the whole occlusion / contact shadow.
+        // Reuse the surface depth read and skip occlusion / contact shadow if hidden.
         // Tolerance: the depth texture can hold this very surface a few millimeters closer than this pass draws it
         // (see the self calibration of the contact shadow, which accepts up to 1 cm). Anything within 1 cm + 1% of the
         // depth counts as this surface, so a visible surface is never skipped; layers closer together than that
@@ -2997,14 +3011,27 @@ void Macaron_Apply(inout lilFragData fd)
     [branch]
     if(active && useOcc && !covered && method == 3)
     {
-        occ = MCR_CalcSoftAO(s, di, centerScene) * occMask;
+#if defined(LIL_BRP)
+        [branch]
+        if(LIL_MATRIX_P._m20 == 0.0 && LIL_MATRIX_P._m21 == 0.0)
+            occ = MCR_CalcSoftAO(s, di, centerScene, true) * occMask;
+        else
+#endif
+            occ = MCR_CalcSoftAO(s, di, centerScene, false) * occMask;
     }
 
     [branch]
     if(active && useOcc && !covered && gtaoMethod)
     {
         float gtaoReach = MCR_OccCapReach(MCR_GTAOReachMeters(), s.viewDepth, di);
-        float gtaoWeight = MCR_SubPixelFade(gtaoReach * di.focalPx / s.viewDepth) * occMask;
+        // Match the band ratio used by MCR_CalcGTAO, including the near cap.
+        // Do not cull a visible outer band when the narrow one is subpixel.
+        float reachPx = gtaoReach * di.focalPx / s.viewDepth;
+        float wideRatio = _MCR_GTAOWideReach / max(_MCR_GTAOReach, MCR_TINY);
+        float pixelFade = MCR_SubPixelFade(reachPx);
+        if(_MCR_GTAOWideAmount > 0.0 && wideRatio > 1.05)
+            pixelFade = max(pixelFade, saturate(_MCR_GTAOWideAmount) * MCR_SubPixelFade(reachPx * wideRatio));
+        float gtaoWeight = pixelFade * occMask;
         [branch]
         if(gtaoWeight > 0.0)
         {

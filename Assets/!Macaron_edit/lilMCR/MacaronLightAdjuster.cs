@@ -499,9 +499,9 @@ namespace liltoon_MCR
             else
             {
                 go = existing.gameObject;
-                // Rebuild the menu children (they are generated).
-                for(int i = go.transform.childCount - 1; i >= 0; i--) Undo.DestroyObjectImmediate(go.transform.GetChild(i).gameObject);
             }
+            var menuItems = new Dictionary<string, Component>();
+            if(!added) CollectAdjusterMenu(go.transform, tItem, controls, menuItems, false);
 
             // MA Merge Animator (FX, absolute paths: clip paths are relative to the avatar root)
             Component merge = GetOrAdd(go, tMerge);
@@ -560,15 +560,14 @@ namespace liltoon_MCR
                 {
                     if(dirMenu == null)
                     {
-                        dirMenu = CreateChild(go.transform, ML.T("光源方向"));
-                        Component dm = dirMenu.AddComponent(tItem);
+                        Component dm = AdjusterItem(menuItems, "", go.transform, ML.T("光源方向"), tItem);
+                        dirMenu = dm.gameObject;
                         SetSubMenu(dm, ML.T("光源方向"), LoadMenuIcon("MCR_Icon_DirectionSub"));
                         Dirty(dm);
                     }
                     parent = dirMenu.transform;
                 }
-                GameObject item = CreateChild(parent, ML.T(c.Label));
-                Component mi = item.AddComponent(tItem);
+                Component mi = AdjusterItem(menuItems, c.Parameter, parent, ML.T(c.Label), tItem);
                 Texture2D icon = LoadMenuIcon(c.Icon);
                 VRCExpressionsMenu.Control control = c.Toggle
                     ? new VRCExpressionsMenu.Control
@@ -1078,6 +1077,60 @@ namespace liltoon_MCR
 #endif
 
 #if VRC_SDK_VRCSDK3
+        // A user may add objects or MA controls under either menu. Recognize our own rows by
+        // control shape, parameter and icon, not a translated GameObject name alone.
+        private static void CollectAdjusterMenu(Transform parent, Type itemType, Control[] wanted,
+            Dictionary<string, Component> rows, bool direction)
+        {
+            for(int i = parent.childCount - 1; i >= 0; i--)
+            {
+                Transform child = parent.GetChild(i);
+                Component item = child.GetComponent(itemType);
+                if(item == null) continue;
+                var menu = GetMember(item, "Control") as VRCExpressionsMenu.Control;
+                if(menu == null || menu.name != child.name) continue;
+                string key;
+                bool keep;
+                if(!direction && menu.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
+                {
+                    if(menu.icon != LoadMenuIcon("MCR_Icon_DirectionSub") ||
+                       (menu.icon == null && child.name != ML.T("光源方向")) || rows.ContainsKey("")) continue;
+                    CollectAdjusterMenu(child, itemType, wanted, rows, true);
+                    key = "";
+                    keep = Array.Exists(wanted, c => c.Direction);
+                }
+                else
+                {
+                    bool toggle = menu.type == VRCExpressionsMenu.Control.ControlType.Toggle;
+                    if(!toggle && (menu.type != VRCExpressionsMenu.Control.ControlType.RadialPuppet ||
+                        menu.subParameters == null || menu.subParameters.Length != 1)) continue;
+                    key = toggle ? menu.parameter?.name : menu.subParameters[0]?.name;
+                    int index = Array.FindIndex(Controls, c => c.Parameter == key && c.Direction == direction && c.Toggle == toggle);
+                    if(index < 0 || menu.icon != LoadMenuIcon(Controls[index].Icon) ||
+                       (menu.icon == null && child.name != ML.T(Controls[index].Label)) || rows.ContainsKey(key)) continue;
+                    keep = Array.Exists(wanted, c => c.Parameter == key);
+                }
+                if(keep) rows.Add(key, item);
+                else if(child.childCount == 0 && child.GetComponents<Component>().Length == 2 &&
+                        MacaronContainer.CanRestructure(child.gameObject))
+                    Undo.DestroyObjectImmediate(child.gameObject);
+            }
+        }
+
+        private static Component AdjusterItem(Dictionary<string, Component> rows, string key,
+            Transform parent, string label, Type itemType)
+        {
+            Component item;
+            if(!rows.TryGetValue(key, out item)) return CreateChild(parent, label).AddComponent(itemType);
+            Undo.RecordObject(item, "Macaron Light Adjuster");
+            if(item.name != label)
+            {
+                Undo.RecordObject(item.gameObject, "Macaron Light Adjuster");
+                item.gameObject.name = label;
+            }
+            return item;
+        }
+
         internal static Component GetOrAdd(GameObject go, Type t)
         {
             Component c = go.GetComponent(t);

@@ -52,6 +52,7 @@ namespace lilMCR.EdgeFade
         GameObject previewObject;
         Renderer previewRenderer;
         Renderer hiddenRenderer;
+        bool originalForceRenderingOff;
 
         [MenuItem("Macaron/Edge Fade 眉・アイラインのぼかし", false, 50)]
         static void Open()
@@ -221,6 +222,7 @@ namespace lilMCR.EdgeFade
                 previewRenderer.reflectionProbeUsage = targetRenderer.reflectionProbeUsage;
                 previewRenderer.probeAnchor = targetRenderer.probeAnchor;
                 hiddenRenderer = targetRenderer;
+                originalForceRenderingOff = hiddenRenderer.forceRenderingOff;
                 PauseNdmfPreview(true);
             }
             var mats = targetRenderer.sharedMaterials;
@@ -288,7 +290,7 @@ namespace lilMCR.EdgeFade
         void EndScenePreview()
         {
             PauseNdmfPreview(false);
-            if (hiddenRenderer != null) hiddenRenderer.forceRenderingOff = false;
+            if (hiddenRenderer != null) hiddenRenderer.forceRenderingOff = originalForceRenderingOff;
             hiddenRenderer = null;
             if (previewObject != null) DestroyImmediate(previewObject);
             previewObject = null; previewRenderer = null;

@@ -43,6 +43,16 @@ namespace liltoon_MCR.ColorChanger
         [SerializeField] string draftJson;
         [SerializeField] bool draftJsonInitialized;
 
+        // Keep inactive targets as data, not extra hidden objects or live preview sessions.
+        [Serializable]
+        sealed class TargetDraft
+        {
+            public GameObject owner;
+            public string json;
+            public bool initialized;
+        }
+        [SerializeField] List<TargetDraft> parkedDrafts = new List<TargetDraft>();
+
         CCSession session;
         MacaronColorChanger working;
         GameObject draftHolder;
@@ -182,6 +192,13 @@ namespace liltoon_MCR.ColorChanger
 
         void SetTarget(GameObject go)
         {
+            parkedDrafts.RemoveAll(d => d == null || d.owner == null || d.owner == target);
+            if(target != null && IsDraft)
+                parkedDrafts.Add(new TargetDraft { owner = target, json = JsonUtility.ToJson(working), initialized = draftInitialized });
+            if(picker == this) SetPicking(false);
+            if(pickGroup != null || openGroup != null) StopPartPicking();
+            if(flashSlots.Count > 0) StopFlash();
+            openGradients.Clear();
             CCPreview.Stop();
             if(session != null) { session.Dispose(); session = null; }
             analyzed = false;
@@ -197,6 +214,8 @@ namespace liltoon_MCR.ColorChanger
             DestroyDraft();
             working = null;
             if(go == null) return;
+            TargetDraft previous = parkedDrafts.Find(d => d.owner == go);
+            if(previous != null) parkedDrafts.Remove(previous);
             working = MacaronColorChanger.FindFor(go);
             if(working == null)
             {
@@ -205,6 +224,11 @@ namespace liltoon_MCR.ColorChanger
                 bool avatar = CCMaterials.IsAvatarRoot(go);
                 working.outfit.enabled = false;
                 working.hair.enabled = false;
+                if(previous != null)
+                {
+                    JsonUtility.FromJsonOverwrite(previous.json, working);
+                    draftInitialized = previous.initialized;
+                }
                 if(!avatar) tab = 0;
             }
             else Analyze();

@@ -29,11 +29,55 @@ namespace lilToon
         private DepthSourceStatus currentDepthStatus;
         private bool currentDepthLocked;
 
+        private UnityEditor.Editor previewSourceEditor;
+
+        internal static UnityEngine.Object[] PreviewEditTargets(UnityEngine.Object[] targets)
+        {
+            var resolve = MacaronIndentBridge.GetPreviewSource;
+            if(resolve == null || targets == null) return null;
+            bool redirected = false;
+            var originals = new List<UnityEngine.Object>(targets.Length);
+            foreach(var target in targets)
+            {
+                var material = target as Material;
+                var source = material == null ? null : resolve(material);
+                redirected |= source != null && source != material;
+                var mapped = source != null ? (UnityEngine.Object)source : target;
+                if(mapped != null && !originals.Contains(mapped)) originals.Add(mapped);
+            }
+            return redirected && originals.Count > 0 ? originals.ToArray() : null;
+        }
+
+        private void ReleasePreviewSourceEditor()
+        {
+            if(previewSourceEditor != null) UnityEngine.Object.DestroyImmediate(previewSourceEditor);
+            previewSourceEditor = null;
+        }
+
+        public override void OnClosed(Material material)
+        {
+            ReleasePreviewSourceEditor();
+            base.OnClosed(material);
+        }
+
         //------------------------------------------------------------------------------------------
         // lilToon hooks
 
         public override void OnGUI(MaterialEditor materialEditor, MaterialProperty[] properties)
         {
+            var editTargets = PreviewEditTargets(materialEditor != null ? materialEditor.targets : null);
+            if(editTargets != null)
+            {
+                UnityEditor.Editor.CreateCachedEditor(editTargets, typeof(MaterialEditor), ref previewSourceEditor);
+                var sourceEditor = previewSourceEditor as MaterialEditor;
+                if(sourceEditor != null)
+                {
+                    materialEditor = sourceEditor;
+                    properties = MaterialEditor.GetMaterialProperties(editTargets);
+                }
+            }
+            else ReleasePreviewSourceEditor();
+
             try
             {
                 base.OnGUI(materialEditor, properties);
@@ -51,6 +95,7 @@ namespace lilToon
                         if(m != null && MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
                     }
                 }
+                if(editTargets != null) MacaronIndentBridge.SyncPreviewSourceEdits?.Invoke();
             }
         }
 
@@ -200,10 +245,122 @@ namespace lilToon
             if(ChildSectionFoldout(section.Id, headerTitle)) DrawSectionBody(section, title, sectionLocked);
         }
 
+
+        private static string SkinPressText(string zh, string en, string ja, string ko)
+        {
+            switch(ML.Current)
+            {
+                case ML.Language.ChineseTraditional: return zh;
+                case ML.Language.Japanese: return ja;
+                case ML.Language.Korean: return ko;
+                default: return en;
+            }
+        }
+
+        internal static List<(Renderer Renderer, int Slot, Material Material)> SkinPressSlots(
+            GameObject[] selection, Material[] materials, GameObject avatar)
+        {
+            var result = new List<(Renderer, int, Material)>();
+            if(avatar == null || selection == null || materials == null) return result;
+            var seen = new HashSet<Renderer>();
+            foreach(GameObject go in selection)
+            {
+                if(go == null || EditorUtility.IsPersistent(go) ||
+                    MacaronCore.FindAvatarRoot(go.transform) != avatar.transform) continue;
+                foreach(Renderer renderer in go.GetComponents<Renderer>())
+                {
+                    if(!seen.Add(renderer) || !(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
+                    var slots = renderer.sharedMaterials;
+                    for(int i = 0; i < slots.Length; i++)
+                    {
+                        var m = slots[i];
+                        var source = m != null ? (MacaronIndentBridge.GetPreviewSource?.Invoke(m) ?? m) : null;
+                        if(source != null && (Array.IndexOf(materials, m) >= 0 || Array.IndexOf(materials, source) >= 0)
+                            && source.HasProperty("_MCR_IndentEnable"))
+                            result.Add((renderer, i, m));
+                    }
+                }
+            }
+            return result;
+        }
+
+        private void DrawSkinPressToggle(MaterialProperty enable, GUIContent title)
+        {
+            var slots = SkinPressSlots(Selection.gameObjects, Targets(), currentAvatar);
+            if(slots.Count == 0)
+            {
+                using(new EditorGUI.DisabledScope(true))
+                    EditorGUILayout.ToggleLeft(title, enable.floatValue > 0.5f, customToggleFont);
+                return;
+            }
+
+            using(new EditorGUILayout.VerticalScope())
+            foreach(var entry in slots)
+            {
+                var label = slots.Count == 1 ? title :
+                    new GUIContent($"{title.text} · {entry.Renderer.name} [{entry.Slot + 1}]", title.tooltip);
+                bool on = MacaronIndentBridge.GetSlotEnabled?.Invoke(currentAvatar, entry.Renderer, entry.Slot, entry.Material)
+                    ?? (entry.Material.GetFloat("_MCR_IndentEnable") > 0.5f);
+                bool next = EditorGUILayout.ToggleLeft(label, on, customToggleFont);
+                bool needsSetup = on && (MacaronIndentBridge.HasTarget == null ||
+                    !MacaronIndentBridge.HasTarget(currentAvatar, entry.Renderer));
+                if(next != on || (needsSetup && GUILayout.Button(SkinPressText("補齊 Skin Press 設定",
+                    "Finish Skin Press setup", "Skin Press の設定を完了", "Skin Press 설정 완료"), EditorStyles.miniButton)))
+                {
+                    var avatar = currentAvatar;
+                    // Complete IMGUI first; readiness banners and the hierarchy must not change during the click event.
+                    EditorApplication.delayCall += () =>
+                    {
+                        var setter = MacaronIndentBridge.SetMaterialSlot;
+                        if(setter == null || avatar == null || entry.Renderer == null) return;
+                        string error = setter(avatar, entry.Renderer, entry.Slot, entry.Material, next);
+                        if(error != null) Debug.LogWarning(error, avatar);
+                    };
+                }
+            }
+        }
+
+        private void DrawSkinPressReadiness()
+        {
+            var materials = Targets();
+            var slots = SkinPressSlots(Selection.gameObjects, materials, currentAvatar);
+            if(slots.Count == 0)
+            {
+                EditorGUILayout.HelpBox(SkinPressText(
+                    "請從階層選取角色的網格，再在該網格的材質上勾選 Skin Press。從 Project 開啟的共用材質不會自動改動角色。",
+                    "Select the avatar mesh in the Hierarchy and enable Skin Press on its material slot. A shared material opened from Project will not change an avatar automatically.",
+                    "Hierarchy でアバターのメッシュを選び、そのマテリアルスロットで Skin Press をオンにしてください。Project の共有マテリアルからは自動設定しません。",
+                    "Hierarchy에서 아바타 메시를 선택한 뒤 해당 머티리얼 슬롯에서 Skin Press를 켜세요. Project에서 연 공유 머티리얼은 아바타를 자동으로 변경하지 않습니다."), MessageType.Info);
+                return;
+            }
+            if(slots.Any(slot => MacaronIndentBridge.GetPreviewSource?.Invoke(slot.Material) != slot.Material))
+                EditorGUILayout.HelpBox(SkinPressText("試手預覽中。數值會編輯並保留在原材質。",
+                    "Test hand active. Edits are kept on the original material.",
+                    "テストハンドでプレビュー中。変更は元のマテリアルに保存されます。",
+                    "테스트 손 미리보기 중입니다. 변경 사항은 원본 머티리얼에 저장됩니다."), MessageType.Info);
+            foreach(var slot in slots)
+            {
+                if(!(MacaronIndentBridge.GetSlotEnabled?.Invoke(currentAvatar, slot.Renderer, slot.Slot, slot.Material)
+                        ?? (slot.Material.GetFloat("_MCR_IndentEnable") > 0.5f)) ||
+                    (MacaronIndentBridge.HasTarget != null && MacaronIndentBridge.HasTarget(currentAvatar, slot.Renderer))) continue;
+                EditorGUILayout.HelpBox($"{slot.Renderer.name} / {slot.Material.name}: " + SkinPressText(
+                    "未設定 Skin Press 目標。試手預覽有反應，不代表建置後也有效。",
+                    "No Skin Press target is configured. Test-hand preview alone does not mean the build will work.",
+                    "Skin Press の対象が未設定です。テストハンドのプレビューだけではビルド後の動作は保証されません。",
+                    "Skin Press 대상이 설정되지 않았습니다. 테스트 손 미리보기가 동작해도 빌드 후 효과는 보장되지 않습니다."), MessageType.Warning);
+            }
+        }
+
         private void DrawSectionBody(MacaronSection section, string title, bool sectionLocked)
         {
             MaterialProperty enable = Find(section.EnableProp);
             bool disabled = enable != null && !enable.hasMixedValue && enable.floatValue <= 0.5f;
+            if(section.Id == "indent" && MacaronIndentBridge.GetSlotEnabled != null)
+            {
+                var slots = SkinPressSlots(Selection.gameObjects, Targets(), currentAvatar);
+                if(slots.Count > 0) disabled = !slots.Any(s =>
+                    MacaronIndentBridge.GetSlotEnabled(currentAvatar, s.Renderer, s.Slot, s.Material));
+            }
 
             GUIContent titleContent = new GUIContent(title, section.Help != null ? ML.T(section.Help) : null);
             using(new EditorGUILayout.VerticalScope(boxOuter))
@@ -212,7 +369,17 @@ namespace lilToon
                 {
                     DrawDepthLockBanner(currentAvatar, currentDepthStatus, Targets());
                 }
-                else if(section.Id == "indent")
+                else if(section.Id == "indent" && MacaronIndentBridge.OpenSetupWindow != null)
+                {
+                    if(GUILayout.Button(SkinPressText("開啟 Skin Press 設定", "Open Skin Press settings",
+                        "Skin Press 設定を開く", "Skin Press 설정 열기"), GUILayout.Height(24f)))
+                    {
+                        var avatar = currentAvatar;
+                        EditorApplication.delayCall += () => MacaronIndentBridge.OpenSetupWindow?.Invoke(avatar);
+                    }
+                    GUILayout.Space(2f);
+                }
+                else if(section.Id == "indent" && MacaronIndentBridge.SetMaterialSlot == null)
                 {
                     if(currentAvatar != null && MacaronIndentBridge.IsAvailable)
                     {
@@ -246,7 +413,9 @@ namespace lilToon
                 {
                     using(new EditorGUILayout.HorizontalScope())
                     {
-                        if(enable != null) ToggleProperty(enable, on => EditorGUILayout.ToggleLeft(titleContent, on, customToggleFont));
+                        if(enable != null && section.Id == "indent" && MacaronIndentBridge.SetMaterialSlot != null)
+                            DrawSkinPressToggle(enable, titleContent);
+                        else if(enable != null) ToggleProperty(enable, on => EditorGUILayout.ToggleLeft(titleContent, on, customToggleFont));
                         else EditorGUILayout.LabelField(titleContent, customToggleFont);
 
                         GUIContent reset = new GUIContent(ML.T("重置"), ML.T("把這個區塊恢復成預設值"));
@@ -257,6 +426,7 @@ namespace lilToon
                     {
                         if(section.Id == "indent")
                         {
+                            if(MacaronIndentBridge.SetMaterialSlot != null) DrawSkinPressReadiness();
                             DrawIndentPreviewCard(!disabled);
                         }
                         using(new EditorGUI.DisabledScope(disabled))

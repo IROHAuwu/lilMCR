@@ -376,6 +376,9 @@ namespace liltoon_MCR
             var bounds = new Bounds(avatar.transform.position + avatar.transform.up, Vector3.one * 0.1f);
             bool hasBounds = false;
             var previous = MacaronContainer.FindWorldShadow(avatar);
+            // Reject an immutable previous rig before creating assets or changing the lamp and receivers.
+            if(previous != null && !MacaronContainer.CanRestructure(previous.gameObject))
+                throw new InvalidOperationException(ML.T("既有的世界落影物件屬於 Prefab 內部結構，請先在 Prefab 模式（Prefab Stage）開啟此角色後再更新。"));
             foreach(var r in avatar.GetComponentsInChildren<Renderer>(false))
             {
                 if(previous != null && r.transform.IsChildOf(previous)) continue;
@@ -426,13 +429,7 @@ namespace liltoon_MCR
             // "WorldShadow N" folder then holds nothing the avatar still uses and can be deleted safely.
             string receivers = MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(folder), new Vector4(extent, near, far, captureKey));
             MacaronCore.SyncCapturePasses(avatar);
-            var old = MacaronContainer.FindWorldShadow(avatar);
-            if(old != null)
-            {
-                if(!MacaronContainer.CanRestructure(old.gameObject))
-                    throw new InvalidOperationException(ML.T("既有的世界落影物件屬於 Prefab 內部結構，請先在 Prefab 模式（Prefab Stage）開啟此角色後再更新。"));
-                Undo.DestroyObjectImmediate(old.gameObject);
-            }
+            if(previous != null) Undo.DestroyObjectImmediate(previous.gameObject);
             Transform container = MacaronContainer.EnsureRoot(avatar);
             var root = new GameObject(MacaronContainer.WorldShadowName);
             root.transform.SetParent(container, false);

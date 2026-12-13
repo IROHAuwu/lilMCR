@@ -210,6 +210,8 @@ namespace liltoon_MCR.MeshEditor
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("lilMCR Restore Original Mesh");
 
+            var previousMesh = GetSharedMesh(source);
+            bool sameLayout = previousMesh != null && previousMesh.subMeshCount == origMesh.subMeshCount;
             Undo.RecordObject(source, "lilMCR Restore Original Mesh");
             if (source is SkinnedMeshRenderer smr)
             {
@@ -229,14 +231,16 @@ namespace liltoon_MCR.MeshEditor
                 {
                     Undo.RecordObject(mf, "lilMCR Restore Original Mesh");
                     mf.sharedMesh = origMesh;
+                    if (PrefabUtility.IsPartOfPrefabInstance(mf)) PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
                     EditorUtility.SetDirty(mf);
                 }
             }
 
-            // Preserve user's current materials (e.g., Avatar Converter / Color Changer) when submesh count matches.
-            int targetSlots = Mathf.Max(1, origMesh.subMeshCount);
+            // Extra slots render the last submesh again. The mesh layout, not the number of
+            // materials, determines whether a restore needs to rebuild the slot array.
+            int targetSlots = Mathf.Max(1, origMesh.subMeshCount, origMaterials?.Length ?? 0);
             Material[] currentMats = source.sharedMaterials;
-            if (currentMats == null || currentMats.Length != targetSlots)
+            if (!sameLayout && (currentMats == null || currentMats.Length != targetSlots))
             {
                 var nextMats = new Material[targetSlots];
                 for (int i = 0; i < targetSlots; i++)
@@ -248,6 +252,7 @@ namespace liltoon_MCR.MeshEditor
                 source.sharedMaterials = nextMats;
             }
 
+            if (PrefabUtility.IsPartOfPrefabInstance(source)) PrefabUtility.RecordPrefabInstancePropertyModifications(source);
             EditorUtility.SetDirty(source);
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
@@ -1171,6 +1176,9 @@ namespace liltoon_MCR.MeshEditor
             Vector4[] tans = spec.HasTangents ? new Vector4[vc] : null;
             Color32[] cols = spec.HasColors && !spec.FloatColors ? new Color32[vc] : null;
             Color[] colsF = spec.HasColors && spec.FloatColors ? new Color[vc] : null;
+            // A reflection conjugated into a non-uniformly scaled mesh is not orthogonal.
+            // Transform normals as covectors; positions and tangent vectors still use the original matrix.
+            var mirrorNormals = spec.MirrorLocalMatrix.inverse.transpose;
 
             for (int i = 0; i < vc; i++)
             {
@@ -1185,7 +1193,7 @@ namespace liltoon_MCR.MeshEditor
                     p = spec.MirrorLocalMatrix.MultiplyPoint3x4(p);
                     if (norms != null)
                     {
-                        Vector3 mn = spec.MirrorLocalMatrix.MultiplyVector(n);
+                        Vector3 mn = mirrorNormals.MultiplyVector(n);
                         float lenSq = mn.sqrMagnitude;
                         n = lenSq > 1e-12f ? mn * (1f / Mathf.Sqrt(lenSq)) : n;
                     }
@@ -1371,7 +1379,17 @@ namespace liltoon_MCR.MeshEditor
                             if (ev.Kind == VertexTransformKind.Mirror)
                             {
                                 dv = spec.MirrorLocalMatrix.MultiplyVector(dv);
-                                dn = spec.MirrorLocalMatrix.MultiplyVector(dn);
+                                if (dn.sqrMagnitude > 0f)
+                                {
+                                    dn = mirrorNormals.MultiplyVector(dn);
+                                    // Apply the same scale as the normalized base normal, not a
+                                    // per-delta normalization (which would change the shape's strength).
+                                    if (spec.HasNormals)
+                                    {
+                                        float sq = mirrorNormals.MultiplyVector(spec.Normals[sv]).sqrMagnitude;
+                                        if (sq > 1e-12f) dn *= 1f / Mathf.Sqrt(sq);
+                                    }
+                                }
                                 dt = spec.MirrorLocalMatrix.MultiplyVector(dt);
                             }
                             else if (ev.Kind == VertexTransformKind.Rotate)
@@ -1594,10 +1612,12 @@ namespace liltoon_MCR.MeshEditor
                 {
                     Undo.RecordObject(mf, "lilMCR Mesh Edit");
                     mf.sharedMesh = mesh;
+                    if (PrefabUtility.IsPartOfPrefabInstance(mf)) PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
                     EditorUtility.SetDirty(mf);
                 }
             }
             target.sharedMaterials = mats.ToArray();
+            if (PrefabUtility.IsPartOfPrefabInstance(target)) PrefabUtility.RecordPrefabInstancePropertyModifications(target);
             EditorUtility.SetDirty(target);
         }
 

@@ -153,6 +153,8 @@ namespace Macaron.Hair
 
         static void BuildInto(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input, HairBuildResult result)
         {
+            // A configured but fully disabled component does not need mesh input.
+            if (!s.sheerBangs && !s.castShadow) return;
             if (s.face == null || !input.ContainsKey(s.face)) throw new InvalidOperationException("請指定臉部 Renderer。");
             var faceIn = input[s.face];
             if (faceIn.mesh == null) throw new InvalidOperationException("臉部 Renderer 沒有網格。");

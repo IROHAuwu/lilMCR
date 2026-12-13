@@ -162,6 +162,21 @@ namespace lilMCR.PCSS
         /// <summary>Turns lilMCR PCSS on for the avatar.</summary>
         public static Result Apply(GameObject avatar, bool? selfOnly = null)
         {
+            return ApplyTargets(avatar, selfOnly, AvatarMaterials(avatar));
+        }
+
+        /// <summary>Converter bridge: filter before isolation so excluded renderer slots and animation bindings stay intact.</summary>
+        public static bool ApplyConverted(GameObject avatar, ICollection<Material> converted)
+        {
+            if(avatar == null || converted == null || converted.Count == 0) return false;
+            var allowed = new HashSet<Material>(converted);
+            List<Material> selected = AvatarMaterials(avatar);
+            selected.RemoveAll(m => !allowed.Contains(m));
+            return selected.Count > 0 && ApplyTargets(avatar, null, selected).Materials > 0;
+        }
+
+        private static Result ApplyTargets(GameObject avatar, bool? selfOnly, List<Material> selected)
+        {
             bool sharedSelfOnly = selfOnly ?? LilMCRPcssSharedShadow.Get(avatar);
             Result res = new Result { Missing = new List<string>(), SharedWith = new List<string>() };
             Undo.IncrementCurrentGroup();
@@ -170,7 +185,7 @@ namespace lilMCR.PCSS
 
             // A Material Variant cannot change its shader (Unity 2022): one that needs the PCSS shader gets an ordinary
             // copy with every inherited value, like the Converter does.
-            List<Material> targets = IsolateSharedMaterials(avatar, AvatarMaterials(avatar), "lilMCR PCSS Apply", m => m.isVariant && IsMacaron(m));
+            List<Material> targets = IsolateSharedMaterials(avatar, selected, "lilMCR PCSS Apply", m => m.isVariant && IsMacaron(m));
 
             Vector3 direction;
             // An existing light keeps its direction (set in Batch Settings); a new one starts from the default direction.

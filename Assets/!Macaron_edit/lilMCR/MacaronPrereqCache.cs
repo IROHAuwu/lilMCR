@@ -131,7 +131,8 @@ namespace liltoon_MCR
                     if(mat == null) continue;
                     for(int t = 0; t < materialTargets.Length; t++)
                     {
-                        if(ReferenceEquals(mat, materialTargets[t])) return true;
+                        if(ReferenceEquals(mat, materialTargets[t]) ||
+                            ReferenceEquals(MacaronIndentBridge.GetPreviewSource?.Invoke(mat), materialTargets[t])) return true;
                     }
                 }
             }

@@ -87,6 +87,7 @@ namespace lilMCR.EyeAOCap
             { "清除", new[] { "Clear", "クリア", "지우기" } },
             { "重設檢視", new[] { "Reset view", "表示をリセット", "보기 초기화" } },
             { "網格線", new[] { "Wire", "ワイヤー", "와이어" } },
+            { "臉部有額外材質欄位，為保留原本的額外 Pass，此處不顯示合併預覽。", new[] { "The face has extra material passes. The combined preview is skipped to preserve them.", "顔に追加のマテリアルパスがあるため、そのパスを保つように結合プレビューを省略します。", "얼굴에 추가 머티리얼 패스가 있으므로 기존 패스를 유지하기 위해 결합 미리보기를 건너뜁니다." } },
             { "停止 Scene 預覽", new[] { "Stop Scene preview", "Scene プレビューを止める", "Scene 미리보기 중지" } },
             { "在 Scene 中預覽蓋子", new[] { "Preview the lid in the Scene", "Scene でフタをプレビュー", "Scene에서 뚜껑 미리보기" } },
             { "臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。", new[] { "The face has extra material slots and Modular Avatar is not installed, so the lid cannot be added.", "顔に追加のマテリアル枠があり、Modular Avatar も無いため、蓋を追加できません。", "얼굴에 추가 머티리얼 슬롯이 있고 Modular Avatar도 없어서 뚜껑을 추가할 수 없습니다." } },

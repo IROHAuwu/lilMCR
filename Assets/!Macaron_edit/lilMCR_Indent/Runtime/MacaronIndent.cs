@@ -18,6 +18,7 @@ namespace liltoon_MCR.Indent
         public const string ObjectName = "lilMCR_SkinPress";
         public const string LegacyObjectName = "lilMCR_Indent";
         public const string ParameterBase = "MCR_Indent";
+        public const string PreviewMaterialSuffix = " (Skin Press Preview)";
         public const string MenuParameter = "Macaron/Active";
         public const int MaxCollisionTags = 16;
 
@@ -53,6 +54,38 @@ namespace liltoon_MCR.Indent
         public bool autoDetectRenderers = false;
         public List<Renderer> targetRenderers = new List<Renderer>();
         public List<string> extraTags = new List<string>();
+
+        [Serializable]
+        public sealed class MaterialSlotSetting
+        {
+            public Renderer renderer;
+            public int slot;
+            public Material source;
+            public bool enabled;
+        }
+
+        [HideInInspector]
+        public List<MaterialSlotSetting> materialSlots = new List<MaterialSlotSetting>();
+
+        public bool TryGetMaterialSlot(Renderer renderer, int slot, Material source, out bool enabled)
+        {
+            enabled = false;
+            if(materialSlots == null) return false;
+            foreach(var entry in materialSlots)
+            {
+                if(entry == null || entry.renderer != renderer || entry.slot != slot || entry.source != source) continue;
+                enabled = entry.enabled;
+                return true;
+            }
+            return false;
+        }
+
+        public void SetMaterialSlot(Renderer renderer, int slot, Material source, bool enabled)
+        {
+            if(materialSlots == null) materialSlots = new List<MaterialSlotSetting>();
+            materialSlots.RemoveAll(entry => entry == null || (entry.renderer == renderer && entry.slot == slot));
+            materialSlots.Add(new MaterialSlotSetting { renderer = renderer, slot = slot, source = source, enabled = enabled });
+        }
 
         /// <summary>
         /// Builds the ordered collision tag list (max 16 tags) preserving DefaultCollisionTags bit positions.

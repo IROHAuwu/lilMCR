@@ -14,6 +14,8 @@ namespace LilMCR.MaskGenerator
         Mesh mesh;
         Material material;
         Texture background;
+        int loadedSlot;
+        Vector2 loadedScale, loadedOffset;
         Vector2[] uv;
         int[] indices, islands;
         bool[] selected;
@@ -126,9 +128,11 @@ namespace LilMCR.MaskGenerator
                     if(GUILayout.Button(MaskText.T("重新讀取 UV"))) Load();
                     if(GUILayout.Button(MaskText.T("重設視野"))) { zoom = 1; pan = Vector2.zero; }
                 }
+                if(source == null && (selected != null || material != null || mesh != null)) Load();
                 if(source != null)
                 {
                     var mats = source.sharedMaterials;
+                    RefreshBinding(mats);
                     string[] labels = new string[mats.Length];
                     for(int i = 0; i < mats.Length; i++) labels[i] = i + ": " + (mats[i] == null ? MaskText.T("無材質") : mats[i].name);
                     EditorGUI.BeginChangeCheck();
@@ -203,6 +207,56 @@ namespace LilMCR.MaskGenerator
                 EditorGUILayout.HelpBox(BudgetWarningText(material), MessageType.Warning);
         }
 
+        Mesh SourceMesh()
+        {
+            if(source is SkinnedMeshRenderer skin) return skin.sharedMesh;
+            var filter = source.GetComponent<MeshFilter>();
+            return filter != null ? filter.sharedMesh : null;
+        }
+
+        // External material changes do not trigger the slot popup's change check.
+        // Preserve painting for a material-only swap, but never finish a pending write
+        // against a different binding from the one the user saw.
+        bool RefreshBinding(Material[] slots = null)
+        {
+            if(source == null) { Load(); return false; }
+            Mesh current = SourceMesh();
+            if(slots == null) slots = source.sharedMaterials;
+            Material next = current != null && slot >= 0 && slot < slots.Length && slot < current.subMeshCount ? slots[slot] : null;
+            if(current != mesh || slot != loadedSlot || (next == null) != (material == null))
+            {
+                Load();
+                return false;
+            }
+            if(next == null)
+            {
+                if(selected != null) Load();
+                return false;
+            }
+            bool hasMain = next.HasProperty("_MainTex");
+            Vector2 scale = hasMain ? next.GetTextureScale("_MainTex") : Vector2.one;
+            Vector2 offset = hasMain ? next.GetTextureOffset("_MainTex") : Vector2.zero;
+            if(!scale.Equals(loadedScale) || !offset.Equals(loadedOffset))
+            {
+                Load();
+                return false;
+            }
+            Texture main = hasMain ? next.GetTexture("_MainTex") : null;
+            if(next == material && main == background) return true;
+            material = next;
+            background = main;
+            exported = null;
+            return false;
+        }
+
+        bool ConfirmBinding()
+        {
+            if(RefreshBinding()) return true;
+            ShowNotification(new GUIContent(MaskText.T("目標已變更或無效。請確認材質槽和選取範圍後再試。")));
+            Repaint();
+            return false;
+        }
+
         void Load()
         {
             uv = null; indices = null; selected = null; islands = null; lines = null;
@@ -211,15 +265,18 @@ namespace LilMCR.MaskGenerator
             material = null; mesh = null; background = null; exported = null;
             history.Clear(); error = null; pan = Vector2.zero; zoom = 1;
             painting = panning = false; hasLastPaint = false; visitStamp = null;
+            loadedSlot = slot;
             if(source == null) return;
-            var skin = source as SkinnedMeshRenderer;
-            var filter = source.GetComponent<MeshFilter>();
-            mesh = skin != null ? skin.sharedMesh : filter != null ? filter.sharedMesh : null;
+            mesh = SourceMesh();
             if(mesh == null) { error = "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"; return; }
             var mats = source.sharedMaterials;
             if(slot < 0 || slot >= mats.Length || slot >= mesh.subMeshCount) { error = "材質槽沒有對應的 Submesh。"; return; }
             material = mats[slot];
             if(material == null) { error = "此槽沒有材質。"; return; }
+            bool hasMain = material.HasProperty("_MainTex");
+            background = hasMain ? material.GetTexture("_MainTex") : null;
+            loadedScale = hasMain ? material.GetTextureScale("_MainTex") : Vector2.one;
+            loadedOffset = hasMain ? material.GetTextureOffset("_MainTex") : Vector2.zero;
             try
             {
                 if(mesh.GetTopology(slot) != UnityEngine.MeshTopology.Triangles) throw new InvalidOperationException("只支援三角形拓撲。");
@@ -228,13 +285,7 @@ namespace LilMCR.MaskGenerator
                 var tris = mesh.GetTriangles(slot);
                 if(verts.Length != mesh.vertexCount || coords.Length != mesh.vertexCount || tris.Length == 0)
                     throw new InvalidOperationException("沒有有效的 UV0 或三角面。");
-                Vector2 scale = Vector2.one, offset = Vector2.zero;
-                if(material.HasProperty("_MainTex"))
-                {
-                    background = material.GetTexture("_MainTex");
-                    scale = material.GetTextureScale("_MainTex"); offset = material.GetTextureOffset("_MainTex");
-                }
-                for(int i = 0; i < coords.Length; i++) coords[i] = Vector2.Scale(coords[i], scale) + offset;
+                for(int i = 0; i < coords.Length; i++) coords[i] = Vector2.Scale(coords[i], loadedScale) + loadedOffset;
                 foreach(int v in tris)
                 {
                     var p = coords[v];
@@ -441,6 +492,8 @@ namespace LilMCR.MaskGenerator
         }
         void ChangeAll(int action)
         {
+            RefreshBinding();
+            if(selected == null) return;
             Remember();
             for(int i = 0; i < selected.Length; i++) SetSelected(i, action == 0 || (action == 2 && !selected[i]));
         }
@@ -767,7 +820,7 @@ namespace LilMCR.MaskGenerator
 
         void Export()
         {
-            if(selected == null || material == null || !material.HasProperty(Properties[target])) return;
+            if(!ConfirmBinding() || selected == null || !material.HasProperty(Properties[target])) return;
             string fileName = SanitizeName(saveName);
             if(string.IsNullOrEmpty(fileName)) fileName = SanitizeName(DefaultMaskName());
             EnsureLibraryFolder();
@@ -792,14 +845,14 @@ namespace LilMCR.MaskGenerator
                 // preview and the antialiased edges at a quarter of the memory of uncompressed RGBA32.
                 importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.maxTextureSize = size; importer.mipmapEnabled = true;
+                importer.streamingMipmaps = true;
                 // The shaders sample masks with lilToon's shared repeat sampler; match it so preview and result agree.
                 importer.wrapMode = TextureWrapMode.Repeat; importer.filterMode = FilterMode.Bilinear;
                 importer.userData = MakeLibraryMeta(target, mesh, indices);
                 importer.SaveAndReimport();
                 exported = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
                 if(exported == null) throw new InvalidOperationException("遮罩匯入失敗，材質未套用。");
-                Apply();
-                EditorGUIUtility.PingObject(exported);
+                if(Apply()) EditorGUIUtility.PingObject(exported);
             }
             catch(Exception ex) { Debug.LogException(ex); EditorUtility.DisplayDialog(MaskText.T("輸出失敗"), MaskText.T(ex.Message), MaskText.T("確定")); }
             finally { if(tex != null) DestroyImmediate(tex); EditorUtility.ClearProgressBar(); }
@@ -850,13 +903,18 @@ namespace LilMCR.MaskGenerator
             return MaskText.T("此半透明／折射材質同時開啟「部位細節」與一般遮罩可能超過 GPU 的 64 貼圖限制。請關閉其中一項或改用不透明材質。");
         }
 
-        void ApplySaved()
+        bool ApplySaved()
         {
-            if(savedMask == null || material == null || !material.HasProperty(Properties[target])) return;
-            if(background != null && savedMask == background) { EditorUtility.DisplayDialog(MaskText.T("無法套用"), MaskText.T("這張是目前材質的主貼圖，不是遮罩。"), MaskText.T("確定")); return; }
+            if(savedMask == null || !ConfirmBinding() || !material.HasProperty(Properties[target])) return false;
+            if(background != null && savedMask == background)
+            {
+                ShowNotification(new GUIContent(MaskText.T("這張是目前材質的主貼圖，不是遮罩。")));
+                return false;
+            }
             exported = savedMask;
-            Apply();
+            if(!Apply()) return false;
             EditorGUIUtility.PingObject(savedMask);
+            return true;
         }
 
         //------------------------------------------------------------------------------------------
@@ -926,6 +984,7 @@ namespace LilMCR.MaskGenerator
         // One click in the list: the mask goes to the slot it was made for (its own target), on the current material.
         internal void ApplyLibraryEntry(LibraryEntry entry)
         {
+            if(!ConfirmBinding()) return;
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(entry.Path);
             if(tex == null) return;
             if(entry.Target >= 0 && entry.Target < Properties.Length) target = entry.Target;
@@ -936,7 +995,7 @@ namespace LilMCR.MaskGenerator
                 return;
             }
             savedMask = tex;
-            ApplySaved();
+            if(!ApplySaved()) return;
             ShowNotification(new GUIContent(string.Format(MaskText.T("已套用「{0}」。"), entry.Name)));
             Repaint();
         }
@@ -944,6 +1003,7 @@ namespace LilMCR.MaskGenerator
         // "Edit": the mask's black area becomes the selection again; generating saves under the same name.
         internal void EditLibraryEntry(LibraryEntry entry)
         {
+            if(!ConfirmBinding()) return;
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(entry.Path);
             if(tex == null || selected == null) return;
             if(entry.Target >= 0 && entry.Target < Properties.Length) target = entry.Target;
@@ -1063,12 +1123,13 @@ namespace LilMCR.MaskGenerator
             return result;
         }
 
-        void Apply()
+        bool Apply()
         {
-            if(exported == null || material == null || !material.HasProperty(Properties[target])) return;
+            if(exported == null || !ConfirmBinding() || !material.HasProperty(Properties[target])) return false;
             Undo.RecordObject(material, "Apply lilMCR UV mask");
             string prop = Properties[target];
             material.SetTexture(prop, exported);
+            if(material.GetTexture(prop) != exported) return false;
             // The Skin Press mask only counts for _MCR_MASKS_ON while Skin Press is on (same rule as the core sync).
             bool indentOff = prop == "_MCR_IndentMask" && (!material.HasProperty("_MCR_IndentEnable") || material.GetFloat("_MCR_IndentEnable") <= 0.5f);
             if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask" && !indentOff) material.EnableKeyword("_MCR_MASKS_ON");
@@ -1078,7 +1139,8 @@ namespace LilMCR.MaskGenerator
             if(target == IndentTarget && material.HasProperty("_MCR_IndentMaskSource")) material.SetFloat("_MCR_IndentMaskSource", 0);
             if(Exceeds64TextureBudget(material))
                 Debug.LogWarning("[lilMCR] " + material.name + ": " + BudgetWarningText(material));
-            EditorUtility.SetDirty(material); AssetDatabase.SaveAssets();
+            EditorUtility.SetDirty(material); AssetDatabase.SaveAssetIfDirty(material);
+            return true;
         }
     }
 }

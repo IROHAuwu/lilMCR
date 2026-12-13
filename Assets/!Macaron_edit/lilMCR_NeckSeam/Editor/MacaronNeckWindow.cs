@@ -397,6 +397,8 @@ namespace liltoon_MCR.NeckSeam
                     Pick("合成", "Blended", "合成", "합성"), Pick("範圍", "Range", "範囲", "범위") }, EditorStyles.miniButton);
                 DrawImage();
                 EditorGUILayout.LabelField(Summary(), EditorStyles.wordWrappedMiniLabel);
+                // A pending refresh still displays the previous plan, not the user's new settings.
+                using (new EditorGUI.DisabledScope(refreshAt >= 0))
                 if (MacaronGUI.BigButton(Pick("儲存並套用", "Save and apply", "保存して適用", "저장하고 적용"), 34))
                 {
                     try

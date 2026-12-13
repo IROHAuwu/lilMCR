@@ -433,6 +433,121 @@ float LMP_DenseFilterHW(float2 uv, float2 centerPx, float radius, float zCompare
 // PCF: the distance between occluder and surface (m) that its one filter width stands for.
 #define LMP_PCF_REFERENCE 0.1
 
+void LMP_AccumulateTile(float2 sf, float4 depths, float tileDelta, float2 stored, float zDir,
+    float zCompare, float depthWidth, float wSign, float wR, inout float distanceSum,
+    inout float blockerCount, inout float totalWeight, inout float fullHitWeight)
+{
+    // Tile inside the map: the 4 texels in float4, one plane correction per tile (same result).
+    float4 bw = float4((1.0-sf.x)*(1.0-sf.y), sf.x*(1.0-sf.y), (1.0-sf.x)*sf.y, sf.x*sf.y);
+    totalWeight += 1.0;
+    float4 gap4 = (depths - zCompare - tileDelta) * zDir;
+    float4 hit4 = depthWidth > 1e-12 ? smoothstep(-depthWidth, depthWidth, gap4) : (float4)(gap4 > 0.0);
+    float4 den4 = depths - stored.x;
+    float4 safeDen = abs(den4) > 1e-10 ? den4 : 1e-10;
+    float4 dist4 = stored.y / safeDen * wSign;
+    float4 valid = (hit4 > 0.0) * (abs(den4) > 1e-10) * (dist4 > 0.0) * (dist4 < wR);
+    float4 mass4 = bw * hit4 * valid;
+    distanceSum += dot(dist4, mass4);
+    blockerCount += dot(mass4, 1.0.xxxx);
+    fullHitWeight += dot(bw, (hit4 > 0.99) * valid);
+}
+
+// Specialize the interior of the shadow map. At the map border keep the original per-texel weights and plane corrections.
+void LMP_SearchBlockers(bool interior, int nBlocker, float2 uv, float2 centerPx, float2 size, float2 gradientPx,
+    float2 stored, float zDir, float zCompare, float depthWidth, float wSign, float wR, float searchUV,
+    float outerScale, float localRadius, float2 bRot, out float distanceSum, out float blockerCount,
+    out float totalWeight, out float fullHitWeight, out bool allInside)
+{
+    distanceSum = 0.0;
+    blockerCount = 0.0;
+    totalWeight = 0.0;
+    fullHitWeight = 0.0;
+    allInside = true;
+#if defined(LMP_USE_GATHER)
+    if(interior)
+    {
+        // Center, two local axis pairs, then opposite Vogel points. Accumulate in the original tap order.
+        [loop]
+        for(int group = 0; group <= (nBlocker >> 1); group++)
+        {
+            float2 offset = 0.0;
+            if(group > 2) offset = LMP_Vogel(group - 3, outerScale, bRot) * searchUV;
+            else if(group > 0) offset = group == 1 ? float2(localRadius, 0.0) : float2(0.0, localRadius);
+            [unroll]
+            for(int side = 0; side < 2; side++)
+            {
+                if(side == 1 && group == 0) break;
+                float2 suv = uv + (side == 0 ? offset : -offset);
+                float2 coord = suv * size - 0.5;
+                int2 base = (int2)floor(coord);
+                float4 d = _ShadowMapTexture.GatherRed(lmp_sampler_point_clamp, (float2(base) + 1.0) / size).wzxy;
+                float plane = LMP_LocalPlaneDeltaPx((float2(base) + 1.0) - centerPx, gradientPx, zDir);
+                LMP_AccumulateTile(frac(coord), d, plane, stored, zDir, zCompare, depthWidth, wSign, wR,
+                    distanceSum, blockerCount, totalWeight, fullHitWeight);
+            }
+        }
+        return;
+    }
+#endif
+    [loop]
+    for(int i = 0; i < nBlocker; i++)
+    {
+        float2 offset = 0.0;
+        if(i > 0 && i < 5)
+        {
+            float2 axis = i <= 2 ? float2(1.0,0.0) : float2(0.0,1.0);
+            offset = axis * ((i & 1) != 0 ? 1.0 : -1.0) * localRadius;
+        }
+        else if(i >= 5)
+        {
+            int pair = (i - 5) >> 1;
+            offset = LMP_Vogel(pair, outerScale, bRot) * searchUV;
+            if(((i - 5) & 1) != 0) offset = -offset;
+        }
+        float2 suv = uv + offset;
+        // Do not repeat border occluders across the light frustum.
+        if(any(suv < 0.0) || any(suv >= 1.0)) { allInside = false; continue; }
+        float2 sampleCoord = suv * size - 0.5;
+        int2 sampleBase = (int2)floor(sampleCoord);
+        float2 sf = frac(sampleCoord);
+        float4 depths = LMP_LoadDepth4(sampleBase,size);
+        float tileDelta = LMP_LocalPlaneDeltaPx((float2(sampleBase)+1.0)-centerPx, gradientPx, zDir);
+        [branch]
+        if(all(sampleBase >= 0) && all(float2(sampleBase + 1) < size))
+        {
+            LMP_AccumulateTile(sf, depths, tileDelta, stored, zDir, zCompare, depthWidth, wSign, wR,
+                distanceSum, blockerCount, totalWeight, fullHitWeight);
+            continue;
+        }
+        // Bilinear blocker coverage makes the search continuous across texel
+        // boundaries instead of changing the entire penumbra in one step.
+        [unroll] for(int by = 0; by < 2; by++)
+        [unroll] for(int bx = 0; bx < 2; bx++)
+        {
+            int2 px = sampleBase + int2(bx,by);
+            if(any(px < 0) || any(float2(px) >= size)) { allInside = false; continue; }
+            float weight = (bx == 0 ? 1.0-sf.x : sf.x) * (by == 0 ? 1.0-sf.y : sf.y);
+            totalWeight += weight;
+            float d = depths[by*2+bx];
+            float delta = LMP_LocalPlaneDeltaPx((float2(px)+0.5)-centerPx, gradientPx, zDir);
+            float gap = (d-zCompare-delta)*zDir;
+            float hit = depthWidth > 1e-12 ? smoothstep(-depthWidth,depthWidth,gap) : (gap > 0.0 ? 1.0 : 0.0);
+            float denominator = d-stored.x;
+            if(hit > 0.0 && abs(denominator) > 1e-10)
+            {
+                float distance = stored.y / denominator * wSign;
+                if(distance > 0.0 && distance < wR)
+                {
+                    float mass = weight * hit;
+                    distanceSum += distance * mass;
+                    blockerCount += mass;
+                    if(hit > 0.99) fullHitWeight += weight;
+                }
+            }
+        }
+    }
+}
+
 // Soft shadow: 1 = lit, 0 = shadowed.
 float LMP_Shadow(float3 positionWS, float3 N, float ndl)
 {
@@ -531,79 +646,18 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
         float bJitter = (LMP_IGN(centerPx) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.25;
         float2 bRot;
         sincos(bJitter, bRot.y, bRot.x);
-        float distanceSum = 0.0;
-        float blockerCount = 0.0;
-        float totalWeight = 0.0;
-        float fullHitWeight = 0.0;
-        bool allInside = true;
-        [loop]
-        for(int i = 0; i < nBlocker; i++)
-        {
-            float2 offset = 0.0;
-            if(i > 0 && i < 5)
-            {
-                float2 axis = i <= 2 ? float2(1.0,0.0) : float2(0.0,1.0);
-                offset = axis * ((i & 1) != 0 ? 1.0 : -1.0) * localRadius;
-            }
-            else if(i >= 5)
-            {
-                int pair = (i - 5) >> 1;
-                offset = LMP_Vogel(pair, outerScale, bRot) * searchUV;
-                if(((i - 5) & 1) != 0) offset = -offset;
-            }
-            float2 suv = uv + offset;
-            // Do not repeat border occluders across the light frustum.
-            if(any(suv < 0.0) || any(suv >= 1.0)) { allInside = false; continue; }
-            float2 sampleCoord = suv * size - 0.5;
-            int2 sampleBase = (int2)floor(sampleCoord);
-            float2 sf = frac(sampleCoord);
-            float4 depths = LMP_LoadDepth4(sampleBase,size);
-            float tileDelta = LMP_LocalPlaneDeltaPx((float2(sampleBase)+1.0)-centerPx, gradientPx, zDir);
-            [branch]
-            if(all(sampleBase >= 0) && all(float2(sampleBase + 1) < size))
-            {
-                // Tile inside the map: the 4 texels in float4, one plane correction per tile (same result).
-                float4 bw = float4((1.0-sf.x)*(1.0-sf.y), sf.x*(1.0-sf.y), (1.0-sf.x)*sf.y, sf.x*sf.y);
-                totalWeight += 1.0;
-                float4 gap4 = (depths - zCompare - tileDelta) * zDir;
-                float4 hit4 = depthWidth > 1e-12 ? smoothstep(-depthWidth, depthWidth, gap4) : (float4)(gap4 > 0.0);
-                float4 den4 = depths - stored.x;
-                float4 safeDen = abs(den4) > 1e-10 ? den4 : 1e-10;
-                float4 dist4 = stored.y / safeDen * wSign;
-                float4 valid = (hit4 > 0.0) * (abs(den4) > 1e-10) * (dist4 > 0.0) * (dist4 < wR);
-                float4 mass4 = bw * hit4 * valid;
-                distanceSum += dot(dist4, mass4);
-                blockerCount += dot(mass4, 1.0.xxxx);
-                fullHitWeight += dot(bw, (hit4 > 0.99) * valid);
-                continue;
-            }
-            // Bilinear blocker coverage makes the search continuous across texel
-            // boundaries instead of changing the entire penumbra in one step.
-            [unroll] for(int by = 0; by < 2; by++)
-            [unroll] for(int bx = 0; bx < 2; bx++)
-            {
-                int2 px = sampleBase + int2(bx,by);
-                if(any(px < 0) || any(float2(px) >= size)) { allInside = false; continue; }
-                float weight = (bx == 0 ? 1.0-sf.x : sf.x) * (by == 0 ? 1.0-sf.y : sf.y);
-                totalWeight += weight;
-                float d = depths[by*2+bx];
-                float delta = LMP_LocalPlaneDeltaPx((float2(px)+0.5)-centerPx, gradientPx, zDir);
-                float gap = (d-zCompare-delta)*zDir;
-                float hit = depthWidth > 1e-12 ? smoothstep(-depthWidth,depthWidth,gap) : (gap > 0.0 ? 1.0 : 0.0);
-                float denominator = d-stored.x;
-                if(hit > 0.0 && abs(denominator) > 1e-10)
-                {
-                    float distance = stored.y / denominator * wSign;
-                    if(distance > 0.0 && distance < wR)
-                    {
-                        float mass = weight * hit;
-                        distanceSum += distance * mass;
-                        blockerCount += mass;
-                        if(hit > 0.99) fullHitWeight += weight;
-                    }
-                }
-            }
-        }
+        float distanceSum, blockerCount, totalWeight, fullHitWeight;
+        bool allInside;
+#if defined(LMP_USE_GATHER)
+        // All Vogel points fit in searchUV. Leave one texel for the bilinear footprint and rounding.
+        [branch]
+        if(all(min(uv, 1.0 - uv) > searchUV + 1.0 / size))
+            LMP_SearchBlockers(true, nBlocker, uv, centerPx, size, gradientPx, stored, zDir, zCompare, depthWidth, wSign, wR,
+                searchUV, outerScale, localRadius, bRot, distanceSum, blockerCount, totalWeight, fullHitWeight, allInside);
+        else
+#endif
+            LMP_SearchBlockers(false, nBlocker, uv, centerPx, size, gradientPx, stored, zDir, zCompare, depthWidth, wSign, wR,
+                searchUV, outerScale, localRadius, bRot, distanceSum, blockerCount, totalWeight, fullHitWeight, allInside);
         if(blockerCount > LMP_EPS)
         {
             float wB = max(distanceSum / blockerCount, LMP_TINY);
@@ -613,9 +667,7 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
                 && filterUV <= searchUV && filterUV > texel * 2.0 && all(uv > filterUV) && all(uv < 1.0 - filterUV))
                 return 0.0;
         }
-        // No blockers: still evaluate the local/minimum filter when minFilterUV > localRadius.
-        // No blocker anywhere in the search disc: fully lit, the filter is skipped (a handful of pixels differ by a
-        // few levels at most in tests; the search disc is wider than the minimum filter).
+        // Preserve the fully lit shortcut even when a tiny source has a wider minimum filter.
         if(blockerCount <= LMP_EPS && allInside) return 1.0;
     }
 
@@ -652,24 +704,27 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
     float disc = 0.0;
     float weightSum = 0.0;
     [loop]
-    for(int j = 0; j < nFilter; j++)
+    for(int pair = 0; pair < pairCount; pair++)
     {
-        int pair = j >> 1;
         float2 o = LMP_Vogel(pair, filterScale, filterRotation);
-        if((j & 1) != 0) o = -o;
         // Smoothly taper the disc instead of giving its outer ring half weight.
         float radialWeight = 1.0 - 0.75 * ((float)pair + 0.5) / (float)pairCount;
         float wgt = radialWeight * radialWeight;
-        weightSum += wgt;
-        float tapLit;
+        [unroll]
+        for(int side = 0; side < 2; side++)
+        {
+            weightSum += wgt;
+            float2 tapUV = uv + (side == 0 ? o : -o) * filterUV;
+            float tapLit;
 #if defined(LMP_HW_CMP)
-        [branch]
-        if(useHW)
-            tapLit = LMP_PlaneFilterHW(uv + o * filterUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
-        else
+            [branch]
+            if(useHW)
+                tapLit = LMP_PlaneFilterHW(tapUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
+            else
 #endif
-        tapLit = LMP_PlaneFilter(uv + o * filterUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
-        disc += tapLit * wgt;
+            tapLit = LMP_PlaneFilter(tapUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
+            disc += tapLit * wgt;
+        }
     }
     float lit = disc / max(weightSum, LMP_EPS);
     return lerp(dense, lit, denseBlend);

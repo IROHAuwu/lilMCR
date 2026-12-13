@@ -15,11 +15,114 @@ namespace liltoon_MCR.Indent
         internal static void RegisterBridge()
         {
             MacaronIndentBridge.HasIndent = HasIndentOnAvatar;
+            MacaronIndentBridge.HasTarget = HasMaterialTarget;
+            MacaronIndentBridge.GetSlotEnabled = GetMaterialSlotEnabled;
+            MacaronIndentBridge.GetPreviewSource = MacaronIndentPreview.ResolvePreviewSource;
+            MacaronIndentBridge.SyncPreviewSourceEdits = MacaronIndentPreview.SyncEditablePreviewSources;
+            MacaronIndentBridge.SetMaterialSlot = SetMaterialSlot;
             MacaronIndentBridge.AddOrUpdateIndent = AddOrUpdateIndentFromBridge;
             MacaronIndentBridge.RemoveIndent = RemoveIndentFromBridge;
             MacaronIndentBridge.DrawEmbeddedAvatarPanel = DrawEmbeddedAvatarPanel;
             MacaronIndentBridge.OpenSetupWindow = MacaronIndentWindow.OpenFor;
             MacaronIndentBridge.OnUnifiedWindowClosed = OnUnifiedWindowClosed;
+        }
+
+
+        private static MacaronIndent[] AvatarComponents(GameObject avatar)
+        {
+            if(avatar == null) return Array.Empty<MacaronIndent>();
+            return Array.FindAll(avatar.GetComponentsInChildren<MacaronIndent>(true),
+                c => c != null && MacaronCore.FindAvatarRoot(c.transform) == avatar.transform);
+        }
+
+        internal static bool HasMaterialTarget(GameObject avatar, Renderer renderer)
+        {
+            return renderer != null && Array.Exists(AvatarComponents(avatar), c =>
+                c.isActiveAndEnabled && (c.autoDetectRenderers ||
+                    (c.targetRenderers != null && c.targetRenderers.Contains(renderer))));
+        }
+
+
+        internal static bool GetMaterialSlotEnabled(GameObject avatar, Renderer renderer, int slot, Material material)
+        {
+            material = MacaronIndentPreview.SourceMaterial(renderer, slot, material);
+            foreach(var c in AvatarComponents(avatar))
+                if(c.isActiveAndEnabled && c.TryGetMaterialSlot(renderer, slot, material, out bool enabled))
+                    return enabled;
+            return MacaronIndentMaterialSync.IsOn(material);
+        }
+
+        private static Transform CreateUndoChild(Transform parent, string name, string action)
+        {
+            var go = new GameObject(name);
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, parent.gameObject.scene);
+            Undo.RegisterCreatedObjectUndo(go, action);
+            Undo.SetTransformParent(go.transform, parent, false, action);
+            go.transform.localPosition = Vector3.zero;
+            go.transform.localRotation = Quaternion.identity;
+            go.transform.localScale = Vector3.one;
+            return go.transform;
+        }
+
+        internal static string SetMaterialSlot(GameObject avatar, Renderer renderer, int slot,
+            Material expectedMaterial, bool enabled)
+        {
+            const string action = "Set lilMCR Skin Press Material Slot";
+            const string property = "_MCR_IndentEnable";
+            if(EditorApplication.isPlayingOrWillChangePlaymode || AnimationMode.InAnimationMode() ||
+                avatar == null || renderer == null || EditorUtility.IsPersistent(avatar) ||
+                EditorUtility.IsPersistent(renderer) || !avatar.scene.IsValid() || !avatar.scene.isLoaded ||
+                MacaronCore.FindAvatarRoot(renderer.transform) != avatar.transform)
+                return "lilMCR Skin Press: Select an editable avatar mesh outside Play or Animation preview.";
+            var slots = renderer.sharedMaterials;
+            if(slot < 0 || slot >= slots.Length || slots[slot] == null || slots[slot] != expectedMaterial ||
+                !expectedMaterial.HasProperty(property) || !MacaronCore.IsMacaronMaterial(expectedMaterial))
+                return "lilMCR Skin Press: The material slot changed. Select the mesh again.";
+
+            expectedMaterial = MacaronIndentPreview.SourceMaterial(renderer, slot, expectedMaterial);
+            var components = AvatarComponents(avatar);
+            var comp = Array.Find(components, c => c.isActiveAndEnabled &&
+                (c.autoDetectRenderers || (c.targetRenderers != null && c.targetRenderers.Contains(renderer))));
+            if(comp == null) comp = Array.Find(components, c => c.isActiveAndEnabled);
+            if(comp == null && components.Length > 0)
+                return "lilMCR Skin Press: Enable the existing Skin Press component first.";
+            if(comp == null && !avatar.activeInHierarchy)
+                return "lilMCR Skin Press: Enable the avatar before setting up Skin Press.";
+            if(comp == null && !enabled && !MacaronIndentMaterialSync.IsOn(expectedMaterial)) return null;
+            var container = MacaronContainer.FindRoot(avatar);
+            if(comp == null && container != null && !container.gameObject.activeInHierarchy)
+                return "lilMCR Skin Press: Enable the existing lilMCR container first.";
+
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(action);
+            try
+            {
+                if(comp == null)
+                {
+                    if(container == null) container = CreateUndoChild(avatar.transform, MacaronContainer.RootName, action);
+                    comp = Undo.AddComponent<MacaronIndent>(CreateUndoChild(container, MacaronIndent.ObjectName, action).gameObject);
+                }
+                Undo.RegisterCompleteObjectUndo(comp, action);
+                if(enabled && !comp.autoDetectRenderers)
+                {
+                    if(comp.targetRenderers == null) comp.targetRenderers = new List<Renderer>();
+                    if(!comp.targetRenderers.Contains(renderer)) comp.targetRenderers.Add(renderer);
+                }
+                comp.SetMaterialSlot(renderer, slot, expectedMaterial, enabled);
+                EditorUtility.SetDirty(comp);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(avatar.scene);
+                Undo.FlushUndoRecordObjects();
+                Undo.CollapseUndoOperations(group);
+            }
+            catch(Exception e)
+            {
+                Undo.RevertAllDownToGroup(group);
+                return "lilMCR Skin Press: " + e.Message;
+            }
+            MacaronIndentPreview.SchedulePreviewUpdate();
+            return null;
         }
 
         private static bool HasIndentOnAvatar(GameObject avatar)
@@ -186,30 +289,21 @@ namespace liltoon_MCR.Indent
                         }
                     }
 
-                    List<Material> mcrMats = CollectRendererMacaronMaterials(r);
-                    if (mcrMats.Count == 0)
-                    {
-                        EditorGUILayout.LabelField(IT.T("此網格沒有 lilMCR 材質。"), EditorStyles.wordWrappedMiniLabel);
-                    }
-                    else
+                    if (r != null)
                     {
                         EditorGUI.indentLevel++;
-                        for (int mIdx = 0; mIdx < mcrMats.Count; mIdx++)
+                        var slots = r.sharedMaterials;
+                        for (int slot = 0; slot < slots.Length; slot++)
                         {
-                            Material m = mcrMats[mIdx];
-                            bool isOn = m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f;
-                            EditorGUI.BeginChangeCheck();
-                            bool nextOn = EditorGUILayout.ToggleLeft(m.name, isOn);
-                            if (EditorGUI.EndChangeCheck())
+                            var current = slots[slot];
+                            var source = MacaronIndentPreview.SourceMaterial(r, slot, current);
+                            if (!MacaronCore.IsMacaronMaterial(source) || !source.HasProperty("_MCR_IndentEnable")) continue;
+                            bool on = GetMaterialSlotEnabled(avatar, r, slot, current);
+                            bool next = EditorGUILayout.ToggleLeft($"{source.name} [{slot + 1}]", on);
+                            if (next != on)
                             {
-                                Undo.RecordObject(m, "Toggle Skin Press Material");
-                                if (m.HasProperty("_MCR_IndentEnable")) m.SetFloat("_MCR_IndentEnable", nextOn ? 1f : 0f);
-                                MacaronCore.SyncShaderKeywords(m);
-                                EditorUtility.SetDirty(m);
-                                // Changed from this list: the mesh stays listed even with every material unchecked.
-                                MacaronIndentMaterialSync.Acknowledge(m);
-                                MacaronIndentPreview.RefreshActivePreview();
-                                onMaterialsChanged?.Invoke();
+                                var error = SetMaterialSlot(avatar, r, slot, current, next);
+                                if (error != null) Debug.LogWarning(error, avatar);
                             }
                         }
                         EditorGUI.indentLevel--;

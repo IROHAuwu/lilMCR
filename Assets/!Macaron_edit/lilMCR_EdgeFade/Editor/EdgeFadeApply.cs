@@ -98,10 +98,12 @@ namespace lilMCR.EdgeFade
             }
             var o = result.outputs[0];
             string folder = FolderFor(t.renderer);
+            EdgeFadeFileUndo history = null;
             try
             {
                 MacaronCore.EnsureFolder(folder);
                 string basePath = BasePath(folder, o, mats[t.slot]);
+                history = EdgeFadeFileUndo.Begin(basePath);
                 AssetDatabase.StartAssetEditing();
                 try
                 {
@@ -122,19 +124,35 @@ namespace lilMCR.EdgeFade
                     edgeTriangles = t.edgeTriangles,
                     settings = JsonUtility.ToJson(settings),
                 };
+                AssetDatabase.SaveAssetIfDirty(mat);
                 var importer = AssetImporter.GetAtPath(basePath + ".mat");
-                importer.userData = JsonUtility.ToJson(info);
-                importer.SaveAndReimport();
+                string metadata = JsonUtility.ToJson(info);
+                if (importer.userData != metadata)
+                {
+                    importer.userData = metadata;
+                    importer.SaveAndReimport();
+                }
 
                 Undo.RecordObject(t.renderer, "lilMCR Edge Fade Apply");
                 mats = t.renderer.sharedMaterials;
                 mats[t.slot] = mat;
                 t.renderer.sharedMaterials = mats;
+                if (PrefabUtility.IsPartOfPrefabInstance(t.renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(t.renderer);
                 EditorUtility.SetDirty(t.renderer);
                 t.originalMaterial = source;
                 AssetDatabase.SaveAssets();
+                if (history) history.Commit(basePath);
                 messages.Insert(0, EFText.F("已套用。檔案儲存在 {0}", folder));
                 return true;
+            }
+            catch
+            {
+                if (history)
+                {
+                    try { history.Restore(true); }
+                    catch (Exception e) { Debug.LogWarning("[lilMCR Edge Fade] " + e.Message); }
+                }
+                throw;
             }
             finally { result.Destroy(); }
         }
@@ -150,18 +168,64 @@ namespace lilMCR.EdgeFade
             Undo.RecordObject(renderer, "lilMCR Edge Fade Restore");
             mats[slot] = original;
             renderer.sharedMaterials = mats;
+            if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             EditorUtility.SetDirty(renderer);
             return true;
         }
 
+        internal static bool IsOutput(string path) =>
+            !string.IsNullOrEmpty(path) && path.StartsWith(MacaronCore.GeneratedDir + "/", StringComparison.OrdinalIgnoreCase) &&
+            path.IndexOf("/EdgeFade/", StringComparison.OrdinalIgnoreCase) >= 0 &&
+            path.EndsWith(".mat", StringComparison.OrdinalIgnoreCase);
+
+        static bool CanReuse(EdgeFadeOutput o, Material current, string path)
+        {
+            if (current == null || current == o.source || !IsOutput(path)) return false;
+            var info = ReadInfo(current);
+            if (info == null || info.tool != "lilMCR.EdgeFade" || LoadOriginal(info) != o.source) return false;
+            // Never overwrite a similarly named unrelated file, or change the set of files
+            // behind an existing Undo snapshot when switching between output modes.
+            string stem = path.Substring(0, path.Length - 4);
+            var paths = new List<string> { path };
+            var images = new HashSet<Texture>();
+            bool Owns(string suffix, string prop, bool used)
+            {
+                string file = stem + suffix;
+                if (!used) return !File.Exists(file);
+                var texture = current.HasProperty(prop) ? current.GetTexture(prop) : null;
+                if (!texture || !File.Exists(file) || !string.Equals(AssetDatabase.GetAssetPath(texture), file, StringComparison.OrdinalIgnoreCase)) return false;
+                if (o.source.HasProperty(prop) && o.source.GetTexture(prop) == texture) return false;
+                paths.Add(file);
+                images.Add(texture);
+                return true;
+            }
+            if (!Owns("_Mask.png", "_AlphaMask", o.mask != null) || !Owns("_Main.png", "_MainTex", o.main != null)) return false;
+            // The core ownership scan skips the current avatar. Check its other slots too,
+            // including inactive renderers, and direct uses of these textures in loaded materials.
+            foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>())
+            {
+                if (!r) continue;
+                var slots = r.sharedMaterials;
+                for (int i = 0; i < slots.Length; ++i)
+                    if ((r != o.renderer || i != o.slot) && slots[i] == current) return false;
+            }
+            foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                if (!m || m == current || !m.shader) continue;
+                if ((m.HasProperty("_AlphaMask") && images.Contains(m.GetTexture("_AlphaMask"))) ||
+                    (m.HasProperty("_MainTex") && images.Contains(m.GetTexture("_MainTex")))) return false;
+            }
+            return MacaronCore.FindExternallyReferencedAssets(FindAvatarRoot(o.renderer.gameObject), paths).Count == 0;
+        }
+
         static string BasePath(string folder, EdgeFadeOutput o, Material current)
         {
-            // Applying again keeps the files of the first time.
             string p = current != null ? AssetDatabase.GetAssetPath(current) : null;
-            if (!string.IsNullOrEmpty(p) && ReadInfo(current) != null && p.EndsWith(".mat")) return p.Substring(0, p.Length - 4);
+            if (CanReuse(o, current, p)) return p.Substring(0, p.Length - 4);
             string name = MacaronCore.SafeFileName(o.source.name + "_EdgeFade");
             string basePath = folder + "/" + name;
-            for (int i = 2; File.Exists(basePath + ".mat"); i++) basePath = folder + "/" + name + "_" + i;
+            for (int i = 2; File.Exists(basePath + ".mat") || File.Exists(basePath + "_Mask.png") || File.Exists(basePath + "_Main.png"); i++)
+                basePath = folder + "/" + name + "_" + i;
             return basePath;
         }
 
@@ -215,7 +279,9 @@ namespace lilMCR.EdgeFade
                 importer.maxTextureSize = size != null ? Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.Max(size.width, size.height)), 32, 8192) : 2048;
                 importer.SaveAndReimport();
             }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            var imported = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if (!imported) throw new IOException("Unable to import Edge Fade texture: " + path);
+            return imported;
         }
 
         static Material SaveMaterial(Material copy, string path)
@@ -232,7 +298,177 @@ namespace lilMCR.EdgeFade
             }
             var mat = new Material(copy) { name = Path.GetFileNameWithoutExtension(path) };
             AssetDatabase.CreateAsset(mat, path);
+            if (AssetDatabase.LoadAssetAtPath<Material>(path) != mat) throw new IOException("Unable to create Edge Fade material: " + path);
             return mat;
+        }
+    }
+
+    // Unity's renderer Undo stores references, not the contents of an overwritten PNG.
+    // Only privately-owned, generated outputs use this transient history. One hidden target
+    // per material lets Unity own the undo/redo stack, including multi-step and grouped Undo.
+    internal sealed class EdgeFadeFileUndo : ScriptableObject
+    {
+        [Serializable]
+        sealed class Image
+        {
+            public string guid;
+            public byte[] bytes;
+            public int size, aniso;
+            public TextureWrapMode wrap;
+            public FilterMode filter;
+            public bool srgb;
+
+            internal static Image Read(string path)
+            {
+                if (!File.Exists(path)) return null;
+                var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (!imp) throw new IOException("Cannot read Edge Fade texture settings: " + path);
+                return new Image {
+                    guid = AssetDatabase.AssetPathToGUID(path), bytes = File.ReadAllBytes(path),
+                    size = imp.maxTextureSize, aniso = imp.anisoLevel, wrap = imp.wrapMode,
+                    filter = imp.filterMode, srgb = imp.sRGBTexture
+                };
+            }
+
+            internal Image Copy()
+            {
+                var copy = (Image)MemberwiseClone();
+                copy.bytes = bytes == null ? null : (byte[])bytes.Clone();
+                return copy;
+            }
+
+            internal bool Matches(string path) =>
+                !string.IsNullOrEmpty(guid) && AssetDatabase.AssetPathToGUID(path) == guid &&
+                File.Exists(path) && System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(path), bytes);
+
+            internal void Restore(string path)
+            {
+                if (string.IsNullOrEmpty(guid) || AssetDatabase.AssetPathToGUID(path) != guid)
+                    throw new IOException("Edge Fade texture was replaced: " + path);
+                File.WriteAllBytes(path, bytes);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                var imp = (TextureImporter)AssetImporter.GetAtPath(path);
+                imp.maxTextureSize = size; imp.anisoLevel = aniso; imp.wrapMode = wrap;
+                imp.filterMode = filter; imp.sRGBTexture = srgb;
+                imp.SaveAndReimport();
+            }
+        }
+
+        [Serializable]
+        sealed class Snapshot
+        {
+            public string guid, material, metadata;
+            public Image mask, main;
+            public int revision;
+
+            // Undo may deserialize inline Image fields and byte buffers in place.
+            // The guard must compare on-disk files against the pre-Undo bytes.
+            internal Snapshot Copy()
+            {
+                var copy = (Snapshot)MemberwiseClone();
+                copy.mask = mask?.Copy();
+                copy.main = main?.Copy();
+                return copy;
+            }
+
+            internal static Snapshot Read(string stem, int revision)
+            {
+                string path = stem + ".mat";
+                return new Snapshot {
+                    guid = AssetDatabase.AssetPathToGUID(path),
+                    material = EditorJsonUtility.ToJson(AssetDatabase.LoadAssetAtPath<Material>(path)),
+                    metadata = AssetImporter.GetAtPath(path).userData, revision = revision,
+                    mask = Image.Read(stem + "_Mask.png"), main = Image.Read(stem + "_Main.png")
+                };
+            }
+        }
+
+        [SerializeField] Snapshot state;
+        [NonSerialized] Snapshot displayed;
+        void OnEnable() { displayed = state?.Copy(); }
+
+        internal static EdgeFadeFileUndo Begin(string stem)
+        {
+            string path = stem + ".mat";
+            if (!File.Exists(path)) return null;
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            EdgeFadeFileUndo history = null;
+            foreach (var h in Resources.FindObjectsOfTypeAll<EdgeFadeFileUndo>())
+                if (h.state != null && h.state.guid == guid) { history = h; break; }
+            if (!history)
+            {
+                history = CreateInstance<EdgeFadeFileUndo>();
+                history.hideFlags = HideFlags.HideAndDontSave;
+            }
+            history.state = Snapshot.Read(stem, history.state?.revision ?? 0);
+            history.displayed = history.state.Copy();
+            Undo.RegisterCompleteObjectUndo(history, "lilMCR Edge Fade Reapply");
+            return history;
+        }
+
+        internal void Commit(string stem)
+        {
+            state = Snapshot.Read(stem, state.revision + 1);
+            displayed = state.Copy();
+            EditorUtility.SetDirty(this);
+        }
+
+        [InitializeOnLoadMethod]
+        static void Register()
+        {
+#if UNITY_2022_2_OR_NEWER
+            Undo.undoRedoEvent -= OnUndo;
+            Undo.undoRedoEvent += OnUndo;
+#else
+            Undo.undoRedoPerformed -= Replay;
+            Undo.undoRedoPerformed += Replay;
+#endif
+        }
+#if UNITY_2022_2_OR_NEWER
+        static void OnUndo(in UndoRedoInfo info) => Replay();
+#endif
+        static void Replay()
+        {
+            foreach (var h in Resources.FindObjectsOfTypeAll<EdgeFadeFileUndo>())
+            {
+                if (h.state == null || h.displayed == null || h.state.revision == h.displayed.revision) continue;
+                try { h.Restore(false); }
+                catch (Exception ex) { Debug.LogWarning("[lilMCR Edge Fade] " + ex.Message); }
+                finally { h.displayed = h.state.Copy(); }
+            }
+        }
+
+        internal void Restore(bool rollback)
+        {
+            string path = AssetDatabase.GUIDToAssetPath(state.guid);
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Edge Fade material was moved or removed.");
+            string stem = path.Substring(0, path.Length - 4);
+            string mask = stem + "_Mask.png", main = stem + "_Main.png";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (!mat || !EdgeFadeApply.IsOutput(path))
+                throw new IOException("Missing or unowned Edge Fade material: " + path);
+            if (!rollback)
+            {
+                if (AssetImporter.GetAtPath(path).userData != displayed.metadata)
+                    throw new IOException("Edge Fade metadata changed outside this operation: " + path);
+                if (!string.IsNullOrEmpty(displayed.mask?.guid) && !displayed.mask.Matches(mask))
+                    throw new IOException("Edge Fade mask changed outside this operation: " + mask);
+                if (!string.IsNullOrEmpty(displayed.main?.guid) && !displayed.main.Matches(main))
+                    throw new IOException("Edge Fade main texture changed outside this operation: " + main);
+            }
+            // Unity can deserialize a missing inline class as an empty instance.
+            if (!string.IsNullOrEmpty(state.mask?.guid)) state.mask.Restore(mask);
+            if (!string.IsNullOrEmpty(state.main?.guid)) state.main.Restore(main);
+            EditorJsonUtility.FromJsonOverwrite(state.material, mat);
+            EditorUtility.SetDirty(mat);
+            AssetDatabase.SaveAssetIfDirty(mat);
+            var importer = AssetImporter.GetAtPath(path);
+            if (importer.userData != state.metadata)
+            {
+                importer.userData = state.metadata;
+                importer.SaveAndReimport();
+            }
         }
     }
 }

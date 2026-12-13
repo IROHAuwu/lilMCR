@@ -787,6 +787,19 @@ namespace liltoon_MCR
             return name == MacaronCore.PropShadowDirection || name == MacaronCore.PropShadowSpace;
         }
 
+        // A texture picker edits the reference only. Full copy/reset still includes tiling and offset.
+        private void ApplyRowValue(Material destination, string name)
+        {
+            int index = work.shader.FindPropertyIndex(name);
+            if(index < 0) return;
+            if(work.shader.GetPropertyType(index) == ShaderPropertyType.Texture)
+            {
+                if(destination.HasProperty(name)) destination.SetTexture(name, work.GetTexture(name));
+                return;
+            }
+            MacaronCore.CopyProperty(work, destination, name);
+        }
+
         // One changed row -> every active target, immediately.
         private void ApplyToTargets(MacaronProp prop)
         {
@@ -806,7 +819,7 @@ namespace liltoon_MCR
             foreach(Material m in mats)
             {
                 // Method / Part Detail kind change: each material updates its related settings.
-                if(!isSwitch || !MacaronCore.SwitchPopup(m, propName, switchValue)) MacaronCore.CopyProperty(work, m, propName);
+                if(!isSwitch || !MacaronCore.SwitchPopup(m, propName, switchValue)) ApplyRowValue(m, propName);
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
@@ -866,7 +879,7 @@ namespace liltoon_MCR
             Undo.RecordObjects(mats.ToArray(), "lilToon Batch Settings");
             foreach(Material m in mats)
             {
-                MacaronCore.CopyProperty(work, m, prop.Name);
+                ApplyRowValue(m, prop.Name);
                 if(m.shader.name.Contains("Multi"))
                 {
                     global::lilToon.lilMaterialUtils.SetupMultiMaterial(m);

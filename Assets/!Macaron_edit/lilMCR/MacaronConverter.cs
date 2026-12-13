@@ -82,6 +82,7 @@ namespace liltoon_MCR
         // Optional lilMCR_PCSS reflection bridge (zero asmdef dependency).
         private static bool pcssBridgeChecked;
         private static System.Reflection.MethodInfo pcssApplyMethod;
+        private static System.Reflection.MethodInfo pcssApplyConvertedMethod;
         private static System.Reflection.MethodInfo pcssWindowOpenMethod;
 
         private static bool IsPcssInstalled()
@@ -90,18 +91,30 @@ namespace liltoon_MCR
             {
                 pcssBridgeChecked = true;
                 Type setupType = Type.GetType("lilMCR.PCSS.LilMCRPcssSetup, lilMCR.PCSS.Editor");
-                if(setupType != null) pcssApplyMethod = setupType.GetMethod("Apply", new[] { typeof(GameObject), typeof(bool?) });
+                if(setupType != null)
+                {
+                    pcssApplyMethod = setupType.GetMethod("Apply", new[] { typeof(GameObject), typeof(bool?) });
+                    pcssApplyConvertedMethod = setupType.GetMethod("ApplyConverted", new[] { typeof(GameObject), typeof(ICollection<Material>) });
+                }
                 Type winType = Type.GetType("lilMCR.PCSS.LilMCRPcssWindow, lilMCR.PCSS.Editor");
                 if(winType != null) pcssWindowOpenMethod = winType.GetMethod("Open", Type.EmptyTypes);
             }
             return pcssApplyMethod != null;
         }
 
-        private static bool TryApplyPcss(GameObject targetAvatar)
+        private static bool TryApplyPcss(GameObject targetAvatar, ICollection<Material> converted, bool allowWholeAvatar)
         {
-            if(targetAvatar == null || !IsPcssInstalled()) return false;
+            if(targetAvatar == null || converted.Count == 0 || !IsPcssInstalled()) return false;
             try
             {
+                if(pcssApplyConvertedMethod != null)
+                    return (bool)pcssApplyConvertedMethod.Invoke(null, new object[] { targetAvatar, converted });
+                // Older optional PCSS packages only know how to write to the entire avatar.
+                if(!allowWholeAvatar)
+                {
+                    Debug.LogWarning("[lilMCR] Automatic PCSS skipped to protect untouched materials. Update lilMCR_PCSS for scoped conversion.", targetAvatar);
+                    return false;
+                }
                 pcssApplyMethod.Invoke(null, new object[] { targetAvatar, null });
                 return true;
             }
@@ -1114,8 +1127,8 @@ namespace liltoon_MCR
                     log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
             }
 
-            // PCSS-Only: remove unused Depth Source when World Shadow is not present (keeps avatar at 1 light = Poor).
-            if(MacaronContainer.FindWorldShadow(targetAvatar) == null)
+            // Excluded or skipped materials, animated swaps and World Shadow can still need this lamp.
+            if(!MacaronDepthSource.NeedsDepthSource(targetAvatar))
             {
                 MacaronDepthSource.Remove(targetAvatar);
             }
@@ -1134,7 +1147,7 @@ namespace liltoon_MCR
                 MacaronLightAdjuster.SyncManagedLights(targetAvatar);
             }
 
-            if(alsoSetupPcss && TryApplyPcss(targetAvatar))
+            if(alsoSetupPcss && TryApplyPcss(targetAvatar, result.Values, result.Count == entries.Count))
             {
                 summary.PcssApplied = true;
             }

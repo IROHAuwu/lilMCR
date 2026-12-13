@@ -126,6 +126,7 @@ namespace LilMCR.MaskGenerator
             { "取消", new[] { "Cancel", "キャンセル", "취소" } },
             { "未知用途", new[] { "Unknown use", "用途不明", "용도 알 수 없음" } },
             { "目前材質沒有這個遮罩欄位。請先選擇模型與材質槽。", new[] { "The current material has no slot for this mask. Choose the model and material slot first.", "現在のマテリアルにはこのマスクの欄がありません。先にモデルとマテリアルスロットを選んでください。", "현재 머티리얼에는 이 마스크 칸이 없습니다. 먼저 모델과 머티리얼 슬롯을 고르세요." } },
+            { "目標已變更或無效。請確認材質槽和選取範圍後再試。", new[] { "The target changed or is unavailable. Check the material slot and selection, then try again.", "対象が変更されたか、無効です。マテリアルスロットと選択範囲を確認し、もう一度お試しください。", "대상이 변경되었거나 유효하지 않습니다. 머티리얼 슬롯과 선택 영역을 확인한 후 다시 시도하세요." } },
             { "已套用「{0}」。", new[] { "Applied \"{0}\".", "「{0}」を適用しました。", "'{0}'을(를) 적용했습니다." } },
             { "已把「{0}」讀回成選取範圍。", new[] { "Loaded \"{0}\" back as the selection.", "「{0}」を選択範囲として読み戻しました。", "'{0}'을(를) 선택 범위로 다시 불러왔습니다." } },
             { "刪除遮罩", new[] { "Delete mask", "マスクを削除", "마스크 삭제" } },

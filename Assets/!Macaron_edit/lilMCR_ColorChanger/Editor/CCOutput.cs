@@ -95,7 +95,7 @@ namespace liltoon_MCR.ColorChanger
         {
             string folder = EnsureFolder(GeneratedFolder + "/" + CCSession.SafeFileName(name) + "/" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
             var written = new Dictionary<RenderTexture, string>();
-            var used = new HashSet<string>();
+            var used = UsedNames(folder);
             AssetDatabase.StartAssetEditing();
             try
             {
@@ -129,7 +129,7 @@ namespace liltoon_MCR.ColorChanger
             }
 
             var map = new Dictionary<Material, Material>();
-            var matNames = new HashSet<string>();
+            var matNames = UsedNames(folder);
             var all = r.materials.Select(kv => kv).Concat(r.perSlot.Select(p => new KeyValuePair<Material, Material>(p.original, p.material))).ToList();
             var slotMats = new HashSet<Material>(r.perSlot.Select(p => p.material));
             foreach(var kv in all)
@@ -166,6 +166,14 @@ namespace liltoon_MCR.ColorChanger
             return folder;
         }
 
+        // Different jobs can normalize to the same name. Also protect files from an earlier
+        // export in the same second, including case-only differences on Windows.
+        static HashSet<string> UsedNames(string folder)
+        {
+            return new HashSet<string>(Directory.EnumerateFileSystemEntries(folder).Select(p => Path.GetFileName(p)),
+                StringComparer.OrdinalIgnoreCase);
+        }
+
         static string Unique(HashSet<string> used, string stem, string ext)
         {
             string n = stem + ext;
@@ -177,20 +185,32 @@ namespace liltoon_MCR.ColorChanger
         public static void ExportMasks(List<KeyValuePair<string, Texture2D>> masks, string folder)
         {
             Directory.CreateDirectory(folder);
-            foreach(var kv in masks)
+            var used = UsedNames(folder);
+            var files = new List<string>(masks.Count);
+            try
             {
-                File.WriteAllBytes(Path.Combine(folder, kv.Key), kv.Value.EncodeToPNG());
-                UnityEngine.Object.DestroyImmediate(kv.Value);
+                foreach(var kv in masks)
+                {
+                    string file = Unique(used, Path.GetFileNameWithoutExtension(kv.Key), ".png");
+                    byte[] png = kv.Value.EncodeToPNG();
+                    using(var output = new FileStream(Path.Combine(folder, file), FileMode.CreateNew, FileAccess.Write))
+                        output.Write(png, 0, png.Length);
+                    files.Add(file);
+                }
+            }
+            finally
+            {
+                foreach(var kv in masks) if(kv.Value != null) UnityEngine.Object.DestroyImmediate(kv.Value);
             }
             string data = Application.dataPath.Replace('\\', '/');
             string full = Path.GetFullPath(folder).Replace('\\', '/');
-            if(!full.StartsWith(data)) return;
+            if(full != data && !full.StartsWith(data + "/", StringComparison.Ordinal)) return;
             AssetDatabase.Refresh();
             // Inside the project: VRChat requires Mip Streaming on every mip-mapped avatar texture.
             string assets = "Assets" + full.Substring(data.Length);
-            foreach(var kv in masks)
+            foreach(string file in files)
             {
-                var imp = AssetImporter.GetAtPath(assets + "/" + kv.Key) as TextureImporter;
+                var imp = AssetImporter.GetAtPath(assets + "/" + file) as TextureImporter;
                 if(imp == null || (imp.streamingMipmaps || !imp.mipmapEnabled)) continue;
                 imp.streamingMipmaps = true;
                 imp.SaveAndReimport();

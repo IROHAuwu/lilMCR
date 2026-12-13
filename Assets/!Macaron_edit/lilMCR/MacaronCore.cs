@@ -3382,6 +3382,11 @@ namespace liltoon_MCR
     public static class MacaronIndentBridge
     {
         public static Func<GameObject, bool> HasIndent;
+        public static Func<GameObject, Renderer, bool> HasTarget;
+        public static Func<Material, Material> GetPreviewSource;
+        public static Action SyncPreviewSourceEdits;
+        public static Func<GameObject, Renderer, int, Material, bool> GetSlotEnabled;
+        public static Func<GameObject, Renderer, int, Material, bool, string> SetMaterialSlot;
         public static Func<GameObject, bool, string> AddOrUpdateIndent;
         public static Func<GameObject, string> RemoveIndent;
         public static Action<GameObject, Action> DrawEmbeddedAvatarPanel;

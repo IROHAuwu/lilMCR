@@ -1,6 +1,9 @@
 #if LILMCR_VRCSDK_AVATARS
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Threading.Tasks;
+using nadena.dev.ndmf.preview;
 using liltoon_MCR;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.localization;
@@ -42,6 +45,7 @@ namespace liltoon_MCR.Indent
         // Traditional Chinese row of the IT table (whose columns give the four languages).
         private const string KeyRemapped = "liltoon_MCR.indent.target-remapped";
         private const string KeyLost = "liltoon_MCR.indent.target-lost";
+        private const string KeyMissingReceiver = "liltoon_MCR.indent.receiver-missing";
 
         private static readonly Localizer ReportLocalizer = new Localizer("en-us", () => new List<(string, Func<string, string>)>
         {
@@ -55,6 +59,16 @@ namespace liltoon_MCR.Indent
         {
             if (key == KeyRemapped) return IT.ForColumn(MsgRemapped, column);
             if (key == KeyLost) return IT.ForColumn(MsgLost, column);
+            if (key == KeyMissingReceiver)
+            {
+                switch (column)
+                {
+                    case 0: return "lilMCR Skin Press：角色「{0}」的下列材質已啟用，但找不到對應的接觸接收器；建置後不會有凹陷。\n{1}";
+                    case 2: return "lilMCR Skin Press：アバター「{0}」の以下のマテリアルに接触レシーバーがありません。ビルド後はへこみません。\n{1}";
+                    case 3: return "lilMCR Skin Press: 아바타 '{0}'의 다음 머티리얼에 접촉 리시버가 없어 빌드 후 눌림 효과가 적용되지 않습니다.\n{1}";
+                    default: return "lilMCR Skin Press: Avatar '{0}' has enabled materials without a matching contact receiver. They will not indent after building.\n{1}";
+                }
+            }
             return null;
         }
 
@@ -67,12 +81,49 @@ namespace liltoon_MCR.Indent
                 .AfterPlugin("nadena.dev.modular-avatar")
                 .AfterPlugin("macaron.lilmcr-hair")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run("lilMCR Contact Indent: snapshot target meshes", Snapshot);
+                .Run("lilMCR Contact Indent: apply scoped material slots", ApplyMaterialSlots)
+                .Then.Run("lilMCR Contact Indent: snapshot target meshes", Snapshot);
 
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("com.anatawa12.avatar-optimizer")
                 .BeforePlugin("liltoon_MCR.param-compressor")
-                .Run("lilMCR Contact Indent (UV6 smooth normals & Contact Receivers)", Apply);
+                .Run("lilMCR Contact Indent (UV6 smooth normals & Contact Receivers)", Apply)
+                .Then.Run("lilMCR Skin Press: check contact coverage", WarnMissingReceivers);
+        }
+
+
+        private static void ApplyMaterialSlots(BuildContext ctx)
+        {
+            var used = new HashSet<(Renderer, int)>();
+            foreach(var comp in ctx.AvatarRootObject.GetComponentsInChildren<MacaronIndent>(true))
+            {
+                if(!comp.isActiveAndEnabled || comp.materialSlots == null) continue;
+                foreach(var entry in comp.materialSlots)
+                {
+                    if(entry == null || !IsValidTargetRenderer(entry.renderer, ctx.AvatarRootTransform) ||
+                        entry.source == null || entry.slot < 0 || !entry.source.HasProperty("_MCR_IndentEnable")) continue;
+                    var r = entry.renderer;
+                    var slots = r.sharedMaterials;
+                    if(entry.slot >= slots.Length || !used.Add((r, entry.slot))) continue;
+                    var current = slots[entry.slot];
+                    bool preview = current != null && (current.hideFlags & HideFlags.DontSaveInEditor) != 0 &&
+                        current.name == entry.source.name + MacaronIndent.PreviewMaterialSuffix;
+                    if(current != entry.source && !preview) continue;
+                    if(preview)
+                    {
+                        slots[entry.slot] = entry.source;
+                        r.sharedMaterials = slots;
+                    }
+                    if((entry.source.GetFloat("_MCR_IndentEnable") > 0.5f) == entry.enabled) continue;
+                    var copy = new Material(entry.source) { name = entry.source.name + "_MCR_IndentSlot" };
+                    if(copy.isVariant) copy.parent = null;
+                    copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
+                    MacaronCore.SyncShaderKeywords(copy);
+                    ctx.AssetSaver.SaveAsset(copy);
+                    slots[entry.slot] = copy;
+                    r.sharedMaterials = slots;
+                }
+            }
         }
 
         private static void Snapshot(BuildContext ctx)
@@ -115,6 +166,7 @@ namespace liltoon_MCR.Indent
             SnapshotState snapshots = ctx.GetState<SnapshotState>();
             var clonedMaterials = new Dictionary<Material, Material>();
             var bakedRenderers = new HashSet<Renderer>();
+            var syncedRenderers = new HashSet<Renderer>();
 
             for (int c = 0; c < components.Length; c++)
             {
@@ -132,6 +184,7 @@ namespace liltoon_MCR.Indent
 
                     if (comp.syncShaderKeywords && targets.Count > 0)
                     {
+                        syncedRenderers.UnionWith(targets);
                         SyncTargetKeywords(
                             ctx,
                             targets,
@@ -153,6 +206,63 @@ namespace liltoon_MCR.Indent
 
                 // Remove IEditorOnly MacaronIndent component; keep the holder GameObject alive for VRCContactReceiver and MA components.
                 UnityEngine.Object.DestroyImmediate(comp);
+            }
+
+            SyncMaterialSwapKeys(ctx, syncedRenderers, bakedRenderers, animatedIndentMats, animatedDepthMats);
+        }
+
+        // A material object key replaces the entire slot, including the build-only keyword/UV6 fixes.
+        // Handle final MA/AAO paths on generated clips only; a shared material on another renderer
+        // does not imply that the other renderer is also a Skin Press target.
+        private static void SyncMaterialSwapKeys(
+            BuildContext ctx, HashSet<Renderer> synced, HashSet<Renderer> baked,
+            HashSet<Material> animatedIndent, HashSet<Material> animatedDepth)
+        {
+            if (synced.Count == 0 && baked.Count == 0) return;
+            var copies = new Dictionary<(Material, bool, bool), Material>();
+            foreach (AnimationClip clip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
+            {
+                if (clip == null || !ctx.IsTemporaryAsset(clip)) continue;
+                foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    if (!typeof(Renderer).IsAssignableFrom(binding.type) ||
+                        !binding.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
+                    Transform t = string.IsNullOrEmpty(binding.path)
+                        ? ctx.AvatarRootTransform : ctx.AvatarRootTransform.Find(binding.path);
+                    Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
+                    if (r == null) continue;
+                    bool sync = synced.Contains(r);
+                    bool ready = baked.Contains(r);
+                    if (!sync && !ready) continue;
+
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                    bool changed = false;
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        Material src = keys[i].value as Material;
+                        if (src == null || !MacaronCore.IsMacaronMaterial(src)) continue;
+                        bool indent = animatedIndent.Contains(src) ||
+                            (src.HasProperty("_MCR_IndentEnable") && src.GetFloat("_MCR_IndentEnable") > 0.5f);
+                        bool depth = animatedDepth.Contains(src);
+                        bool setReady = ready && src.HasProperty("_MCR_IndentUV6Ready") &&
+                            src.GetFloat("_MCR_IndentUV6Ready") < 0.5f;
+                        if (!setReady && !(sync && NeedsKeywordSync(src, indent, depth))) continue;
+
+                        var key = (src, sync, ready);
+                        if (!copies.TryGetValue(key, out Material copy))
+                        {
+                            copy = new Material(src) { name = src.name + "_MCR_Indent" };
+                            if (copy.isVariant) copy.parent = null;
+                            if (sync) MacaronCore.SyncShaderKeywordsForBuild(copy, depth, indent);
+                            if (setReady) copy.SetFloat("_MCR_IndentUV6Ready", 1f);
+                            ctx.AssetSaver.SaveAsset(copy);
+                            copies.Add(key, copy);
+                        }
+                        keys[i].value = copy;
+                        changed = true;
+                    }
+                    if (changed) AnimationUtility.SetObjectReferenceCurve(clip, binding, keys);
+                }
             }
         }
 
@@ -359,7 +469,7 @@ namespace liltoon_MCR.Indent
             for (int i = 0; i < targets.Count; i++)
             {
                 Renderer r = targets[i];
-                if (r == null || !bakedRenderers.Add(r)) continue;
+                if (r == null || bakedRenderers.Contains(r)) continue;
 
                 Mesh src = GetMesh(r);
                 if (src == null) continue;
@@ -373,6 +483,7 @@ namespace liltoon_MCR.Indent
 
                 ctx.AssetSaver.SaveAsset(baked);
                 AssignMesh(r, baked);
+                bakedRenderers.Add(r);
                 MarkMaterialsUV6Ready(ctx, r, clonedMaterials);
             }
         }
@@ -414,6 +525,37 @@ namespace liltoon_MCR.Indent
             }
 
             if (replacedAny) r.sharedMaterials = mats;
+        }
+
+
+        private static void WarnMissingReceivers(BuildContext ctx)
+        {
+            var active = new HashSet<Renderer>();
+            foreach(var receiver in ctx.AvatarRootObject.GetComponentsInChildren<VRCContactReceiver>(true))
+            {
+                if(receiver == null || !receiver.isActiveAndEnabled || !receiver.writeToMaterials ||
+                    !receiver.writeToMaterialsContactTags || (!receiver.allowSelf && !receiver.allowOthers) ||
+                    receiver.separateShaderParameter != MacaronIndent.ParameterBase ||
+                    receiver.shaderTargetRenderers == null) continue;
+                foreach(var renderer in receiver.shaderTargetRenderers)
+                    if(renderer != null) active.Add(renderer);
+            }
+            var missing = new List<string>();
+            foreach(var renderer in ctx.AvatarRootObject.GetComponentsInChildren<Renderer>(false))
+            {
+                if(active.Contains(renderer)) continue;
+                var materials = renderer.sharedMaterials;
+                for(int i = 0; i < materials.Length; i++)
+                {
+                    var material = materials[i];
+                    if(material == null || !material.HasProperty("_MCR_IndentEnable") ||
+                        material.GetFloat("_MCR_IndentEnable") <= 0.5f) continue;
+                    missing.Add($"{AnimationUtility.CalculateTransformPath(renderer.transform, ctx.AvatarRootTransform)} [{i + 1}] / {material.name}");
+                }
+            }
+            if(missing.Count > 0)
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.Information, KeyMissingReceiver,
+                    ctx.AvatarRootObject.name, string.Join("\n", missing));
         }
 
         private static void CreateContactReceivers(
@@ -474,6 +616,109 @@ namespace liltoon_MCR.Indent
                 rx.collisionTags = new List<string>(collisionTags);
                 rx.shaderTargetRenderers = chunk;
             }
+        }
+    }
+
+
+    // NDMF swaps non-serialized proxy renderers only while drawing the preview cameras.
+    // Original renderer materials remain safe for scene serialization, SDK build and Undo.
+    [InitializeOnLoad]
+    internal static class MacaronIndentScopedPreviewFilter
+    {
+        private static readonly PublishedValue<Renderer[]> Targets =
+            new PublishedValue<Renderer[]>(Array.Empty<Renderer>(), "lilMCR Skin Press");
+        private static PreviewSession session;
+        private static PreviewSession standalone;
+        private static IDisposable registration;
+        private static readonly HashSet<Camera> SceneCameras = new HashSet<Camera>();
+
+        static MacaronIndentScopedPreviewFilter()
+        {
+            MacaronIndentPreview.ScopedPreviewTargetsChanged += SetTargets;
+            EditorApplication.update += Bind;
+            AssemblyReloadEvents.beforeAssemblyReload += Stop;
+            EditorApplication.quitting += Stop;
+        }
+
+        private static void SetTargets(Renderer[] targets)
+        {
+            Targets.Value = targets;
+            Bind();
+        }
+
+        private static void Bind()
+        {
+            if (Targets.Value.Length == 0 || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                if (session != null) Stop();
+                return;
+            }
+            var current = PreviewSession.Current;
+            if (current == null)
+            {
+                if (standalone == null) standalone = new PreviewSession();
+                current = standalone;
+                foreach (SceneView view in SceneView.sceneViews)
+                {
+                    if (view == null || view.camera == null || !SceneCameras.Add(view.camera)) continue;
+                    standalone.OverrideCamera(view.camera);
+                }
+            }
+            else if (standalone != null)
+            {
+                ClearCameraOverrides();
+                if (session == standalone) { registration?.Dispose(); registration = null; session = null; }
+                standalone.Dispose();
+                standalone = null;
+            }
+            if (session == current) return;
+            registration?.Dispose();
+            session = current;
+            registration = session.AddMutator(new SequencePoint { DebugString = "lilMCR Skin Press test hand" }, new Filter());
+        }
+
+        private static void ClearCameraOverrides()
+        {
+            foreach (var camera in SceneCameras)
+                if (!ReferenceEquals(camera, null)) PreviewSession.ClearCameraOverride(camera);
+            SceneCameras.Clear();
+        }
+
+        private static void Stop()
+        {
+            registration?.Dispose();
+            registration = null;
+            session = null;
+            ClearCameraOverrides();
+            standalone?.Dispose();
+            standalone = null;
+        }
+
+        private sealed class Filter : IRenderFilter
+        {
+            public ImmutableList<RenderGroup> GetTargetGroups(ComputeContext context)
+            {
+                var groups = ImmutableList.CreateBuilder<RenderGroup>();
+                foreach (var renderer in context.Observe(Targets, targets => targets, (a, b) => ReferenceEquals(a, b)))
+                    if (renderer != null) groups.Add(RenderGroup.For(renderer));
+                return groups.ToImmutable();
+            }
+
+            public Task<IRenderFilterNode> Instantiate(RenderGroup group,
+                IEnumerable<(Renderer, Renderer)> proxyPairs, ComputeContext context)
+            {
+                var node = new Node();
+                foreach (var (original, proxy) in proxyPairs)
+                    node.OnFrame(original, proxy);
+                return Task.FromResult<IRenderFilterNode>(node);
+            }
+        }
+
+        private sealed class Node : IRenderFilterNode
+        {
+            public RenderAspects WhatChanged => RenderAspects.Material;
+            public void OnFrame(Renderer original, Renderer proxy) =>
+                MacaronIndentPreview.ApplyScopedPreviewProxy(original, proxy);
         }
     }
 }
