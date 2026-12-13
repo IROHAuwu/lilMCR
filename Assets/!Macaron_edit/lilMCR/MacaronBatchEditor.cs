@@ -183,28 +183,6 @@ namespace liltoon_MCR
                 showTargets = MacaronGUI.InsetFoldout(showTargets, ML.F("找到 {0} 個 lilMCR 材質（{1} 個會被修改）", targets.Count, active));
                 if(showTargets) DrawTargetList();
 
-                if(source == Source.Avatar && avatar != null && !EditorUtility.IsPersistent(avatar) && active > 0 && MacaronIndentBridge.IsAvailable)
-                {
-                    GUILayout.Space(2f);
-                    bool hasIndent = MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar);
-                    if(!hasIndent)
-                    {
-                        if(GUILayout.Button(ML.T("加入 Skin Press"), EditorStyles.miniButton, GUILayout.Height(20f)))
-                        {
-                            status = MacaronIndentBridge.AddOrUpdateIndent(avatar, false);
-                            sectionOpen["indent"] = true;
-                            mixedCache.Clear();
-                            LoadFromFirstTarget();
-                        }
-                    }
-                    else
-                    {
-                        if(GUILayout.Button(ML.T("展開 Skin Press 設定"), EditorStyles.miniButton, GUILayout.Height(20f)))
-                        {
-                            sectionOpen["indent"] = true;
-                        }
-                    }
-                }
             }
 
             int activeCount = activeCache.Count;
@@ -335,7 +313,19 @@ namespace liltoon_MCR
             open = EditorGUILayout.Foldout(open, header, true, EditorStyles.foldoutHeader);
             sectionOpen[section.Id] = open;
 
-            if(open)
+            if(open && section.Id == MacaronCore.FinishSection)
+            {
+                int count = activeCache.FindAll(MacaronCore.SupportsFinish).Count;
+                if(count == 0)
+                    EditorGUILayout.HelpBox(ML.T("GT7 支援 PC 線性 BRP／D3D11 的不透明、剪裁與一般透明材質。"), MessageType.Info);
+                using(new EditorGUI.DisabledScope(count == 0))
+                    foreach(var prop in section.Props)
+                    {
+                        int supported = activeCache.FindAll(m => MacaronCore.SupportsFinishProperty(m, prop.Name)).Count;
+                        using(new EditorGUI.DisabledScope(supported == 0)) DrawRow(prop);
+                    }
+            }
+            else if(open)
             {
                 if(sectionLocked && avatar != null)
                 {
@@ -637,6 +627,7 @@ namespace liltoon_MCR
         private bool ComputeMixed(string name)
         {
             List<Material> scope = drawingLil ? lilCache : activeCache;
+            if(!drawingLil && MacaronCore.IsFinishProperty(name)) scope = scope.FindAll(m => MacaronCore.SupportsFinishProperty(m, name));
             if(scope.Count < 2) return false;
             Shader s = work.shader;
             int i = s.FindPropertyIndex(name);
@@ -765,6 +756,9 @@ namespace liltoon_MCR
             List<Material> list = ActiveTargets();
             if(list.Count > 0) LoadFrom(list[0]);
             else MacaronCore.ResetToDefaults(work, true);
+            Material firstFinish = list.Find(MacaronCore.SupportsFinish);
+            if(firstFinish) MacaronCore.CopyProperty(firstFinish, work, MacaronCore.FinishGT7);
+            else MacaronCore.ResetPropertyToDefault(work, MacaronCore.FinishGT7);
             LoadLilFromFirstTarget();
         }
 
@@ -810,6 +804,8 @@ namespace liltoon_MCR
         private void ApplyPropByName(string propName, string displayLabel)
         {
             List<Material> mats = ActiveTargets();
+            bool finish = MacaronCore.IsFinishProperty(propName);
+            if(finish) mats.RemoveAll(m => !MacaronCore.SupportsFinishProperty(m, propName));
             if(mats.Count == 0 || MacaronCore.IsAvatarDataProp(propName)) return;
 
             // Unity merges the records of one drag (slider, color picker, direction pad) into one Undo step.
@@ -848,7 +844,7 @@ namespace liltoon_MCR
             {
                 MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
             }
-            activeCache = mats;
+            if(!finish) activeCache = mats;
             status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", displayLabel, mats.Count);
         }
 

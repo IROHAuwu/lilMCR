@@ -159,6 +159,38 @@ namespace liltoon_MCR
                 || path.StartsWith(LegacyConvertedMaterialsDir + "/", StringComparison.Ordinal);
         }
 
+        public const string FinishSection = "finishlook";
+        internal const string FinishGT7 = "_MCR_FinishGT7";
+
+        internal static bool IsFinishProperty(string name)
+        {
+            return name == FinishGT7;
+        }
+
+        internal static bool SupportsFinish(Material m) { return SupportsFinishProperty(m, FinishGT7); }
+
+        internal static bool SupportsFinishProperty(Material m, string property)
+        {
+            if(!m || !m.shader || !m.HasProperty(FinishGT7) ||
+               UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null ||
+               SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11 ||
+               QualitySettings.activeColorSpace != ColorSpace.Linear) return false;
+            switch(m.shader.name.Replace("Macaron/PCSS/", "Macaron/"))
+            {
+                case "Macaron/lilToon":
+                case "Hidden/Macaron/OpaqueOutline":
+                case "Hidden/Macaron/Cutout":
+                case "Hidden/Macaron/CutoutOutline": return true;
+                case "Hidden/Macaron/Transparent":
+                case "Hidden/Macaron/TransparentOutline":
+                case "Hidden/Macaron/OnePassTransparent":
+                case "Hidden/Macaron/OnePassTransparentOutline":
+                case "Hidden/Macaron/TwoPassTransparent":
+                case "Hidden/Macaron/TwoPassTransparentOutline": return IsFinishProperty(property);
+                default: return false;
+            }
+        }
+
         public const string PropShadowSpace = "_MCR_ShadowSpace";
         public const string PropShadowDirection = "_MCR_ShadowDirection";
         public static readonly string[] BasisProps = { "_MCR_AvatarBasisX", "_MCR_AvatarBasisY", "_MCR_AvatarBasisZ" };
@@ -510,6 +542,10 @@ namespace liltoon_MCR
             indent.Props.Add(Adv(P("_MCR_IndentCustomRadius", "自訂接觸半徑 (m)", MacaronPropKind.Slider)));
             indent.Props.Add(Adv(P("_MCR_IndentCustomHeight", "自訂接觸高度 (m)", MacaronPropKind.Slider)));
             list.Add(indent);
+
+            var finish = new MacaronSection { Id = FinishSection, Title = "其他" };
+            finish.Props.Add(P(FinishGT7, "GT7（材質 SDR）", MacaronPropKind.Slider, "以中灰校正的 GT7 材質色調映射。支援一般透明，保持 Alpha，不修改世界後製。"));
+            list.Add(finish);
 
             return list;
         }

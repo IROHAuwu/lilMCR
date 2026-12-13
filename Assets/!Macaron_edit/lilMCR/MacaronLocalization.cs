@@ -277,6 +277,10 @@ namespace liltoon_MCR
             new[] { "角色的正面方向由轉換工具自動寫入。改變了角色或骨架的方向時，請從右上角選單執行「重新偵測角色方向」。", "The avatar's front axis is written by the converter. After rotating the avatar or its armature, run \"Re-detect avatar direction\" from the menu at the top right.", "アバターの正面方向は変換ツールが自動で書き込みます。アバターやアーマチュアの向きを変えたときは、右上のメニューから「アバターの向きを再検出」を実行してください。", "아바타의 정면 방향은 변환 도구가 자동으로 기록합니다. 아바타나 아마추어의 방향을 바꿨다면 오른쪽 위 메뉴에서 \"아바타 방향 다시 감지\"를 실행하세요." },
 
             // ---- Sections: basic ----------------------------------------------------------------
+            new[] { "其他", "Other", "その他", "기타" },
+            new[] { "GT7（材質 SDR）", "GT7 (material SDR)", "GT7（マテリアル SDR）", "GT7 (재질 SDR)" },
+            new[] { "以中灰校正的 GT7 材質色調映射。支援一般透明，保持 Alpha，不修改世界後製。", "Mid-gray calibrated GT7 mapping. Keeps alpha and does not change world post-processing.", "中間グレーを基準とした GT7。アルファとワールドの後処理は変更しません。", "중간 회색을 기준으로 한 GT7입니다. 알파와 월드 후처리는 변경하지 않습니다." },
+            new[] { "GT7 支援 PC 線性 BRP／D3D11 的不透明、剪裁與一般透明材質。", "GT7 supports opaque, cutout, and regular transparent materials in PC linear BRP/D3D11.", "GT7 は PC リニア BRP／D3D11 の不透明、カットアウト、通常の透過に対応します。", "GT7은 PC 리니어 BRP/D3D11의 불투명, 컷아웃, 일반 투명 재질을 지원합니다." },
             new[] { "基本設定", "Basic", "基本設定", "기본 설정" },
             new[] { "整體強度", "Overall strength", "全体の強さ", "전체 강도" },
             new[] { "僅自己可見", "Local only", "自分だけに表示", "나에게만 표시" },

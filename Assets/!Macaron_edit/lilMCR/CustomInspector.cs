@@ -30,6 +30,7 @@ namespace lilToon
         private bool currentDepthLocked;
 
         private UnityEditor.Editor previewSourceEditor;
+        private MacaronLayerToneBake layerToneBake;
 
         internal static UnityEngine.Object[] PreviewEditTargets(UnityEngine.Object[] targets)
         {
@@ -81,9 +82,12 @@ namespace lilToon
             try
             {
                 base.OnGUI(materialEditor, properties);
+                layerToneBake?.ResetBakedLayers();
             }
             finally
             {
+                layerToneBake?.Dispose();
+                layerToneBake = null;
                 // lilToonInspector.DrawAllGUI calls lilMaterialUtils.RemoveShaderKeywords(material) on every
                 // EndChangeCheck(), stripping _MCR_SKIN_ON and _MCR_MASKS_ON while dragging any slider.
                 // Re-syncing immediately after base.OnGUI restores them before Scene View renders (no flicker).
@@ -103,6 +107,7 @@ namespace lilToon
         {
             isCustomShader = true;
             ReplaceToCustomShaders();
+            layerToneBake = MacaronLayerToneBake.Begin(material);
             isShowRenderMode = !material.shader.name.Contains("Optional");
 
             props.Clear();
@@ -353,6 +358,11 @@ namespace lilToon
 
         private void DrawSectionBody(MacaronSection section, string title, bool sectionLocked)
         {
+            if(section.Id == MacaronCore.FinishSection && !Targets().All(MacaronCore.SupportsFinish))
+            {
+                EditorGUILayout.HelpBox(ML.T("GT7 支援 PC 線性 BRP／D3D11 的不透明、剪裁與一般透明材質。"), MessageType.Info);
+                return;
+            }
             MaterialProperty enable = Find(section.EnableProp);
             bool disabled = enable != null && !enable.hasMixedValue && enable.floatValue <= 0.5f;
             if(section.Id == "indent" && MacaronIndentBridge.GetSlotEnabled != null)
@@ -525,6 +535,7 @@ namespace lilToon
         private void DrawRow(MacaronProp prop)
         {
             if(prop.InlineExtra || prop.ColorInlineExtra || !prop.IsVisible(ValueOf)) return;
+            if(MacaronCore.IsFinishProperty(prop.Name) && !Targets().All(m => MacaronCore.SupportsFinishProperty(m, prop.Name))) return;
             MaterialProperty p = Find(prop.Name);
             if(p == null) return;
 

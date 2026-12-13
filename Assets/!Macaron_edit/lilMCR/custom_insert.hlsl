@@ -9,6 +9,21 @@
 // VR: every screen position is converted to an eye-local pixel first, so double-wide Single Pass Stereo and
 // Single Pass Instanced depth textures are both read at the right place.
 
+
+// lilToon 2.4.1 uses LIL_GET_SUBTEX only for Main 2nd/3rd here. Keep the original
+// sampler, decal UVs and alpha, and correct the sampled RGB before tint/blending.
+// Based on lil_common_macro.hlsl (lilToon, MIT; see LICENSE_lilToon.txt).
+#include "mcr_layer_tone.hlsl"
+#if (defined(LIL_FEATURE_MAIN2ND) || defined(LIL_FEATURE_MAIN3RD)) && !defined(LIL_LITE) && defined(LIL_GET_SUBTEX)
+    #undef LIL_GET_SUBTEX
+    #if defined(LIL_WITHOUT_ANIMATION)
+        #define MCR_SAMPLE_LAYER(tex,uv) lilGetSubTexWithoutAnimation(tex, tex##_ST, tex##_ScrollRotate, tex##Angle, uv, 1, tex##IsDecal, tex##IsLeftOnly, tex##IsRightOnly, tex##ShouldCopy, tex##ShouldFlipMirror, tex##ShouldFlipCopy, tex##IsMSDF, fd.isRightHand, tex##DecalAnimation, tex##DecalSubParam LIL_SAMP_IN(sampler##tex))
+    #else
+        #define MCR_SAMPLE_LAYER(tex,uv) lilGetSubTex(tex, tex##_ST, tex##_ScrollRotate, tex##Angle, uv, fd.nv, tex##IsDecal, tex##IsLeftOnly, tex##IsRightOnly, tex##ShouldCopy, tex##ShouldFlipMirror, tex##ShouldFlipCopy, tex##IsMSDF, fd.isRightHand, tex##DecalAnimation, tex##DecalSubParam LIL_SAMP_IN(sampler##tex))
+    #endif
+    #define LIL_GET_SUBTEX(tex,uv) McrApplyLayerTone(MCR_SAMPLE_LAYER(tex,uv), _MCR##tex##HSVG)
+#endif
+
 #include "mcr_world_capture_match.hlsl"
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
     #include "mcr_indent.hlsl"
@@ -3367,6 +3382,31 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
 }
 #else
 #define Macaron_IndentFS(fd, p, n)
+#endif
+
+
+// PC forward base only. No extra texture binding, framebuffer copy, or pass.
+#if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_COLORSPACE_GAMMA) && defined(LIL_PASS_FORWARD) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW) && !defined(LIL_LITE) && !defined(LIL_MULTI) && defined(LIL_RENDER) && LIL_RENDER <= 2
+#include "mcr_gt7_tone.hlsl"
+
+// Material SDR GT7; the transparent forward base output is already premultiplied.
+void Macaron_FinishLook(inout lilFragData fd)
+{
+    [branch] if(_MCR_FinishGT7 <= 0.0 || _MCR_Active <= 0.5 || _MCR_Amount <= 0.0) return;
+    [branch] if(!MCR_MenuActive() || !Macaron_LocalVisible() || Macaron_IsWorldCapture()) return;
+    float3 before = fd.col.rgb;
+    float tone = saturate(_MCR_FinishGT7) * saturate(_MCR_Amount);
+    #if LIL_RENDER == 2
+        float a = saturate(fd.col.a);
+        [branch] if(a > 0.003)
+            fd.col.rgb = lerp(before, a * MCR_GT7Tone(2.5 * before / a),
+                              tone * smoothstep(0.003, 0.06, a));
+    #else
+        fd.col.rgb = lerp(before, MCR_GT7Tone(2.5 * before), tone);
+    #endif
+}
+#else
+#define Macaron_FinishLook(fd)
 #endif
 
 #endif

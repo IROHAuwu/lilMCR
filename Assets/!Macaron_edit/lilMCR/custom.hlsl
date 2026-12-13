@@ -51,6 +51,9 @@
 
 #define LIL_CUSTOM_PROPERTIES \
     float _MCR_Active; \
+    float4 _MCR_Main2ndTexHSVG; \
+    float4 _MCR_Main3rdTexHSVG; \
+    float _MCR_FinishGT7; \
     float _MCR_Amount; \
     float4 _MCR_CasterMask_ST; \
     float _MCR_CasterMaskAmount; \
@@ -213,7 +216,7 @@
 // Applied right before fog, so fog is not darkened.
 // BEFORE_FOG only exists in the forward passes (normal / lite / fur / gem), never in ShadowCaster / Meta.
 // Uzumore first: it darkens what is close to the camera and fades Macaron_Apply's occlusion out there.
-#define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd); Macaron_IndentFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH);
+#define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd); Macaron_IndentFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH); Macaron_FinishLook(fd);
 
 // Occlusion on Reflections: remembers the color right before reflection / MatCap and right before emission, so the
 // part added in between (reflection, MatCap, rim light, glitter, the Skin highlight) can be occluded separately.

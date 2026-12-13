@@ -1,6 +1,8 @@
         //----------------------------------------------------------------------------------------------------------------------
         // Macaron
         [ToggleUI] _MCR_Active ("Macaron", Float) = 1
+        [HideInInspector] _MCR_Main2ndTexHSVG ("Main 2nd HSVG", Vector) = (0,1,1,1)
+        [HideInInspector] _MCR_Main3rdTexHSVG ("Main 3rd HSVG", Vector) = (0,1,1,1)
         _MCR_Amount ("Amount", Range(0, 1)) = 1
         _MCR_CasterMask ("Caster Mask", 2D) = "white" {}
         _MCR_CasterMaskAmount ("Caster Mask Amount", Range(0, 1)) = 1
@@ -173,3 +175,6 @@
         [Enum(Dedicated Mask,0,Global Mask G,1)] _MCR_IndentMaskSource ("Indent Mask Source", Float) = 0
         [HideInInspector] _MCR_IndentAdjActive ("Adjuster Contact Indent Active", Float) = 1
         [HideInInspector] _MCR_IndentUV6Ready ("Indent UV6 Ready", Float) = 0
+
+        // Optional finishing effects. With GT7 at zero, the original output is unchanged.
+        _MCR_FinishGT7 ("GT7 SDR", Range(0, 1)) = 0
