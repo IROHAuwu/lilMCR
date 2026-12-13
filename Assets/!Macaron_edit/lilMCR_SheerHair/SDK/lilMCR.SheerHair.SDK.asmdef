@@ -1,0 +1,30 @@
+{
+    "name": "lilMCR.SheerHair.SDK",
+    "rootNamespace": "Macaron.Hair",
+    "references": [
+        "Macaron.Hair",
+        "Macaron.Hair.Editor",
+        "VRC.SDKBase.Editor",
+        "VRC.SDKBase.Editor.BuildPipeline",
+        "VRC.SDK3A.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "defineConstraints": [
+        "LILMCR_NDMF",
+        "LILMCR_VRCSDK_AVATARS"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "3.0.0",
+            "define": "LILMCR_VRCSDK_AVATARS"
+        }
+    ]
+}

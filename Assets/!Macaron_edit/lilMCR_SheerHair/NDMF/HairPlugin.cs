@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.preview;
+using nadena.dev.ndmf.localization;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -26,14 +27,28 @@ namespace Macaron.Hair
                 .PreviewingWith(new HairPreviewFilter());
         }
 
+        private const string ValidationKey = "SheerHair:InvalidSettings";
+        private static readonly Localizer ValidationText = new Localizer("en-US", () =>
+            new List<(string, Func<string, string>)>
+            {
+                ("en-US", key => key == ValidationKey ? HairBuildValidation.Title :
+                    key == ValidationKey + ":description" ? "{0}" : null)
+            });
+
         static void Apply(BuildContext ctx)
         {
             foreach (var s in ctx.AvatarRootObject.GetComponentsInChildren<MacaronSheerHair>(true))
             {
-                if (s.enabled && s.gameObject.activeInHierarchy && s.face != null)
+                if (HairBuildValidation.NeedsHair(s))
                 {
                     var input = HairInput.FromRenderers(s);
                     var result = HairBuilder.Build(s, input);
+                    if (result.error != null)
+                    {
+                        using (ErrorReport.WithContextObject(s))
+                            ErrorReport.ReportError(ValidationText, ErrorSeverity.Error, ValidationKey, result.error);
+                        continue;
+                    }
                     foreach (var w in result.warnings) Debug.LogWarning("[lilMCR Sheer Hair] " + w, s);
                     foreach (var pair in result.outputs) HairInput.Assign(pair.Key, pair.Value);
                     foreach (var o in result.created) ctx.AssetSaver.SaveAsset(o);
@@ -93,7 +108,7 @@ namespace Macaron.Hair
             HairBuildResult result = null;
             try { result = HairBuilder.Build(s, input); }
             catch (Exception e) { HairPreviewStatus.Set(s, e.Message); return Task.FromResult<IRenderFilterNode>(new HairPreviewNode(null)); }
-            HairPreviewStatus.Set(s, result.warnings.Count > 0 ? string.Join("\n", result.warnings) : null);
+            HairPreviewStatus.Set(s, result.error ?? (result.warnings.Count > 0 ? string.Join("\n", result.warnings) : null));
             return Task.FromResult<IRenderFilterNode>(new HairPreviewNode(result));
         }
 

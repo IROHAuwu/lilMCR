@@ -429,19 +429,25 @@ namespace Macaron.Hair
                 GUI.backgroundColor = old;
                 if (rect.Contains(Event.current.mousePosition)) hovered = r;
 
-                if (on && r.sharedMaterials.Count(m => !HairBuilder.IsFakeShadowMaterial(m)) > 1)
+                if (on)
                 {
+                    // A saved mask can become empty after swapping meshes. Keep even the
+                    // last usable slot selectable so it can be repaired in place.
                     var mats = r.sharedMaterials;
+                    var state = new RendererState(HairBuilder.GetMesh(r), mats);
+                    bool selectedSlot = false;
                     using (new EditorGUI.IndentLevelScope())
                     {
                         for (int i = 0; i < mats.Length && i < 32; i++)
                         {
-                            if (HairBuilder.IsFakeShadowMaterial(mats[i])) continue;
+                            if (!HairBuildValidation.UsableSlot(state, i)) continue;
                             bool has = entry.Has(i);
                             bool v = EditorGUILayout.ToggleLeft(i + ": " + (mats[i] ? mats[i].name : HT.T("（空）")), has);
+                            selectedSlot |= v;
                             if (v != has) { Undo.RecordObject(s, "Hair slot"); entry.slots = v ? entry.slots | (1 << i) : entry.slots & ~(1 << i); EditorUtility.SetDirty(s); }
                         }
                     }
+                    if (!selectedSlot) EditorGUILayout.HelpBox(HT.F("已略過「{0}」，沒有勾選可用的頭髮材質槽。", r.name), MessageType.Warning);
                 }
             }
             if (hovered != hoverRenderer) { hoverRenderer = hovered; SceneView.RepaintAll(); }

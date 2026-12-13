@@ -67,6 +67,7 @@ namespace Macaron.Hair
         public readonly Dictionary<Renderer, RendererState> outputs = new Dictionary<Renderer, RendererState>();
         public readonly List<Object> created = new List<Object>();
         public readonly List<string> warnings = new List<string>();
+        public string error;
 
         public void Destroy()
         {
@@ -153,23 +154,15 @@ namespace Macaron.Hair
 
         static void BuildInto(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input, HairBuildResult result)
         {
-            // A configured but fully disabled component does not need mesh input.
-            if (!s.sheerBangs && !s.castShadow) return;
-            if (s.face == null || !input.ContainsKey(s.face)) throw new InvalidOperationException("請指定臉部 Renderer。");
+            if (!HairBuildValidation.NeedsHair(s)) return;
+            // Resolve slots before adopting a FakeShadow or cloning any mesh. An excluded
+            // renderer must never reach Begin(), which removes the existing shadow.
+            result.error = HairBuildValidation.Prepare(s, input, out var hairTargets, out var selection, result.warnings);
+            if (result.error != null) return;
             var faceIn = input[s.face];
-            if (faceIn.mesh == null) throw new InvalidOperationException("臉部 Renderer 沒有網格。");
-
-            var hairTargets = (s.hair ?? new List<HairTarget>())
-                .Where(h => h != null && h.renderer != null && h.renderer != s.face && input.ContainsKey(h.renderer) && input[h.renderer].mesh != null)
-                .GroupBy(h => h.renderer).Select(g => g.First()).ToList();
-            if (hairTargets.Count == 0) throw new InvalidOperationException("請至少選擇一個頭髮 Renderer。");
-
             var faceGeometry = faceIn.mesh;
-            var selection = ValidSelection(s, faceGeometry, result.warnings);
-            bool see = s.sheerBangs && selection.Count > 0;
+            bool see = s.sheerBangs;
             bool shadow = s.castShadow;
-            if (s.sheerBangs && !see) result.warnings.Add("透髮：尚未選取眼睛／眉毛區域，透髮未套用。");
-            if (!see && !shadow) return;
 
             var faceMats = PadMaterials(faceIn.materials, faceGeometry.subMeshCount);
             var look = ShadowLook.From(s);
@@ -187,10 +180,10 @@ namespace Macaron.Hair
                 {
                     look = ShadowLook.From(own, s.shadowUseHairAlpha);
                     for (int i = 0; i < faceGeometry.subMeshCount; i++)
-                        if (WritesStencilFor(faceMats[i], own)) receivers.Add(i);
+                        if (HairBuildValidation.UsableSlot(faceIn, i) && WritesStencilFor(faceMats[i], own)) receivers.Add(i);
                     if (receivers.Count == 0)
                         for (int i = 0; i < faceGeometry.subMeshCount; i++)
-                            if (s.IsReceiver(i) && faceMats[i] != null) receivers.Add(i);
+                            if (s.IsReceiver(i) && HairBuildValidation.UsableSlot(faceIn, i)) receivers.Add(i);
                     shadow = adopted = receivers.Count > 0;
                 }
             }
@@ -198,7 +191,7 @@ namespace Macaron.Hair
             // Face receivers (fake shadow)
             if (shadow && !adopted)
                 for (int i = 0; i < faceGeometry.subMeshCount; i++)
-                    if (s.IsReceiver(i) && faceMats[i] != null) receivers.Add(i);
+                    if (s.IsReceiver(i) && HairBuildValidation.UsableSlot(faceIn, i)) receivers.Add(i);
             if (shadow && receivers.Count == 0) { result.warnings.Add("假影：沒有勾選接收假影的臉部材質，假影未套用。"); shadow = false; }
             if (!see && !shadow) return;
 
@@ -221,7 +214,7 @@ namespace Macaron.Hair
             {
                 var mats = input[target.renderer].materials ?? Array.Empty<Material>();
                 for (int i = 0; i < mats.Length; i++)
-                    if (target.Has(i) && mats[i] != null && IsLilToonMaterial(mats[i]) && !IsFakeShadowMaterial(mats[i])) hairSlots.Add(mats[i]);
+                    if (target.Has(i)) hairSlots.Add(mats[i]);
             }
             int qHairMinSrc = hairSlots.Count > 0 ? hairSlots.Min(m => Math.Max(m.renderQueue, qHairFloor)) : qFace + 2;
             bool translucentHair = hairSlots.Any(m => IsSemiTransparent(m));
@@ -272,16 +265,10 @@ namespace Macaron.Hair
             foreach (var target in hairTargets)
             {
                 var w = Begin(target.renderer, input[target.renderer], result, shadow, true, !adopted);
-                bool any = false;
                 for (int i = 0; i < w.originalSubMeshes; i++)
                 {
                     if (!target.Has(i)) continue;
                     var src = w.materials[i];
-                    if (src == null) continue;
-                    if (IsFakeShadowMaterial(src)) continue;
-                    if (!IsLilToonMaterial(src)) { result.warnings.Add("頭髮材質 " + src.name + " 不是 lilToon／lilMCR，略過。"); continue; }
-                    if (w.mesh.GetTopology(i) != MeshTopology.Triangles) continue;
-                    any = true;
                     int q = Math.Max(src.renderQueue, qHairFloor);
                     qHairMax = Math.Max(qHairMax, q);
                     string role = "Hair " + q + (see ? " See" : "") + (shadowAfter ? " Mark" : "");
@@ -289,7 +276,6 @@ namespace Macaron.Hair
                     if (shadow) shadowWork.Add((w, i, src));
                     if (see) translucentWork.Add((w, i, src));
                 }
-                if (!any) result.warnings.Add(target.renderer.name + "：沒有可用的 lilToon 頭髮材質。");
             }
 
             // The shadow after every hair draw, then the translucent copies (else a later hair would cover the eyes again).
@@ -374,25 +360,6 @@ namespace Macaron.Hair
         {
             var list = (mats ?? Array.Empty<Material>()).Take(count).ToList();
             while (list.Count < count) list.Add(null);
-            return list;
-        }
-
-        static List<FaceSelection> ValidSelection(MacaronSheerHair s, Mesh mesh, List<string> warnings)
-        {
-            var list = new List<FaceSelection>();
-            if (s.selection == null) return list;
-            foreach (var sel in s.selection)
-            {
-                if (sel == null || sel.triangles == null || sel.triangles.Length == 0) continue;
-                if (sel.subMesh < 0 || sel.subMesh >= mesh.subMeshCount || mesh.GetTopology(sel.subMesh) != MeshTopology.Triangles) continue;
-                int count = (int)(mesh.GetIndexCount(sel.subMesh) / 3);
-                if (sel.triangleCount != 0 && sel.triangleCount != count)
-                {
-                    warnings.Add("透髮：臉部網格（子網格 " + sel.subMesh + "）已變更，請重新選取區域。");
-                    continue;
-                }
-                list.Add(sel);
-            }
             return list;
         }
 

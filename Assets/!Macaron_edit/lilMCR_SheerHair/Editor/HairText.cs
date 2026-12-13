@@ -27,6 +27,14 @@ namespace Macaron.Hair
         // zh -> { en, ja, ko }
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "Sheer Hair 設定未完成", new[] { "Sheer Hair is not configured", "Sheer Hair の設定が完了していません", "Sheer Hair 설정이 완료되지 않았습니다" } },
+            { "請指定有網格的臉部 Renderer。", new[] { "Assign a face Renderer with a mesh.", "メッシュがある顔の Renderer を指定してください。", "메시가 있는 얼굴 Renderer를 지정하세요." } },
+            { "請指定頭髮 Renderer，並勾選至少一個含三角形的 lilToon 或 lilMCR 頭髮材質槽。FakeShadow 不能單獨使用。", new[] { "Assign a hair Renderer and select a lilToon or lilMCR hair slot with triangles. FakeShadow alone cannot be used.", "髪の Renderer を指定し、三角形を含む lilToon または lilMCR の髪のスロットを選択してください。FakeShadow 単独では使用できません。", "머리카락 Renderer를 지정하고 삼각형이 있는 lilToon 또는 lilMCR 머리카락 슬롯을 선택하세요. FakeShadow만 사용할 수 없습니다." } },
+            { "已略過「{0}」，沒有勾選可用的頭髮材質槽。", new[] { "Skipped “{0}” because no usable hair slot is selected.", "有効な髪のスロットが選択されていないため「{0}」をスキップしました。", "사용 가능한 머리카락 슬롯이 선택되지 않아 “{0}”을 건너뛰었습니다." } },
+            { "請選取透髮的眼睛或眉毛區域，或關閉透髮。", new[] { "Select the eye or brow area or disable Sheer Hair.", "目または眉の範囲を選択するか、透け髪をオフにしてください。", "눈이나 눈썹 영역을 선택하거나 앞머리 투과를 끄세요." } },
+            { "請勾選可接收假影的臉部材質槽，或關閉假影。", new[] { "Select a compatible face slot to receive the shadow or disable Fake Shadow.", "疑似影を受ける対応する顔のスロットを選択するか、疑似影をオフにしてください。", "가짜 그림자를 받을 수 있는 얼굴 슬롯을 선택하거나 가짜 그림자를 끄세요." } },
+            { "臉部網格、材質槽或三角形已失效，請重新選取透髮區域。", new[] { "The face mesh, material slot or triangles have changed. Select the Sheer Hair area again.", "顔のメッシュ、マテリアルスロット、または三角形が無効です。透ける範囲を選び直してください。", "얼굴 메시, 머티리얼 슬롯 또는 삼각형이 유효하지 않습니다. 투과 영역을 다시 선택하세요." } },
+            { "定位 Sheer Hair 元件", new[] { "Locate Sheer Hair component", "Sheer Hair コンポーネントを表示", "Sheer Hair 컴포넌트 찾기" } },
             { "透髮・假影", new[] { "Sheer Hair / Fake Shadow", "前髪の透け・疑似影", "투과 앞머리 · 가짜 그림자" } },
             { "頭髮上原本的 FakeShadow 會沿用它的顏色與方向，改用不會畫到頭髮上的方式繪製（瀏海不再覆寫它的 Stencil 值）。", new[] {
                 "The FakeShadow already on the hair keeps its color and direction but is drawn the way that never lands on the hair (the sheer bangs no longer cover its stencil value).",
