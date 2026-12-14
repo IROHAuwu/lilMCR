@@ -135,12 +135,9 @@ Shader "Hidden/Chromaloom/PSD" {
     float2 p=(uv-_MaskBox.xy)/_MaskBox.zw;
     float mask=all(p>=0)&&all(p<=1)?tex2D(_Mask,p).r:_Outside;
     float4 a=tex2D(_Layer,q);
-    if(_Adjustment==3){
-        if(b.a<=0)return b;
-        float3 adjusted=ApplyLayerGrade(b.rgb,_LayerTone,_Range,_Mid);
-        return float4(lerp(b.rgb,adjusted,saturate(_Opacity*_Fill*mask)),b.a);
-    }
-    a.rgb=ApplyLayerGrade(a.rgb,_LayerTone,_Range,_Mid);
+    if(_Adjustment>0&&b.a<=0)return b;
+    if(_Adjustment==3)a.rgb=ApplyLayerGrade(b.rgb,_LayerTone,_Range,_Mid);
+    else a.rgb=ApplyLayerGrade(a.rgb,_LayerTone,_Range,_Mid);
     // Pass-through group: its result already includes this backdrop. Applying
     // it as ordinary source-over would redraw the backdrop and change alpha.
     if(_GroupMix>0){

@@ -14,7 +14,7 @@ Shader "Hidden/Chromaloom/Liquify"
         #pragma target 3.5
         #include "UnityCG.cginc"
         sampler2D _Field,_Source,_ShapeMask;
-        float4 _ShapeRect;
+        float4 _ShapeRect,_SelRect;
         float _ShapeEnabled;
         float4 _Grid,_ImageSize,_Box,_Brush,_Move;
         float _Rate,_Kind;
@@ -30,6 +30,11 @@ Shader "Hidden/Chromaloom/Liquify"
         float4 WriteField(v2f_img i):SV_Target
         {
             float2 p=(_Box.xy+i.uv*_Box.zw)*_Grid.z;
+            if(any(p<_SelRect.xy)||any(p>=_SelRect.zw))return float4(0,0,0,1);
+            if(_ShapeEnabled>.5){
+                float2 maskUv=(p-_ShapeRect.xy)/max(_ShapeRect.zw,float2(1,1));
+                if(any(maskUv<0)||any(maskUv>=1)||tex2D(_ShapeMask,maskUv).r<.5)return float4(0,0,0,1);
+            }
             float2 v=p-_Brush.xy;
             float t2=dot(v,v)/max(1e-6,_Brush.z*_Brush.z);
             float2 current=oldField(p);

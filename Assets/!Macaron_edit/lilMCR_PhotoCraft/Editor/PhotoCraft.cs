@@ -56,7 +56,31 @@ namespace Chromaloom
             EditorApplication.playModeStateChanged+=Play;
             Undo.undoRedoPerformed+=Sync;
         }
-        void Play(PlayModeStateChange state){if(state==PlayModeStateChange.ExitingEditMode){ResumeHair();Clear();}}
+        void Play(PlayModeStateChange state){
+            if(state==PlayModeStateChange.ExitingEditMode){
+                if(groups.Any(g=>g.dirty)){
+                    int choice=EditorUtility.DisplayDialogComplex(
+                        L("未儲存的編輯","未保存の変更"),
+                        L("進入播放模式會清除未儲存的主色編輯。要分別儲存目前的編輯嗎？","再生モードに入ると未保存の変更は失われます。編集中のマテリアルを個別に保存しますか？"),
+                        L("儲存並播放","保存して再生"),
+                        L("放棄並播放","破棄して再生"),
+                        L("取消播放","再生をキャンセル"));
+                    if(choice==2){EditorApplication.isPlaying=false;return;}
+                    if(choice==0){
+                        bool savedAll=true;
+                        foreach(var g in groups.Where(x=>x.dirty).ToArray()){
+                            try{Save(g,false,true);}
+                            catch(Exception e){message=e.GetBaseException().Message;failed=true;savedAll=false;break;}
+                        }
+                        if(!savedAll){EditorApplication.isPlaying=false;Repaint();return;}
+                    }
+                }
+                ResumeHair();Clear();hasUnsavedChanges=false;
+            }else if(state==PlayModeStateChange.EnteredEditMode){
+                if(mesh&&groups.Count==0)Scan();
+                Repaint();
+            }
+        }
         void OnDisable(){EndLayerTransform(true);if(transformMaterial)DestroyImmediate(transformMaterial);FinishNativeBrushColor();DisposeLiquify();DisposeSelection();if(brushPreviewMask)DestroyImmediate(brushPreviewMask);ResumeHair();EditorApplication.playModeStateChanged-=Play;Undo.undoRedoPerformed-=Sync;ClearClipboard();Clear();if(fx)DestroyImmediate(fx);if(layerBoundsMaterial)DestroyImmediate(layerBoundsMaterial);}
         void Sync(){if(mesh && groups.Any(g=>g.slots.Any(i=>!Matches(g,i))))Scan();Repaint();}
         bool Matches(Group g,int i)=>mesh&&i<mesh.sharedMaterials.Length&&mesh.sharedMaterials[i]==g.original;
@@ -156,7 +180,7 @@ namespace Chromaloom
                 string p=c.tex;
                 if(Extra(p+"_UVMode")||Extra(p+"AlphaMode")||Extra(p+"IsDecal")||Extra(p+"IsMSDF")||
                     Extra(p+"ShouldFlipMirror")||Extra(p+"IsLeftOnly")||Extra(p+"IsRightOnly")||
-                    Extra("_Main"+c.suffix+"BlendMode")||Animated(p+"_ScrollRotate")||
+                    Animated(p+"_ScrollRotate")||
                     (m.HasProperty("_Main"+c.suffix+"DissolveParams")&&m.GetVector("_Main"+c.suffix+"DissolveParams").x!=0)||
                     (m.HasProperty("_Main"+c.suffix+"EnableLighting")&&m.GetFloat("_Main"+c.suffix+"EnableLighting")!=1))
                     throw new Exception(L("主色 ","メイン ")+(c.number+1)+L(" 含特殊 UV、透明度、貼花或光照，請分別儲存。"," は特殊なUV・透明度・デカール・ライティングを使用しています。個別に保存してください。"));
@@ -197,8 +221,9 @@ namespace Chromaloom
             AssetDatabase.ImportAsset(path,ImportAssetOptions.ForceSynchronousImport);
             var imp=AssetImporter.GetAtPath(path) as TextureImporter;
             if(!imp)throw new IOException(L("PNG 匯入失敗","PNGをインポートできませんでした。"));
+            var srcImp=AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(src)) as TextureImporter;
             imp.sRGBTexture=true;imp.mipmapEnabled=src.mipmapCount>1;
-            imp.textureCompression=TextureImporterCompression.Uncompressed;
+            imp.textureCompression=srcImp?srcImp.textureCompression:TextureImporterCompression.CompressedHQ;
             imp.maxTextureSize=Mathf.Clamp(Mathf.NextPowerOfTwo(Math.Max(src.width,src.height)),32,16384);
             imp.filterMode=src.filterMode;imp.wrapMode=src.wrapMode;
             imp.npotScale=TextureImporterNPOTScale.None;imp.alphaSource=TextureImporterAlphaSource.FromInput;
@@ -208,9 +233,9 @@ namespace Chromaloom
             return output;
         }
         [Serializable] class RecipeSnapshot {public Channel[] channels;}
-        void Save(Group g,bool merge){
+        void Save(Group g,bool merge,bool allowExitingEditMode=false){
             if(!mesh||g.slots.Any(i=>!Matches(g,i)))throw new Exception(L("模型已改變","モデルが変更されました。"));
-            if(EditorApplication.isPlayingOrWillChangePlaymode||AnimationMode.InAnimationMode())throw new Exception(L("請先退出播放或動畫預覽","再生またはアニメーションのプレビューを終了してください。"));
+            if((!allowExitingEditMode&&EditorApplication.isPlayingOrWillChangePlaymode)||EditorApplication.isPlaying||AnimationMode.InAnimationMode())throw new Exception(L("請先退出播放或動畫預覽","再生またはアニメーションのプレビューを終了してください。"));
             if(!AssetDatabase.Contains(g.source)||g.channels.Any(c=>c.input&&!AssetDatabase.Contains(c.input)))throw new Exception(L("請使用專案內的材質和貼圖。","プロジェクト内のマテリアルとテクスチャを使用してください。"));
             foreach(var c in g.channels)c.Render(Fx,g.source.HasProperty(c.hsvg));
             if(merge)Validate(g.source,g.channels);
@@ -224,6 +249,7 @@ namespace Chromaloom
             var recipe=CreateInstance<ColorRecipe>();
             recipe.start=g.source;recipe.channels=g.channels;
             string draft=dir+"/Layers.asset";
+            bool committed=false;
             try{
                 if(merge){
                     var image=Export(Merge(g.source,g.channels),dir+"/Main.png",g.channels[0].input);
@@ -258,15 +284,18 @@ namespace Chromaloom
                 }
                 }finally{foreach(var c in g.channels)c.input=savedInputs[c.number];}
                 AssetDatabase.CreateAsset(recipe,draft);
-                foreach(var c in g.channels)foreach(var e in c.edits)if(e.paint&&e.canvas){
-                    var image=Read(e.canvas);image.name="Main"+(c.number+1)+" "+e.title;
-                    AssetDatabase.AddObjectToAsset(image,recipe);e.ink=image;recipe.channels[c.number].edits[c.edits.IndexOf(e)].ink=image;
+                foreach(var c in g.channels)foreach(var e in c.edits)if(e.paint&&(e.canvas||e.ink)){
+                    var image=Read(e.canvas?(Texture)e.canvas:e.ink);image.name="Main"+(c.number+1)+" "+e.title;
+                    try{AssetDatabase.AddObjectToAsset(image,recipe);}
+                    catch{DestroyImmediate(image);throw;}
+                    recipe.channels[c.number].edits[c.edits.IndexOf(e)].ink=image;
                 }
                 EditorUtility.SetDirty(recipe);AssetDatabase.SaveAssetIfDirty(recipe);
                 string path=dir+"/Color.mat";
                 AssetDatabase.CreateAsset(copy,path);
                 if(!AssetDatabase.Contains(copy)||!AssetDatabase.Contains(recipe))throw new IOException(L("資產建立失敗","アセットの作成に失敗しました。"));
                 if(g.slots.Any(i=>!Matches(g,i)))throw new Exception(L("目標已變更，未套用","対象が変わったため適用できませんでした。"));
+                committed=true;
                 Restore(g);
                 var mats=mesh.sharedMaterials;
                 foreach(int i in g.slots)mats[i]=copy;
@@ -279,10 +308,13 @@ namespace Chromaloom
             }finally{
                 if(!AssetDatabase.Contains(copy))DestroyImmediate(copy);
                 if(!AssetDatabase.Contains(recipe))DestroyImmediate(recipe);
+                if(!committed&&AssetDatabase.IsValidFolder(dir))AssetDatabase.DeleteAsset(dir);
             }
         }
         void Reopen(Group g){
-            string path=Path.GetDirectoryName(AssetDatabase.GetAssetPath(g.original)).Replace('\\','/')+"/Layers.asset";
+            string assetPath=AssetDatabase.GetAssetPath(g.original);
+            if(string.IsNullOrEmpty(assetPath))throw new Exception(L("此材質沒有同目錄的 Layers.asset。","マテリアルと同じフォルダーに Layers.asset がありません。"));
+            string path=Path.GetDirectoryName(assetPath).Replace('\\','/')+"/Layers.asset";
             var draft=AssetDatabase.LoadAssetAtPath<ColorRecipe>(path);
             if(!draft||!draft.start)throw new Exception(L("此材質沒有同目錄的 Layers.asset。","マテリアルと同じフォルダーに Layers.asset がありません。"));
             if(g.dirty&&!EditorUtility.DisplayDialog(L("開啟編輯稿","編集データを開く"),L("取代此組尚未儲存的編輯？","このマテリアルの未保存の変更を破棄しますか？"),L("開啟","開く"),L("取消","キャンセル")))return;

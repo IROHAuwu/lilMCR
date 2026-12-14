@@ -117,7 +117,7 @@ namespace Chromaloom
                 new RectInt(sel.x-(int)s.offset.x,sel.y-(int)s.offset.y,sel.width,sel.height));
         }
 
-        bool EnsureLiquifyTarget(Channel c)
+        bool EnsureLiquifyTarget(Group g,Channel c)
         {
             var d=IsPsdWorkspace(c)?c.psd:null;
             var row=d?.active;
@@ -129,9 +129,14 @@ namespace Chromaloom
             }
             int tw=row!=null?row.w:w,th=row!=null?row.h:h;
             // Reserve the immutable source plus field. Regional scratch is separately bounded by brush size.
-            var fieldFormat=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGHalf)
-              ?RenderTextureFormat.RGHalf:RenderTextureFormat.ARGBHalf;
-            int bpp=fieldFormat==RenderTextureFormat.RGHalf?4:8;
+            var fieldFormat=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGFloat)
+              ?RenderTextureFormat.RGFloat
+              :SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGHalf)
+                ?RenderTextureFormat.RGHalf
+                :SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat)
+                  ?RenderTextureFormat.ARGBFloat:RenderTextureFormat.ARGBHalf;
+            int bpp=fieldFormat==RenderTextureFormat.RGHalf?4
+              :fieldFormat==RenderTextureFormat.ARGBFloat?16:8;
             int cell=Mathf.Max(1,Mathf.CeilToInt(Mathf.Max(tw,th)/1536f));
             while(cell<16&&4L*tw*th<=LiquifyMemoryLimit&&LiquifyBytes(tw,th,cell,bpp)>LiquifyMemoryLimit)cell++;
             if(LiquifyBytes(tw,th,cell,bpp)>LiquifyMemoryLimit||
@@ -141,6 +146,7 @@ namespace Chromaloom
             }
             RenderTexture target;
             Vector2 offset;
+            bool createdBase=false;
             if(row!=null){
                 d.BeginPaint(row);
                 target=row.paint;
@@ -151,7 +157,10 @@ namespace Chromaloom
                     message=L("請選取可見的像素繪製層；PSD 原圖請在 PSD 圖層中選取。","表示中のピクセルレイヤー、またはPSDのピクセルレイヤーを選択してください。");
                     return false;
                 }
-                if(layer==null)layer=c.edits.Find(x=>x.replaceBase)??EditableBase(c);
+                if(layer==null){
+                    layer=c.edits.Find(x=>x.replaceBase);
+                    if(layer==null){layer=EditableBase(c);createdBase=true;}
+                }
                 var active=RenderTexture.active;
                 try{c.Canvas(layer);}finally{RenderTexture.active=active;}
                 target=layer.canvas;
@@ -175,10 +184,23 @@ namespace Chromaloom
                 if(!src.Create()||!field.Create())throw new InvalidOperationException("Photo Craft liquify allocation failed.");
                 Graphics.CopyTexture(target,src);
                 RenderTexture.active=field;GL.Clear(false,true,Color.clear);
+                if(createdBase){
+                    if(!RememberMaterialLayer(g,c,layer,0,false)){
+                        c.edits.Remove(layer);layer.Clear();
+                        DestroyImmediate(src);DestroyImmediate(field);
+                        message=L("底圖工作副本超出 Undo 記憶體上限，請先儲存。","背景の作業コピーが履歴メモリ上限を超えています。先に保存してください。");
+                        return false;
+                    }
+                    focus=layer;
+                }
                 liquifyState=new LiquifyState{channel=c,layer=layer,row=row,target=target,source=src,field=field,
                     offset=offset,document=new Vector2(w,h),cell=cell,selection=region};
                 return true;
-            }catch{if(src)DestroyImmediate(src);if(field)DestroyImmediate(field);throw;}
+            }catch{
+                if(src)DestroyImmediate(src);if(field)DestroyImmediate(field);
+                if(createdBase){c.edits.Remove(layer);layer.Clear();}
+                throw;
+            }
             finally{RenderTexture.active=old;}
         }
 
@@ -219,7 +241,8 @@ namespace Chromaloom
             if(liquifyPressure<=0||liquifyMode>=1&&liquifyMode<=6&&liquifyRate<=0)return;
             bool moves=liquifyMode==0||liquifyMode==7;
             if(moves&&(toUv-fromUv).sqrMagnitude<1e-12f)return;
-            if(!EnsureLiquifyTarget(c)){liquifyStrokeBlocked=true;return;}
+            if((liquifyMode==1||liquifyMode==2)&&(liquifyState==null||!liquifyState.deformed))return;
+            if(!EnsureLiquifyTarget(g,c)){liquifyStrokeBlocked=true;return;}
             var s=liquifyState;
             if((liquifyMode==1||liquifyMode==2)&&!s.deformed)return;
             var a=LiquifyLocal(s,fromUv);var b=LiquifyLocal(s,toUv);
@@ -231,8 +254,8 @@ namespace Chromaloom
             for(int i=1;i<=count;i++)nodes=LiquifyUnion(nodes,LiquifyFieldBox(s,a+step*i,r));
             if(nodes.width==0||nodes.height==0)return;
             int f=s.cell;
-            var box=CropIntersection(new RectInt((nodes.x-1)*f,(nodes.y-1)*f,(nodes.width+2)*f,(nodes.height+2)*f),
-                LiquifySelection(s));
+            var sel=LiquifySelection(s);
+            var box=CropIntersection(new RectInt((nodes.x-1)*f,(nodes.y-1)*f,(nodes.width+2)*f,(nodes.height+2)*f),sel);
             if(box.width==0||box.height==0)return;
             if(pendingHistory==null)BeginStrokeHistory(c,s.target,s.layer,s.row);
             pendingHistory.brushFlow=1; // Preserve the recoverable part if a giant stroke hits the budget.
@@ -243,13 +266,14 @@ namespace Chromaloom
             try{
                 fx.SetVector("_Grid",new Vector4(s.field.width,s.field.height,s.cell,0));
                 fx.SetVector("_ImageSize",new Vector4(s.target.width,s.target.height,0,0));
+                fx.SetVector("_SelRect",new Vector4(sel.x,sel.y,sel.xMax,sel.yMax));
+                BindBrushShape(fx,(int)s.document.x,(int)s.document.y,s.offset);
                 for(int i=1;i<=count;i++)
                     LiquifyDab(s,fx,LiquifyFieldBox(s,a+step*i,r),a+step*i,
                         Vector2.ClampMagnitude(step,r*.2f),r,Mathf.Clamp(elapsed,0.05f,3));
                 var rt=RenderTexture.GetTemporary(TileDescriptor(s.target,box.width,box.height));
                 try{
                     fx.SetTexture("_Field",s.field);fx.SetTexture("_Source",s.source);
-                    BindBrushShape(fx,(int)s.document.x,(int)s.document.y,s.offset);
                     fx.SetVector("_Box",new Vector4(box.x,box.y,box.width,box.height));
                     GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
                     Graphics.Blit(Texture2D.blackTexture,rt,fx,1);

@@ -121,7 +121,7 @@ internal sealed partial class PsdIndex {
                 Key(r);string k=Key(r);int l=I(r),pos=(int)s.Position;
                 if(l<0||l>s.Length-pos)break;
                 if(k=="luni"&&l>=4){
-                    a.uni=pos-12;a.endUni=pos+l+(l&1);
+                    a.uni=pos-12;a.endUni=Math.Min((int)s.Length,pos+l+(l&1));
                     int chars=I(r);if(chars>0&&chars<=(l-4)/2)a.name=Encoding.BigEndianUnicode.GetString(r.ReadBytes(chars*2)).TrimEnd('\0');
                 }else if((k=="lsct"||k=="lsdk")&&l>=4){
                     a.sectionOffset=pos;a.section=I(r);
@@ -129,13 +129,29 @@ internal sealed partial class PsdIndex {
                 }else if(k=="hue2"&&l>=16){
                     Skip(r,10);a.hueOffset=pos+10;a.hsl=new Vector3((short)U(r),(short)U(r),(short)U(r));
                 }else if(k=="grdm"){
-                    int version=U(r);bool reverse=r.ReadByte()!=0;Skip(r,version==3?5:1);Skip(r,2L*I(r));
-                    int count=U(r);if(count<1||count>4096)throw new InvalidDataException(L("漸層資料異常","グラデーションデータが不正です。"));
-                    var stops=new List<Vector4>();
-                    for(int i=0;i<count;i++){
-                        float x=I(r)/4096f;Skip(r,6);stops.Add(new Vector4(U(r)/65535f,U(r)/65535f,U(r)/65535f,x));Skip(r,4);
-                    }
-                    a.stops=stops;a.stopOffset=(int)s.Position-20*count;a.reverse=reverse;a.RefreshRamp();
+                    long endPos=pos+l;
+                    if(l>=10){
+                        int version=U(r);bool reverse=r.ReadByte()!=0;int pad=version==3?5:1;
+                        if(s.Position+pad+4<=endPos){
+                            Skip(r,pad);
+                            int nameChars=I(r);
+                            if(nameChars>=0&&2L*nameChars+2<=endPos-s.Position){
+                                Skip(r,2L*nameChars);
+                                int count=U(r);
+                                if(count>=1&&count<=4096&&20L*count<=endPos-s.Position){
+                                    var stops=new List<Vector4>(count);
+                                    bool ok=true;
+                                    for(int i=0;i<count;i++){
+                                        float x=I(r)/4096f;Skip(r,4);int colorModel=U(r);
+                                        if(colorModel!=0){ok=false;break;}
+                                        stops.Add(new Vector4(U(r)/65535f,U(r)/65535f,U(r)/65535f,x));Skip(r,4);
+                                    }
+                                    if(ok){a.stops=stops;a.stopOffset=(int)s.Position-20*count;a.reverse=reverse;a.RefreshRamp();}
+                                    else a.special=true;
+                                }else a.special=true;
+                            }else a.special=true;
+                        }else a.special=true;
+                    }else a.special=true;
                 }else if(k=="mCGr"&&l>=40){
                     if(I(r)==1){
                         a.gradeOffset=pos;
@@ -157,39 +173,40 @@ internal sealed partial class PsdIndex {
     void Check(){if(File.GetLastWriteTimeUtc(path)!=stamp)throw new IOException(L("來源 PSD 已變更，請重新載入。","元のPSDが変更されました。再読み込みしてください。"));}
     byte[] Decode(Plane plane,int w,int h){
         Valid(w,h);Check();
-        using(var r=new BinaryReader(File.OpenRead(path))){
-            var s=r.BaseStream;s.Position=plane.pos;
-            long channelEnd=checked(plane.pos+plane.len);
-            if(plane.len<2||channelEnd>s.Length)throw new InvalidDataException("PSD channel size");
-            int zip=U(r);
-            if(zip==2||zip==3)return DecodeZip8(r,channelEnd,w,h,zip==3);
-            if(zip>1)throw new InvalidDataException("PSD compression");
-            var data=new byte[checked(w*h)];
-            if((zip==0&&(long)w*h>channelEnd-s.Position)||(zip==1&&2L*h>channelEnd-s.Position))
-                throw new InvalidDataException("PSD channel data size");
-            var lengths=new int[h];if(zip==1)for(int y=0;y<h;y++)lengths[y]=U(r);
-            for(int y=0;y<h;y++){
-                int start=(h-1-y)*w;
-                if(zip==0){ReadExact(s,data,start,w);continue;}
-                long end=s.Position+lengths[y];int j=start;
-                if(end>channelEnd)throw new InvalidDataException("PSD RLE row size");
-                while(s.Position<end){
-                    int v=r.ReadSByte();if(v==-128)continue;
-                    int n=1+Math.Abs(v);if(j+n>start+w)throw new InvalidDataException();
-                    if(v<0){
-                        if(s.Position>=end)throw new InvalidDataException("PSD RLE run");
-                        byte b=r.ReadByte();for(int m=0;m<n;m++)data[j+m]=b;
-                    }else{
-                        if(n>end-s.Position)throw new InvalidDataException("PSD RLE literal");
-                        ReadExact(s,data,j,n);
-                    }
-                    j+=n;
+        using(var r=new BinaryReader(File.OpenRead(path)))return Decode(r,plane,w,h);
+    }
+    static byte[] Decode(BinaryReader r,Plane plane,int w,int h){
+        var s=r.BaseStream;s.Position=plane.pos;
+        long channelEnd=checked(plane.pos+plane.len);
+        if(plane.len<2||channelEnd>s.Length)throw new InvalidDataException("PSD channel size");
+        int zip=U(r);
+        if(zip==2||zip==3)return DecodeZip8(r,channelEnd,w,h,zip==3);
+        if(zip>1)throw new InvalidDataException("PSD compression");
+        var data=new byte[checked(w*h)];
+        if((zip==0&&(long)w*h>channelEnd-s.Position)||(zip==1&&2L*h>channelEnd-s.Position))
+            throw new InvalidDataException("PSD channel data size");
+        var lengths=new int[h];if(zip==1)for(int y=0;y<h;y++)lengths[y]=U(r);
+        for(int y=0;y<h;y++){
+            int start=(h-1-y)*w;
+            if(zip==0){ReadExact(s,data,start,w);continue;}
+            long end=s.Position+lengths[y];int j=start;
+            if(end>channelEnd)throw new InvalidDataException("PSD RLE row size");
+            while(s.Position<end){
+                int v=r.ReadSByte();if(v==-128)continue;
+                int n=1+Math.Abs(v);if(j+n>start+w)throw new InvalidDataException();
+                if(v<0){
+                    if(s.Position>=end)throw new InvalidDataException("PSD RLE run");
+                    byte b=r.ReadByte();for(int m=0;m<n;m++)data[j+m]=b;
+                }else{
+                    if(n>end-s.Position)throw new InvalidDataException("PSD RLE literal");
+                    ReadExact(s,data,j,n);
                 }
-                if(s.Position!=end||j!=start+w)throw new InvalidDataException("PSD RLE");
+                j+=n;
             }
-            if(s.Position>channelEnd)throw new InvalidDataException();
-            return data;
+            if(s.Position!=end||j!=start+w)throw new InvalidDataException("PSD RLE");
         }
+        if(s.Position>channelEnd)throw new InvalidDataException();
+        return data;
     }
     Vector4 Bounds(int x,int y,int w,int h)=>new Vector4((float)x/width,1f-(float)(y+h)/height,(float)w/width,(float)h/height);
     public Texture2D Mask(int index,out Vector4 bounds){
@@ -209,11 +226,13 @@ internal sealed partial class PsdIndex {
         a.planes.Any(x=>x.id==0&&x.len>2)&&a.planes.Any(x=>x.id==1&&x.len>2)&&a.planes.Any(x=>x.id==2&&x.len>2);
     internal void Load(Row a){
         if(a.Image||!a.raster&&!HasCachedPixels(a))return;
-        Valid(a.w,a.h);var bytes=new byte[a.w*a.h*4];
-        for(int k=0;k<4;k++){
-            var p=a.planes.FirstOrDefault(x=>x.id==(k==3?-1:k));
-            var data=p==null?null:Decode(p,a.w,a.h);
-            for(int i=0;i<a.w*a.h;i++)bytes[4*i+k]=data==null?(byte)(k==3?255:0):data[i];
+        Valid(a.w,a.h);Check();var bytes=new byte[a.w*a.h*4];
+        using(var r=new BinaryReader(File.OpenRead(path))){
+            for(int k=0;k<4;k++){
+                var p=a.planes.FirstOrDefault(x=>x.id==(k==3?-1:k));
+                var data=p==null?null:Decode(r,p,a.w,a.h);
+                for(int i=0;i<a.w*a.h;i++)bytes[4*i+k]=data==null?(byte)(k==3?255:0):data[i];
+            }
         }
         a.pixels=Tex(a.w,a.h,TextureFormat.RGBA32,false);a.pixels.LoadRawTextureData(bytes);a.pixels.Apply(false,true);
     }
@@ -222,7 +241,9 @@ internal sealed partial class PsdIndex {
     static void D(BinaryWriter b,int i){W(b,i>>16);W(b,i);}
     static void K(BinaryWriter b,string k)=>b.Write(Encoding.ASCII.GetBytes(k));
     static void Patch(BinaryWriter b,long pos){
-        long end=b.BaseStream.Position;b.BaseStream.Position=pos;D(b,checked((int)(end-pos-4)));b.BaseStream.Position=end;
+        long size=b.BaseStream.Position-pos-4;
+        if(size<0||size>int.MaxValue)throw new IOException(L("PSD 檔案超過 2GB 上限，無法以 PSD v1 儲存。","PSDファイルが2GBの上限を超えているため、PSD v1形式で保存できません。"));
+        long end=b.BaseStream.Position;b.BaseStream.Position=pos;D(b,(int)size);b.BaseStream.Position=end;
     }
     static void Extra(BinaryWriter b,Row a){
         var data=(byte[])a.extra.Clone();
@@ -252,11 +273,24 @@ internal sealed partial class PsdIndex {
             if(a.modeOffset>=0){x.BaseStream.Position=a.modeOffset;K(x,a.mode);}
             if(a.hueOffset>=0){x.BaseStream.Position=a.hueOffset;W(x,(int)a.hsl.x);W(x,(int)a.hsl.y);W(x,(int)a.hsl.z);}
         }
+        int uni=a.uni,endUni=a.endUni;
+        if(a.folder&&a.mode=="pass"&&a.modeOffset<0&&a.sectionOffset>=4&&a.sectionOffset+4<=data.Length){
+            int curLen=(data[a.sectionOffset-4]<<24)|(data[a.sectionOffset-3]<<16)|(data[a.sectionOffset-2]<<8)|data[a.sectionOffset-1];
+            if(curLen==4){
+                var expanded=new byte[data.Length+8];
+                Buffer.BlockCopy(data,0,expanded,0,a.sectionOffset+4);
+                expanded[a.sectionOffset-4]=0;expanded[a.sectionOffset-3]=0;expanded[a.sectionOffset-2]=0;expanded[a.sectionOffset-1]=12;
+                Encoding.ASCII.GetBytes("8BIMpass",0,8,expanded,a.sectionOffset+4);
+                Buffer.BlockCopy(data,a.sectionOffset+4,expanded,a.sectionOffset+12,data.Length-(a.sectionOffset+4));
+                if(uni>a.sectionOffset){uni+=8;endUni+=8;}
+                data=expanded;
+            }
+        }
         if(a.name==a.original){D(b,data.Length);b.Write(data);return;}
         long start=b.BaseStream.Position;D(b,0);b.Write(data,0,a.beforeName);
         var ascii=Encoding.ASCII.GetBytes(a.name);int n=Math.Min(255,ascii.Length);b.Write((byte)n);b.Write(ascii,0,n);b.Write(new byte[(3-n%4)%4]);
-        if(a.uni<0)b.Write(data,a.afterName,data.Length-a.afterName);
-        else{b.Write(data,a.afterName,a.uni-a.afterName);b.Write(data,a.endUni,data.Length-a.endUni);}
+        if(uni<0)b.Write(data,a.afterName,data.Length-a.afterName);
+        else{b.Write(data,a.afterName,uni-a.afterName);b.Write(data,endUni,data.Length-endUni);}
         K(b,"8BIMluni");D(b,4+2*a.name.Length);D(b,a.name.Length);b.Write(Encoding.BigEndianUnicode.GetBytes(a.name));Patch(b,start);
     }
     static void Copy(Stream src,Stream dst,long pos,long length){
@@ -273,9 +307,100 @@ internal sealed partial class PsdIndex {
             b.Write(line);
         }
     }
+    static int EncodePackBitsRow(byte[] src,int srcOffset,int w,byte[] dst){
+        int i=0,o=0;
+        while(i<w){
+            int run=1;
+            while(run<128&&i+run<w&&src[srcOffset+i+run]==src[srcOffset+i])run++;
+            if(run>=3){
+                dst[o++]=(byte)(257-run);
+                dst[o++]=src[srcOffset+i];
+                i+=run;
+            }else{
+                int litStart=i;
+                i+=run;
+                while(i<w&&i-litStart<128){
+                    int nextRun=1;
+                    while(nextRun<3&&i+nextRun<w&&src[srcOffset+i+nextRun]==src[srcOffset+i])nextRun++;
+                    if(nextRun>=3)break;
+                    i++;
+                }
+                int lit=i-litStart;
+                dst[o++]=(byte)(lit-1);
+                Buffer.BlockCopy(src,srcOffset+litStart,dst,o,lit);
+                o+=lit;
+            }
+        }
+        return o;
+    }
+    static void WriteRleChannel(BinaryWriter b,byte[] data,int w,int h,int channel){
+        if(w<=0||h<=0){W(b,0);return;}
+        var s=b.BaseStream;long start=s.Position;
+        W(b,1);long lenPos=s.Position;
+        var lengths=new int[h];s.Position=lenPos+2L*h;
+        var line=new byte[w];var rle=new byte[w+(w+127)/128+2];
+        long total=0;bool fallback=false;
+        for(int row=0;row<h;row++){
+            int y=h-1-row;
+            for(int x=0;x<w;x++)line[x]=data[4*(y*w+x)+channel];
+            int n=EncodePackBitsRow(line,0,w,rle);
+            if(n>65535||(total+=n)+2L*h>=(long)w*h){fallback=true;break;}
+            lengths[row]=n;b.Write(rle,0,n);
+        }
+        if(fallback){s.Position=start;s.SetLength(start);W(b,0);WritePixels(b,data,w,h,channel,false);return;}
+        long end=s.Position;s.Position=lenPos;
+        for(int row=0;row<h;row++)W(b,lengths[row]);
+        s.Position=end;
+    }
+    static void WriteRleMaskChannel(BinaryWriter b,UserMask mask){
+        int w=mask.box.width,h=mask.box.height;
+        if(w<=0||h<=0){W(b,0);return;}
+        var s=b.BaseStream;long start=s.Position;
+        W(b,1);long lenPos=s.Position;
+        var lengths=new int[h];s.Position=lenPos+2L*h;
+        var rle=new byte[w+(w+127)/128+2];
+        long total=0;bool fallback=false;
+        for(int row=0;row<h;row++){
+            int y=h-1-row;
+            int n=EncodePackBitsRow(mask.pixels,y*w,w,rle);
+            if(n>65535||(total+=n)+2L*h>=(long)w*h){fallback=true;break;}
+            lengths[row]=n;b.Write(rle,0,n);
+        }
+        if(fallback){s.Position=start;s.SetLength(start);WriteMaskChannel(b,mask);return;}
+        long end=s.Position;s.Position=lenPos;
+        for(int row=0;row<h;row++)W(b,lengths[row]);
+        s.Position=end;
+    }
+    static void WriteCompositeRle(BinaryWriter b,byte[] rgba,int w,int h){
+        var s=b.BaseStream;long start=s.Position;
+        W(b,1);long lenPos=s.Position;
+        var lengths=new int[4*h];s.Position=lenPos+8L*h;
+        var line=new byte[w];var rle=new byte[w+(w+127)/128+2];
+        long total=0,rawLimit=4L*w*h;bool fallback=false;
+        for(int k=0;k<4&&!fallback;k++){
+            for(int row=0;row<h;row++){
+                int y=h-1-row;
+                for(int x=0;x<w;x++){
+                    int i=4*(y*w+x),alpha=rgba[i+3];
+                    line[x]=k<3?(byte)((rgba[i+k]*alpha+127)/255+255-alpha):rgba[i+3];
+                }
+                int n=EncodePackBitsRow(line,0,w,rle);
+                if(n>65535||(total+=n)+8L*h>=rawLimit){fallback=true;break;}
+                lengths[k*h+row]=n;b.Write(rle,0,n);
+            }
+        }
+        if(fallback){
+            s.Position=start;s.SetLength(start);W(b,0);
+            for(int k=0;k<4;k++)WritePixels(b,rgba,w,h,k,true);
+            return;
+        }
+        long end=s.Position;s.Position=lenPos;
+        for(int i=0;i<lengths.Length;i++)W(b,lengths[i]);
+        s.Position=end;
+    }
     static byte[] Readback(RenderTexture rt){
         var old=RenderTexture.active;var t=Tex(rt.width,rt.height,TextureFormat.RGBA32,false);
-        try{RenderTexture.active=rt;t.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);t.Apply();return t.GetRawTextureData();}
+        try{RenderTexture.active=rt;t.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);return t.GetRawTextureData();}
         finally{RenderTexture.active=old;Object.DestroyImmediate(t);}
     }
     internal IEnumerable<Row> Flatten(List<Row> list){
@@ -325,47 +450,73 @@ internal sealed partial class PsdIndex {
         }
     }
 
+    struct EncodedPlane { public int id,len; public long pos; public bool fromTemp; }
+
     internal void Save(string file,bool bakeTone=true){
         Check();if(File.Exists(file))throw new IOException(L("請使用新檔名，保留來源檔","元のファイルを残すため、別の名前を指定してください。"));
         var stack=Flatten(roots).Reverse().ToList();
         if(stack.Count<1||stack.Count>=32768)throw new IOException(L("圖層數量超出限制","レイヤー数が上限を超えています。"));
         string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        string chTemp=temp+".ch";
         try{
             var preview=Compose(width,height);
-            using(var src=File.OpenRead(path))
-            using(var b=new BinaryWriter(new FileStream(temp,FileMode.CreateNew,FileAccess.Write))){
-                var s=b.BaseStream;
-                Copy(src,s,0,12);W(b,4);Copy(src,s,14,prefix-14);
-                D(b,0);D(b,0);W(b,-stack.Count);
-                var planesByRow=stack.Select(a=>{
+            var encodedByRow=new EncodedPlane[stack.Count][];
+            using(var chStream=new FileStream(chTemp,FileMode.CreateNew,FileAccess.ReadWrite))
+            using(var chWriter=new BinaryWriter(chStream,Encoding.ASCII,true)){
+                for(int i=0;i<stack.Count;i++){
+                    var a=stack[i];
                     var list=ExportPlanes(a);
-                    if(!bakeTone||!HasTone(a))return list;
-                    list=list.ToList();
-                    for(int k=0;k<3;k++)if(!list.Any(p=>p.id==k))list.Add(new Plane{id=k});
-                    return list;
-                }).ToArray();
-                for(int i=0;i<stack.Count;i++){
-                    var a=stack[i];var planes=planesByRow[i];
-                    D(b,a.y);D(b,a.x);D(b,a.y+a.h);D(b,a.x+a.w);W(b,planes.Count);
-                    foreach(var p in planes){W(b,p.id);D(b,(a.edited||bakeTone&&HasTone(a))&&p.id>=-1&&p.id<=2?a.w*a.h+2:p.len);}
-                    K(b,"8BIM");K(b,a.mode=="pass"&&a.modeOffset>=0?"norm":a.mode);b.Write((byte)a.opacity);b.Write((byte)(a.clip?1:0));
-                    b.Write((byte)((a.flags&~2)|(a.hidden?2:0)));b.Write((byte)0);WriteExportExtra(b,a);
-                }
-                for(int i=0;i<stack.Count;i++){
-                    var a=stack[i];var data=bakeTone&&HasTone(a)?ReadToneLayer(a):a.edited?Readback(a.paint):null;
-                    foreach(var p in planesByRow[i]){
-                        if(p.id==-2&&a.maskEdited&&a.userMask?.pixels!=null)WriteMaskChannel(b,a.userMask);
-                        else if(data!=null&&p.id>=-1&&p.id<=2){W(b,0);WritePixels(b,data,a.w,a.h,p.id<0?3:p.id,false);}
-                        else if(p.pos<0)W(b,0);else Copy(src,s,p.pos,p.len);
+                    if(bakeTone&&HasTone(a)){
+                        list=list.ToList();
+                        for(int k=0;k<3;k++)if(!list.Any(p=>p.id==k))list.Add(new Plane{id=k});
                     }
+                    var data=bakeTone&&HasTone(a)?ReadToneLayer(a):a.edited?Readback(a.paint):null;
+                    var encoded=new EncodedPlane[list.Count];
+                    for(int j=0;j<list.Count;j++){
+                        var p=list[j];
+                        if(p.id==-2&&a.maskEdited&&a.userMask?.pixels!=null){
+                            long start=chStream.Position;WriteRleMaskChannel(chWriter,a.userMask);
+                            encoded[j]=new EncodedPlane{id=p.id,len=checked((int)(chStream.Position-start)),pos=start,fromTemp=true};
+                        }else if(data!=null&&p.id>=-1&&p.id<=2){
+                            long start=chStream.Position;WriteRleChannel(chWriter,data,a.w,a.h,p.id<0?3:p.id);
+                            encoded[j]=new EncodedPlane{id=p.id,len=checked((int)(chStream.Position-start)),pos=start,fromTemp=true};
+                        }else if(p.pos<0){
+                            encoded[j]=new EncodedPlane{id=p.id,len=2,pos=-1,fromTemp=false};
+                        }else{
+                            encoded[j]=new EncodedPlane{id=p.id,len=p.len,pos=p.pos,fromTemp=false};
+                        }
+                    }
+                    encodedByRow[i]=encoded;
                 }
-                if((s.Position&1)!=0)b.Write((byte)0);Patch(b,prefix+4);
-                Copy(src,s,tail,sectionEnd-tail);Patch(b,prefix);
-                W(b,0);var rgba=Readback(preview);
-                for(int k=0;k<4;k++)WritePixels(b,rgba,width,height,k,true);
+                chWriter.Flush();
+                using(var src=File.OpenRead(path))
+                using(var b=new BinaryWriter(new FileStream(temp,FileMode.CreateNew,FileAccess.Write))){
+                    var s=b.BaseStream;
+                    Copy(src,s,0,12);W(b,4);Copy(src,s,14,prefix-14);
+                    D(b,0);D(b,0);W(b,-stack.Count);
+                    for(int i=0;i<stack.Count;i++){
+                        var a=stack[i];var planes=encodedByRow[i];
+                        D(b,a.y);D(b,a.x);D(b,a.y+a.h);D(b,a.x+a.w);W(b,planes.Length);
+                        foreach(var p in planes){W(b,p.id);D(b,p.len);}
+                        K(b,"8BIM");K(b,a.mode=="pass"?"norm":a.mode);b.Write((byte)a.opacity);b.Write((byte)(a.clip?1:0));
+                        b.Write((byte)((a.flags&~2)|(a.hidden?2:0)));b.Write((byte)0);WriteExportExtra(b,a);
+                    }
+                    for(int i=0;i<stack.Count;i++){
+                        foreach(var p in encodedByRow[i]){
+                            if(p.fromTemp)Copy(chStream,s,p.pos,p.len);
+                            else if(p.pos<0)W(b,0);
+                            else Copy(src,s,p.pos,p.len);
+                        }
+                    }
+                    if((s.Position&1)!=0)b.Write((byte)0);Patch(b,prefix+4);
+                    Copy(src,s,tail,sectionEnd-tail);Patch(b,prefix);
+                    var rgba=Readback(preview);
+                    WriteCompositeRle(b,rgba,width,height);
+                    if(s.Length>int.MaxValue)throw new IOException(L("PSD 檔案超過 2GB 上限，無法以 PSD v1 儲存。","PSDファイルが2GBの上限を超えているため、PSD v1形式で保存できません。"));
+                }
             }
             File.Move(temp,file);
-        }finally{if(File.Exists(temp))File.Delete(temp);}
+        }finally{if(File.Exists(chTemp))File.Delete(chTemp);if(File.Exists(temp))File.Delete(temp);}
     }
     internal List<Row> Siblings(Row a)=>a.parent==null?roots:a.parent.children;
 
@@ -454,46 +605,60 @@ internal sealed partial class PsdIndex {
         if(composite&&(composite.width!=w||composite.height!=h))Object.DestroyImmediate(composite);
         if(!composite)composite=RT(w,h);
         var old=RenderTexture.active;bool gamma=GL.sRGBWrite;
-        try{GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;ClearRT(composite);Stack(roots,composite,0);compositeValid=true;previewUnavailable=false;return composite;}
-        finally{GL.sRGBWrite=gamma;RenderTexture.active=old;}
+        var temp=RenderTexture.GetTemporary(composite.descriptor);
+        try{
+            GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
+            ClearRT(composite);
+            RenderTexture current=composite,scratch=temp;
+            Stack(roots,ref current,ref scratch,0);
+            if(current!=composite)Graphics.CopyTexture(current,composite);
+            compositeValid=true;previewUnavailable=false;return composite;
+        }finally{RenderTexture.ReleaseTemporary(temp);GL.sRGBWrite=gamma;RenderTexture.active=old;}
     }
-    void Stack(List<Row> list,RenderTexture dst,int depth){
+    void Stack(List<Row> list,ref RenderTexture dst,ref RenderTexture scratch,int depth){
         if(depth>32)throw new Exception(L("群組深度超出限制","グループの階層が深すぎます。"));
         for(int i=list.Count-1;i>=0;i--){
             var a=list[i];int start=i;
             while(i>0&&list[i-1].clip)i--;
             if(a.hidden||a.clip)continue;
-            if(start==i){Draw(a,dst,false,depth);continue;}
-            var clip=RenderTexture.GetTemporary(dst.descriptor);
+            if(start==i){Draw(a,ref dst,ref scratch,false,depth);continue;}
+            var clipTemp=RenderTexture.GetTemporary(dst.descriptor);
             try{
-                ClearRT(clip);Draw(a,clip,false,depth,true);
-                for(int k=start-1;k>=i;k--)if(!list[k].hidden)Draw(list[k],clip,true,depth);
-                Blend(a,dst,clip,true,false,false);
-            }finally{RenderTexture.ReleaseTemporary(clip);}
+                ClearRT(clipTemp);
+                RenderTexture clipDst=clipTemp,clipScratch=scratch;
+                Draw(a,ref clipDst,ref clipScratch,false,depth,true);
+                for(int k=start-1;k>=i;k--)if(!list[k].hidden)Draw(list[k],ref clipDst,ref clipScratch,true,depth);
+                if(clipDst!=clipTemp){Graphics.CopyTexture(clipDst,clipTemp);clipScratch=clipDst;clipDst=clipTemp;}
+                scratch=clipScratch;
+                Blend(a,ref dst,ref scratch,clipDst,true,false,false);
+            }finally{RenderTexture.ReleaseTemporary(clipTemp);}
         }
     }
-    void Draw(Row a,RenderTexture dst,bool clipped,int depth,bool baseOnly=false){
+    void Draw(Row a,ref RenderTexture dst,ref RenderTexture scratch,bool clipped,int depth,bool baseOnly=false){
         if(a.folder){
-            var mask=ReadMaskState(a);
-            bool pass=a.mode=="pass"&&a.fill==255&&!clipped&&!baseOnly;
-            if(pass&&a.opacity==255&&a.fill==255&&(mask==null||(mask.flags&2)!=0)){Stack(a.children,dst,depth+1);return;}
-            var group=RenderTexture.GetTemporary(dst.descriptor);
+            bool maskDisabled=a.maskEdited?a.userMask==null||(a.userMask.flags&2)!=0:!a.hasUserMask||(a.maskFlags&2)!=0;
+            bool pass=a.mode=="pass"&&!clipped&&!baseOnly;
+            if(pass&&a.opacity==255&&a.fill==255&&maskDisabled){Stack(a.children,ref dst,ref scratch,depth+1);return;}
+            var groupTemp=RenderTexture.GetTemporary(dst.descriptor);
             try{
-                if(pass)Graphics.CopyTexture(dst,group);else ClearRT(group);
-                Stack(a.children,group,depth+1);
-                Blend(a,dst,group,true,clipped,baseOnly,pass);
+                if(pass)Graphics.CopyTexture(dst,groupTemp);else ClearRT(groupTemp);
+                RenderTexture groupDst=groupTemp,groupScratch=scratch;
+                Stack(a.children,ref groupDst,ref groupScratch,depth+1);
+                if(groupDst!=groupTemp){Graphics.CopyTexture(groupDst,groupTemp);groupScratch=groupDst;groupDst=groupTemp;}
+                scratch=groupScratch;
+                Blend(a,ref dst,ref scratch,groupDst,true,clipped,baseOnly,pass);
             }
-            finally{RenderTexture.ReleaseTemporary(group);}
+            finally{RenderTexture.ReleaseTemporary(groupTemp);}
         }else{
             if(!a.grade&&!a.raster&&!HasCachedPixels(a)&&a.hueOffset<0&&!a.ramp){if(a.special)throw new Exception(L("暫不支援特效層 ","未対応の効果レイヤー ")+a.name);return;}
-            Load(a);Blend(a,dst,a.Image,false,clipped,baseOnly);
+            Load(a);Blend(a,ref dst,ref scratch,a.Image,false,clipped,baseOnly);
         }
     }
 
-    void Blend(Row a,RenderTexture dst,Texture src,bool full,bool clip,bool baseOnly,bool groupMix=false){
+    void Blend(Row a,ref RenderTexture dst,ref RenderTexture scratch,Texture src,bool full,bool clip,bool baseOnly,bool groupMix=false){
         int mode=Array.IndexOf(Modes,a.mode);if(mode<0)throw new Exception(L("不支援混合模式 ","未対応の描画モード ")+a.mode);
         mix.SetTexture("_Layer",src?src:Texture2D.whiteTexture);
-                bool grade=!full&&(a.grade||src&&HasTone(a));
+        bool grade=!full&&(a.grade||src&&HasTone(a));
         mix.SetVector("_LayerTone",grade?a.tone:Channel.Neutral);Channel.BindLevels(mix,grade?a.layerLevels:default);
         mix.SetVector("_Box",full||!src?new Vector4(0,0,1,1):Bounds(a.x,a.y,a.w,a.h));
         BindMask(a,baseOnly);
@@ -504,8 +669,8 @@ internal sealed partial class PsdIndex {
         mix.SetFloat("_Blend",baseOnly?0:mode);mix.SetFloat("_Clip",clip?1:0);
         mix.SetFloat("_Adjustment",full?0:a.grade?3:a.ramp?1:a.hueOffset>=0?2:0);mix.SetTexture("_Ramp",a.ramp?a.ramp:Texture2D.whiteTexture);
         mix.SetVector("_HSL",new Vector4(a.hsl.x/360,a.hsl.y/100,a.hsl.z/100,0));
-        var tmp=RenderTexture.GetTemporary(dst.descriptor);
-        try{Graphics.Blit(dst,tmp,mix);Graphics.CopyTexture(tmp,dst);}finally{RenderTexture.ReleaseTemporary(tmp);}
+        Graphics.Blit(dst,scratch,mix);
+        var swap=dst;dst=scratch;scratch=swap;
     }
 }
 }

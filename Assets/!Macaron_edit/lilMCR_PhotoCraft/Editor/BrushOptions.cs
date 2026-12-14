@@ -154,7 +154,8 @@ namespace Chromaloom
             float pixels=Mathf.Max(.5f,shape.z*zoomScale);
             var center=view.center;
             Color prev=GUI.color;
-            GUI.color=new Color(brush.r,brush.g,brush.b,brushOpacity*brushFlow);
+            float previewAlpha=CurrentBrushOpacity*brushFlow;
+            GUI.color=tool==5?new Color(1,1,1,previewAlpha):new Color(brush.r,brush.g,brush.b,previewAlpha);
             GUI.DrawTexture(R(center.x-pixels,center.y-pixels,2*pixels,2*pixels),brushPreviewMask);
             GUI.color=prev;
         }

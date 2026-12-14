@@ -104,7 +104,15 @@ namespace Chromaloom
 
         bool MoveCanvasEvent(Group g,Channel c,Rect canvas,Vector2 point,bool inside,int control,Event ev)
         {
-            if(moveDrag!=null&&GUIUtility.hotControl==moveDrag.control){
+            if(moveDrag!=null){
+                if(ev.rawType==EventType.MouseUp||GUIUtility.hotControl!=moveDrag.control||
+                    (ev.type==EventType.KeyDown&&ev.keyCode==KeyCode.Escape)){
+                    if(GUIUtility.hotControl==moveDrag.control)GUIUtility.hotControl=0;
+                    bool cancel=ev.type==EventType.KeyDown&&ev.keyCode==KeyCode.Escape;
+                    Run(()=>EndCanvasMove(cancel));
+                    if(ev.type!=EventType.Used&&ev.type!=EventType.Repaint&&ev.type!=EventType.Layout)ev.Use();
+                    return true;
+                }
                 if(ev.type==EventType.MouseDrag&&canvas.width>0&&canvas.height>0){
                     var d=moveDrag;
                     int w=d.doc!=null?d.doc.width:c.input.width,h=d.doc!=null?d.doc.height:c.input.height;
@@ -113,13 +121,8 @@ namespace Chromaloom
                     Run(()=>ApplyCanvasMove(d,d.start+delta));
                     ev.Use();return true;
                 }
-                if(ev.type==EventType.MouseUp||ev.type==EventType.KeyDown&&ev.keyCode==KeyCode.Escape){
-                    GUIUtility.hotControl=0;
-                    Run(()=>EndCanvasMove(ev.type==EventType.KeyDown));
-                    ev.Use();return true;
-                }
                 if(ev.type==EventType.ScrollWheel){ev.Use();return true;}
-                return true;
+                return ev.type!=EventType.Repaint;
             }
             if(tool!=MoveTool||spacePan||!inside||ev.type!=EventType.MouseDown||ev.button!=0||ev.alt||!canvas.Contains(point))return false;
             GUI.FocusControl(null);EditorGUIUtility.editingTextField=false;

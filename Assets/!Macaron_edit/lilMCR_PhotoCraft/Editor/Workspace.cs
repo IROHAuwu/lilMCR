@@ -39,10 +39,12 @@ namespace Chromaloom
             if(radius==0)EditorGUI.DrawRect(r,color);
             else GUI.DrawTexture(r,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,0,radius);
         }
+        static GUIStyle labelStyle,messageStyle;
         static void Label(Rect r,string value,Color color,int size=11,bool bold=false,TextAnchor anchor=TextAnchor.MiddleLeft){
-            var style=new GUIStyle(EditorStyles.label){fontSize=size,fontStyle=bold?FontStyle.Bold:FontStyle.Normal,alignment=anchor,clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0)};
-            style.normal.textColor=color;
-            GUI.Label(r,value,style);
+            if(labelStyle==null)labelStyle=new GUIStyle(EditorStyles.label){clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0)};
+            labelStyle.fontSize=size;labelStyle.fontStyle=bold?FontStyle.Bold:FontStyle.Normal;
+            labelStyle.alignment=anchor;labelStyle.normal.textColor=color;
+            GUI.Label(r,value,labelStyle);
         }
         void Icon(Rect r,int i,Color c){
             if(i==LiquifyPointerGlyph){
@@ -149,6 +151,7 @@ namespace Chromaloom
             float w=position.width,h=position.height;bool wide=w>=660;
             Box(R(0,0,w,h),chrome);
             if(EditorApplication.isPlayingOrWillChangePlaymode){Label(R(12,8,w-24,22),L("請返回編輯模式","編集モードに戻ってください"),dim);return;}
+            if(!previewVisible)PauseHair();
             if(!mesh&&groups.Count>0)Clear();
             if(!mesh&&model&&Meshes().Length>0)Bind(model);
             BeginPropertyHistoryEvent(ev);
@@ -218,17 +221,21 @@ namespace Chromaloom
                 float bottom=h-44;
                 if(!string.IsNullOrEmpty(message)){
                     bottom-=34;Box(R(right+5,bottom,panel-10,33),failed?C(81,43,40):marked,4);
-                    GUI.Label(R(right+10,bottom,panel-20,32),new GUIContent(message,message),new GUIStyle(EditorStyles.wordWrappedMiniLabel){normal={textColor=text}});
+                    if(messageStyle==null)messageStyle=new GUIStyle(EditorStyles.wordWrappedMiniLabel);
+                    messageStyle.normal.textColor=text;
+                    GUI.Label(R(right+10,bottom,panel-20,32),new GUIContent(message,message),messageStyle);
                 }
                 float left=wide?40:0, cw=wide?right-40:w;
                 float cy=wide?36:y;
                 // Docked Unity tabs can be shorter than EditorWindow.minSize.
                 // Reserve space for the toolbar, status line, and layer controls.
                 float narrowRoom=Mathf.Max(0,bottom-y-30-7);
-                float reserve=Mathf.Min(170,narrowRoom*.6f);
-                float maxCanvas=Mathf.Max(0,narrowRoom-reserve);
                 float optionsHeight=tool==4||tool==5?PaintBarHeight(cw):tool==LiquifyTool?LiquifyOptionsHeight(cw):tool==MoveTool||tool==2?31:0;
-                float chgt=wide?h-36:Mathf.Clamp(narrowRoom*split,Mathf.Min(maxCanvas,92+optionsHeight),maxCanvas);
+                float bar=optionsHeight>0?optionsHeight:wide?31:0;
+                float minCanvasBlock=bar+21+120;
+                float reserve=Mathf.Clamp(narrowRoom-minCanvasBlock,Mathf.Min(52,narrowRoom),170);
+                float maxCanvas=Mathf.Max(0,narrowRoom-reserve);
+                float chgt=wide?h-36:Mathf.Clamp(narrowRoom*split,Mathf.Min(maxCanvas,minCanvasBlock),maxCanvas);
                 if(wide)Box(R(0,36,39,h-36),card);
                 else {Box(R(0,cy,w,30),card);cy+=30;}
                 var toolLabels=tools;
@@ -237,7 +244,6 @@ namespace Chromaloom
                     var rr=wide?R(4,43+slot*33+(slot>3?6:0)+(slot>6?6:0),30,30):R(4+slot*(w-8)/ToolOrder.Length,cy-29,(w-8)/ToolOrder.Length-2,27);
                     if(Btn(rr,glyph[i],toolLabels[i],tool==i))Run(()=>ChangeTool(g,c,i));
                 }
-                float bar=optionsHeight>0?optionsHeight:wide?31:0;
                 if(bar>0)Options(g,c,R(left,cy,cw,bar));
                 var canvas=R(left,cy+bar,cw,chgt-21-bar);
                 canvasArea=canvas;if(canvas.width>=17&&canvas.height>=17)RunCanvas(g,c,canvas);
@@ -272,7 +278,16 @@ namespace Chromaloom
                 saveChangesMessage=L("還有尚未儲存的主色編輯。儲存會分別輸出目前編輯的材質組。","未保存の変更があります。保存すると編集中のマテリアルごとに画像を出力します。");
             }
         }
-        public override void SaveChanges(){foreach(var g in groups.Where(g=>g.dirty))Save(g,false);base.SaveChanges();}
+        public override void SaveChanges(){
+            bool allSaved=true;
+            foreach(var g in groups.Where(x=>x.dirty).ToArray()){
+                try{Save(g,false);}
+                catch(Exception e){message=e.GetBaseException().Message;failed=true;allSaved=false;break;}
+            }
+            hasUnsavedChanges=groups.Any(g=>g.dirty);
+            if(allSaved&&!hasUnsavedChanges)base.SaveChanges();
+            Repaint();
+        }
 
 
         void Options(Group g,Channel c,Rect r){
@@ -440,11 +455,11 @@ namespace Chromaloom
             if(Btn(R(w-25,pos-22,24,21),21,L("只重置色階，不變更色調","レベル補正だけをリセット"))){levels=default;GUI.changed=true;}
             var range=levels.Range;
             float mid=levels.Gamma;
-            range.x=Range(pos,w,L("黑點","黒レベル"),range.x,0,Mathf.Max(.001f,range.y-.001f));pos+=23;
-            mid=Range(pos,w,L("中間調","中間調"),mid,.1f,4);pos+=23;
-            range.y=Range(pos,w,L("白點","白レベル"),range.y,Mathf.Min(.999f,range.x+.001f),1);pos+=23;
-            range.z=Range(pos,w,L("輸出黑","出力黒"),range.z,0,1);pos+=23;
-            range.w=Range(pos,w,L("輸出白","出力白"),range.w,0,1);
+            range.x=Range(pos,w,L("黑點","黒レベル"),range.x,0,Mathf.Max(.001f,range.y-.001f),labelWidth:50);pos+=23;
+            mid=Range(pos,w,L("中間調","中間調"),mid,.1f,4,labelWidth:50);pos+=23;
+            range.y=Range(pos,w,L("白點","白レベル"),range.y,Mathf.Min(.999f,range.x+.001f),1,labelWidth:50);pos+=23;
+            range.z=Range(pos,w,L("輸出黑","出力黒"),range.z,0,1,labelWidth:50);pos+=23;
+            range.w=Range(pos,w,L("輸出白","出力白"),range.w,0,1,labelWidth:50);
             levels=new PhotoLevels(range,mid);
         }
 
@@ -500,11 +515,11 @@ namespace Chromaloom
             Box(R(x,y,w,26),field,5);
             bool showPsd=c.psd!=null&&!showPsdMainColor;
             int count=c.edits.Count+(showPsd?c.psd.Flatten(c.psd.roots).Count(a=>a!=null&&a.section!=3):0);
-            Label(R(x+8,y,w-102,26),L("屬性","属性"),text,11,true);
-            var toggle=R(x+w-98,y+3,94,20);
+            Label(R(x+8,y,w-112,26),L("屬性","属性"),text,11,true);
+            var toggle=R(x+w-108,y+3,104,20);
             string label=collapseProperties?L("展開屬性","属性を展開"):L("收合屬性","属性を折りたたむ");
             if(Pill(toggle,label)){collapseProperties=!collapseProperties;Repaint();}
-            if(count>0&&w>=236)Label(R(toggle.x-55,y,50,26),count+L(" 層"," 層"),dim,10,false,TextAnchor.MiddleRight);
+            if(count>0&&w>=246)Label(R(toggle.x-55,y,50,26),count+L(" 層"," 層"),dim,10,false,TextAnchor.MiddleRight);
             y+=31;
             float h=r.height-31;
             if(collapseProperties){
@@ -570,9 +585,9 @@ namespace Chromaloom
                     if(opacity!=c.BaseOpacity)c.baseTransparency=1f-opacity;
                     y+=24;
                 }else if(e==null){
-                    Label(R(1,y,60,22),L("主色 ","メイン ")+(c.number+1),text,12,true);
-                    if(c.number>0)c.enabled=EditorGUI.Toggle(R(51,y+2,18,18),c.enabled);
-                    var thumbnail=R(72,y+1,textureSide,textureSide);
+                    Label(R(1,y,56,22),L("主色 ","メイン ")+(c.number+1),text,12,true);
+                    if(c.number>0)c.enabled=EditorGUI.Toggle(R(58,y+2,18,18),c.enabled);
+                    var thumbnail=R(78,y+1,textureSide,textureSide);
                     Box(thumbnail,field,4);
                     if(c.input)EditorGUI.DrawTextureTransparent(thumbnail,c.input,ScaleMode.ScaleToFit);
                     else Icon(R(thumbnail.center.x-8,thumbnail.center.y-8,16,16),12,dim);
@@ -632,7 +647,7 @@ namespace Chromaloom
         void LayerList(Group g,Channel c,Rect r){
             Box(r,card,7);
             float w=r.width;
-            Label(R(r.x+9,r.y,w-150,29),L("主色 ","メイン ")+(c.number+1)+L("   /   圖層","   /   レイヤー"),text,11,true);
+            Label(R(r.x+9,r.y,w-102,29),L("主色 ","メイン ")+(c.number+1)+L("   /   圖層","   /   レイヤー"),text,11,true);
             using(new EditorGUI.DisabledScope(!c.input)){
                 if(Btn(R(r.xMax-90,r.y+1,26,26),8,L("新增色調校正＋色階圖層","色調補正＋レベル補正レイヤーを追加")))Run(()=>AddCombinedGradeLayer(g,c));
                 if(Btn(R(r.xMax-62,r.y+1,26,26),4,L("新增繪製圖層","描画レイヤーを追加")))Run(()=>NewLayer(g,c,true));

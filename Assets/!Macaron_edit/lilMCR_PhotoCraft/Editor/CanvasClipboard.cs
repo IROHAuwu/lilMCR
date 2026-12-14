@@ -220,11 +220,19 @@ namespace Chromaloom
                 }
                 if(mutating)
                 {
+                    ReleaseLiquify();
                     if(a!=null){
                         BeginPixels(c);SnapshotPixels(c,a.paint,local,null,a);ClearMaskedClipboard(a.paint,local,area,w,h);a.pixelRevision++;a.outlineRevision++;Changed(g,c);
+                    }else if(e==null){
+                        e=EditableBase(c);
+                        try{
+                            ClearMaskedClipboard(e.canvas,local,area,w,h);
+                            if(!RememberMaterialLayer(g,c,e,0,false))
+                                throw new InvalidOperationException(L("此操作超出 Undo 記憶體上限，請先儲存。","履歴メモリ上限を超えています。先に保存してください。"));
+                            focus=e;e.outlineRevision++;UpdateLayer(g,c);
+                        }catch{c.edits.Remove(e);e.Clear();throw;}
                     }else{
-                        if(e==null){e=EditableBase(c);focus=e;}
-                        else c.Canvas(e);
+                        c.Canvas(e);
                         SnapshotPixels(c,e.canvas,local,e);ClearMaskedClipboard(e.canvas,local,area,w,h);e.outlineRevision++;UpdateLayer(g,c);
                     }
                 }

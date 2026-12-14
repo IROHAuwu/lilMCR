@@ -98,8 +98,8 @@ namespace Chromaloom
                         sourcePsd=new PsdIndex(sourcePath);
                         var composite=sourcePsd.PreviewComposite(png.width,png.height,out _);
                         if(composite)pixelSource=composite;
-                    }catch(InvalidDataException){
-                        // For unsupported PSD files Unity's imported preview is the fallback.
+                    }catch(IOException){
+                        // For unsupported or unreadable PSD files Unity's imported preview is the fallback.
                     }
                 }
                 bool placed=d!=null?InsertPsdPng(g,c,d,pixelSource,box,name,row,where):

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Chromaloom
@@ -28,6 +29,8 @@ namespace Chromaloom
         // in the document working space; SetVector receives an exact working value.
         static Color BrushWorkingColor(Color display,bool linear)=>linear?display.linear:display;
 
+        readonly List<Vector2> strokeDabs=new List<Vector2>(64);
+
         // Stroke-local normalized coverage lives only for the current gesture.
         void PaintCanvasSegment(Group g,Channel c,Vector2 from,Vector2 to,bool erase)
         {
@@ -43,6 +46,32 @@ namespace Chromaloom
             Vector2 a=Vector2.Scale(from,screenSize)-offset,b=Vector2.Scale(to,screenSize)-offset;
             float actualRadius=psd?step.brushRadius*d.height/c.input.height:step.brushRadius;
             var tip=TipShape(actualRadius,step.brushHardness);
+            bool spaced=flow<0.999f;
+            if(spaced){
+                strokeDabs.Clear();
+                float spacing=Mathf.Max(1f,actualRadius*0.25f);
+                float segLen=Vector2.Distance(a,b);
+                if(!step.strokeStarted){
+                    strokeDabs.Add(a);
+                    step.strokeStarted=true;
+                    step.strokeCarry=0f;
+                }
+                if(segLen>1e-4f){
+                    float dist=spacing-step.strokeCarry;
+                    if(dist<=segLen){
+                        const int maxDabs=64;
+                        int needed=Mathf.FloorToInt((segLen-dist)/spacing)+1;
+                        int count=Mathf.Min(needed,maxDabs);
+                        float stepDist=needed>maxDabs?(segLen-dist)/Mathf.Max(1,maxDabs-1):spacing;
+                        for(int i=0;i<count;i++)
+                            strokeDabs.Add(Vector2.Lerp(a,b,Mathf.Clamp01((dist+i*stepDist)/segLen)));
+                        step.strokeCarry=needed>maxDabs?0f:segLen-(dist+(count-1)*spacing);
+                    }else{
+                        step.strokeCarry+=segLen;
+                    }
+                }
+                if(strokeDabs.Count==0)return;
+            }
             var clip=step.brushSelection;
             var selected=PixelRegion(clip,(int)screenSize.x,(int)screenSize.y);
             var bounds=CropIntersection(BrushHistoryRect(a,b,tip.z),
@@ -82,8 +111,21 @@ namespace Chromaloom
                         GL.sRGBWrite=false;
                         fx.SetFloat("_Mode",7);
                         fx.SetVector("_StrokeTile",new Vector4(box.x,box.y,box.width,box.height));
-                        Graphics.Blit(tile.coverage,cov,fx);
-                        Graphics.CopyTexture(cov,tile.coverage);
+                        if(spaced){
+                            bool touched=false;
+                            for(int i=0;i<strokeDabs.Count;i++){
+                                var dp=strokeDabs[i];
+                                if(dp.x+tip.z<box.x||dp.x-tip.z>box.xMax||dp.y+tip.z<box.y||dp.y-tip.z>box.yMax)continue;
+                                fx.SetVector("_StrokeEndpoints",new Vector4(dp.x,dp.y,dp.x,dp.y));
+                                Graphics.Blit(tile.coverage,cov,fx);
+                                Graphics.CopyTexture(cov,tile.coverage);
+                                touched=true;
+                            }
+                            if(!touched)continue;
+                        }else{
+                            Graphics.Blit(tile.coverage,cov,fx);
+                            Graphics.CopyTexture(cov,tile.coverage);
+                        }
                         GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
                         fx.SetFloat("_Mode",erase||step.brushBlend==3?9:8);fx.SetTexture("_Overlay",tile.coverage);
                         Graphics.Blit(tile.pixels,output,fx);

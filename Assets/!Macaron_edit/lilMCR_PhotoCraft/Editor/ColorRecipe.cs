@@ -89,7 +89,7 @@ namespace Chromaloom
             Index();
         }
         internal void Index(){
-            psd=null;psdNote=null;
+            psd?.Clear();psd=null;psdNote=null;
             string p=AssetDatabase.GetAssetPath(input);
             if(!string.IsNullOrEmpty(p)&&p.EndsWith(".psd",StringComparison.OrdinalIgnoreCase))
                 try{psd=new PsdIndex(p);psd.RestoreTones(psdLayerTones,psdLayerLevels);}catch(Exception e){psdNote=e.Message;}
@@ -127,6 +127,9 @@ namespace Chromaloom
                 if(!layered&&!extra&&baseTone==Neutral&&!baseLevels.Active&&BaseOpacity==1f&&!edits.Any(e=>e.enabled)){
                     if(result)UnityEngine.Object.DestroyImmediate(result);
                     result=null;return;
+                }
+                if(result&&(result.width!=input.width||result.height!=input.height)){
+                    UnityEngine.Object.DestroyImmediate(result);result=null;
                 }
                 if(!result)result=NewRT();
                 Texture src=layered?(Texture)layered:input;
@@ -177,7 +180,7 @@ namespace Chromaloom
             }else{
                 m.SetTexture(tex,Output);m.SetColor(tint,color);
                 if(m.HasProperty(hsvg))m.SetVector(hsvg,MaterialTone);
-                if(number>0){m.SetFloat(use,enabled?1:0);m.SetFloat(tex+"BlendMode",blend);}
+                if(number>0){m.SetFloat(use,enabled&&input?1:0);m.SetFloat(tex+"BlendMode",blend);}
             }
         }
     }

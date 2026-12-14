@@ -15,16 +15,16 @@ public sealed partial class PhotoCraft {
     {
         readonly Row[] roots;
         readonly Row active;
-        readonly (Row row,Row parent,int section,Row[] children)[] nodes;
+        readonly (Row row,Row parent,int section,bool clip,Row[] children)[] nodes;
         internal PsdTreeState(PsdIndex d)
         {
             roots=d.roots.ToArray();active=d.active;
-            nodes=d.Flatten(d.roots).Where(x=>x!=null&&x.section!=3).Select(x=>(x,x.parent,x.section,x.children.ToArray())).ToArray();
+            nodes=d.Flatten(d.roots).Where(x=>x!=null&&x.section!=3).Select(x=>(x,x.parent,x.section,x.clip,x.children.ToArray())).ToArray();
         }
         internal void Apply(PsdIndex d)
         {
             d.roots.Clear();d.roots.AddRange(roots);d.active=active;
-            foreach(var n in nodes){n.row.parent=n.parent;n.row.section=n.section;n.row.children.Clear();n.row.children.AddRange(n.children);}
+            foreach(var n in nodes){n.row.parent=n.parent;n.row.section=n.section;n.row.clip=n.clip;n.row.children.Clear();n.row.children.AddRange(n.children);}
         }
     }
 
@@ -180,7 +180,7 @@ public sealed partial class PhotoCraft {
             Item(L("顯示 / 隱藏","表示・非表示"),()=>{TogglePsdVisibility(g,c,d.active,false);eyeSweep=false;},d?.active!=null);
             var maskTarget=d?.active;
             bool editableMask=maskTarget!=null&&d.CanEditMask(maskTarget);
-            bool hasMask=editableMask&&d.ReadMaskState(maskTarget)!=null;
+            bool hasMask=editableMask&&PsdIndex.HasMask(maskTarget);
             Item(L("像素遮罩/從矩形選取建立","ピクセルマスク/選択範囲から作成"),()=>EditPsdMask(g,c,PsdIndex.MaskEdit.FromSelection),editableMask);
             Item(L("像素遮罩/顯示選取範圍","ピクセルマスク/選択範囲を表示"),()=>EditPsdMask(g,c,PsdIndex.MaskEdit.Reveal),editableMask);
             Item(L("像素遮罩/隱藏選取範圍","ピクセルマスク/選択範囲を隠す"),()=>EditPsdMask(g,c,PsdIndex.MaskEdit.Hide),editableMask);
@@ -211,8 +211,10 @@ public sealed partial class PhotoCraft {
     }
     void WrapLayer(Group g,Channel c){
         var d=c.psd;var before=new PsdTreeState(d);var a=d.active;var list=d.Siblings(a);int index=list.IndexOf(a);
+        bool wasClip=a.clip;
         d.active=null;d.Add(true);var folder=d.active;
         d.roots.Remove(folder);folder.parent=a.parent;list[index]=folder;folder.children.Add(a);a.parent=folder;
+        if(wasClip){folder.clip=true;a.clip=false;}
         frameMode=2;RememberPsdTree(g,c,before);Changed(g,c);
     }
     void CommandBar(Group g,Channel c,bool wide,float compactX,Event ev){
@@ -270,8 +272,16 @@ public sealed partial class PhotoCraft {
         for(var p=target;p!=null;p=p.parent)if(a==p)return;
         var d=c.psd;
         var before=new PsdTreeState(d);d.Siblings(a).Remove(a);
-        if(where==0){target.section=1;target.children.Insert(0,a);a.parent=target;}
-        else{var list=d.Siblings(target);list.Insert(list.IndexOf(target)+(where>0?1:0),a);a.parent=target.parent;}
+        List<Row> destList;int insertAt;
+        if(where==0){target.section=1;destList=target.children;insertAt=0;a.parent=target;}
+        else{destList=d.Siblings(target);insertAt=destList.IndexOf(target)+(where>0?1:0);a.parent=target.parent;}
+        if(!a.clip)insertAt=SafePsdPngIndex(destList,insertAt,where>0);
+        destList.Insert(Mathf.Clamp(insertAt,0,destList.Count),a);
+        if(a.clip){
+            bool hasBase=false;
+            for(int k=destList.IndexOf(a)+1;k<destList.Count;k++)if(!destList[k].clip){hasBase=true;break;}
+            if(!hasBase)a.clip=false;
+        }
         d.active=a;RememberPsdTree(g,c,before);Changed(g,c);
     }
     sealed class PsdLayerSettings : PopupWindowContent
@@ -301,8 +311,8 @@ public sealed partial class PhotoCraft {
     {
         float x=r.x+8,y=r.y+3,w=r.width-16;
         Label(R(x,y,w-30,21),a.name,text,11,true);
-        if(a.gradeEditable&&Btn(R(r.xMax-27,y,23,22),21,L("重置此圖層色調","このレイヤーの色調をリセット"))&&a.tone!=Channel.Neutral){
-            RememberPsdAttributes(g,c,a,new PsdAttributes(a));a.tone=Channel.Neutral;Changed(g,c);
+        if(a.gradeEditable&&Btn(R(r.xMax-27,y,23,22),21,L("重置此圖層色調","このレイヤーの色調をリセット"))&&(a.tone!=Channel.Neutral||a.layerLevels.Active)){
+            RememberPsdAttributes(g,c,a,new PsdAttributes(a));a.tone=Channel.Neutral;a.layerLevels=default;Changed(g,c);
         }
         y+=25;
         var old=new PsdAttributes(a);
@@ -435,8 +445,9 @@ public sealed partial class PhotoCraft {
                 }else{
                     if(z.clip)Label(R(pad,top,16,33),"↳",dim);
                     var thumb=R(pad+16,top+4,26,25);
-                    if(z.raster&&!z.Image&&ev.type==EventType.Repaint&&!z.special&&z.w*(long)z.h<17000000){
-                        try{d.Load(z);}catch(Exception err){message=err.Message;failed=true;}
+                    if(z.raster&&!z.Image&&!z.hidden&&ev.type==EventType.Repaint&&!z.special&&z.w*(long)z.h<=4194304){
+                        bool parentHidden=false;for(var p=z.parent;p!=null;p=p.parent)if(p.hidden){parentHidden=true;break;}
+                        if(!parentHidden)try{d.Load(z);}catch(Exception err){message=err.Message;failed=true;}
                     }
                     if(z.Image)EditorGUI.DrawTextureTransparent(thumb,z.Image,ScaleMode.ScaleToFit);
                     else if(z.ramp)GUI.DrawTexture(thumb,z.ramp);
@@ -456,7 +467,7 @@ public sealed partial class PhotoCraft {
                     }
                     continue;
                 }
-                Label(nr,z.name+(d.ReadMaskState(z)!=null?"  ◩":""),z.hidden?dim:text,11,z.folder);
+                Label(nr,z.name+(PsdIndex.HasMask(z)?"  ◩":""),z.hidden?dim:text,11,z.folder);
                 if(!over||!GUI.enabled)continue;
                 if(ev.type==EventType.ContextClick){SelectPsdRow(c,z);WorkspaceMenu(g,c,2);ev.Use();continue;}
                 if(ev.type==EventType.MouseDown&&ev.button==0&&!gear.Contains(ev.mousePosition)){

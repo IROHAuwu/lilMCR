@@ -17,6 +17,8 @@ namespace Chromaloom
         }
         internal enum MaskEdit { FromSelection, Reveal, Hide, Invert, Toggle, Remove }
 
+        internal static bool HasMask(Row a)=>a!=null&&(a.maskEdited?a.userMask!=null:a.hasUserMask);
+
         internal UserMask ReadMaskState(Row a)
         {
             if(a.maskEdited)return a.userMask;
@@ -123,6 +125,7 @@ namespace Chromaloom
             if(mask!=null&&mask.pixels==null&&mask.box.width>0&&mask.box.height>0)return a.planes;
             var planes=a.planes.Where(p=>p.id!=-2).ToList();
             if(mask?.pixels!=null)planes.Add(new Plane{id=-2,len=checked(mask.pixels.Length+2),pos=-1});
+            else if(mask!=null)planes.Add(new Plane{id=-2,len=2,pos=-1});
             return planes;
         }
 

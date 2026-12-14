@@ -180,6 +180,9 @@ namespace Chromaloom
             Vector4 nextBounds=replace?term.bounds:CombineBounds(region,term.bounds,term.op);
             var d=IsPsdWorkspace(c)?c.psd:null;
             var box=PixelRegion(nextBounds,d!=null?d.width:c.input.width,d!=null?d.height:c.input.height);
+            if(box.width<=0||box.height<=0){
+                ClearSelectionWithUndo(c);return;
+            }
             if(ComplexSelection(next)&&(long)box.width*box.height>SelectionTexelBudget)
             {
                 message=L("不規則選區超過 1,677 萬像素；請縮小範圍。","不規則な選択範囲が1,677万ピクセルを超えています。範囲を縮めてください。");return;
@@ -562,9 +565,9 @@ namespace Chromaloom
             }
             var a=SelectionGuiPoint(image,new Vector2(selectionTextureBox.xMin/(float)w,selectionTextureBox.yMax/(float)h));
             var b=SelectionGuiPoint(image,new Vector2(selectionTextureBox.xMax/(float)w,selectionTextureBox.yMin/(float)h));
-            if(b.x-a.x<1||b.y-a.y<1)return true;
+            var drawRect=new Rect(a.x,a.y,Mathf.Max(1f,b.x-a.x),Mathf.Max(1f,b.y-a.y));
             selectionOverlay.SetColor("_Tint",accent);
-            EditorGUI.DrawPreviewTexture(new Rect(a,b-a),mask,selectionOverlay,ScaleMode.StretchToFill);
+            EditorGUI.DrawPreviewTexture(drawRect,mask,selectionOverlay,ScaleMode.StretchToFill);
             return true;
         }
 
@@ -590,22 +593,33 @@ namespace Chromaloom
 
         Texture2D ReadMaskedClipboard(Texture source,RectInt local,RectInt area,int w,int h)
         {
-            var copy=ReadClipboard(source,local);
-            if(!ComplexSelection(selectionTerms))return copy;
+            if(!ComplexSelection(selectionTerms))return ReadClipboard(source,local);
             var prev=RenderTexture.active;
             bool gamma=GL.sRGBWrite;
-            RenderTexture tmp=null;
+            RenderTexture crop=null,masked=null;
+            Texture2D image=null;
             try{
                 var fx=Fx;
-                if(!BindClipboardShape(fx,w,h,area))return copy;
-                tmp=RenderTexture.GetTemporary(local.width,local.height,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                if(!BindClipboardShape(fx,w,h,area))return ReadClipboard(source,local);
+                crop=RenderTexture.GetTemporary(local.width,local.height,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                masked=RenderTexture.GetTemporary(local.width,local.height,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
                 GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
+                Graphics.Blit(source,crop,new Vector2(local.width/(float)source.width,local.height/(float)source.height),
+                    new Vector2(local.x/(float)source.width,local.y/(float)source.height));
                 fx.SetFloat("_Mode",10);
-                Graphics.Blit(copy,tmp,fx);
-                var filtered=ReadClipboard(tmp,new RectInt(0,0,local.width,local.height));
-                DestroyImmediate(copy);return filtered;
-            }catch{DestroyImmediate(copy);throw;}
-            finally{GL.sRGBWrite=gamma;RenderTexture.active=prev;if(tmp)RenderTexture.ReleaseTemporary(tmp);}
+                Graphics.Blit(crop,masked,fx);
+                image=new Texture2D(local.width,local.height,TextureFormat.RGBA32,false,false)
+                    {filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp,hideFlags=HideFlags.HideAndDontSave};
+                RenderTexture.active=masked;
+                image.ReadPixels(new Rect(0,0,local.width,local.height),0,0,false);
+                image.Apply(false,true);
+                return image;
+            }catch{if(image)DestroyImmediate(image);throw;}
+            finally{
+                GL.sRGBWrite=gamma;RenderTexture.active=prev;
+                if(crop)RenderTexture.ReleaseTemporary(crop);
+                if(masked)RenderTexture.ReleaseTemporary(masked);
+            }
         }
 
         void ClearMaskedClipboard(RenderTexture dest,RectInt local,RectInt area,int w,int h)

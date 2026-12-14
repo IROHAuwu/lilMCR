@@ -23,7 +23,8 @@ namespace Chromaloom
             internal Action swapLayout,discard;
             internal bool overflow,limited; internal PsdStrokeGrowth growth; internal string cropNotice; internal bool cropNoticeShown;
             internal long bytes;
-            internal float brushRadius,brushHardness,brushFlow,brushOpacity;
+            internal float brushRadius,brushHardness,brushFlow,brushOpacity,strokeCarry;
+            internal bool strokeStarted;
             internal Vector4 brushSelection;
             internal Color brushColor; internal int brushBlend;
             internal readonly HashSet<Vector2Int> indexes=new HashSet<Vector2Int>();
@@ -152,6 +153,7 @@ namespace Chromaloom
         bool RememberMaterialLayer(Group g,Channel c,Edit layer,int index,bool detached)
         {
             long cost=EstimateEditBytes(layer);
+            if(layer.paint&&!layer.canvas&&c.input)cost+=(long)c.input.width*c.input.height*4;
             return RememberLayout(c,()=>{
                 if(detached){c.edits.Insert(Mathf.Clamp(index,0,c.edits.Count),layer);focus=layer;}
                 else{c.edits.Remove(layer);if(focus==layer)focus=null;}
@@ -253,7 +255,7 @@ namespace Chromaloom
                 if(!row.planes.Exists(p=>p.id==-1))row.planes.Insert(0,new PsdIndex.Plane{id=-1});
                 row.pixelRevision++;row.outlineRevision++;
                 BeginStrokeHistory(c,canvas,null,row);InitStrokeBrush();
-                pendingHistory.growth=grow;pendingHistory.bytes=bytes;historyBytes+=bytes;
+                pendingHistory.growth=grow;pendingHistory.bytes=bytes;pendingHistory.discard=grow.DisposeDetached;historyBytes+=bytes;
             }catch{
                 grow.alternate.Apply(row);DestroyImmediate(canvas);throw;
             }finally{RenderTexture.active=prev;}
@@ -322,14 +324,14 @@ namespace Chromaloom
             if(step.growth!=null){
                 var growth=step.growth;
                 if(step.overflow||step.tiles.Count==0){
-                    growth.Swap();growth.DisposeDetached();
+                    step.discard=null;growth.Swap();growth.DisposeDetached();
                     if(step.tiles.Count!=0)Changed(growth.group,growth.channel);
                     growth.group.dirty=growth.groupDirty;growth.channel.psd.dirty=growth.psdDirty;
                     FreeStep(step);return;
                 }
                 // First stroke on a grown raster needs the old geometry and buffer
                 // for Undo. The pre-stroke region tiles were used only to compose it.
-                FreeStep(step);step.bytes=growth.bytes;historyBytes+=growth.bytes;
+                step.discard=null;FreeStep(step);step.bytes=growth.bytes;historyBytes+=growth.bytes;
                 step.swapLayout=()=>{
                     growth.Swap();growth.channel.psd.active=growth.row;focus=null;frameMode=2;
                     Changed(growth.group,growth.channel);

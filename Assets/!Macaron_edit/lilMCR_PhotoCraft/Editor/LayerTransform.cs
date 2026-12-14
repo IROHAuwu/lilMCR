@@ -143,6 +143,9 @@ namespace Chromaloom
                 message=L("變形尺寸超過圖層或 Undo 記憶體上限。","変形サイズがレイヤーまたは履歴メモリの上限を超えています。");
                 Repaint();return false;
             }
+            bool inBounds=op.doc==null&&target.x>=0&&target.y>=0&&target.xMax<=rw&&target.yMax<=rh;
+            var destOrigin=inBounds?target.position:Vector2Int.zero;
+            var nextOffset=inBounds?Vector2Int.zero:target.position;
             // Reuse the ordinary full-document scratch target. PSD keeps a tight
             // rectangle and only reallocates when its destination pixel size changes.
             bool reuse=previous&&previous.width==rw&&previous.height==rh;
@@ -155,7 +158,8 @@ namespace Chromaloom
                 var q=op.sourceBox;
                 fx.SetVector("_SourceRect",new Vector4(q.x,q.y,q.width,q.height));
                 fx.SetVector("_SourceSize",new Vector4(op.original.width,op.original.height,1f/op.original.width,1f/op.original.height));
-                fx.SetVector("_ContentRatio",new Vector4(target.width/(float)rw,target.height/(float)rh,0,0));
+                fx.SetVector("_DestRect",new Vector4(destOrigin.x/(float)rw,destOrigin.y/(float)rh,target.width/(float)rw,target.height/(float)rh));
+                fx.SetVector("_Footprint",new Vector4(q.width/(float)target.width,q.height/(float)target.height,0,0));
                 GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
                 Graphics.Blit(op.original,dst,fx);
             }catch{if(!reuse&&dst)DestroyImmediate(dst);throw;}
@@ -165,7 +169,7 @@ namespace Chromaloom
                 a.paint=dst;a.x=target.x;a.y=op.height-target.yMax;a.w=target.width;a.h=target.height;a.edited=true;
                 if(!a.planes.Exists(p=>p.id==-1))a.planes.Insert(0,new PsdIndex.Plane{id=-1});
                 a.outlineRevision++;a.pixelRevision++;
-            }else{op.layer.canvas=dst;op.layer.offset=target.position;op.layer.outlineRevision++;}
+            }else{op.layer.canvas=dst;op.layer.offset=nextOffset;op.layer.outlineRevision++;}
             op.preview=dst;op.current=target;
             RefreshTransformedLayer(op);
             if(previous&&!reuse)DestroyImmediate(previous);

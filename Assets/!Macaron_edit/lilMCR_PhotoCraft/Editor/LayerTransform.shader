@@ -7,19 +7,38 @@ Shader "Hidden/Chromaloom/LayerTransform" {
  #pragma fragment frag
  #include "UnityCG.cginc"
  sampler2D _MainTex;
- float4 _SourceRect,_SourceSize,_ContentRatio;
+ float4 _SourceRect,_SourceSize,_DestRect,_Footprint;
  float4 premul(float2 p) {
    p=clamp(p,_SourceRect.xy,_SourceRect.xy+_SourceRect.zw-1);
    float4 c=tex2D(_MainTex,(p+.5)*_SourceSize.zw);
    return float4(c.rgb*c.a,c.a);
  }
- float4 frag(v2f_img i):SV_Target {
-   if(any(i.uv>=_ContentRatio.xy))return 0;
-   float2 pos=_SourceRect.xy+i.uv/_ContentRatio.xy*_SourceRect.zw-.5;
+ float4 sampleBilinear(float2 pos) {
    float2 base=floor(pos),f=frac(pos);
    float4 a=lerp(premul(base),premul(base+float2(1,0)),f.x);
    float4 b=lerp(premul(base+float2(0,1)),premul(base+1),f.x);
-   float4 c=lerp(a,b,f.y);
+   return lerp(a,b,f.y);
+ }
+ float4 frag(v2f_img i):SV_Target {
+   float2 localUv=(i.uv-_DestRect.xy)/max(_DestRect.zw,float2(1e-6,1e-6));
+   if(any(localUv<0)||any(localUv>=1))return 0;
+   float2 pos=_SourceRect.xy+localUv*_SourceRect.zw-.5;
+   int nx=clamp((int)ceil(_Footprint.x*.5),1,4);
+   int ny=clamp((int)ceil(_Footprint.y*.5),1,4);
+   float4 c;
+   if(nx==1&&ny==1){
+     c=sampleBilinear(pos);
+   }else{
+     c=0;
+     [loop] for(int sy=0;sy<ny;sy++){
+       float oy=((sy+.5)/ny-.5)*_Footprint.y;
+       [loop] for(int sx=0;sx<nx;sx++){
+         float ox=((sx+.5)/nx-.5)*_Footprint.x;
+         c+=sampleBilinear(pos+float2(ox,oy));
+       }
+     }
+     c/=(float)(nx*ny);
+   }
    return c.a>1e-7?float4(c.rgb/c.a,c.a):0;
  }
  ENDCG

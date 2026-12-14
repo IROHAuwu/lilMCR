@@ -70,7 +70,7 @@ namespace Chromaloom
             }catch(Exception e){PreviewWarning(e);}
         }
 
-        bool pausedHair;
+        bool pausedHair,hairWarning;
         object prefs;
         MethodInfo readPreview,writePreview;
         void OnFocus(){PauseHair();}
@@ -89,7 +89,10 @@ namespace Chromaloom
                     if(type==null)throw new MissingMemberException("NDMF PreviewPrefs");
                     readPreview=type.GetMethod("IsPreviewPluginEnabled");
                     writePreview=type.GetMethod("SetPreviewPluginEnabled");
-                    prefs=type.GetProperty("instance",BindingFlags.Static|BindingFlags.Public|BindingFlags.FlattenHierarchy).GetValue(null);
+                    var instanceProp=type.GetProperty("instance",BindingFlags.Static|BindingFlags.Public|BindingFlags.FlattenHierarchy);
+                    if(readPreview==null||writePreview==null||instanceProp==null)throw new MissingMemberException("NDMF PreviewPrefs");
+                    prefs=instanceProp.GetValue(null);
+                    if(prefs==null)throw new MissingMemberException("NDMF PreviewPrefs.instance");
                 }
                 if(!(bool)readPreview.Invoke(prefs,new object[]{HairId}))return;
                 pausedHair=true;
@@ -102,6 +105,7 @@ namespace Chromaloom
         {
             previewVisible=false;ReleaseDirectPreview();
             if(!pausedHair)return;
+            if(prefs==null||readPreview==null||writePreview==null){pausedHair=false;return;}
             try
             {
                 if(!(bool)readPreview.Invoke(prefs,new object[]{HairId}))
@@ -113,6 +117,8 @@ namespace Chromaloom
         }
         void ReportHair(Exception e)
         {
+            if(hairWarning)return;
+            hairWarning=true;
             message=PhotoCraftText.L("無法切換 Sheer Hair 預覽，請檢查 NDMF 設定。","Sheer Hair のプレビューを切り替えられません。NDMF 設定を確認してください。");
             failed=true;
             Debug.LogWarning("[PhotoCraft] "+message+" "+e.GetBaseException().Message);
