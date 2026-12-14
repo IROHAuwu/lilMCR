@@ -25,13 +25,59 @@ namespace Chromaloom
 
         // NDMF is optional. Use the same per-plugin preview switch as its Preferences UI.
         const string HairId="macaron.lilmcr-hair";
+        // NDMF may still render a proxy after the hair pass is suspended. That proxy
+        // does not inherit Photo Craft's per-slot MaterialPropertyBlocks.
+        bool previewVisible,exclusionWarning;
+        IDisposable previewExclusion;
+        GameObject previewTarget;
+        static readonly Type NdmfPreview=Type.GetType("nadena.dev.ndmf.preview.NDMFPreview, nadena.dev.ndmf");
+        const BindingFlags PreviewFlags=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+        static readonly MethodInfo ExcludeTarget=NdmfPreview?.GetMethod("ExcludeAvatarFromDefaultPreview",PreviewFlags);
+        static readonly MethodInfo AlreadyExcluded=NdmfPreview?.GetMethod("IsExcludedFromDefaultPreview",PreviewFlags);
+
+        void ReleaseDirectPreview()
+        {
+            var token=previewExclusion;
+            previewExclusion=null;
+            previewTarget=null;
+            if(token==null)return;
+            try{token.Dispose();}
+            catch(Exception e){PreviewWarning(e);}
+        }
+        void PreviewWarning(Exception e)
+        {
+            if(exclusionWarning)return;
+            exclusionWarning=true;
+            Debug.LogWarning("[PhotoCraft] "+PhotoCraftText.L("無法隔離 NDMF 代理預覽。","NDMF のプロキシ表示を解除できませんでした。")+" "+e.GetBaseException().Message);
+        }
+        void SyncDirectPreview()
+        {
+            if(!previewVisible||!mesh||compare||EditorApplication.isPlayingOrWillChangePlaymode||
+               !groups.Exists(g=>g.saved.Count!=0)){
+                ReleaseDirectPreview();
+                return;
+            }
+            if(NdmfPreview==null||previewTarget==mesh.gameObject)return;
+            ReleaseDirectPreview();
+            try{
+                if(ExcludeTarget==null||AlreadyExcluded==null)
+                    throw new MissingMethodException("NDMF preview exclusion");
+                var args=new object[]{mesh.gameObject};
+                // NDMF uses a set, not a refcount. Never dispose another tool's exclusion.
+                if((bool)AlreadyExcluded.Invoke(null,args))return;
+                previewExclusion=(IDisposable)ExcludeTarget.Invoke(null,args);
+                if(previewExclusion!=null)previewTarget=mesh.gameObject;
+            }catch(Exception e){PreviewWarning(e);}
+        }
+
         bool pausedHair;
         object prefs;
         MethodInfo readPreview,writePreview;
         void OnFocus(){PauseHair();}
         void OnBecameVisible(){PauseHair();}
         void OnBecameInvisible(){ResumeHair();}
-        void PauseHair()
+        void PauseHair(){previewVisible=true;PauseHairPlugin();SyncDirectPreview();}
+        void PauseHairPlugin()
         {
             if(EditorApplication.isPlayingOrWillChangePlaymode)return;
             try
@@ -54,6 +100,7 @@ namespace Chromaloom
         }
         void ResumeHair()
         {
+            previewVisible=false;ReleaseDirectPreview();
             if(!pausedHair)return;
             try
             {

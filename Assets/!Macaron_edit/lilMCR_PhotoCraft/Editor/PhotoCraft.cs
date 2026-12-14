@@ -79,7 +79,7 @@ namespace Chromaloom
         }
         void Restore(Group g){
             foreach(var kv in g.saved)if(mesh&&kv.Key<mesh.sharedMaterials.Length)mesh.SetPropertyBlock(kv.Value.isEmpty?null:kv.Value,kv.Key);
-            g.saved.Clear();SceneView.RepaintAll();
+            g.saved.Clear();SyncDirectPreview();SceneView.RepaintAll();
         }
         void Clear(){
             EndLayerTransform(true);ReleaseLiquify();ResetSelectionShape();moveDrag=null;queuedLayerDrag=null;ResetView();ReleaseCanvas();
@@ -114,6 +114,7 @@ namespace Chromaloom
                     if(g.source.HasProperty(n))mp.SetFloat(n,g.source.GetFloat(n));
                 mesh.SetPropertyBlock(mp,i);
             }
+            if(previewExclusion==null)SyncDirectPreview();
             SceneView.RepaintAll();EditorApplication.QueuePlayerLoopUpdate();
         }
         // Lazily prepare visible PSD channels for this material only. Unity can import a flattened
