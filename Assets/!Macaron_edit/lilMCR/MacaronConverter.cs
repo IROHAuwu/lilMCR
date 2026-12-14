@@ -2,9 +2,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
+#if VRC_SDK_VRCSDK3
+using VRC.SDK3.Avatars.Components;
+#endif
 
 namespace liltoon_MCR
 {
@@ -784,23 +789,19 @@ namespace liltoon_MCR
             if(avatar == null) return;
 
             legacyRootObjects = MacaronContainer.FindLegacyRootObjects(avatar);
-            HashSet<Material> seen = new HashSet<Material>();
-            foreach(Renderer r in MacaronCore.AvatarRenderers(avatar))
+            foreach(Entry e in CollectAvatarEntries(avatar, excluded))
             {
-                foreach(Material m in r.sharedMaterials)
-                {
-                    if(m == null || !seen.Add(m)) continue;
-                    plan.Add(excluded.Contains(m) ? new Entry { Material = m, Renderer = r, Action = Job.Exclude } : Classify(m, r));
-                    // Restore covers every material the tools put on the avatar: the converted ones, and the World
-                    // Shadow receiver copies of materials that were never converted (FakeShadow, Overlay, FurOnly...).
-                    if(!MacaronCore.IsMacaronShader(m.shader) && !MacaronWorldShadowReceivers.IsReceiverCopy(m)) continue;
-                    // Excluded = left exactly as it is: not swapped back by Restore either.
-                    if(excluded.Contains(m)) continue;
-                    Material source;
-                    if(!sourceCache.TryGetValue(m, out source)) sourceCache[m] = source = FindOriginal(m);
-                    if(source != null) restoreMap[m] = source;
-                    else restoreMissing++;
-                }
+                plan.Add(e);
+                Material m = e.Material;
+                // Restore covers every material the tools put on the avatar: the converted ones, and the World
+                // Shadow receiver copies of materials that were never converted (FakeShadow, Overlay, FurOnly...).
+                if(!MacaronCore.IsMacaronShader(m.shader) && !MacaronWorldShadowReceivers.IsReceiverCopy(m)) continue;
+                // Excluded = left exactly as it is: not swapped back by Restore either.
+                if(excluded.Contains(m)) continue;
+                Material source;
+                if(!sourceCache.TryGetValue(m, out source)) sourceCache[m] = source = FindOriginal(m);
+                if(source != null) restoreMap[m] = source;
+                else restoreMissing++;
             }
         }
 
@@ -946,14 +947,8 @@ namespace liltoon_MCR
             // Swap the converted materials in on every renderer that uses one of the sources.
             SwapAvatarMaterials(avatar, result);
 
-            // Outfit toggles and other material swaps in the avatar's own clips follow the Reset copies.
-            if(isolatedSources.Count > 0)
-            {
-                var clipRemap = new Dictionary<Material, Material>();
-                foreach(KeyValuePair<Material, Material> kv in isolatedSources) clipRemap[kv.Value] = kv.Key;
-                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, clipRemap, "lilMCR Assign Materials"))
-                    log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
-            }
+            // Outfit toggles, FaceEmo expressions, and other material swaps in the avatar's clips follow converted/reset materials.
+            RemapConvertedClipMaterials(avatar, result, isolatedSources, log);
 
             WarnSharedAxis(avatar, result, log);
             // Per-avatar part of the tier: Uzumore per-avatar values (Reach / Layer Offset) and lilMCR PCSS light
@@ -1025,17 +1020,7 @@ namespace liltoon_MCR
             var summary = new PcssOnlyConvertResult();
             if(targetAvatar == null || EditorUtility.IsPersistent(targetAvatar)) return summary;
 
-            var entries = new List<Entry>();
-            var seen = new HashSet<Material>();
-            foreach(Renderer r in MacaronCore.AvatarRenderers(targetAvatar))
-            {
-                foreach(Material m in r.sharedMaterials)
-                {
-                    if(m == null || !seen.Add(m)) continue;
-                    bool isExcl = exclude != null && exclude.Contains(m);
-                    entries.Add(isExcl ? new Entry { Material = m, Renderer = r, Action = Job.Exclude } : Classify(m, r));
-                }
-            }
+            List<Entry> entries = CollectAvatarEntries(targetAvatar, exclude);
 
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("lilMCR PCSS-Only Convert");
@@ -1119,13 +1104,7 @@ namespace liltoon_MCR
 
             SwapAvatarMaterials(targetAvatar, result);
 
-            if(isolatedSources.Count > 0)
-            {
-                var clipRemap = new Dictionary<Material, Material>();
-                foreach(KeyValuePair<Material, Material> kv in isolatedSources) clipRemap[kv.Value] = kv.Key;
-                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(targetAvatar, clipRemap, "lilMCR Assign Materials"))
-                    log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
-            }
+            RemapConvertedClipMaterials(targetAvatar, result, isolatedSources, log);
 
             // Excluded or skipped materials, animated swaps and World Shadow can still need this lamp.
             if(!MacaronDepthSource.NeedsDepthSource(targetAvatar))
@@ -1447,6 +1426,11 @@ namespace liltoon_MCR
             }
 
             StringBuilder message = new StringBuilder(ML.F("已換回 {0} 個原本的材質。", restored));
+            if(restoreMap.Count > 0)
+            {
+                foreach(string kept in MacaronCore.RemapAvatarClipMaterials(avatar, restoreMap, "lilMCR Restore Materials"))
+                    message.Append('\n').Append(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回轉換後的材質。", kept));
+            }
             int prefabProtected = 0;
             if(EditorPrefs.GetBool(PrefRestoreCleanup, true))
             {
@@ -1538,6 +1522,683 @@ namespace liltoon_MCR
         // layers StereoLeft / MirrorReflection. An existing MCR_DepthSource keeps its object but gets these light settings.
         // Returns true when a new object was created.
         private bool EnsureDepthSource() { return MacaronDepthSource.Ensure(avatar); }
+
+        private static List<Entry> CollectAvatarEntries(GameObject targetAvatar, IEnumerable<Material> excludeList)
+        {
+            var entries = new List<Entry>();
+            if(targetAvatar == null) return entries;
+            HashSet<Material> excludeSet = excludeList != null ? new HashSet<Material>(excludeList) : null;
+            var seen = new HashSet<Material>();
+            foreach(Renderer r in MacaronCore.AvatarRenderers(targetAvatar))
+            {
+                foreach(Material m in r.sharedMaterials)
+                {
+                    if(m == null || !seen.Add(m)) continue;
+                    bool isExcl = excludeSet != null && excludeSet.Contains(m);
+                    entries.Add(isExcl ? new Entry { Material = m, Renderer = r, Action = Job.Exclude } : Classify(m, r));
+                }
+            }
+            Transform root = targetAvatar.transform;
+            foreach(AnimationClip clip in MacaronCore.CollectAvatarAnimationClips(targetAvatar))
+            {
+                if(clip == null) continue;
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(b.type) ||
+                        !b.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
+                    Transform t = string.IsNullOrEmpty(b.path) ? root : root.Find(b.path);
+                    Renderer r = t != null ? t.GetComponent(b.type) as Renderer : null;
+                    if(r == null || !(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
+                    foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                    {
+                        Material m = k.value as Material;
+                        if(m == null || !seen.Add(m)) continue;
+                        bool isExcl = excludeSet != null && excludeSet.Contains(m);
+                        entries.Add(isExcl ? new Entry { Material = m, Renderer = r, Action = Job.Exclude } : Classify(m, r));
+                    }
+                }
+            }
+            return entries;
+        }
+
+        private static void RemapConvertedClipMaterials(
+            GameObject targetAvatar,
+            Dictionary<Material, Material> result,
+            IEnumerable<KeyValuePair<Material, Material>> isolatedSources,
+            StringBuilder log)
+        {
+            var clipRemap = new Dictionary<Material, Material>();
+            if(result != null)
+            {
+                foreach(KeyValuePair<Material, Material> kv in result)
+                {
+                    if(kv.Key != null && kv.Value != null && kv.Value != kv.Key)
+                        clipRemap[kv.Key] = kv.Value;
+                }
+            }
+            if(isolatedSources != null)
+            {
+                foreach(KeyValuePair<Material, Material> kv in isolatedSources)
+                {
+                    if(kv.Key != null && kv.Value != null && kv.Value != kv.Key)
+                        clipRemap[kv.Value] = kv.Key;
+                }
+            }
+            if(clipRemap.Count == 0) return;
+            foreach(string kept in MacaronCore.RemapAvatarClipMaterials(targetAvatar, clipRemap, "lilMCR Assign Materials"))
+            {
+                if(log != null)
+                    log.AppendLine(ML.F("注意  {0} : 這個動畫也被其他角色使用（或是唯讀），仍會切換回共用的原材質。", kept));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shared non-destructive AnimationClip cloning and AnimatorController/BlendTree/OverrideController
+    /// rebinding helper for NDMF build passes. Persistent disk assets are never mutated.
+    /// </summary>
+    public static class MacaronBuildClipUtility
+    {
+        public sealed class BuildClipSession
+        {
+            private readonly GameObject avatar;
+            private readonly Func<UnityEngine.Object, bool> isTemporary;
+            private readonly Action<UnityEngine.Object> saveAsset;
+            private readonly Dictionary<AnimationClip, AnimationClip> clipMap = new Dictionary<AnimationClip, AnimationClip>();
+
+            public BuildClipSession(
+                GameObject avatar,
+                Func<UnityEngine.Object, bool> isTemporary,
+                Action<UnityEngine.Object> saveAsset)
+            {
+                this.avatar = avatar;
+                this.isTemporary = isTemporary ?? (o => o == null || !EditorUtility.IsPersistent(o));
+                this.saveAsset = saveAsset;
+            }
+
+            public AnimationClip GetWritableClip(AnimationClip clip)
+            {
+                if(clip == null) return null;
+                AnimationClip existing;
+                if(clipMap.TryGetValue(clip, out existing)) return existing;
+                if(isTemporary(clip) || !EditorUtility.IsPersistent(clip)) return clip;
+                AnimationClip clone = UnityEngine.Object.Instantiate(clip);
+                clone.name = clip.name;
+                if(saveAsset != null) saveAsset(clone);
+                clipMap[clip] = clone;
+                return clone;
+            }
+
+            public void CommitRebindings()
+            {
+                if(clipMap.Count == 0 || avatar == null) return;
+                RebindAvatarClips(avatar, clipMap, isTemporary, saveAsset);
+            }
+        }
+
+        public static bool TryParseMaterialSlotIndex(string propertyName, out int slotIndex)
+        {
+            const string prefix = "m_Materials.Array.data[";
+            slotIndex = -1;
+            if(string.IsNullOrEmpty(propertyName) ||
+                !propertyName.StartsWith(prefix, StringComparison.Ordinal) ||
+                !propertyName.EndsWith("]", StringComparison.Ordinal))
+                return false;
+            string num = propertyName.Substring(prefix.Length, propertyName.Length - prefix.Length - 1);
+            return int.TryParse(num, out slotIndex) && slotIndex >= 0;
+        }
+
+        public static void RebindAvatarClips(
+            GameObject avatar,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            if(avatar == null || clipMap == null || clipMap.Count == 0) return;
+            if(isTemporary == null) isTemporary = o => o == null || !EditorUtility.IsPersistent(o);
+
+            var controllerMap = new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>();
+            var blendTreeMap = new Dictionary<BlendTree, BlendTree>();
+
+            foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
+            {
+                if(anim == null || anim.runtimeAnimatorController == null) continue;
+                RuntimeAnimatorController rebound = RebindController(anim.runtimeAnimatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                if(rebound != null && rebound != anim.runtimeAnimatorController)
+                    anim.runtimeAnimatorController = rebound;
+            }
+
+#if VRC_SDK_VRCSDK3
+            foreach(VRCAvatarDescriptor desc in avatar.GetComponentsInChildren<VRCAvatarDescriptor>(true))
+            {
+                if(desc == null) continue;
+                RebindVrcLayers(desc.baseAnimationLayers, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RebindVrcLayers(desc.specialAnimationLayers, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+            }
+#else
+            foreach(Component comp in avatar.GetComponentsInChildren<Component>(true))
+            {
+                if(comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
+                RebindVrcLayersReflect(comp, "baseAnimationLayers", clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RebindVrcLayersReflect(comp, "specialAnimationLayers", clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+            }
+#endif
+        }
+
+#if VRC_SDK_VRCSDK3
+        private static void RebindVrcLayers(
+            VRCAvatarDescriptor.CustomAnimLayer[] layers,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<RuntimeAnimatorController, RuntimeAnimatorController> controllerMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            if(layers == null) return;
+            for(int i = 0; i < layers.Length; i++)
+            {
+                if(layers[i].isDefault || layers[i].animatorController == null) continue;
+                RuntimeAnimatorController rebound = RebindController(layers[i].animatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                if(rebound != null && rebound != layers[i].animatorController)
+                    layers[i].animatorController = rebound;
+            }
+        }
+#else
+        private static void RebindVrcLayersReflect(
+            Component desc,
+            string fieldName,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<RuntimeAnimatorController, RuntimeAnimatorController> controllerMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            FieldInfo f = desc.GetType().GetField(fieldName, flags);
+            Array layers = f != null ? f.GetValue(desc) as Array : null;
+            if(layers == null) return;
+            Type elemType = layers.GetType().GetElementType();
+            FieldInfo isDefField = elemType != null ? elemType.GetField("isDefault", flags) : null;
+            FieldInfo ctrlField = elemType != null ? elemType.GetField("animatorController", flags) : null;
+            if(ctrlField == null) return;
+            for(int i = 0; i < layers.Length; i++)
+            {
+                object elem = layers.GetValue(i);
+                if(elem == null) continue;
+                if(isDefField != null && (bool)isDefField.GetValue(elem)) continue;
+                var ctrl = ctrlField.GetValue(elem) as RuntimeAnimatorController;
+                if(ctrl == null) continue;
+                RuntimeAnimatorController rebound = RebindController(ctrl, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                if(rebound != null && rebound != ctrl)
+                {
+                    ctrlField.SetValue(elem, rebound);
+                    layers.SetValue(elem, i);
+                }
+            }
+        }
+#endif
+
+        private static RuntimeAnimatorController RebindController(
+            RuntimeAnimatorController rc,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<RuntimeAnimatorController, RuntimeAnimatorController> controllerMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            if(rc == null) return null;
+            RuntimeAnimatorController cached;
+            if(controllerMap.TryGetValue(rc, out cached)) return cached;
+
+            var aoc = rc as AnimatorOverrideController;
+            if(aoc != null)
+            {
+                var overrides = new List<KeyValuePair<AnimationClip, AnimationClip>>(aoc.overridesCount);
+                aoc.GetOverrides(overrides);
+                bool needsChange = false;
+                for(int i = 0; i < overrides.Count; i++)
+                {
+                    AnimationClip key = overrides[i].Key;
+                    AnimationClip val = overrides[i].Value;
+                    if((val != null && clipMap.ContainsKey(val)) ||
+                        (val == null && key != null && clipMap.ContainsKey(key)))
+                    {
+                        needsChange = true;
+                        break;
+                    }
+                }
+                if(!needsChange)
+                {
+                    controllerMap[rc] = rc;
+                    return rc;
+                }
+                AnimatorOverrideController dst = (!isTemporary(aoc) && EditorUtility.IsPersistent(aoc))
+                    ? CloneOverrideController(aoc, saveAsset)
+                    : aoc;
+                for(int i = 0; i < overrides.Count; i++)
+                {
+                    AnimationClip key = overrides[i].Key;
+                    AnimationClip val = overrides[i].Value;
+                    AnimationClip rep;
+                    if(val != null && clipMap.TryGetValue(val, out rep))
+                        overrides[i] = new KeyValuePair<AnimationClip, AnimationClip>(key, rep);
+                    else if(val == null && key != null && clipMap.TryGetValue(key, out rep))
+                        overrides[i] = new KeyValuePair<AnimationClip, AnimationClip>(key, rep);
+                }
+                dst.ApplyOverrides(overrides);
+                controllerMap[rc] = dst;
+                return dst;
+            }
+
+            var ac = rc as AnimatorController;
+            if(ac == null)
+            {
+                controllerMap[rc] = rc;
+                return rc;
+            }
+
+            bool anyHit = false;
+            foreach(AnimationClip c in ac.animationClips)
+            {
+                if(c != null && clipMap.ContainsKey(c)) { anyHit = true; break; }
+            }
+            if(!anyHit)
+            {
+                controllerMap[rc] = rc;
+                return rc;
+            }
+
+            if(isTemporary(ac) || !EditorUtility.IsPersistent(ac))
+            {
+                ReplaceControllerClipsInPlace(ac, clipMap, blendTreeMap, isTemporary, saveAsset);
+                controllerMap[rc] = ac;
+                return ac;
+            }
+
+            AnimatorController cloned = CloneControllerForBuild(ac, clipMap, blendTreeMap, saveAsset);
+            controllerMap[rc] = cloned;
+            return cloned;
+        }
+
+        private static AnimatorOverrideController CloneOverrideController(AnimatorOverrideController src, Action<UnityEngine.Object> saveAsset)
+        {
+            var dst = UnityEngine.Object.Instantiate(src);
+            dst.name = src.name;
+            if(saveAsset != null) saveAsset(dst);
+            return dst;
+        }
+
+        private static void ReplaceControllerClipsInPlace(
+            AnimatorController ac,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            AnimatorControllerLayer[] layers = ac.layers;
+            if(layers == null || layers.Length == 0) return;
+            var visitedSms = new HashSet<AnimatorStateMachine>();
+            var stateLists = new List<AnimatorState>[layers.Length];
+            for(int i = 0; i < layers.Length; i++)
+            {
+                AnimatorStateMachine sm = layers[i].stateMachine;
+                if(sm != null && visitedSms.Add(sm))
+                    ReplaceStateMachineClips(sm, clipMap, blendTreeMap, isTemporary, saveAsset, visitedSms);
+            }
+            bool overridesChanged = false;
+            for(int i = 0; i < layers.Length; i++)
+            {
+                int syncIdx = layers[i].syncedLayerIndex;
+                if(syncIdx < 0 || syncIdx >= layers.Length || layers[syncIdx].stateMachine == null) continue;
+                if(stateLists[syncIdx] == null)
+                {
+                    stateLists[syncIdx] = new List<AnimatorState>();
+                    CollectStates(layers[syncIdx].stateMachine, stateLists[syncIdx], new HashSet<AnimatorStateMachine>());
+                }
+                foreach(AnimatorState s in stateLists[syncIdx])
+                {
+                    Motion ovr = layers[i].GetOverrideMotion(s);
+                    if(ovr == null) continue;
+                    Motion rep = ReplaceMotionClips(ovr, clipMap, blendTreeMap, isTemporary, saveAsset, false);
+                    if(rep != ovr)
+                    {
+                        layers[i].SetOverrideMotion(s, rep);
+                        overridesChanged = true;
+                    }
+                }
+            }
+            if(overridesChanged) ac.layers = layers;
+        }
+
+        private static void ReplaceStateMachineClips(
+            AnimatorStateMachine sm,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset,
+            HashSet<AnimatorStateMachine> visited)
+        {
+            ChildAnimatorState[] states = sm.states;
+            for(int i = 0; i < states.Length; i++)
+            {
+                AnimatorState st = states[i].state;
+                if(st == null || st.motion == null) continue;
+                Motion rep = ReplaceMotionClips(st.motion, clipMap, blendTreeMap, isTemporary, saveAsset, false);
+                if(rep != st.motion) st.motion = rep;
+            }
+            ChildAnimatorStateMachine[] subSms = sm.stateMachines;
+            for(int i = 0; i < subSms.Length; i++)
+            {
+                AnimatorStateMachine sub = subSms[i].stateMachine;
+                if(sub != null && visited.Add(sub))
+                    ReplaceStateMachineClips(sub, clipMap, blendTreeMap, isTemporary, saveAsset, visited);
+            }
+        }
+
+        private static void CollectStates(AnimatorStateMachine sm, List<AnimatorState> states, HashSet<AnimatorStateMachine> visited)
+        {
+            if(sm == null || !visited.Add(sm)) return;
+            foreach(ChildAnimatorState cs in sm.states)
+            {
+                if(cs.state != null) states.Add(cs.state);
+            }
+            foreach(ChildAnimatorStateMachine sub in sm.stateMachines)
+                CollectStates(sub.stateMachine, states, visited);
+        }
+
+        private static bool BlendTreeContainsClip(BlendTree bt, Dictionary<AnimationClip, AnimationClip> clipMap, HashSet<BlendTree> visited)
+        {
+            if(bt == null || !visited.Add(bt)) return false;
+            foreach(ChildMotion cm in bt.children)
+            {
+                var clip = cm.motion as AnimationClip;
+                if(clip != null && clipMap.ContainsKey(clip)) return true;
+                var childBt = cm.motion as BlendTree;
+                if(childBt != null && BlendTreeContainsClip(childBt, clipMap, visited)) return true;
+            }
+            return false;
+        }
+
+        private static Motion ReplaceMotionClips(
+            Motion motion,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset,
+            bool forceCloneBlendTree)
+        {
+            if(motion == null) return null;
+            var clip = motion as AnimationClip;
+            if(clip != null)
+            {
+                AnimationClip rep;
+                return clipMap.TryGetValue(clip, out rep) ? rep : clip;
+            }
+            var bt = motion as BlendTree;
+            if(bt == null) return motion;
+
+            BlendTree cachedBt;
+            if(blendTreeMap.TryGetValue(bt, out cachedBt)) return cachedBt;
+
+            bool needsReplace = BlendTreeContainsClip(bt, clipMap, new HashSet<BlendTree>());
+            if(!forceCloneBlendTree && !needsReplace)
+            {
+                blendTreeMap[bt] = bt;
+                return bt;
+            }
+
+            bool mustClone = forceCloneBlendTree || (!isTemporary(bt) && EditorUtility.IsPersistent(bt));
+            BlendTree target = mustClone ? UnityEngine.Object.Instantiate(bt) : bt;
+            if(mustClone)
+            {
+                target.name = bt.name;
+                if(saveAsset != null) saveAsset(target);
+            }
+            blendTreeMap[bt] = target;
+
+            ChildMotion[] children = target.children;
+            bool changed = mustClone;
+            for(int i = 0; i < children.Length; i++)
+            {
+                Motion rep = ReplaceMotionClips(children[i].motion, clipMap, blendTreeMap, isTemporary, saveAsset, forceCloneBlendTree);
+                if(rep != children[i].motion)
+                {
+                    children[i].motion = rep;
+                    changed = true;
+                }
+            }
+            if(changed) target.children = children;
+            return target;
+        }
+
+        private static AnimatorController CloneControllerForBuild(
+            AnimatorController src,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            var dst = new AnimatorController { name = src.name };
+            if(saveAsset != null) saveAsset(dst);
+            dst.parameters = src.parameters;
+
+            AnimatorControllerLayer[] srcLayers = src.layers;
+            if(srcLayers == null || srcLayers.Length == 0) return dst;
+
+            var smMap = new Dictionary<AnimatorStateMachine, AnimatorStateMachine>();
+            var stateMap = new Dictionary<AnimatorState, AnimatorState>();
+            var dstLayers = new AnimatorControllerLayer[srcLayers.Length];
+
+            for(int i = 0; i < srcLayers.Length; i++)
+            {
+                AnimatorControllerLayer sl = srcLayers[i];
+                AnimatorStateMachine clonedSm = sl.stateMachine != null
+                    ? CloneStateMachineTree(sl.stateMachine, smMap, stateMap, clipMap, blendTreeMap, saveAsset)
+                    : null;
+                dstLayers[i] = new AnimatorControllerLayer
+                {
+                    name = sl.name,
+                    stateMachine = clonedSm,
+                    avatarMask = sl.avatarMask,
+                    blendingMode = sl.blendingMode,
+                    defaultWeight = sl.defaultWeight,
+                    syncedLayerIndex = sl.syncedLayerIndex,
+                    syncedLayerAffectsTiming = sl.syncedLayerAffectsTiming,
+                    iKPass = sl.iKPass
+                };
+            }
+
+            foreach(KeyValuePair<AnimatorStateMachine, AnimatorStateMachine> kv in smMap)
+                CloneStateMachineTransitions(kv.Key, kv.Value, smMap, stateMap, saveAsset);
+
+            for(int i = 0; i < srcLayers.Length; i++)
+            {
+                int syncIdx = srcLayers[i].syncedLayerIndex;
+                if(syncIdx < 0 || syncIdx >= srcLayers.Length || srcLayers[syncIdx].stateMachine == null) continue;
+                var srcStates = new List<AnimatorState>();
+                CollectStates(srcLayers[syncIdx].stateMachine, srcStates, new HashSet<AnimatorStateMachine>());
+                foreach(AnimatorState ss in srcStates)
+                {
+                    AnimatorState ds;
+                    if(!stateMap.TryGetValue(ss, out ds)) continue;
+                    Motion ovr = srcLayers[i].GetOverrideMotion(ss);
+                    if(ovr != null)
+                        dstLayers[i].SetOverrideMotion(ds, ReplaceMotionClips(ovr, clipMap, blendTreeMap, _ => true, saveAsset, true));
+                    StateMachineBehaviour[] behs = srcLayers[i].GetOverrideBehaviours(ss);
+                    if(behs != null && behs.Length > 0)
+                        dstLayers[i].SetOverrideBehaviours(ds, CloneBehaviours(behs, saveAsset));
+                }
+            }
+
+            dst.layers = dstLayers;
+            return dst;
+        }
+
+        private static AnimatorStateMachine CloneStateMachineTree(
+            AnimatorStateMachine srcSm,
+            Dictionary<AnimatorStateMachine, AnimatorStateMachine> smMap,
+            Dictionary<AnimatorState, AnimatorState> stateMap,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Dictionary<BlendTree, BlendTree> blendTreeMap,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            AnimatorStateMachine existing;
+            if(smMap.TryGetValue(srcSm, out existing)) return existing;
+
+            var dstSm = new AnimatorStateMachine
+            {
+                name = srcSm.name,
+                anyStatePosition = srcSm.anyStatePosition,
+                entryPosition = srcSm.entryPosition,
+                exitPosition = srcSm.exitPosition,
+                parentStateMachinePosition = srcSm.parentStateMachinePosition
+            };
+            if(saveAsset != null) saveAsset(dstSm);
+            smMap[srcSm] = dstSm;
+
+            dstSm.behaviours = CloneBehaviours(srcSm.behaviours, saveAsset);
+
+            ChildAnimatorState[] srcStates = srcSm.states;
+            for(int i = 0; i < srcStates.Length; i++)
+            {
+                AnimatorState ss = srcStates[i].state;
+                if(ss == null) continue;
+                AnimatorState ds = dstSm.AddState(ss.name, srcStates[i].position);
+                if(saveAsset != null) saveAsset(ds);
+                stateMap[ss] = ds;
+
+                ds.tag = ss.tag;
+                ds.speed = ss.speed;
+                ds.cycleOffset = ss.cycleOffset;
+                ds.iKOnFeet = ss.iKOnFeet;
+                ds.mirror = ss.mirror;
+                ds.writeDefaultValues = ss.writeDefaultValues;
+                ds.speedParameter = ss.speedParameter;
+                ds.speedParameterActive = ss.speedParameterActive;
+                ds.cycleOffsetParameter = ss.cycleOffsetParameter;
+                ds.cycleOffsetParameterActive = ss.cycleOffsetParameterActive;
+                ds.mirrorParameter = ss.mirrorParameter;
+                ds.mirrorParameterActive = ss.mirrorParameterActive;
+                ds.timeParameter = ss.timeParameter;
+                ds.timeParameterActive = ss.timeParameterActive;
+                ds.motion = ReplaceMotionClips(ss.motion, clipMap, blendTreeMap, _ => true, saveAsset, true);
+                ds.behaviours = CloneBehaviours(ss.behaviours, saveAsset);
+            }
+
+            ChildAnimatorStateMachine[] subSms = srcSm.stateMachines;
+            for(int i = 0; i < subSms.Length; i++)
+            {
+                AnimatorStateMachine sSub = subSms[i].stateMachine;
+                if(sSub == null) continue;
+                AnimatorStateMachine dSub = CloneStateMachineTree(sSub, smMap, stateMap, clipMap, blendTreeMap, saveAsset);
+                dstSm.AddStateMachine(dSub, subSms[i].position);
+            }
+
+            if(srcSm.defaultState != null && stateMap.TryGetValue(srcSm.defaultState, out AnimatorState dDef))
+                dstSm.defaultState = dDef;
+
+            return dstSm;
+        }
+
+        private static StateMachineBehaviour[] CloneBehaviours(StateMachineBehaviour[] src, Action<UnityEngine.Object> saveAsset)
+        {
+            if(src == null || src.Length == 0) return Array.Empty<StateMachineBehaviour>();
+            var dst = new StateMachineBehaviour[src.Length];
+            for(int i = 0; i < src.Length; i++)
+            {
+                if(src[i] == null) continue;
+                dst[i] = UnityEngine.Object.Instantiate(src[i]);
+                dst[i].name = src[i].name;
+                if(saveAsset != null) saveAsset(dst[i]);
+            }
+            return dst;
+        }
+
+        private static void CloneStateMachineTransitions(
+            AnimatorStateMachine srcSm,
+            AnimatorStateMachine dstSm,
+            Dictionary<AnimatorStateMachine, AnimatorStateMachine> smMap,
+            Dictionary<AnimatorState, AnimatorState> stateMap,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            foreach(AnimatorStateTransition st in srcSm.anyStateTransitions)
+            {
+                if(st == null) continue;
+                AnimatorStateTransition dt = null;
+                if(st.destinationState != null && stateMap.TryGetValue(st.destinationState, out AnimatorState ds))
+                    dt = dstSm.AddAnyStateTransition(ds);
+                else if(st.destinationStateMachine != null && smMap.TryGetValue(st.destinationStateMachine, out AnimatorStateMachine dsm))
+                    dt = dstSm.AddAnyStateTransition(dsm);
+                if(dt != null) CopyStateTransitionProps(st, dt, saveAsset);
+            }
+
+            foreach(AnimatorTransition et in srcSm.entryTransitions)
+            {
+                if(et == null) continue;
+                AnimatorTransition dt = null;
+                if(et.destinationState != null && stateMap.TryGetValue(et.destinationState, out AnimatorState ds))
+                    dt = dstSm.AddEntryTransition(ds);
+                else if(et.destinationStateMachine != null && smMap.TryGetValue(et.destinationStateMachine, out AnimatorStateMachine dsm))
+                    dt = dstSm.AddEntryTransition(dsm);
+                if(dt != null) CopyTransitionBaseProps(et, dt, saveAsset);
+            }
+
+            foreach(ChildAnimatorStateMachine sub in srcSm.stateMachines)
+            {
+                if(sub.stateMachine == null || !smMap.TryGetValue(sub.stateMachine, out AnimatorStateMachine dSub)) continue;
+                foreach(AnimatorTransition mt in srcSm.GetStateMachineTransitions(sub.stateMachine))
+                {
+                    if(mt == null) continue;
+                    AnimatorTransition dt = null;
+                    if(mt.isExit)
+                        dt = dstSm.AddStateMachineExitTransition(dSub);
+                    else if(mt.destinationState != null && stateMap.TryGetValue(mt.destinationState, out AnimatorState ds))
+                        dt = dstSm.AddStateMachineTransition(dSub, ds);
+                    else if(mt.destinationStateMachine != null && smMap.TryGetValue(mt.destinationStateMachine, out AnimatorStateMachine dsm))
+                        dt = dstSm.AddStateMachineTransition(dSub, dsm);
+                    if(dt != null) CopyTransitionBaseProps(mt, dt, saveAsset);
+                }
+            }
+
+            foreach(ChildAnimatorState cs in srcSm.states)
+            {
+                if(cs.state == null || !stateMap.TryGetValue(cs.state, out AnimatorState dState)) continue;
+                foreach(AnimatorStateTransition st in cs.state.transitions)
+                {
+                    if(st == null) continue;
+                    AnimatorStateTransition dt = null;
+                    if(st.isExit)
+                        dt = dState.AddExitTransition();
+                    else if(st.destinationState != null && stateMap.TryGetValue(st.destinationState, out AnimatorState ds))
+                        dt = dState.AddTransition(ds);
+                    else if(st.destinationStateMachine != null && smMap.TryGetValue(st.destinationStateMachine, out AnimatorStateMachine dsm))
+                        dt = dState.AddTransition(dsm);
+                    if(dt != null) CopyStateTransitionProps(st, dt, saveAsset);
+                }
+            }
+        }
+
+        private static void CopyStateTransitionProps(AnimatorStateTransition src, AnimatorStateTransition dst, Action<UnityEngine.Object> saveAsset)
+        {
+            dst.hasExitTime = src.hasExitTime;
+            dst.exitTime = src.exitTime;
+            dst.hasFixedDuration = src.hasFixedDuration;
+            dst.duration = src.duration;
+            dst.offset = src.offset;
+            dst.interruptionSource = src.interruptionSource;
+            dst.orderedInterruption = src.orderedInterruption;
+            dst.canTransitionToSelf = src.canTransitionToSelf;
+            CopyTransitionBaseProps(src, dst, saveAsset);
+        }
+
+        private static void CopyTransitionBaseProps(AnimatorTransitionBase src, AnimatorTransitionBase dst, Action<UnityEngine.Object> saveAsset)
+        {
+            dst.name = src.name;
+            dst.mute = src.mute;
+            dst.solo = src.solo;
+            foreach(AnimatorCondition c in src.conditions)
+                dst.AddCondition(c.mode, c.threshold, c.parameter);
+            if(saveAsset != null) saveAsset(dst);
+        }
     }
 }
 #endif

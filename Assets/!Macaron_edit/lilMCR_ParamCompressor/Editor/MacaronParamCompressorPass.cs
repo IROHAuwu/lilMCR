@@ -12,7 +12,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using nadena.dev.ndmf;
+using nadena.dev.ndmf.localization;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -194,6 +196,118 @@ namespace liltoon_MCR
 
         private static readonly string[] VRCFTv5Prefixes = { "v2/", "FT/v2/" };
 
+        private const string FaceEmoPrefix = "FaceEmo_";
+        private static readonly HashSet<string> FaceEmoCoreParams = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "SYNC_EM_EMOTE",
+            "EM_EMOTE_PATTERN",
+            "SYNC_CN_EMOTE_OVERRIDE_ENABLE",
+            "SYNC_CN_WAIT_FACE_EMOTE_BY_VOICE"
+        };
+
+        internal static bool IsFaceEmoCoreParam(string name)
+        {
+            if(string.IsNullOrEmpty(name)) return false;
+            string bare = name.StartsWith(FaceEmoPrefix, StringComparison.Ordinal) ? name.Substring(FaceEmoPrefix.Length) : name;
+            return FaceEmoCoreParams.Contains(bare);
+        }
+
+        private static readonly FieldInfo ParamBitWidthField = typeof(VRCExpressionParameters.Parameter).GetField("bitWidth", BindingFlags.Public | BindingFlags.Instance);
+        private static readonly PropertyInfo ParamBitWidthProp = typeof(VRCExpressionParameters.Parameter).GetProperty("bitWidth", BindingFlags.Public | BindingFlags.Instance);
+        private static readonly FieldInfo ParamFlippedRepField = typeof(VRCExpressionParameters.Parameter).GetField("flippedRepresentation", BindingFlags.Public | BindingFlags.Instance);
+        private static readonly PropertyInfo ParamFlippedRepProp = typeof(VRCExpressionParameters.Parameter).GetProperty("flippedRepresentation", BindingFlags.Public | BindingFlags.Instance);
+
+        internal static int ParamBitCost(VRCExpressionParameters.Parameter p)
+        {
+            if(p == null) return 0;
+            if(p.valueType == VRCExpressionParameters.ValueType.Bool) return 1;
+            object raw = ParamBitWidthField != null ? ParamBitWidthField.GetValue(p)
+                : ParamBitWidthProp != null ? ParamBitWidthProp.GetValue(p) : null;
+            if(raw != null)
+            {
+                try
+                {
+                    int bw = Convert.ToInt32(raw);
+                    if(bw > 0) return Mathf.Clamp(bw, 1, 8);
+                }
+                catch(Exception) { }
+            }
+            return 8;
+        }
+
+        internal static bool IsSignedInt(VRCExpressionParameters.Parameter p)
+        {
+            if(p == null || p.valueType != VRCExpressionParameters.ValueType.Int) return false;
+            object raw = ParamFlippedRepField != null ? ParamFlippedRepField.GetValue(p)
+                : ParamFlippedRepProp != null ? ParamFlippedRepProp.GetValue(p) : null;
+            return raw is bool b && b;
+        }
+
+        internal static VRCExpressionParameters.Parameter CreateEstimateParam(string name, VRCExpressionParameters.ValueType type, int bitWidth, bool signed)
+        {
+            var p = new VRCExpressionParameters.Parameter { name = name, valueType = type, networkSynced = true };
+            if(type != VRCExpressionParameters.ValueType.Bool && bitWidth > 0)
+            {
+                byte bw = (byte)Mathf.Clamp(bitWidth, 1, 8);
+                if(ParamBitWidthField != null)
+                {
+                    try { ParamBitWidthField.SetValue(p, Convert.ChangeType(bw, ParamBitWidthField.FieldType)); } catch(Exception) { }
+                }
+                else if(ParamBitWidthProp != null && ParamBitWidthProp.CanWrite)
+                {
+                    try { ParamBitWidthProp.SetValue(p, Convert.ChangeType(bw, ParamBitWidthProp.PropertyType)); } catch(Exception) { }
+                }
+            }
+            if(type == VRCExpressionParameters.ValueType.Int && signed)
+            {
+                if(ParamFlippedRepField != null && ParamFlippedRepField.FieldType == typeof(bool))
+                {
+                    try { ParamFlippedRepField.SetValue(p, true); } catch(Exception) { }
+                }
+                else if(ParamFlippedRepProp != null && ParamFlippedRepProp.CanWrite && ParamFlippedRepProp.PropertyType == typeof(bool))
+                {
+                    try { ParamFlippedRepProp.SetValue(p, true); } catch(Exception) { }
+                }
+            }
+            return p;
+        }
+
+        private const string KeyCannotCompress = "liltoon_MCR.param-compressor.cannot-compress";
+        private const string KeyStillOverLimit = "liltoon_MCR.param-compressor.still-over-limit";
+
+        private static readonly Localizer ReportLocalizer = new Localizer("en-us", () => new List<(string, Func<string, string>)>
+        {
+            ("zh-hant", key => ReportText(key, 0)),
+            ("en-us", key => ReportText(key, 1)),
+            ("ja-jp", key => ReportText(key, 2)),
+            ("ko-kr", key => ReportText(key, 3)),
+        });
+
+        private static string ReportText(string key, int column)
+        {
+            if(key == KeyCannotCompress)
+            {
+                switch(column)
+                {
+                    case 0: return "lilMCR Param Compressor：角色「{0}」的同步參數超過上限（{1} / {2} bit），但找不到可安全壓縮的方案。請刪減選單或同步參數，或調整排除設定。";
+                    case 2: return "lilMCR Param Compressor：アバター「{0}」の同期パラメータが上限（{1} / {2} bit）を超えていますが、安全に圧縮できるプランがありません。メニュー項目や同期パラメータを減らすか、除外設定を見直してください。";
+                    case 3: return "lilMCR Param Compressor: 아바타 '{0}'의 동기화 파라미터가 한도({1} / {2} bit)를 초과했지만 안전한 압축 계획이 없습니다. 메뉴 항목이나 동기화 파라미터를 줄이거나 제외 설정을 조정하세요.";
+                    default: return "lilMCR Param Compressor: Avatar '{0}' is over the synced parameter limit ({1} / {2} bits), but no safe compression plan is available. Remove some menu items/synced parameters or adjust exclusion settings.";
+                }
+            }
+            if(key == KeyStillOverLimit)
+            {
+                switch(column)
+                {
+                    case 0: return "lilMCR Param Compressor：角色「{0}」已將參數從 {1} 壓縮至 {2} / {3} bit，但仍超過 VRChat 上限。請刪減選單或同步參數，或調高「最多輪流次數」。";
+                    case 2: return "lilMCR Param Compressor：アバター「{0}」を {1} → {2} / {3} bit に圧縮しましたが、依然として VRChat の上限を超えています。メニュー項目や同期パラメータを減らすか、最大ステップ数を増やしてください。";
+                    case 3: return "lilMCR Param Compressor: 아바타 '{0}'의 파라미터를 {1} → {2} / {3} bit로 압축했지만 여전히 VRChat 한도를 초과합니다. 메뉴 항목/동기화 파라미터를 줄이거나 최대 단계 수를 늘리세요.";
+                    default: return "lilMCR Param Compressor: Avatar '{0}' compressed {1} -> {2} / {3} bits, which is still over VRChat's synced parameter limit. Remove some menu items/synced parameters or increase Max Sync Steps.";
+                }
+            }
+            return null;
+        }
+
         //------------------------------------------------------------------------------------------
         // Plan
 
@@ -227,7 +341,10 @@ namespace liltoon_MCR
             if(plan.StateCount == 0) return plan;
             plan.PointerBits = PointerBitsFor(plan.StateCount);
             plan.Added = plan.PointerBits + 8 * plan.NumbersPerState + plan.BoolsPerState;
-            plan.Removed = 8 * plan.Numbers.Count + plan.Bools.Count;
+            int removed = 0;
+            for(int i = 0; i < plan.Numbers.Count; i++) removed += ParamBitCost(plan.Numbers[i]);
+            for(int i = 0; i < plan.Bools.Count; i++) removed += ParamBitCost(plan.Bools[i]);
+            plan.Removed = removed;
             return plan;
         }
 
@@ -332,12 +449,18 @@ namespace liltoon_MCR
                 return;
             }
 
-            // Candidates
-            var numbers = new List<VRCExpressionParameters.Parameter>();
-            var bools = new List<VRCExpressionParameters.Parameter>();
+            // Candidates (deduplicated by parameter name, matching MacaronParamEstimate)
+            var byName = new Dictionary<string, VRCExpressionParameters.Parameter>(StringComparer.Ordinal);
             foreach(VRCExpressionParameters.Parameter p in source.parameters)
             {
-                if(p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced || IsExcluded(p.name, p.valueType, settings)) continue;
+                if(p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced) continue;
+                byName[p.name] = p;
+            }
+            var numbers = new List<VRCExpressionParameters.Parameter>();
+            var bools = new List<VRCExpressionParameters.Parameter>();
+            foreach(VRCExpressionParameters.Parameter p in byName.Values)
+            {
+                if(IsExcluded(p.name, p.valueType, settings) || IsSignedInt(p)) continue;
                 if(p.valueType == VRCExpressionParameters.ValueType.Bool) bools.Add(p);
                 else numbers.Add(p);
             }
@@ -346,6 +469,9 @@ namespace liltoon_MCR
             if(plan == null)
             {
                 Debug.LogWarning(LogPrefix + " " + ctx.AvatarRootObject.name + ": over the synced parameter limit (" + cost + " / " + limit + " bits), but there is nothing that compression can save. Remove some menu items.");
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, cost, cost);
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyCannotCompress,
+                    ctx.AvatarRootObject.name, cost.ToString(), limit.ToString());
                 return;
             }
 
@@ -360,7 +486,7 @@ namespace liltoon_MCR
             // Expression Parameters: always a clone (the original asset is never touched).
             VRCExpressionParameters exprParams = UnityEngine.Object.Instantiate(source);
             exprParams.name = source.name;
-            AssetDatabase.AddObjectToAsset(exprParams, ctx.AssetContainer);
+            SaveAsset(ctx, exprParams);
             descriptor.expressionParameters = exprParams;
 
             var compressed = new HashSet<string>(plan.Numbers.Select(p => p.name).Concat(plan.Bools.Select(p => p.name)));
@@ -376,16 +502,33 @@ namespace liltoon_MCR
             MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, cost, after);
             string summary = ctx.AvatarRootObject.name + ": " + cost + " -> " + after + " / " + limit + " bits (" + plan.Numbers.Count + " Int/Float, "
                 + plan.Bools.Count + " Bool parameters take turns in " + plan.StateCount + " steps).";
-            if(after <= limit) Debug.Log(LogPrefix + " " + summary);
-            else Debug.LogWarning(LogPrefix + " " + summary + " Still over the limit: remove some menu items.");
+            if(after <= limit)
+            {
+                Debug.Log(LogPrefix + " " + summary);
+            }
+            else
+            {
+                Debug.LogWarning(LogPrefix + " " + summary + " Still over the limit: remove some menu items.");
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyStillOverLimit,
+                    ctx.AvatarRootObject.name, cost.ToString(), after.ToString(), limit.ToString());
+            }
+        }
+
+        private static void SaveAsset(BuildContext ctx, UnityEngine.Object obj)
+        {
+            if(ctx == null || obj == null) return;
+            if(ctx.AssetSaver != null) ctx.AssetSaver.SaveAsset(obj);
+            else if(ctx.AssetContainer != null) AssetDatabase.AddObjectToAsset(obj, ctx.AssetContainer);
         }
 
         // s may be null (estimate for an avatar without the component: default settings).
         internal static bool IsExcluded(string name, VRCExpressionParameters.ValueType type, Settings s)
         {
+            if(string.IsNullOrEmpty(name)) return true;
             if(name.StartsWith(Root, StringComparison.Ordinal)) return true;
             if(VRChatParams.Contains(name) || VRCFTv4Params.Contains(name)) return true;
             foreach(string prefix in VRCFTv5Prefixes) if(name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+            if(IsFaceEmoCoreParam(name)) return true;
             if(s == null) return false;
 
             switch(type)
@@ -424,7 +567,7 @@ namespace liltoon_MCR
             if(fx == null) return null;
 
             string path = AssetDatabase.GetAssetPath(fx);
-            string containerPath = AssetDatabase.GetAssetPath(ctx.AssetContainer);
+            string containerPath = ctx.AssetContainer != null ? AssetDatabase.GetAssetPath(ctx.AssetContainer) : string.Empty;
             if(!string.IsNullOrEmpty(path) && !IsTemporary(path, containerPath))
             {
                 if(string.IsNullOrEmpty(containerPath)) return null;      // nowhere safe to put a copy
@@ -473,8 +616,6 @@ namespace liltoon_MCR
 
         private static void Build(BuildContext ctx, AnimatorController fx, VRCExpressionParameters exprParams, Plan plan)
         {
-            UnityEngine.Object holder = ctx.AssetContainer;
-
             // Write Defaults: follow most of the avatar's states (including sub-state machines).
             int on = 0, off = 0;
             foreach(AnimatorControllerLayer l in fx.layers) CountWriteDefaults(l.stateMachine, ref on, ref off);
@@ -502,7 +643,7 @@ namespace liltoon_MCR
                 exitPosition = new Vector3(20, -60),
                 entryPosition = new Vector3(20, -30)
             };
-            AssetDatabase.AddObjectToAsset(machine, holder);
+            SaveAsset(ctx, machine);
             fx.AddLayer(new AnimatorControllerLayer
             {
                 name = layerName, blendingMode = AnimatorLayerBlendingMode.Override, defaultWeight = 1f, stateMachine = machine
@@ -510,13 +651,26 @@ namespace liltoon_MCR
 
             AnimatorState entry = machine.AddState("Entry Selector", new Vector3(0, 60));
             entry.writeDefaultValues = wd;
-            entry.motion = DummyClip(holder, "Entry Selector");
+            entry.motion = DummyClip(ctx, "Entry Selector");
             machine.defaultState = entry;
 
             AnimatorControllerParameter isLocalParam = fx.parameters.FirstOrDefault(x => x.name == IsLocalName);
             AnimatorControllerParameterType isLocalType = isLocalParam != null ? isLocalParam.type : AnimatorControllerParameterType.Bool;
             AnimatorStateMachine local = SubMachine(machine, entry, false, isLocalType);
             AnimatorStateMachine remote = SubMachine(machine, entry, true, isLocalType);
+
+            // Safe fallback when pointer bits do not match any batch (non-power-of-2 StateCount or packet tearing).
+            AnimatorState remoteIdle = remote.AddState("Remote Idle", new Vector3(0, 0));
+            remoteIdle.writeDefaultValues = wd;
+            remoteIdle.motion = DummyClip(ctx, "Remote Idle");
+            AnimatorStateTransition idleExit = remoteIdle.AddExitTransition();
+            idleExit.hasExitTime = false;
+            idleExit.exitTime = 0f;
+            idleExit.hasFixedDuration = true;
+            idleExit.duration = 0f;
+            idleExit.offset = 0f;
+            idleExit.AddCondition(AnimatorConditionMode.If, 0, TrueName);
+            remote.defaultState = remoteIdle;
 
             // States: local "Set" cycles through the batches and copies values into the shared sync parameters,
             // remote "Get" reads the pointer and copies them back.
@@ -527,7 +681,7 @@ namespace liltoon_MCR
             {
                 AnimatorState set = local.AddState("Local Set #" + i, setPos);
                 set.writeDefaultValues = wd;
-                set.motion = DummyClip(holder, set.name);
+                set.motion = DummyClip(ctx, set.name);
                 VRCAvatarParameterDriver setDriver = set.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
                 setDriver.localOnly = false;
                 for(int bit = 0; bit < plan.PointerBits; bit++)
@@ -540,14 +694,14 @@ namespace liltoon_MCR
 
                 AnimatorState get = remote.AddState("Remote Get #" + i, getPos);
                 get.writeDefaultValues = wd;
-                get.motion = DummyClip(holder, get.name);
+                get.motion = DummyClip(ctx, get.name);
                 VRCAvatarParameterDriver getDriver = get.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
                 getDriver.localOnly = false;
 
                 bool last = i == plan.StateCount - 1;
                 AnimatorState extra = local.AddState("Extra Sync Frame #" + i, setPos + new Vector3(last ? -300 : 300, 0));
                 extra.writeDefaultValues = wd;
-                extra.motion = DummyClip(holder, extra.name);
+                extra.motion = DummyClip(ctx, extra.name);
                 Transition(set, extra, true);
 
                 AnimatorTransition entryTr = remote.AddEntryTransition(get);
@@ -566,7 +720,6 @@ namespace liltoon_MCR
                 if(i == 0)
                 {
                     local.defaultState = set;
-                    remote.defaultState = get;
                     setPos.x += 300;
                 }
                 else if(prevExtra != null)
@@ -581,14 +734,15 @@ namespace liltoon_MCR
                     int idx = i * nps + k;
                     if(idx >= plan.Numbers.Count) break;
                     VRCExpressionParameters.Parameter p = plan.Numbers[idx];
-                    if(p.valueType == VRCExpressionParameters.ValueType.Int) CopyInt(fx, setDriver, getDriver, p.name, DataNumName + k);
-                    else CopyFloat(fx, setDriver, getDriver, p.name, DataNumName + k);
+                    if(p.valueType == VRCExpressionParameters.ValueType.Int) CopyInt(fx, setDriver, getDriver, p.name, DataNumName + k, p.defaultValue);
+                    else CopyFloat(fx, setDriver, getDriver, p.name, DataNumName + k, p.defaultValue);
                 }
                 for(int k = 0; k < bps; k++)
                 {
                     int idx = i * bps + k;
                     if(idx >= plan.Bools.Count) break;
-                    CopyBool(fx, setDriver, getDriver, plan.Bools[idx].name, DataBoolName + k);
+                    VRCExpressionParameters.Parameter bp = plan.Bools[idx];
+                    CopyBool(fx, setDriver, getDriver, bp.name, DataBoolName + k, bp.defaultValue);
                 }
 
                 setPos.y += 100;
@@ -643,29 +797,59 @@ namespace liltoon_MCR
         }
 
         // A state needs a 1-second motion clip so normalized "exit time" (0.1) advances by 0.1 s instead of 1 frame.
-        private static AnimationClip DummyClip(UnityEngine.Object holder, string name)
+        private static AnimationClip DummyClip(BuildContext ctx, string name)
         {
             var clip = new AnimationClip { name = name + "_dummy" };
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("_lilMCR_dummy", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(1f, 1f)));
-            AssetDatabase.AddObjectToAsset(clip, holder);
+            SaveAsset(ctx, clip);
             return clip;
         }
 
-        private static void EnsureParam(AnimatorController fx, string name, AnimatorControllerParameterType type)
+        private static void EnsureParam(AnimatorController fx, string name, AnimatorControllerParameterType type, float defaultValue)
         {
-            if(!fx.parameters.Any(x => x.name == name)) fx.AddParameter(name, type);
+            AnimatorControllerParameter[] ps = fx.parameters;
+            int idx = Array.FindIndex(ps, x => x != null && x.name == name);
+            if(idx < 0)
+            {
+                var p = new AnimatorControllerParameter { name = name, type = type };
+                if(type == AnimatorControllerParameterType.Bool) p.defaultBool = defaultValue != 0f;
+                else if(type == AnimatorControllerParameterType.Int) p.defaultInt = Mathf.RoundToInt(defaultValue);
+                else if(type == AnimatorControllerParameterType.Float) p.defaultFloat = defaultValue;
+                fx.AddParameter(p);
+                return;
+            }
+
+            if(defaultValue == 0f) return;
+            AnimatorControllerParameter existing = ps[idx];
+            bool changed = false;
+            if(existing.type == AnimatorControllerParameterType.Bool && !existing.defaultBool)
+            {
+                existing.defaultBool = true;
+                changed = true;
+            }
+            else if(existing.type == AnimatorControllerParameterType.Int && existing.defaultInt == 0)
+            {
+                int v = Mathf.RoundToInt(defaultValue);
+                if(v != 0) { existing.defaultInt = v; changed = true; }
+            }
+            else if(existing.type == AnimatorControllerParameterType.Float && existing.defaultFloat == 0f)
+            {
+                existing.defaultFloat = defaultValue;
+                changed = true;
+            }
+            if(changed) fx.parameters = ps;
         }
 
-        private static void CopyInt(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync)
+        private static void CopyInt(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync, float defaultValue)
         {
-            EnsureParam(fx, param, AnimatorControllerParameterType.Int);
+            EnsureParam(fx, param, AnimatorControllerParameterType.Int, defaultValue);
             set.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Copy, name = sync, source = param });
             get.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Copy, name = param, source = sync });
         }
 
-        private static void CopyFloat(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync)
+        private static void CopyFloat(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync, float defaultValue)
         {
-            EnsureParam(fx, param, AnimatorControllerParameterType.Float);
+            EnsureParam(fx, param, AnimatorControllerParameterType.Float, defaultValue);
             set.parameters.Add(new VRC_AvatarParameterDriver.Parameter
             {
                 type = VRC_AvatarParameterDriver.ChangeType.Copy, name = sync, source = param,
@@ -678,9 +862,9 @@ namespace liltoon_MCR
             });
         }
 
-        private static void CopyBool(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync)
+        private static void CopyBool(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync, float defaultValue)
         {
-            EnsureParam(fx, param, AnimatorControllerParameterType.Bool);
+            EnsureParam(fx, param, AnimatorControllerParameterType.Bool, defaultValue);
             set.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Copy, name = sync, source = param });
             get.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Copy, name = param, source = sync });
         }

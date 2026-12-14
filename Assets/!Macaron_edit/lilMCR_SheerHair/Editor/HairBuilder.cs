@@ -255,7 +255,26 @@ namespace Macaron.Hair
             if (see)
             {
                 AddMask(s, face, selection, receivers, qMask, result);
-                if (s.areaOcclusionOff) SplitArea(face, selection, face.originalSubMeshes, src => Cached(src, "Hair Area", MakeAreaMaterial));
+                if (s.areaOcclusionOff)
+                {
+                    var areaSplits = SplitArea(face, selection, face.originalSubMeshes, src => Cached(src, "Hair Area", MakeAreaMaterial));
+                    if (areaSplits.Count > 0 && IsHairPluginBuild())
+                    {
+                        var recvSet = new HashSet<int>(receivers);
+                        bool noCS = s.receiverContactShadowOff && !adopted;
+                        SyncSplitAreaClips(
+                            s,
+                            areaSplits,
+                            pair =>
+                            {
+                                Material matSrc = recvSet.Contains(pair.origSub) && IsLilToonMaterial(pair.mat)
+                                    ? Cached(pair.mat, noCS ? "Hair Receiver NoCS" : "Hair Receiver", m => MakeReceiver(m, noCS))
+                                    : pair.mat;
+                                return Cached(matSrc, "Hair Area", MakeAreaMaterial);
+                            },
+                            result);
+                    }
+                }
             }
 
             // ---- Hair
@@ -368,8 +387,9 @@ namespace Macaron.Hair
         // darken the eyes seen through it (and print the dither of transparent hair depth). The selected triangles
         // move to their own sub mesh whose material copy has lilMCR's effect off (_MCR_Active = 0).
 
-        static void SplitArea(Work face, List<FaceSelection> selection, int originalSubMeshes, Func<Material, Material> areaMaterial)
+        static List<(int origSub, int newSub, bool fullReplaced)> SplitArea(Work face, List<FaceSelection> selection, int originalSubMeshes, Func<Material, Material> areaMaterial)
         {
+            var splits = new List<(int origSub, int newSub, bool fullReplaced)>();
             var mesh = face.mesh;
             var positions = mesh.vertices;
             var picks = new Dictionary<int, HashSet<int>>();
@@ -390,7 +410,7 @@ namespace Macaron.Hair
                         if (!hasBounds) { bounds = new Bounds(p, Vector3.zero); hasBounds = true; } else bounds.Encapsulate(p);
                     }
             }
-            if (!hasBounds) return;
+            if (!hasBounds) return splits;
             // Semi-transparent face materials drawn over the area (eye highlights, lash / eye shading overlays) read the
             // same depth texture and print the same dots: their triangles over the area get the copy too.
             bounds.Expand(bounds.size.magnitude * 0.05f);
@@ -417,7 +437,7 @@ namespace Macaron.Hair
                 var tris = mesh.GetTriangles(sub);
                 int count = tris.Length / 3;
                 var mat = areaMaterial(src);
-                if (picked.Count == count) { face.materials[sub] = mat; continue; }
+                if (picked.Count == count) { face.materials[sub] = mat; splits.Add((sub, sub, true)); continue; }
                 var keep = new List<int>((count - picked.Count) * 3);
                 var moved = new List<int>(picked.Count * 3);
                 for (int t = 0; t < count; t++)
@@ -426,8 +446,109 @@ namespace Macaron.Hair
                     list.Add(tris[t * 3]); list.Add(tris[t * 3 + 1]); list.Add(tris[t * 3 + 2]);
                 }
                 mesh.SetTriangles(keep, sub, false);
+                int newSub = face.mesh.subMeshCount;
                 AddSubMesh(face, moved.ToArray(), mat);
+                splits.Add((sub, newSub, false));
             }
+            return splits;
+        }
+
+        static bool IsHairPluginBuild()
+        {
+            var trace = new System.Diagnostics.StackTrace(1, false);
+            for (int i = 0; i < trace.FrameCount; i++)
+            {
+                var method = trace.GetFrame(i)?.GetMethod();
+                if (method?.DeclaringType?.FullName == "Macaron.Hair.HairPlugin") return true;
+            }
+            return false;
+        }
+
+        static bool IsTemporaryBuildAsset(Object obj)
+        {
+            if (obj == null || !EditorUtility.IsPersistent(obj)) return true;
+            string path = AssetDatabase.GetAssetPath(obj);
+            if (string.IsNullOrEmpty(path)) return true;
+            Object main = AssetDatabase.LoadMainAssetAtPath(path);
+            string fullName = main != null ? main.GetType().FullName : null;
+            return fullName != null && fullName.StartsWith("nadena.dev.ndmf.", StringComparison.Ordinal);
+        }
+
+        static void SyncSplitAreaClips(
+            MacaronSheerHair s,
+            List<(int origSub, int newSub, bool fullReplaced)> splits,
+            Func<(int origSub, Material mat), Material> resolveAreaMat,
+            HairBuildResult result)
+        {
+            if (s == null || s.face == null || splits == null || splits.Count == 0) return;
+            Transform avatarRoot = FindAvatarRoot(s.transform);
+            if (avatarRoot == null) return;
+
+            var byOrigSub = new Dictionary<int, (int newSub, bool fullReplaced)>();
+            foreach (var sp in splits) byOrigSub[sp.origSub] = (sp.newSub, sp.fullReplaced);
+
+            var session = new MacaronBuildClipUtility.BuildClipSession(
+                avatarRoot.gameObject,
+                IsTemporaryBuildAsset,
+                obj => { if (obj != null) result.created.Add(obj); });
+
+            foreach (AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(avatarRoot.gameObject))
+            {
+                if (rawClip == null) continue;
+                AnimationClip writableClip = null;
+                foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
+                {
+                    if (!typeof(Renderer).IsAssignableFrom(binding.type)) continue;
+                    if (!MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out int slotIndex)) continue;
+                    if (!byOrigSub.TryGetValue(slotIndex, out var split)) continue;
+
+                    Transform t = string.IsNullOrEmpty(binding.path) ? avatarRoot : avatarRoot.Find(binding.path);
+                    Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
+                    if (r != s.face) continue;
+
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);
+                    if (keys == null || keys.Length == 0) continue;
+
+                    if (split.fullReplaced)
+                    {
+                        bool changed = false;
+                        for (int i = 0; i < keys.Length; i++)
+                        {
+                            var srcMat = keys[i].value as Material;
+                            if (srcMat == null || !srcMat.HasProperty("_MCR_Active")) continue;
+                            Material areaMat = resolveAreaMat((slotIndex, srcMat));
+                            if (areaMat != null && areaMat != srcMat)
+                            {
+                                keys[i].value = areaMat;
+                                changed = true;
+                            }
+                        }
+                        if (changed)
+                        {
+                            if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                            AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
+                        }
+                    }
+                    else
+                    {
+                        var newKeys = new ObjectReferenceKeyframe[keys.Length];
+                        for (int i = 0; i < keys.Length; i++)
+                        {
+                            var srcMat = keys[i].value as Material;
+                            Material dstMat = (srcMat != null && srcMat.HasProperty("_MCR_Active"))
+                                ? resolveAreaMat((slotIndex, srcMat))
+                                : srcMat;
+                            newKeys[i] = new ObjectReferenceKeyframe { time = keys[i].time, value = dstMat };
+                        }
+                        EditorCurveBinding newBinding = binding;
+                        newBinding.propertyName = "m_Materials.Array.data[" + split.newSub + "]";
+                        if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        AnimationUtility.SetObjectReferenceCurve(writableClip, newBinding, newKeys);
+                    }
+                }
+            }
+
+            session.CommitRebindings();
         }
 
         static bool IsSemiTransparent(Material m)

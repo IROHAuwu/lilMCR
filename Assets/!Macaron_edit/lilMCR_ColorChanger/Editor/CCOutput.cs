@@ -14,14 +14,35 @@ namespace liltoon_MCR.ColorChanger
         public const string GeneratedFolder = Root + "/Generated";
         public const string PaletteRoot = Root + "/Palettes";
 
-        public static Dictionary<Material, Material> Persist(CCSession.Result r, Action<UnityEngine.Object> save)
+        public struct SlotClipRemap
+        {
+            public Renderer renderer;
+            public int slotIndex;
+            public Material original;
+            public Material recolored;
+        }
+
+        public static void CollectAnimatedMaterialSets(GameObject avatar, out HashSet<Material> animatedDepth, out HashSet<Material> animatedIndent)
+        {
+            animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(avatar);
+            animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(avatar);
+        }
+
+        public static Dictionary<Material, Material> Persist(
+            CCSession.Result r,
+            Action<UnityEngine.Object> save,
+            HashSet<Material> animatedDepth = null,
+            HashSet<Material> animatedIndent = null)
         {
             var baked = new Dictionary<RenderTexture, Texture2D>();
             var map = new Dictionary<Material, Material>();
-            var all = r.materials.Select(kv => kv).Concat(r.perSlot.Select(p => new KeyValuePair<Material, Material>(null, p.material))).ToList();
-            foreach(var kv in all)
+            var entries = new List<(Material srcKey, Material mat, bool isGlobal)>();
+            foreach(var kv in r.materials) entries.Add((kv.Key, kv.Value, true));
+            foreach(var p in r.perSlot) entries.Add((p.original, p.material, false));
+            foreach(var entry in entries)
             {
-                Material m = kv.Value;
+                Material srcKey = entry.srcKey;
+                Material m = entry.mat;
                 if(m == null) continue;
                 if(m.isVariant) m.parent = null;
                 m.hideFlags = HideFlags.None;
@@ -43,16 +64,86 @@ namespace liltoon_MCR.ColorChanger
                 }
                 if(MacaronCore.IsMacaronMaterial(m))
                 {
-                    MacaronCore.SyncShaderKeywords(m);
+                    if(animatedDepth != null || animatedIndent != null)
+                    {
+                        bool allowDepth = srcKey != null && animatedDepth != null && animatedDepth.Contains(srcKey);
+                        bool allowIndent = srcKey != null && animatedIndent != null && animatedIndent.Contains(srcKey);
+                        MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent);
+                    }
+                    else
+                    {
+                        MacaronCore.SyncShaderKeywords(m);
+                    }
                     MacaronCore.SyncCapturePass(m);
                 }
                 save(m);
-                if(kv.Key != null) map[kv.Key] = m;
+                if(entry.isGlobal && srcKey != null) map[srcKey] = m;
             }
             r.materials.Clear();
             foreach(var t in r.textures) CCGpu.Release(t);
             r.textures.Clear();
             return map;
+        }
+
+        public static void RemapBuildClips(
+            GameObject avatar,
+            Dictionary<Material, Material> globalRemap,
+            List<SlotClipRemap> slotRemaps,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            if(avatar == null) return;
+            var slotLookup = new Dictionary<(Renderer, int, Material), Material>();
+            if(slotRemaps != null)
+            {
+                foreach(SlotClipRemap s in slotRemaps)
+                {
+                    if(s.renderer != null && s.slotIndex >= 0 && s.original != null && s.recolored != null && s.recolored != s.original)
+                        slotLookup[(s.renderer, s.slotIndex, s.original)] = s.recolored;
+                }
+            }
+            if(slotLookup.Count == 0 && (globalRemap == null || globalRemap.Count == 0)) return;
+
+            Transform root = avatar.transform;
+            var session = new MacaronBuildClipUtility.BuildClipSession(avatar, isTemporary, saveAsset);
+            foreach(AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(avatar))
+            {
+                if(rawClip == null) continue;
+                AnimationClip writableClip = null;
+                foreach(EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(binding.type)) continue;
+                    int slotIndex;
+                    if(!MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out slotIndex)) continue;
+
+                    Transform t = string.IsNullOrEmpty(binding.path) ? root : root.Find(binding.path);
+                    Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
+
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);
+                    bool changed = false;
+                    for(int i = 0; i < keys.Length; i++)
+                    {
+                        Material src = keys[i].value as Material;
+                        if(src == null) continue;
+                        Material replacement = null;
+                        if(!(r != null && slotLookup.TryGetValue((r, slotIndex, src), out replacement)))
+                        {
+                            if(globalRemap != null) globalRemap.TryGetValue(src, out replacement);
+                        }
+                        if(replacement != null && replacement != src)
+                        {
+                            keys[i].value = replacement;
+                            changed = true;
+                        }
+                    }
+                    if(changed)
+                    {
+                        if(writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
+                    }
+                }
+            }
+            session.CommitRebindings();
         }
 
         public static void Assign(IEnumerable<CCSlot> slots, Dictionary<Material, Material> map, List<CCSession.SlotMaterial> perSlot, bool undo)

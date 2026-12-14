@@ -2752,6 +2752,34 @@ namespace liltoon_MCR
                     if(ctrl != null) checkExternalAnimAsset(ctrl);
                 }
             }
+
+            string selfPrefabPath = null;
+            if(avatar != null)
+            {
+#if UNITY_2021_2_OR_NEWER
+                var stage = PrefabStageUtility.GetPrefabStage(avatar);
+                if(stage != null && !string.IsNullOrEmpty(stage.assetPath) && avatar.transform == stage.prefabContentsRoot.transform)
+                    selfPrefabPath = stage.assetPath;
+#endif
+                if(string.IsNullOrEmpty(selfPrefabPath) && PrefabUtility.GetNearestPrefabInstanceRoot(avatar) == avatar)
+                    selfPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(avatar);
+            }
+
+            var nestedSelfPrefabPaths = CollectNestedPrefabPaths(avatar, selfPrefabPath);
+            if(nestedSelfPrefabPaths.Count > 0)
+            {
+                foreach(Transform tr in UnityEngine.Object.FindObjectsOfType<Transform>(true))
+                {
+                    if(tr == null || EditorUtility.IsPersistent(tr)) continue;
+                    if(avatar != null && tr.IsChildOf(avatar.transform)) continue;
+                    GameObject go = tr.gameObject;
+                    if(!PrefabUtility.IsAnyPrefabInstanceRoot(go)) continue;
+                    string extPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
+                    if(string.IsNullOrEmpty(extPrefabPath) || !nestedSelfPrefabPaths.Contains(extPrefabPath)) continue;
+                    nestedSelfPrefabPaths.Remove(extPrefabPath);
+                    foreach(string dep in AssetDatabase.GetDependencies(extPrefabPath, true)) hit(dep);
+                }
+            }
             if(external.Count == candidates.Count) return external;
 
             int avatarId = avatar != null ? avatar.GetInstanceID() : 0;
@@ -2779,18 +2807,6 @@ namespace liltoon_MCR
                 }
             }
             if(diskQuery.Count == 0) return external;
-
-            string selfPrefabPath = null;
-            if(avatar != null)
-            {
-#if UNITY_2021_2_OR_NEWER
-                var stage = PrefabStageUtility.GetPrefabStage(avatar);
-                if(stage != null && !string.IsNullOrEmpty(stage.assetPath) && avatar.transform == stage.prefabContentsRoot.transform)
-                    selfPrefabPath = stage.assetPath;
-#endif
-                if(string.IsNullOrEmpty(selfPrefabPath) && PrefabUtility.GetNearestPrefabInstanceRoot(avatar) == avatar)
-                    selfPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(avatar);
-            }
 
             var openScenePaths = new HashSet<string>(StringComparer.Ordinal);
             for(int i = 0; i < SceneManager.sceneCount; i++)
@@ -2821,8 +2837,8 @@ namespace liltoon_MCR
             }
 
             HashSet<string> diskExternal = EditorSettings.serializationMode == SerializationMode.ForceText
-                ? FindDiskExternalReferencesFast(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets, variantOf)
-                : FindDiskExternalReferencesFallback(diskQuery, candidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets, variantOf);
+                ? FindDiskExternalReferencesFast(diskQuery, candidates, selfPrefabPath, nestedSelfPrefabPaths, openScenePaths, selfOwnedAnimAssets, variantOf)
+                : FindDiskExternalReferencesFallback(diskQuery, candidates, selfPrefabPath, nestedSelfPrefabPaths, openScenePaths, selfOwnedAnimAssets, variantOf);
 
             double expiresAt = EditorApplication.timeSinceStartup + OwnershipCacheTtlSeconds;
             s_ownershipCacheAvatarId = avatarId;
@@ -2834,6 +2850,21 @@ namespace liltoon_MCR
                 if(isExt) external.Add(cp);
             }
             return external;
+        }
+
+        private static HashSet<string> CollectNestedPrefabPaths(GameObject avatar, string selfPrefabPath)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            if(avatar == null) return result;
+            foreach(Transform tr in avatar.GetComponentsInChildren<Transform>(true))
+            {
+                if(tr == null) continue;
+                GameObject go = tr.gameObject;
+                if(!PrefabUtility.IsAnyPrefabInstanceRoot(go)) continue;
+                string p = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
+                if(!string.IsNullOrEmpty(p) && p != selfPrefabPath) result.Add(p);
+            }
+            return result;
         }
 
         private static bool IsControllerAssetPath(string path)
@@ -2851,6 +2882,7 @@ namespace liltoon_MCR
             HashSet<string> diskQuery,
             HashSet<string> allCandidates,
             string selfPrefabPath,
+            HashSet<string> nestedSelfPrefabPaths,
             HashSet<string> openScenePaths,
             HashSet<string> selfOwnedAnimAssets,
             Dictionary<string, List<string>> variantOf)
@@ -2925,6 +2957,22 @@ namespace liltoon_MCR
                     foreach(string dep in AssetDatabase.GetDependencies(selfPrefabPath, true))
                     {
                         if(diskQuery.Contains(dep)) addGuidMapping(selfPrefabGuid, dep);
+                    }
+                }
+            }
+
+            // Exclude nested child prefabs inside avatar from direct scan, but catch unloaded Prefabs / Scenes that mount them.
+            if(nestedSelfPrefabPaths != null)
+            {
+                foreach(string np in nestedSelfPrefabPaths)
+                {
+                    string npGuid = AssetDatabase.AssetPathToGUID(np);
+                    if(string.IsNullOrEmpty(npGuid) || npGuid.Length != 32) continue;
+                    foreach(string dep in AssetDatabase.GetDependencies(np, true))
+                    {
+                        List<string> dTargets = diskTargetsOf(dep);
+                        if(dTargets == null) continue;
+                        for(int t = 0; t < dTargets.Count; t++) addGuidMapping(npGuid, dTargets[t]);
                     }
                 }
             }
@@ -3038,6 +3086,7 @@ namespace liltoon_MCR
                     catch(Exception) { }
                 };
                 addSkipAssetPath(selfPrefabPath);
+                if(nestedSelfPrefabPaths != null) foreach(string np in nestedSelfPrefabPaths) addSkipAssetPath(np);
                 foreach(string sp in openScenePaths) addSkipAssetPath(sp);
                 foreach(string cp in allCandidates) addSkipAssetPath(cp);
                 foreach(string sa in selfOwnedAnimAssets) addSkipAssetPath(sa);
@@ -3163,13 +3212,14 @@ namespace liltoon_MCR
                 return foundExternal;
             }
 
-            return FindDiskExternalReferencesFallback(diskQuery, allCandidates, selfPrefabPath, openScenePaths, selfOwnedAnimAssets, variantOf);
+            return FindDiskExternalReferencesFallback(diskQuery, allCandidates, selfPrefabPath, nestedSelfPrefabPaths, openScenePaths, selfOwnedAnimAssets, variantOf);
         }
 
         private static HashSet<string> FindDiskExternalReferencesFallback(
             HashSet<string> diskQuery,
             HashSet<string> allCandidates,
             string selfPrefabPath,
+            HashSet<string> nestedSelfPrefabPaths,
             HashSet<string> openScenePaths,
             HashSet<string> selfOwnedAnimAssets,
             Dictionary<string, List<string>> variantOf)
@@ -3181,7 +3231,7 @@ namespace liltoon_MCR
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if(string.IsNullOrEmpty(path)) continue;
-                if(path == selfPrefabPath || openScenePaths.Contains(path)) continue;
+                if(path == selfPrefabPath || (nestedSelfPrefabPaths != null && nestedSelfPrefabPaths.Contains(path)) || openScenePaths.Contains(path)) continue;
                 foreach(string dep in AssetDatabase.GetDependencies(path, true)) AddDiskHit(dep, diskQuery, variantOf, external);
                 if(external.Count == diskQuery.Count) return external;
             }

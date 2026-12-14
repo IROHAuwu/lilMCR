@@ -212,18 +212,21 @@ namespace liltoon_MCR.Indent
         }
 
         // A material object key replaces the entire slot, including the build-only keyword/UV6 fixes.
-        // Handle final MA/AAO paths on generated clips only; a shared material on another renderer
-        // does not imply that the other renderer is also a Skin Press target.
+        // Handle final MA/AAO paths on avatar clips; persistent disk clips are cloned lazily before editing
+        // so source .anim/.controller assets are never mutated while shared materials on another renderer stay untouched.
         private static void SyncMaterialSwapKeys(
             BuildContext ctx, HashSet<Renderer> synced, HashSet<Renderer> baked,
             HashSet<Material> animatedIndent, HashSet<Material> animatedDepth)
         {
             if (synced.Count == 0 && baked.Count == 0) return;
             var copies = new Dictionary<(Material, bool, bool), Material>();
-            foreach (AnimationClip clip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
+            var session = new MacaronBuildClipUtility.BuildClipSession(
+                ctx.AvatarRootObject, o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
+            foreach (AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
             {
-                if (clip == null || !ctx.IsTemporaryAsset(clip)) continue;
-                foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                if (rawClip == null) continue;
+                AnimationClip writableClip = null;
+                foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
                 {
                     if (!typeof(Renderer).IsAssignableFrom(binding.type) ||
                         !binding.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
@@ -235,7 +238,7 @@ namespace liltoon_MCR.Indent
                     bool ready = baked.Contains(r);
                     if (!sync && !ready) continue;
 
-                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);
                     bool changed = false;
                     for (int i = 0; i < keys.Length; i++)
                     {
@@ -261,9 +264,14 @@ namespace liltoon_MCR.Indent
                         keys[i].value = copy;
                         changed = true;
                     }
-                    if (changed) AnimationUtility.SetObjectReferenceCurve(clip, binding, keys);
+                    if (changed)
+                    {
+                        if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
+                    }
                 }
             }
+            session.CommitRebindings();
         }
 
         private static List<Renderer> ResolveSurvivingRenderers(

@@ -24,10 +24,18 @@ namespace liltoon_MCR
             public int Before, After;
             public int NumberBits, BoolBits;                    // before
             public int CompressedNumbers, CompressedBools;      // parameters that take turns
+            public int CompressedNumberBits;
             public int Steps, AddedBits;
             public bool Over { get { return Before > Limit; } }
             public bool Compresses { get { return Steps > 0; } }
             public bool FromTools;                              // NDMF parameter info was read
+        }
+
+        private struct SyncedEntry
+        {
+            public VRCExpressionParameters.ValueType ValueType;
+            public int BitWidth;
+            public bool Signed;
         }
 
         //------------------------------------------------------------------------------------------
@@ -38,15 +46,21 @@ namespace liltoon_MCR
             var r = new Result { Limit = VRCExpressionParameters.MAX_PARAMETER_COST };
             if(avatar == null) return r;
 
-            // name -> type of every synced parameter (Expression Parameters first, then the tools).
-            var synced = new Dictionary<string, VRCExpressionParameters.ValueType>();
+            // name -> type & bitWidth of every synced parameter (Expression Parameters first, then the tools).
+            var synced = new Dictionary<string, SyncedEntry>(StringComparer.Ordinal);
             VRCAvatarDescriptor descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
             VRCExpressionParameters own = descriptor != null ? descriptor.expressionParameters : null;
             if(own != null && own.parameters != null)
             {
                 foreach(VRCExpressionParameters.Parameter p in own.parameters)
                 {
-                    if(p != null && !string.IsNullOrEmpty(p.name) && p.networkSynced) synced[p.name] = p.valueType;
+                    if(p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced) continue;
+                    synced[p.name] = new SyncedEntry
+                    {
+                        ValueType = p.valueType,
+                        BitWidth = MacaronParamCompressorPass.ParamBitCost(p),
+                        Signed = MacaronParamCompressorPass.IsSignedInt(p)
+                    };
                 }
             }
             r.FromTools = AddToolParameters(avatar, synced);
@@ -54,13 +68,14 @@ namespace liltoon_MCR
             var numbers = new List<VRCExpressionParameters.Parameter>();
             var bools = new List<VRCExpressionParameters.Parameter>();
             MacaronParamCompressorPass.Settings filter = MacaronParamCompressorPass.Settings.From(settings);
-            foreach(KeyValuePair<string, VRCExpressionParameters.ValueType> kv in synced)
+            foreach(KeyValuePair<string, SyncedEntry> kv in synced)
             {
-                if(kv.Value == VRCExpressionParameters.ValueType.Bool) r.BoolBits += 1;
-                else r.NumberBits += 8;
-                if(MacaronParamCompressorPass.IsExcluded(kv.Key, kv.Value, filter)) continue;
-                var p = new VRCExpressionParameters.Parameter { name = kv.Key, valueType = kv.Value, networkSynced = true };
-                if(kv.Value == VRCExpressionParameters.ValueType.Bool) bools.Add(p);
+                SyncedEntry entry = kv.Value;
+                if(entry.ValueType == VRCExpressionParameters.ValueType.Bool) r.BoolBits += entry.BitWidth;
+                else r.NumberBits += entry.BitWidth;
+                if(entry.Signed || MacaronParamCompressorPass.IsExcluded(kv.Key, entry.ValueType, filter)) continue;
+                VRCExpressionParameters.Parameter p = MacaronParamCompressorPass.CreateEstimateParam(kv.Key, entry.ValueType, entry.BitWidth, entry.Signed);
+                if(entry.ValueType == VRCExpressionParameters.ValueType.Bool) bools.Add(p);
                 else numbers.Add(p);
             }
             r.Before = r.NumberBits + r.BoolBits;
@@ -72,6 +87,9 @@ namespace liltoon_MCR
             if(plan == null) return r;
             r.CompressedNumbers = plan.Numbers.Count;
             r.CompressedBools = plan.Bools.Count;
+            int compNumBits = 0;
+            for(int i = 0; i < plan.Numbers.Count; i++) compNumBits += MacaronParamCompressorPass.ParamBitCost(plan.Numbers[i]);
+            r.CompressedNumberBits = compNumBits;
             r.Steps = plan.StateCount;
             r.AddedBits = plan.Added;
             r.After = r.Before - plan.Saved;
@@ -84,7 +102,7 @@ namespace liltoon_MCR
         private static object infoForUI;
         private static MethodInfo infoForObject;
 
-        private static bool AddToolParameters(GameObject avatar, Dictionary<string, VRCExpressionParameters.ValueType> synced)
+        private static bool AddToolParameters(GameObject avatar, Dictionary<string, SyncedEntry> synced)
         {
             if(!infoLookedUp)
             {
@@ -147,7 +165,22 @@ namespace liltoon_MCR
                         case "Float": vt = VRCExpressionParameters.ValueType.Float; break;
                         default: continue;
                     }
-                    if(!synced.ContainsKey(name)) synced[name] = vt;
+                    if(!synced.ContainsKey(name))
+                    {
+                        int bitWidth = vt == VRCExpressionParameters.ValueType.Bool ? 1 : 8;
+                        if(vt != VRCExpressionParameters.ValueType.Bool)
+                        {
+                            object bwObj = Member(p, "NumericBitWidth");
+                            if(bwObj is int bw && bw > 0) bitWidth = Mathf.Clamp(bw, 1, 8);
+                        }
+                        bool signed = false;
+                        if(vt == VRCExpressionParameters.ValueType.Int)
+                        {
+                            object signObj = Member(p, "Signedness");
+                            if(signObj != null && signObj.ToString() == "Signed") signed = true;
+                        }
+                        synced[name] = new SyncedEntry { ValueType = vt, BitWidth = bitWidth, Signed = signed };
+                    }
                 }
                 return true;
             }
@@ -231,7 +264,7 @@ namespace liltoon_MCR
                 }
 
                 float scale = Mathf.Max(Mathf.Max(r.Before, r.After), r.Limit) * 1.08f;
-                int afterNumbers = r.NumberBits - 8 * r.CompressedNumbers;
+                int afterNumbers = r.NumberBits - r.CompressedNumberBits;
                 int afterBools = r.BoolBits - r.CompressedBools;
                 Bar(ML.T("壓縮前"), r.Before, r.Limit, scale, r.NumberBits, r.BoolBits, 0);
                 Bar(ML.T("壓縮後"), r.After, r.Limit, scale, afterNumbers, afterBools, r.Compresses ? r.AddedBits : 0);

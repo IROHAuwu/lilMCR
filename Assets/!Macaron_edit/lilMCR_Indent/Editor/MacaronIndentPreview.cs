@@ -1295,6 +1295,7 @@ namespace liltoon_MCR.Indent
             if (isNew)
             {
                 go = new GameObject(SceneTestHandName);
+                go.tag = "EditorOnly";
                 go.SetActive(false);
                 if (!EditorApplication.isPlaying)
                     Undo.RegisterCreatedObjectUndo(go, "Create lilMCR Test Hand");

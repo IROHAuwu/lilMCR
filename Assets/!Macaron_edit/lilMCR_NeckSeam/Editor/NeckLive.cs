@@ -74,6 +74,7 @@ namespace liltoon_MCR.NeckSeam
             AssemblyReloadEvents.beforeAssemblyReload += Restore;
             EditorApplication.quitting += Restore;
             EditorApplication.update += Watch;
+            EditorApplication.hierarchyChanged += () => { if (Active) RestoreStrays(true); };
         }
 
         internal static void Show(Dictionary<SkinnedMeshRenderer, (Material[] materials, Mesh mesh, Transform[] bones)> wanted)
@@ -102,6 +103,7 @@ namespace liltoon_MCR.NeckSeam
         {
             if (saved.Count == 0) return;
             if (!suspended) foreach (var s in saved) PutBack(s);
+            RestoreStrays(false);
             saved.Clear();
             shown = null;
             suspended = suspendedForTool = false;
@@ -168,6 +170,7 @@ namespace liltoon_MCR.NeckSeam
         static void Drop()
         {
             if (!suspended) foreach (var s in saved) PutBack(s);
+            RestoreStrays(false);
             saved.Clear();
             shown = null;
             suspended = suspendedForTool = false;
@@ -232,15 +235,10 @@ namespace liltoon_MCR.NeckSeam
             return s != null ? s.Materials : r.sharedMaterials;
         }
 
-        /// <summary>
-        /// Restores original materials, meshes, and trimmed clone bone arrays on a VRCSDK build clone
-        /// without altering the live scene preview.
-        /// </summary>
-        internal static int RestoreCloneForBuild(GameObject avatarRoot)
+        static void BuildPreviewRestoreMaps(out Dictionary<Material, Material> matMap, out Dictionary<Mesh, Saved> meshMap)
         {
-            if (avatarRoot == null || saved.Count == 0) return 0;
-            var matMap = new Dictionary<Material, Material>();
-            var meshMap = new Dictionary<Mesh, Saved>();
+            matMap = new Dictionary<Material, Material>();
+            meshMap = new Dictionary<Mesh, Saved>();
             foreach (var s in saved)
             {
                 if (s.ShownMaterials != null && s.Materials != null)
@@ -254,11 +252,16 @@ namespace liltoon_MCR.NeckSeam
                 if (s.ShownMesh != null && s.ShownMesh != s.Mesh)
                     meshMap[s.ShownMesh] = s;
             }
-            if (matMap.Count == 0 && meshMap.Count == 0) return 0;
+        }
 
+        static int RestoreRenderersFromMaps(IEnumerable<Renderer> renderers, HashSet<SkinnedMeshRenderer> skip,
+            Dictionary<Material, Material> matMap, Dictionary<Mesh, Saved> meshMap)
+        {
             int restored = 0;
-            foreach (var r in avatarRoot.GetComponentsInChildren<Renderer>(true))
+            foreach (var r in renderers)
             {
+                if (!r) continue;
+                if (skip != null && r is SkinnedMeshRenderer ownSmr && skip.Contains(ownSmr)) continue;
                 bool changed = false;
                 if (matMap.Count > 0)
                 {
@@ -291,6 +294,41 @@ namespace liltoon_MCR.NeckSeam
                 if (changed) restored++;
             }
             return restored;
+        }
+
+        static void RestoreStrays(bool outsideOnly)
+        {
+            if (saved.Count == 0) return;
+            BuildPreviewRestoreMaps(out var matMap, out var meshMap);
+            if (matMap.Count == 0 && meshMap.Count == 0) return;
+
+            HashSet<SkinnedMeshRenderer> own = null;
+            if (outsideOnly)
+            {
+                own = new HashSet<SkinnedMeshRenderer>();
+                foreach (var s in saved) if (s.Renderer) own.Add(s.Renderer);
+            }
+
+            for (int si = 0; si < UnityEngine.SceneManagement.SceneManager.sceneCount; si++)
+            {
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(si);
+                if (!scene.isLoaded) continue;
+                foreach (var root in scene.GetRootGameObjects())
+                    RestoreRenderersFromMaps(root.GetComponentsInChildren<Renderer>(true), own, matMap, meshMap);
+            }
+        }
+
+        /// <summary>
+        /// Restores original materials, meshes, and trimmed clone bone arrays on a VRCSDK build clone
+        /// without altering the live scene preview.
+        /// </summary>
+        internal static int RestoreCloneForBuild(GameObject avatarRoot)
+        {
+            if (avatarRoot == null || saved.Count == 0) return 0;
+            BuildPreviewRestoreMaps(out var matMap, out var meshMap);
+            if (matMap.Count == 0 && meshMap.Count == 0) return 0;
+
+            return RestoreRenderersFromMaps(avatarRoot.GetComponentsInChildren<Renderer>(true), null, matMap, meshMap);
         }
     }
 
