@@ -1,0 +1,10 @@
+{
+    "name": "PhotoCraftStudio.Editor",
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": false,
+    "references": [
+        "liltoon_MCR.Editor"
+    ]
+}

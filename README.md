@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v1.8.6-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v1.8.7-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-8ecae6?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-b8a1ff?style=for-the-badge)](https://creators.vrchat.com/avatars/)
 [![Unity](https://img.shields.io/badge/Unity-2022.3-555?style=for-the-badge&logo=unity)](https://unity.com/)
@@ -72,6 +72,7 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 | **Color Changer** | `Macaron/Color Changer` | One-click outfit, hair and eye recoloring with live preview and palettes. Non-destructive with NDMF, or baked export |
 | **Sheer Hair** | `Macaron/Sheer Hair` | Eyes and brows show through the bangs, plus a fake hair shadow on the face only (NDMF, non-destructive). UV selections can be saved by name and reapplied in one click |
 | **Neck Seam** | `Macaron/Neck Seam` | Blends color, normals, material and bone weights across the head-to-body neck seam |
+| **Photo Craft** 🆕 | Macaron → Photo Craft テクスチャ編集 | Paint and edit PSD or image layers, preview edits on the avatar, and save or bake lilToon main textures 1–3. Editor only. |
 
 ### 🧩 Add-ons
 
@@ -111,6 +112,8 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 
 Generated assets go to `Assets/lilMCR/` (`ConvertedMaterials`, `Generated`, `ColorChanger`, `NeckSeam`, `MeshEditor`). Older `Assets/liltoon_MCR_*` paths are still read and restored.
 
+**Photo Craft:** Choose a scene avatar, renderer and material in Photo Craft. Edits are previewed live; use **Save Separately** to make PNGs and a reopenable editing draft, or **Merge to Main 1** for supported materials. The layered PSD workflow targets 8-bit RGB PSD; Photoshop-only editable elements (such as text and smart objects) are not fully supported. Photo Craft provides Japanese and Traditional Chinese UI.
+
 ## 📁 Folder structure
 
 ```
@@ -123,6 +126,7 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MeshEditor/       Interactive UV & Scene View mesh editor (Delete / Detach / Flip / Mirror)
 ├─ lilMCR_ColorChanger/     Outfit / hair / eye recolor tool
 ├─ lilMCR_SheerHair/        Sheer bangs and fake hair shadow (NDMF)
+├─ lilMCR_PhotoCraft/       Photo Craft texture editor for PSD and main textures 1–3
 └─ lilMCR_NeckSeam/         Neck seam blending tool
 ```
 
@@ -135,6 +139,7 @@ Every tool UI is available in **English, 繁體中文, 日本語 and 한국어**
 - **lilToon** by lilxyzw. See [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt)
 - **UzumoreShader** by sigmal00 (MIT). The Uzumore feature follows its idea; the implementation in lilMCR is its own
 - **ND Parameter Compressor** by sakuraimikoto33 (MIT), itself based on Laura's Param Compressor (MIT)
+- **PhotoCraft** v0.24.6 by ArtCraft Team and contributors (MIT option), and Lucide / Feather icons. See [Photo Craft third-party notices](Assets/!Macaron_edit/lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt).
 
 Full third-party notices are in the `THIRD_PARTY_NOTICES.txt` of each folder.
 

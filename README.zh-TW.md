@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v1.8.6-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v1.8.7-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-8ecae6?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-b8a1ff?style=for-the-badge)](https://creators.vrchat.com/avatars/)
 [![Unity](https://img.shields.io/badge/Unity-2022.3-555?style=for-the-badge&logo=unity)](https://unity.com/)
@@ -72,6 +72,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 | **Color Changer** | `Macaron/Color Changer` | 衣裝、頭髮、眼睛一鍵換色，可即時預覽與收藏色票。支援 NDMF 非破壞性建置或烘焙匯出 |
 | **Sheer Hair** | `Macaron/Sheer Hair` | 讓眼睛、眉毛透過瀏海，並只在臉上產生瀏海假影（NDMF 非破壞性）。UV 選取範圍可命名保存並一鍵套用 |
 | **Neck Seam** | `Macaron/Neck Seam` | 沿頭身接縫自然銜接顏色、法線、材質與骨骼權重 |
+| **Photo Craft** 🆕 | Macaron → Photo Craft テクスチャ編集 | 編輯與繪製 PSD／圖層，即時預覽角色，並可分別儲存或合併烘焙 lilToon 主色 1～3。僅在 Unity 編輯器執行。 |
 
 ### 🧩 附加元件
 
@@ -111,6 +112,8 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 
 產生的資產會放在 `Assets/lilMCR/`（`ConvertedMaterials`、`Generated`、`ColorChanger`、`NeckSeam`、`MeshEditor`）。舊版 `Assets/liltoon_MCR_*` 路徑仍可讀取與還原。
 
+**Photo Craft：**選取場景角色、Renderer 和材質後即可即時預覽。使用「分別儲存」保留 PNG 及可重新編輯的草稿，或對支援的材質使用「合成至主色 1」。分層編輯以 8-bit RGB PSD 為主，Photoshop 文字、智慧型物件等專用可編輯元素並非完整支援。Photo Craft 提供繁中與日文。
+
 ## 📁 資料夾結構
 
 ```
@@ -123,6 +126,7 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MeshEditor/       互動式 UV／Scene 網格編輯器（刪除／獨立／反轉法線／左右鏡像）
 ├─ lilMCR_ColorChanger/     衣裝／頭髮／眼睛換色工具
 ├─ lilMCR_SheerHair/        透髮與瀏海假影（NDMF）
+├─ lilMCR_PhotoCraft/       PSD 與主色 1～3 貼圖編輯器
 └─ lilMCR_NeckSeam/         頭身接縫銜接工具
 ```
 
@@ -135,6 +139,7 @@ Assets/!Macaron_edit/
 - **lilToon** — lilxyzw。授權見 [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt)
 - **UzumoreShader** — sigmal00（MIT）。埋入功能參考其構想，實作為 lilMCR 自行撰寫
 - **ND Parameter Compressor** — sakuraimikoto33（MIT），其基礎為 Laura's Param Compressor（MIT）
+- **PhotoCraft** v0.24.6 由 ArtCraft Team 與貢獻者製作（採 MIT 授權），另包含 Lucide／Feather 圖示。詳見 [Photo Craft 第三方授權](Assets/!Macaron_edit/lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt)。
 
 完整的第三方聲明見各資料夾內的 `THIRD_PARTY_NOTICES.txt`。
 

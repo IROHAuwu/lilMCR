@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v1.8.6-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v1.8.7-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-8ecae6?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-b8a1ff?style=for-the-badge)](https://creators.vrchat.com/avatars/)
 [![Unity](https://img.shields.io/badge/Unity-2022.3-555?style=for-the-badge&logo=unity)](https://unity.com/)
@@ -72,6 +72,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 | **Color Changer** | `Macaron/Color Changer 色替え` | 衣装・髪・目をワンクリックで色替え。ライブプレビューとパレット保存つき。NDMF で非破壊、またはベイクして書き出し |
 | **Sheer Hair** | `Macaron/Sheer Hair 前髪の透け・疑似影` | 前髪越しに目と眉を透かし、顔にだけ落ちるフェイクシャドウを追加（NDMF・非破壊）。UV 選択範囲を名前付きで保存し、ワンクリックで再適用できます |
 | **Neck Seam** | `Macaron/Neck Seam 首のつなぎ目` | 頭と体の首のつなぎ目の色・法線・マテリアル・ボーンウェイトをなじませます |
+| **Photo Craft** 🆕 | Macaron → Photo Craft テクスチャ編集 | PSD・画像レイヤーを編集し、アバター上で即時プレビュー。lilToon のメインカラー 1～3 を個別保存または統合できます。Unity エディター専用。 |
 
 ### 🧩 アドオン
 
@@ -111,6 +112,8 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 
 生成されたアセットは `Assets/lilMCR/`（`ConvertedMaterials`・`Generated`・`ColorChanger`・`NeckSeam`・`MeshEditor`）に保存されます。旧バージョンの `Assets/liltoon_MCR_*` も引き続き読み込み・復元できます。
 
+**Photo Craft：**シーン内のアバター、Renderer、マテリアルを選んで編集します。プレビューは即時反映されます。「個別に保存」で PNG と編集データを残し、対応マテリアルでは「メイン1に統合」も選択できます。レイヤー編集は 8-bit RGB PSD が対象で、テキストやスマートオブジェクトなど Photoshop 固有の編集要素には完全対応していません。日本語・繁体字中国語対応。
+
 ## 📁 フォルダ構成
 
 ```
@@ -123,6 +126,7 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MeshEditor/       UV＆Scene ビュー対応メッシュ編集（削除・分離・法線反転・左右ミラー）
 ├─ lilMCR_ColorChanger/     衣装・髪・目の色替えツール
 ├─ lilMCR_SheerHair/        前髪の透け・疑似影（NDMF）
+├─ lilMCR_PhotoCraft/       PSD・メインカラー 1～3 のテクスチャ編集
 └─ lilMCR_NeckSeam/         首のつなぎ目なじませツール
 ```
 
@@ -135,6 +139,7 @@ Assets/!Macaron_edit/
 - **lilToon** — lilxyzw。ライセンスは [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt) を参照
 - **UzumoreShader** — sigmal00（MIT）。埋もれ機能はその考え方を参考にしており、実装は lilMCR 独自のものです
 - **ND Parameter Compressor** — sakuraimikoto33（MIT）。Laura's Param Compressor（MIT）がベースです
+- **PhotoCraft** v0.24.6（ArtCraft Team とコントリビューター、MIT を選択）、Lucide / Feather アイコン。詳細は [Photo Craft のサードパーティーライセンス](Assets/!Macaron_edit/lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt) を参照してください。
 
 サードパーティの表記は各フォルダの `THIRD_PARTY_NOTICES.txt` にあります。
 
