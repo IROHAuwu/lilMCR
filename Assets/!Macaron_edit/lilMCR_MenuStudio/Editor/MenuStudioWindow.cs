@@ -479,9 +479,9 @@ namespace lilMCR.MenuStudio
                 {
                     MSSlot s = k == 0 ? null : shown[k - 1];
                     float lift = 0f;
-                    if (k < hoverAnim.Length) lift += 0.10f * hoverAnim[k];
-                    if (s != null && s == selected) lift += 0.16f;
-                    Color over = new Color(1f, 1f, 1f, lift);
+                    if (k < hoverAnim.Length) lift += 0.08f * hoverAnim[k];
+                    if (s != null && s == selected) lift += 0.14f;
+                    Color over = new Color(0.6f, 1f, 1f, lift);     // a lighter teal, as VRChat highlights
                     if (dragging && s != null && s == dragSlot) over = new Color(0f, 0f, 0f, 0.45f);    // the hole left behind
                     if (dragging && k == sector && groupReady && k > 0) over = new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.55f);
                     if (!dragging && k == externalHover && k > 0 && DragAndDrop.objectReferences.Length > 0
