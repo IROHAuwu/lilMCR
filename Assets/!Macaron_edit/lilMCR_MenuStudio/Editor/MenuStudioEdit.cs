@@ -461,6 +461,49 @@ namespace lilMCR.MenuStudio
         }
 
         /// <summary>One shared parameter makes MA menu items mutually exclusive (one selected at a time).</summary>
+        public static string ParamOf(ModularAvatarMenuItem item)
+        {
+            return item != null && item.Control != null && item.Control.parameter != null ? (item.Control.parameter.name ?? "") : "";
+        }
+
+        /// <summary>
+        /// Puts other into item's exclusive group (join) or takes it out (leave). The group is a shared parameter; item gets
+        /// one on first use. Only one toggle of a group may be the default, so a joining default is cleared when the group
+        /// already has one.
+        /// </summary>
+        public static void SetExclusiveWith(ModularAvatarMenuItem item, ModularAvatarMenuItem other, bool join, GameObject avatarRoot)
+        {
+            if (item == null || other == null || item.Control == null || other.Control == null) return;
+            string group = ParamOf(item);
+            if (join)
+            {
+                if (string.IsNullOrEmpty(group))
+                {
+                    group = UniqueParameterUnder(avatarRoot != null ? avatarRoot.transform : item.transform.root, "MS/" + PlainName(item.gameObject.name) + "_Group");
+                    Undo.RecordObject(item, UndoName);
+                    item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = group };
+                    item.automaticValue = true;
+                    EditorUtility.SetDirty(item);
+                }
+                bool groupHasDefault = false;
+                var root = avatarRoot != null ? avatarRoot.transform : item.transform.root;
+                foreach (var it in root.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                    if (it != other && it.isDefault && ParamOf(it) == group) { groupHasDefault = true; break; }
+                Undo.RecordObject(other, UndoName);
+                other.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = group };
+                other.automaticValue = true;
+                if (groupHasDefault) other.isDefault = false;
+                EditorUtility.SetDirty(other);
+            }
+            else if (!string.IsNullOrEmpty(group) && ParamOf(other) == group)
+            {
+                Undo.RecordObject(other, UndoName);
+                other.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = "" };   // back to its own automatic parameter
+                other.automaticValue = true;
+                EditorUtility.SetDirty(other);
+            }
+        }
+
         public static void MakeExclusive(IList<ModularAvatarMenuItem> items, string parameter)
         {
             if (items == null || items.Count < 2 || string.IsNullOrEmpty(parameter)) return;

@@ -24,6 +24,11 @@ namespace lilMCR.MenuStudio
 
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "互斥…", new[] { "Exclusive…", "排他…", "상호 배타…" } },
+            { "勾選要和它互斥的開關：同時只會開一個。", new[] { "Tick the toggles it is exclusive with: only one is on at a time.", "排他にするスイッチにチェック：同時に1つだけオンになります。", "상호 배타로 할 토글을 체크: 동시에 하나만 켜집니다." } },
+            { "和「{0}」互斥（同時只會開一個）：", new[] { "Exclusive with \"{0}\" (only one on at a time):", "「{0}」と排他（同時に1つだけ）：", "\"{0}\"와 상호 배타 (동시에 하나만):" } },
+            { "這一頁沒有其他開關。", new[] { "No other toggles on this page.", "このページには他のスイッチがありません。", "이 페이지에는 다른 토글이 없습니다." } },
+            { "其他頁也在同一組：{0}", new[] { "Also in this group on other pages: {0}", "他のページにも同じグループ：{0}", "다른 페이지에도 같은 그룹: {0}" } },
             { "這些物件不在「{0}」裡面：{1}\n\n請先把它們放進模型（衣服可用 MA 的 Setup Outfit），再拖進來。", new[] { "These objects are not inside \"{0}\": {1}\n\nPut them into the avatar first (for outfits, MA Setup Outfit), then drop them here.", "これらのオブジェクトは「{0}」の中にありません：{1}\n\n先にアバターの中へ入れてから（衣装は MA の Setup Outfit）ドロップしてください。", "이 오브젝트들은 \"{0}\" 안에 없습니다: {1}\n\n먼저 아바타 안에 넣은 뒤(의상은 MA Setup Outfit) 여기에 놓으세요." } },
             { "確定", new[] { "OK", "OK", "확인" } },
             { "拖進來的物件裡有 {0} 個網格。", new[] { "The dropped objects hold {0} meshes.", "ドロップしたオブジェクトには {0} 個のメッシュがあります。", "놓은 오브젝트에 메시가 {0}개 있습니다." } },

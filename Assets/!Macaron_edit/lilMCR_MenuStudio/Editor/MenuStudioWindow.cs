@@ -69,8 +69,6 @@ namespace lilMCR.MenuStudio
 
         // exclusive group
         bool showExclusive;
-        readonly HashSet<ModularAvatarMenuItem> exclusivePick = new HashSet<ModularAvatarMenuItem>();
-        string exclusiveParam = "";
 
         static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
 
@@ -791,7 +789,7 @@ namespace lilMCR.MenuStudio
                     if (MSEdit.WrapSafe(s, page, idx) != null) MarkDirty();
                     GUIUtility.ExitGUI();
                 }
-                if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(MSText.T("多選一…"))) { showExclusive = !showExclusive; exclusivePick.Clear(); exclusivePick.Add(item); exclusiveParam = item.Control.parameter != null && !string.IsNullOrEmpty(item.Control.parameter.name) ? item.Control.parameter.name : "MS/" + MacaronCore.SafeFileName(item.name); }
+                if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(new GUIContent(MSText.T("互斥…"), MSText.T("勾選要和它互斥的開關：同時只會開一個。")))) showExclusive = !showExclusive;
                 if (GUILayout.Button(MSText.T("在 Inspector 編輯"))) { Selection.activeObject = item.gameObject; EditorGUIUtility.PingObject(item.gameObject); }
                 if (GUILayout.Button(MSText.T("刪除")))
                 {
@@ -800,7 +798,7 @@ namespace lilMCR.MenuStudio
                     GUIUtility.ExitGUI();
                 }
             }
-            if (showExclusive) DrawExclusive();
+            if (showExclusive && s.type == VRCExpressionsMenu.Control.ControlType.Toggle) DrawExclusive(item);
             DrawMoveTo(s);
         }
 
@@ -951,27 +949,42 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        void DrawExclusive()
+        /// <summary>Tick the toggles this one is exclusive with; each tick applies at once (Undo-able).</summary>
+        void DrawExclusive(ModularAvatarMenuItem item)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField(MSText.T("勾選要互斥的開關（同時只會開一個）："), EditorStyles.miniBoldLabel);
+                EditorGUILayout.LabelField(MSText.F("和「{0}」互斥（同時只會開一個）：", MSEdit.PlainName(item.gameObject.name)), EditorStyles.miniBoldLabel);
+                string group = MSEdit.ParamOf(item);
+                int listed = 0;
                 foreach (var s in page.slots)
                 {
-                    if (!s.Editable || s.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
-                    bool on = exclusivePick.Contains(s.item);
+                    if (s.item == null || s.item == item || !s.Editable || s.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
+                    listed++;
+                    bool on = !string.IsNullOrEmpty(group) && MSEdit.ParamOf(s.item) == group;
                     bool next = EditorGUILayout.ToggleLeft(MSEdit.PlainName(s.name), on);
-                    if (next && !on) exclusivePick.Add(s.item);
-                    if (!next && on) exclusivePick.Remove(s.item);
-                }
-                exclusiveParam = EditorGUILayout.TextField(MSText.T("共用參數名稱"), exclusiveParam);
-                using (new EditorGUI.DisabledScope(exclusivePick.Count < 2 || string.IsNullOrEmpty(exclusiveParam)))
-                    if (GUILayout.Button(MSText.T("套用多選一")))
+                    if (next != on)
                     {
-                        MSEdit.MakeExclusive(new List<ModularAvatarMenuItem>(exclusivePick), exclusiveParam);
-                        showExclusive = false;
+                        MSEdit.SetExclusiveWith(item, s.item, next, avatar != null ? avatar.gameObject : null);
                         MarkDirty();
+                        GUIUtility.ExitGUI();
                     }
+                }
+                if (listed == 0) EditorGUILayout.LabelField(MSText.T("這一頁沒有其他開關。"), EditorStyles.miniLabel);
+                // Same group on other pages (shown, so a group is never half hidden).
+                if (!string.IsNullOrEmpty(group) && avatar != null)
+                {
+                    var elsewhere = new List<string>();
+                    foreach (var it in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                    {
+                        if (it == item || MSEdit.ParamOf(it) != group) continue;
+                        bool onPage = false;
+                        foreach (var s in page.slots) if (s.item == it) { onPage = true; break; }
+                        if (!onPage) elsewhere.Add(MSEdit.PlainName(it.gameObject.name));
+                    }
+                    if (elsewhere.Count > 0)
+                        EditorGUILayout.LabelField(MSText.F("其他頁也在同一組：{0}", string.Join("、", elsewhere.ToArray())), EditorStyles.wordWrappedMiniLabel);
+                }
             }
         }
 
