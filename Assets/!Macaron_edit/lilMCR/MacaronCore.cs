@@ -286,10 +286,10 @@ namespace liltoon_MCR
             MacaronSection occ = new MacaronSection { Id = "occ", Title = "遮蔽（環境光遮蔽）", EnableProp = "_MCR_OccEnable" };
             occ.Props.Add(Popup("_MCR_OccMethod", "方式", new[] { "SSAO（輕量）", "柔和 SSAO（輕量）", "光線步進 Ray March（高負擔）", "GTAO（高負擔）" }, new[] { 0f, 3f, 1f, 2f },
                 "Ray March 效能負擔比 SSAO 高。GTAO 依遮蔽物的角度計算被遮住的比例，陰影柔和且遠近一致。"));
-            // "Standard (no 2x2)" only differs from Standard in Ray March (2x2 quad share); SSAO / GTAO do not offer it.
+            // The Ray March 2x2 share is gone: "Standard (no 2x2)" (4) is the same as Standard and is shown as Standard.
             occ.Props.Add(HideOptions(Popup("_MCR_OccQuality", "品質", new[] { "輕量", "標準", "標準（無 2×2）", "精細", "最高" }, new[] { 0f, 1f, 4f, 2f, 3f },
-                "Ray March（DX11）：標準 = 相鄰 2×2 像素各打約一半光線再合併，輕量 = 各約 1/4；輪廓、深度落差、折角處自動完整採樣。標準（無 2×2）= 標準的採樣數但每個像素自己完整計算，不會因合併而模糊。精細、最高不分攤。"),
-                (g, v) => Mathf.Approximately(v, OccQualityNo2x2) && !IsRay(g), v => OccQualityStandard));
+                "越高越細緻、負擔越大。每個像素都自己完整計算。"),
+                (g, v) => Mathf.Approximately(v, OccQualityNo2x2), v => OccQualityStandard));
             occ.Props.Add(When(Adv(P("_MCR_OccScreenLOD", "依畫面大小調整品質", MacaronPropKind.Toggle, "減少看不出差別的採樣：Ray March 範圍在畫面上很小時減少採樣、近看時限制範圍在畫面上的大小。關閉可保留原本的品質與範圍。")), g => !IsSSAO(g)));
             occ.Props.Add(P("_MCR_OccAmount", "濃度", MacaronPropKind.Slider));
             occ.Props.Add(P("_MCR_OccContrast", "對比", MacaronPropKind.Slider, "-1 = 淡的遮蔽也明顯、0 = 不變、1 = 淡的更淡、濃的更濃。"));
