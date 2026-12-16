@@ -1282,10 +1282,13 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label(MSText.T("樣式"), GUILayout.Width(EditorGUIUtility.labelWidth - 4));
-                if (GUILayout.Button("<b>B</b>", new GUIStyle(EditorStyles.miniButtonLeft) { richText = true }, GUILayout.Width(26))) Wrap(item, "<b>", "</b>");
-                if (GUILayout.Button("<i>I</i>", new GUIStyle(EditorStyles.miniButtonMid) { richText = true }, GUILayout.Width(26))) Wrap(item, "<i>", "</i>");
-                if (GUILayout.Button(MSText.T("上色"), EditorStyles.miniButtonMid, GUILayout.Width(40))) Wrap(item, "<color=#" + ColorUtility.ToHtmlStringRGB(iconTint) + ">", "</color>");
-                if (GUILayout.Button(MSText.T("螢光"), EditorStyles.miniButtonMid, GUILayout.Width(40))) Wrap(item, "<mark=#" + ColorUtility.ToHtmlStringRGB(iconTint) + "60>", "</mark>");
+                // bold / italic switch on and off; color / highlight replace the previous one (never stacked)
+                string cur = Label(item);
+                bool bold = HasTag(cur, "b"), italic = HasTag(cur, "i");
+                if (GUILayout.Toggle(bold, "<b>B</b>", new GUIStyle(EditorStyles.miniButtonLeft) { richText = true }, GUILayout.Width(26)) != bold) SetTag(item, "b", bold ? null : "<b>");
+                if (GUILayout.Toggle(italic, "<i>I</i>", new GUIStyle(EditorStyles.miniButtonMid) { richText = true }, GUILayout.Width(26)) != italic) SetTag(item, "i", italic ? null : "<i>");
+                if (GUILayout.Button(MSText.T("上色"), EditorStyles.miniButtonMid, GUILayout.Width(40))) SetTag(item, "color", "<color=#" + ColorUtility.ToHtmlStringRGB(iconTint) + ">");
+                if (GUILayout.Button(MSText.T("螢光"), EditorStyles.miniButtonMid, GUILayout.Width(40))) SetTag(item, "mark", "<mark=#" + ColorUtility.ToHtmlStringRGB(iconTint) + "60>");
                 if (GUILayout.Button(MSText.T("清除"), EditorStyles.miniButtonRight, GUILayout.Width(40))) { MSEdit.Rename(item, MSEdit.PlainName(Label(item))); renameFor = null; MarkDirty(); }
                 iconTint = EditorGUILayout.ColorField(GUIContent.none, iconTint, false, false, false, GUILayout.Width(40));
             }
@@ -1296,9 +1299,17 @@ namespace lilMCR.MenuStudio
             return string.IsNullOrEmpty(item.label) ? item.name : item.label;
         }
 
-        void Wrap(ModularAvatarMenuItem item, string open, string close)
+        static bool HasTag(string label, string tag)
         {
-            MSEdit.Rename(item, open + Label(item) + close);
+            return System.Text.RegularExpressions.Regex.IsMatch(label ?? "", "<" + tag + "(=[^>]*)?>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>Takes every open / close of this tag out of the name, then wraps the whole name in the new one (null = just remove).</summary>
+        void SetTag(ModularAvatarMenuItem item, string tag, string open)
+        {
+            string label = System.Text.RegularExpressions.Regex.Replace(Label(item), "</?" + tag + "(=[^>]*)?>", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (open != null) label = open + label + "</" + tag + ">";
+            MSEdit.Rename(item, label);
             renameFor = null;
             MarkDirty();
         }
