@@ -1,0 +1,480 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using liltoon_MCR;
+using nadena.dev.modular_avatar.core;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+using Object = UnityEngine.Object;
+
+[assembly: InternalsVisibleTo("lilMCR.MenuStudio.NDMF")]
+
+namespace lilMCR.MenuStudio
+{
+    /// <summary>What a new control is.</summary>
+    internal enum MSNewKind { SubMenu, Toggle, Spacer, Radial, Puppet, Cycle, Snapshot }
+
+    /// <summary>
+    /// Every change Menu Studio makes to the avatar: all of them are ordinary MA objects and components, recorded with
+    /// Undo. Nothing is written into menu assets or accessory prefabs.
+    /// </summary>
+    internal static class MSEdit
+    {
+        const string UndoName = "lilMCR Menu Studio";
+        public const string AssetFolder = "Assets/lilMCR/MenuStudio";
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // The avatar's own menu as MA objects.
+
+        /// <summary>An MA "Extract menu" object (installer + menu group directly under the avatar) not yet adopted.</summary>
+        public static GameObject FindAdoptable(VRCAvatarDescriptor avatar)
+        {
+            if (avatar == null) return null;
+            foreach (Transform t in avatar.transform)
+            {
+                var inst = t.GetComponent<ModularAvatarMenuInstaller>();
+                if (inst == null || inst.installTargetMenu != null || inst.menuToAppend != null) continue;
+                if (t.GetComponent<ModularAvatarMenuGroup>() == null) continue;
+                if (t.GetComponent<MacaronMenuStudioRoot>() != null) continue;
+                return t.gameObject;
+            }
+            return null;
+        }
+
+        public static void Adopt(GameObject menuRoot)
+        {
+            if (menuRoot == null || menuRoot.GetComponent<MacaronMenuStudioRoot>() != null) return;
+            Undo.AddComponent<MacaronMenuStudioRoot>(menuRoot);
+        }
+
+        /// <summary>
+        /// Moves the avatar's own menu asset into MA objects (like MA's "Extract menu"): an "Avatar Menu" object with an
+        /// installer, a menu group and one menu item per control; the descriptor then points at an empty placeholder
+        /// menu. Submenus stay as assets until converted. The original menu asset is not changed.
+        /// </summary>
+        public static GameObject ExtractOwnMenu(VRCAvatarDescriptor avatar)
+        {
+            if (avatar == null) return null;
+            var existing = MSModel.FindAvatarMenuRoot(avatar);
+            if (existing != null) return existing;
+            var adopt = FindAdoptable(avatar);
+            if (adopt != null && (avatar.expressionsMenu == null || avatar.expressionsMenu.controls == null || avatar.expressionsMenu.controls.Count == 0))
+            {
+                Adopt(adopt);
+                return adopt;
+            }
+
+            var root = new GameObject("Avatar Menu");
+            Undo.RegisterCreatedObjectUndo(root, UndoName);
+            Undo.SetTransformParent(root.transform, avatar.transform, UndoName);
+            root.transform.localPosition = Vector3.zero;
+            root.transform.localRotation = Quaternion.identity;
+            root.transform.localScale = Vector3.one;
+            Undo.AddComponent<ModularAvatarMenuInstaller>(root);
+            Undo.AddComponent<ModularAvatarMenuGroup>(root);
+            Undo.AddComponent<MacaronMenuStudioRoot>(root);
+
+            var menu = avatar.expressionsMenu;
+            if (menu != null && menu.controls != null && menu.controls.Count > 0)
+            {
+                foreach (var c in menu.controls) CreateItemFromControl(root.transform, c);
+                Undo.RecordObject(avatar, UndoName);
+                avatar.expressionsMenu = PlaceholderMenu(avatar);
+                EditorUtility.SetDirty(avatar);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(avatar);
+            }
+            return root;
+        }
+
+        static VRCExpressionsMenu PlaceholderMenu(VRCAvatarDescriptor avatar)
+        {
+            MacaronCore.EnsureFolder(AssetFolder);
+            string path = AssetFolder + "/" + MacaronCore.SafeFileName(avatar.name) + "_EmptyMenu.asset";
+            var existing = AssetDatabase.LoadAssetAtPath<VRCExpressionsMenu>(path);
+            if (existing != null && (existing.controls == null || existing.controls.Count == 0)) return existing;
+            path = AssetDatabase.GenerateUniqueAssetPath(path);
+            var asset = ScriptableObject.CreateInstance<VRCExpressionsMenu>();
+            AssetDatabase.CreateAsset(asset, path);
+            AssetDatabase.SaveAssets();
+            return asset;
+        }
+
+        static ModularAvatarMenuItem CreateItemFromControl(Transform parent, VRCExpressionsMenu.Control c)
+        {
+            var go = new GameObject(string.IsNullOrEmpty(c.name) ? " " : PlainName(c.name));
+            Undo.RegisterCreatedObjectUndo(go, UndoName);
+            Undo.SetTransformParent(go.transform, parent, UndoName);
+            ResetLocal(go.transform);
+            var item = Undo.AddComponent<ModularAvatarMenuItem>(go);
+            item.Control = CloneControl(c);
+            item.label = c.name != PlainName(c.name) ? c.name : "";
+            item.isSynced = true;
+            item.isSaved = true;
+            item.automaticValue = false;   // keep the asset's exact parameter values
+            item.MenuSource = c.type == VRCExpressionsMenu.Control.ControlType.SubMenu ? SubmenuSource.MenuAsset : SubmenuSource.Children;
+            EditorUtility.SetDirty(item);
+            return item;
+        }
+
+        static VRCExpressionsMenu.Control CloneControl(VRCExpressionsMenu.Control c)
+        {
+            var type = (int)c.type != 0 ? c.type : VRCExpressionsMenu.Control.ControlType.Button;
+            var subs = c.subParameters ?? new VRCExpressionsMenu.Control.Parameter[0];
+            var labels = c.labels ?? new VRCExpressionsMenu.Control.Label[0];
+            return new VRCExpressionsMenu.Control
+            {
+                type = type,
+                name = c.name,
+                icon = c.icon,
+                parameter = new VRCExpressionsMenu.Control.Parameter { name = c.parameter != null ? c.parameter.name : "" },
+                subMenu = c.subMenu,
+                subParameters = subs.Select(p => new VRCExpressionsMenu.Control.Parameter { name = p != null ? p.name : "" }).ToArray(),
+                labels = labels.ToArray(),
+                style = c.style,
+                value = c.value,
+            };
+        }
+
+        /// <summary>A submenu that comes from an asset becomes MA objects (one menu item per control).</summary>
+        public static bool ConvertSubmenuToObjects(ModularAvatarMenuItem item)
+        {
+            if (item == null || item.Control == null || item.MenuSource != SubmenuSource.MenuAsset) return false;
+            if (!MSModel.CanRestructure(item.transform, true)) return false;
+            var menu = item.Control.subMenu;
+            Undo.RecordObject(item, UndoName);
+            if (menu != null && menu.controls != null)
+                foreach (var c in menu.controls) CreateItemFromControl(item.transform, c);
+            item.MenuSource = SubmenuSource.Children;
+            item.Control.subMenu = null;
+            EditorUtility.SetDirty(item);
+            return true;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Moving.
+
+        /// <summary>Where a slot at this position of the page lives in the hierarchy (parent, sibling index).</summary>
+        static bool InsertPoint(MSPage page, int index, out Transform parent, out int sibling)
+        {
+            parent = page != null && page.childRoot != null ? page.childRoot.transform : null;
+            sibling = parent != null ? parent.childCount : 0;
+            if (parent == null) return false;
+            // The first slot at or after the index that lives directly under this page's object gives the position.
+            for (int i = Mathf.Max(0, index); i < page.slots.Count; i++)
+            {
+                var h = page.slots[i].MoveHandle;
+                if (h == null) h = page.slots[i].item != null ? page.slots[i].item.transform : null;
+                if (h != null && h.parent == parent) { sibling = h.GetSiblingIndex(); return true; }
+            }
+            return true;
+        }
+
+        /// <summary>Can the slot be moved (or, for an accessory, be placed with an Install Target)?</summary>
+        public static bool CanMove(MSSlot slot)
+        {
+            if (slot == null || slot.kind == MSSlotKind.More) return false;
+            if (slot.MoveHandle != null && MSModel.CanRestructure(slot.MoveHandle)) return true;
+            return slot.installer != null && !MSModel.IsAvatarMenuInstaller(slot.installer);
+        }
+
+        /// <summary>
+        /// Moves a slot to a position of a page. Own menu items move as objects. An accessory's controls move together:
+        /// its installer gets an MA Menu Install Target at that position (the accessory prefab is not touched).
+        /// </summary>
+        public static bool Move(MSSlot slot, MSPage page, int index)
+        {
+            if (!CanMove(slot) || page == null || !page.Editable) return false;
+            Transform parent;
+            int sibling;
+            if (!InsertPoint(page, index, out parent, out sibling)) return false;
+
+            Transform handle = slot.MoveHandle;
+            if (handle == null || !MSModel.CanRestructure(handle))
+            {
+                // Accessory without a movable object of its own: create the install target here.
+                var go = new GameObject(PlainName(slot.installer.gameObject.name));
+                Undo.RegisterCreatedObjectUndo(go, UndoName);
+                Undo.SetTransformParent(go.transform, parent, UndoName);
+                ResetLocal(go.transform);
+                var target = Undo.AddComponent(go, MSModel.InstallTargetType);
+                if (target == null) { Undo.DestroyObjectImmediate(go); return false; }
+                MSModel.SetInstallerOfTarget(target, slot.installer);
+                handle = go.transform;
+            }
+            if (handle == parent || parent.IsChildOf(handle)) return false;   // into itself
+            if (handle.parent == parent && handle.GetSiblingIndex() < sibling) sibling--;
+            Undo.RegisterFullObjectHierarchyUndo(parent.gameObject, UndoName);
+            if (handle.parent != parent) Undo.SetTransformParent(handle, parent, UndoName);
+            handle.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
+            Touch(handle);
+            return true;
+        }
+
+        /// <summary>Puts two slots into a new folder at the position of the second one.</summary>
+        public static ModularAvatarMenuItem Group(MSSlot dragged, MSSlot target, MSPage page, int targetIndex, string folderName)
+        {
+            if (!CanMove(dragged) || !CanMove(target) || !page.Editable) return null;
+            var folder = CreateItem(page, targetIndex, MSNewKind.SubMenu, folderName);
+            if (folder == null) return null;
+            var sub = new MSPage { childRoot = folder.gameObject };
+            Move(target, sub, int.MaxValue);
+            Move(dragged, sub, int.MaxValue);
+            return folder;
+        }
+
+        /// <summary>Submenu onto submenu: every control of the dragged one joins the target, and the dragged folder goes.</summary>
+        public static bool MergeSubmenus(MSSlot dragged, MSSlot target)
+        {
+            if (dragged == null || target == null || dragged.submenu == null || target.submenu == null) return false;
+            if (!dragged.Editable || dragged.submenu.childRoot == null || !target.submenu.Editable) return false;
+            var from = dragged.submenu.childRoot.transform;
+            var to = target.submenu.childRoot.transform;
+            if (from == to || to.IsChildOf(from)) return false;
+            Undo.RegisterFullObjectHierarchyUndo(to.gameObject, UndoName);
+            var children = new List<Transform>();
+            foreach (Transform c in from) children.Add(c);
+            foreach (var c in children)
+            {
+                if (!MSModel.CanRestructure(c)) continue;
+                Undo.SetTransformParent(c, to, UndoName);
+                c.SetAsLastSibling();
+            }
+            if (from.childCount == 0 && from == dragged.item.transform) Undo.DestroyObjectImmediate(dragged.item.gameObject);
+            return true;
+        }
+
+        /// <summary>Submenu onto submenu: the dragged one goes inside the target as one control.</summary>
+        public static bool Nest(MSSlot dragged, MSSlot target)
+        {
+            if (dragged == null || target == null || target.submenu == null) return false;
+            return Move(dragged, target.submenu, int.MaxValue);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Creating.
+
+        /// <summary>Creates a new MA Menu Item of this kind at a position of an object-based page.</summary>
+        public static ModularAvatarMenuItem CreateItem(MSPage page, int index, MSNewKind kind, string name)
+        {
+            if (page == null || !page.Editable) return null;
+            Transform parent;
+            int sibling;
+            if (!InsertPoint(page, index, out parent, out sibling)) return null;
+            var go = new GameObject(string.IsNullOrEmpty(name) ? " " : name);
+            Undo.RegisterCreatedObjectUndo(go, UndoName);
+            Undo.SetTransformParent(go.transform, parent, UndoName);
+            ResetLocal(go.transform);
+            go.transform.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
+            var item = Undo.AddComponent<ModularAvatarMenuItem>(go);
+            item.Control = new VRCExpressionsMenu.Control
+            {
+                name = "",
+                parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
+                subParameters = new VRCExpressionsMenu.Control.Parameter[0],
+                labels = new VRCExpressionsMenu.Control.Label[0],
+                value = 1,
+            };
+            item.isSynced = true;
+            item.isSaved = true;
+            item.isDefault = false;
+            item.automaticValue = true;
+            item.MenuSource = SubmenuSource.Children;
+            string baseName = MacaronCore.SafeFileName(name);
+            if (string.IsNullOrEmpty(baseName)) baseName = "Item";
+            string param = UniqueParameter(page, "MS/" + baseName);
+            switch (kind)
+            {
+                case MSNewKind.SubMenu:
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.SubMenu;
+                    break;
+                case MSNewKind.Toggle:
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.Toggle;   // empty parameter: MA picks one
+                    break;
+                case MSNewKind.Spacer:
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.Button;
+                    go.name = " ";
+                    break;
+                case MSNewKind.Radial:
+                {
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.RadialPuppet;
+                    item.Control.subParameters = new[] { new VRCExpressionsMenu.Control.Parameter { name = param } };
+                    var radial = Undo.AddComponent<MacaronMenuRadial>(go);
+                    radial.parameter = param;
+                    break;
+                }
+                case MSNewKind.Puppet:
+                {
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.TwoAxisPuppet;
+                    item.Control.subParameters = new[]
+                    {
+                        new VRCExpressionsMenu.Control.Parameter { name = param + "_X" },
+                        new VRCExpressionsMenu.Control.Parameter { name = param + "_Y" },
+                    };
+                    item.Control.labels = new[]
+                    {
+                        new VRCExpressionsMenu.Control.Label { name = "Up" }, new VRCExpressionsMenu.Control.Label { name = "Right" },
+                        new VRCExpressionsMenu.Control.Label { name = "Down" }, new VRCExpressionsMenu.Control.Label { name = "Left" },
+                    };
+                    var puppet = Undo.AddComponent<MacaronMenuPuppet>(go);
+                    puppet.parameterX = param + "_X";
+                    puppet.parameterY = param + "_Y";
+                    break;
+                }
+                case MSNewKind.Cycle:
+                {
+                    var cycle = Undo.AddComponent<MacaronMenuCycle>(go);
+                    cycle.parameter = param;
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.Button;
+                    item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = cycle.PressParameter };
+                    item.isSynced = false;
+                    item.isSaved = false;
+                    item.automaticValue = false;
+                    break;
+                }
+                case MSNewKind.Snapshot:
+                {
+                    var snap = Undo.AddComponent<MacaronMenuSnapshot>(go);
+                    snap.pressParameter = param + "_Press";
+                    item.Control.type = VRCExpressionsMenu.Control.ControlType.Button;
+                    item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = snap.pressParameter };
+                    item.isSynced = false;
+                    item.isSaved = false;
+                    item.automaticValue = false;
+                    break;
+                }
+            }
+            EditorUtility.SetDirty(item);
+            return item;
+        }
+
+        static string UniqueParameter(MSPage page, string baseName)
+        {
+            var used = new HashSet<string>();
+            var root = page != null && page.childRoot != null ? page.childRoot.transform.root : null;
+            if (root != null)
+                foreach (var it in root.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                {
+                    if (it.Control == null) continue;
+                    if (it.Control.parameter != null && !string.IsNullOrEmpty(it.Control.parameter.name)) used.Add(it.Control.parameter.name);
+                    if (it.Control.subParameters != null) foreach (var p in it.Control.subParameters) if (p != null && !string.IsNullOrEmpty(p.name)) used.Add(p.name);
+                }
+            string name = baseName;
+            for (int i = 2; used.Contains(name) || used.Contains(name + "_X"); i++) name = baseName + i;
+            return name;
+        }
+
+        /// <summary>A toggle that switches these objects (each to the opposite of how it is now).</summary>
+        public static ModularAvatarMenuItem CreateToggleFor(MSPage page, int index, IList<GameObject> objects)
+        {
+            if (objects == null || objects.Count == 0) return null;
+            var item = CreateItem(page, index, MSNewKind.Toggle, PlainName(objects[0].name));
+            if (item == null) return null;
+            var toggle = Undo.AddComponent<ModularAvatarObjectToggle>(item.gameObject);
+            var list = new List<ToggledObject>();
+            foreach (var o in objects)
+                if (o != null) list.Add(new ToggledObject { Object = new AvatarObjectReference(o), Active = !o.activeSelf });
+            toggle.Objects = list;
+            EditorUtility.SetDirty(toggle);
+            return item;
+        }
+
+        /// <summary>Wraps a control in a "confirm" folder so one stray press cannot trigger it.</summary>
+        public static ModularAvatarMenuItem WrapSafe(MSSlot slot, MSPage page, int index)
+        {
+            if (slot == null || !CanMove(slot) || !page.Editable) return null;
+            var folder = CreateItem(page, index, MSNewKind.SubMenu, "⚠ " + PlainName(slot.name));
+            if (folder == null) return null;
+            Move(slot, new MSPage { childRoot = folder.gameObject }, int.MaxValue);
+            return folder;
+        }
+
+        /// <summary>One shared parameter makes MA menu items mutually exclusive (one selected at a time).</summary>
+        public static void MakeExclusive(IList<ModularAvatarMenuItem> items, string parameter)
+        {
+            if (items == null || items.Count < 2 || string.IsNullOrEmpty(parameter)) return;
+            foreach (var it in items)
+            {
+                if (it == null || it.Control == null) continue;
+                Undo.RecordObject(it, UndoName);
+                it.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = parameter };
+                it.automaticValue = true;
+                EditorUtility.SetDirty(it);
+            }
+        }
+
+        public static void Delete(MSSlot slot)
+        {
+            if (slot == null) return;
+            if (slot.installTarget != null && MSModel.CanRestructure(slot.installTarget.transform))
+            {
+                Undo.DestroyObjectImmediate(slot.installTarget.gameObject);   // the accessory goes back to its own place
+                return;
+            }
+            if (slot.Editable) Undo.DestroyObjectImmediate(slot.item.gameObject);
+        }
+
+        public static void Rename(ModularAvatarMenuItem item, string label)
+        {
+            if (item == null) return;
+            Undo.RecordObject(item, UndoName);
+            string plain = PlainName(label);
+            if (label == plain)
+            {
+                item.label = "";
+                Undo.RecordObject(item.gameObject, UndoName);
+                item.gameObject.name = string.IsNullOrEmpty(plain) ? " " : plain;
+            }
+            else
+            {
+                item.label = label;    // rich text stays in the label; the object keeps a readable name
+                if (!string.IsNullOrEmpty(plain))
+                {
+                    Undo.RecordObject(item.gameObject, UndoName);
+                    item.gameObject.name = plain;
+                }
+            }
+            EditorUtility.SetDirty(item);
+        }
+
+        public static void SetIcon(ModularAvatarMenuItem item, Texture2D icon)
+        {
+            if (item == null || item.Control == null) return;
+            Undo.RecordObject(item, UndoName);
+            item.Control.icon = icon;
+            EditorUtility.SetDirty(item);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+
+        /// <summary>The control's name without rich text tags.</summary>
+        public static string PlainName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new System.Text.StringBuilder(s.Length);
+            bool tag = false;
+            foreach (char ch in s)
+            {
+                if (ch == '<') { tag = true; continue; }
+                if (ch == '>' && tag) { tag = false; continue; }
+                if (!tag && ch != '\n' && ch != '\r') sb.Append(ch);
+            }
+            return sb.ToString().Trim();
+        }
+
+        static void ResetLocal(Transform t)
+        {
+            t.localPosition = Vector3.zero;
+            t.localRotation = Quaternion.identity;
+            t.localScale = Vector3.one;
+        }
+
+        static void Touch(Transform t)
+        {
+            EditorUtility.SetDirty(t.gameObject);
+            if (PrefabUtility.IsPartOfPrefabInstance(t)) PrefabUtility.RecordPrefabInstancePropertyModifications(t);
+        }
+    }
+}

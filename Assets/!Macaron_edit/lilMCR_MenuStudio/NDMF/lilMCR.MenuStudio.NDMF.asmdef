@@ -1,0 +1,43 @@
+{
+    "name": "lilMCR.MenuStudio.NDMF",
+    "rootNamespace": "lilMCR.MenuStudio",
+    "references": [
+        "lilMCR.MenuStudio.Runtime",
+        "lilMCR.MenuStudio.Editor",
+        "nadena.dev.ndmf",
+        "nadena.dev.ndmf.runtime",
+        "nadena.dev.modular-avatar.core",
+        "VRC.SDKBase"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "LILMCR_NDMF",
+        "LILMCR_MA",
+        "LILMCR_VRCSDK_AVATARS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "3.0.0",
+            "define": "LILMCR_VRCSDK_AVATARS"
+        },
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "1.10.0",
+            "define": "LILMCR_MA"
+        },
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        }
+    ],
+    "noEngineReferences": false
+}

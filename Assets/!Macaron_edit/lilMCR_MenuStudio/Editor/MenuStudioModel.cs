@@ -1,0 +1,522 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using nadena.dev.modular_avatar.core;
+using nadena.dev.modular_avatar.core.menu;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+using Object = UnityEngine.Object;
+
+namespace lilMCR.MenuStudio
+{
+    /// <summary>Where a control of the final menu comes from.</summary>
+    internal enum MSSlotKind
+    {
+        MenuItem,   // an MA Menu Item in the hierarchy
+        Asset,      // a control of a VRCExpressionsMenu asset (the avatar's own menu, or an installer's asset)
+        More,       // the page-split "More" control MA adds (display only)
+    }
+
+    /// <summary>One control of the final menu, with where it came from.</summary>
+    internal sealed class MSSlot
+    {
+        public MSSlotKind kind;
+        public string name = "";
+        public Texture2D icon;
+        public VRCExpressionsMenu.Control.ControlType type;
+        public string parameter = "";
+        public float value;
+        public string[] subParameters = new string[0];
+        public MSPage submenu;
+
+        public ModularAvatarMenuItem item;              // kind == MenuItem
+        public VRCExpressionsMenu asset;                // kind == Asset
+        public int assetIndex;                          // kind == Asset
+        /// <summary>Outermost menu installer this control was installed through (null = the avatar's own menu).</summary>
+        public ModularAvatarMenuInstaller installer;
+        /// <summary>Install Target component that placed the installer here (null = its default place).</summary>
+        public Component installTarget;
+
+        /// <summary>An MA Menu Item this tool may move and edit (in the scene, not inside another prefab's contents).</summary>
+        public bool Editable
+        {
+            get
+            {
+                return kind == MSSlotKind.MenuItem && item != null && MSModel.CanRestructure(item.transform);
+            }
+        }
+
+        /// <summary>Comes from a menu installer that is not the avatar's own menu object (an outfit or gimmick).</summary>
+        public bool Foreign { get { return installer != null && !MSModel.IsAvatarMenuInstaller(installer); } }
+
+        public bool IsSubMenu { get { return type == VRCExpressionsMenu.Control.ControlType.SubMenu; } }
+
+        /// <summary>The object that is moved when this slot is dragged (menu item, or the install target / installer).</summary>
+        public Transform MoveHandle
+        {
+            get
+            {
+                if (installTarget != null) return installTarget.transform;
+                // A menu item that is also an installer belongs to an accessory: it is placed with an Install Target.
+                if (Editable && item.GetComponent<ModularAvatarMenuInstaller>() == null) return item.transform;
+                return null;
+            }
+        }
+    }
+
+    /// <summary>One menu (before page splitting), the controls on it, and where new controls can be put.</summary>
+    internal sealed class MSPage
+    {
+        public object key;
+        public string title = "";
+        public readonly List<MSSlot> slots = new List<MSSlot>();
+        /// <summary>The object whose children are this page's menu items (null = not object based).</summary>
+        public GameObject childRoot;
+        /// <summary>Asset this page shows, when it is not object based.</summary>
+        public VRCExpressionsMenu asset;
+        /// <summary>Menu item whose submenu this is (null for the root page).</summary>
+        public ModularAvatarMenuItem owner;
+        public MSPage parent;
+        public bool IsRoot { get { return parent == null; } }
+        /// <summary>New items can be created on this page.</summary>
+        public bool Editable { get { return childRoot != null && MSModel.CanRestructure(childRoot.transform, true); } }
+
+        /// <summary>The page as VRChat shows it: MA splits pages over 8 controls into 7 + "More".</summary>
+        public List<List<MSSlot>> SplitPages()
+        {
+            var pages = new List<List<MSSlot>>();
+            var rest = new List<MSSlot>(slots);
+            while (rest.Count > VRCExpressionsMenu.MAX_CONTROLS)
+            {
+                const int keep = VRCExpressionsMenu.MAX_CONTROLS - 1;
+                var page = rest.GetRange(0, keep);
+                page.Add(new MSSlot { kind = MSSlotKind.More, name = "More", type = VRCExpressionsMenu.Control.ControlType.SubMenu });
+                pages.Add(page);
+                rest.RemoveRange(0, keep);
+            }
+            pages.Add(rest);
+            return pages;
+        }
+    }
+
+    /// <summary>
+    /// The avatar's final expressions menu, resolved the way Modular Avatar resolves it (MA's VirtualMenu), but through
+    /// MA's public NodeContext so every control remembers the menu item / asset / installer it came from.
+    /// Disabled installers are skipped, installers pulled by an Install Target appear there instead, and loops are cut.
+    /// </summary>
+    internal sealed class MSModel
+    {
+        public readonly VRCAvatarDescriptor avatar;
+        public MSPage root;
+        public readonly Dictionary<object, MSPage> pages = new Dictionary<object, MSPage>();
+        public readonly List<string> warnings = new List<string>();
+
+        readonly Dictionary<object, List<ModularAvatarMenuInstaller>> targetToInstallers = new Dictionary<object, List<ModularAvatarMenuInstaller>>();
+        readonly Dictionary<ModularAvatarMenuInstaller, List<Component>> installerToTargets = new Dictionary<ModularAvatarMenuInstaller, List<Component>>();
+        readonly Dictionary<VirtualMenuNode, MSPage> nodePages = new Dictionary<VirtualMenuNode, MSPage>();
+        readonly Queue<Action> pending = new Queue<Action>();
+        static readonly object RootKey = new object();
+
+        // ---- reflection into MA internals (kept tolerant: a missing member only loses that detail) ----
+        static Type s_installTargetType;
+        static FieldInfo s_installTargetInstaller;
+        static FieldInfo s_nodesUnderRoot;
+        static ConstructorInfo s_nodeCtor;
+
+        internal static Type InstallTargetType
+        {
+            get
+            {
+                if (s_installTargetType == null)
+                    s_installTargetType = typeof(ModularAvatarMenuItem).Assembly.GetType("nadena.dev.modular_avatar.core.ModularAvatarMenuInstallTarget");
+                return s_installTargetType;
+            }
+        }
+
+        internal static ModularAvatarMenuInstaller InstallerOfTarget(Component target)
+        {
+            if (target == null) return null;
+            if (s_installTargetInstaller == null && InstallTargetType != null)
+                s_installTargetInstaller = InstallTargetType.GetField("installer", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            return s_installTargetInstaller != null ? s_installTargetInstaller.GetValue(target) as ModularAvatarMenuInstaller : null;
+        }
+
+        internal static void SetInstallerOfTarget(Component target, ModularAvatarMenuInstaller installer)
+        {
+            var so = new SerializedObject(target);
+            var p = so.FindProperty("installer");
+            if (p == null) return;
+            p.objectReferenceValue = installer;
+            so.ApplyModifiedProperties();
+        }
+
+        static GameObject NodesUnderRoot(object nodesUnder)
+        {
+            if (nodesUnder == null) return null;
+            if (s_nodesUnderRoot == null)
+                s_nodesUnderRoot = nodesUnder.GetType().GetField("root", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            return s_nodesUnderRoot != null ? s_nodesUnderRoot.GetValue(nodesUnder) as GameObject : null;
+        }
+
+        static VirtualMenuNode NewNode(object key)
+        {
+            if (s_nodeCtor == null)
+                s_nodeCtor = typeof(VirtualMenuNode).GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, new[] { typeof(object) }, null);
+            return s_nodeCtor != null ? (VirtualMenuNode)s_nodeCtor.Invoke(new[] { key }) : null;
+        }
+
+        /// <summary>Menu objects this tool may move (scene objects that are not inside a prefab instance's own content).</summary>
+        internal static bool CanRestructure(Transform t, bool asParent = false)
+        {
+            if (t == null || EditorUtility.IsPersistent(t)) return false;
+            if (!PrefabUtility.IsPartOfPrefabInstance(t)) return true;
+            // Inside a prefab instance: an object added in the scene can move; a prefab's own child cannot be reparented.
+            // New children can still be added under any object (stored as an override).
+            return asParent || PrefabUtility.IsAddedGameObjectOverride(t.gameObject) || PrefabUtility.IsOutermostPrefabInstanceRoot(t.gameObject);
+        }
+
+        /// <summary>The installer that installs the avatar's own extracted menu ("Avatar Menu" made by Extract menu / Menu Studio).</summary>
+        internal static bool IsAvatarMenuInstaller(ModularAvatarMenuInstaller installer)
+        {
+            return installer != null && installer.GetComponent<MacaronMenuStudioRoot>() != null;
+        }
+
+        public MSModel(VRCAvatarDescriptor avatar)
+        {
+            this.avatar = avatar;
+            Build();
+        }
+
+        void Build()
+        {
+            if (avatar == null) return;
+            foreach (var installer in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
+            {
+                if (!installer.enabled) continue;
+                if (installer.menuToAppend == null && installer.GetComponent<MenuSource>() == null) continue;
+                object target = installer.installTargetMenu != null ? (object)installer.installTargetMenu : RootKey;
+                List<ModularAvatarMenuInstaller> list;
+                if (!targetToInstallers.TryGetValue(target, out list)) targetToInstallers[target] = list = new List<ModularAvatarMenuInstaller>();
+                list.Add(installer);
+            }
+            if (InstallTargetType != null)
+            {
+                foreach (Component t in avatar.GetComponentsInChildren(InstallTargetType, true))
+                {
+                    var inst = InstallerOfTarget(t);
+                    if (inst == null) continue;
+                    List<Component> list;
+                    if (!installerToTargets.TryGetValue(inst, out list)) installerToTargets[inst] = list = new List<Component>();
+                    list.Add(t);
+                }
+            }
+            // An installer pulled by any install target is installed only there.
+            foreach (var kv in targetToInstallers) kv.Value.RemoveAll(i => installerToTargets.ContainsKey(i));
+
+            root = new MSPage { key = RootKey, title = "Root", asset = avatar.expressionsMenu };
+            pages[RootKey] = root;
+            var ctx = new Ctx(this, root);
+            if (avatar.expressionsMenu != null)
+            {
+                ctx.PushMenuContents(avatar.expressionsMenu);
+            }
+            List<ModularAvatarMenuInstaller> rootInstallers;
+            if (targetToInstallers.TryGetValue(RootKey, out rootInstallers))
+                foreach (var i in rootInstallers) ctx.PushNode(i);
+            // The root page is object based when the avatar's own menu was extracted to MA objects.
+            foreach (var s in root.slots)
+            {
+                if (s.installer != null && IsAvatarMenuInstaller(s.installer)) { root.childRoot = s.installer.gameObject; break; }
+            }
+            if (root.childRoot == null)
+            {
+                var own = FindAvatarMenuRoot(avatar);
+                if (own != null) root.childRoot = own;
+            }
+            int guard = 0;
+            while (pending.Count > 0 && guard++ < 10000) pending.Dequeue()();
+        }
+
+        internal static GameObject FindAvatarMenuRoot(VRCAvatarDescriptor avatar)
+        {
+            if (avatar == null) return null;
+            var mark = avatar.GetComponentInChildren<MacaronMenuStudioRoot>(true);
+            return mark != null ? mark.gameObject : null;
+        }
+
+        MSPage PageFor(object key, MSPage parent, string title, Ctx from, Func<Ctx, bool> fill)
+        {
+            MSPage page;
+            if (pages.TryGetValue(key, out page)) return page;
+            page = new MSPage { key = key, parent = parent, title = title };
+            pages[key] = page;
+            pending.Enqueue(() => fill(from.Child(page)));
+            return page;
+        }
+
+        /// <summary>NodeContext that records the source of every control it receives.</summary>
+        sealed class Ctx : NodeContext
+        {
+            readonly MSModel model;
+            readonly MSPage page;
+            readonly HashSet<object> visiting = new HashSet<object>();
+            ModularAvatarMenuItem currentItem;
+            ModularAvatarMenuInstaller currentInstaller;
+            Component currentTarget;
+            VRCExpressionsMenu currentAsset;
+            int currentAssetIndex;
+
+            public Ctx(MSModel model, MSPage page, ModularAvatarMenuInstaller installer = null, Component target = null)
+            {
+                this.model = model;
+                this.page = page;
+                currentInstaller = installer;
+                currentTarget = target;
+            }
+
+            /// <summary>Submenus keep the installer / install target of the control that opened them.</summary>
+            public Ctx Child(MSPage child)
+            {
+                return new Ctx(model, child, currentInstaller, currentTarget);
+            }
+
+            public void PushMenuContents(VRCExpressionsMenu expMenu)
+            {
+                if (expMenu == null || visiting.Contains(expMenu)) return;
+                visiting.Add(expMenu);
+                var prevAsset = currentAsset;
+                var prevItem = currentItem;
+                try
+                {
+                    currentAsset = expMenu;
+                    currentItem = null;
+                    if (expMenu.controls != null)
+                    {
+                        for (int i = 0; i < expMenu.controls.Count; i++)
+                        {
+                            currentAssetIndex = i;
+                            PushControl(expMenu.controls[i]);
+                        }
+                    }
+                    List<ModularAvatarMenuInstaller> installers;
+                    if (model.targetToInstallers.TryGetValue(expMenu, out installers))
+                        foreach (var inst in installers) PushNode(inst);
+                }
+                finally
+                {
+                    currentAsset = prevAsset;
+                    currentItem = prevItem;
+                    visiting.Remove(expMenu);
+                }
+            }
+
+            public void PushNode(MenuSource source)
+            {
+                if (source == null || visiting.Contains(source)) return;
+                visiting.Add(source);
+                var prevItem = currentItem;
+                var prevTarget = currentTarget;
+                try
+                {
+                    var item = source as ModularAvatarMenuItem;
+                    if (item != null) currentItem = item;
+                    var comp = source as Component;
+                    if (comp != null && model.InstallTargetIs(comp))
+                    {
+                        // Install Target: it pulls its installer here.
+                        if (currentTarget == null) currentTarget = comp;
+                        PushNode(InstallerOfTarget(comp));
+                    }
+                    else
+                    {
+                        source.Visit(this);
+                    }
+                }
+                catch (Exception e)
+                {
+                    model.warnings.Add(e.Message);
+                }
+                finally
+                {
+                    currentItem = prevItem;
+                    currentTarget = prevTarget;
+                    visiting.Remove(source);
+                }
+            }
+
+            public void PushNode(ModularAvatarMenuInstaller installer)
+            {
+                if (installer == null || visiting.Contains(installer)) return;
+                visiting.Add(installer);
+                var prevInstaller = currentInstaller;
+                try
+                {
+                    // The outermost installer decides where a control "belongs" (the accessory that brought it).
+                    if (currentInstaller == null) currentInstaller = installer;
+                    var src = installer.GetComponent<MenuSource>();
+                    if (src != null) PushNode(src);
+                    else if (installer.menuToAppend != null) PushMenuContents(installer.menuToAppend);
+                }
+                finally
+                {
+                    currentInstaller = prevInstaller;
+                    visiting.Remove(installer);
+                }
+            }
+
+            public void PushControl(VRCExpressionsMenu.Control control)
+            {
+                if (control == null) return;
+                var slot = NewSlot();
+                slot.kind = MSSlotKind.Asset;
+                slot.asset = currentAsset;
+                slot.assetIndex = currentAssetIndex;
+                Fill(slot, control);
+                if (control.type == VRCExpressionsMenu.Control.ControlType.SubMenu && control.subMenu != null)
+                {
+                    var sub = control.subMenu;
+                    slot.submenu = model.PageFor(sub, page, control.name, this, c => { c.PushMenuContents(sub); return true; });
+                    if (slot.submenu.asset == null) slot.submenu.asset = sub;
+                }
+                page.slots.Add(slot);
+            }
+
+            public void PushControl(VirtualControl control)
+            {
+                if (control == null) return;
+                var slot = NewSlot();
+                slot.kind = currentItem != null ? MSSlotKind.MenuItem : MSSlotKind.Asset;
+                slot.item = currentItem;
+                Fill(slot, control);
+                if (control.SubmenuNode != null)
+                {
+                    MSPage sub;
+                    if (model.nodePages.TryGetValue(control.SubmenuNode, out sub))
+                    {
+                        slot.submenu = sub;
+                        if (sub.owner == null) sub.owner = currentItem;
+                        if (string.IsNullOrEmpty(sub.title) || sub.title == "?") sub.title = control.name;
+                    }
+                }
+                page.slots.Add(slot);
+            }
+
+            public VirtualMenuNode NodeFor(VRCExpressionsMenu menu)
+            {
+                if (menu == null) return null;
+                return model.NodeFor(menu, page, currentItem, this, c => { c.PushMenuContents(menu); return true; });
+            }
+
+            public VirtualMenuNode NodeFor(MenuSource source)
+            {
+                if (source == null) return null;
+                return model.NodeFor(source, page, currentItem, this, c => { c.PushNode(source); return true; });
+            }
+
+            MSSlot NewSlot()
+            {
+                return new MSSlot { installer = currentInstaller, installTarget = currentTarget };
+            }
+
+            static void Fill(MSSlot slot, VRCExpressionsMenu.Control c)
+            {
+                slot.name = c.name ?? "";
+                slot.icon = c.icon;
+                slot.type = c.type;
+                slot.parameter = c.parameter != null ? c.parameter.name ?? "" : "";
+                slot.value = c.value;
+                if (c.subParameters != null)
+                {
+                    slot.subParameters = new string[c.subParameters.Length];
+                    for (int i = 0; i < c.subParameters.Length; i++)
+                        slot.subParameters[i] = c.subParameters[i] != null ? c.subParameters[i].name ?? "" : "";
+                }
+            }
+        }
+
+        bool InstallTargetIs(Component c)
+        {
+            return InstallTargetType != null && InstallTargetType.IsInstanceOfType(c);
+        }
+
+        VirtualMenuNode NodeFor(object key, MSPage parent, ModularAvatarMenuItem owner, Ctx from, Func<Ctx, bool> fill)
+        {
+            var page = PageFor(key, parent, "?", from, fill);
+            if (page.owner == null) page.owner = owner;
+            var go = NodesUnderRoot(key);
+            if (go != null && page.childRoot == null) page.childRoot = go;
+            var asset = key as VRCExpressionsMenu;
+            if (asset != null && page.asset == null) page.asset = asset;
+            foreach (var kv in nodePages) if (kv.Value == page) return kv.Key;
+            var node = NewNode(key);
+            if (node == null)
+            {
+                warnings.Add("Modular Avatar internal API changed (VirtualMenuNode): submenus cannot be shown.");
+                return null;
+            }
+            nodePages[node] = page;
+            return node;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Helpers used by the window and the build.
+
+        /// <summary>Breadcrumb from the root to this page.</summary>
+        public static List<MSPage> PathTo(MSPage page)
+        {
+            var list = new List<MSPage>();
+            for (var p = page; p != null; p = p.parent) list.Insert(0, p);
+            return list;
+        }
+
+        /// <summary>
+        /// The control on a page of n controls that sits straight below the center. VRChat puts a Back button at the top
+        /// and the n controls clockwise after it, n + 1 slots evenly around the wheel. Ties go to the earlier control
+        /// (8 controls: the 4th).
+        /// </summary>
+        public static int BottomSlot(int count)
+        {
+            if (count <= 0) return -1;
+            int best = 0;
+            float bestDiff = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                float angle = 360f * (i + 1) / (count + 1);
+                float diff = Mathf.Abs(angle - 180f);
+                if (diff < bestDiff - 0.01f) { bestDiff = diff; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Rich text of a center title. It is added as a second line of the bottom control's name, so the control keeps
+        /// its own name; voffset lifts that line to the center.
+        /// </summary>
+        public static string TitleText(MacaronMenuTitle t)
+        {
+            if (t == null || !t.titleEnabled || string.IsNullOrEmpty(t.text)) return "";
+            string text = t.text.Replace("\r", "").Replace("\n", " ");
+            string open = (t.bold ? "<b>" : "") + "<color=#" + ColorUtility.ToHtmlStringRGBA(t.color) + ">"
+                + "<size=" + Mathf.Max(1, t.size) + "><line-height=100%><voffset=" + t.voffsetEm.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "em>";
+            string close = "</voffset></line-height></size></color>" + (t.bold ? "</b>" : "");
+            return open + text + close;
+        }
+
+        /// <summary>Title component that belongs to a page (on its submenu item, or the root title).</summary>
+        public static MacaronMenuTitle TitleFor(MSPage page, VRCAvatarDescriptor avatar)
+        {
+            if (page == null) return null;
+            if (page.IsRoot)
+            {
+                if (avatar == null) return null;
+                foreach (var t in avatar.GetComponentsInChildren<MacaronMenuTitle>(true))
+                    if (t.GetComponent<ModularAvatarMenuItem>() == null) return t;
+                return null;
+            }
+            if (page.owner != null) return page.owner.GetComponent<MacaronMenuTitle>();
+            return null;
+        }
+    }
+}

@@ -1,0 +1,1032 @@
+using System;
+using System.Collections.Generic;
+using liltoon_MCR;
+using nadena.dev.modular_avatar.core;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+using Object = UnityEngine.Object;
+
+namespace lilMCR.MenuStudio
+{
+    /// <summary>
+    /// lilMCR Menu Studio: the avatar's final expressions menu on an 8-slot wheel. Drag to reorder, drop on the middle of
+    /// a slot to make a folder, create controls, style names, pick icons. Every edit is an ordinary MA object.
+    /// </summary>
+    [CustomEditor(typeof(MacaronMenuStudioRoot))]
+    internal sealed class MacaronMenuStudioRootEditor : Editor
+    {
+        public override void OnInspectorGUI()
+        {
+            MacaronGUI.Banner("lilMCR Menu Studio", MSText.T("這個物件裡是 Avatar 自己的選單（MA 物件）。"));
+            ML.LanguagePopup();
+            if (MacaronGUI.BigButton(MSText.T("開啟 Menu Studio"), 28)) MenuStudioWindow.OpenFor(((Component)target).GetComponentInParent<VRCAvatarDescriptor>());
+        }
+    }
+
+    internal sealed class MenuStudioWindow : EditorWindow
+    {
+        const float WheelSize = 380f;
+        const float DwellSeconds = 0.3f;
+        const float DragStartPixels = 6f;
+
+        VRCAvatarDescriptor avatar;
+        MSModel model;
+        MSDoctor doctor;
+        MSPage page;
+        int split;                     // which VRChat page of the current menu (MA splits over 8)
+        MSSlot selected;
+        bool needsRebuild = true;
+        double lastBuild;
+        bool previewMode;
+        bool showTree = true, showDoctor;
+        Vector2 rightScroll;
+        string renameBuffer;
+        MSSlot renameFor;
+        bool focusRename;
+
+        // drag state
+        MSSlot dragSlot;
+        Vector2 dragStart;
+        bool dragging;
+        int hoverSector = -1;
+        float hoverFrac;
+        double hoverSince;
+        int hoverZone;                 // -1 before, 1 after, 0 middle
+        bool groupReady;
+
+        // per-control preview
+        float radialT;
+        Vector2 puppetXY;
+        int cycleState;
+
+        // icon studio
+        GameObject captureTarget;
+        float captureYaw, capturePitch, captureZoom = 1f;
+        Color iconTint = Color.white;
+        bool showIconLibrary, showIconStudio;
+
+        // exclusive group
+        bool showExclusive;
+        readonly HashSet<ModularAvatarMenuItem> exclusivePick = new HashSet<ModularAvatarMenuItem>();
+        string exclusiveParam = "";
+
+        static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
+
+        [MenuItem(MacaronCore.MenuRoot + "Menu Studio 選單編輯器", false, 60)]
+        static void Open()
+        {
+            var w = GetWindow<MenuStudioWindow>();
+            w.titleContent = new GUIContent("Menu Studio");
+            w.minSize = new Vector2(760, 560);
+            w.PickFromSelection();
+            w.Show();
+        }
+
+        public static void OpenFor(VRCAvatarDescriptor a)
+        {
+            var w = GetWindow<MenuStudioWindow>();
+            w.titleContent = new GUIContent("Menu Studio");
+            w.minSize = new Vector2(760, 560);
+            if (a != null) { w.avatar = a; w.page = null; w.selected = null; w.needsRebuild = true; }
+            w.Show();
+        }
+
+        void OnEnable()
+        {
+            EditorApplication.hierarchyChanged += MarkDirty;
+            Undo.undoRedoPerformed += MarkDirty;
+            Selection.selectionChanged += OnSelection;
+            wantsMouseMove = true;
+        }
+
+        void OnDisable()
+        {
+            EditorApplication.hierarchyChanged -= MarkDirty;
+            Undo.undoRedoPerformed -= MarkDirty;
+            Selection.selectionChanged -= OnSelection;
+            MSPreview.EndAll();
+        }
+
+        void MarkDirty()
+        {
+            needsRebuild = true;
+            Repaint();
+        }
+
+        void OnSelection()
+        {
+            if (avatar == null) PickFromSelection();
+        }
+
+        void PickFromSelection()
+        {
+            var go = Selection.activeGameObject;
+            if (go == null) return;
+            var d = go.GetComponentInParent<VRCAvatarDescriptor>();
+            if (d != null && d != avatar) { avatar = d; page = null; selected = null; needsRebuild = true; Repaint(); }
+        }
+
+        void Update()
+        {
+            if (dragging || needsRebuild) Repaint();   // dwell timer for "make a folder", throttled rebuild
+        }
+
+        void Rebuild()
+        {
+            needsRebuild = false;
+            lastBuild = EditorApplication.timeSinceStartup;
+            object pageKey = page != null ? page.key : null;
+            int keepSplit = split;
+            var selItem = selected != null ? selected.item : null;
+            var selTarget = selected != null ? selected.installTarget : null;
+            var selAsset = selected != null ? selected.asset : null;
+            int selIndex = selected != null ? selected.assetIndex : -1;
+
+            model = avatar != null ? new MSModel(avatar) : null;
+            doctor = avatar != null ? MSDoctor.Analyze(avatar, model) : null;
+            page = null;
+            if (model != null)
+            {
+                if (pageKey != null) model.pages.TryGetValue(pageKey, out page);
+                if (page == null) page = model.root;
+            }
+            split = page != null ? Mathf.Clamp(keepSplit, 0, page.SplitPages().Count - 1) : 0;
+            selected = null;
+            if (page != null)
+            {
+                foreach (var s in page.slots)
+                {
+                    if ((selItem != null && s.item == selItem && s.installTarget == selTarget)
+                        || (selItem == null && selAsset != null && s.asset == selAsset && s.assetIndex == selIndex))
+                    { selected = s; break; }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+
+        void OnGUI()
+        {
+            InitStyles();
+            MacaronGUI.Banner("lilMCR Menu Studio", MSText.T("用 8 格圓盤整理 Expression 選單；結果都是一般的 MA 物件。"));
+            ML.LanguagePopup();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var a = (VRCAvatarDescriptor)EditorGUILayout.ObjectField(MSText.T("Avatar"), avatar, typeof(VRCAvatarDescriptor), true);
+                if (a != avatar) { MSPreview.EndAll(); previewMode = false; avatar = a; page = null; selected = null; needsRebuild = true; }
+                if (GUILayout.Button(MSText.T("重新整理"), GUILayout.Width(80))) needsRebuild = true;
+            }
+            if (avatar == null)
+            {
+                EditorGUILayout.HelpBox(MSText.T("請在 Hierarchy 選擇 Avatar，或拖到上面的欄位。"), MessageType.Info);
+                return;
+            }
+            // Hierarchy changes come in bursts (dragging in the Scene): rebuild at most four times a second.
+            if (model == null || (needsRebuild && EditorApplication.timeSinceStartup - lastBuild > 0.25)) Rebuild();
+            if (model == null || page == null) return;
+
+            DrawOwnMenuBanner();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUILayout.VerticalScope(GUILayout.Width(WheelSize + 10)))
+                {
+                    DrawBreadcrumb();
+                    DrawWheel();
+                    DrawToolbar();
+                }
+                using (var sv = new EditorGUILayout.ScrollViewScope(rightScroll))
+                {
+                    rightScroll = sv.scrollPosition;
+                    DrawProperties();
+                    GUILayout.Space(6);
+                    DrawPageTitle();
+                    GUILayout.Space(6);
+                    showTree = MacaronGUI.InsetFoldout(showTree, MSText.T("全部選單（樹狀）"));
+                    if (showTree) DrawTree();
+                }
+            }
+            DrawDoctor();
+        }
+
+        static void InitStyles()
+        {
+            if (s_slotLabel != null) return;
+            s_slotLabel = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.UpperCenter, wordWrap = true, clipping = TextClipping.Clip };
+            s_centerLabel = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true, richText = true, fontSize = 12 };
+            s_crumb = new GUIStyle(EditorStyles.miniButton) { fontStyle = FontStyle.Bold };
+        }
+
+        void DrawOwnMenuBanner()
+        {
+            if (MSModel.FindAvatarMenuRoot(avatar) != null) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                var adoptable = MSEdit.FindAdoptable(avatar);
+                EditorGUILayout.LabelField(MSText.T("目前是唯讀：Avatar 自己的選單還是選單資產。轉成 MA 物件後就能拖曳整理（原本的選單資產不會被修改）。"), EditorStyles.wordWrappedLabel);
+                if (MacaronGUI.BigButton(MSText.T("把自己的選單轉成可編輯的 MA 物件"), 26))
+                {
+                    MSEdit.ExtractOwnMenu(avatar);
+                    needsRebuild = true;
+                    GUIUtility.ExitGUI();
+                }
+                if (adoptable != null && GUILayout.Button(MSText.F("改用現有的「{0}」作為自己的選單", adoptable.name)))
+                {
+                    MSEdit.Adopt(adoptable);
+                    needsRebuild = true;
+                    GUIUtility.ExitGUI();
+                }
+            }
+        }
+
+        void DrawBreadcrumb()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var path = MSModel.PathTo(page);
+                for (int i = 0; i < path.Count; i++)
+                {
+                    string label = i == 0 ? MSText.T("根選單") : MSEdit.PlainName(path[i].title);
+                    if (string.IsNullOrEmpty(label)) label = "…";
+                    if (GUILayout.Button(label, s_crumb, GUILayout.MaxWidth(110))) Navigate(path[i]);
+                    if (i < path.Count - 1) GUILayout.Label("›", GUILayout.Width(10));
+                }
+                GUILayout.FlexibleSpace();
+            }
+            var pages = page.SplitPages();
+            if (pages.Count > 1)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(MSText.F("超過 8 格，VRChat 會分成 {0} 頁：", pages.Count), EditorStyles.miniLabel);
+                    for (int i = 0; i < pages.Count; i++)
+                        if (GUILayout.Toggle(split == i, (i + 1).ToString(), EditorStyles.miniButton, GUILayout.Width(26)) && split != i) { split = i; selected = null; }
+                    GUILayout.FlexibleSpace();
+                }
+            }
+        }
+
+        void Navigate(MSPage p)
+        {
+            if (p == null) return;
+            page = p;
+            split = 0;
+            selected = null;
+            showExclusive = false;
+            MSPreview.StopSampling();
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // The wheel
+
+        static Vector2 Dir(float degrees)
+        {
+            float r = degrees * Mathf.Deg2Rad;
+            return new Vector2(Mathf.Sin(r), -Mathf.Cos(r));
+        }
+
+        Color SlotColor(MSSlot s)
+        {
+            if (s.kind == MSSlotKind.More) return MacaronGUI.Lemon;
+            if (s.Foreign) return MacaronGUI.Mint;
+            if (s.Editable) return MacaronGUI.Accent;
+            return MacaronGUI.Neutral;
+        }
+
+        void DrawWheel()
+        {
+            var pages = page.SplitPages();
+            split = Mathf.Clamp(split, 0, pages.Count - 1);
+            var shown = pages[split];
+            int offset = 0;
+            for (int i = 0; i < split; i++) offset += VRCExpressionsMenu.MAX_CONTROLS - 1;
+
+            Rect rect = GUILayoutUtility.GetRect(WheelSize, WheelSize, GUILayout.Width(WheelSize), GUILayout.Height(WheelSize));
+            Vector2 c = rect.center;
+            float R = WheelSize * 0.5f - 6f;
+            float r = R * 0.3f;
+            int m = shown.Count + 1;                    // + Back at the top
+            float a = 360f / m;
+            var e = Event.current;
+            bool pro = EditorGUIUtility.isProSkin;
+
+            // hit test
+            int sector = -1;
+            float frac = 0;
+            bool inCenter = false;
+            if (rect.Contains(e.mousePosition))
+            {
+                Vector2 v = e.mousePosition - c;
+                float dist = v.magnitude;
+                if (dist < r) inCenter = true;
+                else if (dist <= R)
+                {
+                    float ang = Mathf.Atan2(v.x, -v.y) * Mathf.Rad2Deg;
+                    if (ang < 0) ang += 360f;
+                    sector = Mathf.RoundToInt(ang / a) % m;
+                    float start = sector * a - a * 0.5f;
+                    float rel = ang - start;
+                    if (rel < 0) rel += 360f;
+                    if (rel > 360f - 0.001f) rel -= 360f;
+                    frac = Mathf.Clamp01(rel / a);
+                }
+            }
+
+            if (e.type == EventType.Repaint)
+            {
+                Handles.BeginGUI();
+                Handles.color = pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.82f, 0.82f, 0.86f);
+                Handles.DrawSolidDisc(c, Vector3.forward, R + 3);
+                for (int k = 0; k < m; k++)
+                {
+                    MSSlot s = k == 0 ? null : shown[k - 1];
+                    Color col = k == 0 ? (pro ? new Color(0.25f, 0.25f, 0.28f) : new Color(0.6f, 0.6f, 0.64f)) : SlotColor(s);
+                    if (!pro) col = Color.Lerp(col, Color.white, 0.25f);
+                    else col = Color.Lerp(col, Color.black, 0.45f);
+                    if (s != null && s == selected) col = Color.Lerp(col, Color.white, 0.35f);
+                    if (k == sector && !dragging) col = Color.Lerp(col, Color.white, 0.15f);
+                    if (dragging && k == sector && groupReady && k > 0) col = MacaronGUI.AccentDark;
+                    Handles.color = col;
+                    Vector2 from = Dir(k * a - a * 0.5f);
+                    Handles.DrawSolidArc(c, Vector3.forward, new Vector3(from.x, from.y, 0), a, R);
+                }
+                Handles.color = pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.9f, 0.9f, 0.93f);
+                for (int k = 0; k < m; k++)
+                {
+                    Vector2 d = Dir(k * a - a * 0.5f);
+                    Handles.DrawAAPolyLine(2f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
+                }
+                Handles.color = pro ? new Color(0.16f, 0.16f, 0.2f) : new Color(0.95f, 0.95f, 0.97f);
+                Handles.DrawSolidDisc(c, Vector3.forward, r);
+                // drop marker
+                if (dragging && sector > 0 && !groupReady && hoverZone != 0)
+                {
+                    float edge = hoverZone < 0 ? sector * a - a * 0.5f : sector * a + a * 0.5f;
+                    Vector2 d = Dir(edge);
+                    Handles.color = MacaronGUI.AccentDark;
+                    Handles.DrawAAPolyLine(6f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
+                }
+                Handles.EndGUI();
+            }
+
+            // labels and icons
+            for (int k = 0; k < m; k++)
+            {
+                Vector2 d = Dir(k * a);
+                Vector2 p = c + d * (r + (R - r) * 0.52f);
+                if (k == 0)
+                {
+                    GUI.Label(new Rect(p.x - 40, p.y - 8, 80, 16), page.IsRoot && split == 0 ? MSText.T("返回") : "↑", s_slotLabel);
+                    continue;
+                }
+                var s = shown[k - 1];
+                var icon = s.icon;
+                if (icon != null) GUI.DrawTexture(new Rect(p.x - 15, p.y - 26, 30, 30), icon, ScaleMode.ScaleToFit, true);
+                string name = MSEdit.PlainName(s.name);
+                if (s.kind == MSSlotKind.More) name = MSText.T("下一頁");
+                if (string.IsNullOrEmpty(name)) name = MSText.T("（留白）");
+                GUI.Label(new Rect(p.x - 38, p.y + (icon != null ? 4 : -8), 76, 30), name, s_slotLabel);
+                if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && s.item != null)
+                {
+                    bool on = MSPreview.IsOn(s.item);
+                    EditorGUI.DrawRect(new Rect(p.x - 4, p.y - 34, 8, 8), on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
+                }
+                if (s.IsSubMenu) GUI.Label(new Rect(p.x + 14, p.y - 30, 14, 14), "▸", EditorStyles.miniBoldLabel);
+            }
+
+            // center: title preview or menu name
+            var title = MSModel.TitleFor(page, avatar);
+            string center = title != null && title.titleEnabled && !string.IsNullOrEmpty(title.text)
+                ? "<color=#" + ColorUtility.ToHtmlStringRGB(title.color) + ">" + (title.bold ? "<b>" + title.text + "</b>" : title.text) + "</color>"
+                : (page.IsRoot ? "Expressions" : MSEdit.PlainName(page.title));
+            GUI.Label(new Rect(c.x - r + 4, c.y - r + 4, (r - 4) * 2, (r - 4) * 2), center, s_centerLabel);
+
+            HandleWheelInput(e, rect, shown, offset, sector, frac, inCenter);
+        }
+
+        void HandleWheelInput(Event e, Rect rect, List<MSSlot> shown, int offset, int sector, float frac, bool inCenter)
+        {
+            // Hierarchy objects dropped on the wheel: onto a toggle = add them to it, elsewhere = a new toggle.
+            if ((e.type == EventType.DragUpdated || e.type == EventType.DragPerform) && rect.Contains(e.mousePosition) && !dragging)
+            {
+                var objs = new List<GameObject>();
+                foreach (var o in DragAndDrop.objectReferences) { var go = o as GameObject; if (go != null && !EditorUtility.IsPersistent(go)) objs.Add(go); }
+                if (objs.Count > 0 && page.Editable)
+                {
+                    DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                    if (e.type == EventType.DragPerform)
+                    {
+                        DragAndDrop.AcceptDrag();
+                        MSSlot onto = sector > 0 ? shown[sector - 1] : null;
+                        if (onto != null && onto.Editable && onto.type == VRCExpressionsMenu.Control.ControlType.Toggle)
+                            AddToToggle(onto.item, objs);
+                        else
+                        {
+                            int index = sector > 0 ? offset + sector - 1 + (frac > 0.5f ? 1 : 0) : int.MaxValue;
+                            var item = MSEdit.CreateToggleFor(page, index, objs);
+                            if (item != null) needsRebuild = true;
+                        }
+                        GUIUtility.ExitGUI();
+                    }
+                    e.Use();
+                }
+                return;
+            }
+
+            switch (e.type)
+            {
+                case EventType.MouseDown:
+                    if (!rect.Contains(e.mousePosition) || e.button != 0) return;
+                    if (inCenter)
+                    {
+                        if (split > 0) split--;
+                        else if (page.parent != null) Navigate(page.parent);
+                        e.Use();
+                        return;
+                    }
+                    if (sector == 0)
+                    {
+                        if (split > 0) split--;
+                        else if (page.parent != null) Navigate(page.parent);
+                        e.Use();
+                        return;
+                    }
+                    if (sector > 0)
+                    {
+                        var s = shown[sector - 1];
+                        if (s.kind == MSSlotKind.More) { split++; selected = null; e.Use(); return; }
+                        selected = s;
+                        renameFor = null;
+                        showExclusive = false;
+                        dragSlot = s;
+                        dragStart = e.mousePosition;
+                        if (e.clickCount == 2 && s.submenu != null) { Navigate(s.submenu); dragSlot = null; }
+                        else if (previewMode && s.item != null && s.type == VRCExpressionsMenu.Control.ControlType.Toggle)
+                            MSPreview.SetToggle(s.item, !MSPreview.IsOn(s.item), avatar);
+                        GUIUtility.hotControl = GUIUtility.GetControlID(FocusType.Passive);
+                        e.Use();
+                    }
+                    break;
+
+                case EventType.MouseDrag:
+                    if (dragSlot == null) return;
+                    if (!dragging && (e.mousePosition - dragStart).magnitude > DragStartPixels && MSEdit.CanMove(dragSlot) && page.Editable)
+                        dragging = true;
+                    if (dragging)
+                    {
+                        int zone = frac < 0.25f ? -1 : frac > 0.75f ? 1 : 0;
+                        if (sector != hoverSector || zone != hoverZone)
+                        {
+                            hoverSector = sector;
+                            hoverZone = zone;
+                            hoverSince = EditorApplication.timeSinceStartup;
+                            groupReady = false;
+                        }
+                        // Folder only after a short, still dwell on the middle of another control.
+                        if (zone == 0 && sector > 0 && shown[sector - 1] != dragSlot && shown[sector - 1].kind != MSSlotKind.More
+                            && EditorApplication.timeSinceStartup - hoverSince > DwellSeconds && e.delta.magnitude < 3f)
+                            groupReady = true;
+                        e.Use();
+                    }
+                    break;
+
+                case EventType.MouseUp:
+                    if (dragSlot == null) return;
+                    if (dragging) Drop(shown, offset, sector);
+                    dragSlot = null;
+                    dragging = false;
+                    groupReady = false;
+                    hoverSector = -1;
+                    GUIUtility.hotControl = 0;
+                    e.Use();
+                    break;
+            }
+        }
+
+        void Drop(List<MSSlot> shown, int offset, int sector)
+        {
+            var src = dragSlot;
+            if (sector == 0 && page.parent != null && page.parent.Editable)
+            {
+                // Onto Back: up one level, at the end of the parent menu.
+                if (MSEdit.Move(src, page.parent, int.MaxValue)) needsRebuild = true;
+                return;
+            }
+            if (sector <= 0) return;
+            var dst = shown[sector - 1];
+            if (dst == src) return;
+            int dstIndex = offset + sector - 1;
+            if (groupReady && dst.kind != MSSlotKind.More)
+            {
+                if (src.IsSubMenu && dst.IsSubMenu && dst.submenu != null)
+                {
+                    var menu = new GenericMenu();
+                    var a = src; var b = dst;
+                    menu.AddItem(new GUIContent(MSText.T("展開合併（裡面的項目全部併入）")), false, () => { if (MSEdit.MergeSubmenus(a, b)) MarkDirty(); });
+                    menu.AddItem(new GUIContent(MSText.T("巢狀放入（整個資料夾放進去）")), false, () => { if (MSEdit.Nest(a, b)) MarkDirty(); });
+                    int total = (b.submenu != null ? b.submenu.slots.Count : 0) + (a.submenu != null ? a.submenu.slots.Count : 0);
+                    if (total > VRCExpressionsMenu.MAX_CONTROLS)
+                        menu.AddDisabledItem(new GUIContent(MSText.F("合併後 {0} 格，會自動分頁", total)));
+                    menu.ShowAsContext();
+                    return;
+                }
+                if (dst.IsSubMenu && dst.submenu != null && dst.submenu.Editable)
+                {
+                    if (MSEdit.Nest(src, dst)) needsRebuild = true;
+                    return;
+                }
+                var folder = MSEdit.Group(src, dst, page, dstIndex, MSText.T("新資料夾"));
+                if (folder != null)
+                {
+                    needsRebuild = true;
+                    Rebuild();
+                    foreach (var s in page.slots) if (s.item == folder) { selected = s; renameFor = s; renameBuffer = folder.name; focusRename = true; }
+                }
+                return;
+            }
+            int index = dstIndex + (hoverZone > 0 ? 1 : 0);
+            if (dst.kind == MSSlotKind.More) index = offset + VRCExpressionsMenu.MAX_CONTROLS - 1;
+            if (MSEdit.Move(src, page, index)) needsRebuild = true;
+        }
+
+        void AddToToggle(ModularAvatarMenuItem item, List<GameObject> objs)
+        {
+            var toggle = item.GetComponent<ModularAvatarObjectToggle>();
+            if (toggle == null) toggle = Undo.AddComponent<ModularAvatarObjectToggle>(item.gameObject);
+            Undo.RecordObject(toggle, "lilMCR Menu Studio");
+            var list = toggle.Objects != null ? new List<ToggledObject>(toggle.Objects) : new List<ToggledObject>();
+            foreach (var o in objs) list.Add(new ToggledObject { Object = new AvatarObjectReference(o), Active = !o.activeSelf });
+            toggle.Objects = list;
+            EditorUtility.SetDirty(toggle);
+            needsRebuild = true;
+        }
+
+        void DrawToolbar()
+        {
+            GUILayout.Space(4);
+            using (new EditorGUI.DisabledScope(!page.Editable))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button(MSText.T("＋ 資料夾"))) Create(MSNewKind.SubMenu, MSText.T("新資料夾"));
+                    if (GUILayout.Button(MSText.T("＋ 開關"))) Create(MSNewKind.Toggle, MSText.T("新開關"));
+                    if (GUILayout.Button(MSText.T("＋ Radial"))) Create(MSNewKind.Radial, "Radial");
+                    if (GUILayout.Button(MSText.T("＋ 2D 搖桿"))) Create(MSNewKind.Puppet, MSText.T("2D 搖桿"));
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button(MSText.T("＋ 循環鈕"))) Create(MSNewKind.Cycle, MSText.T("循環切換"));
+                    if (GUILayout.Button(MSText.T("＋ 造型快照"))) Create(MSNewKind.Snapshot, MSText.T("造型快照"));
+                    if (GUILayout.Button(new GUIContent(MSText.T("＋ 留白格"), MSText.T("空名稱、沒有參數的按鈕，用來排版。實際效果要在 VRChat 確認。")))) Create(MSNewKind.Spacer, " ");
+                }
+            }
+            if (!page.Editable)
+                EditorGUILayout.HelpBox(page.IsRoot ? MSText.T("先把自己的選單轉成 MA 物件，才能在這裡新增或拖曳。")
+                    : MSText.T("這個選單來自選單資產或配件內部，不能直接修改。可以在上一層把它轉成物件，或整組移動配件。"), MessageType.None);
+            EditorGUILayout.LabelField(MSText.T("拖曳：左右 1/4 = 插入；拖到中間停一下 = 合成資料夾。從 Hierarchy 拖物件進來 = 新開關。"), EditorStyles.wordWrappedMiniLabel);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool p = GUILayout.Toggle(previewMode, MSText.T("預覽模式"), EditorStyles.miniButton);
+                if (p != previewMode) { previewMode = p; if (!p) MSPreview.EndAll(); }
+                if (GUILayout.Button(MSText.T("MA Reaction Debugger"), EditorStyles.miniButton))
+                    if (!MSPreview.OpenReactionDebugger(selected != null && selected.item != null ? selected.item.gameObject : avatar.gameObject))
+                        ShowNotification(new GUIContent(MSText.T("這個 MA 版本沒有 Reaction Debugger。")));
+            }
+            if (previewMode) EditorGUILayout.HelpBox(MSText.T("預覽中：點開關會切換 MA 的預設狀態並顯示在 Scene；關掉預覽或關閉視窗時全部還原。"), MessageType.None);
+        }
+
+        void Create(MSNewKind kind, string name)
+        {
+            int index = selected != null ? page.slots.IndexOf(selected) + 1 : int.MaxValue;
+            if (index <= 0) index = int.MaxValue;
+            var item = MSEdit.CreateItem(page, index, kind, name);
+            if (item == null) return;
+            Rebuild();
+            foreach (var s in page.slots) if (s.item == item) { selected = s; renameFor = s; renameBuffer = item.name; focusRename = kind != MSNewKind.Spacer; }
+            GUIUtility.ExitGUI();
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Properties of the selected control
+
+        void DrawProperties()
+        {
+            if (selected == null)
+            {
+                EditorGUILayout.HelpBox(MSText.T("點圓盤上的一格來編輯。雙擊資料夾進入。"), MessageType.None);
+                return;
+            }
+            var s = selected;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(MSEdit.PlainName(s.name), EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(SourceText(s), EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(TypeText(s), EditorStyles.miniLabel);
+
+                if (s.Editable) DrawOwnControl(s);
+                else if (s.Foreign)
+                {
+                    EditorGUILayout.HelpBox(MSText.T("這一格來自配件。拖到別的位置時，會用 MA Menu Install Target 把配件的整組選單搬過去，不會修改配件本身。"), MessageType.None);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (GUILayout.Button(MSText.T("選取配件"))) { Selection.activeObject = s.installer.gameObject; EditorGUIUtility.PingObject(s.installer.gameObject); }
+                        if (s.installTarget != null && GUILayout.Button(MSText.T("放回配件原本的位置"))) { MSEdit.Delete(s); MarkDirty(); GUIUtility.ExitGUI(); }
+                    }
+                    DrawMoveTo(s);
+                }
+                else if (s.kind == MSSlotKind.Asset)
+                {
+                    EditorGUILayout.HelpBox(MSText.T("這一格來自選單資產（唯讀）。"), MessageType.None);
+                    if (s.asset != null && GUILayout.Button(MSText.T("選取選單資產"))) { Selection.activeObject = s.asset; EditorGUIUtility.PingObject(s.asset); }
+                }
+                if (s.submenu != null && GUILayout.Button(MSText.T("開啟子選單"))) Navigate(s.submenu);
+            }
+        }
+
+        string SourceText(MSSlot s)
+        {
+            if (s.kind == MSSlotKind.More) return "";
+            if (s.Foreign) return MSText.F("來源：配件「{0}」", s.installer.gameObject.name) + (s.installTarget != null ? MSText.T("（已移動）") : "");
+            if (s.kind == MSSlotKind.Asset) return MSText.F("來源：選單資產「{0}」", s.asset != null ? s.asset.name : "?");
+            if (s.Editable) return MSText.T("來源：自己的選單（MA 物件）");
+            return MSText.T("來源：MA 物件（在 Prefab 內，不能移動）");
+        }
+
+        static string TypeText(MSSlot s)
+        {
+            string t;
+            switch (s.type)
+            {
+                case VRCExpressionsMenu.Control.ControlType.Toggle: t = MSText.T("開關"); break;
+                case VRCExpressionsMenu.Control.ControlType.Button: t = MSText.T("按鈕"); break;
+                case VRCExpressionsMenu.Control.ControlType.SubMenu: t = MSText.T("子選單"); break;
+                case VRCExpressionsMenu.Control.ControlType.RadialPuppet: t = "Radial"; break;
+                case VRCExpressionsMenu.Control.ControlType.TwoAxisPuppet: t = MSText.T("2D 搖桿"); break;
+                case VRCExpressionsMenu.Control.ControlType.FourAxisPuppet: t = MSText.T("四向搖桿"); break;
+                default: t = "?"; break;
+            }
+            string p = !string.IsNullOrEmpty(s.parameter) ? s.parameter : (s.subParameters.Length > 0 ? string.Join(", ", s.subParameters) : MSText.T("自動"));
+            return t + " · " + MSText.T("參數") + "：" + p;
+        }
+
+        void DrawOwnControl(MSSlot s)
+        {
+            var item = s.item;
+            // name + rich text
+            if (renameFor != s) { renameFor = s; renameBuffer = string.IsNullOrEmpty(item.label) ? item.name : item.label; }
+            GUI.SetNextControlName("MS_Rename");
+            string next = EditorGUILayout.DelayedTextField(MSText.T("名稱"), renameBuffer);
+            if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
+            if (next != renameBuffer) { renameBuffer = next; MSEdit.Rename(item, next); MarkDirty(); }
+            DrawStyler(item);
+            DrawIcon(item, s);
+
+            // toggle / button settings
+            if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle || s.type == VRCExpressionsMenu.Control.ControlType.Button)
+            {
+                if (item.GetComponent<MacaronMenuCycle>() == null && item.GetComponent<MacaronMenuSnapshot>() == null)
+                {
+                    EditorGUI.BeginChangeCheck();
+                    string param = EditorGUILayout.TextField(new GUIContent(MSText.T("參數"), MSText.T("空白 = 由 MA 自動決定。同一個參數的開關會變成多選一。")), item.Control.parameter != null ? item.Control.parameter.name : "");
+                    bool def = EditorGUILayout.Toggle(MSText.T("預設開啟"), item.isDefault);
+                    bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), item.isSaved);
+                    bool synced = EditorGUILayout.Toggle(MSText.T("同步給其他人"), item.isSynced);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        Undo.RecordObject(item, "lilMCR Menu Studio");
+                        item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = param };
+                        if (!MSPreview.Active) item.isDefault = def;
+                        item.isSaved = saved;
+                        item.isSynced = synced;
+                        EditorUtility.SetDirty(item);
+                        MarkDirty();
+                    }
+                    DrawReactiveSummary(item);
+                }
+            }
+
+            // Menu Studio's own controls
+            var radial = item.GetComponent<MacaronMenuRadial>();
+            if (radial != null)
+                MSComponentGUI.Radial(radial, ref radialT, t => { if (previewMode) MSPreview.Sample(avatar.gameObject, MSAnim.RadialClip(radial.drives, avatar.transform, "preview"), t); });
+            var puppet = item.GetComponent<MacaronMenuPuppet>();
+            if (puppet != null)
+                MSComponentGUI.Puppet(puppet, ref puppetXY, xy => { if (previewMode) MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(puppet.drives, avatar.transform, d => MSAnim.EvaluatePuppet(d, xy), "preview"), 0); });
+            var cycle = item.GetComponent<MacaronMenuCycle>();
+            if (cycle != null)
+                MSComponentGUI.Cycle(cycle, ref cycleState, k => { if (previewMode) MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(cycle.drives, avatar.transform, d => MSAnim.KeyOr(d, k), "preview"), 0); });
+            var snap = item.GetComponent<MacaronMenuSnapshot>();
+            if (snap != null) MSComponentGUI.Snapshot(snap, avatar.gameObject);
+
+            if (s.IsSubMenu && item.MenuSource == SubmenuSource.MenuAsset && GUILayout.Button(MSText.T("把這個子選單轉成 MA 物件（才能整理裡面）")))
+            {
+                MSEdit.ConvertSubmenuToObjects(item);
+                MarkDirty();
+                GUIUtility.ExitGUI();
+            }
+
+            GUILayout.Space(4);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(new GUIContent(MSText.T("防誤觸"), MSText.T("放進一個確認用的子選單：要先進資料夾才按得到。"))))
+                {
+                    int idx = page.slots.IndexOf(s);
+                    if (MSEdit.WrapSafe(s, page, idx) != null) MarkDirty();
+                    GUIUtility.ExitGUI();
+                }
+                if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(MSText.T("多選一…"))) { showExclusive = !showExclusive; exclusivePick.Clear(); exclusivePick.Add(item); exclusiveParam = item.Control.parameter != null && !string.IsNullOrEmpty(item.Control.parameter.name) ? item.Control.parameter.name : "MS/" + MacaronCore.SafeFileName(item.name); }
+                if (GUILayout.Button(MSText.T("在 Inspector 編輯"))) { Selection.activeObject = item.gameObject; EditorGUIUtility.PingObject(item.gameObject); }
+                if (GUILayout.Button(MSText.T("刪除")))
+                {
+                    if (EditorUtility.DisplayDialog("Menu Studio", MSText.F("刪除「{0}」？（可以用 Undo 復原）", MSEdit.PlainName(s.name)), MSText.T("刪除"), MSText.T("取消")))
+                    { MSEdit.Delete(s); selected = null; MarkDirty(); }
+                    GUIUtility.ExitGUI();
+                }
+            }
+            if (showExclusive) DrawExclusive();
+            DrawMoveTo(s);
+        }
+
+        void DrawStyler(ModularAvatarMenuItem item)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(MSText.T("樣式"), GUILayout.Width(EditorGUIUtility.labelWidth - 4));
+                if (GUILayout.Button("<b>B</b>", new GUIStyle(EditorStyles.miniButtonLeft) { richText = true }, GUILayout.Width(26))) Wrap(item, "<b>", "</b>");
+                if (GUILayout.Button("<i>I</i>", new GUIStyle(EditorStyles.miniButtonMid) { richText = true }, GUILayout.Width(26))) Wrap(item, "<i>", "</i>");
+                if (GUILayout.Button(MSText.T("上色"), EditorStyles.miniButtonMid, GUILayout.Width(40))) Wrap(item, "<color=#" + ColorUtility.ToHtmlStringRGB(iconTint) + ">", "</color>");
+                if (GUILayout.Button(MSText.T("螢光"), EditorStyles.miniButtonMid, GUILayout.Width(40))) Wrap(item, "<mark=#" + ColorUtility.ToHtmlStringRGB(iconTint) + "60>", "</mark>");
+                if (GUILayout.Button(MSText.T("清除"), EditorStyles.miniButtonRight, GUILayout.Width(40))) { MSEdit.Rename(item, MSEdit.PlainName(Label(item))); renameFor = null; MarkDirty(); }
+                iconTint = EditorGUILayout.ColorField(GUIContent.none, iconTint, false, false, false, GUILayout.Width(40));
+            }
+            string label = Label(item);
+            if (label != MSEdit.PlainName(label))
+                EditorGUILayout.LabelField(label, new GUIStyle(EditorStyles.label) { richText = true, wordWrap = true });
+        }
+
+        static string Label(ModularAvatarMenuItem item)
+        {
+            return string.IsNullOrEmpty(item.label) ? item.name : item.label;
+        }
+
+        void Wrap(ModularAvatarMenuItem item, string open, string close)
+        {
+            MSEdit.Rename(item, open + Label(item) + close);
+            renameFor = null;
+            MarkDirty();
+        }
+
+        void DrawIcon(ModularAvatarMenuItem item, MSSlot s)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var tex = (Texture2D)EditorGUILayout.ObjectField(MSText.T("圖示"), item.Control.icon, typeof(Texture2D), false);
+                if (tex != item.Control.icon) { MSEdit.SetIcon(item, tex); MarkDirty(); }
+                if (GUILayout.Button(MSText.T("圖示庫"), EditorStyles.miniButtonLeft, GUILayout.Width(56))) showIconLibrary = !showIconLibrary;
+                if (GUILayout.Button(MSText.T("拍攝"), EditorStyles.miniButtonRight, GUILayout.Width(44))) { showIconStudio = !showIconStudio; if (captureTarget == null) captureTarget = GuessTarget(item); }
+            }
+            if (showIconLibrary)
+            {
+                var suggest = MSIcons.Suggest(Label(item));
+                if (suggest.Count > 0)
+                {
+                    EditorGUILayout.LabelField(MSText.T("依名稱推薦："), EditorStyles.miniBoldLabel);
+                    IconGrid(item, suggest);
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(MSText.T("顏色"), GUILayout.Width(40));
+                    iconTint = EditorGUILayout.ColorField(iconTint);
+                }
+                IconGrid(item, MSIcons.Library);
+                if (MSIcons.Library.Count == 0) EditorGUILayout.HelpBox(MSText.T("找不到內建圖示（lilMCR_MenuStudio/Icons）。"), MessageType.Warning);
+            }
+            if (showIconStudio)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    captureTarget = (GameObject)EditorGUILayout.ObjectField(MSText.T("拍攝物件"), captureTarget, typeof(GameObject), true);
+                    captureYaw = EditorGUILayout.Slider(MSText.T("左右角度"), captureYaw, -180, 180);
+                    capturePitch = EditorGUILayout.Slider(MSText.T("上下角度"), capturePitch, -80, 80);
+                    captureZoom = EditorGUILayout.Slider(MSText.T("放大"), captureZoom, 0.5f, 3f);
+                    using (new EditorGUI.DisabledScope(captureTarget == null))
+                        if (GUILayout.Button(MSText.T("拍攝 128×128 去背縮圖並套用")))
+                        {
+                            var icon = MSIcons.Capture(captureTarget, captureYaw, capturePitch, captureZoom, captureTarget.name);
+                            if (icon != null) { MSEdit.SetIcon(item, icon); MarkDirty(); }
+                            else ShowNotification(new GUIContent(MSText.T("這個物件沒有可以拍的 Renderer。")));
+                            GUIUtility.ExitGUI();
+                        }
+                }
+            }
+        }
+
+        static GameObject GuessTarget(ModularAvatarMenuItem item)
+        {
+            var toggle = item.GetComponent<ModularAvatarObjectToggle>();
+            if (toggle != null && toggle.Objects != null)
+                foreach (var o in toggle.Objects) { var g = o.Object != null ? o.Object.Get(toggle) : null; if (g != null) return g; }
+            return null;
+        }
+
+        void IconGrid(ModularAvatarMenuItem item, List<Texture2D> icons)
+        {
+            const float cell = 34;
+            int perRow = Mathf.Max(1, (int)((position.width - WheelSize - 60) / (cell + 2)));
+            for (int i = 0; i < icons.Count; i += perRow)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    for (int j = i; j < Mathf.Min(i + perRow, icons.Count); j++)
+                    {
+                        var rect = GUILayoutUtility.GetRect(cell, cell, GUILayout.Width(cell), GUILayout.Height(cell));
+                        EditorGUI.DrawRect(rect, EditorGUIUtility.isProSkin ? new Color(0.2f, 0.2f, 0.24f) : new Color(0.3f, 0.3f, 0.35f));
+                        GUI.color = iconTint;
+                        GUI.DrawTexture(new Rect(rect.x + 3, rect.y + 3, cell - 6, cell - 6), icons[j], ScaleMode.ScaleToFit, true);
+                        GUI.color = Color.white;
+                        if (GUI.Button(rect, new GUIContent("", MSIcons.KeyOf(icons[j])), GUIStyle.none))
+                        {
+                            var tex = MSIcons.Tinted(icons[j], iconTint);
+                            MSEdit.SetIcon(item, tex);
+                            MarkDirty();
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
+                }
+            }
+        }
+
+        void DrawReactiveSummary(ModularAvatarMenuItem item)
+        {
+            var reactives = item.GetComponentsInChildren<ReactiveComponent>(true);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                if (reactives.Length == 0) EditorGUILayout.LabelField(MSText.T("還沒有開關目標。"), EditorStyles.miniLabel);
+                foreach (var rc in reactives)
+                {
+                    string what = rc.GetType().Name.Replace("ModularAvatar", "MA ");
+                    int count = 0;
+                    var ot = rc as ModularAvatarObjectToggle;
+                    if (ot != null && ot.Objects != null) count = ot.Objects.Count;
+                    var sc = rc as ModularAvatarShapeChanger;
+                    if (sc != null && sc.Shapes != null) count = sc.Shapes.Count;
+                    var ms = rc as ModularAvatarMaterialSetter;
+                    if (ms != null && ms.Objects != null) count = ms.Objects.Count;
+                    EditorGUILayout.LabelField(what + (count > 0 ? " × " + count : ""), EditorStyles.miniLabel);
+                }
+                var drop = GUILayoutUtility.GetRect(10, 24, GUILayout.ExpandWidth(true));
+                GUI.Box(drop, MSText.T("把物件拖到這裡：開啟時切換這些物件"), EditorStyles.helpBox);
+                var e = Event.current;
+                if ((e.type == EventType.DragUpdated || e.type == EventType.DragPerform) && drop.Contains(e.mousePosition))
+                {
+                    DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                    if (e.type == EventType.DragPerform)
+                    {
+                        DragAndDrop.AcceptDrag();
+                        var objs = new List<GameObject>();
+                        foreach (var o in DragAndDrop.objectReferences) { var go = o as GameObject; if (go != null) objs.Add(go); }
+                        AddToToggle(item, objs);
+                    }
+                    e.Use();
+                }
+                EditorGUILayout.LabelField(MSText.T("形態鍵、材質、反向等細節請按「在 Inspector 編輯」，用 MA 自己的介面調整。"), EditorStyles.wordWrappedMiniLabel);
+            }
+        }
+
+        void DrawExclusive()
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(MSText.T("勾選要互斥的開關（同時只會開一個）："), EditorStyles.miniBoldLabel);
+                foreach (var s in page.slots)
+                {
+                    if (!s.Editable || s.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
+                    bool on = exclusivePick.Contains(s.item);
+                    bool next = EditorGUILayout.ToggleLeft(MSEdit.PlainName(s.name), on);
+                    if (next && !on) exclusivePick.Add(s.item);
+                    if (!next && on) exclusivePick.Remove(s.item);
+                }
+                exclusiveParam = EditorGUILayout.TextField(MSText.T("共用參數名稱"), exclusiveParam);
+                using (new EditorGUI.DisabledScope(exclusivePick.Count < 2 || string.IsNullOrEmpty(exclusiveParam)))
+                    if (GUILayout.Button(MSText.T("套用多選一")))
+                    {
+                        MSEdit.MakeExclusive(new List<ModularAvatarMenuItem>(exclusivePick), exclusiveParam);
+                        showExclusive = false;
+                        MarkDirty();
+                    }
+            }
+        }
+
+        void DrawMoveTo(MSSlot s)
+        {
+            if (!MSEdit.CanMove(s)) return;
+            if (GUILayout.Button(MSText.T("移到其他選單…")))
+            {
+                var menu = new GenericMenu();
+                foreach (var kv in model.pages)
+                {
+                    var p = kv.Value;
+                    if (!p.Editable || p == page) continue;
+                    if (s.submenu != null && IsInside(p, s.submenu)) continue;
+                    string path = "";
+                    foreach (var x in MSModel.PathTo(p)) path += (path.Length > 0 ? " › " : "") + (x.IsRoot ? MSText.T("根選單") : MSEdit.PlainName(x.title));
+                    var target = p;
+                    menu.AddItem(new GUIContent(path.Replace("/", "∕")), false, () => { if (MSEdit.Move(s, target, int.MaxValue)) { selected = null; MarkDirty(); } });
+                }
+                menu.ShowAsContext();
+            }
+        }
+
+        static bool IsInside(MSPage p, MSPage ancestor)
+        {
+            for (var x = p; x != null; x = x.parent) if (x == ancestor) return true;
+            return false;
+        }
+
+        void DrawPageTitle()
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(MSText.T("這一頁的中央標題"), EditorStyles.boldLabel);
+                var title = MSModel.TitleFor(page, avatar);
+                if (title != null) { MSComponentGUI.Title(title); return; }
+                GameObject host = page.IsRoot ? MSModel.FindAvatarMenuRoot(avatar) : (page.owner != null ? page.owner.gameObject : null);
+                bool can = host != null && MSModel.CanRestructure(host.transform, true);
+                using (new EditorGUI.DisabledScope(!can))
+                    if (GUILayout.Button(MSText.T("加入中央標題")))
+                    {
+                        var t = Undo.AddComponent<MacaronMenuTitle>(host);
+                        t.text = page.IsRoot ? avatar.name : MSEdit.PlainName(page.title);
+                        GUIUtility.ExitGUI();
+                    }
+                if (!can) EditorGUILayout.LabelField(MSText.T("先把選單轉成 MA 物件才能加標題。"), EditorStyles.miniLabel);
+            }
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+
+        void DrawTree()
+        {
+            var seen = new HashSet<MSPage>();
+            DrawTreePage(model.root, 0, seen);
+        }
+
+        void DrawTreePage(MSPage p, int depth, HashSet<MSPage> seen)
+        {
+            if (p == null || !seen.Add(p) || depth > 12) return;
+            foreach (var s in p.slots)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Space(depth * 14);
+                    var c = GUI.color;
+                    GUI.color = Color.Lerp(SlotColor(s), Color.white, 0.4f);
+                    GUILayout.Label(s.IsSubMenu ? "▸" : "•", GUILayout.Width(12));
+                    GUI.color = c;
+                    string name = MSEdit.PlainName(s.name);
+                    if (string.IsNullOrEmpty(name)) name = MSText.T("（留白）");
+                    if (GUILayout.Button(name, s == selected ? EditorStyles.boldLabel : EditorStyles.label))
+                    {
+                        page = p;
+                        int idx = p.slots.IndexOf(s);
+                        split = idx / (VRCExpressionsMenu.MAX_CONTROLS - 1);
+                        if (p.slots.Count <= VRCExpressionsMenu.MAX_CONTROLS) split = 0;
+                        selected = s;
+                    }
+                }
+                if (s.submenu != null) DrawTreePage(s.submenu, depth + 1, seen);
+            }
+        }
+
+        void DrawDoctor()
+        {
+            if (doctor == null) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                float ratio = Mathf.Clamp01(doctor.bitsUsed / (float)MSDoctor.BitBudget);
+                var rect = GUILayoutUtility.GetRect(10, 18, GUILayout.ExpandWidth(true));
+                EditorGUI.ProgressBar(rect, ratio, MSText.F("同步參數 {0} / {1} bits", doctor.bitsUsed, MSDoctor.BitBudget));
+                int errors = 0;
+                foreach (var i in doctor.issues) if (i.error) errors++;
+                showDoctor = MacaronGUI.InsetFoldout(showDoctor, MSText.F("選單健檢：{0} 個錯誤、{1} 個提醒", errors, doctor.issues.Count - errors));
+                if (!showDoctor) return;
+                foreach (var issue in doctor.issues)
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        EditorGUILayout.HelpBox(issue.message, issue.error ? MessageType.Error : MessageType.Warning);
+                        if (issue.context != null && GUILayout.Button(MSText.T("選取"), GUILayout.Width(44), GUILayout.Height(36)))
+                        { Selection.activeObject = issue.context; EditorGUIUtility.PingObject(issue.context); }
+                    }
+                }
+                if (doctor.issues.Count == 0) EditorGUILayout.LabelField(MSText.T("沒有發現問題。"), EditorStyles.miniLabel);
+                if (doctor.bitsUsed > MSDoctor.BitBudget * 0.8f)
+                    EditorGUILayout.HelpBox(MSText.T("參數接近上限：可以用 lilMCR Param Compressor 壓縮。"), MessageType.Info);
+            }
+        }
+    }
+}

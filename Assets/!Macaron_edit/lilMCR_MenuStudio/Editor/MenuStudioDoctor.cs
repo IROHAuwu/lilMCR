@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+using nadena.dev.modular_avatar.core;
+using nadena.dev.ndmf;
+using UnityEditor.Animations;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+
+namespace lilMCR.MenuStudio
+{
+    internal sealed class MSIssue
+    {
+        public bool error;
+        public string message;
+        public UnityEngine.Object context;
+    }
+
+    /// <summary>Synced parameter budget and a check of the menu for controls that do nothing or point at nothing.</summary>
+    internal sealed class MSDoctor
+    {
+        public const int BitBudget = 256;
+        public int bitsUsed;
+        public readonly List<MSIssue> issues = new List<MSIssue>();
+        /// <summary>Synced parameters by name: bits and the component that declares them.</summary>
+        public readonly List<KeyValuePair<string, int>> parameters = new List<KeyValuePair<string, int>>();
+
+        public static MSDoctor Analyze(VRCAvatarDescriptor avatar, MSModel model)
+        {
+            var d = new MSDoctor();
+            if (avatar == null) return d;
+            d.CountBits(avatar);
+            d.CheckItems(avatar, model);
+            if (d.bitsUsed > BitBudget)
+                d.issues.Insert(0, new MSIssue { error = true, message = MSText.F("同步參數 {0} / {1} bits，超過上限，上傳會失敗。", d.bitsUsed, BitBudget), context = avatar });
+            return d;
+        }
+
+        void CountBits(VRCAvatarDescriptor avatar)
+        {
+            var seen = new Dictionary<string, int>();
+            try
+            {
+                // NDMF's parameter view: everything MA (and other NDMF tools) will declare at build.
+                var list = ParameterInfo.ForUI.GetParametersForObject(avatar.gameObject);
+                if (list != null)
+                {
+                    foreach (var p in list)
+                    {
+                        if (p == null || !p.WantSynced || p.IsAnimatorOnly || p.ParameterType == null) continue;
+                        string name = p.EffectiveName;
+                        if (string.IsNullOrEmpty(name) || seen.ContainsKey(name)) continue;
+                        seen[name] = p.ParameterType == AnimatorControllerParameterType.Bool ? 1 : 8;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                issues.Add(new MSIssue { message = MSText.T("無法讀取 NDMF 參數資訊：") + e.Message });
+            }
+            // The avatar's own Expression Parameters asset.
+            var asset = avatar.expressionParameters;
+            if (asset != null && asset.parameters != null)
+            {
+                foreach (var p in asset.parameters)
+                {
+                    if (p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced || seen.ContainsKey(p.name)) continue;
+                    seen[p.name] = p.valueType == VRCExpressionParameters.ValueType.Bool ? 1 : 8;
+                }
+            }
+            foreach (var kv in seen) { bitsUsed += kv.Value; parameters.Add(kv); }
+            parameters.Sort((a, b) => b.Value != a.Value ? b.Value.CompareTo(a.Value) : string.CompareOrdinal(a.Key, b.Key));
+        }
+
+        void CheckItems(VRCAvatarDescriptor avatar, MSModel model)
+        {
+            var animatorParams = new HashSet<string>();
+            CollectAnimatorParameters(avatar, animatorParams);
+
+            foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+            {
+                if (item == null || item.Control == null) continue;
+                var c = item.Control;
+                string name = MSEdit.PlainName(string.IsNullOrEmpty(item.label) ? item.name : item.label);
+                if (c.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
+                {
+                    if (item.MenuSource == SubmenuSource.MenuAsset && c.subMenu == null)
+                        issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」是子選單，但沒有指定選單。", name), context = item });
+                    continue;
+                }
+                bool reactive = item.GetComponentInChildren<ReactiveComponent>(true) != null;
+                bool ours = item.GetComponent<MacaronMenuRadial>() != null || item.GetComponent<MacaronMenuPuppet>() != null
+                    || item.GetComponent<MacaronMenuCycle>() != null || item.GetComponent<MacaronMenuSnapshot>() != null;
+                string param = c.parameter != null ? c.parameter.name : "";
+                bool spacer = string.IsNullOrEmpty(param) && c.type == VRCExpressionsMenu.Control.ControlType.Button && string.IsNullOrWhiteSpace(item.name) && string.IsNullOrEmpty(item.label);
+                if (spacer) continue;
+                if (c.type == VRCExpressionsMenu.Control.ControlType.Toggle || c.type == VRCExpressionsMenu.Control.ControlType.Button)
+                {
+                    if (!reactive && !ours && (string.IsNullOrEmpty(param) || !animatorParams.Contains(param)))
+                        issues.Add(new MSIssue { message = MSText.F("「{0}」沒有作用：沒有開關元件，動畫也沒有用到它的參數。", name), context = item });
+                }
+                else if (c.subParameters != null && !ours)
+                {
+                    bool any = false;
+                    foreach (var p in c.subParameters) if (p != null && animatorParams.Contains(p.name)) any = true;
+                    if (!any) issues.Add(new MSIssue { message = MSText.F("「{0}」的參數動畫沒有用到。", name), context = item });
+                }
+            }
+
+            foreach (var toggle in avatar.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
+            {
+                if (toggle.Objects == null) continue;
+                foreach (var o in toggle.Objects)
+                    if (o.Object == null || o.Object.Get(toggle) == null)
+                        issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」的開關目標已不存在。", toggle.name), context = toggle });
+            }
+            foreach (var shape in avatar.GetComponentsInChildren<ModularAvatarShapeChanger>(true))
+            {
+                if (shape.Shapes == null) continue;
+                foreach (var s in shape.Shapes)
+                    if (s == null || s.Object == null || s.Object.Get(shape) == null)
+                        issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」的形態鍵目標已不存在。", shape.name), context = shape });
+            }
+            foreach (var r in avatar.GetComponentsInChildren<MacaronMenuRadial>(true)) CheckDrives(r.drives, r);
+            foreach (var r in avatar.GetComponentsInChildren<MacaronMenuPuppet>(true)) CheckDrives(r.drives, r);
+            foreach (var r in avatar.GetComponentsInChildren<MacaronMenuCycle>(true)) CheckDrives(r.drives, r);
+
+            if (model != null)
+            {
+                foreach (var w in model.warnings) issues.Add(new MSIssue { message = w });
+            }
+        }
+
+        void CheckDrives(List<MSDrive> drives, Component owner)
+        {
+            if (drives == null) return;
+            foreach (var d in drives)
+                if (d == null || d.target == null)
+                    issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」有一個驅動的目標已不存在。", owner.name), context = owner });
+        }
+
+        static void CollectAnimatorParameters(VRCAvatarDescriptor avatar, HashSet<string> names)
+        {
+            var controllers = new List<RuntimeAnimatorController>();
+            if (avatar.baseAnimationLayers != null) foreach (var l in avatar.baseAnimationLayers) if (l.animatorController != null) controllers.Add(l.animatorController);
+            if (avatar.specialAnimationLayers != null) foreach (var l in avatar.specialAnimationLayers) if (l.animatorController != null) controllers.Add(l.animatorController);
+            foreach (var m in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true)) if (m.animator != null) controllers.Add(m.animator);
+            foreach (var rc in controllers)
+            {
+                var ac = rc as AnimatorController;
+                if (ac == null)
+                {
+                    var ov = rc as AnimatorOverrideController;
+                    if (ov != null) ac = ov.runtimeAnimatorController as AnimatorController;
+                }
+                if (ac == null) continue;
+                foreach (var p in ac.parameters) names.Add(p.name);
+            }
+        }
+    }
+}

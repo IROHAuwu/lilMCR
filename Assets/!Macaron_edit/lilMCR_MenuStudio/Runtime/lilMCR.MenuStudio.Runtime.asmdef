@@ -1,0 +1,22 @@
+{
+    "name": "lilMCR.MenuStudio.Runtime",
+    "rootNamespace": "lilMCR.MenuStudio",
+    "references": [
+        "VRC.SDKBase"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "3.0.0",
+            "define": "LILMCR_VRCSDK_AVATARS"
+        }
+    ],
+    "noEngineReferences": false
+}
