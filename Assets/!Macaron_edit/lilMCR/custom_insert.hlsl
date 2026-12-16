@@ -862,26 +862,29 @@ float MCR_SoftCapScale(float px, float capPx)
     return rsqrt(sqrt(1.0 + r2 * r2));
 }
 
-// Per-pixel noise: x = rotation, y = step offset (-0.5..0.5).
-// Uses decorrelated IGN + R2 quasi-random sequence to prevent diagonal banding.
-float2 MCR_OccNoiseValues(float2 centerCS)
+// R rotates azimuth, G offsets march steps, B selects elevation.
+// At zero noise the elevation phase stays at 0.25. GTAO uses only xy.
+float3 MCR_OccNoiseValues(float2 centerCS)
 {
     float amount = saturate(_MCR_OccNoise);
     float2 p = floor(centerCS);
-    float2 n;
+    float3 n;
 #if defined(SHADER_API_D3D11)
-    // Blue noise (set on the material by lilMCR): without temporal accumulation its grain is finer and more even than
-    // the hash below. R = rotation 0..1, G = step offset; one Load, no sampler.
     [branch]
     if(_MCR_BlueNoiseReady > 0.5)
     {
-        float2 bn = _MCR_BlueNoise.Load(int3(int2(p) & 63, 0)).rg;
-        n = float2(bn.x, bn.y - 0.5);
+        float3 bn = _MCR_BlueNoise.Load(int3(int2(p) & 63, 0)).rgb;
+        // The new tile stores B in 1..254. Older RG tiles have B = 0.
+        float elevation = bn.b > 0.0 ? bn.b : bn.g;
+        n = float3(bn.r, bn.g - 0.5, elevation - 0.25);
     }
     else
 #endif
     {
-        n = float2(MCR_IGN(p), frac(dot(p, float2(0.75487767, 0.56984029))) - 0.5);
+        float rotation = MCR_IGN(p);
+        float stepNoise = frac(dot(p, float2(0.75487767, 0.56984029)));
+        float elevation = MCR_IGN(p.yx + float2(17.0, 41.0));
+        n = float3(rotation, stepNoise - 0.5, elevation - 0.25);
     }
     return n * amount;
 }
@@ -1435,7 +1438,7 @@ float MCR_RTWeightAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp
 float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, int steps)
 {
     float k = MCR_OccFocusPower();
-    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
+    float3 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
 
     // Soft: a hit lets part of the ray through (averages several steps, less noise). Softness 0: the first hit decides.
     // The partial opacity is per step, scaled so that the quality level (step count) does not change the level.
@@ -1465,8 +1468,7 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, in
         float ray = (float)n;
         // Cosine-weighted directions inside the Angle cone: evenly spaced azimuths (rotated per pixel),
         // elevations from a golden-ratio sequence so that the few rays do not all lean the same way.
-        // Wrap elevation four times per azimuth interval to reduce directional bias.
-        float u = frac(ray * MCR_GOLDEN_RATIO + 0.25 + noise.x * 4.0);
+        float u = frac(ray * MCR_GOLDEN_RATIO + 0.25 + noise.z);
         float sinTheta = sqrt(u) * sinMax;
         float cosTheta = sqrt(max(1.0 - sinTheta * sinTheta, 0.0));
         float phi = (ray + noise.x + 0.5) * azimuthStep;
@@ -1772,7 +1774,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
     }
-    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
+    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s)).xy;
     float focus = saturate(_MCR_OccFocus);
     float extent = wideSteps > 0.0 ? wideReach / reach : 1.0;
     float decay = MCR_GTAO_THIN_RELAX;
