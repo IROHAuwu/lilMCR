@@ -394,6 +394,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool inc = EditorGUILayout.ToggleLeft(row.label, included, GUILayout.MinWidth(80));
                     float next = value;
+                    int picked = -1;
                     float onValue = row.group != null && !row.group[0].automaticValue ? row.group[0].Control.value : 1;
                     if (inc && !included && row.check) next = onValue;   // ticking a toggle: "on" is what people mean
                     using (new EditorGUI.DisabledScope(!inc))
@@ -405,14 +406,26 @@ namespace lilMCR.MenuStudio
                             next = on ? onValue : 0;
                         }
                         else if (row.slider) next = EditorGUILayout.Slider(value, 0, 1, GUILayout.Width(140));
-                        else next = row.values[EditorGUILayout.Popup(IndexOfValue(row.values, value), row.options, GUILayout.Width(140))];
+                        else
+                        {
+                            int was = IndexOfValue(row.values, value);
+                            picked = EditorGUILayout.Popup(was, row.options, GUILayout.Width(140));
+                            next = row.values[picked];
+                            if (picked != was && row.group != null && row.group.Count > 1) next = picked + 0.5f;   // marks a change; real value read after numbering
+                        }
                     }
                     if (inc != included || !Mathf.Approximately(next, value))
                     {
                         Undo.RecordObject(s, UndoName);
                         string param = row.param;
                         if (param == null && row.autoItem != null) param = MSEdit.NameAutomaticParameter(row.autoItem, avatarRoot);
-                        if (row.group != null && row.group.Count > 1) MSEdit.FixGroupValues(row.group);
+                        if (row.group != null && row.group.Count > 1)
+                        {
+                            MSEdit.FixGroupValues(row.group);
+                            // Values may have just been numbered: take the picked member's value now.
+                            if (picked < 0) picked = IndexOfValue(row.values, value);
+                            next = picked <= 0 ? 0 : row.group[picked - 1].Control.value;
+                        }
                         s.values.RemoveAll(v => v.parameter == param);
                         if (inc) s.values.Add(new MSParamValue { parameter = param, value = next });
                         EditorUtility.SetDirty(s);
