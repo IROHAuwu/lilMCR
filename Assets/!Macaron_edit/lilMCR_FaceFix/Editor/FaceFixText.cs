@@ -40,6 +40,10 @@ namespace lilMCR.FaceFix
             { "預覽", new[] { "Preview", "プレビュー", "미리보기" } },
             { "Scene 預覽", new[] { "Scene Preview", "Scene プレビュー", "Scene 미리보기" } },
             { "停止預覽", new[] { "Stop Preview", "プレビュー停止", "미리보기 중지" } },
+            { "離開此元件時自動關閉，回來時自動開啟。", new[] {
+                "Turns off when you leave this component and back on when you return.",
+                "このコンポーネントを離れると自動でオフ、戻ると自動でオンになります。",
+                "이 컴포넌트를 벗어나면 자동으로 꺼지고, 돌아오면 자동으로 켜집니다." } },
             { "進階設定", new[] { "Advanced", "詳細設定", "고급 설정" } },
             { "Face Fix（免 Preset）", new[] {
                 "Face Fix (Preset-Free)",

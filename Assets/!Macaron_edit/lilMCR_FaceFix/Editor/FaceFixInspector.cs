@@ -74,10 +74,16 @@ namespace lilMCR.FaceFix
             return best;
         }
 
+        void OnEnable()
+        {
+            FaceFixPreviewState.InspectorShown();
+        }
+
         void OnDisable()
         {
             var c = target as MacaronFaceFix;
             if (c != null) FaceFixPreviewState.ClearTestFor(c);
+            FaceFixPreviewState.InspectorHidden();
         }
 
         FaceFixAnalysis GetAnalysis(MacaronFaceFix c)
@@ -303,7 +309,7 @@ namespace lilMCR.FaceFix
 #if LILMCR_NDMF
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                bool prevOn = FaceFixPreviewState.PreviewEnabled;
+                bool prevOn = FaceFixPreviewState.UserWantsPreview;
                 if (s_previewButton == null)
                     s_previewButton = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold, fontSize = 13 };
                 Color oldBg = GUI.backgroundColor;
@@ -311,7 +317,8 @@ namespace lilMCR.FaceFix
                 string label = prevOn ? "■  " + FaceFixText.T("停止預覽") : "▶  " + FaceFixText.T("Scene 預覽");
                 if (GUILayout.Button(label, s_previewButton, GUILayout.Height(30f))) FaceFixPreviewState.SetPreviewEnabled(!prevOn);
                 GUI.backgroundColor = oldBg;
-                bool nextOn = FaceFixPreviewState.PreviewEnabled;
+                bool nextOn = FaceFixPreviewState.UserWantsPreview;
+                EditorGUILayout.LabelField(FaceFixText.T("離開此元件時自動關閉，回來時自動開啟。"), EditorStyles.centeredGreyMiniLabel);
 
                 if (nextOn && !c.IsPermanentBakeActive)
                 {
