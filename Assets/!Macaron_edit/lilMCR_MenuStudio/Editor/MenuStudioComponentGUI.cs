@@ -88,6 +88,25 @@ namespace lilMCR.MenuStudio
             return changed;
         }
 
+        /// <summary>
+        /// Drive fields are edited in place, so the old state is put back for a moment and recorded before the new one
+        /// is applied: Ctrl+Z then returns to the state before the edit.
+        /// </summary>
+        static void CommitDrive(MSDrive d, MSDrive before, UnityEngine.Object owner, MSDrive after = null)
+        {
+            if (after == null) after = d.Clone();
+            CopyDrive(before, d);
+            Undo.RecordObject(owner, UndoName);
+            CopyDrive(after, d);
+            EditorUtility.SetDirty(owner);
+        }
+
+        static void CopyDrive(MSDrive from, MSDrive to)
+        {
+            to.target = from.target; to.kind = from.kind; to.property = from.property;
+            to.keys.Clear(); to.keys.AddRange(from.keys);
+        }
+
         /// <summary>The shader's Range limits of a material float property, when it has them.</summary>
         static bool TryRange(MSDrive d, out float min, out float max)
         {
@@ -190,6 +209,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool remove;
                     EditorGUI.BeginChangeCheck();
+                    var before = d.Clone();
                     bool hc = DriveHeader(d, r, out remove);
                     for (int k = 0; k < d.keys.Count; k++)
                     {
@@ -200,11 +220,11 @@ namespace lilMCR.MenuStudio
                             using (new EditorGUILayout.VerticalScope()) key.value = ValueField(d, "", key.value);
                             if (GUILayout.Button(MSText.T("目前值"), GUILayout.Width(52))) key.value = MSAnim.CurrentValue(d);
                             d.keys[k] = key;
-                            if (d.keys.Count > 2 && GUILayout.Button("−", GUILayout.Width(22))) { d.keys.RemoveAt(k); GUIUtility.ExitGUI(); }
+                            if (d.keys.Count > 2 && GUILayout.Button("−", GUILayout.Width(22))) { var after = d.Clone(); after.keys.RemoveAt(k); CommitDrive(d, before, r, after); GUIUtility.ExitGUI(); }
                         }
                     }
                     if (GUILayout.Button(MSText.T("＋ 加一段（多段曲線）"))) d.keys.Add(new MSKey(previewT, MSAnim.Evaluate(d, previewT)));
-                    if (EditorGUI.EndChangeCheck() || hc) { Undo.RecordObject(r, UndoName); EditorUtility.SetDirty(r); }
+                    if (EditorGUI.EndChangeCheck() || hc) CommitDrive(d, before, r);
                     if (remove) { Undo.RecordObject(r, UndoName); r.drives.RemoveAt(i); EditorUtility.SetDirty(r); GUIUtility.ExitGUI(); }
                 }
             }
@@ -255,6 +275,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool remove;
                     EditorGUI.BeginChangeCheck();
+                    var before = d.Clone();
                     bool hc = DriveHeader(d, p, out remove);
                     for (int k = 0; k < 5; k++)
                     {
@@ -266,7 +287,7 @@ namespace lilMCR.MenuStudio
                             d.keys[k] = key;
                         }
                     }
-                    if (EditorGUI.EndChangeCheck() || hc) { Undo.RecordObject(p, UndoName); EditorUtility.SetDirty(p); }
+                    if (EditorGUI.EndChangeCheck() || hc) CommitDrive(d, before, p);
                     if (remove) { Undo.RecordObject(p, UndoName); p.drives.RemoveAt(i); EditorUtility.SetDirty(p); GUIUtility.ExitGUI(); }
                 }
             }
@@ -333,6 +354,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool remove;
                     EditorGUI.BeginChangeCheck();
+                    var before = d.Clone();
                     bool hc = DriveHeader(d, c, out remove);
                     for (int s = 0; s < c.stateNames.Count; s++)
                     {
@@ -340,7 +362,7 @@ namespace lilMCR.MenuStudio
                         key.value = ValueField(d, c.stateNames[s], key.value);
                         d.keys[s] = key;
                     }
-                    if (EditorGUI.EndChangeCheck() || hc) { Undo.RecordObject(c, UndoName); EditorUtility.SetDirty(c); }
+                    if (EditorGUI.EndChangeCheck() || hc) CommitDrive(d, before, c);
                     if (remove) { Undo.RecordObject(c, UndoName); c.drives.RemoveAt(i); EditorUtility.SetDirty(c); GUIUtility.ExitGUI(); }
                 }
             }

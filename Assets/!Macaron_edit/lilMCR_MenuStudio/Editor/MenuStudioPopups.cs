@@ -19,6 +19,7 @@ namespace lilMCR.MenuStudio
             this.title = title;
             this.items = items;
             this.pick = pick;
+            minimumSize = new Vector2(260, 260);   // long lilToon property descriptions stay readable in a narrow panel
         }
 
         protected override AdvancedDropdownItem BuildRoot()

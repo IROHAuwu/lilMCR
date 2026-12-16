@@ -70,7 +70,7 @@ namespace lilMCR.MenuStudio
         // exclusive group
         bool showExclusive, showMore;
         int externalHover = -1;     // slot under a Hierarchy drag (-1 = none)
-        int externalFrac;           // -1 before / 1 after / 0 onto
+        int externalFrac = -1;      // -1 before / 1 after
 
         static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
 
@@ -393,7 +393,7 @@ namespace lilMCR.MenuStudio
                 if (!dragging && externalHover > 0 && externalHover <= shown.Count && externalHover == sector && DragAndDrop.objectReferences.Length > 0
                     && !(shown[externalHover - 1].Editable && shown[externalHover - 1].type == VRCExpressionsMenu.Control.ControlType.Toggle))
                 {
-                    float edge = frac > 0.5f ? sector * a + a * 0.5f : sector * a - a * 0.5f;
+                    float edge = externalFrac > 0 ? sector * a + a * 0.5f : sector * a - a * 0.5f;
                     Vector2 d = Dir(edge);
                     Handles.color = MacaronGUI.AccentDark;
                     Handles.DrawAAPolyLine(6f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
@@ -458,7 +458,8 @@ namespace lilMCR.MenuStudio
                 var objs = new List<GameObject>();
                 foreach (var o in DragAndDrop.objectReferences) { var go = o as GameObject; if (go != null) objs.Add(go); }
                 int hover = objs.Count > 0 && page.Editable ? sector : -1;
-                if (hover != externalHover) { externalHover = hover; Repaint(); }
+                int ef = frac > 0.5f ? 1 : -1;
+                if (hover != externalHover || ef != externalFrac) { externalHover = hover; externalFrac = ef; Repaint(); }
                 if (objs.Count > 0 && page.Editable)
                 {
                     DragAndDrop.visualMode = DragAndDropVisualMode.Copy;

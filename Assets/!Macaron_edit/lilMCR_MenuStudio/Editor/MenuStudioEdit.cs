@@ -405,8 +405,11 @@ namespace lilMCR.MenuStudio
                 else ok.Add(go);
             }
             if (bad.Count > 0)
-                EditorUtility.DisplayDialog("lilMCR Menu Studio",
-                    MSText.F("「{0}」不在這個模型裡。請從 Hierarchy 拖這個模型底下的物件。", string.Join("、", bad.ToArray())), MSText.T("確定"));
+            {
+                // Not inside a drag event or a layout pass: a native dialog there breaks IMGUI.
+                string msg = MSText.F("「{0}」不在這個模型裡。請從 Hierarchy 拖這個模型底下的物件。", string.Join("、", bad.ToArray()));
+                EditorApplication.delayCall += () => EditorUtility.DisplayDialog("lilMCR Menu Studio", msg, MSText.T("確定"));
+            }
             return ok;
         }
 
