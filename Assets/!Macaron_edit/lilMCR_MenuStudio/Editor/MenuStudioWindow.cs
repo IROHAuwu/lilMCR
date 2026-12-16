@@ -205,6 +205,7 @@ namespace lilMCR.MenuStudio
                 showIconLibrary = false;
                 showIconStudio = false;
                 captureTarget = null;
+                MSFx.ClearCache();
                 // the dial / pad preview belongs to the item too
                 if (MSPreview.Active) MSPreview.StopSampling();
                 radialT = -1f;
@@ -1386,7 +1387,30 @@ namespace lilMCR.MenuStudio
             var reactives = item.GetComponentsInChildren<ReactiveComponent>(true);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                if (reactives.Length == 0) EditorGUILayout.LabelField(MSText.T("還沒有開關目標。"), EditorStyles.miniLabel);
+                if (reactives.Length == 0)
+                {
+                    // toggles from the avatar's own menu: what its animator layers switch with this parameter
+                    var p = item.Control != null && item.Control.parameter != null ? item.Control.parameter.name : "";
+                    bool isInt = false;
+                    if (avatar.expressionParameters != null && avatar.expressionParameters.parameters != null)
+                        foreach (var ep in avatar.expressionParameters.parameters)
+                            if (ep != null && ep.name == p) isInt = ep.valueType == VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.ValueType.Int;
+                    var fx = MSFx.TargetsOf(avatar, p, item.Control != null ? item.Control.value : 1f, isInt);
+                    if (fx.Count == 0) EditorGUILayout.LabelField(MSText.T("還沒有開關目標。"), EditorStyles.miniLabel);
+                    else
+                    {
+                        EditorGUILayout.LabelField(MSText.F("由角色原本的動畫切換（{0}）", p), EditorStyles.miniBoldLabel);
+                        int shownRows = 0;
+                        foreach (var t in fx)
+                        {
+                            if (shownRows++ >= 10) { EditorGUILayout.LabelField(MSText.F("…還有 {0} 個", fx.Count - 10), EditorStyles.miniLabel); break; }
+                            string nm = t.transform != null ? t.transform.name : t.path;
+                            string row = nm + "  ·  " + string.Join("、", new List<string>(t.what).ToArray());
+                            using (new EditorGUI.DisabledScope(t.transform == null))
+                                if (GUILayout.Button(row, EditorStyles.miniLabel)) { EditorGUIUtility.PingObject(t.transform.gameObject); Selection.activeObject = t.transform.gameObject; }
+                        }
+                    }
+                }
                 foreach (var rc in reactives)
                 {
                     string what = rc.GetType().Name.Replace("ModularAvatar", "MA ");
