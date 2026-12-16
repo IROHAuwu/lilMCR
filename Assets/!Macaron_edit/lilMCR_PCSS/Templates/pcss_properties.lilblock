@@ -18,6 +18,7 @@
         _lilMCRPCSS_BlockerRange ("Blocker Search Range (m)", Range(0.05, 1.5)) = 0.5
         _lilMCRPCSS_MinBlur ("Minimum Blur (texels)", Range(0, 32)) = 3
         [IntRange] _lilMCRPCSS_Quality ("PCSS Quality (0 Low - 3 Ultra)", Range(0, 3)) = 1
+        [ToggleUI] _lilMCRPCSS_ScreenLOD ("PCSS Adaptive Screen Quality", Float) = 1
         _lilMCRPCSS_NormalBias ("Normal Bias (texels)", Range(0, 4)) = 4
         _lilMCRPCSS_DepthBias ("Additional Depth Bias (m; base 0.002)", Range(0, 0.02)) = 0
         _lilMCRPCSS_ConeEdge ("Cone Edge Softness", Range(0.01, 1)) = 0.01

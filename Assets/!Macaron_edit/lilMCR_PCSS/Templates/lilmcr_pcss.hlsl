@@ -208,6 +208,9 @@ float2 LMP_Vogel(int i, float scale, float2 rotation)
                   p.x * rotation.y + p.y * rotation.x);
 }
 
+// Adaptive Screen Quality: a shadow-map texel at least this many screen pixels wide uses one filter level less.
+#define LMP_NEAR_TEXEL_PX 2.0
+
 void LMP_SampleCounts(out int blockers, out int filters)
 {
     int q = (int)clamp(round(_lilMCRPCSS_Quality), 0.0, 3.0);
@@ -581,6 +584,17 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
 
     int nBlocker = 9, nFilter = 16;
     LMP_SampleCounts(nBlocker, nFilter);
+    // Adaptive Screen Quality: close up, one shadow-map texel covers several screen pixels and neighboring pixels
+    // read nearly the same texels, so the wide-penumbra disc uses one level fewer taps. Only the disc: the blocker
+    // search (and its fully-shadowed shortcut) and the dense filter of narrow penumbrae are unchanged, and nothing
+    // is shared between pixels or blurred.
+    [branch]
+    if(_lilMCRPCSS_ScreenLOD > 0.5 && nFilter > 16)
+    {
+        float viewZ = abs(mul(LIL_MATRIX_V, float4(positionWS, 1.0)).z);
+        float pixelMeters = viewZ * 2.0 / max(abs(LIL_MATRIX_P._m11) * _ScreenParams.y, LMP_EPS);
+        if(texelMeters >= LMP_NEAR_TEXEL_PX * pixelMeters) nFilter -= 16;
+    }
     float lightSize = max(_lilMCRPCSS_LightSize, 0.0);
 
     // Comparison direction follows the stored depth mapping, independently of

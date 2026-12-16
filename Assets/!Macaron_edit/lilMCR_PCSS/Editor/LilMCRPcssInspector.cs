@@ -72,7 +72,7 @@ namespace lilToon
         {
             { "SelfOnly", "僅自身陰影" }, { "ShadowColor", "影子顏色" }, { "AlbedoTint", "沿用底色" }, { "ShadowSaturation", "影子飽和度" }, { "BackShadow", "背光面的影子" }, { "Strength", "影子強度" }, { "PenumbraTint", "半影著色" }, { "PenumbraAlbedo", "半影沿用底色" }, { "PenumbraSaturation", "半影飽和度" }, { "PenumbraColor", "半影顏色（亮側）" }, { "PenumbraColor2", "半影顏色（影側）" }, { "LightSize", "柔和度（光源大小）" },
             { "BlockerRange", "遮擋物搜尋範圍" }, { "Quality", "品質" }, { "MinBlur", "最小模糊" },
-            { "NormalBias", "法線偏移" }, { "DepthBias", "深度偏移" }, { "ConeEdge", "光錐邊緣柔和度" },
+            { "NormalBias", "法線偏移" }, { "DepthBias", "深度偏移" }, { "ConeEdge", "光錐邊緣柔和度" }, { "ScreenLOD", "依畫面大小調整品質" },
         };
 
         private MaterialProperty P(string name)
@@ -120,6 +120,8 @@ namespace lilToon
             {
                 if(p != null) m_MaterialEditor.ShaderProperty(p, Labels.TryGetValue(name, out zh) ? PcssText.S(zh) : p.displayName);
             }
+            if(name == "ScreenLOD" && p != null)
+                EditorGUILayout.LabelField(PcssText.S("近看時陰影貼圖一格跨過多個像素，寬半影改用少一級的取樣。關閉可保留原本的取樣數。"), EditorStyles.wordWrappedMiniLabel);
             if(name == "DepthBias" && p != null)
                 EditorGUILayout.LabelField(PcssText.S("基礎偏移為 0.002 m；此值為額外偏移，0 即使用基礎值。條紋出現時調高，影子分離時調低。"), EditorStyles.wordWrappedMiniLabel);
         }
@@ -218,6 +220,7 @@ namespace lilToon
                                 Row("NormalBias");
                                 Row("DepthBias");
                                 Row("ConeEdge");
+                                Row("ScreenLOD");
                                 EditorGUI.indentLevel--;
                             }
                         }

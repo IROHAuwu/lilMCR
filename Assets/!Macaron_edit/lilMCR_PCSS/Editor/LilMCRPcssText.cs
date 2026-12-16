@@ -170,6 +170,8 @@ namespace lilMCR.PCSS
             { "基礎偏移為 0.002 m；此值為額外偏移，0 即使用基礎值。條紋出現時調高，影子分離時調低。", new[] { "Base bias is 0.002 m. This value adds extra bias; 0 uses the base value. Increase for stripes; decrease if shadows detach.", "基本バイアスは 0.002 m です。この値は追加分で、0 では基本値を使用します。縞が出る場合は上げ、影が離れる場合は下げてください。", "기본 바이어스는 0.002 m이며, 이 값은 추가 바이어스입니다. 0이면 기본값만 사용합니다. 줄무늬가 보이면 올리고, 그림자가 떨어져 보이면 낮추세요." } },
             { "深度偏移", new[] { "Depth bias", "深度バイアス", "깊이 바이어스" } },
             { "光錐邊緣柔和度", new[] { "Cone edge softness", "コーン境界の柔らかさ", "원뿔 가장자리 부드러움" } },
+            { "依畫面大小調整品質", new[] { "Adaptive screen quality", "画面サイズに応じて品質を調整", "화면 크기에 따라 품질 조정" } },
+            { "近看時陰影貼圖一格跨過多個像素，寬半影改用少一級的取樣。關閉可保留原本的取樣數。", new[] { "Close up, one shadow map texel spans several pixels, so wide penumbrae use one level fewer samples. Turn off to keep the original sample count.", "近くで見るとシャドウマップの 1 テクセルが複数ピクセルにまたがるため、広い半影のサンプル数を 1 段階減らします。オフにすると元のサンプル数を保ちます。", "가까이서 보면 그림자 맵 1텍셀이 여러 픽셀에 걸치므로, 넓은 반그림자의 샘플 수를 한 단계 줄입니다. 끄면 원래 샘플 수를 유지합니다." } },
             { "陰影貼圖解析度", new[] { "Shadow map resolution", "シャドウマップ解像度", "그림자 맵 해상도" } },
             { "解析度越高，影子越接近遮擋物的形狀；但看到你的每個人都要多用顯示記憶體與效能。", new[] { "Higher resolution makes the shadow follow the occluder's shape more closely, but costs video memory and performance for everyone who sees you.", "解像度が高いほど影が遮蔽物の形に近くなりますが、あなたを見る全員の VRAM とパフォーマンスを消費します。", "해상도가 높을수록 그림자가 차폐물 모양에 가까워지지만, 당신을 보는 모든 사람의 VRAM과 성능을 더 사용합니다." } },
             // Setup window

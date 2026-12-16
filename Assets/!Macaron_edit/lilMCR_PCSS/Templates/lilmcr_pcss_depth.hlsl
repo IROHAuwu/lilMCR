@@ -25,6 +25,7 @@
     float _lilMCRPCSS_BlockerRange; \
     float _lilMCRPCSS_MinBlur; \
     float _lilMCRPCSS_Quality; \
+    float _lilMCRPCSS_ScreenLOD; \
     float _lilMCRPCSS_NormalBias; \
     float _lilMCRPCSS_DepthBias; \
     float _lilMCRPCSS_ConeEdge; \
