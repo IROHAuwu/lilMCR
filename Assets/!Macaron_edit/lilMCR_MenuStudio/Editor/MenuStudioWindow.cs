@@ -1101,7 +1101,7 @@ namespace lilMCR.MenuStudio
                     menu.AddItem(new GUIContent(MSText.T("圓盤（Radial）")), false, () => Create(MSNewKind.Radial, "Radial"));
                     menu.AddItem(new GUIContent(MSText.T("2D 搖桿")), false, () => Create(MSNewKind.Puppet, MSText.T("2D 搖桿")));
                     menu.AddItem(new GUIContent(MSText.T("循環鈕")), false, () => Create(MSNewKind.Cycle, MSText.T("循環切換")));
-                    menu.AddItem(new GUIContent(MSText.T("造型快照")), false, () => Create(MSNewKind.Snapshot, MSText.T("造型快照")));
+                    menu.AddItem(new GUIContent(MSText.T("現在的樣子做開關")), false, () => Create(MSNewKind.Snapshot, MSText.T("現在的樣子")));
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent(MSText.T("留白格")), false, () => Create(MSNewKind.Spacer, " "));
                     menu.DropDown(addRect);
@@ -1117,6 +1117,8 @@ namespace lilMCR.MenuStudio
             if (index <= 0) index = int.MaxValue;
             var item = MSEdit.CreateItem(page, index, kind, name);
             if (item == null) return;
+            var snap = item.GetComponent<MacaronMenuSnapshot>();
+            if (snap != null && avatar != null) snap.values = MSComponentGUI.CaptureNow(avatar.gameObject, snap);   // starts as the look right now
             Rebuild();
             foreach (var s in page.slots) if (s.item == item) { selected = s; renameFor = s; renameBuffer = item.name; focusRename = kind != MSNewKind.Spacer; }
             Repaint();   // runs from the + Add menu, outside a GUI pass, so no ExitGUI here

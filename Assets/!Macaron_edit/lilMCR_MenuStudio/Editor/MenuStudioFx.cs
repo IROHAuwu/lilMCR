@@ -22,7 +22,7 @@ namespace lilMCR.MenuStudio
         static readonly Dictionary<string, List<Target>> s_cache = new Dictionary<string, List<Target>>();
         static VRCAvatarDescriptor s_cacheFor;
 
-        public static void ClearCache() { s_cache.Clear(); }
+        public static void ClearCache() { s_cache.Clear(); s_state.Clear(); }
 
         public static List<Target> TargetsOf(VRCAvatarDescriptor avatar, string parameter, float value, bool isInt)
         {
@@ -53,6 +53,96 @@ namespace lilMCR.MenuStudio
             list.Sort((a, b) => string.CompareOrdinal(a.path, b.path));
             s_cache[key] = list;
             return list;
+        }
+
+        /// <summary>A value the "on" animation of a parameter value puts on an object (show/hide or a blend shape).</summary>
+        public struct StateValue { public GameObject go; public SkinnedMeshRenderer smr; public string shape; public float value; }
+
+        static readonly Dictionary<string, List<StateValue>> s_state = new Dictionary<string, List<StateValue>>();
+
+        /// <summary>
+        /// What the avatar's animator layers set when the parameter has this value (only conditions this value makes
+        /// true are followed), as show/hide and blend-shape values at the start of each clip.
+        /// </summary>
+        public static List<StateValue> StateFor(VRCAvatarDescriptor avatar, string parameter, float value)
+        {
+            var list = new List<StateValue>();
+            if (avatar == null || string.IsNullOrEmpty(parameter)) return list;
+            if (s_cacheFor != avatar) { s_cache.Clear(); s_state.Clear(); s_cacheFor = avatar; }
+            string key = parameter + "|" + value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (s_state.TryGetValue(key, out list)) return list;
+            list = new List<StateValue>();
+            var clips = new HashSet<AnimationClip>();
+            var layers = new List<VRCAvatarDescriptor.CustomAnimLayer>();
+            if (avatar.baseAnimationLayers != null) layers.AddRange(avatar.baseAnimationLayers);
+            foreach (var layer in layers)
+            {
+                var ctrl = layer.animatorController as AnimatorController;
+                if (layer.isDefault || ctrl == null) continue;
+                AnimatorControllerParameterType type = AnimatorControllerParameterType.Float;
+                bool found = false;
+                foreach (var cp in ctrl.parameters) if (cp.name == parameter) { type = cp.type; found = true; }
+                if (!found) continue;
+                foreach (var l in ctrl.layers) ScanStrict(l.stateMachine, parameter, value, type, clips);
+            }
+            foreach (var clip in clips)
+            {
+                foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                {
+                    var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
+                    if (t == null) continue;
+                    var curve = AnimationUtility.GetEditorCurve(clip, b);
+                    if (curve == null || curve.length == 0) continue;
+                    float v = curve.Evaluate(0f);
+                    if (b.type == typeof(GameObject) && b.propertyName == "m_IsActive") list.Add(new StateValue { go = t.gameObject, value = v });
+                    else if (b.type == typeof(SkinnedMeshRenderer) && b.propertyName.StartsWith("blendShape."))
+                    {
+                        var smr = t.GetComponent<SkinnedMeshRenderer>();
+                        if (smr != null) list.Add(new StateValue { smr = smr, shape = b.propertyName.Substring("blendShape.".Length), value = v });
+                    }
+                }
+            }
+            s_state[key] = list;
+            return list;
+        }
+
+        static void ScanStrict(AnimatorStateMachine sm, string p, float v, AnimatorControllerParameterType type, HashSet<AnimationClip> clips)
+        {
+            if (sm == null) return;
+            var trs = new List<AnimatorTransitionBase>(sm.anyStateTransitions);
+            trs.AddRange(sm.entryTransitions);
+            foreach (var cs in sm.states) trs.AddRange(cs.state.transitions);
+            foreach (var t in trs)
+            {
+                if (t == null || !Holds(t.conditions, p, v, type)) continue;
+                if (t.destinationState != null) Collect(t.destinationState.motion, clips, null, 0, false);
+            }
+            foreach (var child in sm.stateMachines) ScanStrict(child.stateMachine, p, v, type, clips);
+        }
+
+        /// <summary>The transition mentions the parameter and this value satisfies every condition on it.</summary>
+        static bool Holds(AnimatorCondition[] conditions, string p, float v, AnimatorControllerParameterType type)
+        {
+            if (conditions == null) return false;
+            bool mentioned = false;
+            foreach (var c in conditions)
+            {
+                if (c.parameter != p) continue;
+                mentioned = true;
+                bool ok;
+                switch (c.mode)
+                {
+                    case AnimatorConditionMode.If: ok = v > 0.5f; break;
+                    case AnimatorConditionMode.IfNot: ok = v <= 0.5f; break;
+                    case AnimatorConditionMode.Equals: ok = Mathf.RoundToInt(v) == Mathf.RoundToInt(c.threshold); break;
+                    case AnimatorConditionMode.NotEqual: ok = Mathf.RoundToInt(v) != Mathf.RoundToInt(c.threshold); break;
+                    case AnimatorConditionMode.Greater: ok = v > c.threshold; break;
+                    case AnimatorConditionMode.Less: ok = v < c.threshold; break;
+                    default: ok = true; break;
+                }
+                if (!ok) return false;
+            }
+            return mentioned;
         }
 
         static void Add(VRCAvatarDescriptor avatar, Dictionary<string, Target> byPath, EditorCurveBinding b)

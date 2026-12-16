@@ -438,19 +438,24 @@ namespace lilMCR.MenuStudio
             return 0;
         }
 
-        /// <summary>The snapshot: tick what the button sets and choose its state. Parameters are handled behind the scenes.</summary>
+        /// <summary>
+        /// "Use the look as it is now": each row says what the button does to it — leave it, or set it (on / off, which
+        /// member of a group, a radial value). Parameters are handled behind the scenes.
+        /// </summary>
         public static void Snapshot(MacaronMenuSnapshot s, GameObject avatarRoot)
         {
             if (avatarRoot == null) return;
             if (MacaronGUI.BigButton(MSText.T("記下現在的樣子"), 24))
             {
                 Undo.RecordObject(s, UndoName);
-                s.values = CaptureDefaults(avatarRoot, s);
+                s.values = CaptureNow(avatarRoot, s);
                 EditorUtility.SetDirty(s);
+                MSFx.ClearCache();
             }
             EditorGUILayout.LabelField(MSText.T("按下時變成："), EditorStyles.miniBoldLabel);
             var rows = SnapRows(avatarRoot, s);
             if (rows.Count == 0) { EditorGUILayout.LabelField(MSText.T("還沒有可以切換的東西。"), EditorStyles.miniLabel); return; }
+            string[] three = { MSText.T("不變"), MSText.T("開"), MSText.T("關") };
             foreach (var row in rows)
             {
                 int at = row.param != null ? s.values.FindIndex(v => v.parameter == row.param) : -1;
@@ -458,34 +463,45 @@ namespace lilMCR.MenuStudio
                 float value = included ? s.values[at].value : 0;
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    bool inc = EditorGUILayout.ToggleLeft(row.label, included, GUILayout.MinWidth(80));
+                    EditorGUILayout.LabelField(row.label, GUILayout.MinWidth(80));
+                    bool inc = included;
                     float next = value;
                     int picked = -1;
                     float onValue = row.group != null && !row.group[0].automaticValue ? row.group[0].Control.value : 1;
-                    if (inc && !included && row.check) next = onValue;   // ticking a toggle: "on" is what people mean
-                    using (new EditorGUI.DisabledScope(!inc))
+                    if (row.check)
                     {
-                        if (row.check)
+                        int was = !included ? 0 : Mathf.Approximately(value, 0) ? 2 : 1;
+                        int now = GUILayout.Toolbar(was, three, EditorStyles.miniButton, GUILayout.Width(150));
+                        inc = now != 0;
+                        next = now == 1 ? onValue : 0;
+                    }
+                    else if (row.slider)
+                    {
+                        inc = GUILayout.Toolbar(included ? 1 : 0, new[] { three[0], MSText.T("設定") }, EditorStyles.miniButton, GUILayout.Width(100)) == 1;
+                        using (new EditorGUI.DisabledScope(!inc))
+                            next = EditorGUILayout.Slider(value, 0, 1, GUILayout.Width(140));
+                    }
+                    else
+                    {
+                        // popup: "leave" first, then the options
+                        var opts = new List<string> { three[0] };
+                        opts.AddRange(row.options);
+                        int was = included ? IndexOfValue(row.values, value) + 1 : 0;
+                        int now = EditorGUILayout.Popup(was, opts.ToArray(), GUILayout.Width(150));
+                        inc = now > 0;
+                        if (inc)
                         {
-                            bool isOn = !Mathf.Approximately(next, 0);
-                            bool on = GUILayout.Toggle(isOn, isOn ? MSText.T("開") : MSText.T("關"), EditorStyles.miniButton, GUILayout.Width(44));
-                            next = on ? onValue : 0;
-                        }
-                        else if (row.slider) next = EditorGUILayout.Slider(value, 0, 1, GUILayout.Width(140));
-                        else
-                        {
-                            int was = IndexOfValue(row.values, value);
-                            picked = EditorGUILayout.Popup(was, row.options, GUILayout.Width(140));
+                            picked = now - 1;
                             next = row.values[picked];
-                            if (picked != was && row.group != null && row.group.Count > 1) next = picked + 0.5f;   // marks a change; real value read after numbering
+                            if (now != was && row.group != null && row.group.Count > 1) next = picked + 0.5f;   // marks a change; real value read after numbering
                         }
                     }
-                    if (inc != included || !Mathf.Approximately(next, value))
+                    if (inc != included || (inc && !Mathf.Approximately(next, value)))
                     {
                         Undo.RecordObject(s, UndoName);
                         string param = row.param;
                         if (param == null && row.autoItem != null) param = MSEdit.NameAutomaticParameter(row.autoItem, avatarRoot);
-                        if (row.group != null && row.group.Count > 1)
+                        if (inc && row.group != null && row.group.Count > 1)
                         {
                             MSEdit.FixGroupValues(row.group);
                             // Values may have just been numbered: take the picked member's value now.
@@ -501,34 +517,69 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        /// <summary>Every toggle / radial / cycle parameter of the avatar at its current default.</summary>
-        public static List<MSParamValue> CaptureDefaults(GameObject avatarRoot, MacaronMenuSnapshot self)
+        /// <summary>
+        /// The avatar's look in the scene right now, as menu values: a toggle is "on" when what it switches is in its
+        /// on-state now (MA toggles: their objects; the avatar's own menu: what its animation sets). Radials keep their
+        /// default; when nothing can be compared, the menu's own Default is used.
+        /// </summary>
+        public static List<MSParamValue> CaptureNow(GameObject avatarRoot, MacaronMenuSnapshot self)
         {
+            var avatar = avatarRoot.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
             var map = new Dictionary<string, float>();
             var order = new List<string>();
             foreach (var item in avatarRoot.GetComponentsInChildren<ModularAvatarMenuItem>(true))
             {
-                if (item == null || item.Control == null) continue;
+                if (item == null || item.Control == null || item.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
                 if (self != null && item.gameObject == self.gameObject) continue;
+                if (item.GetComponent<MacaronMenuSnapshot>() != null) continue;
                 var c = item.Control;
                 string p = c.parameter != null ? c.parameter.name : "";
-                if (string.IsNullOrEmpty(p) && c.type == VRCExpressionsMenu.Control.ControlType.Toggle && HasReaction(item))
+                if (string.IsNullOrEmpty(p) && HasReaction(item))
                     p = MSEdit.NameAutomaticParameter(item, avatarRoot);   // MA would pick a name only at build time
                 if (string.IsNullOrEmpty(p)) continue;
-                if (c.type == VRCExpressionsMenu.Control.ControlType.Toggle)
-                {
-                    if (!map.ContainsKey(p)) FixGroupValuesFor(avatarRoot, p);
-                    if (!map.ContainsKey(p)) { map[p] = 0; order.Add(p); }
-                    if (item.isDefault) map[p] = c.value;
-                }
+                if (!map.ContainsKey(p)) { FixGroupValuesFor(avatarRoot, p); map[p] = 0; order.Add(p); }
+                if (IsOnNow(item, avatar, p)) map[p] = c.value;
             }
             foreach (var r in avatarRoot.GetComponentsInChildren<MacaronMenuRadial>(true))
                 if (!string.IsNullOrEmpty(r.parameter) && !map.ContainsKey(r.parameter)) { map[r.parameter] = r.defaultValue; order.Add(r.parameter); }
-            foreach (var c in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
-                if (!string.IsNullOrEmpty(c.parameter) && !map.ContainsKey(c.parameter)) { map[c.parameter] = 0; order.Add(c.parameter); }
+            foreach (var cy in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
+                if (!string.IsNullOrEmpty(cy.parameter) && !map.ContainsKey(cy.parameter)) { map[cy.parameter] = 0; order.Add(cy.parameter); }
             var list = new List<MSParamValue>();
             foreach (var p in order) list.Add(new MSParamValue { parameter = p, value = map[p] });
             return list;
+        }
+
+        static bool IsOnNow(ModularAvatarMenuItem item, VRC.SDK3.Avatars.Components.VRCAvatarDescriptor avatar, string p)
+        {
+            // MA object toggles: every listed object is in the state the toggle gives it
+            int compared = 0;
+            foreach (var ot in item.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
+            {
+                if (ot.Objects == null) continue;
+                foreach (var o in ot.Objects)
+                {
+                    var go = o.Object != null ? o.Object.Get(ot) : null;
+                    if (go == null) continue;
+                    compared++;
+                    if (go.activeSelf != o.Active) return false;
+                }
+            }
+            if (compared > 0) return true;
+            // the avatar's own animation: what this value sets is how the avatar is now
+            var state = MSFx.StateFor(avatar, p, item.Control.value);
+            foreach (var sv in state)
+            {
+                if (sv.go != null) { compared++; if (sv.go.activeSelf != sv.value > 0.5f) return false; }
+                else if (sv.smr != null && sv.smr.sharedMesh != null)
+                {
+                    int i = sv.smr.sharedMesh.GetBlendShapeIndex(sv.shape);
+                    if (i < 0) continue;
+                    compared++;
+                    if (Mathf.Abs(sv.smr.GetBlendShapeWeight(i) - sv.value) > 0.5f) return false;
+                }
+            }
+            if (compared > 0) return true;
+            return item.isDefault;
         }
 
         static void FixGroupValuesFor(GameObject avatarRoot, string p)
@@ -608,7 +659,7 @@ namespace lilMCR.MenuStudio
     {
         public override void OnInspectorGUI()
         {
-            MacaronGUI.Banner("lilMCR Menu Studio · Snapshot", MSText.T("造型快照"));
+            MacaronGUI.Banner("lilMCR Menu Studio · Snapshot", MSText.T("現在的樣子做開關"));
             ML.LanguagePopup();
             var s = (MacaronMenuSnapshot)target;
             var avatar = s.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
