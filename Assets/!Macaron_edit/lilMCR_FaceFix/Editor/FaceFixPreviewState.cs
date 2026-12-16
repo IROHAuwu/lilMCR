@@ -15,8 +15,12 @@ namespace lilMCR.FaceFix
         // does not keep running in the background. "Stop Preview" is remembered for the session: coming back keeps it off.
         static int s_inspectorCount;
         static bool s_userStopped;
+        // Only the component being inspected is previewed: other avatars get no proxy and no rebuild.
+        static int s_inspectedCompId;
 
-        public static bool PreviewEnabled => s_inspectorCount > 0 && !s_userStopped;
+        public static bool PreviewEnabled => s_inspectorCount > 0 && !s_userStopped && s_inspectedCompId != 0;
+        public static int PreviewComponentId => PreviewEnabled ? s_inspectedCompId : 0;
+        public static bool IsPreviewing(MacaronFaceFix comp) => comp != null && PreviewComponentId == comp.GetInstanceID();
         public static bool UserWantsPreview => !s_userStopped;
         public static int TargetComponentId => s_targetCompId;
         public static string TestShapeName => s_testShapeName;
@@ -26,29 +30,32 @@ namespace lilMCR.FaceFix
         public static void SetPreviewEnabled(bool enabled)
         {
             if (s_userStopped == !enabled) return;
-            bool before = PreviewEnabled;
+            int before = PreviewComponentId;
             s_userStopped = !enabled;
             NotifyIfChanged(before);
         }
 
         // Inspector OnEnable / OnDisable (counted: a locked second Inspector may show it too).
-        public static void InspectorShown()
+        public static void InspectorShown(MacaronFaceFix comp)
         {
-            bool before = PreviewEnabled;
+            int before = PreviewComponentId;
             s_inspectorCount++;
+            if (comp != null) s_inspectedCompId = comp.GetInstanceID();
             NotifyIfChanged(before);
         }
 
-        public static void InspectorHidden()
+        public static void InspectorHidden(MacaronFaceFix comp)
         {
-            bool before = PreviewEnabled;
+            int before = PreviewComponentId;
             s_inspectorCount = Math.Max(0, s_inspectorCount - 1);
+            if (s_inspectorCount == 0 || (comp != null && s_inspectedCompId == comp.GetInstanceID() && s_inspectorCount == 0))
+                s_inspectedCompId = 0;
             NotifyIfChanged(before);
         }
 
-        static void NotifyIfChanged(bool before)
+        static void NotifyIfChanged(int before)
         {
-            if (before == PreviewEnabled) return;
+            if (before == PreviewComponentId) return;
             ToggleChanged?.Invoke();
             SceneView.RepaintAll();
         }

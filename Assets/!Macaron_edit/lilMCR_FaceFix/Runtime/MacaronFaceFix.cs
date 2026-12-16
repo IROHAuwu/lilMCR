@@ -34,7 +34,7 @@ namespace lilMCR.FaceFix
         public SkinnedMeshRenderer faceRenderer;
         public ApplyMode applyMode = ApplyMode.NonDestructive;
         public bool fixEyes = true;
-        public bool fixMouth = false;
+        public bool fixMouth = true;
         public string blinkAnchorOverride = "";
         [Range(0, 4)] public int maskSmoothRings = 2;
         public bool eyeballPenetrationGuard = true;

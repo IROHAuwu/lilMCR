@@ -204,7 +204,8 @@ namespace lilMCR.FaceFix
         static FaceFixAnalyzer()
         {
             AssemblyReloadEvents.beforeAssemblyReload += InvalidateCache;
-            EditorApplication.hierarchyChanged += InvalidateCache;
+            // No hierarchyChanged flush: any scene edit would rebuild the mesh analysis (~0.3 s on a large face).
+            // The Inspector rescans when it opens, after Undo, and with the Rescan button.
             Undo.undoRedoPerformed += InvalidateCache;
         }
 

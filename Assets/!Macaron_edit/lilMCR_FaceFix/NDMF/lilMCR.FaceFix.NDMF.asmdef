@@ -1,0 +1,29 @@
+{
+    "name": "lilMCR.FaceFix.NDMF",
+    "rootNamespace": "lilMCR.FaceFix",
+    "references": [
+        "lilMCR.FaceFix",
+        "lilMCR.FaceFix.Editor",
+        "nadena.dev.ndmf",
+        "nadena.dev.ndmf.runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "LILMCR_NDMF"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        }
+    ],
+    "noEngineReferences": false
+}

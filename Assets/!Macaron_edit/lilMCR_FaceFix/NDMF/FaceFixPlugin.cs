@@ -98,10 +98,13 @@ namespace lilMCR.FaceFix
         public ImmutableList<RenderGroup> GetTargetGroups(ComputeContext context)
         {
             var groups = ImmutableList.CreateBuilder<RenderGroup>();
+            // Only the component the Inspector is previewing: other avatars get no proxy and no rebuild.
+            int previewId = context.Observe(ToggleVersion, _ => FaceFixPreviewState.PreviewComponentId);
+            if (previewId == 0) return groups.ToImmutable();
             var taken = new HashSet<Renderer>();
             foreach (MacaronFaceFix c in context.GetComponentsByType<MacaronFaceFix>())
             {
-                if (c == null || !context.ActiveAndEnabled(c)) continue;
+                if (c == null || c.GetInstanceID() != previewId || !context.ActiveAndEnabled(c)) continue;
                 SkinnedMeshRenderer face = context.Observe(c, x => x.faceRenderer, (a, b) => a == b);
                 Mesh bakedMesh = context.Observe(c, x => x.permanentBakedMesh, (a, b) => a == b);
                 Mesh faceMesh = face != null ? context.Observe(face, r => r.sharedMesh, (a, b) => a == b) : null;
