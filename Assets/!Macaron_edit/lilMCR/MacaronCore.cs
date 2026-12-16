@@ -342,6 +342,10 @@ namespace liltoon_MCR
             occ.Props.Add(When(P("_MCR_OccTintFar", "遠處顏色", MacaronPropKind.Color, "遮蔽物離得越遠，顏色越接近這個。"), IsMetric));
             occ.Props.Add(P("_MCR_OccAlbedoTint", "帶入底色", MacaronPropKind.Slider, "遮蔽的顏色帶上材質本身的顏色（像縫隙裡的反光），避免變灰。"));
             occ.Props.Add(P("_MCR_OccReflection", "遮蔽反射", MacaronPropKind.Slider, "遮蔽處額外減弱反射、MatCap、邊緣光、亮片。"));
+            occ.Props.Add(When(P("_MCR_OccSpecDirectional", "方向性遮蔽反射", MacaronPropKind.Toggle,
+                "依遮蔽的方向判斷反射是否被擋住：反射朝向開闊處時保留，朝向遮蔽物時減弱。不增加取樣。關閉 = 原本的方式。"), IsGTAO));
+            occ.Props.Add(When(P("_MCR_OccLightTint", "擋光處帶影子色", MacaronPropKind.Slider,
+                "遮蔽物位於接觸影的光源方向時，遮蔽的顏色往影子顏色靠近。不增加取樣。0 = 關閉。"), IsGTAO));
             occ.Props.Add(Adv(P("_MCR_OccNoise", "隨機抖動", MacaronPropKind.Slider)));
 
             occ.Props.Add(Adv(Popup("_MCR_OccBlend", "合成方式", new[] { "減算", "乘算" }, new[] { 1f, 0f })));

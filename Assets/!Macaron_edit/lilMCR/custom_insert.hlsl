@@ -1683,7 +1683,10 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
 }
 
 // Returns (occlusion 0..1 after Amount / Contrast, mean occluder distance 0..1).
-float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
+// bentVS: the least occluded direction (view space, unit). Per slice it points to the middle of the visible arc,
+// weighted like the visibility itself; only a few ALU per slice, no extra depth reads.
+// visibleFrac: cosine-weighted visible fraction before the power curve (1 = fully open).
+float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop, out float3 bentVS, out float visibleFrac)
 {
     float reachPx = reach * di.focalPx / max(s.viewDepth, 0.05);
     int slices;
@@ -1716,6 +1719,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     float openSum = 0.0;        // the same integral with only the floor horizons (fully open surface)
     float distSum = 0.0;
     float distWeight = 0.0;
+    float3 bentSum = 0.0;
 
     [loop]
     for(int slice = 0; slice < min(MCR_GTAO_MAX_SLICES, slices); slice++)
@@ -1760,6 +1764,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         {
             // Reach under half a pixel in this slice: nothing to find, the slice is open.
             visibility += projLen * openArc;
+            bentSum += (viewDir * cos(n) + orthoDir * sin(n)) * (projLen * openArc);
             continue;
         }
 
@@ -1785,6 +1790,9 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float arc = MCR_GTAOArc(h0, n, cosN, sinN) + MCR_GTAOArc(h1, n, cosN, sinN);
         // Weighted by the projected normal length (the cosine weight of the slice).
         visibility += projLen * arc;
+        // Middle of the visible arc (h0 on the +orthoDir side, h1 on the other).
+        float bentAngle = (h0 + h1) * 0.5;
+        bentSum += (viewDir * cos(bentAngle) + orthoDir * sin(bentAngle)) * (projLen * max(arc, 0.0));
 
         float sliceOcc = saturate(1.0 - arc / max(openArc, MCR_EPS));
         distSum += (d0 + d1) * 0.5 * sliceOcc;
@@ -1792,6 +1800,9 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     }
 
     float openVisibility = openSum > MCR_EPS ? saturate(visibility / openSum) : 1.0;
+    float bentLen2 = dot(bentSum, bentSum);
+    bentVS = bentLen2 > 1e-10 ? bentSum * rsqrt(bentLen2) : s.nView;
+    visibleFrac = openVisibility;
     float occ = 1.0 - pow(openVisibility, MCR_GTAO_POWER);
     // Remove the faint floor left by polygon edges (scaled with the power curve above).
     occ = max(occ - 0.025, 0.0) * (1.0 / 0.975) * weight;
@@ -2127,6 +2138,9 @@ float3 MCR_Composite(float3 base, float3 shade, float amount, float mode)
     float3 full = mode < 0.5 ? base * shade : base + shade - 1.0;
     return max(lerp(base, full, saturate(amount)), 0.0);
 }
+
+// Directional Reflection Occlusion: half angle (radians) of the reflection lobe tested against the visible cone.
+#define MCR_SPEC_OCC_LOBE 0.35
 
 // Darkness (1 - luminance) of the default occlusion tint (0.37 gray): Albedo Tint is fully applied from here on.
 #define MCR_TINT_REF_DARK 0.63
@@ -2948,6 +2962,10 @@ void Macaron_Apply(inout lilFragData fd)
 
     float occ = 0.0;
     float occDistance = 0.0;     // 0 = near tint, 1 = far tint
+    // Least occluded direction and open fraction (GTAO only; hasBent false = not available, plain behavior).
+    float3 occBent = float3(0.0, 0.0, 1.0);
+    float occOpen = 1.0;
+    bool hasBent = false;
     float castShadow = 0.0;
     float backShade = 0.0;
     float visibleFactor = 1.0;
@@ -3136,7 +3154,8 @@ void Macaron_Apply(inout lilFragData fd)
         if(gtaoWeight > 0.0)
         {
             int gtaoQualityDrop = gtaoReach < gtaoReachFull * 0.9 ? 1 : 0;
-            float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop);
+            float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop, occBent, occOpen);
+            hasBent = true;
             occ = g.x;
             occDistance = g.y;
         }
@@ -3204,6 +3223,21 @@ void Macaron_Apply(inout lilFragData fd)
         float shadowDark = saturate((1.0 - dot(shadowTint, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);
         shadowTint = min(shadowTint * lerp(1.0.xxx, albedoChroma, shadowAlbedoTint * shadowDark), 1.0);
     }
+    // Light-side Occlusion Tint (GTAO): occlusion whose occluders sit toward the contact shadow's light direction reads
+    // as a shadow, so its color moves toward the Shadow Color; occlusion from the other directions keeps the AO tint.
+    // The blocked direction is the normal minus the least occluded direction (no extra depth reads).
+    float lightTintAmt = saturate(_MCR_OccLightTint);
+    [branch]
+    if(hasBent && lightTintAmt > 0.0 && occ > 0.001)
+    {
+        float3 blocked = s.nView - occBent;
+        float blockedLen = length(blocked);
+        if(blockedLen > 1e-3)
+        {
+            float toward = saturate(dot(blocked / blockedLen, MCR_ShadowLightDirView()));
+            tint.rgb = lerp(tint.rgb, shadowTint, lightTintAmt * toward * saturate(blockedLen * 4.0));
+        }
+    }
     occ *= weight;
     shadow *= weight;
     if(occ > 0.001 || shadow > 0.001)
@@ -3246,6 +3280,21 @@ void Macaron_Apply(inout lilFragData fd)
     // Occlusion on Reflections: the darkening above already scales the reflected light like everything else;
     // this removes more of it in occluded areas, up to all of it at half occlusion.
     float reflectionAmount = saturate(_MCR_OccReflection) * saturate(occ * 2.0);
+    [branch]
+    if(hasBent && _MCR_OccSpecDirectional > 0.5)
+    {
+        // Directional Reflection Occlusion (GTAO): a reflection is removed where its direction leaves the visible cone
+        // around the least occluded direction (cone overlap, as in Jimenez et al. 2016), so an open reflection keeps
+        // its light right next to an occluder and one facing into a crease loses it. Cone half angle from the open
+        // fraction (cosine-weighted: open = 1 - cos^2); the reflection lobe is a fixed ~20 degrees.
+        float3 viewV = -s.positionVS * rsqrt(max(dot(s.positionVS, s.positionVS), MCR_EPS));
+        float3 reflR = reflect(-viewV, s.nView);
+        float coneA = acos(sqrt(saturate(1.0 - occOpen)));
+        float lobeB = MCR_SPEC_OCC_LOBE;
+        float specD = acos(clamp(dot(reflR, occBent), -1.0, 1.0));
+        float specVisible = saturate((coneA + lobeB - specD) / (2.0 * lobeB));
+        reflectionAmount = saturate(_MCR_OccReflection) * (1.0 - specVisible) * saturate(_MCR_OccAmount) * saturate(weight);
+    }
     if(mcrSpecState == 1) mcrSpecEnd = baseCol;
     if(mcrSpecState != 0 && reflectionAmount > 0.0)
     {

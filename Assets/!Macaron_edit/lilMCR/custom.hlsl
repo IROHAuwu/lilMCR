@@ -76,6 +76,8 @@
     float4 _MCR_OccTintFar; \
     float _MCR_OccAlbedoTint; \
     float _MCR_OccReflection; \
+    float _MCR_OccSpecDirectional; \
+    float _MCR_OccLightTint; \
     float _MCR_OccBlend; \
     float _MCR_OccMaskAmount; \
     float _MCR_OccMaskFlip; \
