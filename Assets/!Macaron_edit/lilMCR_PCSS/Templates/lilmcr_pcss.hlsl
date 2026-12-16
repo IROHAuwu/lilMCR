@@ -75,7 +75,11 @@ float LMP_IGN(float2 coord)
     return frac(52.9829189 * frac(dot(coord, float2(0.06711056, 0.00583715))));
 }
 
-// Per-texel jitter 0..1. Blue noise set on the material by lilMCR (shifted off the occlusion's lookup): the blocker
+// Screen pixel of the fragment being shaded, set by the pass before LMP_ShadowAmount. The jitter is keyed to it, not to
+// the shadow-map texel: close up one texel covers several screen pixels, and texel-keyed noise grew into texel-sized grain.
+static float2 lmpScreenPx = float2(0.0, 0.0);
+
+// Per-pixel jitter 0..1. Blue noise set on the material by lilMCR (shifted off the occlusion's lookup): the blocker
 // search reads R, the filter G, so the two rotations are independent. Gradient noise without it (same value for both).
 float LMP_Jitter(float2 coord, bool filterStage)
 {
@@ -673,7 +677,7 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
         nBlocker = 5 + outerPairs * 2;
         float outerScale = rsqrt((float)outerPairs);
         float localRadius = min(searchUV, texel * 1.5);
-        float bJitter = (LMP_Jitter(centerPx, false) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.25;
+        float bJitter = (LMP_Jitter(lmpScreenPx, false) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.25;
         float2 bRot;
         sincos(bJitter, bRot.y, bRot.x);
         float distanceSum, blockerCount, totalWeight, fullHitWeight;
@@ -728,7 +732,7 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
     float jitterMix = smoothstep(1.6, 3.5, tapSpacing);
     if(jitterMix > 0.0)
     {
-        float ang = 1.3 + jitterMix * (LMP_Jitter(centerPx, true) - 0.5) * (6.2831853 / sqrt((float)nFilter));
+        float ang = 1.3 + jitterMix * (LMP_Jitter(lmpScreenPx, true) - 0.5) * (6.2831853 / sqrt((float)nFilter));
         sincos(ang, filterRotation.y, filterRotation.x);
     }
     float disc = 0.0;
@@ -949,6 +953,7 @@ float4 lmpFrag(lmpV2F input) : SV_Target
     if(weight <= 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     float shadow = 0.0, cast = 0.0, fade = 0.0;
 #if defined(LMP_ACTIVE)
+    lmpScreenPx = input.positionCS.xy;
     shadow = LMP_ShadowAmount(input.positionWS, input.normalWS, cast, fade);
 #endif
     float amount = shadow * weight;
