@@ -149,7 +149,7 @@ namespace liltoon_MCR
             T("_lilMCRPCSS_ShadowColor", 0.7f, 0.7f, 0.7f, 1f),
             T("_lilMCRPCSS_PenumbraColor", 1f, 0.6f, 0.4f, 1f),
             T("_lilMCRPCSS_PenumbraColor2", 0.85f, 0.35f, 0.5f, 1f),
-            // GTAO (shader defaults; the High tier overrides them)
+            // GTAO (shader defaults; no tier uses GTAO)
             T("_MCR_GTAOReach", 0.01f, 0f, 0f, 0f),
             T("_MCR_GTAODepthReach", 0.05f, 0f, 0f, 0f),
             T("_MCR_GTAOSoftness", 0.6f, 0f, 0f, 0f),
@@ -202,19 +202,12 @@ namespace liltoon_MCR
             T("_lilMCRPCSS_Quality", 0f, 0f, 0f, 0f),
         });
 
-        // High: GTAO Fine with a soft gradient, medium contact shadow, Standard PCSS sampling (from TierBase_).
+        // High: Ray March Fine (from TierBase_'s Ray March: 6 rays x 12 steps), the Standard tier's thin occluders,
+        // medium contact shadow, Standard PCSS sampling (from TierBase_).
         private static readonly KeyValuePair<string, Vector4>[] HighOverrides =
         {
-            T("_MCR_OccMethod", 2f, 0f, 0f, 0f),
             T("_MCR_OccQuality", 2f, 0f, 0f, 0f),
-            T("_MCR_OccAmount", 1f, 0f, 0f, 0f),
-            T("_MCR_OccNoise", 1f, 0f, 0f, 0f),
-            T("_MCR_OccTintNear", 0.424528122f, 0.422525644f, 0.422525644f, 1f),
-            T("_MCR_GTAOReach", 0.01f, 0f, 0f, 0f),
-            T("_MCR_GTAODepthReach", 0.09f, 0f, 0f, 0f),
-            T("_MCR_GTAOSoftness", 1f, 0f, 0f, 0f),
-            T("_MCR_GTAOWideAmount", 0f, 0f, 0f, 0f),
-            T("_MCR_GTAOWideReach", 0.06f, 0f, 0f, 0f),
+            T("_MCR_OccThickness", 0.005f, 0f, 0f, 0f),
             T("_MCR_ShadowQuality", 1f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MinBlur", 2f, 0f, 0f, 0f),
         };
