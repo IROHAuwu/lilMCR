@@ -67,6 +67,8 @@ namespace lilMCR.MenuStudio
             { "不變", new[] { "Leave", "そのまま", "그대로" } },
             { "設定", new[] { "Set", "設定", "설정" } },
             { "預設外觀", new[] { "Default look", "デフォルトの見た目", "기본 모습" } },
+            { "隱藏", new[] { "Hide", "非表示", "숨기기" } },
+            { "（找不到物件）", new[] { "(object missing)", "（オブジェクトが見つかりません）", "(오브젝트 없음)" } },
             { "上一頁", new[] { "Previous page", "前のページ", "이전 페이지" } },
             { "已刪除（Ctrl+Z 可復原）", new[] { "Deleted (Ctrl+Z to undo)", "削除しました（Ctrl+Z で元に戻せます）", "삭제됨 (Ctrl+Z로 되돌리기)" } },
             { "配件「{0}」", new[] { "Accessory \"{0}\"", "アクセサリー「{0}」", "액세서리 \"{0}\"" } },

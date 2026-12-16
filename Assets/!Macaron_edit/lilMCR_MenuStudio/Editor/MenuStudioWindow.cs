@@ -1413,18 +1413,7 @@ namespace lilMCR.MenuStudio
                         }
                     }
                 }
-                foreach (var rc in reactives)
-                {
-                    string what = rc.GetType().Name.Replace("ModularAvatar", "MA ");
-                    int count = 0;
-                    var ot = rc as ModularAvatarObjectToggle;
-                    if (ot != null && ot.Objects != null) count = ot.Objects.Count;
-                    var sc = rc as ModularAvatarShapeChanger;
-                    if (sc != null && sc.Shapes != null) count = sc.Shapes.Count;
-                    var ms = rc as ModularAvatarMaterialSetter;
-                    if (ms != null && ms.Objects != null) count = ms.Objects.Count;
-                    EditorGUILayout.LabelField(what + (count > 0 ? " × " + count : ""), EditorStyles.miniLabel);
-                }
+                foreach (var rc in reactives) DrawReactiveRows(rc);
                 var drop = GUILayoutUtility.GetRect(10, 24, GUILayout.ExpandWidth(true));
                 GUI.Box(drop, MSText.T("把物件拖到這裡：開啟時切換這些物件"), EditorStyles.helpBox);
                 var e = Event.current;
@@ -1480,6 +1469,118 @@ namespace lilMCR.MenuStudio
                 if (up != null) parts.Insert(0, MSEdit.PlainName(up.gameObject.name));
             }
             return parts.Count == 0 ? MSText.T("根選單") : string.Join(" / ", parts.ToArray());
+        }
+
+        static GUIStyle s_rowName;
+
+        /// <summary>The objects an MA reactive component changes, one row each: name (click = select), what happens, ✕.</summary>
+        void DrawReactiveRows(ReactiveComponent rc)
+        {
+            if (s_rowName == null) s_rowName = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip };
+            string[] showHide = { MSText.T("顯示"), MSText.T("隱藏") };
+            var ot = rc as ModularAvatarObjectToggle;
+            if (ot != null && ot.Objects != null)
+            {
+                for (int i = 0; i < ot.Objects.Count; i++)
+                {
+                    var o = ot.Objects[i];
+                    var go = o.Object != null ? o.Object.Get(ot) : null;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (!ObjectName(go)) continue;
+                        int was = o.Active ? 0 : 1;
+                        int now = GUILayout.Toolbar(was, showHide, EditorStyles.miniButton, GUILayout.Width(90));
+                        bool remove = GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22));
+                        if (now != was || remove)
+                        {
+                            Undo.RecordObject(ot, "lilMCR Menu Studio");
+                            var list = new List<ToggledObject>(ot.Objects);
+                            if (remove) list.RemoveAt(i);
+                            else { o.Active = now == 0; list[i] = o; }
+                            ot.Objects = list;
+                            EditorUtility.SetDirty(ot);
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(ot);
+                            MarkDirty();
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                }
+                return;
+            }
+            var sc = rc as ModularAvatarShapeChanger;
+            if (sc != null && sc.Shapes != null)
+            {
+                for (int i = 0; i < sc.Shapes.Count; i++)
+                {
+                    var sh = sc.Shapes[i];
+                    var go = sh.Object != null ? sh.Object.Get(sc) : null;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (!ObjectName(go)) continue;
+                        string what = sh.ShapeName + "  " + (sh.ChangeType == ShapeChangeType.Delete ? MSText.T("刪除") : "→ " + Mathf.RoundToInt(sh.Value));
+                        GUILayout.Label(what, EditorStyles.miniLabel, GUILayout.Width(120));
+                        if (GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22)))
+                        {
+                            Undo.RecordObject(sc, "lilMCR Menu Studio");
+                            var list = new List<ChangedShape>(sc.Shapes);
+                            list.RemoveAt(i);
+                            sc.Shapes = list;
+                            EditorUtility.SetDirty(sc);
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(sc);
+                            MarkDirty();
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                }
+                return;
+            }
+            var ms = rc as ModularAvatarMaterialSetter;
+            if (ms != null && ms.Objects != null)
+            {
+                for (int i = 0; i < ms.Objects.Count; i++)
+                {
+                    var m = ms.Objects[i];
+                    var go = m.Object != null ? m.Object.Get(ms) : null;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (!ObjectName(go)) continue;
+                        GUILayout.Label("→ " + (m.Material != null ? m.Material.name : "-"), EditorStyles.miniLabel, GUILayout.Width(120));
+                        if (GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22)))
+                        {
+                            Undo.RecordObject(ms, "lilMCR Menu Studio");
+                            var list = new List<MaterialSwitchObject>(ms.Objects);
+                            list.RemoveAt(i);
+                            ms.Objects = list;
+                            EditorUtility.SetDirty(ms);
+                            PrefabUtility.RecordPrefabInstancePropertyModifications(ms);
+                            MarkDirty();
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                }
+                return;
+            }
+            // another reactive component: name only
+            if (rc != null) EditorGUILayout.LabelField(rc.GetType().Name.Replace("ModularAvatar", "MA "), EditorStyles.miniLabel);
+        }
+
+        /// <summary>The object's icon and name (click selects it); a missing object shows as such. False = nothing more to draw.</summary>
+        bool ObjectName(GameObject go)
+        {
+            if (go == null)
+            {
+                var c = GUI.color; GUI.color = new Color(1f, 0.6f, 0.6f);
+                GUILayout.Label(MSText.T("（找不到物件）"), EditorStyles.miniLabel);
+                GUI.color = c;
+                return true;
+            }
+            var content = new GUIContent(go.name, AssetPreview.GetMiniThumbnail(go));
+            if (GUILayout.Button(content, s_rowName, GUILayout.Height(18), GUILayout.MinWidth(60)))
+            {
+                Selection.activeObject = go;
+                EditorGUIUtility.PingObject(go);
+            }
+            return true;
         }
 
         /// <summary>Tick the toggles (anywhere in the menu) this one is exclusive with; each tick applies at once (Undo-able).</summary>
