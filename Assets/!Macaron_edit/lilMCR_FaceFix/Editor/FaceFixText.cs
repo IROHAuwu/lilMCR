@@ -29,6 +29,16 @@ namespace lilMCR.FaceFix
         // zh -> { en, ja, ko }
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "臉部形態修正", new[] { "Face Shape Fix", "顔のシェイプ修正", "얼굴 셰이프 수정" } },
+            { "修正臉部改編造成的閉眼與口型破圖。", new[] {
+                "Repairs closed-eye and mouth shapes broken by face edits.",
+                "顔の改変で崩れた閉じ目と口の形を修正します。",
+                "얼굴 커스텀으로 깨진 감은 눈과 입 모양을 수정합니다." } },
+            { "臉部", new[] { "Face", "顔", "얼굴" } },
+            { "修正方式", new[] { "How to Fix", "修正方法", "수정 방식" } },
+            { "偵測結果", new[] { "Detected Shape Keys", "検出結果", "감지 결과" } },
+            { "預覽", new[] { "Preview", "プレビュー", "미리보기" } },
+            { "展開", new[] { "Show", "表示", "펼치기" } },
             { "Face Fix（免 Preset）", new[] {
                 "Face Fix (Preset-Free)",
                 "Face Fix（プリセット不要）",
