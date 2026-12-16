@@ -257,7 +257,13 @@ namespace lilMCR.FaceFix
 
             if (a.anyBakeConflict && c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive && !a.cache.hasTriturboFt)
             {
-                EditorGUILayout.HelpBox(FaceFixText.F("{0} 個改編鍵會被動畫歸零或超出 0–100，建議改用燒入基準。", a.conflictModifierCount), MessageType.Warning);
+                // say only the reason that applies (a key at 100 is not "out of range")
+                string why = a.animZeroModifierCount > 0 && a.overdrivenModifierCount > 0
+                    ? FaceFixText.F("{0} 個改編鍵會被表情動畫歸零、{1} 個超出 0–100，建議改用燒入基準。", a.animZeroModifierCount, a.overdrivenModifierCount)
+                    : a.overdrivenModifierCount > 0
+                        ? FaceFixText.F("{0} 個改編鍵超出 0–100，建議改用燒入基準。", a.overdrivenModifierCount)
+                        : FaceFixText.F("{0} 個改編鍵會被表情動畫歸零，建議改用燒入基準。", a.animZeroModifierCount);
+                EditorGUILayout.HelpBox(why, MessageType.Warning);
                 if (GUILayout.Button(FaceFixText.T("改用燒入基準"), GUILayout.Height(22)))
                 {
                     Undo.RecordObject(c, "lilMCR Face Fix Mode");
