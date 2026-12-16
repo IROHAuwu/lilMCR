@@ -577,6 +577,7 @@ namespace liltoon_MCR
         public const string BlueNoiseGuid = "51dae7e32e88437c9dd1a80f306b3702";
         private const string BlueNoiseFileName = "MCR_BlueNoise.png";
         private static string blueNoisePathCache;
+        private static string blueNoiseImportChecked;   // path whose import settings were already checked (or queued)
 
         // GUID first. If the .meta was lost when the folder was copied (new GUID), look the file up by name, preferring a
         // copy inside a lilMCR folder, and restore the import settings the shader needs: a regenerated .meta imports it as
@@ -604,26 +605,38 @@ namespace liltoon_MCR
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
+        // Checked once per path. The reimport itself is deferred: this runs from the Inspector's OnGUI and the upload
+        // hook, where an import in the middle is unsafe. Until then the texture is used as imported.
         private static void FixBlueNoiseImport(string path)
         {
-            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
-            if(ti == null) return;
-            bool ok = !ti.sRGBTexture && !ti.mipmapEnabled && ti.filterMode == FilterMode.Point
-                && ti.textureCompression == TextureImporterCompression.Uncompressed && ti.npotScale == TextureImporterNPOTScale.None
-                && ti.wrapMode == TextureWrapMode.Repeat && ti.textureType == TextureImporterType.Default;
+            if(blueNoiseImportChecked == path) return;
+            blueNoiseImportChecked = path;
+            if(BlueNoiseImportOk(AssetImporter.GetAtPath(path) as TextureImporter)) return;
+            EditorApplication.delayCall += () =>
+            {
+                var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+                if(ti == null || BlueNoiseImportOk(ti)) return;
+                ti.textureType = TextureImporterType.Default;
+                ti.sRGBTexture = false;
+                ti.mipmapEnabled = false;
+                ti.filterMode = FilterMode.Point;
+                ti.wrapMode = TextureWrapMode.Repeat;
+                ti.npotScale = TextureImporterNPOTScale.None;
+                ti.textureCompression = TextureImporterCompression.Uncompressed;
+                ti.alphaSource = TextureImporterAlphaSource.None;
+                var sa = ti.GetPlatformTextureSettings("Standalone");
+                if(sa.overridden) { sa.overridden = false; ti.SetPlatformTextureSettings(sa); }
+                ti.SaveAndReimport();
+            };
+        }
+
+        private static bool BlueNoiseImportOk(TextureImporter ti)
+        {
+            if(ti == null) return true;
             var sa = ti.GetPlatformTextureSettings("Standalone");
-            if(sa.overridden && sa.format != TextureImporterFormat.Automatic) ok = false;
-            if(ok) return;
-            ti.textureType = TextureImporterType.Default;
-            ti.sRGBTexture = false;
-            ti.mipmapEnabled = false;
-            ti.filterMode = FilterMode.Point;
-            ti.wrapMode = TextureWrapMode.Repeat;
-            ti.npotScale = TextureImporterNPOTScale.None;
-            ti.textureCompression = TextureImporterCompression.Uncompressed;
-            ti.alphaSource = TextureImporterAlphaSource.None;
-            if(sa.overridden) { sa.overridden = false; ti.SetPlatformTextureSettings(sa); }
-            ti.SaveAndReimport();
+            return !ti.sRGBTexture && !ti.mipmapEnabled && ti.filterMode == FilterMode.Point
+                && ti.textureCompression == TextureImporterCompression.Uncompressed && ti.npotScale == TextureImporterNPOTScale.None
+                && ti.wrapMode == TextureWrapMode.Repeat && ti.textureType == TextureImporterType.Default && !sa.overridden;
         }
 
         private static bool SyncBlueNoise(Material m)

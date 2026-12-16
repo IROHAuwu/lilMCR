@@ -72,13 +72,23 @@ float LMP_Weight()
 float LMP_IGN(float2 coord)
 {
     coord = floor(coord);
+    return frac(52.9829189 * frac(dot(coord, float2(0.06711056, 0.00583715))));
+}
+
+// Per-texel jitter 0..1. Blue noise set on the material by lilMCR (shifted off the occlusion's lookup): the blocker
+// search reads R, the filter G, so the two rotations are independent. Gradient noise without it (same value for both).
+float LMP_Jitter(float2 coord, bool filterStage)
+{
+    coord = floor(coord);
 #if defined(SHADER_API_D3D11)
-    // Blue noise set on the material by lilMCR (shifted off the occlusion's lookup); gradient noise without it.
     [branch]
     if(_MCR_BlueNoiseReady > 0.5)
-        return _MCR_BlueNoise.Load(int3((int2(coord) + int2(16, 48)) & 63, 0)).r;
+    {
+        float2 bn = _MCR_BlueNoise.Load(int3((int2(coord) + int2(16, 48)) & 63, 0)).rg;
+        return filterStage ? bn.y : bn.x;
+    }
 #endif
-    return frac(52.9829189 * frac(dot(coord, float2(0.06711056, 0.00583715))));
+    return LMP_IGN(coord);
 }
 
 // One ID digit of the cookie; -100 when the texel is not on a digit level.
@@ -663,7 +673,7 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
         nBlocker = 5 + outerPairs * 2;
         float outerScale = rsqrt((float)outerPairs);
         float localRadius = min(searchUV, texel * 1.5);
-        float bJitter = (LMP_IGN(centerPx) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.25;
+        float bJitter = (LMP_Jitter(centerPx, false) - 0.5) * (6.2831853 / max((float)((nBlocker - 5) >> 1), 1.0)) * 0.25;
         float2 bRot;
         sincos(bJitter, bRot.y, bRot.x);
         float distanceSum, blockerCount, totalWeight, fullHitWeight;
@@ -718,7 +728,7 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
     float jitterMix = smoothstep(1.6, 3.5, tapSpacing);
     if(jitterMix > 0.0)
     {
-        float ang = 1.3 + jitterMix * (LMP_IGN(centerPx) - 0.5) * (6.2831853 / sqrt((float)nFilter));
+        float ang = 1.3 + jitterMix * (LMP_Jitter(centerPx, true) - 0.5) * (6.2831853 / sqrt((float)nFilter));
         sincos(ang, filterRotation.y, filterRotation.x);
     }
     float disc = 0.0;
