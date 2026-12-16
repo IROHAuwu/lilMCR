@@ -542,8 +542,9 @@ namespace lilMCR.MenuStudio
                         var src0 = dragSlot; var shown0 = shown; int off0 = offset, sec0 = sector, zone0 = hoverZone; bool group0 = groupReady;
                         var dst0 = sec0 > 0 && sec0 <= shown0.Count ? shown0[sec0 - 1] : null;
                         var involved = new List<MSSlot> { src0 };
-                        if (group0 && dst0 != null && dst0 != src0) involved.Add(dst0);
-                        if (involved.Exists(x => x.NeedsUnpack))
+                        bool mergeChoice = group0 && dst0 != null && src0.IsSubMenu && dst0.IsSubMenu;   // asks later, per choice
+                        if (group0 && dst0 != null && dst0 != src0 && !mergeChoice) involved.Add(dst0);
+                        if (!mergeChoice && involved.Exists(x => AsksUnpackToMove(x)))
                             EditorApplication.delayCall += () => Restructure(involved, () => { Drop(src0, shown0, off0, sec0, group0, zone0); return true; });
                         else Drop(src0, shown0, off0, sec0, group0, zone0);
                     }
@@ -561,7 +562,13 @@ namespace lilMCR.MenuStudio
         /// Runs a move / delete / merge. Slots inside a prefab's own content are unpacked first (after asking); the unpack
         /// and the action are one Undo step.
         /// </summary>
-        void Restructure(IList<MSSlot> slots, Func<bool> action)
+        /// <summary>Moving needs an unpack only when the slot cannot be placed with an Install Target instead.</summary>
+        static bool AsksUnpackToMove(MSSlot s) { return s != null && s.NeedsUnpack && !MSEdit.CanMove(s); }
+
+        /// <summary>Deleting or emptying the object itself needs an unpack whenever it is a prefab's own child.</summary>
+        static bool AsksUnpackToChange(MSSlot s) { return s != null && s.NeedsUnpack && s.installTarget == null; }
+
+        void Restructure(IList<MSSlot> slots, Func<bool> action, bool changesObject = false)
         {
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -570,7 +577,7 @@ namespace lilMCR.MenuStudio
             string label = "";
             foreach (var s in slots)
             {
-                if (s == null || !s.NeedsUnpack) continue;
+                if (!(changesObject ? AsksUnpackToChange(s) : AsksUnpackToMove(s))) continue;
                 ts.Add(s.item.transform);
                 if (label.Length == 0) label = MSEdit.PlainName(s.name);
             }
@@ -597,8 +604,9 @@ namespace lilMCR.MenuStudio
                 {
                     var menu = new GenericMenu();
                     var a = src; var b = dst;
-                    menu.AddItem(new GUIContent(MSText.T("展開合併（裡面的項目全部併入）")), false, () => { if (MSEdit.MergeSubmenus(a, b)) MarkDirty(); });
-                    menu.AddItem(new GUIContent(MSText.T("巢狀放入（整個資料夾放進去）")), false, () => { if (MSEdit.Nest(a, b)) MarkDirty(); });
+                    // Merging takes the folder's contents out of it (may need an unpack); nesting moves the folder as a whole.
+                    menu.AddItem(new GUIContent(MSText.T("展開合併（裡面的項目全部併入）")), false, () => Restructure(new[] { a }, () => MSEdit.MergeSubmenus(a, b), true));
+                    menu.AddItem(new GUIContent(MSText.T("巢狀放入（整個資料夾放進去）")), false, () => Restructure(new[] { a }, () => MSEdit.Nest(a, b)));
                     int total = (b.submenu != null ? b.submenu.slots.Count : 0) + (a.submenu != null ? a.submenu.slots.Count : 0);
                     if (total > VRCExpressionsMenu.MAX_CONTROLS)
                         menu.AddDisabledItem(new GUIContent(MSText.F("合併後 {0} 格，會自動分頁", total)));
@@ -781,6 +789,14 @@ namespace lilMCR.MenuStudio
                         if (s.installTarget != null && GUILayout.Button(MSText.T("放回配件原本的位置"))) { MSEdit.Delete(s); MarkDirty(); GUIUtility.ExitGUI(); }
                     }
                 }
+                bool convertible = !s.PropertiesEditable && s.kind == MSSlotKind.Asset && s.installer != null
+                    && s.installer.menuToAppend == s.asset && !EditorUtility.IsPersistent(s.installer);
+                if (convertible && MacaronGUI.BigButton(MSText.T("轉成 MA 物件以便編輯"), 24))
+                {
+                    MSEdit.ConvertInstallerAsset(s.installer);
+                    MarkDirty();
+                    GUIUtility.ExitGUI();
+                }
                 if (s.PropertiesEditable) DrawOwnControl(s);
                 else if (s.Foreign)
                 {
@@ -789,16 +805,7 @@ namespace lilMCR.MenuStudio
                 }
                 else if (s.kind == MSSlotKind.Asset)
                 {
-                    if (s.installer != null && s.installer.menuToAppend == s.asset && !EditorUtility.IsPersistent(s.installer))
-                    {
-                        if (MacaronGUI.BigButton(MSText.T("轉成 MA 物件以便編輯"), 24))
-                        {
-                            MSEdit.ConvertInstallerAsset(s.installer);
-                            MarkDirty();
-                            GUIUtility.ExitGUI();
-                        }
-                    }
-                    else EditorGUILayout.LabelField(MSText.T("不能編輯"), EditorStyles.miniLabel);
+                    if (!convertible) EditorGUILayout.LabelField(MSText.T("不能編輯"), EditorStyles.miniLabel);
                     if (s.asset != null && GUILayout.Button(MSText.T("選取選單資產"))) { Selection.activeObject = s.asset; EditorGUIUtility.PingObject(s.asset); }
                 }
                 if (s.submenu != null && GUILayout.Button(MSText.T("開啟子選單"))) Navigate(s.submenu);
@@ -910,7 +917,7 @@ namespace lilMCR.MenuStudio
                             MSEdit.Delete(s); selected = null;
                             ShowNotification(new GUIContent(MSText.T("已刪除（Ctrl+Z 可復原）")), 1.5f);
                             return true;
-                        });
+                        }, true);
                     GUIUtility.ExitGUI();
                 }
             }
@@ -1104,7 +1111,7 @@ namespace lilMCR.MenuStudio
 
         void DrawMoveTo(MSSlot s)
         {
-            if (!MSEdit.CanMove(s) && !s.NeedsUnpack) return;
+            if (!MSEdit.CanMove(s) && !s.NeedsUnpack) return;   // Restructure asks to unpack only if an Install Target can't do it
             if (GUILayout.Button(MSText.T("移到其他選單…")))
             {
                 var menu = new GenericMenu();
