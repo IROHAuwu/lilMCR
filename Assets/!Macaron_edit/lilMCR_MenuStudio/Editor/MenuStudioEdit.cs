@@ -388,6 +388,36 @@ namespace lilMCR.MenuStudio
         }
 
         /// <summary>
+        /// Objects that can be driven: scene objects inside the owner's avatar. Anything else (a prefab asset, another
+        /// avatar's object) is refused with one short message.
+        /// </summary>
+        public static List<GameObject> AcceptTargets(IList<UnityEngine.Object> objects, UnityEngine.Object owner)
+        {
+            var ok = new List<GameObject>();
+            var bad = new List<string>();
+            var comp = owner as Component;
+            var avatar = comp != null ? comp.GetComponentInParent<VRCAvatarDescriptor>() : null;
+            foreach (var o in objects)
+            {
+                var go = o as GameObject;
+                if (go == null) continue;
+                if (EditorUtility.IsPersistent(go) || (avatar != null && !go.transform.IsChildOf(avatar.transform))) bad.Add(go.name);
+                else ok.Add(go);
+            }
+            if (bad.Count > 0)
+                EditorUtility.DisplayDialog("lilMCR Menu Studio",
+                    MSText.F("「{0}」不在這個模型裡。請從 Hierarchy 拖這個模型底下的物件。", string.Join("、", bad.ToArray())), MSText.T("確定"));
+            return ok;
+        }
+
+        /// <summary>What a dropped object most likely should drive: its blend shapes if it has any, else on/off.</summary>
+        public static MSDriveKind GuessKind(GameObject go)
+        {
+            var smr = go != null ? go.GetComponent<SkinnedMeshRenderer>() : null;
+            return smr != null && smr.sharedMesh != null && smr.sharedMesh.blendShapeCount > 0 ? MSDriveKind.BlendShape : MSDriveKind.ObjectActive;
+        }
+
+        /// <summary>
         /// Mesh objects (Skinned Mesh Renderer / Mesh Renderer) under the dropped objects. A mesh object that is also the
         /// parent of bones another mesh uses cannot be switched alone (the other mesh would vanish too): it goes to blocked.
         /// </summary>

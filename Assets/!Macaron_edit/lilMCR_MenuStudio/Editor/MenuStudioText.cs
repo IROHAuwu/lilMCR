@@ -24,6 +24,22 @@ namespace lilMCR.MenuStudio
 
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "選擇…", new[] { "Choose…", "選択…", "선택…" } },
+            { "這個物件沒有形態鍵", new[] { "This object has no blend shapes", "このオブジェクトにはシェイプキーがありません", "이 오브젝트에는 블렌드셰이프가 없습니다" } },
+            { "這個物件沒有材質", new[] { "This object has no material", "このオブジェクトにはマテリアルがありません", "이 오브젝트에는 머티리얼이 없습니다" } },
+            { "把物件拖到這裡", new[] { "Drop objects here", "ここにオブジェクトをドロップ", "여기에 오브젝트를 놓기" } },
+            { "「{0}」不在這個模型裡。請從 Hierarchy 拖這個模型底下的物件。", new[] { "\u201c{0}\u201d is not in this avatar. Drag objects under this avatar from the Hierarchy.", "「{0}」はこのアバターの中にありません。Hierarchy からこのアバターの下のオブジェクトをドラッグしてください。", "\u201c{0}\u201d은(는) 이 아바타 안에 없습니다. Hierarchy에서 이 아바타 아래의 오브젝트를 드래그하세요." } },
+            { "請從 Hierarchy 拖物件，不是從 Project。", new[] { "Drag from the Hierarchy, not the Project window.", "Project ではなく Hierarchy からドラッグしてください。", "Project가 아니라 Hierarchy에서 드래그하세요." } },
+            { "預覽中（不會改到預設值）", new[] { "Previewing (defaults stay unchanged)", "プレビュー中（デフォルトは変わりません）", "미리보기 중 (기본값은 바뀌지 않음)" } },
+            { "從 Hierarchy 拖衣服或物件到這裡", new[] { "Drag outfits or objects here from the Hierarchy", "Hierarchy から衣装やオブジェクトをここへドラッグ", "Hierarchy에서 의상이나 오브젝트를 여기로 드래그" } },
+            { "操作方式", new[] { "How to use", "操作方法", "사용 방법" } },
+            { "從 Hierarchy 拖物件到圓盤 → 新開關", new[] { "Drag from Hierarchy onto the wheel → new toggle", "Hierarchy から円盤へドラッグ → 新しいスイッチ", "Hierarchy에서 원판으로 드래그 → 새 토글" } },
+            { "拖一格到格子左右邊緣 → 插入", new[] { "Drag a slot to another's edge → insert", "マスを別のマスの端へ → 挿入", "칸을 다른 칸 가장자리로 → 삽입" } },
+            { "拖一格到另一格中間停一下 → 合成資料夾", new[] { "Hold a slot over the middle of another → folder", "マスを別のマスの中央で少し止める → フォルダー", "칸을 다른 칸 가운데에 잠시 멈춤 → 폴더" } },
+            { "拖到「返回」→ 移到上一層", new[] { "Drop on Back → move up a level", "「戻る」へドロップ → 一つ上の階層へ", "\u201c뒤로\u201d에 놓기 → 한 단계 위로" } },
+            { "雙擊資料夾 → 進入", new[] { "Double-click a folder → open it", "フォルダーをダブルクリック → 開く", "폴더 더블클릭 → 열기" } },
+            { "「{0}」裡面還有 {1} 個項目，一起刪除？", new[] { "\u201c{0}\u201d still holds {1} items. Delete them too?", "「{0}」の中にまだ {1} 個あります。一緒に削除しますか？", "\u201c{0}\u201d 안에 아직 {1}개가 있습니다. 함께 삭제할까요?" } },
+            { "已刪除（Ctrl+Z 可復原）", new[] { "Deleted (Ctrl+Z to undo)", "削除しました（Ctrl+Z で元に戻せます）", "삭제됨 (Ctrl+Z로 되돌리기)" } },
             { "配件「{0}」", new[] { "Accessory \"{0}\"", "アクセサリー「{0}」", "액세서리 \"{0}\"" } },
             { "選單檔", new[] { "Menu asset", "メニューアセット", "메뉴 에셋" } },
             { "在 Prefab 內，不能移動", new[] { "Inside a prefab; can't move", "Prefab 内のため移動できません", "Prefab 안이라 이동 불가" } },

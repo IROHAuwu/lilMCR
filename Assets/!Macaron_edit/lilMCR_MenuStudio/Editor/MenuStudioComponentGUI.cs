@@ -21,54 +21,90 @@ namespace lilMCR.MenuStudio
             return a;
         }
 
-        /// <summary>Target, what is driven, and the property (blend shape / material property popups).</summary>
-        static bool DriveHeader(MSDrive d, out bool remove)
+        /// <summary>A choice made in a search popup, applied on the next GUI pass of that drive.</summary>
+        static readonly Dictionary<MSDrive, string> s_picked = new Dictionary<MSDrive, string>();
+
+        /// <summary>Target, what is driven, and the property (searchable blend shape / material property lists).</summary>
+        static bool DriveHeader(MSDrive d, UnityEngine.Object owner, out bool remove)
         {
             remove = false;
             bool changed = false;
+            string picked;
+            if (s_picked.TryGetValue(d, out picked)) { s_picked.Remove(d); d.property = picked; changed = true; }
             using (new EditorGUILayout.HorizontalScope())
             {
                 var t = (GameObject)EditorGUILayout.ObjectField(d.target, typeof(GameObject), true);
-                if (t != d.target) { d.target = t; changed = true; }
+                if (t != d.target && (t == null || MSEdit.AcceptTargets(new[] { t }, owner).Count == 1))
+                {
+                    if (d.target == null && t != null && string.IsNullOrEmpty(d.property)) d.kind = MSEdit.GuessKind(t);
+                    d.target = t; changed = true;
+                }
                 var k = (MSDriveKind)EditorGUILayout.Popup((int)d.kind, Kinds(), GUILayout.Width(90));
                 if (k != d.kind) { d.kind = k; changed = true; }
                 if (GUILayout.Button("×", GUILayout.Width(22))) remove = true;
             }
+            if (d.target == null) return changed;
             if (d.kind == MSDriveKind.BlendShape)
             {
-                var smr = d.target != null ? d.target.GetComponent<SkinnedMeshRenderer>() : null;
-                if (smr != null && smr.sharedMesh != null)
+                var smr = d.target.GetComponent<SkinnedMeshRenderer>();
+                if (smr != null && smr.sharedMesh != null && smr.sharedMesh.blendShapeCount > 0)
                 {
-                    var names = new string[smr.sharedMesh.blendShapeCount];
-                    for (int i = 0; i < names.Length; i++) names[i] = smr.sharedMesh.GetBlendShapeName(i);
-                    int cur = Array.IndexOf(names, d.property);
-                    int next = EditorGUILayout.Popup(MSText.T("形態鍵"), cur, names);
-                    if (next != cur && next >= 0) { d.property = names[next]; changed = true; }
+                    var items = new List<KeyValuePair<string, string>>();
+                    for (int i = 0; i < smr.sharedMesh.blendShapeCount; i++)
+                    {
+                        string n = smr.sharedMesh.GetBlendShapeName(i);
+                        items.Add(new KeyValuePair<string, string>(n, n));
+                    }
+                    MSSearchPopup.Field(MSText.T("形態鍵"), d.property, MSText.T("形態鍵"), items, v => s_picked[d] = v);
                 }
-                else EditorGUILayout.HelpBox(MSText.T("目標要有 Skinned Mesh Renderer。"), MessageType.None);
+                else EditorGUILayout.LabelField(MSText.T("這個物件沒有形態鍵"), EditorStyles.miniLabel);
             }
             else if (d.kind == MSDriveKind.MaterialFloat || d.kind == MSDriveKind.MaterialColor)
             {
-                var r = d.target != null ? d.target.GetComponent<Renderer>() : null;
+                var r = d.target.GetComponent<Renderer>();
                 var m = r != null ? r.sharedMaterial : null;
                 if (m != null && m.shader != null)
                 {
-                    var names = new List<string>();
+                    var items = new List<KeyValuePair<string, string>>();
+                    string shown = d.property;
                     int count = ShaderUtil.GetPropertyCount(m.shader);
                     for (int i = 0; i < count; i++)
                     {
+                        if (ShaderUtil.IsShaderPropertyHidden(m.shader, i)) continue;
                         var type = ShaderUtil.GetPropertyType(m.shader, i);
                         bool color = type == ShaderUtil.ShaderPropertyType.Color;
                         bool number = type == ShaderUtil.ShaderPropertyType.Float || type == ShaderUtil.ShaderPropertyType.Range;
-                        if (d.kind == MSDriveKind.MaterialColor ? color : number) names.Add(ShaderUtil.GetPropertyName(m.shader, i));
+                        if (!(d.kind == MSDriveKind.MaterialColor ? color : number)) continue;
+                        string name = ShaderUtil.GetPropertyName(m.shader, i);
+                        string desc = ShaderUtil.GetPropertyDescription(m.shader, i);
+                        string text = string.IsNullOrEmpty(desc) || desc == name ? name : desc + "  (" + name + ")";
+                        items.Add(new KeyValuePair<string, string>(text, name));
+                        if (name == d.property) shown = text;
                     }
-                    int cur = names.IndexOf(d.property);
-                    int next = EditorGUILayout.Popup(MSText.T("材質屬性"), cur, names.ToArray());
-                    if (next != cur && next >= 0) { d.property = names[next]; changed = true; }
+                    MSSearchPopup.Field(MSText.T("材質屬性"), shown, m.shader.name, items, v => s_picked[d] = v);
                 }
-                else EditorGUILayout.HelpBox(MSText.T("目標要有 Renderer 與材質。"), MessageType.None);
+                else EditorGUILayout.LabelField(MSText.T("這個物件沒有材質"), EditorStyles.miniLabel);
             }
             return changed;
+        }
+
+        /// <summary>The shader's Range limits of a material float property, when it has them.</summary>
+        static bool TryRange(MSDrive d, out float min, out float max)
+        {
+            min = 0; max = 1;
+            var r = d.target != null ? d.target.GetComponent<Renderer>() : null;
+            var m = r != null ? r.sharedMaterial : null;
+            if (m == null || m.shader == null || string.IsNullOrEmpty(d.property)) return false;
+            int count = ShaderUtil.GetPropertyCount(m.shader);
+            for (int i = 0; i < count; i++)
+            {
+                if (ShaderUtil.GetPropertyName(m.shader, i) != d.property) continue;
+                if (ShaderUtil.GetPropertyType(m.shader, i) != ShaderUtil.ShaderPropertyType.Range) return false;
+                min = ShaderUtil.GetRangeLimits(m.shader, i, 1);
+                max = ShaderUtil.GetRangeLimits(m.shader, i, 2);
+                return true;
+            }
+            return false;
         }
 
         static Vector4 ValueField(MSDrive d, string label, Vector4 v)
@@ -80,7 +116,10 @@ namespace lilMCR.MenuStudio
                 case MSDriveKind.BlendShape:
                     return new Vector4(EditorGUILayout.Slider(label, v.x, 0, 100), 0, 0, 0);
                 case MSDriveKind.MaterialFloat:
-                    return new Vector4(EditorGUILayout.FloatField(label, v.x), 0, 0, 0);
+                {
+                    float min, max;
+                    return new Vector4(TryRange(d, out min, out max) ? EditorGUILayout.Slider(label, v.x, min, max) : EditorGUILayout.FloatField(label, v.x), 0, 0, 0);
+                }
                 case MSDriveKind.MaterialColor:
                 {
                     Color c = EditorGUILayout.ColorField(new GUIContent(label), new Color(v.x, v.y, v.z, v.w), true, true, true);
@@ -98,14 +137,14 @@ namespace lilMCR.MenuStudio
                 if (GUILayout.Button(MSText.T("＋ 加入驅動")))
                 {
                     Undo.RecordObject(owner, UndoName);
-                    var d = new MSDrive { kind = MSDriveKind.BlendShape };
+                    var d = new MSDrive { kind = MSDriveKind.ObjectActive };
                     for (int i = 0; i < keyCount; i++) d.keys.Add(init(d, i));
                     drives.Add(d);
                     EditorUtility.SetDirty(owner);
                 }
             }
             var drop = GUILayoutUtility.GetRect(10, 28, GUILayout.ExpandWidth(true));
-            GUI.Box(drop, MSText.T("把物件拖到這裡：加入物件開關"), EditorStyles.helpBox);
+            GUI.Box(drop, MSText.T("把物件拖到這裡"), EditorStyles.helpBox);
             var e = Event.current;
             if ((e.type == EventType.DragUpdated || e.type == EventType.DragPerform) && drop.Contains(e.mousePosition))
             {
@@ -114,11 +153,9 @@ namespace lilMCR.MenuStudio
                 {
                     DragAndDrop.AcceptDrag();
                     Undo.RecordObject(owner, UndoName);
-                    foreach (var o in DragAndDrop.objectReferences)
+                    foreach (var go in MSEdit.AcceptTargets(DragAndDrop.objectReferences, owner))
                     {
-                        var go = o as GameObject;
-                        if (go == null) continue;
-                        var d = new MSDrive { target = go, kind = MSDriveKind.ObjectActive };
+                        var d = new MSDrive { target = go, kind = MSEdit.GuessKind(go) };
                         for (int i = 0; i < keyCount; i++) d.keys.Add(init(d, i));
                         drives.Add(d);
                     }
@@ -153,7 +190,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool remove;
                     EditorGUI.BeginChangeCheck();
-                    bool hc = DriveHeader(d, out remove);
+                    bool hc = DriveHeader(d, r, out remove);
                     for (int k = 0; k < d.keys.Count; k++)
                     {
                         using (new EditorGUILayout.HorizontalScope())
@@ -218,7 +255,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool remove;
                     EditorGUI.BeginChangeCheck();
-                    bool hc = DriveHeader(d, out remove);
+                    bool hc = DriveHeader(d, p, out remove);
                     for (int k = 0; k < 5; k++)
                     {
                         using (new EditorGUILayout.HorizontalScope())
@@ -296,7 +333,7 @@ namespace lilMCR.MenuStudio
                 {
                     bool remove;
                     EditorGUI.BeginChangeCheck();
-                    bool hc = DriveHeader(d, out remove);
+                    bool hc = DriveHeader(d, c, out remove);
                     for (int s = 0; s < c.stateNames.Count; s++)
                     {
                         var key = d.keys[s];

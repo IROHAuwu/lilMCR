@@ -69,6 +69,8 @@ namespace lilMCR.MenuStudio
 
         // exclusive group
         bool showExclusive, showMore;
+        int externalHover = -1;     // slot under a Hierarchy drag (-1 = none)
+        int externalFrac;           // -1 before / 1 after / 0 onto
 
         static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
 
@@ -201,6 +203,7 @@ namespace lilMCR.MenuStudio
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(WheelSize + 10)))
                 {
                     DrawBreadcrumb();
+                    DrawPreviewBar();
                     DrawWheel();
                     DrawToolbar();
                 }
@@ -302,6 +305,18 @@ namespace lilMCR.MenuStudio
             return MacaronGUI.Neutral;
         }
 
+        static readonly Color PreviewAmber = new Color(1f, 0.72f, 0.3f);
+
+        void DrawPreviewBar()
+        {
+            if (!previewMode) return;
+            var bar = GUILayoutUtility.GetRect(10, 20, GUILayout.ExpandWidth(true));
+            EditorGUI.DrawRect(bar, new Color(PreviewAmber.r, PreviewAmber.g, PreviewAmber.b, 0.85f));
+            var st = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter };
+            st.normal.textColor = new Color(0.2f, 0.12f, 0f);
+            GUI.Label(bar, MSText.T("預覽中（不會改到預設值）"), st);
+        }
+
         void DrawWheel()
         {
             var pages = page.SplitPages();
@@ -344,6 +359,11 @@ namespace lilMCR.MenuStudio
             if (e.type == EventType.Repaint)
             {
                 Handles.BeginGUI();
+                if (previewMode)
+                {
+                    Handles.color = PreviewAmber;
+                    Handles.DrawSolidDisc(c, Vector3.forward, R + 6);
+                }
                 Handles.color = pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.82f, 0.82f, 0.86f);
                 Handles.DrawSolidDisc(c, Vector3.forward, R + 3);
                 for (int k = 0; k < m; k++)
@@ -355,6 +375,8 @@ namespace lilMCR.MenuStudio
                     if (s != null && s == selected) col = Color.Lerp(col, Color.white, 0.35f);
                     if (k == sector && !dragging) col = Color.Lerp(col, Color.white, 0.15f);
                     if (dragging && k == sector && groupReady && k > 0) col = MacaronGUI.AccentDark;
+                    if (!dragging && k == externalHover && k > 0 && DragAndDrop.objectReferences.Length > 0
+                        && s != null && s.Editable && s.type == VRCExpressionsMenu.Control.ControlType.Toggle) col = MacaronGUI.AccentDark;
                     Handles.color = col;
                     Vector2 from = Dir(k * a - a * 0.5f);
                     Handles.DrawSolidArc(c, Vector3.forward, new Vector3(from.x, from.y, 0), a, R);
@@ -367,6 +389,15 @@ namespace lilMCR.MenuStudio
                 }
                 Handles.color = pro ? new Color(0.16f, 0.16f, 0.2f) : new Color(0.95f, 0.95f, 0.97f);
                 Handles.DrawSolidDisc(c, Vector3.forward, r);
+                // Hierarchy drag: where the new toggle will go
+                if (!dragging && externalHover > 0 && externalHover <= shown.Count && externalHover == sector && DragAndDrop.objectReferences.Length > 0
+                    && !(shown[externalHover - 1].Editable && shown[externalHover - 1].type == VRCExpressionsMenu.Control.ControlType.Toggle))
+                {
+                    float edge = frac > 0.5f ? sector * a + a * 0.5f : sector * a - a * 0.5f;
+                    Vector2 d = Dir(edge);
+                    Handles.color = MacaronGUI.AccentDark;
+                    Handles.DrawAAPolyLine(6f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
+                }
                 // drop marker
                 if (dragging && sector > 0 && !groupReady && hoverZone != 0)
                 {
@@ -409,17 +440,25 @@ namespace lilMCR.MenuStudio
                 ? "<color=#" + ColorUtility.ToHtmlStringRGB(title.color) + ">" + (title.bold ? "<b>" + title.text + "</b>" : title.text) + "</color>"
                 : (page.IsRoot ? "Expressions" : MSEdit.PlainName(page.title));
             GUI.Label(new Rect(c.x - r + 4, c.y - r + 4, (r - 4) * 2, (r - 4) * 2), center, s_centerLabel);
+            if (page.slots.Count == 0 && page.Editable)
+                GUI.Label(new Rect(c.x - R * 0.8f, c.y + r + 8, R * 1.6f, 36), MSText.T("從 Hierarchy 拖衣服或物件到這裡"), s_slotLabel);
 
             HandleWheelInput(e, rect, shown, offset, sector, frac, inCenter);
         }
 
         void HandleWheelInput(Event e, Rect rect, List<MSSlot> shown, int offset, int sector, float frac, bool inCenter)
         {
+            if (e.type == EventType.DragExited || (e.type == EventType.DragUpdated && !rect.Contains(e.mousePosition)))
+            {
+                if (externalHover != -1) { externalHover = -1; Repaint(); }
+            }
             // Hierarchy objects dropped on the wheel: onto a toggle = add them to it, elsewhere = a new toggle.
             if ((e.type == EventType.DragUpdated || e.type == EventType.DragPerform) && rect.Contains(e.mousePosition) && !dragging)
             {
                 var objs = new List<GameObject>();
-                foreach (var o in DragAndDrop.objectReferences) { var go = o as GameObject; if (go != null && !EditorUtility.IsPersistent(go)) objs.Add(go); }
+                foreach (var o in DragAndDrop.objectReferences) { var go = o as GameObject; if (go != null) objs.Add(go); }
+                int hover = objs.Count > 0 && page.Editable ? sector : -1;
+                if (hover != externalHover) { externalHover = hover; Repaint(); }
                 if (objs.Count > 0 && page.Editable)
                 {
                     DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
@@ -561,7 +600,14 @@ namespace lilMCR.MenuStudio
         /// </summary>
         void DropObjects(MSPage dropPage, int index, MSSlot onto, List<GameObject> objs)
         {
+            externalHover = -1;
             if (this == null || dropPage == null || avatar == null) return;
+            var assets = objs.FindAll(o => o != null && EditorUtility.IsPersistent(o));
+            if (assets.Count > 0)
+            {
+                EditorUtility.DisplayDialog("lilMCR Menu Studio", MSText.T("請從 Hierarchy 拖物件，不是從 Project。"), MSText.T("確定"));
+                return;
+            }
             var outside = new List<string>();
             foreach (var o in objs) if (o != null && !o.transform.IsChildOf(avatar.transform)) outside.Add(o.name);
             if (outside.Count > 0)
@@ -640,6 +686,8 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.HorizontalScope())
             {
                 bool p = GUILayout.Toggle(previewMode, MSText.T("預覽模式"), EditorStyles.miniButton);
+                var helpRect = GUILayoutUtility.GetRect(new GUIContent("?"), EditorStyles.miniButton, GUILayout.Width(22));
+                if (GUI.Button(helpRect, new GUIContent("?", MSText.T("操作方式")), EditorStyles.miniButton)) PopupWindow.Show(helpRect, new MSHelpPopup());
                 if (p != previewMode) { previewMode = p; if (!p) MSPreview.EndAll(); }
                 if (GUILayout.Button(MSText.T("MA Reaction Debugger"), EditorStyles.miniButton))
                     if (!MSPreview.OpenReactionDebugger(selected != null && selected.item != null ? selected.item.gameObject : avatar.gameObject))
@@ -793,8 +841,9 @@ namespace lilMCR.MenuStudio
                 if (GUILayout.Button(MSText.T("在 Inspector 編輯"))) { Selection.activeObject = item.gameObject; EditorGUIUtility.PingObject(item.gameObject); }
                 if (GUILayout.Button(MSText.T("刪除")))
                 {
-                    if (EditorUtility.DisplayDialog("Menu Studio", MSText.F("刪除「{0}」？（可以用 Undo 復原）", MSEdit.PlainName(s.name)), MSText.T("刪除"), MSText.T("取消")))
-                    { MSEdit.Delete(s); selected = null; MarkDirty(); }
+                    int inside = s.submenu != null ? s.submenu.slots.Count : 0;
+                    if (inside == 0 || EditorUtility.DisplayDialog("Menu Studio", MSText.F("「{0}」裡面還有 {1} 個項目，一起刪除？", MSEdit.PlainName(s.name), inside), MSText.T("刪除"), MSText.T("取消")))
+                    { MSEdit.Delete(s); selected = null; MarkDirty(); ShowNotification(new GUIContent(MSText.T("已刪除（Ctrl+Z 可復原）")), 1.5f); }
                     GUIUtility.ExitGUI();
                 }
             }
@@ -939,9 +988,8 @@ namespace lilMCR.MenuStudio
                     if (e.type == EventType.DragPerform)
                     {
                         DragAndDrop.AcceptDrag();
-                        var objs = new List<GameObject>();
-                        foreach (var o in DragAndDrop.objectReferences) { var go = o as GameObject; if (go != null) objs.Add(go); }
-                        AddToToggle(item, objs);
+                        var objs = MSEdit.AcceptTargets(DragAndDrop.objectReferences, item);
+                        if (objs.Count > 0) AddToToggle(item, objs);
                     }
                     e.Use();
                 }
