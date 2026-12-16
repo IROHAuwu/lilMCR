@@ -1440,41 +1440,86 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        /// <summary>Tick the toggles this one is exclusive with; each tick applies at once (Undo-able).</summary>
+        bool IsIntParameter(string p)
+        {
+            if (avatar == null || avatar.expressionParameters == null || avatar.expressionParameters.parameters == null) return false;
+            foreach (var ep in avatar.expressionParameters.parameters)
+                if (ep != null && ep.name == p) return ep.valueType == VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.ValueType.Int;
+            return false;
+        }
+
+        /// <summary>
+        /// A toggle that works through the avatar's own animator (its parameter is listened to there). Joining an
+        /// exclusive group renames the parameter, which would cut it off, so such toggles are not offered.
+        /// </summary>
+        bool DrivenByAnimator(ModularAvatarMenuItem it)
+        {
+            if (it == null || it.Control == null || it.GetComponentsInChildren<ReactiveComponent>(true).Length > 0) return false;
+            string p = it.Control.parameter != null ? it.Control.parameter.name : "";
+            if (string.IsNullOrEmpty(p) || avatar == null) return false;
+            if (MSFx.TargetsOf(avatar, p, it.Control.value, IsIntParameter(p)).Count > 0) return true;
+            // an accessory's own animator merged by MA listens to it too
+            foreach (var merge in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
+            {
+                var ctrl = merge.animator as UnityEditor.Animations.AnimatorController;
+                if (ctrl == null) continue;
+                foreach (var cp in ctrl.parameters) if (cp.name == p) return true;
+            }
+            return false;
+        }
+
+        /// <summary>"Folder / Sub folder" of a menu item, for grouping the exclusive list.</summary>
+        string MenuPath(ModularAvatarMenuItem it)
+        {
+            var parts = new List<string>();
+            for (var t = it.transform.parent; t != null && (avatar == null || t != avatar.transform); t = t.parent)
+            {
+                var up = t.GetComponent<ModularAvatarMenuItem>();
+                if (up != null) parts.Insert(0, MSEdit.PlainName(up.gameObject.name));
+            }
+            return parts.Count == 0 ? MSText.T("根選單") : string.Join(" / ", parts.ToArray());
+        }
+
+        /// <summary>Tick the toggles (anywhere in the menu) this one is exclusive with; each tick applies at once (Undo-able).</summary>
         void DrawExclusive(ModularAvatarMenuItem item)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
+                if (avatar == null) return;
+                if (DrivenByAnimator(item))
+                {
+                    EditorGUILayout.LabelField(MSText.T("這個開關由角色原本的動畫控制，不能設互斥。"), EditorStyles.wordWrappedMiniLabel);
+                    return;
+                }
                 EditorGUILayout.LabelField(MSText.F("和「{0}」互斥（同時只會開一個）：", MSEdit.PlainName(item.gameObject.name)), EditorStyles.miniBoldLabel);
                 string group = MSEdit.ParamOf(item);
-                int listed = 0;
-                foreach (var s in page.slots)
+                var rows = new List<KeyValuePair<string, ModularAvatarMenuItem>>();
+                foreach (var it in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
                 {
-                    if (s.item == null || s.item == item || !s.PropertiesEditable || s.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
-                    listed++;
-                    bool on = !string.IsNullOrEmpty(group) && MSEdit.ParamOf(s.item) == group;
-                    bool next = EditorGUILayout.ToggleLeft(MSEdit.PlainName(s.name), on);
-                    if (next != on)
-                    {
-                        MSEdit.SetExclusiveWith(item, s.item, next, avatar != null ? avatar.gameObject : null);
-                        MarkDirty();
-                        GUIUtility.ExitGUI();
-                    }
+                    if (it == item || it.Control == null || it.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
+                    if (EditorUtility.IsPersistent(it) || it.GetComponent<MacaronMenuCycle>() != null || it.GetComponent<MacaronMenuSnapshot>() != null) continue;
+                    rows.Add(new KeyValuePair<string, ModularAvatarMenuItem>(MenuPath(it), it));
                 }
-                if (listed == 0) EditorGUILayout.LabelField(MSText.T("這一頁沒有其他開關。"), EditorStyles.miniLabel);
-                // Same group on other pages (shown, so a group is never half hidden).
-                if (!string.IsNullOrEmpty(group) && avatar != null)
+                if (rows.Count == 0) { EditorGUILayout.LabelField(MSText.T("選單裡沒有其他開關。"), EditorStyles.miniLabel); return; }
+                rows.Sort((a, b) => a.Key == b.Key ? 0 : string.CompareOrdinal(a.Key, b.Key));
+                string folder = null;
+                foreach (var row in rows)
                 {
-                    var elsewhere = new List<string>();
-                    foreach (var it in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                    if (row.Key != folder) { folder = row.Key; GUILayout.Space(2); EditorGUILayout.LabelField(folder, EditorStyles.miniBoldLabel); }
+                    var it = row.Value;
+                    bool locked = DrivenByAnimator(it);
+                    bool on = !string.IsNullOrEmpty(group) && MSEdit.ParamOf(it) == group;
+                    using (new EditorGUI.DisabledScope(locked))
                     {
-                        if (it == item || MSEdit.ParamOf(it) != group) continue;
-                        bool onPage = false;
-                        foreach (var s in page.slots) if (s.item == it) { onPage = true; break; }
-                        if (!onPage) elsewhere.Add(MSEdit.PlainName(it.gameObject.name));
+                        var label = new GUIContent("   " + MSEdit.PlainName(it.gameObject.name), locked ? MSText.T("由角色原本的動畫控制，不能設互斥。") : "");
+                        bool next = EditorGUILayout.ToggleLeft(label, on);
+                        if (next != on && !locked)
+                        {
+                            MSEdit.SetExclusiveWith(item, it, next, avatar.gameObject);
+                            MarkDirty();
+                            GUIUtility.ExitGUI();
+                        }
                     }
-                    if (elsewhere.Count > 0)
-                        EditorGUILayout.LabelField(MSText.F("其他頁也在同一組：{0}", string.Join("、", elsewhere.ToArray())), EditorStyles.wordWrappedMiniLabel);
                 }
             }
         }
