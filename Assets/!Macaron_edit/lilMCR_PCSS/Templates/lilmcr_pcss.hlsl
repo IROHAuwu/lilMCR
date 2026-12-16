@@ -79,6 +79,27 @@ float LMP_IGN(float2 coord)
 // the shadow-map texel: close up one texel covers several screen pixels, and texel-keyed noise grew into texel-sized grain.
 static float2 lmpScreenPx = float2(0.0, 0.0);
 
+// In VR stereo, project the right eye's surface point into the left eye's screen pixels so both eyes share the same
+// blue-noise jitter on PCSS penumbrae instead of seeing uncorrelated per-eye grain.
+float2 LMP_StereoNoisePixel(float2 positionCS, float3 positionWS)
+{
+#if defined(USING_STEREO_MATRICES)
+    if(unity_StereoEyeIndex != 0)
+    {
+        float4 clipL = mul(unity_StereoMatrixVP[0], float4(positionWS, 1.0));
+        if(clipL.w > LMP_TINY)
+        {
+            float2 ndc = clipL.xy / clipL.w;
+            #if UNITY_UV_STARTS_AT_TOP
+                ndc.y = -ndc.y;
+            #endif
+            return (ndc * 0.5 + 0.5) * max(_ScreenParams.xy, float2(1.0, 1.0));
+        }
+    }
+#endif
+    return positionCS;
+}
+
 // Per-pixel jitter 0..1. Blue noise set on the material by lilMCR (shifted off the occlusion's lookup): the blocker
 // search reads R, the filter G, so the two rotations are independent. Gradient noise without it (same value for both).
 float LMP_Jitter(float2 coord, bool filterStage)
@@ -953,7 +974,7 @@ float4 lmpFrag(lmpV2F input) : SV_Target
     if(weight <= 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     float shadow = 0.0, cast = 0.0, fade = 0.0;
 #if defined(LMP_ACTIVE)
-    lmpScreenPx = input.positionCS.xy;
+    lmpScreenPx = LMP_StereoNoisePixel(input.positionCS.xy, input.positionWS);
     shadow = LMP_ShadowAmount(input.positionWS, input.normalWS, cast, fade);
 #endif
     float amount = shadow * weight;

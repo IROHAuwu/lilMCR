@@ -628,6 +628,21 @@ float2 MCR_ClipToEyePixel(float4 clip, MCRDepthInfo di)
     return MCR_NDCToPixel(clip.xy / max(clip.w, MCR_TINY), di);
 }
 
+// Noise lookup pixel: in VR stereo, project the right eye's surface point into the left eye's screen pixels so both
+// eyes read the same blue-noise sample for the same surface point and the grain fuses onto the surface depth
+// instead of floating as binocular rivalry. Desktop and the left eye keep centerCS unchanged (zero extra cost).
+float2 MCR_StereoNoisePixel(float2 centerCS, float3 positionWS, MCRDepthInfo di)
+{
+#if defined(USING_STEREO_MATRICES)
+    if(unity_StereoEyeIndex != 0)
+    {
+        float4 clipL = mul(unity_StereoMatrixVP[0], float4(positionWS, 1.0));
+        if(clipL.w > MCR_TINY) return MCR_ClipToEyePixel(clipL, di);
+    }
+#endif
+    return centerCS;
+}
+
 // View-space position -> eye-local pixel.
 float2 MCR_ViewToEyePixel(float3 positionVS, MCRDepthInfo di)
 {
@@ -656,6 +671,9 @@ MCRClipRay MCR_MakeClipRay(float3 originVS, float3 dirVS)
 struct MCRSurface
 {
     float2 centerCS;    // eye-local pixel
+#if defined(USING_STEREO_MATRICES)
+    float2 noiseCS;     // reference-eye (left eye) pixel for stereo-coherent blue noise / dither
+#endif
     float depth;        // linear depth of this fragment (same scale as MCR_ReadDepth)
     float viewDepth;    // positionCS.w
     float3 positionVS;  // this fragment in view space
@@ -665,10 +683,22 @@ struct MCRSurface
     float smoothing;    // 0..1
 };
 
+float2 MCR_SurfaceNoiseCS(MCRSurface s)
+{
+#if defined(USING_STEREO_MATRICES)
+    return s.noiseCS;
+#else
+    return s.centerCS;
+#endif
+}
+
 MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di, out float coverDepth)
 {
     MCRSurface s;
     s.centerCS = MCR_EyePixel(fd.positionCS.xy, di);
+#if defined(USING_STEREO_MATRICES)
+    s.noiseCS = MCR_StereoNoisePixel(s.centerCS, fd.positionWS, di);
+#endif
     s.depth = max(LIL_TO_LINEARDEPTH(fd.positionCS.z, s.centerCS), MCR_EPS);
     s.viewDepth = max(fd.positionCS.w, MCR_TINY);   // SV_Position.w = view depth
     float3 centerRay = MCR_ViewRay(s.centerCS, di);
@@ -910,7 +940,7 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
     // Depth texture precision drops with distance: the self-occlusion tolerance follows it.
     float bias = max(_MCR_SSAOBias, 0.0) + s.depth * 0.0003;
     float spread = saturate(_MCR_SSAOSpread);
-    float rotate = MCR_JitterNoise(s.centerCS, int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Hemisphere frame in clip space: a sample is origin + T*a + B*b + N*c (3 multiply-adds, no matrix per sample).
     // Pre-scale T, B, N and facetH by the constant Spread normalization factor outside the loop.
@@ -1132,7 +1162,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene, bool stan
     float rangeStart = max(rangeEnd * 0.25, radius);
     float spiralPower = lerp(0.5, 2.0, saturate(_MCR_SoftFocus));
     float liftAmount = saturate(_MCR_SoftLift);
-    float rotate = MCR_JitterNoise(s.centerCS, int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Sample frame in clip space: pre-scale T, B, N and facetH outside the loop.
     float invDirLen = rsqrt(max((1.0 - liftAmount) * (1.0 - liftAmount) + liftAmount * liftAmount, MCR_EPS));
@@ -1388,7 +1418,7 @@ float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, o
 float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, int steps)
 {
     float k = MCR_OccFocusPower();
-    float2 noise = MCR_OccNoiseValues(s.centerCS);
+    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
 
     // Soft: a hit lets part of the ray through (averages several steps, less noise). Softness 0: the first hit decides.
     // The partial opacity is per step, scaled so that the quality level (step count) does not change the level.
@@ -1727,7 +1757,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
     }
-    float2 noise = MCR_OccNoiseValues(s.centerCS);
+    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
     float focus = saturate(_MCR_OccFocus);
     float extent = wideSteps > 0.0 ? wideReach / reach : 1.0;
     float decay = MCR_GTAO_THIN_RELAX;
@@ -1915,7 +1945,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
     // Steps still longer than ~3 px: offset them per pixel so thin occluders do not repeat as layers.
     float stepPx = lengthPx / (float)stepCount;
     float jitterAmount = max(saturate(_MCR_ShadowJitter), saturate((stepPx - 3.0) / 6.0) * 0.6);
-    float noise = MCR_JitterNoise(s.centerCS, int2(32, 32));
+    float noise = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(32, 32));
     float stepShift = mad(noise, jitterAmount, -0.5 * jitterAmount);   // -0.5..0.5 of the jitter amount
 
     // Ray origin: this surface, pushed off along the smooth normal (removes self shadowing on polygon edges).
@@ -3006,7 +3036,7 @@ void Macaron_Apply(inout lilFragData fd)
     shadow *= weight;
     if(occ > 0.001 || shadow > 0.001)
     {
-        float2 dp = floor(s.centerCS);
+        float2 dp = floor(MCR_SurfaceNoiseCS(s));
         float dither = (MCR_IGN(dp) + frac(dot(dp, float2(0.75487767, 0.56984029))) - 1.0) * (0.5 / 255.0);
         if(occ > 0.001) occ = max(occ + dither, 0.0);
         if(shadow > 0.001) shadow = saturate(shadow + dither);
