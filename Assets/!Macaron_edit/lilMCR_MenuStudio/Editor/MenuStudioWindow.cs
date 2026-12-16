@@ -79,6 +79,7 @@ namespace lilMCR.MenuStudio
         float captureYaw, capturePitch, captureZoom = 1f;
         Color iconTint = Color.white;
         bool showIconLibrary, showIconStudio;
+        object panelsFor;   // the selection the icon library / capture panels were opened for
 
         // exclusive group
         bool showExclusive, showMore;
@@ -192,6 +193,15 @@ namespace lilMCR.MenuStudio
         void OnGUI()
         {
             InitStyles();
+            // the icon library and capture panels belong to one item: picking another one closes them
+            object current = selected == null ? null : selected.item != null ? (object)selected.item : selected.asset != null ? (object)selected.asset : selected;
+            if (!Equals(current, panelsFor))
+            {
+                panelsFor = current;
+                showIconLibrary = false;
+                showIconStudio = false;
+                captureTarget = null;
+            }
             MacaronGUI.Banner("lilMCR Menu Studio", MSText.T("用 8 格圓盤整理 Expression 選單；結果都是一般的 MA 物件。"));
             ML.LanguagePopup();
 
