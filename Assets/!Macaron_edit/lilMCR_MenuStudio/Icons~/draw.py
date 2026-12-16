@@ -15,10 +15,7 @@ FILL = (200/255, 195/255, 232/255, 0.26)
 TAU = 2 * math.pi
 
 def white(c):
-    g = cairo.LinearGradient(0, 2, 0, 22)
-    g.add_color_stop_rgb(0, 1, 1, 1)
-    g.add_color_stop_rgb(1, 0.945, 0.94, 1)
-    c.set_source(g)
+    c.set_source_rgb(0.98, 0.976, 1)   # flat, no sheen
 
 class P:
     def __init__(s, c): s.c = c
@@ -74,7 +71,6 @@ def Accessory(p):                       # gem, landscape keyline
     p.shape(outer)
     p.acc(poly((3.8, 9.5), (20.2, 9.5), close=False))
     p.acc(poly((9, 9.5), (12, 19), (15, 9.5), close=False))
-    p.acc(poly((9, 9.5), (10.5, 5.2), close=False)); p.acc(poly((15, 9.5), (13.5, 5.2), close=False))
     p.line(outer)
 
 @icon
@@ -85,7 +81,6 @@ def Camera(p):
     p.fill(body); p.line(top); p.line(body)
     p.fill(circ(12, 13.5, 4)); p.line(circ(12, 13.5, 4))
     p.accf(circ(12, 13.5, 1.6))
-    p.accf(circ(17.6, 9.8, 0.9))
 
 @icon
 def Clothes(p):
@@ -164,8 +159,6 @@ def Glasses(p):
     p.shape(L); p.shape(R)
     def bridge(c): c.move_to(10.8, 10.4); c.curve_to(11.4, 9.2, 12.6, 9.2, 13.2, 10.4)
     p.acc(bridge)
-    p.acc(arc(6.6, 11.9, 2.8, 1.05*math.pi, 1.4*math.pi), 0.9)
-    p.acc(arc(17.4, 11.9, 2.8, 1.05*math.pi, 1.4*math.pi), 0.9)
 
 @icon
 def Hair(p):
@@ -174,8 +167,6 @@ def Hair(p):
         c.line_to(16.6, 20.5); c.curve_to(17.2, 14, 16, 10.6, 14.4, 9.2)
         c.curve_to(12.6, 11.8, 9.6, 12.6, 7.4, 12.2); c.curve_to(7.2, 15.4, 7.4, 18.4, 7.6, 20.5); c.close_path()
     p.shape(h)
-    def bang(c): c.move_to(8.2, 8.6); c.curve_to(9.6, 7.2, 11.6, 6.6, 13.6, 6.6)
-    p.acc(bang, 1.1)
 
 @icon
 def Hat(p):
@@ -192,7 +183,6 @@ def Heart(p):
         c.curve_to(10, 4.4, 11.4, 5.8, 12, 7.4); c.curve_to(12.6, 5.8, 14, 4.4, 16.2, 4.4)
         c.curve_to(21.6, 4.4, 22, 13.6, 12, 20.2); c.close_path()
     p.shape(h)
-    p.acc(arc(8, 9.6, 2.4, 1.05*math.pi, 1.5*math.pi), 1.1)
 
 @icon
 def Light(p):
@@ -201,7 +191,6 @@ def Light(p):
         c.curve_to(15.8, 2.6, 18.8, 5.2, 18.8, 9); c.curve_to(18.8, 12, 14.8, 13.6, 14.8, 16); c.close_path()
     p.shape(bulb)
     p.acc(seg(9.6, 18.8, 14.4, 18.8)); p.acc(seg(10.6, 21.4, 13.4, 21.4))
-    p.acc(arc(12, 8.8, 3.4, 1.05*math.pi, 1.45*math.pi), 1.1)
 
 @icon
 def Music(p):
@@ -245,7 +234,6 @@ def Shoes(p):
         c.curve_to(15.6, 12, 20.2, 13.6, 20.6, 17); c.line_to(20.6, 19.6); c.line_to(4.4, 19.6); c.close_path()
     p.fill(boot)
     p.acc(seg(4.8, 16.8, 20.2, 16.8))
-    p.acc(seg(10.8, 11.6, 9.4, 13.2), 1.0)
     p.line(boot)
 
 @icon
@@ -265,8 +253,6 @@ def Wing(p):
         c.curve_to(X(5.8), 15.6, X(8.6), 16.2, X(12), 18.6); c.close_path()
     for sx in (1, -1):
         p.shape(lambda c, sx=sx: w(c, sx))
-        X = lambda x, sx=sx: 12 + sx * (x - 12)
-        p.acc(lambda c, X=X: (c.move_to(X(11), 16.4), c.curve_to(X(9), 13, X(7.6), 11.6, X(5.8), 11.4)), 1.0)
 
 def render(name, fn, out):
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, S, S)
