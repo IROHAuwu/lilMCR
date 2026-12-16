@@ -55,6 +55,19 @@ namespace lilMCR.MenuStudio
         double hoverSince;
         int hoverZone;                 // -1 before, 1 after, 0 middle
         bool groupReady;
+        // drag look: the picked slot follows the mouse as a semi-transparent bubble, the hole stays behind
+        Vector2 dragMouse;
+        double dragBeganAt;
+        float[] hoverAnim = new float[0];   // per-slot hover highlight, eased
+        double lastAnimTime;
+        bool animating;
+        // after a drop: the bubble glides to where the slot went and fades
+        double dropAnimAt = -1;
+        Vector2 dropFrom, dropTo;
+        MSSlot dropSlot;
+        const float GhostRadius = 30f;
+        const float PickupSeconds = 0.12f;
+        const float DropSeconds = 0.16f;
 
         // per-control preview
         float radialT;
@@ -138,7 +151,7 @@ namespace lilMCR.MenuStudio
 
         void Update()
         {
-            if (dragging || needsRebuild) Repaint();   // dwell timer for "make a folder", throttled rebuild
+            if (dragging || needsRebuild || animating) Repaint();   // dwell timer, animations, throttled rebuild
         }
 
         void Rebuild()
@@ -291,6 +304,15 @@ namespace lilMCR.MenuStudio
         // ---------------------------------------------------------------------------------------------------------------
         // The wheel
 
+        Vector2 WheelSlotCenter(Rect rect, int count, int k)
+        {
+            Vector2 c = rect.center;
+            float R = WheelSize * 0.5f - 6f;
+            float r = R * 0.3f;
+            float a = 360f / (count + 1);
+            return c + Dir(k * a) * (r + (R - r) * 0.52f);
+        }
+
         static Vector2 Dir(float degrees)
         {
             float r = degrees * Mathf.Deg2Rad;
@@ -358,6 +380,24 @@ namespace lilMCR.MenuStudio
 
             if (e.type == EventType.Repaint)
             {
+                // Eased hover highlight per slot (no snapping when the mouse crosses slots).
+                double now = EditorApplication.timeSinceStartup;
+                float dt = Mathf.Clamp((float)(now - lastAnimTime), 0f, 0.1f);
+                lastAnimTime = now;
+                if (hoverAnim.Length != m) hoverAnim = new float[m];
+                animating = false;
+                for (int k = 0; k < m; k++)
+                {
+                    float target = k == sector ? 1f : 0f;
+                    hoverAnim[k] = Mathf.MoveTowards(hoverAnim[k], target, dt * 10f);
+                    if (hoverAnim[k] > 0f && hoverAnim[k] < 1f) animating = true;
+                }
+                // Folder dwell also while the mouse rests (no drag events then).
+                if (dragging && hoverZone == 0 && sector > 0 && sector <= shown.Count && shown[sector - 1] != dragSlot
+                    && shown[sector - 1].kind != MSSlotKind.More && now - hoverSince > DwellSeconds)
+                    groupReady = true;
+                if (dropAnimAt >= 0 && now - dropAnimAt < DropSeconds) animating = true;
+
                 Handles.BeginGUI();
                 if (previewMode)
                 {
@@ -373,7 +413,10 @@ namespace lilMCR.MenuStudio
                     if (!pro) col = Color.Lerp(col, Color.white, 0.25f);
                     else col = Color.Lerp(col, Color.black, 0.45f);
                     if (s != null && s == selected) col = Color.Lerp(col, Color.white, 0.35f);
-                    if (k == sector && !dragging) col = Color.Lerp(col, Color.white, 0.15f);
+                    if (k < hoverAnim.Length) col = Color.Lerp(col, Color.white, 0.15f * hoverAnim[k]);
+                    // The picked slot leaves a hole behind while it is dragged.
+                    if (dragging && s != null && s == dragSlot)
+                        col = Color.Lerp(col, pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.82f, 0.82f, 0.86f), 0.75f);
                     if (dragging && k == sector && groupReady && k > 0) col = MacaronGUI.AccentDark;
                     if (!dragging && k == externalHover && k > 0 && DragAndDrop.objectReferences.Length > 0
                         && s != null && s.PropertiesEditable && s.type == VRCExpressionsMenu.Control.ControlType.Toggle) col = MacaronGUI.AccentDark;
@@ -398,13 +441,14 @@ namespace lilMCR.MenuStudio
                     Handles.color = MacaronGUI.AccentDark;
                     Handles.DrawAAPolyLine(6f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
                 }
-                // drop marker
+                // drop marker (pulses gently)
                 if (dragging && sector > 0 && !groupReady && hoverZone != 0)
                 {
                     float edge = hoverZone < 0 ? sector * a - a * 0.5f : sector * a + a * 0.5f;
                     Vector2 d = Dir(edge);
                     Handles.color = MacaronGUI.AccentDark;
-                    Handles.DrawAAPolyLine(6f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
+                    animating = true;
+                    Handles.DrawAAPolyLine(5f + 2f * Mathf.Sin((float)now * 9f), new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
                 }
                 Handles.EndGUI();
             }
@@ -421,6 +465,8 @@ namespace lilMCR.MenuStudio
                 }
                 var s = shown[k - 1];
                 var icon = s.icon;
+                Color oldGui = GUI.color;
+                if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.25f);
                 if (icon != null) GUI.DrawTexture(new Rect(p.x - 15, p.y - 26, 30, 30), icon, ScaleMode.ScaleToFit, true);
                 string name = MSEdit.PlainName(s.name);
                 if (s.kind == MSSlotKind.More) name = MSText.T("下一頁");
@@ -432,6 +478,7 @@ namespace lilMCR.MenuStudio
                     EditorGUI.DrawRect(new Rect(p.x - 4, p.y - 34, 8, 8), on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
                 }
                 if (s.IsSubMenu) GUI.Label(new Rect(p.x + 14, p.y - 30, 14, 14), "▸", EditorStyles.miniBoldLabel);
+                GUI.color = oldGui;
             }
 
             // center: title preview or menu name
@@ -443,7 +490,78 @@ namespace lilMCR.MenuStudio
             if (page.slots.Count == 0 && page.Editable)
                 GUI.Label(new Rect(c.x - R * 0.8f, c.y + r + 8, R * 1.6f, 36), MSText.T("從 Hierarchy 拖衣服或物件到這裡"), s_slotLabel);
 
+            if (e.type == EventType.Repaint) DrawDragGhost(c, R, r, a, shown, sector);
+
             HandleWheelInput(e, rect, shown, offset, sector, frac, inCenter);
+        }
+
+        /// <summary>
+        /// The dragged slot as a semi-transparent bubble under the mouse (picked up with a small grow), a ring that fills
+        /// while it rests on another slot ("make a folder"), and after a drop a short glide to where it went.
+        /// </summary>
+        void DrawDragGhost(Vector2 c, float R, float r, float a, List<MSSlot> shown, int sector)
+        {
+            double now = EditorApplication.timeSinceStartup;
+            MSSlot s = null;
+            Vector2 pos;
+            float alpha = 0.85f;
+            float scale = 1f;
+            if (dragging && dragSlot != null)
+            {
+                s = dragSlot;
+                pos = dragMouse + new Vector2(0f, -4f);
+                float t = Mathf.Clamp01((float)(now - dragBeganAt) / PickupSeconds);
+                if (t < 1f) animating = true;
+                scale = Mathf.Lerp(0.8f, 1f, 1f - (1f - t) * (1f - t));
+            }
+            else if (dropAnimAt >= 0 && dropSlot != null && now - dropAnimAt < DropSeconds)
+            {
+                s = dropSlot;
+                float t = Mathf.Clamp01((float)(now - dropAnimAt) / DropSeconds);
+                float ease = 1f - (1f - t) * (1f - t);
+                pos = Vector2.Lerp(dropFrom, dropTo, ease);
+                alpha = 0.85f * (1f - t);
+                scale = Mathf.Lerp(1f, 0.85f, ease);
+            }
+            else return;
+
+            float rad = GhostRadius * scale;
+            bool pro = EditorGUIUtility.isProSkin;
+            Color fill = SlotColor(s);
+            fill = pro ? Color.Lerp(fill, Color.black, 0.3f) : Color.Lerp(fill, Color.white, 0.2f);
+            Handles.BeginGUI();
+            Handles.color = new Color(0f, 0f, 0f, 0.22f * alpha);
+            Handles.DrawSolidDisc(pos + new Vector2(0f, 4f), Vector3.forward, rad + 2f);
+            Handles.color = new Color(fill.r, fill.g, fill.b, alpha);
+            Handles.DrawSolidDisc(pos, Vector3.forward, rad);
+            Handles.color = new Color(1f, 1f, 1f, 0.6f * alpha);
+            Handles.DrawWireDisc(pos, Vector3.forward, rad);
+            // folder dwell: a ring that fills, solid when the folder will be made
+            if (dragging && hoverZone == 0 && sector > 0 && sector <= shown.Count && shown[sector - 1] != dragSlot && shown[sector - 1].kind != MSSlotKind.More)
+            {
+                float prog = groupReady ? 1f : Mathf.Clamp01((float)(now - hoverSince) / DwellSeconds);
+                if (prog < 1f) animating = true;
+                Handles.color = MacaronGUI.AccentDark;
+                int segs = Mathf.Max(2, Mathf.CeilToInt(48 * prog));
+                var pts = new Vector3[segs + 1];
+                for (int i = 0; i <= segs; i++)
+                {
+                    float ang = 360f * prog * i / segs;
+                    Vector2 d = Dir(ang);
+                    pts[i] = new Vector3(pos.x + d.x * (rad + 4f), pos.y + d.y * (rad + 4f), 0f);
+                }
+                Handles.DrawAAPolyLine(4f, pts);
+            }
+            Handles.EndGUI();
+
+            Color oldGui = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            if (s.icon != null) GUI.DrawTexture(new Rect(pos.x - 13 * scale, pos.y - 20 * scale, 26 * scale, 26 * scale), s.icon, ScaleMode.ScaleToFit, true);
+            string name = MSEdit.PlainName(s.name);
+            if (string.IsNullOrEmpty(name)) name = MSText.T("（留白）");
+            if (dragging && groupReady) name = MSText.T("合成資料夾");
+            GUI.Label(new Rect(pos.x - 40, pos.y + (s.icon != null ? 6 : -8) * scale, 80, 18), name, s_slotLabel);
+            GUI.color = oldGui;
         }
 
         void HandleWheelInput(Event e, Rect rect, List<MSSlot> shown, int offset, int sector, float frac, bool inCenter)
@@ -516,9 +634,14 @@ namespace lilMCR.MenuStudio
                 case EventType.MouseDrag:
                     if (dragSlot == null) return;
                     if (!dragging && (e.mousePosition - dragStart).magnitude > DragStartPixels && (MSEdit.CanMove(dragSlot) || dragSlot.NeedsUnpack) && page.Editable)
+                    {
                         dragging = true;
+                        dragBeganAt = EditorApplication.timeSinceStartup;
+                    }
+                    dragMouse = e.mousePosition;
                     if (dragging)
                     {
+                        Repaint();
                         int zone = frac < 0.25f ? -1 : frac > 0.75f ? 1 : 0;
                         if (sector != hoverSector || zone != hoverZone)
                         {
@@ -539,6 +662,12 @@ namespace lilMCR.MenuStudio
                     if (dragSlot == null) return;
                     if (dragging)
                     {
+                        // Glide the bubble into the slot it lands on (or back home when dropped outside).
+                        dropSlot = dragSlot;
+                        dropFrom = e.mousePosition + new Vector2(0f, -4f);
+                        dropTo = sector > 0 ? WheelSlotCenter(rect, shown.Count, sector) : WheelSlotCenter(rect, shown.Count, shown.IndexOf(dragSlot) + 1);
+                        dropAnimAt = EditorApplication.timeSinceStartup;
+                        animating = true;
                         var src0 = dragSlot; var shown0 = shown; int off0 = offset, sec0 = sector, zone0 = hoverZone; bool group0 = groupReady;
                         var dst0 = sec0 > 0 && sec0 <= shown0.Count ? shown0[sec0 - 1] : null;
                         var involved = new List<MSSlot> { src0 };

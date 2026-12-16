@@ -161,11 +161,14 @@ namespace lilMCR.MenuStudio
             so.ApplyModifiedProperties();
         }
 
+        // Page keys are MA's MenuNodesUnder (object based pages) or a menu asset; only the first has a root object.
         static GameObject NodesUnderRoot(object nodesUnder)
         {
-            if (nodesUnder == null) return null;
-            if (s_nodesUnderRoot == null)
-                s_nodesUnderRoot = nodesUnder.GetType().GetField("root", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (nodesUnder == null || nodesUnder is UnityEngine.Object) return null;
+            var type = nodesUnder.GetType();
+            if (type.Name != "MenuNodesUnder") return null;
+            if (s_nodesUnderRoot == null || s_nodesUnderRoot.DeclaringType != type)
+                s_nodesUnderRoot = type.GetField("root", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
             return s_nodesUnderRoot != null ? s_nodesUnderRoot.GetValue(nodesUnder) as GameObject : null;
         }
 

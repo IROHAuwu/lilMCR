@@ -24,6 +24,7 @@ namespace lilMCR.MenuStudio
 
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "合成資料夾", new[] { "Make a folder", "フォルダーにする", "폴더 만들기" } },
             { "「{0}」在整個模型的 Prefab「{1}」裡。要單獨移動或刪除它，必須 Unpack 整個模型 Prefab。\n\n確定要 Unpack 嗎？（可用 Ctrl+Z 復原）", new[] { "\u201c{0}\u201d is inside the avatar's own prefab \u201c{1}\u201d. Moving or deleting it alone means unpacking the whole avatar prefab.\n\nUnpack it? (Ctrl+Z undoes it)", "「{0}」はアバター全体の Prefab「{1}」の中にあります。単独で移動・削除するには、アバター Prefab 全体を Unpack する必要があります。\n\nUnpack しますか？（Ctrl+Z で元に戻せます）", "\u201c{0}\u201d은(는) 아바타 전체 Prefab \u201c{1}\u201d 안에 있습니다. 따로 이동하거나 삭제하려면 아바타 Prefab 전체를 Unpack해야 합니다.\n\nUnpack할까요? (Ctrl+Z로 되돌리기)" } },
             { "「{0}」位於 Prefab「{1}」裡，需要先 Unpack 才能單獨移動或刪除。\n\n要現在 Unpack 嗎？（可用 Ctrl+Z 復原）", new[] { "\u201c{0}\u201d is inside the prefab \u201c{1}\u201d; it must be unpacked before it can be moved or deleted on its own.\n\nUnpack now? (Ctrl+Z undoes it)", "「{0}」は Prefab「{1}」の中にあるため、単独で移動・削除するには先に Unpack が必要です。\n\n今 Unpack しますか？（Ctrl+Z で元に戻せます）", "\u201c{0}\u201d은(는) Prefab \u201c{1}\u201d 안에 있어, 따로 이동하거나 삭제하려면 먼저 Unpack해야 합니다.\n\n지금 Unpack할까요? (Ctrl+Z로 되돌리기)" } },
             { "Unpack 並繼續", new[] { "Unpack and continue", "Unpack して続ける", "Unpack 후 계속" } },
