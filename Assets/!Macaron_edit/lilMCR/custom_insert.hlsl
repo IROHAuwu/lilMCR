@@ -1805,7 +1805,8 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
     float reach, float lowCos, int count, bool wide, bool useOuterFade,
     float wideReach, float jitter, float focus, float decay, float edgeSoft, float reachLenPx,
-    inout float horizonCos, inout float distOut, inout float occluderDepth)
+    inout float horizonCos, inout float distOut, inout float occluderDepth,
+    MCRShadowRay lightRay, float lightLen, inout float lightHit)
 {
     float thickness = max(_MCR_OccThickness, MCR_TINY);
     float farDist = max(_MCR_GTAODepthReach * reach / max(_MCR_GTAOReach, MCR_TINY), reach);
@@ -1843,8 +1844,27 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
         px = MCR_DepthTexelToEyeCenter(texel, di);
         float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
 #endif
-        float3 v = MCR_ViewRay(px, di) * sceneDepth - origin;
+        float3 viewRayPx = MCR_ViewRay(px, di);
+        float3 v = viewRayPx * sceneDepth - origin;
         float dist = length(v);
+        [branch]
+        if(lightLen > 0.0)
+        {
+            // Shadow from Occlusion (GTAO): this light-side sample of the light slice lies on the screen line of the
+            // light ray. Its point on the ray = the ray point closest to this pixel's view ray; MCR_ShadowBlock then reads
+            // the same depth texel (cache hit) and applies every self-shadow test of the contact shadow.
+            float b = dot(lightRay.dirVS, viewRayPx);
+            float c = dot(viewRayPx, viewRayPx);
+            float denom = c - b * b;
+            float lightDist = denom > 1e-6 * c ? (b * dot(viewRayPx, lightRay.originVS) - c * dot(lightRay.dirVS, lightRay.originVS)) / denom : -1.0;
+            [branch]
+            if(lightDist > 0.0 && lightDist <= lightLen)
+            {
+                bool lightValidStep;
+                float sh = MCR_ShadowBlock(lightRay, s, di, lightDist / reach, false, lightValidStep);
+                if(lightValidStep) lightHit = max(lightHit, sh * (1.0 - smoothstep(MCR_SHADOW_FADE_START, 1.0, lightDist / lightLen)));
+            }
+        }
         // Polygon tolerance (same idea as MCR_AboveSurface of Ray March / Contact Shadow): the depth texture holds flat
         // triangles, and a neighboring triangle of a low-poly concave spot rises a few degrees above this triangle's
         // plane. That rise is not an occluder; only what rises more than MCR_GTAO_POLY_TOLERANCE x distance counts.
@@ -1887,7 +1907,8 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
 //   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
 //   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
 float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
-    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
+    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut,
+    MCRShadowRay lightRay, float lightLen, inout float lightHit)
 {
     float horizonCos = lowCos;
     distOut = 0.0;
@@ -1904,16 +1925,16 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     [branch]
     if(wideAmount > 0.0 && wideAmount < 1.0)
         inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
-            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth, lightRay, lightLen, lightHit);
     else
         inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
-            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth, lightRay, lightLen, lightHit);
     [branch]
     if(inside && wideSteps > 0.0)
     {
         float2 innerResult = float2(horizonCos, distOut);
         MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
-            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth, lightRay, 0.0, lightHit);
         if(horizonCos < innerResult.x)
         {
             horizonCos = innerResult.x;
@@ -1927,8 +1948,15 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
 // bentVS: the least occluded direction (view space, unit). Per slice it points to the middle of the visible arc,
 // weighted like the visibility itself; only a few ALU per slice, no extra depth reads.
 // visibleFrac: cosine-weighted visible fraction before the power curve (1 = fully open).
-float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop, out float3 bentVS, out float visibleFrac)
+// Shadow from Occlusion (lightOn, ray from MCR_LightRaySetup): the slice nearest to the light is turned onto it, and its
+// light-side walk tests each sample with the contact shadow's own MCR_ShadowBlock (all self-shadow tests). lightValid =
+// false when the slice cannot answer (light toward / away from the camera or below the surface, Softness > 0, a shadow
+// longer than half of Reach, slice skipped): the caller then marches the contact shadow as usual.
+float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop, out float3 bentVS, out float visibleFrac,
+    bool lightOn, MCRShadowRay lightRay, float lightLen, out float lightShadow, out bool lightValid)
 {
+    lightShadow = 0.0;
+    lightValid = false;
     float reachPx = reach * di.focalPx / max(s.viewDepth, 0.05);
     int slices;
     int steps;
@@ -1956,6 +1984,25 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
 
     float3 viewDir = -s.positionVS * rsqrt(max(dot(s.positionVS, s.positionVS), MCR_EPS));
     float3 origin = s.positionVS + s.nFacet * (0.0005 + s.depth * 0.0004);
+
+    // Light slice: the screen direction whose slice plane (viewDir, dir) contains the light exactly.
+    int lightSliceIndex = -1;
+    float lightPhi = 0.0;
+    float3 lightVS = lightRay.dirVS;
+    [branch]
+    if(lightOn && _MCR_ShadowSoftness <= 0.0 && lightLen <= reach * 0.5 && abs(viewDir.z) > 0.05 && dot(lightVS, s.nView) > 0.05)
+    {
+        float3 lPerp = lightVS - dot(lightVS, viewDir) * viewDir;
+        float2 lDir = (lPerp - viewDir * (lPerp.z / viewDir.z)).xy;
+        if(dot(lDir, lDir) > 1e-6)
+        {
+            lightPhi = atan2(lDir.y, lDir.x);
+            if(lightPhi < 0.0) lightPhi += MCR_PI;          // a slice covers both sides: phi in [0, pi)
+            int k = (int)round(lightPhi / (MCR_PI / (float)slices) - noise.x);
+            lightSliceIndex = ((k % slices) + slices) % slices;
+        }
+    }
+    float lightHit = 0.0;
     float visibility = 0.0;
     float openSum = 0.0;        // the same integral with only the floor horizons (fully open surface)
     float distSum = 0.0;
@@ -1966,6 +2013,8 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     for(int slice = 0; slice < min(MCR_GTAO_MAX_SLICES, slices); slice++)
     {
         float phi = ((float)slice + noise.x) * (MCR_PI / (float)slices);
+        bool isLightSlice = slice == lightSliceIndex;
+        if(isLightSlice) phi = lightPhi;        // at most half a slice spacing away from its own angle
         float3 dir;
         sincos(phi, dir.y, dir.x);
         dir.z = 0.0;
@@ -2014,13 +2063,16 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float cos1 = lowCos1;
         float d0 = 0.0;
         float d1 = 0.0;
+        int lightSide = dot(orthoDir, lightVS) >= 0.0 ? 0 : 1;
+        if(isLightSlice) lightValid = true;
         [loop]
         for(int side = 0; side < 2; side++)
         {
             float d;
+            float sideLightLen = isLightSlice && side == lightSide ? lightLen : 0.0;
             float h = MCR_GTAOHorizon(s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
                 side == 0 ? lowCos0 : lowCos1, steps, wideSteps, wideReach,
-                side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d);
+                side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d, lightRay, sideLightLen, lightHit);
             if(side == 0) { cos0 = h; d0 = d; }
             else          { cos1 = h; d1 = d; }
         }
@@ -2047,6 +2099,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     float occ = 1.0 - pow(openVisibility, MCR_GTAO_POWER);
     // Remove the faint floor left by polygon edges (scaled with the power curve above).
     occ = max(occ - 0.025, 0.0) * (1.0 / 0.975) * weight;
+    lightShadow = lightHit;
     return float2(MCR_OccContrastMap(occ * max(_MCR_OccAmount, 0.0)), saturate(distSum / max(distWeight, MCR_EPS)));
 }
 
@@ -3272,7 +3325,15 @@ void Macaron_Apply(inout lilFragData fd)
         if(gtaoWeight > 0.0)
         {
             int gtaoQualityDrop = gtaoReach < gtaoReachFull * 0.9 ? 1 : 0;
-            float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop, occBent, occOpen);
+            MCRShadowRay lightRay = (MCRShadowRay)0;
+            float lightLen = 0.0;
+            bool lightOn = false;
+            [branch]
+            if(useShadow && _MCR_ShadowFromOcc > 0.5)
+                lightOn = MCR_LightRaySetup(s, di, centerScene, MCR_ShadowLightDirView(), s.positionVS + s.nView * (s.depth * 0.0004),
+                    gtaoReach, lightRay, lightLen, occShadowWeight);
+            float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop, occBent, occOpen,
+                lightOn, lightRay, lightLen, occShadow, occShadowValid);
             hasBent = true;
             occ = g.x;
             occDistance = g.y;
