@@ -1317,8 +1317,10 @@ int MCR_RaySetSize(MCRRaySet set)
 
 // Returns the sums of every ray this pixel marched for itself: (occlusion sum, occluder distance sum, rays). The
 // distance sum is weighted by occlusion. ownSums: the same, only for this pixel's own directions of the quad set.
-float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet set, out float3 ownSums)
+// bentSum: ray directions weighted by how much of each ray got through (least occluded direction, unnormalized).
+float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet set, out float3 ownSums, out float3 bentSum)
 {
+    bentSum = 0.0;
     int steps = set.steps;
     float k = MCR_OccFocusPower();
     float2 noise = MCR_OccNoiseValues(s.centerCS);
@@ -1438,6 +1440,7 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
         }
         float3 r = float3(rayOcc, rayDist, 1.0);
         sums += r;
+        bentSum += dir * saturate(1.0 - rayOcc);
         if(phaseA && set.quadSet && (j & 3) == set.quadIndex) ownSums += r;
     }
     return sums;
@@ -3176,7 +3179,7 @@ void Macaron_Apply(inout lilFragData fd)
 
     float occ = 0.0;
     float occDistance = 0.0;     // 0 = near tint, 1 = far tint
-    // Least occluded direction and open fraction (GTAO only; hasBent false = not available, plain behavior).
+    // Least occluded direction and open fraction (GTAO, or Ray March without the 2x2 share; hasBent false = not available).
     float3 occBent = float3(0.0, 0.0, 1.0);
     float occOpen = 1.0;
     bool hasBent = false;
@@ -3312,10 +3315,11 @@ void Macaron_Apply(inout lilFragData fd)
 #if MCR_HAS_RAY
     float3 raySums = float3(0.0, 0.0, 0.0);      // everything this pixel marched
     float3 ownSums = float3(0.0, 0.0, 0.0);      // only its own directions of the quad set
+    float3 rayBent = float3(0.0, 0.0, 0.0);
     [branch]
     if(rayWeight > 0.0)
     {
-        raySums = MCR_RayMarchSums(s, di, reach, raySet, ownSums);
+        raySums = MCR_RayMarchSums(s, di, reach, raySet, ownSums, rayBent);
     }
 #endif
 
@@ -3426,6 +3430,15 @@ void Macaron_Apply(inout lilFragData fd)
         float2 r = MCR_RayFinalize(raySums, rayWeight * rayVRComp);
         occ = r.x;
         occDistance = r.y;
+        // Least occluded direction for the directional reflection / light-side tint. Only when this pixel marched every
+        // direction itself (no 2x2 share): the shared sums would mix in the partners' directions.
+        float rayBentLen2 = dot(rayBent, rayBent);
+        if(!raySet.quadSet && rayBentLen2 > 1e-8)
+        {
+            occBent = rayBent * rsqrt(rayBentLen2);
+            occOpen = 1.0 - saturate(raySums.x / max(raySums.z, MCR_EPS));
+            hasBent = true;
+        }
     }
 #endif
 
@@ -3455,7 +3468,7 @@ void Macaron_Apply(inout lilFragData fd)
         float shadowDark = saturate((1.0 - dot(shadowTint, float3(0.2126, 0.7152, 0.0722))) / MCR_TINT_REF_DARK);
         shadowTint = min(shadowTint * lerp(1.0.xxx, albedoChroma, shadowAlbedoTint * shadowDark), 1.0);
     }
-    // Light-side Occlusion Tint (GTAO): occlusion whose occluders sit toward the contact shadow's light direction reads
+    // Light-side Occlusion Tint (GTAO / Ray March): occlusion whose occluders sit toward the contact shadow's light direction reads
     // as a shadow, so its color moves toward the Shadow Color; occlusion from the other directions keeps the AO tint.
     // The blocked direction is the normal minus the least occluded direction (no extra depth reads).
     float lightTintAmt = saturate(_MCR_OccLightTint);
@@ -3515,7 +3528,7 @@ void Macaron_Apply(inout lilFragData fd)
     [branch]
     if(hasBent && _MCR_OccSpecDirectional > 0.5)
     {
-        // Directional Reflection Occlusion (GTAO): a reflection is removed where its direction leaves the visible cone
+        // Directional Reflection Occlusion (GTAO / Ray March): a reflection is removed where its direction leaves the visible cone
         // around the least occluded direction (cone overlap, as in Jimenez et al. 2016), so an open reflection keeps
         // its light right next to an occluder and one facing into a crease loses it. Cone half angle from the open
         // fraction (cosine-weighted: open = 1 - cos^2); the reflection lobe is a fixed ~20 degrees.
