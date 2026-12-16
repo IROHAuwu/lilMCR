@@ -188,18 +188,18 @@ namespace lilMCR.MenuStudio
 
         public static void Radial(MacaronMenuRadial r, ref float previewT, Action<float> preview)
         {
+            if (previewT < 0f) previewT = r.defaultValue;     // a fresh selection starts at the default
+            float t = previewT, def = r.defaultValue;
             EditorGUI.BeginChangeCheck();
-            float def = EditorGUILayout.Slider(MSText.T("預設值"), r.defaultValue, 0, 1);
+            MSDials.Radial(ref t, ref def, r.drives);
             bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), r.saved);
-            if (EditorGUI.EndChangeCheck())
+            if (EditorGUI.EndChangeCheck() && (!Mathf.Approximately(def, r.defaultValue) || saved != r.saved))
             {
                 Undo.RecordObject(r, UndoName);
-                r.defaultValue = def; r.saved = saved;
+                r.defaultValue = Mathf.Clamp01(def); r.saved = saved;
                 SyncRadialParameter(r);
                 EditorUtility.SetDirty(r);
             }
-            GUILayout.Space(4);
-            float t = EditorGUILayout.Slider(MSText.T("預覽位置"), previewT, 0, 1);
             if (!Mathf.Approximately(t, previewT)) { previewT = t; if (preview != null) preview(t); }
 
             for (int i = 0; i < r.drives.Count; i++)
@@ -211,20 +211,26 @@ namespace lilMCR.MenuStudio
                     EditorGUI.BeginChangeCheck();
                     var before = d.Clone();
                     bool hc = DriveHeader(d, r, out remove);
-                    for (int k = 0; k < d.keys.Count; k++)
+                    float kt = previewT;
+                    MSDials.KeyTrack(d, ref kt);
+                    var order = new List<int>();
+                    for (int k = 0; k < d.keys.Count; k++) order.Add(k);
+                    order.Sort((a, b) => d.keys[a].time.CompareTo(d.keys[b].time));
+                    foreach (int k in order)
                     {
                         using (new EditorGUILayout.HorizontalScope())
                         {
                             var key = d.keys[k];
-                            key.time = EditorGUILayout.Slider(key.time, 0, 1, GUILayout.Width(150));
+                            bool here = Mathf.Abs(key.time - previewT) < 0.005f;
+                            if (GUILayout.Button(Mathf.RoundToInt(key.time * 100f) + "%", here ? EditorStyles.miniButtonMid : EditorStyles.miniButton, GUILayout.Width(44)))
+                                kt = key.time;
                             using (new EditorGUILayout.VerticalScope()) key.value = ValueField(d, "", key.value);
                             if (GUILayout.Button(MSText.T("目前值"), GUILayout.Width(52))) key.value = MSAnim.CurrentValue(d);
                             d.keys[k] = key;
-                            if (d.keys.Count > 2 && GUILayout.Button("−", GUILayout.Width(22))) { var after = d.Clone(); after.keys.RemoveAt(k); CommitDrive(d, before, r, after); GUIUtility.ExitGUI(); }
                         }
                     }
-                    if (GUILayout.Button(MSText.T("＋ 加一段（多段曲線）"))) d.keys.Add(new MSKey(previewT, MSAnim.Evaluate(d, previewT)));
                     if (EditorGUI.EndChangeCheck() || hc) CommitDrive(d, before, r);
+                    if (!Mathf.Approximately(kt, previewT)) { previewT = kt; if (preview != null) preview(kt); }
                     if (remove) { Undo.RecordObject(r, UndoName); r.drives.RemoveAt(i); EditorUtility.SetDirty(r); GUIUtility.ExitGUI(); }
                 }
             }
@@ -263,9 +269,10 @@ namespace lilMCR.MenuStudio
                 }
                 EditorUtility.SetDirty(p);
             }
-            var xy = EditorGUILayout.Vector2Field(MSText.T("預覽位置（-1～1）"), previewXY);
-            xy = new Vector2(Mathf.Clamp(xy.x, -1, 1), Mathf.Clamp(xy.y, -1, 1));
+            var xy = previewXY;
+            MSDials.Puppet(ref xy);
             if (xy != previewXY) { previewXY = xy; if (preview != null) preview(xy); }
+            int pose = MSDials.NearestPose(previewXY);
 
             for (int i = 0; i < p.drives.Count; i++)
             {
@@ -282,7 +289,7 @@ namespace lilMCR.MenuStudio
                         using (new EditorGUILayout.HorizontalScope())
                         {
                             var key = d.keys[k];
-                            using (new EditorGUILayout.VerticalScope()) key.value = ValueField(d, MSText.T(PuppetNames[k]), key.value);
+                            using (new EditorGUILayout.VerticalScope()) key.value = ValueField(d, (k == pose ? "▶ " : "") + MSText.T(PuppetNames[k]), key.value);
                             if (GUILayout.Button(MSText.T("目前值"), GUILayout.Width(52))) key.value = MSAnim.CurrentValue(d);
                             d.keys[k] = key;
                         }

@@ -202,6 +202,11 @@ namespace lilMCR.MenuStudio
                 showIconLibrary = false;
                 showIconStudio = false;
                 captureTarget = null;
+                // the dial / pad preview belongs to the item too
+                if (MSPreview.Active) MSPreview.StopSampling();
+                radialT = -1f;
+                puppetXY = Vector2.zero;
+                cycleState = 0;
             }
             MacaronGUI.Banner("lilMCR Menu Studio", MSText.T("用 8 格圓盤整理 Expression 選單；結果都是一般的 MA 物件。"));
             ML.LanguagePopup();
@@ -1157,13 +1162,13 @@ namespace lilMCR.MenuStudio
             // Menu Studio's own controls
             var radial = item.GetComponent<MacaronMenuRadial>();
             if (radial != null)
-                MSComponentGUI.Radial(radial, ref radialT, t => { if (previewMode) MSPreview.Sample(avatar.gameObject, MSAnim.RadialClip(radial.drives, avatar.transform, "preview"), t); });
+                MSComponentGUI.Radial(radial, ref radialT, t => { MSPreview.Sample(avatar.gameObject, MSAnim.RadialClip(radial.drives, avatar.transform, "preview"), t); });
             var puppet = item.GetComponent<MacaronMenuPuppet>();
             if (puppet != null)
-                MSComponentGUI.Puppet(puppet, ref puppetXY, xy => { if (previewMode) MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(puppet.drives, avatar.transform, d => MSAnim.EvaluatePuppet(d, xy), "preview"), 0); });
+                MSComponentGUI.Puppet(puppet, ref puppetXY, xy => { MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(puppet.drives, avatar.transform, d => MSAnim.EvaluatePuppet(d, xy), "preview"), 0); });
             var cycle = item.GetComponent<MacaronMenuCycle>();
             if (cycle != null)
-                MSComponentGUI.Cycle(cycle, ref cycleState, k => { if (previewMode) MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(cycle.drives, avatar.transform, d => MSAnim.KeyOr(d, k), "preview"), 0); });
+                MSComponentGUI.Cycle(cycle, ref cycleState, k => { MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(cycle.drives, avatar.transform, d => MSAnim.KeyOr(d, k), "preview"), 0); });
             var snap = item.GetComponent<MacaronMenuSnapshot>();
             if (snap != null) MSComponentGUI.Snapshot(snap, avatar.gameObject);
 
