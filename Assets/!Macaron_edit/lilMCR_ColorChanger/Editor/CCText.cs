@@ -476,6 +476,7 @@ namespace liltoon_MCR.ColorChanger
             { "從場景點選網格", new[] { "Pick a mesh in the scene", "シーンでメッシュを選択", "씬에서 메시 선택" } },
             { "換色對象", new[] { "Recolor target", "色替え対象", "색 변경 대상" } },
             { "材質分類", new[] { "Material category", "マテリアル分類", "머티리얼 분류" } },
+            { "無法切換 Sheer Hair 預覽，請檢查 NDMF 設定。", new[] { "Could not switch the Sheer Hair preview. Check the NDMF settings.", "Sheer Hair のプレビューを切り替えられません。NDMF 設定を確認してください。", "Sheer Hair 미리보기를 전환할 수 없습니다. NDMF 설정을 확인하세요." } },
             { "材質已被其他工具變更，已重新解析", new[] { "Materials were changed by another tool; analyzed again", "マテリアルが他のツールで変更されたため、再解析しました", "다른 도구가 머티리얼을 바꿔서 다시 분석했습니다" } },
             { "漸層", new[] { "Gradient", "グラデーション", "그라데이션" } },
             { "漸層範圍", new[] { "Gradient range", "グラデーション範囲", "그라데이션 범위" } },
