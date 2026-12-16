@@ -154,8 +154,6 @@ namespace liltoon_MCR
             occ.Props.Add(When(P("_MCR_OccTintFar", "遠處顏色", MacaronPropKind.Color, "遮蔽物離得越遠，顏色越接近這個。"), IsMetric));
             occ.Props.Add(P("_MCR_OccAlbedoTint", "帶入底色", MacaronPropKind.Slider, "遮蔽的顏色帶上材質本身的顏色（像縫隙裡的反光），避免變灰。"));
             occ.Props.Add(P("_MCR_OccReflection", "遮蔽反射", MacaronPropKind.Slider, "遮蔽處額外減弱反射、MatCap、邊緣光、亮片。"));
-            occ.Props.Add(When(P("_MCR_OccSpecDirectional", "方向性遮蔽反射", MacaronPropKind.Toggle,
-                "依遮蔽的方向判斷反射是否被擋住：反射朝向開闊處時保留，朝向遮蔽物時減弱。不增加取樣。關閉 = 原本的方式。"), IsMetric));
             occ.Props.Add(Adv(P("_MCR_OccNoise", "隨機抖動", MacaronPropKind.Slider)));
 
             occ.Props.Add(Adv(Popup("_MCR_OccBlend", "合成方式", new[] { "減算", "乘算" }, new[] { 1f, 0f })));
@@ -184,8 +182,6 @@ namespace liltoon_MCR
             shadow.Props.Add(P(PropShadowDirection, "光源方向", MacaronPropKind.Direction, "點擊或拖曳圓盤設定光從哪裡照過來。影子會落在相反方向。"));
             shadow.Props.Add(P("_MCR_ShadowLength", "影子長度 (m)", MacaronPropKind.Slider));
             shadow.Props.Add(P("_MCR_ShadowSoftness", "柔和度 (度)", MacaronPropKind.Slider, "0 = 銳利，數值越大邊緣越柔和。"));
-            shadow.Props.Add(When(P("_MCR_ShadowFromOcc", "由遮蔽計算（實驗）", MacaronPropKind.Toggle,
-                "遮蔽使用 Ray March 或 GTAO 時，沿光源方向的那條光線（GTAO 為朝向光源的切片）直接判斷接觸影，省下接觸影自己的步進（防止自身陰影條紋的判斷與原本相同）。柔和度大於 0、影子長度超過遮蔽範圍的一半、光源超出角度範圍（Ray March）、在背面或正對鏡頭時，自動改回原本的計算。關閉 = 原本的方式。"), IsMetric));
             shadow.Props.Add(Popup("_MCR_ShadowQuality", "品質", new[] { "最低", "低", "中", "高", "極高" }, new[] { -1f, 0f, 1f, 2f, 3f },
                 "最低：1 條光線、5 步，影子長時會出現分層，適合短影子或遠景。"));
             shadow.Props.Add(Adv(P("_MCR_ShadowScreenLOD", "依畫面大小調整品質", MacaronPropKind.Toggle, "近看時限制影子在畫面上的長度以降低負擔。關閉可保留原本的長度。")));
@@ -360,10 +356,6 @@ namespace liltoon_MCR
             list.Add(indent);
 
             var finish = new MacaronSection { Id = FinishSection, Title = "其他" };
-            // Follows the light lilToon shades with (Light Adjuster included); needs Ray March / GTAO occlusion.
-            finish.Props.Add(When(P("_MCR_OccLightTint", "擋光處帶影子色", MacaronPropKind.Slider,
-                "遮蔽物在光源那一側時，遮蔽的顏色往影子顏色靠近（跟著光照調節器的方向）。需要 Ray March 或 GTAO 遮蔽。0 = 關閉。"),
-                g => g("_MCR_OccEnable") > 0.5f && IsMetric(g)));
             finish.Props.Add(P(FinishGT7, "GT7（材質 SDR）", MacaronPropKind.Slider, "以中灰校正的 GT7 材質色調映射。支援一般透明，保持 Alpha，不修改世界後製。"));
             list.Add(finish);
 

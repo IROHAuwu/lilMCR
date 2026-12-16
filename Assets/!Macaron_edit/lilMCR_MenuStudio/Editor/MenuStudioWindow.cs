@@ -41,7 +41,7 @@ namespace lilMCR.MenuStudio
         bool needsRebuild = true;
         double lastBuild;
         bool previewMode;
-        bool showTree = true, showDoctor;
+        bool showDoctor;
         Vector2 rightScroll;
         string renameBuffer;
         MSSlot renameFor;
@@ -96,7 +96,7 @@ namespace lilMCR.MenuStudio
         static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
         static GUIStyle s_slotShadow;
 
-        [MenuItem(MacaronCore.MenuRoot + "Menu Studio 選單編輯器", false, 60)]
+        [MenuItem(MacaronCore.MenuRoot + "Menu Studio メニュー編集", false, 60)]
         static void Open()
         {
             var w = GetWindow<MenuStudioWindow>();
@@ -361,7 +361,7 @@ namespace lilMCR.MenuStudio
                 {
                     if (close) return "</size>";
                     float v;
-                    string arg = mt.Groups[3].Value.TrimStart('=').Trim('"', ' ', '%');
+                    string arg = mt.Groups[3].Value.TrimStart('=').Trim((char)34, ' ', '%');
                     if (!float.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return "<size=11>";
                     // VRChat's control label is about 24 units; the wheel label is 11 px.
                     return "<size=" + Mathf.Clamp(Mathf.RoundToInt(v * 11f / 24f), 6, 22) + ">";
@@ -409,7 +409,7 @@ namespace lilMCR.MenuStudio
                 if (mt.Groups[1].Value != "/")
                 {
                     Color c = kind == 0 ? new Color(1f, 1f, 0f, 0.5f) : Color.white;
-                    string arg = mt.Groups[3].Value.TrimStart('=').Trim('"', ' ');
+                    string arg = mt.Groups[3].Value.TrimStart('=').Trim((char)34, ' ');
                     Color parsed;
                     if (arg.Length > 0 && ColorUtility.TryParseHtmlString(arg, out parsed)) c = parsed;
                     open.Add(new MSDecor { kind = kind, start = sb.Length, color = c });

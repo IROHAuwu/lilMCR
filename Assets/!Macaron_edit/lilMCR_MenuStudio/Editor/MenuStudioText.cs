@@ -110,6 +110,7 @@ namespace lilMCR.MenuStudio
             { "＋ 加入驅動", new[] { "+ Add drive", "＋ ドライブを追加", "+ 드라이브 추가" } },
             { "把物件拖到這裡：加入物件開關", new[] { "Drop objects here: add them as on/off", "ここにオブジェクトをドロップ：オンオフとして追加", "여기에 오브젝트를 놓기: 켜기/끄기로 추가" } },
             { "參數名稱", new[] { "Parameter name", "パラメーター名", "파라미터 이름" } },
+            { "預設", new[] { "Default", "デフォルト", "기본" } },
             { "預設值", new[] { "Default value", "デフォルト値", "기본값" } },
             { "切換世界時保留", new[] { "Keep across worlds", "ワールド移動でも保持", "월드를 옮겨도 유지" } },
             { "預覽位置", new[] { "Preview position", "プレビュー位置", "미리보기 위치" } },
