@@ -109,6 +109,8 @@ namespace lilMCR.FaceFix
 #endif
             GUILayout.Space(4f);
 
+            FaceFixAnalysis a = null;
+
             // 1. Face
             MacaronGUI.Step(1, FaceFixText.T("臉部"));
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -141,21 +143,20 @@ namespace lilMCR.FaceFix
                     }
                 }
 
+                // Applied before the analysis, so a renderer picked this frame is the one analyzed and warned about.
+                serializedObject.ApplyModifiedProperties();
                 if (c.faceRenderer != null && c.faceRenderer.sharedMesh != null)
                 {
-                    FaceFixAnalysis warnA = GetAnalysis(c);
-                    DrawProblems(c, warnA);
+                    a = GetAnalysis(c);
+                    DrawProblems(c, a);
                 }
             }
-            serializedObject.ApplyModifiedProperties();
-            if (c.faceRenderer == null || c.faceRenderer.sharedMesh == null)
+            if (a == null)
             {
                 EditorGUILayout.HelpBox(FaceFixText.T("請指定臉部的 Skinned Mesh Renderer。"), MessageType.Info);
                 return;
             }
             GUILayout.Space(8f);
-
-            FaceFixAnalysis a = GetAnalysis(c);
 
 #if LILMCR_NDMF
             // Preview: one big button (on by default), the test pose right under it.
