@@ -569,7 +569,7 @@ namespace liltoon_MCR
             new[] { "輪廓抑制", "Edge rejection", "輪郭の抑制", "윤곽 억제" },
             new[] { "減弱幾乎側對鏡頭的面（角色外輪廓）上的遮蔽，消除黑色描邊。", "Weakens occlusion on surfaces seen nearly edge-on (the avatar's outline), removing dark rims.", "視線とほぼ平行な面（アバターの輪郭）の遮へいを弱め、黒い縁取りを抑えます。", "시선과 거의 평행한 면(아바타 외곽)의 차폐를 약하게 해 검은 테두리를 없앱니다." },
             new[] { "網格", "Meshes", "メッシュ", "메시" },
-            new[] { "GTAO（中負擔）", "GTAO (medium cost)", "GTAO（中負荷）", "GTAO (중간 부하)" },
+            new[] { "GTAO（高負擔）", "GTAO (heavy)", "GTAO（高負荷）", "GTAO (고부하)" },
             new[] { "Ray March 效能負擔比 SSAO 高。GTAO 依遮蔽物的角度計算被遮住的比例，陰影柔和且遠近一致。", "Ray March costs more than SSAO. GTAO measures how much of the surroundings is covered from the angles of the occluders: soft and consistent near and far.", "Ray March は SSAO より負荷が高めです。GTAO は遮へい物の角度から覆われている割合を計算し、柔らかく遠近で一貫した陰影になります。", "Ray March는 SSAO보다 부하가 큽니다. GTAO는 차폐물의 각도로 가려진 비율을 계산해 부드럽고 거리와 관계없이 일관된 그림자를 만듭니다." },
             new[] { "自我遮蔽容許 (m)", "Self-occlusion tolerance (m)", "セルフオクルージョン許容 (m)", "자기 차폐 허용 (m)" },
             new[] { "高出平滑表面不到這個距離的部分視為表面本身。出現一格一格的陰影時稍微加大。", "Points less than this above the smooth surface count as the surface itself. Raise it slightly if blocky shading appears.", "なめらかな表面からこの距離未満の部分は表面そのものとみなします。ブロック状の影が出るときは少し大きくしてください。", "매끄러운 표면보다 이 거리 미만으로 높은 부분은 표면 자체로 봅니다. 계단 모양 그림자가 생기면 조금 늘리세요." },

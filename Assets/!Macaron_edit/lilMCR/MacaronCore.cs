@@ -284,7 +284,7 @@ namespace liltoon_MCR
 
             //--------------------------------------------------------------------------------------
             MacaronSection occ = new MacaronSection { Id = "occ", Title = "遮蔽（環境光遮蔽）", EnableProp = "_MCR_OccEnable" };
-            occ.Props.Add(Popup("_MCR_OccMethod", "方式", new[] { "SSAO（輕量）", "柔和 SSAO（輕量）", "光線步進 Ray March（高負擔）", "GTAO（中負擔）" }, new[] { 0f, 3f, 1f, 2f },
+            occ.Props.Add(Popup("_MCR_OccMethod", "方式", new[] { "SSAO（輕量）", "柔和 SSAO（輕量）", "光線步進 Ray March（高負擔）", "GTAO（高負擔）" }, new[] { 0f, 3f, 1f, 2f },
                 "Ray March 效能負擔比 SSAO 高。GTAO 依遮蔽物的角度計算被遮住的比例，陰影柔和且遠近一致。"));
             // "Standard (no 2x2)" only differs from Standard in Ray March (2x2 quad share); SSAO / GTAO do not offer it.
             occ.Props.Add(HideOptions(Popup("_MCR_OccQuality", "品質", new[] { "輕量", "標準", "標準（無 2×2）", "精細", "最高" }, new[] { 0f, 1f, 4f, 2f, 3f },
@@ -1134,6 +1134,17 @@ namespace liltoon_MCR
         public const string KeywordMasks = "_MCR_MASKS_ON";
         public const string KeywordNoDepthFx = "_MCR_NO_DEPTH_FX";
         public const string KeywordIndent = "_MCR_INDENT_ON";
+        public const string KeywordOccSSAO = "_MCR_OCC_SSAO";
+        public const string KeywordOccRay = "_MCR_OCC_RAY";
+        public const string KeywordOccGTAO = "_MCR_OCC_GTAO";
+        public const string KeywordOccSoft = "_MCR_OCC_SOFT";
+        private static readonly string[] OccMethodKeywords =
+        {
+            KeywordOccSSAO,
+            KeywordOccRay,
+            KeywordOccGTAO,
+            KeywordOccSoft,
+        };
 
         // Mask textures gated by _MCR_MASKS_ON (in ForwardBase).
         // _MCR_CasterMask is only sampled in ShadowCaster/Depth/MCR_WORLD_CAPTURE; _MCR_SkinMask is gated by _MCR_SKIN_ON.
@@ -1202,12 +1213,12 @@ namespace liltoon_MCR
 
         /// <summary>SyncShaderKeywords for NDMF build clones. forceAllowIndent keeps _MCR_INDENT_ON, and lets _MCR_IndentMask
         /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.</summary>
-        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent)
+        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false)
         {
-            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent);
+            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc);
         }
 
-        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false)
+        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
@@ -1246,6 +1257,25 @@ namespace liltoon_MCR
                 {
                     if(wantNoDepthFx) m.EnableKeyword(KeywordNoDepthFx); else m.DisableKeyword(KeywordNoDepthFx);
                     changed = true;
+                }
+                string wantOccKw = null;
+                if(!wantNoDepthFx && !forceAllowDynamicOcc && m.HasProperty(PropOccMethod))
+                {
+                    int method = Mathf.RoundToInt(m.GetFloat(PropOccMethod));
+                    if(method == 0) wantOccKw = KeywordOccSSAO;
+                    else if(method == 1) wantOccKw = KeywordOccRay;
+                    else if(method == 2) wantOccKw = KeywordOccGTAO;
+                    else if(method == 3) wantOccKw = KeywordOccSoft;
+                }
+                for(int i = 0; i < OccMethodKeywords.Length; i++)
+                {
+                    string kw = OccMethodKeywords[i];
+                    bool want = kw == wantOccKw;
+                    if(m.IsKeywordEnabled(kw) != want)
+                    {
+                        if(want) m.EnableKeyword(kw); else m.DisableKeyword(kw);
+                        changed = true;
+                    }
                 }
             }
             return changed;
@@ -1290,10 +1320,21 @@ namespace liltoon_MCR
             return string.Equals(propName, "material._MCR_IndentEnable", StringComparison.Ordinal);
         }
 
+        private static bool IsAnimatedOccMethodPropName(string propName)
+        {
+            return string.Equals(propName, "material._MCR_OccMethod", StringComparison.Ordinal);
+        }
+
         /// <summary>Returns the set of materials on avatar whose _MCR_IndentEnable switch is animated by any clip.</summary>
         public static HashSet<Material> CollectAnimatedIndentMaterials(GameObject avatar)
         {
             return CollectAnimatedMaterialsByProp(avatar, IsAnimatedIndentPropName);
+        }
+
+        /// <summary>Returns the set of materials on avatar whose _MCR_OccMethod is animated by any clip (keeps dynamic fallback).</summary>
+        public static HashSet<Material> CollectAnimatedOccMethodMaterials(GameObject avatar)
+        {
+            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedOccMethodPropName);
         }
 
         private static HashSet<Material> CollectAnimatedMaterialsByProp(GameObject avatar, Func<string, bool> propPredicate)
@@ -1425,10 +1466,11 @@ namespace liltoon_MCR
             var visited = new HashSet<Material>();
             HashSet<Material> animatedDepthMats = CollectAnimatedDepthMaterials(avatar);
             HashSet<Material> animatedIndentMats = CollectAnimatedIndentMaterials(avatar);
-            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats);
+            HashSet<Material> animatedOccMats = CollectAnimatedOccMethodMaterials(avatar);
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats, animatedOccMats);
         }
 
-        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null)
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null, HashSet<Material> forceAllowDynamicOccMats = null)
         {
             if(mats == null) return 0;
             int count = 0;
@@ -1438,7 +1480,8 @@ namespace liltoon_MCR
                 if(m == null || !visited.Add(m)) continue;
                 bool allowDepth = forceAllowDepthFxMats != null && forceAllowDepthFxMats.Contains(m);
                 bool allowIndent = forceAllowIndentMats != null && forceAllowIndentMats.Contains(m);
-                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent))
+                bool allowDynamicOcc = forceAllowDynamicOccMats != null && forceAllowDynamicOccMats.Contains(m);
+                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent, allowDynamicOcc))
                 {
                     EditorUtility.SetDirty(m);
                     count++;
@@ -1642,8 +1685,8 @@ namespace liltoon_MCR
         {
             "預估成本：角色像素 +40～70%（對比 lilMCR 全關）。",
             "預估成本：角色像素 +50～90%（對比 lilMCR 全關）。",
-            "預估成本：角色像素 +110～190%（對比 lilMCR 全關）。",
             "預估成本：角色像素 +80～140%（對比 lilMCR 全關）。",
+            "預估成本：角色像素 +110～190%（對比 lilMCR 全關）。",
             "預估成本：角色像素 +280～500%（對比 lilMCR 全關），PCSS 陰影貼圖另佔約 256 MB 顯示記憶體。",
             "柔和 SSAO（最高品質，每像素 32 次取樣）搭配柔邊的接觸陰影。縫隙的陰影又深又窄，顏色跟著材質本身的顏色。",
             "柔和 SSAO（最高品質，每像素 32 次取樣）搭配細的接觸陰影，陰影帶粉色。粉色會套用到所有材質，要改請調「近處顏色」或把「帶入底色」調回 1。",
@@ -1656,7 +1699,7 @@ namespace liltoon_MCR
             return new KeyValuePair<string, Vector4>(name, new Vector4(x, y, z, w));
         }
 
-        // Base table = the High tier. Every other tier is this table with some values changed
+        // Base table = Ray March Standard (no 2x2). Every other tier is this table with some values changed
         // (WithOverrides), so every tier writes the same set of properties.
         private static readonly KeyValuePair<string, Vector4>[] TierBase_ =
         {
@@ -1746,7 +1789,7 @@ namespace liltoon_MCR
             T("_lilMCRPCSS_ShadowColor", 0.7f, 0.7f, 0.7f, 1f),
             T("_lilMCRPCSS_PenumbraColor", 1f, 0.6f, 0.4f, 1f),
             T("_lilMCRPCSS_PenumbraColor2", 0.85f, 0.35f, 0.5f, 1f),
-            // GTAO (shader defaults; the Standard tier overrides them)
+            // GTAO (shader defaults; the High tier overrides them)
             T("_MCR_GTAOReach", 0.01f, 0f, 0f, 0f),
             T("_MCR_GTAODepthReach", 0.05f, 0f, 0f, 0f),
             T("_MCR_GTAOSoftness", 0.6f, 0f, 0f, 0f),
@@ -1789,10 +1832,18 @@ namespace liltoon_MCR
             T("_MCR_SSAOEdgeReject", 0f, 0f, 0f, 0f),
             T("_MCR_ShadowQuality", -1f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MinBlur", 1.5f, 0f, 0f, 0f),
+            T("_lilMCRPCSS_Quality", 0f, 0f, 0f, 0f),
         });
 
-        // Standard: GTAO with a soft gradient, medium contact shadow, PCSS minimum blur 2.
-        private static readonly KeyValuePair<string, Vector4>[] StandardOverrides =
+        // Standard: Ray March Standard (no 2x2) from TierBase_, medium contact shadow, Low PCSS sampling.
+        private static readonly KeyValuePair<string, Vector4>[] TierStandard_ = WithOverrides(new[]
+        {
+            T("_MCR_OccThickness", 0.005f, 0f, 0f, 0f),
+            T("_lilMCRPCSS_Quality", 0f, 0f, 0f, 0f),
+        });
+
+        // High: GTAO Fine with a soft gradient, medium contact shadow, Standard PCSS sampling (from TierBase_).
+        private static readonly KeyValuePair<string, Vector4>[] HighOverrides =
         {
             T("_MCR_OccMethod", 2f, 0f, 0f, 0f),
             T("_MCR_OccQuality", 2f, 0f, 0f, 0f),
@@ -1807,8 +1858,9 @@ namespace liltoon_MCR
             T("_MCR_ShadowQuality", 1f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MinBlur", 2f, 0f, 0f, 0f),
         };
+        private static readonly KeyValuePair<string, Vector4>[] TierHigh_ = WithOverrides(HighOverrides);
 
-        // Light: the Lightest SSAO at Standard quality, a Low contact shadow and PCSS minimum blur 2.
+        // Light: the Lightest SSAO at Standard quality, a Low contact shadow, Low PCSS sampling and minimum blur 2.
         private static readonly KeyValuePair<string, Vector4>[] TierLight_ = WithOverrides(new[]
         {
             T("_MCR_OccMethod", 0f, 0f, 0f, 0f),
@@ -1824,12 +1876,10 @@ namespace liltoon_MCR
             T("_MCR_SSAOEdgeReject", 0f, 0f, 0f, 0f),
             T("_MCR_ShadowQuality", 0f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MinBlur", 2f, 0f, 0f, 0f),
+            T("_lilMCRPCSS_Quality", 0f, 0f, 0f, 0f),
         });
 
-        private static readonly KeyValuePair<string, Vector4>[] TierStandard_ = WithOverrides(StandardOverrides);
-
-        // High: the base table itself.
-        private static readonly KeyValuePair<string, Vector4>[] TierHigh_ = TierBase_;
+        // (TierStandard_ and TierHigh_ are defined above.)
 
         // Overkill: everything at the highest quality.
         private static readonly KeyValuePair<string, Vector4>[] TierOverkill_ = WithOverrides(new[]
@@ -1837,6 +1887,7 @@ namespace liltoon_MCR
             T("_MCR_OccQuality", 3f, 0f, 0f, 0f),
             // Enough directions at this quality for a mostly fixed pattern: far less grain.
             T("_MCR_OccNoise", 0.2f, 0f, 0f, 0f),
+            T("_MCR_OccThickness", 0.005f, 0f, 0f, 0f),
             T("_MCR_ShadowQuality", 3f, 0f, 0f, 0f),
             T("_lilMCRPCSS_MinBlur", 3f, 0f, 0f, 0f),
             T("_lilMCRPCSS_Quality", 3f, 0f, 0f, 0f),

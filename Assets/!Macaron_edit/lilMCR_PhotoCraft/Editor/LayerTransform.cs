@@ -46,6 +46,8 @@ namespace Chromaloom
             internal Vector2Int edge;
             internal int width,height,control;
             internal bool groupDirty,docDirty;
+            internal bool rotating;
+            internal float startAngle,angle;   // radians, counter-clockwise
         }
 
         static readonly Vector2Int[] RasterHandles={
@@ -160,6 +162,7 @@ namespace Chromaloom
                 fx.SetVector("_SourceSize",new Vector4(op.original.width,op.original.height,1f/op.original.width,1f/op.original.height));
                 fx.SetVector("_DestRect",new Vector4(destOrigin.x/(float)rw,destOrigin.y/(float)rh,target.width/(float)rw,target.height/(float)rh));
                 fx.SetVector("_Footprint",new Vector4(q.width/(float)target.width,q.height/(float)target.height,0,0));
+                fx.SetVector("_Affine0",Vector4.zero);
                 GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
                 Graphics.Blit(op.original,dst,fx);
             }catch{if(!reuse&&dst)DestroyImmediate(dst);throw;}
@@ -174,6 +177,94 @@ namespace Chromaloom
             RefreshTransformedLayer(op);
             if(previous&&!reuse)DestroyImmediate(previous);
             return true;
+        }
+
+        // Photoshop-style rotation around the frame center. PSD rows grow to the rotated bounding box; ordinary
+        // layers keep their full-document canvas (pixels rotated past the document edge are clipped).
+        bool ApplyLayerRotation(float angle)
+        {
+            var op=transformDrag;
+            if(op==null||Mathf.Approximately(angle,op.angle))return false;
+            var previous=op.preview;
+            if(Mathf.Abs(Mathf.DeltaAngle(0,angle*Mathf.Rad2Deg))<.01f){
+                op.angle=0;op.before.Apply(op);op.current=op.start;op.preview=null;
+                RefreshTransformedLayer(op);
+                op.group.dirty=op.groupDirty;if(op.doc!=null)op.doc.dirty=op.docDirty;
+                if(previous)DestroyImmediate(previous);
+                return true;
+            }
+            var S=op.start;
+            var C=new Vector2(S.x+S.width*.5f,S.y+S.height*.5f);
+            float cs=Mathf.Cos(angle),sn=Mathf.Sin(angle);
+            float minX=float.MaxValue,minY=float.MaxValue,maxX=float.MinValue,maxY=float.MinValue;
+            for(int k=0;k<4;k++){
+                var v=new Vector2((k&1)==0?S.xMin:S.xMax,(k&2)==0?S.yMin:S.yMax)-C;
+                var w=new Vector2(v.x*cs-v.y*sn,v.x*sn+v.y*cs)+C;
+                minX=Mathf.Min(minX,w.x);minY=Mathf.Min(minY,w.y);maxX=Mathf.Max(maxX,w.x);maxY=Mathf.Max(maxY,w.y);
+            }
+            var box=new RectInt(Mathf.FloorToInt(minX),Mathf.FloorToInt(minY),
+                Mathf.CeilToInt(maxX)-Mathf.FloorToInt(minX),Mathf.CeilToInt(maxY)-Mathf.FloorToInt(minY));
+            bool psd=op.doc!=null;
+            int rw=psd?box.width:op.width,rh=psd?box.height:op.height;
+            if(rw<=0||rh<=0||rw>SystemInfo.maxTextureSize||rh>SystemInfo.maxTextureSize||
+                4L*rw*rh>HistoryBudget||EstimateBufferBytes(op.before.pixels)>HistoryBudget){
+                message=L("變形尺寸超過圖層或 Undo 記憶體上限。","変形サイズがレイヤーまたは履歴メモリの上限を超えています。");
+                Repaint();return false;
+            }
+            var origin=psd?new Vector2(box.x,box.y):Vector2.zero;
+            // Inverse rotation: destination pixel p (document = origin + p) -> source texel.
+            var q=op.sourceBox;
+            var t=origin-C;
+            var shift=new Vector2(cs*t.x+sn*t.y,-sn*t.x+cs*t.y)+C-new Vector2(S.x,S.y)+new Vector2(q.x,q.y);
+            bool reuse=previous&&previous.width==rw&&previous.height==rh;
+            var dst=reuse?previous:new RenderTexture(rw,rh,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB){
+                hideFlags=HideFlags.HideAndDontSave,filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
+            var active=RenderTexture.active;bool oldGamma=GL.sRGBWrite;
+            try{
+                if(!dst.IsCreated()&&!dst.Create())throw new System.InvalidOperationException("Photo Craft could not allocate the layer transform buffer.");
+                var fx=RasterTransformMaterial();
+                fx.SetVector("_SourceRect",new Vector4(q.x,q.y,q.width,q.height));
+                fx.SetVector("_SourceSize",new Vector4(op.original.width,op.original.height,1f/op.original.width,1f/op.original.height));
+                fx.SetVector("_DestRect",new Vector4(0,0,1,1));
+                fx.SetVector("_Footprint",new Vector4(1,1,0,0));
+                fx.SetVector("_DestSize",new Vector4(rw,rh,0,0));
+                fx.SetVector("_Affine0",new Vector4(cs,sn,shift.x,1));
+                fx.SetVector("_Affine1",new Vector4(-sn,cs,shift.y,0));
+                GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
+                Graphics.Blit(op.original,dst,fx);
+            }catch{if(!reuse&&dst)DestroyImmediate(dst);throw;}
+            finally{GL.sRGBWrite=oldGamma;RenderTexture.active=active;}
+            if(psd){
+                var a=op.row;
+                a.paint=dst;a.x=box.x;a.y=op.height-box.yMax;a.w=box.width;a.h=box.height;a.edited=true;
+                if(!a.planes.Exists(p=>p.id==-1))a.planes.Insert(0,new PsdIndex.Plane{id=-1});
+                a.outlineRevision++;a.pixelRevision++;
+            }else{op.layer.canvas=dst;op.layer.offset=Vector2Int.zero;op.layer.outlineRevision++;}
+            op.preview=dst;op.current=box;op.angle=angle;
+            RefreshTransformedLayer(op);
+            if(previous&&!reuse)DestroyImmediate(previous);
+            return true;
+        }
+
+        // Rotation zone: just outside a corner of the frame, as in Photoshop.
+        const float RotateInner=7f,RotateOuter=26f;
+        static bool InRotateZone(Rect frame,Vector2 mouse)
+        {
+            if(frame.Contains(mouse))return false;
+            foreach(var h in RasterHandles){
+                if(h.x==0||h.y==0)continue;
+                float d=(mouse-RasterHandlePosition(frame,h)).magnitude;
+                if(d>=RotateInner&&d<=RotateOuter)return true;
+            }
+            return false;
+        }
+
+        // Angle of the mouse around the frame center, in document space (y up).
+        static float MouseAngle(Rect image,RectInt box,int w,int h,Vector2 mouse)
+        {
+            var c=FrameInCanvas(image,box,w,h).center;
+            float dx=(mouse.x-c.x)*w/image.width,dy=-(mouse.y-c.y)*h/image.height;
+            return Mathf.Atan2(dy,dx);
         }
 
         void RefreshTransformedLayer(RasterTransform op)
@@ -207,6 +298,16 @@ namespace Chromaloom
         {
             var active=transformDrag;
             if(active!=null){
+                if(e.type==EventType.MouseDrag&&GUIUtility.hotControl==active.control&&active.rotating){
+                    float ang=MouseAngle(image,active.start,active.width,active.height,mouse)-active.startAngle;
+                    if(e.shift){float step=15f*Mathf.Deg2Rad;ang=Mathf.Round(ang/step)*step;}
+                    Run(()=>ApplyLayerRotation(ang));e.Use();return true;
+                }
+                if(active.rotating&&e.type==EventType.Repaint){
+                    EditorGUIUtility.AddCursorRect(R(mouse.x-40,mouse.y-40,80,80),MouseCursor.RotateArrow);
+                    float deg=Mathf.DeltaAngle(0,active.angle*Mathf.Rad2Deg);
+                    GUI.Label(R(mouse.x+14,mouse.y+10,80,18),deg.ToString("0.#")+"°",EditorStyles.whiteBoldLabel);
+                }
                 if(e.type==EventType.MouseDrag&&GUIUtility.hotControl==active.control){
                     var delta=CanvasDelta(mouse-active.anchor,image,active.width,active.height);
                     var max=active.doc==null?new Vector2Int(active.width,active.height):new Vector2Int(SystemInfo.maxTextureSize,SystemInfo.maxTextureSize);
@@ -223,6 +324,18 @@ namespace Chromaloom
                e.type!=EventType.MouseDown&&e.type!=EventType.Repaint&&e.type!=EventType.MouseMove||
                !SelectedDocumentFrame(c,out var bounds,out int width,out int height))return false;
             var frame=FrameInCanvas(image,bounds,width,height);
+            if(InRotateZone(frame,mouse)){
+                EditorGUIUtility.AddCursorRect(R(mouse.x-12,mouse.y-12,24,24),MouseCursor.RotateArrow);
+                if(e.type!=EventType.MouseDown||e.button!=0||e.alt)return false;
+                GUI.FocusControl(null);EditorGUIUtility.editingTextField=false;
+                Run(()=>{
+                    if(!BeginLayerTransform(g,c,mouse,control,Vector2Int.zero))return;
+                    var op=transformDrag;op.rotating=true;
+                    op.startAngle=MouseAngle(image,op.start,op.width,op.height,mouse);
+                    GUIUtility.hotControl=control;
+                });
+                e.Use();return true;
+            }
             var nearest=Vector2Int.zero;float min=64;
             foreach(var h in RasterHandles){
                 bool corner=h.x!=0&&h.y!=0;

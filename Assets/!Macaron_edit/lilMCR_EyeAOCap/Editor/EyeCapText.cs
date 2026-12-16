@@ -30,6 +30,58 @@ namespace lilMCR.EyeAOCap
         // zh -> { en, ja, ko }
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "Scene 預覽", new[] {
+                "Scene Preview",
+                "Scene プレビュー",
+                "Scene 미리보기" } },
+            { "停止預覽", new[] {
+                "Stop Preview",
+                "プレビュー停止",
+                "미리보기 중지" } },
+            { "已選 {0} 個", new[] {
+                "{0} selected",
+                "{0} 個選択",
+                "{0}개 선택" } },
+            { "形狀", new[] {
+                "Shape",
+                "形状",
+                "형태" } },
+            { "找不到 Shader，請重新匯入套件。", new[] {
+                "Shader not found. Reimport the package.",
+                "Shader が見つかりません。パッケージを再インポートしてください。",
+                "Shader를 찾을 수 없습니다. 패키지를 다시 가져오세요." } },
+            { "眼洞", new[] {
+                "Eye Holes",
+                "目の穴",
+                "눈 구멍" } },
+            { "臉部", new[] {
+                "Face",
+                "顔",
+                "얼굴" } },
+            { "臉部有額外材質欄位，無法預覽。", new[] {
+                "The face has extra material slots; preview unavailable.",
+                "顔に追加マテリアル枠があるためプレビューできません。",
+                "얼굴에 추가 머티리얼 슬롯이 있어 미리보기를 할 수 없습니다." } },
+            { "輸出", new[] {
+                "Output",
+                "出力",
+                "출력" } },
+            { "避免世界 AO 壓暗眼白。", new[] {
+                "Keeps world AO from darkening the eye whites.",
+                "ワールドの AO で白目が暗くなるのを防ぎます。",
+                "월드 AO가 흰자를 어둡게 하지 않도록 합니다." } },
+            { "離開此元件時自動關閉。", new[] {
+                "Turns off when you leave this component.",
+                "このコンポーネントを離れると自動で停止します。",
+                "이 컴포넌트를 벗어나면 자동으로 꺼집니다." } },
+            { "需要 NDMF。", new[] {
+                "Requires NDMF.",
+                "NDMF が必要です。",
+                "NDMF가 필요합니다." } },
+            { "預覽", new[] {
+                "Preview",
+                "プレビュー",
+                "미리보기" } },
             { "眼白 AO 防止", new[] { "Eye AO Guard", "白目のAO対策", "흰자위 AO 방지" } },
             { "在眼洞上產生一片只寫入深度貼圖的隱形蓋子，世界的 AO（後處理）不會再把眼白壓暗。蓋子跟著眨眼與所有表情變形，不改變外觀。", new[] {
                 "Adds an invisible lid over the eye openings that only exists in the depth texture, so world AO (post processing) no longer darkens the eye whites. The lid follows blinking and every expression and does not change the look.",

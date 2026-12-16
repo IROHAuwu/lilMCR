@@ -64,10 +64,12 @@ namespace liltoon_MCR
             if(ctx == null || ctx.AvatarRootObject == null) return;
             HashSet<Material> animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
-            if(animatedDepth.Count == 0 && animatedIndent.Count == 0) return;
+            HashSet<Material> animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
+            if(animatedDepth.Count == 0 && animatedIndent.Count == 0 && animatedOcc.Count == 0) return;
 
             var allAnimated = new HashSet<Material>(animatedDepth);
             foreach(Material m in animatedIndent) allAnimated.Add(m);
+            foreach(Material m in animatedOcc) allAnimated.Add(m);
 
             var remap = new Dictionary<Material, Material>();
             foreach(Material m in allAnimated)
@@ -78,7 +80,9 @@ namespace liltoon_MCR
                 // Off at rest, the dedicated Skin Press mask was left out of _MCR_MASKS_ON: it is sampled once animated on.
                 bool needMasksOn = animatedIndent.Contains(m) && !m.IsKeywordEnabled(MacaronCore.KeywordMasks)
                     && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null;
-                if(!needNoDepthOff && !needIndentOn && !needMasksOn) continue;
+                // _MCR_OccMethod animated: compile every occlusion method in (no method keyword).
+                bool needOccDynamic = animatedOcc.Contains(m) && HasOccMethodKeyword(m);
+                if(!needNoDepthOff && !needIndentOn && !needMasksOn && !needOccDynamic) continue;
 
                 if(AssetDatabase.Contains(m))
                 {
@@ -87,6 +91,7 @@ namespace liltoon_MCR
                     if(needNoDepthOff) clone.DisableKeyword(MacaronCore.KeywordNoDepthFx);
                     if(needIndentOn) clone.EnableKeyword(MacaronCore.KeywordIndent);
                     if(needMasksOn) clone.EnableKeyword(MacaronCore.KeywordMasks);
+                    if(needOccDynamic) ClearOccMethodKeywords(clone);
                     ctx.AssetSaver.SaveAsset(clone);
                     remap[m] = clone;
                 }
@@ -95,6 +100,7 @@ namespace liltoon_MCR
                     if(needNoDepthOff) m.DisableKeyword(MacaronCore.KeywordNoDepthFx);
                     if(needIndentOn) m.EnableKeyword(MacaronCore.KeywordIndent);
                     if(needMasksOn) m.EnableKeyword(MacaronCore.KeywordMasks);
+                    if(needOccDynamic) ClearOccMethodKeywords(m);
                 }
             }
             if(remap.Count == 0) return;
@@ -115,6 +121,22 @@ namespace liltoon_MCR
                 }
                 if(changed) r.sharedMaterials = mats;
             }
+        }
+
+        private static readonly string[] OccMethodKeywords =
+        {
+            MacaronCore.KeywordOccSSAO, MacaronCore.KeywordOccRay, MacaronCore.KeywordOccGTAO, MacaronCore.KeywordOccSoft,
+        };
+
+        private static bool HasOccMethodKeyword(Material m)
+        {
+            for(int i = 0; i < OccMethodKeywords.Length; i++) if(m.IsKeywordEnabled(OccMethodKeywords[i])) return true;
+            return false;
+        }
+
+        private static void ClearOccMethodKeywords(Material m)
+        {
+            for(int i = 0; i < OccMethodKeywords.Length; i++) m.DisableKeyword(OccMethodKeywords[i]);
         }
 
         private static Material CloneStandaloneForBuild(Material source)

@@ -757,7 +757,7 @@ namespace lilMCR.PCSS
         // Direction and shadow map resolution (Batch Settings)
         //   Avatar space as Macaron: x = right seen from the front (= the avatar's left), y = up, z = the avatar's front.
 
-        public const int DefaultShadowResolution = 4096;
+        public const int DefaultShadowResolution = 2048;
         public static readonly int[] ShadowResolutions = { 1024, 2048, 4096, 8192 };
 
         /// <summary>Direction (avatar space) from the avatar center to the existing light. false when there is no light.</summary>
@@ -811,11 +811,11 @@ namespace lilMCR.PCSS
             return l != null && l.shadowCustomResolution > 0 ? l.shadowCustomResolution : DefaultShadowResolution;
         }
 
-        /// <summary>Shadow map resolution of a Macaron quality tier: Lightest 1K, Light 2K, Standard / High the default (4K), Overkill 8K.</summary>
+        /// <summary>Shadow map resolution of a Macaron quality tier: Lightest 1K, Light / Standard the default (2K), High 4K, Overkill 8K.</summary>
         public static int TierShadowResolution(int tier)
         {
             if(tier == liltoon_MCR.MacaronCore.TierLightest) return 1024;
-            if(tier == liltoon_MCR.MacaronCore.TierLight) return 2048;
+            if(tier == liltoon_MCR.MacaronCore.TierHigh) return 4096;
             if(tier == liltoon_MCR.MacaronCore.TierOverkill) return 8192;
             return DefaultShadowResolution;
         }

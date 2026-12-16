@@ -8,6 +8,9 @@ Shader "Hidden/Chromaloom/LayerTransform" {
  #include "UnityCG.cginc"
  sampler2D _MainTex;
  float4 _SourceRect,_SourceSize,_DestRect,_Footprint;
+ // Rotation: source texel = (dot(_Affine0.xy,p)+_Affine0.z, dot(_Affine1.xy,p)+_Affine1.z), p = destination pixel
+ // position; _Affine0.w > 0.5 turns it on. _DestSize = destination size in pixels.
+ float4 _Affine0,_Affine1,_DestSize;
  float4 premul(float2 p) {
    p=clamp(p,_SourceRect.xy,_SourceRect.xy+_SourceRect.zw-1);
    float4 c=tex2D(_MainTex,(p+.5)*_SourceSize.zw);
@@ -20,6 +23,15 @@ Shader "Hidden/Chromaloom/LayerTransform" {
    return lerp(a,b,f.y);
  }
  float4 frag(v2f_img i):SV_Target {
+   if(_Affine0.w>.5){
+     float2 p=i.uv*_DestSize.xy;
+     float2 src=float2(dot(_Affine0.xy,p)+_Affine0.z,dot(_Affine1.xy,p)+_Affine1.z);
+     float2 d=min(src-_SourceRect.xy,_SourceRect.xy+_SourceRect.zw-src);
+     float cover=saturate(min(d.x,d.y)+.5);   // 1 px antialiased edge
+     if(cover<=0)return 0;
+     float4 r=sampleBilinear(src-.5)*cover;
+     return r.a>1e-7?float4(r.rgb/r.a,r.a):0;
+   }
    float2 localUv=(i.uv-_DestRect.xy)/max(_DestRect.zw,float2(1e-6,1e-6));
    if(any(localUv<0)||any(localUv>=1))return 0;
    float2 pos=_SourceRect.xy+localUv*_SourceRect.zw-.5;

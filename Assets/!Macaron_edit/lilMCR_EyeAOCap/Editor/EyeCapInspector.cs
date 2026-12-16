@@ -114,72 +114,122 @@ namespace lilMCR.EyeAOCap
             return analysis;
         }
 
+        // Same look as the other lilMCR components: banner, numbered steps, boxed blocks.
         public override void OnInspectorGUI()
         {
             var c = (MacaronEyeAOCap)target;
             serializedObject.Update();
-            ML.LanguagePopup();
 
-            EditorGUILayout.LabelField(EyeCapText.T("眼白 AO 防止"), EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(EyeCapText.T("在眼洞上產生一片只寫入深度貼圖的隱形蓋子，世界的 AO（後處理）不會再把眼白壓暗。蓋子跟著眨眼與所有表情變形，不改變外觀。"), MessageType.None);
+            MacaronGUI.Banner("lilMCR Eye AO Guard · " + EyeCapText.T("眼白 AO 防止"), EyeCapText.T("避免世界 AO 壓暗眼白。"));
+            ML.LanguagePopup();
 #if !LILMCR_NDMF
-            EditorGUILayout.HelpBox(EyeCapText.T("這個元件需要 NDMF 才會在預覽與上傳時套用（安裝 Modular Avatar 等工具時會一起裝好）。"), MessageType.Warning);
+            EditorGUILayout.HelpBox(EyeCapText.T("需要 NDMF。"), MessageType.Warning);
 #endif
             if (Shader.Find(ShaderName) == null)
-                EditorGUILayout.HelpBox(EyeCapText.T("找不到眼白 AO 防止的 Shader，請重新匯入套件。"), MessageType.Error);
+                EditorGUILayout.HelpBox(EyeCapText.T("找不到 Shader，請重新匯入套件。"), MessageType.Error);
+            GUILayout.Space(4f);
 
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("sourceRenderer"), new GUIContent(EyeCapText.T("臉部 Renderer")));
-            if (c.sourceRenderer == null && GUILayout.Button(EyeCapText.T("自動尋找臉部")))
+            // 1. Face
+            MacaronGUI.Step(1, EyeCapText.T("臉部"));
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                var avatar = FindAvatarRoot(c.gameObject);
-                if (avatar != null)
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("sourceRenderer"), new GUIContent(EyeCapText.T("臉部 Renderer")));
+                if (c.sourceRenderer == null && GUILayout.Button(EyeCapText.T("自動尋找臉部")))
                 {
-                    Undo.RecordObject(c, "lilMCR Eye AO Guard");
-                    c.sourceRenderer = GuessFace(avatar);
-                    if (c.sourceRenderer != null && string.IsNullOrEmpty(c.blinkShapeName)) c.blinkShapeName = GuessBlink(avatar, c.sourceRenderer);
-                    serializedObject.Update();
-                }
-            }
-
-            var mode = serializedObject.FindProperty("rimMode");
-            mode.enumValueIndex = EditorGUILayout.Popup(new GUIContent(EyeCapText.T("眼洞的找法"), EyeCapText.T("自動：臉部網格在眼睛骨骼附近的開口。眨眼區域：眨眼 Shape Key 會移動的範圍。手動：在 UV 選取視窗中點選眼洞。")),
-                mode.enumValueIndex, new[] { new GUIContent(EyeCapText.T("自動")), new GUIContent(EyeCapText.T("眨眼區域")), new GUIContent(EyeCapText.T("手動")) });
-            if (c.rimMode == MacaronEyeAOCap.RimMode.BlinkRegion) DrawBlinkPopup(c);
-
-            EditorGUILayout.Slider(serializedObject.FindProperty("inset"), 0f, 0.005f, new GUIContent(EyeCapText.T("往內退 (m)"), EyeCapText.T("整片蓋子往眼睛內側退的距離，保留眼瞼邊緣的深度（睫毛與眼瞼的接觸陰影）。")));
-            EditorGUILayout.Slider(serializedObject.FindProperty("domeHeight"), 0f, 0.01f, new GUIContent(EyeCapText.T("中央隆起 (m)"), EyeCapText.T("蓋子中央往外隆起的高度，讓蓋子接上臉的弧度，眼睛邊緣的 AO 殘留會更少。建議 3–6 mm；0 = 平的蓋子。")));
-
-            var output = serializedObject.FindProperty("outputMode");
-            output.enumValueIndex = EditorGUILayout.Popup(new GUIContent(EyeCapText.T("輸出方式"), EyeCapText.T("獨立 Renderer：不投影，用 Modular Avatar 同步 Shape Key（建議）。子網格：加在臉部網格上，任何臉部動畫都會同步，但會跟臉一起投影。")),
-                output.enumValueIndex, new[] { new GUIContent(EyeCapText.T("獨立 Renderer（建議）")), new GUIContent(EyeCapText.T("臉部子網格")) });
-            if (c.outputMode == MacaronEyeAOCap.OutputMode.SeparateRenderer)
-            {
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("menuToggle"), new GUIContent(EyeCapText.T("加入選單開關")));
-                using (new EditorGUI.DisabledScope(!c.menuToggle))
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("defaultOn"), new GUIContent(EyeCapText.T("預設開啟")));
-            }
-            using (new EditorGUI.DisabledScope(true))
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("weldEpsilon"), new GUIContent(EyeCapText.T("頂點合併距離 (m)")));
-            serializedObject.ApplyModifiedProperties();
-
-            GUILayout.Space(6);
-            if (c.sourceRenderer != null)
-            {
-                var root = FindAvatarRoot(c.gameObject);
-                // The build applies the first one in hierarchy order (enabled or not is checked there, not here).
-                foreach (var other in root.GetComponentsInChildren<MacaronEyeAOCap>(true))
-                {
-                    if (other == c) break;
-                    if (other.sourceRenderer == c.sourceRenderer && other.enabled && other.gameObject.activeInHierarchy)
+                    var avatar = FindAvatarRoot(c.gameObject);
+                    if (avatar != null)
                     {
-                        EditorGUILayout.HelpBox(EyeCapText.F("{0} 已經有另一個 Eye AO Guard，這個不會套用。", c.sourceRenderer.name), MessageType.Warning);
-                        break;
+                        Undo.RecordObject(c, "lilMCR Eye AO Guard");
+                        c.sourceRenderer = GuessFace(avatar);
+                        if (c.sourceRenderer != null && string.IsNullOrEmpty(c.blinkShapeName)) c.blinkShapeName = GuessBlink(avatar, c.sourceRenderer);
+                        serializedObject.Update();
                     }
                 }
+                DrawDuplicateWarning(c);
             }
-            DrawPreviewToggle(c.sourceRenderer);
+            serializedObject.ApplyModifiedProperties();
+            if (c.sourceRenderer == null) return;
+            GUILayout.Space(8f);
+
             var a = GetAnalysis(c);
-            DrawAnalysis(c, a);
+
+            // 2. Eye holes
+            MacaronGUI.Step(2, EyeCapText.T("眼洞"));
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                serializedObject.Update();
+                var mode = serializedObject.FindProperty("rimMode");
+                int m = EditorGUILayout.Popup(new GUIContent(EyeCapText.T("眼洞的找法"), EyeCapText.T("自動：臉部網格在眼睛骨骼附近的開口。眨眼區域：眨眼 Shape Key 會移動的範圍。手動：在 UV 選取視窗中點選眼洞。")),
+                    mode.enumValueIndex, new[] { new GUIContent(EyeCapText.T("自動")), new GUIContent(EyeCapText.T("眨眼區域")), new GUIContent(EyeCapText.T("手動")) });
+                if (m != mode.enumValueIndex) mode.enumValueIndex = m;
+                serializedObject.ApplyModifiedProperties();
+                if (c.rimMode == MacaronEyeAOCap.RimMode.BlinkRegion) DrawBlinkPopup(c);
+                if (c.rimMode == MacaronEyeAOCap.RimMode.Manual)
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (GUILayout.Button(EyeCapText.T("開啟 UV 選取視窗"), GUILayout.Height(24))) EyeCapUvWindow.Open(c);
+                        EditorGUILayout.LabelField(EyeCapText.F("已選 {0} 個", c.manualHoles.Count), GUILayout.Width(80));
+                    }
+                }
+                foreach (var w in a.warnings) EditorGUILayout.HelpBox(w, MessageType.Warning);
+            }
+            GUILayout.Space(8f);
+
+            // 3. Shape
+            MacaronGUI.Step(3, EyeCapText.T("形狀"));
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                serializedObject.Update();
+                EditorGUILayout.Slider(serializedObject.FindProperty("inset"), 0f, 0.005f, new GUIContent(EyeCapText.T("往內退 (m)"), EyeCapText.T("整片蓋子往眼睛內側退的距離，保留眼瞼邊緣的深度（睫毛與眼瞼的接觸陰影）。")));
+                EditorGUILayout.Slider(serializedObject.FindProperty("domeHeight"), 0f, 0.01f, new GUIContent(EyeCapText.T("中央隆起 (m)"), EyeCapText.T("蓋子中央往外隆起的高度，讓蓋子接上臉的弧度，眼睛邊緣的 AO 殘留會更少。建議 3–6 mm；0 = 平的蓋子。")));
+                serializedObject.ApplyModifiedProperties();
+            }
+            GUILayout.Space(8f);
+
+            // 4. Output
+            MacaronGUI.Step(4, EyeCapText.T("輸出"));
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                serializedObject.Update();
+                var output = serializedObject.FindProperty("outputMode");
+                int o = EditorGUILayout.Popup(new GUIContent(EyeCapText.T("輸出方式"), EyeCapText.T("獨立 Renderer：不投影，用 Modular Avatar 同步 Shape Key（建議）。子網格：加在臉部網格上，任何臉部動畫都會同步，但會跟臉一起投影。")),
+                    output.enumValueIndex, new[] { new GUIContent(EyeCapText.T("獨立 Renderer（建議）")), new GUIContent(EyeCapText.T("臉部子網格")) });
+                if (o != output.enumValueIndex) output.enumValueIndex = o;
+                if (c.outputMode == MacaronEyeAOCap.OutputMode.SeparateRenderer)
+                {
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("menuToggle"), new GUIContent(EyeCapText.T("加入選單開關")));
+                    using (new EditorGUI.DisabledScope(!c.menuToggle))
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("defaultOn"), new GUIContent(EyeCapText.T("預設開啟")));
+                }
+                serializedObject.ApplyModifiedProperties();
+            }
+            GUILayout.Space(8f);
+
+            // 5. Preview
+            if (PreviewSwitch(out _) != null)
+            {
+                MacaronGUI.Step(5, EyeCapText.T("預覽"));
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                    DrawPreviewToggle(c.sourceRenderer);
+            }
+        }
+
+        void DrawDuplicateWarning(MacaronEyeAOCap c)
+        {
+            if (c.sourceRenderer == null) return;
+            var root = FindAvatarRoot(c.gameObject);
+            if (root == null) return;
+            // The build applies the first one in hierarchy order.
+            foreach (var other in root.GetComponentsInChildren<MacaronEyeAOCap>(true))
+            {
+                if (other == c) break;
+                if (other.sourceRenderer == c.sourceRenderer && other.enabled && other.gameObject.activeInHierarchy)
+                {
+                    EditorGUILayout.HelpBox(EyeCapText.F("{0} 已經有另一個 Eye AO Guard，這個不會套用。", c.sourceRenderer.name), MessageType.Warning);
+                    break;
+                }
+            }
         }
 
         /// <summary>
@@ -209,6 +259,8 @@ namespace lilMCR.EyeAOCap
         void OnEnable() { SetPreview(false); }    // a value left on from an earlier session never starts by itself
         void OnDisable() { SetPreview(false); }
 
+        static GUIStyle s_previewButton;
+
         static void DrawPreviewToggle(SkinnedMeshRenderer face)
         {
             object owner;
@@ -218,12 +270,17 @@ namespace lilMCR.EyeAOCap
             if (face != null && face.sharedMesh != null && face.sharedMaterials.Length > face.sharedMesh.subMeshCount)
             {
                 if (on) SetPreview(false);
-                EditorGUILayout.HelpBox(EyeCapText.T("臉部有額外材質欄位，為保留原本的額外 Pass，此處不顯示合併預覽。"), MessageType.Info);
+                EditorGUILayout.LabelField(EyeCapText.T("臉部有額外材質欄位，無法預覽。"), EditorStyles.wordWrappedMiniLabel);
                 return;
             }
-            var label = on ? EyeCapText.T("停止 Scene 預覽") : EyeCapText.T("在 Scene 中預覽蓋子");
-            if (GUILayout.Button(label, GUILayout.Height(24))) SetPreview(!on);
-            EditorGUILayout.LabelField(on ? EyeCapText.T("選擇其他物件時預覽會自動關閉。") : EyeCapText.T("預覽預設關閉（計算較重）。上傳時一定會套用。"), EditorStyles.wordWrappedMiniLabel);
+            if (s_previewButton == null)
+                s_previewButton = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold, fontSize = 13 };
+            Color old = GUI.backgroundColor;
+            GUI.backgroundColor = on ? MacaronGUI.AccentDark : MacaronGUI.Accent;
+            string label = on ? "■  " + EyeCapText.T("停止預覽") : "▶  " + EyeCapText.T("Scene 預覽");
+            if (GUILayout.Button(label, s_previewButton, GUILayout.Height(30f))) SetPreview(!on);
+            GUI.backgroundColor = old;
+            EditorGUILayout.LabelField(EyeCapText.T("離開此元件時自動關閉。"), EditorStyles.centeredGreyMiniLabel);
         }
 
         void DrawBlinkPopup(MacaronEyeAOCap c)
@@ -239,24 +296,6 @@ namespace lilMCR.EyeAOCap
                 Undo.RecordObject(c, "lilMCR Eye AO Guard");
                 c.blinkShapeName = names[next];
                 serializedObject.Update();
-            }
-        }
-
-        void DrawAnalysis(MacaronEyeAOCap c, CapAnalysis a)
-        {
-            foreach (var w in a.warnings) EditorGUILayout.HelpBox(w, MessageType.Warning);
-            foreach (var w in a.notes) EditorGUILayout.HelpBox(w, MessageType.Info);
-            if (a.mesh == null) return;
-            int lids = EyeCapBuilder.UsesLidPatch(a, c) ? a.LidCount : EyeCapBuilder.ChosenOutlines(a, c).Count;
-            if (lids > 0)
-                EditorGUILayout.HelpBox(EyeCapText.F("會在 {0} 個眼洞加上蓋子（Scene 中以綠色顯示）。", lids), MessageType.Info);
-
-            if (c.rimMode != MacaronEyeAOCap.RimMode.Manual) return;
-            EditorGUILayout.HelpBox(EyeCapText.T("在 UV 選取視窗中點選皮膚 UV 上的眼洞，洞的外框就是蓋子的形狀。"), MessageType.Info);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (GUILayout.Button(EyeCapText.T("開啟 UV 選取視窗"), GUILayout.Height(26))) EyeCapUvWindow.Open(c);
-                EditorGUILayout.LabelField(EyeCapText.F("已選 {0} 個眼洞", c.manualHoles.Count), GUILayout.Width(140));
             }
         }
 
