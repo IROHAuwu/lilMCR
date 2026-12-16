@@ -3508,7 +3508,10 @@ void Macaron_Apply(inout lilFragData fd)
         float specD0 = acos(clamp(dot(reflR, s.nView), -1.0, 1.0));
         float specVisibleOpen = saturate((MCR_HALF_PI + lobeB - specD0) / (2.0 * lobeB));
         specVisible = specVisibleOpen > 1e-3 ? saturate(specVisible / specVisibleOpen) : 1.0;
-        reflectionAmount = saturate(_MCR_OccReflection) * (1.0 - specVisible) * saturate(_MCR_OccAmount) * saturate(weight);
+        // Only where there is occlusion (as the plain path): silhouettes and open hair edges keep their reflection, so the
+        // removed white reflection cannot leave a saturated base-color rim. Within occluded areas the direction decides:
+        // half visible = the plain amount, facing into the crease = all of it, facing the open side = none.
+        reflectionAmount = saturate(_MCR_OccReflection) * saturate(occ * 2.0) * saturate(2.0 * (1.0 - specVisible));
     }
     if(mcrSpecState == 1) mcrSpecEnd = baseCol;
     if(mcrSpecState != 0 && reflectionAmount > 0.0)

@@ -156,8 +156,6 @@ namespace liltoon_MCR
             occ.Props.Add(P("_MCR_OccReflection", "遮蔽反射", MacaronPropKind.Slider, "遮蔽處額外減弱反射、MatCap、邊緣光、亮片。"));
             occ.Props.Add(When(P("_MCR_OccSpecDirectional", "方向性遮蔽反射", MacaronPropKind.Toggle,
                 "依遮蔽的方向判斷反射是否被擋住：反射朝向開闊處時保留，朝向遮蔽物時減弱。不增加取樣。關閉 = 原本的方式。"), IsMetric));
-            occ.Props.Add(When(P("_MCR_OccLightTint", "擋光處帶影子色", MacaronPropKind.Slider,
-                "遮蔽物位於接觸影的光源方向時，遮蔽的顏色往影子顏色靠近。不增加取樣。0 = 關閉。"), IsMetric));
             occ.Props.Add(Adv(P("_MCR_OccNoise", "隨機抖動", MacaronPropKind.Slider)));
 
             occ.Props.Add(Adv(Popup("_MCR_OccBlend", "合成方式", new[] { "減算", "乘算" }, new[] { 1f, 0f })));
@@ -362,6 +360,10 @@ namespace liltoon_MCR
             list.Add(indent);
 
             var finish = new MacaronSection { Id = FinishSection, Title = "其他" };
+            // Follows the light lilToon shades with (Light Adjuster included); needs Ray March / GTAO occlusion.
+            finish.Props.Add(When(P("_MCR_OccLightTint", "擋光處帶影子色", MacaronPropKind.Slider,
+                "遮蔽物在光源那一側時，遮蔽的顏色往影子顏色靠近（跟著光照調節器的方向）。需要 Ray March 或 GTAO 遮蔽。0 = 關閉。"),
+                g => g("_MCR_OccEnable") > 0.5f && IsMetric(g)));
             finish.Props.Add(P(FinishGT7, "GT7（材質 SDR）", MacaronPropKind.Slider, "以中灰校正的 GT7 材質色調映射。支援一般透明，保持 Alpha，不修改世界後製。"));
             list.Add(finish);
 

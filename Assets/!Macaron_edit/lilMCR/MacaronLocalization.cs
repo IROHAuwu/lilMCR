@@ -451,7 +451,7 @@ namespace liltoon_MCR
             new[] { "方向性遮蔽反射", "Directional reflection occlusion", "方向性の反射遮蔽", "방향성 반사 차폐" },
             new[] { "依遮蔽的方向判斷反射是否被擋住：反射朝向開闊處時保留，朝向遮蔽物時減弱。不增加取樣。關閉 = 原本的方式。", "Decides from the direction of the occlusion whether a reflection is blocked: kept where it points into the open, reduced where it points at an occluder. No extra samples. Off = the original method.", "遮蔽の方向から反射が遮られているかを判定します。開けた方向を向く反射は残し、遮蔽物を向く反射は弱めます。サンプルは増えません。オフ = 従来の方式。", "차폐 방향으로 반사가 가려졌는지 판단합니다. 트인 방향의 반사는 유지하고, 차폐물을 향한 반사는 줄입니다. 샘플은 늘지 않습니다. 끄기 = 기존 방식." },
             new[] { "擋光處帶影子色", "Shadow color where light is blocked", "光を遮る遮蔽に影の色", "빛을 가리는 차폐에 그림자 색" },
-            new[] { "遮蔽物位於接觸影的光源方向時，遮蔽的顏色往影子顏色靠近。不增加取樣。0 = 關閉。", "Where the occluder lies toward the contact shadow's light, the occlusion color moves toward the shadow color. No extra samples. 0 = off.", "遮蔽物が接触影の光源方向にあるとき、遮蔽の色を影の色に近づけます。サンプルは増えません。0 = オフ。", "차폐물이 접촉 그림자의 광원 방향에 있으면 차폐 색을 그림자 색에 가깝게 합니다. 샘플은 늘지 않습니다. 0 = 끄기." },
+            new[] { "遮蔽物在光源那一側時，遮蔽的顏色往影子顏色靠近（跟著光照調節器的方向）。需要 Ray March 或 GTAO 遮蔽。0 = 關閉。", "Where the occluder lies on the light's side, the occlusion color moves toward the shadow color (follows the Light Adjuster's direction). Needs Ray March or GTAO occlusion. 0 = off.", "遮蔽物が光源側にあるとき、遮蔽の色を影の色に近づけます（ライト調整の方向に従います）。Ray March か GTAO の遮蔽が必要です。0 = オフ。", "차폐물이 광원 쪽에 있으면 차폐 색을 그림자 색에 가깝게 합니다 (라이트 조절기 방향을 따름). Ray March 또는 GTAO 차폐가 필요합니다. 0 = 끄기." },
             new[] { "遮蔽遮罩", "Occlusion mask", "遮蔽マスク", "차폐 마스크" },
             new[] { "白 = 有遮蔽、黑 = 無遮蔽（R 通道）。", "White = occlusion, black = no occlusion (R channel).", "白 = 遮蔽あり、黒 = 遮蔽なし（R チャンネル）。", "흰색 = 차폐 있음, 검은색 = 차폐 없음 (R 채널)." },
             new[] { "遮蔽遮罩強度", "Occlusion mask strength", "遮蔽マスクの強さ", "차폐 마스크 강도" },
