@@ -120,6 +120,31 @@ namespace liltoon_MCR.ColorChanger
             if(session != null) { session.Dispose(); session = null; }
             StoreDraft();
             DestroyDraft();
+            ResumeSheerHair();
+        }
+
+        // The Sheer Hair NDMF preview conflicts with this window's color preview: it stays off while the window is
+        // shown (shared with Photo Craft, so neither tool switches it back on while the other is still open).
+        bool sheerHairWarned;
+        void OnFocus() { PauseSheerHair(); }
+        void OnBecameVisible() { PauseSheerHair(); }
+        void OnBecameInvisible() { ResumeSheerHair(); }
+        void PauseSheerHair()
+        {
+            if(EditorApplication.isPlayingOrWillChangePlaymode) return;
+            Exception e;
+            if(!MacaronHairPreviewPause.Acquire(this, out e)) WarnSheerHair(e);
+        }
+        void ResumeSheerHair()
+        {
+            Exception e;
+            if(!MacaronHairPreviewPause.Release(this, out e)) WarnSheerHair(e);
+        }
+        void WarnSheerHair(Exception e)
+        {
+            if(sheerHairWarned) return;
+            sheerHairWarned = true;
+            Debug.LogWarning("[lilMCR Color Changer] " + T("無法切換 Sheer Hair 預覽，請檢查 NDMF 設定。") + " " + e.GetBaseException().Message);
         }
 
         void StoreDraft()

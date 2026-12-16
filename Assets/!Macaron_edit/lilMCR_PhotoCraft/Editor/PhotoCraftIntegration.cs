@@ -70,50 +70,23 @@ namespace Chromaloom
             }catch(Exception e){PreviewWarning(e);}
         }
 
-        bool pausedHair,hairWarning;
-        object prefs;
-        MethodInfo readPreview,writePreview;
+        bool hairWarning;
         void OnFocus(){PauseHair();}
         void OnBecameVisible(){PauseHair();}
         void OnBecameInvisible(){ResumeHair();}
         void PauseHair(){previewVisible=true;PauseHairPlugin();SyncDirectPreview();}
+        // Shared with Color Changer: the Sheer Hair preview stays off while either tool is open.
         void PauseHairPlugin()
         {
             if(EditorApplication.isPlayingOrWillChangePlaymode)return;
-            try
-            {
-                if(prefs==null)
-                {
-                    if(Type.GetType("Macaron.Hair.HairPlugin, lilMCR.SheerHair.NDMF")==null)return;
-                    var type=Type.GetType("nadena.dev.ndmf.preview.UI.PreviewPrefs, nadena.dev.ndmf");
-                    if(type==null)throw new MissingMemberException("NDMF PreviewPrefs");
-                    readPreview=type.GetMethod("IsPreviewPluginEnabled");
-                    writePreview=type.GetMethod("SetPreviewPluginEnabled");
-                    var instanceProp=type.GetProperty("instance",BindingFlags.Static|BindingFlags.Public|BindingFlags.FlattenHierarchy);
-                    if(readPreview==null||writePreview==null||instanceProp==null)throw new MissingMemberException("NDMF PreviewPrefs");
-                    prefs=instanceProp.GetValue(null);
-                    if(prefs==null)throw new MissingMemberException("NDMF PreviewPrefs.instance");
-                }
-                if(!(bool)readPreview.Invoke(prefs,new object[]{HairId}))return;
-                pausedHair=true;
-                writePreview.Invoke(prefs,new object[]{HairId,false});
-                SceneView.RepaintAll();
-            }
-            catch(Exception e){ReportHair(e);}
+            Exception e;
+            if(!MacaronHairPreviewPause.Acquire(this,out e))ReportHair(e);
         }
         void ResumeHair()
         {
             previewVisible=false;ReleaseDirectPreview();
-            if(!pausedHair)return;
-            if(prefs==null||readPreview==null||writePreview==null){pausedHair=false;return;}
-            try
-            {
-                if(!(bool)readPreview.Invoke(prefs,new object[]{HairId}))
-                    writePreview.Invoke(prefs,new object[]{HairId,true});
-                SceneView.RepaintAll();
-                pausedHair=false;
-            }
-            catch(Exception e){ReportHair(e);}
+            Exception e;
+            if(!MacaronHairPreviewPause.Release(this,out e))ReportHair(e);
         }
         void ReportHair(Exception e)
         {
