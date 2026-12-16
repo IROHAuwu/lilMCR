@@ -1452,7 +1452,21 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, in
     // All rays share the projected origin and step denominator.
     float4 clipOrigin = mul(LIL_MATRIX_P, float4(origin, 1.0));
     float invSteps = 1.0 / (float)steps;
-    float azimuthStep = MCR_TWO_PI / (float)max(rays, 1);
+    // One cosine-weighted elevation band per ray. Read the packed
+    // permutations from the low nibble up, in order around the cone.
+    // Separate outer rays instead of clustering them on one side.
+    uint bands = rays == 8 ? 0x46152370u : // 0 7 3 2 5 1 6 4
+                 rays == 6 ? 0x00324051u : // 1 5 0 4 2 3
+                 rays == 4 ? 0x00003120u : // 0 2 1 3
+                 rays == 3 ? 0x00000021u : // 1 2 0
+                             0x00000010u;  // 0 1
+    float amount = saturate(_MCR_OccNoise);
+    float invRays = rcp((float)max(rays, 1));
+    float azimuthStep = MCR_TWO_PI * invRays;
+    float bandScale = amount * invRays;
+    // Jitter within the central half of each band. noise.z = (B - 0.25) * amount.
+    float bandOffset = (0.375 * amount + 0.5 * noise.z) * invRays;
+    float rotation = noise.x * (float)rays;
     MCRHitParams hp;
     hp.pxFix = s.centerCS - MCR_ViewToEyePixel(s.positionVS, di);
     hp.bias = 0.005 * reach;
@@ -1466,12 +1480,13 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, in
     for(int n = 0; n < min(MCR_OCC_MAX_RAYS, rays); n++)
     {
         float ray = (float)n;
-        // Cosine-weighted directions inside the Angle cone: evenly spaced azimuths (rotated per pixel),
-        // elevations from a golden-ratio sequence so that the few rays do not all lean the same way.
-        float u = frac(ray * MCR_GOLDEN_RATIO + 0.25 + noise.z);
+        // Keep the original deterministic pattern when Noise is zero.
+        float band = (float)((bands >> ((uint)n * 4u)) & 15u);
+        float fixedU = frac(ray * MCR_GOLDEN_RATIO + 0.25);
+        float u = fixedU * (1.0 - amount) + band * bandScale + bandOffset;
         float sinTheta = sqrt(u) * sinMax;
         float cosTheta = sqrt(max(1.0 - sinTheta * sinTheta, 0.0));
-        float phi = (ray + noise.x + 0.5) * azimuthStep;
+        float phi = (ray + rotation + 0.5) * azimuthStep;
         float sp;
         float cp;
         sincos(phi, sp, cp);
