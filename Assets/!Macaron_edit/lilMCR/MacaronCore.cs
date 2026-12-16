@@ -572,9 +572,29 @@ namespace liltoon_MCR
             return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc);
         }
 
+        // Occlusion blue noise (Textures/MCR_BlueNoise.png). Assigned with the keyword sync, so the Inspector, the project
+        // scan and the upload hook all set it; the material flag lets the shader fall back to its hash noise without it.
+        public const string BlueNoiseGuid = "51dae7e32e88437c9dd1a80f306b3702";
+        private static bool SyncBlueNoise(Material m)
+        {
+            if(!m.HasProperty("_MCR_BlueNoise") || !m.HasProperty("_MCR_BlueNoiseReady")) return false;
+            bool changed = false;
+            Texture current = m.GetTexture("_MCR_BlueNoise");
+            if(current == null)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(BlueNoiseGuid);
+                current = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                if(current != null) { m.SetTexture("_MCR_BlueNoise", current); changed = true; }
+            }
+            float ready = current != null ? 1f : 0f;
+            if(!Mathf.Approximately(m.GetFloat("_MCR_BlueNoiseReady"), ready)) { m.SetFloat("_MCR_BlueNoiseReady", ready); changed = true; }
+            return changed;
+        }
+
         internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
+            bool blueNoiseChanged = SyncBlueNoise(m);
             bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
             bool wantMasks = false;
@@ -632,7 +652,7 @@ namespace liltoon_MCR
                     }
                 }
             }
-            return changed;
+            return changed || blueNoiseChanged;
         }
 
         /// <summary>True when any non-LightAdjuster animation clip on avatar animates _MCR_OccEnable, _MCR_ShadowEnable, or _MCR_DepthRimEnable.</summary>

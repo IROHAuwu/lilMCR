@@ -72,6 +72,7 @@
     float _MCR_OccAmount; \
     float _MCR_OccContrast; \
     float _MCR_OccNoise; \
+    float _MCR_BlueNoiseReady; \
     float4 _MCR_OccTintNear; \
     float4 _MCR_OccTintFar; \
     float _MCR_OccAlbedoTint; \
@@ -195,7 +196,16 @@
 
 // Textures only (plus optional Skin Press mask and Contact arrays when _MCR_INDENT_ON is compiled).
 // Sampled with lilToon's shared sampler (lil_sampler_linear_repeat), so no sampler is added.
+// 64x64 blue noise for the occlusion jitter, read with Load (no sampler). D3D11 only: other APIs keep the hash noise
+// and do not spend a texture unit on it.
+#if defined(SHADER_API_D3D11)
+    #define MCR_BLUENOISE_TEXTURE TEXTURE2D(_MCR_BlueNoise);
+#else
+    #define MCR_BLUENOISE_TEXTURE
+#endif
+
 #define LIL_CUSTOM_TEXTURES \
+    MCR_BLUENOISE_TEXTURE \
     TEXTURE2D(_MCR_CasterMask); \
     TEXTURE2D(_MCR_GlobalMask); \
     TEXTURE2D(_MCR_OccMask); \

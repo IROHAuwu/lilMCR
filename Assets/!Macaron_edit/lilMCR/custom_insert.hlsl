@@ -873,6 +873,16 @@ float2 MCR_OccNoiseValues(float2 centerCS)
 {
     float amount = saturate(_MCR_OccNoise);
     float2 p = floor(centerCS);
+#if defined(SHADER_API_D3D11)
+    // Blue noise (set on the material by lilMCR): without temporal accumulation its grain is finer and more even than
+    // the hash below. R = rotation 0..1, G = step offset; one Load, no sampler.
+    [branch]
+    if(_MCR_BlueNoiseReady > 0.5)
+    {
+        float2 bn = _MCR_BlueNoise.Load(int3(int2(p) & 63, 0)).rg;
+        return float2(bn.x, bn.y - 0.5) * amount;
+    }
+#endif
     float n1 = MCR_IGN(p);
     float n2 = frac(dot(p, float2(0.75487767, 0.56984029))) - 0.5;
     return float2(n1, n2) * amount;
