@@ -168,6 +168,25 @@ namespace lilMCR.FaceFix
             }
             GUILayout.Space(8f);
 
+            // 2. What to fix: two half-width switches, lit when on
+            MacaronGUI.Step(2, FaceFixText.T("修正項目"));
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool eyes = FixSwitch(c.fixEyes, FaceFixText.T("修正閉眼"));
+                GUILayout.Space(4f);
+                bool mouth = FixSwitch(c.fixMouth, FaceFixText.T("修正嘴巴"));
+                if (eyes != c.fixEyes || mouth != c.fixMouth)
+                {
+                    Undo.RecordObject(c, "lilMCR Face Fix");
+                    c.fixEyes = eyes;
+                    c.fixMouth = mouth;
+                    EditorUtility.SetDirty(c);
+                    serializedObject.Update();
+                    GUIUtility.ExitGUI();
+                }
+            }
+            GUILayout.Space(8f);
+
 #if LILMCR_NDMF
             // Preview: one big button (on by default), the test pose right under it.
             DrawPreviewTester(c, a);
@@ -187,9 +206,6 @@ namespace lilMCR.FaceFix
                         modeProp.enumValueIndex,
                         new[] { new GUIContent(FaceFixText.T("非破壞")), new GUIContent(FaceFixText.T("燒入基準")) });
                     if (mode != modeProp.enumValueIndex) modeProp.enumValueIndex = mode;
-
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("fixEyes"), new GUIContent(FaceFixText.T("修正閉眼")));
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("fixMouth"), new GUIContent(FaceFixText.T("修正嘴巴")));
 
                     serializedObject.ApplyModifiedProperties();
                     DrawBlinkAnchorPopup(c, a);
@@ -300,6 +316,35 @@ namespace lilMCR.FaceFix
                 c.blinkAnchorOverride = next == 0 ? "" : labels[next];
                 EditorUtility.SetDirty(c);
             }
+        }
+
+        static GUIStyle s_switchOn, s_switchOff;
+
+        /// <summary>A big half-width switch drawn flat: bright lavender with white bold text when on, dark grey and dim when off.</summary>
+        static bool FixSwitch(bool on, string label)
+        {
+            if (s_switchOn == null)
+            {
+                s_switchOn = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = 13 };
+                s_switchOn.normal.textColor = Color.white;
+                s_switchOff = new GUIStyle(s_switchOn) { fontStyle = FontStyle.Normal };
+                s_switchOff.normal.textColor = new Color(0.55f, 0.55f, 0.58f);
+            }
+            Rect r = GUILayoutUtility.GetRect(60f, 30f, GUILayout.ExpandWidth(true), GUILayout.Height(30f));
+            Event e = Event.current;
+            bool hover = r.Contains(e.mousePosition);
+            if (e.type == EventType.Repaint)
+            {
+                Color bg = on ? new Color(0.58f, 0.54f, 0.92f) : new Color(0.20f, 0.20f, 0.22f);
+                if (hover) bg = Color.Lerp(bg, Color.white, 0.08f);
+                EditorGUI.DrawRect(r, bg);
+                if (!on) { EditorGUI.DrawRect(new Rect(r.x, r.y, r.width, 1), new Color(1, 1, 1, 0.06f)); EditorGUI.DrawRect(new Rect(r.x, r.yMax - 1, r.width, 1), new Color(0, 0, 0, 0.3f)); }
+                GUI.Label(r, (on ? "✓  " : "") + label, on ? s_switchOn : s_switchOff);
+            }
+            EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
+            if (e.type == EventType.MouseDown && e.button == 0 && hover) { e.Use(); return !on; }
+            if (e.type == EventType.MouseMove && hover) HandleUtility.Repaint();
+            return on;
         }
 
         void DrawPreviewTester(MacaronFaceFix c, FaceFixAnalysis a)

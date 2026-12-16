@@ -11,17 +11,17 @@ namespace lilMCR.FaceFix
         static int s_targetCompId;
         static string s_testShapeName = "";
         static float s_testWeight;
-        // The Scene preview runs only while a Face Fix Inspector is showing (on by default there), so a preview left on
-        // does not keep running in the background. "Stop Preview" is remembered for the session: coming back keeps it off.
+        // The Scene preview runs only after the user turns it on, and only while a Face Fix Inspector is showing.
+        // Leaving the component turns it off again, so adding or selecting a Face Fix never starts a preview by itself.
         static int s_inspectorCount;
-        static bool s_userStopped;
+        static bool s_userWants;
         // Only the component being inspected is previewed: other avatars get no proxy and no rebuild.
         static int s_inspectedCompId;
 
-        public static bool PreviewEnabled => s_inspectorCount > 0 && !s_userStopped && s_inspectedCompId != 0;
+        public static bool PreviewEnabled => s_inspectorCount > 0 && s_userWants && s_inspectedCompId != 0;
         public static int PreviewComponentId => PreviewEnabled ? s_inspectedCompId : 0;
         public static bool IsPreviewing(MacaronFaceFix comp) => comp != null && PreviewComponentId == comp.GetInstanceID();
-        public static bool UserWantsPreview => !s_userStopped;
+        public static bool UserWantsPreview => s_userWants;
         public static int TargetComponentId => s_targetCompId;
         public static string TestShapeName => s_testShapeName;
         public static float TestWeight => s_testWeight;
@@ -29,9 +29,9 @@ namespace lilMCR.FaceFix
         // The Inspector's button.
         public static void SetPreviewEnabled(bool enabled)
         {
-            if (s_userStopped == !enabled) return;
+            if (s_userWants == enabled) return;
             int before = PreviewComponentId;
-            s_userStopped = !enabled;
+            s_userWants = enabled;
             NotifyIfChanged(before);
         }
 
@@ -49,7 +49,10 @@ namespace lilMCR.FaceFix
             int before = PreviewComponentId;
             s_inspectorCount = Math.Max(0, s_inspectorCount - 1);
             if (s_inspectorCount == 0 || (comp != null && s_inspectedCompId == comp.GetInstanceID() && s_inspectorCount == 0))
+            {
                 s_inspectedCompId = 0;
+                s_userWants = false;   // leaving the component ends the preview; it starts off next time
+            }
             NotifyIfChanged(before);
         }
 

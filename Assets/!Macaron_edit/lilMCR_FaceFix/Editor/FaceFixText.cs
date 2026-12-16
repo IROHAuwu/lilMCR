@@ -46,6 +46,7 @@ namespace lilMCR.FaceFix
             { "使用 Triturbo FTF 時請選「非破壞」。", new[] { "With Triturbo FTF, choose \"Non-destructive\".", "Triturbo FTF 使用時は「非破壊」を選んでください。", "Triturbo FTF 사용 시 “비파괴”를 선택하세요." } },
             { "權重 (%)", new[] { "Weight (%)", "ウェイト (%)", "가중치 (%)" } },
             { "燒入基準", new[] { "Bake into base", "ベースに焼き込み", "베이스에 베이크" } },
+            { "修正項目", new[] { "What to fix", "修正する部分", "수정 항목" } },
             { "修正閉眼", new[] { "Fix closed eyes", "目閉じを修正", "눈 감기 수정" } },
             { "避開 Triturbo FTF 管理的鍵", new[] { "Skip keys managed by Triturbo FTF", "Triturbo FTF 管理のキーを除外", "Triturbo FTF가 관리하는 키 제외" } },
             { "防眼球穿模", new[] { "Eyeball clipping guard", "眼球の貫通防止", "안구 뚫림 방지" } },
