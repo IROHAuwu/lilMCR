@@ -1465,7 +1465,8 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, in
         float ray = (float)n;
         // Cosine-weighted directions inside the Angle cone: evenly spaced azimuths (rotated per pixel),
         // elevations from a golden-ratio sequence so that the few rays do not all lean the same way.
-        float u = frac(ray * MCR_GOLDEN_RATIO + 0.25 + noise.x * 0.5);
+        // Wrap elevation four times per azimuth interval to reduce directional bias.
+        float u = frac(ray * MCR_GOLDEN_RATIO + 0.25 + noise.x * 4.0);
         float sinTheta = sqrt(u) * sinMax;
         float cosTheta = sqrt(max(1.0 - sinTheta * sinTheta, 0.0));
         float phi = (ray + noise.x + 0.5) * azimuthStep;
