@@ -357,7 +357,9 @@ namespace lilMCR.MenuStudio
                 if (self != null && item.gameObject == self.gameObject) continue;
                 var c = item.Control;
                 string p = c.parameter != null ? c.parameter.name : "";
-                if (string.IsNullOrEmpty(p)) continue;       // automatic parameters cannot be named before the build
+                if (string.IsNullOrEmpty(p) && c.type == VRCExpressionsMenu.Control.ControlType.Toggle && HasReaction(item))
+                    p = MSEdit.NameAutomaticParameter(item, avatarRoot);   // MA would pick a name only at build time
+                if (string.IsNullOrEmpty(p)) continue;
                 if (c.type == VRCExpressionsMenu.Control.ControlType.Toggle)
                 {
                     if (!map.ContainsKey(p)) { map[p] = 0; order.Add(p); }
@@ -371,6 +373,12 @@ namespace lilMCR.MenuStudio
             var list = new List<MSParamValue>();
             foreach (var p in order) list.Add(new MSParamValue { parameter = p, value = map[p] });
             return list;
+        }
+
+        /// <summary>A toggle that drives something (an MA reactive component on it or below it).</summary>
+        static bool HasReaction(ModularAvatarMenuItem item)
+        {
+            return item.GetComponentInChildren<ReactiveComponent>(true) != null;
         }
 
         public static void Title(MacaronMenuTitle t)

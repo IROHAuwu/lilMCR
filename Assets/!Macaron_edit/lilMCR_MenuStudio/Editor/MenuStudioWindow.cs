@@ -98,6 +98,7 @@ namespace lilMCR.MenuStudio
             EditorApplication.hierarchyChanged += MarkDirty;
             Undo.undoRedoPerformed += MarkDirty;
             Selection.selectionChanged += OnSelection;
+            MSPreview.Ended += OnPreviewEnded;
             wantsMouseMove = true;
         }
 
@@ -106,7 +107,14 @@ namespace lilMCR.MenuStudio
             EditorApplication.hierarchyChanged -= MarkDirty;
             Undo.undoRedoPerformed -= MarkDirty;
             Selection.selectionChanged -= OnSelection;
+            MSPreview.Ended -= OnPreviewEnded;
             MSPreview.EndAll();
+        }
+
+        void OnPreviewEnded()
+        {
+            previewMode = false;
+            Repaint();
         }
 
         void MarkDirty()

@@ -350,10 +350,31 @@ namespace lilMCR.MenuStudio
             return item;
         }
 
+        /// <summary>
+        /// Gives an automatic-parameter toggle a fixed, unique name so other controls (Snapshot) can refer to it.
+        /// Behaviour is unchanged: MA would have made one parameter for it alone; this is that same parameter, named now.
+        /// </summary>
+        public static string NameAutomaticParameter(ModularAvatarMenuItem item, GameObject avatarRoot)
+        {
+            if (item == null || item.Control == null) return "";
+            if (item.Control.parameter != null && !string.IsNullOrEmpty(item.Control.parameter.name)) return item.Control.parameter.name;
+            string name = UniqueParameterUnder(avatarRoot != null ? avatarRoot.transform : item.transform.root, "MS/" + PlainName(item.gameObject.name));
+            Undo.RecordObject(item, "Menu Studio");
+            if (item.Control.parameter == null) item.Control.parameter = new VRCExpressionsMenu.Control.Parameter();
+            item.Control.parameter.name = name;
+            EditorUtility.SetDirty(item);
+            return name;
+        }
+
         static string UniqueParameter(MSPage page, string baseName)
         {
-            var used = new HashSet<string>();
             var root = page != null && page.childRoot != null ? page.childRoot.transform.root : null;
+            return UniqueParameterUnder(root, baseName);
+        }
+
+        static string UniqueParameterUnder(Transform root, string baseName)
+        {
+            var used = new HashSet<string>();
             if (root != null)
                 foreach (var it in root.GetComponentsInChildren<ModularAvatarMenuItem>(true))
                 {

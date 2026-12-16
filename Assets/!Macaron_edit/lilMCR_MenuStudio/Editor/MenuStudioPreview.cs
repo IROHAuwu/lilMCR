@@ -20,10 +20,53 @@ namespace lilMCR.MenuStudio
         static AnimationClip s_clip;
         static float s_time;
 
+        /// <summary>Raised after preview ended for any reason (the window turns its preview switch off).</summary>
+        public static event Action Ended;
+
         static MSPreview()
         {
             AssemblyReloadEvents.beforeAssemblyReload += EndAll;
             EditorApplication.quitting += EndAll;
+            // Play Mode without a domain reload (Gesture Manager, Av3Emulator) would otherwise keep the flipped defaults.
+            EditorApplication.playModeStateChanged += state => { if (state == PlayModeStateChange.ExitingEditMode) EndAll(); };
+        }
+
+        /// <summary>
+        /// Upload / build guard. The SDK may build a copy of the avatar made before this runs,
+        /// so the original Default flags are written onto the copy too (matched by hierarchy path), then preview ends.
+        /// </summary>
+        internal static void RestoreOnBuild(GameObject built)
+        {
+            if (built != null && s_saved.Count > 0)
+            {
+                foreach (var kv in s_saved)
+                {
+                    var item = kv.Key;
+                    if (item == null) continue;
+                    var desc = item.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+                    if (desc == null || desc.gameObject == built) continue;
+                    string rel = RelativePath(desc.transform, item.transform);
+                    if (rel == null) continue;
+                    var t = rel.Length == 0 ? built.transform : built.transform.Find(rel);
+                    if (t == null) continue;
+                    var src = item.GetComponents<ModularAvatarMenuItem>();
+                    var dst = t.GetComponents<ModularAvatarMenuItem>();
+                    int idx = Array.IndexOf(src, item);
+                    if (idx >= 0 && idx < dst.Length) dst[idx].isDefault = kv.Value;
+                }
+            }
+            EndAll();
+        }
+
+        static string RelativePath(Transform root, Transform t)
+        {
+            var parts = new List<string>();
+            for (var c = t; c != null; c = c.parent)
+            {
+                if (c == root) { parts.Reverse(); return string.Join("/", parts.ToArray()); }
+                parts.Add(c.name);
+            }
+            return null;
         }
 
         public static bool Active { get { return s_saved.Count > 0 || AnimationMode.InAnimationMode(); } }
@@ -92,8 +135,10 @@ namespace lilMCR.MenuStudio
                 kv.Key.isDefault = kv.Value;
                 EditorUtility.SetDirty(kv.Key);
             }
+            bool had = s_saved.Count > 0 || AnimationMode.InAnimationMode();
             s_saved.Clear();
             StopSampling();
+            if (had && Ended != null) Ended();
         }
 
         /// <summary>Opens Modular Avatar's own Reaction Debugger for this object (when that MA version has it).</summary>
@@ -119,6 +164,19 @@ namespace lilMCR.MenuStudio
             {
                 return false;
             }
+        }
+    }
+
+    /// <summary>Ends Menu Studio preview before VRChat builds or uploads the avatar.</summary>
+    public sealed class MenuStudioPreviewBuildGuard : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
+    {
+        public int callbackOrder { get { return -13000; } }
+
+        public bool OnPreprocessAvatar(GameObject avatarGameObject)
+        {
+            try { MSPreview.RestoreOnBuild(avatarGameObject); }
+            catch (Exception e) { Debug.LogWarning("[lilMCR Menu Studio] Preview build guard: " + e.Message); }
+            return true;
         }
     }
 }
