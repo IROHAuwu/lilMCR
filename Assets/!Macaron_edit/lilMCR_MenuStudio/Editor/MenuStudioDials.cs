@@ -111,7 +111,7 @@ namespace lilMCR.MenuStudio
             EditorGUIUtility.AddCursorRect(r, MouseCursor.Pan);
         }
 
-        /// <summary>VRChat's 2D puppet: drag the dot to preview, double-click to bring it back to the center.</summary>
+        /// <summary>VRChat's 2D puppet: drag the dot to preview; letting go brings it back to the center.</summary>
         public static void Puppet(ref Vector2 xy)
         {
             Styles();
@@ -124,8 +124,7 @@ namespace lilMCR.MenuStudio
             {
                 case EventType.MouseDown:
                     if (e.button != 0 || (e.mousePosition - c).magnitude > R) break;
-                    if (e.clickCount == 2) xy = Vector2.zero;
-                    else xy = ToXY(c, reach, e.mousePosition);
+                    xy = ToXY(c, reach, e.mousePosition);
                     GUI.changed = true; GUIUtility.hotControl = id; e.Use();
                     break;
                 case EventType.MouseDrag:
@@ -133,7 +132,8 @@ namespace lilMCR.MenuStudio
                     xy = ToXY(c, reach, e.mousePosition); GUI.changed = true; e.Use();
                     break;
                 case EventType.MouseUp:
-                    if (GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; e.Use(); }
+                    // like VRChat: letting go springs the stick back to the center
+                    if (GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; xy = Vector2.zero; GUI.changed = true; e.Use(); }
                     break;
                 case EventType.Repaint:
                     Handles.BeginGUI();
