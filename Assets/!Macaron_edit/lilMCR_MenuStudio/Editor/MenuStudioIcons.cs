@@ -66,6 +66,25 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        static readonly Dictionary<string, Texture2D> s_ui = new Dictionary<string, Texture2D>();
+
+        /// <summary>The wheel's own system icons (MS_UI_More, MS_UI_Back), drawn in VRChat's style.</summary>
+        public static Texture2D UI(string name)
+        {
+            Texture2D t;
+            if (s_ui.TryGetValue(name, out t) && t != null) return t;
+            t = null;
+            foreach (var guid in AssetDatabase.FindAssets("MS_UI_" + name + " t:Texture2D"))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (path.Replace('\\', '/').IndexOf("lilMCR_MenuStudio/Icons/", StringComparison.Ordinal) < 0) continue;
+                t = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                if (t != null) break;
+            }
+            s_ui[name] = t;
+            return t;
+        }
+
         public static string KeyOf(Texture2D tex)
         {
             if (tex == null || !tex.name.StartsWith(Prefix, StringComparison.Ordinal)) return "";

@@ -28,6 +28,7 @@ namespace lilMCR.MenuStudio
     internal sealed class MenuStudioWindow : EditorWindow
     {
         const float WheelSize = 380f;
+        const float IconHalf = 23f;     // wheel icons are 46 px, about VRChat's icon-to-slot ratio
         const float DwellSeconds = 0.3f;
         const float DragStartPixels = 6f;
 
@@ -613,27 +614,30 @@ namespace lilMCR.MenuStudio
                 Vector2 p = c + d * (r + (R - r) * 0.52f);
                 if (k == 0)
                 {
-                    GUI.Label(new Rect(p.x - 40, p.y - 8, 80, 16), page.IsRoot && split == 0 ? MSText.T("返回") : "↑", s_slotLabel);
+                    // VRChat's back slot: ring-and-arrow icon with the label under it
+                    var back = MSIcons.UI("Back");
+                    if (back != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf - 8, IconHalf * 2, IconHalf * 2), back, ScaleMode.ScaleToFit, true);
+                    ShadowLabel(new Rect(p.x - 40, p.y + (back != null ? IconHalf - 6 : -8), 80, 16), page.IsRoot && split == 0 ? MSText.T("返回") : MSText.T("上一頁"), s_slotLabel, s_slotShadow);
                     continue;
                 }
                 var s = shown[k - 1];
-                var icon = s.icon;
+                var icon = s.kind == MSSlotKind.More ? MSIcons.UI("More") : s.icon;
                 Color oldGui = GUI.color;
                 if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.25f);
-                if (icon != null) GUI.DrawTexture(new Rect(p.x - 15, p.y - 26, 30, 30), icon, ScaleMode.ScaleToFit, true);
+                if (icon != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf - 8, IconHalf * 2, IconHalf * 2), icon, ScaleMode.ScaleToFit, true);
                 string name = WheelText(s.name, true);
                 if (s.kind == MSSlotKind.More) name = MSText.T("下一頁");
                 if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = "<color=#9aa>" + MSText.T("（留白）") + "</color>";
-                ShadowLabel(new Rect(p.x - 40, p.y + (icon != null ? 4 : -8), 80, 34), name, s_slotLabel, s_slotShadow);
-                // where it comes from: mint = accessory, lemon = next page, grey = cannot be edited
-                Color mark = s.kind == MSSlotKind.More ? MacaronGUI.Lemon : s.Foreign ? MacaronGUI.Mint : !s.PropertiesEditable ? new Color(0.6f, 0.6f, 0.65f) : Color.clear;
-                if (mark.a > 0f) EditorGUI.DrawRect(new Rect(p.x - 3, p.y - 38, 6, 6), mark);
+                ShadowLabel(new Rect(p.x - 40, p.y + (icon != null ? IconHalf - 6 : -8), 80, 34), name, s_slotLabel, s_slotShadow);
+                // where it comes from: mint = accessory, grey = cannot be edited (the next page has its own icon)
+                Color mark = s.kind == MSSlotKind.More ? Color.clear : s.Foreign ? MacaronGUI.Mint : !s.PropertiesEditable ? new Color(0.6f, 0.6f, 0.65f) : Color.clear;
+                if (mark.a > 0f) EditorGUI.DrawRect(new Rect(p.x - 3, p.y - IconHalf - 16, 6, 6), mark);
                 if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && s.item != null)
                 {
                     bool on = MSPreview.IsOn(s.item);
                     EditorGUI.DrawRect(new Rect(p.x - 4, p.y - 34, 8, 8), on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
                 }
-                if (s.IsSubMenu && s.kind != MSSlotKind.More) DrawSubmenuBadge(new Vector2(p.x + 14, p.y - 6));
+                if (s.IsSubMenu && s.kind != MSSlotKind.More) DrawSubmenuBadge(new Vector2(p.x + IconHalf - 4, p.y + IconHalf - 14));
                 GUI.color = oldGui;
             }
 
@@ -711,11 +715,11 @@ namespace lilMCR.MenuStudio
 
             Color oldGui = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, alpha);
-            if (s.icon != null) GUI.DrawTexture(new Rect(pos.x - 13 * scale, pos.y - 20 * scale, 26 * scale, 26 * scale), s.icon, ScaleMode.ScaleToFit, true);
+            if (s.icon != null) GUI.DrawTexture(new Rect(pos.x - 17 * scale, pos.y - 24 * scale, 34 * scale, 34 * scale), s.icon, ScaleMode.ScaleToFit, true);
             string name = WheelText(s.name, true);
             if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = MSText.T("（留白）");
             if (dragging && groupReady) name = MSText.T("合成資料夾");
-            ShadowLabel(new Rect(pos.x - 40, pos.y + (s.icon != null ? 6 : -8) * scale, 80, 30), name, s_slotLabel, s_slotShadow);
+            ShadowLabel(new Rect(pos.x - 40, pos.y + (s.icon != null ? 11 : -8) * scale, 80, 30), name, s_slotLabel, s_slotShadow);
             GUI.color = oldGui;
         }
 

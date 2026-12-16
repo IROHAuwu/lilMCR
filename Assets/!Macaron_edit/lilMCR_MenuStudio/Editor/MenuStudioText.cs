@@ -54,6 +54,7 @@ namespace lilMCR.MenuStudio
             { "拖到「返回」→ 移到上一層", new[] { "Drop on Back → move up a level", "「戻る」へドロップ → 一つ上の階層へ", "\u201c뒤로\u201d에 놓기 → 한 단계 위로" } },
             { "雙擊資料夾 → 進入", new[] { "Double-click a folder → open it", "フォルダーをダブルクリック → 開く", "폴더 더블클릭 → 열기" } },
             { "「{0}」裡面還有 {1} 個項目，一起刪除？", new[] { "\u201c{0}\u201d still holds {1} items. Delete them too?", "「{0}」の中にまだ {1} 個あります。一緒に削除しますか？", "\u201c{0}\u201d 안에 아직 {1}개가 있습니다. 함께 삭제할까요?" } },
+            { "上一頁", new[] { "Previous page", "前のページ", "이전 페이지" } },
             { "已刪除（Ctrl+Z 可復原）", new[] { "Deleted (Ctrl+Z to undo)", "削除しました（Ctrl+Z で元に戻せます）", "삭제됨 (Ctrl+Z로 되돌리기)" } },
             { "配件「{0}」", new[] { "Accessory \"{0}\"", "アクセサリー「{0}」", "액세서리 \"{0}\"" } },
             { "選單檔", new[] { "Menu asset", "メニューアセット", "메뉴 에셋" } },
