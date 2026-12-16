@@ -398,7 +398,10 @@ namespace liltoon_MCR
                 }
             }
             if(supported == 0) throw new InvalidOperationException(ML.T("遠端世界陰影需要更新後的 lilMCR 或 lilMCR PCSS 材質，請先轉換角色材質。"));
-            if(!SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat))
+            // Two float channels (depth + tick, capture key): half the memory and bandwidth of the earlier ARGBFloat.
+            RenderTextureFormat mapFormat = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGFloat)
+                ? RenderTextureFormat.RGFloat : RenderTextureFormat.ARGBFloat;
+            if(!SystemInfo.SupportsRenderTextureFormat(mapFormat))
                 throw new InvalidOperationException(ML.T("目前裝置不支援世界陰影所需的浮點數貼圖。"));
             float radius = Mathf.Max(0.5f, bounds.extents.magnitude);
             float extent = radius * 1.5f;
@@ -410,7 +413,7 @@ namespace liltoon_MCR
             // Unique asset set per generation avoids cross-avatar edits and keeps Undo references valid.
             string assets = AssetDatabase.GenerateUniqueAssetPath(folder + "/WorldShadow");
             AssetDatabase.CreateFolder(folder, System.IO.Path.GetFileName(assets));
-            var rt = new RenderTexture(resolution, resolution, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
+            var rt = new RenderTexture(resolution, resolution, 24, mapFormat, RenderTextureReadWrite.Linear)
             { name = "MCR World Owned Depth", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, useMipMap = false, antiAliasing = 1 };
             AssetDatabase.CreateAsset(rt, assets + "/Depth.renderTexture");
             var material = new Material(shader) { name = "MCR World Shadow" };

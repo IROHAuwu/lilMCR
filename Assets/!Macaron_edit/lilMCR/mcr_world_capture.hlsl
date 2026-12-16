@@ -102,6 +102,10 @@ float4 mcrCaptureFrag(mcrCaptureV2F input) : SV_Target
             uv * _MCR_CasterMask_ST.xy + _MCR_CasterMask_ST.zw).r;
         clip(lerp(1.0, mask, saturate(_MCR_CasterMaskAmount)) - 0.5);
     }
-    return float4(input.linearDepth, -_MCR_WorldCapture.w, -1 - _Time.y, 1);
+    // R: linear depth 0..1 plus 2 x a quarter-second tick (0..255), so a two-channel RGFloat map still tells a stale
+    // capture apart (see sampleShadow in MacaronWorldShadow.shader). G: capture key. B / A: kept for older
+    // four-channel maps (unused by the projection now).
+    float tick = fmod(floor(_Time.y * 4.0), 256.0);
+    return float4(input.linearDepth + 2.0 * tick, -_MCR_WorldCapture.w, -1 - _Time.y, 1);
 }
 #endif

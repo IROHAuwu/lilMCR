@@ -72,11 +72,15 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
             {
                 if(!(all(uv > 0) && all(uv < 1))) return 0;
                 float4 data = tex2D(_ShadowMap, uv);
-                // Ordinary avatar/world colors cannot become depth samples. A stale map
-                // also stops casting if VRChat removed or disabled its capture camera.
-                if(_CaptureKey < 1 || abs(data.g + _CaptureKey) > 0.25 || abs(data.b + 1 + _Time.y) > 0.25) return 0;
-                float caster = lerp(_Near, _Far, data.r);
-                return data.r >= 0 && data.r < 0.99999 && receiver > caster + _Bias;
+                // Ordinary avatar/world colors cannot become depth samples (capture key in G). R holds the depth plus
+                // 2 x a quarter-second tick: a stale map (VRChat removed or disabled the capture camera) stops casting.
+                if(_CaptureKey < 1 || abs(data.g + _CaptureKey) > 0.25) return 0;
+                float tick = floor(data.r * 0.5);
+                float depth01 = data.r - 2.0 * tick;
+                float age = fmod(fmod(floor(_Time.y * 4.0), 256.0) - tick + 256.0, 256.0);
+                if(tick < 0 || age > 1.5) return 0;
+                float caster = lerp(_Near, _Far, depth01);
+                return depth01 >= 0 && depth01 < 0.99999 && receiver > caster + _Bias;
             }
             struct FragmentOutput { half4 color : SV_Target; float depth : SV_Depth; };
             FragmentOutput frag(v2f i)
