@@ -187,7 +187,7 @@ namespace liltoon_MCR
             shadow.Props.Add(P("_MCR_ShadowLength", "影子長度 (m)", MacaronPropKind.Slider));
             shadow.Props.Add(P("_MCR_ShadowSoftness", "柔和度 (度)", MacaronPropKind.Slider, "0 = 銳利，數值越大邊緣越柔和。"));
             shadow.Props.Add(When(P("_MCR_ShadowFromOcc", "由遮蔽計算（實驗）", MacaronPropKind.Toggle,
-                "遮蔽使用 Ray March 或 GTAO 時，讓其中一條光線（或一個方向）對準光源，直接用它的結果判斷接觸影，省下接觸影自己的步進。光源超出遮蔽的角度範圍、影子長度超過遮蔽範圍、或光源正對／背對鏡頭時自動改回原本的計算。關閉 = 原本的方式。"), IsMetric));
+                "遮蔽使用 Ray March 時，讓其中一條光線對準光源，直接用它的結果判斷接觸影，省下接觸影自己的步進（防止自身陰影條紋的判斷與原本相同）。柔和度大於 0、影子長度超過遮蔽範圍的一半、光源超出角度範圍或在背面時，自動改回原本的計算。關閉 = 原本的方式。"), IsRay));
             shadow.Props.Add(Popup("_MCR_ShadowQuality", "品質", new[] { "最低", "低", "中", "高", "極高" }, new[] { -1f, 0f, 1f, 2f, 3f },
                 "最低：1 條光線、5 步，影子長時會出現分層，適合短影子或遠景。"));
             shadow.Props.Add(Adv(P("_MCR_ShadowScreenLOD", "依畫面大小調整品質", MacaronPropKind.Toggle, "近看時限制影子在畫面上的長度以降低負擔。關閉可保留原本的長度。")));

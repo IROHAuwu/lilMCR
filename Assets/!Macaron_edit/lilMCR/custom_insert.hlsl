@@ -1100,8 +1100,6 @@ float MCR_GTAOReachMeters()
 // fraction of the eye height (clamped in pixels) with a soft knee, so the world-space reach is unchanged at normal
 // distances and only shrinks smoothly once the camera gets very close.
 #define MCR_OCC_REACH_CAP_FRAC 0.08
-// Adaptive: below this view depth (m) GTAO marches 3/4 of its steps.
-#define MCR_OCC_NEAR_DROP_DEPTH 0.25
 #define MCR_OCC_REACH_CAP_MIN_PX 64.0
 #define MCR_OCC_REACH_CAP_MAX_PX 160.0
 float MCR_OccCapReach(float reach, float viewDepth, MCRDepthInfo di)
@@ -1586,7 +1584,9 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
     ownSums = float3(0.0, 0.0, 0.0);
     // The light ray must be one this pixel marches anyway: inside the Angle cone and within Reach.
     float lightNdl = dot(lightVS, s.nView);
-    bool lightRayOk = lightOn && shadowLen <= reach && total > 0
+    // Softness > 0 needs the cone of rays (one ray cannot draw it) and a shadow longer than half of Reach would get only
+    // the sparse outer steps (the steps are denser near the surface): both keep the plain contact shadow.
+    bool lightRayOk = lightOn && _MCR_ShadowSoftness <= 0.0 && shadowLen <= reach * 0.5 && total > 0
         && lightNdl > 0.05 && lightNdl >= sqrt(max(1.0 - sinMax * sinMax, 0.0));
     float lightHit = 0.0;
     [loop]
@@ -1760,9 +1760,6 @@ void MCR_GTAOBudget(float viewDepth, float reachPx, int qualityDrop, out int sli
     {
         // A few pixels of Reach cannot hold more distinct steps than pixels.
         steps = min(steps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));
-        // Very close: 3/4 of the steps per side, slices kept (the grain comes from the slices; the per-pixel step
-        // jitter hides the longer steps).
-        if(viewDepth < MCR_OCC_NEAR_DROP_DEPTH) steps = max(2, (steps * 3 + 3) / 4);
     }
 }
 
@@ -1775,7 +1772,6 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
     if(MCR_OccAdaptive())
     {
         refSteps = min(refSteps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));
-        if(viewDepth < MCR_OCC_NEAR_DROP_DEPTH) refSteps = max(2, (refSteps * 3 + 3) / 4);   // not compensated
     }
     return MCR_VRStepComp(refSteps, steps);
 }
@@ -1786,7 +1782,7 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
     float reach, float lowCos, int count, bool wide, bool useOuterFade,
     float wideReach, float jitter, float focus, float decay, float edgeSoft, float reachLenPx,
-    inout float horizonCos, inout float distOut, inout float occluderDepth, float rawLen, inout float rawCos)
+    inout float horizonCos, inout float distOut, inout float occluderDepth)
 {
     float thickness = max(_MCR_OccThickness, MCR_TINY);
     float farDist = max(_MCR_GTAODepthReach * reach / max(_MCR_GTAOReach, MCR_TINY), reach);
@@ -1832,8 +1828,6 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
         float rise = dot(v, s.nFacet);
         v -= s.nFacet * clamp(rise, 0.0, dist * MCR_GTAO_POLY_TOLERANCE * s.smoothing);
         float sampleCos = dot(v, viewDir) * rsqrt(max(dot(v, v), 1e-12));
-        // Shadow from GTAO: the plain highest occluder within the contact shadow length (no falloff).
-        if(rawLen > 0.0 && dist <= rawLen) rawCos = max(rawCos, sampleCos);
         // Influence of this occluder by its distance (Focus) and by its sideways place (Edge Gradient).
         // When the wide band is on, both bands share one continuous envelope out to Wide Reach so there is no seam at Reach.
         float x = dist * (wide ? invWideFarDist : invFarDist);
@@ -1870,8 +1864,7 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
 //   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
 //   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
 float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
-    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut,
-    float rawLen, inout float rawCos)
+    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
 {
     float horizonCos = lowCos;
     distOut = 0.0;
@@ -1888,16 +1881,16 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     [branch]
     if(wideAmount > 0.0 && wideAmount < 1.0)
         inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
-            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth, rawLen, rawCos);
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     else
         inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
-            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth, rawLen, rawCos);
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     [branch]
     if(inside && wideSteps > 0.0)
     {
         float2 innerResult = float2(horizonCos, distOut);
         MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
-            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth, 0.0, rawCos);
+            wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
         if(horizonCos < innerResult.x)
         {
             horizonCos = innerResult.x;
@@ -1911,15 +1904,8 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
 // bentVS: the least occluded direction (view space, unit). Per slice it points to the middle of the visible arc,
 // weighted like the visibility itself; only a few ALU per slice, no extra depth reads.
 // visibleFrac: cosine-weighted visible fraction before the power curve (1 = fully open).
-// Shadow from GTAO (shadowLen > 0): the slice nearest to the contact shadow's light is turned onto the light, and its
-// light-side walk also keeps the plain highest occluder within shadowLen. The light is shadowed where it lies below
-// that horizon (soft over the Softness cone). lightValid = false when the slice could not answer (light toward / away
-// from the camera, Reach shorter than the shadow, slice skipped): the caller then marches the contact shadow as usual.
-float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop, out float3 bentVS, out float visibleFrac,
-    float shadowLen, float3 lightVS, out float lightShadow, out bool lightValid)
+float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop, out float3 bentVS, out float visibleFrac)
 {
-    lightShadow = 0.0;
-    lightValid = false;
     float reachPx = reach * di.focalPx / max(s.viewDepth, 0.05);
     int slices;
     int steps;
@@ -1947,24 +1933,6 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
 
     float3 viewDir = -s.positionVS * rsqrt(max(dot(s.positionVS, s.positionVS), MCR_EPS));
     float3 origin = s.positionVS + s.nFacet * (0.0005 + s.depth * 0.0004);
-
-    // Light slice: the screen direction dir (z = 0) whose slice plane (viewDir, dir) contains the light exactly.
-    int lightSliceIndex = -1;
-    float lightPhi = 0.0;
-    [branch]
-    if(shadowLen > 0.0 && shadowLen <= reach && abs(viewDir.z) > 0.05)
-    {
-        float3 lPerp = lightVS - dot(lightVS, viewDir) * viewDir;
-        float2 lDir = (lPerp - viewDir * (lPerp.z / viewDir.z)).xy;
-        if(dot(lDir, lDir) > 1e-6)
-        {
-            lightPhi = atan2(lDir.y, lDir.x);
-            if(lightPhi < 0.0) lightPhi += MCR_PI;          // a slice covers both sides: phi in [0, pi)
-            float sliceStep = MCR_PI / (float)slices;
-            int k = (int)round(lightPhi / sliceStep - noise.x);
-            lightSliceIndex = ((k % slices) + slices) % slices;
-        }
-    }
     float visibility = 0.0;
     float openSum = 0.0;        // the same integral with only the floor horizons (fully open surface)
     float distSum = 0.0;
@@ -1975,8 +1943,6 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     for(int slice = 0; slice < min(MCR_GTAO_MAX_SLICES, slices); slice++)
     {
         float phi = ((float)slice + noise.x) * (MCR_PI / (float)slices);
-        bool isLightSlice = slice == lightSliceIndex;
-        if(isLightSlice) phi = lightPhi;        // at most half a slice spacing away from its own angle
         float3 dir;
         sincos(phi, dir.y, dir.x);
         dir.z = 0.0;
@@ -2025,29 +1991,15 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float cos1 = lowCos1;
         float d0 = 0.0;
         float d1 = 0.0;
-        int lightSide = dot(orthoDir, lightVS) >= 0.0 ? 0 : 1;
-        float rawCos = -2.0;
         [loop]
         for(int side = 0; side < 2; side++)
         {
             float d;
-            float rawLen = isLightSlice && side == lightSide ? shadowLen : 0.0;
             float h = MCR_GTAOHorizon(s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
                 side == 0 ? lowCos0 : lowCos1, steps, wideSteps, wideReach,
-                side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d, rawLen, rawCos);
+                side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d);
             if(side == 0) { cos0 = h; d0 = d; }
             else          { cos1 = h; d1 = d; }
-        }
-        [branch]
-        if(isLightSlice)
-        {
-            // Angle of the light from the view direction in this slice, against the plain horizon on its side.
-            float3 lp = lightVS - axis * dot(lightVS, axis);
-            float lightAngle = acos(clamp(dot(lp, viewDir) * rsqrt(max(dot(lp, lp), 1e-12)), -1.0, 1.0));
-            float horizonAngle = rawCos > -1.5 ? acos(clamp(rawCos, -1.0, 1.0)) : MCR_PI;
-            float edge = max(radians(clamp(_MCR_ShadowSoftness, 0.0, 30.0)), 0.03);
-            lightShadow = smoothstep(-edge, edge, lightAngle - horizonAngle);
-            lightValid = true;
         }
 
         // Horizon angles measured from the view direction, kept inside the hemisphere of the projected normal.
@@ -3097,10 +3049,10 @@ void Macaron_Apply(inout lilFragData fd)
     float3 occBent = float3(0.0, 0.0, 1.0);
     float occOpen = 1.0;
     bool hasBent = false;
-    // Contact shadow answered by the occlusion march (GTAO light slice / Ray March light ray): Shadow from Occlusion.
+    // Contact shadow answered by the Ray March light ray (Shadow from Occlusion).
     float occShadow = 0.0;
     bool occShadowValid = false;
-    float occShadowWeight = -1.0;   // >= 0: final cast weight already known (Ray March light ray); < 0: normal weight only
+    float occShadowWeight = 0.0;    // cast weight of the Ray March light ray (normal, grazing, sub-pixel)
     float castShadow = 0.0;
     float backShade = 0.0;
     float visibleFactor = 1.0;
@@ -3297,9 +3249,7 @@ void Macaron_Apply(inout lilFragData fd)
         if(gtaoWeight > 0.0)
         {
             int gtaoQualityDrop = gtaoReach < gtaoReachFull * 0.9 ? 1 : 0;
-            float gtaoShadowLen = useShadow && _MCR_ShadowFromOcc > 0.5 ? max(_MCR_ShadowLength, 0.001) : 0.0;
-            float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop, occBent, occOpen,
-                gtaoShadowLen, MCR_ShadowLightDirView(), occShadow, occShadowValid);
+            float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop, occBent, occOpen);
             hasBent = true;
             occ = g.x;
             occDistance = g.y;
@@ -3313,12 +3263,9 @@ void Macaron_Apply(inout lilFragData fd)
         [branch]
         if(occShadowValid)
         {
-            // Same back shade and normal weight as MCR_CalcContactShadow; the march itself is replaced.
-            float3 lightVS = MCR_ShadowLightDirView();
-            float ndl = dot(s.nLight, lightVS);
-            backShade = 1.0 - smoothstep(-0.12, 0.28, ndl);
-            float normalWeight = lerp(1.0, smoothstep(-0.05, 0.25, ndl), saturate(_MCR_ShadowNormalReject));
-            castShadow = saturate(occShadow * (occShadowWeight >= 0.0 ? occShadowWeight : normalWeight));
+            // Same back shade as MCR_CalcContactShadow; normal / grazing / sub-pixel weights come from MCR_LightRaySetup.
+            backShade = 1.0 - smoothstep(-0.12, 0.28, dot(s.nLight, MCR_ShadowLightDirView()));
+            castShadow = saturate(occShadow * occShadowWeight);
         }
         else
         {

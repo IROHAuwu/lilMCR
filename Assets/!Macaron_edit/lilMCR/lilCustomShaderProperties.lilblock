@@ -58,7 +58,7 @@
         _MCR_GTAOWideAmount ("GTAO Wide Amount", Range(0, 1)) = 0
         _MCR_GTAOSoftness ("GTAO Edge Gradient", Range(0, 3)) = 0.6
         [ToggleUI] _MCR_GTAOFullSteps ("GTAO Full Steps", Float) = 0
-        [ToggleUI] _MCR_ShadowFromOcc ("Contact Shadow from Occlusion (GTAO / Ray March)", Float) = 0
+        [ToggleUI] _MCR_ShadowFromOcc ("Contact Shadow from Occlusion (Ray March)", Float) = 0
 
 
         // Contact Shadow (fixed light direction)
