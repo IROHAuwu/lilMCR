@@ -72,6 +72,12 @@ float LMP_Weight()
 float LMP_IGN(float2 coord)
 {
     coord = floor(coord);
+#if defined(SHADER_API_D3D11)
+    // Blue noise set on the material by lilMCR (shifted off the occlusion's lookup); gradient noise without it.
+    [branch]
+    if(_MCR_BlueNoiseReady > 0.5)
+        return _MCR_BlueNoise.Load(int3((int2(coord) + int2(16, 48)) & 63, 0)).r;
+#endif
     return frac(52.9829189 * frac(dot(coord, float2(0.06711056, 0.00583715))));
 }
 

@@ -295,6 +295,19 @@ float MCR_IGN(float2 coord)
     return frac(52.9829189 * frac(dot(coord, float2(0.06711056, 0.00583715))));
 }
 
+// Per-pixel jitter 0..1: blue noise (R) when lilMCR set it on the material, else the gradient noise above. shift moves
+// the lookup across the 64x64 tile so effects that run on the same pixel (occlusion, contact shadow) do not line up.
+float MCR_JitterNoise(float2 coord, int2 shift)
+{
+    coord = floor(coord);
+#if defined(SHADER_API_D3D11)
+    [branch]
+    if(_MCR_BlueNoiseReady > 0.5)
+        return _MCR_BlueNoise.Load(int3((int2(coord) + shift) & 63, 0)).r;
+#endif
+    return MCR_IGN(coord);
+}
+
 // Orthonormal basis around a unit vector (branchless form of Duff et al. 2017).
 void MCR_OrthoBasis(float3 n, out float3 t, out float3 b)
 {
@@ -954,7 +967,7 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
     // Depth texture precision drops with distance: the self-occlusion tolerance follows it.
     float bias = max(_MCR_SSAOBias, 0.0) + s.depth * 0.0003;
     float spread = saturate(_MCR_SSAOSpread);
-    float rotate = MCR_IGN(s.centerCS) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_JitterNoise(s.centerCS, int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Hemisphere frame in clip space: a sample is origin + T*a + B*b + N*c (3 multiply-adds, no matrix per sample).
     // Pre-scale T, B, N and facetH by the constant Spread normalization factor outside the loop.
@@ -1177,7 +1190,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene, bool stan
     float rangeStart = max(rangeEnd * 0.25, radius);
     float spiralPower = lerp(0.5, 2.0, saturate(_MCR_SoftFocus));
     float liftAmount = saturate(_MCR_SoftLift);
-    float rotate = MCR_IGN(s.centerCS) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_JitterNoise(s.centerCS, int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Sample frame in clip space: pre-scale T, B, N and facetH outside the loop.
     float invDirLen = rsqrt(max((1.0 - liftAmount) * (1.0 - liftAmount) + liftAmount * liftAmount, MCR_EPS));
@@ -2131,7 +2144,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
     // Steps still longer than ~3 px: offset them per pixel so thin occluders do not repeat as layers.
     float stepPx = lengthPx / (float)stepCount;
     float jitterAmount = max(saturate(_MCR_ShadowJitter), saturate((stepPx - 3.0) / 6.0) * 0.6);
-    float noise = MCR_IGN(s.centerCS);
+    float noise = MCR_JitterNoise(s.centerCS, int2(32, 32));
     float stepShift = mad(noise, jitterAmount, -0.5 * jitterAmount);   // -0.5..0.5 of the jitter amount
 
     // Ray origin: this surface, pushed off along the smooth normal (removes self shadowing on polygon edges).
