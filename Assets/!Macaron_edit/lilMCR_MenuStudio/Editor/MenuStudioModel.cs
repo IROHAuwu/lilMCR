@@ -48,6 +48,15 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        /// <summary>
+        /// Name, icon, default, exclusive group and drives can be changed: any MA Menu Item in the scene. Inside a prefab
+        /// instance this is stored as a prefab override (revertable), so no unpack is needed.
+        /// </summary>
+        public bool PropertiesEditable { get { return kind == MSSlotKind.MenuItem && item != null && !EditorUtility.IsPersistent(item); } }
+
+        /// <summary>Can be edited but sits inside a prefab's own content: moving or deleting it needs an unpack first.</summary>
+        public bool NeedsUnpack { get { return PropertiesEditable && !Editable && PrefabUtility.IsPartOfPrefabInstance(item); } }
+
         /// <summary>Comes from a menu installer that is not the avatar's own menu object (an outfit or gimmick).</summary>
         public bool Foreign { get { return installer != null && !MSModel.IsAvatarMenuInstaller(installer); } }
 

@@ -576,6 +576,60 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        /// <summary>
+        /// Makes these objects movable by unpacking the prefab instances they sit in, after asking. Only the prefabs that
+        /// contain them are unpacked, one level at a time (never "completely"), and the unpack is Undo-able. Unpacking the
+        /// avatar's own prefab gets its own, clearer warning.
+        /// </summary>
+        public static bool EnsureRestructurable(IList<Transform> objects, GameObject avatarRoot, string itemName)
+        {
+            var need = new List<Transform>();
+            foreach (var t in objects) if (t != null && !MSModel.CanRestructure(t)) need.Add(t);
+            if (need.Count == 0) return true;
+            // Prefabs that contain the objects, nearest first.
+            var chain = new List<GameObject>();
+            foreach (var t in need)
+                for (var r = PrefabUtility.GetNearestPrefabInstanceRoot(t.gameObject); r != null;
+                     r = r.transform.parent != null ? PrefabUtility.GetNearestPrefabInstanceRoot(r.transform.parent.gameObject) : null)
+                    if (!chain.Contains(r)) chain.Add(r);
+            if (chain.Count == 0) return false;
+            var names = chain.ConvertAll(g => g.name).ToArray();
+            string prefabs = string.Join("、", names);
+            bool avatarToo = avatarRoot != null && chain.Contains(avatarRoot);
+            string msg = avatarToo
+                ? MSText.F("「{0}」在整個模型的 Prefab「{1}」裡。要單獨移動或刪除它，必須 Unpack 整個模型 Prefab。\n\n確定要 Unpack 嗎？（可用 Ctrl+Z 復原）", itemName, avatarRoot.name)
+                : MSText.F("「{0}」位於 Prefab「{1}」裡，需要先 Unpack 才能單獨移動或刪除。\n\n要現在 Unpack 嗎？（可用 Ctrl+Z 復原）", itemName, prefabs);
+            if (!EditorUtility.DisplayDialog("lilMCR Menu Studio", msg, avatarToo ? MSText.T("Unpack 整個模型並繼續") : MSText.T("Unpack 並繼續"), MSText.T("取消")))
+                return false;
+            foreach (var t in need)
+            {
+                for (int guard = 0; guard < 16 && t != null && !MSModel.CanRestructure(t); guard++)
+                {
+                    var root = PrefabUtility.GetOutermostPrefabInstanceRoot(t.gameObject);
+                    if (root == null) break;
+                    PrefabUtility.UnpackPrefabInstance(root, PrefabUnpackMode.OutermostRoot, InteractionMode.UserAction);
+                }
+            }
+            foreach (var t in need) if (t == null || !MSModel.CanRestructure(t)) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// An installer that appends an old-style menu asset: its controls become MA Menu Items under the installer
+        /// (a Menu Group lists them) and the asset is no longer referenced. The asset file itself is not changed.
+        /// </summary>
+        public static bool ConvertInstallerAsset(ModularAvatarMenuInstaller installer)
+        {
+            if (installer == null || installer.menuToAppend == null) return false;
+            var menu = installer.menuToAppend;
+            Undo.RecordObject(installer, UndoName);
+            if (installer.GetComponent<ModularAvatarMenuGroup>() == null) Undo.AddComponent<ModularAvatarMenuGroup>(installer.gameObject);
+            if (menu.controls != null) foreach (var c in menu.controls) CreateItemFromControl(installer.transform, c);
+            installer.menuToAppend = null;
+            EditorUtility.SetDirty(installer);
+            return true;
+        }
+
         public static void Delete(MSSlot slot)
         {
             if (slot == null) return;
