@@ -500,12 +500,17 @@ float MCR_RawDepthAt(float2 eyePx, MCRDepthInfo di)
 #if !defined(LIL_HDRP)
 // Direct read for outward walks. A snapped center may cross an odd-width stereo boundary.
 // Keep the eye test and use eyePx for the oblique projection in mirrors.
-float MCR_ReadDepthTexel(float2 texel, float2 eyePx, MCRDepthInfo di)
+float MCR_ReadDepthTexelChecked(float2 texel, float2 eyePx, MCRDepthInfo di, bool nonNegative)
 {
     float2 uv = eyePx * di.invScreenSize;
     float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
-    return any(uv < 0.0) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
+    return (!nonNegative && any(uv < 0.0)) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
         ? 1e6 : LIL_TO_LINEARDEPTH(raw, eyePx);
+}
+
+float MCR_ReadDepthTexel(float2 texel, float2 eyePx, MCRDepthInfo di)
+{
+    return MCR_ReadDepthTexelChecked(texel, eyePx, di, false);
 }
 #endif
 
@@ -1389,8 +1394,9 @@ struct MCRHitParams
     float tolerance;    // self-occlusion tolerance of the tangent plane
 };
 
-// How much the depth texture hides the ray point at this clip position (0..1).
-float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, out bool onScreen)
+// Weighted occlusion. Reject misses before evaluating the power falloff.
+float MCR_RTWeightAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp,
+    float x, float k, float opacity, out bool onScreen)
 {
     float2 px = MCR_ClipToEyePixel(clip, di) + hp.pxFix;
     onScreen = clip.w > 0.01 && MCR_InsideEye(px, di);
@@ -1401,7 +1407,8 @@ float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, o
 #else
     // The texel is computed once: this read (at px) and the center rebuild below share it.
     float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
-    float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
+    // MCR_InsideEye guarantees px >= 0. Keep uv >= 1 since the far edge is inclusive.
+    float sceneDepth = MCR_ReadDepthTexelChecked(texel, px, di, true);
 #endif
     float gap = clip.w - sceneDepth - hp.bias;               // > 0: the point is hidden
     [branch]
@@ -1410,13 +1417,16 @@ float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, o
     hit *= 1.0 - smoothstep(hp.thickness, hp.thickness * 2.0, gap) * MCR_OCC_BEHIND_REJECT;
     hit *= 1.0 - smoothstep(hp.farLimit, hp.farLimit * 2.0, gap);
     [branch]
-    if(s.smoothing <= 0.0) return hit;
-    // Rebuilt at the depth texel center, where the depth was stored (see MCR_DepthTexelCenter).
+    if(s.smoothing > 0.0)
+    {
+        // Rebuilt at the depth texel center, where the depth was stored (see MCR_DepthTexelCenter).
 #if defined(LIL_HDRP)
-    return hit * MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelCenter(px, di), di) * sceneDepth, s, hp.tolerance);
+        hit *= MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelCenter(px, di), di) * sceneDepth, s, hp.tolerance);
 #else
-    return hit * MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelToEyeCenter(texel, di), di) * sceneDepth, s, hp.tolerance);
+        hit *= MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelToEyeCenter(texel, di), di) * sceneDepth, s, hp.tolerance);
 #endif
+    }
+    return hit * opacity * MCR_OccFalloff(x, k);
 }
 
 // Returns the sums of every ray this pixel marched: (occlusion sum, occluder distance sum, rays).
@@ -1489,12 +1499,9 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, in
                 float x = f * f;
                 float dist = reach * x;             // denser close to the surface
                 bool onScreen;
-                float hit = MCR_RTHitAt(cr.origin + cr.dir * dist, s, di, hp, onScreen);
+                float w = MCR_RTWeightAt(cr.origin + cr.dir * dist, s, di, hp, x, k, opacity, onScreen);
                 stop = stop || !onScreen || f >= 1.0;
-                if(stop) hit = 0.0;
-                // Misses have zero weight. Keep the scalar accumulation in the same order.
-                // x is already the normalized squared step distance.
-                float w = hit * opacity * MCR_OccFalloff(x, k);
+                if(stop) w = 0.0;
                 rayOcc += visible * w;
                 rayDist += visible * w * x;
                 visible *= 1.0 - w;
