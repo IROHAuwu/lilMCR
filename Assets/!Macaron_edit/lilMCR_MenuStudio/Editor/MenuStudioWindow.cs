@@ -314,7 +314,7 @@ namespace lilMCR.MenuStudio
         static readonly System.Text.RegularExpressions.Regex s_tag = new System.Text.RegularExpressions.Regex("<(/?)([a-zA-Z-]+)(=[^>]*)?>");
 
         /// <summary>
-        /// A control name as VRChat shows it, for the wheel: bold / italic / color / size are kept (size scaled to the
+        /// A control name as VRChat shows it, for the wheel: bold / italic / color / size / mark / underline / strikethrough are kept (size scaled to the
         /// wheel), other tags dropped, and a center-title line (voffset) left out — the center shows that.
         /// </summary>
         static string WheelText(string raw, bool keepColor)
@@ -332,7 +332,7 @@ namespace lilMCR.MenuStudio
             {
                 string tag = mt.Groups[2].Value.ToLowerInvariant();
                 bool close = mt.Groups[1].Value == "/";
-                if (tag == "b" || tag == "i") return mt.Value;
+                if (tag == "b" || tag == "i" || tag == "mark" || tag == "u" || tag == "s") return mt.Value;
                 if (tag == "color") return keepColor ? mt.Value : "";
                 if (tag == "size")
                 {
@@ -364,10 +364,81 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        struct MSDecor { public int kind; public int start, end; public Color color; }   // kind 0 mark, 1 underline, 2 strikethrough
+
+        /// <summary>
+        /// Draws a label with VRChat's rich text. IMGUI has no mark / u / s, so those tags are taken out of the string and
+        /// drawn by hand: each span is located with the style's own cursor positions (line by line, so wrapped text works).
+        /// </summary>
         static void ShadowLabel(Rect r, string rich, GUIStyle style, GUIStyle shadow)
         {
-            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), s_tag.Replace(rich, mt => mt.Groups[2].Value.ToLowerInvariant() == "color" ? "" : mt.Value), shadow);
-            GUI.Label(r, rich, style);
+            var decor = new List<MSDecor>();
+            var open = new List<MSDecor>();
+            var sb = new System.Text.StringBuilder();
+            int last = 0;
+            foreach (System.Text.RegularExpressions.Match mt in s_tag.Matches(rich ?? ""))
+            {
+                sb.Append(rich, last, mt.Index - last);
+                last = mt.Index + mt.Length;
+                string tag = mt.Groups[2].Value.ToLowerInvariant();
+                int kind = tag == "mark" ? 0 : tag == "u" ? 1 : tag == "s" ? 2 : -1;
+                if (kind < 0) { sb.Append(mt.Value); continue; }
+                if (mt.Groups[1].Value != "/")
+                {
+                    Color c = kind == 0 ? new Color(1f, 1f, 0f, 0.5f) : Color.white;
+                    string arg = mt.Groups[3].Value.TrimStart('=').Trim('"', ' ');
+                    Color parsed;
+                    if (arg.Length > 0 && ColorUtility.TryParseHtmlString(arg, out parsed)) c = parsed;
+                    open.Add(new MSDecor { kind = kind, start = sb.Length, color = c });
+                }
+                else
+                {
+                    for (int k = open.Count - 1; k >= 0; k--)
+                        if (open[k].kind == kind) { var d = open[k]; d.end = sb.Length; decor.Add(d); open.RemoveAt(k); break; }
+                }
+            }
+            sb.Append(rich ?? "", last, (rich ?? "").Length - last);
+            foreach (var d in open) { var e = d; e.end = sb.Length; decor.Add(e); }
+            string text = sb.ToString();
+            var content = new GUIContent(text);
+
+            if (Event.current.type == EventType.Repaint)
+                foreach (var d in decor) if (d.kind == 0) DrawDecor(r, style, content, d);
+            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), s_tag.Replace(text, mt => mt.Groups[2].Value.ToLowerInvariant() == "color" ? "" : mt.Value), shadow);
+            GUI.Label(r, text, style);
+            if (Event.current.type == EventType.Repaint)
+                foreach (var d in decor) if (d.kind != 0) DrawDecor(r, style, content, d);
+        }
+
+        static void DrawDecor(Rect r, GUIStyle style, GUIContent content, MSDecor d)
+        {
+            if (d.end <= d.start) return;
+            float lineH = style.lineHeight > 0 ? style.lineHeight : 13f;
+            Color old = GUI.color;
+            float x0 = 0f, x1 = 0f, y = float.MinValue;
+            for (int i = d.start; i <= d.end; i++)
+            {
+                Vector2 p = style.GetCursorPixelPosition(r, content, i);
+                bool newLine = y != float.MinValue && Mathf.Abs(p.y - y) > 1f;
+                if (newLine || i == d.end)
+                {
+                    if (!newLine) x1 = p.x;
+                    FillDecor(d, x0, x1, y, lineH, old.a);
+                    if (!newLine) break;
+                    y = float.MinValue;
+                }
+                if (y == float.MinValue) { y = p.y; x0 = p.x; }
+                x1 = p.x;
+            }
+            GUI.color = old;
+        }
+
+        static void FillDecor(MSDecor d, float x0, float x1, float y, float h, float alpha)
+        {
+            if (x1 - x0 < 0.5f) return;
+            Color c = d.color; c.a *= alpha;
+            if (d.kind == 0) EditorGUI.DrawRect(new Rect(x0 - 1f, y, x1 - x0 + 2f, h), c);
+            else EditorGUI.DrawRect(new Rect(x0, d.kind == 1 ? y + h - 2f : y + h * 0.5f, x1 - x0, 1f), c);
         }
 
         Vector2 WheelSlotCenter(Rect rect, int count, int k)
