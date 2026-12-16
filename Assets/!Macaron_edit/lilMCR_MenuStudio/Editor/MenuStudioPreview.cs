@@ -27,6 +27,8 @@ namespace lilMCR.MenuStudio
         {
             AssemblyReloadEvents.beforeAssemblyReload += EndAll;
             EditorApplication.quitting += EndAll;
+            // the preview values must never be saved with the scene
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += (scene, path) => EndAll();
             // Play Mode without a domain reload (Gesture Manager, Av3Emulator) would otherwise keep the flipped defaults.
             EditorApplication.playModeStateChanged += state => { if (state == PlayModeStateChange.ExitingEditMode) EndAll(); };
         }
@@ -69,7 +71,87 @@ namespace lilMCR.MenuStudio
             return null;
         }
 
-        public static bool Active { get { return s_saved.Count > 0 || AnimationMode.InAnimationMode(); } }
+        public static bool Active { get { return s_saved.Count > 0 || s_restore.Count > 0 || AnimationMode.InAnimationMode(); } }
+
+        // ---- direct preview of Menu Studio's own drives ----
+        // Sampling a clip on the avatar root goes through its humanoid Animator, which forces the default muscle pose
+        // (the avatar sinks into the floor). So only the driven values are set, each one's original kept for restoring.
+        static readonly Dictionary<string, Action> s_restore = new Dictionary<string, Action>();
+
+        static void Keep(string key, Action restore) { if (!s_restore.ContainsKey(key)) s_restore[key] = restore; }
+
+        /// <summary>Shows the drives at the given values on the avatar (nothing is recorded or saved).</summary>
+        public static void ApplyDrives(IList<MSDrive> drives, Func<MSDrive, Vector4> valueOf)
+        {
+            if (drives == null) return;
+            foreach (var d in drives)
+            {
+                if (d == null || d.target == null) continue;
+                Vector4 v = valueOf(d);
+                var go = d.target;
+                var t = go.transform;
+                string key = go.GetInstanceID() + "|" + (int)d.kind + "|" + d.property;
+                switch (d.kind)
+                {
+                    case MSDriveKind.ObjectActive:
+                    {
+                        bool was = go.activeSelf;
+                        Keep(key, () => { if (go != null) go.SetActive(was); });
+                        go.SetActive(v.x > 0.5f);
+                        break;
+                    }
+                    case MSDriveKind.BlendShape:
+                    {
+                        var smr = go.GetComponent<SkinnedMeshRenderer>();
+                        if (smr == null || smr.sharedMesh == null) break;
+                        int i = smr.sharedMesh.GetBlendShapeIndex(d.property);
+                        if (i < 0) break;
+                        float was = smr.GetBlendShapeWeight(i);
+                        Keep(key, () => { if (smr != null) smr.SetBlendShapeWeight(i, was); });
+                        smr.SetBlendShapeWeight(i, v.x);
+                        break;
+                    }
+                    case MSDriveKind.MaterialFloat:
+                    case MSDriveKind.MaterialColor:
+                    {
+                        // a property block shows the value without touching the material asset
+                        var r = go.GetComponent<Renderer>();
+                        if (r == null || string.IsNullOrEmpty(d.property)) break;
+                        var was = new MaterialPropertyBlock();
+                        r.GetPropertyBlock(was);
+                        Keep(go.GetInstanceID() + "|mpb", () => { if (r != null) r.SetPropertyBlock(was.isEmpty ? null : was); });
+                        var mpb = new MaterialPropertyBlock();
+                        r.GetPropertyBlock(mpb);
+                        if (d.kind == MSDriveKind.MaterialFloat) mpb.SetFloat(d.property, v.x);
+                        else mpb.SetColor(d.property, new Color(v.x, v.y, v.z, v.w));
+                        r.SetPropertyBlock(mpb);
+                        break;
+                    }
+                    case MSDriveKind.LocalPosition:
+                    {
+                        Vector3 was = t.localPosition;
+                        Keep(key, () => { if (t != null) t.localPosition = was; });
+                        t.localPosition = v;
+                        break;
+                    }
+                    case MSDriveKind.LocalRotation:
+                    {
+                        Quaternion was = t.localRotation;
+                        Keep(key, () => { if (t != null) t.localRotation = was; });
+                        t.localEulerAngles = v;
+                        break;
+                    }
+                    case MSDriveKind.LocalScale:
+                    {
+                        Vector3 was = t.localScale;
+                        Keep(key, () => { if (t != null) t.localScale = was; });
+                        t.localScale = v;
+                        break;
+                    }
+                }
+            }
+            SceneView.RepaintAll();
+        }
 
         /// <summary>Is this toggle on in the preview (its Default flag).</summary>
         public static bool IsOn(ModularAvatarMenuItem item)
@@ -119,6 +201,11 @@ namespace lilMCR.MenuStudio
 
         public static void StopSampling()
         {
+            if (s_restore.Count > 0)
+            {
+                foreach (var undo in s_restore.Values) { try { undo(); } catch (Exception) { } }
+                s_restore.Clear();
+            }
             if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
             if (s_clip != null) UnityEngine.Object.DestroyImmediate(s_clip);
             s_clip = null;
@@ -135,7 +222,7 @@ namespace lilMCR.MenuStudio
                 kv.Key.isDefault = kv.Value;
                 EditorUtility.SetDirty(kv.Key);
             }
-            bool had = s_saved.Count > 0 || AnimationMode.InAnimationMode();
+            bool had = s_saved.Count > 0 || s_restore.Count > 0 || AnimationMode.InAnimationMode();
             s_saved.Clear();
             StopSampling();
             if (had && Ended != null) Ended();

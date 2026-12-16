@@ -1119,7 +1119,7 @@ namespace lilMCR.MenuStudio
             if (item == null) return;
             Rebuild();
             foreach (var s in page.slots) if (s.item == item) { selected = s; renameFor = s; renameBuffer = item.name; focusRename = kind != MSNewKind.Spacer; }
-            GUIUtility.ExitGUI();
+            Repaint();   // runs from the + Add menu, outside a GUI pass, so no ExitGUI here
         }
 
         // ---------------------------------------------------------------------------------------------------------------
@@ -1249,13 +1249,13 @@ namespace lilMCR.MenuStudio
             // Menu Studio's own controls
             var radial = item.GetComponent<MacaronMenuRadial>();
             if (radial != null)
-                MSComponentGUI.Radial(radial, ref radialT, t => { MSPreview.Sample(avatar.gameObject, MSAnim.RadialClip(radial.drives, avatar.transform, "preview"), t); });
+                MSComponentGUI.Radial(radial, ref radialT, t => MSPreview.ApplyDrives(radial.drives, d => MSAnim.Evaluate(d, t)));
             var puppet = item.GetComponent<MacaronMenuPuppet>();
             if (puppet != null)
-                MSComponentGUI.Puppet(puppet, ref puppetXY, xy => { MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(puppet.drives, avatar.transform, d => MSAnim.EvaluatePuppet(d, xy), "preview"), 0); });
+                MSComponentGUI.Puppet(puppet, ref puppetXY, xy => MSPreview.ApplyDrives(puppet.drives, d => MSAnim.EvaluatePuppet(d, xy)));
             var cycle = item.GetComponent<MacaronMenuCycle>();
             if (cycle != null)
-                MSComponentGUI.Cycle(cycle, ref cycleState, k => { MSPreview.Sample(avatar.gameObject, MSAnim.PoseClip(cycle.drives, avatar.transform, d => MSAnim.KeyOr(d, k), "preview"), 0); });
+                MSComponentGUI.Cycle(cycle, ref cycleState, k => MSPreview.ApplyDrives(cycle.drives, d => MSAnim.KeyOr(d, k)));
             var snap = item.GetComponent<MacaronMenuSnapshot>();
             if (snap != null) MSComponentGUI.Snapshot(snap, avatar.gameObject);
 
