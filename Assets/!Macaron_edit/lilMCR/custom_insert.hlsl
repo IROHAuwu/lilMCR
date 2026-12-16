@@ -1100,6 +1100,8 @@ float MCR_GTAOReachMeters()
 // fraction of the eye height (clamped in pixels) with a soft knee, so the world-space reach is unchanged at normal
 // distances and only shrinks smoothly once the camera gets very close.
 #define MCR_OCC_REACH_CAP_FRAC 0.08
+// Adaptive: below this view depth (m) GTAO marches 3/4 of its steps.
+#define MCR_OCC_NEAR_DROP_DEPTH 0.25
 #define MCR_OCC_REACH_CAP_MIN_PX 64.0
 #define MCR_OCC_REACH_CAP_MAX_PX 160.0
 float MCR_OccCapReach(float reach, float viewDepth, MCRDepthInfo di)
@@ -1536,6 +1538,9 @@ void MCR_GTAOBudget(float viewDepth, float reachPx, int qualityDrop, out int sli
     {
         // A few pixels of Reach cannot hold more distinct steps than pixels.
         steps = min(steps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));
+        // Very close: 3/4 of the steps per side, slices kept (the grain comes from the slices; the per-pixel step
+        // jitter hides the longer steps).
+        if(viewDepth < MCR_OCC_NEAR_DROP_DEPTH) steps = max(2, (steps * 3 + 3) / 4);
     }
 }
 
@@ -1548,6 +1553,7 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
     if(MCR_OccAdaptive())
     {
         refSteps = min(refSteps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));
+        if(viewDepth < MCR_OCC_NEAR_DROP_DEPTH) refSteps = max(2, (refSteps * 3 + 3) / 4);   // not compensated
     }
     return MCR_VRStepComp(refSteps, steps);
 }
@@ -2013,6 +2019,10 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
     r.edge = r.thickness + r.maxDist * MCR_SHADOW_EDGE_FRAC;
     // With Adaptive Screen Quality on, do not march more than ~1 step per 2 px (minimum 4 steps) on short shadows.
     int minSteps = adaptive ? min(baseSteps, max(4, (int)ceil(lengthPx * 0.5))) : baseSteps;
+    // Near (Adaptive): a shadow that already spans ~100-200 px on screen keeps 1.25x the base steps instead of 2x.
+    // The per-pixel jitter hides the longer steps there, and close up the avatar fills the screen.
+    if(adaptive && !fastShadow)
+        maxSteps = (int)round(lerp((float)maxSteps, (float)baseSteps * 1.25, smoothstep(96.0, 192.0, lengthPx)));
     int stepCount = (int)clamp(ceil(lengthPx / 4.0), (float)minSteps, (float)maxSteps);
     // Several rays: each takes half the steps, offset so the rays together cover the full step density.
     if(rayCount > 1) stepCount = max(4, (stepCount + 1) / 2);
