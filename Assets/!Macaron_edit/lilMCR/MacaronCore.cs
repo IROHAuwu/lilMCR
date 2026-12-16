@@ -575,6 +575,57 @@ namespace liltoon_MCR
         // Occlusion blue noise (Textures/MCR_BlueNoise.png). Assigned with the keyword sync, so the Inspector, the project
         // scan and the upload hook all set it; the material flag lets the shader fall back to its hash noise without it.
         public const string BlueNoiseGuid = "51dae7e32e88437c9dd1a80f306b3702";
+        private const string BlueNoiseFileName = "MCR_BlueNoise.png";
+        private static string blueNoisePathCache;
+
+        // GUID first. If the .meta was lost when the folder was copied (new GUID), look the file up by name, preferring a
+        // copy inside a lilMCR folder, and restore the import settings the shader needs: a regenerated .meta imports it as
+        // compressed sRGB with mips, which would bend the noise values. Cached so the project scan does not search per material.
+        private static Texture2D FindBlueNoise()
+        {
+            string path = AssetDatabase.GUIDToAssetPath(BlueNoiseGuid);
+            if(string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                path = blueNoisePathCache;
+                if(string.IsNullOrEmpty(path) || !File.Exists(path))
+                {
+                    path = null;
+                    foreach(string guid in AssetDatabase.FindAssets("MCR_BlueNoise t:Texture2D"))
+                    {
+                        string p = AssetDatabase.GUIDToAssetPath(guid);
+                        if(Path.GetFileName(p) != BlueNoiseFileName) continue;
+                        if(path == null || (p.IndexOf("lilMCR", StringComparison.OrdinalIgnoreCase) >= 0 && path.IndexOf("lilMCR", StringComparison.OrdinalIgnoreCase) < 0)) path = p;
+                    }
+                    if(path == null) return null;
+                    blueNoisePathCache = path;
+                }
+                FixBlueNoiseImport(path);
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        private static void FixBlueNoiseImport(string path)
+        {
+            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+            if(ti == null) return;
+            bool ok = !ti.sRGBTexture && !ti.mipmapEnabled && ti.filterMode == FilterMode.Point
+                && ti.textureCompression == TextureImporterCompression.Uncompressed && ti.npotScale == TextureImporterNPOTScale.None
+                && ti.wrapMode == TextureWrapMode.Repeat && ti.textureType == TextureImporterType.Default;
+            var sa = ti.GetPlatformTextureSettings("Standalone");
+            if(sa.overridden && sa.format != TextureImporterFormat.Automatic) ok = false;
+            if(ok) return;
+            ti.textureType = TextureImporterType.Default;
+            ti.sRGBTexture = false;
+            ti.mipmapEnabled = false;
+            ti.filterMode = FilterMode.Point;
+            ti.wrapMode = TextureWrapMode.Repeat;
+            ti.npotScale = TextureImporterNPOTScale.None;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.alphaSource = TextureImporterAlphaSource.None;
+            if(sa.overridden) { sa.overridden = false; ti.SetPlatformTextureSettings(sa); }
+            ti.SaveAndReimport();
+        }
+
         private static bool SyncBlueNoise(Material m)
         {
             if(!m.HasProperty("_MCR_BlueNoise") || !m.HasProperty("_MCR_BlueNoiseReady")) return false;
@@ -582,8 +633,7 @@ namespace liltoon_MCR
             Texture current = m.GetTexture("_MCR_BlueNoise");
             if(current == null)
             {
-                string path = AssetDatabase.GUIDToAssetPath(BlueNoiseGuid);
-                current = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                current = FindBlueNoise();
                 if(current != null) { m.SetTexture("_MCR_BlueNoise", current); changed = true; }
             }
             float ready = current != null ? 1f : 0f;
