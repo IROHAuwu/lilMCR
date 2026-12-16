@@ -1951,7 +1951,7 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
 // Shadow from Occlusion (lightOn, ray from MCR_LightRaySetup): the slice nearest to the light is turned onto it, and its
 // light-side walk tests each sample with the contact shadow's own MCR_ShadowBlock (all self-shadow tests). lightValid =
 // false when the slice cannot answer (light toward / away from the camera or below the surface, Softness > 0, a shadow
-// longer than half of Reach, slice skipped): the caller then marches the contact shadow as usual.
+// longer than Reach, slice skipped): the caller then marches the contact shadow as usual.
 float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop, out float3 bentVS, out float visibleFrac,
     bool lightOn, MCRShadowRay lightRay, float lightLen, out float lightShadow, out bool lightValid)
 {
@@ -1990,7 +1990,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     float lightPhi = 0.0;
     float3 lightVS = lightRay.dirVS;
     [branch]
-    if(lightOn && _MCR_ShadowSoftness <= 0.0 && lightLen <= reach * 0.5 && abs(viewDir.z) > 0.05 && dot(lightVS, s.nView) > 0.05)
+    if(lightOn && _MCR_ShadowSoftness <= 0.0 && lightLen <= reach && abs(viewDir.z) > 0.05 && dot(lightVS, s.nView) > 0.05)
     {
         float3 lPerp = lightVS - dot(lightVS, viewDir) * viewDir;
         float2 lDir = (lPerp - viewDir * (lPerp.z / viewDir.z)).xy;
@@ -3493,6 +3493,11 @@ void Macaron_Apply(inout lilFragData fd)
         float lobeB = MCR_SPEC_OCC_LOBE;
         float specD = acos(clamp(dot(reflR, occBent), -1.0, 1.0));
         float specVisible = saturate((coneA + lobeB - specD) / (2.0 * lobeB));
+        // Relative to a fully open surface (cone = hemisphere around the normal): at grazing view angles the lobe leaves
+        // even an open hemisphere, which is not occlusion and must not darken open skin or cloth.
+        float specD0 = acos(clamp(dot(reflR, s.nView), -1.0, 1.0));
+        float specVisibleOpen = saturate((MCR_HALF_PI + lobeB - specD0) / (2.0 * lobeB));
+        specVisible = specVisibleOpen > 1e-3 ? saturate(specVisible / specVisibleOpen) : 1.0;
         reflectionAmount = saturate(_MCR_OccReflection) * (1.0 - specVisible) * saturate(_MCR_OccAmount) * saturate(weight);
     }
     if(mcrSpecState == 1) mcrSpecEnd = baseCol;
