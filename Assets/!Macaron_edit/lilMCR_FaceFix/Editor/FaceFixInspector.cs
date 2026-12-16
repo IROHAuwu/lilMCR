@@ -9,9 +9,11 @@ namespace lilMCR.FaceFix
     [CustomEditor(typeof(MacaronFaceFix))]
     internal sealed class FaceFixInspector : Editor
     {
-        bool showModifiers = true;
-        bool showTargets = true;
+        bool showModifiers;
+        bool showTargets;
         bool showPermanentBake;
+        bool showAdvanced;
+        bool showPreview;
         string searchQuery = "";
         Vector2 modScroll;
         Vector2 tgtScroll;
@@ -87,7 +89,8 @@ namespace lilMCR.FaceFix
             return FaceFixAnalyzer.Analyze(avatarRoot, c, c.faceRenderer, m);
         }
 
-        // Same look as the other lilMCR components (Eye AO Guard): banner, numbered steps, boxed blocks.
+        // Same look as the other lilMCR components (Eye AO Guard). Kept short: pick the face and it previews. Only the
+        // required step is numbered and only problems that need the user show up front; optional parts are folded.
         public override void OnInspectorGUI()
         {
             var c = (MacaronFaceFix)target;
@@ -132,6 +135,11 @@ namespace lilMCR.FaceFix
                     }
                 }
 
+                if (c.faceRenderer != null && c.faceRenderer.sharedMesh != null)
+                {
+                    FaceFixAnalysis warnA = GetAnalysis(c);
+                    DrawProblems(c, warnA);
+                }
             }
             serializedObject.ApplyModifiedProperties();
             if (c.faceRenderer == null || c.faceRenderer.sharedMesh == null)
@@ -143,131 +151,126 @@ namespace lilMCR.FaceFix
 
             FaceFixAnalysis a = GetAnalysis(c);
 
-            // 2. What to fix
-            MacaronGUI.Step(2, FaceFixText.T("修正方式"));
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
-                serializedObject.Update();
-                var modeProp = serializedObject.FindProperty("applyMode");
-                modeProp.enumValueIndex = EditorGUILayout.Popup(
-                    new GUIContent(FaceFixText.T("運作模式")),
-                    modeProp.enumValueIndex,
-                    new[]
-                    {
-                        new GUIContent(FaceFixText.T("非破壞 (NDMF 建置時抵銷)")),
-                        new GUIContent(FaceFixText.T("燒入基準 (NDMF 建置時將改編寫入基礎網格)"))
-                    });
-
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("fixEyes"), new GUIContent(FaceFixText.T("修正眨眼／閉眼表情")));
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("fixMouth"), new GUIContent(FaceFixText.T("同時修正口型／Viseme")));
-
-                serializedObject.ApplyModifiedProperties();
-                DrawBlinkAnchorPopup(c, a);
-                if (a.hasBlinkAnchorWarning)
-                {
-                    EditorGUILayout.HelpBox(
-                        FaceFixText.F("場景上的基準眨眼鍵「{0}」目前權重為 {1:0.#}%（非 0）。系統已將其排除於改編鍵之外；請確認是否為誤留預覽值。",
-                            a.blinkAnchorName, a.blinkAnchorSceneWeight),
-                        MessageType.Warning);
-                }
-
-                if (a.anyBakeConflict && c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive && !a.cache.hasTriturboFt)
-                {
-                    EditorGUILayout.HelpBox(
-                        FaceFixText.F("偵測到 {0} 個改編鍵會被動畫歸零，或數值超出 0–100。建議切換為「燒入基準」，否則表情動畫會蓋掉您的臉部改編。", a.conflictModifierCount),
-                        MessageType.Warning);
-                    if (GUILayout.Button(FaceFixText.T("改用燒入基準"), GUILayout.Height(22)))
-                    {
-                        Undo.RecordObject(c, "lilMCR Face Fix Mode");
-                        c.applyMode = MacaronFaceFix.ApplyMode.BakeBase;
-                        EditorUtility.SetDirty(c);
-                    }
-                }
-
-            }
-            GUILayout.Space(8f);
-
-            // 3. Detected shape keys
-            MacaronGUI.Step(3, FaceFixText.T("偵測結果"));
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
-                EditorGUILayout.HelpBox(
-                    FaceFixText.F("偵測到：{0} 個改編鍵、{1} 個待修目標（自動排除 {2} 個眼球／高光頂點）。",
-                        a.selectedModifierCount, a.selectedTargetCount, a.eyeballVertexCount),
-                    MessageType.Info);
-                if (a.selectedTargetCount == 0 && a.selectedModifierCount > 0 && !c.includeLowConfidenceTargets)
-                    EditorGUILayout.HelpBox(FaceFixText.T("有改編鍵但沒有找到修復目標。若眨眼鍵本身只閉一半，請在「幾何與防呆設定」開啟「包含低信心度目標」，或在修復目標清單手動指定。"), MessageType.Warning);
-
-                DrawFtCompatibilityUI(c, a);
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    searchQuery = EditorGUILayout.TextField(FaceFixText.T("搜尋 Shape Key"), searchQuery);
-                    if (GUILayout.Button(FaceFixText.T("重新掃描"), GUILayout.Width(86)))
-                    {
-                        FaceFixAnalyzer.InvalidateCache();
-                        GUIUtility.ExitGUI();
-                    }
-                    bool hasOverrides = c.forcedModifiers.Count > 0 || c.excludedModifiers.Count > 0
-                        || c.forcedTargets.Count > 0 || c.excludedTargets.Count > 0;
-                    using (new EditorGUI.DisabledScope(!hasOverrides))
-                    {
-                        if (GUILayout.Button(FaceFixText.T("重設手動調整"), GUILayout.Width(108)))
-                        {
-                            Undo.RecordObject(c, "lilMCR Face Fix Reset Overrides");
-                            c.forcedModifiers.Clear();
-                            c.excludedModifiers.Clear();
-                            c.forcedTargets.Clear();
-                            c.excludedTargets.Clear();
-                            EditorUtility.SetDirty(c);
-                        }
-                    }
-                }
-
-                showModifiers = EditorGUILayout.Foldout(showModifiers, FaceFixText.F("改編鍵清單 ({0} 已選)", a.selectedModifierCount), true);
-                if (showModifiers) DrawModifiersList(c, a);
-
-                showTargets = EditorGUILayout.Foldout(showTargets, FaceFixText.F("修復目標清單 ({0} 已選)", a.selectedTargetCount), true);
-                if (showTargets) DrawTargetsList(c, a);
-
-            }
-            GUILayout.Space(8f);
-
-            // 4. Geometry and safety
-            MacaronGUI.Step(4, FaceFixText.T("幾何與防呆設定"));
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
-                serializedObject.Update();
-                EditorGUILayout.IntSlider(serializedObject.FindProperty("maskSmoothRings"), 0, 4, new GUIContent(FaceFixText.T("軟遮罩柔邊圈數")));
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("eyeballPenetrationGuard"), new GUIContent(FaceFixText.T("眼球球面防穿模")));
-                using (new EditorGUI.DisabledScope(!c.eyeballPenetrationGuard))
-                    EditorGUILayout.Slider(serializedObject.FindProperty("eyeballMargin"), 0f, 0.004f, new GUIContent(FaceFixText.T("眼球安全間距 (m)")));
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("includeLowConfidenceTargets"), new GUIContent(FaceFixText.T("包含低信心度目標（半睜眼／特殊表情）")));
-                if (a.cache.hasTriturboFt)
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("excludeTriturboManagedShapes"), new GUIContent(FaceFixText.T("自動避開 Triturbo FTF 已管理的改編鍵（防雙重抵銷）")));
-                serializedObject.ApplyModifiedProperties();
-            }
-            GUILayout.Space(8f);
-
-            int step = 5;
 #if LILMCR_NDMF
-            // 5. Preview
-            MacaronGUI.Step(step++, FaceFixText.T("預覽"));
-            DrawPreviewTester(c, a);
-            GUILayout.Space(8f);
+            // The Scene preview is on by default; this only holds its switch and the test pose.
+            showPreview = MacaronGUI.InsetFoldout(showPreview, FaceFixText.T("預覽測試"));
+            if (showPreview) DrawPreviewTester(c, a);
 #endif
 
-            // 6. Permanent bake (optional)
-            MacaronGUI.Step(step, FaceFixText.T("永久燒入（選用／無 NDMF 環境）"));
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            showAdvanced = MacaronGUI.InsetFoldout(showAdvanced, FaceFixText.T("進階設定"));
+            if (showAdvanced)
             {
-                showPermanentBake = EditorGUILayout.Foldout(showPermanentBake, FaceFixText.T("展開"), true);
-                if (showPermanentBake) DrawPermanentBakeUI(c, a);
-            }
-            GUILayout.Space(4f);
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField(FaceFixText.T("修正方式"), EditorStyles.boldLabel);
+                    serializedObject.Update();
+                    var modeProp = serializedObject.FindProperty("applyMode");
+                    modeProp.enumValueIndex = EditorGUILayout.Popup(
+                        new GUIContent(FaceFixText.T("運作模式")),
+                        modeProp.enumValueIndex,
+                        new[]
+                        {
+                            new GUIContent(FaceFixText.T("非破壞 (NDMF 建置時抵銷)")),
+                            new GUIContent(FaceFixText.T("燒入基準 (NDMF 建置時將改編寫入基礎網格)"))
+                        });
 
-            EditorGUILayout.HelpBox(
-                FaceFixText.T("與 Eye AO Guard／Sheer Hair 相容：本工具會在建置前段優先完成 BlendShape 修復，後續防眼白 AO 與瀏海透視可無縫承接。"),
-                MessageType.None);
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("fixEyes"), new GUIContent(FaceFixText.T("修正眨眼／閉眼表情")));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("fixMouth"), new GUIContent(FaceFixText.T("同時修正口型／Viseme")));
+
+                    serializedObject.ApplyModifiedProperties();
+                    DrawBlinkAnchorPopup(c, a);
+
+                    GUILayout.Space(6f);
+                    EditorGUILayout.LabelField(FaceFixText.T("偵測結果"), EditorStyles.boldLabel);
+                    EditorGUILayout.HelpBox(
+                        FaceFixText.F("偵測到：{0} 個改編鍵、{1} 個待修目標（自動排除 {2} 個眼球／高光頂點）。",
+                            a.selectedModifierCount, a.selectedTargetCount, a.eyeballVertexCount),
+                        MessageType.Info);
+                    DrawFtCompatibilityUI(c, a, true, false);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        searchQuery = EditorGUILayout.TextField(FaceFixText.T("搜尋 Shape Key"), searchQuery);
+                        if (GUILayout.Button(FaceFixText.T("重新掃描"), GUILayout.Width(86)))
+                        {
+                            FaceFixAnalyzer.InvalidateCache();
+                            GUIUtility.ExitGUI();
+                        }
+                        bool hasOverrides = c.forcedModifiers.Count > 0 || c.excludedModifiers.Count > 0
+                            || c.forcedTargets.Count > 0 || c.excludedTargets.Count > 0;
+                        using (new EditorGUI.DisabledScope(!hasOverrides))
+                        {
+                            if (GUILayout.Button(FaceFixText.T("重設手動調整"), GUILayout.Width(108)))
+                            {
+                                Undo.RecordObject(c, "lilMCR Face Fix Reset Overrides");
+                                c.forcedModifiers.Clear();
+                                c.excludedModifiers.Clear();
+                                c.forcedTargets.Clear();
+                                c.excludedTargets.Clear();
+                                EditorUtility.SetDirty(c);
+                            }
+                        }
+                    }
+
+                    showModifiers = EditorGUILayout.Foldout(showModifiers, FaceFixText.F("改編鍵清單 ({0} 已選)", a.selectedModifierCount), true);
+                    if (showModifiers) DrawModifiersList(c, a);
+
+                    showTargets = EditorGUILayout.Foldout(showTargets, FaceFixText.F("修復目標清單 ({0} 已選)", a.selectedTargetCount), true);
+                    if (showTargets) DrawTargetsList(c, a);
+
+
+                    GUILayout.Space(6f);
+                    EditorGUILayout.LabelField(FaceFixText.T("幾何與防呆設定"), EditorStyles.boldLabel);
+                    serializedObject.Update();
+                    EditorGUILayout.IntSlider(serializedObject.FindProperty("maskSmoothRings"), 0, 4, new GUIContent(FaceFixText.T("軟遮罩柔邊圈數")));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("eyeballPenetrationGuard"), new GUIContent(FaceFixText.T("眼球球面防穿模")));
+                    using (new EditorGUI.DisabledScope(!c.eyeballPenetrationGuard))
+                        EditorGUILayout.Slider(serializedObject.FindProperty("eyeballMargin"), 0f, 0.004f, new GUIContent(FaceFixText.T("眼球安全間距 (m)")));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("includeLowConfidenceTargets"), new GUIContent(FaceFixText.T("包含低信心度目標（半睜眼／特殊表情）")));
+                    if (a.cache.hasTriturboFt)
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("excludeTriturboManagedShapes"), new GUIContent(FaceFixText.T("自動避開 Triturbo FTF 已管理的改編鍵（防雙重抵銷）")));
+                    serializedObject.ApplyModifiedProperties();
+
+                    EditorGUILayout.HelpBox(
+                        FaceFixText.T("與 Eye AO Guard／Sheer Hair 相容：本工具會在建置前段優先完成 BlendShape 修復，後續防眼白 AO 與瀏海透視可無縫承接。"),
+                        MessageType.None);
+                }
+            }
+
+            showPermanentBake = MacaronGUI.InsetFoldout(showPermanentBake, FaceFixText.T("永久燒入（選用／無 NDMF 環境）"));
+            if (showPermanentBake)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                    DrawPermanentBakeUI(c, a);
+            }
+        }
+
+        // Only what the user has to act on: wrong anchor weight, modifiers animation would reset, nothing to repair.
+        void DrawProblems(MacaronFaceFix c, FaceFixAnalysis a)
+        {
+            if (a.hasBlinkAnchorWarning)
+            {
+                EditorGUILayout.HelpBox(
+                    FaceFixText.F("場景上的基準眨眼鍵「{0}」目前權重為 {1:0.#}%（非 0）。系統已將其排除於改編鍵之外；請確認是否為誤留預覽值。",
+                        a.blinkAnchorName, a.blinkAnchorSceneWeight),
+                    MessageType.Warning);
+            }
+
+            if (a.anyBakeConflict && c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive && !a.cache.hasTriturboFt)
+            {
+                EditorGUILayout.HelpBox(
+                    FaceFixText.F("偵測到 {0} 個改編鍵會被動畫歸零，或數值超出 0–100。建議切換為「燒入基準」，否則表情動畫會蓋掉您的臉部改編。", a.conflictModifierCount),
+                    MessageType.Warning);
+                if (GUILayout.Button(FaceFixText.T("改用燒入基準"), GUILayout.Height(22)))
+                {
+                    Undo.RecordObject(c, "lilMCR Face Fix Mode");
+                    c.applyMode = MacaronFaceFix.ApplyMode.BakeBase;
+                    EditorUtility.SetDirty(c);
+                }
+            }
+            if (a.selectedTargetCount == 0 && a.selectedModifierCount > 0 && !c.includeLowConfidenceTargets)
+                EditorGUILayout.HelpBox(FaceFixText.T("有改編鍵但沒有找到修復目標。若眨眼鍵本身只閉一半，請在「進階設定」開啟「包含低信心度目標」，或在修復目標清單手動指定。"), MessageType.Warning);
+
+            DrawFtCompatibilityUI(c, a, false, true);
         }
 
         void DrawBlinkAnchorPopup(MacaronFaceFix c, FaceFixAnalysis a)
@@ -444,9 +447,9 @@ namespace lilMCR.FaceFix
             return ft + (t.targetForced ? FaceFixText.T("覆寫") : FaceFixText.T("自動"));
         }
 
-        void DrawFtCompatibilityUI(MacaronFaceFix c, FaceFixAnalysis a)
+        void DrawFtCompatibilityUI(MacaronFaceFix c, FaceFixAnalysis a, bool info, bool warnings)
         {
-            if (a.cache.HasAnyFtSystem || a.cache.hasVrcStandardShapes || a.cache.hasMmdStandardShapes)
+            if (info && (a.cache.HasAnyFtSystem || a.cache.hasVrcStandardShapes || a.cache.hasMmdStandardShapes))
             {
                 var systems = new List<string>(7);
                 bool hasFt = a.cache.HasAnyFtSystem;
@@ -475,7 +478,7 @@ namespace lilMCR.FaceFix
                         MessageType.Info);
                 }
             }
-            if (a.mmdConflictModifierCount > 0 && c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive && !a.cache.hasTriturboFt)
+            if (warnings && a.mmdConflictModifierCount > 0 && c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive && !a.cache.hasTriturboFt)
             {
                 EditorGUILayout.HelpBox(
                     FaceFixText.F("偵測到 {0} 個改編鍵使用 MMD 共通名稱（如 じと目／笑い／困る／あ 等）：進入 MMD 世界跳舞時可能會被世界動畫歸零。若常去 MMD 世界，建議改用「燒入基準」模式。",
@@ -490,13 +493,13 @@ namespace lilMCR.FaceFix
             }
             if (a.cache.hasTriturboFt)
             {
-                if (a.triturboSkippedModifierCount > 0)
+                if (info && a.triturboSkippedModifierCount > 0)
                 {
                     EditorGUILayout.HelpBox(
                         FaceFixText.F("偵測到 Triturbo FTF，已自動略過 {0} 個交由其處理的改編鍵。", a.triturboSkippedModifierCount),
                         MessageType.Info);
                 }
-                if (a.hasTriturboBakeConflict)
+                if (warnings && a.hasTriturboBakeConflict)
                 {
                     EditorGUILayout.HelpBox(
                         FaceFixText.T("偵測到 Triturbo FTF：建議維持「非破壞」模式（Triturbo FTF 在 Generating 階段讀取場景權重，若使用「燒入基準」會比它更晚執行）。"),
