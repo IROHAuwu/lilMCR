@@ -24,7 +24,7 @@
         [ToggleUI] _MCR_OccScreenLOD ("Adaptive Screen Quality", Float) = 1
         _MCR_OccAmount ("Occlusion Amount", Range(0, 4)) = 1
         _MCR_OccContrast ("Occlusion Contrast", Range(-1, 1)) = 0
-        _MCR_OccNoise ("Occlusion Noise", Range(0, 1)) = 0.5
+        _MCR_OccNoise ("Occlusion Noise", Range(0, 1)) = 1
         [HideInInspector][NoScaleOffset] _MCR_BlueNoise ("Occlusion Blue Noise (set by lilMCR)", 2D) = "black" {}
         [HideInInspector] _MCR_BlueNoiseReady ("Occlusion Blue Noise Ready", Float) = 0
         _MCR_OccTintNear ("Occlusion Tint (near)", Color) = (0.37,0.37,0.37,1)

@@ -1312,6 +1312,8 @@ bool MCR_ShadowAdaptive()
 // Near-camera length cap (Adaptive): like the occlusion reach, a long shadow seen up close spans hundreds of pixels,
 // each step reads a distant depth texel and the step count doubles. The on-screen length is limited with the same
 // soft knee; the cap is wider than the occlusion's because the shadow length is easy to see.
+// Shadow from Occlusion needs at least this many pixels of shadow on screen; shorter, the plain contact shadow runs.
+#define MCR_SHADOW_FROM_OCC_MIN_PX 10.0
 #define MCR_SHADOW_LENGTH_CAP_FRAC 0.2
 #define MCR_SHADOW_LENGTH_CAP_MIN_PX 128.0
 #define MCR_SHADOW_LENGTH_CAP_MAX_PX 320.0
@@ -1609,7 +1611,10 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
     float lightNdl = dot(lightVS, s.nView);
     // Softness > 0 needs the cone of rays (one ray cannot draw it) and a shadow longer than half of Reach would get only
     // the sparse outer steps (the steps are denser near the surface): both keep the plain contact shadow.
+    // Far away the one light ray spans only a few pixels and its sparse steps turn to grain: the plain contact shadow
+    // (dense steps along the same light) draws it there.
     bool lightRayOk = lightOn && _MCR_ShadowSoftness <= 0.0 && shadowLen <= reach * 0.5 && total > 0
+        && shadowLen * di.focalPx / max(s.viewDepth, 0.05) >= MCR_SHADOW_FROM_OCC_MIN_PX
         && lightNdl > 0.05 && lightNdl >= sqrt(max(1.0 - sinMax * sinMax, 0.0));
     float lightHit = 0.0;
     [loop]
@@ -1990,7 +1995,8 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     float lightPhi = 0.0;
     float3 lightVS = lightRay.dirVS;
     [branch]
-    if(lightOn && _MCR_ShadowSoftness <= 0.0 && lightLen <= reach && abs(viewDir.z) > 0.05 && dot(lightVS, s.nView) > 0.05)
+    if(lightOn && _MCR_ShadowSoftness <= 0.0 && lightLen <= reach && lightLen * di.focalPx / max(s.viewDepth, 0.05) >= MCR_SHADOW_FROM_OCC_MIN_PX
+        && abs(viewDir.z) > 0.05 && dot(lightVS, s.nView) > 0.05)
     {
         float3 lPerp = lightVS - dot(lightVS, viewDir) * viewDir;
         float2 lDir = (lPerp - viewDir * (lPerp.z / viewDir.z)).xy;
@@ -3434,7 +3440,11 @@ void Macaron_Apply(inout lilFragData fd)
         float blockedLen = length(blocked);
         if(blockedLen > 1e-3)
         {
-            float toward = saturate(dot(blocked / blockedLen, MCR_ShadowLightDirView()));
+            // The light lilToon shades with (fd.L: the Light Adjuster's fixed direction is already blended in), so the
+            // tint follows the same light as the shading and the lilMCR light menu.
+            float3 tintLightVS = mul((float3x3)LIL_MATRIX_V, fd.L);
+            tintLightVS *= rsqrt(max(dot(tintLightVS, tintLightVS), MCR_EPS));
+            float toward = saturate(dot(blocked / blockedLen, tintLightVS));
             tint.rgb = lerp(tint.rgb, shadowTint, lightTintAmt * toward * saturate(blockedLen * 4.0));
         }
     }

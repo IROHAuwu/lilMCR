@@ -1042,7 +1042,7 @@ namespace liltoon_MCR
             new KeyValuePair<string, Vector4>("_MCR_OccScreenLOD", new Vector4(1f, 0, 0, 0)),
             new KeyValuePair<string, Vector4>("_MCR_OccAmount", new Vector4(1f, 0, 0, 0)),
             new KeyValuePair<string, Vector4>("_MCR_OccContrast", new Vector4(0f, 0, 0, 0)),
-            new KeyValuePair<string, Vector4>("_MCR_OccNoise", new Vector4(0.5f, 0, 0, 0)),
+            new KeyValuePair<string, Vector4>("_MCR_OccNoise", new Vector4(1f, 0, 0, 0)),
             new KeyValuePair<string, Vector4>("_MCR_OccTintNear", new Vector4(99f / 255f, 99f / 255f, 99f / 255f, 1f)),   // #636363
             new KeyValuePair<string, Vector4>("_MCR_OccAlbedoTint", new Vector4(1f, 0, 0, 0)),
             new KeyValuePair<string, Vector4>("_MCR_OccReflection", new Vector4(1f, 0, 0, 0)),
@@ -1059,7 +1059,7 @@ namespace liltoon_MCR
         {
             new KeyValuePair<string, Vector4>("_MCR_OccQuality", new Vector4(1f, 0, 0, 0)),
             new KeyValuePair<string, Vector4>("_MCR_OccAmount", new Vector4(0.8f, 0, 0, 0)),
-            new KeyValuePair<string, Vector4>("_MCR_OccNoise", new Vector4(0.2f, 0, 0, 0)),
+            new KeyValuePair<string, Vector4>("_MCR_OccNoise", new Vector4(1f, 0, 0, 0)),
         };
 
         private static string OccStoreTagName(int method) { return OccStoreTag + method; }
