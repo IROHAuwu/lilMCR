@@ -350,6 +350,7 @@ namespace lilMCR.MenuStudio
             {
                 case MSNewKind.SubMenu:
                     item.Control.type = VRCExpressionsMenu.Control.ControlType.SubMenu;
+                    item.Control.icon = MSIcons.ByKey("Folder");   // a new folder looks like one
                     break;
                 case MSNewKind.Toggle:
                     item.Control.type = VRCExpressionsMenu.Control.ControlType.Toggle;   // empty parameter: MA picks one

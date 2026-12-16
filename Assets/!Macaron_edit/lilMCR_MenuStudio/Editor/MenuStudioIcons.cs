@@ -66,6 +66,13 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        /// <summary>A library icon by its key (e.g. "Folder" for MS_Icon_Folder).</summary>
+        public static Texture2D ByKey(string key)
+        {
+            foreach (var t in Library) if (t != null && t.name == Prefix + key) return t;
+            return null;
+        }
+
         static readonly Dictionary<string, Texture2D> s_ui = new Dictionary<string, Texture2D>();
 
         /// <summary>The wheel's own system icons (MS_UI_More, MS_UI_Back), drawn in VRChat's style.</summary>
