@@ -1129,7 +1129,7 @@ namespace lilMCR.MenuStudio
                     menu.AddItem(new GUIContent(MSText.T("圓盤（Radial）")), false, () => Create(MSNewKind.Radial, "Radial"));
                     menu.AddItem(new GUIContent(MSText.T("2D 搖桿")), false, () => Create(MSNewKind.Puppet, MSText.T("2D 搖桿")));
                     menu.AddItem(new GUIContent(MSText.T("循環鈕")), false, () => Create(MSNewKind.Cycle, MSText.T("循環切換")));
-                    menu.AddItem(new GUIContent(MSText.T("現在的樣子做開關")), false, () => Create(MSNewKind.Snapshot, MSText.T("預設外觀")));
+                    menu.AddItem(new GUIContent(MSText.T("快照")), false, () => Create(MSNewKind.Snapshot, MSText.T("快照")));
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent(MSText.T("留白格")), false, () => Create(MSNewKind.Spacer, " "));
                     menu.DropDown(addRect);
@@ -1222,6 +1222,7 @@ namespace lilMCR.MenuStudio
                 case VRCExpressionsMenu.Control.ControlType.FourAxisPuppet: t = MSText.T("四向搖桿"); break;
                 default: t = "?"; break;
             }
+            if (s.item != null && s.item.GetComponent<MacaronMenuSnapshot>() != null) t = MSText.T("快照");
             string p = !string.IsNullOrEmpty(s.parameter) ? s.parameter : (s.subParameters.Length > 0 ? string.Join(", ", s.subParameters) : MSText.T("自動"));
             return t + " · " + MSText.T("參數") + "：" + p;
         }

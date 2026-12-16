@@ -659,7 +659,7 @@ namespace lilMCR.MenuStudio
     {
         public override void OnInspectorGUI()
         {
-            MacaronGUI.Banner("lilMCR Menu Studio · Snapshot", MSText.T("現在的樣子做開關"));
+            MacaronGUI.Banner("lilMCR Menu Studio · Snapshot", MSText.T("快照"));
             ML.LanguagePopup();
             var s = (MacaronMenuSnapshot)target;
             var avatar = s.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
