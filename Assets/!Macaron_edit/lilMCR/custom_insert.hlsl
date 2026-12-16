@@ -1682,6 +1682,141 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     return horizonCos;
 }
 
+//------------------------------------------------------------------------------------------------------------------------------
+// GTAO Visibility Bitmask (option, _MCR_GTAOBitmask)
+//
+// Instead of one highest horizon per side, each slice keeps 32 angular sectors and marks the ones an occluder really
+// covers: from the angle of its front surface to the angle of the same depth texel pushed back by Thickness (after
+// Therrien et al. 2023, "Screen Space Indirect Lighting with Visibility Bitmask"). Light that passes behind a thin
+// occluder (a strand of hair, a finger, a cloth edge) is therefore kept instead of being shut off up to the floor,
+// so thin objects no longer leave a dark halo on what lies behind them. Same samples and depth reads as the horizon
+// search plus one view-ray multiply per sample; the distance falloff and Edge Gradient shrink a sector toward the
+// floor exactly as they lower the horizon there. Sectors are spaced by sin(angle - normal), i.e. cosine-weighted.
+#define MCR_GTAO_SECTORS 32
+
+uint MCR_SectorBits(float u0, float u1)
+{
+    float lo = saturate(min(u0, u1)) * MCR_GTAO_SECTORS;
+    float hi = saturate(max(u0, u1)) * MCR_GTAO_SECTORS;
+    uint a = (uint)clamp(floor(lo), 0.0, (float)MCR_GTAO_SECTORS);
+    uint b = (uint)clamp(ceil(hi), 0.0, (float)MCR_GTAO_SECTORS);
+    if(b <= a) return 0u;
+    uint maskHi = b >= 32u ? 0xFFFFFFFFu : ((1u << b) - 1u);
+    uint maskLo = a >= 32u ? 0xFFFFFFFFu : ((1u << a) - 1u);
+    return maskHi & ~maskLo;
+}
+
+// Population count without the SM5 intrinsic (lilToon builds SM3.5 on non-D3D11 targets).
+uint MCR_PopCount(uint v)
+{
+    v = v - ((v >> 1) & 0x55555555u);
+    v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+    v = (v + (v >> 4)) & 0x0F0F0F0Fu;
+    return (v * 0x01010101u) >> 24;
+}
+
+// Angle from the view direction (signed toward +orthoDir) -> sector coordinate 0..1 of the slice hemisphere.
+float MCR_SectorU(float angle, float n)
+{
+    return saturate(0.5 + 0.5 * sin(clamp(angle - n, -MCR_HALF_PI, MCR_HALF_PI)));
+}
+
+// One band of one side. Same sample positions, falloff and Edge Gradient as MCR_GTAOTraceBand.
+bool MCR_GTAOMaskBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float sideSign,
+    float n, float floorAngle, float reach, int count, bool wide, bool useOuterFade,
+    float wideReach, float jitter, float focus, float edgeSoft, float reachLenPx,
+    inout uint occMask, inout float bestW, inout float distOut)
+{
+    float thickness = max(_MCR_OccThickness, MCR_TINY);
+    float farDist = max(_MCR_GTAODepthReach * reach / max(_MCR_GTAOReach, MCR_TINY), reach);
+    float wideScale = reach / max(wideReach, reach);
+    float innerFadeScale = !useOuterFade && _MCR_GTAOWideAmount >= 1.0 ? wideScale : 1.0;
+    float invCount = rcp((float)max(count, 1));
+    float wideAmount = saturate(_MCR_GTAOWideAmount);
+    float wideRatio = wideReach / reach;
+    float invReachLen = rcp(max(reachLenPx, 0.5));
+    float maxInnerDistPx = max(1.0, invReachLen);
+    float invFarDist = rcp(farDist);
+    float invWideFarDist = rcp(max(wideReach, farDist));
+    float invFalloffSpan = rcp(max(1.0 - lerp(0.9, 0.2, focus), 0.05));
+    float invEdgeSoft = rcp(max(min(edgeSoft, 1.0), 0.001));
+    float edgeGradPow = MCR_GTAO_GRADIENT_POWER * edgeSoft;
+    [loop]
+    for(int i = 0; i < min(MCR_GTAO_MAX_STEPS, count); i++)
+    {
+        float t = saturate(((float)i + 0.5 + jitter) * invCount);
+        float distPx = wide ? lerp(1.0, wideRatio, pow(t, 1.35)) : t * t;
+        if(!wide) distPx = min(max(distPx, ((float)i + 1.0) * invReachLen), maxInnerDistPx);
+        float2 px = s.centerCS + stepPx * distPx;
+        if(!MCR_InsideEye(px, di)) return false;
+#if defined(LIL_HDRP)
+        px = MCR_DepthTexelCenter(px, di);
+        float sceneDepth = MCR_ReadDepth(px, di);
+#else
+        float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
+        px = MCR_DepthTexelToEyeCenter(texel, di);
+        float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
+#endif
+        float3 ray = MCR_ViewRay(px, di);
+        float3 v = ray * sceneDepth - origin;
+        float dist = length(v);
+        float rise = dot(v, s.nFacet);
+        float3 lift = s.nFacet * clamp(rise, 0.0, dist * MCR_GTAO_POLY_TOLERANCE * s.smoothing);
+        v -= lift;
+        // Back of the occluder: the same texel Thickness farther from the camera.
+        float3 vb = ray * (sceneDepth + thickness) - origin - lift;
+        float frontAngle = sideSign * acos(clamp(dot(v, viewDir) * rsqrt(max(dot(v, v), 1e-12)), -1.0, 1.0));
+        float backAngle = sideSign * acos(clamp(dot(vb, viewDir) * rsqrt(max(dot(vb, vb), 1e-12)), -1.0, 1.0));
+        float x = dist * (wide ? invWideFarDist : invFarDist);
+        float primaryFade = wide ? 0.0 : MCR_GTAOEdgeFade(distPx * innerFadeScale, invEdgeSoft, edgeGradPow);
+        float bandFade = primaryFade;
+        if(useOuterFade)
+        {
+            float wf = saturate(distPx * wideScale);
+            bandFade = max(bandFade, wideAmount * MCR_GTAOEdgeFade(wf, invEdgeSoft, edgeGradPow));
+        }
+        float w = saturate((1.0 - x) * invFalloffSpan) * bandFade;
+        [branch]
+        if(w > 0.0)
+        {
+            // Falloff: the covered sector shrinks toward the floor (where it covers nothing).
+            float a0 = lerp(floorAngle, frontAngle, w);
+            float a1 = lerp(floorAngle, backAngle, w);
+            occMask |= MCR_SectorBits(MCR_SectorU(a0, n), MCR_SectorU(a1, n));
+            if(w > bestW)
+            {
+                bestW = w;
+                distOut = wide ? 1.0 : 1.0 - w;
+            }
+        }
+    }
+    return true;
+}
+
+// Both bands of one side (as MCR_GTAOHorizon).
+void MCR_GTAOMaskSide(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float sideSign,
+    float n, float floorAngle, float reach, int steps, float wideSteps, float wideReach, float jitter, float focus,
+    float edgeSoft, inout uint occMask, out float distOut)
+{
+    distOut = 0.0;
+    float bestW = 0.0;
+    float reachLenPx = length(stepPx);
+    int inner = reachLenPx < 0.5 ? 0 : min(steps, (int)max(1.0, floor(reachLenPx)));
+    float wideAmount = saturate(_MCR_GTAOWideAmount);
+    bool inside;
+    [branch]
+    if(wideAmount > 0.0 && wideAmount < 1.0)
+        inside = MCR_GTAOMaskBand(s, di, origin, stepPx, viewDir, sideSign, n, floorAngle, reach, inner, false, true,
+            wideReach, jitter, focus, edgeSoft, reachLenPx, occMask, bestW, distOut);
+    else
+        inside = MCR_GTAOMaskBand(s, di, origin, stepPx, viewDir, sideSign, n, floorAngle, reach, inner, false, false,
+            wideReach, jitter, focus, edgeSoft, reachLenPx, occMask, bestW, distOut);
+    [branch]
+    if(inside && wideSteps > 0.0)
+        MCR_GTAOMaskBand(s, di, origin, stepPx, viewDir, sideSign, n, floorAngle, reach, (int)wideSteps, true, true,
+            wideReach, jitter, focus, edgeSoft, reachLenPx, occMask, bestW, distOut);
+}
+
 // Returns (occlusion 0..1 after Amount / Contrast, mean occluder distance 0..1).
 // bentVS: the least occluded direction (view space, unit). Per slice it points to the middle of the visible arc,
 // weighted like the visibility itself; only a few ALU per slice, no extra depth reads.
@@ -1765,6 +1900,41 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
             // Reach under half a pixel in this slice: nothing to find, the slice is open.
             visibility += projLen * openArc;
             bentSum += (viewDir * cos(n) + orthoDir * sin(n)) * (projLen * openArc);
+            continue;
+        }
+
+        [branch]
+        if(_MCR_GTAOBitmask > 0.5)
+        {
+            // Visibility Bitmask: covered sectors of both sides in one mask, measured against what the floor leaves open.
+            uint occMask = 0u;
+            float md0 = 0.0;
+            float md1 = 0.0;
+            MCR_GTAOMaskSide(s, di, origin, stepPx, viewDir, 1.0, n, h0Open, reach, steps, wideSteps, wideReach,
+                noise.y, focus, edgeSoft, occMask, md0);
+            MCR_GTAOMaskSide(s, di, origin, -stepPx, viewDir, -1.0, n, h1Open, reach, steps, wideSteps, wideReach,
+                -noise.y, focus, edgeSoft, occMask, md1);
+            uint allowed = MCR_SectorBits(MCR_SectorU(h1Open, n), MCR_SectorU(h0Open, n));
+            uint freeBits = allowed & ~occMask;
+            float allowedCount = (float)MCR_PopCount(allowed);
+            float visFrac = allowedCount > 0.0 ? (float)MCR_PopCount(freeBits) / allowedCount : 1.0;
+            visibility += projLen * openArc * visFrac;
+            // Least occluded direction: centroid of the free sectors (4 groups of 8).
+            float cSum = 0.0;
+            float cW = 0.0;
+            [unroll]
+            for(int g = 0; g < 4; g++)
+            {
+                float c = (float)MCR_PopCount((freeBits >> (uint)(g * 8)) & 0xFFu);
+                cSum += c * (((float)g + 0.5) * 0.25);
+                cW += c;
+            }
+            float bentU = cW > 0.0 ? cSum / cW : 0.5;
+            float bentAngleM = n + asin(clamp(bentU * 2.0 - 1.0, -1.0, 1.0));
+            bentSum += (viewDir * cos(bentAngleM) + orthoDir * sin(bentAngleM)) * (projLen * openArc * visFrac);
+            float sliceOccM = saturate(1.0 - visFrac);
+            distSum += (md0 + md1) * 0.5 * sliceOccM;
+            distWeight += sliceOccM;
             continue;
         }
 

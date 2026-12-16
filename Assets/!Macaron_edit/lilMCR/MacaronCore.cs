@@ -327,6 +327,8 @@ namespace liltoon_MCR
                 "遮蔽往範圍邊緣淡出的柔和程度。0 = 在範圍邊緣明顯切斷、1 = 從中心開始逐漸變淡。"), IsGTAO));
             occ.Props.Add(When(P("_MCR_GTAOFullSteps", "完整步數（原版）", MacaronPropKind.Toggle,
                 "每個方向的取樣步數恢復為原版（輕量 4、標準 6、精細 8、最高 12；關閉時為 3／4／6／8）。能抓到更細的遮蔽物，但 GTAO 負擔約增加為 1.3～1.5 倍。關閉時顆粒幾乎相同。"), IsGTAO));
+            occ.Props.Add(When(P("_MCR_GTAOBitmask", "可見度位元遮罩", MacaronPropKind.Toggle,
+                "依「遮蔽物厚度」判斷光線能否從遮蔽物後方穿過，細髮絲、手指、衣服邊緣後面不再出現過深的黑邊。取樣數相同，負擔略增。關閉 = 原本的 GTAO。"), IsGTAO));
             occ.Props.Add(When(P("_MCR_OccFocus", "集中度", MacaronPropKind.Slider, "0 = 遠處的遮蔽物也有影響、1 = 只有很近的縫隙變暗。"), IsMetric));
             occ.Props.Add(When(Adv(P("_MCR_OccThickness", "遮蔽物厚度 (m)", MacaronPropKind.Slider)), IsMetric));
             occ.Props.Add(When(Adv(P("_MCR_OccSoftness", "柔和度", MacaronPropKind.Slider, "越大雜訊越少、邊緣越柔和；0 = 最銳利。")), IsRay));
