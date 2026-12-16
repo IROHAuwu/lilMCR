@@ -100,6 +100,10 @@ namespace lilMCR.FaceFix
                 "Include Low-Confidence Targets",
                 "低信頼度の対象も含める（ジト目・特殊表情など）",
                 "신뢰도가 낮은 대상 포함 (반쯤 감은 눈·특수 표정)" } },
+            { "有改編鍵但沒有找到修復目標。若眨眼鍵本身只閉一半，請在「幾何與防呆設定」開啟「包含低信心度目標」，或在修復目標清單手動指定。", new[] {
+                "Modifiers were found but no repair targets. If the blink key itself only closes halfway, turn on \"Include Low-Confidence Targets\" under Geometry & Safety, or pick targets in the target list.",
+                "改変キーはありますが修復対象が見つかりません。まばたきキー自体が半分しか閉じない場合は、「幾何・フェイルセーフ設定」で「低信頼度の対象も含める」をオンにするか、対象リストで手動指定してください。",
+                "변형 키는 있지만 복구 대상을 찾지 못했습니다. 깜빡임 키 자체가 절반만 감기는 경우 \"지오메트리 및 안전 설정\"에서 \"신뢰도가 낮은 대상 포함\"을 켜거나 대상 목록에서 직접 지정하세요." } },
             { "幾何與防呆設定", new[] { "Geometry & Safety", "幾何・フェイルセーフ設定", "지오메트리 및 안전 설정" } },
             { "軟遮罩柔邊圈數", new[] { "Mask Feather Rings", "マスクぼかしリング数", "마스크 페더 링 수" } },
             { "眼球球面防穿模", new[] { "Eyeball Penetration Guard", "眼球めり込み防止ガード", "안구 관통 방지 가드" } },

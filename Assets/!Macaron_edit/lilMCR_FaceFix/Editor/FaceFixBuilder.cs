@@ -128,6 +128,10 @@ namespace lilMCR.FaceFix
                 if (hasTangents) dst.tangents = baseTangents;
             }
 
+            // Eye spheres where the eyeballs really are: modifiers that move or scale the eyes (eye height, spacing, size)
+            // move the eyeball vertices too, while the analysis measured the spheres on the unmodified mesh.
+            EyeSpheres eyes = ShiftEyeSpheres(baseVerts, bakedBase ? bakeAllV : modEyeV, bakedBase, analysis);
+
             var targetByIndex = new Dictionary<int, ShapeEntryInfo>(analysis.targets.Count);
             for (int i = 0; i < analysis.targets.Count; i++)
             {
@@ -225,7 +229,7 @@ namespace lilMCR.FaceFix
 
                     if (useEye && comp.eyeballPenetrationGuard && analysis.hasEyeCenters && fScale > 0.25f)
                     {
-                        ApplyEyeballPenetrationGuard(baseVerts, modEyeV, bakedBase, tmpVA, softMask, comp.eyeballMargin, analysis);
+                        ApplyEyeballPenetrationGuard(baseVerts, modEyeV, bakedBase, tmpVA, softMask, comp.eyeballMargin, analysis, eyes);
                     }
 
                     dst.AddBlendShapeFrame(sName, fw, tmpVA, tmpNA, tmpTA);
@@ -368,8 +372,60 @@ namespace lilMCR.FaceFix
             }
         }
 
+        struct EyeSpheres
+        {
+            public Vector3 leftCenter, rightCenter;
+            public float leftRadius, rightRadius;
+        }
+
+        // Moves each eye sphere by the mean displacement of its eyeball vertices and scales its radius by how much their
+        // mean distance from the center changed. disp = the modifier offsets the open pose carries (baked into baseVerts
+        // in BakeBase mode, live on the renderer otherwise). Unmoved eyes keep the analysis spheres exactly.
+        static EyeSpheres ShiftEyeSpheres(Vector3[] baseVerts, Vector3[] disp, bool dispBaked, FaceFixAnalysis analysis)
+        {
+            var e = new EyeSpheres
+            {
+                leftCenter = analysis.leftEyeCenter, rightCenter = analysis.rightEyeCenter,
+                leftRadius = analysis.leftEyeRadius, rightRadius = analysis.rightEyeRadius
+            };
+            if (!analysis.hasEyeCenters || analysis.isEyeball == null) return e;
+
+            Vector3 sumDL = Vector3.zero, sumDR = Vector3.zero;
+            int cntL = 0, cntR = 0;
+            float moveEps = 1e-6f * analysis.localUnitsPerMeter;
+            bool anyMoved = false;
+            for (int v = 0; v < baseVerts.Length; v++)
+            {
+                if (!analysis.isEyeball[v]) continue;
+                Vector3 orig = dispBaked ? baseVerts[v] - disp[v] : baseVerts[v];
+                bool left = Vector3.SqrMagnitude(orig - e.leftCenter) <= Vector3.SqrMagnitude(orig - e.rightCenter);
+                if (left) { sumDL += disp[v]; cntL++; } else { sumDR += disp[v]; cntR++; }
+                if (disp[v].sqrMagnitude > moveEps * moveEps) anyMoved = true;
+            }
+            if (!anyMoved) return e;
+
+            Vector3 newL = cntL > 0 ? e.leftCenter + sumDL / cntL : e.leftCenter;
+            Vector3 newR = cntR > 0 ? e.rightCenter + sumDR / cntR : e.rightCenter;
+            float oldSumL = 0f, newSumL = 0f, oldSumR = 0f, newSumR = 0f;
+            for (int v = 0; v < baseVerts.Length; v++)
+            {
+                if (!analysis.isEyeball[v]) continue;
+                Vector3 orig = dispBaked ? baseVerts[v] - disp[v] : baseVerts[v];
+                Vector3 moved = orig + disp[v];
+                bool left = Vector3.SqrMagnitude(orig - e.leftCenter) <= Vector3.SqrMagnitude(orig - e.rightCenter);
+                if (left) { oldSumL += Vector3.Distance(orig, e.leftCenter); newSumL += Vector3.Distance(moved, newL); }
+                else { oldSumR += Vector3.Distance(orig, e.rightCenter); newSumR += Vector3.Distance(moved, newR); }
+            }
+            // Clamped: a modifier that collapses or blows up the eyeball is not a size change to follow.
+            if (oldSumL > 1e-8f) e.leftRadius *= Mathf.Clamp(newSumL / oldSumL, 0.5f, 2f);
+            if (oldSumR > 1e-8f) e.rightRadius *= Mathf.Clamp(newSumR / oldSumR, 0.5f, 2f);
+            e.leftCenter = newL;
+            e.rightCenter = newR;
+            return e;
+        }
+
         static void ApplyEyeballPenetrationGuard(Vector3[] baseVerts, Vector3[] modEyeV, bool bakedBase,
-            Vector3[] frameV, float[] softMask, float marginMeters, FaceFixAnalysis analysis)
+            Vector3[] frameV, float[] softMask, float marginMeters, FaceFixAnalysis analysis, EyeSpheres eyes)
         {
             float margin = marginMeters * analysis.localUnitsPerMeter;
             float openGuardPad = 1e-4f * analysis.localUnitsPerMeter;
@@ -380,11 +436,11 @@ namespace lilMCR.FaceFix
 
                 // In NonDestructive mode, active scene modifiers remain live on SMR, so open position includes modEyeV[v].
                 Vector3 pOpen = bakedBase ? baseVerts[v] : (baseVerts[v] + modEyeV[v]);
-                float dL2 = Vector3.SqrMagnitude(pOpen - analysis.leftEyeCenter);
-                float dR2 = Vector3.SqrMagnitude(pOpen - analysis.rightEyeCenter);
+                float dL2 = Vector3.SqrMagnitude(pOpen - eyes.leftCenter);
+                float dR2 = Vector3.SqrMagnitude(pOpen - eyes.rightCenter);
                 bool useLeft = dL2 <= dR2;
-                Vector3 c = useLeft ? analysis.leftEyeCenter : analysis.rightEyeCenter;
-                float r = useLeft ? analysis.leftEyeRadius : analysis.rightEyeRadius;
+                Vector3 c = useLeft ? eyes.leftCenter : eyes.rightCenter;
+                float r = useLeft ? eyes.leftRadius : eyes.rightRadius;
 
                 float openDist = Vector3.Distance(pOpen, c);
                 if (openDist > r * 2.5f) continue;

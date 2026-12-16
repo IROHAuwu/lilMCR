@@ -179,6 +179,8 @@ namespace lilMCR.FaceFix
                 FaceFixText.F("偵測到：{0} 個改編鍵、{1} 個待修目標（自動排除 {2} 個眼球／高光頂點）。",
                     a.selectedModifierCount, a.selectedTargetCount, a.eyeballVertexCount),
                 MessageType.Info);
+            if (a.selectedTargetCount == 0 && a.selectedModifierCount > 0 && !c.includeLowConfidenceTargets)
+                EditorGUILayout.HelpBox(FaceFixText.T("有改編鍵但沒有找到修復目標。若眨眼鍵本身只閉一半，請在「幾何與防呆設定」開啟「包含低信心度目標」，或在修復目標清單手動指定。"), MessageType.Warning);
 
             DrawFtCompatibilityUI(c, a);
 
