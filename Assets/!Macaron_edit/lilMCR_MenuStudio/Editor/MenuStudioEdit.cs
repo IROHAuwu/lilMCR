@@ -65,7 +65,7 @@ namespace lilMCR.MenuStudio
                 {
                     if (item.Control == null || item.MenuSource != SubmenuSource.MenuAsset || item.Control.subMenu == null) continue;
                     if (item.Control.type != VRCExpressionsMenu.Control.ControlType.SubMenu) continue;
-                    if (LoopsBack(item)) continue;
+                    if (LoopsBack(item) || IsFaceEmoMenuAsset(item.Control.subMenu)) continue;
                     if (ConvertSubmenuToObjects(item)) any = true;
                 }
                 if (!any) break;
@@ -82,7 +82,25 @@ namespace lilMCR.MenuStudio
             foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
                 if (item.Control != null && item.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
                     && item.MenuSource == SubmenuSource.MenuAsset && item.Control.subMenu != null
-                    && MSModel.CanRestructure(item.transform, true) && !LoopsBack(item)) return true;
+                    && MSModel.CanRestructure(item.transform, true) && !LoopsBack(item)
+                    && !IsFaceEmoMenuAsset(item.Control.subMenu)) return true;
+            return false;
+        }
+
+        /// <summary>True when a VRCExpressionsMenu asset belongs to FaceEmo and must stay dynamic.</summary>
+        internal static bool IsFaceEmoMenuAsset(VRCExpressionsMenu menu)
+        {
+            if (menu == null) return false;
+            string menuPath = AssetDatabase.GetAssetPath(menu);
+            if (!string.IsNullOrEmpty(menuPath) && (
+                menuPath.IndexOf("/FaceEmo/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                menuPath.IndexOf("/jp.suzuryg.face-emo/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                string.Equals(System.IO.Path.GetFileName(menuPath), "FaceEmo_ExMenu.asset", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            if (!string.IsNullOrEmpty(menu.name) && (
+                string.Equals(menu.name, "FaceEmo_ExMenu", StringComparison.OrdinalIgnoreCase) ||
+                menu.name.StartsWith("FaceEmo_", StringComparison.OrdinalIgnoreCase)))
+                return true;
             return false;
         }
 
@@ -109,15 +127,7 @@ namespace lilMCR.MenuStudio
                 }
                 if (prefabRoot == null || t == prefabRoot) break;
             }
-            if (inst.menuToAppend != null)
-            {
-                string menuPath = AssetDatabase.GetAssetPath(inst.menuToAppend);
-                if (!string.IsNullOrEmpty(menuPath) && (
-                    menuPath.IndexOf("/FaceEmo/", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    menuPath.IndexOf("/jp.suzuryg.face-emo/", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    string.Equals(System.IO.Path.GetFileName(menuPath), "FaceEmo_ExMenu.asset", StringComparison.OrdinalIgnoreCase)))
-                    return true;
-            }
+            if (IsFaceEmoMenuAsset(inst.menuToAppend)) return true;
             string prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(inst.gameObject);
             if (!string.IsNullOrEmpty(prefabPath) && (
                 prefabPath.IndexOf("/FaceEmo/", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -238,6 +248,7 @@ namespace lilMCR.MenuStudio
         public static bool ConvertSubmenuToObjects(ModularAvatarMenuItem item)
         {
             if (item == null || item.Control == null || item.MenuSource != SubmenuSource.MenuAsset) return false;
+            if (IsFaceEmoMenuAsset(item.Control.subMenu)) return false;
             if (!MSModel.CanRestructure(item.transform, true)) return false;
             var menu = item.Control.subMenu;
             Undo.RecordObject(item, UndoName);
@@ -713,6 +724,7 @@ namespace lilMCR.MenuStudio
         public static bool ConvertInstallerAsset(ModularAvatarMenuInstaller installer)
         {
             if (installer == null || installer.menuToAppend == null) return false;
+            if (IsFaceEmoInstaller(installer)) return false;
             var menu = installer.menuToAppend;
             Undo.RecordObject(installer, UndoName);
             if (installer.GetComponent<ModularAvatarMenuGroup>() == null) Undo.AddComponent<ModularAvatarMenuGroup>(installer.gameObject);

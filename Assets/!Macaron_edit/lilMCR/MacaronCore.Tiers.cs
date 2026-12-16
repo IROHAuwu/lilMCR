@@ -59,7 +59,7 @@ namespace liltoon_MCR
             return new KeyValuePair<string, Vector4>(name, new Vector4(x, y, z, w));
         }
 
-        // Base table = Ray March Standard (no 2x2). Every other tier is this table with some values changed
+        // Base table = Ray March Standard. Every other tier is this table with some values changed
         // (WithOverrides), so every tier writes the same set of properties.
         private static readonly KeyValuePair<string, Vector4>[] TierBase_ =
         {
@@ -92,7 +92,7 @@ namespace liltoon_MCR
             T("_MCR_OccMaskFlip", 0f, 0f, 0f, 0f),
             T("_MCR_OccMethod", 1f, 0f, 0f, 0f),
             T("_MCR_OccNoise", 1f, 0f, 0f, 0f),
-            T("_MCR_OccQuality", 4f, 0f, 0f, 0f),
+            T("_MCR_OccQuality", 1f, 0f, 0f, 0f),
             T("_MCR_OccReach", 0.02f, 0f, 0f, 0f),
             T("_MCR_OccReflection", 1f, 0f, 0f, 0f),
             T("_MCR_OccScaleMode", 0f, 0f, 0f, 0f),
@@ -196,7 +196,7 @@ namespace liltoon_MCR
             T("_lilMCRPCSS_Quality", 0f, 0f, 0f, 0f),
         });
 
-        // Standard: Ray March Standard (no 2x2) from TierBase_, medium contact shadow, Low PCSS sampling.
+        // Standard: Ray March Standard from TierBase_, medium contact shadow, Low PCSS sampling.
         private static readonly KeyValuePair<string, Vector4>[] TierStandard_ = WithOverrides(new[]
         {
             T("_MCR_OccThickness", 0.005f, 0f, 0f, 0f),

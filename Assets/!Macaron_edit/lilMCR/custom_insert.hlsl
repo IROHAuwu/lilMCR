@@ -765,13 +765,13 @@ float MCR_SubPixelFade(float sizeOnScreenPx)
 //------------------------------------------------------------------------------------------------------------------------------
 // Shared occlusion controls
 
-// Stored setting: 0 Light / 1 Standard / 2 Fine / 3 Best / 4 Standard without the 2x2 quad share.
+// Stored setting: 0 Light / 1 Standard / 2 Fine / 3 Best (legacy 4 maps to Standard).
 int MCR_OccQualitySetting()
 {
     return (int)clamp(round(_MCR_OccQuality), 0.0, 4.0);
 }
 
-// Sample budget level 0..3: Standard without the quad share uses the Standard budget.
+// Sample budget level 0..3: legacy 4 maps to the Standard budget.
 // Mirrors: the avatar is drawn once more per eye there, so the mirror image uses the Light budget and the Low contact
 // shadow. LIL_IS_MIRROR is uniform per draw.
 bool MCR_MirrorLowest()
@@ -822,63 +822,6 @@ float MCR_SoftCapScale(float px, float capPx)
     float r2 = r * r;
     return rsqrt(sqrt(1.0 + r2 * r2));
 }
-
-//------------------------------------------------------------------------------------------------------------------------------
-// 2x2 quad share (Ray March, by Quality: Standard = each pixel 1/2 of the rays, Light = 1/4,
-// Standard (no 2x2) / Fine / Best = off)
-//
-// The 4 pixels of a 2x2 quad each march a quarter of the directions and add their sums together through fine
-// screen derivatives. Needs fine derivatives (ddx_fine / ddy_fine, Shader Model 5): lilCustomShaderDatas.lilblock
-// raises lilToon's "#pragma target 3.5" to 4.5 on Direct3D 11 only. Other APIs / targets keep the normal path.
-//
-// A pixel only shares when all 3 neighbors are valid partners (MCR_QuadPartner): they march, are really visible
-// (depth texture agrees, which also rejects helper lanes outside the triangle), sit at a close depth, face a similar
-// way (no mixing across creases) and use the same set size. Otherwise it marches the whole set itself (fallback).
-//
-// Both exchanges must run in uniform control flow: Macaron_Apply has no per-pixel return before them in this build,
-// and they are not inside any per-pixel branch.
-#if defined(SHADER_API_D3D11) && (SHADER_TARGET >= 45)
-    #define MCR_QUAD_SHARE 1
-#else
-    #define MCR_QUAD_SHARE 0
-#endif
-
-// Partner test thresholds: depth difference (m) = base + relative x depth, minimum cosine between the normals.
-#define MCR_QUAD_DEPTH_BASE 0.002
-#define MCR_QUAD_DEPTH_REL 0.01
-#define MCR_QUAD_NORMAL_COS 0.8
-// "Really visible" test of the pixel itself (opaque / cutout): depth texture vs own depth.
-#define MCR_QUAD_VISIBLE_BASE 0.002
-#define MCR_QUAD_VISIBLE_REL 0.01
-
-// Position inside the 2x2 quad from SV_Position (quads start at even pixels): 0..3 and the derivative signs.
-int MCR_QuadIndex(float2 positionCS, out float2 sgn)
-{
-    uint2 p = (uint2)positionCS & 1u;
-    sgn = float2(p.x != 0u ? -1.0 : 1.0, p.y != 0u ? -1.0 : 1.0);
-    return (int)(p.x + p.y * 2u);
-}
-
-#if MCR_QUAD_SHARE
-// Values of the horizontal, vertical and diagonal neighbor.
-void MCR_QuadExchange(float4 v, float2 sgn, out float4 nx, out float4 ny, out float4 nd)
-{
-    nx = v + ddx_fine(v) * sgn.x;
-    ny = v + ddy_fine(v) * sgn.y;
-    nd = nx + ddy_fine(nx) * sgn.y;     // the vertical neighbor's horizontal neighbor
-}
-
-// geo = (view normal xyz, depth or -1 when the pixel is not a partner), size = ray set size.
-// Symmetric for both pixels (the tolerance uses the smaller depth), so two pixels agree on being partners.
-// NaN from a helper lane fails every compare.
-bool MCR_QuadPartner(float4 geo, float size, float4 meGeo, float meSize)
-{
-    float tolerance = MCR_QUAD_DEPTH_BASE + MCR_QUAD_DEPTH_REL * min(geo.w, meGeo.w);
-    return geo.w > 0.0 && abs(geo.w - meGeo.w) < tolerance
-        && dot(geo.xyz, meGeo.xyz) > MCR_QUAD_NORMAL_COS
-        && abs(size - meSize) < 0.5;
-}
-#endif
 
 // Per-pixel noise: x = rotation, y = step offset (-0.5..0.5).
 // Uses decorrelated IGN + R2 quasi-random sequence to prevent diagonal banding.
@@ -1031,9 +974,8 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
 
 //------------------------------------------------------------------------------------------------------------------------------
 // Ray March: rays marched in 3D view space over the hemisphere of the smooth normal, hits tested against the depth texture.
-// It weighs an occluder by its distance (Reach, Focus) and returns partial sums (occlusion, occluder distance, rays) so
-// that the 2x2 quad share can add the pixels of a quad together before MCR_RayFinalize turns them into
-// (occlusion, mean distance 0..1); the tint goes from the near color to the far color with the mean distance.
+// It weighs an occluder by its distance (Reach, Focus) and returns sums (occlusion, occluder distance, rays) before
+// MCR_RayFinalize turns them into (occlusion, mean distance 0..1); the tint goes from near to far color.
 
 #define MCR_OCC_MAX_STEPS 18
 #define MCR_MARCH_GAIN 1.4
@@ -1045,7 +987,7 @@ int MCR_DistanceLOD(float viewDepth)
 {
     return (viewDepth >= 2.0 ? 1 : 0) + (viewDepth >= 4.0 ? 1 : 0) + (viewDepth >= 8.0 ? 1 : 0);
 }
-// qualityDrop: extra levels removed by Adaptive Screen Quality (near cap without the quad share).
+// qualityDrop: extra levels removed by Adaptive Screen Quality (near cap).
 void MCR_OccBudget(float viewDepth, float reachPx, int qualityDrop, out int rays, out int steps)
 {
     int q = max(0, MCR_OccQualityLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
@@ -1440,80 +1382,13 @@ float MCR_RTHitAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp, o
 #endif
 }
 
-// Which rays this pixel marches.
-//  Normal    : all rays of the budget, rotated per pixel.
-//  Quad set  : (2x2 quad share on) a set of 4 x m directions, rotated once per quad; direction j belongs to the pixel
-//              with quadIndex == j % 4. m = rays / 2 (Balanced: the quad holds twice the budget) or rays / 4 (Max).
-//              share    = this pixel marches only its own m directions; the quad exchange adds the other three.
-//              fallback = (share off: silhouette, depth step, crease, a neighbor that does not march) this pixel
-//                         still marches its own m directions for the neighbors (so a sharing neighbor never gets a
-//                         different direction distribution), and for itself the whole set when that is not more
-//                         than budget + m rays, otherwise its own m plus an independent set of the normal budget.
-#define MCR_OCC_MAX_SET 16
-struct MCRRaySet
+// Returns the sums of every ray this pixel marched: (occlusion sum, occluder distance sum, rays).
+// The distance sum is weighted by occlusion.
+#define MCR_OCC_MAX_RAYS 8
+float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, int rays, int steps)
 {
-    bool quadSet;
-    bool share;
-    int quadDiv;            // 2 Balanced / 4 Max: share of the budget each pixel marches
-    int quadIndex;          // 0..3 position inside the 2x2 quad
-    float quadRotation;     // 0..1 rotation shared by the quad (already scaled by Noise)
-    int rays;               // budget (MCR_OccBudget)
-    int steps;
-};
-
-// Own directions per pixel in the quad set.
-int MCR_RayOwnCount(MCRRaySet set)
-{
-    // quadDiv is 2 or 4, selected once per material.
-    return set.quadDiv == 4 ? ((set.rays + 3) >> 2) : ((set.rays + 1) >> 1);
-}
-
-// Directions in the whole set (also exchanged so that partners agree on it).
-int MCR_RaySetSize(MCRRaySet set)
-{
-    return set.quadSet ? MCR_RayOwnCount(set) * 4 : set.rays;
-}
-
-// Returns the sums of every ray this pixel marched for itself: (occlusion sum, occluder distance sum, rays). The
-// distance sum is weighted by occlusion. ownSums: the same, only for this pixel's own directions of the quad set.
-float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet set, out float3 ownSums)
-{
-    int steps = set.steps;
     float k = MCR_OccFocusPower();
     float2 noise = MCR_OccNoiseValues(s.centerCS);
-
-    // Phase A: directions of the quad set (j = firstA + n * strideA, azimuths of setSize).
-    // Phase B: an independent normal set (j = 0..rays-1, azimuths of rays), only without the quad set or in the
-    //          large fallback.
-    int setSize = MCR_RaySetSize(set);
-    int countA = 0;
-    int firstA = 0;
-    int strideA = 1;
-    int countB = set.rays;
-    if(set.quadSet)
-    {
-        noise.x = set.quadRotation;
-        int own = MCR_RayOwnCount(set);
-        countB = 0;
-        if(set.share)
-        {
-            countA = own;
-            firstA = set.quadIndex;
-            strideA = 4;
-        }
-        else if(setSize <= set.rays + own)
-        {
-            countA = setSize;
-        }
-        else
-        {
-            countA = own;
-            firstA = set.quadIndex;
-            strideA = 4;
-            countB = set.rays;
-        }
-    }
-    int total = countA + countB;
 
     // Soft: a hit lets part of the ray through (averages several steps, less noise). Softness 0: the first hit decides.
     // The partial opacity is per step, scaled so that the quality level (step count) does not change the level.
@@ -1527,8 +1402,7 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
     // All rays share the projected origin and step denominator.
     float4 clipOrigin = mul(LIL_MATRIX_P, float4(origin, 1.0));
     float invSteps = 1.0 / (float)steps;
-    float azimuthA = MCR_TWO_PI / (float)max(setSize, 1);
-    float azimuthB = MCR_TWO_PI / (float)max(set.rays, 1);
+    float azimuthStep = MCR_TWO_PI / (float)max(rays, 1);
     MCRHitParams hp;
     hp.pxFix = s.centerCS - MCR_ViewToEyePixel(s.positionVS, di);
     hp.bias = 0.005 * reach;
@@ -1538,20 +1412,16 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
     hp.tolerance = s.depth * 0.0004;
 
     float3 sums = float3(0.0, 0.0, 0.0);
-    ownSums = float3(0.0, 0.0, 0.0);
     [loop]
-    for(int n = 0; n < min(MCR_OCC_MAX_SET, total); n++)
+    for(int n = 0; n < min(MCR_OCC_MAX_RAYS, rays); n++)
     {
-        bool phaseA = n < countA;
-        int j = phaseA ? firstA + n * strideA : n - countA;
-        float ray = (float)j;
-        // Cosine-weighted directions inside the Angle cone: evenly spaced azimuths (rotated per pixel / quad),
+        float ray = (float)n;
+        // Cosine-weighted directions inside the Angle cone: evenly spaced azimuths (rotated per pixel),
         // elevations from a golden-ratio sequence so that the few rays do not all lean the same way.
-        // Phase B is offset by half a step so that it does not repeat phase A's directions.
-        float u = frac(ray * MCR_GOLDEN_RATIO + (phaseA ? 0.5 : 0.25) + noise.x * 0.5);
+        float u = frac(ray * MCR_GOLDEN_RATIO + 0.25 + noise.x * 0.5);
         float sinTheta = sqrt(u) * sinMax;
         float cosTheta = sqrt(max(1.0 - sinTheta * sinTheta, 0.0));
-        float phi = phaseA ? (ray + noise.x) * azimuthA : (ray + noise.x + 0.5) * azimuthB;
+        float phi = (ray + noise.x + 0.5) * azimuthStep;
         float sp;
         float cp;
         sincos(phi, sp, cp);
@@ -1595,9 +1465,7 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
             }
             if(stop) break;
         }
-        float3 r = float3(rayOcc, rayDist, 1.0);
-        sums += r;
-        if(phaseA && set.quadSet && (j & 3) == set.quadIndex) ownSums += r;
+        sums += float3(rayOcc, rayDist, 1.0);
     }
     return sums;
 }
@@ -2883,10 +2751,6 @@ void Macaron_Apply(inout lilFragData fd)
     #else
         #define MCR_HAS_SOFT 0
     #endif
-    // Ray March 2x2 quad share: removed from the product (the merged results looked blotchy). Every pixel marches its
-    // whole ray set; Light / Standard keep their own budgets. The share code below stays compiled out.
-    #define MCR_USE_QUAD_SHARE 0
-
     // Capture writes packed data, so AO/contact shading is unnecessary.
     if(Macaron_IsWorldCapture()) return;
     // Orthographic cameras (UI / photo tools): the screen-space depth math assumes a perspective projection.
@@ -2899,9 +2763,6 @@ void Macaron_Apply(inout lilFragData fd)
     // Local Only (mcr_local_only.hlsl): nothing on another player's client.
     float amount = MCR_MenuActive() && _MCR_Active > 0.5 && Macaron_LocalVisible() ? saturate(_MCR_Amount) : 0.0;
     bool useOcc = amount > 0.0 && _MCR_OccEnable > 0.5 && _MCR_OccAmount > 0.0;
-#if MCR_HAS_RAY
-    bool occUniform = useOcc;
-#endif
     bool useShadow = amount > 0.0 && _MCR_ShadowEnable > 0.5 && _MCR_ShadowIntensity > 0.0;
     bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && _MCR_DepthRimIntensity > 0.0;
     [branch]
@@ -2957,12 +2818,8 @@ void Macaron_Apply(inout lilFragData fd)
     useOcc = useOcc && occMask > 0.0 && alive;
     useShadow = useShadow && shadowMask > 0.0 && alive;
     useRim = useRim && rimMask > 0.0 && alive;
-#if !MCR_USE_QUAD_SHARE
     [branch]
     if(!(useOcc || useShadow || useRim)) return;
-#endif
-    // Quad share build: no per-pixel return until the quad exchange below. Pixels with nothing to do skip the heavy
-    // work through the branches and only take part in the exchange.
 
     MCRDepthInfo di = MCR_GetDepthInfo();
 
@@ -2971,31 +2828,6 @@ void Macaron_Apply(inout lilFragData fd)
     float castShadow = 0.0;
     float backShade = 0.0;
     float visibleFactor = 1.0;
-
-#if MCR_HAS_RAY
-#if MCR_OCC_SPECIALIZED
-    bool rayMethod = true;
-#else
-    bool rayMethod = method == 1;
-#endif
-    float2 quadSign;
-    MCRRaySet raySet;
-    raySet.quadIndex = MCR_QuadIndex(fd.positionCS.xy, quadSign);
-    // Uniform per draw: the quad share build, Ray March and the material's Quality setting (not the per-pixel
-    // distance LOD, so the 4 pixels of a quad always agree). Best / Fine / Standard (no 2x2): off, Standard: 1/2, Light: 1/4.
-    int quadQuality = MCR_OccQualitySetting();
-    // Only draw-uniform values may guard derivatives. Never use masked useOcc here.
-    raySet.quadSet = MCR_USE_QUAD_SHARE && occUniform && rayMethod && quadQuality <= 1;
-    raySet.quadDiv = quadQuality == 0 ? 4 : 2;
-    raySet.share = false;
-    raySet.quadRotation = MCR_IGN(floor(fd.positionCS.xy * 0.5)) * saturate(_MCR_OccNoise);
-    raySet.rays = 0;
-    raySet.steps = 0;
-    float reach = 0.0;
-    float rayWeight = 0.0;       // mask x sub-pixel fade; > 0 = this pixel marches
-    float rayVRComp = 1.0;       // VR step compensation of this pixel's Ray March budget (1 on desktop)
-    bool partner = false;        // quad set: this pixel is really visible (may share with its neighbors)
-#endif
 
     //--------------------------------------------------------------------------------------------------------------------------
     // 1. Per-pixel setup (cheap): surface, Alpha Aware, Ray March reach / weight / budget.
@@ -3039,68 +2871,36 @@ void Macaron_Apply(inout lilFragData fd)
             covered = covered || !selfVisible;
         #endif
 
-#if MCR_HAS_RAY
-        [branch]
-        if(useOcc && !covered && rayMethod)
-        {
-            float reachFull = MCR_OccReachMeters();
-            reach = MCR_OccCapReach(reachFull, s.viewDepth, di);
-            rayWeight = MCR_SubPixelFade(reach * di.focalPx / s.viewDepth) * occMask;
-            int qualityDrop = 0;
-            // Without the quad share, a reach shrunk by the near cap also drops one quality level: the effect is
-            // large and soft on screen there, so fewer rays are hard to see.
-            if(!raySet.quadSet && reach < reachFull * 0.9) qualityDrop = max(qualityDrop, 1);
-            MCR_OccBudget(s.viewDepth, reach * di.focalPx / max(s.viewDepth, 0.05), qualityDrop, raySet.rays, raySet.steps);
-            #if MCR_VR_LEVELS
-                rayVRComp = MCR_OccVRComp(s.viewDepth, reach * di.focalPx / max(s.viewDepth, 0.05), qualityDrop, raySet.steps);
-            #endif
-            partner = raySet.quadSet && rayWeight > 0.0;
-            #if !(defined(LIL_RENDER) && LIL_RENDER == 2)
-                // Opaque / cutout write their own depth: a pixel whose depth texture disagrees is not what the
-                // neighbors see (helper lane outside the triangle, another surface in front).
-                [branch]
-                if(partner)
-                {
-                    partner = abs(opaqueScene - s.depth) < MCR_QUAD_VISIBLE_BASE + MCR_QUAD_VISIBLE_REL * s.depth;
-                }
-            #endif
-        }
-#endif
     }
 
-#if MCR_USE_QUAD_SHARE
-    //--------------------------------------------------------------------------------------------------------------------------
-    // 2. Partner exchange (uniform control flow): share only when all 3 neighbors are partners.
-    // raySet.quadSet depends only on material constants (uniform per draw); skip both exchanges when no quad set is used.
-    float3 quadW = float3(0.5, 0.5, 0.25);
-    [branch] if(raySet.quadSet)
-    {
-        float4 meGeo = float4(s.nView, partner ? s.depth : -1.0);
-        float meSize = (float)MCR_RaySetSize(raySet);
-        float4 gx, gy, gd;
-        MCR_QuadExchange(meGeo, quadSign, gx, gy, gd);
-        float4 sx, sy, sd;
-        MCR_QuadExchange(float4(meSize, 0.0, 0.0, 0.0), quadSign, sx, sy, sd);
-        float dotX = dot(gx.xyz, meGeo.xyz);
-        float dotY = dot(gy.xyz, meGeo.xyz);
-        float dotD = dot(gd.xyz, meGeo.xyz);
-        raySet.share = partner
-            && MCR_QuadPartner(gx, sx.x, meGeo, meSize)
-            && MCR_QuadPartner(gy, sy.x, meGeo, meSize)
-            && MCR_QuadPartner(gd, sd.x, meGeo, meSize);
-        quadW *= smoothstep(MCR_QUAD_NORMAL_COS, 0.94, float3(dotX, dotY, dotD));
-    }
-#endif
-
-    //--------------------------------------------------------------------------------------------------------------------------
-    // 3. Heavy work, per pixel.
 #if MCR_HAS_RAY
-    float3 raySums = float3(0.0, 0.0, 0.0);      // everything this pixel marched
-    float3 ownSums = float3(0.0, 0.0, 0.0);      // only its own directions of the quad set
     [branch]
-    if(rayWeight > 0.0)
+    if(active && useOcc && !covered
+    #if !MCR_OCC_SPECIALIZED
+        && method == 1
+    #endif
+    )
     {
-        raySums = MCR_RayMarchSums(s, di, reach, raySet, ownSums);
+        float reachFull = MCR_OccReachMeters();
+        float reach = MCR_OccCapReach(reachFull, s.viewDepth, di);
+        float rayWeight = MCR_SubPixelFade(reach * di.focalPx / s.viewDepth) * occMask;
+        [branch]
+        if(rayWeight > 0.0)
+        {
+            float reachPx = reach * di.focalPx / max(s.viewDepth, 0.05);
+            // A reach shrunk by the near cap drops one quality level: the effect is large and soft there.
+            int qualityDrop = reach < reachFull * 0.9 ? 1 : 0;
+            int rays;
+            int steps;
+            MCR_OccBudget(s.viewDepth, reachPx, qualityDrop, rays, steps);
+            float rayVRComp = 1.0;
+            #if MCR_VR_LEVELS
+                rayVRComp = MCR_OccVRComp(s.viewDepth, reachPx, qualityDrop, steps);
+            #endif
+            float2 r = MCR_RayFinalize(MCR_RayMarchSums(s, di, reach, rays, steps), rayWeight * rayVRComp);
+            occ = r.x;
+            occDistance = r.y;
+        }
     }
 #endif
 
@@ -3175,28 +2975,6 @@ void Macaron_Apply(inout lilFragData fd)
     {
         depthRim = MCR_CalcDepthRim(s, di, rimMask);
     }
-
-#if MCR_USE_QUAD_SHARE
-    //--------------------------------------------------------------------------------------------------------------------------
-    // 4. Sum exchange (uniform control flow). A sharing pixel adds the own directions of its 3 partners with tent
-    //    weights (itself 1, side neighbors 1/2, diagonal 1/4) softened by normal similarity.
-    [branch] if(raySet.quadSet)
-    {
-        float4 ox, oy, od;
-        MCR_QuadExchange(float4(ownSums, 0.0), quadSign, ox, oy, od);
-        if(raySet.share) raySums = ownSums + ox.xyz * quadW.x + oy.xyz * quadW.y + od.xyz * quadW.z;
-    }
-    [branch]
-    if(!(useOcc || useShadow || useRim)) return;
-#endif
-#if MCR_HAS_RAY
-    if(rayWeight > 0.0)
-    {
-        float2 r = MCR_RayFinalize(raySums, rayWeight * rayVRComp);
-        occ = r.x;
-        occDistance = r.y;
-    }
-#endif
 
     float shadow = saturate(max(castShadow, backShade * saturate(_MCR_ShadowBackShade)) * _MCR_ShadowIntensity) * shadowMask;
     if(!useShadow) shadow = 0.0;

@@ -680,9 +680,9 @@ namespace lilMCR.MenuStudio
                 // where it comes from: mint = accessory, grey = cannot be edited (the next page has its own icon)
                 Color mark = s.kind == MSSlotKind.More ? Color.clear : s.Foreign ? MacaronGUI.Mint : !s.PropertiesEditable ? new Color(0.6f, 0.6f, 0.65f) : Color.clear;
                 if (mark.a > 0f) EditorGUI.DrawRect(new Rect(p.x - 3, p.y - IconHalf - 16, 6, 6), mark);
-                if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && s.item != null)
+                if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && (s.item != null || !string.IsNullOrEmpty(s.parameter)))
                 {
-                    bool on = MSPreview.IsOn(s.item);
+                    bool on = MSPreview.IsSlotOn(s, avatar);
                     Rect dot = new Rect(p.x + IconHalf - 6, p.y - IconHalf - 10, 8, 8);
                     EditorGUI.DrawRect(new Rect(dot.x - 1, dot.y - 1, dot.width + 2, dot.height + 2), new Color(0f, 0f, 0f, 0.65f));
                     EditorGUI.DrawRect(dot, on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
@@ -881,8 +881,8 @@ namespace lilMCR.MenuStudio
                         dragSlot = s;
                         dragStart = e.mousePosition;
                         if (e.clickCount == 2 && s.submenu != null) { Navigate(s.submenu); dragSlot = null; }
-                        else if (previewMode && s.item != null && s.type == VRCExpressionsMenu.Control.ControlType.Toggle)
-                            MSPreview.SetToggle(s.item, !MSPreview.IsOn(s.item), avatar);
+                        else if (previewMode && (s.type == VRCExpressionsMenu.Control.ControlType.Toggle || s.type == VRCExpressionsMenu.Control.ControlType.Button) && (s.item != null || !string.IsNullOrEmpty(s.parameter)))
+                            MSPreview.ToggleSlot(s, avatar);
                         GUIUtility.hotControl = GUIUtility.GetControlID(FocusType.Passive);
                         e.Use();
                     }
@@ -1200,7 +1200,8 @@ namespace lilMCR.MenuStudio
                     }
                 }
                 bool convertible = !s.PropertiesEditable && s.kind == MSSlotKind.Asset && s.installer != null
-                    && s.installer.menuToAppend == s.asset && !EditorUtility.IsPersistent(s.installer);
+                    && s.installer.menuToAppend == s.asset && !EditorUtility.IsPersistent(s.installer)
+                    && !MSEdit.IsFaceEmoInstaller(s.installer) && !MSEdit.IsFaceEmoMenuAsset(s.asset);
                 if (convertible && MacaronGUI.BigButton(MSText.T("轉成 MA 物件以便編輯"), 24))
                 {
                     MSEdit.ConvertInstallerAsset(s.installer);
@@ -1210,15 +1211,28 @@ namespace lilMCR.MenuStudio
                 if (s.PropertiesEditable) DrawOwnControl(s);
                 else if (s.Foreign)
                 {
+                    DrawFxRadialSlider(s);
                     EditorGUILayout.LabelField(MSText.T("來自配件，可以拖到別的位置"), EditorStyles.miniLabel);
                     DrawMoveTo(s);
                 }
                 else if (s.kind == MSSlotKind.Asset)
                 {
+                    DrawFxRadialSlider(s);
                     if (!convertible) EditorGUILayout.LabelField(MSText.T("不能編輯"), EditorStyles.miniLabel);
                     if (s.asset != null && GUILayout.Button(MSText.T("選取選單資產"))) { Selection.activeObject = s.asset; EditorGUIUtility.PingObject(s.asset); }
                 }
             }
+        }
+
+        void DrawFxRadialSlider(MSSlot s)
+        {
+            if (!previewMode || s == null || avatar == null || s.type != VRCExpressionsMenu.Control.ControlType.RadialPuppet) return;
+            if (s.item != null && s.item.GetComponent<MacaronMenuRadial>() != null) return;
+            if (s.subParameters == null || s.subParameters.Length == 0 || string.IsNullOrEmpty(s.subParameters[0])) return;
+            string p = s.subParameters[0];
+            float cur = MSPreview.GetFxParam(avatar, p);
+            float next = EditorGUILayout.Slider(MSText.T("預覽位置"), cur, 0f, 1f);
+            if (!Mathf.Approximately(next, cur)) MSPreview.SetFxParam(avatar, p, next);
         }
 
         string SourceText(MSSlot s)
@@ -1302,6 +1316,8 @@ namespace lilMCR.MenuStudio
             var radial = item.GetComponent<MacaronMenuRadial>();
             if (radial != null)
                 MSComponentGUI.Radial(radial, ref radialT, t => MSPreview.ApplyDrives(radial.drives, d => MSAnim.Evaluate(d, t)));
+            else
+                DrawFxRadialSlider(s);
             var puppet = item.GetComponent<MacaronMenuPuppet>();
             if (puppet != null)
                 MSComponentGUI.Puppet(puppet, ref puppetXY, xy => MSPreview.ApplyDrives(puppet.drives, d => MSAnim.EvaluatePuppet(d, xy)));
@@ -1311,7 +1327,7 @@ namespace lilMCR.MenuStudio
             var snap = item.GetComponent<MacaronMenuSnapshot>();
             if (snap != null) MSComponentGUI.Snapshot(snap, avatar.gameObject);
 
-            if (s.IsSubMenu && item.MenuSource == SubmenuSource.MenuAsset && GUILayout.Button(MSText.T("把這個子選單轉成 MA 物件（才能整理裡面）")))
+            if (s.IsSubMenu && item.MenuSource == SubmenuSource.MenuAsset && !MSEdit.IsFaceEmoMenuAsset(item.Control.subMenu) && GUILayout.Button(MSText.T("把這個子選單轉成 MA 物件（才能整理裡面）")))
             {
                 MSEdit.ConvertSubmenuToObjects(item);
                 MarkDirty();
