@@ -494,13 +494,39 @@ namespace lilMCR.MenuStudio
                 other.automaticValue = true;
                 if (groupHasDefault) other.isDefault = false;
                 EditorUtility.SetDirty(other);
+                var members = new List<ModularAvatarMenuItem>();
+                foreach (var it in root.GetComponentsInChildren<ModularAvatarMenuItem>(true)) if (ParamOf(it) == group) members.Add(it);
+                FixGroupValues(members);
             }
             else if (!string.IsNullOrEmpty(group) && ParamOf(other) == group)
             {
                 Undo.RecordObject(other, UndoName);
                 other.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = "" };   // back to its own automatic parameter
                 other.automaticValue = true;
+                other.Control.value = 1;
                 EditorUtility.SetDirty(other);
+            }
+        }
+
+        /// <summary>
+        /// Gives every toggle of an exclusive group its own fixed value (1, 2, 3…) so a snapshot can name each one.
+        /// The group behaves the same; only MA's automatic numbering becomes explicit.
+        /// </summary>
+        public static void FixGroupValues(IList<ModularAvatarMenuItem> group)
+        {
+            if (group == null || group.Count < 2) return;
+            var used = new HashSet<int>();
+            foreach (var it in group) if (it != null && !it.automaticValue) used.Add(Mathf.RoundToInt(it.Control.value));
+            int next = 1;
+            foreach (var it in group)
+            {
+                if (it == null || !it.automaticValue) continue;
+                while (used.Contains(next) || next == 0) next++;
+                Undo.RecordObject(it, UndoName);
+                it.automaticValue = false;
+                it.Control.value = next;
+                used.Add(next);
+                EditorUtility.SetDirty(it);
             }
         }
 

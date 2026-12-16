@@ -133,13 +133,12 @@ namespace lilMCR.MenuStudio
         public static void Radial(MacaronMenuRadial r, ref float previewT, Action<float> preview)
         {
             EditorGUI.BeginChangeCheck();
-            string p = EditorGUILayout.TextField(MSText.T("參數名稱"), r.parameter);
             float def = EditorGUILayout.Slider(MSText.T("預設值"), r.defaultValue, 0, 1);
             bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), r.saved);
             if (EditorGUI.EndChangeCheck())
             {
                 Undo.RecordObject(r, UndoName);
-                r.parameter = p; r.defaultValue = def; r.saved = saved;
+                r.defaultValue = def; r.saved = saved;
                 SyncRadialParameter(r);
                 EditorUtility.SetDirty(r);
             }
@@ -191,8 +190,7 @@ namespace lilMCR.MenuStudio
         public static void Puppet(MacaronMenuPuppet p, ref Vector2 previewXY, Action<Vector2> preview)
         {
             EditorGUI.BeginChangeCheck();
-            string x = EditorGUILayout.TextField(MSText.T("橫向參數"), p.parameterX);
-            string y = EditorGUILayout.TextField(MSText.T("縱向參數"), p.parameterY);
+            string x = p.parameterX, y = p.parameterY;
             bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), p.saved);
             if (EditorGUI.EndChangeCheck())
             {
@@ -241,7 +239,7 @@ namespace lilMCR.MenuStudio
         public static void Cycle(MacaronMenuCycle c, ref int previewState, Action<int> preview)
         {
             EditorGUI.BeginChangeCheck();
-            string param = EditorGUILayout.TextField(MSText.T("參數名稱"), c.parameter);
+            string param = c.parameter;
             bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), c.saved);
             if (EditorGUI.EndChangeCheck())
             {
@@ -257,7 +255,7 @@ namespace lilMCR.MenuStudio
                 }
                 EditorUtility.SetDirty(c);
             }
-            EditorGUILayout.LabelField(MSText.T("狀態（每按一次換到下一個，最後一個之後回到第一個）"), EditorStyles.miniBoldLabel);
+            EditorGUILayout.LabelField(MSText.T("每按一次換下一個"), EditorStyles.miniBoldLabel);
             for (int s = 0; s < c.stateNames.Count; s++)
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -318,32 +316,110 @@ namespace lilMCR.MenuStudio
             while (d.keys.Count < count) d.keys.Add(new MSKey(0, MSAnim.CurrentValue(d)));
         }
 
+        /// <summary>One line of the snapshot list: a toggle, an exclusive group, a radial or a cycle of the avatar.</summary>
+        sealed class SnapRow
+        {
+            public string label, param;
+            public ModularAvatarMenuItem autoItem;          // a toggle that has no parameter name yet
+            public List<ModularAvatarMenuItem> group;       // exclusive group (shared parameter)
+            public string[] options; public float[] values; // popup rows
+            public bool slider, check;
+        }
+
+        static List<SnapRow> SnapRows(GameObject avatarRoot, MacaronMenuSnapshot self)
+        {
+            var rows = new List<SnapRow>();
+            var byParam = new Dictionary<string, List<ModularAvatarMenuItem>>();
+            var order = new List<string>();
+            foreach (var item in avatarRoot.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+            {
+                if (item == null || item.Control == null || item.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle) continue;
+                if (self != null && item.gameObject == self.gameObject) continue;
+                string p = MSEdit.ParamOf(item);
+                if (string.IsNullOrEmpty(p))
+                {
+                    if (HasReaction(item)) rows.Add(new SnapRow { label = MSEdit.PlainName(item.gameObject.name), autoItem = item, check = true });
+                    continue;
+                }
+                List<ModularAvatarMenuItem> l;
+                if (!byParam.TryGetValue(p, out l)) { byParam[p] = l = new List<ModularAvatarMenuItem>(); order.Add(p); }
+                l.Add(item);
+            }
+            foreach (var p in order)
+            {
+                var l = byParam[p];
+                if (l.Count == 1) { rows.Add(new SnapRow { label = MSEdit.PlainName(l[0].gameObject.name), param = p, group = l, check = true }); continue; }
+                var names = new List<string> { MSText.T("全部關閉") };
+                var vals = new List<float> { 0 };
+                foreach (var it in l) { names.Add(MSEdit.PlainName(it.gameObject.name)); vals.Add(it.Control.value); }
+                rows.Add(new SnapRow { label = string.Join(" / ", names.GetRange(1, names.Count - 1).ToArray()), param = p, group = l, options = names.ToArray(), values = vals.ToArray() });
+            }
+            foreach (var r in avatarRoot.GetComponentsInChildren<MacaronMenuRadial>(true))
+                if (!string.IsNullOrEmpty(r.parameter)) rows.Add(new SnapRow { label = MSEdit.PlainName(r.gameObject.name), param = r.parameter, slider = true });
+            foreach (var c in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
+            {
+                if (string.IsNullOrEmpty(c.parameter)) continue;
+                var vals = new float[c.stateNames.Count];
+                for (int i = 0; i < vals.Length; i++) vals[i] = i;
+                rows.Add(new SnapRow { label = MSEdit.PlainName(c.gameObject.name), param = c.parameter, options = c.stateNames.ToArray(), values = vals });
+            }
+            return rows;
+        }
+
+        static int IndexOfValue(float[] values, float v)
+        {
+            for (int i = 0; i < values.Length; i++) if (Mathf.Approximately(values[i], v)) return i;
+            return 0;
+        }
+
+        /// <summary>The snapshot: tick what the button sets and choose its state. Parameters are handled behind the scenes.</summary>
         public static void Snapshot(MacaronMenuSnapshot s, GameObject avatarRoot)
         {
-            EditorGUILayout.LabelField(MSText.T("按下時一次設定這些參數："), EditorStyles.miniBoldLabel);
-            for (int i = 0; i < s.values.Count; i++)
+            if (avatarRoot == null) return;
+            if (MacaronGUI.BigButton(MSText.T("記下現在的樣子"), 24))
             {
+                Undo.RecordObject(s, UndoName);
+                s.values = CaptureDefaults(avatarRoot, s);
+                EditorUtility.SetDirty(s);
+            }
+            EditorGUILayout.LabelField(MSText.T("按下時變成："), EditorStyles.miniBoldLabel);
+            var rows = SnapRows(avatarRoot, s);
+            if (rows.Count == 0) { EditorGUILayout.LabelField(MSText.T("還沒有可以切換的東西。"), EditorStyles.miniLabel); return; }
+            foreach (var row in rows)
+            {
+                int at = row.param != null ? s.values.FindIndex(v => v.parameter == row.param) : -1;
+                bool included = at >= 0;
+                float value = included ? s.values[at].value : 0;
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUI.BeginChangeCheck();
-                    var v = s.values[i];
-                    v.parameter = EditorGUILayout.TextField(v.parameter);
-                    v.value = EditorGUILayout.FloatField(v.value, GUILayout.Width(60));
-                    if (EditorGUI.EndChangeCheck()) { Undo.RecordObject(s, UndoName); s.values[i] = v; EditorUtility.SetDirty(s); }
-                    if (GUILayout.Button("×", GUILayout.Width(22))) { Undo.RecordObject(s, UndoName); s.values.RemoveAt(i); EditorUtility.SetDirty(s); GUIUtility.ExitGUI(); }
+                    bool inc = EditorGUILayout.ToggleLeft(row.label, included, GUILayout.MinWidth(80));
+                    float next = value;
+                    float onValue = row.group != null && !row.group[0].automaticValue ? row.group[0].Control.value : 1;
+                    if (inc && !included && row.check) next = onValue;   // ticking a toggle: "on" is what people mean
+                    using (new EditorGUI.DisabledScope(!inc))
+                    {
+                        if (row.check)
+                        {
+                            bool isOn = !Mathf.Approximately(next, 0);
+                            bool on = GUILayout.Toggle(isOn, isOn ? MSText.T("開") : MSText.T("關"), EditorStyles.miniButton, GUILayout.Width(44));
+                            next = on ? onValue : 0;
+                        }
+                        else if (row.slider) next = EditorGUILayout.Slider(value, 0, 1, GUILayout.Width(140));
+                        else next = row.values[EditorGUILayout.Popup(IndexOfValue(row.values, value), row.options, GUILayout.Width(140))];
+                    }
+                    if (inc != included || !Mathf.Approximately(next, value))
+                    {
+                        Undo.RecordObject(s, UndoName);
+                        string param = row.param;
+                        if (param == null && row.autoItem != null) param = MSEdit.NameAutomaticParameter(row.autoItem, avatarRoot);
+                        if (row.group != null && row.group.Count > 1) MSEdit.FixGroupValues(row.group);
+                        s.values.RemoveAll(v => v.parameter == param);
+                        if (inc) s.values.Add(new MSParamValue { parameter = param, value = next });
+                        EditorUtility.SetDirty(s);
+                        GUIUtility.ExitGUI();
+                    }
                 }
             }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (GUILayout.Button(MSText.T("＋ 加入"))) { Undo.RecordObject(s, UndoName); s.values.Add(new MSParamValue()); EditorUtility.SetDirty(s); }
-                if (avatarRoot != null && GUILayout.Button(MSText.T("擷取目前的預設狀態")))
-                {
-                    Undo.RecordObject(s, UndoName);
-                    s.values = CaptureDefaults(avatarRoot, s);
-                    EditorUtility.SetDirty(s);
-                }
-            }
-            EditorGUILayout.HelpBox(MSText.T("「擷取目前的預設狀態」會記下每個開關目前的預設（含預覽模式中切換的結果）。做「一鍵還原」時，先把所有開關恢復預設再擷取。"), MessageType.None);
         }
 
         /// <summary>Every toggle / radial / cycle parameter of the avatar at its current default.</summary>
@@ -362,6 +438,7 @@ namespace lilMCR.MenuStudio
                 if (string.IsNullOrEmpty(p)) continue;
                 if (c.type == VRCExpressionsMenu.Control.ControlType.Toggle)
                 {
+                    if (!map.ContainsKey(p)) FixGroupValuesFor(avatarRoot, p);
                     if (!map.ContainsKey(p)) { map[p] = 0; order.Add(p); }
                     if (item.isDefault) map[p] = c.value;
                 }
@@ -373,6 +450,14 @@ namespace lilMCR.MenuStudio
             var list = new List<MSParamValue>();
             foreach (var p in order) list.Add(new MSParamValue { parameter = p, value = map[p] });
             return list;
+        }
+
+        static void FixGroupValuesFor(GameObject avatarRoot, string p)
+        {
+            var l = new List<ModularAvatarMenuItem>();
+            foreach (var it in avatarRoot.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                if (it.Control != null && it.Control.type == VRCExpressionsMenu.Control.ControlType.Toggle && MSEdit.ParamOf(it) == p) l.Add(it);
+            if (l.Count > 1) MSEdit.FixGroupValues(l);
         }
 
         /// <summary>A toggle that drives something (an MA reactive component on it or below it).</summary>
@@ -389,15 +474,15 @@ namespace lilMCR.MenuStudio
             Color color = EditorGUILayout.ColorField(MSText.T("顏色"), t.color);
             bool bold = EditorGUILayout.Toggle(MSText.T("粗體"), t.bold);
             int size = EditorGUILayout.IntSlider(MSText.T("大小"), t.size, 8, 60);
-            float off = EditorGUILayout.Slider(MSText.T("垂直位置 (em)"), t.voffsetEm, 0, 40);
-            int slot = EditorGUILayout.IntField(new GUIContent(MSText.T("寫在第幾格（-1 = 自動）"), MSText.T("自動：找出最接近正下方的那一格。")), t.slotOverride);
+            float off = EditorGUILayout.Slider(MSText.T("上下微調"), t.voffsetEm, 0, 40);
+            int slot = t.slotOverride;
             if (EditorGUI.EndChangeCheck())
             {
                 Undo.RecordObject(t, UndoName);
                 t.titleEnabled = en; t.text = text; t.color = color; t.bold = bold; t.size = size; t.voffsetEm = off; t.slotOverride = Mathf.Max(-1, slot);
                 EditorUtility.SetDirty(t);
             }
-            EditorGUILayout.HelpBox(MSText.T("標題寫在正下方那一格的名稱裡，用 voffset 推到中央。VRChat 裡有效，Gesture Manager 看不到；VRChat 改版可能跑掉。"), MessageType.None);
+            EditorGUILayout.LabelField(MSText.T("只在 VRChat 裡看得到"), EditorStyles.miniLabel);
         }
     }
 

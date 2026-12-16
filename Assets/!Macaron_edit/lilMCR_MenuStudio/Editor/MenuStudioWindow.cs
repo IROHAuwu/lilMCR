@@ -68,7 +68,7 @@ namespace lilMCR.MenuStudio
         bool showIconLibrary, showIconStudio;
 
         // exclusive group
-        bool showExclusive;
+        bool showExclusive, showMore;
 
         static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
 
@@ -232,8 +232,8 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 var adoptable = MSEdit.FindAdoptable(avatar);
-                EditorGUILayout.LabelField(MSText.T("目前是唯讀：Avatar 自己的選單還是選單資產。轉成 MA 物件後就能拖曳整理（原本的選單資產不會被修改）。"), EditorStyles.wordWrappedLabel);
-                if (MacaronGUI.BigButton(MSText.T("把自己的選單轉成可編輯的 MA 物件"), 26))
+                EditorGUILayout.LabelField(MSText.T("這個選單還不能編輯。"), EditorStyles.boldLabel);
+                if (MacaronGUI.BigButton(MSText.T("開始編輯"), 26))
                 {
                     MSEdit.ExtractOwnMenu(avatar);
                     needsRebuild = true;
@@ -636,9 +636,7 @@ namespace lilMCR.MenuStudio
                 }
             }
             if (!page.Editable)
-                EditorGUILayout.HelpBox(page.IsRoot ? MSText.T("先把自己的選單轉成 MA 物件，才能在這裡新增或拖曳。")
-                    : MSText.T("這個選單來自選單資產或配件內部，不能直接修改。可以在上一層把它轉成物件，或整組移動配件。"), MessageType.None);
-            EditorGUILayout.LabelField(MSText.T("拖曳：左右 1/4 = 插入；拖到中間停一下 = 合成資料夾。從 Hierarchy 拖物件進來 = 新開關。"), EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(page.IsRoot ? MSText.T("先按上面的「開始編輯」。") : MSText.T("這一頁不能編輯。"), EditorStyles.miniLabel);
             using (new EditorGUILayout.HorizontalScope())
             {
                 bool p = GUILayout.Toggle(previewMode, MSText.T("預覽模式"), EditorStyles.miniButton);
@@ -647,7 +645,6 @@ namespace lilMCR.MenuStudio
                     if (!MSPreview.OpenReactionDebugger(selected != null && selected.item != null ? selected.item.gameObject : avatar.gameObject))
                         ShowNotification(new GUIContent(MSText.T("這個 MA 版本沒有 Reaction Debugger。")));
             }
-            if (previewMode) EditorGUILayout.HelpBox(MSText.T("預覽中：點開關會切換 MA 的預設狀態並顯示在 Scene；關掉預覽或關閉視窗時全部還原。"), MessageType.None);
         }
 
         void Create(MSNewKind kind, string name)
@@ -668,20 +665,21 @@ namespace lilMCR.MenuStudio
         {
             if (selected == null)
             {
-                EditorGUILayout.HelpBox(MSText.T("點圓盤上的一格來編輯。雙擊資料夾進入。"), MessageType.None);
+                EditorGUILayout.LabelField(MSText.T("點一格來編輯"), EditorStyles.centeredGreyMiniLabel);
                 return;
             }
             var s = selected;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(MSEdit.PlainName(s.name), EditorStyles.boldLabel);
-                EditorGUILayout.LabelField(SourceText(s), EditorStyles.wordWrappedMiniLabel);
+                string src = SourceText(s);
+                if (src.Length > 0) EditorGUILayout.LabelField(src, EditorStyles.miniLabel);
                 EditorGUILayout.LabelField(TypeText(s), EditorStyles.miniLabel);
 
                 if (s.Editable) DrawOwnControl(s);
                 else if (s.Foreign)
                 {
-                    EditorGUILayout.HelpBox(MSText.T("這一格來自配件。拖到別的位置時，會用 MA Menu Install Target 把配件的整組選單搬過去，不會修改配件本身。"), MessageType.None);
+                    EditorGUILayout.LabelField(MSText.T("來自配件，可以拖到別的位置"), EditorStyles.miniLabel);
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         if (GUILayout.Button(MSText.T("選取配件"))) { Selection.activeObject = s.installer.gameObject; EditorGUIUtility.PingObject(s.installer.gameObject); }
@@ -691,7 +689,7 @@ namespace lilMCR.MenuStudio
                 }
                 else if (s.kind == MSSlotKind.Asset)
                 {
-                    EditorGUILayout.HelpBox(MSText.T("這一格來自選單資產（唯讀）。"), MessageType.None);
+                    EditorGUILayout.LabelField(MSText.T("不能編輯"), EditorStyles.miniLabel);
                     if (s.asset != null && GUILayout.Button(MSText.T("選取選單資產"))) { Selection.activeObject = s.asset; EditorGUIUtility.PingObject(s.asset); }
                 }
                 if (s.submenu != null && GUILayout.Button(MSText.T("開啟子選單"))) Navigate(s.submenu);
@@ -700,11 +698,10 @@ namespace lilMCR.MenuStudio
 
         string SourceText(MSSlot s)
         {
-            if (s.kind == MSSlotKind.More) return "";
-            if (s.Foreign) return MSText.F("來源：配件「{0}」", s.installer.gameObject.name) + (s.installTarget != null ? MSText.T("（已移動）") : "");
-            if (s.kind == MSSlotKind.Asset) return MSText.F("來源：選單資產「{0}」", s.asset != null ? s.asset.name : "?");
-            if (s.Editable) return MSText.T("來源：自己的選單（MA 物件）");
-            return MSText.T("來源：MA 物件（在 Prefab 內，不能移動）");
+            if (s.kind == MSSlotKind.More || s.Editable) return "";
+            if (s.Foreign) return MSText.F("配件「{0}」", s.installer.gameObject.name);
+            if (s.kind == MSSlotKind.Asset) return MSText.T("選單檔");
+            return MSText.T("在 Prefab 內，不能移動");
         }
 
         static string TypeText(MSSlot s)
@@ -742,14 +739,17 @@ namespace lilMCR.MenuStudio
                 if (item.GetComponent<MacaronMenuCycle>() == null && item.GetComponent<MacaronMenuSnapshot>() == null)
                 {
                     EditorGUI.BeginChangeCheck();
-                    string param = EditorGUILayout.TextField(new GUIContent(MSText.T("參數"), MSText.T("空白 = 由 MA 自動決定。同一個參數的開關會變成多選一。")), item.Control.parameter != null ? item.Control.parameter.name : "");
                     bool def = EditorGUILayout.Toggle(MSText.T("預設開啟"), item.isDefault);
-                    bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), item.isSaved);
-                    bool synced = EditorGUILayout.Toggle(MSText.T("同步給其他人"), item.isSynced);
+                    bool saved = item.isSaved, synced = item.isSynced;
+                    showMore = EditorGUILayout.Foldout(showMore, MSText.T("更多"), true);
+                    if (showMore)
+                    {
+                        saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), item.isSaved);
+                        synced = EditorGUILayout.Toggle(MSText.T("其他人也看得到"), item.isSynced);
+                    }
                     if (EditorGUI.EndChangeCheck())
                     {
                         Undo.RecordObject(item, "lilMCR Menu Studio");
-                        item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = param };
                         if (!MSPreview.Active) item.isDefault = def;
                         item.isSaved = saved;
                         item.isSynced = synced;
@@ -945,7 +945,6 @@ namespace lilMCR.MenuStudio
                     }
                     e.Use();
                 }
-                EditorGUILayout.LabelField(MSText.T("形態鍵、材質、反向等細節請按「在 Inspector 編輯」，用 MA 自己的介面調整。"), EditorStyles.wordWrappedMiniLabel);
             }
         }
 
@@ -1092,7 +1091,7 @@ namespace lilMCR.MenuStudio
                 }
                 if (doctor.issues.Count == 0) EditorGUILayout.LabelField(MSText.T("沒有發現問題。"), EditorStyles.miniLabel);
                 if (doctor.bitsUsed > MSDoctor.BitBudget * 0.8f)
-                    EditorGUILayout.HelpBox(MSText.T("參數接近上限：可以用 lilMCR Param Compressor 壓縮。"), MessageType.Info);
+                    EditorGUILayout.HelpBox(MSText.T("參數快滿了（可用 Param Compressor）"), MessageType.Info);
             }
         }
     }
