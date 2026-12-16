@@ -2855,7 +2855,9 @@ void Macaron_Apply(inout lilFragData fd)
     #else
         #define MCR_HAS_SOFT 0
     #endif
-    #define MCR_USE_QUAD_SHARE (MCR_QUAD_SHARE && MCR_HAS_RAY)
+    // Ray March 2x2 quad share: removed from the product (the merged results looked blotchy). Every pixel marches its
+    // whole ray set; Light / Standard keep their own budgets. The share code below stays compiled out.
+    #define MCR_USE_QUAD_SHARE 0
 
     // Capture writes packed data, so AO/contact shading is unnecessary.
     if(Macaron_IsWorldCapture()) return;
