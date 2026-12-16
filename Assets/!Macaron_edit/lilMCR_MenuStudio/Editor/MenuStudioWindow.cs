@@ -624,6 +624,24 @@ namespace lilMCR.MenuStudio
                 return;
             }
 
+            // An outfit that brings its own MA menu already shows on the wheel (mint slots): a second set would duplicate it.
+            ModularAvatarMenuInstaller own = null;
+            foreach (var o in objs)
+            {
+                if (o == null) continue;
+                foreach (var mi in o.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
+                    if (mi.enabled && mi.gameObject.activeInHierarchy) { own = mi; break; }
+                if (own != null) break;
+            }
+            if (own != null)
+            {
+                int pick = EditorUtility.DisplayDialogComplex("lilMCR Menu Studio",
+                    MSText.F("「{0}」已經自帶選單（圓盤上的綠色格子）。還要另外做開關嗎？", objs[0].name),
+                    MSText.T("另外做開關"), MSText.T("取消"), MSText.T("選取它的選單"));
+                if (pick == 1) return;
+                if (pick == 2) { Selection.activeObject = own.gameObject; EditorGUIUtility.PingObject(own.gameObject); return; }
+            }
+
             List<GameObject> meshes;
             List<GameObject> blocked;
             MSEdit.FindSwitchableMeshes(objs, out meshes, out blocked);

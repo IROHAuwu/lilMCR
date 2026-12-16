@@ -24,6 +24,9 @@ namespace lilMCR.MenuStudio
 
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "「{0}」已經自帶選單（圓盤上的綠色格子）。還要另外做開關嗎？", new[] { "\u201c{0}\u201d already brings its own menu (the green slots on the wheel). Make separate toggles anyway?", "「{0}」にはすでにメニューが付いています（円盤の緑のマス）。別にスイッチを作りますか？", "\u201c{0}\u201d에는 이미 메뉴가 있습니다 (원판의 초록 칸). 그래도 따로 토글을 만들까요?" } },
+            { "另外做開關", new[] { "Make toggles anyway", "スイッチを作る", "토글 만들기" } },
+            { "選取它的選單", new[] { "Select its menu", "そのメニューを選択", "그 메뉴 선택" } },
             { "選擇…", new[] { "Choose…", "選択…", "선택…" } },
             { "這個物件沒有形態鍵", new[] { "This object has no blend shapes", "このオブジェクトにはシェイプキーがありません", "이 오브젝트에는 블렌드셰이프가 없습니다" } },
             { "這個物件沒有材質", new[] { "This object has no material", "このオブジェクトにはマテリアルがありません", "이 오브젝트에는 머티리얼이 없습니다" } },
