@@ -1685,7 +1685,16 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
 #else
         float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
         px = MCR_DepthTexelToEyeCenter(texel, di);
+#if defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
+        // MCR_InsideEye checked the walk. In a full-eye texture (or array
+        // layer) clamping to [0, size-1] puts the center strictly inside.
+        // Keep the snapped pixel for oblique mirror depth reconstruction.
+        float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
+        float sceneDepth = abs(raw - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw, px);
+#else
+        // In double-wide stereo, a snapped center can cross the eye boundary.
         float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
+#endif
 #endif
         float3 v = MCR_ViewRay(px, di) * sceneDepth - origin;
         float dist = length(v);
@@ -1714,7 +1723,9 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
             // Each side supplies half the slice tint, even if only the opposite
             // side casts a strong shadow. Ease in a wide-only tint over the first 1%.
             float tintDist = wide ? 1.0 : 1.0 - w;
-            distOut = primaryFade > 0.0 && (useOuterFade || distPx < 1.0) ? tintDist : lerp(distOut, tintDist, wideTintWeight);
+            // Without an outer fade a winning sample already has primaryFade > 0.
+            bool primary = useOuterFade ? primaryFade > 0.0 : distPx < 1.0;
+            distOut = primary ? tintDist : lerp(distOut, tintDist, wideTintWeight);
             occluderDepth = sceneDepth;
         }
         else if(occluderDepth > 0.0 && sceneDepth > occluderDepth + thickness)
@@ -1731,7 +1742,7 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
 //   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
 //   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
 float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
-    int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
+    float reachLenPx, int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
 {
     float horizonCos = lowCos;
     distOut = 0.0;
@@ -1739,7 +1750,6 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     // Reach of this slice on screen (pixels). Every inner step moves at least one new pixel, so the inner band holds at
     // most that many steps: otherwise step i would be pushed out to i + 1 pixels, past Reach, and a small Reach could
     // never shade smaller than the step count in pixels.
-    float reachLenPx = length(stepPx);
     int inner = reachLenPx < 0.5 ? 0 : min(steps, (int)max(1.0, floor(reachLenPx)));
     // A single fade is enough at both endpoints. At full strength the outer
     // envelope dominates because its normalized radius never exceeds the inner one.
@@ -1849,6 +1859,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         }
 
         // Run both directions through the same trace. Jitter and tint stay local to each side.
+        float reachLenPx = length(stepPx); // identical for +stepPx and -stepPx
         float cos0 = lowCos0;
         float cos1 = lowCos1;
         float d0 = 0.0;
@@ -1858,7 +1869,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         {
             float d;
             float h = MCR_GTAOHorizon(s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
-                side == 0 ? lowCos0 : lowCos1, steps, wideSteps, wideReach,
+                side == 0 ? lowCos0 : lowCos1, reachLenPx, steps, wideSteps, wideReach,
                 side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d);
             if(side == 0) { cos0 = h; d0 = d; }
             else          { cos1 = h; d1 = d; }
