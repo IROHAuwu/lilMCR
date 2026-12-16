@@ -1101,7 +1101,7 @@ namespace lilMCR.MenuStudio
                     menu.AddItem(new GUIContent(MSText.T("圓盤（Radial）")), false, () => Create(MSNewKind.Radial, "Radial"));
                     menu.AddItem(new GUIContent(MSText.T("2D 搖桿")), false, () => Create(MSNewKind.Puppet, MSText.T("2D 搖桿")));
                     menu.AddItem(new GUIContent(MSText.T("循環鈕")), false, () => Create(MSNewKind.Cycle, MSText.T("循環切換")));
-                    menu.AddItem(new GUIContent(MSText.T("現在的樣子做開關")), false, () => Create(MSNewKind.Snapshot, MSText.T("現在的樣子")));
+                    menu.AddItem(new GUIContent(MSText.T("現在的樣子做開關")), false, () => Create(MSNewKind.Snapshot, MSText.T("預設外觀")));
                     menu.AddSeparator("");
                     menu.AddItem(new GUIContent(MSText.T("留白格")), false, () => Create(MSNewKind.Spacer, " "));
                     menu.DropDown(addRect);
