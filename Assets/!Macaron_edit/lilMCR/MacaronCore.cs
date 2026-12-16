@@ -4434,7 +4434,7 @@ namespace liltoon_MCR
     [InitializeOnLoad]
     internal sealed class MacaronKeywordAutoSync : AssetPostprocessor
     {
-        private const string ScanVersion = "2";
+        private const string ScanVersion = "3";   // 3: occlusion method keywords (_MCR_OCC_*)
         private const string StampPath = "Library/lilMCR_KeywordScan.txt";
 
         static MacaronKeywordAutoSync()
