@@ -44,6 +44,62 @@ namespace lilMCR.MenuStudio
             return null;
         }
 
+        /// <summary>
+        /// "Start editing": the avatar's own menu and every menu asset under it become MA objects in one go — submenus at
+        /// any depth and the menu assets accessories append through their installers. Menu asset files are not changed.
+        /// A submenu that refers back to a menu above it (a loop) stays a link. One Undo step.
+        /// </summary>
+        public static void ConvertAllToObjects(VRCAvatarDescriptor avatar)
+        {
+            if (avatar == null) return;
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(UndoName);
+            ExtractOwnMenu(avatar);
+            foreach (var inst in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
+                if (inst.menuToAppend != null && !EditorUtility.IsPersistent(inst)) ConvertInstallerAsset(inst);
+            for (int pass = 0; pass < 32; pass++)
+            {
+                bool any = false;
+                foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                {
+                    if (item.Control == null || item.MenuSource != SubmenuSource.MenuAsset || item.Control.subMenu == null) continue;
+                    if (item.Control.type != VRCExpressionsMenu.Control.ControlType.SubMenu) continue;
+                    if (LoopsBack(item)) continue;
+                    if (ConvertSubmenuToObjects(item)) any = true;
+                }
+                if (!any) break;
+            }
+            Undo.CollapseUndoOperations(group);
+        }
+
+        /// <summary>Menu asset links still left under the avatar (something "Start editing" can still convert).</summary>
+        public static bool HasMenuAssets(VRCAvatarDescriptor avatar)
+        {
+            if (avatar == null) return false;
+            foreach (var inst in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
+                if (inst.menuToAppend != null && !EditorUtility.IsPersistent(inst)) return true;
+            foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                if (item.Control != null && item.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
+                    && item.MenuSource == SubmenuSource.MenuAsset && item.Control.subMenu != null
+                    && MSModel.CanRestructure(item.transform, true) && !LoopsBack(item)) return true;
+            return false;
+        }
+
+        // A submenu asset equal to one an ancestor item was converted from: converting it again would never end.
+        static bool LoopsBack(ModularAvatarMenuItem item)
+        {
+            var asset = item.Control.subMenu;
+            for (var t = item.transform.parent; t != null; t = t.parent)
+            {
+                var up = t.GetComponent<ModularAvatarMenuItem>();
+                if (up != null && up.Control != null && up.Control.subMenu == asset) return true;
+                var src = t.GetComponent<MacaronMenuSourceAsset>();
+                if (src != null && src.asset == (ScriptableObject)asset) return true;
+            }
+            return false;
+        }
+
         public static void Adopt(GameObject menuRoot)
         {
             if (menuRoot == null || menuRoot.GetComponent<MacaronMenuStudioRoot>() != null) return;
@@ -149,6 +205,11 @@ namespace lilMCR.MenuStudio
                 foreach (var c in menu.controls) CreateItemFromControl(item.transform, c);
             item.MenuSource = SubmenuSource.Children;
             item.Control.subMenu = null;
+            if (menu != null)
+            {
+                var src = item.GetComponent<MacaronMenuSourceAsset>() ?? Undo.AddComponent<MacaronMenuSourceAsset>(item.gameObject);
+                src.asset = menu;
+            }
             EditorUtility.SetDirty(item);
             return true;
         }

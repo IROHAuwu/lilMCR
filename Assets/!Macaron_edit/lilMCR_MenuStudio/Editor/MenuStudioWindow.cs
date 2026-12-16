@@ -86,6 +86,7 @@ namespace lilMCR.MenuStudio
         int externalFrac = -1;      // -1 before / 1 after
 
         static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
+        static GUIStyle s_slotShadow;
 
         [MenuItem(MacaronCore.MenuRoot + "Menu Studio 選單編輯器", false, 60)]
         static void Open()
@@ -216,7 +217,6 @@ namespace lilMCR.MenuStudio
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(WheelSize + 10)))
                 {
                     DrawBreadcrumb();
-                    DrawPreviewBar();
                     DrawWheel();
                     DrawToolbar();
                 }
@@ -224,11 +224,6 @@ namespace lilMCR.MenuStudio
                 {
                     rightScroll = sv.scrollPosition;
                     DrawProperties();
-                    GUILayout.Space(6);
-                    DrawPageTitle();
-                    GUILayout.Space(6);
-                    showTree = MacaronGUI.InsetFoldout(showTree, MSText.T("全部選單（樹狀）"));
-                    if (showTree) DrawTree();
                 }
             }
             DrawDoctor();
@@ -237,21 +232,26 @@ namespace lilMCR.MenuStudio
         static void InitStyles()
         {
             if (s_slotLabel != null) return;
-            s_slotLabel = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.UpperCenter, wordWrap = true, clipping = TextClipping.Clip };
+            s_slotLabel = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.UpperCenter, wordWrap = true, clipping = TextClipping.Clip, richText = true, fontSize = 11 };
+            s_slotLabel.normal.textColor = Color.white;
+            s_slotShadow = new GUIStyle(s_slotLabel);
+            s_slotShadow.normal.textColor = new Color(0f, 0f, 0f, 0.7f);
             s_centerLabel = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true, richText = true, fontSize = 12 };
+            s_centerLabel.normal.textColor = Color.white;
             s_crumb = new GUIStyle(EditorStyles.miniButton) { fontStyle = FontStyle.Bold };
         }
 
         void DrawOwnMenuBanner()
         {
-            if (MSModel.FindAvatarMenuRoot(avatar) != null) return;
+            bool extracted = MSModel.FindAvatarMenuRoot(avatar) != null;
+            if (extracted && !MSEdit.HasMenuAssets(avatar)) return;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                var adoptable = MSEdit.FindAdoptable(avatar);
-                EditorGUILayout.LabelField(MSText.T("這個選單還不能編輯。"), EditorStyles.boldLabel);
+                var adoptable = extracted ? null : MSEdit.FindAdoptable(avatar);
+                EditorGUILayout.LabelField(extracted ? MSText.T("還有選單沒有轉成可編輯。") : MSText.T("這個選單還不能編輯。"), EditorStyles.boldLabel);
                 if (MacaronGUI.BigButton(MSText.T("開始編輯"), 26))
                 {
-                    MSEdit.ExtractOwnMenu(avatar);
+                    MSEdit.ConvertAllToObjects(avatar);
                     needsRebuild = true;
                     GUIUtility.ExitGUI();
                 }
@@ -303,6 +303,72 @@ namespace lilMCR.MenuStudio
 
         // ---------------------------------------------------------------------------------------------------------------
         // The wheel
+
+        // VRChat-like wheel colors (dark teal ring, grey center).
+        static readonly Color WheelEdge = new Color(0.055f, 0.16f, 0.17f);
+        static readonly Color WheelInner = new Color(0.12f, 0.30f, 0.31f);
+        static readonly Color WheelRim = new Color(0.14f, 0.36f, 0.37f);
+        static readonly Color WheelCenter = new Color(0.22f, 0.23f, 0.26f);
+        static readonly Color WheelCenterRing = new Color(0.30f, 0.31f, 0.35f);
+
+        static readonly System.Text.RegularExpressions.Regex s_tag = new System.Text.RegularExpressions.Regex("<(/?)([a-zA-Z-]+)(=[^>]*)?>");
+
+        /// <summary>
+        /// A control name as VRChat shows it, for the wheel: bold / italic / color / size are kept (size scaled to the
+        /// wheel), other tags dropped, and a center-title line (voffset) left out — the center shows that.
+        /// </summary>
+        static string WheelText(string raw, bool keepColor)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            var lines = raw.Split('\n');
+            var keep = new System.Text.StringBuilder();
+            foreach (var line in lines)
+            {
+                if (line.IndexOf("voffset", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (keep.Length > 0) keep.Append('\n');
+                keep.Append(line);
+            }
+            return s_tag.Replace(keep.ToString(), mt =>
+            {
+                string tag = mt.Groups[2].Value.ToLowerInvariant();
+                bool close = mt.Groups[1].Value == "/";
+                if (tag == "b" || tag == "i") return mt.Value;
+                if (tag == "color") return keepColor ? mt.Value : "";
+                if (tag == "size")
+                {
+                    if (close) return "</size>";
+                    float v;
+                    string arg = mt.Groups[3].Value.TrimStart('=').Trim('"', ' ', '%');
+                    if (!float.TryParse(arg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return "<size=11>";
+                    // VRChat's control label is about 24 units; the wheel label is 11 px.
+                    return "<size=" + Mathf.Clamp(Mathf.RoundToInt(v * 11f / 24f), 6, 22) + ">";
+                }
+                return "";
+            });
+        }
+
+        /// <summary>VRChat's submenu badge: a dark round chip with a list (three dots and lines) at the icon's corner.</summary>
+        static void DrawSubmenuBadge(Vector2 at)
+        {
+            Handles.BeginGUI();
+            Handles.color = new Color(0f, 0f, 0f, 0.35f);
+            Handles.DrawSolidDisc(at + new Vector2(0f, 1f), Vector3.forward, 9.5f);
+            Handles.color = new Color(0.26f, 0.27f, 0.30f);
+            Handles.DrawSolidDisc(at, Vector3.forward, 9f);
+            Handles.EndGUI();
+            for (int i = -1; i <= 1; i++)
+            {
+                float y = at.y + i * 3.5f - 1f;
+                EditorGUI.DrawRect(new Rect(at.x - 5f, y, 2f, 2f), Color.white);
+                EditorGUI.DrawRect(new Rect(at.x - 2f, y, 7f, 2f), Color.white);
+            }
+        }
+
+        static void ShadowLabel(Rect r, string rich, GUIStyle style, GUIStyle shadow)
+        {
+            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), s_tag.Replace(rich, mt => mt.Groups[2].Value.ToLowerInvariant() == "color" ? "" : mt.Value), shadow);
+            GUI.Label(r, rich, style);
+        }
 
         Vector2 WheelSlotCenter(Rect rect, int count, int k)
         {
@@ -399,39 +465,45 @@ namespace lilMCR.MenuStudio
                 if (dropAnimAt >= 0 && now - dropAnimAt < DropSeconds) animating = true;
 
                 Handles.BeginGUI();
-                if (previewMode)
-                {
-                    Handles.color = PreviewAmber;
-                    Handles.DrawSolidDisc(c, Vector3.forward, R + 6);
-                }
-                Handles.color = pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.82f, 0.82f, 0.86f);
+                // VRChat look: teal ring with a soft radial gradient, thin dividers, grey center with rings.
+                Handles.color = WheelRim;
                 Handles.DrawSolidDisc(c, Vector3.forward, R + 3);
+                const int bands = 24;
+                for (int b = 0; b < bands; b++)
+                {
+                    float t = (float)b / (bands - 1);
+                    Handles.color = Color.Lerp(WheelEdge, WheelInner, Mathf.SmoothStep(0f, 1f, t));
+                    Handles.DrawSolidDisc(c, Vector3.forward, Mathf.Lerp(R, r, t));
+                }
                 for (int k = 0; k < m; k++)
                 {
                     MSSlot s = k == 0 ? null : shown[k - 1];
-                    Color col = k == 0 ? (pro ? new Color(0.25f, 0.25f, 0.28f) : new Color(0.6f, 0.6f, 0.64f)) : SlotColor(s);
-                    if (!pro) col = Color.Lerp(col, Color.white, 0.25f);
-                    else col = Color.Lerp(col, Color.black, 0.45f);
-                    if (s != null && s == selected) col = Color.Lerp(col, Color.white, 0.35f);
-                    if (k < hoverAnim.Length) col = Color.Lerp(col, Color.white, 0.15f * hoverAnim[k]);
-                    // The picked slot leaves a hole behind while it is dragged.
-                    if (dragging && s != null && s == dragSlot)
-                        col = Color.Lerp(col, pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.82f, 0.82f, 0.86f), 0.75f);
-                    if (dragging && k == sector && groupReady && k > 0) col = MacaronGUI.AccentDark;
+                    float lift = 0f;
+                    if (k < hoverAnim.Length) lift += 0.10f * hoverAnim[k];
+                    if (s != null && s == selected) lift += 0.16f;
+                    Color over = new Color(1f, 1f, 1f, lift);
+                    if (dragging && s != null && s == dragSlot) over = new Color(0f, 0f, 0f, 0.45f);    // the hole left behind
+                    if (dragging && k == sector && groupReady && k > 0) over = new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.55f);
                     if (!dragging && k == externalHover && k > 0 && DragAndDrop.objectReferences.Length > 0
-                        && s != null && s.PropertiesEditable && s.type == VRCExpressionsMenu.Control.ControlType.Toggle) col = MacaronGUI.AccentDark;
-                    Handles.color = col;
+                        && s != null && s.PropertiesEditable && s.type == VRCExpressionsMenu.Control.ControlType.Toggle)
+                        over = new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.55f);
+                    if (over.a <= 0.001f) continue;
+                    Handles.color = over;
                     Vector2 from = Dir(k * a - a * 0.5f);
                     Handles.DrawSolidArc(c, Vector3.forward, new Vector3(from.x, from.y, 0), a, R);
                 }
-                Handles.color = pro ? new Color(0.13f, 0.13f, 0.16f) : new Color(0.9f, 0.9f, 0.93f);
+                Handles.color = new Color(1f, 1f, 1f, 0.07f);
                 for (int k = 0; k < m; k++)
                 {
                     Vector2 d = Dir(k * a - a * 0.5f);
-                    Handles.DrawAAPolyLine(2f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
+                    Handles.DrawAAPolyLine(1.5f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
                 }
-                Handles.color = pro ? new Color(0.16f, 0.16f, 0.2f) : new Color(0.95f, 0.95f, 0.97f);
+                Handles.color = new Color(0.08f, 0.2f, 0.21f);
+                Handles.DrawSolidDisc(c, Vector3.forward, r + 3);
+                Handles.color = WheelCenter;
                 Handles.DrawSolidDisc(c, Vector3.forward, r);
+                Handles.color = WheelCenterRing;
+                foreach (float f in new[] { 0.62f, 0.42f, 0.22f }) Handles.DrawWireDisc(c, Vector3.forward, r * f);
                 // Hierarchy drag: where the new toggle will go
                 if (!dragging && externalHover > 0 && externalHover <= shown.Count && externalHover == sector && DragAndDrop.objectReferences.Length > 0
                     && !(shown[externalHover - 1].PropertiesEditable && shown[externalHover - 1].type == VRCExpressionsMenu.Control.ControlType.Toggle))
@@ -468,16 +540,19 @@ namespace lilMCR.MenuStudio
                 Color oldGui = GUI.color;
                 if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.25f);
                 if (icon != null) GUI.DrawTexture(new Rect(p.x - 15, p.y - 26, 30, 30), icon, ScaleMode.ScaleToFit, true);
-                string name = MSEdit.PlainName(s.name);
+                string name = WheelText(s.name, true);
                 if (s.kind == MSSlotKind.More) name = MSText.T("下一頁");
-                if (string.IsNullOrEmpty(name)) name = MSText.T("（留白）");
-                GUI.Label(new Rect(p.x - 38, p.y + (icon != null ? 4 : -8), 76, 30), name, s_slotLabel);
+                if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = "<color=#9aa>" + MSText.T("（留白）") + "</color>";
+                ShadowLabel(new Rect(p.x - 40, p.y + (icon != null ? 4 : -8), 80, 34), name, s_slotLabel, s_slotShadow);
+                // where it comes from: mint = accessory, lemon = next page, grey = cannot be edited
+                Color mark = s.kind == MSSlotKind.More ? MacaronGUI.Lemon : s.Foreign ? MacaronGUI.Mint : !s.PropertiesEditable ? new Color(0.6f, 0.6f, 0.65f) : Color.clear;
+                if (mark.a > 0f) EditorGUI.DrawRect(new Rect(p.x - 3, p.y - 38, 6, 6), mark);
                 if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && s.item != null)
                 {
                     bool on = MSPreview.IsOn(s.item);
                     EditorGUI.DrawRect(new Rect(p.x - 4, p.y - 34, 8, 8), on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
                 }
-                if (s.IsSubMenu) GUI.Label(new Rect(p.x + 14, p.y - 30, 14, 14), "▸", EditorStyles.miniBoldLabel);
+                if (s.IsSubMenu && s.kind != MSSlotKind.More) DrawSubmenuBadge(new Vector2(p.x + 14, p.y - 6));
                 GUI.color = oldGui;
             }
 
@@ -527,8 +602,7 @@ namespace lilMCR.MenuStudio
 
             float rad = GhostRadius * scale;
             bool pro = EditorGUIUtility.isProSkin;
-            Color fill = SlotColor(s);
-            fill = pro ? Color.Lerp(fill, Color.black, 0.3f) : Color.Lerp(fill, Color.white, 0.2f);
+            Color fill = Color.Lerp(WheelInner, Color.white, 0.12f);
             Handles.BeginGUI();
             Handles.color = new Color(0f, 0f, 0f, 0.22f * alpha);
             Handles.DrawSolidDisc(pos + new Vector2(0f, 4f), Vector3.forward, rad + 2f);
@@ -557,10 +631,10 @@ namespace lilMCR.MenuStudio
             Color oldGui = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, alpha);
             if (s.icon != null) GUI.DrawTexture(new Rect(pos.x - 13 * scale, pos.y - 20 * scale, 26 * scale, 26 * scale), s.icon, ScaleMode.ScaleToFit, true);
-            string name = MSEdit.PlainName(s.name);
-            if (string.IsNullOrEmpty(name)) name = MSText.T("（留白）");
+            string name = WheelText(s.name, true);
+            if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = MSText.T("（留白）");
             if (dragging && groupReady) name = MSText.T("合成資料夾");
-            GUI.Label(new Rect(pos.x - 40, pos.y + (s.icon != null ? 6 : -8) * scale, 80, 18), name, s_slotLabel);
+            ShadowLabel(new Rect(pos.x - 40, pos.y + (s.icon != null ? 6 : -8) * scale, 80, 30), name, s_slotLabel, s_slotShadow);
             GUI.color = oldGui;
         }
 
@@ -853,28 +927,25 @@ namespace lilMCR.MenuStudio
             GUILayout.Space(4);
             using (new EditorGUI.DisabledScope(!page.Editable))
             {
-                using (new EditorGUILayout.HorizontalScope())
+                var addRect = GUILayoutUtility.GetRect(new GUIContent(MSText.T("＋ 新增")), GUI.skin.button, GUILayout.Height(26));
+                if (GUI.Button(addRect, MSText.T("＋ 新增")))
                 {
-                    if (GUILayout.Button(MSText.T("＋ 資料夾"))) Create(MSNewKind.SubMenu, MSText.T("新資料夾"));
-                    if (GUILayout.Button(MSText.T("＋ 開關"))) Create(MSNewKind.Toggle, MSText.T("新開關"));
-                    if (GUILayout.Button(MSText.T("＋ Radial"))) Create(MSNewKind.Radial, "Radial");
-                    if (GUILayout.Button(MSText.T("＋ 2D 搖桿"))) Create(MSNewKind.Puppet, MSText.T("2D 搖桿"));
-                }
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    if (GUILayout.Button(MSText.T("＋ 循環鈕"))) Create(MSNewKind.Cycle, MSText.T("循環切換"));
-                    if (GUILayout.Button(MSText.T("＋ 造型快照"))) Create(MSNewKind.Snapshot, MSText.T("造型快照"));
-                    if (GUILayout.Button(new GUIContent(MSText.T("＋ 留白格"), MSText.T("空名稱、沒有參數的按鈕，用來排版。實際效果要在 VRChat 確認。")))) Create(MSNewKind.Spacer, " ");
+                    var menu = new GenericMenu();
+                    menu.AddItem(new GUIContent(MSText.T("資料夾")), false, () => Create(MSNewKind.SubMenu, MSText.T("新資料夾")));
+                    menu.AddItem(new GUIContent(MSText.T("開關")), false, () => Create(MSNewKind.Toggle, MSText.T("新開關")));
+                    menu.AddItem(new GUIContent(MSText.T("圓盤（Radial）")), false, () => Create(MSNewKind.Radial, "Radial"));
+                    menu.AddItem(new GUIContent(MSText.T("2D 搖桿")), false, () => Create(MSNewKind.Puppet, MSText.T("2D 搖桿")));
+                    menu.AddItem(new GUIContent(MSText.T("循環鈕")), false, () => Create(MSNewKind.Cycle, MSText.T("循環切換")));
+                    menu.AddItem(new GUIContent(MSText.T("造型快照")), false, () => Create(MSNewKind.Snapshot, MSText.T("造型快照")));
+                    menu.AddSeparator("");
+                    menu.AddItem(new GUIContent(MSText.T("留白格")), false, () => Create(MSNewKind.Spacer, " "));
+                    menu.DropDown(addRect);
                 }
             }
             if (!page.Editable)
                 EditorGUILayout.LabelField(page.IsRoot ? MSText.T("先按上面的「開始編輯」。") : MSText.T("這一頁不能編輯。"), EditorStyles.miniLabel);
             using (new EditorGUILayout.HorizontalScope())
             {
-                bool p = GUILayout.Toggle(previewMode, MSText.T("預覽模式"), EditorStyles.miniButton);
-                var helpRect = GUILayoutUtility.GetRect(new GUIContent("?"), EditorStyles.miniButton, GUILayout.Width(22));
-                if (GUI.Button(helpRect, new GUIContent("?", MSText.T("操作方式")), EditorStyles.miniButton)) PopupWindow.Show(helpRect, new MSHelpPopup());
-                if (p != previewMode) { previewMode = p; if (!p) MSPreview.EndAll(); }
                 if (GUILayout.Button(MSText.T("MA Reaction Debugger"), EditorStyles.miniButton))
                     if (!MSPreview.OpenReactionDebugger(selected != null && selected.item != null ? selected.item.gameObject : avatar.gameObject))
                         ShowNotification(new GUIContent(MSText.T("這個 MA 版本沒有 Reaction Debugger。")));
