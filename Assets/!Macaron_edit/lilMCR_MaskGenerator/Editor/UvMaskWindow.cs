@@ -841,14 +841,21 @@ namespace LilMCR.MaskGenerator
                 var importer = (TextureImporter)AssetImporter.GetAtPath(path);
                 importer.textureType = TextureImporterType.Default; importer.sRGBTexture = false;
                 importer.alphaSource = TextureImporterAlphaSource.None;
-                // The shaders read the red channel only. High quality compression (BC7 on PC) keeps the black / white
-                // preview and the antialiased edges at a quarter of the memory of uncompressed RGBA32.
+                // The shaders read the red channel only. High quality compression on other platforms; PC uses BC4 below.
                 importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.maxTextureSize = size; importer.mipmapEnabled = true;
                 importer.streamingMipmaps = true;
                 // The shaders sample masks with lilToon's shared repeat sampler; match it so preview and result agree.
                 importer.wrapMode = TextureWrapMode.Repeat; importer.filterMode = FilterMode.Bilinear;
                 importer.userData = MakeLibraryMeta(target, mesh, indices);
+                // PC: single-channel BC4 (4 bits per pixel, half of BC7, and finer gray steps for a one-channel image).
+                // The PNG on disk stays a black / white image; the shaders read .r, which BC4 stores exactly as before.
+                // Other platforms keep the default compression.
+                TextureImporterPlatformSettings pc = importer.GetPlatformTextureSettings("Standalone");
+                pc.overridden = true;
+                pc.format = TextureImporterFormat.BC4;
+                pc.maxTextureSize = size;
+                importer.SetPlatformTextureSettings(pc);
                 importer.SaveAndReimport();
                 exported = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
                 if(exported == null) throw new InvalidOperationException("遮罩匯入失敗，材質未套用。");
