@@ -273,12 +273,12 @@ namespace lilMCR.FaceFix
 
             if (a.anyBakeConflict && c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive && !a.cache.hasTriturboFt)
             {
-                // say only the reason that applies (a key at 100 is not "out of range")
-                string why = a.animZeroModifierCount > 0 && a.overdrivenModifierCount > 0
-                    ? FaceFixText.F("{0} 個改編鍵會被表情動畫歸零、{1} 個超出 0–100，建議改用燒入基準。", a.animZeroModifierCount, a.overdrivenModifierCount)
+                // say only the reason that applies; plain resets to 0 are handled at build and are not mentioned
+                string why = a.animUsedModifierCount > 0 && a.overdrivenModifierCount > 0
+                    ? FaceFixText.F("{0} 個改編鍵也被表情動畫使用、{1} 個超出 0–100，建議改用燒入基準。", a.animUsedModifierCount, a.overdrivenModifierCount)
                     : a.overdrivenModifierCount > 0
                         ? FaceFixText.F("{0} 個改編鍵超出 0–100，建議改用燒入基準。", a.overdrivenModifierCount)
-                        : FaceFixText.F("{0} 個改編鍵會被表情動畫歸零，建議改用燒入基準。", a.animZeroModifierCount);
+                        : FaceFixText.F("{0} 個改編鍵也被表情動畫使用，那些表情播放時修正會不準，建議改用燒入基準。", a.animUsedModifierCount);
                 EditorGUILayout.HelpBox(why, MessageType.Warning);
                 if (GUILayout.Button(FaceFixText.T("改用燒入基準"), GUILayout.Height(22)))
                 {
@@ -416,7 +416,7 @@ namespace lilMCR.FaceFix
                                 SetOverride(c.forcedModifiers, c.excludedModifiers, m.name, next, m.autoEyeModifier || m.autoMouthModifier);
                                 EditorUtility.SetDirty(c);
                             }
-                            if (m.hasAnimZeroConflict)
+                            if (m.hasAnimActive)
                                 GUILayout.Label(FaceFixText.T("動畫衝突"), EditorStyles.miniBoldLabel, GUILayout.Width(68));
                             else if (m.isMmdWorldConflict)
                                 GUILayout.Label(FaceFixText.T("MMD衝突"), EditorStyles.miniBoldLabel, GUILayout.Width(68));

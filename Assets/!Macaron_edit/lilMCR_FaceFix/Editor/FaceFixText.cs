@@ -56,9 +56,9 @@ namespace lilMCR.FaceFix
             { "修正嘴巴", new[] { "Fix mouth", "口を修正", "입 수정" } },
             { "非破壞：建置時抵銷改編。燒入基準：建置時把改編寫入網格，表情動畫不會蓋掉改編。", new[] { "Non-destructive: edits are offset at build. Bake into base: edits are written into the mesh at build, so expression animations cannot override them.", "非破壊：ビルド時に改変を打ち消します。ベースに焼き込み：ビルド時に改変をメッシュへ書き込み、表情アニメで上書きされません。", "비파괴: 빌드 시 변경을 상쇄합니다. 베이스에 베이크: 빌드 시 변경을 메시에 기록해 표정 애니메이션이 덮어쓰지 않습니다." } },
             { "離開此元件時自動關閉。", new[] { "Turns off when you leave this component.", "このコンポーネントを離れると自動でオフになります。", "이 컴포넌트를 벗어나면 자동으로 꺼집니다." } },
-            { "{0} 個改編鍵會被表情動畫歸零，建議改用燒入基準。", new[] { "{0} edit keys get reset to 0 by expression animations; Bake into base is recommended.", "{0} 個の改変キーが表情アニメで 0 に戻されます。ベースに焼き込みをおすすめします。", "{0}개의 변경 키가 표정 애니메이션으로 0이 됩니다. 베이스에 베이크를 권장합니다." } },
+            { "{0} 個改編鍵也被表情動畫使用，那些表情播放時修正會不準，建議改用燒入基準。", new[] { "{0} edit keys are also used by expression animations; the repair is off while those play. Bake into base is recommended.", "{0} 個の改変キーが表情アニメでも使われ、その表情中は修正がずれます。ベースに焼き込みをおすすめします。", "{0}개의 변경 키가 표정 애니메이션에서도 쓰여 그 표정 중에는 수정이 어긋납니다. 베이스에 베이크를 권장합니다." } },
             { "{0} 個改編鍵超出 0–100，建議改用燒入基準。", new[] { "{0} edit keys are outside 0–100; Bake into base is recommended.", "{0} 個の改変キーが 0–100 の範囲外です。ベースに焼き込みをおすすめします。", "{0}개의 변경 키가 0–100 범위를 벗어났습니다. 베이스에 베이크를 권장합니다." } },
-            { "{0} 個改編鍵會被表情動畫歸零、{1} 個超出 0–100，建議改用燒入基準。", new[] { "{0} edit keys get reset to 0 by expression animations and {1} are outside 0–100; Bake into base is recommended.", "{0} 個の改変キーが表情アニメで 0 に戻され、{1} 個が 0–100 の範囲外です。ベースに焼き込みをおすすめします。", "{0}개의 변경 키가 표정 애니메이션으로 0이 되고 {1}개가 0–100 범위를 벗어났습니다. 베이스에 베이크를 권장합니다." } },
+            { "{0} 個改編鍵也被表情動畫使用、{1} 個超出 0–100，建議改用燒入基準。", new[] { "{0} edit keys are also used by expression animations and {1} are outside 0–100; Bake into base is recommended.", "{0} 個の改変キーが表情アニメでも使われ、{1} 個が 0–100 の範囲外です。ベースに焼き込みをおすすめします。", "{0}개의 변경 키가 표정 애니메이션에서도 쓰이고 {1}개가 0–100 범위를 벗어났습니다. 베이스에 베이크를 권장합니다." } },
 
             { "臉部形態修正", new[] { "Face Shape Fix", "顔のシェイプ修正", "얼굴 셰이프 수정" } },
             { "修正臉部改編造成的閉眼與口型破圖。", new[] {

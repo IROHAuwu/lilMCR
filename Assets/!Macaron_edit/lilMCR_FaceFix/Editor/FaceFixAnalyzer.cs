@@ -185,7 +185,7 @@ namespace lilMCR.FaceFix
         public int selectedModifierCount;
         public int selectedTargetCount;
         public int conflictModifierCount;
-        public int animZeroModifierCount;      // of those: reset to 0 by the avatar's animations
+        public int animUsedModifierCount;      // of those: also used (non-zero) by expression animations
         public int overdrivenModifierCount;    // of those: weight outside 0-100
         public int triturboSkippedModifierCount;
         public int ftProtectedShapeCount;
@@ -604,8 +604,10 @@ namespace lilMCR.FaceFix
                     if (info.effectiveModifier)
                     {
                         a.selectedModifierCount++;
-                        if (info.hasAnimZeroConflict || info.isOverdriven) a.conflictModifierCount++;
-                        if (info.hasAnimZeroConflict) a.animZeroModifierCount++;
+                        // Resets to 0 are handled at build (FaceFixAnimPatch); only an expression that really uses the key conflicts.
+                        bool animConflict = info.hasAnimActive;
+                        if (animConflict || info.isOverdriven) a.conflictModifierCount++;
+                        if (animConflict) a.animUsedModifierCount++;
                         if (info.isOverdriven) a.overdrivenModifierCount++;
                         if (info.isMmdWorldConflict) a.mmdConflictModifierCount++;
                     }

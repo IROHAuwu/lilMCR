@@ -57,6 +57,14 @@ namespace lilMCR.FaceFix
                                     for (int i = 0; i < res.weightsToZero.Count; i++)
                                         c.faceRenderer.SetBlendShapeWeight(res.weightsToZero[i], 0f);
                                 }
+                                else
+                                {
+                                    // Expressions that only reset an edit key to 0 keep the edit instead (copies of the clips).
+                                    var edits = new Dictionary<string, float>(StringComparer.Ordinal);
+                                    foreach (var m in analysis.modifiers)
+                                        if (m.effectiveModifier && !string.IsNullOrEmpty(m.name)) edits[m.name] = m.sceneWeight;
+                                    FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o));
+                                }
                             }
                             else
                             {

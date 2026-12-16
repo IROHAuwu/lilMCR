@@ -1738,6 +1738,19 @@ namespace liltoon_MCR
         }
 #endif
 
+        /// <summary>One controller with the clips of clipMap swapped in (a persistent controller is cloned for the build).</summary>
+        public static RuntimeAnimatorController RebindOneController(
+            RuntimeAnimatorController rc,
+            Dictionary<AnimationClip, AnimationClip> clipMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            if(rc == null || clipMap == null || clipMap.Count == 0) return rc;
+            if(isTemporary == null) isTemporary = o => o == null || !EditorUtility.IsPersistent(o);
+            return RebindController(rc, clipMap, new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>(),
+                new Dictionary<BlendTree, BlendTree>(), isTemporary, saveAsset);
+        }
+
         private static RuntimeAnimatorController RebindController(
             RuntimeAnimatorController rc,
             Dictionary<AnimationClip, AnimationClip> clipMap,
