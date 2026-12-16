@@ -51,7 +51,10 @@ namespace lilMCR.MenuStudio
         MSSlot dragSlot;
         Vector2 dragStart;
         bool dragging;
-        bool overTrash;          // the dragged slot is over the trash can under the wheel
+        bool overTrash;
+        // reorder preview: where each slot is drawn (eased toward its place in the order it would have after the drop)
+        readonly Dictionary<MSSlot, float> slotAngle = new Dictionary<MSSlot, float>();
+        int previewHole = -1;          // wheel sector the dragged slot would land in (-1 = no reorder preview)          // the dragged slot is over the trash can under the wheel
         Vector2 trashCenter;
         const float TrashRadius = 22f;
         int hoverSector = -1;
@@ -535,6 +538,26 @@ namespace lilMCR.MenuStudio
                 }
             }
 
+            // While a slot is dragged onto an edge, show the order it would have after the drop.
+            var order = shown;
+            previewHole = -1;
+            if (dragging && dragSlot != null && !overTrash && !groupReady && sector > 0 && hoverZone != 0 && page.Editable)
+            {
+                int from = shown.IndexOf(dragSlot);
+                if (from >= 0)
+                {
+                    int to = sector - 1 + (hoverZone > 0 ? 1 : 0);
+                    if (from < to) to--;
+                    int last = shown.Count - 1;
+                    if (shown.Count > 0 && shown[last].kind == MSSlotKind.More) last--;   // the next-page slot stays last
+                    to = Mathf.Clamp(to, 0, Mathf.Max(0, last));
+                    order = new List<MSSlot>(shown);
+                    order.RemoveAt(from);
+                    order.Insert(to, dragSlot);
+                    previewHole = to + 1;
+                }
+            }
+
             if (e.type == EventType.Repaint)
             {
                 // Eased hover highlight per slot (no snapping when the mouse crosses slots).
@@ -554,6 +577,16 @@ namespace lilMCR.MenuStudio
                     && shown[sector - 1].kind != MSSlotKind.More && now - hoverSince > DwellSeconds)
                     groupReady = true;
                 if (dropAnimAt >= 0 && now - dropAnimAt < DropSeconds) animating = true;
+                if (slotAngle.Count > 64) slotAngle.Clear();
+                float ease = 1f - Mathf.Exp(-dt * 16f);
+                for (int j = 0; j < order.Count; j++)
+                {
+                    float target = (j + 1) * a, cur;
+                    if (!slotAngle.TryGetValue(order[j], out cur)) cur = target;
+                    cur = Mathf.Lerp(cur, target, ease);
+                    if (Mathf.Abs(cur - target) < 0.2f) cur = target; else animating = true;
+                    slotAngle[order[j]] = cur;
+                }
 
                 Handles.BeginGUI();
                 // VRChat look: teal ring with a soft radial gradient, thin dividers, grey center with rings.
@@ -568,12 +601,12 @@ namespace lilMCR.MenuStudio
                 }
                 for (int k = 0; k < m; k++)
                 {
-                    MSSlot s = k == 0 ? null : shown[k - 1];
+                    MSSlot s = k == 0 ? null : order[k - 1];
                     float lift = 0f;
                     if (k < hoverAnim.Length) lift += 0.08f * hoverAnim[k];
                     if (s != null && s == selected) lift += 0.14f;
                     Color over = new Color(0.6f, 1f, 1f, lift);     // a lighter teal, as VRChat highlights
-                    if (dragging && s != null && s == dragSlot) over = new Color(0f, 0f, 0f, 0.45f);    // the hole left behind
+                    if (dragging && s != null && s == dragSlot) over = new Color(0f, 0f, 0f, 0.45f);    // where it goes (or the hole left behind)
                     if (dragging && k == sector && groupReady && k > 0) over = new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.55f);
                     if (!dragging && k == externalHover && k > 0 && DragAndDrop.objectReferences.Length > 0
                         && s != null && s.PropertiesEditable && s.type == VRCExpressionsMenu.Control.ControlType.Toggle)
@@ -604,22 +637,16 @@ namespace lilMCR.MenuStudio
                     Handles.color = MacaronGUI.AccentDark;
                     Handles.DrawAAPolyLine(6f, new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
                 }
-                // drop marker (pulses gently)
-                if (dragging && sector > 0 && !groupReady && hoverZone != 0)
-                {
-                    float edge = hoverZone < 0 ? sector * a - a * 0.5f : sector * a + a * 0.5f;
-                    Vector2 d = Dir(edge);
-                    Handles.color = MacaronGUI.AccentDark;
-                    animating = true;
-                    Handles.DrawAAPolyLine(5f + 2f * Mathf.Sin((float)now * 9f), new Vector3(c.x + d.x * r, c.y + d.y * r), new Vector3(c.x + d.x * R, c.y + d.y * R));
-                }
                 Handles.EndGUI();
             }
 
             // labels and icons
             for (int k = 0; k < m; k++)
             {
-                Vector2 d = Dir(k * a);
+                float ang = k * a;
+                float eased;
+                if (k > 0 && slotAngle.TryGetValue(shown[k - 1], out eased)) ang = eased;
+                Vector2 d = Dir(ang);
                 Vector2 p = c + d * (r + (R - r) * 0.52f);
                 if (k == 0)
                 {
@@ -638,7 +665,7 @@ namespace lilMCR.MenuStudio
                 var s = shown[k - 1];
                 var icon = s.kind == MSSlotKind.More ? MSIcons.UI("More") : s.icon;
                 Color oldGui = GUI.color;
-                if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.25f);
+                if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.35f);   // a faint placeholder where it will land
                 if (icon != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf - 8, IconHalf * 2, IconHalf * 2), icon, ScaleMode.ScaleToFit, true);
                 string name = WheelText(s.name, true);
                 if (s.kind == MSSlotKind.More) name = MSText.T("下一頁");
@@ -903,7 +930,8 @@ namespace lilMCR.MenuStudio
                         // Glide the bubble into the slot it lands on (or back home when dropped outside).
                         dropSlot = dragSlot;
                         dropFrom = e.mousePosition + new Vector2(0f, -4f);
-                        dropTo = sector > 0 ? WheelSlotCenter(rect, shown.Count, sector) : WheelSlotCenter(rect, shown.Count, shown.IndexOf(dragSlot) + 1);
+                        dropTo = previewHole > 0 ? WheelSlotCenter(rect, shown.Count, previewHole)
+                            : sector > 0 ? WheelSlotCenter(rect, shown.Count, sector) : WheelSlotCenter(rect, shown.Count, shown.IndexOf(dragSlot) + 1);
                         dropAnimAt = EditorApplication.timeSinceStartup;
                         animating = true;
                         var src0 = dragSlot; var shown0 = shown; int off0 = offset, sec0 = sector, zone0 = hoverZone; bool group0 = groupReady;
