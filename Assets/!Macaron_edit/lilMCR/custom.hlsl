@@ -105,6 +105,7 @@
     float _MCR_GTAOSoftness; \
     float _MCR_GTAOFullSteps; \
     float _MCR_GTAOBitmask; \
+    float _MCR_ShadowFromGTAO; \
     float _MCR_ShadowEnable; \
     float _MCR_ShadowIntensity; \
     float4 _MCR_ShadowColor; \
