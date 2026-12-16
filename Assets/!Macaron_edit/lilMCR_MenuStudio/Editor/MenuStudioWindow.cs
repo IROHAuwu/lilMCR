@@ -51,6 +51,9 @@ namespace lilMCR.MenuStudio
         MSSlot dragSlot;
         Vector2 dragStart;
         bool dragging;
+        bool overTrash;          // the dragged slot is over the trash can under the wheel
+        Vector2 trashCenter;
+        const float TrashRadius = 22f;
         int hoverSector = -1;
         float hoverFrac;
         double hoverSince;
@@ -619,10 +622,16 @@ namespace lilMCR.MenuStudio
                 Vector2 p = c + d * (r + (R - r) * 0.52f);
                 if (k == 0)
                 {
-                    // VRChat's back slot: ring-and-arrow icon with the label under it
+                    // the top slot: a red "no" sign at the outermost level (nothing to go back to), else VRChat's back icon
+                    if (page.IsRoot && split == 0)
+                    {
+                        var block = MSIcons.UI("Block");
+                        if (block != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf, IconHalf * 2, IconHalf * 2), block, ScaleMode.ScaleToFit, true);
+                        continue;
+                    }
                     var back = MSIcons.UI("Back");
                     if (back != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf - 8, IconHalf * 2, IconHalf * 2), back, ScaleMode.ScaleToFit, true);
-                    ShadowLabel(new Rect(p.x - 40, p.y + (back != null ? IconHalf - 6 : -8), 80, 16), page.IsRoot && split == 0 ? MSText.T("返回") : MSText.T("上一頁"), s_slotLabel, s_slotShadow);
+                    ShadowLabel(new Rect(p.x - 40, p.y + (back != null ? IconHalf - 6 : -8), 80, 16), split > 0 ? MSText.T("上一頁") : MSText.T("返回"), s_slotLabel, s_slotShadow);
                     continue;
                 }
                 var s = shown[k - 1];
@@ -655,9 +664,56 @@ namespace lilMCR.MenuStudio
             if (page.slots.Count == 0 && page.Editable)
                 GUI.Label(new Rect(c.x - R * 0.8f, c.y + r + 8, R * 1.6f, 36), MSText.T("從 Hierarchy 拖衣服或物件到這裡"), s_slotLabel);
 
+            // trash can under the wheel: drop a slot on it to delete it
+            Rect trashRow = GUILayoutUtility.GetRect(WheelSize, TrashRadius * 2f + 8f, GUILayout.Width(WheelSize));
+            trashCenter = new Vector2(trashRow.center.x, trashRow.center.y);
+            if (e.type == EventType.Repaint) DrawTrash();
+
             if (e.type == EventType.Repaint) DrawDragGhost(c, R, r, a, shown, sector);
 
             HandleWheelInput(e, rect, shown, offset, sector, frac, inCenter);
+        }
+
+        /// <summary>Only Menu Studio's own items can be thrown away; accessory and menu-asset slots cannot.</summary>
+        static bool CanTrash(MSSlot s) { return s != null && s.item != null && s.PropertiesEditable && s.kind != MSSlotKind.More; }
+
+        void DrawTrash()
+        {
+            bool live = dragging && CanTrash(dragSlot);
+            bool hot = live && overTrash;
+            float rad = TrashRadius * (hot ? 1.15f : 1f);
+            Handles.BeginGUI();
+            Handles.color = new Color(0f, 0f, 0f, 0.3f);
+            Handles.DrawSolidDisc(trashCenter + new Vector2(0f, 2f), Vector3.forward, rad + 1f);
+            Handles.color = hot ? new Color(0.85f, 0.30f, 0.32f) : live ? new Color(0.36f, 0.22f, 0.24f) : WheelCenter;
+            Handles.DrawSolidDisc(trashCenter, Vector3.forward, rad);
+            Handles.color = hot ? new Color(1f, 0.6f, 0.6f) : new Color(1f, 1f, 1f, live ? 0.35f : 0.12f);
+            Handles.DrawWireDisc(trashCenter, Vector3.forward, rad);
+            Handles.EndGUI();
+            var icon = MSIcons.UI("Trash");
+            if (icon != null)
+            {
+                Color old = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, live ? 1f : 0.45f);
+                float h = rad * 1.25f;
+                GUI.DrawTexture(new Rect(trashCenter.x - h * 0.5f, trashCenter.y - h * 0.5f, h, h), icon, ScaleMode.ScaleToFit, true);
+                GUI.color = old;
+            }
+        }
+
+        /// <summary>Deletes a slot dropped on the trash (a folder that still holds items asks first). One Undo step.</summary>
+        void TrashSlot(MSSlot s)
+        {
+            int inside = s.submenu != null ? s.submenu.slots.Count : 0;
+            if (inside > 0 && !EditorUtility.DisplayDialog("Menu Studio", MSText.F("「{0}」裡面還有 {1} 個項目，一起刪除？", MSEdit.PlainName(s.name), inside), MSText.T("刪除"), MSText.T("取消")))
+                return;
+            Restructure(new[] { s }, () =>
+            {
+                MSEdit.Delete(s);
+                if (selected == s) selected = null;
+                ShowNotification(new GUIContent(MSText.T("已刪除（Ctrl+Z 可復原）")), 1.5f);
+                return true;
+            }, true);
         }
 
         /// <summary>
@@ -678,6 +734,7 @@ namespace lilMCR.MenuStudio
                 float t = Mathf.Clamp01((float)(now - dragBeganAt) / PickupSeconds);
                 if (t < 1f) animating = true;
                 scale = Mathf.Lerp(0.8f, 1f, 1f - (1f - t) * (1f - t));
+                if (overTrash && CanTrash(s)) { scale *= 0.75f; alpha = 0.6f; }
             }
             else if (dropAnimAt >= 0 && dropSlot != null && now - dropAnimAt < DropSeconds)
             {
@@ -806,6 +863,8 @@ namespace lilMCR.MenuStudio
                     if (dragging)
                     {
                         Repaint();
+                        overTrash = (e.mousePosition - trashCenter).magnitude <= TrashRadius + 8f;
+                        if (overTrash) { hoverSector = -1; groupReady = false; e.Use(); break; }
                         int zone = frac < 0.25f ? -1 : frac > 0.75f ? 1 : 0;
                         if (sector != hoverSector || zone != hoverZone)
                         {
@@ -824,7 +883,21 @@ namespace lilMCR.MenuStudio
 
                 case EventType.MouseUp:
                     if (dragSlot == null) return;
-                    if (dragging)
+                    if (dragging && overTrash)
+                    {
+                        var gone = dragSlot;
+                        if (CanTrash(gone))
+                        {
+                            dropSlot = gone;
+                            dropFrom = e.mousePosition + new Vector2(0f, -4f);
+                            dropTo = trashCenter;
+                            dropAnimAt = EditorApplication.timeSinceStartup;
+                            animating = true;
+                            EditorApplication.delayCall += () => TrashSlot(gone);   // dialogs are not shown inside the mouse event
+                        }
+                        else ShowNotification(new GUIContent(MSText.T("配件或選單資產的項目不能刪除")), 1.5f);
+                    }
+                    else if (dragging)
                     {
                         // Glide the bubble into the slot it lands on (or back home when dropped outside).
                         dropSlot = dragSlot;
@@ -843,6 +916,7 @@ namespace lilMCR.MenuStudio
                     }
                     dragSlot = null;
                     dragging = false;
+                    overTrash = false;
                     groupReady = false;
                     hoverSector = -1;
                     GUIUtility.hotControl = 0;
@@ -1058,7 +1132,8 @@ namespace lilMCR.MenuStudio
                 return;
             }
             var s = selected;
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            // own items get two boxes of their own (look, then settings); everything else one box
+            using (s.PropertiesEditable ? new EditorGUILayout.VerticalScope() : new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(MSEdit.PlainName(s.name), EditorStyles.boldLabel);
                 string src = SourceText(s);
@@ -1125,12 +1200,23 @@ namespace lilMCR.MenuStudio
             var item = s.item;
             // name + rich text
             if (renameFor != s) { renameFor = s; renameBuffer = string.IsNullOrEmpty(item.label) ? item.name : item.label; }
-            GUI.SetNextControlName("MS_Rename");
-            string next = EditorGUILayout.DelayedTextField(MSText.T("名稱"), renameBuffer);
-            if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
-            if (next != renameBuffer) { renameBuffer = next; MSEdit.Rename(item, next); MarkDirty(); }
-            DrawStyler(item);
-            DrawIcon(item, s);
+            // look: name, style and icon in their own box
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUI.SetNextControlName("MS_Rename");
+                string next = EditorGUILayout.DelayedTextField(MSText.T("名稱"), renameBuffer);
+                if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
+                if (next != renameBuffer) { renameBuffer = next; MSEdit.Rename(item, next); MarkDirty(); }
+                DrawStyler(item);
+                DrawIcon(item, s);
+            }
+            GUILayout.Space(2);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                DrawControlSettings(s, item);
+        }
+
+        void DrawControlSettings(MSSlot s, ModularAvatarMenuItem item)
+        {
 
             // toggle / button settings
             if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle || s.type == VRCExpressionsMenu.Control.ControlType.Button)
@@ -1183,18 +1269,6 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(new GUIContent(MSText.T("互斥…"), MSText.T("勾選要和它互斥的開關：同時只會開一個。")))) showExclusive = !showExclusive;
-                if (GUILayout.Button(MSText.T("刪除")))
-                {
-                    int inside = s.submenu != null ? s.submenu.slots.Count : 0;
-                    if (inside == 0 || EditorUtility.DisplayDialog("Menu Studio", MSText.F("「{0}」裡面還有 {1} 個項目，一起刪除？", MSEdit.PlainName(s.name), inside), MSText.T("刪除"), MSText.T("取消")))
-                        Restructure(new[] { s }, () =>
-                        {
-                            MSEdit.Delete(s); selected = null;
-                            ShowNotification(new GUIContent(MSText.T("已刪除（Ctrl+Z 可復原）")), 1.5f);
-                            return true;
-                        }, true);
-                    GUIUtility.ExitGUI();
-                }
             }
             if (showExclusive && s.type == VRCExpressionsMenu.Control.ControlType.Toggle) DrawExclusive(item);
             DrawMoveTo(s);
@@ -1212,9 +1286,6 @@ namespace lilMCR.MenuStudio
                 if (GUILayout.Button(MSText.T("清除"), EditorStyles.miniButtonRight, GUILayout.Width(40))) { MSEdit.Rename(item, MSEdit.PlainName(Label(item))); renameFor = null; MarkDirty(); }
                 iconTint = EditorGUILayout.ColorField(GUIContent.none, iconTint, false, false, false, GUILayout.Width(40));
             }
-            string label = Label(item);
-            if (label != MSEdit.PlainName(label))
-                EditorGUILayout.LabelField(label, new GUIStyle(EditorStyles.label) { richText = true, wordWrap = true });
         }
 
         static string Label(ModularAvatarMenuItem item)
