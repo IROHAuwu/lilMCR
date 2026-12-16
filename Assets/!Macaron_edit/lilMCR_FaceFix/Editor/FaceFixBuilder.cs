@@ -517,6 +517,7 @@ namespace lilMCR.FaceFix
             Undo.RecordObject(comp, "lilMCR Face Fix Permanent Bake");
             Undo.RecordObject(smr, "lilMCR Face Fix Permanent Bake");
 
+            Mesh previousBaked = wasBakedActive ? comp.permanentBakedMesh : null;
             if (!wasBakedActive) comp.originalMeshBackup = sourceMesh;
             comp.permanentBakedMesh = built.mesh;
             comp.originalBakedWeights.Clear();
@@ -539,8 +540,35 @@ namespace lilMCR.FaceFix
 
             EditorUtility.SetDirty(comp);
             EditorUtility.SetDirty(smr);
+            DeletePreviousBake(previousBaked, built.mesh, folder, comp, smr);
             assetPathOrError = path;
             return true;
+        }
+
+        // Re-bake: the mesh of the previous bake is deleted, so the folder does not fill up with old copies. Only our own
+        // files (in the Face Fix folder) that nothing else in the open scenes uses. Its Undo history is cleared with it:
+        // an Undo back to the deleted mesh would leave the face without a mesh. "Restore" still goes back to the original.
+        static void DeletePreviousBake(Mesh previous, Mesh current, string folder, MacaronFaceFix comp, SkinnedMeshRenderer smr)
+        {
+            if (previous == null || previous == current) return;
+            string oldPath = AssetDatabase.GetAssetPath(previous);
+            if (string.IsNullOrEmpty(oldPath) || !oldPath.StartsWith(folder + "/", System.StringComparison.Ordinal)) return;
+            if (AssetDatabase.LoadMainAssetAtPath(oldPath) != previous) return;
+            for (int si = 0; si < UnityEngine.SceneManagement.SceneManager.sceneCount; si++)
+            {
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(si);
+                if (!scene.isLoaded) continue;
+                foreach (GameObject go in scene.GetRootGameObjects())
+                {
+                    foreach (SkinnedMeshRenderer r in go.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                        if (r != smr && r.sharedMesh == previous) return;
+                    foreach (MacaronFaceFix f in go.GetComponentsInChildren<MacaronFaceFix>(true))
+                        if (f != comp && (f.permanentBakedMesh == previous || f.originalMeshBackup == previous)) return;
+                }
+            }
+            Undo.ClearUndo(comp);
+            Undo.ClearUndo(smr);
+            AssetDatabase.DeleteAsset(oldPath);
         }
 
         public static void RestorePermanentAsset(MacaronFaceFix comp)
