@@ -429,14 +429,10 @@ namespace lilMCR.MenuStudio
                     {
                         DragAndDrop.AcceptDrag();
                         MSSlot onto = sector > 0 ? shown[sector - 1] : null;
-                        if (onto != null && onto.Editable && onto.type == VRCExpressionsMenu.Control.ControlType.Toggle)
-                            AddToToggle(onto.item, objs);
-                        else
-                        {
-                            int index = sector > 0 ? offset + sector - 1 + (frac > 0.5f ? 1 : 0) : int.MaxValue;
-                            var item = MSEdit.CreateToggleFor(page, index, objs);
-                            if (item != null) needsRebuild = true;
-                        }
+                        int index = sector > 0 ? offset + sector - 1 + (frac > 0.5f ? 1 : 0) : int.MaxValue;
+                        var dropPage = page;
+                        // Dialogs are not shown inside the drag event itself.
+                        EditorApplication.delayCall += () => DropObjects(dropPage, index, onto, objs);
                         GUIUtility.ExitGUI();
                     }
                     e.Use();
@@ -558,6 +554,56 @@ namespace lilMCR.MenuStudio
             int index = dstIndex + (hoverZone > 0 ? 1 : 0);
             if (dst.kind == MSSlotKind.More) index = offset + VRCExpressionsMenu.MAX_CONTROLS - 1;
             if (MSEdit.Move(src, page, index)) needsRebuild = true;
+        }
+
+        /// <summary>
+        /// Hierarchy objects dropped on the wheel. Onto a toggle: added to it. Elsewhere: a new toggle; when the objects hold
+        /// two or more meshes (an outfit with its bones), the user picks one toggle for the whole thing, or one toggle per
+        /// mesh gathered in a new submenu (bones stay on, only the mesh objects switch).
+        /// </summary>
+        void DropObjects(MSPage dropPage, int index, MSSlot onto, List<GameObject> objs)
+        {
+            if (this == null || dropPage == null || avatar == null) return;
+            var outside = new List<string>();
+            foreach (var o in objs) if (o != null && !o.transform.IsChildOf(avatar.transform)) outside.Add(o.name);
+            if (outside.Count > 0)
+            {
+                EditorUtility.DisplayDialog("lilMCR Menu Studio",
+                    MSText.F("這些物件不在「{0}」裡面：{1}\n\n請先把它們放進模型（衣服可用 MA 的 Setup Outfit），再拖進來。", avatar.name, string.Join("、", outside.ToArray())),
+                    MSText.T("確定"));
+                return;
+            }
+            if (onto != null && onto.Editable && onto.type == VRCExpressionsMenu.Control.ControlType.Toggle)
+            {
+                AddToToggle(onto.item, objs);
+                return;
+            }
+
+            List<GameObject> meshes;
+            List<GameObject> blocked;
+            MSEdit.FindSwitchableMeshes(objs, out meshes, out blocked);
+            int choice = 0;   // 0 = one toggle
+            if (meshes.Count + blocked.Count >= 2)
+            {
+                string groupName = MSEdit.PlainName(objs[0].name);
+                string msg = MSText.F("拖進來的物件裡有 {0} 個網格。", meshes.Count + blocked.Count);
+                if (blocked.Count > 0)
+                    msg += "\n\n" + MSText.F("其中 {0} 個網格的物件下面有其他網格用到的骨頭，分開時不會替它們做開關：{1}", blocked.Count, string.Join("、", blocked.ConvertAll(g => g.name).ToArray()));
+                choice = EditorUtility.DisplayDialogComplex("lilMCR Menu Studio", msg,
+                    MSText.T("整體做成一個開關"),
+                    MSText.T("取消"),
+                    MSText.F("每個網格各一個開關（放進「{0}」分類）", groupName));
+                if (choice == 1) return;
+                if (choice == 2 && meshes.Count == 0) choice = 0;
+                if (choice == 2)
+                {
+                    var folder = MSEdit.CreateToggleGroupFor(dropPage, index, groupName, meshes);
+                    if (folder != null) { needsRebuild = true; Repaint(); }
+                    return;
+                }
+            }
+            var item = MSEdit.CreateToggleFor(dropPage, index, objs);
+            if (item != null) { needsRebuild = true; Repaint(); }
         }
 
         void AddToToggle(ModularAvatarMenuItem item, List<GameObject> objs)

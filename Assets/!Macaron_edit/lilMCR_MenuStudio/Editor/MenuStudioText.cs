@@ -24,6 +24,12 @@ namespace lilMCR.MenuStudio
 
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "這些物件不在「{0}」裡面：{1}\n\n請先把它們放進模型（衣服可用 MA 的 Setup Outfit），再拖進來。", new[] { "These objects are not inside \"{0}\": {1}\n\nPut them into the avatar first (for outfits, MA Setup Outfit), then drop them here.", "これらのオブジェクトは「{0}」の中にありません：{1}\n\n先にアバターの中へ入れてから（衣装は MA の Setup Outfit）ドロップしてください。", "이 오브젝트들은 \"{0}\" 안에 없습니다: {1}\n\n먼저 아바타 안에 넣은 뒤(의상은 MA Setup Outfit) 여기에 놓으세요." } },
+            { "確定", new[] { "OK", "OK", "확인" } },
+            { "拖進來的物件裡有 {0} 個網格。", new[] { "The dropped objects hold {0} meshes.", "ドロップしたオブジェクトには {0} 個のメッシュがあります。", "놓은 오브젝트에 메시가 {0}개 있습니다." } },
+            { "其中 {0} 個網格的物件下面有其他網格用到的骨頭，分開時不會替它們做開關：{1}", new[] { "{0} of them hold bones other meshes use, so they get no toggle of their own when split: {1}", "そのうち {0} 個は他のメッシュが使うボーンを子に持つため、分けるときは個別のスイッチを作りません：{1}", "그중 {0}개는 다른 메시가 쓰는 본을 자식으로 가지고 있어, 나눌 때 개별 토글을 만들지 않습니다: {1}" } },
+            { "整體做成一個開關", new[] { "One toggle for all", "まとめて1つのスイッチ", "전체를 토글 하나로" } },
+            { "每個網格各一個開關（放進「{0}」分類）", new[] { "One toggle per mesh (in a \"{0}\" submenu)", "メッシュごとにスイッチ（「{0}」サブメニューへ）", "메시마다 토글 (\"{0}\" 하위 메뉴로)" } },
             { "這個物件裡是 Avatar 自己的選單（MA 物件）。", new[] { "This object holds the avatar's own menu (MA objects).", "このオブジェクトにはアバター自身のメニュー（MA オブジェクト）が入っています。", "이 오브젝트에는 아바타 자체 메뉴(MA 오브젝트)가 들어 있습니다." } },
             { "開啟 Menu Studio", new[] { "Open Menu Studio", "Menu Studio を開く", "Menu Studio 열기" } },
             { "形態鍵", new[] { "Blend shape", "シェイプキー", "블렌드셰이프" } },

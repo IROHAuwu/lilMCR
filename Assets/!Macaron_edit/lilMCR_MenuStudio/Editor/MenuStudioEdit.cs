@@ -387,6 +387,54 @@ namespace lilMCR.MenuStudio
             return name;
         }
 
+        /// <summary>
+        /// Mesh objects (Skinned Mesh Renderer / Mesh Renderer) under the dropped objects. A mesh object that is also the
+        /// parent of bones another mesh uses cannot be switched alone (the other mesh would vanish too): it goes to blocked.
+        /// </summary>
+        public static void FindSwitchableMeshes(IList<GameObject> roots, out List<GameObject> meshes, out List<GameObject> blocked)
+        {
+            meshes = new List<GameObject>();
+            blocked = new List<GameObject>();
+            var seen = new HashSet<GameObject>();
+            var renderers = new List<Renderer>();
+            foreach (var r in roots)
+                if (r != null)
+                    foreach (var rd in r.GetComponentsInChildren<Renderer>(true))
+                        if ((rd is SkinnedMeshRenderer || (rd is MeshRenderer && rd.GetComponent<MeshFilter>() != null)) && seen.Add(rd.gameObject))
+                            renderers.Add(rd);
+            foreach (var rd in renderers)
+            {
+                bool holdsOthers = false;
+                foreach (var other in renderers)
+                {
+                    if (other == rd || other.transform.IsChildOf(rd.transform) == false && !UsesBoneUnder(other, rd.transform)) continue;
+                    holdsOthers = true; break;
+                }
+                (holdsOthers ? blocked : meshes).Add(rd.gameObject);
+            }
+        }
+
+        static bool UsesBoneUnder(Renderer r, Transform t)
+        {
+            var smr = r as SkinnedMeshRenderer;
+            if (smr == null) return false;
+            if (smr.rootBone != null && smr.rootBone.IsChildOf(t)) return true;
+            var bones = smr.bones;
+            if (bones != null) foreach (var b in bones) if (b != null && b.IsChildOf(t)) return true;
+            return false;
+        }
+
+        /// <summary>A new submenu holding one toggle per mesh object.</summary>
+        public static ModularAvatarMenuItem CreateToggleGroupFor(MSPage page, int index, string groupName, IList<GameObject> meshes)
+        {
+            if (meshes == null || meshes.Count == 0) return null;
+            var folder = CreateItem(page, index, MSNewKind.SubMenu, groupName);
+            if (folder == null) return null;
+            var sub = new MSPage { childRoot = folder.gameObject, parent = page };
+            foreach (var m in meshes) CreateToggleFor(sub, int.MaxValue, new[] { m });
+            return folder;
+        }
+
         /// <summary>A toggle that switches these objects (each to the opposite of how it is now).</summary>
         public static ModularAvatarMenuItem CreateToggleFor(MSPage page, int index, IList<GameObject> objects)
         {
