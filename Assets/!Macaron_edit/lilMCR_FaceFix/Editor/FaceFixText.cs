@@ -38,7 +38,8 @@ namespace lilMCR.FaceFix
             { "修正方式", new[] { "How to Fix", "修正方法", "수정 방식" } },
             { "偵測結果", new[] { "Detected Shape Keys", "検出結果", "감지 결과" } },
             { "預覽", new[] { "Preview", "プレビュー", "미리보기" } },
-            { "預覽測試", new[] { "Preview Test", "プレビューテスト", "미리보기 테스트" } },
+            { "Scene 預覽", new[] { "Scene Preview", "Scene プレビュー", "Scene 미리보기" } },
+            { "停止預覽", new[] { "Stop Preview", "プレビュー停止", "미리보기 중지" } },
             { "進階設定", new[] { "Advanced", "詳細設定", "고급 설정" } },
             { "Face Fix（免 Preset）", new[] {
                 "Face Fix (Preset-Free)",

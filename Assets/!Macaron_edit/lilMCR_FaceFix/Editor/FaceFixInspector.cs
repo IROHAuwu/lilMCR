@@ -13,7 +13,7 @@ namespace lilMCR.FaceFix
         bool showTargets;
         bool showPermanentBake;
         bool showAdvanced;
-        bool showPreview;
+        static GUIStyle s_previewButton;
         string searchQuery = "";
         Vector2 modScroll;
         Vector2 tgtScroll;
@@ -152,9 +152,9 @@ namespace lilMCR.FaceFix
             FaceFixAnalysis a = GetAnalysis(c);
 
 #if LILMCR_NDMF
-            // The Scene preview is on by default; this only holds its switch and the test pose.
-            showPreview = MacaronGUI.InsetFoldout(showPreview, FaceFixText.T("預覽測試"));
-            if (showPreview) DrawPreviewTester(c, a);
+            // Preview: one big button (on by default), the test pose right under it.
+            DrawPreviewTester(c, a);
+            GUILayout.Space(8f);
 #endif
 
             showAdvanced = MacaronGUI.InsetFoldout(showAdvanced, FaceFixText.T("進階設定"));
@@ -304,8 +304,14 @@ namespace lilMCR.FaceFix
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 bool prevOn = FaceFixPreviewState.PreviewEnabled;
-                bool nextOn = EditorGUILayout.Toggle(FaceFixText.T("即時預覽 (Scene View)"), prevOn);
-                if (nextOn != prevOn) FaceFixPreviewState.SetPreviewEnabled(nextOn);
+                if (s_previewButton == null)
+                    s_previewButton = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold, fontSize = 13 };
+                Color oldBg = GUI.backgroundColor;
+                GUI.backgroundColor = prevOn ? MacaronGUI.AccentDark : MacaronGUI.Accent;
+                string label = prevOn ? "■  " + FaceFixText.T("停止預覽") : "▶  " + FaceFixText.T("Scene 預覽");
+                if (GUILayout.Button(label, s_previewButton, GUILayout.Height(30f))) FaceFixPreviewState.SetPreviewEnabled(!prevOn);
+                GUI.backgroundColor = oldBg;
+                bool nextOn = FaceFixPreviewState.PreviewEnabled;
 
                 if (nextOn && !c.IsPermanentBakeActive)
                 {
