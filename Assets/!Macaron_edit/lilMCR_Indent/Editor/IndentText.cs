@@ -43,6 +43,12 @@ namespace liltoon_MCR.Indent
         private static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
             {
+                "Skin Press 需要 VRChat SDK 3.10.6 以上。目前的 SDK 較舊，上傳時不會套用，請更新 VRChat SDK。",
+                new[] { "Skin Press needs VRChat SDK 3.10.6 or later. This SDK is older, so Skin Press will not be applied on upload. Please update the VRChat SDK.",
+                    "Skin Press には VRChat SDK 3.10.6 以降が必要です。現在の SDK は古いため、アップロード時に適用されません。VRChat SDK を更新してください。",
+                    "Skin Press는 VRChat SDK 3.10.6 이상이 필요합니다. 현재 SDK가 오래되어 업로드 시 적용되지 않습니다. VRChat SDK를 업데이트하세요." }
+            },
+            {
                 "皮膚凹陷設定",
                 new[] { "Skin Press Setup", "肌のへこみ設定", "피부 눌림 설정" }
             },

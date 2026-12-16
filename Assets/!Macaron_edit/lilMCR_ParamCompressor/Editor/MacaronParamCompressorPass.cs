@@ -35,7 +35,9 @@ namespace liltoon_MCR
         {
             // Keep animated depth-feature materials working in Play Mode (Av3Emulator / Gesture Manager) and NDMF builds
             // without mutating disk .mat assets.
+            // After Color Changer, whose material copies replace the renderer materials this scan reads.
             InPhase(BuildPhase.Resolving)
+                .AfterPlugin("liltoon_MCR.color-changer")
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR: sync animated depth keywords", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx));
             // The settings are read and the component removed first, so Avatar Optimizer never meets an unknown

@@ -183,6 +183,10 @@ namespace liltoon_MCR.Indent
             bool showRemoveButton)
         {
             if (avatar == null || indent == null) return;
+#if LILMCR_VRCSDK_ANY && !LILMCR_VRCSDK_AVATARS
+            // Older SDK: the build plugin is compiled out, so Skin Press would be left out of the upload without a word.
+            EditorGUILayout.HelpBox(IT.T("Skin Press 需要 VRChat SDK 3.10.6 以上。目前的 SDK 較舊，上傳時不會套用，請更新 VRChat SDK。"), MessageType.Error);
+#endif
 
             if (!indent.installMenu)
             {

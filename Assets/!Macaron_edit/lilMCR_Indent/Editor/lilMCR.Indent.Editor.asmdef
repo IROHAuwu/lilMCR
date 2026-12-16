@@ -24,6 +24,11 @@
             "name": "com.vrchat.avatars",
             "expression": "3.10.6",
             "define": "LILMCR_VRCSDK_AVATARS"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "",
+            "define": "LILMCR_VRCSDK_ANY"
         }
     ],
     "noEngineReferences": false
