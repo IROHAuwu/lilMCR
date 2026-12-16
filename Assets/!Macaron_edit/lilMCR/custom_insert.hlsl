@@ -2064,7 +2064,9 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float d0 = 0.0;
         float d1 = 0.0;
         int lightSide = dot(orthoDir, lightVS) >= 0.0 ? 0 : 1;
-        if(isLightSlice) lightValid = true;
+        // Only when the inner band really walks (MCR_GTAOHorizon: under half a pixel of Reach it takes no inner step, and
+        // the wide band does not test the light): otherwise the plain contact shadow must run.
+        if(isLightSlice && dot(stepPx, stepPx) >= 0.25) lightValid = true;
         [loop]
         for(int side = 0; side < 2; side++)
         {
