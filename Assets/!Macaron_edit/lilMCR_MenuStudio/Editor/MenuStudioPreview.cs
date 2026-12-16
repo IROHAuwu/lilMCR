@@ -141,30 +141,6 @@ namespace lilMCR.MenuStudio
             if (had && Ended != null) Ended();
         }
 
-        /// <summary>Opens Modular Avatar's own Reaction Debugger for this object (when that MA version has it).</summary>
-        public static bool OpenReactionDebugger(GameObject target)
-        {
-            try
-            {
-                var type = typeof(ModularAvatarMenuItem).Assembly.GetType("nadena.dev.modular_avatar.core.editor.Simulator.ROSimulator");
-                if (type == null)
-                {
-                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                    {
-                        type = asm.GetType("nadena.dev.modular_avatar.core.editor.Simulator.ROSimulator");
-                        if (type != null) break;
-                    }
-                }
-                var m = type != null ? type.GetMethod("OpenDebugger", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) : null;
-                if (m == null) return false;
-                m.Invoke(null, new object[] { target });
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
     }
 
     /// <summary>Ends Menu Studio preview before VRChat builds or uploads the avatar.</summary>

@@ -944,12 +944,6 @@ namespace lilMCR.MenuStudio
             }
             if (!page.Editable)
                 EditorGUILayout.LabelField(page.IsRoot ? MSText.T("先按上面的「開始編輯」。") : MSText.T("這一頁不能編輯。"), EditorStyles.miniLabel);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (GUILayout.Button(MSText.T("MA Reaction Debugger"), EditorStyles.miniButton))
-                    if (!MSPreview.OpenReactionDebugger(selected != null && selected.item != null ? selected.item.gameObject : avatar.gameObject))
-                        ShowNotification(new GUIContent(MSText.T("這個 MA 版本沒有 Reaction Debugger。")));
-            }
         }
 
         void Create(MSNewKind kind, string name)
@@ -1008,7 +1002,6 @@ namespace lilMCR.MenuStudio
                     if (!convertible) EditorGUILayout.LabelField(MSText.T("不能編輯"), EditorStyles.miniLabel);
                     if (s.asset != null && GUILayout.Button(MSText.T("選取選單資產"))) { Selection.activeObject = s.asset; EditorGUIUtility.PingObject(s.asset); }
                 }
-                if (s.submenu != null && GUILayout.Button(MSText.T("開啟子選單"))) Navigate(s.submenu);
             }
         }
 
@@ -1099,15 +1092,7 @@ namespace lilMCR.MenuStudio
             GUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent(MSText.T("防誤觸"), MSText.T("放進一個確認用的子選單：要先進資料夾才按得到。"))))
-                {
-                    int idx = page.slots.IndexOf(s);
-                    var at = page;
-                    Restructure(new[] { s }, () => MSEdit.WrapSafe(s, at, idx) != null);
-                    GUIUtility.ExitGUI();
-                }
                 if (s.type == VRCExpressionsMenu.Control.ControlType.Toggle && GUILayout.Button(new GUIContent(MSText.T("互斥…"), MSText.T("勾選要和它互斥的開關：同時只會開一個。")))) showExclusive = !showExclusive;
-                if (GUILayout.Button(MSText.T("在 Inspector 編輯"))) { Selection.activeObject = item.gameObject; EditorGUIUtility.PingObject(item.gameObject); }
                 if (GUILayout.Button(MSText.T("刪除")))
                 {
                     int inside = s.submenu != null ? s.submenu.slots.Count : 0;

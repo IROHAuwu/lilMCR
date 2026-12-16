@@ -544,16 +544,6 @@ namespace lilMCR.MenuStudio
             return item;
         }
 
-        /// <summary>Wraps a control in a "confirm" folder so one stray press cannot trigger it.</summary>
-        public static ModularAvatarMenuItem WrapSafe(MSSlot slot, MSPage page, int index)
-        {
-            if (slot == null || !CanMove(slot) || !page.Editable) return null;
-            var folder = CreateItem(page, index, MSNewKind.SubMenu, "⚠ " + PlainName(slot.name));
-            if (folder == null) return null;
-            Move(slot, new MSPage { childRoot = folder.gameObject }, int.MaxValue);
-            return folder;
-        }
-
         /// <summary>One shared parameter makes MA menu items mutually exclusive (one selected at a time).</summary>
         public static string ParamOf(ModularAvatarMenuItem item)
         {
