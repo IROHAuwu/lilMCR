@@ -240,6 +240,7 @@ namespace lilMCR.MenuStudio
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(WheelSize + 10)))
                 {
                     DrawBreadcrumb();
+                    DrawPreviewBar();
                     DrawWheel();
                     DrawToolbar();
                 }
@@ -589,6 +590,11 @@ namespace lilMCR.MenuStudio
                 }
 
                 Handles.BeginGUI();
+                if (previewMode)
+                {
+                    Handles.color = PreviewAmber;
+                    Handles.DrawSolidDisc(c, Vector3.forward, R + 6);
+                }
                 // VRChat look: teal ring with a soft radial gradient, thin dividers, grey center with rings.
                 Handles.color = WheelRim;
                 Handles.DrawSolidDisc(c, Vector3.forward, R + 3);
@@ -677,7 +683,9 @@ namespace lilMCR.MenuStudio
                 if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && s.item != null)
                 {
                     bool on = MSPreview.IsOn(s.item);
-                    EditorGUI.DrawRect(new Rect(p.x - 4, p.y - 34, 8, 8), on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
+                    Rect dot = new Rect(p.x + IconHalf - 6, p.y - IconHalf - 10, 8, 8);
+                    EditorGUI.DrawRect(new Rect(dot.x - 1, dot.y - 1, dot.width + 2, dot.height + 2), new Color(0f, 0f, 0f, 0.65f));
+                    EditorGUI.DrawRect(dot, on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
                 }
                 if (s.IsSubMenu && s.kind != MSSlotKind.More) DrawSubmenuBadge(new Vector2(p.x + IconHalf - 4, p.y + IconHalf - 14));
                 GUI.color = oldGui;
@@ -1135,6 +1143,18 @@ namespace lilMCR.MenuStudio
                     menu.DropDown(addRect);
                 }
             }
+            GUILayout.Space(3);
+            Color oldBg = GUI.backgroundColor;
+            if (previewMode) GUI.backgroundColor = PreviewAmber;
+            bool nextPreview = GUILayout.Toggle(previewMode,
+                new GUIContent(MSText.T("預覽模式"), MSText.T("預覽中：點開關會切換 MA 的預設狀態並顯示在 Scene；關掉預覽或關閉視窗時全部還原。")),
+                GUI.skin.button, GUILayout.Height(24));
+            GUI.backgroundColor = oldBg;
+            if (nextPreview != previewMode)
+            {
+                previewMode = nextPreview;
+                if (!previewMode) MSPreview.EndAll();
+            }
             if (!page.Editable)
                 EditorGUILayout.LabelField(page.IsRoot ? MSText.T("先按上面的「開始編輯」。") : MSText.T("這一頁不能編輯。"), EditorStyles.miniLabel);
         }
@@ -1256,7 +1276,8 @@ namespace lilMCR.MenuStudio
                 if (item.GetComponent<MacaronMenuCycle>() == null && item.GetComponent<MacaronMenuSnapshot>() == null)
                 {
                     EditorGUI.BeginChangeCheck();
-                    bool def = EditorGUILayout.Toggle(MSText.T("預設開啟"), item.isDefault);
+                    bool def;
+                    using (new EditorGUI.DisabledScope(previewMode)) def = EditorGUILayout.Toggle(MSText.T("預設開啟"), item.isDefault);
                     bool saved = item.isSaved, synced = item.isSynced;
                     showMore = EditorGUILayout.Foldout(showMore, MSText.T("更多"), true);
                     if (showMore)
@@ -1267,7 +1288,7 @@ namespace lilMCR.MenuStudio
                     if (EditorGUI.EndChangeCheck())
                     {
                         Undo.RecordObject(item, "lilMCR Menu Studio");
-                        if (!MSPreview.Active) item.isDefault = def;
+                        if (!previewMode && !MSPreview.Active) item.isDefault = def;
                         item.isSaved = saved;
                         item.isSynced = synced;
                         EditorUtility.SetDirty(item);

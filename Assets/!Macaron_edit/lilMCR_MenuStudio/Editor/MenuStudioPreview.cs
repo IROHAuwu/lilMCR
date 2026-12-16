@@ -222,10 +222,9 @@ namespace lilMCR.MenuStudio
                 kv.Key.isDefault = kv.Value;
                 EditorUtility.SetDirty(kv.Key);
             }
-            bool had = s_saved.Count > 0 || s_restore.Count > 0 || AnimationMode.InAnimationMode();
             s_saved.Clear();
             StopSampling();
-            if (had && Ended != null) Ended();
+            if (Ended != null) Ended();
         }
 
     }
