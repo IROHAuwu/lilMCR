@@ -300,12 +300,16 @@ float MCR_IGN(float2 coord)
 float MCR_JitterNoise(float2 coord, int2 shift)
 {
     coord = floor(coord);
+    // One result variable instead of an early return inside the branch (FXC warned "potentially uninitialized").
+    float n;
 #if defined(SHADER_API_D3D11)
     [branch]
     if(_MCR_BlueNoiseReady > 0.5)
-        return _MCR_BlueNoise.Load(int3((int2(coord) + shift) & 63, 0)).r;
+        n = _MCR_BlueNoise.Load(int3((int2(coord) + shift) & 63, 0)).r;
+    else
 #endif
-    return MCR_IGN(coord);
+        n = MCR_IGN(coord);
+    return n;
 }
 
 // Orthonormal basis around a unit vector (branchless form of Duff et al. 2017).
@@ -859,6 +863,7 @@ float2 MCR_OccNoiseValues(float2 centerCS)
 {
     float amount = saturate(_MCR_OccNoise);
     float2 p = floor(centerCS);
+    float2 n;
 #if defined(SHADER_API_D3D11)
     // Blue noise (set on the material by lilMCR): without temporal accumulation its grain is finer and more even than
     // the hash below. R = rotation 0..1, G = step offset; one Load, no sampler.
@@ -866,12 +871,14 @@ float2 MCR_OccNoiseValues(float2 centerCS)
     if(_MCR_BlueNoiseReady > 0.5)
     {
         float2 bn = _MCR_BlueNoise.Load(int3(int2(p) & 63, 0)).rg;
-        return float2(bn.x, bn.y - 0.5) * amount;
+        n = float2(bn.x, bn.y - 0.5);
     }
+    else
 #endif
-    float n1 = MCR_IGN(p);
-    float n2 = frac(dot(p, float2(0.75487767, 0.56984029))) - 0.5;
-    return float2(n1, n2) * amount;
+    {
+        n = float2(MCR_IGN(p), frac(dot(p, float2(0.75487767, 0.56984029))) - 0.5);
+    }
+    return n * amount;
 }
 
 // Occlusion Contrast (-1..1, 0 = unchanged). Below 0 a rational bias curve brings up faint occlusion; above 0
@@ -1941,7 +1948,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
         maxSteps = (int)round(lerp((float)maxSteps, (float)baseSteps * 1.25, smoothstep(96.0, 192.0, lengthPx)));
     int stepCount = (int)clamp(ceil(lengthPx / 4.0), (float)minSteps, (float)maxSteps);
     // Several rays: each takes half the steps, offset so the rays together cover the full step density.
-    if(rayCount > 1) stepCount = max(4, (stepCount + 1) / 2);
+    if(rayCount > 1) stepCount = max(4, (stepCount + 1) >> 1);   // stepCount > 0: a shift instead of a signed divide
     // Steps still longer than ~3 px: offset them per pixel so thin occluders do not repeat as layers.
     float stepPx = lengthPx / (float)stepCount;
     float jitterAmount = max(saturate(_MCR_ShadowJitter), saturate((stepPx - 3.0) / 6.0) * 0.6);

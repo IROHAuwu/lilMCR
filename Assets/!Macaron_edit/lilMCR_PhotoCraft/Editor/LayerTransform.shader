@@ -13,7 +13,7 @@ Shader "Hidden/Chromaloom/LayerTransform" {
  float4 _Affine0,_Affine1,_DestSize;
  float4 premul(float2 p) {
    p=clamp(p,_SourceRect.xy,_SourceRect.xy+_SourceRect.zw-1);
-   float4 c=tex2D(_MainTex,(p+.5)*_SourceSize.zw);
+   float4 c=tex2Dlod(_MainTex,float4((p+.5)*_SourceSize.zw,0,0));   // mip 0: also called inside loops (no derivatives there)
    return float4(c.rgb*c.a,c.a);
  }
  float4 sampleBilinear(float2 pos) {

@@ -115,7 +115,13 @@ namespace lilMCR.MenuStudio
         // (the avatar sinks into the floor). So only the driven values are set, each one's original kept for restoring.
         static readonly Dictionary<string, Action> s_restore = new Dictionary<string, Action>();
 
-        static void Keep(string key, Action restore) { if (!s_restore.ContainsKey(key)) s_restore[key] = restore; }
+        // One original per value across both previews (drives here, the FX preview in KeepFx, same keys): whichever
+        // changes a value first keeps its original, the other one does not, so the value ends at its original whichever
+        // preview ends first.
+        static void Keep(string key, Action restore)
+        {
+            if (!s_restore.ContainsKey(key) && !s_fxRestore.ContainsKey(key)) s_restore[key] = restore;
+        }
 
         /// <summary>Shows the drives at the given values on the avatar (nothing is recorded or saved).</summary>
         public static void ApplyDrives(IList<MSDrive> drives, Func<MSDrive, Vector4> valueOf)
@@ -127,13 +133,12 @@ namespace lilMCR.MenuStudio
                 Vector4 v = valueOf(d);
                 var go = d.target;
                 var t = go.transform;
-                string key = go.GetInstanceID() + "|" + (int)d.kind + "|" + d.property;
                 switch (d.kind)
                 {
                     case MSDriveKind.ObjectActive:
                     {
                         bool was = go.activeSelf;
-                        Keep(key, () => { if (go != null) go.SetActive(was); });
+                        Keep(go.GetInstanceID() + "|active", () => { if (go != null) go.SetActive(was); });
                         go.SetActive(v.x > 0.5f);
                         break;
                     }
@@ -144,7 +149,7 @@ namespace lilMCR.MenuStudio
                         int i = smr.sharedMesh.GetBlendShapeIndex(d.property);
                         if (i < 0) break;
                         float was = smr.GetBlendShapeWeight(i);
-                        Keep(key, () => { if (smr != null) smr.SetBlendShapeWeight(i, was); });
+                        Keep(smr.GetInstanceID() + "|bs|" + d.property, () => { if (smr != null) smr.SetBlendShapeWeight(i, was); });
                         smr.SetBlendShapeWeight(i, v.x);
                         break;
                     }
@@ -156,7 +161,7 @@ namespace lilMCR.MenuStudio
                         if (r == null || string.IsNullOrEmpty(d.property)) break;
                         var was = new MaterialPropertyBlock();
                         r.GetPropertyBlock(was);
-                        Keep(go.GetInstanceID() + "|mpb", () => { if (r != null) r.SetPropertyBlock(was.isEmpty ? null : was); });
+                        Keep(r.GetInstanceID() + "|mpb", () => { if (r != null) r.SetPropertyBlock(was.isEmpty ? null : was); });
                         var mpb = new MaterialPropertyBlock();
                         r.GetPropertyBlock(mpb);
                         if (d.kind == MSDriveKind.MaterialFloat) mpb.SetFloat(d.property, v.x);
@@ -167,21 +172,21 @@ namespace lilMCR.MenuStudio
                     case MSDriveKind.LocalPosition:
                     {
                         Vector3 was = t.localPosition;
-                        Keep(key, () => { if (t != null) t.localPosition = was; });
+                        Keep(t.GetInstanceID() + "|pos", () => { if (t != null) t.localPosition = was; });
                         t.localPosition = v;
                         break;
                     }
                     case MSDriveKind.LocalRotation:
                     {
                         Quaternion was = t.localRotation;
-                        Keep(key, () => { if (t != null) t.localRotation = was; });
+                        Keep(t.GetInstanceID() + "|rot", () => { if (t != null) t.localRotation = was; });
                         t.localEulerAngles = v;
                         break;
                     }
                     case MSDriveKind.LocalScale:
                     {
                         Vector3 was = t.localScale;
-                        Keep(key, () => { if (t != null) t.localScale = was; });
+                        Keep(t.GetInstanceID() + "|scale", () => { if (t != null) t.localScale = was; });
                         t.localScale = v;
                         break;
                     }
@@ -273,7 +278,7 @@ namespace lilMCR.MenuStudio
 
         static void KeepFx(string key, Transform target, Action<Transform> restoreOn)
         {
-            if (s_fxRestore.ContainsKey(key)) return;
+            if (s_fxRestore.ContainsKey(key) || s_restore.ContainsKey(key)) return;   // see Keep: first one keeps the original
             s_fxRestore[key] = new FxRestore { target = target, restoreOn = restoreOn };
         }
 

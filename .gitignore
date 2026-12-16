@@ -1,0 +1,5 @@
+# Python caches (icon generators in Icons~)
+__pycache__/
+*.pyc
+# Exported packages
+*.unitypackage
