@@ -1240,6 +1240,200 @@ float MCR_OccFalloff(float x, float k)
     return pow(saturate(1.0 - x), k);
 }
 
+//------------------------------------------------------------------------------------------------------------------------------
+// Contact Shadow toward a fixed light direction (3D screen-space ray march)
+
+// Direction TOWARD the light in view space.
+//  Space 0 Avatar : x = right as seen from the front, y = up, z = toward the front of the avatar.
+//                   _MCR_AvatarBasisX/Y/Z are those axes in object space (written by the Macaron tools).
+//  Space 1 Camera : x = screen right, y = screen up, z = toward the viewer.
+//  Space 2 World  : world axes.
+float3 MCR_LightDirView(float3 d, float spaceValue)
+{
+    if(dot(d, d) < MCR_EPS) d = float3(0.0, 1.0, 0.0);
+    int space = (int)round(spaceValue);
+    float3 dirVS;
+    if(space == 1)
+    {
+        dirVS = d;
+    }
+    else
+    {
+        float3 dirWS = d;
+        if(space == 0)
+        {
+            float3 dirOS = _MCR_AvatarBasisX.xyz * d.x + _MCR_AvatarBasisY.xyz * d.y + _MCR_AvatarBasisZ.xyz * d.z;
+            if(dot(dirOS, dirOS) < MCR_EPS) dirOS = d;
+            dirWS = mul((float3x3)LIL_MATRIX_M, dirOS);
+        }
+        dirVS = mul((float3x3)LIL_MATRIX_V, dirWS);
+    }
+    return dirVS / max(length(dirVS), MCR_EPS);
+}
+
+float3 MCR_ShadowLightDirView()
+{
+    return MCR_LightDirView(_MCR_ShadowDirection.xyz, _MCR_ShadowSpace);
+}
+
+// -1 Lowest / 0 Low / 1 Medium / 2 High / 3 Ultra
+int MCR_ShadowQuality()
+{
+    return (int)clamp(round(_MCR_ShadowQuality), -1.0, 3.0);
+}
+
+// Adaptive Screen Quality of the contact shadow (material toggle, uniform per draw).
+bool MCR_ShadowAdaptive()
+{
+    return _MCR_ShadowScreenLOD > 0.5;
+}
+
+// Near-camera length cap (Adaptive): like the occlusion reach, a long shadow seen up close spans hundreds of pixels,
+// each step reads a distant depth texel and the step count doubles. The on-screen length is limited with the same
+// soft knee; the cap is wider than the occlusion's because the shadow length is easy to see.
+#define MCR_SHADOW_LENGTH_CAP_FRAC 0.2
+#define MCR_SHADOW_LENGTH_CAP_MIN_PX 128.0
+#define MCR_SHADOW_LENGTH_CAP_MAX_PX 320.0
+
+// One point of the shadow ray: how strongly the depth texture blocks it (0..1, no length fade).
+struct MCRShadowRay
+{
+    float3 originVS;     // ray start (surface pushed off along the normal)
+    float3 surfaceVS;    // this surface
+    float3 dirVS;        // toward the light
+    MCRClipRay clip;     // origin / (dir * maxDist) in clip space
+    float2 pxCorrection;
+    float maxDist;
+    float thickness;     // base thickness + slope tolerance (see MCR_CalcContactShadow)
+    float edge;          // depth behind the occluder over which the hit rises to full
+    float rejectDist;
+    float turnedAway;    // 0..1: surface turning away from the light, the triangle plane test is lifted
+    float liftNear;      // occluders nearer than this never get the lifted test
+    float depthBias;     // how far the depth texture sits in front of this surface at this pixel (>= 0)
+};
+
+// Gradual hit: the hit rises to full over this fraction of the shadow length behind the occluder (plus the thickness).
+#define MCR_SHADOW_EDGE_FRAC 0.15
+#define MCR_SHADOW_FADE_START 0.65
+// tan of the bend between the smooth tangent plane and a neighboring triangle that still counts as one surface (surface
+// plane test in MCR_ShadowBlock, ~7 deg), and the soft ramp above it. The smooth plane lies between the triangles, so it
+// needs less than the triangle plane did (0.18 / x2.5): with that, hair lying close over a concave spot (where the neck
+// meets the shoulder) was taken for the surface and left a light streak in its shadow.
+#define MCR_FACET_BEND 0.12
+#define MCR_FACET_RAMP 2.0
+
+float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bool fastMode, out bool valid)
+{
+    float4 clip = r.clip.origin + r.clip.dir * t;
+    float2 samplePx = MCR_ClipToEyePixel(clip, di) + r.pxCorrection;
+    valid = clip.w >= 0.01 && MCR_InsideEye(samplePx, di);
+    if(!valid) return 0.0;
+
+    // Moved back by this pixel's own depth texture offset, so the receiver's own surface reads where it really is.
+#if defined(LIL_HDRP)
+    float sceneDepth = MCR_ReadDepth(samplePx, di) + r.depthBias;
+#else
+    // Share the texel address between the direct read and the center rebuild below.
+    float2 sampleTexel = MCR_DepthTexel(samplePx * di.invScreenSize, di);
+    float sceneDepth = MCR_ReadDepthTexel(sampleTexel, samplePx, di) + r.depthBias;
+#endif
+    // > 0: the depth texture has something in front of the ray point.
+    float diff = clip.w - sceneDepth - _MCR_ShadowOffset.x;
+    [branch]
+    if(diff <= r.thickness * 0.5 || diff >= r.rejectDist) return 0.0;
+    float h = smoothstep(r.thickness * 0.5, r.thickness * 0.5 + r.edge, diff);
+    // Far in front = other player / object between camera and avatar -> not an occluder.
+    h *= 1.0 - smoothstep(r.rejectDist * 0.7, r.rejectDist, diff);
+
+    // Self-shadow tests in 3D, on the point the depth texture holds (rebuilt at the depth texel center, where the
+    // depth was stored, see MCR_DepthTexelCenter).
+#if defined(LIL_HDRP)
+    float3 occluderVS = MCR_ViewRay(MCR_DepthTexelCenter(samplePx, di), di) * sceneDepth;
+#else
+    float3 occluderVS = MCR_ViewRay(MCR_DepthTexelToEyeCenter(sampleTexel, di), di) * sceneDepth;
+#endif
+    float3 toOccluder = occluderVS - s.positionVS;
+    float occHeight = dot(toOccluder, s.nView);
+    [branch]
+    if(occHeight <= r.thickness) return 0.0;
+
+    float occLen = length(toOccluder);
+    float surfaceTol = r.thickness + occLen * 0.08;
+    if(fastMode)
+    {
+        return h * lerp(1.0, smoothstep(surfaceTol, 2.0 * surfaceTol, occHeight), s.smoothing);
+    }
+
+    float facetTolerance = r.thickness + occLen * MCR_FACET_BEND;
+    float lifted = 0.0;
+    if(r.turnedAway > 0.0)
+    {
+        lifted = r.turnedAway * smoothstep(r.liftNear, r.liftNear * 2.0, occLen)
+               * smoothstep(0.5, 1.0, occHeight / surfaceTol - 1.0);
+    }
+    h *= max(smoothstep(facetTolerance, facetTolerance * MCR_FACET_RAMP, occHeight), lifted);
+    // Smooth tangent plane: the occluder must also rise above it by more than the polygon / curvature error.
+    // MCR_AboveSurface would reconstruct the same offset, length and height.
+    return h * lerp(1.0, smoothstep(surfaceTol, 2.0 * surfaceTol, occHeight), s.smoothing);
+}
+
+
+// Shadow from Occlusion (Ray March): the contact shadow's per-pixel setup for one ray toward the light that starts at
+// the Ray March origin and is parameterized by the Ray March distance (t = distance / reach). MCR_ShadowBlock then
+// reads the very depth texel the Ray March step has just read (cache hit) and applies every self-shadow test of the
+// contact shadow: slope tolerance, depth calibration, smooth tangent plane, triangle bend and the turned-away lift.
+// shadowLen: the shadow length after the adaptive cap. castWeight: normal, grazing and sub-pixel weights.
+// Returns false for the Lowest quality (its fast hit-and-stop path is kept as the plain contact shadow).
+bool MCR_LightRaySetup(MCRSurface s, MCRDepthInfo di, float centerScene, float3 lightVS, float3 originVS, float reach,
+    out MCRShadowRay r, out float shadowLen, out float castWeight)
+{
+    r = (MCRShadowRay)0;
+    float ndl = dot(s.nLight, lightVS);
+    float normalWeight = lerp(1.0, smoothstep(-0.05, 0.25, ndl), saturate(_MCR_ShadowNormalReject));
+    bool adaptive = MCR_ShadowAdaptive();
+    int setting = MCR_ShadowQuality();
+    if(MCR_MirrorLowest()) setting = min(setting, 0);
+    setting = max(min(setting, 0), setting - MCR_VR_LEVELS);
+    int quality = max(min(setting, 0), setting - MCR_DistanceLOD(s.viewDepth));
+
+    r.maxDist = max(_MCR_ShadowLength, 0.001);
+    r.thickness = max(_MCR_ShadowThickness, 0.0001) + s.depth * 0.0008;
+    float3 viewRay = MCR_ViewRay(s.centerCS, di);
+    float facing = abs(dot(s.nView, viewRay)) * rsqrt(max(dot(viewRay, viewRay), MCR_EPS));
+    {
+        float slopePx = s.depth * length(s.nView.xy) / (max(di.focalPx, MCR_EPS) * max(facing, 0.05));
+        r.thickness += min(slopePx * 0.75, 0.04);
+    }
+    float grazingWeight = smoothstep(0.05, 0.18, facing);
+    r.rejectDist = max(_MCR_ShadowReject, r.thickness * 2.0);
+    r.turnedAway = (1.0 - smoothstep(0.3, 0.6, ndl)) * smoothstep(-0.3, -0.1, ndl) * saturate(_MCR_ShadowBackShade * 4.0);
+    r.turnedAway *= smoothstep(0.7, 0.85, dot(s.nFacet, s.nView));
+    r.liftNear = 0.006 + r.thickness * 3.0;
+    {
+        float bias = s.depth - centerScene;
+        r.depthBias = bias > 0.0 && bias < 0.01 ? bias : 0.0;
+    }
+    float lengthPx = r.maxDist * di.focalPx / max(s.viewDepth, 0.05);
+    if(adaptive)
+    {
+        float capPx = clamp(di.screenSize.y * MCR_SHADOW_LENGTH_CAP_FRAC, MCR_SHADOW_LENGTH_CAP_MIN_PX, MCR_SHADOW_LENGTH_CAP_MAX_PX);
+        float lengthScale = MCR_SoftCapScale(lengthPx, capPx);
+        r.maxDist *= lengthScale;
+        lengthPx *= lengthScale;
+    }
+    float pixelWeight = MCR_SubPixelFade(lengthPx);
+    r.edge = r.thickness + r.maxDist * MCR_SHADOW_EDGE_FRAC;
+    r.surfaceVS = s.positionVS;
+    r.originVS = originVS;
+    r.dirVS = lightVS;
+    r.clip = MCR_MakeClipRay(originVS, lightVS * reach);
+    r.pxCorrection = s.centerCS - MCR_ViewToEyePixel(r.surfaceVS, di);
+    shadowLen = r.maxDist;
+    castWeight = saturate(normalWeight * grazingWeight) * pixelWeight;
+    return quality >= 0;
+}
+
+
 // Per-pixel constants of the hit test.
 struct MCRHitParams
 {
@@ -1323,8 +1517,9 @@ int MCR_RaySetSize(MCRRaySet set)
 // light lies outside the Angle cone around the normal or Reach is shorter than the shadow: the caller then marches
 // the contact shadow as usual.
 float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet set, out float3 ownSums, out float3 bentSum,
-    float shadowLen, float3 lightVS, out float lightShadow, out bool lightValid)
+    bool lightOn, MCRShadowRay lightRay, float shadowLen, out float lightShadow, out bool lightValid)
 {
+    float3 lightVS = lightRay.dirVS;
     bentSum = 0.0;
     lightShadow = 0.0;
     lightValid = false;
@@ -1391,7 +1586,7 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
     ownSums = float3(0.0, 0.0, 0.0);
     // The light ray must be one this pixel marches anyway: inside the Angle cone and within Reach.
     float lightNdl = dot(lightVS, s.nView);
-    bool lightRayOk = shadowLen > 0.0 && shadowLen <= reach && total > 0
+    bool lightRayOk = lightOn && shadowLen <= reach && total > 0
         && lightNdl > 0.05 && lightNdl >= sqrt(max(1.0 - sinMax * sinMax, 0.0));
     float lightHit = 0.0;
     [loop]
@@ -1418,7 +1613,8 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
         // the rays would start out below the triangle itself and hit it a few millimeters on: a shade over the whole
         // surface, in one band per triangle. Every direction is kept at least MCR_SSAO_FACET_LIFT above the triangle.
         float below = MCR_SSAO_FACET_LIFT - dot(dir, s.nFacet);
-        if(below > 0.0) dir = normalize(dir + s.nFacet * below);
+        // The light ray keeps its exact direction so its steps match the contact shadow test (MCR_LightRaySetup).
+        if(below > 0.0 && !isLightRay) dir = normalize(dir + s.nFacet * below);
         MCRClipRay cr;
         cr.origin = clipOrigin;
         cr.dir = mul(LIL_MATRIX_P, float4(dir, 0.0));
@@ -1444,7 +1640,14 @@ float3 MCR_RayMarchSums(MCRSurface s, MCRDepthInfo di, float reach, MCRRaySet se
                 if(stop) hit = 0.0;
                 // Misses have zero weight. Keep the scalar accumulation in the same order.
                 // x is already the normalized squared step distance.
-                if(isLightRay && dist <= shadowLen) lightHit = max(lightHit, hit);
+                [branch]
+                if(isLightRay && dist <= shadowLen && onScreen)
+                {
+                    // The contact shadow's own test at this step (same depth texel), faded toward the shadow's end.
+                    bool lightValidStep;
+                    float sh = MCR_ShadowBlock(lightRay, s, di, dist / reach, false, lightValidStep);
+                    if(lightValidStep) lightHit = max(lightHit, sh * (1.0 - smoothstep(MCR_SHADOW_FADE_START, 1.0, dist / shadowLen)));
+                }
                 float w = hit * opacity * MCR_OccFalloff(x, k);
                 rayOcc += visible * w;
                 rayDist += visible * w * x;
@@ -1870,143 +2073,6 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     // Remove the faint floor left by polygon edges (scaled with the power curve above).
     occ = max(occ - 0.025, 0.0) * (1.0 / 0.975) * weight;
     return float2(MCR_OccContrastMap(occ * max(_MCR_OccAmount, 0.0)), saturate(distSum / max(distWeight, MCR_EPS)));
-}
-
-//------------------------------------------------------------------------------------------------------------------------------
-// Contact Shadow toward a fixed light direction (3D screen-space ray march)
-
-// Direction TOWARD the light in view space.
-//  Space 0 Avatar : x = right as seen from the front, y = up, z = toward the front of the avatar.
-//                   _MCR_AvatarBasisX/Y/Z are those axes in object space (written by the Macaron tools).
-//  Space 1 Camera : x = screen right, y = screen up, z = toward the viewer.
-//  Space 2 World  : world axes.
-float3 MCR_LightDirView(float3 d, float spaceValue)
-{
-    if(dot(d, d) < MCR_EPS) d = float3(0.0, 1.0, 0.0);
-    int space = (int)round(spaceValue);
-    float3 dirVS;
-    if(space == 1)
-    {
-        dirVS = d;
-    }
-    else
-    {
-        float3 dirWS = d;
-        if(space == 0)
-        {
-            float3 dirOS = _MCR_AvatarBasisX.xyz * d.x + _MCR_AvatarBasisY.xyz * d.y + _MCR_AvatarBasisZ.xyz * d.z;
-            if(dot(dirOS, dirOS) < MCR_EPS) dirOS = d;
-            dirWS = mul((float3x3)LIL_MATRIX_M, dirOS);
-        }
-        dirVS = mul((float3x3)LIL_MATRIX_V, dirWS);
-    }
-    return dirVS / max(length(dirVS), MCR_EPS);
-}
-
-float3 MCR_ShadowLightDirView()
-{
-    return MCR_LightDirView(_MCR_ShadowDirection.xyz, _MCR_ShadowSpace);
-}
-
-// -1 Lowest / 0 Low / 1 Medium / 2 High / 3 Ultra
-int MCR_ShadowQuality()
-{
-    return (int)clamp(round(_MCR_ShadowQuality), -1.0, 3.0);
-}
-
-// Adaptive Screen Quality of the contact shadow (material toggle, uniform per draw).
-bool MCR_ShadowAdaptive()
-{
-    return _MCR_ShadowScreenLOD > 0.5;
-}
-
-// Near-camera length cap (Adaptive): like the occlusion reach, a long shadow seen up close spans hundreds of pixels,
-// each step reads a distant depth texel and the step count doubles. The on-screen length is limited with the same
-// soft knee; the cap is wider than the occlusion's because the shadow length is easy to see.
-#define MCR_SHADOW_LENGTH_CAP_FRAC 0.2
-#define MCR_SHADOW_LENGTH_CAP_MIN_PX 128.0
-#define MCR_SHADOW_LENGTH_CAP_MAX_PX 320.0
-
-// One point of the shadow ray: how strongly the depth texture blocks it (0..1, no length fade).
-struct MCRShadowRay
-{
-    float3 originVS;     // ray start (surface pushed off along the normal)
-    float3 surfaceVS;    // this surface
-    float3 dirVS;        // toward the light
-    MCRClipRay clip;     // origin / (dir * maxDist) in clip space
-    float2 pxCorrection;
-    float maxDist;
-    float thickness;     // base thickness + slope tolerance (see MCR_CalcContactShadow)
-    float edge;          // depth behind the occluder over which the hit rises to full
-    float rejectDist;
-    float turnedAway;    // 0..1: surface turning away from the light, the triangle plane test is lifted
-    float liftNear;      // occluders nearer than this never get the lifted test
-    float depthBias;     // how far the depth texture sits in front of this surface at this pixel (>= 0)
-};
-
-// Gradual hit: the hit rises to full over this fraction of the shadow length behind the occluder (plus the thickness).
-#define MCR_SHADOW_EDGE_FRAC 0.15
-#define MCR_SHADOW_FADE_START 0.65
-// tan of the bend between the smooth tangent plane and a neighboring triangle that still counts as one surface (surface
-// plane test in MCR_ShadowBlock, ~7 deg), and the soft ramp above it. The smooth plane lies between the triangles, so it
-// needs less than the triangle plane did (0.18 / x2.5): with that, hair lying close over a concave spot (where the neck
-// meets the shoulder) was taken for the surface and left a light streak in its shadow.
-#define MCR_FACET_BEND 0.12
-#define MCR_FACET_RAMP 2.0
-
-float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bool fastMode, out bool valid)
-{
-    float4 clip = r.clip.origin + r.clip.dir * t;
-    float2 samplePx = MCR_ClipToEyePixel(clip, di) + r.pxCorrection;
-    valid = clip.w >= 0.01 && MCR_InsideEye(samplePx, di);
-    if(!valid) return 0.0;
-
-    // Moved back by this pixel's own depth texture offset, so the receiver's own surface reads where it really is.
-#if defined(LIL_HDRP)
-    float sceneDepth = MCR_ReadDepth(samplePx, di) + r.depthBias;
-#else
-    // Share the texel address between the direct read and the center rebuild below.
-    float2 sampleTexel = MCR_DepthTexel(samplePx * di.invScreenSize, di);
-    float sceneDepth = MCR_ReadDepthTexel(sampleTexel, samplePx, di) + r.depthBias;
-#endif
-    // > 0: the depth texture has something in front of the ray point.
-    float diff = clip.w - sceneDepth - _MCR_ShadowOffset.x;
-    [branch]
-    if(diff <= r.thickness * 0.5 || diff >= r.rejectDist) return 0.0;
-    float h = smoothstep(r.thickness * 0.5, r.thickness * 0.5 + r.edge, diff);
-    // Far in front = other player / object between camera and avatar -> not an occluder.
-    h *= 1.0 - smoothstep(r.rejectDist * 0.7, r.rejectDist, diff);
-
-    // Self-shadow tests in 3D, on the point the depth texture holds (rebuilt at the depth texel center, where the
-    // depth was stored, see MCR_DepthTexelCenter).
-#if defined(LIL_HDRP)
-    float3 occluderVS = MCR_ViewRay(MCR_DepthTexelCenter(samplePx, di), di) * sceneDepth;
-#else
-    float3 occluderVS = MCR_ViewRay(MCR_DepthTexelToEyeCenter(sampleTexel, di), di) * sceneDepth;
-#endif
-    float3 toOccluder = occluderVS - s.positionVS;
-    float occHeight = dot(toOccluder, s.nView);
-    [branch]
-    if(occHeight <= r.thickness) return 0.0;
-
-    float occLen = length(toOccluder);
-    float surfaceTol = r.thickness + occLen * 0.08;
-    if(fastMode)
-    {
-        return h * lerp(1.0, smoothstep(surfaceTol, 2.0 * surfaceTol, occHeight), s.smoothing);
-    }
-
-    float facetTolerance = r.thickness + occLen * MCR_FACET_BEND;
-    float lifted = 0.0;
-    if(r.turnedAway > 0.0)
-    {
-        lifted = r.turnedAway * smoothstep(r.liftNear, r.liftNear * 2.0, occLen)
-               * smoothstep(0.5, 1.0, occHeight / surfaceTol - 1.0);
-    }
-    h *= max(smoothstep(facetTolerance, facetTolerance * MCR_FACET_RAMP, occHeight), lifted);
-    // Smooth tangent plane: the occluder must also rise above it by more than the polygon / curvature error.
-    // MCR_AboveSurface would reconstruct the same offset, length and height.
-    return h * lerp(1.0, smoothstep(surfaceTol, 2.0 * surfaceTol, occHeight), s.smoothing);
 }
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
@@ -3034,6 +3100,7 @@ void Macaron_Apply(inout lilFragData fd)
     // Contact shadow answered by the occlusion march (GTAO light slice / Ray March light ray): Shadow from Occlusion.
     float occShadow = 0.0;
     bool occShadowValid = false;
+    float occShadowWeight = -1.0;   // >= 0: final cast weight already known (Ray March light ray); < 0: normal weight only
     float castShadow = 0.0;
     float backShade = 0.0;
     float visibleFactor = 1.0;
@@ -3167,9 +3234,14 @@ void Macaron_Apply(inout lilFragData fd)
     [branch]
     if(rayWeight > 0.0)
     {
-        float rayShadowLen = useShadow && _MCR_ShadowFromOcc > 0.5 ? max(_MCR_ShadowLength, 0.001) : 0.0;
-        raySums = MCR_RayMarchSums(s, di, reach, raySet, ownSums, rayBent,
-            rayShadowLen, MCR_ShadowLightDirView(), occShadow, occShadowValid);
+        MCRShadowRay lightRay = (MCRShadowRay)0;
+        float lightLen = 0.0;
+        bool lightOn = false;
+        [branch]
+        if(useShadow && _MCR_ShadowFromOcc > 0.5 && !covered)
+            lightOn = MCR_LightRaySetup(s, di, centerScene, MCR_ShadowLightDirView(), s.positionVS + s.nView * (s.depth * 0.0004),
+                reach, lightRay, lightLen, occShadowWeight);
+        raySums = MCR_RayMarchSums(s, di, reach, raySet, ownSums, rayBent, lightOn, lightRay, lightLen, occShadow, occShadowValid);
     }
 #endif
 
@@ -3246,7 +3318,7 @@ void Macaron_Apply(inout lilFragData fd)
             float ndl = dot(s.nLight, lightVS);
             backShade = 1.0 - smoothstep(-0.12, 0.28, ndl);
             float normalWeight = lerp(1.0, smoothstep(-0.05, 0.25, ndl), saturate(_MCR_ShadowNormalReject));
-            castShadow = saturate(occShadow * normalWeight);
+            castShadow = saturate(occShadow * (occShadowWeight >= 0.0 ? occShadowWeight : normalWeight));
         }
         else
         {
