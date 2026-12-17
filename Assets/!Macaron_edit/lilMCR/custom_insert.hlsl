@@ -1666,7 +1666,7 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 
 // Specialize the two bands separately so the inner loop uses only squared spacing.
 // False means the walk left this eye and the next band must not resume it.
-bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
+bool MCR_GTAOTraceBand(bool regular, MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
     float reach, float lowCos, int count, bool wide, bool useOuterFade,
     float wideReach, float jitter, float focus, float decay, float edgeSoft, float reachLenPx,
     inout float horizonCos, inout float distOut, inout float occluderDepth)
@@ -1706,12 +1706,19 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
         // MCR_InsideEye guarantees nonnegative coordinates. Clamp flipped Y against
         // rounding at the inclusive edge, then truncate directly to a depth address.
         float2 address = px * di.invScreenSize;
-        if(di.depthFlipY) address.y = saturate(1.0 - address.y);
+        if(!regular && di.depthFlipY) address.y = saturate(1.0 - address.y);
         uint2 texel = min((uint2)(address * di.depthSize), (uint2)di.tHi);
         // Reconstruct at the texel center even for oblique mirror projections.
-        px = MCR_DepthTexelToEyeCenter((float2)texel, di);
+        float2 center = ((float2)texel + 0.5) * di.invDepthSize;
+        if(!regular && di.depthFlipY) center.y = 1.0 - center.y;
+        px = center * di.screenSize;
         float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
+#if defined(LIL_BRP)
+        float sceneDepth = abs(raw - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 :
+            (regular ? lilLinearEyeDepth(raw) : LIL_TO_LINEARDEPTH(raw, px));
+#else
         float sceneDepth = abs(raw - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw, px);
+#endif
 #else
         // In double-wide stereo, a snapped center can cross the eye boundary.
         float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
@@ -1763,7 +1770,7 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
 //   lowCos : cos of the tangent plane in this slice (no occluder)
 //   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
 //   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
-float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
+float MCR_GTAOHorizon(bool regular, MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
     float reachLenPx, int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
 {
     float horizonCos = lowCos;
@@ -1779,16 +1786,16 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
     bool inside;
     [branch]
     if(wideAmount > 0.0 && wideAmount < 1.0)
-        inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
+        inside = MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     else
-        inside = MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
+        inside = MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     [branch]
     if(inside && wideSteps > 0.0)
     {
         float2 innerResult = float2(horizonCos, distOut);
-        MCR_GTAOTraceBand(s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
+        MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
         if(horizonCos < innerResult.x)
         {
@@ -1800,7 +1807,7 @@ float MCR_GTAOHorizon(MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepP
 }
 
 // Returns (occlusion 0..1 after Amount / Contrast, mean occluder distance 0..1).
-float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
+float2 MCR_GTAOKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
 {
     float reachPx = reach * di.focalPx / max(s.viewDepth, 0.05);
     int slices;
@@ -1821,7 +1828,36 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
     }
-    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s)).xy;
+    // Both eyes use the left eye projection. Project the root at camera height:
+    // projecting a foot-level origin directly amplifies pitch and forward motion.
+    // A fixed vertical scale targets close-ups at one third of a world unit.
+    // Rounding the translation preserves the blue-noise pixel grid.
+    float4 pivot = float4(LIL_MATRIX_M._m03_m13_m23, 1.0);
+#if defined(USING_STEREO_MATRICES)
+    float3 anchorCam = unity_StereoWorldSpaceCameraPos[0];
+#else
+    float3 anchorCam = _WorldSpaceCameraPos;
+#endif
+    float vertical = pivot.y - anchorCam.y;
+    pivot.y = anchorCam.y;
+#if defined(USING_STEREO_MATRICES)
+    float4 pivotCS = mul(unity_StereoMatrixVP[0], pivot);
+    float focalY = unity_StereoMatrixP[0]._m11;
+#else
+    float4 pivotCS = mul(UNITY_MATRIX_VP, pivot);
+    float focalY = LIL_MATRIX_P._m11;
+#endif
+    float2 projected = pivotCS.xy / max(pivotCS.w,0.05);
+    projected.y += vertical * focalY * 3.0;
+#if UNITY_UV_STARTS_AT_TOP
+    projected.y = -projected.y;
+#endif
+    float2 offset = pivotCS.w > 0.05 ? round(projected * (0.5 * di.screenSize)) : 0.0.xx;
+    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s) - offset).xy;
+    // Keep the rotation centered on half a slice and use opposite step
+    // jitter on alternating slices. Zero noise still gives zero offsets.
+    noise.y *= 0.8;
+    noise.x = 0.5 * saturate(_MCR_OccNoise) + (noise.x - 0.5 * saturate(_MCR_OccNoise)) * 0.9;
     float focus = saturate(_MCR_OccFocus);
     float extent = wideSteps > 0.0 ? wideReach / reach : 1.0;
     float decay = MCR_GTAO_THIN_RELAX;
@@ -1890,9 +1926,9 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         for(int side = 0; side < 2; side++)
         {
             float d;
-            float h = MCR_GTAOHorizon(s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
+            float h = MCR_GTAOHorizon(regular, s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
                 side == 0 ? lowCos0 : lowCos1, reachLenPx, steps, wideSteps, wideReach,
-                side == 0 ? noise.y : -noise.y, focus, decay, edgeSoft, d);
+                side == (slice & 1) ? noise.y : -noise.y, focus, decay, edgeSoft, d);
             if(side == 0) { cos0 = h; d0 = d; }
             else          { cos1 = h; d1 = d; }
         }
@@ -1914,6 +1950,17 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
     // Remove the faint floor left by polygon edges (scaled with the power curve above).
     occ = max(occ - 0.025, 0.0) * (1.0 / 0.975) * weight;
     return float2(MCR_OccContrastMap(occ * max(_MCR_OccAmount, 0.0)), saturate(distSum / max(distWeight, MCR_EPS)));
+}
+
+float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
+{
+#if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
+    // Both decisions are uniform. The common path needs neither Y reversal
+    // nor per-tap mirror correction. Keep the exact address arithmetic in both.
+    [branch] if(!di.depthFlipY && LIL_MATRIX_P._m20 == 0.0 && LIL_MATRIX_P._m21 == 0.0)
+        return MCR_GTAOKernel(true, s, di, reach, weight, qualityDrop);
+#endif
+    return MCR_GTAOKernel(false, s, di, reach, weight, qualityDrop);
 }
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
