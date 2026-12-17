@@ -53,6 +53,7 @@ namespace lilMCR.FaceFix
             { "使用 FermataFT 時請勿永久燒入。", new[] { "Do not permanently bake with FermataFT.", "FermataFT 使用時は永久焼き込みしないでください。", "FermataFT 사용 시 영구 베이크하지 마세요." } },
             { "眼球間距 (m)", new[] { "Eyeball margin (m)", "眼球との間隔 (m)", "안구 간격 (m)" } },
             { "非破壞", new[] { "Non-destructive", "非破壊", "비파괴" } },
+            { "非FT用", new[] { "Non-FT", "非FT用", "비FT용" } },
             { "修正嘴巴", new[] { "Fix mouth", "口を修正", "입 수정" } },
             { "非破壞：建置時抵銷改編。燒入基準：建置時把改編寫入網格，表情動畫不會蓋掉改編。", new[] { "Non-destructive: edits are offset at build. Bake into base: edits are written into the mesh at build, so expression animations cannot override them.", "非破壊：ビルド時に改変を打ち消します。ベースに焼き込み：ビルド時に改変をメッシュへ書き込み、表情アニメで上書きされません。", "비파괴: 빌드 시 변경을 상쇄합니다. 베이스에 베이크: 빌드 시 변경을 메시에 기록해 표정 애니메이션이 덮어쓰지 않습니다." } },
             { "離開此元件時自動關閉。", new[] { "Turns off when you leave this component.", "このコンポーネントを離れると自動でオフになります。", "이 컴포넌트를 벗어나면 자동으로 꺼집니다." } },

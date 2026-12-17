@@ -135,6 +135,7 @@ namespace lilMCR.FaceFix
                     {
                         Undo.RecordObject(c, "lilMCR Face Fix");
                         c.faceRenderer = GuessFace(avatar);
+                        EditorUtility.SetDirty(c);
                         serializedObject.Update();
                     }
                 }
@@ -419,6 +420,8 @@ namespace lilMCR.FaceFix
                                 SetOverride(c.forcedModifiers, c.excludedModifiers, m.name, next, m.autoEyeModifier || m.autoMouthModifier);
                                 EditorUtility.SetDirty(c);
                             }
+                            if (m.triturboNonFtOnly)
+                                GUILayout.Label(FaceFixText.T("非FT用"), EditorStyles.miniLabel, GUILayout.Width(52));
                             if (m.hasAnimActive)
                                 GUILayout.Label(FaceFixText.T("動畫衝突"), EditorStyles.miniBoldLabel, GUILayout.Width(68));
                             else if (m.isMmdWorldConflict)
@@ -445,12 +448,15 @@ namespace lilMCR.FaceFix
                     if (!MatchesSearch(t.name)) continue;
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        bool next = EditorGUILayout.ToggleLeft(t.name, t.effectiveTarget);
-                        if (next != t.effectiveTarget)
+                        using (new EditorGUI.DisabledScope(t.effectiveModifier))
                         {
-                            Undo.RecordObject(c, "lilMCR Face Fix Toggle Target");
-                            SetOverride(c.forcedTargets, c.excludedTargets, t.name, next, t.autoTarget);
-                            EditorUtility.SetDirty(c);
+                            bool next = EditorGUILayout.ToggleLeft(t.name, t.effectiveTarget);
+                            if (next != t.effectiveTarget)
+                            {
+                                Undo.RecordObject(c, "lilMCR Face Fix Toggle Target");
+                                SetOverride(c.forcedTargets, c.excludedTargets, t.name, next, t.autoTarget);
+                                EditorUtility.SetDirty(c);
+                            }
                         }
                         string badge = FormatSideBadge(t);
                         GUILayout.Label(badge, EditorStyles.miniLabel, GUILayout.Width(92));

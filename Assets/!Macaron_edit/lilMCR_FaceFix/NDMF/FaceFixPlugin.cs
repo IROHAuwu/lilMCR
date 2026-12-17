@@ -38,18 +38,119 @@ namespace lilMCR.FaceFix
         {
             public readonly Dictionary<SkinnedMeshRenderer, HashSet<string>> keys =
                 new Dictionary<SkinnedMeshRenderer, HashSet<string>>();
+            public readonly Dictionary<SkinnedMeshRenderer, HashSet<AnimationClip>> resetClips =
+                new Dictionary<SkinnedMeshRenderer, HashSet<AnimationClip>>();
+            public readonly Dictionary<SkinnedMeshRenderer, HashSet<string>> resetClipNames =
+                new Dictionary<SkinnedMeshRenderer, HashSet<string>>();
+            public readonly Dictionary<SkinnedMeshRenderer, HashSet<RuntimeAnimatorController>> skipControllers =
+                new Dictionary<SkinnedMeshRenderer, HashSet<RuntimeAnimatorController>>();
+        }
+
+        static bool IsTriturbo(Type type) =>
+            type != null && (type.Name == "EyeTrackingSettingsComponent"
+            || type.Name == "MouthTrackingSettingsComponent"
+            || (type.Namespace ?? "").StartsWith("Triturbo.FaceTrackingFramework", StringComparison.Ordinal));
+
+        static HashSet<Transform> CollectTriturboRoots(GameObject avatar)
+        {
+            var roots = new HashSet<Transform>();
+            foreach (var comp in avatar.GetComponentsInChildren<Component>(true))
+            {
+                if (comp != null && IsTriturbo(comp.GetType()))
+                    roots.Add(comp.transform);
+            }
+            return roots;
+        }
+
+        static HashSet<RuntimeAnimatorController> CollectTriturboMergeControllers(
+            Transform avatarRoot,
+            HashSet<Transform> triturboRoots,
+            Component[] merges,
+            HashSet<AnimationClip> resetClips)
+        {
+            if (merges == null || merges.Length == 0) return null;
+            HashSet<RuntimeAnimatorController> skip = null;
+            for (int i = 0; i < merges.Length; i++)
+            {
+                var m = merges[i];
+                if (m == null) continue;
+                var rc = FaceFixAnimPatch.ReadMergeAnimatorController(m);
+                if (rc == null) continue;
+
+                bool hit = false;
+                if (triturboRoots != null && triturboRoots.Count > 0)
+                {
+                    for (Transform t = m.transform; t != null; t = t.parent)
+                    {
+                        if (triturboRoots.Contains(t)) { hit = true; break; }
+                        if (t == avatarRoot) break;
+                    }
+                }
+                if (!hit && resetClips != null && resetClips.Count > 0)
+                {
+                    foreach (var clip in rc.animationClips)
+                    {
+                        if (clip != null && resetClips.Contains(clip)) { hit = true; break; }
+                    }
+                }
+                if (hit)
+                {
+                    if (skip == null) skip = new HashSet<RuntimeAnimatorController>();
+                    skip.Add(rc);
+                }
+            }
+            return skip;
         }
 
         static void RememberKeys(BuildContext ctx)
         {
             var avatar = ctx.AvatarRootObject;
+            var state = ctx.GetState<FtState>();
+            HashSet<Transform> triturboRoots = null;
+            Component[] merges = null;
+
             foreach (var c in avatar.GetComponentsInChildren<MacaronFaceFix>(true))
             {
-                if (!c.isActiveAndEnabled || !c.faceRenderer || c.IsPermanentBakeActive || !c.excludeTriturboManagedShapes) continue;
-                var keys = ctx.GetState<FtState>().keys;
-                if (!keys.ContainsKey(c.faceRenderer))
-                    keys.Add(c.faceRenderer, FaceFixAnalyzer.CaptureTriturboKeys(avatar, c.faceRenderer));
+                if (!c.isActiveAndEnabled || c.faceRenderer == null) continue;
+                if (state.keys.ContainsKey(c.faceRenderer)) continue;
+
+                FaceFixAnalyzer.CaptureTriturboState(avatar, c.faceRenderer, out var keys, out var resetClips);
+                state.keys.Add(c.faceRenderer, keys);
+                state.resetClips.Add(c.faceRenderer, resetClips);
+
+                HashSet<string> resetClipNames = null;
+                if (resetClips != null && resetClips.Count > 0)
+                {
+                    resetClipNames = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var clip in resetClips)
+                        if (clip != null && !string.IsNullOrEmpty(clip.name))
+                            resetClipNames.Add(clip.name);
+                }
+                state.resetClipNames[c.faceRenderer] = resetClipNames;
+
+                HashSet<RuntimeAnimatorController> skipControllers = null;
+                if (keys != null || (resetClips != null && resetClips.Count > 0))
+                {
+                    if (triturboRoots == null) triturboRoots = CollectTriturboRoots(avatar);
+                    if (merges == null) merges = FaceFixAnimPatch.GetMergeAnimators(avatar);
+                    skipControllers = CollectTriturboMergeControllers(avatar.transform, triturboRoots, merges, resetClips);
+                }
+                state.skipControllers[c.faceRenderer] = skipControllers;
             }
+        }
+
+        static Dictionary<string, float> CollectPatchEdits(FaceFixAnalysis analysis, bool triturboNonFtOnlyOnly)
+        {
+            var edits = new Dictionary<string, float>(StringComparer.Ordinal);
+            if (analysis == null) return edits;
+            for (int i = 0; i < analysis.modifiers.Count; i++)
+            {
+                var m = analysis.modifiers[i];
+                if (!m.effectiveModifier || string.IsNullOrEmpty(m.name)) continue;
+                if (triturboNonFtOnlyOnly && !m.triturboNonFtOnly) continue;
+                edits[m.name] = m.sceneWeight;
+            }
+            return edits;
         }
 
         static void Apply(BuildContext ctx)
@@ -66,33 +167,53 @@ namespace lilMCR.FaceFix
                         {
                             Debug.LogWarning("[lilMCR Face Fix] " + FaceFixText.F("{0} 已經有另一個 Face Fix，這個元件不會重複套用。", c.faceRenderer.name), c);
                         }
-                        else if (!c.IsPermanentBakeActive)
+                        else
                         {
-                            ctx.GetState<FtState>().keys.TryGetValue(c.faceRenderer, out var keys);
-                            FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer,
-                                bypassCache: true, rememberedKeys: keys);
-                            FaceFixBuildResult res = FaceFixBuilder.Build(c.faceRenderer, c, analysis);
-                            if (res != null && res.mesh != null)
+                            var state = ctx.GetState<FtState>();
+                            state.keys.TryGetValue(c.faceRenderer, out var keys);
+                            state.resetClips.TryGetValue(c.faceRenderer, out var resetClips);
+                            state.resetClipNames.TryGetValue(c.faceRenderer, out var resetClipNames);
+                            state.skipControllers.TryGetValue(c.faceRenderer, out var skipControllers);
+                            HashSet<string> rememberedKeys = c.excludeTriturboManagedShapes ? keys : null;
+
+                            if (!c.IsPermanentBakeActive)
                             {
-                                ctx.AssetSaver.SaveAsset(res.mesh);
-                                c.faceRenderer.sharedMesh = res.mesh;
-                                if (c.applyMode == MacaronFaceFix.ApplyMode.BakeBase)
+                                FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer,
+                                    bypassCache: true, rememberedKeys: rememberedKeys, rememberedResetClips: resetClips);
+                                FaceFixBuildResult res = FaceFixBuilder.Build(c.faceRenderer, c, analysis);
+                                if (res != null && res.mesh != null)
                                 {
-                                    for (int i = 0; i < res.weightsToZero.Count; i++)
-                                        c.faceRenderer.SetBlendShapeWeight(res.weightsToZero[i], 0f);
+                                    ctx.AssetSaver.SaveAsset(res.mesh);
+                                    c.faceRenderer.sharedMesh = res.mesh;
+                                    bool bakeBase = c.applyMode == MacaronFaceFix.ApplyMode.BakeBase;
+                                    if (bakeBase)
+                                    {
+                                        for (int i = 0; i < res.weightsToZero.Count; i++)
+                                            c.faceRenderer.SetBlendShapeWeight(res.weightsToZero[i], 0f);
+                                    }
+                                    // Expressions that only reset an edit key to 0 keep the edit instead (copies of the clips).
+                                    // In BakeBase mode, only unbaked triturboNonFtOnly modifiers still need clip patching.
+                                    var edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: bakeBase);
+                                    if (edits.Count > 0)
+                                        FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o),
+                                            analysis.cache.triturboResetClips, resetClipNames, skipControllers);
                                 }
                                 else
                                 {
-                                    // Expressions that only reset an edit key to 0 keep the edit instead (copies of the clips).
-                                    var edits = new Dictionary<string, float>(StringComparer.Ordinal);
-                                    foreach (var m in analysis.modifiers)
-                                        if (m.effectiveModifier && !string.IsNullOrEmpty(m.name)) edits[m.name] = m.sceneWeight;
-                                    FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o));
+                                    res?.Destroy();
                                 }
                             }
-                            else
+                            else if (c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive || (rememberedKeys != null && rememberedKeys.Count > 0))
                             {
-                                res?.Destroy();
+                                Mesh analyzeMesh = c.originalMeshBackup != null ? c.originalMeshBackup : c.faceRenderer.sharedMesh;
+                                FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer,
+                                    meshOverride: analyzeMesh, bypassCache: true,
+                                    rememberedKeys: rememberedKeys, rememberedResetClips: resetClips);
+                                bool bakeBase = c.applyMode == MacaronFaceFix.ApplyMode.BakeBase;
+                                var edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: bakeBase);
+                                if (edits.Count > 0)
+                                    FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o),
+                                        analysis.cache.triturboResetClips, resetClipNames, skipControllers);
                             }
                         }
                     }

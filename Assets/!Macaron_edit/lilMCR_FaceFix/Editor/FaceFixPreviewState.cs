@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -13,16 +14,15 @@ namespace lilMCR.FaceFix
         static float s_testWeight;
         // The Scene preview runs only after the user turns it on, and only while a Face Fix Inspector is showing.
         // Leaving the component turns it off again, so adding or selecting a Face Fix never starts a preview by itself.
-        static int s_inspectorCount;
         static bool s_userWants;
-        // Only the component being inspected is previewed: other avatars get no proxy and no rebuild.
-        static int s_inspectedCompId;
+        // Stack of currently shown Face Fix Inspectors: top entry is the active preview target.
+        static readonly List<int> s_inspectedStack = new List<int>();
         static int s_revision;
 
         public static int Revision => s_revision;
 
-        public static bool PreviewEnabled => s_inspectorCount > 0 && s_userWants && s_inspectedCompId != 0;
-        public static int PreviewComponentId => PreviewEnabled ? s_inspectedCompId : 0;
+        public static bool PreviewEnabled => s_inspectedStack.Count > 0 && s_userWants;
+        public static int PreviewComponentId => PreviewEnabled ? s_inspectedStack[s_inspectedStack.Count - 1] : 0;
         public static bool IsPreviewing(MacaronFaceFix comp) => comp != null && PreviewComponentId == comp.GetInstanceID();
         public static bool UserWantsPreview => s_userWants;
         public static int TargetComponentId => s_targetCompId;
@@ -38,24 +38,29 @@ namespace lilMCR.FaceFix
             NotifyIfChanged(before);
         }
 
-        // Inspector OnEnable / OnDisable (counted: a locked second Inspector may show it too).
+        // Inspector OnEnable / OnDisable (stacked: a locked second Inspector may show another component too).
         public static void InspectorShown(MacaronFaceFix comp)
         {
             int before = PreviewComponentId;
-            s_inspectorCount++;
-            if (comp != null) s_inspectedCompId = comp.GetInstanceID();
+            if (comp != null) s_inspectedStack.Add(comp.GetInstanceID());
             NotifyIfChanged(before);
         }
 
         public static void InspectorHidden(MacaronFaceFix comp)
         {
             int before = PreviewComponentId;
-            s_inspectorCount = Math.Max(0, s_inspectorCount - 1);
-            if (s_inspectorCount == 0 || (comp != null && s_inspectedCompId == comp.GetInstanceID() && s_inspectorCount == 0))
+            if (comp == null)
             {
-                s_inspectedCompId = 0;
-                s_userWants = false;   // leaving the component ends the preview; it starts off next time
+                if (s_inspectedStack.Count > 0)
+                    s_inspectedStack.RemoveAt(s_inspectedStack.Count - 1);
             }
+            else
+            {
+                int idx = s_inspectedStack.LastIndexOf(comp.GetInstanceID());
+                if (idx >= 0) s_inspectedStack.RemoveAt(idx);
+            }
+            if (s_inspectedStack.Count == 0)
+                s_userWants = false;   // leaving the component ends the preview; it starts off next time
             NotifyIfChanged(before);
         }
 

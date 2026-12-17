@@ -19,29 +19,108 @@ namespace lilMCR.FaceFix
         const string ShapePrefix = "blendShape.";
 
         /// <summary>Patches the avatar's controllers (descriptor layers, Animators, MA Merge Animator). Returns patched curves.</summary>
-        public static int Apply(GameObject avatar, SkinnedMeshRenderer face, Dictionary<string, float> editWeights, Action<UnityEngine.Object> save)
+        public static int Apply(GameObject avatar, SkinnedMeshRenderer face, Dictionary<string, float> editWeights, Action<UnityEngine.Object> save,
+            HashSet<AnimationClip> skipClips = null, HashSet<string> skipClipNames = null, HashSet<RuntimeAnimatorController> skipControllers = null)
         {
             if (avatar == null || face == null || editWeights == null || editWeights.Count == 0) return 0;
             int patched = 0;
 
-            // descriptor layers and Animators: paths from the avatar root
-            string rootPath = AnimationUtility.CalculateTransformPath(face.transform, avatar.transform);
-            var rootMap = new Dictionary<AnimationClip, AnimationClip>();
-            foreach (var clip in CollectRootControllerClips(avatar))
+            var clippedByPath = new Dictionary<string, Dictionary<AnimationClip, AnimationClip>>(StringComparer.Ordinal);
+            var reboundByPath = new Dictionary<string, Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>>(StringComparer.Ordinal);
+
+            RuntimeAnimatorController PatchController(RuntimeAnimatorController rc, string path)
             {
-                if (clip == null || rootMap.ContainsKey(clip)) continue;
-                var copy = PatchClip(clip, rootPath, editWeights, ref patched);
-                if (copy != null) { rootMap[clip] = copy; if (save != null) save(copy); }
+                if (rc == null || ShouldSkipController(rc, skipControllers)) return rc;
+                if (!reboundByPath.TryGetValue(path, out var reboundCache))
+                {
+                    reboundCache = new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>();
+                    reboundByPath[path] = reboundCache;
+                }
+                if (reboundCache.TryGetValue(rc, out var cachedRebound)) return cachedRebound;
+
+                if (!clippedByPath.TryGetValue(path, out var pathClipCache))
+                {
+                    pathClipCache = new Dictionary<AnimationClip, AnimationClip>();
+                    clippedByPath[path] = pathClipCache;
+                }
+
+                var localMap = new Dictionary<AnimationClip, AnimationClip>();
+                foreach (var clip in rc.animationClips)
+                {
+                    if (clip == null || localMap.ContainsKey(clip)) continue;
+                    if (ShouldSkipClip(clip, skipClips, skipClipNames)) continue;
+                    if (!pathClipCache.TryGetValue(clip, out var copy))
+                    {
+                        copy = PatchClip(clip, path, editWeights, ref patched);
+                        pathClipCache[clip] = copy;
+                        if (copy != null && save != null) save(copy);
+                    }
+                    if (copy != null) localMap[clip] = copy;
+                }
+
+                if (localMap.Count == 0)
+                {
+                    reboundCache[rc] = rc;
+                    return rc;
+                }
+
+                var rebound = MacaronBuildClipUtility.RebindOneController(rc, localMap, null, save);
+                var result = rebound != null ? rebound : rc;
+                reboundCache[rc] = result;
+                return result;
             }
-            if (rootMap.Count > 0) MacaronBuildClipUtility.RebindAvatarClips(avatar, rootMap, null, save);
+
+            // VRCAvatarDescriptor layers: paths from the avatar root
+            if (face.transform.IsChildOf(avatar.transform))
+            {
+                string rootPath = AnimationUtility.CalculateTransformPath(face.transform, avatar.transform);
+                foreach (var comp in avatar.GetComponentsInChildren<Component>(true))
+                {
+                    if (comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
+                    using (var so = new SerializedObject(comp))
+                    {
+                        bool changed = false;
+                        foreach (var field in new[] { "baseAnimationLayers", "specialAnimationLayers" })
+                        {
+                            var layers = so.FindProperty(field);
+                            if (layers == null || !layers.isArray) continue;
+                            for (int i = 0; i < layers.arraySize; i++)
+                            {
+                                var layer = layers.GetArrayElementAtIndex(i);
+                                var isDef = layer.FindPropertyRelative("isDefault");
+                                if (isDef != null && isDef.boolValue) continue;
+                                var acProp = layer.FindPropertyRelative("animatorController");
+                                var rc = acProp?.objectReferenceValue as RuntimeAnimatorController;
+                                if (rc == null) continue;
+                                var rebound = PatchController(rc, rootPath);
+                                if (rebound != null && rebound != rc)
+                                {
+                                    acProp.objectReferenceValue = rebound;
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if (changed) so.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                }
+            }
+
+            // Animator components: paths relative to each Animator's transform
+            foreach (var anim in avatar.GetComponentsInChildren<Animator>(true))
+            {
+                if (anim == null || anim.runtimeAnimatorController == null) continue;
+                if (!face.transform.IsChildOf(anim.transform)) continue;
+                string path = AnimationUtility.CalculateTransformPath(face.transform, anim.transform);
+                var rc = anim.runtimeAnimatorController;
+                var rebound = PatchController(rc, path);
+                if (rebound != null && rebound != rc) anim.runtimeAnimatorController = rebound;
+            }
 
             // MA Merge Animator: paths from the component (relative mode) or the avatar root (absolute mode)
-            var mergeType = FindType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator");
-            var merges = mergeType != null ? avatar.GetComponentsInChildren(mergeType, true) : new Component[0];
-            foreach (var m in merges)
+            foreach (var m in GetMergeAnimators(avatar))
             {
                 if (m == null || !m.gameObject.activeInHierarchy || (m is Behaviour beh && !beh.enabled)) continue;
-                var rc = Read(m, "animator") as RuntimeAnimatorController;
+                var rc = ReadMergeAnimatorController(m);
                 if (rc == null) continue;
                 Transform basis = avatar.transform;
                 object mode = Read(m, "pathMode");
@@ -55,18 +134,38 @@ namespace lilMCR.FaceFix
                 }
                 if (!face.transform.IsChildOf(basis)) continue;
                 string path = AnimationUtility.CalculateTransformPath(face.transform, basis);
-                var map = new Dictionary<AnimationClip, AnimationClip>();
-                foreach (var clip in rc.animationClips)
-                {
-                    if (clip == null || map.ContainsKey(clip)) continue;
-                    var copy = PatchClip(clip, path, editWeights, ref patched);
-                    if (copy != null) { map[clip] = copy; if (save != null) save(copy); }
-                }
-                if (map.Count == 0) continue;
-                var rebound = MacaronBuildClipUtility.RebindOneController(rc, map, null, save);
+                var rebound = PatchController(rc, path);
                 if (rebound != null && rebound != rc) Write(m, "animator", rebound);
             }
             return patched;
+        }
+
+        internal static Component[] GetMergeAnimators(GameObject avatar)
+        {
+            if (avatar == null) return Array.Empty<Component>();
+            var mergeType = FindType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator");
+            return mergeType != null ? avatar.GetComponentsInChildren(mergeType, true) : Array.Empty<Component>();
+        }
+
+        internal static RuntimeAnimatorController ReadMergeAnimatorController(Component merge) =>
+            merge != null ? Read(merge, "animator") as RuntimeAnimatorController : null;
+
+        static bool ShouldSkipController(RuntimeAnimatorController rc, HashSet<RuntimeAnimatorController> skipControllers)
+        {
+            if (rc == null || skipControllers == null || skipControllers.Count == 0) return false;
+            if (skipControllers.Contains(rc)) return true;
+            if (rc is AnimatorOverrideController aoc && aoc.runtimeAnimatorController != null
+                && skipControllers.Contains(aoc.runtimeAnimatorController))
+                return true;
+            return false;
+        }
+
+        static bool ShouldSkipClip(AnimationClip clip, HashSet<AnimationClip> skipClips, HashSet<string> skipClipNames)
+        {
+            if (clip == null) return true;
+            if (skipClips != null && skipClips.Contains(clip)) return true;
+            if (skipClipNames != null && !string.IsNullOrEmpty(clip.name) && skipClipNames.Contains(clip.name)) return true;
+            return false;
         }
 
         /// <summary>A copy of the clip with all-zero edit-key curves set to the edit weight, or null when nothing changes.</summary>
@@ -87,43 +186,6 @@ namespace lilMCR.FaceFix
                 patched++;
             }
             return copy;
-        }
-
-        static List<AnimationClip> CollectRootControllerClips(GameObject avatar)
-        {
-            var clips = new List<AnimationClip>();
-            var seen = new HashSet<AnimationClip>();
-            Action<RuntimeAnimatorController> addController = rc =>
-            {
-                if (rc == null) return;
-                foreach (var clip in rc.animationClips)
-                    if (clip != null && seen.Add(clip)) clips.Add(clip);
-            };
-            foreach (var anim in avatar.GetComponentsInChildren<Animator>(true))
-            {
-                if (anim != null) addController(anim.runtimeAnimatorController);
-            }
-            foreach (var comp in avatar.GetComponentsInChildren<Component>(true))
-            {
-                if (comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
-                using (var so = new SerializedObject(comp))
-                {
-                    foreach (var field in new[] { "baseAnimationLayers", "specialAnimationLayers" })
-                    {
-                        var layers = so.FindProperty(field);
-                        if (layers == null || !layers.isArray) continue;
-                        for (int i = 0; i < layers.arraySize; i++)
-                        {
-                            var layer = layers.GetArrayElementAtIndex(i);
-                            var isDef = layer.FindPropertyRelative("isDefault");
-                            if (isDef != null && isDef.boolValue) continue;
-                            var ac = layer.FindPropertyRelative("animatorController")?.objectReferenceValue as RuntimeAnimatorController;
-                            addController(ac);
-                        }
-                    }
-                }
-            }
-            return clips;
         }
 
         static bool AllZero(AnimationCurve c)

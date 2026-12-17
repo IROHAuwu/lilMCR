@@ -55,7 +55,10 @@ namespace lilMCR.FaceFix
         public bool isVrcStandardShape;
         public bool isMmdStandardShape;
         public bool isMmdWorldConflict;
+        public bool isHideOrRetract;
+        public bool isRigidWholeEye;
         public bool managedByTriturbo;
+        public bool triturboNonFtOnly;
         public bool autoTarget;
         public bool effectiveTarget;
         public bool targetForced;
@@ -75,11 +78,16 @@ namespace lilMCR.FaceFix
         public bool isVrcStandardShape;
         public bool isMmdStandardShape;
         public bool isMmdWorldConflict;
+        public bool isHideOrRetract;
+        public bool isRigidWholeEye;
         public bool managedByTriturbo;
         public bool hasAnimZeroConflict;
         public bool hasAnimActive;
         public float eyeUnitPeak;
+        public float coreEyeUnitPeak;
+        public float eyeSocketEnergyRatio;
         public float mouthUnitPeak;
+        public float lastFrameWeight = 100f;
         public TargetConfidence eyeConfidence;
         public TargetConfidence mouthConfidence;
         public TargetSide side;
@@ -100,6 +108,8 @@ namespace lilMCR.FaceFix
         public int[] vertexToWeld;
         public List<int>[] weldToVertices;
         public List<int>[] weldNeighbors;
+        public int[] triangles;
+        public float[] restTriAreas;
 
         public Vector3 headUp = Vector3.up;
         public Vector3 headForward = Vector3.forward;
@@ -110,6 +120,7 @@ namespace lilMCR.FaceFix
         public int eyeballVertexCount;
         public bool hasEyeCenters;
         public Vector3 leftEyeCenter, rightEyeCenter;
+        public Vector3 rawLeftEyeCenter, rawRightEyeCenter;
         public float leftEyeRadius, rightEyeRadius;
 
         public int blinkAnchorIndex = -1;
@@ -140,6 +151,7 @@ namespace lilMCR.FaceFix
         public readonly HashSet<int> nativeFtIndices = new HashSet<int>();
         public readonly HashSet<int> eyeLookNonClosureIndices = new HashSet<int>();
         public readonly HashSet<string> triturboManagedModifiers = new HashSet<string>(StringComparer.Ordinal);
+        public readonly HashSet<AnimationClip> triturboResetClips = new HashSet<AnimationClip>();
         public ShapeStaticInfo[] staticShapes = Array.Empty<ShapeStaticInfo>();
     }
 
@@ -153,6 +165,8 @@ namespace lilMCR.FaceFix
         public int[] vertexToWeld => cache.vertexToWeld;
         public List<int>[] weldToVertices => cache.weldToVertices;
         public List<int>[] weldNeighbors => cache.weldNeighbors;
+        public int[] triangles => cache.triangles;
+        public float[] restTriAreas => cache.restTriAreas;
 
         public Vector3 headUp => cache.headUp;
         public Vector3 headForward => cache.headForward;
@@ -231,7 +245,7 @@ namespace lilMCR.FaceFix
         }
 
         public static FaceFixAnalysis Analyze(GameObject avatarRoot, MacaronFaceFix comp, SkinnedMeshRenderer smr, Mesh meshOverride = null, bool bypassCache = false,
-            HashSet<string> rememberedKeys = null)
+            HashSet<string> rememberedKeys = null, HashSet<AnimationClip> rememberedResetClips = null)
         {
             if (smr == null) return new FaceFixAnalysis { cache = new FaceFixMeshCache() };
             Mesh mesh = meshOverride != null ? meshOverride : smr.sharedMesh;
@@ -248,11 +262,11 @@ namespace lilMCR.FaceFix
                 anchorOverride, "|",
                 fixMouth ? "1" : "0");
 
-            if (rememberedKeys != null) bypassCache = true; // Build state must never enter the preview cache.
+            if (rememberedKeys != null || rememberedResetClips != null) bypassCache = true; // Build state must never enter the preview cache.
             FaceFixMeshCache cache = bypassCache ? null : TryGetCache(key);
             if (cache == null)
             {
-                cache = BuildMeshCache(key, avatarRoot, smr, mesh, anchorOverride, rememberedKeys);
+                cache = BuildMeshCache(key, avatarRoot, smr, mesh, anchorOverride, rememberedKeys, rememberedResetClips);
                 if (!bypassCache) PutCache(cache);
             }
 
@@ -281,7 +295,7 @@ namespace lilMCR.FaceFix
         }
 
         static FaceFixMeshCache BuildMeshCache(string key, GameObject avatarRoot, SkinnedMeshRenderer smr, Mesh mesh, string anchorOverride,
-            HashSet<string> rememberedKeys)
+            HashSet<string> rememberedKeys, HashSet<AnimationClip> rememberedResetClips)
         {
             var c = new FaceFixMeshCache
             {
@@ -292,10 +306,10 @@ namespace lilMCR.FaceFix
             };
             if (c.vertexCount == 0) return c;
 
-            ComputeMeshBasis(avatarRoot, smr, c);
+            Matrix4x4 worldToMesh = ComputeMeshBasis(avatarRoot, smr, c, out bool hasWorldToMesh);
             c.restVerts = mesh.vertices;
             BuildTopology(mesh, c.restVerts, c);
-            DetectEyeballs(avatarRoot, smr, c.restVerts, c);
+            DetectEyeballs(avatarRoot, smr, c.restVerts, worldToMesh, hasWorldToMesh, c);
 
             int vCount = c.vertexCount;
             int shapeCount = c.shapeCount;
@@ -314,6 +328,10 @@ namespace lilMCR.FaceFix
             {
                 c.hasTriturboFt = true;
                 c.triturboManagedModifiers.UnionWith(rememberedKeys);
+            }
+            if (rememberedResetClips != null)
+            {
+                c.triturboResetClips.UnionWith(rememberedResetClips);
             }
 
             int fallbackLeftBlink = ftLeftBlink >= 0 && ftRightBlink >= 0 ? ftLeftBlink : vrcMmdLeftBlink;
@@ -467,6 +485,8 @@ namespace lilMCR.FaceFix
             for (int i = 0; i < shapeCount; i++)
             {
                 string name = mesh.GetBlendShapeName(i);
+                int fc = mesh.GetBlendShapeFrameCount(i);
+                float lastFrameW = fc > 0 ? mesh.GetBlendShapeFrameWeight(i, fc - 1) : 100f;
                 ReadLastFrameDelta(mesh, i, deltaV, deltaN, deltaT);
                 FtStandardRole role = ftRoles != null && i < ftRoles.Length ? ftRoles[i] : FtStandardRole.None;
                 VrcMmdRole vmRole = vrcMmdRoles != null && i < vrcMmdRoles.Length ? vrcMmdRoles[i] : VrcMmdRole.None;
@@ -479,8 +499,10 @@ namespace lilMCR.FaceFix
                     || string.Equals(name, "-----FT-----", StringComparison.Ordinal)
                     || string.Equals(name, "MouthTrackingBase*", StringComparison.Ordinal);
                 bool isNativeFt = c.nativeFtIndices.Contains(i);
+                bool isFtHardAnchor = isFtMarker || isNativeFt
+                    || (hasFtSystem && (role == FtStandardRole.EyeClosureTarget || role == FtStandardRole.JawOpenFt));
                 bool isAnchorOrViseme = (i == c.blinkAnchorIndex) || (i == c.secondaryBlinkAnchorIndex)
-                    || protectedVisemes.Contains(i) || isFtMarker || isNativeFt || isStandardFt
+                    || protectedVisemes.Contains(i) || isFtHardAnchor
                     || isVrcCore || isEyeLookNonClosure;
                 bool isFtProtectedTarget = (hasFtSystem && (
                     role == FtStandardRole.NonClosureUpperOrTongueFt
@@ -489,6 +511,8 @@ namespace lilMCR.FaceFix
                     || role == FtStandardRole.MouthAdditiveFt
                     || (role == FtStandardRole.MouthClosureCorrectiveFt && c.hasJawOpenFt)))
                     || isEyeLookNonClosure || isMmdNonClosureEffect;
+
+                ComputeEyeSocketStats(deltaV, c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio);
 
                 var st = new ShapeStaticInfo
                 {
@@ -504,11 +528,16 @@ namespace lilMCR.FaceFix
                     isMmdStandardShape = c.hasMmdStandardShapes && (vmRole == VrcMmdRole.MmdEyeClosure || vmRole == VrcMmdRole.MmdLipVowel || vmRole == VrcMmdRole.MmdExpressionOrEffect),
                     isMmdWorldConflict = c.hasMmdStandardShapes
                         && (vmRole == VrcMmdRole.MmdEyeClosure || vmRole == VrcMmdRole.MmdLipVowel || vmRole == VrcMmdRole.MmdExpressionOrEffect),
+                    isHideOrRetract = !isAnchorOrViseme && ClassifyHideOrRetract(c.restVerts, deltaV, c),
+                    isRigidWholeEye = !isAnchorOrViseme && ClassifyRigidWholeEye(c.restVerts, deltaV, c),
                     managedByTriturbo = c.triturboManagedModifiers.Contains(name),
                     hasAnimZeroConflict = animZero.Contains(name),
                     hasAnimActive = animActive.Contains(name),
                     eyeUnitPeak = MaxMaskedMag(deltaV, c.eyelidMask),
+                    coreEyeUnitPeak = coreEyeUnitPeak,
+                    eyeSocketEnergyRatio = eyeSocketEnergyRatio,
                     mouthUnitPeak = MaxMaskedMag(deltaV, c.mouthMask),
+                    lastFrameWeight = lastFrameW,
                 };
 
                 if (c.blinkAnchorIndex >= 0)
@@ -526,15 +555,39 @@ namespace lilMCR.FaceFix
             return c;
         }
 
+        static float GetSceneWeight(SkinnedMeshRenderer smr, Mesh smrMesh, FaceFixMeshCache c, Dictionary<string, int> smrShapeMap, int cacheIdx)
+        {
+            if (smr == null || smrMesh == null || cacheIdx < 0) return 0f;
+            if (smrMesh == c.mesh)
+                return cacheIdx < smrMesh.blendShapeCount ? smr.GetBlendShapeWeight(cacheIdx) : 0f;
+            if (smrShapeMap == null || cacheIdx >= c.staticShapes.Length) return 0f;
+            return smrShapeMap.TryGetValue(c.staticShapes[cacheIdx].name, out int smrIdx)
+                ? smr.GetBlendShapeWeight(smrIdx)
+                : 0f;
+        }
+
         static FaceFixAnalysis EvaluateWeights(FaceFixMeshCache c, MacaronFaceFix comp, SkinnedMeshRenderer smr)
         {
             var a = new FaceFixAnalysis { cache = c };
             if (c.vertexCount == 0 || c.shapeCount == 0) return a;
 
+            Mesh smrMesh = smr.sharedMesh;
+            Dictionary<string, int> smrShapeMap = null;
+            if (smrMesh != null && smrMesh != c.mesh)
+            {
+                int sc = smrMesh.blendShapeCount;
+                smrShapeMap = new Dictionary<string, int>(sc, StringComparer.Ordinal);
+                for (int s = 0; s < sc; s++)
+                {
+                    string sn = smrMesh.GetBlendShapeName(s);
+                    if (!smrShapeMap.ContainsKey(sn)) smrShapeMap[sn] = s;
+                }
+            }
+
             if (c.blinkAnchorIndex >= 0)
             {
-                float w1 = smr.GetBlendShapeWeight(c.blinkAnchorIndex);
-                float w2 = c.secondaryBlinkAnchorIndex >= 0 ? smr.GetBlendShapeWeight(c.secondaryBlinkAnchorIndex) : 0f;
+                float w1 = GetSceneWeight(smr, smrMesh, c, smrShapeMap, c.blinkAnchorIndex);
+                float w2 = c.secondaryBlinkAnchorIndex >= 0 ? GetSceneWeight(smr, smrMesh, c, smrShapeMap, c.secondaryBlinkAnchorIndex) : 0f;
                 a.blinkAnchorSceneWeight = Mathf.Abs(w2) > Mathf.Abs(w1) ? w2 : w1;
                 if (Mathf.Abs(a.blinkAnchorSceneWeight) > 0.5f) a.hasBlinkAnchorWarning = true;
             }
@@ -552,7 +605,7 @@ namespace lilMCR.FaceFix
             for (int i = 0; i < c.staticShapes.Length; i++)
             {
                 ShapeStaticInfo st = c.staticShapes[i];
-                float w = smr.GetBlendShapeWeight(i);
+                float w = GetSceneWeight(smr, smrMesh, c, smrShapeMap, i);
                 bool hasWeight = Mathf.Abs(w) > 0.01f;
 
                 var info = new ShapeEntryInfo
@@ -569,6 +622,8 @@ namespace lilMCR.FaceFix
                     isVrcStandardShape = st.isVrcStandardShape,
                     isMmdStandardShape = st.isMmdStandardShape,
                     isMmdWorldConflict = st.isMmdWorldConflict,
+                    isHideOrRetract = st.isHideOrRetract,
+                    isRigidWholeEye = st.isRigidWholeEye,
                     managedByTriturbo = st.managedByTriturbo,
                     hasAnimZeroConflict = st.hasAnimZeroConflict,
                     hasAnimActive = st.hasAnimActive,
@@ -592,19 +647,38 @@ namespace lilMCR.FaceFix
 
                 if (hasWeight)
                 {
-                    float absScale = Mathf.Abs(w) * 0.01f;
-                    info.autoEyeModifier = !st.isAnchorOrViseme && fixEyes && (st.eyeUnitPeak * absScale) > c.eyeThreshold;
-                    info.autoMouthModifier = !st.isAnchorOrViseme && fixMouth && (st.mouthUnitPeak * absScale) > c.mouthThreshold;
+                    float refWeight = Mathf.Abs(st.lastFrameWeight) > 1e-4f ? Mathf.Abs(st.lastFrameWeight) : 100f;
+                    float absScale = Mathf.Abs(w) / refWeight;
+                    bool isGlobalNonEyeFringe = c.hasEyeCenters && st.eyeSocketEnergyRatio < 0.08f
+                        && (st.coreEyeUnitPeak * absScale) < 0.0010f * c.localUnitsPerMeter;
+                    info.autoEyeModifier = !st.isAnchorOrViseme && !st.isHideOrRetract && !st.isRigidWholeEye && !isGlobalNonEyeFringe
+                        && fixEyes && (st.eyeUnitPeak * absScale) > c.eyeThreshold;
+                    info.autoMouthModifier = !st.isAnchorOrViseme && !st.isHideOrRetract
+                        && fixMouth && (st.mouthUnitPeak * absScale) > c.mouthThreshold;
                 }
 
-                if (info.modifierForced) info.effectiveModifier = !st.isAnchorOrViseme && hasWeight;
-                else if (info.modifierExcluded) info.effectiveModifier = false;
-                else if (excludeTriturbo && st.managedByTriturbo)
+                if (info.modifierForced)
+                {
+                    info.effectiveModifier = !st.isAnchorOrViseme && hasWeight;
+                    info.triturboNonFtOnly = false;
+                }
+                else if (info.modifierExcluded)
                 {
                     info.effectiveModifier = false;
-                    if (info.autoEyeModifier || info.autoMouthModifier) a.triturboSkippedModifierCount++;
+                    info.triturboNonFtOnly = false;
                 }
-                else info.effectiveModifier = info.autoEyeModifier || info.autoMouthModifier;
+                else if (excludeTriturbo && st.managedByTriturbo)
+                {
+                    bool autoHit = info.autoEyeModifier || info.autoMouthModifier;
+                    info.effectiveModifier = autoHit;
+                    info.triturboNonFtOnly = autoHit;
+                    if (autoHit) a.triturboSkippedModifierCount++;
+                }
+                else
+                {
+                    info.effectiveModifier = info.autoEyeModifier || info.autoMouthModifier;
+                    info.triturboNonFtOnly = false;
+                }
 
                 if (info.isModifierCandidate || info.modifierForced)
                 {
@@ -648,14 +722,115 @@ namespace lilMCR.FaceFix
             return a;
         }
 
-        static void ComputeMeshBasis(GameObject avatarRoot, SkinnedMeshRenderer smr, FaceFixMeshCache c)
+        static Animator FindHumanAnimator(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return null;
+            Animator rootAnim = avatarRoot.GetComponent<Animator>();
+            if (rootAnim != null && rootAnim.isHuman) return rootAnim;
+            foreach (Animator cand in avatarRoot.GetComponentsInChildren<Animator>(true))
+            {
+                if (cand != null && cand.isHuman) return cand;
+            }
+            return null;
+        }
+
+        static int FindPrimaryHeadBoneIndex(GameObject avatarRoot, SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            Transform[] bones = smr != null ? smr.bones : null;
+            if (bones == null || bones.Length == 0) return -1;
+
+            Animator anim = FindHumanAnimator(avatarRoot);
+            if (anim != null)
+            {
+                Transform headTf = anim.GetBoneTransform(HumanBodyBones.Head);
+                if (headTf != null)
+                {
+                    for (int b = 0; b < bones.Length; b++)
+                    {
+                        if (bones[b] == headTf) return b;
+                    }
+                }
+            }
+
+            BoneWeight[] weights = mesh != null ? mesh.boneWeights : null;
+            float[] boneWeightSums = new float[bones.Length];
+            if (weights != null)
+            {
+                for (int i = 0; i < weights.Length; i++)
+                {
+                    BoneWeight bw = weights[i];
+                    if (bw.weight0 > 0f && bw.boneIndex0 >= 0 && bw.boneIndex0 < bones.Length) boneWeightSums[bw.boneIndex0] += bw.weight0;
+                    if (bw.weight1 > 0f && bw.boneIndex1 >= 0 && bw.boneIndex1 < bones.Length) boneWeightSums[bw.boneIndex1] += bw.weight1;
+                    if (bw.weight2 > 0f && bw.boneIndex2 >= 0 && bw.boneIndex2 < bones.Length) boneWeightSums[bw.boneIndex2] += bw.weight2;
+                    if (bw.weight3 > 0f && bw.boneIndex3 >= 0 && bw.boneIndex3 < bones.Length) boneWeightSums[bw.boneIndex3] += bw.weight3;
+                }
+            }
+
+            int bestNamed = -1;
+            float bestNamedW = 0f;
+            int bestAny = -1;
+            float bestAnyW = 0f;
+            for (int b = 0; b < bones.Length; b++)
+            {
+                Transform bt = bones[b];
+                if (bt == null) continue;
+                float ws = boneWeightSums[b];
+                if (ws > bestAnyW) { bestAnyW = ws; bestAny = b; }
+                string bn = bt.name.ToLowerInvariant();
+                if (ws > 0f && bn.Contains("head") && !bn.Contains("headband") && !bn.Contains("headphones") && ws > bestNamedW)
+                {
+                    bestNamedW = ws;
+                    bestNamed = b;
+                }
+            }
+            return bestNamed >= 0 ? bestNamed : bestAny;
+        }
+
+        static Matrix4x4 ComputeMeshBasis(GameObject avatarRoot, SkinnedMeshRenderer smr, FaceFixMeshCache c, out bool hasWorldToMesh)
         {
             Transform refTf = avatarRoot != null ? avatarRoot.transform : smr.transform;
             Vector3 worldUp = refTf.up;
             Vector3 worldFwd = refTf.forward;
 
-            Vector3 up = smr.transform.InverseTransformDirection(worldUp);
-            Vector3 fwd = smr.transform.InverseTransformDirection(worldFwd);
+            Vector3 up = Vector3.zero;
+            Vector3 fwd = Vector3.zero;
+            Matrix4x4 worldToMesh = Matrix4x4.identity;
+            hasWorldToMesh = false;
+
+            Transform[] bones = smr.bones;
+            Matrix4x4[] bindposes = c.mesh != null ? c.mesh.bindposes : null;
+            int headIdx = FindPrimaryHeadBoneIndex(avatarRoot, smr, c.mesh);
+            if (headIdx >= 0 && bones != null && bindposes != null && headIdx < bones.Length && headIdx < bindposes.Length && bones[headIdx] != null)
+            {
+                Matrix4x4 m2w = bones[headIdx].localToWorldMatrix * bindposes[headIdx];
+                if (Mathf.Abs(m2w.determinant) > 1e-12f)
+                {
+                    Matrix4x4 w2m = m2w.inverse;
+                    Vector3 mUp = w2m.MultiplyVector(worldUp);
+                    Vector3 mFwd = w2m.MultiplyVector(worldFwd);
+                    Vector3 col0 = new Vector3(m2w.m00, m2w.m10, m2w.m20);
+                    Vector3 col1 = new Vector3(m2w.m01, m2w.m11, m2w.m21);
+                    Vector3 col2 = new Vector3(m2w.m02, m2w.m12, m2w.m22);
+                    float avgScale = (col0.magnitude + col1.magnitude + col2.magnitude) / 3f;
+                    if (avgScale > 1e-5f && mUp.sqrMagnitude > 1e-8f && !float.IsNaN(avgScale) && !float.IsInfinity(avgScale))
+                    {
+                        worldToMesh = w2m;
+                        hasWorldToMesh = true;
+                        up = mUp;
+                        fwd = mFwd;
+                        c.localUnitsPerMeter = 1f / avgScale;
+                    }
+                }
+            }
+
+            if (!hasWorldToMesh)
+            {
+                up = smr.transform.InverseTransformDirection(worldUp);
+                fwd = smr.transform.InverseTransformDirection(worldFwd);
+                Vector3 ls = smr.transform.lossyScale;
+                float avgScale = (Mathf.Abs(ls.x) + Mathf.Abs(ls.y) + Mathf.Abs(ls.z)) / 3f;
+                c.localUnitsPerMeter = avgScale > 1e-5f ? (1f / avgScale) : 1f;
+            }
 
             if (up.sqrMagnitude < 1e-6f) up = Vector3.up;
             up.Normalize();
@@ -671,14 +846,10 @@ namespace lilMCR.FaceFix
                 fwd.Normalize();
             }
 
-            Vector3 right = Vector3.Cross(up, fwd).normalized;
             c.headUp = up;
             c.headForward = fwd;
-            c.headRight = right;
-
-            Vector3 ls = smr.transform.lossyScale;
-            float avgScale = (Mathf.Abs(ls.x) + Mathf.Abs(ls.y) + Mathf.Abs(ls.z)) / 3f;
-            c.localUnitsPerMeter = avgScale > 1e-5f ? (1f / avgScale) : 1f;
+            c.headRight = Vector3.Cross(up, fwd).normalized;
+            return worldToMesh;
         }
 
         static void BuildTopology(Mesh mesh, Vector3[] verts, FaceFixMeshCache c)
@@ -710,45 +881,145 @@ namespace lilMCR.FaceFix
             for (int i = 0; i < wn; i++) adj[i] = new HashSet<int>();
 
             int subCount = mesh.subMeshCount;
+            var triAll = new List<int>(n * 3);
             for (int s = 0; s < subCount; s++)
             {
                 int[] tris = mesh.GetTriangles(s);
                 for (int i = 0; i + 2 < tris.Length; i += 3)
                 {
-                    int w0 = c.vertexToWeld[tris[i]];
-                    int w1 = c.vertexToWeld[tris[i + 1]];
-                    int w2 = c.vertexToWeld[tris[i + 2]];
+                    int i0 = tris[i];
+                    int i1 = tris[i + 1];
+                    int i2 = tris[i + 2];
+                    triAll.Add(i0);
+                    triAll.Add(i1);
+                    triAll.Add(i2);
+                    int w0 = c.vertexToWeld[i0];
+                    int w1 = c.vertexToWeld[i1];
+                    int w2 = c.vertexToWeld[i2];
                     if (w0 != w1) { adj[w0].Add(w1); adj[w1].Add(w0); }
                     if (w1 != w2) { adj[w1].Add(w2); adj[w2].Add(w1); }
                     if (w2 != w0) { adj[w2].Add(w0); adj[w0].Add(w2); }
                 }
             }
 
+            c.triangles = triAll.ToArray();
+            int triCount = c.triangles.Length / 3;
+            c.restTriAreas = new float[triCount];
+            for (int t = 0; t < triCount; t++)
+            {
+                int baseIdx = t * 3;
+                Vector3 p0 = verts[c.triangles[baseIdx]];
+                Vector3 p1 = verts[c.triangles[baseIdx + 1]];
+                Vector3 p2 = verts[c.triangles[baseIdx + 2]];
+                c.restTriAreas[t] = 0.5f * Vector3.Cross(p1 - p0, p2 - p0).magnitude;
+            }
+
             c.weldNeighbors = new List<int>[wn];
             for (int i = 0; i < wn; i++) c.weldNeighbors[i] = new List<int>(adj[i]);
         }
 
-        static void DetectEyeballs(GameObject avatarRoot, SkinnedMeshRenderer smr, Vector3[] verts, FaceFixMeshCache c)
+        static readonly char[] BoneTokenSeparators = { '_', '.', '-', ' ', '(', ')' };
+
+        static bool TryClassifyEyeBoneName(string boneName, out bool isLeft, out bool isRight)
+        {
+            isLeft = false;
+            isRight = false;
+            if (string.IsNullOrEmpty(boneName)) return false;
+            string bn = boneName.ToLowerInvariant();
+            if (bn.Contains("eyelid") || bn.Contains("lid") || bn.Contains("brow")
+                || bn.Contains("lash") || bn.Contains("shadow") || bn.Contains("line")
+                || bn.Contains("tear") || bn.Contains("socket") || bn.Contains("crease")
+                || bn.Contains("bag") || bn.Contains("cheek") || bn.Contains("wink"))
+                return false;
+
+            if (bn.Contains("左目")) { isLeft = true; return true; }
+            if (bn.Contains("右目")) { isRight = true; return true; }
+            if (!bn.Contains("eye") && !bn.Contains("目")) return false;
+
+            string[] tokens = bn.Split(BoneTokenSeparators, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                string tk = tokens[i];
+                if (tk == "l" || tk == "left" || tk == "eyel" || tk == "leye" || tk == "lefteye" || tk == "eyeleft" || tk == "目l")
+                    isLeft = true;
+                else if (tk == "r" || tk == "right" || tk == "eyer" || tk == "reye" || tk == "righteye" || tk == "eyeright" || tk == "目r")
+                    isRight = true;
+            }
+            return isLeft ^ isRight;
+        }
+
+        static float AccumulateSideWeight(BoneWeight bw, HashSet<int> sideIds)
+        {
+            float sum = 0f;
+            if (bw.weight0 > 0f && sideIds.Contains(bw.boneIndex0)) sum += bw.weight0;
+            if (bw.weight1 > 0f && sideIds.Contains(bw.boneIndex1)) sum += bw.weight1;
+            if (bw.weight2 > 0f && sideIds.Contains(bw.boneIndex2)) sum += bw.weight2;
+            if (bw.weight3 > 0f && sideIds.Contains(bw.boneIndex3)) sum += bw.weight3;
+            return sum;
+        }
+
+        static int FindHeaviestBoneInSet(BoneWeight[] weights, HashSet<int> boneIds, Matrix4x4[] bindposes, int fallbackBone)
+        {
+            if (weights == null || boneIds == null || boneIds.Count == 0) return fallbackBone;
+            var totals = new Dictionary<int, float>(boneIds.Count);
+            for (int i = 0; i < weights.Length; i++)
+            {
+                BoneWeight bw = weights[i];
+                if (bw.weight0 > 0f && boneIds.Contains(bw.boneIndex0))
+                {
+                    totals.TryGetValue(bw.boneIndex0, out float cur);
+                    totals[bw.boneIndex0] = cur + bw.weight0;
+                }
+                if (bw.weight1 > 0f && boneIds.Contains(bw.boneIndex1))
+                {
+                    totals.TryGetValue(bw.boneIndex1, out float cur);
+                    totals[bw.boneIndex1] = cur + bw.weight1;
+                }
+                if (bw.weight2 > 0f && boneIds.Contains(bw.boneIndex2))
+                {
+                    totals.TryGetValue(bw.boneIndex2, out float cur);
+                    totals[bw.boneIndex2] = cur + bw.weight2;
+                }
+                if (bw.weight3 > 0f && boneIds.Contains(bw.boneIndex3))
+                {
+                    totals.TryGetValue(bw.boneIndex3, out float cur);
+                    totals[bw.boneIndex3] = cur + bw.weight3;
+                }
+            }
+            int best = -1;
+            float bestW = 0f;
+            foreach (var kv in totals)
+            {
+                if (kv.Value > bestW && TryGetBindposePivot(bindposes, kv.Key, out _))
+                {
+                    bestW = kv.Value;
+                    best = kv.Key;
+                }
+            }
+            return best >= 0 ? best : fallbackBone;
+        }
+
+        static void DetectEyeballs(GameObject avatarRoot, SkinnedMeshRenderer smr, Vector3[] verts,
+            Matrix4x4 worldToMesh, bool hasWorldToMesh, FaceFixMeshCache c)
         {
             int n = verts.Length;
             c.isEyeball = new bool[n];
 
             Transform leftEyeTf = null, rightEyeTf = null;
-            if (avatarRoot != null)
+            Animator anim = FindHumanAnimator(avatarRoot);
+            if (anim != null)
             {
-                var anim = avatarRoot.GetComponent<Animator>() ?? avatarRoot.GetComponentInChildren<Animator>(true);
-                if (anim != null && anim.isHuman)
-                {
-                    leftEyeTf = anim.GetBoneTransform(HumanBodyBones.LeftEye);
-                    rightEyeTf = anim.GetBoneTransform(HumanBodyBones.RightEye);
-                }
+                leftEyeTf = anim.GetBoneTransform(HumanBodyBones.LeftEye);
+                rightEyeTf = anim.GetBoneTransform(HumanBodyBones.RightEye);
             }
 
             Transform[] bones = smr.bones;
             var leftBoneIds = new HashSet<int>();
             var rightBoneIds = new HashSet<int>();
-            var eyeBoneIds = new HashSet<int>();
+            var nameLeftBoneIds = new HashSet<int>();
+            var nameRightBoneIds = new HashSet<int>();
             int primaryLeftBone = -1, primaryRightBone = -1;
+            int namePrimaryLeft = -1, namePrimaryRight = -1;
 
             if (bones != null)
             {
@@ -758,104 +1029,538 @@ namespace lilMCR.FaceFix
                     if (bt == null) continue;
                     bool isL = leftEyeTf != null && (bt == leftEyeTf || bt.IsChildOf(leftEyeTf));
                     bool isR = rightEyeTf != null && (bt == rightEyeTf || bt.IsChildOf(rightEyeTf));
-                    if (!isL && !isR && leftEyeTf == null && rightEyeTf == null)
+                    if (isL) { leftBoneIds.Add(b); if (bt == leftEyeTf || primaryLeftBone < 0) primaryLeftBone = b; }
+                    if (isR) { rightBoneIds.Add(b); if (bt == rightEyeTf || primaryRightBone < 0) primaryRightBone = b; }
+
+                    if (TryClassifyEyeBoneName(bt.name, out bool isNameL, out bool isNameR))
                     {
-                        string bn = bt.name.ToLowerInvariant();
-                        if (bn.Contains("eye") && !bn.Contains("eyelid") && !bn.Contains("brow"))
-                        {
-                            if (bn.Contains("_l") || bn.Contains(".l") || bn.Contains("left")) isL = true;
-                            else if (bn.Contains("_r") || bn.Contains(".r") || bn.Contains("right")) isR = true;
-                        }
+                        if (isNameL) { nameLeftBoneIds.Add(b); if (namePrimaryLeft < 0) namePrimaryLeft = b; }
+                        if (isNameR) { nameRightBoneIds.Add(b); if (namePrimaryRight < 0) namePrimaryRight = b; }
                     }
-                    if (isL) { leftBoneIds.Add(b); eyeBoneIds.Add(b); if (bt == leftEyeTf || primaryLeftBone < 0) primaryLeftBone = b; }
-                    if (isR) { rightBoneIds.Add(b); eyeBoneIds.Add(b); if (bt == rightEyeTf || primaryRightBone < 0) primaryRightBone = b; }
                 }
             }
 
             BoneWeight[] weights = c.mesh.boneWeights;
+            Matrix4x4[] bindposes = c.mesh.bindposes;
             var eyeWeightPerVert = new float[n];
             Vector3 sumL = Vector3.zero, sumR = Vector3.zero;
             int cntL = 0, cntR = 0;
 
-            if (weights != null && weights.Length == n && eyeBoneIds.Count > 0)
+            if (weights != null && weights.Length == n && (leftBoneIds.Count > 0 || rightBoneIds.Count > 0 || nameLeftBoneIds.Count > 0 || nameRightBoneIds.Count > 0))
             {
-                for (int i = 0; i < n; i++)
+                var eyeWeightL = new float[n];
+                var eyeWeightR = new float[n];
+                float maxL = 0f, maxR = 0f;
+
+                if (leftBoneIds.Count > 0)
                 {
-                    BoneWeight bw = weights[i];
-                    float wEye = 0f, wL = 0f, wR = 0f;
-                    AccumulateEyeWeight(bw.boneIndex0, bw.weight0, eyeBoneIds, leftBoneIds, rightBoneIds, ref wEye, ref wL, ref wR);
-                    AccumulateEyeWeight(bw.boneIndex1, bw.weight1, eyeBoneIds, leftBoneIds, rightBoneIds, ref wEye, ref wL, ref wR);
-                    AccumulateEyeWeight(bw.boneIndex2, bw.weight2, eyeBoneIds, leftBoneIds, rightBoneIds, ref wEye, ref wL, ref wR);
-                    AccumulateEyeWeight(bw.boneIndex3, bw.weight3, eyeBoneIds, leftBoneIds, rightBoneIds, ref wEye, ref wL, ref wR);
-                    eyeWeightPerVert[i] = wEye;
-                    if (wEye > 0.5f)
+                    for (int i = 0; i < n; i++)
                     {
-                        c.isEyeball[i] = true;
-                        c.eyeballVertexCount++;
-                        if (wL >= wR && wL > 0.25f) { sumL += verts[i]; cntL++; }
-                        else if (wR > wL && wR > 0.25f) { sumR += verts[i]; cntR++; }
+                        float wL = AccumulateSideWeight(weights[i], leftBoneIds);
+                        eyeWeightL[i] = wL;
+                        if (wL > maxL) maxL = wL;
                     }
                 }
+                if (maxL < 0.05f && nameLeftBoneIds.Count > 0)
+                {
+                    maxL = 0f;
+                    leftBoneIds.UnionWith(nameLeftBoneIds);
+                    for (int i = 0; i < n; i++)
+                    {
+                        float wL = AccumulateSideWeight(weights[i], nameLeftBoneIds);
+                        eyeWeightL[i] = wL;
+                        if (wL > maxL) maxL = wL;
+                    }
+                    if (maxL >= 0.05f)
+                        primaryLeftBone = FindHeaviestBoneInSet(weights, nameLeftBoneIds, bindposes, namePrimaryLeft);
+                }
 
-                ExcludeSmallEyeComponents(eyeWeightPerVert, c);
+                if (rightBoneIds.Count > 0)
+                {
+                    for (int i = 0; i < n; i++)
+                    {
+                        float wR = AccumulateSideWeight(weights[i], rightBoneIds);
+                        eyeWeightR[i] = wR;
+                        if (wR > maxR) maxR = wR;
+                    }
+                }
+                if (maxR < 0.05f && nameRightBoneIds.Count > 0)
+                {
+                    maxR = 0f;
+                    rightBoneIds.UnionWith(nameRightBoneIds);
+                    for (int i = 0; i < n; i++)
+                    {
+                        float wR = AccumulateSideWeight(weights[i], nameRightBoneIds);
+                        eyeWeightR[i] = wR;
+                        if (wR > maxR) maxR = wR;
+                    }
+                    if (maxR >= 0.05f)
+                        primaryRightBone = FindHeaviestBoneInSet(weights, nameRightBoneIds, bindposes, namePrimaryRight);
+                }
+
+                if (primaryLeftBone < 0 || !TryGetBindposePivot(bindposes, primaryLeftBone, out _))
+                    primaryLeftBone = FindHeaviestBoneInSet(weights, leftBoneIds, bindposes, primaryLeftBone);
+                if (primaryRightBone < 0 || !TryGetBindposePivot(bindposes, primaryRightBone, out _))
+                    primaryRightBone = FindHeaviestBoneInSet(weights, rightBoneIds, bindposes, primaryRightBone);
+
+                float maxEyeWeight = 0f;
+                for (int i = 0; i < n; i++)
+                {
+                    float wEye = eyeWeightL[i] + eyeWeightR[i];
+                    eyeWeightPerVert[i] = wEye;
+                    if (wEye > maxEyeWeight) maxEyeWeight = wEye;
+                }
+
+                if (maxEyeWeight >= 0.05f)
+                {
+                    float vertThresh = Mathf.Min(0.50f, maxEyeWeight * 0.65f);
+                    float compThresh = Mathf.Min(0.35f, maxEyeWeight * 0.50f);
+                    float sideThresh = vertThresh * 0.5f;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (eyeWeightPerVert[i] > vertThresh)
+                        {
+                            c.isEyeball[i] = true;
+                            c.eyeballVertexCount++;
+                            float wL = eyeWeightL[i];
+                            float wR = eyeWeightR[i];
+                            if (wL >= wR && wL >= sideThresh) { sumL += verts[i]; cntL++; }
+                            else if (wR > wL && wR >= sideThresh) { sumR += verts[i]; cntR++; }
+                        }
+                    }
+
+                    ExcludeSmallEyeComponents(eyeWeightPerVert, compThresh, c);
+                }
             }
 
             // Prefer exact bind-pose bone rotation pivot (unaffected by flat iris disc centroids)
-            Matrix4x4[] bindposes = c.mesh.bindposes;
-            bool hasBindL = bindposes != null && primaryLeftBone >= 0 && primaryLeftBone < bindposes.Length;
-            bool hasBindR = bindposes != null && primaryRightBone >= 0 && primaryRightBone < bindposes.Length;
+            bool hasBindL = TryGetBindposePivot(bindposes, primaryLeftBone, out Vector3 bindCenterL);
+            bool hasBindR = TryGetBindposePivot(bindposes, primaryRightBone, out Vector3 bindCenterR);
 
-            if (hasBindL) c.leftEyeCenter = bindposes[primaryLeftBone].inverse.MultiplyPoint3x4(Vector3.zero);
-            else if (leftEyeTf != null) c.leftEyeCenter = smr.transform.InverseTransformPoint(leftEyeTf.position);
+            if (hasBindL) c.leftEyeCenter = bindCenterL;
+            else if (leftEyeTf != null) c.leftEyeCenter = hasWorldToMesh ? worldToMesh.MultiplyPoint3x4(leftEyeTf.position) : smr.transform.InverseTransformPoint(leftEyeTf.position);
             else if (cntL > 0) c.leftEyeCenter = (sumL / cntL) - c.headForward * (0.012f * c.localUnitsPerMeter);
 
-            if (hasBindR) c.rightEyeCenter = bindposes[primaryRightBone].inverse.MultiplyPoint3x4(Vector3.zero);
-            else if (rightEyeTf != null) c.rightEyeCenter = smr.transform.InverseTransformPoint(rightEyeTf.position);
+            if (hasBindR) c.rightEyeCenter = bindCenterR;
+            else if (rightEyeTf != null) c.rightEyeCenter = hasWorldToMesh ? worldToMesh.MultiplyPoint3x4(rightEyeTf.position) : smr.transform.InverseTransformPoint(rightEyeTf.position);
             else if (cntR > 0) c.rightEyeCenter = (sumR / cntR) - c.headForward * (0.012f * c.localUnitsPerMeter);
 
+            c.rawLeftEyeCenter = c.leftEyeCenter;
+            c.rawRightEyeCenter = c.rightEyeCenter;
             c.hasEyeCenters = (hasBindL || leftEyeTf != null || cntL > 0) && (hasBindR || rightEyeTf != null || cntR > 0);
 
-            var distsL = new List<float>(cntL);
-            var distsR = new List<float>(cntR);
-            if (cntL > 0 || cntR > 0)
+            if (c.hasEyeCenters && c.eyeballVertexCount > 0)
             {
-                for (int i = 0; i < n; i++)
+                FitEyeSpheres(verts, null, c.rawLeftEyeCenter, c.rawRightEyeCenter, c.isEyeball,
+                    c.headRight, c.headUp, c.headForward, c.localUnitsPerMeter,
+                    out c.leftEyeCenter, out c.leftEyeRadius, out c.rightEyeCenter, out c.rightEyeRadius);
+            }
+            else
+            {
+                float defaultR = 0.014f * c.localUnitsPerMeter;
+                c.leftEyeRadius = defaultR;
+                c.rightEyeRadius = defaultR;
+            }
+        }
+
+        internal static void FitEyeSpheres(Vector3[] restVerts, Vector3[] eyeDisp,
+            Vector3 rawCenterL, Vector3 rawCenterR, bool[] isEyeball,
+            Vector3 headRight, Vector3 headUp, Vector3 headForward, float localUnitsPerMeter,
+            out Vector3 outCenterL, out float outRadL, out Vector3 outCenterR, out float outRadR)
+        {
+            float defaultR = 0.014f * localUnitsPerMeter;
+            outCenterL = rawCenterL;
+            outCenterR = rawCenterR;
+            outRadL = defaultR;
+            outRadR = defaultR;
+            if (restVerts == null || isEyeball == null || restVerts.Length != isEyeball.Length) return;
+
+            var sideL = new List<int>();
+            var sideR = new List<int>();
+
+            for (int i = 0; i < restVerts.Length; i++)
+            {
+                if (!isEyeball[i]) continue;
+                bool isLeft = Vector3.SqrMagnitude(restVerts[i] - rawCenterL) <= Vector3.SqrMagnitude(restVerts[i] - rawCenterR);
+                if (isLeft) sideL.Add(i);
+                else sideR.Add(i);
+            }
+
+            ComputeSideFrontStats(restVerts, eyeDisp, sideL, headRight, headUp, headForward, localUnitsPerMeter,
+                out var capL, out float frontFwdL, out Vector3 meanShiftL, out Vector3 frontCentroidL,
+                out float minRL, out float maxRL, out float minUL, out float maxUL, out float capHalfL);
+            ComputeSideFrontStats(restVerts, eyeDisp, sideR, headRight, headUp, headForward, localUnitsPerMeter,
+                out var capR, out float frontFwdR, out Vector3 meanShiftR, out Vector3 frontCentroidR,
+                out float minRR, out float maxRR, out float minUR, out float maxUR, out float capHalfR);
+
+            float interEyeDist = Vector3.Distance(rawCenterL + meanShiftL, rawCenterR + meanShiftR);
+            if (capL.Count > 0 && capR.Count > 0)
+            {
+                Vector3 fcL = headRight * (0.5f * (minRL + maxRL)) + headUp * (0.5f * (minUL + maxUL)) + headForward * frontFwdL;
+                Vector3 fcR = headRight * (0.5f * (minRR + maxRR)) + headUp * (0.5f * (minUR + maxUR)) + headForward * frontFwdR;
+                float frontDist = Vector3.Distance(fcL, fcR);
+                if (frontDist > 1e-4f * localUnitsPerMeter) interEyeDist = frontDist;
+            }
+
+            float minRadius = 0.004f * localUnitsPerMeter;
+            float maxAllowedR = interEyeDist > 1e-4f * localUnitsPerMeter
+                ? Mathf.Min(0.028f * localUnitsPerMeter, 0.33f * interEyeDist)
+                : (0.028f * localUnitsPerMeter);
+
+            FinalizeSideSphere(restVerts, eyeDisp, rawCenterL, capL, frontFwdL, meanShiftL, frontCentroidL,
+                minRL, maxRL, minUL, maxUL, capHalfL, headRight, headUp, headForward, localUnitsPerMeter,
+                minRadius, maxAllowedR, defaultR, out outCenterL, out outRadL);
+            FinalizeSideSphere(restVerts, eyeDisp, rawCenterR, capR, frontFwdR, meanShiftR, frontCentroidR,
+                minRR, maxRR, minUR, maxUR, capHalfR, headRight, headUp, headForward, localUnitsPerMeter,
+                minRadius, maxAllowedR, defaultR, out outCenterR, out outRadR);
+        }
+
+        static float SortedQuantile(List<float> sorted, float q)
+        {
+            if (sorted.Count == 0) return 0f;
+            float pos = Mathf.Clamp01(q) * (sorted.Count - 1);
+            int lo = Mathf.FloorToInt(pos);
+            int hi = Mathf.Min(sorted.Count - 1, lo + 1);
+            return Mathf.Lerp(sorted[lo], sorted[hi], pos - lo);
+        }
+
+        static void ComputeSideFrontStats(Vector3[] restVerts, Vector3[] eyeDisp, List<int> indices,
+            Vector3 headRight, Vector3 headUp, Vector3 headForward, float localUnitsPerMeter,
+            out List<int> cap, out float frontFwd, out Vector3 meanShift, out Vector3 frontCentroid,
+            out float minR, out float maxR, out float minU, out float maxU, out float capHalfExtent)
+        {
+            cap = new List<int>();
+            frontFwd = 0f;
+            meanShift = Vector3.zero;
+            frontCentroid = Vector3.zero;
+            minR = maxR = minU = maxU = capHalfExtent = 0f;
+            if (indices.Count == 0) return;
+
+            var valid = new List<int>(indices.Count);
+            if (eyeDisp != null)
+            {
+                // Compute consensus median shift across all eyeball vertices first, then filter retracted/outlier sub-parts.
+                var dx = new List<float>(indices.Count);
+                var dy = new List<float>(indices.Count);
+                var dz = new List<float>(indices.Count);
+                for (int i = 0; i < indices.Count; i++)
                 {
-                    if (!c.isEyeball[i]) continue;
-                    BoneWeight bw = weights[i];
-                    float wL = 0f, wR = 0f, dummy = 0f;
-                    AccumulateEyeWeight(bw.boneIndex0, bw.weight0, eyeBoneIds, leftBoneIds, rightBoneIds, ref dummy, ref wL, ref wR);
-                    AccumulateEyeWeight(bw.boneIndex1, bw.weight1, eyeBoneIds, leftBoneIds, rightBoneIds, ref dummy, ref wL, ref wR);
-                    AccumulateEyeWeight(bw.boneIndex2, bw.weight2, eyeBoneIds, leftBoneIds, rightBoneIds, ref dummy, ref wL, ref wR);
-                    AccumulateEyeWeight(bw.boneIndex3, bw.weight3, eyeBoneIds, leftBoneIds, rightBoneIds, ref dummy, ref wL, ref wR);
-                    if (wL >= wR && cntL > 0) distsL.Add(Vector3.Distance(verts[i], c.leftEyeCenter));
-                    else if (wR > wL && cntR > 0) distsR.Add(Vector3.Distance(verts[i], c.rightEyeCenter));
+                    Vector3 d = eyeDisp[indices[i]];
+                    dx.Add(d.x); dy.Add(d.y); dz.Add(d.z);
+                }
+                dx.Sort(); dy.Sort(); dz.Sort();
+                meanShift = new Vector3(SortedQuantile(dx, 0.5f), SortedQuantile(dy, 0.5f), SortedQuantile(dz, 0.5f));
+
+                float relRetract = -0.005f * localUnitsPerMeter;
+                float outlierDistSq = (0.015f * localUnitsPerMeter) * (0.015f * localUnitsPerMeter);
+                for (int i = 0; i < indices.Count; i++)
+                {
+                    int v = indices[i];
+                    Vector3 rel = eyeDisp[v] - meanShift;
+                    if (Vector3.Dot(rel, headForward) < relRetract || rel.sqrMagnitude > outlierDistSq) continue;
+                    valid.Add(v);
+                }
+                if (valid.Count == 0) valid.AddRange(indices);
+            }
+            else
+            {
+                valid.AddRange(indices);
+            }
+
+            var fwds = new List<float>(valid.Count);
+            for (int i = 0; i < valid.Count; i++)
+            {
+                int v = valid[i];
+                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
+                fwds.Add(Vector3.Dot(p, headForward));
+            }
+            fwds.Sort();
+            frontFwd = SortedQuantile(fwds, 0.95f);
+
+            float capDepth = 0.012f * localUnitsPerMeter;
+            for (int i = 0; i < valid.Count; i++)
+            {
+                int v = valid[i];
+                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
+                if (Vector3.Dot(p, headForward) >= frontFwd - capDepth) cap.Add(v);
+            }
+            if (cap.Count == 0) cap.AddRange(valid);
+
+            var rProjs = new List<float>(cap.Count);
+            var uProjs = new List<float>(cap.Count);
+            for (int i = 0; i < cap.Count; i++)
+            {
+                int v = cap[i];
+                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
+                frontCentroid += p;
+                rProjs.Add(Vector3.Dot(p, headRight));
+                uProjs.Add(Vector3.Dot(p, headUp));
+            }
+            frontCentroid /= cap.Count;
+            rProjs.Sort();
+            uProjs.Sort();
+            minR = SortedQuantile(rProjs, 0.05f);
+            maxR = SortedQuantile(rProjs, 0.95f);
+            minU = SortedQuantile(uProjs, 0.05f);
+            maxU = SortedQuantile(uProjs, 0.95f);
+            capHalfExtent = Mathf.Max(0.5f * (maxR - minR), 0.5f * (maxU - minU));
+        }
+
+        static void FinalizeSideSphere(Vector3[] restVerts, Vector3[] eyeDisp, Vector3 rawCenter, List<int> cap,
+            float frontFwd, Vector3 meanShift, Vector3 frontCentroid,
+            float minR, float maxR, float minU, float maxU, float capHalfExtent,
+            Vector3 headRight, Vector3 headUp, Vector3 headForward, float localUnitsPerMeter,
+            float minRadius, float maxAllowedR, float defaultR, out Vector3 outCenter, out float outRad)
+        {
+            Vector3 shiftedPivot = rawCenter + meanShift;
+            if (cap.Count == 0)
+            {
+                outCenter = shiftedPivot;
+                outRad = Mathf.Clamp(defaultR, minRadius, maxAllowedR);
+                return;
+            }
+
+            var dists = new List<float>(cap.Count);
+            for (int i = 0; i < cap.Count; i++)
+            {
+                int v = cap[i];
+                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
+                dists.Add(Vector3.Distance(p, shiftedPivot));
+            }
+            dists.Sort();
+            float pivotR = SortedQuantile(dists, 0.85f);
+            float flatThresh = 0.002f * localUnitsPerMeter;
+            float maxPivotToCap = capHalfExtent * 1.45f;
+
+            if (pivotR <= maxAllowedR
+                && (capHalfExtent <= 1e-4f * localUnitsPerMeter || pivotR <= maxPivotToCap)
+                && Vector3.Dot(frontCentroid - shiftedPivot, headForward) >= flatThresh)
+            {
+                outCenter = shiftedPivot;
+                outRad = Mathf.Clamp(pivotR, minRadius, maxAllowedR);
+            }
+            else
+            {
+                float fitR = Mathf.Clamp(capHalfExtent > minRadius ? capHalfExtent : defaultR, minRadius, maxAllowedR);
+                outCenter = headRight * (0.5f * (minR + maxR))
+                    + headUp * (0.5f * (minU + maxU))
+                    + headForward * (frontFwd - fitR);
+                outRad = fitR;
+            }
+        }
+
+        static bool ClassifyHideOrRetract(Vector3[] restVerts, Vector3[] deltaV, FaceFixMeshCache c)
+        {
+            float moveThresh = 5e-4f * c.localUnitsPerMeter;
+            float maxMag = 0f;
+            for (int i = 0; i < deltaV.Length; i++)
+            {
+                float m = deltaV[i].magnitude;
+                if (m > maxMag) maxMag = m;
+            }
+            if (maxMag <= moveThresh) return false;
+
+            float toggleThresh = 0.0045f * c.localUnitsPerMeter;
+            int movedCount = 0;
+            int retractCount = 0;
+            int protrudeCount = 0;
+            float sumFwd = 0f;
+            Bounds restBounds = new Bounds();
+            Bounds defBounds = new Bounds();
+            bool initBounds = false;
+            var movedVert = new bool[deltaV.Length];
+
+            for (int i = 0; i < deltaV.Length; i++)
+            {
+                if (deltaV[i].magnitude <= moveThresh) continue;
+                movedVert[i] = true;
+                movedCount++;
+                float fwd = Vector3.Dot(deltaV[i], c.headForward);
+                sumFwd += fwd;
+                if (fwd < -toggleThresh) retractCount++;
+                else if (fwd > toggleThresh) protrudeCount++;
+                Vector3 rp = restVerts[i];
+                Vector3 dp = rp + deltaV[i];
+                if (!initBounds)
+                {
+                    restBounds = new Bounds(rp, Vector3.zero);
+                    defBounds = new Bounds(dp, Vector3.zero);
+                    initBounds = true;
+                }
+                else
+                {
+                    restBounds.Encapsulate(rp);
+                    defBounds.Encapsulate(dp);
                 }
             }
 
-            float minR = 0.004f * c.localUnitsPerMeter;
-            float maxR = 0.045f * c.localUnitsPerMeter;
-            float defaultR = 0.014f * c.localUnitsPerMeter;
-            c.leftEyeRadius = ComputePercentileRadius(distsL, 0.90f, minR, maxR, defaultR);
-            c.rightEyeRadius = ComputePercentileRadius(distsR, 0.90f, minR, maxR, defaultR);
+            if (movedCount < 3 || movedCount > restVerts.Length * 0.25f) return false;
+            int dominantCount = Mathf.Max(retractCount, protrudeCount);
+            if ((float)dominantCount / movedCount >= 0.80f
+                && Mathf.Abs(sumFwd / movedCount) >= 0.006f * c.localUnitsPerMeter)
+                return true;
+            float restDiag = restBounds.size.magnitude;
+            float defDiag = defBounds.size.magnitude;
+            float maxDiag = Mathf.Max(restDiag, defDiag);
+            float minDiag = Mathf.Min(restDiag, defDiag);
+            if (movedCount >= 4 && maxDiag > 0.002f * c.localUnitsPerMeter
+                && minDiag <= 0.15f * maxDiag)
+                return true;
 
-            // Guard against a bone pivot placed directly on a flat iris disc (tiny forward offset from disc)
-            float flatThresh = 0.002f * c.localUnitsPerMeter;
-            if (cntL > 0 && Mathf.Abs(Vector3.Dot((sumL / cntL) - c.leftEyeCenter, c.headForward)) < flatThresh)
-                c.leftEyeCenter = (sumL / cntL) - c.headForward * c.leftEyeRadius;
-            if (cntR > 0 && Mathf.Abs(Vector3.Dot((sumR / cntR) - c.rightEyeCenter, c.headForward)) < flatThresh)
-                c.rightEyeCenter = (sumR / cntR) - c.headForward * c.rightEyeRadius;
+            // Triangle-area collapse detects both bilateral 0D point-collapse and 1D line-collapse.
+            if (c.triangles != null && c.restTriAreas != null)
+            {
+                int triCount = c.restTriAreas.Length;
+                int tri2 = 0, tri1 = 0;
+                float restA2 = 0f, defA2 = 0f;
+                float restA1 = 0f, defA1 = 0f;
+                for (int t = 0; t < triCount; t++)
+                {
+                    int b = t * 3;
+                    int i0 = c.triangles[b];
+                    int i1 = c.triangles[b + 1];
+                    int i2 = c.triangles[b + 2];
+                    int mv = (movedVert[i0] ? 1 : 0) + (movedVert[i1] ? 1 : 0) + (movedVert[i2] ? 1 : 0);
+                    if (mv == 0) continue;
+                    Vector3 q0 = restVerts[i0] + deltaV[i0];
+                    Vector3 q1 = restVerts[i1] + deltaV[i1];
+                    Vector3 q2 = restVerts[i2] + deltaV[i2];
+                    float dA = 0.5f * Vector3.Cross(q1 - q0, q2 - q0).magnitude;
+                    float rA = c.restTriAreas[t];
+                    if (mv >= 2)
+                    {
+                        tri2++;
+                        restA2 += rA;
+                        defA2 += dA;
+                    }
+                    tri1++;
+                    restA1 += rA;
+                    defA1 += dA;
+                }
+
+                int usedTris = tri2 > 0 ? tri2 : tri1;
+                float sumR = tri2 > 0 ? restA2 : restA1;
+                float sumD = tri2 > 0 ? defA2 : defA1;
+                float maxA = Mathf.Max(sumR, sumD);
+                float minA = Mathf.Min(sumR, sumD);
+                if (usedTris >= 2 && maxA > 1e-8f * c.localUnitsPerMeter * c.localUnitsPerMeter && minA <= 0.05f * maxA)
+                    return true;
+            }
+
+            // Per-island welded-component bounding-box collapse (handles bilateral point clouds / zero-area rest tris).
+            if (c.weldedCount > 0 && c.vertexToWeld != null && c.weldNeighbors != null)
+            {
+                int wn = c.weldedCount;
+                var movedWeld = new bool[wn];
+                for (int i = 0; i < deltaV.Length; i++)
+                {
+                    if (movedVert[i]) movedWeld[c.vertexToWeld[i]] = true;
+                }
+                var visited = new bool[wn];
+                var queue = new Queue<int>();
+                int collapsedIslandVerts = 0;
+                float minIslandSpan = 0.002f * c.localUnitsPerMeter;
+                for (int seed = 0; seed < wn; seed++)
+                {
+                    if (!movedWeld[seed] || visited[seed]) continue;
+                    visited[seed] = true;
+                    queue.Enqueue(seed);
+                    Bounds iRest = new Bounds();
+                    Bounds iDef = new Bounds();
+                    bool iInit = false;
+                    int iVerts = 0;
+                    while (queue.Count > 0)
+                    {
+                        int cur = queue.Dequeue();
+                        var vList = c.weldToVertices[cur];
+                        for (int j = 0; j < vList.Count; j++)
+                        {
+                            int vi = vList[j];
+                            if (!movedVert[vi]) continue;
+                            iVerts++;
+                            Vector3 rp = restVerts[vi];
+                            Vector3 dp = rp + deltaV[vi];
+                            if (!iInit) { iRest = new Bounds(rp, Vector3.zero); iDef = new Bounds(dp, Vector3.zero); iInit = true; }
+                            else { iRest.Encapsulate(rp); iDef.Encapsulate(dp); }
+                        }
+                        var nbrs = c.weldNeighbors[cur];
+                        for (int k = 0; k < nbrs.Count; k++)
+                        {
+                            int nb = nbrs[k];
+                            if (movedWeld[nb] && !visited[nb]) { visited[nb] = true; queue.Enqueue(nb); }
+                        }
+                    }
+                    if (iVerts < 3) continue;
+                    float ir = iRest.size.magnitude;
+                    float id = iDef.size.magnitude;
+                    float iMax = Mathf.Max(ir, id);
+                    float iMin = Mathf.Min(ir, id);
+                    if (iMax > minIslandSpan && iMin <= 0.15f * iMax) collapsedIslandVerts += iVerts;
+                }
+                if (collapsedIslandVerts >= 4 && collapsedIslandVerts >= 0.80f * movedCount)
+                    return true;
+            }
+            return false;
         }
 
-        static float ComputePercentileRadius(List<float> dists, float q, float minR, float maxR, float fallback)
+        static bool ClassifyRigidWholeEye(Vector3[] restVerts, Vector3[] deltaV, FaceFixMeshCache c)
         {
-            if (dists == null || dists.Count == 0) return fallback;
-            dists.Sort();
-            int idx = Mathf.Clamp(Mathf.FloorToInt((dists.Count - 1) * q), 0, dists.Count - 1);
-            return Mathf.Clamp(dists[idx], minR, maxR);
+            if (!c.hasEyeCenters || c.eyeballVertexCount == 0 || c.maxBlinkMag <= 0f) return false;
+
+            float eyeMoveThresh = 1e-4f * c.localUnitsPerMeter;
+            Vector3 eyeL = Vector3.zero, eyeR = Vector3.zero;
+            int cEL = 0, cER = 0;
+            for (int i = 0; i < restVerts.Length; i++)
+            {
+                if (!c.isEyeball[i]) continue;
+                if (deltaV[i].magnitude <= eyeMoveThresh) continue;
+                bool isLeft = Vector3.SqrMagnitude(restVerts[i] - c.leftEyeCenter) <= Vector3.SqrMagnitude(restVerts[i] - c.rightEyeCenter);
+                if (isLeft) { eyeL += deltaV[i]; cEL++; }
+                else { eyeR += deltaV[i]; cER++; }
+            }
+
+            int movedEyeCount = cEL + cER;
+            if (movedEyeCount == 0 || movedEyeCount < 0.50f * c.eyeballVertexCount) return false;
+
+            float maxSideEyeMag = Mathf.Max(cEL > 0 ? (eyeL / cEL).magnitude : 0f, cER > 0 ? (eyeR / cER).magnitude : 0f);
+            if (maxSideEyeMag <= eyeMoveThresh) return false;
+
+            if (cEL > 0) eyeL /= cEL;
+            if (cER > 0) eyeR /= cER;
+
+            float sumEyeVar2 = 0f;
+            float sumTot2 = 0f, sumRes2 = 0f, sumW = 0f;
+            for (int i = 0; i < restVerts.Length; i++)
+            {
+                bool isLeft = Vector3.SqrMagnitude(restVerts[i] - c.leftEyeCenter) <= Vector3.SqrMagnitude(restVerts[i] - c.rightEyeCenter);
+                Vector3 tSide = isLeft ? eyeL : eyeR;
+                if (c.isEyeball[i])
+                {
+                    if (deltaV[i].magnitude > eyeMoveThresh)
+                        sumEyeVar2 += (deltaV[i] - tSide).sqrMagnitude;
+                    continue;
+                }
+                float m = c.eyelidMask[i];
+                if (m <= 0.25f) continue;
+                sumTot2 += m * deltaV[i].sqrMagnitude;
+                sumRes2 += m * (deltaV[i] - tSide).sqrMagnitude;
+                sumW += m;
+            }
+
+            if (sumW <= 1e-6f) return false;
+            float totRms = Mathf.Sqrt(sumTot2 / sumW);
+            if (totRms <= 1e-4f * c.localUnitsPerMeter) return false;
+
+            float resRms = Mathf.Sqrt(sumRes2 / sumW);
+            float eyeVarRms = Mathf.Sqrt(sumEyeVar2 / Mathf.Max(1, movedEyeCount));
+            float resAbsLimit = Mathf.Max(3e-4f * c.localUnitsPerMeter, 0.05f * c.maxBlinkMag);
+            return maxSideEyeMag >= 0.50f * totRms
+                && eyeVarRms <= 0.20f * maxSideEyeMag
+                && resRms <= 0.25f * totRms
+                && resRms <= resAbsLimit;
         }
 
-        static void ExcludeSmallEyeComponents(float[] eyeWeightPerVert, FaceFixMeshCache c)
+        static void ExcludeSmallEyeComponents(float[] eyeWeightPerVert, float compThresh, FaceFixMeshCache c)
         {
             int wn = c.weldedCount;
             var compId = new int[wn];
@@ -889,7 +1594,7 @@ namespace lilMCR.FaceFix
                     for (int j = 0; j < vList.Count; j++)
                     {
                         vTotal++;
-                        if (eyeWeightPerVert[vList[j]] > 0.35f) vEye++;
+                        if (eyeWeightPerVert[vList[j]] > compThresh) vEye++;
                     }
                 }
                 if (vTotal > 0 && (float)vEye / vTotal > 0.8f)
@@ -905,14 +1610,6 @@ namespace lilMCR.FaceFix
                     }
                 }
             }
-        }
-
-        static void AccumulateEyeWeight(int boneIdx, float w, HashSet<int> eyeIds, HashSet<int> lIds, HashSet<int> rIds, ref float wEye, ref float wL, ref float wR)
-        {
-            if (w <= 0f) return;
-            if (eyeIds.Contains(boneIdx)) wEye += w;
-            if (lIds.Contains(boneIdx)) wL += w;
-            if (rIds.Contains(boneIdx)) wR += w;
         }
 
         static HashSet<int> CollectDescriptorBindings(GameObject avatarRoot, SkinnedMeshRenderer smr, FaceFixMeshCache cache, out int blinkIndex)
@@ -1006,20 +1703,54 @@ namespace lilMCR.FaceFix
             return visemes;
         }
 
+        static bool TryGetBindposePivot(Matrix4x4[] bindposes, int boneIndex, out Vector3 pivot)
+        {
+            pivot = Vector3.zero;
+            if (bindposes == null || boneIndex < 0 || boneIndex >= bindposes.Length) return false;
+            Matrix4x4 bp = bindposes[boneIndex];
+            if (Mathf.Abs(bp.determinant) <= 1e-12f) return false;
+            Vector3 p = bp.inverse.MultiplyPoint3x4(Vector3.zero);
+            if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z)
+                || float.IsInfinity(p.x) || float.IsInfinity(p.y) || float.IsInfinity(p.z))
+                return false;
+            pivot = p;
+            return true;
+        }
+
+        static bool IsComponentActiveUnderAvatar(Component comp, Transform avatarRoot)
+        {
+            if (comp == null) return false;
+            if (comp is Behaviour beh && !beh.enabled) return false;
+            if (avatarRoot == null) return comp.gameObject.activeInHierarchy;
+            for (Transform t = comp.transform; t != null && t != avatarRoot; t = t.parent)
+            {
+                if (!t.gameObject.activeSelf) return false;
+            }
+            return true;
+        }
+
         static bool IsTriturbo(Type type) =>
             type.Name == "EyeTrackingSettingsComponent" || type.Name == "MouthTrackingSettingsComponent"
             || (type.Namespace ?? "").StartsWith("Triturbo.FaceTrackingFramework", StringComparison.Ordinal);
 
-        internal static HashSet<string> CaptureTriturboKeys(GameObject avatar, SkinnedMeshRenderer smr)
+        internal static void CaptureTriturboState(GameObject avatar, SkinnedMeshRenderer smr,
+            out HashSet<string> keys, out HashSet<AnimationClip> resetClips)
         {
             string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
-            HashSet<string> keys = null;
+            keys = null;
+            resetClips = null;
             foreach (var component in avatar.GetComponentsInChildren<Component>(true))
             {
-                if (!component || !IsTriturbo(component.GetType())) continue;
+                if (!IsComponentActiveUnderAvatar(component, avatar.transform) || !IsTriturbo(component.GetType())) continue;
                 if (keys == null) keys = new HashSet<string>(StringComparer.Ordinal);
-                CollectTriturboKeys(component, path, keys);
+                if (resetClips == null) resetClips = new HashSet<AnimationClip>();
+                CollectTriturboKeys(component, path, keys, resetClips);
             }
+        }
+
+        internal static HashSet<string> CaptureTriturboKeys(GameObject avatar, SkinnedMeshRenderer smr)
+        {
+            CaptureTriturboState(avatar, smr, out var keys, out _);
             return keys;
         }
 
@@ -1029,11 +1760,16 @@ namespace lilMCR.FaceFix
             "m_BothSidesClip", "m_LeftSideClip", "m_RightSideClip", "m_ResetClip", "both", "left", "right"
         };
 
-        static void CollectTriturboKeys(Component comp, string smrPath, HashSet<string> keys)
+        static void CollectTriturboKeys(Component comp, string smrPath, HashSet<string> keys, HashSet<AnimationClip> resetClips = null)
         {
             using (var so = new SerializedObject(comp))
             {
-                CollectClipShapeNames(so.FindProperty("m_ResetClip")?.objectReferenceValue as AnimationClip, smrPath, keys);
+                var rootReset = so.FindProperty("m_ResetClip")?.objectReferenceValue as AnimationClip;
+                if (rootReset != null)
+                {
+                    CollectClipShapeNames(rootReset, smrPath, keys);
+                    resetClips?.Add(rootReset);
+                }
                 var resetGroups = so.FindProperty("m_ResettingGroups") ?? so.FindProperty("resetGroups");
                 if (resetGroups != null && resetGroups.isArray)
                 {
@@ -1041,7 +1777,14 @@ namespace lilMCR.FaceFix
                     {
                         var g = resetGroups.GetArrayElementAtIndex(i);
                         foreach (string field in ResetClipFields)
-                            CollectClipShapeNames(g.FindPropertyRelative(field)?.objectReferenceValue as AnimationClip, smrPath, keys);
+                        {
+                            var clip = g.FindPropertyRelative(field)?.objectReferenceValue as AnimationClip;
+                            if (clip != null)
+                            {
+                                CollectClipShapeNames(clip, smrPath, keys);
+                                resetClips?.Add(clip);
+                            }
+                        }
                     }
                 }
                 // Expression maps contain names without paths; only apply them to their target renderer.
@@ -1082,7 +1825,7 @@ namespace lilMCR.FaceFix
 
             foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
             {
-                if (comp == null) continue;
+                if (!IsComponentActiveUnderAvatar(comp, avatarRoot.transform)) continue;
                 Type compType = comp.GetType();
                 string tn = compType.Name;
                 string ns = compType.Namespace ?? "";
@@ -1104,7 +1847,7 @@ namespace lilMCR.FaceFix
                 else if (IsTriturbo(compType))
                 {
                     cache.hasTriturboFt = true;
-                    CollectTriturboKeys(comp, smrPath, cache.triturboManagedModifiers);
+                    CollectTriturboKeys(comp, smrPath, cache.triturboManagedModifiers, cache.triturboResetClips);
                 }
                 else if (tn == "VRCAvatarDescriptor")
                 {
@@ -1216,6 +1959,20 @@ namespace lilMCR.FaceFix
             }
         }
 
+        static bool HasNonZeroBlinkDelta(Mesh mesh, int shapeIdx, FaceFixMeshCache c, Vector3[] deltaV, Vector3[] deltaN, Vector3[] deltaT)
+        {
+            if (shapeIdx < 0 || mesh.GetBlendShapeFrameCount(shapeIdx) <= 0) return false;
+            ReadLastFrameDelta(mesh, shapeIdx, deltaV, deltaN, deltaT);
+            float minThresh = 1e-4f * c.localUnitsPerMeter;
+            float minThresh2 = minThresh * minThresh;
+            for (int v = 0; v < deltaV.Length; v++)
+            {
+                if (c.isEyeball[v]) continue;
+                if (deltaV[v].sqrMagnitude > minThresh2) return true;
+            }
+            return false;
+        }
+
         static int ResolveBlinkAnchor(string anchorOverride, Mesh mesh, Vector3[] verts, int descriptorBlinkIdx,
             int fallbackLeftBlink, int fallbackRightBlink, HashSet<int> descriptorVisemes,
             FtStandardRole[] ftRoles, VrcMmdRole[] vrcMmdRoles,
@@ -1226,7 +1983,8 @@ namespace lilMCR.FaceFix
                 int ov = mesh.GetBlendShapeIndex(anchorOverride);
                 if (ov >= 0) return ov;
             }
-            if (descriptorBlinkIdx >= 0) return descriptorBlinkIdx;
+            if (descriptorBlinkIdx >= 0 && HasNonZeroBlinkDelta(mesh, descriptorBlinkIdx, c, deltaV, deltaN, deltaT))
+                return descriptorBlinkIdx;
 
             string[] preferred = { "vrc.blink", "まばたき", "blink", "eye_blink", "eye_blink_1", "eye_close", "eyeclosed" };
             int count = mesh.blendShapeCount;
@@ -1234,7 +1992,8 @@ namespace lilMCR.FaceFix
             {
                 for (int i = 0; i < count; i++)
                 {
-                    if (string.Equals(mesh.GetBlendShapeName(i), preferred[p], StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(mesh.GetBlendShapeName(i), preferred[p], StringComparison.OrdinalIgnoreCase)
+                        && HasNonZeroBlinkDelta(mesh, i, c, deltaV, deltaN, deltaT))
                         return i;
                 }
             }
@@ -1434,7 +2193,7 @@ namespace lilMCR.FaceFix
                     {
                         float v = keys[k].value;
                         if (Mathf.Abs(v) <= 0.01f) animZero.Add(shape);
-                        if (Mathf.Abs(v) > 1f) animActive.Add(shape);
+                        if (Mathf.Abs(v) > 0.01f) animActive.Add(shape);
                     }
                 }
             }
@@ -1474,6 +2233,46 @@ namespace lilMCR.FaceFix
                 if (m > max) max = m;
             }
             return max;
+        }
+
+        static void ComputeEyeSocketStats(Vector3[] deltaV, FaceFixMeshCache c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio)
+        {
+            coreEyeUnitPeak = 0f;
+            double totalE2 = 0.0;
+            double socketE2 = 0.0;
+
+            bool hasCenters = c.hasEyeCenters;
+            float sockRadL = hasCenters ? 2.0f * Mathf.Max(0.008f * c.localUnitsPerMeter, c.leftEyeRadius) : 0f;
+            float sockRadR = hasCenters ? 2.0f * Mathf.Max(0.008f * c.localUnitsPerMeter, c.rightEyeRadius) : 0f;
+            float sockSqL = sockRadL * sockRadL;
+            float sockSqR = sockRadR * sockRadR;
+            Vector3 eyeL = c.leftEyeCenter;
+            Vector3 eyeR = c.rightEyeCenter;
+            Vector3[] restVerts = c.restVerts;
+            bool[] isEyeball = c.isEyeball;
+            float[] eyelidMask = c.eyelidMask;
+
+            for (int v = 0; v < c.vertexCount; v++)
+            {
+                if (isEyeball[v]) continue;
+                float sq = deltaV[v].sqrMagnitude;
+                if (sq <= 0f) continue;
+                totalE2 += sq;
+                float em = eyelidMask[v];
+                if (em >= 0.5f)
+                {
+                    float mag = Mathf.Sqrt(sq);
+                    if (mag > coreEyeUnitPeak) coreEyeUnitPeak = mag;
+                }
+                if (!hasCenters || em > 0.1f
+                    || Vector3.SqrMagnitude(restVerts[v] - eyeL) <= sockSqL
+                    || Vector3.SqrMagnitude(restVerts[v] - eyeR) <= sockSqR)
+                {
+                    socketE2 += sq;
+                }
+            }
+
+            eyeSocketEnergyRatio = !hasCenters ? 1f : (totalE2 > 1e-12 ? (float)(socketE2 / totalE2) : 0f);
         }
 
         static HashSet<string> ToSet(List<string> list)
