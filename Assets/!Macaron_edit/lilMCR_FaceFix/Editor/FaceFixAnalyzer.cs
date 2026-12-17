@@ -230,7 +230,8 @@ namespace lilMCR.FaceFix
             public override int GetHashCode() { unchecked { return ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)); } }
         }
 
-        public static FaceFixAnalysis Analyze(GameObject avatarRoot, MacaronFaceFix comp, SkinnedMeshRenderer smr, Mesh meshOverride = null, bool bypassCache = false)
+        public static FaceFixAnalysis Analyze(GameObject avatarRoot, MacaronFaceFix comp, SkinnedMeshRenderer smr, Mesh meshOverride = null, bool bypassCache = false,
+            HashSet<string> rememberedKeys = null)
         {
             if (smr == null) return new FaceFixAnalysis { cache = new FaceFixMeshCache() };
             Mesh mesh = meshOverride != null ? meshOverride : smr.sharedMesh;
@@ -247,10 +248,11 @@ namespace lilMCR.FaceFix
                 anchorOverride, "|",
                 fixMouth ? "1" : "0");
 
+            if (rememberedKeys != null) bypassCache = true; // Build state must never enter the preview cache.
             FaceFixMeshCache cache = bypassCache ? null : TryGetCache(key);
             if (cache == null)
             {
-                cache = BuildMeshCache(key, avatarRoot, smr, mesh, anchorOverride);
+                cache = BuildMeshCache(key, avatarRoot, smr, mesh, anchorOverride, rememberedKeys);
                 if (!bypassCache) PutCache(cache);
             }
 
@@ -278,7 +280,8 @@ namespace lilMCR.FaceFix
             s_cacheLru.Add(cache);
         }
 
-        static FaceFixMeshCache BuildMeshCache(string key, GameObject avatarRoot, SkinnedMeshRenderer smr, Mesh mesh, string anchorOverride)
+        static FaceFixMeshCache BuildMeshCache(string key, GameObject avatarRoot, SkinnedMeshRenderer smr, Mesh mesh, string anchorOverride,
+            HashSet<string> rememberedKeys)
         {
             var c = new FaceFixMeshCache
             {
@@ -307,6 +310,11 @@ namespace lilMCR.FaceFix
             FaceFixStandardFt.AnalyzeMeshFtSignature(mesh, out c.detectedFtStandards, out c.standardFtShapeCount, out c.hasJawOpenFt, out int ftLeftBlink, out int ftRightBlink, out FtStandardRole[] ftRoles);
             FaceFixStandardFt.AnalyzeMeshVrcMmdSignature(mesh, out c.hasVrcStandardShapes, out c.hasMmdStandardShapes, out int vrcMmdLeftBlink, out int vrcMmdRightBlink, out VrcMmdRole[] vrcMmdRoles);
             DetectThirdPartyFtSystems(avatarRoot, smr, c);
+            if (rememberedKeys != null)
+            {
+                c.hasTriturboFt = true;
+                c.triturboManagedModifiers.UnionWith(rememberedKeys);
+            }
 
             int fallbackLeftBlink = ftLeftBlink >= 0 && ftRightBlink >= 0 ? ftLeftBlink : vrcMmdLeftBlink;
             int fallbackRightBlink = ftLeftBlink >= 0 && ftRightBlink >= 0 ? ftRightBlink : vrcMmdRightBlink;
@@ -998,6 +1006,74 @@ namespace lilMCR.FaceFix
             return visemes;
         }
 
+        static bool IsTriturbo(Type type) =>
+            type.Name == "EyeTrackingSettingsComponent" || type.Name == "MouthTrackingSettingsComponent"
+            || (type.Namespace ?? "").StartsWith("Triturbo.FaceTrackingFramework", StringComparison.Ordinal);
+
+        internal static HashSet<string> CaptureTriturboKeys(GameObject avatar, SkinnedMeshRenderer smr)
+        {
+            string path = AnimationUtility.CalculateTransformPath(smr.transform, avatar.transform);
+            HashSet<string> keys = null;
+            foreach (var component in avatar.GetComponentsInChildren<Component>(true))
+            {
+                if (!component || !IsTriturbo(component.GetType())) continue;
+                if (keys == null) keys = new HashSet<string>(StringComparer.Ordinal);
+                CollectTriturboKeys(component, path, keys);
+            }
+            return keys;
+        }
+
+        static readonly string[] ResetClipFields =
+        {
+            "m_ResetClipBoth", "m_ResetClipLeft", "m_ResetClipRight",
+            "m_BothSidesClip", "m_LeftSideClip", "m_RightSideClip", "m_ResetClip", "both", "left", "right"
+        };
+
+        static void CollectTriturboKeys(Component comp, string smrPath, HashSet<string> keys)
+        {
+            using (var so = new SerializedObject(comp))
+            {
+                CollectClipShapeNames(so.FindProperty("m_ResetClip")?.objectReferenceValue as AnimationClip, smrPath, keys);
+                var resetGroups = so.FindProperty("m_ResettingGroups") ?? so.FindProperty("resetGroups");
+                if (resetGroups != null && resetGroups.isArray)
+                {
+                    for (int i = 0; i < resetGroups.arraySize; i++)
+                    {
+                        var g = resetGroups.GetArrayElementAtIndex(i);
+                        foreach (string field in ResetClipFields)
+                            CollectClipShapeNames(g.FindPropertyRelative(field)?.objectReferenceValue as AnimationClip, smrPath, keys);
+                    }
+                }
+                // Expression maps contain names without paths; only apply them to their target renderer.
+                var body = so.FindProperty("m_BodyName");
+                if (body != null && (string.IsNullOrEmpty(body.stringValue) ? "Body" : body.stringValue) != smrPath) return;
+                var exprMap = so.FindProperty("m_ExpressionBlendShapes") ?? so.FindProperty("expressionMapping");
+                var mapObj = exprMap != null && exprMap.propertyType == SerializedPropertyType.ObjectReference ? exprMap.objectReferenceValue : null;
+                if (mapObj != null)
+                {
+                    using (var mapSo = new SerializedObject(mapObj))
+                    {
+                        var entries = mapSo.FindProperty("m_ExpressionBlendShapes")
+                            ?? mapSo.FindProperty("m_BlendShapes")
+                            ?? mapSo.FindProperty("m_Mappings");
+                        if (entries != null && entries.isArray)
+                        {
+                            for (int i = 0; i < entries.arraySize; i++)
+                            {
+                                var item = entries.GetArrayElementAtIndex(i);
+                                foreach (string relName in new[] { "m_Combined", "m_Left", "m_Right", "m_BlendShapeName", "blendShapeName", "m_SourceBlendShape" })
+                                {
+                                    var sProp = item.FindPropertyRelative(relName);
+                                    if (sProp != null && !string.IsNullOrEmpty(sProp.stringValue))
+                                        keys.Add(sProp.stringValue);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         static void DetectThirdPartyFtSystems(GameObject avatarRoot, SkinnedMeshRenderer smr, FaceFixMeshCache cache)
         {
             if (avatarRoot == null || smr == null) return;
@@ -1025,52 +1101,10 @@ namespace lilMCR.FaceFix
                         }
                     }
                 }
-                else if (tn == "EyeTrackingSettingsComponent" || tn == "MouthTrackingSettingsComponent"
-                    || ns.StartsWith("Triturbo.FaceTrackingFramework", StringComparison.Ordinal))
+                else if (IsTriturbo(compType))
                 {
                     cache.hasTriturboFt = true;
-                    using (var so = new SerializedObject(comp))
-                    {
-                        var resetGroups = so.FindProperty("m_ResettingGroups") ?? so.FindProperty("resetGroups");
-                        if (resetGroups != null && resetGroups.isArray)
-                        {
-                            for (int i = 0; i < resetGroups.arraySize; i++)
-                            {
-                                var g = resetGroups.GetArrayElementAtIndex(i);
-                                CollectClipShapeNames(g.FindPropertyRelative("m_BothSidesClip")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                                CollectClipShapeNames(g.FindPropertyRelative("m_LeftSideClip")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                                CollectClipShapeNames(g.FindPropertyRelative("m_RightSideClip")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                                CollectClipShapeNames(g.FindPropertyRelative("m_ResetClip")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                                CollectClipShapeNames(g.FindPropertyRelative("both")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                                CollectClipShapeNames(g.FindPropertyRelative("left")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                                CollectClipShapeNames(g.FindPropertyRelative("right")?.objectReferenceValue as AnimationClip, smrPath, cache.triturboManagedModifiers);
-                            }
-                        }
-                        var exprMap = so.FindProperty("m_ExpressionBlendShapes") ?? so.FindProperty("expressionMapping");
-                        var mapObj = exprMap != null ? exprMap.objectReferenceValue : null;
-                        if (mapObj != null)
-                        {
-                            using (var mapSo = new SerializedObject(mapObj))
-                            {
-                                var entries = mapSo.FindProperty("m_ExpressionBlendShapes")
-                                    ?? mapSo.FindProperty("m_BlendShapes")
-                                    ?? mapSo.FindProperty("m_Mappings");
-                                if (entries != null && entries.isArray)
-                                {
-                                    for (int i = 0; i < entries.arraySize; i++)
-                                    {
-                                        var item = entries.GetArrayElementAtIndex(i);
-                                        foreach (string relName in new[] { "m_Combined", "m_Left", "m_Right", "m_BlendShapeName", "blendShapeName", "m_SourceBlendShape" })
-                                        {
-                                            var sProp = item.FindPropertyRelative(relName);
-                                            if (sProp != null && !string.IsNullOrEmpty(sProp.stringValue))
-                                                cache.triturboManagedModifiers.Add(sProp.stringValue);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    CollectTriturboKeys(comp, smrPath, cache.triturboManagedModifiers);
                 }
                 else if (tn == "VRCAvatarDescriptor")
                 {
@@ -1175,7 +1209,7 @@ namespace lilMCR.FaceFix
             foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
             {
                 if (b.type != typeof(SkinnedMeshRenderer)) continue;
-                if (!string.IsNullOrEmpty(smrPath) && !string.Equals(b.path, smrPath, StringComparison.Ordinal)) continue;
+                if (!string.Equals(b.path, smrPath, StringComparison.Ordinal)) continue;
                 const string prefix = "blendShape.";
                 if (b.propertyName != null && b.propertyName.StartsWith(prefix, StringComparison.Ordinal))
                     outNames.Add(b.propertyName.Substring(prefix.Length));
