@@ -1722,7 +1722,7 @@ bool MCR_GTAOTraceBand(bool regular, MCRSurface s, MCRDepthInfo di, float3 origi
         // A subpixel inner band can still have a visible outer band.
         if(!wide) distPx = min(max(distPx, ((float)i + 1.0) * invReachLen), maxInnerDistPx);
         float2 px = s.centerCS + stepPx * distPx;
-        [branch] if(!MCR_InsideEye(px, di)) return false;
+        if(!MCR_InsideEye(px, di)) return false;
         // GTAO walks outward. Load directly to avoid a loop-carried cache dependency.
 #if defined(LIL_HDRP)
         px = MCR_DepthTexelCenter(px, di);
@@ -1791,11 +1791,18 @@ bool MCR_GTAOTraceBand(bool regular, MCRSurface s, MCRDepthInfo di, float3 origi
     return true;
 }
 
+// The normal projection selects the fade once per material. Other projections
+// share a dynamic path to avoid duplicating the oblique depth reconstruction.
+#define MCR_BAND_INNER   0
+#define MCR_BAND_BLEND   1
+#define MCR_BAND_FULL    2
+#define MCR_BAND_DYNAMIC 3
+
 // cos of the highest occluder seen from this pixel along one screen direction.
 //   lowCos : cos of the tangent plane in this slice (no occluder)
 //   distOut: distance of the occluder that set the horizon, relative to Reach (for the near / far tint)
 //   origin : this surface lifted by the depth precision, so the surface itself stays below the tangent plane
-float MCR_GTAOHorizon(bool narrow, bool regular, MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
+float MCR_GTAOHorizon(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir, float reach, float lowCos,
     float reachLenPx, int steps, float wideSteps, float wideReach, float jitter, float focus, float decay, float edgeSoft, out float distOut)
 {
     float horizonCos = lowCos;
@@ -1810,14 +1817,14 @@ float MCR_GTAOHorizon(bool narrow, bool regular, MCRSurface s, MCRDepthInfo di, 
     float wideAmount = saturate(_MCR_GTAOWideAmount);
     bool inside;
     [branch]
-    if(!narrow && wideAmount > 0.0 && wideAmount < 1.0)
+    if(bandMode == MCR_BAND_BLEND || (bandMode == MCR_BAND_DYNAMIC && wideAmount > 0.0 && wideAmount < 1.0))
         inside = MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     else
         inside = MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     [branch]
-    if(!narrow && inside && wideSteps > 0.0)
+    if(bandMode != MCR_BAND_INNER && inside && wideSteps > 0.0)
     {
         float2 innerResult = float2(horizonCos, distOut);
         MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
@@ -1832,7 +1839,7 @@ float MCR_GTAOHorizon(bool narrow, bool regular, MCRSurface s, MCRDepthInfo di, 
 }
 
 // Returns (occlusion 0..1 after Amount / Contrast, mean occluder distance 0..1).
-float2 MCR_GTAOKernel(bool narrow, bool regular, MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
+float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
 {
     float reachPx = reach * di.focalPx / max(s.viewDepth, 0.05);
     int slices;
@@ -1848,7 +1855,7 @@ float2 MCR_GTAOKernel(bool narrow, bool regular, MCRSurface s, MCRDepthInfo di, 
     float reachScale = reach / max(_MCR_GTAOReach, MCR_TINY);
     float wideReach = max(_MCR_GTAOWideReach * reachScale, reach);
     float wideSteps = 0.0;
-    if(!narrow && _MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05)
+    if(bandMode != MCR_BAND_INNER && _MCR_GTAOWideAmount > 0.0 && wideReach > reach * 1.05)
     {
         float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
@@ -1951,7 +1958,7 @@ float2 MCR_GTAOKernel(bool narrow, bool regular, MCRSurface s, MCRDepthInfo di, 
         for(int side = 0; side < 2; side++)
         {
             float d;
-            float h = MCR_GTAOHorizon(narrow, regular, s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
+            float h = MCR_GTAOHorizon(bandMode, regular, s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
                 side == 0 ? lowCos0 : lowCos1, reachLenPx, steps, wideSteps, wideReach,
                 side == (slice & 1) ? noise.y : -noise.y, focus, decay, edgeSoft, d);
             if(side == 0) { cos0 = h; d0 = d; }
@@ -1981,19 +1988,20 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
 {
     float2 result;
 #if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
-    // Specialize the common projection with Wide disabled so neither side of a
-    // slice needs to choose between the two fades or trace an outer band.
+    // With Wide off, remove the outer walk. Partial and full Wide need different fades.
     // Positive Wide amounts still affect the inner fade even with zero wide steps.
     [branch] if(!di.depthFlipY && LIL_MATRIX_P._m20 == 0.0 && LIL_MATRIX_P._m21 == 0.0)
     {
         [branch] if(_MCR_GTAOWideAmount <= 0.0)
-            result = MCR_GTAOKernel(true, true, s, di, reach, weight, qualityDrop);
+            result = MCR_GTAOKernel(MCR_BAND_INNER, true, s, di, reach, weight, qualityDrop);
+        else if(_MCR_GTAOWideAmount < 1.0)
+            result = MCR_GTAOKernel(MCR_BAND_BLEND, true, s, di, reach, weight, qualityDrop);
         else
-            result = MCR_GTAOKernel(false, true, s, di, reach, weight, qualityDrop);
+            result = MCR_GTAOKernel(MCR_BAND_FULL, true, s, di, reach, weight, qualityDrop);
     }
     else
 #endif
-        result = MCR_GTAOKernel(false, false, s, di, reach, weight, qualityDrop);
+        result = MCR_GTAOKernel(MCR_BAND_DYNAMIC, false, s, di, reach, weight, qualityDrop);
     return result;
 }
 
