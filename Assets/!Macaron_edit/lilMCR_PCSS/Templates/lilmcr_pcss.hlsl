@@ -489,7 +489,8 @@ void LMP_AccumulateTile(float2 sf, float4 depths, float tileDelta, float2 stored
     float4 den4 = depths - stored.x;
     float4 safeDen = abs(den4) > 1e-10 ? den4 : 1e-10;
     float4 dist4 = stored.y / safeDen * wSign;
-    float4 valid = (hit4 > 0.0) * (abs(den4) > 1e-10) * (dist4 > 0.0) * (dist4 < wR);
+    // mass4 already includes hit4, and a full hit necessarily has positive coverage.
+    float4 valid = (abs(den4) > 1e-10) * (dist4 > 0.0) * (dist4 < wR);
     float4 mass4 = bw * hit4 * valid;
     distanceSum += dot(dist4, mass4);
     blockerCount += dot(mass4, 1.0.xxxx);
@@ -590,6 +591,44 @@ void LMP_SearchBlockers(bool interior, int nBlocker, float2 uv, float2 centerPx,
             }
         }
     }
+}
+
+// Return the weighted disc sum and weight separately so both paths normalize in the same place.
+float2 LMP_DiscFilter(bool interiorHW, bool useHW, float2 uv, float2 centerPx, float2 size, float filterUV,
+    float zCompare, float2 gradientPx, float zDir, float depthWidth, int pairCount, float filterScale, float2 filterRotation)
+{
+    float disc = 0.0;
+    float weightSum = 0.0;
+    [loop]
+    for(int pair = 0; pair < pairCount; pair++)
+    {
+        float2 o = LMP_Vogel(pair, filterScale, filterRotation);
+        // Smoothly taper the disc instead of giving its outer ring half weight.
+        float radialWeight = 1.0 - 0.75 * ((float)pair + 0.5) / (float)pairCount;
+        float wgt = radialWeight * radialWeight;
+        [unroll]
+        for(int side = 0; side < 2; side++)
+        {
+            weightSum += wgt;
+            float2 tapUV = uv + (side == 0 ? o : -o) * filterUV;
+            float tapLit;
+#if defined(LMP_HW_CMP)
+            [branch]
+            if(interiorHW)
+            {
+                int2 tile = (int2)floor(tapUV * size - 0.5);
+                float correction = LMP_LocalPlaneDeltaPx((float2(tile) + 1.0) - centerPx, gradientPx, zDir);
+                tapLit = LMP_CmpTap(tapUV, zCompare + correction);
+            }
+            else if(useHW)
+                tapLit = LMP_PlaneFilterHW(tapUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
+            else
+#endif
+            tapLit = LMP_PlaneFilter(tapUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
+            disc += tapLit * wgt;
+        }
+    }
+    return float2(disc, weightSum);
 }
 
 // Soft shadow: 1 = lit, 0 = shadowed.
@@ -756,32 +795,20 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
         float ang = 1.3 + jitterMix * (LMP_Jitter(lmpScreenPx, true) - 0.5) * (6.2831853 / sqrt((float)nFilter));
         sincos(ang, filterRotation.y, filterRotation.x);
     }
-    float disc = 0.0;
-    float weightSum = 0.0;
-    [loop]
-    for(int pair = 0; pair < pairCount; pair++)
-    {
-        float2 o = LMP_Vogel(pair, filterScale, filterRotation);
-        // Smoothly taper the disc instead of giving its outer ring half weight.
-        float radialWeight = 1.0 - 0.75 * ((float)pair + 0.5) / (float)pairCount;
-        float wgt = radialWeight * radialWeight;
-        [unroll]
-        for(int side = 0; side < 2; side++)
-        {
-            weightSum += wgt;
-            float2 tapUV = uv + (side == 0 ? o : -o) * filterUV;
-            float tapLit;
+    float2 sums;
 #if defined(LMP_HW_CMP)
-            [branch]
-            if(useHW)
-                tapLit = LMP_PlaneFilterHW(tapUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
-            else
+    // All Vogel offsets fit in the disc. Leave one texel for bilinear filtering and rounding.
+    [branch]
+    if(useHW && all(min(uv, 1.0 - uv) > filterUV + 1.0 / size))
+        sums = LMP_DiscFilter(true, true, uv, centerPx, size, filterUV, zCompare, gradientPx,
+            zDir, depthWidth, pairCount, filterScale, filterRotation);
+    else
+#else
+    const bool useHW = false;
 #endif
-            tapLit = LMP_PlaneFilter(tapUV, centerPx, zCompare, gradientPx, size, zDir, depthWidth);
-            disc += tapLit * wgt;
-        }
-    }
-    float lit = disc / max(weightSum, LMP_EPS);
+        sums = LMP_DiscFilter(false, useHW, uv, centerPx, size, filterUV, zCompare, gradientPx,
+            zDir, depthWidth, pairCount, filterScale, filterRotation);
+    float lit = sums.x / max(sums.y, LMP_EPS);
     return lerp(dense, lit, denseBlend);
 }
 

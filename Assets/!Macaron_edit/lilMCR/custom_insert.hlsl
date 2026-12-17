@@ -533,18 +533,25 @@ float MCR_ReadSpiralDepth(float2 px, float clipW, MCRDepthInfo di, bool standard
     return MCR_ReadDepth(px, di);
 #else
     float2 uv = px * di.invScreenSize;
-    float2 texel = MCR_DepthTexel(uv, di);
 #if defined(LIL_BRP)
-    // A non-oblique BRP camera has no screen-dependent depth correction.
-    // Keep the original projection-aware path for oblique mirrors.
     if(standardProjection)
     {
+#if defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
+        // Full-eye texture or array layer: tLo is zero, and valid UVs are nonnegative.
+        // Unsigned truncation gives floor. Clamp the high end for y=0 when flipped.
+        float2 address = uv;
+        if(di.depthFlipY) address.y = 1.0 - address.y;
+        uint2 texel = min((uint2)(address * di.depthSize), (uint2)di.tHi);
+#else
+        float2 texel = MCR_DepthTexel(uv, di);
+#endif
         float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
         return clipW <= 0.01 || any(uv < 0.0) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
             ? 1e6 : lilLinearEyeDepth(raw);
     }
 #endif
-    float depth = MCR_ReadDepthTexel(texel, px, di);
+    // Preserve the original eye bounds and oblique projection correction for mirrors.
+    float depth = MCR_ReadDepthTexel(MCR_DepthTexel(uv, di), px, di);
     return clipW > 0.01 ? depth : 1e6;
 #endif
 }
@@ -1203,9 +1210,8 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene, bool stan
     sincos(rotate, rot.y, rot.x);
     // All quality levels use an even count. Keep both taps in their original order.
     [loop]
-    for(int first = 0; first < MCR_SOFT_MAX_SAMPLES; first += 2)
+    for(int first = 0; first < min(samples, MCR_SOFT_MAX_SAMPLES); first += 2)
     {
-        if(first >= samples) break;
         [unroll]
         for(int lane = 0; lane < 2; lane++)
         {
@@ -1343,7 +1349,8 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bo
 #else
     // Share the texel address between the direct read and the center rebuild below.
     float2 sampleTexel = MCR_DepthTexel(samplePx * di.invScreenSize, di);
-    float sceneDepth = MCR_ReadDepthTexel(sampleTexel, samplePx, di) + r.depthBias;
+    // valid already excludes negative pixels. Keep the exclusive upper UV limit and mirror correction.
+    float sceneDepth = MCR_ReadDepthTexelChecked(sampleTexel, samplePx, di, true) + r.depthBias;
 #endif
     // > 0: the depth texture has something in front of the ray point.
     float diff = clip.w - sceneDepth - _MCR_ShadowOffset.x;
@@ -1916,7 +1923,6 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
     bool fastShadow = quality < 0;
     int baseSteps = quality >= 3 ? 24 : (quality == 2 ? 16 : (quality == 1 ? 12 : (quality == 0 ? 8 : 5)));
     int maxSteps = fastShadow ? baseSteps : baseSteps * 2;
-    int refineSteps = fastShadow ? 0 : 3;
 
     MCRShadowRay r;
     r.maxDist = max(_MCR_ShadowLength, 0.001);
@@ -2040,12 +2046,13 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
                 if(!fastShadow && t > MCR_SHADOW_FADE_START)
                 {
                     float lo = prevT;
+                    // This branch excludes fast shadows. An invalid midpoint always returns zero.
                     [loop]
-                    for(int k = 0; k < min(3, refineSteps); k++)
+                    for(int k = 0; k < 3; k++)
                     {
                         float mid = (lo + hi) * 0.5;
                         bool midValid;
-                        if(MCR_ShadowBlock(r, s, di, mid, fastShadow, midValid) > 0.5 && midValid) hi = mid;
+                        if(MCR_ShadowBlock(r, s, di, mid, false, midValid) > 0.5) hi = mid;
                         else lo = mid;
                     }
                 }
