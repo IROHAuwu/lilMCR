@@ -19,15 +19,37 @@ namespace lilMCR.FaceFix
 
         protected override void Configure()
         {
+            // Triturbo 1.0.22 purges its authoring components during Generating.
+            // Keep names only. We still need the final mesh and weights after Fermata.
+            InPhase(BuildPhase.Resolving)
+                .Run("Remember Triturbo-managed face keys", RememberKeys);
+
+            // Never order this entire phase after Triturbo: it can also run after MA.
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("com.fermatashop.fermata-ft.face-mesh-patch")
                 .AfterPlugin("com.fermatashop.fermata-ft.native-modular")
-                .AfterPlugin("triturbo.facetrackingframework")
-                .AfterPlugin("com.triturbo.facetrackingframework")
                 .BeforePlugin("macaron.lilmcr-eye-ao-guard")
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Face Fix (preset-free eyelid & mouth repair)", Apply)
                 .PreviewingWith(new FaceFixPreviewFilter());
+        }
+
+        sealed class FtState
+        {
+            public readonly Dictionary<SkinnedMeshRenderer, HashSet<string>> keys =
+                new Dictionary<SkinnedMeshRenderer, HashSet<string>>();
+        }
+
+        static void RememberKeys(BuildContext ctx)
+        {
+            var avatar = ctx.AvatarRootObject;
+            foreach (var c in avatar.GetComponentsInChildren<MacaronFaceFix>(true))
+            {
+                if (!c.isActiveAndEnabled || !c.faceRenderer || c.IsPermanentBakeActive || !c.excludeTriturboManagedShapes) continue;
+                var keys = ctx.GetState<FtState>().keys;
+                if (!keys.ContainsKey(c.faceRenderer))
+                    keys.Add(c.faceRenderer, FaceFixAnalyzer.CaptureTriturboKeys(avatar, c.faceRenderer));
+            }
         }
 
         static void Apply(BuildContext ctx)
@@ -46,7 +68,9 @@ namespace lilMCR.FaceFix
                         }
                         else if (!c.IsPermanentBakeActive)
                         {
-                            FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer, null, bypassCache: true);
+                            ctx.GetState<FtState>().keys.TryGetValue(c.faceRenderer, out var keys);
+                            FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer,
+                                bypassCache: true, rememberedKeys: keys);
                             FaceFixBuildResult res = FaceFixBuilder.Build(c.faceRenderer, c, analysis);
                             if (res != null && res.mesh != null)
                             {
