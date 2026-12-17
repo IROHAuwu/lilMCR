@@ -487,10 +487,12 @@ void LMP_AccumulateTile(float2 sf, float4 depths, float tileDelta, float2 stored
     float4 gap4 = (depths - zCompare - tileDelta) * zDir;
     float4 hit4 = depthWidth > 1e-12 ? smoothstep(-depthWidth, depthWidth, gap4) : (float4)(gap4 > 0.0);
     float4 den4 = depths - stored.x;
-    float4 safeDen = abs(den4) > 1e-10 ? den4 : 1e-10;
+    // An invalid denominator selects the opposite sign of stored.y * wSign,
+    // giving a nonpositive distance that fails the usual distance test.
+    float4 safeDen = abs(den4) > 1e-10 ? den4 : -zDir;
     float4 dist4 = stored.y / safeDen * wSign;
     // mass4 already includes hit4, and a full hit necessarily has positive coverage.
-    float4 valid = (abs(den4) > 1e-10) * (dist4 > 0.0) * (dist4 < wR);
+    float4 valid = (dist4 > 0.0) * (dist4 < wR);
     float4 mass4 = bw * hit4 * valid;
     distanceSum += dot(dist4, mass4);
     blockerCount += dot(mass4, 1.0.xxxx);

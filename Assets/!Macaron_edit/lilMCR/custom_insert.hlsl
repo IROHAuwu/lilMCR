@@ -498,6 +498,19 @@ float MCR_RawDepthAt(float2 eyePx, MCRDepthInfo di)
 }
 
 #if !defined(LIL_HDRP)
+// The screen walk has already checked MCR_InsideEye. The far edge is inclusive;
+// clamp it (including flipped y=0), and retain per-eye bounds for double-wide SPS.
+float2 MCR_WalkTexel(float2 uv, MCRDepthInfo di)
+{
+#if defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
+    // At the inclusive edge, reciprocal rounding can make uv.y just larger than 1.
+    if(di.depthFlipY) uv.y = saturate(1.0 - uv.y);
+    return min(floor(uv * di.depthSize), di.tHi);
+#else
+    return MCR_DepthTexel(uv, di);
+#endif
+}
+
 // Direct read for outward walks. A snapped center may cross an odd-width stereo boundary.
 // Keep the eye test and use eyePx for the oblique projection in mirrors.
 float MCR_ReadDepthTexelChecked(float2 texel, float2 eyePx, MCRDepthInfo di, bool nonNegative)
@@ -1348,7 +1361,7 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bo
     float sceneDepth = MCR_ReadDepth(samplePx, di) + r.depthBias;
 #else
     // Share the texel address between the direct read and the center rebuild below.
-    float2 sampleTexel = MCR_DepthTexel(samplePx * di.invScreenSize, di);
+    float2 sampleTexel = MCR_WalkTexel(samplePx * di.invScreenSize, di);
     // valid already excludes negative pixels. Keep the exclusive upper UV limit and mirror correction.
     float sceneDepth = MCR_ReadDepthTexelChecked(sampleTexel, samplePx, di, true) + r.depthBias;
 #endif
@@ -1410,13 +1423,13 @@ float MCR_RTWeightAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp
 {
     float2 px = MCR_ClipToEyePixel(clip, di) + hp.pxFix;
     onScreen = clip.w > 0.01 && MCR_InsideEye(px, di);
-    if(!onScreen) return 0.0;
+    [branch] if(!onScreen) return 0.0;
 
 #if defined(LIL_HDRP)
     float sceneDepth = MCR_ReadDepth(px, di);
 #else
     // The texel is computed once: this read (at px) and the center rebuild below share it.
-    float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
+    float2 texel = MCR_WalkTexel(px * di.invScreenSize, di);
     // MCR_InsideEye guarantees px >= 0. Keep uv >= 1 since the far edge is inclusive.
     float sceneDepth = MCR_ReadDepthTexelChecked(texel, px, di, true);
 #endif
@@ -1684,13 +1697,13 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
         // A subpixel inner band can still have a visible outer band.
         if(!wide) distPx = min(max(distPx, ((float)i + 1.0) * invReachLen), maxInnerDistPx);
         float2 px = s.centerCS + stepPx * distPx;
-        if(!MCR_InsideEye(px, di)) return false;
+        [branch] if(!MCR_InsideEye(px, di)) return false;
         // GTAO walks outward. Load directly to avoid a loop-carried cache dependency.
 #if defined(LIL_HDRP)
         px = MCR_DepthTexelCenter(px, di);
         float sceneDepth = MCR_ReadDepth(px, di);
 #else
-        float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
+        float2 texel = MCR_WalkTexel(px * di.invScreenSize, di);
         px = MCR_DepthTexelToEyeCenter(texel, di);
 #if defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
         // MCR_InsideEye checked the walk. In a full-eye texture (or array
