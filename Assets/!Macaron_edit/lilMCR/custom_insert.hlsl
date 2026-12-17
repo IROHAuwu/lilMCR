@@ -1691,7 +1691,7 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 
 // Specialize the two bands separately so the inner loop uses only squared spacing.
 // False means the walk left this eye and the next band must not resume it.
-bool MCR_GTAOTraceBand(bool regular, MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
+bool MCR_GTAOTraceBand(bool skipFade, bool regular, MCRSurface s, MCRDepthInfo di, float3 origin, float2 stepPx, float3 viewDir,
     float reach, float lowCos, int count, bool wide, bool useOuterFade,
     float wideReach, float jitter, float focus, float decay, float edgeSoft, float reachLenPx,
     inout float horizonCos, inout float distOut, inout float occluderDepth)
@@ -1758,6 +1758,7 @@ bool MCR_GTAOTraceBand(bool regular, MCRSurface s, MCRDepthInfo di, float3 origi
         float rise = dot(v, s.nFacet);
         v -= s.nFacet * clamp(rise, 0.0, dist * MCR_GTAO_POLY_TOLERANCE * s.smoothing);
         float sampleCos = dot(v, viewDir) * rsqrt(max(dot(v, v), 1e-12));
+        [branch] if(skipFade && sampleCos <= horizonCos && !(occluderDepth > 0.0 && sceneDepth > occluderDepth + thickness)) continue;
         // Influence of this occluder by its distance (Focus) and by its sideways place (Edge Gradient).
         // When the wide band is on, both bands share one continuous envelope out to Wide Reach so there is no seam at Reach.
         float x = dist * (wide ? invWideFarDist : invFarDist);
@@ -1818,16 +1819,16 @@ float MCR_GTAOHorizon(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
     bool inside;
     [branch]
     if(bandMode == MCR_BAND_BLEND || (bandMode == MCR_BAND_DYNAMIC && wideAmount > 0.0 && wideAmount < 1.0))
-        inside = MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
+        inside = MCR_GTAOTraceBand(false, regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, true,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     else
-        inside = MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
+        inside = MCR_GTAOTraceBand(bandMode == MCR_BAND_INNER, regular, s, di, origin, stepPx, viewDir, reach, lowCos, inner, false, false,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
     [branch]
     if(bandMode != MCR_BAND_INNER && inside && wideSteps > 0.0)
     {
         float2 innerResult = float2(horizonCos, distOut);
-        MCR_GTAOTraceBand(regular, s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
+        MCR_GTAOTraceBand(false, regular, s, di, origin, stepPx, viewDir, reach, lowCos, (int)wideSteps, true, true,
             wideReach, jitter, focus, decay, edgeSoft, reachLenPx, horizonCos, distOut, occluderDepth);
         if(horizonCos < innerResult.x)
         {
