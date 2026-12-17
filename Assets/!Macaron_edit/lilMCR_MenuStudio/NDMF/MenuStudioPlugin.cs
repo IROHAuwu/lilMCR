@@ -64,7 +64,7 @@ namespace lilMCR.MenuStudio
             var model = new MSModel(avatar);
             foreach (var t in titles)
             {
-                if (!t.titleEnabled || string.IsNullOrEmpty(t.text)) continue;
+                if (!t.isActiveAndEnabled || !t.titleEnabled || string.IsNullOrEmpty(t.text)) continue;
                 MSPage page = null;
                 var owner = t.GetComponent<ModularAvatarMenuItem>();
                 if (owner == null) page = model.root;

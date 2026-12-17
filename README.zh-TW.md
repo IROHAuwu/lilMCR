@@ -71,8 +71,12 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 | **Mesh Editor（網格編輯器）** 🆕 | `Macaron/Mesh Editor メッシュ編集` | 在 UV 畫布或 Scene 視窗選取網格三角面（支援雙向高亮連動），進行刪除、獨立成同級物件、反轉法線或左右鏡像，完整保留骨骼、BlendShape 與動態骨骼，並支援一鍵換回原版網格資產 |
 | **Color Changer** | `Macaron/Color Changer` | 衣裝、頭髮、眼睛一鍵換色，可即時預覽與收藏色票。支援 NDMF 非破壞性建置或烘焙匯出 |
 | **Sheer Hair** | `Macaron/Sheer Hair` | 讓眼睛、眉毛透過瀏海，並只在臉上產生瀏海假影（NDMF 非破壞性）。UV 選取範圍可命名保存並一鍵套用 |
+| **Eye AO Guard** | `Macaron/Eye AO Guard 白目のAO対策` | 在眼白前方建立僅寫入深度的眼蓋網格（獨立物件或 Submesh），避免螢幕空間 AO 使眼白發黑 |
+| **Edge Fade** | `Macaron/Edge Fade 眉・アイラインのぼかし` | 柔化眉毛與眼線硬邊，支援即時預覽與烘焙匯出 |
+| **Face Fix** 🆕 | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壞性眼瞼與嘴部 BlendShape 修復，讓改臉設定在表情切換與面捕時維持對齊 |
+| **Menu Studio** 🆕 | `Macaron/Menu Studio メニュー編集` | 視覺化 VRChat 表情選單編輯器，支援 Scene 即時預覽（開關、FX 層、圓盤、2D 搖桿、循環鈕、快照與置中標題） |
 | **Neck Seam** | `Macaron/Neck Seam` | 沿頭身接縫自然銜接顏色、法線、材質與骨骼權重 |
-| **Photo Craft** 🆕 | Macaron → Photo Craft テクスチャ編集 | 編輯與繪製 PSD／圖層，即時預覽角色，並可分別儲存或合併烘焙 lilToon 主色 1～3。僅在 Unity 編輯器執行。 |
+| **Photo Craft** 🆕 | `Macaron/Photo Craft テクスチャ編集` | 編輯與繪製 PSD／圖層，即時預覽角色，並可分別儲存或合併烘焙 lilToon 主色 1～3。僅在 Unity 編輯器執行 |
 
 ### 🧩 附加元件
 
@@ -95,8 +99,8 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | 基礎著色器 |
 | VRChat SDK（Avatars） | ✅ | 角色上傳、選單、Contacts。Skin Press 需要 **3.10.6 以上**（Material Contacts） |
-| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統一 `lilMCR` 遊戲內選單（Light Adjuster、World Shadow、Skin Press 總開關連動） |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor、Skin Press、非破壞性 Color Changer、Sheer Hair |
+| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統一 `lilMCR` 遊戲內選單（Light Adjuster、World Shadow、Skin Press 總開關連動）；**Menu Studio** 需 **1.10.0 以上** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor、Skin Press、非破壞性 Color Changer、Sheer Hair、Eye AO Guard、Face Fix；**Menu Studio** 需 **1.0.0 以上** |
 
 **步驟**
 
@@ -126,13 +130,17 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MeshEditor/       互動式 UV／Scene 網格編輯器（刪除／獨立／反轉法線／左右鏡像）
 ├─ lilMCR_ColorChanger/     衣裝／頭髮／眼睛換色工具
 ├─ lilMCR_SheerHair/        透髮與瀏海假影（NDMF）
+├─ lilMCR_EyeAOCap/         眼白 AO 深度遮罩（NDMF）
+├─ lilMCR_EdgeFade/         眉毛／眼線邊緣柔化
+├─ lilMCR_FaceFix/          非破壞性眼瞼／嘴部 BlendShape 修復（NDMF）
+├─ lilMCR_MenuStudio/       視覺化 VRChat 表情選單編輯與預覽（MA + NDMF）
 ├─ lilMCR_PhotoCraft/       PSD 與主色 1～3 貼圖編輯器
 └─ lilMCR_NeckSeam/         頭身接縫銜接工具
 ```
 
 ## 🌐 語言
 
-所有工具介面皆支援 **English、繁體中文、日本語、한국어**，並跟隨 lilToon Inspector 的語言設定。
+除 Photo Craft 外，所有工具介面皆支援 **English、繁體中文、日本語、한국어**，並跟隨 lilToon Inspector 的語言設定；Photo Craft 提供 **繁體中文與日本語** 介面。
 
 ## 📜 授權與致謝
 

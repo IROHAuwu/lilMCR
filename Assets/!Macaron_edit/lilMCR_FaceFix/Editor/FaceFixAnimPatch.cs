@@ -27,28 +27,20 @@ namespace lilMCR.FaceFix
             // descriptor layers and Animators: paths from the avatar root
             string rootPath = AnimationUtility.CalculateTransformPath(face.transform, avatar.transform);
             var rootMap = new Dictionary<AnimationClip, AnimationClip>();
-            var rootClips = new List<AnimationClip>();
-            foreach (var clip in MacaronCore.CollectAvatarAnimationClips(avatar)) rootClips.Add(clip);
-            // MA Merge Animator clips are handled below with their own base path
-            var mergeType = FindType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator");
-            var mergeClips = new HashSet<AnimationClip>();
-            var merges = mergeType != null ? avatar.GetComponentsInChildren(mergeType, true) : new Component[0];
-            foreach (var m in merges)
+            foreach (var clip in CollectRootControllerClips(avatar))
             {
-                var rc = Read(m, "animator") as RuntimeAnimatorController;
-                if (rc != null) foreach (var c in rc.animationClips) if (c != null) mergeClips.Add(c);
-            }
-            foreach (var clip in rootClips)
-            {
-                if (clip == null || mergeClips.Contains(clip) || rootMap.ContainsKey(clip)) continue;
+                if (clip == null || rootMap.ContainsKey(clip)) continue;
                 var copy = PatchClip(clip, rootPath, editWeights, ref patched);
                 if (copy != null) { rootMap[clip] = copy; if (save != null) save(copy); }
             }
             if (rootMap.Count > 0) MacaronBuildClipUtility.RebindAvatarClips(avatar, rootMap, null, save);
 
             // MA Merge Animator: paths from the component (relative mode) or the avatar root (absolute mode)
+            var mergeType = FindType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator");
+            var merges = mergeType != null ? avatar.GetComponentsInChildren(mergeType, true) : new Component[0];
             foreach (var m in merges)
             {
+                if (m == null || !m.gameObject.activeInHierarchy || (m is Behaviour beh && !beh.enabled)) continue;
                 var rc = Read(m, "animator") as RuntimeAnimatorController;
                 if (rc == null) continue;
                 Transform basis = avatar.transform;
@@ -95,6 +87,43 @@ namespace lilMCR.FaceFix
                 patched++;
             }
             return copy;
+        }
+
+        static List<AnimationClip> CollectRootControllerClips(GameObject avatar)
+        {
+            var clips = new List<AnimationClip>();
+            var seen = new HashSet<AnimationClip>();
+            Action<RuntimeAnimatorController> addController = rc =>
+            {
+                if (rc == null) return;
+                foreach (var clip in rc.animationClips)
+                    if (clip != null && seen.Add(clip)) clips.Add(clip);
+            };
+            foreach (var anim in avatar.GetComponentsInChildren<Animator>(true))
+            {
+                if (anim != null) addController(anim.runtimeAnimatorController);
+            }
+            foreach (var comp in avatar.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
+                using (var so = new SerializedObject(comp))
+                {
+                    foreach (var field in new[] { "baseAnimationLayers", "specialAnimationLayers" })
+                    {
+                        var layers = so.FindProperty(field);
+                        if (layers == null || !layers.isArray) continue;
+                        for (int i = 0; i < layers.arraySize; i++)
+                        {
+                            var layer = layers.GetArrayElementAtIndex(i);
+                            var isDef = layer.FindPropertyRelative("isDefault");
+                            if (isDef != null && isDef.boolValue) continue;
+                            var ac = layer.FindPropertyRelative("animatorController")?.objectReferenceValue as RuntimeAnimatorController;
+                            addController(ac);
+                        }
+                    }
+                }
+            }
+            return clips;
         }
 
         static bool AllZero(AnimationCurve c)

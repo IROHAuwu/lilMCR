@@ -71,8 +71,12 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 | **Mesh Editor** 🆕 | `Macaron/Mesh Editor メッシュ編集` | Select mesh triangles on the UV canvas or in the Scene View (with bidirectional highlight) to Delete, Detach to a sibling object, Flip Normals, or Mirror L↔R while preserving bones, BlendShapes, and VRCPhysBones, plus one-click restore to the original mesh asset |
 | **Color Changer** | `Macaron/Color Changer` | One-click outfit, hair and eye recoloring with live preview and palettes. Non-destructive with NDMF, or baked export |
 | **Sheer Hair** | `Macaron/Sheer Hair` | Eyes and brows show through the bangs, plus a fake hair shadow on the face only (NDMF, non-destructive). UV selections can be saved by name and reapplied in one click |
+| **Eye AO Guard** | `Macaron/Eye AO Guard 白目のAO対策` | Adds a depth-only eye cover mesh (separate object or submesh) so screen-space AO no longer darkens the eye whites |
+| **Edge Fade** | `Macaron/Edge Fade 眉・アイラインのぼかし` | Softens hard UV/texture edges for eyebrows and eyeliners with live preview and baked export |
+| **Face Fix** 🆕 | `Macaron/Face Fix 顔のシェイプ修正` | Non-destructive NDMF eyelid & mouth BlendShape repair so face edits stay aligned across expressions and eye tracking |
+| **Menu Studio** 🆕 | `Macaron/Menu Studio メニュー編集` | Visual VRChat expression menu editor with live Scene preview (toggles, FX layers, Radial, 2D stick, Cycle, Snapshot, and center titles) |
 | **Neck Seam** | `Macaron/Neck Seam` | Blends color, normals, material and bone weights across the head-to-body neck seam |
-| **Photo Craft** 🆕 | Macaron → Photo Craft テクスチャ編集 | Paint and edit PSD or image layers, preview edits on the avatar, and save or bake lilToon main textures 1–3. Editor only. |
+| **Photo Craft** 🆕 | `Macaron/Photo Craft テクスチャ編集` | Paint and edit PSD or image layers, preview edits on the avatar, and save or bake lilToon main textures 1–3. Editor only |
 
 ### 🧩 Add-ons
 
@@ -95,8 +99,8 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | Base shader |
 | VRChat SDK (Avatars) | ✅ | Avatar upload, menus, Contacts. Skin Press needs **3.10.6 or later** (Material Contacts) |
-| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | Unified `lilMCR` in-game menus (Light Adjuster, World Shadow, Skin Press master switch) |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor, Skin Press, non-destructive Color Changer, Sheer Hair |
+| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | Unified `lilMCR` in-game menus (Light Adjuster, World Shadow, Skin Press master switch); **Menu Studio** requires **1.10.0 or later** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor, Skin Press, non-destructive Color Changer, Sheer Hair, Eye AO Guard, Face Fix; **Menu Studio** requires **1.0.0 or later** |
 
 **Steps**
 
@@ -126,13 +130,17 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MeshEditor/       Interactive UV & Scene View mesh editor (Delete / Detach / Flip / Mirror)
 ├─ lilMCR_ColorChanger/     Outfit / hair / eye recolor tool
 ├─ lilMCR_SheerHair/        Sheer bangs and fake hair shadow (NDMF)
+├─ lilMCR_EyeAOCap/         Eye AO Guard depth cover for eye whites (NDMF)
+├─ lilMCR_EdgeFade/         Eyebrow & eyeliner edge softener
+├─ lilMCR_FaceFix/          Non-destructive eyelid & mouth BlendShape repair (NDMF)
+├─ lilMCR_MenuStudio/       Visual VRChat expression menu editor & preview (MA + NDMF)
 ├─ lilMCR_PhotoCraft/       Photo Craft texture editor for PSD and main textures 1–3
 └─ lilMCR_NeckSeam/         Neck seam blending tool
 ```
 
 ## 🌐 Languages
 
-Every tool UI is available in **English, 繁體中文, 日本語 and 한국어**, and follows the language selected in the lilToon inspector.
+Every tool UI except Photo Craft is available in **English, 繁體中文, 日本語 and 한국어**, and follows the language selected in the lilToon inspector. Photo Craft provides **繁體中文 and 日本語** UI.
 
 ## 📜 License and credits
 

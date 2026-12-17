@@ -19,7 +19,7 @@ namespace lilMCR.MenuStudio
     /// </summary>
     internal static class MSPreview
     {
-        struct FxRestore
+        struct ValueRestore
         {
             public Transform target;
             public Action<Transform> restoreOn;
@@ -34,7 +34,9 @@ namespace lilMCR.MenuStudio
         static readonly Dictionary<ModularAvatarMenuItem, bool> s_saved = new Dictionary<ModularAvatarMenuItem, bool>();
         static VRCAvatarDescriptor s_fxAvatar;
         static readonly Dictionary<string, float> s_fxParams = new Dictionary<string, float>();
-        static readonly Dictionary<string, FxRestore> s_fxRestore = new Dictionary<string, FxRestore>();
+        static readonly Dictionary<string, ValueRestore> s_originals = new Dictionary<string, ValueRestore>();
+        static readonly HashSet<string> s_driveTouched = new HashSet<string>();
+        static readonly HashSet<string> s_fxTouched = new HashSet<string>();
         static GameObject s_sampleRoot;
         static AnimationClip s_clip;
         static float s_time;
@@ -76,12 +78,16 @@ namespace lilMCR.MenuStudio
                     if (idx >= 0 && idx < dst.Length) dst[idx].isDefault = kv.Value;
                 }
             }
-            if (built != null && s_fxAvatar != null && s_fxAvatar.gameObject != built && s_fxRestore.Count > 0)
+            if (built != null && s_originals.Count > 0)
             {
-                foreach (var entry in s_fxRestore.Values)
+                foreach (var entry in s_originals.Values)
                 {
                     if (entry.target == null || entry.restoreOn == null) continue;
-                    string rel = RelativePath(s_fxAvatar.transform, entry.target);
+                    Transform root = (s_fxAvatar != null && entry.target.IsChildOf(s_fxAvatar.transform))
+                        ? s_fxAvatar.transform
+                        : FindAvatarRoot(entry.target);
+                    if (root == null || root.gameObject == built) continue;
+                    string rel = RelativePath(root, entry.target);
                     if (rel == null) continue;
                     var t = rel.Length == 0 ? built.transform : built.transform.Find(rel);
                     if (t != null)
@@ -92,6 +98,13 @@ namespace lilMCR.MenuStudio
                 }
             }
             EndAll();
+        }
+
+        static Transform FindAvatarRoot(Transform t)
+        {
+            for (var c = t; c != null; c = c.parent)
+                if (c.GetComponent<VRCAvatarDescriptor>() != null) return c;
+            return null;
         }
 
         static string RelativePath(Transform root, Transform t)
@@ -107,20 +120,20 @@ namespace lilMCR.MenuStudio
 
         public static bool Active
         {
-            get { return s_saved.Count > 0 || s_fxRestore.Count > 0 || s_fxParams.Count > 0 || s_restore.Count > 0 || AnimationMode.InAnimationMode(); }
+            get { return s_saved.Count > 0 || s_originals.Count > 0 || s_fxParams.Count > 0 || AnimationMode.InAnimationMode(); }
         }
 
         // ---- direct preview of Menu Studio's own drives ----
         // Sampling a clip on the avatar root goes through its humanoid Animator, which forces the default muscle pose
         // (the avatar sinks into the floor). So only the driven values are set, each one's original kept for restoring.
-        static readonly Dictionary<string, Action> s_restore = new Dictionary<string, Action>();
 
         // One original per value across both previews (drives here, the FX preview in KeepFx, same keys): whichever
         // changes a value first keeps its original, the other one does not, so the value ends at its original whichever
         // preview ends first.
-        static void Keep(string key, Action restore)
+        static void Keep(string key, Transform target, Action<Transform> restoreOn)
         {
-            if (!s_restore.ContainsKey(key) && !s_fxRestore.ContainsKey(key)) s_restore[key] = restore;
+            if (!s_originals.ContainsKey(key)) s_originals[key] = new ValueRestore { target = target, restoreOn = restoreOn };
+            s_driveTouched.Add(key);
         }
 
         /// <summary>Shows the drives at the given values on the avatar (nothing is recorded or saved).</summary>
@@ -138,7 +151,7 @@ namespace lilMCR.MenuStudio
                     case MSDriveKind.ObjectActive:
                     {
                         bool was = go.activeSelf;
-                        Keep(go.GetInstanceID() + "|active", () => { if (go != null) go.SetActive(was); });
+                        Keep(go.GetInstanceID() + "|active", t, tr => { if (tr != null) tr.gameObject.SetActive(was); });
                         go.SetActive(v.x > 0.5f);
                         break;
                     }
@@ -146,10 +159,19 @@ namespace lilMCR.MenuStudio
                     {
                         var smr = go.GetComponent<SkinnedMeshRenderer>();
                         if (smr == null || smr.sharedMesh == null) break;
-                        int i = smr.sharedMesh.GetBlendShapeIndex(d.property);
+                        string shapeName = d.property;
+                        int i = smr.sharedMesh.GetBlendShapeIndex(shapeName);
                         if (i < 0) break;
                         float was = smr.GetBlendShapeWeight(i);
-                        Keep(smr.GetInstanceID() + "|bs|" + d.property, () => { if (smr != null) smr.SetBlendShapeWeight(i, was); });
+                        Keep(smr.GetInstanceID() + "|bs|" + shapeName, t, tr =>
+                        {
+                            var s = tr != null ? tr.GetComponent<SkinnedMeshRenderer>() : null;
+                            if (s != null && s.sharedMesh != null)
+                            {
+                                int ii = s.sharedMesh.GetBlendShapeIndex(shapeName);
+                                if (ii >= 0) s.SetBlendShapeWeight(ii, was);
+                            }
+                        });
                         smr.SetBlendShapeWeight(i, v.x);
                         break;
                     }
@@ -161,7 +183,12 @@ namespace lilMCR.MenuStudio
                         if (r == null || string.IsNullOrEmpty(d.property)) break;
                         var was = new MaterialPropertyBlock();
                         r.GetPropertyBlock(was);
-                        Keep(r.GetInstanceID() + "|mpb", () => { if (r != null) r.SetPropertyBlock(was.isEmpty ? null : was); });
+                        Type rType = r.GetType();
+                        Keep(r.GetInstanceID() + "|mpb", t, tr =>
+                        {
+                            var rr = tr != null ? tr.GetComponent(rType) as Renderer : null;
+                            if (rr != null) rr.SetPropertyBlock(was.isEmpty ? null : was);
+                        });
                         var mpb = new MaterialPropertyBlock();
                         r.GetPropertyBlock(mpb);
                         if (d.kind == MSDriveKind.MaterialFloat) mpb.SetFloat(d.property, v.x);
@@ -172,21 +199,21 @@ namespace lilMCR.MenuStudio
                     case MSDriveKind.LocalPosition:
                     {
                         Vector3 was = t.localPosition;
-                        Keep(t.GetInstanceID() + "|pos", () => { if (t != null) t.localPosition = was; });
+                        Keep(t.GetInstanceID() + "|pos", t, tr => { if (tr != null) tr.localPosition = was; });
                         t.localPosition = v;
                         break;
                     }
                     case MSDriveKind.LocalRotation:
                     {
                         Quaternion was = t.localRotation;
-                        Keep(t.GetInstanceID() + "|rot", () => { if (t != null) t.localRotation = was; });
+                        Keep(t.GetInstanceID() + "|rot", t, tr => { if (tr != null) tr.localRotation = was; });
                         t.localEulerAngles = v;
                         break;
                     }
                     case MSDriveKind.LocalScale:
                     {
                         Vector3 was = t.localScale;
-                        Keep(t.GetInstanceID() + "|scale", () => { if (t != null) t.localScale = was; });
+                        Keep(t.GetInstanceID() + "|scale", t, tr => { if (tr != null) tr.localScale = was; });
                         t.localScale = v;
                         break;
                     }
@@ -220,7 +247,9 @@ namespace lilMCR.MenuStudio
             if (s.item != null) SetToggle(s.item, nextOn, avatar);
             if (!string.IsNullOrEmpty(s.parameter) && avatar != null)
             {
-                float nextVal = nextOn ? s.value : 0f;
+                float defVal = GetDefaultParam(avatar, null, s.parameter);
+                float offVal = !Mathf.Approximately(defVal, s.value) ? defVal : (Mathf.Approximately(s.value, 0f) ? 1f : 0f);
+                float nextVal = nextOn ? s.value : offVal;
                 SetFxParam(avatar, s.parameter, nextVal);
             }
         }
@@ -278,20 +307,25 @@ namespace lilMCR.MenuStudio
 
         static void KeepFx(string key, Transform target, Action<Transform> restoreOn)
         {
-            if (s_fxRestore.ContainsKey(key) || s_restore.ContainsKey(key)) return;   // see Keep: first one keeps the original
-            s_fxRestore[key] = new FxRestore { target = target, restoreOn = restoreOn };
+            if (!s_originals.ContainsKey(key)) s_originals[key] = new ValueRestore { target = target, restoreOn = restoreOn };
+            s_fxTouched.Add(key);
         }
 
         static void RestoreFxOnly()
         {
-            if (s_fxRestore.Count == 0) return;
-            foreach (var entry in s_fxRestore.Values)
+            if (s_fxTouched.Count == 0) return;
+            foreach (var key in s_fxTouched)
             {
-                if (entry.target == null || entry.restoreOn == null) continue;
-                try { entry.restoreOn(entry.target); }
-                catch (Exception) { }
+                ValueRestore entry;
+                if (!s_originals.TryGetValue(key, out entry)) continue;
+                if (entry.target != null && entry.restoreOn != null)
+                {
+                    try { entry.restoreOn(entry.target); }
+                    catch (Exception) { }
+                }
+                if (!s_driveTouched.Contains(key)) s_originals.Remove(key);
             }
-            s_fxRestore.Clear();
+            s_fxTouched.Clear();
         }
 
         static void ApplyFxPreview(VRCAvatarDescriptor avatar)
@@ -537,7 +571,12 @@ namespace lilMCR.MenuStudio
                 {
                     if (ch.motion == null) continue;
                     float w = !string.IsNullOrEmpty(ch.directBlendParameter) ? GetFxParamOrDefault(avatar, ctrl, ch.directBlendParameter) : 1f;
-                    if (w > 0.001f) ApplyMotion(pathRoot, ch.motion, state, avatar, ctrl);
+                    if (w > 0.001f)
+                    {
+                        var dc = ch.motion as AnimationClip;
+                        if (dc != null && w < 0.999f) ApplyClipWeighted(pathRoot, dc, dc.length, Mathf.Clamp01(w));
+                        else ApplyMotion(pathRoot, ch.motion, state, avatar, ctrl);
+                    }
                 }
                 return;
             }
@@ -857,6 +896,21 @@ namespace lilMCR.MenuStudio
                         {
                             var shared = targetRenderer.sharedMaterial;
                             if (shared != null && shared.HasProperty(baseProp)) vec = shared.GetVector(baseProp);
+                            else
+                            {
+                                var mats = targetRenderer.sharedMaterials;
+                                if (mats != null)
+                                {
+                                    for (int mi = 0; mi < mats.Length; mi++)
+                                    {
+                                        if (mats[mi] != null && mats[mi].HasProperty(baseProp))
+                                        {
+                                            vec = mats[mi].GetVector(baseProp);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (ch == 'r' || ch == 'x') vec.x = entry.Value;
                         else if (ch == 'g' || ch == 'y') vec.y = entry.Value;
@@ -936,10 +990,20 @@ namespace lilMCR.MenuStudio
 
         public static void StopSampling()
         {
-            if (s_restore.Count > 0)
+            if (s_driveTouched.Count > 0)
             {
-                foreach (var undo in s_restore.Values) { try { undo(); } catch (Exception) { } }
-                s_restore.Clear();
+                foreach (var key in s_driveTouched)
+                {
+                    ValueRestore entry;
+                    if (!s_originals.TryGetValue(key, out entry)) continue;
+                    if (entry.target != null && entry.restoreOn != null)
+                    {
+                        try { entry.restoreOn(entry.target); }
+                        catch (Exception) { }
+                    }
+                    if (!s_fxTouched.Contains(key)) s_originals.Remove(key);
+                }
+                s_driveTouched.Clear();
             }
             if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
             if (s_clip != null) UnityEngine.Object.DestroyImmediate(s_clip);
@@ -962,6 +1026,16 @@ namespace lilMCR.MenuStudio
             }
             s_saved.Clear();
             StopSampling();
+            if (s_originals.Count > 0)
+            {
+                foreach (var entry in s_originals.Values)
+                {
+                    if (entry.target == null || entry.restoreOn == null) continue;
+                    try { entry.restoreOn(entry.target); }
+                    catch (Exception) { }
+                }
+                s_originals.Clear();
+            }
             if (Ended != null) Ended();
         }
     }

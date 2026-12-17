@@ -71,8 +71,12 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 | **Mesh Editor（メッシュ編集）** 🆕 | `Macaron/Mesh Editor メッシュ編集` | UV キャンバスまたは Scene ビューでメッシュ三角形を選択（双方向ハイライト対応）し、削除・同階層への分離・法線反転・左右ミラーを実行。ボーン・BlendShape・VRCPhysBone を維持し、ワンクリックで元のメッシュアセットへの復元にも対応します |
 | **Color Changer** | `Macaron/Color Changer 色替え` | 衣装・髪・目をワンクリックで色替え。ライブプレビューとパレット保存つき。NDMF で非破壊、またはベイクして書き出し |
 | **Sheer Hair** | `Macaron/Sheer Hair 前髪の透け・疑似影` | 前髪越しに目と眉を透かし、顔にだけ落ちるフェイクシャドウを追加（NDMF・非破壊）。UV 選択範囲を名前付きで保存し、ワンクリックで再適用できます |
+| **Eye AO Guard** | `Macaron/Eye AO Guard 白目のAO対策` | 深度のみの目元カバーメッシュ（別オブジェクト／サブメッシュ）を追加し、スクリーンスペース AO による白目の黒ずみを防ぎます |
+| **Edge Fade** | `Macaron/Edge Fade 眉・アイラインのぼかし` | 眉やアイラインの硬い境界をぼかし、リアルタイムプレビューとベイク書き出しに対応します |
+| **Face Fix** 🆕 | `Macaron/Face Fix 顔のシェイプ修正` | NDMF による非破壊のまぶた・口元 BlendShape 修復。表情やフェイストラッキング使用時も顔編集のズレを防ぎます |
+| **Menu Studio** 🆕 | `Macaron/Menu Studio メニュー編集` | ビジュアル VRChat Expression Menu エディター。Scene ライブプレビュー（トグル・FX レイヤー・Radial・2D スティック・サイクル・スナップショット・中央タイトル）に対応 |
 | **Neck Seam** | `Macaron/Neck Seam 首のつなぎ目` | 頭と体の首のつなぎ目の色・法線・マテリアル・ボーンウェイトをなじませます |
-| **Photo Craft** 🆕 | Macaron → Photo Craft テクスチャ編集 | PSD・画像レイヤーを編集し、アバター上で即時プレビュー。lilToon のメインカラー 1～3 を個別保存または統合できます。Unity エディター専用。 |
+| **Photo Craft** 🆕 | `Macaron/Photo Craft テクスチャ編集` | PSD・画像レイヤーを編集し、アバター上で即時プレビュー。lilToon のメインカラー 1～3 を個別保存または統合できます。Unity エディター専用 |
 
 ### 🧩 アドオン
 
@@ -95,8 +99,8 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | ベースシェーダー |
 | VRChat SDK（Avatars） | ✅ | アバターのアップロード、メニュー、Contacts。Skin Press は **3.10.6 以降**が必要（Material Contacts） |
-| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統合 `lilMCR` ゲーム内メニュー（Light Adjuster・World Shadow・Skin Press マスタースイッチ） |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor、Skin Press、非破壊の Color Changer、Sheer Hair |
+| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統合 `lilMCR` ゲーム内メニュー（Light Adjuster・World Shadow・Skin Press マスタースイッチ）。**Menu Studio** は **1.10.0 以降**が必要 |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor、Skin Press、非破壊の Color Changer、Sheer Hair、Eye AO Guard、Face Fix。**Menu Studio** は **1.0.0 以降**が必要 |
 
 **手順**
 
@@ -126,13 +130,17 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MeshEditor/       UV＆Scene ビュー対応メッシュ編集（削除・分離・法線反転・左右ミラー）
 ├─ lilMCR_ColorChanger/     衣装・髪・目の色替えツール
 ├─ lilMCR_SheerHair/        前髪の透け・疑似影（NDMF）
+├─ lilMCR_EyeAOCap/         白目の AO 対策用深度カバー（NDMF）
+├─ lilMCR_EdgeFade/         眉・アイラインのぼかしツール
+├─ lilMCR_FaceFix/          非破壊のまぶた・口元 BlendShape 修復（NDMF）
+├─ lilMCR_MenuStudio/       ビジュアル VRChat メニュー編集＆プレビュー（MA + NDMF）
 ├─ lilMCR_PhotoCraft/       PSD・メインカラー 1～3 のテクスチャ編集
 └─ lilMCR_NeckSeam/         首のつなぎ目なじませツール
 ```
 
 ## 🌐 対応言語
 
-すべてのツール UI が **English・繁體中文・日本語・한국어** に対応し、lilToon インスペクターの言語設定に従います。
+Photo Craft を除くすべてのツール UI が **English・繁體中文・日本語・한국어** に対応し、lilToon インスペクターの言語設定に従います。Photo Craft は **繁體中文・日本語** に対応しています。
 
 ## 📜 ライセンス・クレジット
 

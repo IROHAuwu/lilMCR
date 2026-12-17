@@ -17,6 +17,9 @@ namespace lilMCR.FaceFix
         static bool s_userWants;
         // Only the component being inspected is previewed: other avatars get no proxy and no rebuild.
         static int s_inspectedCompId;
+        static int s_revision;
+
+        public static int Revision => s_revision;
 
         public static bool PreviewEnabled => s_inspectorCount > 0 && s_userWants && s_inspectedCompId != 0;
         public static int PreviewComponentId => PreviewEnabled ? s_inspectedCompId : 0;
@@ -54,6 +57,14 @@ namespace lilMCR.FaceFix
                 s_userWants = false;   // leaving the component ends the preview; it starts off next time
             }
             NotifyIfChanged(before);
+        }
+
+        public static void RequestRefresh()
+        {
+            s_revision++;
+            if (!PreviewEnabled) return;
+            ToggleChanged?.Invoke();
+            SceneView.RepaintAll();
         }
 
         static void NotifyIfChanged(int before)

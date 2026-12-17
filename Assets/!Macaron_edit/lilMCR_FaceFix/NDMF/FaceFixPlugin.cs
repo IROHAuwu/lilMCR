@@ -150,6 +150,7 @@ namespace lilMCR.FaceFix
         {
             var c = group.GetData<MacaronFaceFix>();
             context.Observe(c, Snapshot, (a, b) => a == b);
+            context.Observe(ToggleVersion, _ => FaceFixPreviewState.Revision);
             int compId = c.GetInstanceID();
 
             Mesh builtMesh = null;

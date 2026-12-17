@@ -78,6 +78,7 @@ namespace lilMCR.FaceFix
         {
             // Rescan once when the component is opened (replaces the global hierarchy-change flush).
             FaceFixAnalyzer.InvalidateCache();
+            FaceFixPreviewState.RequestRefresh();
             FaceFixPreviewState.InspectorShown(target as MacaronFaceFix);
             Undo.undoRedoPerformed += OnUndo;
         }
@@ -93,6 +94,7 @@ namespace lilMCR.FaceFix
         void OnUndo()
         {
             FaceFixAnalyzer.InvalidateCache();
+            FaceFixPreviewState.RequestRefresh();
             Repaint();
         }
 
@@ -217,6 +219,7 @@ namespace lilMCR.FaceFix
                         if (GUILayout.Button(FaceFixText.T("重新掃描"), GUILayout.Width(80)))
                         {
                             FaceFixAnalyzer.InvalidateCache();
+                            FaceFixPreviewState.RequestRefresh();
                             GUIUtility.ExitGUI();
                         }
                         bool hasOverrides = c.forcedModifiers.Count > 0 || c.excludedModifiers.Count > 0

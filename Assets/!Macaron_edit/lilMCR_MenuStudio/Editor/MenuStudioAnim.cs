@@ -223,7 +223,7 @@ namespace lilMCR.MenuStudio
 
             foreach (var r in avatarRoot.GetComponentsInChildren<MacaronMenuRadial>(true))
             {
-                if (string.IsNullOrEmpty(r.parameter) || r.drives.Count == 0) continue;
+                if (!r.isActiveAndEnabled || string.IsNullOrEmpty(r.parameter) || r.drives.Count == 0) continue;
                 any = true;
                 AddParam(c, r.parameter, AnimatorControllerParameterType.Float, r.defaultValue);
                 var layer = AddLayer(c, "MS Radial " + r.parameter);
@@ -238,7 +238,7 @@ namespace lilMCR.MenuStudio
 
             foreach (var p in avatarRoot.GetComponentsInChildren<MacaronMenuPuppet>(true))
             {
-                if (string.IsNullOrEmpty(p.parameterX) || string.IsNullOrEmpty(p.parameterY) || p.drives.Count == 0) continue;
+                if (!p.isActiveAndEnabled || string.IsNullOrEmpty(p.parameterX) || string.IsNullOrEmpty(p.parameterY) || p.drives.Count == 0) continue;
                 any = true;
                 AddParam(c, p.parameterX, AnimatorControllerParameterType.Float, 0);
                 AddParam(c, p.parameterY, AnimatorControllerParameterType.Float, 0);
@@ -270,7 +270,7 @@ namespace lilMCR.MenuStudio
             foreach (var cy in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
             {
                 int n = cy.stateNames != null ? cy.stateNames.Count : 0;
-                if (string.IsNullOrEmpty(cy.parameter) || n < 2) continue;
+                if (!cy.isActiveAndEnabled || string.IsNullOrEmpty(cy.parameter) || n < 2) continue;
                 any = true;
                 AddParam(c, cy.parameter, AnimatorControllerParameterType.Int, 0);
                 AddParam(c, cy.PressParameter, AnimatorControllerParameterType.Bool, 0);
@@ -320,7 +320,7 @@ namespace lilMCR.MenuStudio
 
             foreach (var sn in avatarRoot.GetComponentsInChildren<MacaronMenuSnapshot>(true))
             {
-                if (string.IsNullOrEmpty(sn.pressParameter) || sn.values.Count == 0) continue;
+                if (!sn.isActiveAndEnabled || string.IsNullOrEmpty(sn.pressParameter) || sn.values.Count == 0) continue;
                 any = true;
                 AddParam(c, sn.pressParameter, AnimatorControllerParameterType.Bool, 0);
                 var layer = AddLayer(c, "MS Snapshot " + sn.pressParameter);
