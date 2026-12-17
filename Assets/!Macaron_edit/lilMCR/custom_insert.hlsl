@@ -1702,19 +1702,21 @@ bool MCR_GTAOTraceBand(MCRSurface s, MCRDepthInfo di, float3 origin, float2 step
 #if defined(LIL_HDRP)
         px = MCR_DepthTexelCenter(px, di);
         float sceneDepth = MCR_ReadDepth(px, di);
-#else
-        float2 texel = MCR_WalkTexel(px * di.invScreenSize, di);
-        px = MCR_DepthTexelToEyeCenter(texel, di);
-#if defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
-        // MCR_InsideEye checked the walk. In a full-eye texture (or array
-        // layer) clamping to [0, size-1] puts the center strictly inside.
-        // Keep the snapped pixel for oblique mirror depth reconstruction.
+#elif defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
+        // MCR_InsideEye guarantees nonnegative coordinates. Clamp flipped Y against
+        // rounding at the inclusive edge, then truncate directly to a depth address.
+        float2 address = px * di.invScreenSize;
+        if(di.depthFlipY) address.y = saturate(1.0 - address.y);
+        uint2 texel = min((uint2)(address * di.depthSize), (uint2)di.tHi);
+        // Reconstruct at the texel center even for oblique mirror projections.
+        px = MCR_DepthTexelToEyeCenter((float2)texel, di);
         float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
         float sceneDepth = abs(raw - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : LIL_TO_LINEARDEPTH(raw, px);
 #else
         // In double-wide stereo, a snapped center can cross the eye boundary.
+        float2 texel = MCR_DepthTexel(px * di.invScreenSize, di);
+        px = MCR_DepthTexelToEyeCenter(texel, di);
         float sceneDepth = MCR_ReadDepthTexel(texel, px, di);
-#endif
 #endif
         float3 v = MCR_ViewRay(px, di) * sceneDepth - origin;
         float dist = length(v);
