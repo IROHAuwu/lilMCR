@@ -1423,33 +1423,39 @@ float MCR_RTWeightAt(float4 clip, MCRSurface s, MCRDepthInfo di, MCRHitParams hp
 {
     float2 px = MCR_ClipToEyePixel(clip, di) + hp.pxFix;
     onScreen = clip.w > 0.01 && MCR_InsideEye(px, di);
-    [branch] if(!onScreen) return 0.0;
-
-#if defined(LIL_HDRP)
-    float sceneDepth = MCR_ReadDepth(px, di);
-#else
-    // The texel is computed once: this read (at px) and the center rebuild below share it.
-    float2 texel = MCR_WalkTexel(px * di.invScreenSize, di);
-    // MCR_InsideEye guarantees px >= 0. Keep uv >= 1 since the far edge is inclusive.
-    float sceneDepth = MCR_ReadDepthTexelChecked(texel, px, di, true);
-#endif
-    float gap = clip.w - sceneDepth - hp.bias;               // > 0: the point is hidden
+    float weight = 0.0;
     [branch]
-    if(gap <= 0.0 || gap >= hp.farLimit * 2.0) return 0.0;   // visible, or far in front: no occluder
-    float hit = smoothstep(0.0, hp.edge, gap);
-    hit *= 1.0 - smoothstep(hp.thickness, hp.thickness * 2.0, gap) * MCR_OCC_BEHIND_REJECT;
-    hit *= 1.0 - smoothstep(hp.farLimit, hp.farLimit * 2.0, gap);
-    [branch]
-    if(s.smoothing > 0.0)
+    if(onScreen)
     {
-        // Rebuilt at the depth texel center, where the depth was stored (see MCR_DepthTexelCenter).
 #if defined(LIL_HDRP)
-        hit *= MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelCenter(px, di), di) * sceneDepth, s, hp.tolerance);
+        float sceneDepth = MCR_ReadDepth(px, di);
 #else
-        hit *= MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelToEyeCenter(texel, di), di) * sceneDepth, s, hp.tolerance);
+        // The texel is computed once: this read (at px) and the center rebuild below share it.
+        float2 texel = MCR_WalkTexel(px * di.invScreenSize, di);
+        // MCR_InsideEye guarantees px >= 0. Keep uv >= 1 since the far edge is inclusive.
+        float sceneDepth = MCR_ReadDepthTexelChecked(texel, px, di, true);
 #endif
+        float gap = clip.w - sceneDepth - hp.bias;               // > 0: the point is hidden
+        [branch]
+        if(!(gap <= 0.0 || gap >= hp.farLimit * 2.0))
+        {
+            float hit = smoothstep(0.0, hp.edge, gap);
+            hit *= 1.0 - smoothstep(hp.thickness, hp.thickness * 2.0, gap) * MCR_OCC_BEHIND_REJECT;
+            hit *= 1.0 - smoothstep(hp.farLimit, hp.farLimit * 2.0, gap);
+            [branch]
+            if(s.smoothing > 0.0)
+            {
+                // Rebuilt at the depth texel center, where the depth was stored (see MCR_DepthTexelCenter).
+#if defined(LIL_HDRP)
+                hit *= MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelCenter(px, di), di) * sceneDepth, s, hp.tolerance);
+#else
+                hit *= MCR_AboveSurface(MCR_ViewRay(MCR_DepthTexelToEyeCenter(texel, di), di) * sceneDepth, s, hp.tolerance);
+#endif
+            }
+            weight = hit * opacity * MCR_OccFalloff(x, k);
+        }
     }
-    return hit * opacity * MCR_OccFalloff(x, k);
+    return weight;
 }
 
 // Returns the sums of every ray this pixel marched: (occlusion sum, occluder distance sum, rays).
@@ -1954,13 +1960,16 @@ float2 MCR_GTAOKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, 
 
 float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, int qualityDrop)
 {
+    float2 result;
 #if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_SINGLE_PASS_STEREO)
     // Both decisions are uniform. The common path needs neither Y reversal
     // nor per-tap mirror correction. Keep the exact address arithmetic in both.
     [branch] if(!di.depthFlipY && LIL_MATRIX_P._m20 == 0.0 && LIL_MATRIX_P._m21 == 0.0)
-        return MCR_GTAOKernel(true, s, di, reach, weight, qualityDrop);
+        result = MCR_GTAOKernel(true, s, di, reach, weight, qualityDrop);
+    else
 #endif
-    return MCR_GTAOKernel(false, s, di, reach, weight, qualityDrop);
+        result = MCR_GTAOKernel(false, s, di, reach, weight, qualityDrop);
+    return result;
 }
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
