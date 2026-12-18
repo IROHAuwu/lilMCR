@@ -148,6 +148,8 @@ namespace lilMCR.BodyStudio
         // Shoulders & Chest/Breast
         public SymmetricFloat shoulderWidth;    // metric delta per side (meters)
         public SymmetricFloat breastSize;       // uniform scale multiplier
+        public SymmetricFloat breastWidthScale; // horizontal X scale multiplier
+        public SymmetricFloat breastHeightScale;// vertical Y scale multiplier
         public SymmetricFloat breastProjection; // forward Z scale multiplier
         public SymmetricFloat breastHeight;     // metric Y delta (meters)
         public SymmetricFloat breastSpacing;    // metric X delta per side (meters)
@@ -176,6 +178,8 @@ namespace lilMCR.BodyStudio
                 neckThickness = 1f,
                 shoulderWidth = SymmetricFloat.Create(0f),
                 breastSize = SymmetricFloat.Create(1f),
+                breastWidthScale = SymmetricFloat.Create(1f),
+                breastHeightScale = SymmetricFloat.Create(1f),
                 breastProjection = SymmetricFloat.Create(1f),
                 breastHeight = SymmetricFloat.Create(0f),
                 breastSpacing = SymmetricFloat.Create(0f),
@@ -200,6 +204,8 @@ namespace lilMCR.BodyStudio
             neckThickness = SanitizeScale(neckThickness, 0.5f, 1.8f);
             shoulderWidth.Clamp(-0.10f, 0.10f);
             breastSize.Clamp(0.4f, 2.2f);
+            breastWidthScale.ClampScale(0.4f, 2.2f);
+            breastHeightScale.ClampScale(0.4f, 2.2f);
             breastProjection.Clamp(0.4f, 2.2f);
             breastHeight.Clamp(-0.08f, 0.08f);
             breastSpacing.Clamp(-0.06f, 0.06f);
@@ -223,6 +229,8 @@ namespace lilMCR.BodyStudio
                 && Mathf.Abs(neckThickness - 1f) <= eps
                 && !shoulderWidth.IsModified(0f, eps)
                 && !breastSize.IsModified(1f, eps)
+                && !IsOptionalScaleModified(breastWidthScale, eps)
+                && !IsOptionalScaleModified(breastHeightScale, eps)
                 && !breastProjection.IsModified(1f, eps)
                 && !breastHeight.IsModified(0f, eps)
                 && !breastSpacing.IsModified(0f, eps)
@@ -242,6 +250,16 @@ namespace lilMCR.BodyStudio
         {
             if (float.IsNaN(v) || float.IsInfinity(v) || v <= 0f) return 1f;
             return Mathf.Clamp(v, min, max);
+        }
+
+        // Treats uninitialized legacy serialized SymmetricFloat (0,0,false) as neutral scale 1.0.
+        internal static bool IsOptionalScaleModified(SymmetricFloat s, float eps = 1e-4f)
+        {
+            bool lMod = !float.IsNaN(s.EffectiveLeft) && !float.IsInfinity(s.EffectiveLeft) && s.EffectiveLeft > 0f
+                && Mathf.Abs(s.EffectiveLeft - 1f) > eps;
+            bool rMod = !float.IsNaN(s.EffectiveRight) && !float.IsInfinity(s.EffectiveRight) && s.EffectiveRight > 0f
+                && Mathf.Abs(s.EffectiveRight - 1f) > eps;
+            return lMod || rMod;
         }
     }
 
@@ -896,6 +914,8 @@ namespace lilMCR.BodyStudio
                     break;
                 case BodyStudioRegionId.Chest:
                     main.breastSize = dm.breastSize;
+                    main.breastWidthScale = dm.breastWidthScale;
+                    main.breastHeightScale = dm.breastHeightScale;
                     main.breastProjection = dm.breastProjection;
                     main.breastHeight = dm.breastHeight;
                     main.breastSpacing = dm.breastSpacing;
@@ -976,6 +996,8 @@ namespace lilMCR.BodyStudio
                     case BodyStudioRegionId.Shoulders: return main.shoulderWidth.IsModified(0f, eps);
                     case BodyStudioRegionId.Chest:
                         return main.breastSize.IsModified(1f, eps)
+                            || BodyMainParams.IsOptionalScaleModified(main.breastWidthScale, eps)
+                            || BodyMainParams.IsOptionalScaleModified(main.breastHeightScale, eps)
                             || main.breastProjection.IsModified(1f, eps)
                             || main.breastHeight.IsModified(0f, eps)
                             || main.breastSpacing.IsModified(0f, eps);
@@ -1046,6 +1068,8 @@ namespace lilMCR.BodyStudio
               .Append(main.neckThickness.ToString("R")).Append('|');
             AppendSym(sb, main.shoulderWidth);
             AppendSym(sb, main.breastSize);
+            AppendSym(sb, main.breastWidthScale);
+            AppendSym(sb, main.breastHeightScale);
             AppendSym(sb, main.breastProjection);
             AppendSym(sb, main.breastHeight);
             AppendSym(sb, main.breastSpacing);

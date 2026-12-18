@@ -186,6 +186,11 @@ namespace lilMCR.BodyStudio
             // Populate PostWorldMatrices from live transforms (RefreshMatricesAfterFloor in Pass 2 will refresh after FloorAdjusterPass)
             CaptureAllMatrices(avatarRoot.transform, result.PostWorldMatrices);
 
+            // Sync Animator.avatar HumanDescription skeleton positions/scales with the deformed bones BEFORE MA FloorAdjusterPass
+            // runs in late-transform-stages, so VRChat Humanoid IK/retargeting matches the deformed leg/torso/arm lengths
+            // (preventing calf compression/knee folding and floating feet after upload) while keeping MA's Hips floor shift intact.
+            RebuildHumanoidAvatarSkeleton(ctx, avatarRoot, map);
+
             // 6. ViewPosition sync
             if (hasViewPos && map.Head != null)
             {
@@ -469,6 +474,8 @@ namespace lilMCR.BodyStudio
                     vt.localPosition = Vector3.zero;
                     vt.localRotation = Quaternion.identity;
                     vt.localScale = delta;
+                    Type pbBlocker = BodyStudioMenuIntegrator.MAType("ModularAvatarPBBlocker");
+                    if (pbBlocker != null) vGo.AddComponent(pbBlocker);
                     virtualMap[bone] = vt;
                 }
             }
@@ -1008,7 +1015,132 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        internal static Vector3 ReadMAScale(Component scaleAdj)
+        private static void RebuildHumanoidAvatarSkeleton(BuildContext ctx, GameObject avatarRoot, BodyBoneMap map)
+        {
+            Animator anim = map != null && map.Animator != null ? map.Animator : avatarRoot.GetComponent<Animator>();
+            if (anim == null || !anim.isHuman || anim.avatar == null) return;
+
+            Avatar srcAvatar = anim.avatar;
+            HumanDescription desc = srcAvatar.humanDescription;
+            if (desc.skeleton == null || desc.skeleton.Length == 0 || desc.human == null || desc.human.Length == 0)
+                return;
+
+            System.Reflection.FieldInfo parentNameField = typeof(SkeletonBone).GetField(
+                "parentName",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (parentNameField == null) return;
+
+            var byName = new Dictionary<string, int>(StringComparer.Ordinal);
+            var mappedLive = new Transform[desc.skeleton.Length];
+            for (int i = 0; i < desc.skeleton.Length; i++)
+            {
+                SkeletonBone sb = desc.skeleton[i];
+                if (i == 0)
+                {
+                    mappedLive[i] = avatarRoot.transform;
+                }
+                else
+                {
+                    string parentName = parentNameField.GetValue(sb) as string;
+                    if (!string.IsNullOrEmpty(parentName) && byName.TryGetValue(parentName, out int parentIdx) && mappedLive[parentIdx] != null)
+                    {
+                        mappedLive[i] = mappedLive[parentIdx].Find(sb.name);
+                    }
+                }
+                byName[sb.name] = i;
+            }
+
+            // Skip rebuild if no skeleton bone changed meaningfully relative to the existing avatar description.
+            bool anyChanged = false;
+            var skeletonCopy = (SkeletonBone[])desc.skeleton.Clone();
+            for (int i = 1; i < skeletonCopy.Length; i++)
+            {
+                Transform live = mappedLive[i];
+                if (live == null) continue;
+                SkeletonBone sb = skeletonCopy[i];
+                if ((sb.position - live.localPosition).sqrMagnitude > 1e-10f
+                    || (sb.scale - live.localScale).sqrMagnitude > 1e-8f)
+                {
+                    sb.position = live.localPosition;
+                    sb.rotation = live.localRotation;
+                    sb.scale = live.localScale;
+                    skeletonCopy[i] = sb;
+                    anyChanged = true;
+                }
+            }
+            if (!anyChanged) return;
+
+            var poseBackup = new List<(Transform tf, Vector3 pos, Quaternion rot, Vector3 scale)>(skeletonCopy.Length);
+            GameObject proxyRoot = null;
+            try
+            {
+                var proxyByLive = new Dictionary<Transform, Transform>(skeletonCopy.Length);
+                var validNames = new HashSet<string>(StringComparer.Ordinal);
+                proxyRoot = new GameObject(avatarRoot.name);
+                proxyRoot.transform.localPosition = Vector3.zero;
+                proxyRoot.transform.localRotation = Quaternion.identity;
+                proxyRoot.transform.localScale = Vector3.one;
+                proxyByLive[avatarRoot.transform] = proxyRoot.transform;
+
+                for (int i = 1; i < skeletonCopy.Length; i++)
+                {
+                    Transform live = mappedLive[i];
+                    if (live == null || live.parent == null) continue;
+                    if (!proxyByLive.TryGetValue(live.parent, out Transform proxyParent)) continue;
+                    var go = new GameObject(live.name);
+                    Transform pt = go.transform;
+                    pt.SetParent(proxyParent, false);
+                    pt.localPosition = live.localPosition;
+                    pt.localRotation = live.localRotation;
+                    pt.localScale = live.localScale;
+                    proxyByLive[live] = pt;
+                    validNames.Add(live.name);
+                    poseBackup.Add((live, live.localPosition, live.localRotation, live.localScale));
+                }
+
+                // Keep only valid human bone entries while preserving all muscle limits & twist/stretch settings.
+                var keptHuman = new List<HumanBone>(desc.human.Length);
+                for (int i = 0; i < desc.human.Length; i++)
+                {
+                    if (validNames.Contains(desc.human[i].boneName))
+                        keptHuman.Add(desc.human[i]);
+                }
+                desc.human = keptHuman.ToArray();
+                desc.skeleton = skeletonCopy;
+
+                Avatar rebuilt = AvatarBuilder.BuildHumanAvatar(proxyRoot, desc);
+                if (rebuilt == null || !rebuilt.isValid)
+                {
+                    if (rebuilt != null) UnityEngine.Object.DestroyImmediate(rebuilt);
+                    Debug.LogWarning("[lilMCR Body Studio] Failed to rebuild Humanoid Avatar skeleton; keeping original avatar.");
+                    return;
+                }
+
+                rebuilt.name = srcAvatar.name + "_BodyStudio";
+                ctx.AssetSaver.SaveAsset(rebuilt);
+                anim.avatar = rebuilt;
+
+                // Restore live deformed bone transforms in case assigning anim.avatar rebinds rest pose in edit mode.
+                for (int i = 0; i < poseBackup.Count; i++)
+                {
+                    var snap = poseBackup[i];
+                    if (snap.tf == null) continue;
+                    snap.tf.localPosition = snap.pos;
+                    snap.tf.localRotation = snap.rot;
+                    snap.tf.localScale = snap.scale;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[lilMCR Body Studio] RebuildHumanoidAvatarSkeleton failed: " + ex.Message);
+            }
+            finally
+            {
+                if (proxyRoot != null) UnityEngine.Object.DestroyImmediate(proxyRoot);
+            }
+        }
+
+        private static Vector3 ReadMAScale(Component scaleAdj)
         {
             object val = BodyStudioMenuIntegrator.GetMember(scaleAdj, "Scale")
                 ?? BodyStudioMenuIntegrator.GetMember(scaleAdj, "m_Scale");

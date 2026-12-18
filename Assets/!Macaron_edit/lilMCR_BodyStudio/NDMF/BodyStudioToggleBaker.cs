@@ -314,6 +314,21 @@ namespace lilMCR.BodyStudio
                     SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", finalS);
                 }
 
+                bool hasNonHipsHumanoidPosCurve = false;
+                Animator toggleAnim = map?.Animator ?? avatarRoot.GetComponent<Animator>();
+                bool hasTranslationDoF = toggleAnim != null && toggleAnim.isHuman && toggleAnim.avatar != null
+                    && toggleAnim.avatar.humanDescription.hasTranslationDoF;
+                var humanoidNonHips = new HashSet<Transform>();
+                if (toggleAnim != null && toggleAnim.isHuman && !hasTranslationDoF)
+                {
+                    foreach (HumanBodyBones hb in Enum.GetValues(typeof(HumanBodyBones)))
+                    {
+                        if (hb == HumanBodyBones.Hips || hb == HumanBodyBones.LastBone) continue;
+                        Transform ht = toggleAnim.GetBoneTransform(hb);
+                        if (ht != null) humanoidNonHips.Add(ht);
+                    }
+                }
+
                 foreach (Transform b in animatedPosition)
                 {
                     Vector3 baseP = baseLocalPos[b];
@@ -321,6 +336,13 @@ namespace lilMCR.BodyStudio
                     Vector3 finalP = baseP + deltaP;
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
                     SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalPosition", finalP);
+                    if (s == 0 && !hasTranslationDoF && humanoidNonHips.Contains(b))
+                        hasNonHipsHumanoidPosCurve = true;
+                }
+
+                if (hasNonHipsHumanoidPosCurve)
+                {
+                    Debug.LogWarning("[lilMCR Body Studio] Toggle mode animates m_LocalPosition on non-Hips Humanoid bone(s) without hasTranslationDoF. VRChat Humanoid IK/retargeting may override leg/arm bone lengths when toggling at runtime; static (non-toggle) mode rebuilds the Humanoid Avatar skeleton cleanly.", studio);
                 }
 
                 ctx.AssetSaver.SaveAsset(clip);

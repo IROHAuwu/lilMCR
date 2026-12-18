@@ -1071,6 +1071,10 @@ namespace lilMCR.BodyStudio
                     }
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("胸部大小"), workingDraft.main.breastSize, 0.4f, 2.2f, 1f,
                         v => MutateDraft("Breast Size", d => d.main.breastSize = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("胸部左右大小（寬度）"), workingDraft.main.breastWidthScale, 0.4f, 2.2f, 1f,
+                        v => MutateDraft("Breast Width Scale", d => d.main.breastWidthScale = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("胸部上下大小（高度）"), workingDraft.main.breastHeightScale, 0.4f, 2.2f, 1f,
+                        v => MutateDraft("Breast Height Scale", d => d.main.breastHeightScale = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("胸部前凸度"), workingDraft.main.breastProjection, 0.4f, 2.2f, 1f,
                         v => MutateDraft("Breast Projection", d => d.main.breastProjection = v));
                     DrawSymmetricCmSlider(BodyStudioLocalization.T("胸部高度 (cm)"), workingDraft.main.breastHeight, -8f, 8f, 0f,

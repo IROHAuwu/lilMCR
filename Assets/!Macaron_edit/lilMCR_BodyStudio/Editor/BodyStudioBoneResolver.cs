@@ -727,8 +727,12 @@ namespace lilMCR.BodyStudio
             {
                 Transform bRoot = breastChain[0];
                 float bSize = m.breastSize.Get(isLeft);
+                float bWidth = m.breastWidthScale.Get(isLeft);
+                float bHeight = m.breastHeightScale.Get(isLeft);
                 float bProj = m.breastProjection.Get(isLeft);
-                Vector3 avatarBreastScale = new Vector3(bSize, bSize, bSize * bProj);
+                if (bWidth <= 0f) bWidth = 1f;
+                if (bHeight <= 0f) bHeight = 1f;
+                Vector3 avatarBreastScale = new Vector3(bSize * bWidth, bSize * bHeight, bSize * bProj);
                 Vector3 localBreastScale = MapAvatarVectorToBoneLocalScale(rootTf, bRoot, avatarBreastScale);
 
                 Vector3 bWorldOffset = rootTf.up * m.breastHeight.Get(isLeft)
@@ -2402,8 +2406,10 @@ namespace lilMCR.BodyStudio
             Transform mcrContainer = liltoon_MCR.MacaronContainer.FindRoot(avatarRoot);
             SkinnedMeshRenderer[] allSmrs = avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
 
-            // Step A: Measure chin and bald skull top from Head-weighted Body/Face vertices
+            // Step A: Measure bald skull top from strongly Head-weighted vertices, and chin from front-face
+            // vertices including the Head+Neck blend zone so blended jaw/chin vertices are never dropped.
             var skullYs = new List<float>(512);
+            var chinYs = new List<float>(256);
             float centerlineHalfX = 0.09f * rootScaleY;
             for (int s = 0; s < allSmrs.Length; s++)
             {
@@ -2419,11 +2425,15 @@ namespace lilMCR.BodyStudio
                 Transform[] bones = smr.bones;
                 int headIdx = bones != null ? Array.IndexOf(bones, head) : -1;
                 if (headIdx < 0) continue;
+                int neckIdx = (bones != null && map.Neck != null) ? Array.IndexOf(bones, map.Neck) : -1;
 
                 Matrix4x4[] bindposes = mesh.bindposes;
                 if (bindposes == null || headIdx >= bindposes.Length) continue;
 
-                Matrix4x4 skinMat = head.localToWorldMatrix * bindposes[headIdx];
+                Matrix4x4 headSkinMat = head.localToWorldMatrix * bindposes[headIdx];
+                Matrix4x4 neckSkinMat = (neckIdx >= 0 && neckIdx < bindposes.Length)
+                    ? map.Neck.localToWorldMatrix * bindposes[neckIdx]
+                    : Matrix4x4.zero;
                 Vector3[] verts = mesh.vertices;
                 var bpv = mesh.GetBonesPerVertex();
                 var weights = mesh.GetAllBoneWeights();
@@ -2432,16 +2442,34 @@ namespace lilMCR.BodyStudio
                 {
                     int cnt = bpv[v];
                     float hw = 0f;
+                    float nw = 0f;
                     for (int k = 0; k < cnt; k++)
                     {
                         BoneWeight1 bw = weights[offset + k];
                         if (bw.boneIndex == headIdx) hw += bw.weight;
+                        else if (neckIdx >= 0 && bw.boneIndex == neckIdx) nw += bw.weight;
                     }
                     if (hw > 0.65f)
                     {
-                        Vector3 wp = skinMat.MultiplyPoint3x4(verts[v]);
+                        Vector3 wp = headSkinMat.MultiplyPoint3x4(verts[v]);
                         if (Mathf.Abs(Vector3.Dot(wp - headPos, right)) <= centerlineHalfX)
+                        {
                             skullYs.Add(wp.y);
+                            if (Vector3.Dot(wp - headPos, fwd) >= -0.02f * headScaleY)
+                                chinYs.Add(wp.y);
+                        }
+                    }
+                    else if (hw > 0.25f && (hw + nw) > 0.70f && neckIdx >= 0 && neckIdx < bindposes.Length)
+                    {
+                        float sumW = hw + nw;
+                        Vector3 wp = (headSkinMat.MultiplyPoint3x4(verts[v]) * hw + neckSkinMat.MultiplyPoint3x4(verts[v]) * nw) / sumW;
+                        if (Mathf.Abs(Vector3.Dot(wp - headPos, right)) <= centerlineHalfX
+                            && Vector3.Dot(wp - headPos, fwd) >= 0f
+                            && wp.y >= neckPos.y - 0.025f * headScaleY
+                            && wp.y <= headPos.y + 0.03f * headScaleY)
+                        {
+                            chinYs.Add(wp.y);
+                        }
                     }
                     offset += cnt;
                 }
@@ -2486,7 +2514,16 @@ namespace lilMCR.BodyStudio
             if (skullYs.Count >= 20)
             {
                 skullYs.Sort();
-                float rawChin = skullYs[Mathf.Clamp(Mathf.FloorToInt(skullYs.Count * 0.005f), 0, skullYs.Count - 1)];
+                float rawChin;
+                if (chinYs.Count >= 10)
+                {
+                    chinYs.Sort();
+                    rawChin = chinYs[Mathf.Clamp(Mathf.FloorToInt(chinYs.Count * 0.005f), 0, chinYs.Count - 1)];
+                }
+                else
+                {
+                    rawChin = skullYs[Mathf.Clamp(Mathf.FloorToInt(skullYs.Count * 0.005f), 0, skullYs.Count - 1)];
+                }
                 chinY = Mathf.Clamp(rawChin, neckPos.y - 0.03f * headScaleY, headPos.y + 0.03f * headScaleY);
                 skullTopY = skullYs[Mathf.Clamp(Mathf.FloorToInt(skullYs.Count * 0.995f), 0, skullYs.Count - 1)];
             }
