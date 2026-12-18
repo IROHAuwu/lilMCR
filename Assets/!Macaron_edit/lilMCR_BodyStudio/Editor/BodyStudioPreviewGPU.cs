@@ -461,7 +461,7 @@ namespace lilMCR.BodyStudio
                 ? unchecked((int)(settings.creaseMinDeg * 100f) * 397 ^ (int)(settings.creaseMaxDeg * 100f))
                 : 0;
 
-            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)(clothSig ^ bodySig);
+            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)unchecked(clothSig * 397 ^ bodySig);
             if (_restCache.TryGetValue(cacheKey, out RestMeshCacheEntry cached)
                 && cached.ClothVertCount == sourceMesh.vertexCount
                 && cached.ClothGraphHash == graphSig)

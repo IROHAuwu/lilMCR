@@ -175,9 +175,13 @@ namespace lilMCR.BodyStudio
             if (t != null)
             {
                 MacaronBodyStudio comp = t.GetComponent<MacaronBodyStudio>();
-                if (comp != null && (comp.enabled && comp.gameObject.activeInHierarchy)) return comp;
+                if (comp != null && comp.enabled && comp.gameObject.activeInHierarchy) return comp;
             }
-            return avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
+            foreach (MacaronBodyStudio comp in avatarRoot.GetComponentsInChildren<MacaronBodyStudio>(true))
+            {
+                if (comp != null && comp.enabled && comp.gameObject.activeInHierarchy) return comp;
+            }
+            return null;
         }
 
         public Task<IRenderFilterNode> Instantiate(

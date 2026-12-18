@@ -470,9 +470,15 @@ namespace lilMCR.BodyStudio
                 normalized += "\n";
 
             string tmpPath = filePath + ".tmp";
-            File.WriteAllText(tmpPath, normalized, Utf8NoBom);
-            File.Copy(tmpPath, filePath, true);
-            File.Delete(tmpPath);
+            try
+            {
+                File.WriteAllText(tmpPath, normalized, Utf8NoBom);
+                File.Copy(tmpPath, filePath, true);
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
         }
 
         private static void ImportAssetIfInsideProject(string fullPath)

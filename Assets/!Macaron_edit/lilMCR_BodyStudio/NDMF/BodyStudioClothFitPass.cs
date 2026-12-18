@@ -103,7 +103,8 @@ namespace lilMCR.BodyStudio
             }
             else if (studio.toggle.presets != null)
             {
-                for (int p = 0; p < studio.toggle.presets.Count; p++)
+                int presetCount = Mathf.Min(BodyToggleSettings.MaxPresets, studio.toggle.presets.Count);
+                for (int p = 0; p < presetCount; p++)
                 {
                     BodyTogglePresetEntry preset = studio.toggle.presets[p];
                     if (preset == null) continue;
