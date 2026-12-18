@@ -53,8 +53,8 @@ namespace lilMCR.BodyStudio
             studio.toggle.Clamp();
             BodyToggleSettings toggle = studio.toggle;
 
-            Transform rootT = MacaronContainer.EnsureRoot(avatarRoot);
-            if (rootT != null && studio.transform.parent == avatarRoot.transform && MacaronContainer.CanRestructure(studio.gameObject))
+            Transform rootT = MacaronContainer.EnsureRoot(avatarRoot, recordUndo);
+            if (rootT != null && studio.transform.parent == avatarRoot.transform && (!recordUndo || MacaronContainer.CanRestructure(studio.gameObject)))
             {
                 if (recordUndo) Undo.SetTransformParent(studio.transform, rootT, false, "Body Studio Toggle Setup");
                 else studio.transform.SetParent(rootT, false);
@@ -96,12 +96,12 @@ namespace lilMCR.BodyStudio
             {
                 if (recordUndo) Undo.RecordObject(maParams, "Body Studio Parameters");
                 SetMember(maParams, "parameters", paramList, true);
-                MarkDirty(maParams);
+                if (recordUndo) MarkDirty(maParams);
             }
 
             // Menu installer + root menu item
             Component installer = GetOrAddComponent(go, tInstaller, recordUndo);
-            MarkDirty(installer);
+            if (recordUndo) MarkDirty(installer);
 
             Component rootItem = GetOrAddComponent(go, tItem, recordUndo);
             if (rootItem != null)
@@ -151,10 +151,10 @@ namespace lilMCR.BodyStudio
                         SetMember(childItem, "automaticValue", false, false);
                         SetMember(childItem, "isSaved", toggle.saved, false);
                         SetMember(childItem, "isDefault", i == toggle.defaultPresetIndex, false);
-                        MarkDirty(childItem);
+                        if (recordUndo) MarkDirty(childItem);
                     }
                 }
-                MarkDirty(rootItem);
+                if (recordUndo) MarkDirty(rootItem);
             }
 
             if (recordUndo)

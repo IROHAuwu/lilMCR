@@ -201,17 +201,32 @@ namespace Chromaloom
         }
         internal static Texture2D Merge(Material m,Channel[] cs){
             Validate(m,cs);
-            bool custom=m.HasProperty(cs[1].hsvg);
-            var shader=Shader.Find(custom?"Hidden/Macaron/LayerToneBaker":"Hidden/ltsother_baker");
-            if(!shader||!shader.isSupported||ShaderUtil.ShaderHasError(shader))throw new Exception(L("主色烘焙器未就緒","メインカラーのベイク用シェーダーが見つかりません。"));
+            bool Ready(Shader s)=>s&&s.isSupported&&!ShaderUtil.ShaderHasError(s);
+            bool hasCustom=false,needsCustomTone=false;
+            for(int i=1;i<cs.Length;i++){
+                if(!m.HasProperty(cs[i].hsvg))continue;
+                hasCustom=true;
+                if(cs[i].enabled&&cs[i].input&&!cs[i].MaterialTone.Equals(Channel.Neutral))needsCustomTone=true;
+            }
+            Shader shader=null;
+            bool useCustom=false;
+            if(hasCustom){
+                var customShader=Shader.Find("Hidden/Macaron/LayerToneBaker");
+                if(Ready(customShader)){shader=customShader;useCustom=true;}
+                else if(needsCustomTone)throw new Exception(L("主色烘焙器未就緒","メインカラーのベイク用シェーダーが見つかりません。"));
+            }
+            if(!shader){
+                shader=Shader.Find("Hidden/ltsother_baker");
+                if(!Ready(shader))throw new Exception(L("主色烘焙器未就緒","メインカラーのベイク用シェーダーが見つかりません。"));
+            }
             var bake=new Material(shader);
             try{
                 bake.CopyPropertiesFromMaterial(m);
                 bake.shaderKeywords=Array.Empty<string>();
                 foreach(var c in cs)c.Set(bake);
-                if(custom){
-                    bake.SetVector("_MCR_BakeMain2ndHSVG",cs[1].MaterialTone);
-                    bake.SetVector("_MCR_BakeMain3rdHSVG",cs[2].MaterialTone);
+                if(useCustom){
+                    bake.SetVector("_MCR_BakeMain2ndHSVG",cs.Length>1&&cs[1].enabled&&m.HasProperty(cs[1].hsvg)?cs[1].MaterialTone:Channel.Neutral);
+                    bake.SetVector("_MCR_BakeMain3rdHSVG",cs.Length>2&&cs[2].enabled&&m.HasProperty(cs[2].hsvg)?cs[2].MaterialTone:Channel.Neutral);
                 }
                 return Read(cs[0].Output,bake);
             }finally{DestroyImmediate(bake);}
@@ -222,7 +237,7 @@ namespace Chromaloom
             var imp=AssetImporter.GetAtPath(path) as TextureImporter;
             if(!imp)throw new IOException(L("PNG 匯入失敗","PNGをインポートできませんでした。"));
             var srcImp=AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(src)) as TextureImporter;
-            imp.sRGBTexture=true;imp.mipmapEnabled=src.mipmapCount>1;
+            imp.sRGBTexture=true;imp.mipmapEnabled=src.mipmapCount>1;imp.streamingMipmaps=imp.mipmapEnabled;
             imp.textureCompression=srcImp?srcImp.textureCompression:TextureImporterCompression.CompressedHQ;
             imp.maxTextureSize=Mathf.Clamp(Mathf.NextPowerOfTwo(Math.Max(src.width,src.height)),32,16384);
             imp.filterMode=src.filterMode;imp.wrapMode=src.wrapMode;
@@ -266,6 +281,10 @@ namespace Chromaloom
                         c.Set(copy);
                         if(c.input)copy.SetTexture(c.tex,Export(Read(c.Output),dir+"/Main"+(c.number+1)+".png",c.input));
                     }
+                }
+                if(liltoon_MCR.MacaronCore.IsMacaronMaterial(copy)){
+                    liltoon_MCR.MacaronCore.SyncShaderKeywords(copy);
+                    liltoon_MCR.MacaronCore.SyncCapturePass(copy);
                 }
                 var savedInputs=g.channels.Select(c=>c.input).ToArray();
                 try{

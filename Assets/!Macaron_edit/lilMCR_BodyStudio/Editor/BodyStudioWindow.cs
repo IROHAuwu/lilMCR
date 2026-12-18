@@ -33,7 +33,7 @@ namespace lilMCR.BodyStudio
         [SerializeField] private BodyStudioDraft baselineDraft;
         [SerializeField] private bool draftInitialized;
 
-        private readonly BodyStudioSilhouetteView previewView = new BodyStudioSilhouetteView();
+        private BodyStudioSilhouetteView previewView;
         private readonly BodyStudioPresetView presetView = new BodyStudioPresetView();
         private readonly Dictionary<BodyStudioRegionId, bool> regionExpanded = new Dictionary<BodyStudioRegionId, bool>();
         private readonly Dictionary<BodyStudioRegionId, Rect> regionHeaderRects = new Dictionary<BodyStudioRegionId, Rect>();
@@ -101,7 +101,7 @@ namespace lilMCR.BodyStudio
 
         private void Update()
         {
-            if (previewView.ProcessPendingRender())
+            if (previewView != null && previewView.ProcessPendingRender())
             {
                 Repaint();
             }
@@ -111,6 +111,7 @@ namespace lilMCR.BodyStudio
         {
             wantsMouseMove = true;
             titleContent = new GUIContent("lilMCR · Body Studio");
+            if (previewView == null) previewView = new BodyStudioSilhouetteView();
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             if (baselineDraft == null) baselineDraft = BodyStudioDraft.Default();
 
@@ -138,7 +139,11 @@ namespace lilMCR.BodyStudio
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
-            previewView.Dispose();
+            if (previewView != null)
+            {
+                previewView.Dispose();
+                previewView = null;
+            }
         }
 
         private void OnDestroy()
@@ -146,13 +151,17 @@ namespace lilMCR.BodyStudio
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
-            previewView.Dispose();
+            if (previewView != null)
+            {
+                previewView.Dispose();
+                previewView = null;
+            }
         }
 
         public override void SaveChanges()
         {
-            ApplyDraft();
-            base.SaveChanges();
+            if (ApplyDraft())
+                base.SaveChanges();
         }
 
         public override void DiscardChanges()
@@ -177,7 +186,7 @@ namespace lilMCR.BodyStudio
             workingDraft.Clamp();
             cachesDirty = true;
             BodyStudioBoneResolver.InvalidateCache(avatar);
-            previewView.InvalidateRender();
+            previewView?.InvalidateRender();
             PushDraftToPreviewState();
             SyncUnsavedState();
             Repaint();
@@ -198,7 +207,7 @@ namespace lilMCR.BodyStudio
             lastStudioInstanceId = stId;
             cachesDirty = true;
             BodyStudioBoneResolver.InvalidateCache(avatar);
-            previewView.MarkDraftDirty();
+            previewView?.MarkDraftDirty();
             Repaint();
         }
 
@@ -246,7 +255,10 @@ namespace lilMCR.BodyStudio
                     BodyStudioLocalization.T("放棄並切換"));
 
                 if (choice == 1) return;
-                if (choice == 0) ApplyDraft();
+                if (choice == 0)
+                {
+                    if (!ApplyDraft()) return;
+                }
                 else RevertDraftToBaseline();
             }
 
@@ -255,7 +267,7 @@ namespace lilMCR.BodyStudio
             cachesDirty = true;
             draftInitialized = false;
             BodyStudioBoneResolver.InvalidateCache(avatar);
-            previewView.InvalidateRender();
+            previewView?.InvalidateRender();
             RefreshCachesNow();
             LoadDraftFromScene();
             UpdatePreviewBinding();
@@ -288,7 +300,7 @@ namespace lilMCR.BodyStudio
         private void RevertDraftToBaseline()
         {
             workingDraft = (baselineDraft ?? BodyStudioDraft.Default()).Clone();
-            previewView.MarkDraftDirty();
+            previewView?.MarkDraftDirty();
             if (IsSceneObject(avatar))
             {
                 PushDraftToPreviewState();
@@ -492,7 +504,7 @@ namespace lilMCR.BodyStudio
             DrawBottomActionBar();
 
             // Repaint smoothly while hovering 2D avatar preview
-            if (Event.current.type == EventType.MouseMove && previewView.HoveredRegion != BodyStudioRegionId.None)
+            if (Event.current.type == EventType.MouseMove && previewView != null && previewView.HoveredRegion != BodyStudioRegionId.None)
             {
                 Repaint();
             }
@@ -579,6 +591,13 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                EditorGUILayout.HelpBox(
+                    "Play Mode is active. Exit Play Mode before applying Body Studio changes to the scene.",
+                    MessageType.Warning);
+            }
+
             if (!string.IsNullOrEmpty(statusBanner))
             {
                 EditorGUILayout.HelpBox(statusBanner, statusBannerType);
@@ -625,6 +644,7 @@ namespace lilMCR.BodyStudio
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(leftWidth), GUILayout.ExpandHeight(true)))
                 {
                     bool hasHumanoid = cachedBoneMap != null && cachedBoneMap.IsHumanoid;
+                    if (previewView == null) previewView = new BodyStudioSilhouetteView();
                     previewView.Draw(
                         avatar,
                         cachedBoneMap,
@@ -674,6 +694,7 @@ namespace lilMCR.BodyStudio
             bool hasHumanoid = cachedBoneMap != null && cachedBoneMap.IsHumanoid;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
+                if (previewView == null) previewView = new BodyStudioSilhouetteView();
                 previewView.Draw(
                     avatar,
                     cachedBoneMap,
@@ -1776,7 +1797,7 @@ namespace lilMCR.BodyStudio
                     HandleCancelCloseButton();
                 }
 
-                bool canApply = dirty || !hasComp;
+                bool canApply = (dirty || !hasComp) && !EditorApplication.isPlayingOrWillChangePlaymode;
                 using (new EditorGUI.DisabledScope(!canApply))
                 {
                     Color prevBg = GUI.backgroundColor;
@@ -1807,8 +1828,8 @@ namespace lilMCR.BodyStudio
 
             if (choice == 0)
             {
-                ApplyDraft();
-                Close();
+                if (ApplyDraft())
+                    Close();
             }
             else if (choice == 2)
             {
@@ -1817,8 +1838,16 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void ShowPlayModeBlockedBanner()
+        {
+            statusBanner = "Cannot apply Body Studio changes while in Play Mode. Exit Play Mode first.";
+            statusBannerType = MessageType.Warning;
+            Repaint();
+        }
+
         private MacaronBodyStudio EnsureStudioComponent()
         {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return null;
             if (!IsSceneObject(avatar)) return null;
             MacaronBodyStudio existing = FindStudioOnAvatar(avatar);
             if (existing != null) return existing;
@@ -1836,9 +1865,14 @@ namespace lilMCR.BodyStudio
             return comp;
         }
 
-        private void ApplyDraft()
+        private bool ApplyDraft()
         {
-            if (!IsSceneObject(avatar) || workingDraft == null) return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                ShowPlayModeBlockedBanner();
+                return false;
+            }
+            if (!IsSceneObject(avatar) || workingDraft == null) return false;
 
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
@@ -1846,7 +1880,7 @@ namespace lilMCR.BodyStudio
 
             bool prevHadStudio = FindStudioOnAvatar(avatar) != null;
             MacaronBodyStudio targetStudio = EnsureStudioComponent();
-            if (targetStudio == null) return;
+            if (targetStudio == null) return false;
 
             Undo.RecordObject(targetStudio, "Apply lilMCR Body Studio");
             workingDraft.CopyTo(targetStudio);
@@ -1876,6 +1910,7 @@ namespace lilMCR.BodyStudio
                 : BodyStudioLocalization.F("已於 {0}/lilMCR/ 建立並套用 lilMCR_BodyStudio。", avatar.name);
             statusBannerType = MessageType.Info;
             Repaint();
+            return true;
         }
 
         private void MutateDraft(string undoLabel, Action<BodyStudioDraft> edit)
@@ -1886,7 +1921,7 @@ namespace lilMCR.BodyStudio
             edit(workingDraft);
             workingDraft.Clamp();
 
-            previewView.MarkDraftDirty();
+            previewView?.MarkDraftDirty();
             PushDraftToPreviewState();
             RecomputeMetricsNow();
             SyncUnsavedState();

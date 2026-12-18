@@ -99,6 +99,7 @@ namespace Macaron.Hair
         public const string MaskShaderName = "Hidden/Macaron/HairMask";
         public const string ShadowShaderName = "Hidden/Macaron/HairFakeShadow";
         public const string DepthShaderName = "Hidden/Macaron/HairDepth";
+        const string EyeCapDepthShaderName = "Hidden/Macaron/EyeAOCapDepth";
         const int ForwardChannel = 7;
 
 
@@ -110,6 +111,43 @@ namespace Macaron.Hair
         public static bool IsFakeShadowMaterial(Material m)
         {
             return m != null && m.shader != null && m.shader.name.IndexOf("FakeShadow", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// True when the material has no enabled forward pass that renders into the main camera buffer
+        /// (e.g. EyeAOCapDepth, which only has a ShadowCaster pass for the camera depth texture).
+        /// </summary>
+        internal static bool IsNonForwardDepthOnly(Material m)
+        {
+            if (m == null || m.shader == null) return false;
+            var shader = m.shader;
+            if (shader.name == EyeCapDepthShaderName) return true;
+#if UNITY_2021_2_OR_NEWER
+            int passCount = shader.passCount;
+            if (passCount <= 0) return false;
+            var lightModeTag = new ShaderTagId("LightMode");
+            for (int i = 0; i < passCount; i++)
+            {
+                var tag = shader.FindPassTagValue(i, lightModeTag);
+                // In Built-in RP Forward rendering, passes without a LightMode tag render in the main pass.
+                if (tag == ShaderTagId.none) return false;
+                string mode = tag.name;
+                if (string.IsNullOrEmpty(mode)) return false;
+                if ((mode.Equals("ForwardBase", StringComparison.OrdinalIgnoreCase)
+                     || mode.Equals("ForwardAdd", StringComparison.OrdinalIgnoreCase)
+                     || mode.Equals("Always", StringComparison.OrdinalIgnoreCase)
+                     || mode.Equals("Vertex", StringComparison.OrdinalIgnoreCase)
+                     || mode.Equals("VertexLM", StringComparison.OrdinalIgnoreCase)
+                     || mode.Equals("VertexLMRGBM", StringComparison.OrdinalIgnoreCase))
+                    && m.GetShaderPassEnabled(mode))
+                {
+                    return false;
+                }
+            }
+            return true;
+#else
+            return m.FindPass("MACARON_EYE_AO_CAP") >= 0;
+#endif
         }
 
         public static Mesh GetMesh(Renderer r)
@@ -196,8 +234,8 @@ namespace Macaron.Hair
             if (!see && !shadow) return;
 
             int qFace = 0;
-            foreach (int i in receivers) qFace = Math.Max(qFace, faceMats[i].renderQueue);
-            if (see) foreach (var sel in selection) if (faceMats[sel.subMesh] != null) qFace = Math.Max(qFace, faceMats[sel.subMesh].renderQueue);
+            foreach (int i in receivers) if (!IsNonForwardDepthOnly(faceMats[i])) qFace = Math.Max(qFace, faceMats[i].renderQueue);
+            if (see) foreach (var sel in selection) if (faceMats[sel.subMesh] != null && !IsNonForwardDepthOnly(faceMats[sel.subMesh])) qFace = Math.Max(qFace, faceMats[sel.subMesh].renderQueue);
             if (qFace <= 0) qFace = 2000;
             int qMask = qFace + 1;
             // The sheer mask has to draw between the face and the hair.
@@ -305,7 +343,12 @@ namespace Macaron.Hair
             if (see)
             {
                 // After the face's own overlays too (eye highlights etc.): the hair depth written below would hide them.
-                int qFaceLast = face.materials.Where(m => m != null && m.shader != null && m.shader.name != MaskShaderName).Select(m => m.renderQueue).DefaultIfEmpty(0).Max();
+                // Exclude non-forward depth-only materials (e.g. EyeAOCapDepth at queue 2499) that never draw into the main buffer.
+                int qFaceLast = face.materials
+                    .Where(m => m != null && m.shader != null && m.shader.name != MaskShaderName && !IsNonForwardDepthOnly(m))
+                    .Select(m => m.renderQueue)
+                    .DefaultIfEmpty(0)
+                    .Max();
                 int qDepth = Math.Max(Math.Max(qAfterHair, qShadow + 1), qFaceLast + 1);
                 int qT = qDepth + 1;
                 var depthShader = ShaderOrFail(DepthShaderName);

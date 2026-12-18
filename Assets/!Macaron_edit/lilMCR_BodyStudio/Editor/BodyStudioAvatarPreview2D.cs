@@ -933,7 +933,13 @@ namespace lilMCR.BodyStudio
         private static void EnsureRenderTexture(ref RenderTexture rt, int width, int height)
         {
             if (rt != null && rt.width == width && rt.height == height) return;
-            if (rt != null) rt.Release();
+            if (rt != null)
+            {
+                if (RenderTexture.active == rt) RenderTexture.active = null;
+                rt.Release();
+                Object.DestroyImmediate(rt);
+                rt = null;
+            }
 
             RenderTextureReadWrite rw = QualitySettings.activeColorSpace == ColorSpace.Linear
                 ? RenderTextureReadWrite.sRGB
@@ -959,12 +965,14 @@ namespace lilMCR.BodyStudio
 
             if (_frontRT != null)
             {
+                if (RenderTexture.active == _frontRT) RenderTexture.active = null;
                 _frontRT.Release();
                 Object.DestroyImmediate(_frontRT);
                 _frontRT = null;
             }
             if (_sideRT != null)
             {
+                if (RenderTexture.active == _sideRT) RenderTexture.active = null;
                 _sideRT.Release();
                 Object.DestroyImmediate(_sideRT);
                 _sideRT = null;

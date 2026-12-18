@@ -650,11 +650,12 @@ namespace liltoon_MCR.Indent
             const int maxPerReceiver = ContactReceiver.SHADER_MAX_UPDATED_RENDERERS; // 4
             Transform rootTransform = ctx.AvatarRootTransform;
             Transform holderTf = holderGo.transform;
-            Vector3 holderLossy = holderTf.lossyScale;
-            float maxHolderScale = Mathf.Max(
-                Mathf.Abs(holderLossy.x),
-                Mathf.Max(Mathf.Abs(holderLossy.y), Mathf.Abs(holderLossy.z)));
-            if (maxHolderScale < 1e-4f) maxHolderScale = 1f;
+            Transform spaceTf = rootTransform != null ? rootTransform : holderTf;
+            Vector3 spaceLossy = spaceTf.lossyScale;
+            float maxScale = Mathf.Max(
+                Mathf.Abs(spaceLossy.x),
+                Mathf.Max(Mathf.Abs(spaceLossy.y), Mathf.Abs(spaceLossy.z)));
+            if (maxScale < 1e-4f) maxScale = 1f;
 
             List<string> collisionTags = comp.BuildCollisionTags();
 
@@ -680,7 +681,7 @@ namespace liltoon_MCR.Indent
                     }
                 }
 
-                Vector3 worldCenter = hasBounds ? bounds.center : rootTransform.position + Vector3.up;
+                Vector3 worldCenter = hasBounds ? bounds.center : spaceTf.position + Vector3.up;
                 float worldRadius = hasBounds ? bounds.extents.magnitude + 0.15f : 1.0f;
 
                 var rx = holderGo.AddComponent<VRCContactReceiver>();
@@ -694,8 +695,8 @@ namespace liltoon_MCR.Indent
                 rx.localOnly = comp.localOnly;
                 rx.rootTransform = rootTransform;
                 rx.shapeType = ContactBase.ShapeType.Sphere;
-                rx.position = holderTf.InverseTransformPoint(worldCenter);
-                rx.radius = Mathf.Clamp(worldRadius / maxHolderScale, 0.5f, 3.0f);
+                rx.position = spaceTf.InverseTransformPoint(worldCenter);
+                rx.radius = Mathf.Clamp(worldRadius / maxScale, 0.5f, 3.0f);
                 rx.collisionTags = new List<string>(collisionTags);
                 rx.shaderTargetRenderers = chunk;
             }

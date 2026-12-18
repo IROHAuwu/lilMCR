@@ -265,17 +265,17 @@ Shader "Hidden/Macaron/LayerToneBaker"
                     if(_PackingChannel2 >= 4) {
                         col.g = dot(p2.rgb, 1.0/3.0);
                     } else {
-                        col.g = p1[_PackingChannel2];
+                        col.g = p2[_PackingChannel2];
                     }
                     if(_PackingChannel3 >= 4) {
                         col.b = dot(p3.rgb, 1.0/3.0);
                     } else {
-                        col.b = p1[_PackingChannel3];
+                        col.b = p3[_PackingChannel3];
                     }
                     if(_PackingChannel4 >= 4) {
                         col.a = dot(p4.rgb, 1.0/3.0);
                     } else {
-                        col.a = p1[_PackingChannel4];
+                        col.a = p4[_PackingChannel4];
                     }
                 #elif defined(_LUT3D_TO_2D)
                     float4 col;

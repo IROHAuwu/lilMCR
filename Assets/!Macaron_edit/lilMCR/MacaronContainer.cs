@@ -75,20 +75,27 @@ namespace liltoon_MCR
         /// Finds or creates &lt;AvatarRoot&gt;/lilMCR and enforces an active Identity Transform (pos 0, rot identity, scale 1)
         /// so children such as World Shadow (VRCRotationConstraint + inverse scale) and PCSS Light remain mathematically invariant.
         /// </summary>
-        public static Transform EnsureRoot(GameObject avatar)
+        public static Transform EnsureRoot(GameObject avatar, bool recordUndo = true)
         {
             if(avatar == null) return null;
             Transform root = FindRoot(avatar);
             if(root == null)
             {
                 GameObject go = new GameObject(RootName);
-                Undo.RegisterCreatedObjectUndo(go, "lilMCR Container");
-                Undo.SetTransformParent(go.transform, avatar.transform, false, "lilMCR Container");
+                if(recordUndo)
+                {
+                    Undo.RegisterCreatedObjectUndo(go, "lilMCR Container");
+                    Undo.SetTransformParent(go.transform, avatar.transform, false, "lilMCR Container");
+                }
+                else
+                {
+                    go.transform.SetParent(avatar.transform, false);
+                }
                 root = go.transform;
                 root.localPosition = Vector3.zero;
                 root.localRotation = Quaternion.identity;
                 root.localScale = Vector3.one;
-                EditorUtility.SetDirty(go);
+                if(recordUndo) EditorUtility.SetDirty(go);
                 return root;
             }
 
@@ -97,19 +104,25 @@ namespace liltoon_MCR
                 || root.localScale != Vector3.one;
             if(transformDirty)
             {
-                Undo.RecordObject(root, "lilMCR Container Transform");
+                if(recordUndo) Undo.RecordObject(root, "lilMCR Container Transform");
                 root.localPosition = Vector3.zero;
                 root.localRotation = Quaternion.identity;
                 root.localScale = Vector3.one;
-                EditorUtility.SetDirty(root);
-                if(PrefabUtility.IsPartOfPrefabInstance(root)) PrefabUtility.RecordPrefabInstancePropertyModifications(root);
+                if(recordUndo)
+                {
+                    EditorUtility.SetDirty(root);
+                    if(PrefabUtility.IsPartOfPrefabInstance(root)) PrefabUtility.RecordPrefabInstancePropertyModifications(root);
+                }
             }
             if(!root.gameObject.activeSelf)
             {
-                Undo.RecordObject(root.gameObject, "lilMCR Container Active");
+                if(recordUndo) Undo.RecordObject(root.gameObject, "lilMCR Container Active");
                 root.gameObject.SetActive(true);
-                EditorUtility.SetDirty(root.gameObject);
-                if(PrefabUtility.IsPartOfPrefabInstance(root.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(root.gameObject);
+                if(recordUndo)
+                {
+                    EditorUtility.SetDirty(root.gameObject);
+                    if(PrefabUtility.IsPartOfPrefabInstance(root.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(root.gameObject);
+                }
             }
             return root;
         }

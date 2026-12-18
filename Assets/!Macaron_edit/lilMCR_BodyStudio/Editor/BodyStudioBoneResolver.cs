@@ -1516,10 +1516,13 @@ namespace lilMCR.BodyStudio
 
             if (footBones.Count > 0)
             {
+                SkinnedMeshRenderer visemeSmr = FindVisemeSkinnedMesh(avatarRoot);
+                bool visemeIsUnifiedBody = visemeSmr != null && IsUnifiedBodyVisemeMesh(avatarRoot, visemeSmr, map);
+
                 foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     if (smr == null || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null) continue;
-                    if (ShouldSkipForReferenceMeasurement(avatarRoot, smr)) continue;
+                    if (ShouldSkipForReferenceMeasurement(smr, visemeSmr, visemeIsUnifiedBody)) continue;
 
                     Transform[] bones = smr.bones;
                     if (bones == null || bones.Length == 0) continue;
@@ -1554,20 +1557,256 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static bool ShouldSkipForReferenceMeasurement(GameObject avatarRoot, SkinnedMeshRenderer smr)
+        private static bool ShouldSkipForReferenceMeasurement(
+            SkinnedMeshRenderer smr,
+            SkinnedMeshRenderer visemeSmr,
+            bool visemeIsUnifiedBody)
         {
             if (smr.name == "lilMCR_EyeAOGuard_Lid") return true;
             foreach (Component comp in smr.GetComponents<Component>())
             {
                 if (comp != null && comp.GetType().Name == "MacaronHair") return true;
             }
+            if (visemeSmr != null && ReferenceEquals(visemeSmr, smr))
+                return !visemeIsUnifiedBody;
+            return false;
+        }
+
+        internal static SkinnedMeshRenderer FindVisemeSkinnedMesh(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return null;
+            const System.Reflection.BindingFlags bf =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
             foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
             {
                 if (comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
-                var f = comp.GetType().GetField("VisemeSkinnedMesh");
-                if (f != null && ReferenceEquals(f.GetValue(comp), smr)) return true;
+                Type t = comp.GetType();
+                var f = t.GetField("VisemeSkinnedMesh", bf);
+                if (f != null && f.GetValue(comp) is SkinnedMeshRenderer fSmr) return fSmr;
+
+                var p = t.GetProperty("VisemeSkinnedMesh", bf);
+                if (p != null && p.CanRead && p.GetValue(comp, null) is SkinnedMeshRenderer pSmr) return pSmr;
             }
+            return null;
+        }
+
+        internal static Transform UnwrapVirtualScaleBone(Transform bone)
+        {
+            while (bone != null && bone.parent != null && IsVirtualScaleTransformName(bone.name))
+                bone = bone.parent;
+            return bone;
+        }
+
+        private static bool IsVirtualScaleTransformName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name == "ScaleProxy"
+                || name.Contains("ScaleProxy")
+                || name.Contains("ScaleAdjuster")
+                || name.EndsWith("_BodyStudioScale", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Returns true when the given VisemeSkinnedMesh is a unified Body+Face mesh (e.g. VRoid or merged BOOTH body)
+        /// with active vertex weights on non-head humanoid torso, hips, limb, or foot bones, rather than a pure head/face mesh.
+        /// Degrades safely to false on avatars without a valid Humanoid Animator.
+        /// </summary>
+        public static bool IsUnifiedBodyVisemeMesh(GameObject avatarRoot, SkinnedMeshRenderer smr)
+        {
+            return IsUnifiedBodyVisemeMesh(avatarRoot, smr, null);
+        }
+
+        internal static bool IsUnifiedBodyVisemeMesh(GameObject avatarRoot, SkinnedMeshRenderer smr, BodyBoneMap map)
+        {
+            if (avatarRoot == null || smr == null) return false;
+            Mesh mesh = smr.sharedMesh;
+            if (mesh == null || mesh.vertexCount == 0) return false;
+
+            Transform[] bones = smr.bones;
+            if (bones == null || bones.Length == 0) return false;
+
+            if (map == null || map.AvatarRoot != avatarRoot)
+                map = Resolve(avatarRoot);
+            if (map == null || !map.IsHumanoid)
+                return false;
+
+            var coreBodyBones = new HashSet<Transform>();
+            var strongLowerOrLimbBones = new HashSet<Transform>();
+            CollectNonHeadBodyBones(map, coreBodyBones, strongLowerOrLimbBones);
+            if (coreBodyBones.Count == 0)
+                return false;
+
+            int boneLen = bones.Length;
+            var unwrappedCoreBone = new Transform[boneLen];
+            var isStrongBoneIdx = new bool[boneLen];
+            var matchedCoreBones = new HashSet<Transform>();
+            bool hasAnyCoreBone = false;
+
+            for (int i = 0; i < boneLen; i++)
+            {
+                Transform b = UnwrapVirtualScaleBone(bones[i]);
+                if (b == null) continue;
+                if (coreBodyBones.Contains(b))
+                {
+                    unwrappedCoreBone[i] = b;
+                    hasAnyCoreBone = true;
+                    matchedCoreBones.Add(b);
+                    if (strongLowerOrLimbBones.Contains(b))
+                        isStrongBoneIdx[i] = true;
+                }
+            }
+
+            if (!hasAnyCoreBone)
+                return false;
+
+            // Inspect per-vertex bone weights so a pure Face mesh exported with the full armature in smr.bones
+            // is not misclassified as a unified Body+Face mesh.
+            if (mesh.isReadable)
+            {
+                var bonesPerVert = mesh.GetBonesPerVertex();
+                var allWeights = mesh.GetAllBoneWeights();
+                if (bonesPerVert.Length > 0 && allWeights.Length > 0)
+                {
+                    int vertCount = Mathf.Min(mesh.vertexCount, bonesPerVert.Length);
+                    var activeCoreBones = new HashSet<Transform>();
+                    int coreWeightedVerts = 0;
+                    int strongWeightedVerts = 0;
+                    int offset = 0;
+
+                    for (int v = 0; v < vertCount; v++)
+                    {
+                        int count = bonesPerVert[v];
+                        float coreWeightSum = 0f;
+                        float strongWeightSum = 0f;
+
+                        for (int k = 0; k < count; k++)
+                        {
+                            int idx = offset + k;
+                            if (idx >= allWeights.Length) break;
+                            BoneWeight1 bw = allWeights[idx];
+                            int bi = bw.boneIndex;
+                            if (bi >= 0 && bi < boneLen && bw.weight > 0.05f && unwrappedCoreBone[bi] != null)
+                            {
+                                coreWeightSum += bw.weight;
+                                if (bw.weight > 0.15f)
+                                    activeCoreBones.Add(unwrappedCoreBone[bi]);
+                                if (isStrongBoneIdx[bi])
+                                    strongWeightSum += bw.weight;
+                            }
+                        }
+
+                        if (coreWeightSum > 0.25f)
+                            coreWeightedVerts++;
+                        if (strongWeightSum > 0.25f)
+                            strongWeightedVerts++;
+
+                        offset += count;
+                    }
+
+                    if (coreWeightedVerts == 0)
+                        return false;
+
+                    float coreFraction = (float)coreWeightedVerts / vertCount;
+                    if (strongWeightedVerts > 0 && (activeCoreBones.Count >= 2 || coreFraction >= 0.10f || strongWeightedVerts >= 16))
+                        return true;
+                    if (activeCoreBones.Count >= 2 && coreFraction >= 0.05f)
+                        return true;
+                    return false;
+                }
+            }
+
+            // Fallback when the mesh is not readable: require multiple non-head body bones in smr.bones
+            // and world bounds extending down into the torso/hips region below the head.
+            if (matchedCoreBones.Count >= 3 && map.Head != null && map.Hips != null)
+            {
+                float headY = map.Head.position.y;
+                float hipsY = map.Hips.position.y;
+                if (headY > hipsY + 0.10f)
+                {
+                    Bounds bounds = smr.bounds;
+                    if (bounds.size.sqrMagnitude > 1e-6f && bounds.min.y <= hipsY + (headY - hipsY) * 0.25f)
+                        return true;
+                }
+            }
+
             return false;
+        }
+
+        private static void CollectNonHeadBodyBones(
+            BodyBoneMap map,
+            HashSet<Transform> coreBodyBones,
+            HashSet<Transform> strongLowerOrLimbBones)
+        {
+            Transform[] strongBones =
+            {
+                map.Hips, map.Spine,
+                map.LeftUpperLeg, map.LeftLowerLeg, map.LeftFoot, map.LeftToes,
+                map.RightUpperLeg, map.RightLowerLeg, map.RightFoot, map.RightToes,
+                map.LeftShoulder, map.LeftUpperArm, map.LeftLowerArm, map.LeftHand,
+                map.RightShoulder, map.RightUpperArm, map.RightLowerArm, map.RightHand,
+            };
+            for (int i = 0; i < strongBones.Length; i++)
+            {
+                Transform b = strongBones[i];
+                if (b != null)
+                {
+                    coreBodyBones.Add(b);
+                    strongLowerOrLimbBones.Add(b);
+                }
+            }
+
+            if (map.LeftFingers != null)
+            {
+                for (int i = 0; i < map.LeftFingers.Count; i++)
+                {
+                    Transform b = map.LeftFingers[i];
+                    if (b != null) { coreBodyBones.Add(b); strongLowerOrLimbBones.Add(b); }
+                }
+            }
+            if (map.RightFingers != null)
+            {
+                for (int i = 0; i < map.RightFingers.Count; i++)
+                {
+                    Transform b = map.RightFingers[i];
+                    if (b != null) { coreBodyBones.Add(b); strongLowerOrLimbBones.Add(b); }
+                }
+            }
+            if (map.LeftHipAuxBones != null)
+            {
+                for (int i = 0; i < map.LeftHipAuxBones.Count; i++)
+                {
+                    Transform b = map.LeftHipAuxBones[i];
+                    if (b != null) { coreBodyBones.Add(b); strongLowerOrLimbBones.Add(b); }
+                }
+            }
+            if (map.RightHipAuxBones != null)
+            {
+                for (int i = 0; i < map.RightHipAuxBones.Count; i++)
+                {
+                    Transform b = map.RightHipAuxBones[i];
+                    if (b != null) { coreBodyBones.Add(b); strongLowerOrLimbBones.Add(b); }
+                }
+            }
+
+            // Chest / UpperChest / Breast bones are core body bones, kept separate from strongLowerOrLimbBones
+            // so a pure Face mesh with a minor neck-collar weight overlap on UpperChest stays excluded.
+            if (map.Chest != null) coreBodyBones.Add(map.Chest);
+            if (map.UpperChest != null) coreBodyBones.Add(map.UpperChest);
+            if (map.LeftBreastChain != null)
+            {
+                for (int i = 0; i < map.LeftBreastChain.Count; i++)
+                {
+                    if (map.LeftBreastChain[i] != null) coreBodyBones.Add(map.LeftBreastChain[i]);
+                }
+            }
+            if (map.RightBreastChain != null)
+            {
+                for (int i = 0; i < map.RightBreastChain.Count; i++)
+                {
+                    if (map.RightBreastChain[i] != null) coreBodyBones.Add(map.RightBreastChain[i]);
+                }
+            }
         }
 
         private static float EvaluateSkinnedFootMinY(
@@ -1577,6 +1816,7 @@ namespace lilMCR.BodyStudio
             Dictionary<Transform, Matrix4x4> boneWorldMatrices)
         {
             Mesh mesh = smr.sharedMesh;
+            if (!mesh.isReadable) return float.PositiveInfinity;
             int vertCount = mesh.vertexCount;
             if (vertCount == 0) return float.PositiveInfinity;
 

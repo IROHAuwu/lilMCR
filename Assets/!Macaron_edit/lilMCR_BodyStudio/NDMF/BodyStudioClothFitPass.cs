@@ -103,6 +103,19 @@ namespace lilMCR.BodyStudio
             }
             else if (studio.toggle.presets != null)
             {
+                // In Pass 2, MA FloorAdjusterPass has already shifted the live skeleton to the default upload-time
+                // floor height, and in-game FX toggle clips do not animate per-preset floor shifts. Disable virtual
+                // floor shifting here so presetPre and presetPost match the exact live post-MA / in-game pose.
+                BodyProtectionSettings srcProt = studio.protection ?? BodyProtectionSettings.Default();
+                var presetProt = new BodyProtectionSettings
+                {
+                    floorProtection = false,
+                    syncViewPosition = srcProt.syncViewPosition,
+                    syncPhysBones = srcProt.syncPhysBones,
+                    compensateBoneProxies = srcProt.compensateBoneProxies,
+                    handleDirectBoneParentedAccessories = srcProt.handleDirectBoneParentedAccessories,
+                };
+
                 int presetCount = Mathf.Min(BodyToggleSettings.MaxPresets, studio.toggle.presets.Count);
                 for (int p = 0; p < presetCount; p++)
                 {
@@ -114,9 +127,11 @@ namespace lilMCR.BodyStudio
                         boneResult.BoneMap,
                         in preset.main,
                         in preset.fine,
-                        in studio.protection,
+                        in presetProt,
                         out Dictionary<Transform, Matrix4x4> presetPre,
                         out Dictionary<Transform, Matrix4x4> presetPost);
+
+                    BodyStudioBonePass.PropagateCustomIsolatedScalesToScaleProxies(ctx.AvatarRootTransform, presetPost);
 
                     string shapeName = MacaronBodyStudio.FitBlendShapePrefix + p;
                     SolvePoseAndApply(

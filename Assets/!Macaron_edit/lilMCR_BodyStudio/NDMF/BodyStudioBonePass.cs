@@ -341,9 +341,9 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static void PropagateCustomIsolatedScalesToScaleProxies(Transform current, Dictionary<Transform, Matrix4x4> postWorld)
+        internal static void PropagateCustomIsolatedScalesToScaleProxies(Transform current, Dictionary<Transform, Matrix4x4> postWorld)
         {
-            if (current == null) return;
+            if (current == null || postWorld == null) return;
             if (BodyStudioPlugin.IsVirtualScaleBone(current) && current.parent != null
                 && postWorld.TryGetValue(current.parent, out Matrix4x4 parentPost))
             {

@@ -87,6 +87,9 @@ namespace lilMCR.BodyStudio
             Transform rootTf = avatarRoot.transform;
             Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
             SkinnedMeshRenderer visemeFace = FindVisemeSkinnedMesh(avatarRoot);
+            bool visemeIsUnifiedBody = visemeFace != null
+                && BodyStudioBoneResolver.IsUnifiedBodyVisemeMesh(avatarRoot, visemeFace);
+            SkinnedMeshRenderer unifiedVisemeBody = visemeIsUnifiedBody ? visemeFace : null;
             ScanAvatarMonoBehaviours(
                 avatarRoot,
                 out HashSet<Renderer> sheerHairRenderers,
@@ -106,7 +109,7 @@ namespace lilMCR.BodyStudio
                 Mesh mesh = GetSharedMesh(r);
                 if (mesh == null || mesh.vertexCount == 0 || !HasAnyTriangles(mesh)) continue;
 
-                if (IsDefaultExcluded(r, rootTf, visemeFace, sheerHairRenderers, hairCompTransforms, headSubtree))
+                if (IsDefaultExcluded(r, rootTf, visemeFace, visemeIsUnifiedBody, sheerHairRenderers, hairCompTransforms, headSubtree))
                 {
                     result.ExcludedRenderers.Add(r);
                     continue;
@@ -133,7 +136,7 @@ namespace lilMCR.BodyStudio
 
             if (result.BodyRenderers.Count == 0 && validCandidates.Count > 0)
             {
-                SelectAutoBodyRenderers(avatarRoot, validCandidates, mergeArmatureTransforms, bodySet, result.BodyRenderers);
+                SelectAutoBodyRenderers(avatarRoot, validCandidates, mergeArmatureTransforms, unifiedVisemeBody, bodySet, result.BodyRenderers);
             }
 
             // Build rest-pose BVH on body reference meshes only when clearance estimation is requested.
@@ -390,12 +393,27 @@ namespace lilMCR.BodyStudio
             Renderer r,
             Transform avatarRoot,
             SkinnedMeshRenderer visemeFace,
+            bool visemeIsUnifiedBody,
             HashSet<Renderer> sheerHairRenderers,
             HashSet<Transform> hairCompTransforms,
             HashSet<Transform> headSubtree)
         {
-            if (visemeFace != null && r == visemeFace) return true;
+            bool isUnifiedVisemeBody = visemeIsUnifiedBody && visemeFace != null && r == visemeFace;
+            if (visemeFace != null && r == visemeFace && !isUnifiedVisemeBody) return true;
             if (sheerHairRenderers.Contains(r)) return true;
+
+            if (isUnifiedVisemeBody)
+            {
+                for (Transform cur = r.transform; cur != null; cur = cur.parent)
+                {
+                    if (string.Equals(cur.name, LidObjectName, StringComparison.Ordinal))
+                        return true;
+                    if (hairCompTransforms.Contains(cur))
+                        return true;
+                    if (cur == avatarRoot) break;
+                }
+                return false;
+            }
 
             if (string.Equals(r.gameObject.name, "Face", StringComparison.OrdinalIgnoreCase))
                 return true;
@@ -438,6 +456,7 @@ namespace lilMCR.BodyStudio
             GameObject avatarRoot,
             List<Renderer> candidates,
             HashSet<Transform> mergeArmatureTransforms,
+            SkinnedMeshRenderer unifiedVisemeBody,
             HashSet<Renderer> bodySet,
             List<Renderer> bodyList)
         {
@@ -449,9 +468,10 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < candidates.Count; i++)
             {
                 if (!(candidates[i] is SkinnedMeshRenderer smr)) continue;
-                if (HasMergeArmatureAncestor(smr.transform, rootTf, mergeArmatureTransforms)) continue;
+                bool isUnifiedBody = unifiedVisemeBody != null && smr == unifiedVisemeBody;
+                if (!isUnifiedBody && HasMergeArmatureAncestor(smr.transform, rootTf, mergeArmatureTransforms)) continue;
 
-                int score = ScoreBodyCandidate(smr, torsoBones);
+                int score = ScoreBodyCandidate(smr, torsoBones, isUnifiedBody);
                 scored.Add((smr, score));
                 if (score > bestScore) bestScore = score;
             }
@@ -493,7 +513,7 @@ namespace lilMCR.BodyStudio
                 bodyList.Add(best);
         }
 
-        private static int ScoreBodyCandidate(SkinnedMeshRenderer smr, HashSet<Transform> torsoBones)
+        private static int ScoreBodyCandidate(SkinnedMeshRenderer smr, HashSet<Transform> torsoBones, bool isUnifiedVisemeBody)
         {
             int score = 0;
             string name = smr.gameObject.name.Trim();
@@ -508,10 +528,10 @@ namespace lilMCR.BodyStudio
                     break;
                 }
             }
-            if (exactBody) score += 100;
+            if (exactBody || isUnifiedVisemeBody) score += 100;
 
-            bool hasClothHint = ContainsAny(lower, ClothingNameHints);
-            if (!exactBody && !hasClothHint && (lower.Contains("body") || lower.Contains("素体") || lower.Contains("肌")))
+            bool hasClothHint = !isUnifiedVisemeBody && ContainsAny(lower, ClothingNameHints);
+            if (!exactBody && !isUnifiedVisemeBody && !hasClothHint && (lower.Contains("body") || lower.Contains("素体") || lower.Contains("肌")))
                 score += 45;
             if (hasClothHint) score -= 60;
 
@@ -537,7 +557,8 @@ namespace lilMCR.BodyStudio
                 int hits = 0;
                 for (int i = 0; i < smr.bones.Length; i++)
                 {
-                    if (smr.bones[i] != null && torsoBones.Contains(smr.bones[i]))
+                    Transform b = BodyStudioBoneResolver.UnwrapVirtualScaleBone(smr.bones[i]);
+                    if (b != null && torsoBones.Contains(b))
                         hits++;
                 }
                 if (hits >= 3) score += 25;
@@ -563,24 +584,23 @@ namespace lilMCR.BodyStudio
         private static HashSet<Transform> CollectTorsoBones(GameObject avatarRoot)
         {
             var set = new HashSet<Transform>();
-            Animator anim = avatarRoot.GetComponent<Animator>();
-            if (anim == null || !anim.isHuman) return set;
+            BodyBoneMap map = BodyStudioBoneResolver.Resolve(avatarRoot);
+            if (map == null || !map.IsHumanoid) return set;
 
-            HumanBodyBones[] keys =
+            Transform[] keys =
             {
-                HumanBodyBones.Hips,
-                HumanBodyBones.Spine,
-                HumanBodyBones.Chest,
-                HumanBodyBones.UpperChest,
-                HumanBodyBones.LeftUpperLeg,
-                HumanBodyBones.RightUpperLeg,
-                HumanBodyBones.LeftUpperArm,
-                HumanBodyBones.RightUpperArm,
+                map.Hips,
+                map.Spine,
+                map.Chest,
+                map.UpperChest,
+                map.LeftUpperLeg,
+                map.RightUpperLeg,
+                map.LeftUpperArm,
+                map.RightUpperArm,
             };
             for (int i = 0; i < keys.Length; i++)
             {
-                Transform b = anim.GetBoneTransform(keys[i]);
-                if (b != null) set.Add(b);
+                if (keys[i] != null) set.Add(keys[i]);
             }
             return set;
         }

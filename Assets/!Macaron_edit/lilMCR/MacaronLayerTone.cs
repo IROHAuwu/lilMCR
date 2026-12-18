@@ -64,9 +64,13 @@ namespace lilToon
         private static readonly int BakeSecond = Shader.PropertyToID("_MCR_BakeMain2ndHSVG");
         private static readonly int BakeThird = Shader.PropertyToID("_MCR_BakeMain3rdHSVG");
 
+        private const string BakerShaderName = "Hidden/Macaron/LayerToneBaker";
         private const string Main = "_MainTex";
         private const string EnableSecond = "_UseMain2ndTex";
         private const string EnableThird = "_UseMain3rdTex";
+#if UNITY_EDITOR
+        private static bool warnedInvalidBaker;
+#endif
         private readonly Shader previous, sourceShader;
         private readonly Vector4 oldSecond, oldThird, sourceSecond, sourceThird;
         private readonly Material source;
@@ -93,8 +97,30 @@ namespace lilToon
             Vector4 second = ReadTone(material, EnableSecond, Second);
             Vector4 third = ReadTone(material, EnableThird, Third);
             if(second.Equals(Neutral) && third.Equals(Neutral)) return null;
-            var baker = Shader.Find("Hidden/Macaron/LayerToneBaker");
-            return baker != null ? new MacaronLayerToneBake(material, baker, second, third) : null;
+            var baker = Shader.Find(BakerShaderName);
+            return IsBakerReady(baker) ? new MacaronLayerToneBake(material, baker, second, third) : null;
+        }
+
+        private static bool IsBakerReady(Shader baker)
+        {
+#if UNITY_EDITOR
+            // Shader.Find still returns a non-null Error Shader when Packages/jp.lilxyzw.liltoon
+            // includes fail to resolve (e.g. non-VPM .unitypackage lilToon installs under Assets/).
+            // Keep lilShaderManager.ltsbaker untouched unless the custom baker compiled cleanly.
+            if(baker == null || !baker.isSupported || ShaderUtil.ShaderHasError(baker))
+            {
+                if(!warnedInvalidBaker)
+                {
+                    warnedInvalidBaker = true;
+                    Debug.LogWarning("[lilMCR] Hidden/Macaron/LayerToneBaker is unavailable or has compile errors (for example, non-VPM lilToon installed under Assets/). Keeping lilToon's default texture baker; Main 2nd/3rd layer HSVG will not be baked.");
+                }
+                return false;
+            }
+            warnedInvalidBaker = false;
+            return true;
+#else
+            return baker != null;
+#endif
         }
 
         // Native TextureBake records Undo before baking. A committed layer merge
