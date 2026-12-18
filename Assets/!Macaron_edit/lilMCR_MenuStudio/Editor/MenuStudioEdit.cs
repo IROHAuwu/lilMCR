@@ -284,21 +284,149 @@ namespace lilMCR.MenuStudio
             return true;
         }
 
-        /// <summary>Can the slot be moved (or, for an accessory, be placed with an Install Target)?</summary>
+        /// <summary>Creates a lightweight menu-only MA Menu Item proxy for a lilycalInventory component without moving the outfit object.</summary>
+        public static ModularAvatarMenuItem CreateProxyMenuItemForLI(MSPage page, int index, string name, Texture2D icon, VRCExpressionsMenu.Control.ControlType type)
+        {
+            if (page == null || !page.Editable) return null;
+            Transform parent;
+            int sibling;
+            if (!InsertPoint(page, index, out parent, out sibling)) return null;
+
+            string plain = string.IsNullOrEmpty(name) ? "LI Item" : PlainName(name);
+            var go = new GameObject(plain + " [MS LI Proxy]");
+            Undo.RegisterCreatedObjectUndo(go, UndoName);
+            Undo.SetTransformParent(go.transform, parent, UndoName);
+            ResetLocal(go.transform);
+            go.transform.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
+
+            var item = Undo.AddComponent<ModularAvatarMenuItem>(go);
+            item.Control = new VRCExpressionsMenu.Control
+            {
+                name = "",
+                icon = icon,
+                type = type,
+                parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
+                subParameters = type == VRCExpressionsMenu.Control.ControlType.RadialPuppet
+                    ? new[] { new VRCExpressionsMenu.Control.Parameter { name = "" } }
+                    : new VRCExpressionsMenu.Control.Parameter[0],
+                labels = new VRCExpressionsMenu.Control.Label[0],
+                value = 1,
+            };
+            if (!string.IsNullOrEmpty(name) && name != plain) item.label = name;
+            item.isSynced = true;
+            item.isSaved = true;
+            item.automaticValue = false;
+            item.MenuSource = SubmenuSource.Children;
+            EditorUtility.SetDirty(item);
+            return item;
+        }
+
+        public static bool MoveTransformToPage(Transform handle, MSPage page, int index)
+        {
+            if (handle == null || page == null || !page.Editable || !MSModel.CanRestructure(handle)) return false;
+            Transform parent;
+            int sibling;
+            if (!InsertPoint(page, index, out parent, out sibling)) return false;
+            if (handle == parent || parent.IsChildOf(handle)) return false;
+            if (handle.parent == parent && handle.GetSiblingIndex() < sibling) sibling--;
+            Undo.RegisterFullObjectHierarchyUndo(parent.gameObject, UndoName);
+            if (handle.parent != parent) Undo.SetTransformParent(handle, parent, UndoName);
+            handle.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
+            Touch(handle);
+            return true;
+        }
+
+        /// <summary>Can the slot be moved (MA object, Install Target, VRCFury override, or LI proxy)?</summary>
         public static bool CanMove(MSSlot slot)
         {
             if (slot == null || slot.kind == MSSlotKind.More) return false;
+            if (slot.IsVrcFury)
+                return !string.IsNullOrEmpty(slot.vfSourcePath) || !string.IsNullOrEmpty(slot.vfCurrentPath);
+            if (slot.IsLilycal)
+            {
+                string dummy;
+                return MSLilycal.CanMove(slot, out dummy);
+            }
             if (slot.MoveHandle != null && MSModel.CanRestructure(slot.MoveHandle)) return true;
             return slot.installer != null && !MSModel.IsAvatarMenuInstaller(slot.installer);
         }
 
-        /// <summary>
-        /// Moves a slot to a position of a page. Own menu items move as objects. An accessory's controls move together:
-        /// its installer gets an MA Menu Install Target at that position (the accessory prefab is not touched).
-        /// </summary>
-        public static bool Move(MSSlot slot, MSPage page, int index)
+        public static bool CanDropIntoPage(MSSlot slot, MSPage targetPage)
         {
-            if (!CanMove(slot) || page == null || !page.Editable) return false;
+            if (slot == null || targetPage == null) return false;
+            if (slot.IsVrcFury) return targetPage.Editable || targetPage.isVrcFuryVirtual || targetPage.IsRoot;
+            if (slot.IsLilycal) return targetPage.Editable || targetPage.liFolder != null;
+            return targetPage.Editable;
+        }
+
+        static VRCAvatarDescriptor ResolveAvatar(MSSlot slot, MSPage page)
+        {
+            if (page != null && page.childRoot != null)
+            {
+                var d = page.childRoot.GetComponentInParent<VRCAvatarDescriptor>();
+                if (d != null) return d;
+            }
+            if (page != null && page.liFolder != null)
+            {
+                var d = page.liFolder.GetComponentInParent<VRCAvatarDescriptor>();
+                if (d != null) return d;
+            }
+            if (slot != null && slot.vfComponent != null)
+            {
+                var d = slot.vfComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                if (d != null) return d;
+            }
+            if (slot != null && slot.liComponent != null)
+            {
+                var d = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                if (d != null) return d;
+            }
+            return slot != null && slot.item != null ? slot.item.GetComponentInParent<VRCAvatarDescriptor>() : null;
+        }
+
+        /// <summary>
+        /// Moves a slot to a position of a page. Own menu items move as objects; accessories get an Install Target;
+        /// VRCFury items update their Toggle path or Root Move/Reorder rules; lilycalInventory uses an LI folder or MA proxy.
+        /// </summary>
+        public static bool Move(MSSlot slot, MSPage page, int index, VRCAvatarDescriptor avatar = null)
+        {
+            if (!CanMove(slot) || page == null || !CanDropIntoPage(slot, page)) return false;
+
+            if (slot.IsVrcFury)
+            {
+                var av = avatar != null ? avatar : ResolveAvatar(slot, page);
+                if (av == null) return false;
+                string targetFolderPath = MSModel.BuildFolderPathForPage(page);
+                string curFolderPath = ParentFolderPath(slot.vfCurrentPath);
+                bool sameFolder = string.Equals(targetFolderPath, curFolderPath, StringComparison.Ordinal);
+
+                Undo.IncrementCurrentGroup();
+                int group = Undo.GetCurrentGroup();
+                Undo.SetCurrentGroupName(UndoName);
+
+                bool ok = true;
+                string finalPath = slot.vfCurrentPath;
+                if (!sameFolder)
+                {
+                    ok = MSVrcFury.MoveSlotOrFolder(slot, targetFolderPath, av);
+                    finalPath = MSVrcFury.CombinePath(targetFolderPath, slot.name);
+                }
+                if (ok && index != int.MaxValue && !string.IsNullOrEmpty(finalPath))
+                {
+                    int clampedPos = Mathf.Clamp(index, 0, Mathf.Max(0, page.slots.Count));
+                    MSVrcFury.UpsertReorderMenuItem(av, finalPath, clampedPos);
+                }
+                Undo.CollapseUndoOperations(group);
+                return ok;
+            }
+
+            if (slot.IsLilycal)
+            {
+                var av = avatar != null ? avatar : ResolveAvatar(slot, page);
+                return MSLilycal.MoveToPage(slot, page, index, av);
+            }
+
+            if (!page.Editable) return false;
             Transform parent;
             int sibling;
             if (!InsertPoint(page, index, out parent, out sibling)) return false;
@@ -325,15 +453,22 @@ namespace lilMCR.MenuStudio
             return true;
         }
 
-        /// <summary>Puts two slots into a new folder at the position of the second one.</summary>
-        public static ModularAvatarMenuItem Group(MSSlot dragged, MSSlot target, MSPage page, int targetIndex, string folderName)
+        static string ParentFolderPath(string vfPath)
         {
-            if (!CanMove(dragged) || !CanMove(target) || !page.Editable) return null;
+            var segs = MSVrcFury.SplitPath(vfPath);
+            if (segs.Count <= 1) return "";
+            return MSVrcFury.JoinPath(segs.GetRange(0, segs.Count - 1));
+        }
+
+        /// <summary>Puts two slots into a new folder at the position of the second one.</summary>
+        public static ModularAvatarMenuItem Group(MSSlot dragged, MSSlot target, MSPage page, int targetIndex, string folderName, VRCAvatarDescriptor avatar = null)
+        {
+            if (!CanMove(dragged) || !CanMove(target) || page == null || !page.Editable) return null;
             var folder = CreateItem(page, targetIndex, MSNewKind.SubMenu, folderName);
             if (folder == null) return null;
-            var sub = new MSPage { childRoot = folder.gameObject };
-            Move(target, sub, int.MaxValue);
-            Move(dragged, sub, int.MaxValue);
+            var sub = new MSPage { childRoot = folder.gameObject, parent = page, title = folder.name };
+            Move(target, sub, int.MaxValue, avatar);
+            Move(dragged, sub, int.MaxValue, avatar);
             return folder;
         }
 
@@ -359,10 +494,10 @@ namespace lilMCR.MenuStudio
         }
 
         /// <summary>Submenu onto submenu: the dragged one goes inside the target as one control.</summary>
-        public static bool Nest(MSSlot dragged, MSSlot target)
+        public static bool Nest(MSSlot dragged, MSSlot target, VRCAvatarDescriptor avatar = null)
         {
             if (dragged == null || target == null || target.submenu == null) return false;
-            return Move(dragged, target.submenu, int.MaxValue);
+            return Move(dragged, target.submenu, int.MaxValue, avatar);
         }
 
         // ---------------------------------------------------------------------------------------------------------------
@@ -734,15 +869,103 @@ namespace lilMCR.MenuStudio
             return true;
         }
 
-        public static void Delete(MSSlot slot)
+        public static void Delete(MSSlot slot, VRCAvatarDescriptor avatar = null)
         {
             if (slot == null) return;
+            if (slot.IsVrcFury)
+            {
+                MSVrcFury.DeleteOrHide(slot, avatar != null ? avatar : ResolveAvatar(slot, slot.submenu));
+                return;
+            }
             if (slot.installTarget != null && MSModel.CanRestructure(slot.installTarget.transform))
             {
                 Undo.DestroyObjectImmediate(slot.installTarget.gameObject);   // the accessory goes back to its own place
                 return;
             }
             if (slot.Editable) Undo.DestroyObjectImmediate(slot.item.gameObject);
+        }
+
+        public static bool CanDuplicate(MSSlot slot, out string reason)
+        {
+            reason = "";
+            if (slot == null || slot.kind == MSSlotKind.More) { reason = "不可複製的項目。"; return false; }
+            if (slot.IsSps) { reason = "SPS 系統動態產生的選單不可直接複製。"; return false; }
+            if (MSVrcFury.CanEditToggle(slot)) return true;
+            if (slot.kind == MSSlotKind.MenuItem && slot.item != null && !slot.IsLilycal && MSModel.CanRestructure(slot.item.transform))
+                return true;
+            reason = "僅支援複製可編輯的 MA 項目與 VRCFury Toggle。";
+            return false;
+        }
+
+        public static bool Duplicate(MSSlot slot, MSModel model)
+        {
+            string reason;
+            if (!CanDuplicate(slot, out reason)) return false;
+            if (MSVrcFury.CanEditToggle(slot))
+                return MSVrcFury.DuplicateToggle(slot, model) != null;
+
+            if (slot.kind == MSSlotKind.MenuItem && slot.item != null && !slot.IsLilycal && MSModel.CanRestructure(slot.item.transform))
+            {
+                Undo.IncrementCurrentGroup();
+                int group = Undo.GetCurrentGroup();
+                Undo.SetCurrentGroupName(UndoName);
+
+                var clone = Object.Instantiate(slot.item.gameObject, slot.item.transform.parent);
+                Undo.RegisterCreatedObjectUndo(clone, UndoName);
+                clone.name = PlainName(slot.item.gameObject.name) + " (Copy)";
+                clone.transform.SetSiblingIndex(slot.item.transform.GetSiblingIndex() + 1);
+                var item = clone.GetComponent<ModularAvatarMenuItem>();
+                if (item != null && !string.IsNullOrEmpty(item.label)) item.label = item.label + " (Copy)";
+                Touch(clone.transform);
+                Undo.CollapseUndoOperations(group);
+                return true;
+            }
+            return false;
+        }
+
+        public static bool CanEditNameOrIcon(MSSlot slot)
+        {
+            return slot != null && (slot.PropertiesEditable || MSVrcFury.CanEditToggle(slot)
+                || (slot.IsVrcFury && !string.IsNullOrEmpty(slot.vfCurrentPath))
+                || MSLilycal.CanEdit(slot));
+        }
+
+        public static bool RenameSlot(MSSlot slot, string label, VRCAvatarDescriptor avatar)
+        {
+            if (slot == null || string.IsNullOrEmpty(label)) return false;
+            if (slot.IsLilycal && slot.liComponent != null)
+                return MSLilycal.Rename(slot, label);
+            if (slot.PropertiesEditable)
+            {
+                Rename(slot.item, label);
+                return true;
+            }
+            if (MSVrcFury.CanEditToggle(slot))
+                return MSVrcFury.RenameToggle(slot, label);
+            if (slot.kind == MSSlotKind.VrcFurySps && !slot.vfIsSpsChild)
+                return MSVrcFury.MoveOrRenameSpsRoot(avatar, MSVrcFury.CombinePath(ParentFolderPath(slot.vfCurrentPath), label), slot.vfSpsOptions);
+            if (slot.IsVrcFury && !string.IsNullOrEmpty(slot.vfCurrentPath))
+                return MSVrcFury.MoveSlotOrFolder(slot, ParentFolderPath(slot.vfCurrentPath), avatar, label);
+            return false;
+        }
+
+        public static bool SetSlotIcon(MSSlot slot, Texture2D icon, VRCAvatarDescriptor avatar)
+        {
+            if (slot == null) return false;
+            if (slot.IsLilycal && slot.liComponent != null)
+                return MSLilycal.SetIcon(slot, icon);
+            if (slot.PropertiesEditable)
+            {
+                SetIcon(slot.item, icon);
+                return true;
+            }
+            if (MSVrcFury.CanEditToggle(slot))
+                return MSVrcFury.SetToggleIcon(slot, icon);
+            if (slot.kind == MSSlotKind.VrcFurySps && !slot.vfIsSpsChild)
+                return MSVrcFury.SetSpsIcon(avatar, icon, slot.vfSpsOptions);
+            if (slot.IsVrcFury && !string.IsNullOrEmpty(slot.vfCurrentPath))
+                return MSVrcFury.UpsertSetIcon(avatar, slot.vfCurrentPath, icon);
+            return false;
         }
 
         public static void Rename(ModularAvatarMenuItem item, string label)

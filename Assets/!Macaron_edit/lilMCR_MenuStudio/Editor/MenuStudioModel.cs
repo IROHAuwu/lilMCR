@@ -14,9 +14,14 @@ namespace lilMCR.MenuStudio
     /// <summary>Where a control of the final menu comes from.</summary>
     internal enum MSSlotKind
     {
-        MenuItem,   // an MA Menu Item in the hierarchy
-        Asset,      // a control of a VRCExpressionsMenu asset (the avatar's own menu, or an installer's asset)
-        More,       // the page-split "More" control MA adds (display only)
+        MenuItem,             // an MA Menu Item in the hierarchy
+        Asset,                // a control of a VRCExpressionsMenu asset (the avatar's own menu, or an installer's asset)
+        More,                 // the page-split "More" control MA adds (display only)
+        VrcFuryToggle,        // VRCFury Toggle feature
+        VrcFuryAsset,         // control from a VRCFury FullController menu asset
+        VrcFurySps,           // VRCFury SPS folder or generated socket item
+        VrcFuryVirtualFolder, // virtual submenu folder formed by '/' in VRCFury paths
+        LilycalInventory,     // lilycalInventory menu component
     }
 
     /// <summary>One control of the final menu, with where it came from.</summary>
@@ -31,20 +36,63 @@ namespace lilMCR.MenuStudio
         public string[] subParameters = new string[0];
         public MSPage submenu;
 
-        public ModularAvatarMenuItem item;              // kind == MenuItem
-        public VRCExpressionsMenu asset;                // kind == Asset
+        public ModularAvatarMenuItem item;              // kind == MenuItem (or deduplicated LI proxy)
+        public VRCExpressionsMenu asset;                // kind == Asset / VrcFuryAsset
         public int assetIndex;                          // kind == Asset
         /// <summary>Outermost menu installer this control was installed through (null = the avatar's own menu).</summary>
         public ModularAvatarMenuInstaller installer;
         /// <summary>Install Target component that placed the installer here (null = its default place).</summary>
         public Component installTarget;
 
-        /// <summary>An MA Menu Item this tool may move and edit (in the scene, not inside another prefab's contents).</summary>
+        // VRCFury metadata
+        public Component vfComponent;
+        public Component vfSpsOptions;
+        public string vfSourcePath = "";
+        public string vfCurrentPath = "";
+        public bool vfSlider;
+        public bool vfHoldButton;
+        public bool vfDefaultOn;
+        public bool vfSaved;
+        public bool vfIsSpsChild;
+        public bool vfReadOnlySchema;
+
+        // lilycalInventory metadata
+        public Component liComponent;
+        public int liCostumeIndex = -1;
+        public Component liParentFolder;
+        public GameObject liSourceObject;
+        public bool liAutoDresser;
+
+        public bool IsVrcFury
+        {
+            get
+            {
+                return kind == MSSlotKind.VrcFuryToggle || kind == MSSlotKind.VrcFuryAsset
+                    || kind == MSSlotKind.VrcFurySps || kind == MSSlotKind.VrcFuryVirtualFolder;
+            }
+        }
+
+        public bool IsSps { get { return kind == MSSlotKind.VrcFurySps || vfIsSpsChild; } }
+        public bool IsLilycal { get { return kind == MSSlotKind.LilycalInventory || liComponent != null; } }
+
+        public string SourceBadge
+        {
+            get
+            {
+                if (IsSps) return "SPS";
+                if (IsVrcFury) return "VF";
+                if (IsLilycal) return "LI";
+                return "";
+            }
+        }
+
+        /// <summary>An MA Menu Item this tool may move and edit (in the scene, not inside another prefab's or outfit mesh's contents).</summary>
         public bool Editable
         {
             get
             {
-                return kind == MSSlotKind.MenuItem && item != null && MSModel.CanRestructure(item.transform);
+                return kind == MSSlotKind.MenuItem && item != null && MSModel.CanRestructure(item.transform)
+                    && !MSLilycal.IsProtectedTransform(item.transform);
             }
         }
 
@@ -87,21 +135,35 @@ namespace lilMCR.MenuStudio
         public VRCExpressionsMenu asset;
         /// <summary>Menu item whose submenu this is (null for the root page).</summary>
         public ModularAvatarMenuItem owner;
+        /// <summary>lilycalInventory MenuFolder this page represents (null if not an LI folder).</summary>
+        public Component liFolder;
+        /// <summary>VRCFury '/' folder path of this page (empty for root).</summary>
+        public string vfFolderPath = "";
+        public bool isVrcFuryVirtual;
         public MSPage parent;
         public bool IsRoot { get { return parent == null; } }
-        /// <summary>New items can be created on this page.</summary>
+        /// <summary>New MA items can be created directly under this page's Hierarchy object.</summary>
         public bool Editable { get { return childRoot != null && MSModel.CanRestructure(childRoot.transform, true); } }
 
-        /// <summary>The page as VRChat shows it: MA splits pages over 8 controls into 7 + "More".</summary>
+        /// <summary>The page as VRChat shows it: splits pages over 8 controls into 7 + "More".</summary>
         public List<List<MSSlot>> SplitPages()
+        {
+            return SplitPages(null, false);
+        }
+
+        public List<List<MSSlot>> SplitPages(string customMoreLabel, bool showPageNumber)
         {
             var pages = new List<List<MSSlot>>();
             var rest = new List<MSSlot>(slots);
-            while (rest.Count > VRCExpressionsMenu.MAX_CONTROLS)
+            int max = VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS;
+            while (rest.Count > max)
             {
-                const int keep = VRCExpressionsMenu.MAX_CONTROLS - 1;
+                int keep = max - 1;
                 var page = rest.GetRange(0, keep);
-                page.Add(new MSSlot { kind = MSSlotKind.More, name = "More", type = VRCExpressionsMenu.Control.ControlType.SubMenu });
+                int nextPageIndex = pages.Count + 2;
+                string label = !string.IsNullOrEmpty(customMoreLabel) ? customMoreLabel : MSText.T("下一頁");
+                if (showPageNumber) label += " (" + nextPageIndex + ")";
+                page.Add(new MSSlot { kind = MSSlotKind.More, name = label, type = VRCExpressionsMenu.Control.ControlType.SubMenu });
                 pages.Add(page);
                 rest.RemoveRange(0, keep);
             }
@@ -249,6 +311,121 @@ namespace lilMCR.MenuStudio
             }
             int guard = 0;
             while (pending.Count > 0 && guard++ < 10000) pending.Dequeue()();
+
+            // Soft integrations: lilycalInventory builds into MA/NDMF before MA, while VRCFury merges & rewrites at preprocess.
+            try { MSLilycal.ApplyToModel(this); }
+            catch (Exception e) { warnings.Add("lilycalInventory: " + e.Message); }
+
+            try { MSVrcFury.ApplyToModel(this); }
+            catch (Exception e) { warnings.Add("VRCFury: " + e.Message); }
+        }
+
+        sealed class AssetPageKey
+        {
+            public readonly MSPage parent;
+            public readonly VRCExpressionsMenu asset;
+
+            public AssetPageKey(MSPage parent, VRCExpressionsMenu asset)
+            {
+                this.parent = parent;
+                this.asset = asset;
+            }
+
+            public override bool Equals(object obj)
+            {
+                var other = obj as AssetPageKey;
+                return other != null && ReferenceEquals(parent, other.parent) && ReferenceEquals(asset, other.asset);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h1 = parent != null ? parent.GetHashCode() : 0;
+                    int h2 = asset != null ? asset.GetHashCode() : 0;
+                    return (h1 * 397) ^ h2;
+                }
+            }
+        }
+
+        internal static bool HasAncestorAsset(MSPage page, VRCExpressionsMenu asset)
+        {
+            if (asset == null) return false;
+            for (var p = page; p != null; p = p.parent)
+                if (ReferenceEquals(p.asset, asset)) return true;
+            return false;
+        }
+
+        internal MSPage PageForAsset(MSPage parent, VRCExpressionsMenu expMenu, string title, ModularAvatarMenuInstaller installer, Component target)
+        {
+            if (expMenu == null || HasAncestorAsset(parent, expMenu)) return null;
+            var key = new AssetPageKey(parent, expMenu);
+            MSPage existing;
+            if (pages.TryGetValue(key, out existing)) return existing;
+            var page = new MSPage { key = key, parent = parent, title = title, asset = expMenu };
+            pages[key] = page;
+            var childCtx = new Ctx(this, page, installer, target);
+            childCtx.PushMenuContents(expMenu);
+            return page;
+        }
+
+        internal static string BuildFolderPathForPage(MSPage page)
+        {
+            if (page == null || page.IsRoot) return "";
+            if (!string.IsNullOrEmpty(page.vfFolderPath)) return page.vfFolderPath;
+            var segs = new List<string>();
+            var path = PathTo(page);
+            for (int i = 1; i < path.Count; i++)
+            {
+                string title = MSEdit.PlainName(path[i].title);
+                if (!string.IsNullOrEmpty(title)) segs.Add(title);
+            }
+            return MSVrcFury.JoinPath(segs);
+        }
+
+        /// <summary>Fast structural fingerprint so irrelevant scene hierarchy changes do not rebuild the whole model.</summary>
+        internal static int ComputeHierarchyFingerprint(VRCAvatarDescriptor avatar)
+        {
+            if (avatar == null) return 0;
+            unchecked
+            {
+                int hash = 17;
+                hash = hash * 31 + avatar.GetInstanceID();
+                if (avatar.expressionsMenu != null)
+                    hash = hash * 31 + avatar.expressionsMenu.GetInstanceID();
+                var transforms = avatar.GetComponentsInChildren<Transform>(true);
+                hash = hash * 31 + transforms.Length;
+                for (int i = 0; i < transforms.Length; i++)
+                {
+                    var t = transforms[i];
+                    if (t == null) continue;
+                    hash = hash * 31 + t.GetInstanceID();
+                    hash = hash * 31 + (t.gameObject.activeSelf ? 1 : 0);
+                    hash = hash * 31 + t.GetSiblingIndex();
+                    if (t.parent != null) hash = hash * 31 + t.parent.GetInstanceID();
+                }
+                var maItems = avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true);
+                hash = hash * 31 + maItems.Length * 13;
+                for (int i = 0; i < maItems.Length; i++)
+                {
+                    var it = maItems[i];
+                    if (it == null) continue;
+                    hash = hash * 31 + (it.enabled ? 1 : 0);
+                    hash = hash * 31 + (it.label != null ? it.label.GetHashCode() : 0);
+                    if (it.Control != null && it.Control.icon != null)
+                        hash = hash * 31 + it.Control.icon.GetInstanceID();
+                }
+                var installers = avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true);
+                hash = hash * 31 + installers.Length * 29;
+                for (int i = 0; i < installers.Length; i++)
+                {
+                    var inst = installers[i];
+                    if (inst == null) continue;
+                    hash = hash * 31 + (inst.enabled ? 1 : 0);
+                    if (inst.installTargetMenu != null) hash = hash * 31 + inst.installTargetMenu.GetInstanceID();
+                }
+                return hash;
+            }
         }
 
         internal static GameObject FindAvatarMenuRoot(VRCAvatarDescriptor avatar)
@@ -389,8 +566,12 @@ namespace lilMCR.MenuStudio
                 if (control.type == VRCExpressionsMenu.Control.ControlType.SubMenu && control.subMenu != null)
                 {
                     var sub = control.subMenu;
-                    slot.submenu = model.PageFor(sub, page, control.name, this, c => { c.PushMenuContents(sub); return true; });
-                    if (slot.submenu.asset == null) slot.submenu.asset = sub;
+                    if (!MSModel.HasAncestorAsset(page, sub))
+                    {
+                        var key = new AssetPageKey(page, sub);
+                        slot.submenu = model.PageFor(key, page, control.name, this, c => { c.PushMenuContents(sub); return true; });
+                        if (slot.submenu.asset == null) slot.submenu.asset = sub;
+                    }
                 }
                 page.slots.Add(slot);
             }
@@ -417,14 +598,15 @@ namespace lilMCR.MenuStudio
 
             public VirtualMenuNode NodeFor(VRCExpressionsMenu menu)
             {
-                if (menu == null) return null;
-                return model.NodeFor(menu, page, currentItem, this, c => { c.PushMenuContents(menu); return true; });
+                if (menu == null || MSModel.HasAncestorAsset(page, menu)) return null;
+                var key = new AssetPageKey(page, menu);
+                return model.NodeFor(key, page, currentItem, this, c => { c.PushMenuContents(menu); return true; }, menu);
             }
 
             public VirtualMenuNode NodeFor(MenuSource source)
             {
                 if (source == null) return null;
-                return model.NodeFor(source, page, currentItem, this, c => { c.PushNode(source); return true; });
+                return model.NodeFor(source, page, currentItem, this, c => { c.PushNode(source); return true; }, null);
             }
 
             MSSlot NewSlot()
@@ -453,13 +635,13 @@ namespace lilMCR.MenuStudio
             return InstallTargetType != null && InstallTargetType.IsInstanceOfType(c);
         }
 
-        VirtualMenuNode NodeFor(object key, MSPage parent, ModularAvatarMenuItem owner, Ctx from, Func<Ctx, bool> fill)
+        VirtualMenuNode NodeFor(object key, MSPage parent, ModularAvatarMenuItem owner, Ctx from, Func<Ctx, bool> fill, VRCExpressionsMenu explicitAsset = null)
         {
             var page = PageFor(key, parent, "?", from, fill);
             if (page.owner == null) page.owner = owner;
             var go = NodesUnderRoot(key);
             if (go != null && page.childRoot == null) page.childRoot = go;
-            var asset = key as VRCExpressionsMenu;
+            var asset = explicitAsset != null ? explicitAsset : key as VRCExpressionsMenu;
             if (asset != null && page.asset == null) page.asset = asset;
             foreach (var kv in nodePages) if (kv.Value == page) return kv.Key;
             var node = NewNode(key);

@@ -25,15 +25,35 @@ namespace lilMCR.MenuStudio
         /// <summary>Synced parameters by name: bits and the component that declares them.</summary>
         public readonly List<KeyValuePair<string, int>> parameters = new List<KeyValuePair<string, int>>();
 
-        public static MSDoctor Analyze(VRCAvatarDescriptor avatar, MSModel model)
+        public static MSDoctor Analyze(VRCAvatarDescriptor avatar, MSModel model, bool fullCheck = true)
         {
             var d = new MSDoctor();
             if (avatar == null) return d;
             d.CountBits(avatar);
-            d.CheckItems(avatar, model);
             if (d.bitsUsed > BitBudget)
                 d.issues.Insert(0, new MSIssue { error = true, message = MSText.F("同步參數 {0} / {1} bits，超過上限，上傳會失敗。", d.bitsUsed, BitBudget), context = avatar });
+            if (fullCheck) d.CheckItems(avatar, model);
+            else if (model != null)
+            {
+                foreach (var w in model.warnings) d.issues.Add(new MSIssue { message = w });
+            }
+            d.CheckThirdPartyOverrides(avatar);
             return d;
+        }
+
+        void CheckThirdPartyOverrides(VRCAvatarDescriptor avatar)
+        {
+            Component ovrComp;
+            string nextText;
+            Texture2D nextIcon;
+            if (MSVrcFury.TryGetOverrideMenuSettings(avatar, out ovrComp, out nextText, out nextIcon))
+            {
+                issues.Add(new MSIssue
+                {
+                    message = MSText.F("偵測到 VRCFury「Override Menu Settings」（分頁文字：{0}），實際上傳時「下一頁」按鈕的外觀會由 VRCFury 覆寫。", string.IsNullOrEmpty(nextText) ? "Next" : nextText),
+                    context = ovrComp,
+                });
+            }
         }
 
         void CountBits(VRCAvatarDescriptor avatar)
@@ -76,6 +96,8 @@ namespace lilMCR.MenuStudio
         {
             var animatorParams = new HashSet<string>();
             CollectAnimatorParameters(avatar, animatorParams);
+            var liBoundItems = new HashSet<ModularAvatarMenuItem>();
+            MSLilycal.CollectBoundMAItems(avatar, liBoundItems);
 
             foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
             {
@@ -90,7 +112,8 @@ namespace lilMCR.MenuStudio
                 }
                 bool reactive = item.GetComponentInChildren<ReactiveComponent>(true) != null;
                 bool ours = item.GetComponent<MacaronMenuRadial>() != null || item.GetComponent<MacaronMenuPuppet>() != null
-                    || item.GetComponent<MacaronMenuCycle>() != null || item.GetComponent<MacaronMenuSnapshot>() != null;
+                    || item.GetComponent<MacaronMenuCycle>() != null || item.GetComponent<MacaronMenuSnapshot>() != null
+                    || liBoundItems.Contains(item);
                 string param = c.parameter != null ? c.parameter.name : "";
                 bool spacer = string.IsNullOrEmpty(param) && c.type == VRCExpressionsMenu.Control.ControlType.Button && string.IsNullOrWhiteSpace(item.name) && string.IsNullOrEmpty(item.label);
                 if (spacer) continue;

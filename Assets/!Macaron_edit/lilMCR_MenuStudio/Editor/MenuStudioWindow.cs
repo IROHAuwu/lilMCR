@@ -32,6 +32,11 @@ namespace lilMCR.MenuStudio
         const float DwellSeconds = 0.3f;
         const float DragStartPixels = 6f;
 
+        // New V2 EditorPrefs keys (strictly isolated so existing user EditorPrefs are never overwritten)
+        const string PrefIconScale = "lilMCR.MenuStudio.IconScale";
+        const string PrefMoreLabel = "lilMCR.MenuStudio.MoreLabel";
+        const string PrefShowMoreIndex = "lilMCR.MenuStudio.ShowMoreIndex";
+
         VRCAvatarDescriptor avatar;
         MSModel model;
         MSDoctor doctor;
@@ -39,9 +44,16 @@ namespace lilMCR.MenuStudio
         int split;                     // which VRChat page of the current menu (MA splits over 8)
         MSSlot selected;
         bool needsRebuild = true;
+        bool forceNextRebuild = true;
+        bool doctorDirty = true;
+        int lastFingerprint;
         double lastBuild;
         bool previewMode;
         bool showDoctor;
+        bool showDisplaySettings;
+        float iconScale = 1f;
+        string moreLabel = "";
+        bool showMoreIndex;
         Vector2 rightScroll;
         string renameBuffer;
         MSSlot renameFor;
@@ -93,7 +105,7 @@ namespace lilMCR.MenuStudio
         int externalHover = -1;     // slot under a Hierarchy drag (-1 = none)
         int externalFrac = -1;      // -1 before / 1 after
 
-        static GUIStyle s_slotLabel, s_centerLabel, s_crumb;
+        static GUIStyle s_slotLabel, s_centerLabel, s_crumb, s_badge;
         static GUIStyle s_slotShadow;
 
         [MenuItem(MacaronCore.MenuRoot + "Menu Studio メニュー編集", false, 60)]
@@ -117,8 +129,13 @@ namespace lilMCR.MenuStudio
 
         void OnEnable()
         {
-            EditorApplication.hierarchyChanged += MarkDirty;
-            Undo.undoRedoPerformed += MarkDirty;
+            iconScale = Mathf.Clamp(EditorPrefs.GetFloat(PrefIconScale, 1f), 0.7f, 1.4f);
+            moreLabel = EditorPrefs.GetString(PrefMoreLabel, "");
+            showMoreIndex = EditorPrefs.GetBool(PrefShowMoreIndex, false);
+
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
+            Undo.undoRedoPerformed += ForceDirty;
+            Undo.postprocessModifications += OnPostprocessModifications;
             Selection.selectionChanged += OnSelection;
             MSPreview.Ended += OnPreviewEnded;
             wantsMouseMove = true;
@@ -126,8 +143,9 @@ namespace lilMCR.MenuStudio
 
         void OnDisable()
         {
-            EditorApplication.hierarchyChanged -= MarkDirty;
-            Undo.undoRedoPerformed -= MarkDirty;
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
+            Undo.undoRedoPerformed -= ForceDirty;
+            Undo.postprocessModifications -= OnPostprocessModifications;
             Selection.selectionChanged -= OnSelection;
             MSPreview.Ended -= OnPreviewEnded;
             MSPreview.EndAll();
@@ -139,10 +157,50 @@ namespace lilMCR.MenuStudio
             Repaint();
         }
 
-        void MarkDirty()
+        void ForceDirty()
         {
+            forceNextRebuild = true;
+            doctorDirty = true;
             needsRebuild = true;
             Repaint();
+        }
+
+        void MarkDirty()
+        {
+            forceNextRebuild = true;
+            doctorDirty = true;
+            needsRebuild = true;
+            Repaint();
+        }
+
+        void OnHierarchyChanged()
+        {
+            if (avatar == null) return;
+            // Fast Load: ignore unrelated scene hierarchy churn when the target avatar's subtree hash has not changed.
+            int fp = MSModel.ComputeHierarchyFingerprint(avatar);
+            if (!forceNextRebuild && fp == lastFingerprint) return;
+            needsRebuild = true;
+            Repaint();
+        }
+
+        UndoPropertyModification[] OnPostprocessModifications(UndoPropertyModification[] mods)
+        {
+            if (avatar == null || mods == null) return mods;
+            for (int i = 0; i < mods.Length; i++)
+            {
+                var target = mods[i].currentValue != null ? mods[i].currentValue.target : null;
+                var comp = target as Component;
+                var go = target as GameObject;
+                Transform tr = comp != null ? comp.transform : (go != null ? go.transform : null);
+                if (tr == null || tr.IsChildOf(avatar.transform))
+                {
+                    forceNextRebuild = true;
+                    doctorDirty = true;
+                    needsRebuild = true;
+                    break;
+                }
+            }
+            return mods;
         }
 
         void OnSelection()
@@ -155,7 +213,7 @@ namespace lilMCR.MenuStudio
             var go = Selection.activeGameObject;
             if (go == null) return;
             var d = go.GetComponentInParent<VRCAvatarDescriptor>();
-            if (d != null && d != avatar) { avatar = d; page = null; selected = null; needsRebuild = true; Repaint(); }
+            if (d != null && d != avatar) { avatar = d; page = null; selected = null; ForceDirty(); }
         }
 
         void Update()
@@ -166,29 +224,45 @@ namespace lilMCR.MenuStudio
         void Rebuild()
         {
             needsRebuild = false;
+            forceNextRebuild = false;
             lastBuild = EditorApplication.timeSinceStartup;
+            lastFingerprint = MSModel.ComputeHierarchyFingerprint(avatar);
+
             object pageKey = page != null ? page.key : null;
+            string pageVfPath = page != null ? page.vfFolderPath : null;
             int keepSplit = split;
             var selItem = selected != null ? selected.item : null;
             var selTarget = selected != null ? selected.installTarget : null;
             var selAsset = selected != null ? selected.asset : null;
             int selIndex = selected != null ? selected.assetIndex : -1;
+            string selVfPath = selected != null ? selected.vfCurrentPath : null;
+            var selLiComp = selected != null ? selected.liComponent : null;
+            int selLiCostumeIdx = selected != null ? selected.liCostumeIndex : -1;
 
             model = avatar != null ? new MSModel(avatar) : null;
-            doctor = avatar != null ? MSDoctor.Analyze(avatar, model) : null;
+            doctor = avatar != null ? MSDoctor.Analyze(avatar, model, showDoctor) : null;
+            doctorDirty = !showDoctor;
+
             page = null;
             if (model != null)
             {
                 if (pageKey != null) model.pages.TryGetValue(pageKey, out page);
+                if (page == null && !string.IsNullOrEmpty(pageVfPath))
+                {
+                    foreach (var p in model.pages.Values)
+                        if (string.Equals(p.vfFolderPath, pageVfPath, StringComparison.Ordinal)) { page = p; break; }
+                }
                 if (page == null) page = model.root;
             }
-            split = page != null ? Mathf.Clamp(keepSplit, 0, page.SplitPages().Count - 1) : 0;
+            split = page != null ? Mathf.Clamp(keepSplit, 0, page.SplitPages(moreLabel, showMoreIndex).Count - 1) : 0;
             selected = null;
             if (page != null)
             {
                 foreach (var s in page.slots)
                 {
                     if ((selItem != null && s.item == selItem && s.installTarget == selTarget)
+                        || (!string.IsNullOrEmpty(selVfPath) && string.Equals(s.vfCurrentPath, selVfPath, StringComparison.Ordinal))
+                        || (selLiComp != null && s.liComponent == selLiComp && s.liCostumeIndex == selLiCostumeIdx)
                         || (selItem == null && selAsset != null && s.asset == selAsset && s.assetIndex == selIndex))
                     { selected = s; break; }
                 }
@@ -201,7 +275,7 @@ namespace lilMCR.MenuStudio
         {
             InitStyles();
             // the icon library and capture panels belong to one item: picking another one closes them
-            object current = selected == null ? null : selected.item != null ? (object)selected.item : selected.asset != null ? (object)selected.asset : selected;
+            object current = selected == null ? null : selected.item != null ? (object)selected.item : selected.liComponent != null ? (object)(selected.liComponent.GetInstanceID() + ":" + selected.liCostumeIndex) : selected.vfComponent != null ? (object)selected.vfCurrentPath : selected.asset != null ? (object)selected.asset : selected;
             if (!Equals(current, panelsFor))
             {
                 panelsFor = current;
@@ -221,9 +295,11 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.HorizontalScope())
             {
                 var a = (VRCAvatarDescriptor)EditorGUILayout.ObjectField(MSText.T("Avatar"), avatar, typeof(VRCAvatarDescriptor), true);
-                if (a != avatar) { MSPreview.EndAll(); previewMode = false; avatar = a; page = null; selected = null; needsRebuild = true; }
-                if (GUILayout.Button(MSText.T("重新整理"), GUILayout.Width(80))) needsRebuild = true;
+                if (a != avatar) { MSPreview.EndAll(); previewMode = false; avatar = a; page = null; selected = null; ForceDirty(); }
+                if (GUILayout.Button(MSText.T("重新整理"), GUILayout.Width(80))) ForceDirty();
+                showDisplaySettings = GUILayout.Toggle(showDisplaySettings, new GUIContent("⚙", MSText.T("顯示與分頁設定")), GUI.skin.button, GUILayout.Width(28));
             }
+            if (showDisplaySettings) DrawDisplaySettings();
             if (avatar == null)
             {
                 EditorGUILayout.HelpBox(MSText.T("請在 Hierarchy 選擇 Avatar，或拖到上面的欄位。"), MessageType.Info);
@@ -263,6 +339,44 @@ namespace lilMCR.MenuStudio
             s_centerLabel = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true, richText = true, fontSize = 12 };
             s_centerLabel.normal.textColor = Color.white;
             s_crumb = new GUIStyle(EditorStyles.miniButton) { fontStyle = FontStyle.Bold };
+            s_badge = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 9 };
+            s_badge.normal.textColor = Color.white;
+        }
+
+        void DrawDisplaySettings()
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    float nextScale = EditorGUILayout.Slider(MSText.T("圖示預覽大小"), iconScale, 0.7f, 1.4f);
+                    if (!Mathf.Approximately(nextScale, iconScale))
+                    {
+                        iconScale = nextScale;
+                        EditorPrefs.SetFloat(PrefIconScale, iconScale);
+                    }
+                    if (GUILayout.Button(MSText.T("重設"), GUILayout.Width(48)))
+                    {
+                        iconScale = 1f;
+                        EditorPrefs.SetFloat(PrefIconScale, iconScale);
+                    }
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    string nextLabel = EditorGUILayout.TextField(MSText.T("分頁按鈕名稱（空白＝預設）"), moreLabel);
+                    if (nextLabel != moreLabel)
+                    {
+                        moreLabel = nextLabel ?? "";
+                        EditorPrefs.SetString(PrefMoreLabel, moreLabel);
+                    }
+                    bool nextIdx = EditorGUILayout.ToggleLeft(MSText.T("顯示頁碼"), showMoreIndex, GUILayout.Width(84));
+                    if (nextIdx != showMoreIndex)
+                    {
+                        showMoreIndex = nextIdx;
+                        EditorPrefs.SetBool(PrefShowMoreIndex, showMoreIndex);
+                    }
+                }
+            }
         }
 
         void DrawOwnMenuBanner()
@@ -302,7 +416,7 @@ namespace lilMCR.MenuStudio
                 }
                 GUILayout.FlexibleSpace();
             }
-            var pages = page.SplitPages();
+            var pages = page.SplitPages(moreLabel, showMoreIndex);
             if (pages.Count > 1)
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -502,11 +616,12 @@ namespace lilMCR.MenuStudio
 
         void DrawWheel()
         {
-            var pages = page.SplitPages();
+            var pages = page.SplitPages(moreLabel, showMoreIndex);
             split = Mathf.Clamp(split, 0, pages.Count - 1);
             var shown = pages[split];
             int offset = 0;
-            for (int i = 0; i < split; i++) offset += VRCExpressionsMenu.MAX_CONTROLS - 1;
+            int pageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
+            for (int i = 0; i < split; i++) offset += pageCap;
 
             Rect rect = GUILayoutUtility.GetRect(WheelSize, WheelSize, GUILayout.Width(WheelSize), GUILayout.Height(WheelSize));
             Vector2 c = rect.center;
@@ -542,7 +657,7 @@ namespace lilMCR.MenuStudio
             // While a slot is dragged onto an edge, show the order it would have after the drop.
             var order = shown;
             previewHole = -1;
-            if (dragging && dragSlot != null && !overTrash && !groupReady && sector > 0 && hoverZone != 0 && page.Editable)
+            if (dragging && dragSlot != null && !overTrash && !groupReady && sector > 0 && hoverZone != 0 && MSEdit.CanDropIntoPage(dragSlot, page))
             {
                 int from = shown.IndexOf(dragSlot);
                 if (from >= 0)
@@ -647,6 +762,7 @@ namespace lilMCR.MenuStudio
             }
 
             // labels and icons
+            float iconHalf = IconHalf * iconScale;
             for (int k = 0; k < m; k++)
             {
                 float ang = k * a;
@@ -660,34 +776,47 @@ namespace lilMCR.MenuStudio
                     if (page.IsRoot && split == 0)
                     {
                         var block = MSIcons.UI("Block");
-                        if (block != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf, IconHalf * 2, IconHalf * 2), block, ScaleMode.ScaleToFit, true);
+                        if (block != null) GUI.DrawTexture(new Rect(p.x - iconHalf, p.y - iconHalf, iconHalf * 2, iconHalf * 2), block, ScaleMode.ScaleToFit, true);
                         continue;
                     }
                     var back = MSIcons.UI("Back");
-                    if (back != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf - 8, IconHalf * 2, IconHalf * 2), back, ScaleMode.ScaleToFit, true);
-                    ShadowLabel(new Rect(p.x - 40, p.y + (back != null ? IconHalf - 6 : -8), 80, 16), split > 0 ? MSText.T("上一頁") : MSText.T("返回"), s_slotLabel, s_slotShadow);
+                    if (back != null) GUI.DrawTexture(new Rect(p.x - iconHalf, p.y - iconHalf - 8, iconHalf * 2, iconHalf * 2), back, ScaleMode.ScaleToFit, true);
+                    ShadowLabel(new Rect(p.x - 40, p.y + (back != null ? iconHalf - 6 : -8), 80, 16), split > 0 ? MSText.T("上一頁") : MSText.T("返回"), s_slotLabel, s_slotShadow);
                     continue;
                 }
                 var s = shown[k - 1];
                 var icon = s.kind == MSSlotKind.More ? MSIcons.UI("More") : s.icon;
                 Color oldGui = GUI.color;
                 if (dragging && s == dragSlot) GUI.color = new Color(1f, 1f, 1f, 0.35f);   // a faint placeholder where it will land
-                if (icon != null) GUI.DrawTexture(new Rect(p.x - IconHalf, p.y - IconHalf - 8, IconHalf * 2, IconHalf * 2), icon, ScaleMode.ScaleToFit, true);
+                if (icon != null) GUI.DrawTexture(new Rect(p.x - iconHalf, p.y - iconHalf - 8, iconHalf * 2, iconHalf * 2), icon, ScaleMode.ScaleToFit, true);
                 string name = WheelText(s.name, true);
-                if (s.kind == MSSlotKind.More) name = MSText.T("下一頁");
+                if (s.kind == MSSlotKind.More) name = s.name;
                 if (string.IsNullOrEmpty(MSEdit.PlainName(name))) name = "<color=#9aa>" + MSText.T("（留白）") + "</color>";
-                ShadowLabel(new Rect(p.x - 40, p.y + (icon != null ? IconHalf - 6 : -8), 80, 34), name, s_slotLabel, s_slotShadow);
-                // where it comes from: mint = accessory, grey = cannot be edited (the next page has its own icon)
-                Color mark = s.kind == MSSlotKind.More ? Color.clear : s.Foreign ? MacaronGUI.Mint : !s.PropertiesEditable ? new Color(0.6f, 0.6f, 0.65f) : Color.clear;
-                if (mark.a > 0f) EditorGUI.DrawRect(new Rect(p.x - 3, p.y - IconHalf - 16, 6, 6), mark);
+                ShadowLabel(new Rect(p.x - 40, p.y + (icon != null ? iconHalf - 6 : -8), 80, 34), name, s_slotLabel, s_slotShadow);
+                // source badge (SPS / VF / LI) or mint/grey dot
+                string badge = s.kind == MSSlotKind.More ? "" : s.SourceBadge;
+                if (!string.IsNullOrEmpty(badge))
+                {
+                    Color badgeCol = s.IsSps ? new Color(0.92f, 0.48f, 0.25f, 0.9f)
+                        : (s.IsVrcFury ? new Color(0.55f, 0.42f, 0.95f, 0.9f)
+                        : new Color(0.18f, 0.68f, 0.52f, 0.9f));
+                    Rect br = new Rect(p.x - iconHalf - 2f, p.y - iconHalf - 12f, badge.Length * 6.5f + 6f, 13f);
+                    EditorGUI.DrawRect(br, badgeCol);
+                    GUI.Label(br, badge, s_badge);
+                }
+                else
+                {
+                    Color mark = s.kind == MSSlotKind.More ? Color.clear : s.Foreign ? MacaronGUI.Mint : !s.PropertiesEditable ? new Color(0.6f, 0.6f, 0.65f) : Color.clear;
+                    if (mark.a > 0f) EditorGUI.DrawRect(new Rect(p.x - 3, p.y - iconHalf - 16, 6, 6), mark);
+                }
                 if (previewMode && s.type == VRCExpressionsMenu.Control.ControlType.Toggle && (s.item != null || !string.IsNullOrEmpty(s.parameter)))
                 {
                     bool on = MSPreview.IsSlotOn(s, avatar);
-                    Rect dot = new Rect(p.x + IconHalf - 6, p.y - IconHalf - 10, 8, 8);
+                    Rect dot = new Rect(p.x + iconHalf - 6, p.y - iconHalf - 10, 8, 8);
                     EditorGUI.DrawRect(new Rect(dot.x - 1, dot.y - 1, dot.width + 2, dot.height + 2), new Color(0f, 0f, 0f, 0.65f));
                     EditorGUI.DrawRect(dot, on ? new Color(0.4f, 1f, 0.5f) : new Color(0.4f, 0.4f, 0.45f));
                 }
-                if (s.IsSubMenu && s.kind != MSSlotKind.More) DrawSubmenuBadge(new Vector2(p.x + IconHalf - 4, p.y + IconHalf - 14));
+                if (s.IsSubMenu && s.kind != MSSlotKind.More) DrawSubmenuBadge(new Vector2(p.x + iconHalf - 4, p.y + iconHalf - 14));
                 GUI.color = oldGui;
             }
 
@@ -710,8 +839,13 @@ namespace lilMCR.MenuStudio
             HandleWheelInput(e, rect, shown, offset, sector, frac, inCenter);
         }
 
-        /// <summary>Only Menu Studio's own items can be thrown away; accessory and menu-asset slots cannot.</summary>
-        static bool CanTrash(MSSlot s) { return s != null && s.item != null && s.PropertiesEditable && s.kind != MSSlotKind.More; }
+        /// <summary>Only Menu Studio's own items (and VRCFury items via delete/hide) can be thrown away; accessory/asset/LI clothing cannot.</summary>
+        static bool CanTrash(MSSlot s)
+        {
+            if (s == null || s.kind == MSSlotKind.More) return false;
+            if (s.IsVrcFury) return !string.IsNullOrEmpty(s.vfCurrentPath) || !string.IsNullOrEmpty(s.vfSourcePath);
+            return s.item != null && s.PropertiesEditable && !s.IsLilycal;
+        }
 
         void DrawTrash()
         {
@@ -737,17 +871,21 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        /// <summary>Deletes a slot dropped on the trash (a folder that still holds items asks first). One Undo step.</summary>
+        /// <summary>Deletes (or hides for VRCFury prefab/asset items) a slot dropped on the trash. One Undo step.</summary>
         void TrashSlot(MSSlot s)
         {
             int inside = s.submenu != null ? s.submenu.slots.Count : 0;
-            if (inside > 0 && !EditorUtility.DisplayDialog("Menu Studio", MSText.F("「{0}」裡面還有 {1} 個項目，一起刪除？", MSEdit.PlainName(s.name), inside), MSText.T("刪除"), MSText.T("取消")))
+            bool isHideOnly = s.IsVrcFury && (s.kind != MSSlotKind.VrcFuryToggle || !MSVrcFury.CanDirectDestroyComponent(s.vfComponent));
+            string confirm = isHideOnly
+                ? MSText.F("要把「{0}」從選單中隱藏嗎？（可用 Ctrl+Z 復原）", MSEdit.PlainName(s.name))
+                : MSText.F("「{0}」裡面還有 {1} 個項目，一起刪除？", MSEdit.PlainName(s.name), inside);
+            if ((isHideOnly || inside > 0) && !EditorUtility.DisplayDialog("Menu Studio", confirm, isHideOnly ? MSText.T("從選單隱藏") : MSText.T("刪除"), MSText.T("取消")))
                 return;
             Restructure(new[] { s }, () =>
             {
-                MSEdit.Delete(s);
+                MSEdit.Delete(s, avatar);
                 if (selected == s) selected = null;
-                ShowNotification(new GUIContent(MSText.T("已刪除（Ctrl+Z 可復原）")), 1.5f);
+                ShowNotification(new GUIContent(isHideOnly ? MSText.T("已從選單隱藏（Ctrl+Z 可復原）") : MSText.T("已刪除（Ctrl+Z 可復原）")), 1.5f);
                 return true;
             }, true);
         }
@@ -856,7 +994,19 @@ namespace lilMCR.MenuStudio
             switch (e.type)
             {
                 case EventType.MouseDown:
-                    if (!rect.Contains(e.mousePosition) || e.button != 0) return;
+                    if (!rect.Contains(e.mousePosition)) return;
+                    if (e.button == 1 && sector > 0 && sector <= shown.Count)
+                    {
+                        var ctxSlot = shown[sector - 1];
+                        if (ctxSlot.kind != MSSlotKind.More)
+                        {
+                            selected = ctxSlot;
+                            ShowSlotContextMenu(ctxSlot);
+                            e.Use();
+                        }
+                        return;
+                    }
+                    if (e.button != 0) return;
                     if (inCenter)
                     {
                         if (split > 0) split--;
@@ -890,7 +1040,7 @@ namespace lilMCR.MenuStudio
 
                 case EventType.MouseDrag:
                     if (dragSlot == null) return;
-                    if (!dragging && (e.mousePosition - dragStart).magnitude > DragStartPixels && (MSEdit.CanMove(dragSlot) || dragSlot.NeedsUnpack) && page.Editable)
+                    if (!dragging && (e.mousePosition - dragStart).magnitude > DragStartPixels && (MSEdit.CanMove(dragSlot) || dragSlot.NeedsUnpack))
                     {
                         dragging = true;
                         dragBeganAt = EditorApplication.timeSinceStartup;
@@ -992,10 +1142,10 @@ namespace lilMCR.MenuStudio
 
         void Drop(MSSlot src, List<MSSlot> shown, int offset, int sector, bool groupReady, int hoverZone)
         {
-            if (sector == 0 && page.parent != null && page.parent.Editable)
+            if (sector == 0 && page.parent != null && MSEdit.CanDropIntoPage(src, page.parent))
             {
                 // Onto Back: up one level, at the end of the parent menu.
-                if (MSEdit.Move(src, page.parent, int.MaxValue)) needsRebuild = true;
+                if (MSEdit.Move(src, page.parent, int.MaxValue, avatar)) ForceDirty();
                 return;
             }
             if (sector <= 0) return;
@@ -1009,31 +1159,82 @@ namespace lilMCR.MenuStudio
                     var menu = new GenericMenu();
                     var a = src; var b = dst;
                     // Merging takes the folder's contents out of it (may need an unpack); nesting moves the folder as a whole.
-                    menu.AddItem(new GUIContent(MSText.T("展開合併（裡面的項目全部併入）")), false, () => Restructure(new[] { a }, () => MSEdit.MergeSubmenus(a, b), true));
-                    menu.AddItem(new GUIContent(MSText.T("巢狀放入（整個資料夾放進去）")), false, () => Restructure(new[] { a }, () => MSEdit.Nest(a, b)));
+                    if (a.Editable && b.submenu.Editable)
+                        menu.AddItem(new GUIContent(MSText.T("展開合併（裡面的項目全部併入）")), false, () => Restructure(new[] { a }, () => MSEdit.MergeSubmenus(a, b), true));
+                    if (MSEdit.CanDropIntoPage(a, b.submenu))
+                        menu.AddItem(new GUIContent(MSText.T("巢狀放入（整個資料夾放進去）")), false, () => Restructure(new[] { a }, () => MSEdit.Nest(a, b, avatar)));
                     int total = (b.submenu != null ? b.submenu.slots.Count : 0) + (a.submenu != null ? a.submenu.slots.Count : 0);
                     if (total > VRCExpressionsMenu.MAX_CONTROLS)
                         menu.AddDisabledItem(new GUIContent(MSText.F("合併後 {0} 格，會自動分頁", total)));
                     menu.ShowAsContext();
                     return;
                 }
-                if (dst.IsSubMenu && dst.submenu != null && dst.submenu.Editable)
+                if (dst.IsSubMenu && dst.submenu != null && MSEdit.CanDropIntoPage(src, dst.submenu))
                 {
-                    if (MSEdit.Nest(src, dst)) needsRebuild = true;
+                    if (MSEdit.Nest(src, dst, avatar)) ForceDirty();
                     return;
                 }
-                var folder = MSEdit.Group(src, dst, page, dstIndex, MSText.T("新資料夾"));
+                if (!page.Editable) return;
+                var folder = MSEdit.Group(src, dst, page, dstIndex, MSText.T("新資料夾"), avatar);
                 if (folder != null)
                 {
-                    needsRebuild = true;
+                    ForceDirty();
                     Rebuild();
                     foreach (var s in page.slots) if (s.item == folder) { selected = s; renameFor = s; renameBuffer = folder.name; focusRename = true; }
                 }
                 return;
             }
             int index = dstIndex + (hoverZone > 0 ? 1 : 0);
-            if (dst.kind == MSSlotKind.More) index = offset + VRCExpressionsMenu.MAX_CONTROLS - 1;
-            if (MSEdit.Move(src, page, index)) needsRebuild = true;
+            int maxPageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
+            if (dst.kind == MSSlotKind.More) index = offset + maxPageCap;
+            if (MSEdit.Move(src, page, index, avatar)) ForceDirty();
+        }
+
+        void ShowSlotContextMenu(MSSlot s)
+        {
+            var menu = new GenericMenu();
+            if (s.submenu != null)
+                menu.AddItem(new GUIContent(MSText.T("開啟資料夾")), false, () => Navigate(s.submenu));
+            if (MSEdit.CanEditNameOrIcon(s))
+                menu.AddItem(new GUIContent(MSText.T("重新命名")), false, () => { selected = s; renameFor = s; focusRename = true; Repaint(); });
+
+            string dupReason;
+            if (MSEdit.CanDuplicate(s, out dupReason))
+                menu.AddItem(new GUIContent(MSText.T("複製項目")), false, () => { if (MSEdit.Duplicate(s, model)) ForceDirty(); });
+            else if (!string.IsNullOrEmpty(dupReason))
+                menu.AddDisabledItem(new GUIContent(MSText.T("複製項目") + " (" + MSText.T(dupReason) + ")"));
+
+            if (MSEdit.CanMove(s) || s.NeedsUnpack)
+            {
+                string moveRoot = MSText.T("移到其他選單…") + "/";
+                foreach (var kv in model.pages)
+                {
+                    var p = kv.Value;
+                    if (p == page || !MSEdit.CanDropIntoPage(s, p)) continue;
+                    if (s.submenu != null && IsInside(p, s.submenu)) continue;
+                    string path = "";
+                    foreach (var x in MSModel.PathTo(p)) path += (path.Length > 0 ? " › " : "") + (x.IsRoot ? MSText.T("根選單") : MSEdit.PlainName(x.title));
+                    var target = p;
+                    var slotRef = s;
+                    menu.AddItem(new GUIContent(moveRoot + path.Replace("/", "∕")), false, () => Restructure(new[] { slotRef }, () => { bool ok = MSEdit.Move(slotRef, target, int.MaxValue, avatar); if (ok) selected = null; return ok; }));
+                }
+            }
+
+            if (CanTrash(s))
+            {
+                bool isHideOnly = s.IsVrcFury && (s.kind != MSSlotKind.VrcFuryToggle || !MSVrcFury.CanDirectDestroyComponent(s.vfComponent));
+                var slotRef = s;
+                menu.AddSeparator("");
+                menu.AddItem(new GUIContent(isHideOnly ? MSText.T("從選單隱藏") : MSText.T("刪除")), false, () => TrashSlot(slotRef));
+            }
+
+            var srcObj = (Object)(s.item != null ? (Object)s.item.gameObject : (s.liComponent != null ? (Object)s.liComponent : s.vfComponent));
+            if (srcObj != null)
+            {
+                menu.AddSeparator("");
+                menu.AddItem(new GUIContent(MSText.T("選取來源物件")), false, () => { Selection.activeObject = srcObj; EditorGUIUtility.PingObject(srcObj); });
+            }
+            menu.ShowAsContext();
         }
 
         /// <summary>
@@ -1183,8 +1384,8 @@ namespace lilMCR.MenuStudio
                 return;
             }
             var s = selected;
-            // own items get two boxes of their own (look, then settings); everything else one box
-            using (s.PropertiesEditable ? new EditorGUILayout.VerticalScope() : new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            // own items get two boxes of their own (look, then settings); third-party editable slots get dedicated panels
+            using ((s.PropertiesEditable || s.IsVrcFury || s.IsLilycal) ? new EditorGUILayout.VerticalScope() : new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(MSEdit.PlainName(s.name), EditorStyles.boldLabel);
                 string src = SourceText(s);
@@ -1196,7 +1397,7 @@ namespace lilMCR.MenuStudio
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         if (GUILayout.Button(MSText.T("選取配件"))) { Selection.activeObject = s.installer.gameObject; EditorGUIUtility.PingObject(s.installer.gameObject); }
-                        if (s.installTarget != null && GUILayout.Button(MSText.T("放回配件原本的位置"))) { MSEdit.Delete(s); MarkDirty(); GUIUtility.ExitGUI(); }
+                        if (s.installTarget != null && GUILayout.Button(MSText.T("放回配件原本的位置"))) { MSEdit.Delete(s, avatar); ForceDirty(); GUIUtility.ExitGUI(); }
                     }
                 }
                 bool convertible = !s.PropertiesEditable && s.kind == MSSlotKind.Asset && s.installer != null
@@ -1205,10 +1406,12 @@ namespace lilMCR.MenuStudio
                 if (convertible && MacaronGUI.BigButton(MSText.T("轉成 MA 物件以便編輯"), 24))
                 {
                     MSEdit.ConvertInstallerAsset(s.installer);
-                    MarkDirty();
+                    ForceDirty();
                     GUIUtility.ExitGUI();
                 }
-                if (s.PropertiesEditable) DrawOwnControl(s);
+                if (s.PropertiesEditable && !s.IsLilycal) DrawOwnControl(s);
+                else if (s.IsVrcFury) DrawVrcFuryControl(s);
+                else if (s.IsLilycal) DrawLilycalControl(s);
                 else if (s.Foreign)
                 {
                     DrawFxRadialSlider(s);
@@ -1220,6 +1423,178 @@ namespace lilMCR.MenuStudio
                     DrawFxRadialSlider(s);
                     if (!convertible) EditorGUILayout.LabelField(MSText.T("不能編輯"), EditorStyles.miniLabel);
                     if (s.asset != null && GUILayout.Button(MSText.T("選取選單資產"))) { Selection.activeObject = s.asset; EditorGUIUtility.PingObject(s.asset); }
+                }
+            }
+        }
+
+        void DrawVrcFuryControl(MSSlot s)
+        {
+            if (renameFor != s) { renameFor = s; renameBuffer = s.name; }
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUI.SetNextControlName("MS_Rename");
+                string next = EditorGUILayout.DelayedTextField(MSText.T("名稱"), renameBuffer);
+                if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
+                if (next != renameBuffer)
+                {
+                    renameBuffer = next;
+                    if (MSEdit.RenameSlot(s, next, avatar)) ForceDirty();
+                }
+                DrawSlotIconField(s);
+            }
+            GUILayout.Space(2);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                if (MSVrcFury.CanEditToggle(s))
+                {
+                    EditorGUI.BeginChangeCheck();
+                    bool def = EditorGUILayout.Toggle(MSText.T("預設開啟"), s.vfDefaultOn);
+                    bool saved = EditorGUILayout.Toggle(MSText.T("切換世界時保留"), s.vfSaved);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        if (MSVrcFury.SetToggleOptions(s, def, saved)) ForceDirty();
+                    }
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    string dupReason;
+                    bool canDup = MSEdit.CanDuplicate(s, out dupReason);
+                    using (new EditorGUI.DisabledScope(!canDup))
+                    {
+                        if (GUILayout.Button(new GUIContent(MSText.T("複製項目"), canDup ? "" : MSText.T(dupReason))))
+                        {
+                            if (MSEdit.Duplicate(s, model)) { ForceDirty(); GUIUtility.ExitGUI(); }
+                        }
+                    }
+                    bool isHideOnly = s.kind != MSSlotKind.VrcFuryToggle || !MSVrcFury.CanDirectDestroyComponent(s.vfComponent);
+                    if (CanTrash(s) && GUILayout.Button(isHideOnly ? MSText.T("從選單隱藏") : MSText.T("刪除")))
+                    {
+                        TrashSlot(s);
+                        GUIUtility.ExitGUI();
+                    }
+                }
+                if (s.vfComponent != null && GUILayout.Button(MSText.T("選取來源物件")))
+                {
+                    Selection.activeObject = s.vfComponent;
+                    EditorGUIUtility.PingObject(s.vfComponent);
+                }
+                DrawMoveTo(s);
+            }
+        }
+
+        void DrawLilycalControl(MSSlot s)
+        {
+            if (renameFor != s)
+            {
+                renameFor = s;
+                renameBuffer = s.item != null ? (string.IsNullOrEmpty(s.item.label) ? s.item.name : s.item.label) : s.name;
+            }
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                GUI.SetNextControlName("MS_Rename");
+                string next = EditorGUILayout.DelayedTextField(MSText.T("名稱"), renameBuffer);
+                if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
+                if (next != renameBuffer)
+                {
+                    renameBuffer = next;
+                    if (MSEdit.RenameSlot(s, next, avatar)) ForceDirty();
+                }
+                DrawSlotIconField(s);
+            }
+            GUILayout.Space(2);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                if (s.item != null)
+                    EditorGUILayout.HelpBox(MSText.T("已整合共用 MA Menu Item（不重複顯示）。移動時只搬動選單代理物件，不會移動服裝本體 Transform。"), MessageType.Info);
+                else
+                    EditorGUILayout.HelpBox(MSText.T("移動時將透過 LI MenuFolder 或選單代理物件調整位置，絕不搬動服裝／網格本體 Transform。"), MessageType.Info);
+
+                string moveReason;
+                bool canMove = MSLilycal.CanMove(s, out moveReason);
+                if (!canMove && !string.IsNullOrEmpty(moveReason))
+                    EditorGUILayout.HelpBox(MSText.T(moveReason), MessageType.Warning);
+
+                if (s.liComponent != null && GUILayout.Button(MSText.T("選取來源物件")))
+                {
+                    Selection.activeObject = s.liComponent;
+                    EditorGUIUtility.PingObject(s.liComponent);
+                }
+                DrawMoveTo(s);
+            }
+        }
+
+        void DrawSlotIconField(MSSlot s)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var tex = (Texture2D)EditorGUILayout.ObjectField(MSText.T("圖示"), s.icon, typeof(Texture2D), false);
+                if (tex != s.icon) { if (MSEdit.SetSlotIcon(s, tex, avatar)) ForceDirty(); }
+                if (GUILayout.Button(MSText.T("圖示庫"), EditorStyles.miniButtonLeft, GUILayout.Width(56))) showIconLibrary = !showIconLibrary;
+                if (GUILayout.Button(MSText.T("拍攝"), EditorStyles.miniButtonRight, GUILayout.Width(44)))
+                {
+                    showIconStudio = !showIconStudio;
+                    if (captureTarget == null) captureTarget = s.liSourceObject != null ? s.liSourceObject : (s.vfComponent != null ? s.vfComponent.gameObject : null);
+                }
+            }
+            if (showIconLibrary)
+            {
+                var suggest = MSIcons.Suggest(s.name);
+                if (suggest.Count > 0)
+                {
+                    EditorGUILayout.LabelField(MSText.T("依名稱推薦："), EditorStyles.miniBoldLabel);
+                    SlotIconGrid(s, suggest);
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(MSText.T("顏色"), GUILayout.Width(40));
+                    iconTint = EditorGUILayout.ColorField(iconTint);
+                }
+                SlotIconGrid(s, MSIcons.Library);
+                if (MSIcons.Library.Count == 0) EditorGUILayout.HelpBox(MSText.T("找不到內建圖示（lilMCR_MenuStudio/Icons）。"), MessageType.Warning);
+            }
+            if (showIconStudio)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    captureTarget = (GameObject)EditorGUILayout.ObjectField(MSText.T("拍攝物件"), captureTarget, typeof(GameObject), true);
+                    captureYaw = EditorGUILayout.Slider(MSText.T("左右角度"), captureYaw, -180, 180);
+                    capturePitch = EditorGUILayout.Slider(MSText.T("上下角度"), capturePitch, -80, 80);
+                    captureZoom = EditorGUILayout.Slider(MSText.T("放大"), captureZoom, 0.5f, 3f);
+                    using (new EditorGUI.DisabledScope(captureTarget == null))
+                        if (GUILayout.Button(MSText.T("拍攝 128×128 去背縮圖並套用")))
+                        {
+                            var icon = MSIcons.Capture(captureTarget, captureYaw, capturePitch, captureZoom, captureTarget.name);
+                            if (icon != null) { if (MSEdit.SetSlotIcon(s, icon, avatar)) ForceDirty(); }
+                            else ShowNotification(new GUIContent(MSText.T("這個物件沒有可以拍的 Renderer。")));
+                            GUIUtility.ExitGUI();
+                        }
+                }
+            }
+        }
+
+        void SlotIconGrid(MSSlot s, List<Texture2D> icons)
+        {
+            const float cell = 34;
+            int perRow = Mathf.Max(1, (int)((position.width - WheelSize - 60) / (cell + 2)));
+            for (int i = 0; i < icons.Count; i += perRow)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    for (int j = i; j < Mathf.Min(i + perRow, icons.Count); j++)
+                    {
+                        var rect = GUILayoutUtility.GetRect(cell, cell, GUILayout.Width(cell), GUILayout.Height(cell));
+                        EditorGUI.DrawRect(rect, EditorGUIUtility.isProSkin ? new Color(0.2f, 0.2f, 0.24f) : new Color(0.3f, 0.3f, 0.35f));
+                        GUI.color = iconTint;
+                        GUI.DrawTexture(new Rect(rect.x + 3, rect.y + 3, cell - 6, cell - 6), icons[j], ScaleMode.ScaleToFit, true);
+                        GUI.color = Color.white;
+                        if (GUI.Button(rect, new GUIContent("", MSIcons.KeyOf(icons[j])), GUIStyle.none))
+                        {
+                            var tex = MSIcons.Tinted(icons[j], iconTint);
+                            if (MSEdit.SetSlotIcon(s, tex, avatar)) ForceDirty();
+                            GUIUtility.ExitGUI();
+                        }
+                    }
+                    GUILayout.FlexibleSpace();
                 }
             }
         }
@@ -1237,7 +1612,13 @@ namespace lilMCR.MenuStudio
 
         string SourceText(MSSlot s)
         {
-            if (s.kind == MSSlotKind.More || s.Editable) return "";
+            if (s.kind == MSSlotKind.More) return "";
+            if (s.IsSps) return s.vfIsSpsChild ? MSText.T("來源：VRCFury SPS 動態項目") : MSText.T("來源：VRCFury SPS 主選單");
+            if (s.kind == MSSlotKind.VrcFuryToggle) return MSText.T("來源：VRCFury Toggle");
+            if (s.kind == MSSlotKind.VrcFuryAsset) return MSText.T("來源：VRCFury Full Controller（唯讀資產）");
+            if (s.kind == MSSlotKind.VrcFuryVirtualFolder) return MSText.T("來源：VRCFury 虛擬資料夾");
+            if (s.IsLilycal) return s.item != null ? MSText.T("來源：lilycalInventory ＋ 共用 MA Menu Item") : MSText.T("來源：lilycalInventory");
+            if (s.Editable) return "";
             if (s.Foreign) return MSText.F("配件「{0}」", s.installer.gameObject.name);
             if (s.kind == MSSlotKind.Asset) return MSText.T("選單檔");
             return MSText.T("在 Prefab 內，不能移動");
@@ -1713,12 +2094,12 @@ namespace lilMCR.MenuStudio
                 foreach (var kv in model.pages)
                 {
                     var p = kv.Value;
-                    if (!p.Editable || p == page) continue;
+                    if (!MSEdit.CanDropIntoPage(s, p) || p == page) continue;
                     if (s.submenu != null && IsInside(p, s.submenu)) continue;
                     string path = "";
                     foreach (var x in MSModel.PathTo(p)) path += (path.Length > 0 ? " › " : "") + (x.IsRoot ? MSText.T("根選單") : MSEdit.PlainName(x.title));
                     var target = p;
-                    menu.AddItem(new GUIContent(path.Replace("/", "∕")), false, () => Restructure(new[] { s }, () => { bool ok = MSEdit.Move(s, target, int.MaxValue); if (ok) selected = null; return ok; }));
+                    menu.AddItem(new GUIContent(path.Replace("/", "∕")), false, () => Restructure(new[] { s }, () => { bool ok = MSEdit.Move(s, target, int.MaxValue, avatar); if (ok) selected = null; return ok; }));
                 }
                 menu.ShowAsContext();
             }
@@ -1776,8 +2157,9 @@ namespace lilMCR.MenuStudio
                     {
                         page = p;
                         int idx = p.slots.IndexOf(s);
-                        split = idx / (VRCExpressionsMenu.MAX_CONTROLS - 1);
-                        if (p.slots.Count <= VRCExpressionsMenu.MAX_CONTROLS) split = 0;
+                        int pageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
+                        split = idx / pageCap;
+                        if (p.slots.Count <= (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS)) split = 0;
                         selected = s;
                     }
                 }
@@ -1795,7 +2177,19 @@ namespace lilMCR.MenuStudio
                 EditorGUI.ProgressBar(rect, ratio, MSText.F("同步參數 {0} / {1} bits", doctor.bitsUsed, MSDoctor.BitBudget));
                 int errors = 0;
                 foreach (var i in doctor.issues) if (i.error) errors++;
-                showDoctor = MacaronGUI.InsetFoldout(showDoctor, MSText.F("選單健檢：{0} 個錯誤、{1} 個提醒", errors, doctor.issues.Count - errors));
+                string label = doctorDirty
+                    ? MSText.T("選單健檢（展開進行完整掃描）")
+                    : MSText.F("選單健檢：{0} 個錯誤、{1} 個提醒", errors, doctor.issues.Count - errors);
+                bool nextShow = MacaronGUI.InsetFoldout(showDoctor, label);
+                if (nextShow != showDoctor)
+                {
+                    showDoctor = nextShow;
+                    if (showDoctor && doctorDirty && avatar != null)
+                    {
+                        doctor = MSDoctor.Analyze(avatar, model, true);
+                        doctorDirty = false;
+                    }
+                }
                 if (!showDoctor) return;
                 foreach (var issue in doctor.issues)
                 {

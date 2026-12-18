@@ -26,6 +26,8 @@ namespace lilMCR.MenuStudio
             InPhase(BuildPhase.Generating)
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Menu Studio: generate controls", ctx => Generate(ctx));
+            // Note: do NOT add AfterPlugin("jp.lilxyzw.lilycalinventory") here; lilycalInventory runs passes both
+            // before and after modular-avatar in Transforming, while its menu creation already completes in Resolving.
             InPhase(BuildPhase.Transforming)
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Menu Studio: center titles", ctx => Titles(ctx));
