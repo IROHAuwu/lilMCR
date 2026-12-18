@@ -57,6 +57,7 @@ namespace lilMCR.FaceFix
         public bool isMmdWorldConflict;
         public bool isHideOrRetract;
         public bool isRigidWholeEye;
+        public bool isRigidWholeMouth;
         public bool managedByTriturbo;
         public bool triturboNonFtOnly;
         public bool autoTarget;
@@ -80,6 +81,7 @@ namespace lilMCR.FaceFix
         public bool isMmdWorldConflict;
         public bool isHideOrRetract;
         public bool isRigidWholeEye;
+        public bool isRigidWholeMouth;
         public bool managedByTriturbo;
         public bool hasAnimZeroConflict;
         public bool hasAnimActive;
@@ -87,6 +89,9 @@ namespace lilMCR.FaceFix
         public float coreEyeUnitPeak;
         public float eyeSocketEnergyRatio;
         public float mouthUnitPeak;
+        public float skinMouthUnitPeak;
+        public float coreSkinMouthUnitPeak;
+        public float mouthMaskEnergyRatio;
         public float lastFrameWeight = 100f;
         public TargetConfidence eyeConfidence;
         public TargetConfidence mouthConfidence;
@@ -110,6 +115,12 @@ namespace lilMCR.FaceFix
         public List<int>[] weldNeighbors;
         public int[] triangles;
         public float[] restTriAreas;
+        public int[] weldComponentId;
+        public int faceSkinComponent = -1;
+        public int[] faceSkinTriangles;
+        public bool[] faceSkinTriFlip;
+        public int[] faceOverlayVerts;
+        public int[] faceOverlayTriangles;
 
         public Vector3 headUp = Vector3.up;
         public Vector3 headForward = Vector3.forward;
@@ -167,6 +178,12 @@ namespace lilMCR.FaceFix
         public List<int>[] weldNeighbors => cache.weldNeighbors;
         public int[] triangles => cache.triangles;
         public float[] restTriAreas => cache.restTriAreas;
+        public int[] weldComponentId => cache.weldComponentId;
+        public int faceSkinComponent => cache.faceSkinComponent;
+        public int[] faceSkinTriangles => cache.faceSkinTriangles;
+        public bool[] faceSkinTriFlip => cache.faceSkinTriFlip;
+        public int[] faceOverlayVerts => cache.faceOverlayVerts;
+        public int[] faceOverlayTriangles => cache.faceOverlayTriangles;
 
         public Vector3 headUp => cache.headUp;
         public Vector3 headForward => cache.headForward;
@@ -310,6 +327,7 @@ namespace lilMCR.FaceFix
             c.restVerts = mesh.vertices;
             BuildTopology(mesh, c.restVerts, c);
             DetectEyeballs(avatarRoot, smr, c.restVerts, worldToMesh, hasWorldToMesh, c);
+            BuildFaceSkinAndOverlayCache(mesh, c);
 
             int vCount = c.vertexCount;
             int shapeCount = c.shapeCount;
@@ -513,6 +531,7 @@ namespace lilMCR.FaceFix
                     || isEyeLookNonClosure || isMmdNonClosureEffect;
 
                 ComputeEyeSocketStats(deltaV, c, out float coreEyeUnitPeak, out float eyeSocketEnergyRatio);
+                ComputeMouthRegionStats(deltaV, c, out float skinMouthUnitPeak, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth);
 
                 var st = new ShapeStaticInfo
                 {
@@ -530,6 +549,7 @@ namespace lilMCR.FaceFix
                         && (vmRole == VrcMmdRole.MmdEyeClosure || vmRole == VrcMmdRole.MmdLipVowel || vmRole == VrcMmdRole.MmdExpressionOrEffect),
                     isHideOrRetract = !isAnchorOrViseme && ClassifyHideOrRetract(c.restVerts, deltaV, c),
                     isRigidWholeEye = !isAnchorOrViseme && ClassifyRigidWholeEye(c.restVerts, deltaV, c),
+                    isRigidWholeMouth = !isAnchorOrViseme && isRigidWholeMouth,
                     managedByTriturbo = c.triturboManagedModifiers.Contains(name),
                     hasAnimZeroConflict = animZero.Contains(name),
                     hasAnimActive = animActive.Contains(name),
@@ -537,6 +557,10 @@ namespace lilMCR.FaceFix
                     coreEyeUnitPeak = coreEyeUnitPeak,
                     eyeSocketEnergyRatio = eyeSocketEnergyRatio,
                     mouthUnitPeak = MaxMaskedMag(deltaV, c.mouthMask),
+                    skinMouthUnitPeak = skinMouthUnitPeak,
+                    coreSkinMouthUnitPeak = coreSkinMouthUnitPeak,
+                    mouthMaskEnergyRatio = mouthMaskEnergyRatio,
+                    mouthEnergyRatio = mouthMaskEnergyRatio,
                     lastFrameWeight = lastFrameW,
                 };
 
@@ -624,6 +648,7 @@ namespace lilMCR.FaceFix
                     isMmdWorldConflict = st.isMmdWorldConflict,
                     isHideOrRetract = st.isHideOrRetract,
                     isRigidWholeEye = st.isRigidWholeEye,
+                    isRigidWholeMouth = st.isRigidWholeMouth,
                     managedByTriturbo = st.managedByTriturbo,
                     hasAnimZeroConflict = st.hasAnimZeroConflict,
                     hasAnimActive = st.hasAnimActive,
@@ -653,7 +678,12 @@ namespace lilMCR.FaceFix
                         && (st.coreEyeUnitPeak * absScale) < 0.0010f * c.localUnitsPerMeter;
                     info.autoEyeModifier = !st.isAnchorOrViseme && !st.isHideOrRetract && !st.isRigidWholeEye && !isGlobalNonEyeFringe
                         && fixEyes && (st.eyeUnitPeak * absScale) > c.eyeThreshold;
-                    info.autoMouthModifier = !st.isAnchorOrViseme && !st.isHideOrRetract
+                    bool isGlobalNonMouthFringe = c.maxVisemeMag > 0f && st.mouthMaskEnergyRatio < 0.25f;
+                    bool hasCoreLipSkinMotion = c.faceSkinComponent < 0
+                        ? (st.mouthUnitPeak * absScale) > c.mouthThreshold
+                        : (st.coreSkinMouthUnitPeak * absScale) > c.mouthThreshold;
+                    info.autoMouthModifier = !st.isAnchorOrViseme && !st.isHideOrRetract && !st.isRigidWholeMouth
+                        && !isGlobalNonMouthFringe && hasCoreLipSkinMotion
                         && fixMouth && (st.mouthUnitPeak * absScale) > c.mouthThreshold;
                 }
 
@@ -1237,61 +1267,109 @@ namespace lilMCR.FaceFix
             if (indices.Count == 0) return;
 
             var valid = new List<int>(indices.Count);
-            if (eyeDisp != null)
+            var fwds = new List<float>(indices.Count);
+            Vector3[] curDisp = eyeDisp;
+            float movedEpsSq = (1e-4f * localUnitsPerMeter) * (1e-4f * localUnitsPerMeter);
+            float maxHighlightOverhang = 0.0003f * localUnitsPerMeter;
+
+            for (int pass = 0; pass < 2; pass++)
             {
-                // Compute consensus median shift across all eyeball vertices first, then filter retracted/outlier sub-parts.
-                var dx = new List<float>(indices.Count);
-                var dy = new List<float>(indices.Count);
-                var dz = new List<float>(indices.Count);
-                for (int i = 0; i < indices.Count; i++)
+                valid.Clear();
+                fwds.Clear();
+                cap.Clear();
+
+                if (curDisp != null)
                 {
-                    Vector3 d = eyeDisp[indices[i]];
-                    dx.Add(d.x); dy.Add(d.y); dz.Add(d.z);
-                }
-                dx.Sort(); dy.Sort(); dz.Sort();
-                meanShift = new Vector3(SortedQuantile(dx, 0.5f), SortedQuantile(dy, 0.5f), SortedQuantile(dz, 0.5f));
+                    // Compute consensus median shift across all eyeball vertices first, then filter retracted/outlier sub-parts.
+                    var dx = new List<float>(indices.Count);
+                    var dy = new List<float>(indices.Count);
+                    var dz = new List<float>(indices.Count);
+                    for (int i = 0; i < indices.Count; i++)
+                    {
+                        Vector3 d = curDisp[indices[i]];
+                        dx.Add(d.x); dy.Add(d.y); dz.Add(d.z);
+                    }
+                    dx.Sort(); dy.Sort(); dz.Sort();
+                    meanShift = new Vector3(SortedQuantile(dx, 0.5f), SortedQuantile(dy, 0.5f), SortedQuantile(dz, 0.5f));
 
-                float relRetract = -0.005f * localUnitsPerMeter;
-                float outlierDistSq = (0.015f * localUnitsPerMeter) * (0.015f * localUnitsPerMeter);
-                for (int i = 0; i < indices.Count; i++)
+                    float relRetract = -0.005f * localUnitsPerMeter;
+                    float outlierDistSq = (0.015f * localUnitsPerMeter) * (0.015f * localUnitsPerMeter);
+                    for (int i = 0; i < indices.Count; i++)
+                    {
+                        int v = indices[i];
+                        Vector3 rel = curDisp[v] - meanShift;
+                        if (Vector3.Dot(rel, headForward) < relRetract || rel.sqrMagnitude > outlierDistSq) continue;
+                        valid.Add(v);
+                    }
+                    if (valid.Count == 0) valid.AddRange(indices);
+                }
+                else
                 {
-                    int v = indices[i];
-                    Vector3 rel = eyeDisp[v] - meanShift;
-                    if (Vector3.Dot(rel, headForward) < relRetract || rel.sqrMagnitude > outlierDistSq) continue;
-                    valid.Add(v);
+                    meanShift = Vector3.zero;
+                    valid.AddRange(indices);
                 }
-                if (valid.Count == 0) valid.AddRange(indices);
-            }
-            else
-            {
-                valid.AddRange(indices);
-            }
 
-            var fwds = new List<float>(valid.Count);
-            for (int i = 0; i < valid.Count; i++)
-            {
-                int v = valid[i];
-                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
-                fwds.Add(Vector3.Dot(p, headForward));
-            }
-            fwds.Sort();
-            frontFwd = SortedQuantile(fwds, 0.95f);
+                for (int i = 0; i < valid.Count; i++)
+                {
+                    int v = valid[i];
+                    Vector3 p = restVerts[v] + (curDisp != null ? curDisp[v] : Vector3.zero);
+                    fwds.Add(Vector3.Dot(p, headForward));
+                }
+                fwds.Sort();
+                frontFwd = SortedQuantile(fwds, 0.95f);
 
-            float capDepth = 0.012f * localUnitsPerMeter;
-            for (int i = 0; i < valid.Count; i++)
-            {
-                int v = valid[i];
-                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
-                if (Vector3.Dot(p, headForward) >= frontFwd - capDepth) cap.Add(v);
+                float capDepth = 0.012f * localUnitsPerMeter;
+                for (int i = 0; i < valid.Count; i++)
+                {
+                    int v = valid[i];
+                    Vector3 p = restVerts[v] + (curDisp != null ? curDisp[v] : Vector3.zero);
+                    if (Vector3.Dot(p, headForward) >= frontFwd - capDepth) cap.Add(v);
+                }
+                if (cap.Count == 0) cap.AddRange(valid);
+
+                bool rejectHighlightDrift = false;
+                if (curDisp != null && cap.Count > 0)
+                {
+                    int movedInCap = 0;
+                    int unmovedInCap = 0;
+                    float maxMovedFwd = float.MinValue;
+                    float maxUnmovedFwd = float.MinValue;
+                    for (int i = 0; i < cap.Count; i++)
+                    {
+                        int v = cap[i];
+                        Vector3 d = curDisp[v];
+                        if (d.sqrMagnitude > movedEpsSq)
+                        {
+                            movedInCap++;
+                            float f = Vector3.Dot(restVerts[v] + d, headForward);
+                            if (f > maxMovedFwd) maxMovedFwd = f;
+                        }
+                        else
+                        {
+                            unmovedInCap++;
+                            float uf = Vector3.Dot(restVerts[v], headForward);
+                            if (uf > maxUnmovedFwd) maxUnmovedFwd = uf;
+                        }
+                    }
+
+                    if (movedInCap > 0 && movedInCap * 100 < cap.Count * 35 && unmovedInCap >= 8)
+                    {
+                        if (maxMovedFwd <= maxUnmovedFwd + maxHighlightOverhang)
+                        {
+                            curDisp = null;
+                            rejectHighlightDrift = true;
+                        }
+                    }
+                }
+                if (!rejectHighlightDrift) break;
             }
-            if (cap.Count == 0) cap.AddRange(valid);
 
             var rProjs = new List<float>(cap.Count);
             var uProjs = new List<float>(cap.Count);
             for (int i = 0; i < cap.Count; i++)
             {
                 int v = cap[i];
-                Vector3 p = restVerts[v] + (eyeDisp != null ? eyeDisp[v] : Vector3.zero);
+                Vector3 p = restVerts[v] + (curDisp != null ? curDisp[v] : Vector3.zero);
                 frontCentroid += p;
                 rProjs.Add(Vector3.Dot(p, headRight));
                 uProjs.Add(Vector3.Dot(p, headUp));
@@ -1304,6 +1382,183 @@ namespace lilMCR.FaceFix
             minU = SortedQuantile(uProjs, 0.05f);
             maxU = SortedQuantile(uProjs, 0.95f);
             capHalfExtent = Mathf.Max(0.5f * (maxR - minR), 0.5f * (maxU - minU));
+        }
+
+        static void BuildFaceSkinAndOverlayCache(Mesh mesh, FaceFixMeshCache c)
+        {
+            int wn = c.weldedCount;
+            int vCount = c.vertexCount;
+            if (wn == 0 || vCount == 0 || c.triangles == null || c.triangles.Length < 3) return;
+
+            var weldComp = new int[wn];
+            for (int i = 0; i < wn; i++) weldComp[i] = -1;
+            var compWeldCounts = new List<int>();
+            var q = new Queue<int>();
+            for (int i = 0; i < wn; i++)
+            {
+                if (weldComp[i] >= 0) continue;
+                int cid = compWeldCounts.Count;
+                int cnt = 0;
+                weldComp[i] = cid;
+                q.Enqueue(i);
+                while (q.Count > 0)
+                {
+                    int cur = q.Dequeue();
+                    cnt++;
+                    var nb = c.weldNeighbors[cur];
+                    for (int k = 0; k < nb.Count; k++)
+                    {
+                        int nx = nb[k];
+                        if (weldComp[nx] < 0)
+                        {
+                            weldComp[nx] = cid;
+                            q.Enqueue(nx);
+                        }
+                    }
+                }
+                compWeldCounts.Add(cnt);
+            }
+            c.weldComponentId = weldComp;
+
+            int compCount = compWeldCounts.Count;
+            if (compCount == 0) return;
+
+            var compVertCounts = new int[compCount];
+            var compEyeballCounts = new int[compCount];
+            var compEyeSocketCounts = new int[compCount];
+            float lpm = c.localUnitsPerMeter;
+            float maxEyeR = c.hasEyeCenters
+                ? Mathf.Max(0.008f * lpm, Mathf.Max(c.leftEyeRadius, c.rightEyeRadius))
+                : 0f;
+            float socketRadSq = (3.5f * maxEyeR) * (3.5f * maxEyeR);
+            float socketMinFwd = -1.5f * maxEyeR;
+
+            for (int v = 0; v < vCount; v++)
+            {
+                int cid = weldComp[c.vertexToWeld[v]];
+                compVertCounts[cid]++;
+                if (c.isEyeball != null && c.isEyeball[v])
+                {
+                    compEyeballCounts[cid]++;
+                    continue;
+                }
+                if (c.hasEyeCenters)
+                {
+                    Vector3 relL = c.restVerts[v] - c.leftEyeCenter;
+                    Vector3 relR = c.restVerts[v] - c.rightEyeCenter;
+                    bool nearL = relL.sqrMagnitude <= socketRadSq && Vector3.Dot(relL, c.headForward) > socketMinFwd;
+                    bool nearR = relR.sqrMagnitude <= socketRadSq && Vector3.Dot(relR, c.headForward) > socketMinFwd;
+                    if (nearL || nearR) compEyeSocketCounts[cid]++;
+                }
+            }
+
+            int bestSkin = -1;
+            int bestSocketScore = -1;
+            int largestNonEyeball = -1;
+            int largestWeldCount = -1;
+            for (int cid = 0; cid < compCount; cid++)
+            {
+                if (compWeldCounts[cid] < 20) continue;
+                if (compEyeballCounts[cid] * 2 > compVertCounts[cid]) continue;
+                if (compWeldCounts[cid] > largestWeldCount)
+                {
+                    largestWeldCount = compWeldCounts[cid];
+                    largestNonEyeball = cid;
+                }
+                if (c.hasEyeCenters && compWeldCounts[cid] >= 60)
+                {
+                    int score = compEyeSocketCounts[cid];
+                    if (score > bestSocketScore || (score == bestSocketScore && compWeldCounts[cid] > (bestSkin >= 0 ? compWeldCounts[bestSkin] : -1)))
+                    {
+                        bestSocketScore = score;
+                        bestSkin = cid;
+                    }
+                }
+            }
+            if (bestSkin < 0) bestSkin = largestNonEyeball;
+            if (bestSkin < 0) return;
+            c.faceSkinComponent = bestSkin;
+
+            float minR = float.MinValue, maxR = float.MaxValue;
+            float minU = float.MinValue, maxU = float.MaxValue;
+            float minF = float.MinValue;
+            if (c.hasEyeCenters)
+            {
+                Vector3 mid = 0.5f * (c.leftEyeCenter + c.rightEyeCenter);
+                float midR = Vector3.Dot(mid, c.headRight);
+                float midU = Vector3.Dot(mid, c.headUp);
+                float midF = Vector3.Dot(mid, c.headForward);
+                float halfSpan = 0.5f * Vector3.Distance(c.leftEyeCenter, c.rightEyeCenter);
+                minR = midR - (halfSpan + 4.5f * maxEyeR);
+                maxR = midR + (halfSpan + 4.5f * maxEyeR);
+                minU = midU - 6.5f * maxEyeR;
+                maxU = midU + 4.5f * maxEyeR;
+                minF = midF - 2.5f * maxEyeR;
+            }
+
+            Vector3[] meshNormals = mesh.normals;
+            bool hasMeshNormals = meshNormals != null && meshNormals.Length == vCount;
+            var skinTris = new List<int>(c.triangles.Length / 2);
+            var skinFlip = new List<bool>(c.triangles.Length / 6);
+            var overlayTris = new List<int>(1024);
+            var inOverlayVert = new bool[vCount];
+
+            for (int t = 0; t + 2 < c.triangles.Length; t += 3)
+            {
+                int i0 = c.triangles[t];
+                int i1 = c.triangles[t + 1];
+                int i2 = c.triangles[t + 2];
+                if (c.hasEyeCenters)
+                {
+                    Vector3 cent = (c.restVerts[i0] + c.restVerts[i1] + c.restVerts[i2]) / 3f;
+                    float cr = Vector3.Dot(cent, c.headRight);
+                    if (cr < minR || cr > maxR) continue;
+                    float cu = Vector3.Dot(cent, c.headUp);
+                    if (cu < minU || cu > maxU) continue;
+                    float cf = Vector3.Dot(cent, c.headForward);
+                    if (cf < minF) continue;
+                }
+
+                int c0 = weldComp[c.vertexToWeld[i0]];
+                int c1 = weldComp[c.vertexToWeld[i1]];
+                int c2 = weldComp[c.vertexToWeld[i2]];
+                if (c0 == bestSkin && c1 == bestSkin && c2 == bestSkin)
+                {
+                    skinTris.Add(i0);
+                    skinTris.Add(i1);
+                    skinTris.Add(i2);
+                    bool flip = false;
+                    if (hasMeshNormals)
+                    {
+                        Vector3 geoN = Vector3.Cross(c.restVerts[i1] - c.restVerts[i0], c.restVerts[i2] - c.restVerts[i0]);
+                        Vector3 avgN = meshNormals[i0] + meshNormals[i1] + meshNormals[i2];
+                        if (geoN.sqrMagnitude > 1e-14f && avgN.sqrMagnitude > 1e-12f)
+                            flip = Vector3.Dot(geoN, avgN) < 0f;
+                    }
+                    skinFlip.Add(flip);
+                }
+                else if (c0 != bestSkin && c1 != bestSkin && c2 != bestSkin
+                    && !(c.isEyeball != null && (c.isEyeball[i0] || c.isEyeball[i1] || c.isEyeball[i2])))
+                {
+                    overlayTris.Add(i0);
+                    overlayTris.Add(i1);
+                    overlayTris.Add(i2);
+                    inOverlayVert[i0] = true;
+                    inOverlayVert[i1] = true;
+                    inOverlayVert[i2] = true;
+                }
+            }
+
+            c.faceSkinTriangles = skinTris.ToArray();
+            c.faceSkinTriFlip = skinFlip.ToArray();
+            c.faceOverlayTriangles = overlayTris.ToArray();
+            var ovVerts = new List<int>(overlayTris.Count);
+            for (int v = 0; v < vCount; v++)
+            {
+                if (inOverlayVert[v] && !(c.isEyeball != null && c.isEyeball[v]))
+                    ovVerts.Add(v);
+            }
+            c.faceOverlayVerts = ovVerts.ToArray();
         }
 
         static void FinalizeSideSphere(Vector3[] restVerts, Vector3[] eyeDisp, Vector3 rawCenter, List<int> cap,
@@ -2149,6 +2404,8 @@ namespace lilMCR.FaceFix
                 return;
             }
 
+            if (info.isHideOrRetract || info.isRigidWholeMouth || (c.faceSkinComponent >= 0 && info.coreSkinMouthUnitPeak <= c.mouthThreshold)) return;
+
             float mouthPeak = MaxMaskedMag(targetDelta, c.mouthMask);
             if (mouthPeak < 0.15f * c.maxVisemeMag) return;
 
@@ -2273,6 +2530,127 @@ namespace lilMCR.FaceFix
             }
 
             eyeSocketEnergyRatio = !hasCenters ? 1f : (totalE2 > 1e-12 ? (float)(socketE2 / totalE2) : 0f);
+        }
+
+        static void ComputeMouthRegionStats(Vector3[] deltaV, FaceFixMeshCache c,
+            out float skinMouthUnitPeak, out float coreSkinMouthUnitPeak, out float mouthMaskEnergyRatio, out bool isRigidWholeMouth)
+        {
+            skinMouthUnitPeak = 0f;
+            coreSkinMouthUnitPeak = 0f;
+            mouthMaskEnergyRatio = 0f;
+            isRigidWholeMouth = false;
+            if (c.maxVisemeMag <= 0f || c.mouthMask == null || c.vertexCount == 0) return;
+
+            double totalE2 = 0.0;
+            double mouthE2 = 0.0;
+            float skinMouthMaxSq = 0f;
+            float coreSkinMouthMaxSq = 0f;
+
+            float skinSumW = 0f, skinMovedW = 0f;
+            double skinSumTot2 = 0.0;
+            Vector3 skinSumV = Vector3.zero;
+
+            float nonSkinSumW = 0f, nonSkinMovedW = 0f;
+            double nonSkinSumTot2 = 0.0;
+            Vector3 nonSkinSumV = Vector3.zero;
+
+            float moveMinSq = (0.0002f * c.localUnitsPerMeter) * (0.0002f * c.localUnitsPerMeter);
+            bool[] isEyeball = c.isEyeball;
+            float[] mouthMask = c.mouthMask;
+            int[] v2w = c.vertexToWeld;
+            int[] weldComp = c.weldComponentId;
+            int skinComp = c.faceSkinComponent;
+            bool hasSkinComp = skinComp >= 0 && v2w != null && weldComp != null;
+
+            for (int v = 0; v < c.vertexCount; v++)
+            {
+                if (isEyeball[v]) continue;
+                float sq = deltaV[v].sqrMagnitude;
+                if (sq > 0f) totalE2 += sq;
+
+                float mm = mouthMask[v];
+                if (mm <= 0.1f) continue;
+                mouthE2 += mm * sq;
+
+                bool isSkin = !hasSkinComp || weldComp[v2w[v]] == skinComp;
+                if (isSkin)
+                {
+                    if (sq > skinMouthMaxSq) skinMouthMaxSq = sq;
+                    if (mm >= 0.75f && sq > coreSkinMouthMaxSq) coreSkinMouthMaxSq = sq;
+                }
+
+                if (mm > 0.25f)
+                {
+                    if (isSkin)
+                    {
+                        skinSumW += mm;
+                        skinSumV += deltaV[v] * mm;
+                        skinSumTot2 += mm * sq;
+                        if (sq > moveMinSq) skinMovedW += mm;
+                    }
+                    else
+                    {
+                        nonSkinSumW += mm;
+                        nonSkinSumV += deltaV[v] * mm;
+                        nonSkinSumTot2 += mm * sq;
+                        if (sq > moveMinSq) nonSkinMovedW += mm;
+                    }
+                }
+            }
+
+            skinMouthUnitPeak = Mathf.Sqrt(skinMouthMaxSq);
+            coreSkinMouthUnitPeak = Mathf.Sqrt(coreSkinMouthMaxSq);
+            mouthMaskEnergyRatio = totalE2 > 1e-12 ? (float)(mouthE2 / totalE2) : 0f;
+
+            if (skinSumW <= 1e-4f) return;
+            Vector3 skinMean = skinSumV / skinSumW;
+            float skinMeanMag = skinMean.magnitude;
+            float skinTotRms = Mathf.Sqrt((float)(skinSumTot2 / skinSumW));
+            if (skinTotRms <= 1e-4f * c.localUnitsPerMeter || skinMeanMag < 0.50f * skinTotRms || skinMovedW < 0.50f * skinSumW)
+                return;
+
+            double skinRes2 = 0.0;
+            double nonSkinRes2 = 0.0;
+            Vector3 nonSkinMean = nonSkinSumW > 1e-4f ? (nonSkinSumV / nonSkinSumW) : Vector3.zero;
+            bool checkNonSkin = nonSkinSumW > 1e-4f && nonSkinMovedW >= 0.25f * nonSkinSumW;
+
+            for (int v = 0; v < c.vertexCount; v++)
+            {
+                if (isEyeball[v]) continue;
+                float mm = mouthMask[v];
+                if (mm <= 0.25f) continue;
+                bool isSkin = !hasSkinComp || weldComp[v2w[v]] == skinComp;
+                if (isSkin)
+                {
+                    skinRes2 += mm * (deltaV[v] - skinMean).sqrMagnitude;
+                }
+                else if (checkNonSkin)
+                {
+                    nonSkinRes2 += mm * (deltaV[v] - nonSkinMean).sqrMagnitude;
+                }
+            }
+
+            float skinResRms = Mathf.Sqrt((float)(skinRes2 / skinSumW));
+            if (checkNonSkin)
+            {
+                float nonSkinMeanMag = nonSkinMean.magnitude;
+                float nonSkinTotRms = Mathf.Sqrt((float)(nonSkinSumTot2 / nonSkinSumW));
+                float nonSkinResRms = Mathf.Sqrt((float)(nonSkinRes2 / nonSkinSumW));
+                float coh = (skinMeanMag > 1e-6f && nonSkinMeanMag > 1e-6f)
+                    ? Vector3.Dot(skinMean / skinMeanMag, nonSkinMean / nonSkinMeanMag)
+                    : 0f;
+                if (skinResRms <= 0.50f * skinTotRms
+                    && nonSkinMeanMag >= 0.45f * skinMeanMag
+                    && coh >= 0.70f
+                    && nonSkinResRms <= 0.50f * nonSkinTotRms)
+                {
+                    isRigidWholeMouth = true;
+                }
+            }
+            else if (skinMovedW >= 0.75f * skinSumW && skinResRms <= 0.35f * skinTotRms)
+            {
+                isRigidWholeMouth = true;
+            }
         }
 
         static HashSet<string> ToSet(List<string> list)

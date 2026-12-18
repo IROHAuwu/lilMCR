@@ -174,6 +174,10 @@ namespace lilMCR.FaceFix
                 }
 
                 bool decoupleEyeShift = addEye && (affL.valid || affR.valid);
+                int skinCompId = analysis.faceSkinComponent;
+                int[] vToWeld = analysis.vertexToWeld;
+                int[] weldCompIds = analysis.weldComponentId;
+                bool hasSkinComp = skinCompId >= 0 && vToWeld != null && weldCompIds != null;
 
                 for (int v = 0; v < vCount; v++)
                 {
@@ -237,8 +241,20 @@ namespace lilMCR.FaceFix
                         }
                     }
 
-                    // Per-vertex visibility-toggle guard: keep open/bake pose exact, never invert hidden/popped sub-meshes into targets.
-                    if (IsVertexVisibilityToggle(appliedEyeShift ? eyeDv : dv, headForward, toggleMinFwd)) continue;
+                    // Per-vertex visibility-toggle guard: keep open/bake pose exact, never invert hidden/popped detached sub-meshes into targets.
+                    // Continuous HeadSkin can legally exceed 8mm under large lip pouts/mouth shapes; only treat deep-into-skull skin retractions as hidden.
+                    Vector3 toggleVec = appliedEyeShift ? eyeDv : dv;
+                    bool isFaceSkin = hasSkinComp && weldCompIds[vToWeld[v]] == skinCompId;
+                    if (isFaceSkin)
+                    {
+                        float deepRetract = 3.5f * toggleMinFwd;
+                        if (Vector3.Dot(toggleVec, headForward) < -deepRetract && IsVertexVisibilityToggle(toggleVec, headForward, deepRetract))
+                            continue;
+                    }
+                    else if (IsVertexVisibilityToggle(toggleVec, headForward, toggleMinFwd))
+                    {
+                        continue;
+                    }
 
                     if (addEye)
                     {
@@ -332,6 +348,71 @@ namespace lilMCR.FaceFix
                 rawEyeModMag[v] = 0f;
             }
 
+            bool hasOverlayCache = analysis.faceSkinComponent >= 0
+                && analysis.faceSkinTriangles != null && analysis.faceSkinTriangles.Length >= 3
+                && analysis.faceOverlayVerts != null && analysis.faceOverlayVerts.Length > 0;
+            FaceSkinGrid restSkinGrid = null, fixSkinGrid = null;
+            Vector3[] restClosedBuf = null, fixClosedBuf = null;
+            bool[] ovEligible = null;
+            float[] ovDesiredClr = null;
+            float[] ovFixClr = null;
+            bool[] ovIsCandidate = null;
+            bool[] skinVertDirty = null;
+            List<int> activeOvVerts = null;
+            Vector3[] ovExtraPush = null;
+            List<int> ovExtraTouched = null;
+            Vector3[] ovTotalPush = null;
+            bool[] ovWasPushed = null;
+            List<int> ovPushedVerts = null;
+            int[] ovWeldVisited = null;
+            int ovWeldStamp = 0;
+            float[] openSkinClr = null, ftOpenSkinClr = null;
+            int[] restOpenHitTri = null;
+            Vector3[] restOpenHitBary = null;
+            float[] restOpenClr = null;
+            if (hasOverlayCache)
+            {
+                restSkinGrid = new FaceSkinGrid(analysis.faceSkinTriangles, analysis.faceSkinTriFlip, vCount, headRight, headUp, headForward, lpm);
+                fixSkinGrid = new FaceSkinGrid(analysis.faceSkinTriangles, analysis.faceSkinTriFlip, vCount, headRight, headUp, headForward, lpm);
+                restClosedBuf = new Vector3[vCount];
+                fixClosedBuf = new Vector3[vCount];
+                ovEligible = new bool[vCount];
+                ovDesiredClr = new float[vCount];
+                ovFixClr = new float[vCount];
+                ovIsCandidate = new bool[vCount];
+                skinVertDirty = new bool[vCount];
+                activeOvVerts = new List<int>(256);
+                ovExtraPush = new Vector3[vCount];
+                ovExtraTouched = new List<int>(128);
+                ovTotalPush = new Vector3[vCount];
+                ovWasPushed = new bool[vCount];
+                ovPushedVerts = new List<int>(128);
+                ovWeldVisited = new int[analysis.weldedCount];
+                openSkinClr = new float[vCount];
+                restOpenHitTri = new int[vCount];
+                restOpenHitBary = new Vector3[vCount];
+                restOpenClr = new float[vCount];
+                for (int i = 0; i < vCount; i++)
+                {
+                    restOpenHitTri[i] = -1;
+                    openSkinClr[i] = float.NaN;
+                }
+
+                restSkinGrid.Rebuild(restVerts);
+                int[] ovVerts = analysis.faceOverlayVerts;
+                for (int i = 0; i < ovVerts.Length; i++)
+                {
+                    int v = ovVerts[i];
+                    if (restSkinGrid.TryQueryClearance(restVerts[v], restVerts, 0.0025f * lpm, out float clr, out _, out int hitTri, out Vector3 hitBary))
+                    {
+                        restOpenHitTri[v] = hitTri;
+                        restOpenHitBary[v] = hitBary;
+                        restOpenClr[v] = clr;
+                    }
+                }
+                ComputeOpenOverlayClearance(analysis, allSceneDispV, fixSkinGrid, fixClosedBuf, openSkinClr);
+            }
+
             Vector3[] ftSceneDispV = null;
             EyeSpheres ftOpenEyes = openEyes;
             bool ftEyesComputed = false;
@@ -348,6 +429,7 @@ namespace lilMCR.FaceFix
             var weldMaskB = new float[analysis.weldedCount];
             var baseWeldMask = new float[analysis.weldedCount];
             var extRingDist = new int[analysis.weldedCount];
+            var mouthWeldFlags = new bool[analysis.weldedCount];
             var extQueue = new Queue<int>();
 
             int shapeCount = src.blendShapeCount;
@@ -409,11 +491,7 @@ namespace lilMCR.FaceFix
                 bool hasActiveEyeMod = hasNormalEyeMods || (applyTriturbo && hasTriturboEyeMods);
                 Vector3[] activeTritEyeV = applyTriturbo ? modTriturboEyeV : null;
                 Vector3[] activeTritMouthV = applyTriturbo ? modTriturboMouthV : null;
-                BuildPerVertexSoftMask(tmpVB, maxTargetMag, comp, analysis, useEye, useMouth, tInfo,
-                    hasActiveEyeMod, modEyeV, activeTritEyeV, modMouthV, activeTritMouthV,
-                    rawEyeModMag, sceneFrozenVert,
-                    weldMaskA, weldMaskB, baseWeldMask, extRingDist, extQueue, softMask);
-
+                float[] activeOpenSkinClr = (!applyTriturbo && triturboSceneDispV != null) ? ftOpenSkinClr : openSkinClr;
                 if (!applyTriturbo && triturboSceneDispV != null && !ftEyesComputed)
                 {
                     ftSceneDispV = new Vector3[vCount];
@@ -425,8 +503,25 @@ namespace lilMCR.FaceFix
                             analysis.headRight, analysis.headUp, analysis.headForward, analysis.localUnitsPerMeter,
                             out ftOpenEyes.leftCenter, out ftOpenEyes.leftRadius, out ftOpenEyes.rightCenter, out ftOpenEyes.rightRadius);
                     }
+                    if (hasOverlayCache)
+                    {
+                        ftOpenSkinClr = new float[vCount];
+                        for (int i = 0; i < vCount; i++) ftOpenSkinClr[i] = float.NaN;
+                        ComputeOpenOverlayClearance(analysis, ftSceneDispV, fixSkinGrid, fixClosedBuf, ftOpenSkinClr);
+                        activeOpenSkinClr = ftOpenSkinClr;
+                    }
                     ftEyesComputed = true;
                 }
+                else if (hasOverlayCache && !applyTriturbo && triturboSceneDispV != null)
+                {
+                    activeOpenSkinClr = ftOpenSkinClr;
+                }
+
+                BuildPerVertexSoftMask(tmpVB, maxTargetMag, comp, analysis, useEye, useMouth, tInfo,
+                    hasActiveEyeMod, modEyeV, activeTritEyeV, modMouthV, activeTritMouthV,
+                    rawEyeModMag, sceneFrozenVert,
+                    hasOverlayCache, restOpenHitTri, restOpenHitBary, restOpenClr, activeOpenSkinClr,
+                    weldMaskA, weldMaskB, baseWeldMask, extRingDist, mouthWeldFlags, extQueue, softMask);
 
                 float maxFrameW = src.GetBlendShapeFrameWeight(s, fc - 1);
                 if (Mathf.Abs(maxFrameW) <= 1e-4f) maxFrameW = 100f;
@@ -449,13 +544,16 @@ namespace lilMCR.FaceFix
                     float fw = src.GetBlendShapeFrameWeight(s, f);
                     float fScale = Mathf.Max(0f, fw / maxFrameW);
                     src.GetBlendShapeFrameVertices(s, f, tmpVA, tmpNA, tmpTA);
+                    bool runGuard = useEye && comp.eyeballPenetrationGuard && analysis.hasEyeCenters && fScale > 0.25f;
+                    bool runOverlayPass = hasOverlayCache && fScale > 0.25f;
+                    if (runGuard || runOverlayPass) Array.Copy(tmpVA, tmpVB, vCount);
 
                     for (int v = 0; v < vCount; v++)
                     {
                         float m = softMask[v];
                         if (m <= 1e-5f) continue;
 
-                        bool inMouthCombo = false;
+                        float mouthComboW = 0f;
                         Vector3 compV, compN, compT;
                         if (useEye && !useMouth)
                         {
@@ -467,7 +565,7 @@ namespace lilMCR.FaceFix
                         }
                         else if (useMouth && !useEye)
                         {
-                            inMouthCombo = true;
+                            mouthComboW = 1f;
                             compV = modMouthV[v]; compN = modMouthN[v]; compT = modMouthT[v];
                             if (applyTriturbo && modTriturboMouthV != null)
                             {
@@ -476,29 +574,47 @@ namespace lilMCR.FaceFix
                         }
                         else
                         {
-                            inMouthCombo = IsMouthRegionForCombo(v, analysis, modEyeV, activeTritEyeV, modMouthV, activeTritMouthV);
-                            if (inMouthCombo)
+                            mouthComboW = EvalMouthComboWeight(v, analysis, modEyeV, activeTritEyeV, modMouthV, activeTritMouthV);
+                            if (mouthComboW >= 1f - 1e-4f)
                             {
+                                mouthComboW = 1f;
                                 compV = modMouthV[v]; compN = modMouthN[v]; compT = modMouthT[v];
                                 if (applyTriturbo && modTriturboMouthV != null)
                                 {
                                     compV += modTriturboMouthV[v]; compN += modTriturboMouthN[v]; compT += modTriturboMouthT[v];
                                 }
                             }
-                            else
+                            else if (mouthComboW <= 1e-4f)
                             {
+                                mouthComboW = 0f;
                                 compV = modEyeV[v]; compN = modEyeN[v]; compT = modEyeT[v];
                                 if (applyTriturbo && modTriturboEyeV != null)
                                 {
                                     compV += modTriturboEyeV[v]; compN += modTriturboEyeN[v]; compT += modTriturboEyeT[v];
                                 }
                             }
+                            else
+                            {
+                                Vector3 eyeCV = modEyeV[v], eyeCN = modEyeN[v], eyeCT = modEyeT[v];
+                                if (applyTriturbo && modTriturboEyeV != null)
+                                {
+                                    eyeCV += modTriturboEyeV[v]; eyeCN += modTriturboEyeN[v]; eyeCT += modTriturboEyeT[v];
+                                }
+                                Vector3 mouthCV = modMouthV[v], mouthCN = modMouthN[v], mouthCT = modMouthT[v];
+                                if (applyTriturbo && modTriturboMouthV != null)
+                                {
+                                    mouthCV += modTriturboMouthV[v]; mouthCN += modTriturboMouthN[v]; mouthCT += modTriturboMouthT[v];
+                                }
+                                compV = Vector3.Lerp(eyeCV, mouthCV, mouthComboW);
+                                compN = Vector3.Lerp(eyeCN, mouthCN, mouthComboW);
+                                compT = Vector3.Lerp(eyeCT, mouthCT, mouthComboW);
+                            }
                         }
 
-                        if (hasTargetScale && !inMouthCombo)
+                        if (hasTargetScale && mouthComboW < 1f - 1e-4f)
                         {
                             bool isLeft = Vector3.SqrMagnitude(restVerts[v] - rawEyeL) <= Vector3.SqrMagnitude(restVerts[v] - rawEyeR);
-                            Vector3 effS = Vector3.Lerp(Vector3.one, isLeft ? targetScaleL : targetScaleR, m);
+                            Vector3 effS = Vector3.Lerp(Vector3.one, isLeft ? targetScaleL : targetScaleR, m * (1f - mouthComboW));
                             tmpVA[v] = ScaleInHeadBasis(tmpVA[v], effS, headRight, headUp, headForward);
                         }
 
@@ -508,12 +624,30 @@ namespace lilMCR.FaceFix
                         tmpTA[v] -= compT * k;
                     }
 
-                    if (useEye && comp.eyeballPenetrationGuard && analysis.hasEyeCenters && fScale > 0.25f)
+                    Vector3[] guardSceneDispV = (!applyTriturbo && ftSceneDispV != null) ? ftSceneDispV : allSceneDispV;
+                    if (runGuard)
                     {
-                        Vector3[] guardSceneDispV = (!applyTriturbo && ftSceneDispV != null) ? ftSceneDispV : allSceneDispV;
                         EyeSpheres guardOpenEyes = (!applyTriturbo && ftSceneDispV != null) ? ftOpenEyes : openEyes;
                         EyeSpheres closedEyes = ComputeTargetShiftedEyes(guardOpenEyes, tmpVA, guardSceneDispV, frontCapL, frontCapR, sceneFrozenVert, analysis);
-                        ApplyEyeballPenetrationGuard(baseVerts, guardSceneDispV, bakeAllV, bakedBase, tmpVA, softMask, sceneFrozenVert, comp.eyeballMargin, analysis, guardOpenEyes, closedEyes);
+                        EyeSpheres restClosedEyes = new EyeSpheres
+                        {
+                            leftCenter = analysis.leftEyeCenter + (closedEyes.leftCenter - guardOpenEyes.leftCenter),
+                            rightCenter = analysis.rightEyeCenter + (closedEyes.rightCenter - guardOpenEyes.rightCenter),
+                            leftRadius = analysis.leftEyeRadius,
+                            rightRadius = analysis.rightEyeRadius,
+                        };
+                        ApplyEyeballPenetrationGuard(baseVerts, guardSceneDispV, bakeAllV, bakedBase, tmpVA, tmpVB, softMask, sceneFrozenVert, comp.eyeballMargin, analysis, guardOpenEyes, closedEyes, restClosedEyes);
+                    }
+
+                    if (runOverlayPass)
+                    {
+                        float ovRetractThresh = analysis.hasEyeCenters
+                            ? 0.55f * Mathf.Max(analysis.leftEyeRadius, analysis.rightEyeRadius)
+                            : (0.008f * lpm);
+                        PreserveOverlaySheetClearance(analysis, guardSceneDispV, tmpVA, tmpVB, sceneFrozenVert, activeOpenSkinClr, restOpenHitTri,
+                            ovRetractThresh, restSkinGrid, fixSkinGrid, restClosedBuf, fixClosedBuf,
+                            ovEligible, ovDesiredClr, ovFixClr, ovIsCandidate, skinVertDirty, activeOvVerts,
+                            ovExtraPush, ovExtraTouched, ovTotalPush, ovWasPushed, ovPushedVerts, ovWeldVisited, ref ovWeldStamp);
                     }
 
                     dst.AddBlendShapeFrame(sName, fw, tmpVA, tmpNA, tmpTA);
@@ -649,6 +783,10 @@ namespace lilMCR.FaceFix
                 : Vector3.zero;
             bool[] isEyeball = analysis.isEyeball;
             float minMoveSq = (1e-4f * lpm) * (1e-4f * lpm);
+            int skinCompId = analysis.faceSkinComponent;
+            int[] vToWeld = analysis.vertexToWeld;
+            int[] weldCompIds = analysis.weldComponentId;
+            bool hasSkinComp = skinCompId >= 0 && vToWeld != null && weldCompIds != null;
 
             for (int v = 0; v < vCount; v++)
             {
@@ -668,7 +806,9 @@ namespace lilMCR.FaceFix
                     refShift = isLeft ? shiftL : shiftR;
                 }
                 Vector3 relDisp = allSceneDispV[v] - refShift;
-                if (Vector3.Dot(relDisp, headForward) < -toggleMinFwd && IsVertexVisibilityToggle(relDisp, headForward, toggleMinFwd))
+                bool isFaceSkin = hasSkinComp && weldCompIds[vToWeld[v]] == skinCompId;
+                float vertToggleThresh = isFaceSkin ? (3.5f * toggleMinFwd) : toggleMinFwd;
+                if (Vector3.Dot(relDisp, headForward) < -vertToggleThresh && IsVertexVisibilityToggle(relDisp, headForward, vertToggleThresh))
                     outFrozen[v] = true;
             }
         }
@@ -888,12 +1028,12 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static bool IsMouthRegionForCombo(int v, FaceFixAnalysis analysis,
+        static float EvalMouthComboWeight(int v, FaceFixAnalysis analysis,
             Vector3[] modEyeV, Vector3[] modTritEyeV, Vector3[] modMouthV, Vector3[] modTritMouthV)
         {
             float mm = analysis.mouthMask[v];
             float em = analysis.eyelidMask[v];
-            if (mm > 0f || em > 0f) return mm > em;
+            if (mm > 0f || em > 0f) return mm / (mm + em);
 
             if (analysis.hasEyeCenters)
             {
@@ -903,16 +1043,54 @@ namespace lilMCR.FaceFix
                 bool useL = dl.sqrMagnitude <= dr.sqrMagnitude;
                 Vector3 rel = useL ? dl : dr;
                 float r = Mathf.Max(0.005f * analysis.localUnitsPerMeter, useL ? analysis.leftEyeRadius : analysis.rightEyeRadius);
-                bool inEyeSocket = rel.sqrMagnitude <= (2.0f * r) * (2.0f * r)
-                    && Vector3.Dot(rel, analysis.headUp) >= -1.4f * r;
-                return !inEyeSocket;
+                float dist = rel.magnitude;
+                float relUp = Vector3.Dot(rel, analysis.headUp);
+                float radialW = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.6f * r, 2.4f * r, dist));
+                float belowW = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-1.0f * r, -1.8f * r, relUp));
+                return Mathf.Max(radialW, belowW);
             }
 
             Vector3 eyeV = modEyeV != null ? modEyeV[v] : Vector3.zero;
             if (modTritEyeV != null) eyeV += modTritEyeV[v];
             Vector3 mouthV = modMouthV != null ? modMouthV[v] : Vector3.zero;
             if (modTritMouthV != null) mouthV += modTritMouthV[v];
-            return mouthV.sqrMagnitude > eyeV.sqrMagnitude;
+            float eye2 = eyeV.sqrMagnitude;
+            float mouth2 = mouthV.sqrMagnitude;
+            float sum2 = eye2 + mouth2;
+            return sum2 > 1e-12f ? mouth2 / sum2 : 0f;
+        }
+
+        static bool IsMouthRegionForCombo(int v, FaceFixAnalysis analysis,
+            Vector3[] modEyeV, Vector3[] modTritEyeV, Vector3[] modMouthV, Vector3[] modTritMouthV)
+        {
+            return EvalMouthComboWeight(v, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV) >= 0.5f;
+        }
+
+        static Vector3 EvalEffectiveModifierV(int v, bool useEye, bool useMouth, FaceFixAnalysis analysis,
+            Vector3[] modEyeV, Vector3[] modTritEyeV, Vector3[] modMouthV, Vector3[] modTritMouthV)
+        {
+            if (useMouth && !useEye)
+            {
+                Vector3 mv = modMouthV != null ? modMouthV[v] : Vector3.zero;
+                if (modTritMouthV != null) mv += modTritMouthV[v];
+                return mv;
+            }
+            if (!useMouth)
+            {
+                Vector3 ev = modEyeV != null ? modEyeV[v] : Vector3.zero;
+                if (modTritEyeV != null) ev += modTritEyeV[v];
+                return ev;
+            }
+
+            float mouthW = EvalMouthComboWeight(v, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV);
+            Vector3 eyeComp = modEyeV != null ? modEyeV[v] : Vector3.zero;
+            if (modTritEyeV != null) eyeComp += modTritEyeV[v];
+            if (mouthW <= 1e-4f) return eyeComp;
+
+            Vector3 mouthComp = modMouthV != null ? modMouthV[v] : Vector3.zero;
+            if (modTritMouthV != null) mouthComp += modTritMouthV[v];
+            if (mouthW >= 1f - 1e-4f) return mouthComp;
+            return Vector3.Lerp(eyeComp, mouthComp, mouthW);
         }
 
         static void BuildPerVertexSoftMask(Vector3[] targetDelta, float maxMag, MacaronFaceFix comp,
@@ -920,14 +1098,20 @@ namespace lilMCR.FaceFix
             bool hasActiveEyeMod, Vector3[] modEyeV, Vector3[] modTriturboEyeV,
             Vector3[] modMouthV, Vector3[] modTriturboMouthV,
             float[] rawEyeModMag, bool[] sceneFrozenVert,
-            float[] weldA, float[] weldB, float[] baseWeld, int[] ringDist, Queue<int> bfsQueue, float[] outMask)
+            bool hasOverlayCache, int[] restOpenHitTri, Vector3[] restOpenHitBary, float[] restOpenClr, float[] openSkinClr,
+            float[] weldA, float[] weldB, float[] baseWeld, int[] ringDist, bool[] mouthWeldFlags, Queue<int> bfsQueue, float[] outMask)
         {
             float lpm = analysis.localUnitsPerMeter;
             float eps0 = Mathf.Max(1e-5f * lpm, Mathf.Min(0.0008f * lpm, 0.04f * maxMag));
             float eps1 = Mathf.Max(eps0 + 1e-5f * lpm, Mathf.Min(0.0040f * lpm, 0.18f * maxMag));
+            float mouthEps0 = Mathf.Max(1e-5f * lpm, Mathf.Min(0.0005f * lpm, 0.02f * maxMag));
+            float mouthEps1 = Mathf.Max(mouthEps0 + 1e-5f * lpm, Mathf.Min(0.0065f * lpm, 0.30f * maxMag));
             float retractThresh = analysis.hasEyeCenters
                 ? 0.55f * Mathf.Max(analysis.leftEyeRadius, analysis.rightEyeRadius)
                 : (0.008f * lpm);
+
+            bool pureEye = useEye && !useMouth;
+            bool pureMouth = useMouth && !useEye;
 
             Array.Clear(weldA, 0, weldA.Length);
             for (int u = 0; u < analysis.weldedCount; u++)
@@ -939,7 +1123,22 @@ namespace lilMCR.FaceFix
                     int v = vList[j];
                     if (sceneFrozenVert[v] || (useEye && analysis.isEyeball[v])) continue;
                     float mag = targetDelta[v].magnitude;
-                    float m = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(eps0, eps1, mag));
+                    float m;
+                    if (pureEye)
+                    {
+                        m = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(eps0, eps1, mag));
+                    }
+                    else if (pureMouth)
+                    {
+                        m = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(mouthEps0, mouthEps1, mag));
+                    }
+                    else
+                    {
+                        float mw = EvalMouthComboWeight(v, analysis, modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV);
+                        float vEps0 = Mathf.Lerp(eps0, mouthEps0, mw);
+                        float vEps1 = Mathf.Lerp(eps1, mouthEps1, mw);
+                        m = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(vEps0, vEps1, mag));
+                    }
                     if (useEye && (!useMouth || !IsMouthRegionForCombo(v, analysis, modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV)))
                     {
                         float fwdProj = Vector3.Dot(targetDelta[v], analysis.headForward);
@@ -955,39 +1154,71 @@ namespace lilMCR.FaceFix
             }
             Array.Copy(weldA, baseWeld, analysis.weldedCount);
 
-            int rings = Mathf.Clamp(comp.maskSmoothRings, 0, 4);
-            for (int r = 0; r < rings; r++)
+            if (useMouth && useEye)
             {
                 for (int u = 0; u < analysis.weldedCount; u++)
                 {
-                    if (weldA[u] >= 0.99f) { weldB[u] = 1f; continue; }
-                    if (useEye && !useMouth && analysis.hasEyeCenters && baseWeld[u] < 1e-4f)
+                    var vList = analysis.weldToVertices[u];
+                    bool hasEyeSocketVert = false;
+                    float mwSum = 0f;
+                    int mwCount = 0;
+                    for (int j = 0; j < vList.Count; j++)
                     {
-                        var vList = analysis.weldToVertices[u];
-                        int v0 = vList[0];
-                        for (int j = 0; j < vList.Count; j++)
+                        int v = vList[j];
+                        if (analysis.isEyeball[v] || analysis.eyelidMask[v] > 0.1f)
                         {
-                            if (!analysis.isEyeball[vList[j]]) { v0 = vList[j]; break; }
+                            hasEyeSocketVert = true;
+                            break;
                         }
-                        Vector3 rv = analysis.restVerts[v0];
-                        Vector3 dl = rv - analysis.leftEyeCenter;
-                        Vector3 dr = rv - analysis.rightEyeCenter;
-                        bool isL = dl.sqrMagnitude <= dr.sqrMagnitude;
-                        Vector3 rel = isL ? dl : dr;
-                        float sideR = Mathf.Max(0.005f * lpm, isL ? analysis.leftEyeRadius : analysis.rightEyeRadius);
-                        bool inSocket = rel.sqrMagnitude <= (2.2f * sideR) * (2.2f * sideR)
-                            && Vector3.Dot(rel, analysis.headUp) >= -1.55f * sideR
-                            && Vector3.Dot(rel, analysis.headForward) >= -0.35f * sideR;
-                        if (!inSocket) { weldB[u] = weldA[u]; continue; }
+                        mwSum += EvalMouthComboWeight(v, analysis, modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV);
+                        mwCount++;
                     }
-                    var nbrs = analysis.weldNeighbors[u];
-                    if (nbrs.Count == 0) { weldB[u] = weldA[u]; continue; }
-                    float sum = weldA[u];
-                    for (int k = 0; k < nbrs.Count; k++) sum += weldA[nbrs[k]];
-                    float avg = sum / (nbrs.Count + 1);
-                    weldB[u] = Mathf.Max(weldA[u], avg * 0.85f);
+                    mouthWeldFlags[u] = !hasEyeSocketVert && mwCount > 0 && (mwSum / mwCount) >= 0.5f;
                 }
-                Array.Copy(weldB, weldA, weldA.Length);
+            }
+
+            int rings = Mathf.Clamp(comp.maskSmoothRings, 0, 4);
+            if (useEye)
+            {
+                for (int r = 0; r < rings; r++)
+                {
+                    for (int u = 0; u < analysis.weldedCount; u++)
+                    {
+                        if (useMouth && mouthWeldFlags[u]) { weldB[u] = weldA[u]; continue; }
+                        if (weldA[u] >= 0.99f) { weldB[u] = 1f; continue; }
+                        if (!useMouth && analysis.hasEyeCenters && baseWeld[u] < 1e-4f)
+                        {
+                            var vList = analysis.weldToVertices[u];
+                            int v0 = vList[0];
+                            for (int j = 0; j < vList.Count; j++)
+                            {
+                                if (!analysis.isEyeball[vList[j]]) { v0 = vList[j]; break; }
+                            }
+                            Vector3 rv = analysis.restVerts[v0];
+                            Vector3 dl = rv - analysis.leftEyeCenter;
+                            Vector3 dr = rv - analysis.rightEyeCenter;
+                            bool isL = dl.sqrMagnitude <= dr.sqrMagnitude;
+                            Vector3 rel = isL ? dl : dr;
+                            float sideR = Mathf.Max(0.005f * lpm, isL ? analysis.leftEyeRadius : analysis.rightEyeRadius);
+                            bool inSocket = rel.sqrMagnitude <= (2.2f * sideR) * (2.2f * sideR)
+                                && Vector3.Dot(rel, analysis.headUp) >= -1.55f * sideR
+                                && Vector3.Dot(rel, analysis.headForward) >= -0.35f * sideR;
+                            if (!inSocket) { weldB[u] = weldA[u]; continue; }
+                        }
+                        var nbrs = analysis.weldNeighbors[u];
+                        if (nbrs.Count == 0) { weldB[u] = weldA[u]; continue; }
+                        float sum = weldA[u];
+                        for (int k = 0; k < nbrs.Count; k++) sum += weldA[nbrs[k]];
+                        float avg = sum / (nbrs.Count + 1);
+                        weldB[u] = Mathf.Max(weldA[u], avg * 0.85f);
+                    }
+                    Array.Copy(weldB, weldA, weldA.Length);
+                }
+            }
+
+            if (useMouth && rings > 0)
+            {
+                SmoothMouthSoftMask(analysis, baseWeld, weldA, weldB, Mathf.Max(4, rings * 2 + 2), useEye, mouthWeldFlags);
             }
 
             if (useEye && analysis.hasEyeCenters && hasActiveEyeMod
@@ -997,10 +1228,71 @@ namespace lilMCR.FaceFix
                     modEyeV, modTriturboEyeV, rawEyeModMag, sceneFrozenVert, useMouth, analysis, baseWeld, ringDist, bfsQueue, weldA);
             }
 
+            if (hasOverlayCache)
+            {
+                SyncOverlaySoftMask(targetDelta, retractThresh, useEye, useMouth,
+                    modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV, sceneFrozenVert,
+                    analysis, restOpenHitTri, restOpenHitBary, restOpenClr, openSkinClr, weldA);
+            }
+
             for (int v = 0; v < outMask.Length; v++)
             {
                 if (sceneFrozenVert[v] || (useEye && analysis.isEyeball[v])) outMask[v] = 0f;
                 else outMask[v] = weldA[analysis.vertexToWeld[v]];
+            }
+        }
+
+        static void SmoothMouthSoftMask(FaceFixAnalysis analysis, float[] baseWeld, float[] weldA, float[] weldB,
+            int iterations, bool comboMode, bool[] isMouthWeld)
+        {
+            int wn = analysis.weldedCount;
+            if (wn == 0 || iterations <= 0) return;
+            bool[] isEyeball = analysis.isEyeball;
+            float[] eyelidMask = analysis.eyelidMask;
+
+            for (int it = 0; it < iterations; it++)
+            {
+                for (int u = 0; u < wn; u++)
+                {
+                    if (comboMode && !isMouthWeld[u])
+                    {
+                        weldB[u] = weldA[u];
+                        continue;
+                    }
+                    if (baseWeld[u] >= 0.90f)
+                    {
+                        weldB[u] = baseWeld[u];
+                        continue;
+                    }
+
+                    bool isEyeBarrier = false;
+                    var vList = analysis.weldToVertices[u];
+                    for (int j = 0; j < vList.Count; j++)
+                    {
+                        int v = vList[j];
+                        if (isEyeball[v] || eyelidMask[v] > 0.1f)
+                        {
+                            isEyeBarrier = true;
+                            break;
+                        }
+                    }
+                    if (isEyeBarrier)
+                    {
+                        weldB[u] = 0f;
+                        continue;
+                    }
+
+                    var nbrs = analysis.weldNeighbors[u];
+                    if (nbrs.Count == 0)
+                    {
+                        weldB[u] = weldA[u];
+                        continue;
+                    }
+                    float sum = 0f;
+                    for (int k = 0; k < nbrs.Count; k++) sum += weldA[nbrs[k]];
+                    weldB[u] = 0.5f * weldA[u] + 0.5f * (sum / nbrs.Count);
+                }
+                Array.Copy(weldB, weldA, wn);
             }
         }
 
@@ -1325,7 +1617,8 @@ namespace lilMCR.FaceFix
         }
 
         static void ApplyEyeballPenetrationGuard(Vector3[] baseVerts, Vector3[] activeSceneDispV, Vector3[] bakeAllV, bool bakedBase,
-            Vector3[] frameV, float[] softMask, bool[] sceneFrozenVert, float marginMeters, FaceFixAnalysis analysis, EyeSpheres openEyes, EyeSpheres closedEyes)
+            Vector3[] frameV, Vector3[] origFrameV, float[] softMask, bool[] sceneFrozenVert, float marginMeters, FaceFixAnalysis analysis,
+            EyeSpheres openEyes, EyeSpheres closedEyes, EyeSpheres restClosedEyes)
         {
             float margin = marginMeters * analysis.localUnitsPerMeter;
             float minMove = 1e-4f * analysis.localUnitsPerMeter;
@@ -1352,6 +1645,18 @@ namespace lilMCR.FaceFix
                 if (Vector3.Dot(pOpen - cOpen, analysis.headForward) <= -0.15f * openDist) continue;
 
                 float safeR = Mathf.Min(r + margin, openDist);
+                if (origFrameV != null)
+                {
+                    Vector3 pRestClosed = analysis.restVerts[v] + origFrameV[v];
+                    Vector3 cRestClosed = useLeft ? restClosedEyes.leftCenter : restClosedEyes.rightCenter;
+                    float restR = useLeft ? restClosedEyes.leftRadius : restClosedEyes.rightRadius;
+                    float restClosedDist = Vector3.Distance(pRestClosed, cRestClosed);
+                    float radScale = restR > 1e-5f * analysis.localUnitsPerMeter
+                        ? Mathf.Clamp(r / restR, 0.5f, 2.0f)
+                        : 1f;
+                    float authoredSafeR = restClosedDist * radScale;
+                    if (authoredSafeR < safeR) safeR = authoredSafeR;
+                }
                 if (safeR <= 1e-5f * analysis.localUnitsPerMeter) continue;
 
                 Vector3 pClosed = pOpen + frameV[v];
@@ -1365,6 +1670,747 @@ namespace lilMCR.FaceFix
                 float guardW = Mathf.Clamp01((softMask[v] - 0.10f) / 0.25f);
                 Vector3 pushed = cClosed + dir * (safeR / dist);
                 frameV[v] = Vector3.Lerp(frameV[v], pushed - pOpen, guardW);
+            }
+        }
+
+        static void SyncOverlaySoftMask(Vector3[] targetDelta, float retractThresh, bool useEye, bool useMouth,
+            Vector3[] modEyeV, Vector3[] modTritEyeV, Vector3[] modMouthV, Vector3[] modTritMouthV,
+            bool[] sceneFrozenVert, FaceFixAnalysis analysis,
+            int[] restOpenHitTri, Vector3[] restOpenHitBary, float[] restOpenClr, float[] openSkinClr, float[] weldA)
+        {
+            int[] ovVerts = analysis.faceOverlayVerts;
+            int[] skinTris = analysis.faceSkinTriangles;
+            int[] vToWeld = analysis.vertexToWeld;
+            bool[] isEyeball = analysis.isEyeball;
+            Vector3 headFwd = analysis.headForward;
+            float lpm = analysis.localUnitsPerMeter;
+            float minRestClr = 0.00001f * lpm;
+            float maxRestClr = 0.0020f * lpm;
+            float minOpenClr = -0.0005f * lpm;
+            float minTargetTol = 0.0012f * lpm;
+            float minSkinModMag = 0.00025f * lpm;
+            float minModTol = 0.0005f * lpm;
+
+            for (int i = 0; i < ovVerts.Length; i++)
+            {
+                int v = ovVerts[i];
+                if (sceneFrozenVert[v] || (useEye && isEyeball[v])) continue;
+                int hTri = restOpenHitTri[v];
+                if (hTri < 0) continue;
+                float rClr = restOpenClr[v];
+                if (rClr < minRestClr || rClr > maxRestClr) continue;
+                float oClr = openSkinClr[v];
+                if (!float.IsNaN(oClr) && oClr < minOpenClr) continue;
+
+                int tBase = hTri * 3;
+                int a = skinTris[tBase], b = skinTris[tBase + 1], c = skinTris[tBase + 2];
+                Vector3 bary = restOpenHitBary[v];
+                float skinMask = bary.x * weldA[vToWeld[a]] + bary.y * weldA[vToWeld[b]] + bary.z * weldA[vToWeld[c]];
+                int wv = vToWeld[v];
+                if (skinMask <= weldA[wv] + 0.02f) continue;
+
+                Vector3 td = targetDelta[v];
+                float tFwd = Vector3.Dot(td, headFwd);
+                if (tFwd < -retractThresh && -tFwd > 0.55f * td.magnitude) continue;
+                Vector3 skinTargetV = bary.x * targetDelta[a] + bary.y * targetDelta[b] + bary.z * targetDelta[c];
+                if ((td - skinTargetV).magnitude > Mathf.Max(minTargetTol, 0.45f * skinTargetV.magnitude)) continue;
+
+                Vector3 modV = EvalEffectiveModifierV(v, useEye, useMouth, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV);
+                Vector3 modA = EvalEffectiveModifierV(a, useEye, useMouth, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV);
+                Vector3 modB = EvalEffectiveModifierV(b, useEye, useMouth, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV);
+                Vector3 modC = EvalEffectiveModifierV(c, useEye, useMouth, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV);
+                Vector3 skinModV = bary.x * modA + bary.y * modB + bary.z * modC;
+                float skinModMag = skinModV.magnitude;
+                if (skinModMag <= minSkinModMag) continue;
+                if ((modV - skinModV).magnitude > Mathf.Max(minModTol, 0.45f * skinModMag)) continue;
+
+                if (skinMask > weldA[wv]) weldA[wv] = skinMask;
+            }
+        }
+
+        static void ComputeOpenOverlayClearance(FaceFixAnalysis analysis, Vector3[] sceneDispV,
+            FaceSkinGrid skinGrid, Vector3[] poseBuf, float[] outClr)
+        {
+            float lpm = analysis.localUnitsPerMeter;
+            Vector3[] restVerts = analysis.restVerts;
+            int[] skinVerts = skinGrid.UniqueSkinVerts;
+            for (int i = 0; i < skinVerts.Length; i++)
+            {
+                int v = skinVerts[i];
+                poseBuf[v] = restVerts[v] + sceneDispV[v];
+            }
+            int[] ovVerts = analysis.faceOverlayVerts;
+            for (int i = 0; i < ovVerts.Length; i++)
+            {
+                int v = ovVerts[i];
+                poseBuf[v] = restVerts[v] + sceneDispV[v];
+            }
+            skinGrid.Rebuild(poseBuf);
+            float maxDist = 0.005f * lpm;
+            for (int i = 0; i < ovVerts.Length; i++)
+            {
+                int v = ovVerts[i];
+                if (skinGrid.TryQueryClearance(poseBuf[v], poseBuf, maxDist, out float clr, out _, out _, out _))
+                    outClr[v] = clr;
+            }
+        }
+
+        static void PreserveOverlaySheetClearance(FaceFixAnalysis analysis, Vector3[] activeSceneDispV,
+            Vector3[] frameV, Vector3[] origFrameV, bool[] sceneFrozenVert, float[] openSkinClr, int[] restOpenHitTri, float retractThresh,
+            FaceSkinGrid restSkinGrid, FaceSkinGrid fixSkinGrid, Vector3[] restClosedBuf, Vector3[] fixClosedBuf,
+            bool[] ovEligible, float[] ovDesiredClr, float[] ovFixClr, bool[] ovIsCandidate, bool[] skinVertDirty, List<int> activeOvVerts,
+            Vector3[] ovExtraPush, List<int> ovExtraTouched,
+            Vector3[] ovTotalPush, bool[] ovWasPushed, List<int> ovPushedVerts, int[] ovWeldVisited, ref int ovWeldStamp)
+        {
+            float lpm = analysis.localUnitsPerMeter;
+            Vector3[] restVerts = analysis.restVerts;
+            bool[] isEyeball = analysis.isEyeball;
+            Vector3 headR = analysis.headRight;
+            Vector3 headU = analysis.headUp;
+            Vector3 headFwd = analysis.headForward;
+            int[] skinVerts = restSkinGrid.UniqueSkinVerts;
+            int[] ovVerts = analysis.faceOverlayVerts;
+
+            float devEpsSq = (0.00002f * lpm) * (0.00002f * lpm);
+            float origMoveMinSq = (0.0005f * lpm) * (0.0005f * lpm);
+            float dirtyMinR = float.MaxValue, dirtyMaxR = float.MinValue;
+            float dirtyMinU = float.MaxValue, dirtyMaxU = float.MinValue;
+            int dirtySkinCount = 0;
+            for (int i = 0; i < skinVerts.Length; i++)
+            {
+                int v = skinVerts[i];
+                Vector3 fV = frameV[v];
+                Vector3 oV = origFrameV[v];
+                Vector3 fixP = restVerts[v] + activeSceneDispV[v] + fV;
+                fixClosedBuf[v] = fixP;
+                restClosedBuf[v] = restVerts[v] + oV;
+                bool isDirty = (fV.sqrMagnitude > devEpsSq || oV.sqrMagnitude > devEpsSq)
+                    && (activeSceneDispV[v] + fV - oV).sqrMagnitude > devEpsSq;
+                skinVertDirty[v] = isDirty;
+                if (isDirty)
+                {
+                    dirtySkinCount++;
+                    float r = Vector3.Dot(fixP, headR);
+                    float u = Vector3.Dot(fixP, headU);
+                    if (r < dirtyMinR) dirtyMinR = r;
+                    if (r > dirtyMaxR) dirtyMaxR = r;
+                    if (u < dirtyMinU) dirtyMinU = u;
+                    if (u > dirtyMaxU) dirtyMaxU = u;
+                }
+            }
+
+            float minClr = 0.00001f * lpm;
+            float maxRestClr = 0.0025f * lpm;
+            float maxFixQuery = 0.0045f * lpm;
+            float minOpenClr = -0.0005f * lpm;
+            float epsClr = 1e-6f * lpm;
+            float maxVertPush = 0.005f * lpm;
+
+            int dirtyOvCount = 0;
+            for (int i = 0; i < ovVerts.Length; i++)
+            {
+                int v = ovVerts[i];
+                ovEligible[v] = false;
+                ovIsCandidate[v] = false;
+                if (ovWasPushed[v]) { ovWasPushed[v] = false; ovTotalPush[v] = Vector3.zero; }
+                if (sceneFrozenVert[v] || isEyeball[v]) continue;
+
+                Vector3 origD = origFrameV[v];
+                float fwd = Vector3.Dot(origD, headFwd);
+                if (fwd < -retractThresh && -fwd > 0.55f * origD.magnitude) continue;
+
+                float oClr = openSkinClr[v];
+                if (!float.IsNaN(oClr) && oClr < minOpenClr) continue;
+                if (restOpenHitTri[v] < 0 && origD.sqrMagnitude <= origMoveMinSq) continue;
+
+                Vector3 fV = frameV[v];
+                if ((fV.sqrMagnitude > devEpsSq || origD.sqrMagnitude > devEpsSq)
+                    && (activeSceneDispV[v] + fV - origD).sqrMagnitude > devEpsSq)
+                {
+                    dirtyOvCount++;
+                    Vector3 fixP = restVerts[v] + activeSceneDispV[v] + fV;
+                    fixClosedBuf[v] = fixP;
+                    restClosedBuf[v] = restVerts[v] + origD;
+                    ovIsCandidate[v] = true;
+                    float r = Vector3.Dot(fixP, headR);
+                    float u = Vector3.Dot(fixP, headU);
+                    if (r < dirtyMinR) dirtyMinR = r;
+                    if (r > dirtyMaxR) dirtyMaxR = r;
+                    if (u < dirtyMinU) dirtyMinU = u;
+                    if (u > dirtyMaxU) dirtyMaxU = u;
+                }
+            }
+            if (dirtySkinCount == 0 && dirtyOvCount == 0) return;
+
+            float filterPad = 0.008f * lpm;
+            fixSkinGrid.Rebuild(fixClosedBuf, true, dirtyMinR - filterPad, dirtyMaxR + filterPad, dirtyMinU - filterPad, dirtyMaxU + filterPad);
+            if (dirtySkinCount > 0) fixSkinGrid.MarkDirtySkinCells(skinVertDirty);
+
+            activeOvVerts.Clear();
+            ovPushedVerts.Clear();
+            for (int i = 0; i < ovVerts.Length; i++)
+            {
+                int v = ovVerts[i];
+                if (ovIsCandidate[v])
+                {
+                    activeOvVerts.Add(v);
+                    continue;
+                }
+                if (dirtySkinCount == 0 || sceneFrozenVert[v] || isEyeball[v]) continue;
+
+                Vector3 origD = origFrameV[v];
+                float fwd = Vector3.Dot(origD, headFwd);
+                if (fwd < -retractThresh && -fwd > 0.55f * origD.magnitude) continue;
+                float oClr = openSkinClr[v];
+                if (!float.IsNaN(oClr) && oClr < minOpenClr) continue;
+                if (restOpenHitTri[v] < 0 && origD.sqrMagnitude <= origMoveMinSq) continue;
+
+                Vector3 fixP = restVerts[v] + activeSceneDispV[v] + frameV[v];
+                float pr = Vector3.Dot(fixP, headR);
+                float pu = Vector3.Dot(fixP, headU);
+                if (!fixSkinGrid.IsNearDirtySkinCell(pr, pu)) continue;
+
+                fixClosedBuf[v] = fixP;
+                restClosedBuf[v] = restVerts[v] + origD;
+                ovIsCandidate[v] = true;
+                activeOvVerts.Add(v);
+            }
+            if (activeOvVerts.Count == 0) return;
+
+            bool restGridBuilt = false;
+            int eligibleCount = 0;
+            float safeMinClr = 0.0005f * lpm;
+
+            // Pass A: query fixed pose first, then rebuild rest grid lazily only if near/behind skin.
+            for (int i = 0; i < activeOvVerts.Count; i++)
+            {
+                int v = activeOvVerts[i];
+                if (!fixSkinGrid.TryQueryClearance(fixClosedBuf[v], fixClosedBuf, maxFixQuery, out float fixClr, out Vector3 fixN, out _, out _))
+                    continue;
+                if (fixClr > maxRestClr) continue;
+
+                float oClr = openSkinClr[v];
+                if (!float.IsNaN(oClr) && oClr >= minClr && fixClr >= oClr - epsClr && fixClr >= safeMinClr)
+                    continue;
+                ovFixClr[v] = fixClr;
+
+                if (!restGridBuilt)
+                {
+                    float rMinR = float.MaxValue, rMaxR = float.MinValue;
+                    float rMinU = float.MaxValue, rMaxU = float.MinValue;
+                    for (int j = 0; j < activeOvVerts.Count; j++)
+                    {
+                        Vector3 rp = restClosedBuf[activeOvVerts[j]];
+                        float rr = Vector3.Dot(rp, headR);
+                        float ru = Vector3.Dot(rp, headU);
+                        if (rr < rMinR) rMinR = rr;
+                        if (rr > rMaxR) rMaxR = rr;
+                        if (ru < rMinU) rMinU = ru;
+                        if (ru > rMaxU) rMaxU = ru;
+                    }
+                    restSkinGrid.Rebuild(restClosedBuf, true, rMinR - filterPad, rMaxR + filterPad, rMinU - filterPad, rMaxU + filterPad);
+                    restGridBuilt = true;
+                }
+                if (!restSkinGrid.TryQueryClearance(restClosedBuf[v], restClosedBuf, 0.003f * lpm, out float restClr, out _, out _, out _))
+                    continue;
+                if (restClr < minClr || restClr > maxRestClr) continue;
+
+                float desiredClr = (!float.IsNaN(oClr) && oClr >= minClr) ? Mathf.Min(restClr, oClr) : restClr;
+                ovEligible[v] = true;
+                ovDesiredClr[v] = desiredClr;
+                eligibleCount++;
+
+                if (fixClr < desiredClr - epsClr)
+                {
+                    float push = Mathf.Min(desiredClr - fixClr, maxVertPush);
+                    Vector3 d = fixN * push;
+                    frameV[v] += d;
+                    fixClosedBuf[v] += d;
+                    ovFixClr[v] = fixClr + push;
+                    ovTotalPush[v] = d;
+                    ovWasPushed[v] = true;
+                    ovPushedVerts.Add(v);
+                }
+            }
+
+            // Pass B: guard triangle edge midpoints and centroid with fast sagitta bound.
+            for (int i = 0; i < ovExtraTouched.Count; i++) ovExtraPush[ovExtraTouched[i]] = Vector3.zero;
+            ovExtraTouched.Clear();
+
+            int[] ovTris = analysis.faceOverlayTriangles;
+            if (restGridBuilt && eligibleCount >= 3 && ovTris != null && ovTris.Length >= 3)
+            {
+                float midRiskThresh = 0.00008f * lpm;
+                float midFixRange = 0.005f * lpm;
+                float midRestRange = 0.003f * lpm;
+                float maxMidPush = 0.003f * lpm;
+                float invCurvDenom = 1f / (0.032f * lpm);
+                float sagittaPad = 0.00012f * lpm;
+
+                for (int t = 0; t + 2 < ovTris.Length; t += 3)
+                {
+                    int a = ovTris[t], b = ovTris[t + 1], c = ovTris[t + 2];
+                    if (!ovEligible[a] || !ovEligible[b] || !ovEligible[c]) continue;
+
+                    float abSq = (fixClosedBuf[b] - fixClosedBuf[a]).sqrMagnitude;
+                    float bcSq = (fixClosedBuf[c] - fixClosedBuf[b]).sqrMagnitude;
+                    float caSq = (fixClosedBuf[a] - fixClosedBuf[c]).sqrMagnitude;
+
+                    if (0.5f * (ovFixClr[a] + ovFixClr[b]) <= abSq * invCurvDenom + sagittaPad)
+                        CheckOverlaySubPoint(a, b, -1, ovDesiredClr[a], ovDesiredClr[b], 0f,
+                            restClosedBuf, fixClosedBuf, restSkinGrid, fixSkinGrid,
+                            midRiskThresh, midFixRange, midRestRange, minClr, epsClr, maxMidPush, ovExtraPush, ovExtraTouched);
+                    if (0.5f * (ovFixClr[b] + ovFixClr[c]) <= bcSq * invCurvDenom + sagittaPad)
+                        CheckOverlaySubPoint(b, c, -1, ovDesiredClr[b], ovDesiredClr[c], 0f,
+                            restClosedBuf, fixClosedBuf, restSkinGrid, fixSkinGrid,
+                            midRiskThresh, midFixRange, midRestRange, minClr, epsClr, maxMidPush, ovExtraPush, ovExtraTouched);
+                    if (0.5f * (ovFixClr[c] + ovFixClr[a]) <= caSq * invCurvDenom + sagittaPad)
+                        CheckOverlaySubPoint(c, a, -1, ovDesiredClr[c], ovDesiredClr[a], 0f,
+                            restClosedBuf, fixClosedBuf, restSkinGrid, fixSkinGrid,
+                            midRiskThresh, midFixRange, midRestRange, minClr, epsClr, maxMidPush, ovExtraPush, ovExtraTouched);
+
+                    float maxEdgeSq = Mathf.Max(abSq, Mathf.Max(bcSq, caSq));
+                    if (((ovFixClr[a] + ovFixClr[b] + ovFixClr[c]) / 3f) <= maxEdgeSq * invCurvDenom + sagittaPad)
+                        CheckOverlaySubPoint(a, b, c, ovDesiredClr[a], ovDesiredClr[b], ovDesiredClr[c],
+                            restClosedBuf, fixClosedBuf, restSkinGrid, fixSkinGrid,
+                            midRiskThresh, midFixRange, midRestRange, minClr, epsClr, maxMidPush, ovExtraPush, ovExtraTouched);
+                }
+
+                for (int i = 0; i < ovExtraTouched.Count; i++)
+                {
+                    int u = ovExtraTouched[i];
+                    Vector3 d = ovExtraPush[u];
+                    if (d.sqrMagnitude <= 0f) continue;
+                    frameV[u] += d;
+                    fixClosedBuf[u] += d;
+                    ovTotalPush[u] += d;
+                    if (!ovWasPushed[u])
+                    {
+                        ovWasPushed[u] = true;
+                        ovPushedVerts.Add(u);
+                    }
+                }
+            }
+
+            // Pass C: keep UV-seam weld twins aligned so thin sheets never tear across seams.
+            if (ovPushedVerts.Count > 0)
+            {
+                if (++ovWeldStamp == int.MaxValue) { Array.Clear(ovWeldVisited, 0, ovWeldVisited.Length); ovWeldStamp = 1; }
+                int[] vToWeld = analysis.vertexToWeld;
+                List<int>[] weldToVerts = analysis.weldToVertices;
+                for (int i = 0; i < ovPushedVerts.Count; i++)
+                {
+                    int w = vToWeld[ovPushedVerts[i]];
+                    if (ovWeldVisited[w] == ovWeldStamp) continue;
+                    ovWeldVisited[w] = ovWeldStamp;
+
+                    List<int> siblings = weldToVerts[w];
+                    if (siblings.Count <= 1) continue;
+
+                    int bestV = -1;
+                    float bestSq = 0f;
+                    for (int j = 0; j < siblings.Count; j++)
+                    {
+                        int sv = siblings[j];
+                        if (!ovWasPushed[sv]) continue;
+                        float sq = ovTotalPush[sv].sqrMagnitude;
+                        if (sq > bestSq) { bestSq = sq; bestV = sv; }
+                    }
+                    if (bestV < 0) continue;
+
+                    Vector3 targetPush = ovTotalPush[bestV];
+                    for (int j = 0; j < siblings.Count; j++)
+                    {
+                        int sv = siblings[j];
+                        if (sv == bestV || sceneFrozenVert[sv] || isEyeball[sv]) continue;
+                        Vector3 curPush = ovWasPushed[sv] ? ovTotalPush[sv] : Vector3.zero;
+                        Vector3 delta = targetPush - curPush;
+                        if (delta.sqrMagnitude > 1e-14f)
+                            frameV[sv] += delta;
+                    }
+                }
+            }
+        }
+
+        static void CheckOverlaySubPoint(int i0, int i1, int i2, float clr0, float clr1, float clr2,
+            Vector3[] restClosedBuf, Vector3[] fixClosedBuf, FaceSkinGrid restSkinGrid, FaceSkinGrid fixSkinGrid,
+            float riskThresh, float fixRange, float restRange, float minClr, float epsClr, float maxPush,
+            Vector3[] extraPush, List<int> extraTouched)
+        {
+            bool isTri = i2 >= 0;
+            Vector3 midFix = isTri
+                ? (fixClosedBuf[i0] + fixClosedBuf[i1] + fixClosedBuf[i2]) / 3f
+                : 0.5f * (fixClosedBuf[i0] + fixClosedBuf[i1]);
+            if (!fixSkinGrid.TryQueryClearance(midFix, fixClosedBuf, fixRange, out float fixMidClr, out Vector3 fixMidN, out _, out _))
+                return;
+            if (fixMidClr >= riskThresh) return;
+
+            Vector3 midRest = isTri
+                ? (restClosedBuf[i0] + restClosedBuf[i1] + restClosedBuf[i2]) / 3f
+                : 0.5f * (restClosedBuf[i0] + restClosedBuf[i1]);
+            if (!restSkinGrid.TryQueryClearance(midRest, restClosedBuf, restRange, out float restMidClr, out _, out _, out _))
+                return;
+            if (restMidClr < minClr) return;
+
+            float avgEndDesired = isTri ? ((clr0 + clr1 + clr2) / 3f) : (0.5f * (clr0 + clr1));
+            float desiredMidClr = Mathf.Min(restMidClr, avgEndDesired);
+            if (fixMidClr >= desiredMidClr - epsClr) return;
+
+            float push = Mathf.Min(desiredMidClr - fixMidClr, maxPush);
+            Vector3 cand = fixMidN * push;
+            AccumulateMaxPush(i0, cand, extraPush, extraTouched);
+            AccumulateMaxPush(i1, cand, extraPush, extraTouched);
+            if (isTri) AccumulateMaxPush(i2, cand, extraPush, extraTouched);
+        }
+
+        static void AccumulateMaxPush(int v, Vector3 cand, Vector3[] extraPush, List<int> extraTouched)
+        {
+            float oldSq = extraPush[v].sqrMagnitude;
+            if (cand.sqrMagnitude <= oldSq) return;
+            if (oldSq <= 0f) extraTouched.Add(v);
+            extraPush[v] = cand;
+        }
+
+        sealed class FaceSkinGrid
+        {
+            readonly int[] skinTris;
+            readonly bool[] skinFlip;
+            readonly int triCount;
+            readonly Vector3 headR, headU, headF;
+            readonly float lpm;
+            readonly Vector3[] smoothNormals;
+            readonly bool[] vertTouched;
+            readonly int[] touchedSkinVerts;
+            readonly int[] triStamp;
+            readonly int[] cellHead;
+            readonly int[] dirtyCellStamp = new int[80 * 80];
+            readonly float[] triMinR;
+            readonly float[] triMaxR;
+            readonly float[] triMinU;
+            readonly float[] triMaxU;
+            int[] triEntryTri;
+            int[] triEntryNext;
+            int entryCount;
+            int touchedSkinCount;
+            int curStamp;
+            int curDirtyCellStamp;
+            float cellSize, minR, minU;
+            int gridW, gridH;
+
+            public readonly int[] UniqueSkinVerts;
+
+            public FaceSkinGrid(int[] skinTris, bool[] skinFlip, int vertCount,
+                Vector3 headR, Vector3 headU, Vector3 headF, float lpm)
+            {
+                this.skinTris = skinTris;
+                this.skinFlip = skinFlip;
+                triCount = skinTris.Length / 3;
+                this.headR = headR;
+                this.headU = headU;
+                this.headF = headF;
+                this.lpm = lpm;
+
+                smoothNormals = new Vector3[vertCount];
+                vertTouched = new bool[vertCount];
+                touchedSkinVerts = new int[skinTris.Length];
+                triStamp = new int[triCount];
+                cellHead = new int[80 * 80];
+                triMinR = new float[triCount];
+                triMaxR = new float[triCount];
+                triMinU = new float[triCount];
+                triMaxU = new float[triCount];
+                int initCap = Mathf.Max(64, triCount * 2);
+                triEntryTri = new int[initCap];
+                triEntryNext = new int[initCap];
+
+                var seen = new bool[vertCount];
+                var uList = new List<int>(skinTris.Length / 2);
+                for (int i = 0; i < skinTris.Length; i++)
+                {
+                    int v = skinTris[i];
+                    if (!seen[v]) { seen[v] = true; uList.Add(v); }
+                }
+                UniqueSkinVerts = uList.ToArray();
+            }
+
+            public void Rebuild(Vector3[] verts)
+            {
+                Rebuild(verts, false, 0f, 0f, 0f, 0f);
+            }
+
+            public void Rebuild(Vector3[] verts, bool useFilter, float filtMinR, float filtMaxR, float filtMinU, float filtMaxU)
+            {
+                for (int i = 0; i < touchedSkinCount; i++)
+                {
+                    int v = touchedSkinVerts[i];
+                    smoothNormals[v] = Vector3.zero;
+                    vertTouched[v] = false;
+                }
+                touchedSkinCount = 0;
+                gridW = 0;
+                gridH = 0;
+                entryCount = 0;
+                if (triCount == 0) return;
+
+                minR = float.MaxValue;
+                minU = float.MaxValue;
+                float maxR = float.MinValue, maxU = float.MinValue;
+
+                for (int t = 0; t < triCount; t++)
+                {
+                    int b = t * 3;
+                    int i0 = skinTris[b], i1 = skinTris[b + 1], i2 = skinTris[b + 2];
+                    Vector3 v0 = verts[i0], v1 = verts[i1], v2 = verts[i2];
+                    float r0 = Vector3.Dot(v0, headR), r1 = Vector3.Dot(v1, headR), r2 = Vector3.Dot(v2, headR);
+                    float u0 = Vector3.Dot(v0, headU), u1 = Vector3.Dot(v1, headU), u2 = Vector3.Dot(v2, headU);
+                    float tMinR = Mathf.Min(r0, Mathf.Min(r1, r2));
+                    float tMaxR = Mathf.Max(r0, Mathf.Max(r1, r2));
+                    float tMinU = Mathf.Min(u0, Mathf.Min(u1, u2));
+                    float tMaxU = Mathf.Max(u0, Mathf.Max(u1, u2));
+                    if (useFilter && (tMaxR < filtMinR || tMinR > filtMaxR || tMaxU < filtMinU || tMinU > filtMaxU))
+                    {
+                        triMinR[t] = float.MaxValue;
+                        continue;
+                    }
+
+                    Vector3 cross = Vector3.Cross(v1 - v0, v2 - v0);
+                    float sq = cross.sqrMagnitude;
+                    if (sq <= 1e-16f)
+                    {
+                        triMinR[t] = float.MaxValue;
+                        continue;
+                    }
+                    if (skinFlip != null && t < skinFlip.Length && skinFlip[t]) cross = -cross;
+
+                    triMinR[t] = tMinR;
+                    triMaxR[t] = tMaxR;
+                    triMinU[t] = tMinU;
+                    triMaxU[t] = tMaxU;
+
+                    AccumulateNormal(i0, cross, r0, u0, ref maxR, ref maxU);
+                    AccumulateNormal(i1, cross, r1, u1, ref maxR, ref maxU);
+                    AccumulateNormal(i2, cross, r2, u2, ref maxR, ref maxU);
+                }
+
+                if (touchedSkinCount == 0) return;
+                for (int i = 0; i < touchedSkinCount; i++)
+                {
+                    int v = touchedSkinVerts[i];
+                    if (smoothNormals[v].sqrMagnitude > 1e-12f) smoothNormals[v].Normalize();
+                    else smoothNormals[v] = headF;
+                }
+
+                float spanR = Mathf.Max(1e-4f * lpm, maxR - minR);
+                float spanU = Mathf.Max(1e-4f * lpm, maxU - minU);
+                float maxSpan = Mathf.Max(spanR, spanU);
+                cellSize = Mathf.Max(0.006f * lpm, maxSpan / 64f);
+                gridW = Mathf.Clamp(Mathf.CeilToInt(spanR / cellSize) + 1, 1, 80);
+                gridH = Mathf.Clamp(Mathf.CeilToInt(spanU / cellSize) + 1, 1, 80);
+                int totalCells = gridW * gridH;
+                for (int i = 0; i < totalCells; i++) cellHead[i] = -1;
+
+                float invCell = 1f / cellSize;
+                for (int t = 0; t < triCount; t++)
+                {
+                    float tMinR = triMinR[t];
+                    if (tMinR == float.MaxValue) continue;
+                    int b = t * 3;
+                    Vector3 v0 = verts[skinTris[b]], v1 = verts[skinTris[b + 1]], v2 = verts[skinTris[b + 2]];
+                    Vector3 cross = Vector3.Cross(v1 - v0, v2 - v0);
+                    float sq = cross.sqrMagnitude;
+                    if (sq <= 1e-16f) { triMinR[t] = float.MaxValue; continue; }
+                    if (skinFlip != null && t < skinFlip.Length && skinFlip[t]) cross = -cross;
+                    if (Vector3.Dot(cross, headF) < -0.25f * Mathf.Sqrt(sq)) { triMinR[t] = float.MaxValue; continue; }
+
+                    int x0 = Mathf.Clamp(Mathf.FloorToInt((tMinR - minR) * invCell), 0, gridW - 1);
+                    int x1 = Mathf.Clamp(Mathf.FloorToInt((triMaxR[t] - minR) * invCell), 0, gridW - 1);
+                    int y0 = Mathf.Clamp(Mathf.FloorToInt((triMinU[t] - minU) * invCell), 0, gridH - 1);
+                    int y1 = Mathf.Clamp(Mathf.FloorToInt((triMaxU[t] - minU) * invCell), 0, gridH - 1);
+
+                    for (int cy = y0; cy <= y1; cy++)
+                    {
+                        int row = cy * gridW;
+                        for (int cx = x0; cx <= x1; cx++)
+                            PushTriEntry(row + cx, t);
+                    }
+                }
+            }
+
+            void AccumulateNormal(int v, Vector3 weightedNormal, float pr, float pu, ref float maxR, ref float maxU)
+            {
+                smoothNormals[v] += weightedNormal;
+                if (vertTouched[v]) return;
+                vertTouched[v] = true;
+                touchedSkinVerts[touchedSkinCount++] = v;
+                if (pr < minR) minR = pr;
+                if (pr > maxR) maxR = pr;
+                if (pu < minU) minU = pu;
+                if (pu > maxU) maxU = pu;
+            }
+
+            void PushTriEntry(int cellIdx, int triIdx)
+            {
+                if (entryCount >= triEntryTri.Length)
+                {
+                    int newCap = triEntryTri.Length * 2;
+                    Array.Resize(ref triEntryTri, newCap);
+                    Array.Resize(ref triEntryNext, newCap);
+                }
+                int idx = entryCount++;
+                triEntryTri[idx] = triIdx;
+                triEntryNext[idx] = cellHead[cellIdx];
+                cellHead[cellIdx] = idx;
+            }
+
+            public void MarkDirtySkinCells(bool[] skinVertDirty)
+            {
+                if (gridW <= 0 || gridH <= 0) return;
+                if (++curDirtyCellStamp == int.MaxValue) { Array.Clear(dirtyCellStamp, 0, dirtyCellStamp.Length); curDirtyCellStamp = 1; }
+                int stamp = curDirtyCellStamp;
+                float invCell = 1f / cellSize;
+
+                for (int t = 0; t < triCount; t++)
+                {
+                    float tMinR = triMinR[t];
+                    if (tMinR == float.MaxValue) continue;
+                    int b = t * 3;
+                    if (!skinVertDirty[skinTris[b]] && !skinVertDirty[skinTris[b + 1]] && !skinVertDirty[skinTris[b + 2]]) continue;
+
+                    int x0 = Mathf.Clamp(Mathf.FloorToInt((tMinR - minR) * invCell) - 1, 0, gridW - 1);
+                    int x1 = Mathf.Clamp(Mathf.FloorToInt((triMaxR[t] - minR) * invCell) + 1, 0, gridW - 1);
+                    int y0 = Mathf.Clamp(Mathf.FloorToInt((triMinU[t] - minU) * invCell) - 1, 0, gridH - 1);
+                    int y1 = Mathf.Clamp(Mathf.FloorToInt((triMaxU[t] - minU) * invCell) + 1, 0, gridH - 1);
+                    for (int cy = y0; cy <= y1; cy++)
+                    {
+                        int row = cy * gridW;
+                        for (int cx = x0; cx <= x1; cx++) dirtyCellStamp[row + cx] = stamp;
+                    }
+                }
+            }
+
+            public bool IsNearDirtySkinCell(float pr, float pu)
+            {
+                if (gridW <= 0 || gridH <= 0 || curDirtyCellStamp == 0) return false;
+                int cx = Mathf.FloorToInt((pr - minR) / cellSize);
+                int cy = Mathf.FloorToInt((pu - minU) / cellSize);
+                if (cx < 0 || cx >= gridW || cy < 0 || cy >= gridH) return false;
+                return dirtyCellStamp[cy * gridW + cx] == curDirtyCellStamp;
+            }
+
+            public bool TryQueryClearance(Vector3 p, Vector3[] verts, float maxAbsDist,
+                out float signedClr, out Vector3 outNormal, out int hitTriIdx, out Vector3 hitBary)
+            {
+                signedClr = 0f;
+                outNormal = headF;
+                hitTriIdx = -1;
+                hitBary = Vector3.zero;
+                if (gridW <= 0 || gridH <= 0) return false;
+
+                if (++curStamp == int.MaxValue) { Array.Clear(triStamp, 0, triStamp.Length); curStamp = 1; }
+                int stamp = curStamp;
+
+                float pr = Vector3.Dot(p, headR);
+                float pu = Vector3.Dot(p, headU);
+                float maxSearch = maxAbsDist * 1.15f + 0.0005f * lpm;
+                float bestSq = maxSearch * maxSearch;
+                float minTangBase = 0.00045f * lpm;
+                int cellRad = Mathf.Clamp(Mathf.CeilToInt(maxSearch / cellSize), 1, 2);
+                int cxCenter = Mathf.Clamp(Mathf.FloorToInt((pr - minR) / cellSize), 0, gridW - 1);
+                int cyCenter = Mathf.Clamp(Mathf.FloorToInt((pu - minU) / cellSize), 0, gridH - 1);
+                int x0 = Mathf.Max(0, cxCenter - cellRad), x1 = Mathf.Min(gridW - 1, cxCenter + cellRad);
+                int y0 = Mathf.Max(0, cyCenter - cellRad), y1 = Mathf.Min(gridH - 1, cyCenter + cellRad);
+
+                for (int cy = y0; cy <= y1; cy++)
+                {
+                    int row = cy * gridW;
+                    for (int cx = x0; cx <= x1; cx++)
+                    {
+                        for (int e = cellHead[row + cx]; e >= 0; e = triEntryNext[e])
+                        {
+                            int t = triEntryTri[e];
+                            if (triStamp[t] == stamp) continue;
+                            triStamp[t] = stamp;
+
+                            if (pr < triMinR[t] - maxSearch || pr > triMaxR[t] + maxSearch
+                                || pu < triMinU[t] - maxSearch || pu > triMaxU[t] + maxSearch) continue;
+
+                            int b = t * 3;
+                            int ia = skinTris[b], ib = skinTris[b + 1], ic = skinTris[b + 2];
+                            Vector3 va = verts[ia], vb = verts[ib], vc = verts[ic];
+                            Vector3 cp = ClosestPointOnTriangle(p, va, vb, vc, out Vector3 bary);
+                            Vector3 diff = p - cp;
+                            float d2 = diff.sqrMagnitude;
+                            if (d2 >= bestSq) continue;
+
+                            Vector3 nOut = bary.x * smoothNormals[ia] + bary.y * smoothNormals[ib] + bary.z * smoothNormals[ic];
+                            if (nOut.sqrMagnitude > 1e-12f) nOut.Normalize();
+                            else
+                            {
+                                Vector3 cross = Vector3.Cross(vb - va, vc - va);
+                                if (skinFlip != null && t < skinFlip.Length && skinFlip[t]) cross = -cross;
+                                nOut = cross.sqrMagnitude > 1e-14f ? cross.normalized : headF;
+                            }
+
+                            float nDist = Vector3.Dot(diff, nOut);
+                            if (Mathf.Abs(nDist) > maxAbsDist) continue;
+                            float tangSq = (diff - nDist * nOut).sqrMagnitude;
+                            float maxTang = Mathf.Max(minTangBase, 0.35f * Mathf.Abs(nDist));
+                            if (tangSq > maxTang * maxTang) continue;
+
+                            bestSq = d2;
+                            signedClr = nDist;
+                            outNormal = nOut;
+                            hitTriIdx = t;
+                            hitBary = bary;
+                        }
+                    }
+                }
+                return hitTriIdx >= 0;
+            }
+
+            static Vector3 ClosestPointOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c, out Vector3 bary)
+            {
+                Vector3 ab = b - a, ac = c - a, ap = p - a;
+                float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+                if (d1 <= 0f && d2 <= 0f) { bary = new Vector3(1f, 0f, 0f); return a; }
+
+                Vector3 bp = p - b;
+                float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+                if (d3 >= 0f && d4 <= d3) { bary = new Vector3(0f, 1f, 0f); return b; }
+
+                float vc = d1 * d4 - d3 * d2;
+                if (vc <= 0f && d1 >= 0f && d3 <= 0f)
+                {
+                    float v = d1 / (d1 - d3);
+                    bary = new Vector3(1f - v, v, 0f);
+                    return a + v * ab;
+                }
+
+                Vector3 cp = p - c;
+                float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+                if (d6 >= 0f && d5 <= d6) { bary = new Vector3(0f, 0f, 1f); return c; }
+
+                float vb = d5 * d2 - d1 * d6;
+                if (vb <= 0f && d2 >= 0f && d6 <= 0f)
+                {
+                    float w = d2 / (d2 - d6);
+                    bary = new Vector3(1f - w, 0f, w);
+                    return a + w * ac;
+                }
+
+                float va = d3 * d6 - d5 * d4;
+                if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
+                {
+                    float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                    bary = new Vector3(0f, 1f - w, w);
+                    return b + w * (c - b);
+                }
+
+                float denom = 1f / (va + vb + vc);
+                float bv = vb * denom;
+                float bw = vc * denom;
+                bary = new Vector3(1f - bv - bw, bv, bw);
+                return a + ab * bv + ac * bw;
             }
         }
 
