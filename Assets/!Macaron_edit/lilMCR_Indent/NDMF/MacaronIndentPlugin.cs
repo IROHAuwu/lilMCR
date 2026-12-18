@@ -32,8 +32,10 @@ namespace liltoon_MCR.Indent
         // that disappeared without any successor, which is reported instead of being dropped silently.
         private sealed class TargetSnapshot
         {
+            public int Index;
             public string Name;
             public Renderer Renderer;
+            public Renderer PlannedMergeTarget;
         }
 
         private sealed class SnapshotState
@@ -136,12 +138,14 @@ namespace liltoon_MCR.Indent
 
             SnapshotState state = ctx.GetState<SnapshotState>();
             HashSet<Material> animatedIndentMats = null;
+            MacaronIndentAaoHelper.Analysis aao = null;
             for (int c = 0; c < components.Length; c++)
             {
                 MacaronIndent comp = components[c];
                 if (comp == null || !comp.enabled || !comp.gameObject.activeInHierarchy) continue;
                 if (comp.autoDetectRenderers || comp.targetRenderers == null) continue;
                 if (animatedIndentMats == null) animatedIndentMats = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
+                if (aao == null) aao = MacaronIndentAaoHelper.Analyze(ctx.AvatarRootObject);
 
                 var list = new List<TargetSnapshot>();
                 for (int i = 0; i < comp.targetRenderers.Count; i++)
@@ -149,7 +153,10 @@ namespace liltoon_MCR.Indent
                     Renderer r = comp.targetRenderers[i];
                     if (!IsValidTargetRenderer(r, ctx.AvatarRootTransform)) continue;
                     if (!HasIndentEnabledMaterial(r, animatedIndentMats)) continue;
-                    list.Add(new TargetSnapshot { Name = r.name, Renderer = r });
+                    Renderer plannedDest = null;
+                    if (aao.TryResolveMergeTarget(r, out Renderer dest) && dest != null && dest.transform.IsChildOf(ctx.AvatarRootTransform))
+                        plannedDest = dest;
+                    list.Add(new TargetSnapshot { Index = i, Name = r.name, Renderer = r, PlannedMergeTarget = plannedDest });
                 }
                 if (list.Count > 0) state.Targets[comp] = list;
             }
@@ -183,7 +190,8 @@ namespace liltoon_MCR.Indent
                     List<Renderer> targets = ResolveSurvivingRenderers(
                         ctx.AvatarRootObject,
                         comp,
-                        animatedIndentMats);
+                        animatedIndentMats,
+                        snapshots);
                     ReportMergedTargets(ctx.AvatarRootObject, comp, snapshots, targets);
 
                     if (comp.syncShaderKeywords && targets.Count > 0)
@@ -283,7 +291,8 @@ namespace liltoon_MCR.Indent
         private static List<Renderer> ResolveSurvivingRenderers(
             GameObject avatarRoot,
             MacaronIndent comp,
-            HashSet<Material> animatedIndentMats)
+            HashSet<Material> animatedIndentMats,
+            SnapshotState snapshots)
         {
             var result = new List<Renderer>();
             var seen = new HashSet<Renderer>();
@@ -309,12 +318,27 @@ namespace liltoon_MCR.Indent
                     if (HasIndentEnabledMaterial(r, animatedIndentMats)) result.Add(r);
                 }
             }
+
+            if (snapshots != null && snapshots.Targets.TryGetValue(comp, out List<TargetSnapshot> snapList))
+            {
+                for (int i = 0; i < snapList.Count; i++)
+                {
+                    TargetSnapshot snap = snapList[i];
+                    if (IsValidTargetRenderer(snap.Renderer, avatarRoot.transform)) continue;
+                    Renderer dest = snap.PlannedMergeTarget;
+                    if (dest != null && IsValidTargetRenderer(dest, avatarRoot.transform)
+                        && seen.Add(dest) && HasIndentEnabledMaterial(dest, animatedIndentMats))
+                    {
+                        result.Add(dest);
+                    }
+                }
+            }
             return result;
         }
 
         /// <summary>
-        /// For every manual target that existed before AAO but is gone now: when AAO rewrote the reference to the merged
-        /// renderer (a target that was not a target before), reports where it went; otherwise warns that it was lost.
+        /// For every manual target that existed before AAO but is gone now: resolves the rewritten or planned merged
+        /// destination renderer (even if that destination was already in targets), reporting where it went or warning if lost.
         /// </summary>
         private static void ReportMergedTargets(
             GameObject avatarRoot,
@@ -324,6 +348,7 @@ namespace liltoon_MCR.Indent
         {
             if (snapshots == null || !snapshots.Targets.TryGetValue(comp, out List<TargetSnapshot> list)) return;
 
+            var targetSet = new HashSet<Renderer>(targets);
             var before = new HashSet<Renderer>();
             for (int i = 0; i < list.Count; i++)
                 if (list[i].Renderer != null) before.Add(list[i].Renderer);
@@ -336,11 +361,22 @@ namespace liltoon_MCR.Indent
                 TargetSnapshot snap = list[i];
                 if (IsValidTargetRenderer(snap.Renderer, avatarRoot.transform)) continue;   // still there
 
-                if (successors.Count > 0)
+                string destName = null;
+                if (comp.targetRenderers != null && snap.Index >= 0 && snap.Index < comp.targetRenderers.Count)
                 {
-                    string joined = string.Join(", ", successors);
-                    ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.Information, KeyRemapped, snap.Name, joined);
-                    Debug.Log("[lilMCR Skin Press] " + IT.F(MsgRemapped, snap.Name, joined));
+                    Renderer rewritten = comp.targetRenderers[snap.Index];
+                    if (rewritten != null && rewritten != snap.Renderer && targetSet.Contains(rewritten))
+                        destName = rewritten.name;
+                }
+                if (string.IsNullOrEmpty(destName) && snap.PlannedMergeTarget != null && targetSet.Contains(snap.PlannedMergeTarget))
+                    destName = snap.PlannedMergeTarget.name;
+                if (string.IsNullOrEmpty(destName) && successors.Count > 0)
+                    destName = string.Join(", ", successors);
+
+                if (!string.IsNullOrEmpty(destName))
+                {
+                    ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.Information, KeyRemapped, snap.Name, destName);
+                    Debug.Log("[lilMCR Skin Press] " + IT.F(MsgRemapped, snap.Name, destName));
                 }
                 else
                 {
@@ -577,6 +613,7 @@ namespace liltoon_MCR.Indent
                 foreach(var renderer in receiver.shaderTargetRenderers)
                     if(renderer != null) active.Add(renderer);
             }
+            HashSet<Material> animatedIndentMats = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
             var missing = new List<string>();
             foreach(var renderer in ctx.AvatarRootObject.GetComponentsInChildren<Renderer>(false))
             {
@@ -585,14 +622,23 @@ namespace liltoon_MCR.Indent
                 for(int i = 0; i < materials.Length; i++)
                 {
                     var material = materials[i];
-                    if(material == null || !material.HasProperty("_MCR_IndentEnable") ||
-                        material.GetFloat("_MCR_IndentEnable") <= 0.5f) continue;
+                    if(material == null || !material.HasProperty("_MCR_IndentEnable")) continue;
+                    bool activeAtRest = material.GetFloat("_MCR_IndentEnable") > 0.5f;
+                    if(!activeAtRest && !animatedIndentMats.Contains(material)) continue;
                     missing.Add($"{AnimationUtility.CalculateTransformPath(renderer.transform, ctx.AvatarRootTransform)} [{i + 1}] / {material.name}");
                 }
             }
             if(missing.Count > 0)
-                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.Information, KeyMissingReceiver,
-                    ctx.AvatarRootObject.name, string.Join("\n", missing));
+            {
+                string joined = string.Join("\n", missing);
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyMissingReceiver,
+                    ctx.AvatarRootObject.name, joined);
+                int col = ML.Current == ML.Language.English ? 1
+                    : ML.Current == ML.Language.Japanese ? 2
+                    : ML.Current == ML.Language.Korean ? 3 : 0;
+                Debug.LogWarning("[lilMCR Skin Press] " + string.Format(ReportText(KeyMissingReceiver, col),
+                    ctx.AvatarRootObject.name, joined));
+            }
         }
 
         private static void CreateContactReceivers(

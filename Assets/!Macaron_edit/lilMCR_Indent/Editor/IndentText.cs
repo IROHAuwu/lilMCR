@@ -547,6 +547,54 @@ namespace liltoon_MCR.Indent
                     "lilMCR Skin Press：対象メッシュ「{0}」はビルド中に統合または削除され、引き継ぐ統合後のメッシュがないため、へこみは適用されません。統合後の出力メッシュを Skin Press の対象に追加するか、このメッシュを統合しないでください。",
                     "lilMCR Skin Press: 대상 메시 \"{0}\"이(가) 빌드 중 병합되거나 제거되었고, 이를 이어받을 병합된 메시가 없어 함몰이 적용되지 않습니다. 병합된 출력 메시를 Skin Press 대상에 추가하거나 이 메시를 병합하지 마세요."
                 }
+            },
+            {
+                "「接收他人的手」與「接收自己的手」皆已關閉，建置後不會觸發任何凹陷。",
+                new[] {
+                    "Both \"Allow Others\" and \"Allow Self\" are off, so no indentation will trigger after building.",
+                    "「他人の手を許可」と「自分の手を許可」の両方がオフのため、ビルド後にへこみは発生しません。",
+                    "\"타인의 손 허용\"과 \"자신의 손 허용\"이 모두 꺼져 있어 빌드 후 눌림 효과가 작동하지 않습니다."
+                }
+            },
+            {
+                "已加入目標網格，但尚未勾選任何材質球；請勾選下方材質球以啟用 Skin Press。",
+                new[] {
+                    "Target mesh(es) added, but no materials are enabled yet. Check at least one material below to enable Skin Press.",
+                    "対象メッシュは追加されていますが、有効なマテリアルが選択されていません。下のマテリアルにチェックを入れて Skin Press を有効にしてください。",
+                    "대상 메시가 추가되었지만 활성화된 머티리얼이 없습니다. 아래 머티리얼을 체크하여 Skin Press를 활성화하세요."
+                }
+            },
+            {
+                "偵測到 AAO Merge Skinned Mesh 會合併目標網格（{0}），但該元件所在物件缺少 SkinnedMeshRenderer，建置時可能導致凹陷失效。",
+                new[] {
+                    "AAO Merge Skinned Mesh is set to merge target mesh(es) ({0}), but the component's GameObject has no SkinnedMeshRenderer. Indentation may fail on build.",
+                    "AAO Merge Skinned Mesh が対象メッシュ（{0}）を統合する設定ですが、そのコンポーネントのオブジェクトに SkinnedMeshRenderer がなく、ビルド時にへこみが無効になる可能性があります。",
+                    "AAO Merge Skinned Mesh가 대상 메시({0})를 병합하도록 설정되어 있지만, 해당 컴포넌트 오브젝트에 SkinnedMeshRenderer가 없어 빌드 시 눌림 효과가 실패할 수 있습니다."
+                }
+            },
+            {
+                "偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」。建置時會自動追蹤到合併後的網格；若合併後材質被改動或仍無凹陷，請將「{1}」加入目標網格或取消合併該網格。",
+                new[] {
+                    "AAO Merge Skinned Mesh merges target mesh(es) ({0}) into \"{1}\". Builds will try to follow the merged mesh automatically; if its materials change or indentation does not appear, add \"{1}\" to Target Meshes or keep the mesh unmerged.",
+                    "AAO Merge Skinned Mesh により対象メッシュ（{0}）が「{1}」に統合されます。ビルド時に統合先を追跡しますが、統合後のマテリアルが変わる場合やへこまない場合は「{1}」を対象メッシュに追加するか統合対象から外してください。",
+                    "AAO Merge Skinned Mesh가 대상 메시({0})를 \"{1}\"(으)로 병합합니다. 빌드 시 병합된 메시를 자동으로 추적하지만, 병합 후 머티리얼이 변경되거나 눌림이 적용되지 않으면 \"{1}\"을(를) 대상 메시에 추가하거나 병합에서 제외하세요."
+                }
+            },
+            {
+                "偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」（已在目標清單中），建置時會自動套用到合併後的網格。",
+                new[] {
+                    "AAO Merge Skinned Mesh merges target mesh(es) ({0}) into \"{1}\" (already in Target Meshes). Builds will apply Skin Press to the merged mesh automatically.",
+                    "AAO Merge Skinned Mesh により対象メッシュ（{0}）が「{1}」（対象リストに登録済み）に統合されます。ビルド時は統合後のメッシュに自動で適用されます。",
+                    "AAO Merge Skinned Mesh가 대상 메시({0})를 \"{1}\"(대상 목록에 이미 포함됨)로 병합합니다. 빌드 시 병합된 메시에 자동으로 적용됩니다."
+                }
+            },
+            {
+                "偵測到舊版 Avatar Optimizer（AAO < 1.9.0）的 Trace and Optimize 已啟用自動合併網格；舊版 AAO 可能無法自動追蹤 Skin Press 的目標網格，建議更新至 AAO 1.9.0 以上，或在 AAO 中關閉自動合併網格。",
+                new[] {
+                    "Older Avatar Optimizer (AAO < 1.9.0) has Trace and Optimize auto-merging meshes enabled. Legacy AAO may fail to remap Skin Press targets; update AAO to 1.9.0+ or disable auto-merging in Trace and Optimize.",
+                    "旧バージョンの Avatar Optimizer（AAO 1.9.0 未満）の Trace and Optimize で自動メッシュ統合が有効です。旧版 AAO では Skin Press の対象を追跡できない場合があるため、AAO 1.9.0 以上へ更新するか自動統合を無効にしてください。",
+                    "구버전 Avatar Optimizer(AAO < 1.9.0)의 Trace and Optimize에서 자동 메시 병합이 켜져 있습니다. 구버전 AAO는 Skin Press 대상을 자동 추적하지 못할 수 있으므로 AAO 1.9.0 이상으로 업데이트하거나 자동 병합을 끄세요."
+                }
             }
         };
     }

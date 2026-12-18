@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using liltoon_MCR;
 using UnityEditor;
 using UnityEngine;
@@ -11,6 +13,26 @@ namespace liltoon_MCR.Indent
     {
         private static bool sharedShowAdvanced;
         private static string sharedTagDraft = string.Empty;
+        private static (int avatarId, int indentId) cachedAaoKey;
+        private static double cachedAaoUntil = -1.0;
+        private static MacaronIndentAaoHelper.Analysis cachedAaoAnalysis;
+
+        private static void InvalidateAaoCache()
+        {
+            cachedAaoUntil = -1.0;
+            cachedAaoAnalysis = null;
+        }
+
+        private static MacaronIndentAaoHelper.Analysis GetCachedAaoAnalysis(GameObject avatar, MacaronIndent indent)
+        {
+            var key = (avatar.GetInstanceID(), indent.GetInstanceID());
+            double now = EditorApplication.timeSinceStartup;
+            if (cachedAaoAnalysis != null && now < cachedAaoUntil && cachedAaoKey == key) return cachedAaoAnalysis;
+            cachedAaoAnalysis = MacaronIndentAaoHelper.Analyze(avatar);
+            cachedAaoKey = key;
+            cachedAaoUntil = now + 1.0;
+            return cachedAaoAnalysis;
+        }
 
         internal static void RegisterBridge()
         {
@@ -187,6 +209,7 @@ namespace liltoon_MCR.Indent
             // Older SDK: the build plugin is compiled out, so Skin Press would be left out of the upload without a word.
             EditorGUILayout.HelpBox(IT.T("Skin Press 需要 VRChat SDK 3.10.6 以上。目前的 SDK 較舊，上傳時不會套用，請更新 VRChat SDK。"), MessageType.Error);
 #endif
+            DrawSafeguardWarnings(avatar, indent);
 
             if (!indent.installMenu)
             {
@@ -264,6 +287,7 @@ namespace liltoon_MCR.Indent
 
             int removeIdx = -1;
             int validCount = 0;
+            int enabledSlotCount = 0;
             for (int i = 0; i < indent.targetRenderers.Count; i++)
             {
                 Renderer r = indent.targetRenderers[i];
@@ -283,6 +307,7 @@ namespace liltoon_MCR.Indent
                             bool asked = MacaronIndentMaterialSync.ReleaseRenderer(indent, r);
                             indent.targetRenderers[i] = edited;
                             EditorUtility.SetDirty(indent);
+                            InvalidateAaoCache();
                             MacaronIndentPreview.RefreshActivePreview();
                             // A dialog in the middle of the layout pass breaks it: end this pass, the next one redraws.
                             if (asked) GUIUtility.ExitGUI();
@@ -304,6 +329,7 @@ namespace liltoon_MCR.Indent
                             if (!MacaronCore.IsMacaronMaterial(source) || !source.HasProperty("_MCR_IndentEnable")) continue;
                             bool on = GetMaterialSlotEnabled(avatar, r, slot, current);
                             bool next = EditorGUILayout.ToggleLeft($"{source.name} [{slot + 1}]", on);
+                            if (next) enabledSlotCount++;
                             if (next != on)
                             {
                                 var error = SetMaterialSlot(avatar, r, slot, current, next);
@@ -324,6 +350,7 @@ namespace liltoon_MCR.Indent
                 bool asked = MacaronIndentMaterialSync.ReleaseRenderer(indent, indent.targetRenderers[removeIdx]);
                 indent.targetRenderers.RemoveAt(removeIdx);
                 EditorUtility.SetDirty(indent);
+                InvalidateAaoCache();
                 MacaronIndentPreview.RefreshActivePreview();
                 if (asked) GUIUtility.ExitGUI();
             }
@@ -331,6 +358,119 @@ namespace liltoon_MCR.Indent
             if (validCount == 0)
             {
                 EditorGUILayout.LabelField(IT.T("請拖曳或選擇要套用凹陷的網格，再勾選要啟用的材質球。"), EditorStyles.wordWrappedMiniLabel);
+            }
+            else if (enabledSlotCount == 0)
+            {
+                EditorGUILayout.HelpBox(IT.T("已加入目標網格，但尚未勾選任何材質球；請勾選下方材質球以啟用 Skin Press。"), MessageType.Warning);
+            }
+        }
+
+        private static void DrawSafeguardWarnings(GameObject avatar, MacaronIndent indent)
+        {
+            if (!indent.allowOthers && !indent.allowSelf)
+            {
+                EditorGUILayout.HelpBox(IT.T("「接收他人的手」與「接收自己的手」皆已關閉，建置後不會觸發任何凹陷。"), MessageType.Warning);
+            }
+
+            var checkedTargets = new List<Renderer>();
+            var checkedSet = new HashSet<Renderer>();
+            if (!indent.autoDetectRenderers)
+            {
+                if (indent.targetRenderers != null)
+                {
+                    for (int i = 0; i < indent.targetRenderers.Count; i++)
+                    {
+                        Renderer r = indent.targetRenderers[i];
+                        if (r != null && r.transform.IsChildOf(avatar.transform) && checkedSet.Add(r))
+                            checkedTargets.Add(r);
+                    }
+                }
+            }
+            else
+            {
+                List<Renderer> all = MacaronCore.AvatarRenderers(avatar);
+                for (int i = 0; i < all.Count; i++)
+                {
+                    Renderer r = all[i];
+                    if (r == null) continue;
+                    Material[] slots = r.sharedMaterials;
+                    if (slots == null) continue;
+                    for (int slot = 0; slot < slots.Length; slot++)
+                    {
+                        Material current = slots[slot];
+                        Material source = MacaronIndentPreview.SourceMaterial(r, slot, current);
+                        if (MacaronCore.IsMacaronMaterial(source) && source.HasProperty("_MCR_IndentEnable")
+                            && GetMaterialSlotEnabled(avatar, r, slot, current) && checkedSet.Add(r))
+                        {
+                            checkedTargets.Add(r);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (checkedTargets.Count == 0) return;
+
+            MacaronIndentAaoHelper.Analysis aao = GetCachedAaoAnalysis(avatar, indent);
+            var brokenSources = new List<string>();
+            var mergedGroups = new Dictionary<Renderer, List<string>>();
+            var mergedOrder = new List<Renderer>();
+
+            for (int i = 0; i < checkedTargets.Count; i++)
+            {
+                Renderer r = checkedTargets[i];
+                if (!aao.TryResolveMergeTarget(r, out Renderer finalDest)) continue;
+                if (finalDest == null)
+                {
+                    brokenSources.Add(r.name);
+                }
+                else
+                {
+                    if (!mergedGroups.TryGetValue(finalDest, out List<string> names))
+                    {
+                        names = new List<string>();
+                        mergedGroups.Add(finalDest, names);
+                        mergedOrder.Add(finalDest);
+                    }
+                    names.Add(r.name);
+                }
+            }
+
+            if (brokenSources.Count > 0)
+            {
+                EditorGUILayout.HelpBox(
+                    IT.F("偵測到 AAO Merge Skinned Mesh 會合併目標網格（{0}），但該元件所在物件缺少 SkinnedMeshRenderer，建置時可能導致凹陷失效。",
+                        string.Join(", ", brokenSources)),
+                    MessageType.Error);
+            }
+
+            for (int i = 0; i < mergedOrder.Count; i++)
+            {
+                Renderer finalDest = mergedOrder[i];
+                string joinedSources = string.Join(", ", mergedGroups[finalDest]);
+                bool destAlreadyTargeted = indent.autoDetectRenderers
+                    || (indent.targetRenderers != null && indent.targetRenderers.Contains(finalDest));
+                if (!destAlreadyTargeted)
+                {
+                    EditorGUILayout.HelpBox(
+                        IT.F("偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」。建置時會自動追蹤到合併後的網格；若合併後材質被改動或仍無凹陷，請將「{1}」加入目標網格或取消合併該網格。",
+                            joinedSources, finalDest.name),
+                        MessageType.Warning);
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox(
+                        IT.F("偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」（已在目標清單中），建置時會自動套用到合併後的網格。",
+                            joinedSources, finalDest.name),
+                        MessageType.Info);
+                }
+            }
+
+            if (aao.HasTraceAndOptimizeAutoMerge && !aao.HasAaoApiBridge && !indent.autoDetectRenderers)
+            {
+                EditorGUILayout.HelpBox(
+                    IT.T("偵測到舊版 Avatar Optimizer（AAO < 1.9.0）的 Trace and Optimize 已啟用自動合併網格；舊版 AAO 可能無法自動追蹤 Skin Press 的目標網格，建議更新至 AAO 1.9.0 以上，或在 AAO 中關閉自動合併網格。"),
+                    MessageType.Warning);
             }
         }
 
@@ -345,6 +485,7 @@ namespace liltoon_MCR.Indent
             indent.autoDetectRenderers = false;
             indent.targetRenderers.Add(candidate);
             EditorUtility.SetDirty(indent);
+            InvalidateAaoCache();
             MacaronIndentPreview.RefreshActivePreview();
             onChanged?.Invoke();
         }
@@ -474,6 +615,136 @@ namespace liltoon_MCR.Indent
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Soft-reflection reader for Avatar Optimizer (AAO) MergeSkinnedMesh and TraceAndOptimize components so
+    /// lilMCR.Indent.Editor stays decoupled from AAO assemblies and works across AAO versions.
+    /// </summary>
+    internal static class MacaronIndentAaoHelper
+    {
+        private const string MergeSkinnedMeshTypeName = "Anatawa12.AvatarOptimizer.MergeSkinnedMesh";
+        private const string TraceAndOptimizeTypeName = "Anatawa12.AvatarOptimizer.TraceAndOptimize";
+        private const string AaoBridgeTypeName = "liltoon_MCR.Indent.MacaronIndentAaoInformation, lilMCR.Indent.AAO";
+
+        internal sealed class Analysis
+        {
+            public readonly Dictionary<Renderer, Renderer> DirectMergeTarget = new Dictionary<Renderer, Renderer>();
+            public bool HasTraceAndOptimizeAutoMerge;
+            public bool HasAaoApiBridge;
+
+            public bool TryResolveMergeTarget(Renderer source, out Renderer finalDestination)
+            {
+                finalDestination = null;
+                if (source == null || !DirectMergeTarget.TryGetValue(source, out Renderer next)) return false;
+
+                var visited = new HashSet<Renderer> { source };
+                Renderer current = next;
+                for (int hop = 0; hop < 16 && current != null; hop++)
+                {
+                    if (!visited.Add(current)) break;
+                    if (!DirectMergeTarget.TryGetValue(current, out Renderer further)) break;
+                    current = further;
+                }
+                finalDestination = current;
+                return true;
+            }
+        }
+
+        public static Analysis Analyze(GameObject avatarRoot)
+        {
+            var analysis = new Analysis
+            {
+                HasAaoApiBridge = Type.GetType(AaoBridgeTypeName) != null,
+            };
+            if (avatarRoot == null) return analysis;
+
+            Component[] components = avatarRoot.GetComponentsInChildren<Component>(true);
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component c = components[i];
+                if (c == null) continue;
+                if (c is Behaviour beh && (!beh.enabled || !beh.gameObject.activeInHierarchy)) continue;
+
+                Type t = c.GetType();
+                string fullName = t.FullName;
+                if (fullName == MergeSkinnedMeshTypeName)
+                {
+                    Renderer dest = c.GetComponent<SkinnedMeshRenderer>();
+                    RecordSourcesFromMember(c, t, "SourceSkinnedMeshRenderers", "renderersSet", dest, analysis.DirectMergeTarget);
+                    RecordSourcesFromMember(c, t, "SourceStaticMeshRenderers", "staticRenderersSet", dest, analysis.DirectMergeTarget);
+                }
+                else if (fullName == TraceAndOptimizeTypeName)
+                {
+                    if (ReadBoolMember(c, t, "mergeSkinnedMesh", "MergeSkinnedMesh"))
+                        analysis.HasTraceAndOptimizeAutoMerge = true;
+                }
+            }
+            return analysis;
+        }
+
+        private static void RecordSourcesFromMember(
+            Component comp,
+            Type type,
+            string propName,
+            string fieldName,
+            Renderer dest,
+            Dictionary<Renderer, Renderer> map)
+        {
+            IEnumerable items = ReadEnumerable(comp, type, propName, fieldName);
+            if (items == null) return;
+            foreach (object obj in items)
+            {
+                var src = obj as Renderer;
+                if (src == null || src == dest) continue;
+                if (!map.TryGetValue(src, out Renderer existing) || (existing == null && dest != null))
+                    map[src] = dest;
+            }
+        }
+
+        private static IEnumerable ReadEnumerable(Component comp, Type type, string propName, string fieldName)
+        {
+            try
+            {
+                PropertyInfo prop = type.GetProperty(propName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (prop != null && prop.GetValue(comp) is IEnumerable enumerable) return enumerable;
+            }
+            catch { }
+
+            try
+            {
+                FieldInfo field = type.GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                object raw = field != null ? field.GetValue(comp) : null;
+                if (raw == null) return null;
+                if (raw is IEnumerable enumerable) return enumerable;
+                MethodInfo getAsSet = raw.GetType().GetMethod("GetAsSet", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                if (getAsSet != null && getAsSet.Invoke(raw, null) is IEnumerable setEnumerable) return setEnumerable;
+                FieldInfo innerSet = raw.GetType().GetField("set", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (innerSet != null && innerSet.GetValue(raw) is IEnumerable innerEnumerable) return innerEnumerable;
+            }
+            catch { }
+
+            return null;
+        }
+
+        private static bool ReadBoolMember(Component comp, Type type, string fieldName, string propName)
+        {
+            try
+            {
+                FieldInfo field = type.GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (field != null && field.GetValue(comp) is bool b) return b;
+            }
+            catch { }
+
+            try
+            {
+                PropertyInfo prop = type.GetProperty(propName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (prop != null && prop.GetValue(comp) is bool b) return b;
+            }
+            catch { }
+
+            return false;
         }
     }
 }
