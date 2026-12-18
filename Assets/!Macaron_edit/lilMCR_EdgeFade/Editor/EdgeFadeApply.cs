@@ -455,17 +455,14 @@ namespace lilMCR.EdgeFade
         [InitializeOnLoadMethod]
         static void Register()
         {
-#if UNITY_2022_2_OR_NEWER
-            Undo.undoRedoEvent -= OnUndo;
-            Undo.undoRedoEvent += OnUndo;
-#else
-            Undo.undoRedoPerformed -= Replay;
-            Undo.undoRedoPerformed += Replay;
-#endif
+            MacaronUndoHelper.Subscribe(Replay);
+            AssemblyReloadEvents.beforeAssemblyReload -= Unregister;
+            AssemblyReloadEvents.beforeAssemblyReload += Unregister;
         }
-#if UNITY_2022_2_OR_NEWER
-        static void OnUndo(in UndoRedoInfo info) => Replay();
-#endif
+        static void Unregister()
+        {
+            MacaronUndoHelper.Unsubscribe(Replay);
+        }
         static void Replay()
         {
             foreach (var h in Resources.FindObjectsOfTypeAll<EdgeFadeFileUndo>())

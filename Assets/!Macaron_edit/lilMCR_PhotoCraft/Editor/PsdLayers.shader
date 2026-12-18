@@ -133,8 +133,8 @@ Shader "Hidden/Chromaloom/PSD" {
     if(_ToneOnly>0)return float4(ApplyLayerGrade(b.rgb,_LayerTone,_Range,_Mid),b.a);
     if(any(q<0)||any(q>1))return b;
     float2 p=(uv-_MaskBox.xy)/_MaskBox.zw;
-    float mask=all(p>=0)&&all(p<=1)?tex2D(_Mask,p).r:_Outside;
-    float4 a=tex2D(_Layer,q);
+    float mask=all(p>=0)&&all(p<=1)?tex2Dlod(_Mask,float4(p,0,0)).r:_Outside;
+    float4 a=tex2Dlod(_Layer,float4(q,0,0));
     if(_Adjustment>0&&b.a<=0)return b;
     if(_Adjustment==3)a.rgb=ApplyLayerGrade(b.rgb,_LayerTone,_Range,_Mid);
     else a.rgb=ApplyLayerGrade(a.rgb,_LayerTone,_Range,_Mid);
@@ -178,7 +178,7 @@ Shader "Hidden/Chromaloom/PSD" {
     #ifndef UNITY_COLORSPACE_GAMMA
     b.rgb=toDisplay(b.rgb);a.rgb=toDisplay(a.rgb);
     #endif
-    if(_Adjustment==1)a.rgb=tex2D(_Ramp,float2(lum(b.rgb),.5)).rgb;
+    if(_Adjustment==1)a.rgb=tex2Dlod(_Ramp,float4(lum(b.rgb),.5,0,0)).rgb;
     if(_Adjustment==2)a.rgb=adjust(b.rgb);
     float3 color=perBlendFill?blendWithFill(b.rgb,a.rgb,mode,fill):blendRGB(b.rgb,a.rgb,mode);
     if(_Clip>0||_Adjustment>0){

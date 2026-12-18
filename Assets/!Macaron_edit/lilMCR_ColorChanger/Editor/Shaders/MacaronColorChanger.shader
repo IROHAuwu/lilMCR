@@ -298,7 +298,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 {
                     [unroll] for(int x = -1; x <= 1; x++)
                     {
-                        float4 s = tex2D(_MainTex, i.uv + float2(x, y) * t);
+                        float4 s = tex2Dlod(_MainTex, float4(i.uv + float2(x, y) * t, 0, 0));
                         if(s.a > 0.5)
                         {
                             if(n < 0.5) first = s;
@@ -334,7 +334,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 float3 lab = ReadLab(_MainTex, i.uv, _Tint.rgb, alpha);
                 float3 key = ReadKeyLab(_KeyTex, i.uv, _KeyTex_TexelSize.xy * 1.5, _KeyTint.rgb);
                 // Anchor texel: r = anchor entry as a row coordinate (negative: none), g = part column, b = piece column.
-                float4 an = _HasAnchors > 0.5 ? tex2D(_AnchorTex, i.uv) : float4(-1, 0, 0, 0);
+                float4 an = _HasAnchors > 0.5 ? tex2Dlod(_AnchorTex, float4(i.uv, 0, 0)) : float4(-1, 0, 0, 0);
                 float kept = _HasAnchors > 0.5 && an.a > 0.5 ? tex2Dlod(_KeptTex, float4(an.g, 0.5, 0, 0)).r : 0;
                 float3 o = lab;
                 if(_Count > 0.5 && kept < 0.5)
@@ -467,7 +467,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 {
                     if(g < n && (!ear || _GKind[g].y > 0.5))
                     {
-                        float t = GradientT(_GKind[g].x, a, b, tex2D(_AttrC, i.uv), _GKind[g].z);
+                        float t = GradientT(_GKind[g].x, a, b, tex2Dlod(_AttrC, float4(i.uv, 0, 0)), _GKind[g].z);
                         float s = smoothstep(_GRange[g].x, max(_GRange[g].y, _GRange[g].x + 0.001), t);
                         float3 ca = _GA[g].w > 0.5 ? col : Dye(lab, _GA[g].xyz);
                         float3 cb = _GB[g].w > 0.5 ? col : Dye(lab, _GB[g].xyz);
@@ -501,7 +501,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 float4 a = tex2D(_AttrA, i.uv);
                 float4 b = tex2D(_AttrB, i.uv);
                 bool outside = _UseAttr > 0.5 && b.a < 0.5;
-                if(_UseSrc > 0.5 && !outside) { float a2; lab = ReadLab(_SrcTex, i.uv, _SrcTint.rgb, a2); }
+                if(_UseSrc > 0.5 && !outside) { float4 srcColor = tex2Dlod(_SrcTex, float4(i.uv, 0, 0)); lab = LinToLab(max(ReadLinear(srcColor.rgb) * _SrcTint.rgb, 0)); }
                 if(outside && _Outside < 0.5) return OutLab(lab, alpha);
                 float w[PALETTE_SIZE];
                 float sum = PaletteWeights(lab, w);
@@ -575,7 +575,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 int count = (int)_Count;
                 [unroll] for(int k = 0; k < PALETTE_SIZE; k++) if(k < count) m += w[k] * _Entries[k].w;
                 m /= sum;
-                if(_HasAnchors > 0.5 && tex2D(_AnchorTex, i.uv).a < 0.5) m = 0;
+                if(_HasAnchors > 0.5 && tex2Dlod(_AnchorTex, float4(i.uv, 0, 0)).a < 0.5) m = 0;
                 return float4(m, m, m, 1);
             }
             ENDCG
@@ -641,7 +641,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 float4 src = tex2D(_LayerTex, i.uv * _LayerST.xy + _LayerST.zw);
                 src.rgb = ReadLinear(src.rgb) * _LayerColor.rgb;
                 float a = src.a * _LayerColor.a;
-                if(_HasMask > 0.5) a *= tex2D(_LayerMask, i.uv).r;
+                if(_HasMask > 0.5) a *= tex2Dlod(_LayerMask, float4(i.uv, 0, 0)).r;
                 float3 o;
                 if(_BlendMode < 0.5)      o = lerp(dst, src.rgb, a);
                 else if(_BlendMode < 1.5) o = dst + src.rgb * a;

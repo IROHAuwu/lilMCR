@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace lilMCR.BodyStudio
 {
@@ -16,11 +17,21 @@ namespace lilMCR.BodyStudio
         private const string ComputeShaderName = "BodyStudioPreview";
         private const int HashTableSize = 131072; // 2^17
         private const uint HashMask = HashTableSize - 1u;
+        private const int HashNodeStride = 8; // uint triIndex + uint nextNode
+        private const int HashCounterLength = 2; // [0] = raw attempted node count, [1] = overflow flag
+        private const int MinHashNodes = 4096;
+        private const int HashNodeAlign = 4096;
+        private const int MaxCellsPerTri = 27; // K1 clamps triangle cell span to at most 3x3x3.
+        private const int MinCellsPerTriMultiplier = 12;
+        private const double HashNodeSafetyFactor = 1.5;
+        private const int MaxSampleTriangles = 1024;
+        private const int AbsoluteMaxHashNodes = 16 * 1024 * 1024; // 128 MB at 8 bytes/node
+        private const double OverflowCheckIntervalSeconds = 0.5;
         private const int SmoothIterations = 4;
 
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
         private static readonly uint[] EmptyHashHeads = CreateEmptyHashHeads();
-        private static readonly uint[] ZeroCounter = { 0u };
+        private static readonly uint[] ZeroCounter = { 0u, 0u };
         private static ComputeShader s_cachedShader;
 
         static BodyStudioPreviewGPU()
@@ -108,9 +119,18 @@ namespace lilMCR.BodyStudio
         private ComputeBuffer _outVerts;
         private ComputeBuffer _outNormals;
 
-        // Readback scratch arrays
+        // Readback scratch arrays and async hash-overflow diagnostics
         private Vector4[] _readVertsScratch = Array.Empty<Vector4>();
         private Vector4[] _readNormalsScratch = Array.Empty<Vector4>();
+        private readonly uint[] _hashCounterReadback = new uint[HashCounterLength];
+        private readonly Dictionary<int, int> _overflowMinHashNodesByTris = new Dictionary<int, int>();
+        private readonly HashSet<long> _warnedOverflowKeys = new HashSet<long>();
+        private AsyncGPUReadbackRequest _pendingReadback;
+        private bool _readbackPending;
+        private int _lastCheckedBodyTris = -1;
+        private int _lastCheckedCapacity = -1;
+        private int _lastCheckedCellBucket = -1;
+        private double _nextOverflowCheckTime;
 
         // Rest-pose cache keyed by (clothMeshId, bodySignature) to avoid recomputing d_orig/graph every slider drag.
         private readonly Dictionary<long, RestMeshCacheEntry> _restCache = new Dictionary<long, RestMeshCacheEntry>();
@@ -137,6 +157,7 @@ namespace lilMCR.BodyStudio
         public void ClearRestCache()
         {
             _restCache.Clear();
+            _overflowMinHashNodesByTris.Clear();
         }
 
         /// <summary>
@@ -631,7 +652,7 @@ namespace lilMCR.BodyStudio
             float diag = Vector3.Distance(bMin, bMax);
             float dCap = settings != null ? settings.dCap : 0.025f;
             float cellSize = Mathf.Clamp(Mathf.Max(diag / 56f, dCap * 1.15f), 0.022f, 0.040f);
-            int maxHashNodes = Math.Max(4096, totalBodyTris * 12);
+            int maxHashNodes = ComputeMaxHashNodes(bodyInputs, totalBodyTris, cellSize, out int hashNodeCap);
 
             EnsureBuffer(ref _bodyRestVerts, totalBodyVerts, 16);
             EnsureBuffer(ref _bodyRestNormals, totalBodyVerts, 16);
@@ -641,8 +662,9 @@ namespace lilMCR.BodyStudio
             EnsureBuffer(ref _bodyPostSkinMats, bodyPostMats.Length, 64);
             EnsureBuffer(ref _bodyTriWorld, totalBodyTris, 112); // 7 * float4
             EnsureBuffer(ref _cellHead, HashTableSize, 4);
-            EnsureBuffer(ref _hashNodes, maxHashNodes, 8);
-            EnsureBuffer(ref _hashCounter, 1, 4);
+            EnsureBuffer(ref _hashNodes, maxHashNodes, HashNodeStride);
+            EnsureBuffer(ref _hashCounter, HashCounterLength, 4);
+            int effectiveMaxHashNodes = Math.Min(_hashNodes.count, hashNodeCap);
 
             _bodyRestVerts.SetData(bodyVerts4);
             _bodyRestNormals.SetData(bodyNorms4);
@@ -729,7 +751,7 @@ namespace lilMCR.BodyStudio
             shader.SetInt("_BodyTriCount", totalBodyTris);
             shader.SetInt("_ClothVertCount", clothVc);
             shader.SetInt("_HashMask", (int)HashMask);
-            shader.SetInt("_MaxHashNodes", maxHashNodes);
+            shader.SetInt("_MaxHashNodes", effectiveMaxHashNodes);
             shader.SetFloat("_CellSize", cellSize);
             shader.SetFloat("_EpsilonMin", epsMin);
             shader.SetFloat("_DCap", dCap);
@@ -808,6 +830,11 @@ namespace lilMCR.BodyStudio
             }
             _outVerts.GetData(_readVertsScratch, 0, 0, clothVc);
             _outNormals.GetData(_readNormalsScratch, 0, 0, clothVc);
+
+            // Check K1 hash pool usage asynchronously (or once per config change without async readback)
+            // so drag frames never pay an extra GPU sync stall.
+            int cellSizeBucket = Mathf.RoundToInt(cellSize * 1000f);
+            MaybeScheduleHashOverflowCheck(totalBodyTris, effectiveMaxHashNodes, cellSizeBucket, hashNodeCap);
 
             var outPos = new Vector3[clothVc];
             var outNrm = new Vector3[clothVc];
@@ -1528,12 +1555,240 @@ namespace lilMCR.BodyStudio
             return sq > 1e-16f ? tn * (1f / Mathf.Sqrt(sq)) : n;
         }
 
+        private static int ComputeMaxHashNodesCap()
+        {
+            long cap = AbsoluteMaxHashNodes;
+            int vramMB = SystemInfo.graphicsMemorySize;
+            if (vramMB > 0)
+            {
+                // Cap hash pool at ~3.125% of VRAM (e.g., 64 MB on 2 GB GPUs, 128 MB ceiling on 4 GB+ GPUs).
+                long vramNodes = ((long)vramMB * 1024L * 1024L / 32L) / HashNodeStride;
+                cap = Math.Min(cap, Math.Max(MinHashNodes, vramNodes));
+            }
+#if UNITY_2021_2_OR_NEWER
+            long maxGfxBytes = SystemInfo.maxGraphicsBufferSize;
+            if (maxGfxBytes > 0)
+            {
+                cap = Math.Min(cap, maxGfxBytes / HashNodeStride);
+            }
+#endif
+            cap = (cap / HashNodeAlign) * HashNodeAlign;
+            return (int)Math.Max(MinHashNodes, Math.Min(cap, int.MaxValue));
+        }
+
+        private int ComputeMaxHashNodes(
+            List<BodyRefMeshData> bodyInputs,
+            int totalBodyTris,
+            float cellSize,
+            out int cap)
+        {
+            cap = ComputeMaxHashNodesCap();
+            double avgCells = EstimateAverageCellsPerTriangle(bodyInputs, totalBodyTris, cellSize);
+            long expectedMultiplier = (long)Math.Ceiling(avgCells * HashNodeSafetyFactor);
+            long multiplier = Math.Max(MinCellsPerTriMultiplier, Math.Min(MaxCellsPerTri, expectedMultiplier));
+            long desired = Math.Max(MinHashNodes, (long)totalBodyTris * multiplier);
+
+            if (_overflowMinHashNodesByTris.TryGetValue(totalBodyTris, out int learnedMin) && learnedMin > desired)
+                desired = learnedMin;
+
+            long aligned = AlignUp(desired, HashNodeAlign);
+            return (int)Math.Min(aligned, cap);
+        }
+
+        private static double EstimateAverageCellsPerTriangle(
+            List<BodyRefMeshData> bodyInputs,
+            int totalBodyTris,
+            float cellSize)
+        {
+            if (totalBodyTris <= 0 || float.IsNaN(cellSize) || float.IsInfinity(cellSize) || cellSize <= 1e-5f)
+                return MinCellsPerTriMultiplier;
+
+            int stride = Math.Max(1, totalBodyTris / MaxSampleTriangles);
+            double invCell = 1.0 / cellSize;
+            double sumCells = 0.0;
+            int sampledTris = 0;
+            int triCursor = 0;
+            int nextSampleTri = 0;
+
+            for (int i = 0; i < bodyInputs.Count; i++)
+            {
+                BodyRefMeshData b = bodyInputs[i];
+                if (b.Indices == null || b.RestPos == null || b.BoneIndices == null || b.PostSkinMats == null || b.PostSkinMats.Length == 0)
+                    continue;
+
+                int localTriCount = b.Indices.Length / 3;
+                int localStart = nextSampleTri - triCursor;
+                if (localStart < localTriCount)
+                {
+                    int maxMat = b.PostSkinMats.Length - 1;
+                    int vertCount = Math.Min(b.RestPos.Length, b.BoneIndices.Length);
+                    for (int t = Math.Max(0, localStart); t < localTriCount; t += stride)
+                    {
+                        int i0 = b.Indices[t * 3];
+                        int i1 = b.Indices[t * 3 + 1];
+                        int i2 = b.Indices[t * 3 + 2];
+                        if ((uint)i0 >= (uint)vertCount || (uint)i1 >= (uint)vertCount || (uint)i2 >= (uint)vertCount)
+                            continue;
+
+                        Vector3 p0 = b.PostSkinMats[Mathf.Clamp((int)b.BoneIndices[i0].x, 0, maxMat)].MultiplyPoint3x4(b.RestPos[i0]);
+                        Vector3 p1 = b.PostSkinMats[Mathf.Clamp((int)b.BoneIndices[i1].x, 0, maxMat)].MultiplyPoint3x4(b.RestPos[i1]);
+                        Vector3 p2 = b.PostSkinMats[Mathf.Clamp((int)b.BoneIndices[i2].x, 0, maxMat)].MultiplyPoint3x4(b.RestPos[i2]);
+                        if (!IsFiniteVector(p0) || !IsFiniteVector(p1) || !IsFiniteVector(p2))
+                            continue;
+
+                        int sx = EstimateAxisCellCount(p0.x, p1.x, p2.x, invCell);
+                        int sy = EstimateAxisCellCount(p0.y, p1.y, p2.y, invCell);
+                        int sz = EstimateAxisCellCount(p0.z, p1.z, p2.z, invCell);
+                        sumCells += sx * sy * sz;
+                        sampledTris++;
+                        nextSampleTri = triCursor + t + stride;
+                    }
+                }
+                triCursor += localTriCount;
+            }
+
+            return sampledTris > 0 ? sumCells / sampledTris : MinCellsPerTriMultiplier;
+        }
+
+        private static int EstimateAxisCellCount(float a, float b, float c, double invCell)
+        {
+            double minV = Math.Min(a, Math.Min(b, c));
+            double maxV = Math.Max(a, Math.Max(b, c));
+            double fMin = Math.Floor(minV * invCell);
+            double fMax = Math.Floor(maxV * invCell);
+            double span = fMax - fMin;
+            if (span > 2.0)
+            {
+                // Matches K1_SkinAndHash 3x3x3 cell-span clamp around the triangle centroid.
+                double center = Math.Floor(((double)a + b + c) * (invCell / 3.0));
+                double lo = Math.Max(fMin, center - 1.0);
+                double hi = Math.Min(fMax, center + 1.0);
+                span = Math.Max(0.0, Math.Min(2.0, hi - lo));
+            }
+            return (int)span + 1;
+        }
+
+        private static bool IsFiniteVector(Vector3 v)
+        {
+            return !float.IsNaN(v.x) && !float.IsInfinity(v.x)
+                && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
+                && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+        }
+
+        private static long AlignUp(long value, int alignment)
+        {
+            long rem = value % alignment;
+            return rem == 0 ? value : value + (alignment - rem);
+        }
+
+        private void MaybeScheduleHashOverflowCheck(int bodyTris, int capacity, int cellSizeBucket, int vramCap)
+        {
+            if (_disposed || _hashCounter == null || !_hashCounter.IsValid())
+                return;
+
+            double now = EditorApplication.timeSinceStartup;
+            bool configChanged = bodyTris != _lastCheckedBodyTris
+                || capacity != _lastCheckedCapacity
+                || cellSizeBucket != _lastCheckedCellBucket;
+            if (!configChanged && now < _nextOverflowCheckTime)
+                return;
+
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                if (_readbackPending)
+                    return;
+
+                _readbackPending = true;
+                _lastCheckedBodyTris = bodyTris;
+                _lastCheckedCapacity = capacity;
+                _lastCheckedCellBucket = cellSizeBucket;
+                _nextOverflowCheckTime = now + OverflowCheckIntervalSeconds;
+
+                int capturedBodyTris = bodyTris;
+                int capturedCapacity = capacity;
+                int capturedCap = vramCap;
+                _pendingReadback = AsyncGPUReadback.Request(_hashCounter, request =>
+                {
+                    _readbackPending = false;
+                    if (_disposed || request.hasError)
+                        return;
+                    var data = request.GetData<uint>();
+                    if (data.Length < HashCounterLength)
+                        return;
+                    ProcessHashCounterReadback(data[0], data[1], capturedBodyTris, capturedCapacity, capturedCap);
+                });
+            }
+            else if (configChanged)
+            {
+                // Fallback for environments without AsyncGPUReadback: check once per config change only.
+                _lastCheckedBodyTris = bodyTris;
+                _lastCheckedCapacity = capacity;
+                _lastCheckedCellBucket = cellSizeBucket;
+                _nextOverflowCheckTime = now + OverflowCheckIntervalSeconds;
+
+                _hashCounter.GetData(_hashCounterReadback);
+                ProcessHashCounterReadback(_hashCounterReadback[0], _hashCounterReadback[1], bodyTris, capacity, vramCap);
+            }
+        }
+
+        private void ProcessHashCounterReadback(uint attemptedRaw, uint overflowFlag, int bodyTris, int capacity, int vramCap)
+        {
+            bool overflowed = overflowFlag != 0u || attemptedRaw > (uint)capacity;
+            if (!overflowed)
+                return;
+
+            bool cappedAtVram = capacity >= vramCap;
+            bool wrapped = overflowFlag != 0u && attemptedRaw <= (uint)capacity;
+            long attempted = !wrapped ? (long)attemptedRaw : (long)capacity + 1L;
+            string attemptedLabel = wrapped ? $"{capacity:N0}+" : $"{attemptedRaw:N0}";
+            long warnKey = ((long)(uint)bodyTris << 32)
+                | (((long)(uint)capacity & 0x7FFFFFFFL) << 1)
+                | (cappedAtVram ? 1L : 0L);
+
+            int nextCapacity = capacity;
+            if (!cappedAtVram)
+            {
+                long target = (long)Math.Ceiling(attempted * 1.25);
+                if (target <= capacity)
+                    target = Math.Max((long)capacity + HashNodeAlign, (long)Math.Ceiling(capacity * 1.25));
+                nextCapacity = (int)Math.Min(AlignUp(target, HashNodeAlign), vramCap);
+
+                if (_overflowMinHashNodesByTris.Count > 32)
+                    _overflowMinHashNodesByTris.Clear();
+                if (!_overflowMinHashNodesByTris.TryGetValue(bodyTris, out int existing) || nextCapacity > existing)
+                    _overflowMinHashNodesByTris[bodyTris] = nextCapacity;
+            }
+
+            if (_warnedOverflowKeys.Count > 64)
+                _warnedOverflowKeys.Clear();
+            if (!_warnedOverflowKeys.Add(warnKey))
+                return;
+
+            if (cappedAtVram)
+            {
+                Debug.LogWarning(
+                    $"[lilMCR BodyStudio] Spatial hash node pool overflowed ({attemptedLabel} / {capacity:N0} nodes for {bodyTris:N0} body triangles) " +
+                    $"and reached the VRAM cap ({vramCap:N0} nodes, {(long)vramCap * HashNodeStride / (1024 * 1024)} MB). " +
+                    "Clipping preview may miss some triangles on extreme meshes.");
+            }
+            else
+            {
+                Debug.LogWarning(
+                    $"[lilMCR BodyStudio] Spatial hash node pool overflowed ({attemptedLabel} / {capacity:N0} nodes for {bodyTris:N0} body triangles). " +
+                    $"Expanding pool to {nextCapacity:N0} nodes on the next preview update.");
+            }
+        }
+
         private static void EnsureBuffer(ref ComputeBuffer buf, int count, int stride)
         {
             int targetCount = Math.Max(1, count);
             if (buf != null && buf.IsValid() && buf.count >= targetCount && buf.stride == stride)
                 return;
-            buf?.Release();
+            if (buf != null)
+            {
+                buf.Release();
+                buf = null;
+            }
             buf = new ComputeBuffer(targetCount, stride, ComputeBufferType.Structured);
         }
 
@@ -1542,6 +1797,20 @@ namespace lilMCR.BodyStudio
             if (_disposed) return;
             _disposed = true;
             ActiveInstances.Remove(this);
+
+            if (_readbackPending)
+            {
+                try
+                {
+                    if (!_pendingReadback.done)
+                        _pendingReadback.WaitForCompletion();
+                }
+                catch
+                {
+                    // Ignore backend teardown errors during domain reload or editor quit.
+                }
+                _readbackPending = false;
+            }
 
             ReleaseBuffer(ref _bodyRestVerts);
             ReleaseBuffer(ref _bodyRestNormals);
@@ -1576,6 +1845,14 @@ namespace lilMCR.BodyStudio
             ReleaseBuffer(ref _outNormals);
 
             _restCache.Clear();
+            _overflowMinHashNodesByTris.Clear();
+            _warnedOverflowKeys.Clear();
+            _readVertsScratch = Array.Empty<Vector4>();
+            _readNormalsScratch = Array.Empty<Vector4>();
+            _lastCheckedBodyTris = -1;
+            _lastCheckedCapacity = -1;
+            _lastCheckedCellBucket = -1;
+            _nextOverflowCheckTime = 0.0;
         }
 
         private static void ReleaseBuffer(ref ComputeBuffer buf)

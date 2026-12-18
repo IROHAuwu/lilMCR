@@ -65,13 +65,18 @@ namespace liltoon_MCR.Indent
         }
 
 
-        internal static bool GetMaterialSlotEnabled(GameObject avatar, Renderer renderer, int slot, Material material)
+        private static bool GetMaterialSlotEnabled(MacaronIndent[] components, Renderer renderer, int slot, Material material)
         {
             material = MacaronIndentPreview.SourceMaterial(renderer, slot, material);
-            foreach(var c in AvatarComponents(avatar))
-                if((c.enabled && c.gameObject.activeInHierarchy) && c.TryGetMaterialSlot(renderer, slot, material, out bool enabled))
+            foreach (var c in components)
+                if ((c.enabled && c.gameObject.activeInHierarchy) && c.TryGetMaterialSlot(renderer, slot, material, out bool enabled))
                     return enabled;
             return MacaronIndentMaterialSync.IsOn(material);
+        }
+
+        internal static bool GetMaterialSlotEnabled(GameObject avatar, Renderer renderer, int slot, Material material)
+        {
+            return GetMaterialSlotEnabled(AvatarComponents(avatar), renderer, slot, material);
         }
 
         private static Transform CreateUndoChild(Transform parent, string name, string action)
@@ -288,6 +293,7 @@ namespace liltoon_MCR.Indent
             int removeIdx = -1;
             int validCount = 0;
             int enabledSlotCount = 0;
+            MacaronIndent[] avatarComponents = AvatarComponents(avatar);
             for (int i = 0; i < indent.targetRenderers.Count; i++)
             {
                 Renderer r = indent.targetRenderers[i];
@@ -327,7 +333,7 @@ namespace liltoon_MCR.Indent
                             var current = slots[slot];
                             var source = MacaronIndentPreview.SourceMaterial(r, slot, current);
                             if (!MacaronCore.IsMacaronMaterial(source) || !source.HasProperty("_MCR_IndentEnable")) continue;
-                            bool on = GetMaterialSlotEnabled(avatar, r, slot, current);
+                            bool on = GetMaterialSlotEnabled(avatarComponents, r, slot, current);
                             bool next = EditorGUILayout.ToggleLeft($"{source.name} [{slot + 1}]", on);
                             if (next) enabledSlotCount++;
                             if (next != on)
@@ -388,6 +394,7 @@ namespace liltoon_MCR.Indent
             }
             else
             {
+                MacaronIndent[] avatarComponents = AvatarComponents(avatar);
                 List<Renderer> all = MacaronCore.AvatarRenderers(avatar);
                 for (int i = 0; i < all.Count; i++)
                 {
@@ -400,7 +407,7 @@ namespace liltoon_MCR.Indent
                         Material current = slots[slot];
                         Material source = MacaronIndentPreview.SourceMaterial(r, slot, current);
                         if (MacaronCore.IsMacaronMaterial(source) && source.HasProperty("_MCR_IndentEnable")
-                            && GetMaterialSlotEnabled(avatar, r, slot, current) && checkedSet.Add(r))
+                            && GetMaterialSlotEnabled(avatarComponents, r, slot, current) && checkedSet.Add(r))
                         {
                             checkedTargets.Add(r);
                             break;

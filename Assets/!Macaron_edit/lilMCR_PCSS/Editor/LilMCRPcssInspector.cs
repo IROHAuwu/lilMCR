@@ -24,6 +24,16 @@ namespace lilToon
         private static bool openMask = true;
         private const string MaskGeneratorMenu = "Macaron/Mask Generator マスク生成";   // optional lilMCR_MaskGenerator add-on
 
+        private static FieldInfo[] shaderManagerFields;
+        private static string cachedPcfLabel;
+        private static string[] cachedModeLabels;
+        private static string cachedMaskTitle;
+        private static string cachedMaskTip;
+        private static GUIContent cachedMaskContent;
+        private static string cachedCasterMaskTitle;
+        private static string cachedCasterMaskTip;
+        private static GUIContent cachedCasterMaskContent;
+        private static readonly Dictionary<string, string> FullPropNames = new Dictionary<string, string>();
         private readonly Dictionary<string, MaterialProperty> pcss = new Dictionary<string, MaterialProperty>();
 
         protected override void LoadCustomProperties(MaterialProperty[] properties, Material material)
@@ -54,7 +64,9 @@ namespace lilToon
         /// <summary>Points every lilToon shader slot that holds a Macaron shader to its PCSS variant.</summary>
         public static void RemapToPcss()
         {
-            foreach(FieldInfo f in typeof(lilShaderManager).GetFields(BindingFlags.Public | BindingFlags.Static))
+            if(shaderManagerFields == null)
+                shaderManagerFields = typeof(lilShaderManager).GetFields(BindingFlags.Public | BindingFlags.Static);
+            foreach(FieldInfo f in shaderManagerFields)
             {
                 if(f.FieldType != typeof(Shader)) continue;
                 Shader s = f.GetValue(null) as Shader;
@@ -77,8 +89,14 @@ namespace lilToon
 
         private MaterialProperty P(string name)
         {
+            string fullName;
+            if(!FullPropNames.TryGetValue(name, out fullName))
+            {
+                fullName = Prefix + name;
+                FullPropNames[name] = fullName;
+            }
             MaterialProperty p;
-            return pcss.TryGetValue(Prefix + name, out p) ? p : null;
+            return pcss.TryGetValue(fullName, out p) ? p : null;
         }
 
         private void Row(string name)
@@ -107,7 +125,13 @@ namespace lilToon
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.PrefixLabel(PcssText.S("影子類型"));
                 EditorGUI.BeginChangeCheck();
-                int next = GUILayout.Toolbar(p.hasMixedValue ? -1 : current, new[] { "PCSS", PcssText.S("PCF（輕量）") });
+                string pcfLabel = PcssText.S("PCF（輕量）");
+                if(cachedModeLabels == null || cachedPcfLabel != pcfLabel)
+                {
+                    cachedPcfLabel = pcfLabel;
+                    cachedModeLabels = new[] { "PCSS", pcfLabel };
+                }
+                int next = GUILayout.Toolbar(p.hasMixedValue ? -1 : current, cachedModeLabels);
                 if(EditorGUI.EndChangeCheck() && next >= 0) p.floatValue = next;
                 EditorGUILayout.EndHorizontal();
                 EditorGUILayout.LabelField(PcssText.S("PCSS：離遮擋物越遠越柔和。PCF：整體同一個柔和度，較省效能。兩種共用同一張陰影貼圖和下面的拉桿。"), EditorStyles.wordWrappedMiniLabel);
@@ -133,7 +157,15 @@ namespace lilToon
             MaterialProperty amount = P("MaskAmount");
             if(mask != null)
             {
-                m_MaterialEditor.TexturePropertySingleLine(new GUIContent(PcssText.S("PCSS 遮罩"), PcssText.S("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（R 通道，主貼圖 UV）。")), mask, amount);
+                string maskTitle = PcssText.S("PCSS 遮罩");
+                string maskTip = PcssText.S("白色 = 有 PCSS 影子／黑色 = 沒有 PCSS 影子（R 通道，主貼圖 UV）。");
+                if(cachedMaskContent == null || cachedMaskTitle != maskTitle || cachedMaskTip != maskTip)
+                {
+                    cachedMaskTitle = maskTitle;
+                    cachedMaskTip = maskTip;
+                    cachedMaskContent = new GUIContent(maskTitle, maskTip);
+                }
+                m_MaterialEditor.TexturePropertySingleLine(cachedMaskContent, mask, amount);
                 EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 影子；lilMCR 的全域遮罩仍會一起套用。可用遮罩生成器的「PCSS 遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
             }
             MaterialProperty casterMask = P("CasterMask");
@@ -141,7 +173,15 @@ namespace lilToon
             if(casterMask != null)
             {
                 GUILayout.Space(4f);
-                m_MaterialEditor.TexturePropertySingleLine(new GUIContent(PcssText.S("PCSS 不產生陰影遮罩"), PcssText.S("白色 = 產生 PCSS 影子／黑色 = 不產生 PCSS 影子（R 通道，主貼圖 UV）。")), casterMask, casterAmount);
+                string casterTitle = PcssText.S("PCSS 不產生陰影遮罩");
+                string casterTip = PcssText.S("白色 = 產生 PCSS 影子／黑色 = 不產生 PCSS 影子（R 通道，主貼圖 UV）。");
+                if(cachedCasterMaskContent == null || cachedCasterMaskTitle != casterTitle || cachedCasterMaskTip != casterTip)
+                {
+                    cachedCasterMaskTitle = casterTitle;
+                    cachedCasterMaskTip = casterTip;
+                    cachedCasterMaskContent = new GUIContent(casterTitle, casterTip);
+                }
+                m_MaterialEditor.TexturePropertySingleLine(cachedCasterMaskContent, casterMask, casterAmount);
                 EditorGUILayout.LabelField(PcssText.S("只影響 PCSS 專用光源的落影，不影響 AO、接觸影與其他光源。可用遮罩生成器的「PCSS 不產生陰影遮罩」生成並自動套用。"), EditorStyles.wordWrappedMiniLabel);
             }
             if(mask != null || casterMask != null)

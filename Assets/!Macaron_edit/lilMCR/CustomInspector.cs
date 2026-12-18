@@ -842,10 +842,24 @@ namespace lilToon
             });
         }
 
+        // HideAndDontSave objects survive a domain reload as orphans; destroy the snapshot before the old domain unloads.
+        [InitializeOnLoadMethod]
+        private static void RegisterCopiedSettingsCleanup()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseCopiedSettings;
+            AssemblyReloadEvents.beforeAssemblyReload += ReleaseCopiedSettings;
+        }
+
+        private static void ReleaseCopiedSettings()
+        {
+            if(copiedSettings != null) UnityEngine.Object.DestroyImmediate(copiedSettings);
+            copiedSettings = null;
+        }
+
         private void CopySettings()
         {
             if(activeMaterial == null) return;
-            if(copiedSettings != null) UnityEngine.Object.DestroyImmediate(copiedSettings);
+            ReleaseCopiedSettings();
             copiedSettings = new Material(activeMaterial) { hideFlags = HideFlags.HideAndDontSave };
         }
 

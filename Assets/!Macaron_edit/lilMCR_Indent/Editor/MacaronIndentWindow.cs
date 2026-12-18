@@ -38,18 +38,8 @@ namespace liltoon_MCR.Indent
             titleContent = new GUIContent("lilMCR · " + IT.T("皮膚凹陷設定"));
             TryResolveFromSelection();
             if (avatar != null) MacaronIndentPreview.SetAvatar(avatar);
-            UndoHook(true);
+            MacaronUndoHelper.Subscribe(OnUndoRedo);
         }
-
-        // Undo / Redo changes the component and materials this window shows: redraw, also when the mouse is elsewhere.
-        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
-        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
-#if UNITY_2022_2_OR_NEWER
-        void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
-        void UndoEvent(in UndoRedoInfo info) { OnUndoRedo(); }
-#else
-        void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndoRedo; if (on) Undo.undoRedoPerformed += OnUndoRedo; }
-#endif
 
         private void OnUndoRedo()
         {
@@ -59,7 +49,7 @@ namespace liltoon_MCR.Indent
 
         private void OnDisable()
         {
-            UndoHook(false);
+            MacaronUndoHelper.Unsubscribe(OnUndoRedo);
             if (MacaronIndentPreview.FindSceneTestHand() == null)
             {
                 MacaronIndentPreview.StopPreview();
@@ -119,14 +109,15 @@ namespace liltoon_MCR.Indent
 
             scroll = EditorGUILayout.BeginScrollView(scroll);
 
-            DrawStepAvatar();
-            DrawStepSettings();
+            MacaronIndent indent = DrawStepAvatar();
+            DrawStepSettings(indent);
 
             EditorGUILayout.EndScrollView();
         }
 
-        private void DrawStepAvatar()
+        private MacaronIndent DrawStepAvatar()
         {
+            MacaronIndent indent = null;
             MacaronGUI.Step(1, ML.T("選擇角色"));
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -140,7 +131,7 @@ namespace liltoon_MCR.Indent
                 }
                 else
                 {
-                    MacaronIndent indent = avatar.GetComponentInChildren<MacaronIndent>(true);
+                    indent = avatar.GetComponentInChildren<MacaronIndent>(true);
                     if (indent == null)
                     {
                         if (GUILayout.Button(IT.T("加入 Skin Press"), GUILayout.Height(24f)))
@@ -153,6 +144,7 @@ namespace liltoon_MCR.Indent
                         if (GUILayout.Button(IT.T("從角色移除 Skin Press"), GUILayout.Height(22f)))
                         {
                             statusMessage = RemoveIndentFromAvatar(avatar, indent);
+                            indent = avatar.GetComponentInChildren<MacaronIndent>(true);
                         }
                     }
                 }
@@ -167,9 +159,10 @@ namespace liltoon_MCR.Indent
 #endif
             }
             GUILayout.Space(6f);
+            return indent;
         }
 
-        private void DrawStepSettings()
+        private void DrawStepSettings(MacaronIndent indent)
         {
             MacaronGUI.Step(2, IT.T("接觸接收設定"));
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -178,17 +171,13 @@ namespace liltoon_MCR.Indent
                 {
                     EditorGUILayout.HelpBox(IT.T("請在場景中選取角色。"), MessageType.None);
                 }
+                else if (indent == null)
+                {
+                    EditorGUILayout.HelpBox(IT.T("請先點擊上方「加入 Skin Press」。"), MessageType.None);
+                }
                 else
                 {
-                    MacaronIndent indent = avatar.GetComponentInChildren<MacaronIndent>(true);
-                    if (indent == null)
-                    {
-                        EditorGUILayout.HelpBox(IT.T("請先點擊上方「加入 Skin Press」。"), MessageType.None);
-                    }
-                    else
-                    {
-                        MacaronIndentInspector.DrawUnifiedSkinPressBody(avatar, indent, null, false);
-                    }
+                    MacaronIndentInspector.DrawUnifiedSkinPressBody(avatar, indent, null, false);
                 }
             }
         }

@@ -3,13 +3,14 @@ Shader "Hidden/Chromaloom/Composite" {
  SubShader { Cull Off ZWrite Off ZTest Always
  Pass {
  CGPROGRAM
+ #pragma target 3.0
  #pragma vertex vert_img
  #pragma fragment frag
  #include "UnityCG.cginc"
  sampler2D _MainTex,_Mask,_Overlay,_ShapeMask;
  float _ShapeEnabled;
  float4 _ShapeRect;
- float ShapeGate(float2 p){return all(p>=0)&&all(p<1)?step(.5,tex2D(_ShapeMask,p).r):0;}
+ float ShapeGate(float2 p){return all(p>=0)&&all(p<1)?step(.5,tex2Dlod(_ShapeMask,float4(p,0,0)).r):0;}
  float4 _Tone,_Tint,_Bounds,_OriginalTone;
  float4 _Region,_Range,_OriginalRange,_PixelRect,_LayerOffset;
  float _Mid,_OriginalMid,_OriginalOpacity,_StrokeFlow,_StrokeOpacity; int _StrokeBlend;
@@ -21,7 +22,7 @@ Shader "Hidden/Chromaloom/Composite" {
    float2 uv=i.uv;
    float4 c=tex2D(_MainTex,uv);
       if(_Mode==4){
-     float4 b=tex2D(_Overlay,uv);
+     float4 b=tex2Dlod(_Overlay,float4(uv,0,0));
      b.rgb=ApplyLayerGrade(ApplyLayerGrade(b.rgb,_OriginalTone,_OriginalRange,_OriginalMid),_Tone,_Range,_Mid);
      b.a*=_OriginalOpacity;
      return lerp(c,b,saturate(_Amount));
@@ -49,7 +50,7 @@ Shader "Hidden/Chromaloom/Composite" {
        float cov=c.r+f*_StrokeFlow*(1-c.r);
        return float4(cov,cov,cov,1);
      }
-     float a=tex2D(_Overlay,uv).r*_StrokeOpacity;
+     float a=tex2Dlod(_Overlay,float4(uv,0,0)).r*_StrokeOpacity;
      if(a<=0)return c;
      if(_Mode>8.5)return float4(c.rgb,c.a*(1-a));
      float alpha=a+c.a*(1-a);
@@ -62,12 +63,12 @@ Shader "Hidden/Chromaloom/Composite" {
      float2 p=(uv-_PixelRect.xy)/_PixelRect.zw;
      if(any(p<0)||any(p>=1))return c;
      if(_Mode>=6)return float4(0,0,0,0);
-     return tex2D(_Overlay,p);
+     return tex2Dlod(_Overlay,float4(p,0,0));
    }
    float2 layerUV=_Mode>0.5?uv-_LayerOffset.xy:uv;
    if(_Mode>0.5&&(any(layerUV<0)||any(layerUV>=1)))return c;
    float2 q=(layerUV-_Bounds.xy)/_Bounds.zw;
-   float w=_Amount*tex2D(_Mask,q).r*(all(q>=0)&&all(q<=1));
+   float w=_Amount*tex2Dlod(_Mask,float4(q,0,0)).r*(all(q>=0)&&all(q<=1));
    w*=all(layerUV>=_Region.xy)&&all(layerUV<=_Region.zw);
    if(_Mode<-.5){
       // Legacy standalone Levels layers keep their serialized pipeline order.
@@ -75,7 +76,7 @@ Shader "Hidden/Chromaloom/Composite" {
       return float4(lerp(c.rgb,LayerTone(l,_Tone),w),c.a);
    }
    if(_Mode>0.5){
-     float4 b=tex2D(_Overlay,layerUV);
+     float4 b=tex2Dlod(_Overlay,float4(layerUV,0,0));
      b.rgb=ApplyLayerGrade(b.rgb,_Tone,_Range,_Mid);
      float a=b.a*w;
      float alpha=a+c.a*(1-a);

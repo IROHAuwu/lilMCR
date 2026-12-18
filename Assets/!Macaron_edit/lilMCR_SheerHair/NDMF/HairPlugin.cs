@@ -43,7 +43,7 @@ namespace Macaron.Hair
                 if (HairBuildValidation.NeedsHair(s))
                 {
                     var input = HairInput.FromRenderers(s);
-                    var result = HairBuilder.Build(s, input);
+                    var result = HairBuilder.Build(s, input, isPluginBuild: true);
                     if (result.error != null)
                     {
                         using (ErrorReport.WithContextObject(s))

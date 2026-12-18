@@ -24,7 +24,7 @@ Shader "Hidden/Chromaloom/Liquify"
             // Zero outside the field, rather than dragging a clamped displacement inward.
             float2 grid=p/_Grid.z;
             if(any(grid<-.5)||any(grid>_Grid.xy+.5))return 0;
-            return tex2D(_Field,saturate(grid/_Grid.xy)).rg;
+            return tex2Dlod(_Field,float4(saturate(grid/_Grid.xy),0,0)).rg;
         }
 
         float4 WriteField(v2f_img i):SV_Target
@@ -33,7 +33,7 @@ Shader "Hidden/Chromaloom/Liquify"
             if(any(p<_SelRect.xy)||any(p>=_SelRect.zw))return float4(0,0,0,1);
             if(_ShapeEnabled>.5){
                 float2 maskUv=(p-_ShapeRect.xy)/max(_ShapeRect.zw,float2(1,1));
-                if(any(maskUv<0)||any(maskUv>=1)||tex2D(_ShapeMask,maskUv).r<.5)return float4(0,0,0,1);
+                if(any(maskUv<0)||any(maskUv>=1)||tex2Dlod(_ShapeMask,float4(maskUv,0,0)).r<.5)return float4(0,0,0,1);
             }
             float2 v=p-_Brush.xy;
             float t2=dot(v,v)/max(1e-6,_Brush.z*_Brush.z);
@@ -68,7 +68,7 @@ Shader "Hidden/Chromaloom/Liquify"
         float4 premult(float2 px)
         {
             float2 halfPixel=float2(.5,.5);
-            float4 v=tex2D(_Source,clamp(px,halfPixel,_ImageSize.xy-halfPixel)/_ImageSize.xy);
+            float4 v=tex2Dlod(_Source,float4(clamp(px,halfPixel,_ImageSize.xy-halfPixel)/_ImageSize.xy,0,0));
             return float4(v.rgb*v.a,v.a);
         }
 
@@ -77,11 +77,11 @@ Shader "Hidden/Chromaloom/Liquify"
             float2 p=_Box.xy+i.uv*_Box.zw;
             if(_ShapeEnabled>.5){
                 float2 maskUv=(p-_ShapeRect.xy)/max(_ShapeRect.zw,float2(1,1));
-                if(any(maskUv<0)||any(maskUv>=1)||tex2D(_ShapeMask,maskUv).r<.5)
-                    return tex2D(_Source,p/_ImageSize.xy);
+                if(any(maskUv<0)||any(maskUv>=1)||tex2Dlod(_ShapeMask,float4(maskUv,0,0)).r<.5)
+                    return tex2Dlod(_Source,float4(p/_ImageSize.xy,0,0));
             }
             float2 d=oldField(p);
-            if(all(abs(d)<.0001))return tex2D(_Source,p/_ImageSize.xy);
+            if(all(abs(d)<.0001))return tex2Dlod(_Source,float4(p/_ImageSize.xy,0,0));
             float2 q=p+d-.5,px=floor(q)+.5,t=frac(q);
             float4 v=lerp(lerp(premult(px),premult(px+float2(1,0)),t.x),
                 lerp(premult(px+float2(0,1)),premult(px+1),t.x),t.y);

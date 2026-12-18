@@ -58,6 +58,30 @@ namespace liltoon_MCR
         private static Texture2D bannerGradient;
         private static readonly Texture2D[] stepBadges = new Texture2D[10];
 
+        [InitializeOnLoadMethod]
+        private static void RegisterTextureCleanup()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseTextures;
+            AssemblyReloadEvents.beforeAssemblyReload += ReleaseTextures;
+        }
+
+        private static void ReleaseTextures()
+        {
+            if(bannerGradient != null)
+            {
+                UnityEngine.Object.DestroyImmediate(bannerGradient);
+                bannerGradient = null;
+            }
+            for(int i = 0; i < stepBadges.Length; i++)
+            {
+                if(stepBadges[i] != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(stepBadges[i]);
+                    stepBadges[i] = null;
+                }
+            }
+        }
+
         private static void InitStyles()
         {
             if(titleStyle == null)

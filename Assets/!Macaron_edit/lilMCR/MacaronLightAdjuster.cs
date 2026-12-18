@@ -1012,11 +1012,11 @@ namespace liltoon_MCR
             AnimatorController controller = reuse;
             if(controller != null)
             {
-                Undo.RecordObject(controller, "lilMCR Master Switch");
+                Undo.ClearUndo(controller);
                 controller.layers = new AnimatorControllerLayer[0];
                 controller.parameters = new AnimatorControllerParameter[0];
                 foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
-                    if(o != null && o != controller) Undo.DestroyObjectImmediate(o);
+                    if(o != null && o != controller) RemoveSubAsset(o, controller);
             }
             else
             {
@@ -1514,7 +1514,7 @@ namespace liltoon_MCR
                 ctrlPath = copyPath;
             }
 
-            Undo.RecordObject(ctrl, "Macaron Light Adjuster Sync Lights");
+            Undo.ClearUndo(ctrl);
             AnimatorControllerLayer[] ls = ctrl.layers;
             for(int i = ls.Length - 1; i >= 0; i--)
             {
@@ -1524,7 +1524,7 @@ namespace liltoon_MCR
                 ctrl.RemoveLayer(i);
                 foreach(UnityEngine.Object sub in ownedSubAssets)
                 {
-                    if(sub != null && sub != ctrl) Undo.DestroyObjectImmediate(sub);
+                    if(sub != null && sub != ctrl) RemoveSubAsset(sub, ctrl);
                 }
             }
 
@@ -1587,17 +1587,35 @@ namespace liltoon_MCR
             return result;
         }
 
+        // Detaches and destroys AnimatorController sub-assets directly when rebuilding in place.
+        // Calling Undo.DestroyObjectImmediate on persistent sub-assets mixed with AddObjectToAsset/SaveAssets
+        // leaves orphaned or corrupted sub-assets and stale Undo references to deleted objects.
+        private static void RemoveSubAsset(UnityEngine.Object obj, UnityEngine.Object mainAsset)
+        {
+            if(obj == null || obj == mainAsset) return;
+            if(EditorUtility.IsPersistent(obj))
+            {
+                if(AssetDatabase.IsMainAsset(obj)) return;
+                if(AssetDatabase.IsSubAsset(obj)) AssetDatabase.RemoveObjectFromAsset(obj);
+                UnityEngine.Object.DestroyImmediate(obj, true);
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+
         private static AnimatorController BuildController(Transform avatarRoot, List<Renderer> renderers, Control[] controls, string path, AnimatorController reuse, bool uzumore)
         {
             // Generated contents are rebuilt every time; an existing asset is cleared in place so its GUID stays.
             AnimatorController controller = reuse;
             if(controller != null)
             {
-                Undo.RecordObject(controller, "Macaron Light Adjuster");
+                Undo.ClearUndo(controller);
                 controller.layers = new AnimatorControllerLayer[0];
                 controller.parameters = new AnimatorControllerParameter[0];
                 foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
-                    if(o != null && o != controller) Undo.DestroyObjectImmediate(o);
+                    if(o != null && o != controller) RemoveSubAsset(o, controller);
             }
             else
             {

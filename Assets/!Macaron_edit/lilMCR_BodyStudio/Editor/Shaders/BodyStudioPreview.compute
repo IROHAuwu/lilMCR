@@ -67,7 +67,7 @@ StructuredBuffer<float4> _PushNormal;
 RWStructuredBuffer<BodyTriWorld> _RWBodyTriWorld;
 RWStructuredBuffer<uint> _RWCellHead;
 RWStructuredBuffer<HashNode> _RWHashNodes;
-RWStructuredBuffer<uint> _RWHashCounter;
+RWStructuredBuffer<uint> _RWHashCounter; // [0] = raw attempted node count, [1] = overflow flag (1u when truncated)
 
 // K2 UAVs (4 UAVs <= 7)
 RWStructuredBuffer<float4> _RWClothWorldPos;
@@ -189,7 +189,12 @@ void K1_SkinAndHash(uint3 id : SV_DispatchThreadID)
             {
                 uint nodeIdx;
                 InterlockedAdd(_RWHashCounter[0], 1u, nodeIdx);
-                if (nodeIdx >= _MaxHashNodes) return;
+                if (nodeIdx >= _MaxHashNodes)
+                {
+                    // Single writer avoids atomic contention on overflow and survives theoretical uint32 wrap.
+                    if (nodeIdx == _MaxHashNodes) _RWHashCounter[1] = 1u;
+                    return;
+                }
 
                 uint bucket = HashCell(int3(cx, cy, cz));
                 uint prevHead;

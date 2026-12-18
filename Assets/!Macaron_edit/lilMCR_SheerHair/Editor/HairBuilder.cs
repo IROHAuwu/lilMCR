@@ -185,11 +185,12 @@ namespace Macaron.Hair
         // Build
 
         /// <param name="input">Current state of every renderer the settings reference (keys are the settings' renderers).</param>
-        public static HairBuildResult Build(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input)
+        /// <param name="isPluginBuild">True when called from the NDMF build pass (<c>HairPlugin.Apply</c>) so split-area animation clips are synced.</param>
+        public static HairBuildResult Build(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input, bool isPluginBuild = false)
         {
             var result = new HairBuildResult();
             works.Clear();
-            try { BuildInto(s, input, result); }
+            try { BuildInto(s, input, result, isPluginBuild); }
             catch { result.Destroy(); throw; }
             finally { works.Clear(); }
             return result;
@@ -203,7 +204,7 @@ namespace Macaron.Hair
             public int originalSubMeshes;
         }
 
-        static void BuildInto(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input, HairBuildResult result)
+        static void BuildInto(MacaronSheerHair s, IReadOnlyDictionary<Renderer, RendererState> input, HairBuildResult result, bool isPluginBuild)
         {
             if (!HairBuildValidation.NeedsHair(s)) return;
             // Resolve slots before adopting a FakeShadow or cloning any mesh. An excluded
@@ -313,7 +314,7 @@ namespace Macaron.Hair
                 if (s.areaOcclusionOff)
                 {
                     var areaSplits = SplitArea(face, selection, face.originalSubMeshes, src => Cached(src, "Hair Area", MakeAreaMaterial));
-                    if (areaSplits.Count > 0 && IsHairPluginBuild())
+                    if (areaSplits.Count > 0 && isPluginBuild)
                     {
                         var recvSet = new HashSet<int>(receivers);
                         bool noCS = s.receiverContactShadowOff && !adopted;
@@ -511,17 +512,6 @@ namespace Macaron.Hair
                 splits.Add((sub, newSub, false));
             }
             return splits;
-        }
-
-        static bool IsHairPluginBuild()
-        {
-            var trace = new System.Diagnostics.StackTrace(1, false);
-            for (int i = 0; i < trace.FrameCount; i++)
-            {
-                var method = trace.GetFrame(i)?.GetMethod();
-                if (method?.DeclaringType?.FullName == "Macaron.Hair.HairPlugin") return true;
-            }
-            return false;
         }
 
         static bool IsTemporaryBuildAsset(Object obj)

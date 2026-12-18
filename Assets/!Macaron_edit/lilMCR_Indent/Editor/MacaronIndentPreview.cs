@@ -698,7 +698,10 @@ namespace liltoon_MCR.Indent
             TagBitFinger,
             TagBitFinger | TagBitFingerLittle,
         };
+        private static readonly Transform[] CachedContactNodes = new Transform[6];
         private static readonly Matrix4x4[] CachedContactMatrices = new Matrix4x4[6];
+        private static readonly List<Renderer> StaleTrackedScratch = new List<Renderer>();
+        private static readonly List<ContactSpec> ContactSpecsScratch = new List<ContactSpec>(6);
         private static bool hasCachedTestHandState;
         private static bool testHandPreviewDirty;
         private static bool sceneHandLookupDirty = true;
@@ -733,7 +736,7 @@ namespace liltoon_MCR.Indent
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.quitting -= OnEditorQuitting;
             EditorApplication.quitting += OnEditorQuitting;
-            UndoHook(true);
+            MacaronUndoHelper.Subscribe(OnUndoRedo);
             MacaronPreviewCoordinator.RegisterLivePreview(
                 CoordinatorId,
                 () => suspendedByCoordinator || previewEnabled || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0,
@@ -754,16 +757,6 @@ namespace liltoon_MCR.Indent
             };
         }
 
-        // Undo / Redo can change the target list, the hand or the materials: send the contacts again.
-        // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
-        // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
-#if UNITY_2022_2_OR_NEWER
-        static void UndoHook(bool on) { Undo.undoRedoEvent -= UndoEvent; if (on) Undo.undoRedoEvent += UndoEvent; }
-        static void UndoEvent(in UndoRedoInfo info) { OnUndoRedo(); }
-#else
-        static void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndoRedo; if (on) Undo.undoRedoPerformed += OnUndoRedo; }
-#endif
-
         private static void OnUndoRedo()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
@@ -779,7 +772,7 @@ namespace liltoon_MCR.Indent
         private static void OnSceneOpened(UnityEngine.SceneManagement.Scene scene, UnityEditor.SceneManagement.OpenSceneMode mode)
         {
             sceneTestHandGo = null;
-            sceneHandLookupDirty = false;
+            Array.Clear(CachedContactNodes, 0, CachedContactNodes.Length);
             lastVisualCheckedHand = null;
             hasCachedTestHandState = false;
             sceneHandLookupDirty = true;
@@ -897,24 +890,35 @@ namespace liltoon_MCR.Indent
             }
         }
 
-        private static void OnBeforeAssemblyReload()
+        private static void ShutdownCleanup()
         {
             previewEnabled = false;
             suspendedByCoordinator = false;
+            Array.Clear(CachedContactNodes, 0, CachedContactNodes.Length);
+            StaleTrackedScratch.Clear();
+            ContactSpecsScratch.Clear();
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorApplication.update -= OnEditorUpdate;
+            SceneView.duringSceneGui -= OnSceneGUI;
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            EditorApplication.quitting -= OnEditorQuitting;
+            MacaronUndoHelper.Unsubscribe(OnUndoRedo);
             ClearAllTrackedPreviewMPB();
             DisposeAllProxySessions();
             DestroyTestHandVisualMaterial();
             MacaronPreviewCoordinator.UnregisterLivePreview(CoordinatorId);
         }
 
+        private static void OnBeforeAssemblyReload()
+        {
+            ShutdownCleanup();
+        }
+
         private static void OnEditorQuitting()
         {
-            previewEnabled = false;
-            suspendedByCoordinator = false;
-            ClearAllTrackedPreviewMPB();
-            DisposeAllProxySessions();
-            DestroyTestHandVisualMaterial();
-            MacaronPreviewCoordinator.UnregisterLivePreview(CoordinatorId);
+            ShutdownCleanup();
         }
 
         public static float IntToFloatBits(int value)
@@ -1028,7 +1032,7 @@ namespace liltoon_MCR.Indent
             activeAvatar = avatar;
             hasInitializedPose = false;
             if (activeAvatar != null) ResetPose(activeAvatar);
-            RefreshActivePreview();
+            else RefreshActivePreview();
         }
 
         public static void SetPreviewEnabled(GameObject avatar, bool enabled)
@@ -1153,10 +1157,17 @@ namespace liltoon_MCR.Indent
                 return false;
             }
 
-            if (activeAvatar == null || EditorUtility.IsPersistent(activeAvatar) || !activeAvatar.scene.IsValid() || activeAvatar.GetComponentInChildren<MacaronIndent>(true) == null)
+            MacaronIndent indent = activeAvatar != null && !EditorUtility.IsPersistent(activeAvatar) && activeAvatar.scene.IsValid()
+                ? activeAvatar.GetComponentInChildren<MacaronIndent>(true)
+                : null;
+            if (indent == null)
             {
                 GameObject resolved = FindFirstAvatarWithIndentInScene();
-                if (resolved != null) activeAvatar = resolved;
+                if (resolved != null)
+                {
+                    activeAvatar = resolved;
+                    indent = activeAvatar.GetComponentInChildren<MacaronIndent>(true);
+                }
             }
             if (activeAvatar == null || testHand.scene != activeAvatar.scene)
             {
@@ -1171,22 +1182,27 @@ namespace liltoon_MCR.Indent
                 force = true;
             }
 
-            bool isArticulated = testHand.transform.Find(ContactNodeNames[0]) != null;
+            Transform handTransform = testHand.transform;
+            Transform palmNode = handTransform.Find(ContactNodeNames[0]);
+            bool isArticulated = palmNode != null;
             bool moved = force || testHandPreviewDirty || !hasCachedTestHandState;
 
             if (isArticulated)
             {
+                CachedContactNodes[0] = palmNode;
                 for (int i = 0; i < ContactNodeNames.Length; i++)
                 {
-                    Transform node = testHand.transform.Find(ContactNodeNames[i]);
-                    Matrix4x4 m = node != null ? node.localToWorldMatrix : testHand.transform.localToWorldMatrix;
+                    Transform node = i == 0 ? palmNode : handTransform.Find(ContactNodeNames[i]);
+                    CachedContactNodes[i] = node;
+                    Matrix4x4 m = node != null ? node.localToWorldMatrix : handTransform.localToWorldMatrix;
                     if (!moved && m != CachedContactMatrices[i]) moved = true;
                     CachedContactMatrices[i] = m;
                 }
             }
             else
             {
-                Matrix4x4 m = testHand.transform.localToWorldMatrix;
+                Array.Clear(CachedContactNodes, 0, CachedContactNodes.Length);
+                Matrix4x4 m = handTransform.localToWorldMatrix;
                 if (!moved && m != CachedContactMatrices[0]) moved = true;
                 CachedContactMatrices[0] = m;
             }
@@ -1200,17 +1216,20 @@ namespace liltoon_MCR.Indent
             List<Renderer> renderers = CollectTargetRenderers(activeAvatar);
             if (TrackedRenderers.Count > 0)
             {
-                var stale = new List<Renderer>();
+                StaleTrackedScratch.Clear();
                 foreach (Renderer tr in TrackedRenderers)
                 {
-                    if (tr == null || !renderers.Contains(tr)) stale.Add(tr);
+                    if (tr == null || !renderers.Contains(tr)) StaleTrackedScratch.Add(tr);
                 }
-                if (stale.Count > 0) ClearPreviewMPB(stale);
+                if (StaleTrackedScratch.Count > 0)
+                {
+                    ClearPreviewMPB(StaleTrackedScratch);
+                    StaleTrackedScratch.Clear();
+                }
             }
 
             if (renderers.Count == 0) return true;
 
-            MacaronIndent indent = activeAvatar.GetComponentInChildren<MacaronIndent>(true);
             bool allowOther = indent == null || indent.allowOthers;
             bool allowSelf = indent != null && indent.allowSelf;
             if (!allowOther && !allowSelf)
@@ -1225,19 +1244,20 @@ namespace liltoon_MCR.Indent
 
             if (isArticulated)
             {
-                var specs = new List<ContactSpec>(ContactNodeNames.Length);
+                ContactSpecsScratch.Clear();
                 for (int i = 0; i < ContactNodeNames.Length; i++)
                 {
-                    Transform node = testHand.transform.Find(ContactNodeNames[i]);
+                    Transform node = CachedContactNodes[i];
                     if (node == null || !node.gameObject.activeInHierarchy) continue;
-                    specs.Add(new ContactSpec
+                    ContactSpecsScratch.Add(new ContactSpec
                     {
                         Transform = i == 0 ? node.localToWorldMatrix : FingerContactMatrix(node, (ContactNodeTagMasks[i] & TagBitFingerLittle) != 0u),
                         PlayerId = senderPid,
                         TagMask = ContactNodeTagMasks[i],
                     });
                 }
-                ApplyPreviewMPB(renderers, activeAvatar.transform, specs, selfPid);
+                ApplyPreviewMPB(renderers, activeAvatar.transform, ContactSpecsScratch, selfPid);
+                ContactSpecsScratch.Clear();
             }
             else
             {
@@ -1382,7 +1402,6 @@ namespace liltoon_MCR.Indent
                 MacaronPreviewCoordinator.RemovePropertyBlockLayer(r, -1, CoordinatorId);
                 if (wasTracked) continue;
 
-                PrepareZeroBuffers();
                 if (r.HasPropertyBlock())
                 {
                     SharedBlock.Clear();
@@ -1506,18 +1525,6 @@ namespace liltoon_MCR.Indent
 
             if (!previewEnabled || activeAvatar == null) return;
 
-            if (testHand != null && testHand.transform.hasChanged)
-            {
-                handPosition = testHand.transform.position;
-                handRotation = testHand.transform.rotation;
-                float scl = Mathf.Max(
-                    Mathf.Abs(testHand.transform.localScale.x),
-                    Mathf.Max(Mathf.Abs(testHand.transform.localScale.y), Mathf.Abs(testHand.transform.localScale.z)));
-                handScale = Mathf.Clamp(scl > 1e-4f ? scl : 1f, 0.25f, 4f);
-                testHand.transform.hasChanged = false;
-                RefreshActivePreview();
-            }
-
             Event e = Event.current;
             if (e != null && e.type == EventType.Repaint)
             {
@@ -1531,11 +1538,6 @@ namespace liltoon_MCR.Indent
                 if (EditorGUI.EndChangeCheck())
                 {
                     handRotation = nextRot;
-                    if (testHand != null)
-                    {
-                        testHand.transform.rotation = nextRot;
-                        testHand.transform.hasChanged = false;
-                    }
                     RefreshActivePreview();
                 }
             }
@@ -1545,11 +1547,6 @@ namespace liltoon_MCR.Indent
                 if (EditorGUI.EndChangeCheck())
                 {
                     handPosition = nextPos;
-                    if (testHand != null)
-                    {
-                        testHand.transform.position = nextPos;
-                        testHand.transform.hasChanged = false;
-                    }
                     RefreshActivePreview();
                 }
             }
@@ -1977,6 +1974,7 @@ namespace liltoon_MCR.Indent
             }
             sceneTestHandGo = null;
             sceneHandLookupDirty = false;
+            Array.Clear(CachedContactNodes, 0, CachedContactNodes.Length);
             lastVisualCheckedHand = null;
             hasCachedTestHandState = false;
             SyncEditablePreviewSources();

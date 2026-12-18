@@ -100,7 +100,21 @@ namespace LilMCR.MaskGenerator
         }
 
         void OnEnable() { Selection.selectionChanged += Repaint; wantsMouseMove = true; }
-        void OnDisable() { Selection.selectionChanged -= Repaint; }
+        void OnDisable() { Selection.selectionChanged -= Repaint; ReleaseOverlayMaterial(); }
+
+        // The overlay material is shared by every window and recreated lazily by OverlayMaterial().
+        [InitializeOnLoadMethod]
+        static void RegisterOverlayCleanup()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseOverlayMaterial;
+            AssemblyReloadEvents.beforeAssemblyReload += ReleaseOverlayMaterial;
+        }
+
+        static void ReleaseOverlayMaterial()
+        {
+            if(overlayMat != null) UnityEngine.Object.DestroyImmediate(overlayMat);
+            overlayMat = null;
+        }
 
         void OnGUI()
         {

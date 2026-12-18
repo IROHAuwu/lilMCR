@@ -17,7 +17,16 @@ namespace lilMCR.PCSS
             {
                 if(instance == null)
                 {
-                    instance = CreateInstance<LilMCRPcssCoverageStore>();
+                    // A HideAndDontSave store survives a domain reload (the static reference does not), and the Undo
+                    // history keeps pointing at it: adopt the existing one instead of creating an orphan.
+                    LilMCRPcssCoverageStore[] existing = Resources.FindObjectsOfTypeAll<LilMCRPcssCoverageStore>();
+                    for(int i = 0; i < existing.Length; i++)
+                    {
+                        if(existing[i] == null) continue;
+                        if(instance == null) instance = existing[i];
+                        else DestroyImmediate(existing[i]);
+                    }
+                    if(instance == null) instance = CreateInstance<LilMCRPcssCoverageStore>();
                     instance.hideFlags = HideFlags.HideAndDontSave;
                 }
                 return instance;
