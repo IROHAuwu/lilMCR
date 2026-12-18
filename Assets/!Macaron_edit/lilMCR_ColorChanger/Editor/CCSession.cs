@@ -2037,8 +2037,10 @@ namespace liltoon_MCR.ColorChanger
 
         public static float[] PartHeights(CCSlot slot, Vector3 up)
         {
-            var vh = new float[slot.positions.Length];
+            if(slot == null) return new float[0];
             int n = CCMesh.IslandCount(slot);
+            if(slot.positions == null) return new float[0];
+            var vh = new float[slot.positions.Length];
             if(n == 0) return vh;
             var lo = Enumerable.Repeat(float.MaxValue, n).ToArray();
             var hi = Enumerable.Repeat(float.MinValue, n).ToArray();
