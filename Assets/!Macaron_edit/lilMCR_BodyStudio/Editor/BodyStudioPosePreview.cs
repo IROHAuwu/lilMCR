@@ -143,6 +143,10 @@ namespace lilMCR.BodyStudio
             s_activeClip = clip;
             s_normalizedTime = Mathf.Clamp01(normalizedTime);
 
+            // Reset backed-up transforms to clean T/A rest pose before each sample so clips without
+            // Hips/RootT curves never accumulate position or floor-shift drift when scrubbing.
+            RestoreRestTransformsOnly();
+
             float len = Mathf.Max(0f, clip.length);
             float t = len > 0f ? s_normalizedTime * len : 0f;
             AnimationMode.BeginSampling();
@@ -366,7 +370,7 @@ namespace lilMCR.BodyStudio
             tf.localScale = new Vector3(sx, sy, sz);
         }
 
-        private static void RestoreRestBackups()
+        private static void RestoreRestTransformsOnly()
         {
             for (int i = 0; i < s_restBackups.Count; i++)
             {
@@ -376,6 +380,11 @@ namespace lilMCR.BodyStudio
                 snap.Tf.localRotation = snap.LocalRot;
                 snap.Tf.localScale = snap.LocalScale;
             }
+        }
+
+        private static void RestoreRestBackups()
+        {
+            RestoreRestTransformsOnly();
             s_restBackups.Clear();
             s_restByTf.Clear();
             s_restWorldByTf.Clear();
