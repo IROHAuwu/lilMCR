@@ -26,28 +26,43 @@ using VRC.SDKBase;
 
 namespace liltoon_MCR
 {
+    [InitializeOnLoad]
     public class MacaronParamCompressorPlugin : Plugin<MacaronParamCompressorPlugin>
     {
+        static MacaronParamCompressorPlugin()
+        {
+            MacaronCore.NdmfBuildKeywordSyncActive = true;
+        }
+
         public override string QualifiedName => "liltoon_MCR.param-compressor";
         public override string DisplayName => "lilMCR Param Compressor";
 
         protected override void Configure()
         {
-            // Keep animated depth-feature materials working in Play Mode (Av3Emulator / Gesture Manager) and NDMF builds
-            // without mutating disk .mat assets.
+            // Keep lilMCR material keywords, occlusion blue noise, and world shadow capture passes valid in Play Mode
+            // (Av3Emulator / Gesture Manager) and NDMF builds without mutating disk .mat assets.
             // After Color Changer, whose material copies replace the renderer materials this scan reads.
             InPhase(BuildPhase.Resolving)
                 .AfterPlugin("liltoon_MCR.color-changer")
                 .BeforePlugin("nadena.dev.modular-avatar")
-                .Run("lilMCR: sync animated depth keywords", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx));
+                .Run("lilMCR: sync material keywords & capture pass", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx));
             // The settings are read and the component removed first, so Avatar Optimizer never meets an unknown
             // component ("unknown component" warning, and less optimization around it).
             InPhase(BuildPhase.Resolving)
                 .Run("lilMCR Param Compressor: read settings", ctx => MacaronParamCompressorPass.TakeSettings(ctx));
-            // After Modular Avatar / Avatar Optimizer have finished, so the merged parameters are final.
+            // Remap material-swap animation clips to any cloned build materials created during Resolving.
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("nadena.dev.modular-avatar")
+                .AfterPlugin("liltoon_MCR.color-changer")
+                .BeforePlugin("macaron.lilmcr-hair")
+                .BeforePlugin("com.anatawa12.avatar-optimizer")
+                .Run("lilMCR: remap material sync clips", ctx => MacaronParamCompressorPass.RemapMaterialSyncClips(ctx));
+            // After Modular Avatar / Avatar Optimizer / VRCFury / lilycalInventory have finished, so the merged parameters are final.
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("nadena.dev.modular-avatar")
                 .AfterPlugin("com.anatawa12.avatar-optimizer")
+                .AfterPlugin("com.vrcfury.vrcfury")
+                .AfterPlugin("jp.lilxyzw.lilycalinventory")
                 .Run("lilMCR Param Compressor", ctx => MacaronParamCompressorPass.Execute(ctx));
         }
     }
@@ -56,53 +71,63 @@ namespace liltoon_MCR
     {
         public const string LogPrefix = "[lilMCR Param Compressor]";
 
+        private sealed class MaterialSyncRemapState
+        {
+            public readonly Dictionary<Material, Material> Remap = new Dictionary<Material, Material>();
+        }
+
         /// <summary>
-        /// Ensures materials whose _MCR_OccEnable / _MCR_ShadowEnable / _MCR_DepthRimEnable or _MCR_IndentEnable are
-        /// animated by any clip on the avatar keep valid local shader keywords on the NDMF build clone (covers Play Mode /
-        /// Av3Emulator as well as VRChat uploads, without mutating disk .mat assets).
+        /// Syncs local shader keywords, occlusion blue noise, and world shadow capture passes for every lilMCR material
+        /// on the avatar (including animated depth, Skin Press, occlusion method, and skin switches) on NDMF build clones
+        /// without mutating disk .mat assets.
         /// </summary>
         public static void SyncAnimatedDepthKeywords(BuildContext ctx)
         {
             if(ctx == null || ctx.AvatarRootObject == null) return;
+            List<Material> avatarMaterials = MacaronCore.CollectAvatarMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
-            if(animatedDepth.Count == 0 && animatedIndent.Count == 0 && animatedOcc.Count == 0) return;
+            HashSet<Material> animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
 
-            var allAnimated = new HashSet<Material>(animatedDepth);
-            foreach(Material m in animatedIndent) allAnimated.Add(m);
-            foreach(Material m in animatedOcc) allAnimated.Add(m);
+            var candidates = new List<Material>(avatarMaterials.Count);
+            var seen = new HashSet<Material>();
+            for(int i = 0; i < avatarMaterials.Count; i++)
+            {
+                Material m = avatarMaterials[i];
+                if(m != null && seen.Add(m)) candidates.Add(m);
+            }
+            foreach(Material m in animatedDepth) if(m != null && seen.Add(m)) candidates.Add(m);
+            foreach(Material m in animatedIndent) if(m != null && seen.Add(m)) candidates.Add(m);
+            foreach(Material m in animatedOcc) if(m != null && seen.Add(m)) candidates.Add(m);
+            foreach(Material m in animatedSkin) if(m != null && seen.Add(m)) candidates.Add(m);
+            if(candidates.Count == 0) return;
 
             var remap = new Dictionary<Material, Material>();
-            foreach(Material m in allAnimated)
+            for(int i = 0; i < candidates.Count; i++)
             {
+                Material m = candidates[i];
                 if(m == null || !MacaronCore.IsMacaronMaterial(m)) continue;
-                bool needNoDepthOff = animatedDepth.Contains(m) && m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx);
-                bool needIndentOn = animatedIndent.Contains(m) && !m.IsKeywordEnabled(MacaronCore.KeywordIndent);
-                // Off at rest, the dedicated Skin Press mask was left out of _MCR_MASKS_ON: it is sampled once animated on.
-                bool needMasksOn = animatedIndent.Contains(m) && !m.IsKeywordEnabled(MacaronCore.KeywordMasks)
-                    && m.HasProperty("_MCR_IndentMask") && m.GetTexture("_MCR_IndentMask") != null;
-                // _MCR_OccMethod animated: compile every occlusion method in (no method keyword).
-                bool needOccDynamic = animatedOcc.Contains(m) && HasOccMethodKeyword(m);
-                if(!needNoDepthOff && !needIndentOn && !needMasksOn && !needOccDynamic) continue;
+                bool allowDepth = animatedDepth.Contains(m);
+                bool allowIndent = animatedIndent.Contains(m);
+                bool allowOcc = animatedOcc.Contains(m);
+                bool allowSkin = animatedSkin.Contains(m);
+                if(!MacaronCore.NeedsBuildMaterialSync(m, allowDepth, allowIndent, allowOcc, allowSkin)) continue;
 
                 if(AssetDatabase.Contains(m))
                 {
                     Material clone = CloneStandaloneForBuild(m);
                     if(clone == null) continue;
-                    if(needNoDepthOff) clone.DisableKeyword(MacaronCore.KeywordNoDepthFx);
-                    if(needIndentOn) clone.EnableKeyword(MacaronCore.KeywordIndent);
-                    if(needMasksOn) clone.EnableKeyword(MacaronCore.KeywordMasks);
-                    if(needOccDynamic) ClearOccMethodKeywords(clone);
-                    ctx.AssetSaver.SaveAsset(clone);
+                    MacaronCore.SyncShaderKeywordsForBuild(clone, allowDepth, allowIndent, allowOcc, allowSkin);
+                    MacaronCore.SyncCapturePass(clone);
+                    SaveAsset(ctx, clone);
                     remap[m] = clone;
+                    MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, m, clone);
                 }
                 else
                 {
-                    if(needNoDepthOff) m.DisableKeyword(MacaronCore.KeywordNoDepthFx);
-                    if(needIndentOn) m.EnableKeyword(MacaronCore.KeywordIndent);
-                    if(needMasksOn) m.EnableKeyword(MacaronCore.KeywordMasks);
-                    if(needOccDynamic) ClearOccMethodKeywords(m);
+                    MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent, allowOcc, allowSkin);
+                    MacaronCore.SyncCapturePass(m);
                 }
             }
             if(remap.Count == 0) return;
@@ -123,22 +148,62 @@ namespace liltoon_MCR
                 }
                 if(changed) r.sharedMaterials = mats;
             }
+
+            MaterialSyncRemapState state = ctx.GetState<MaterialSyncRemapState>();
+            foreach(KeyValuePair<Material, Material> kv in remap)
+            {
+                state.Remap[kv.Key] = kv.Value;
+            }
         }
 
-        private static readonly string[] OccMethodKeywords =
+        /// <summary>
+        /// Remaps Renderer material-swap ObjectReference curves in avatar animation clips so keyframes pointing to
+        /// original disk .mat assets use the synced build clones created during Resolving without mutating disk clips.
+        /// </summary>
+        public static void RemapMaterialSyncClips(BuildContext ctx)
         {
-            MacaronCore.KeywordOccSSAO, MacaronCore.KeywordOccRay, MacaronCore.KeywordOccGTAO, MacaronCore.KeywordOccSoft,
-        };
+            if(ctx == null || ctx.AvatarRootObject == null) return;
+            MaterialSyncRemapState state = ctx.GetState<MaterialSyncRemapState>();
+            if(state == null || state.Remap.Count == 0) return;
 
-        private static bool HasOccMethodKeyword(Material m)
-        {
-            for(int i = 0; i < OccMethodKeywords.Length; i++) if(m.IsKeywordEnabled(OccMethodKeywords[i])) return true;
-            return false;
-        }
+            var session = new MacaronBuildClipUtility.BuildClipSession(
+                ctx.AvatarRootObject,
+                o => ctx.IsTemporaryAsset(o),
+                o => SaveAsset(ctx, o));
+            foreach(AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
+            {
+                if(rawClip == null) continue;
+                EditorCurveBinding[] bindings = AnimationUtility.GetObjectReferenceCurveBindings(rawClip);
+                if(bindings == null || bindings.Length == 0) continue;
+                AnimationClip writableClip = null;
+                for(int b = 0; b < bindings.Length; b++)
+                {
+                    EditorCurveBinding binding = bindings[b];
+                    if(!typeof(Renderer).IsAssignableFrom(binding.type)) continue;
+                    int slotIndex;
+                    if(!MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out slotIndex)) continue;
 
-        private static void ClearOccMethodKeywords(Material m)
-        {
-            for(int i = 0; i < OccMethodKeywords.Length; i++) m.DisableKeyword(OccMethodKeywords[i]);
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);
+                    if(keys == null || keys.Length == 0) continue;
+                    bool changed = false;
+                    for(int i = 0; i < keys.Length; i++)
+                    {
+                        Material src = keys[i].value as Material;
+                        Material replacement;
+                        if(src != null && state.Remap.TryGetValue(src, out replacement) && replacement != null && replacement != src)
+                        {
+                            keys[i].value = replacement;
+                            changed = true;
+                        }
+                    }
+                    if(changed)
+                    {
+                        if(writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        if(writableClip != null) AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
+                    }
+                }
+            }
+            session.CommitRebindings();
         }
 
         private static Material CloneStandaloneForBuild(Material source)
@@ -156,7 +221,7 @@ namespace liltoon_MCR
                 if(copy != null) UnityEngine.Object.DestroyImmediate(copy);
                 try
                 {
-                    copy = new Material(source.shader);
+                    copy = new Material(source.shader) { name = source.name };
                     copy.CopyPropertiesFromMaterial(source);
                     if(copy.isVariant) copy.parent = null;
                 }
@@ -444,7 +509,7 @@ namespace liltoon_MCR
             if(all.Length == 0) return;
             BuildState state = ctx.GetState<BuildState>();
             if(state.Settings == null) state.Settings = Settings.From(all[0]);
-            for(int i = 0; i < all.Length; i++) RemoveSettings(all[i]);
+            for(int i = 0; i < all.Length; i++) RemoveSettings(all[i], ctx.AvatarRootObject);
         }
 
         public static void Execute(BuildContext ctx)
@@ -453,7 +518,7 @@ namespace liltoon_MCR
             // A component that reached the avatar after Resolving (added by another tool) still counts.
             MacaronParamCompressor[] late = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
             if(state.Settings == null && late.Length > 0) state.Settings = Settings.From(late[0]);
-            for(int i = 0; i < late.Length; i++) RemoveSettings(late[i]);
+            for(int i = 0; i < late.Length; i++) RemoveSettings(late[i], ctx.AvatarRootObject);
             if(state.Settings == null) return;
             Run(ctx, state.Settings);
         }
@@ -568,14 +633,17 @@ namespace liltoon_MCR
             return false;
         }
 
-        private static void RemoveSettings(MacaronParamCompressor settings)
+        private static void RemoveSettings(MacaronParamCompressor settings, GameObject avatarRoot)
         {
             if(settings == null) return;
             GameObject go = settings.gameObject;
             // The prefab object holds nothing else: remove it entirely; otherwise only the component.
+            // Never destroy the avatar root or the shared lilMCR container GameObject.
             bool onlyThis = go.transform.childCount == 0 && go.GetComponents<Component>().Length == 2;
-            if(onlyThis && go.transform.parent != null) UnityEngine.Object.DestroyImmediate(go);
-            else UnityEngine.Object.DestroyImmediate(settings);
+            if(onlyThis && go != avatarRoot && go.transform.parent != null && go.name != MacaronContainer.RootName)
+                UnityEngine.Object.DestroyImmediate(go);
+            else
+                UnityEngine.Object.DestroyImmediate(settings);
         }
 
         //------------------------------------------------------------------------------------------

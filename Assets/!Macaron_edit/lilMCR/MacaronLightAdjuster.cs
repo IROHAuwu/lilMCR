@@ -1012,10 +1012,11 @@ namespace liltoon_MCR
             AnimatorController controller = reuse;
             if(controller != null)
             {
-                foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
-                    if(o != null && o != controller) UnityEngine.Object.DestroyImmediate(o, true);
+                Undo.RecordObject(controller, "lilMCR Master Switch");
                 controller.layers = new AnimatorControllerLayer[0];
                 controller.parameters = new AnimatorControllerParameter[0];
+                foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if(o != null && o != controller) Undo.DestroyObjectImmediate(o);
             }
             else
             {
@@ -1523,7 +1524,7 @@ namespace liltoon_MCR
                 ctrl.RemoveLayer(i);
                 foreach(UnityEngine.Object sub in ownedSubAssets)
                 {
-                    if(sub != null && sub != ctrl) UnityEngine.Object.DestroyImmediate(sub, true);
+                    if(sub != null && sub != ctrl) Undo.DestroyObjectImmediate(sub);
                 }
             }
 
@@ -1592,10 +1593,11 @@ namespace liltoon_MCR
             AnimatorController controller = reuse;
             if(controller != null)
             {
-                foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
-                    if(o != null && o != controller) UnityEngine.Object.DestroyImmediate(o, true);
+                Undo.RecordObject(controller, "Macaron Light Adjuster");
                 controller.layers = new AnimatorControllerLayer[0];
                 controller.parameters = new AnimatorControllerParameter[0];
+                foreach(UnityEngine.Object o in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if(o != null && o != controller) Undo.DestroyObjectImmediate(o);
             }
             else
             {

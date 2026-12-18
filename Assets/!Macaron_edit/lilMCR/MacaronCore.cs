@@ -565,11 +565,66 @@ namespace liltoon_MCR
             return SyncShaderKeywords(m, forceAllowDepthFx, true);
         }
 
+        /// <summary>Set by the NDMF keyword-sync plugin on domain load so MacaronKeywordAvatarSync defers to
+        /// non-destructive NDMF Resolving material clones instead of mutating disk .mat assets during build.</summary>
+        public static bool NdmfBuildKeywordSyncActive;
+
         /// <summary>SyncShaderKeywords for NDMF build clones. forceAllowIndent keeps _MCR_INDENT_ON, and lets _MCR_IndentMask
-        /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.</summary>
-        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false)
+        /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.
+        /// forceAllowSkin keeps _MCR_SKIN_ON when _MCR_SkinEnable is animated on at runtime.</summary>
+        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
         {
-            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc);
+            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc, forceAllowSkin);
+        }
+
+        /// <summary>Read-only check: true when <paramref name="m"/> needs any keyword, blue-noise, or capture-pass update
+        /// for a build clone, so NDMF passes only clone disk .mat assets that actually require changes.</summary>
+        public static bool NeedsBuildMaterialSync(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
+        {
+            if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
+            if(m.HasProperty("_MCR_BlueNoise") && m.HasProperty("_MCR_BlueNoiseReady"))
+            {
+                Texture current = m.GetTexture("_MCR_BlueNoise");
+                if(current == null && FindBlueNoise() != null) return true;
+                float ready = current != null ? 1f : 0f;
+                if(!Mathf.Approximately(m.GetFloat("_MCR_BlueNoiseReady"), ready)) return true;
+            }
+            bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
+            bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
+            bool wantMasks = false;
+            for(int i = 0; i < MaskTextureProps.Length; i++)
+            {
+                string prop = MaskTextureProps[i];
+                if(!wantIndent && prop == "_MCR_IndentMask") continue;
+                if(m.HasProperty(prop) && m.GetTexture(prop) != null)
+                {
+                    wantMasks = true;
+                    break;
+                }
+            }
+            if(m.IsKeywordEnabled(KeywordSkin) != wantSkin) return true;
+            if(m.IsKeywordEnabled(KeywordMasks) != wantMasks) return true;
+            if(m.IsKeywordEnabled(KeywordIndent) != wantIndent) return true;
+            bool wantNoDepthFx = !forceAllowDepthFx && !UsesDepthFeatures(m);
+            if(m.IsKeywordEnabled(KeywordNoDepthFx) != wantNoDepthFx) return true;
+            string wantOccKw = null;
+            if(!wantNoDepthFx && !forceAllowDynamicOcc && m.HasProperty(PropOccMethod))
+            {
+                int method = Mathf.RoundToInt(m.GetFloat(PropOccMethod));
+                if(method == 0) wantOccKw = KeywordOccSSAO;
+                else if(method == 1) wantOccKw = KeywordOccRay;
+                else if(method == 2) wantOccKw = KeywordOccGTAO;
+                else if(method == 3) wantOccKw = KeywordOccSoft;
+            }
+            for(int i = 0; i < OccMethodKeywords.Length; i++)
+            {
+                string kw = OccMethodKeywords[i];
+                bool want = kw == wantOccKw;
+                if(m.IsKeywordEnabled(kw) != want) return true;
+            }
+            bool wantCapture;
+            if(CapturePassNeedsChange(m, out wantCapture)) return true;
+            return false;
         }
 
         // Occlusion blue noise (Textures/MCR_BlueNoise.png). Assigned with the keyword sync, so the Inspector, the project
@@ -654,11 +709,11 @@ namespace liltoon_MCR
             return changed;
         }
 
-        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false)
+        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             bool blueNoiseChanged = SyncBlueNoise(m);
-            bool wantSkin = m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f;
+            bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
             bool wantMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
@@ -762,6 +817,11 @@ namespace liltoon_MCR
             return string.Equals(propName, "material._MCR_OccMethod", StringComparison.Ordinal);
         }
 
+        private static bool IsAnimatedSkinPropName(string propName)
+        {
+            return string.Equals(propName, "material._MCR_SkinEnable", StringComparison.Ordinal);
+        }
+
         /// <summary>Returns the set of materials on avatar whose _MCR_IndentEnable switch is animated by any clip.</summary>
         public static HashSet<Material> CollectAnimatedIndentMaterials(GameObject avatar)
         {
@@ -772,6 +832,12 @@ namespace liltoon_MCR
         public static HashSet<Material> CollectAnimatedOccMethodMaterials(GameObject avatar)
         {
             return CollectAnimatedMaterialsByProp(avatar, IsAnimatedOccMethodPropName);
+        }
+
+        /// <summary>Returns the set of materials on avatar whose _MCR_SkinEnable switch is animated by any clip.</summary>
+        public static HashSet<Material> CollectAnimatedSkinMaterials(GameObject avatar)
+        {
+            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedSkinPropName);
         }
 
         private static HashSet<Material> CollectAnimatedMaterialsByProp(GameObject avatar, Func<string, bool> propPredicate)
@@ -875,7 +941,7 @@ namespace liltoon_MCR
             return count;
         }
 
-        internal static List<Material> CollectAvatarMaterials(GameObject avatar)
+        public static List<Material> CollectAvatarMaterials(GameObject avatar)
         {
             var result = new List<Material>();
             if(avatar == null) return result;
@@ -904,10 +970,11 @@ namespace liltoon_MCR
             HashSet<Material> animatedDepthMats = CollectAnimatedDepthMaterials(avatar);
             HashSet<Material> animatedIndentMats = CollectAnimatedIndentMaterials(avatar);
             HashSet<Material> animatedOccMats = CollectAnimatedOccMethodMaterials(avatar);
-            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats, animatedOccMats);
+            HashSet<Material> animatedSkinMats = CollectAnimatedSkinMaterials(avatar);
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats, animatedOccMats, animatedSkinMats);
         }
 
-        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null, HashSet<Material> forceAllowDynamicOccMats = null)
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null, HashSet<Material> forceAllowDynamicOccMats = null, HashSet<Material> forceAllowSkinMats = null)
         {
             if(mats == null) return 0;
             int count = 0;
@@ -918,7 +985,8 @@ namespace liltoon_MCR
                 bool allowDepth = forceAllowDepthFxMats != null && forceAllowDepthFxMats.Contains(m);
                 bool allowIndent = forceAllowIndentMats != null && forceAllowIndentMats.Contains(m);
                 bool allowDynamicOcc = forceAllowDynamicOccMats != null && forceAllowDynamicOccMats.Contains(m);
-                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent, allowDynamicOcc))
+                bool allowSkin = forceAllowSkinMats != null && forceAllowSkinMats.Contains(m);
+                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent, allowDynamicOcc, allowSkin))
                 {
                     EditorUtility.SetDirty(m);
                     count++;
@@ -966,8 +1034,9 @@ namespace liltoon_MCR
             return m.GetShaderPassEnabled(CaptureLightMode) != want;
         }
 
-        /// <summary>SyncCapturePass for every material of an avatar (renderers and animation/dependency materials), with Undo. Returns the number changed.</summary>
-        public static int SyncCapturePasses(GameObject avatar)
+        /// <summary>SyncCapturePass for every material of an avatar (renderers and animation/dependency materials).
+        /// Records Undo by default for edit-time calls; pass recordUndo: false from build hooks.</summary>
+        public static int SyncCapturePasses(GameObject avatar, bool recordUndo = true)
         {
             if(avatar == null) return 0;
             int changed = 0;
@@ -975,7 +1044,7 @@ namespace liltoon_MCR
             {
                 bool want;
                 if(m == null || !CapturePassNeedsChange(m, out want)) continue;
-                Undo.RecordObject(m, "Macaron Capture Pass");
+                if(recordUndo) Undo.RecordObject(m, "Macaron Capture Pass");
                 m.SetShaderPassEnabled(CaptureLightMode, want);
                 EditorUtility.SetDirty(m);
                 changed++;
@@ -1447,6 +1516,25 @@ namespace liltoon_MCR
             {
                 return obj;
             }
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="obj"/> belongs to NDMF's hidden preview scene or is a registered
+        /// NDMF preview proxy object. Safe and cheap when NDMF is absent.
+        /// </summary>
+        public static bool IsNdmfPreviewObject(GameObject obj)
+        {
+            if(obj == null) return false;
+            EnsureNdmfProxyBinding();
+            Scene sc = obj.scene;
+            if(sc.IsValid() && string.Equals(sc.name, s_previewSceneName, StringComparison.Ordinal))
+                return true;
+            if(s_getOriginalForProxy != null)
+            {
+                GameObject orig = ResolveOriginalObject(obj);
+                if(orig != null && orig != obj) return true;
+            }
+            return false;
         }
 
         /// <summary>Clears the cached mapping between scene renderers and NDMF preview proxies.</summary>

@@ -13,6 +13,8 @@ namespace lilMCR.PCSS
     /// avatar in the scene is not touched: the preview stays as the user left it.
     /// Play mode (Gesture Manager, Av3Emulator) is left alone: there the avatar is on the Default layer and the preview is
     /// what makes the shadows visible.
+    /// Serves as the VRCSDK fallback when NDMF is absent; remains a clean no-op when LilMCRPcssPlugin already cleared
+    /// the editor preview layers during NDMF Resolving.
     /// </summary>
     public class LilMCRPcssBuildHook : IVRCSDKPreprocessAvatarCallback
     {

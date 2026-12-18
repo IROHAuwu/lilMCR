@@ -22,6 +22,7 @@ namespace Macaron.Hair
         {
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
+                .AfterPlugin("nadena.dev.modular-avatar.late-transform-stages")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
                 .Run("lilMCR Sheer Hair (eyes through hair / fake shadow)", ctx => Apply(ctx))
                 .PreviewingWith(new HairPreviewFilter());
@@ -51,6 +52,7 @@ namespace Macaron.Hair
                     }
                     foreach (var w in result.warnings) Debug.LogWarning("[lilMCR Sheer Hair] " + w, s);
                     foreach (var pair in result.outputs) HairInput.Assign(pair.Key, pair.Value);
+                    HairBuilder.RecordBuildClones(ctx.AvatarRootObject, result);
                     foreach (var o in result.created) ctx.AssetSaver.SaveAsset(o);
                 }
                 // The dedicated holder object goes with it when nothing else lives there; never destroy the shared lilMCR container.

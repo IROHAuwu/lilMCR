@@ -249,6 +249,7 @@ namespace liltoon_MCR
             {
                 if(r == null || EditorUtility.IsPersistent(r)) continue;
                 if(avatar != null && r.transform.IsChildOf(avatar.transform)) continue;
+                if(MacaronCore.IsNdmfPreviewObject(r.gameObject)) continue;
                 foreach(Material m in r.sharedMaterials)
                 {
                     if(m == null) continue;
@@ -311,14 +312,16 @@ namespace liltoon_MCR
             {
                 if(anim == null || EditorUtility.IsPersistent(anim)) continue;
                 if(avatar != null && anim.transform.IsChildOf(avatar.transform)) continue;
-                if(anim.runtimeAnimatorController != null)
-                    checkExternalAnimAsset(anim.runtimeAnimatorController);
+                if(anim.runtimeAnimatorController == null) continue;
+                if(MacaronCore.IsNdmfPreviewObject(anim.gameObject)) continue;
+                checkExternalAnimAsset(anim.runtimeAnimatorController);
             }
 #if VRC_SDK_VRCSDK3
             foreach(VRCAvatarDescriptor desc in UnityEngine.Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
             {
                 if(desc == null || EditorUtility.IsPersistent(desc)) continue;
                 if(avatar != null && desc.transform.IsChildOf(avatar.transform)) continue;
+                if(MacaronCore.IsNdmfPreviewObject(desc.gameObject)) continue;
                 CollectVrcDescriptorControllers(desc, checkExternalAnimAsset);
             }
 #endif
@@ -329,6 +332,7 @@ namespace liltoon_MCR
                     Component c = obj as Component;
                     if(c == null || EditorUtility.IsPersistent(c)) continue;
                     if(avatar != null && c.transform.IsChildOf(avatar.transform)) continue;
+                    if(MacaronCore.IsNdmfPreviewObject(c.gameObject)) continue;
                     UnityEngine.Object ctrl = ReadObjectMember(c, "animator");
                     if(ctrl != null) checkExternalAnimAsset(ctrl);
                 }
@@ -357,6 +361,7 @@ namespace liltoon_MCR
                     if(!PrefabUtility.IsAnyPrefabInstanceRoot(go)) continue;
                     string extPrefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
                     if(string.IsNullOrEmpty(extPrefabPath) || !nestedSelfPrefabPaths.Contains(extPrefabPath)) continue;
+                    if(MacaronCore.IsNdmfPreviewObject(go)) continue;
                     nestedSelfPrefabPaths.Remove(extPrefabPath);
                     foreach(string dep in AssetDatabase.GetDependencies(extPrefabPath, true)) hit(dep);
                 }

@@ -190,6 +190,8 @@ namespace lilMCR.PCSS
             string outDir = GeneratedFolder;
             int written = 0, removed = 0;
             List<string> changedPaths = new List<string>();
+            List<string> stalePaths = new List<string>();
+            UTF8Encoding utf8NoBom = new UTF8Encoding(false);
             Directory.CreateDirectory(outDir);
 
             foreach(KeyValuePair<string, string> kv in plan)
@@ -198,12 +200,12 @@ namespace lilMCR.PCSS
                 string dir = Path.GetDirectoryName(path);
                 if(!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 if(File.Exists(path) && File.ReadAllText(path) == kv.Value) continue;
-                File.WriteAllText(path, kv.Value, new UTF8Encoding(false));
+                File.WriteAllText(path, kv.Value, utf8NoBom);
                 // A new file gets a .meta with a fixed GUID (Unity would give it a random one): deleting the add-on
                 // folder and importing it again then generates the same shaders with the same GUIDs, and the PCSS
                 // materials keep their shader. An existing .meta is never touched.
                 if(!File.Exists(path + ".meta"))
-                    File.WriteAllText(path + ".meta", "fileFormatVersion: 2\nguid: " + StableGuid(kv.Key) + "\n", new UTF8Encoding(false));
+                    File.WriteAllText(path + ".meta", "fileFormatVersion: 2\nguid: " + StableGuid(kv.Key) + "\n", utf8NoBom);
                 changedPaths.Add(path);
                 written++;
             }
@@ -214,16 +216,45 @@ namespace lilMCR.PCSS
                 string rel = file.Replace('\\', '/').Substring(outDir.Length + 1);
                 if(rel.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) continue;
                 if(plan.ContainsKey(rel)) continue;
-                AssetDatabase.DeleteAsset(outDir + "/" + rel);
-                removed++;
+                stalePaths.Add(outDir + "/" + rel);
+            }
+
+            if(stalePaths.Count > 0)
+            {
+                AssetDatabase.StartAssetEditing();
+                try
+                {
+                    foreach(string stale in stalePaths)
+                    {
+                        AssetDatabase.DeleteAsset(stale);
+                        removed++;
+                    }
+                }
+                finally
+                {
+                    AssetDatabase.StopAssetEditing();
+                }
             }
 
             if(written > 0 || removed > 0)
             {
                 // The .lilcontainer importer depends on every file of its folder, so importing the changed files
-                // re-imports the shaders. Containers of a new folder are picked up by the refresh.
+                // re-imports the shaders. Containers of a new folder are picked up by the refresh first so every
+                // parent directory is registered before the batched ImportAsset pass runs.
                 AssetDatabase.Refresh();
-                foreach(string p in changedPaths) AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                if(changedPaths.Count > 0)
+                {
+                    AssetDatabase.StartAssetEditing();
+                    try
+                    {
+                        foreach(string p in changedPaths)
+                            AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                    }
+                    finally
+                    {
+                        AssetDatabase.StopAssetEditing();
+                    }
+                }
                 SetMessage("已從 {0} 產生 lilMCR PCSS 著色器（更新 {1} 個檔案，刪除 {2} 個）。", src, written, removed);
                 Debug.Log("[lilMCR PCSS] " + LastMessage);
             }
@@ -432,21 +463,56 @@ namespace lilMCR.PCSS
         // Automatic regeneration
 
         private static bool scheduled;
+        private static bool waitingForEditMode;
 
         public static void Schedule()
         {
+            if(EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                WaitForEditMode();
+                return;
+            }
+            ClearWaitForEditMode();
             if(scheduled) return;
             scheduled = true;
-            EditorApplication.delayCall += () =>
+            EditorApplication.delayCall += RunScheduled;
+        }
+
+        private static void WaitForEditMode()
+        {
+            if(waitingForEditMode) return;
+            waitingForEditMode = true;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        private static void ClearWaitForEditMode()
+        {
+            if(!waitingForEditMode) return;
+            waitingForEditMode = false;
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+        }
+
+        private static void OnPlayModeStateChanged(PlayModeStateChange state)
+        {
+            if(state != PlayModeStateChange.EnteredEditMode) return;
+            ClearWaitForEditMode();
+            Schedule();
+        }
+
+        private static void RunScheduled()
+        {
+            scheduled = false;
+            if(EditorApplication.isPlayingOrWillChangePlaymode)
             {
-                scheduled = false;
-                if(EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
-                {
-                    Schedule();
-                    return;
-                }
-                Regenerate(false);
-            };
+                WaitForEditMode();
+                return;
+            }
+            if(BuildPipeline.isBuildingPlayer || EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                Schedule();
+                return;
+            }
+            Regenerate(false);
         }
 
         [InitializeOnLoadMethod]

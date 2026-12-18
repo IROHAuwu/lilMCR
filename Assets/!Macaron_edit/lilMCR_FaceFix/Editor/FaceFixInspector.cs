@@ -80,12 +80,12 @@ namespace lilMCR.FaceFix
             FaceFixAnalyzer.InvalidateCache();
             FaceFixPreviewState.RequestRefresh();
             FaceFixPreviewState.InspectorShown(target as MacaronFaceFix);
-            Undo.undoRedoPerformed += OnUndo;
+            MacaronUndoHelper.Subscribe(OnUndo);
         }
 
         void OnDisable()
         {
-            Undo.undoRedoPerformed -= OnUndo;
+            MacaronUndoHelper.Unsubscribe(OnUndo);
             var c = target as MacaronFaceFix;
             if (c != null) FaceFixPreviewState.ClearTestFor(c);
             FaceFixPreviewState.InspectorHidden(c);

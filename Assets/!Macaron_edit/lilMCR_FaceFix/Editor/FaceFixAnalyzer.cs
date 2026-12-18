@@ -239,7 +239,7 @@ namespace lilMCR.FaceFix
             AssemblyReloadEvents.beforeAssemblyReload += InvalidateCache;
             // No hierarchyChanged flush: any scene edit would rebuild the mesh analysis (~0.3 s on a large face).
             // The Inspector rescans when it opens, after Undo, and with the Rescan button.
-            Undo.undoRedoPerformed += InvalidateCache;
+            MacaronUndoHelper.Subscribe(InvalidateCache);
         }
 
         public static void InvalidateCache()
@@ -262,7 +262,7 @@ namespace lilMCR.FaceFix
         }
 
         public static FaceFixAnalysis Analyze(GameObject avatarRoot, MacaronFaceFix comp, SkinnedMeshRenderer smr, Mesh meshOverride = null, bool bypassCache = false,
-            HashSet<string> rememberedKeys = null, HashSet<AnimationClip> rememberedResetClips = null)
+            HashSet<string> rememberedKeys = null, HashSet<AnimationClip> rememberedResetClips = null, float[] weightOverrides = null)
         {
             if (smr == null) return new FaceFixAnalysis { cache = new FaceFixMeshCache() };
             Mesh mesh = meshOverride != null ? meshOverride : smr.sharedMesh;
@@ -287,7 +287,7 @@ namespace lilMCR.FaceFix
                 if (!bypassCache) PutCache(cache);
             }
 
-            return EvaluateWeights(cache, comp, smr);
+            return EvaluateWeights(cache, comp, smr, weightOverrides);
         }
 
         static FaceFixMeshCache TryGetCache(string key)
@@ -579,8 +579,10 @@ namespace lilMCR.FaceFix
             return c;
         }
 
-        static float GetSceneWeight(SkinnedMeshRenderer smr, Mesh smrMesh, FaceFixMeshCache c, Dictionary<string, int> smrShapeMap, int cacheIdx)
+        static float GetSceneWeight(SkinnedMeshRenderer smr, Mesh smrMesh, FaceFixMeshCache c, Dictionary<string, int> smrShapeMap, int cacheIdx, float[] weightOverrides)
         {
+            if (weightOverrides != null)
+                return cacheIdx >= 0 && cacheIdx < weightOverrides.Length ? weightOverrides[cacheIdx] : 0f;
             if (smr == null || smrMesh == null || cacheIdx < 0) return 0f;
             if (smrMesh == c.mesh)
                 return cacheIdx < smrMesh.blendShapeCount ? smr.GetBlendShapeWeight(cacheIdx) : 0f;
@@ -590,14 +592,14 @@ namespace lilMCR.FaceFix
                 : 0f;
         }
 
-        static FaceFixAnalysis EvaluateWeights(FaceFixMeshCache c, MacaronFaceFix comp, SkinnedMeshRenderer smr)
+        static FaceFixAnalysis EvaluateWeights(FaceFixMeshCache c, MacaronFaceFix comp, SkinnedMeshRenderer smr, float[] weightOverrides = null)
         {
             var a = new FaceFixAnalysis { cache = c };
             if (c.vertexCount == 0 || c.shapeCount == 0) return a;
 
             Mesh smrMesh = smr.sharedMesh;
             Dictionary<string, int> smrShapeMap = null;
-            if (smrMesh != null && smrMesh != c.mesh)
+            if (weightOverrides == null && smrMesh != null && smrMesh != c.mesh)
             {
                 int sc = smrMesh.blendShapeCount;
                 smrShapeMap = new Dictionary<string, int>(sc, StringComparer.Ordinal);
@@ -610,8 +612,8 @@ namespace lilMCR.FaceFix
 
             if (c.blinkAnchorIndex >= 0)
             {
-                float w1 = GetSceneWeight(smr, smrMesh, c, smrShapeMap, c.blinkAnchorIndex);
-                float w2 = c.secondaryBlinkAnchorIndex >= 0 ? GetSceneWeight(smr, smrMesh, c, smrShapeMap, c.secondaryBlinkAnchorIndex) : 0f;
+                float w1 = GetSceneWeight(smr, smrMesh, c, smrShapeMap, c.blinkAnchorIndex, weightOverrides);
+                float w2 = c.secondaryBlinkAnchorIndex >= 0 ? GetSceneWeight(smr, smrMesh, c, smrShapeMap, c.secondaryBlinkAnchorIndex, weightOverrides) : 0f;
                 a.blinkAnchorSceneWeight = Mathf.Abs(w2) > Mathf.Abs(w1) ? w2 : w1;
                 if (Mathf.Abs(a.blinkAnchorSceneWeight) > 0.5f) a.hasBlinkAnchorWarning = true;
             }
@@ -629,7 +631,7 @@ namespace lilMCR.FaceFix
             for (int i = 0; i < c.staticShapes.Length; i++)
             {
                 ShapeStaticInfo st = c.staticShapes[i];
-                float w = GetSceneWeight(smr, smrMesh, c, smrShapeMap, i);
+                float w = GetSceneWeight(smr, smrMesh, c, smrShapeMap, i, weightOverrides);
                 bool hasWeight = Mathf.Abs(w) > 0.01f;
 
                 var info = new ShapeEntryInfo

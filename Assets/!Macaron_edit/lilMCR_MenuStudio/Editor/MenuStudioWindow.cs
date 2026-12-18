@@ -134,7 +134,7 @@ namespace lilMCR.MenuStudio
             showMoreIndex = EditorPrefs.GetBool(PrefShowMoreIndex, false);
 
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
-            Undo.undoRedoPerformed += ForceDirty;
+            MacaronUndoHelper.Subscribe(ForceDirty);
             Undo.postprocessModifications += OnPostprocessModifications;
             Selection.selectionChanged += OnSelection;
             MSPreview.Ended += OnPreviewEnded;
@@ -144,7 +144,7 @@ namespace lilMCR.MenuStudio
         void OnDisable()
         {
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
-            Undo.undoRedoPerformed -= ForceDirty;
+            MacaronUndoHelper.Unsubscribe(ForceDirty);
             Undo.postprocessModifications -= OnPostprocessModifications;
             Selection.selectionChanged -= OnSelection;
             MSPreview.Ended -= OnPreviewEnded;

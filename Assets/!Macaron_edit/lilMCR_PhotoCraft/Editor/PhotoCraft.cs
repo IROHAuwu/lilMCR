@@ -54,7 +54,7 @@ namespace Chromaloom
             minSize=new Vector2(268,595);
             if(mesh)Scan();
             EditorApplication.playModeStateChanged+=Play;
-            Undo.undoRedoPerformed+=Sync;
+            liltoon_MCR.MacaronUndoHelper.Subscribe(Sync);
         }
         void Play(PlayModeStateChange state){
             if(state==PlayModeStateChange.ExitingEditMode){
@@ -81,7 +81,7 @@ namespace Chromaloom
                 Repaint();
             }
         }
-        void OnDisable(){EndLayerTransform(true);if(transformMaterial)DestroyImmediate(transformMaterial);FinishNativeBrushColor();DisposeLiquify();DisposeSelection();if(brushPreviewMask)DestroyImmediate(brushPreviewMask);ResumeHair();EditorApplication.playModeStateChanged-=Play;Undo.undoRedoPerformed-=Sync;ClearClipboard();Clear();if(fx)DestroyImmediate(fx);if(layerBoundsMaterial)DestroyImmediate(layerBoundsMaterial);}
+        void OnDisable(){EndLayerTransform(true);if(transformMaterial)DestroyImmediate(transformMaterial);FinishNativeBrushColor();DisposeLiquify();DisposeSelection();if(brushPreviewMask)DestroyImmediate(brushPreviewMask);ResumeHair();EditorApplication.playModeStateChanged-=Play;liltoon_MCR.MacaronUndoHelper.Unsubscribe(Sync);ClearClipboard();Clear();if(fx)DestroyImmediate(fx);if(layerBoundsMaterial)DestroyImmediate(layerBoundsMaterial);}
         void Sync(){if(mesh && groups.Any(g=>g.slots.Any(i=>!Matches(g,i))))Scan();Repaint();}
         bool Matches(Group g,int i)=>mesh&&i<mesh.sharedMaterials.Length&&mesh.sharedMaterials[i]==g.original;
         void Bind(GameObject go){

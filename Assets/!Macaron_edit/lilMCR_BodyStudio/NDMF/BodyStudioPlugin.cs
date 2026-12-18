@@ -11,7 +11,7 @@ namespace lilMCR.BodyStudio
 {
     /// <summary>
     /// NDMF build plugin for lilMCR Body Studio (3-stage Transforming pipeline):
-    /// - Pass 0 (after Eye AO Guard, before Modular Avatar):
+    /// - Pass 0 (after Eye AO Guard, before Menu Studio and Modular Avatar):
     ///   Opt-in Layer 3 toggle menu/parameter/FX MergeAnimator &amp; MA Scale Adjuster target prep
     ///   (all bone transforms stay untouched at rest so MA MergeArmature never inverts clothing bindposes).
     /// - Pass 1 (after nadena.dev.modular-avatar, before nadena.dev.modular-avatar.late-transform-stages):
@@ -37,6 +37,7 @@ namespace lilMCR.BodyStudio
         {
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("macaron.lilmcr-eye-ao-guard")
+                .BeforePlugin("macaron.lilmcr-menu-studio")
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Body Studio: toggle prep", RunPass0);
 

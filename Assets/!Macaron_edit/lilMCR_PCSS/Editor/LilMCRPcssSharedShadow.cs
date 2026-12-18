@@ -30,6 +30,7 @@ namespace lilMCR.PCSS
             {
                 if(EditorUtility.IsPersistent(renderer) || !renderer.gameObject.scene.IsValid()) continue;
                 if(!renderer.sharedMaterials.Any(seedSet.Contains)) continue;
+                if(liltoon_MCR.MacaronCore.IsNdmfPreviewObject(renderer.gameObject)) continue;
                 // The dedicated rig identifies the configured root even without the SDK.
                 Transform root = null;
                 for(var t = renderer.transform; t != null; t = t.parent)

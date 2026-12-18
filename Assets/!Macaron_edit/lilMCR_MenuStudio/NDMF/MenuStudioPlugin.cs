@@ -28,7 +28,11 @@ namespace lilMCR.MenuStudio
                 .Run("lilMCR Menu Studio: generate controls", ctx => Generate(ctx));
             // Note: do NOT add AfterPlugin("jp.lilxyzw.lilycalinventory") here; lilycalInventory runs passes both
             // before and after modular-avatar in Transforming, while its menu creation already completes in Resolving.
+            // Likewise, do NOT add AfterPlugin("macaron.lilmcr-body-studio") here: BodyStudio runs passes both before
+            // and after modular-avatar in Transforming, so BodyStudio Pass 0 orders itself via
+            // BeforePlugin("macaron.lilmcr-menu-studio") instead to avoid a cycle.
             InPhase(BuildPhase.Transforming)
+                .AfterPlugin("macaron.lilmcr-eye-ao-guard")
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Menu Studio: center titles", ctx => Titles(ctx));
         }

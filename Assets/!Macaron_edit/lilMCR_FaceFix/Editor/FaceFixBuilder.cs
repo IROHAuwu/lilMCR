@@ -29,7 +29,9 @@ namespace lilMCR.FaceFix
     /// </summary>
     internal static class FaceFixBuilder
     {
-        public static FaceFixBuildResult Build(SkinnedMeshRenderer smr, MacaronFaceFix comp, FaceFixAnalysis analysis, Mesh sourceMeshOverride = null)
+        internal const string PermanentBakeFolder = "Assets/lilMCR/FaceFix";
+
+        public static FaceFixBuildResult Build(SkinnedMeshRenderer smr, MacaronFaceFix comp, FaceFixAnalysis analysis, Mesh sourceMeshOverride = null, float[] weightOverrides = null)
         {
             var result = new FaceFixBuildResult();
             if (smr == null || comp == null || analysis == null || analysis.mesh == null) return result;
@@ -61,7 +63,9 @@ namespace lilMCR.FaceFix
             var tmpNB = new Vector3[vCount];
             var tmpTB = new Vector3[vCount];
 
-            int smrShapeCount = smr.sharedMesh != null ? smr.sharedMesh.blendShapeCount : 0;
+            int smrShapeCount = weightOverrides != null
+                ? weightOverrides.Length
+                : (smr.sharedMesh != null ? smr.sharedMesh.blendShapeCount : 0);
             int sceneLimit = Mathf.Min(src.blendShapeCount, smrShapeCount);
             var sampledSceneShapes = new bool[src.blendShapeCount];
 
@@ -274,7 +278,7 @@ namespace lilMCR.FaceFix
             for (int s = 0; s < sceneLimit; s++)
             {
                 if (sampledSceneShapes[s]) continue;
-                float w = smr.GetBlendShapeWeight(s);
+                float w = weightOverrides != null ? weightOverrides[s] : smr.GetBlendShapeWeight(s);
                 if (Mathf.Abs(w) <= 0.01f) continue;
                 if (src.GetBlendShapeFrameCount(s) <= 0) continue;
                 SampleBlendShapeAtWeight(src, s, w, tmpVA, tmpNA, tmpTA, tmpVB, tmpNB, tmpTB);
@@ -2435,24 +2439,46 @@ namespace lilMCR.FaceFix
                 return false;
             }
 
+            // Compute effective source weights without mutating smr before Undo.RecordObject.
             int sc = sourceMesh.blendShapeCount;
-            var snapshotWeights = new float[sc];
-            for (int i = 0; i < sc; i++) snapshotWeights[i] = smr.GetBlendShapeWeight(i);
+            var effectiveWeights = new float[sc];
+            Mesh currentMesh = smr.sharedMesh;
+            if (currentMesh == sourceMesh)
+            {
+                int limit = Mathf.Min(sc, currentMesh.blendShapeCount);
+                for (int i = 0; i < limit; i++) effectiveWeights[i] = smr.GetBlendShapeWeight(i);
+            }
+            else if (currentMesh != null)
+            {
+                int curCount = currentMesh.blendShapeCount;
+                var curMap = new Dictionary<string, int>(curCount, StringComparer.Ordinal);
+                for (int i = 0; i < curCount; i++)
+                {
+                    string n = currentMesh.GetBlendShapeName(i);
+                    if (!curMap.ContainsKey(n)) curMap[n] = i;
+                }
+                for (int i = 0; i < sc; i++)
+                {
+                    if (curMap.TryGetValue(sourceMesh.GetBlendShapeName(i), out int curIdx))
+                        effectiveWeights[i] = smr.GetBlendShapeWeight(curIdx);
+                }
+            }
 
-            if (wasBakedActive && comp.originalBakedWeights != null)
+            bool restorePrevWeights = wasBakedActive && comp.originalMeshBackup != null
+                && comp.originalBakedWeights != null && comp.originalBakedWeights.Count > 0;
+            if (restorePrevWeights)
             {
                 for (int i = 0; i < comp.originalBakedWeights.Count; i++)
                 {
                     int idx = sourceMesh.GetBlendShapeIndex(comp.originalBakedWeights[i].name);
-                    if (idx >= 0) smr.SetBlendShapeWeight(idx, comp.originalBakedWeights[i].weight);
+                    if (idx >= 0 && idx < sc) effectiveWeights[idx] = comp.originalBakedWeights[i].weight;
                 }
             }
 
-            FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatarRoot, comp, smr, sourceMesh, bypassCache: true);
-            FaceFixBuildResult built = Build(smr, comp, analysis, sourceMesh);
+            FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatarRoot, comp, smr, sourceMesh, bypassCache: true, weightOverrides: effectiveWeights);
+            FaceFixBuildResult built = Build(smr, comp, analysis, sourceMesh, weightOverrides: effectiveWeights);
             if (built == null || built.mesh == null || built.appliedModifierCount == 0)
             {
-                for (int i = 0; i < sc; i++) smr.SetBlendShapeWeight(i, snapshotWeights[i]);
                 bool noModifiers = built != null && built.appliedModifierCount == 0;
                 built?.Destroy();
                 assetPathOrError = FaceFixText.T(noModifiers
@@ -2461,76 +2487,84 @@ namespace lilMCR.FaceFix
                 return false;
             }
 
-            string folder = "Assets/lilMCR/FaceFix";
-            MacaronCore.EnsureFolder(folder);
+            MacaronCore.EnsureFolder(PermanentBakeFolder);
             string avName = MacaronCore.SafeFileName(avatarRoot != null ? avatarRoot.name : "Avatar");
             string mName = MacaronCore.SafeFileName(sourceMesh.name);
-            string path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{avName}_{mName}_FaceFix.asset");
+            string path = AssetDatabase.GenerateUniqueAssetPath($"{PermanentBakeFolder}/{avName}_{mName}_FaceFix.asset");
 
             AssetDatabase.CreateAsset(built.mesh, path);
+            FaceFixMeshAssetJanitor.Register(path);
             AssetDatabase.SaveAssets();
+            Mesh persistedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(path) ?? built.mesh;
 
+            Mesh previousBaked = wasBakedActive ? comp.permanentBakedMesh : null;
+            if (previousBaked != null && previousBaked != persistedMesh)
+                FaceFixMeshAssetJanitor.RegisterIfOwned(previousBaked);
+
+            List<MacaronFaceFix.SavedWeight> prevSavedWeights = restorePrevWeights
+                ? new List<MacaronFaceFix.SavedWeight>(comp.originalBakedWeights)
+                : null;
+
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR Face Fix Permanent Bake");
             Undo.RecordObject(comp, "lilMCR Face Fix Permanent Bake");
             Undo.RecordObject(smr, "lilMCR Face Fix Permanent Bake");
 
-            Mesh previousBaked = wasBakedActive ? comp.permanentBakedMesh : null;
             if (!wasBakedActive) comp.originalMeshBackup = sourceMesh;
-            comp.permanentBakedMesh = built.mesh;
-            comp.originalBakedWeights.Clear();
+            comp.permanentBakedMesh = persistedMesh;
+            if (comp.originalBakedWeights == null) comp.originalBakedWeights = new List<MacaronFaceFix.SavedWeight>();
+            else comp.originalBakedWeights.Clear();
 
-            smr.sharedMesh = built.mesh;
+            smr.sharedMesh = persistedMesh;
+            // Restore previously baked-out weights so modifiers no longer baked in BakeBase (or when switching to NonDestructive) keep their original values.
+            if (prevSavedWeights != null)
+            {
+                for (int i = 0; i < prevSavedWeights.Count; i++)
+                {
+                    int idx = persistedMesh.GetBlendShapeIndex(prevSavedWeights[i].name);
+                    if (idx >= 0) smr.SetBlendShapeWeight(idx, prevSavedWeights[i].weight);
+                }
+            }
             if (comp.applyMode == MacaronFaceFix.ApplyMode.BakeBase)
             {
                 for (int i = 0; i < built.weightsToZero.Count; i++)
                 {
-                    int idx = built.weightsToZero[i];
-                    string sName = sourceMesh.GetBlendShapeName(idx);
+                    int srcIdx = built.weightsToZero[i];
+                    string sName = sourceMesh.GetBlendShapeName(srcIdx);
                     comp.originalBakedWeights.Add(new MacaronFaceFix.SavedWeight
                     {
                         name = sName,
-                        weight = smr.GetBlendShapeWeight(idx)
+                        weight = effectiveWeights[srcIdx]
                     });
-                    smr.SetBlendShapeWeight(idx, 0f);
+                    int dstIdx = persistedMesh.GetBlendShapeIndex(sName);
+                    if (dstIdx >= 0) smr.SetBlendShapeWeight(dstIdx, 0f);
                 }
             }
 
+            if (PrefabUtility.IsPartOfPrefabInstance(comp))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
+            if (PrefabUtility.IsPartOfPrefabInstance(smr))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(smr);
             EditorUtility.SetDirty(comp);
             EditorUtility.SetDirty(smr);
-            DeletePreviousBake(previousBaked, built.mesh, folder, comp, smr);
+            Undo.CollapseUndoOperations(undoGroup);
+
+            FaceFixMeshAssetJanitor.AfterOperation();
             assetPathOrError = path;
             return true;
-        }
-
-        // Re-bake: the mesh of the previous bake is deleted, so the folder does not fill up with old copies. Only our own
-        // files (in the Face Fix folder) that nothing else in the open scenes uses. Its Undo history is cleared with it:
-        // an Undo back to the deleted mesh would leave the face without a mesh. "Restore" still goes back to the original.
-        static void DeletePreviousBake(Mesh previous, Mesh current, string folder, MacaronFaceFix comp, SkinnedMeshRenderer smr)
-        {
-            if (previous == null || previous == current) return;
-            string oldPath = AssetDatabase.GetAssetPath(previous);
-            if (string.IsNullOrEmpty(oldPath) || !oldPath.StartsWith(folder + "/", System.StringComparison.Ordinal)) return;
-            if (AssetDatabase.LoadMainAssetAtPath(oldPath) != previous) return;
-            for (int si = 0; si < UnityEngine.SceneManagement.SceneManager.sceneCount; si++)
-            {
-                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(si);
-                if (!scene.isLoaded) continue;
-                foreach (GameObject go in scene.GetRootGameObjects())
-                {
-                    foreach (SkinnedMeshRenderer r in go.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                        if (r != smr && r.sharedMesh == previous) return;
-                    foreach (MacaronFaceFix f in go.GetComponentsInChildren<MacaronFaceFix>(true))
-                        if (f != comp && (f.permanentBakedMesh == previous || f.originalMeshBackup == previous)) return;
-                }
-            }
-            Undo.ClearUndo(comp);
-            Undo.ClearUndo(smr);
-            AssetDatabase.DeleteAsset(oldPath);
         }
 
         public static void RestorePermanentAsset(MacaronFaceFix comp)
         {
             if (comp == null || comp.faceRenderer == null) return;
             var smr = comp.faceRenderer;
+            if (comp.permanentBakedMesh != null)
+                FaceFixMeshAssetJanitor.RegisterIfOwned(comp.permanentBakedMesh);
+
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR Face Fix Restore Mesh");
             Undo.RecordObject(comp, "lilMCR Face Fix Restore Mesh");
             Undo.RecordObject(smr, "lilMCR Face Fix Restore Mesh");
 
@@ -2547,9 +2581,184 @@ namespace lilMCR.FaceFix
                 }
             }
             comp.permanentBakedMesh = null;
-            comp.originalBakedWeights.Clear();
+            if (comp.originalBakedWeights != null) comp.originalBakedWeights.Clear();
+            if (PrefabUtility.IsPartOfPrefabInstance(comp))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
+            if (PrefabUtility.IsPartOfPrefabInstance(smr))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(smr);
             EditorUtility.SetDirty(comp);
             EditorUtility.SetDirty(smr);
+            Undo.CollapseUndoOperations(undoGroup);
+
+            FaceFixMeshAssetJanitor.AfterOperation();
+        }
+    }
+
+    /// <summary>
+    /// Deletes permanent Face Fix mesh assets once Ctrl+Z has taken them out of use and they can no longer be redone.
+    /// An undo that drops an asset from every loaded renderer and MacaronFaceFix component marks it; the next
+    /// permanent bake or restore operation (which clears Unity's redo stack) deletes it, unless a Prefab or an
+    /// unloaded scene still references it. An asset replaced by a later bake is never marked while Undo can still
+    /// restore it.
+    /// </summary>
+    [InitializeOnLoad]
+    internal static class FaceFixMeshAssetJanitor
+    {
+        private const string StateKey = "lilMCR.FaceFix.CreatedMeshAssets";
+
+        [Serializable]
+        private sealed class Entry
+        {
+            public string path;
+            public bool inUse;
+            public bool undone;
+        }
+
+        [Serializable]
+        private sealed class State
+        {
+            public List<Entry> entries = new List<Entry>();
+        }
+
+        static FaceFixMeshAssetJanitor()
+        {
+#if UNITY_2022_2_OR_NEWER
+            Undo.undoRedoEvent -= OnUndoRedo;
+            Undo.undoRedoEvent += OnUndoRedo;
+            AssemblyReloadEvents.beforeAssemblyReload -= Unsubscribe;
+            AssemblyReloadEvents.beforeAssemblyReload += Unsubscribe;
+#endif
+        }
+
+#if UNITY_2022_2_OR_NEWER
+        private static void Unsubscribe()
+        {
+            Undo.undoRedoEvent -= OnUndoRedo;
+        }
+#endif
+
+        // SessionState survives script reloads, matching the Unity Undo history it tracks.
+        private static State Load()
+        {
+            string json = SessionState.GetString(StateKey, string.Empty);
+            State s = string.IsNullOrEmpty(json) ? null : JsonUtility.FromJson<State>(json);
+            if (s == null) s = new State();
+            if (s.entries == null) s.entries = new List<Entry>();
+            return s;
+        }
+
+        private static void Save(State s)
+        {
+            SessionState.SetString(StateKey, JsonUtility.ToJson(s));
+        }
+
+        private static bool IsOwnedPath(string path)
+        {
+            return !string.IsNullOrEmpty(path)
+                && path.StartsWith(FaceFixBuilder.PermanentBakeFolder + "/", StringComparison.Ordinal)
+                && path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static void Register(string path)
+        {
+            if (!IsOwnedPath(path)) return;
+            State s = Load();
+            for (int i = 0; i < s.entries.Count; i++)
+            {
+                if (string.Equals(s.entries[i].path, path, StringComparison.Ordinal)) return;
+            }
+            s.entries.Add(new Entry { path = path });
+            Save(s);
+        }
+
+        internal static void RegisterIfOwned(Mesh mesh)
+        {
+            if (mesh == null) return;
+            string path = AssetDatabase.GetAssetPath(mesh);
+            if (!IsOwnedPath(path)) return;
+            if (AssetDatabase.LoadMainAssetAtPath(path) != mesh) return;
+            Register(path);
+        }
+
+        internal static void AfterOperation()
+        {
+            State s = Load();
+            if (s.entries.Count == 0) return;
+            HashSet<string> used = CollectUsedMeshPaths();
+            var deletable = new List<string>();
+            for (int i = s.entries.Count - 1; i >= 0; i--)
+            {
+                Entry e = s.entries[i];
+                if (e == null || !IsOwnedPath(e.path) || AssetDatabase.LoadAssetAtPath<Mesh>(e.path) == null)
+                {
+                    s.entries.RemoveAt(i);
+                    continue;
+                }
+                bool inUse = used.Contains(e.path);
+                if (e.undone && !inUse)
+                {
+                    deletable.Add(e.path);
+                    s.entries.RemoveAt(i);
+                    continue;
+                }
+                e.inUse = inUse;
+                e.undone = false;
+            }
+            if (deletable.Count > 0)
+            {
+                // Only loaded objects were checked above. A Prefab or an unloaded scene may still reference the mesh:
+                // any externally referenced asset is kept and no longer tracked.
+                HashSet<string> external = MacaronCore.FindExternallyReferencedAssets(null, deletable);
+                for (int i = 0; i < deletable.Count; i++)
+                {
+                    string path = deletable[i];
+                    if (external.Contains(path)) continue;
+                    AssetDatabase.DeleteAsset(path);
+                }
+            }
+            Save(s);
+        }
+
+#if UNITY_2022_2_OR_NEWER
+        private static void OnUndoRedo(in UndoRedoInfo info)
+        {
+            State s = Load();
+            if (s.entries.Count == 0) return;
+            HashSet<string> used = CollectUsedMeshPaths();
+            for (int i = 0; i < s.entries.Count; i++)
+            {
+                Entry e = s.entries[i];
+                if (e == null) continue;
+                bool inUse = used.Contains(e.path);
+                if (!info.isRedo && e.inUse && !inUse) e.undone = true;
+                else if (inUse) e.undone = false;
+                e.inUse = inUse;
+            }
+            Save(s);
+        }
+#endif
+
+        private static HashSet<string> CollectUsedMeshPaths()
+        {
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (SkinnedMeshRenderer r in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>())
+                AddPath(used, r != null ? r.sharedMesh : null);
+            foreach (MeshFilter f in Resources.FindObjectsOfTypeAll<MeshFilter>())
+                AddPath(used, f != null ? f.sharedMesh : null);
+            foreach (MacaronFaceFix ff in Resources.FindObjectsOfTypeAll<MacaronFaceFix>())
+            {
+                if (ff == null) continue;
+                AddPath(used, ff.permanentBakedMesh);
+                AddPath(used, ff.originalMeshBackup);
+            }
+            return used;
+        }
+
+        private static void AddPath(HashSet<string> used, Mesh mesh)
+        {
+            if (mesh == null) return;
+            string p = AssetDatabase.GetAssetPath(mesh);
+            if (!string.IsNullOrEmpty(p)) used.Add(p);
         }
     }
 }

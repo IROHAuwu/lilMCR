@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
+using liltoon_MCR;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.preview;
 using UnityEditor;
@@ -52,7 +53,7 @@ namespace lilMCR.EyeAOCap
                 catch (Exception e) { Debug.LogError("[lilMCR Eye AO Guard] " + e, c); }
                 var go = c.gameObject;
                 Object.DestroyImmediate(c);
-                if (go != avatar && go.name != "lilMCR" && go.transform.childCount == 0 && go.GetComponents<Component>().Length == 1)
+                if (go != avatar && go.name != MacaronContainer.RootName && go.transform.childCount == 0 && go.GetComponents<Component>().Length == 1)
                     Object.DestroyImmediate(go);
             }
         }
@@ -145,8 +146,24 @@ namespace lilMCR.EyeAOCap
                 lid.SetActive(false);
                 // MA shows the menu item's object name when no label is set.
                 var menu = new GameObject(EyeCapText.T("眼白 AO 防止"));
-                menu.transform.SetParent(ctx.AvatarRootObject.transform, false);
-                menu.AddComponent<ModularAvatarMenuInstaller>();
+                Transform mcrRoot = MacaronContainer.FindRoot(ctx.AvatarRootObject);
+                ModularAvatarMenuItem rootMenuItem = mcrRoot != null && mcrRoot.gameObject.activeInHierarchy
+                    ? mcrRoot.GetComponent<ModularAvatarMenuItem>()
+                    : null;
+                bool nestUnderMcrRoot = rootMenuItem != null
+                    && rootMenuItem.enabled
+                    && rootMenuItem.Control != null
+                    && rootMenuItem.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
+                    && rootMenuItem.MenuSource == SubmenuSource.Children;
+                if (nestUnderMcrRoot)
+                {
+                    menu.transform.SetParent(mcrRoot, false);
+                }
+                else
+                {
+                    menu.transform.SetParent(ctx.AvatarRootObject.transform, false);
+                    menu.AddComponent<ModularAvatarMenuInstaller>();
+                }
                 var item = menu.AddComponent<ModularAvatarMenuItem>();
                 item.Control = new VRCExpressionsMenu.Control
                 {

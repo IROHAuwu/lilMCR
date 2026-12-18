@@ -66,6 +66,7 @@ namespace Macaron.Hair
     {
         public readonly Dictionary<Renderer, RendererState> outputs = new Dictionary<Renderer, RendererState>();
         public readonly List<Object> created = new List<Object>();
+        public readonly List<(Material source, Material clone)> materialClones = new List<(Material, Material)>();
         public readonly List<string> warnings = new List<string>();
         public string error;
 
@@ -73,6 +74,7 @@ namespace Macaron.Hair
         {
             foreach (var o in created) if (o != null && !EditorUtility.IsPersistent(o)) Object.DestroyImmediate(o);
             created.Clear();
+            materialClones.Clear();
         }
     }
 
@@ -166,6 +168,17 @@ namespace Macaron.Hair
             if (found) return found;
             var animator = t.GetComponentInParent<Animator>();
             return animator ? animator.transform : t.root;
+        }
+
+        /// <summary>Records build-time material clones into MacaronBuildMaterialMap for downstream NDMF passes.</summary>
+        internal static void RecordBuildClones(GameObject avatarRoot, HairBuildResult result)
+        {
+            if (avatarRoot == null || result == null || result.materialClones.Count == 0) return;
+            for (int i = 0; i < result.materialClones.Count; i++)
+            {
+                var pair = result.materialClones[i];
+                MacaronBuildMaterialMap.RecordClone(avatarRoot, pair.source, pair.clone);
+            }
         }
 
         //------------------------------------------------------------------------------------------
@@ -274,8 +287,12 @@ namespace Macaron.Hair
                 if (!clones.TryGetValue((src, role), out var m))
                 {
                     m = make(src);
-                    m.name = src.name + " (" + role + ")";
-                    result.created.Add(m);
+                    if (m != null)
+                    {
+                        m.name = src.name + " (" + role + ")";
+                        result.created.Add(m);
+                        if (src != null && !ReferenceEquals(src, m)) result.materialClones.Add((src, m));
+                    }
                     clones.Add((src, role), m);
                 }
                 return m;

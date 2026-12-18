@@ -41,13 +41,13 @@ namespace lilMCR.BodyStudio
         {
             cacheDirty = true;
             EditorApplication.hierarchyChanged += MarkCacheDirty;
-            Undo.undoRedoPerformed += MarkCacheDirty;
+            liltoon_MCR.MacaronUndoHelper.Subscribe(MarkCacheDirty);
         }
 
         private void OnDisable()
         {
             EditorApplication.hierarchyChanged -= MarkCacheDirty;
-            Undo.undoRedoPerformed -= MarkCacheDirty;
+            liltoon_MCR.MacaronUndoHelper.Unsubscribe(MarkCacheDirty);
         }
 
         private void MarkCacheDirty()

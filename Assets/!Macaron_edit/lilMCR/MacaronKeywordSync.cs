@@ -89,20 +89,20 @@ namespace liltoon_MCR
     }
 
 #if VRC_SDK_VRCSDK3
-    // VRChat avatar uploads build asset bundles, which do not call IPreprocessBuildWithReport. lilToon's inspector also
-    // clears every keyword of a material when it is edited (re-synced only while the lilMCR section is drawn), so the
-    // avatar's materials are synced once more right before the upload. Runs before NDMF (-11000), so materials that
-    // NDMF tools copy already carry the right keywords.
+    // VRChat avatar uploads build asset bundles, which do not call IPreprocessBuildWithReport. When NDMF is active,
+    // the NDMF Resolving pass syncs keywords and capture passes on cloned build materials without mutating disk .mat
+    // assets or Undo; this callback stays as the no-NDMF fallback at -12000 (before NDMF's -11000).
     public sealed class MacaronKeywordAvatarSync : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback
     {
         public int callbackOrder { get { return -12000; } }
 
         public bool OnPreprocessAvatar(GameObject avatarGameObject)
         {
+            if(MacaronCore.NdmfBuildKeywordSyncActive) return true;
             try
             {
                 int n = MacaronCore.SyncAvatarMaterialKeywords(avatarGameObject);
-                n += MacaronCore.SyncCapturePasses(avatarGameObject);
+                n += MacaronCore.SyncCapturePasses(avatarGameObject, recordUndo: false);
                 if(n > 0) Debug.Log("[lilMCR] " + n + " material(s): shader keywords / capture pass updated before upload.");
             }
             catch(Exception e)

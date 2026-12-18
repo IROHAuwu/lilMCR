@@ -65,6 +65,12 @@ namespace liltoon_MCR.ColorChanger
                         var map = CCOutput.Persist(result, obj => AddToContainer(ctx, obj), animatedDepth, animatedIndent);
                         result.perSlot.Clear();
                         CCOutput.Assign(session.slots, map, perSlot, false);
+                        MacaronBuildMaterialMap.RecordClones(avatar, map);
+                        foreach(var p in perSlot)
+                        {
+                            if(p != null && p.original != null && p.material != null && p.material != p.original)
+                                MacaronBuildMaterialMap.RecordClone(avatar, p.original, p.material);
+                        }
                         RecordRemaps(state, map, perSlot);
                     }
                     catch(System.Exception e)

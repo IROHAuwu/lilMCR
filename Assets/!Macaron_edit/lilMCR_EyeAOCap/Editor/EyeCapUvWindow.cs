@@ -41,9 +41,9 @@ namespace lilMCR.EyeAOCap
         void OnEnable()
         {
             titleContent = new GUIContent(EyeCapText.T("眼洞的 UV 選取"));    // also after a script reload
-            Undo.undoRedoPerformed += OnUndo;
+            MacaronUndoHelper.Subscribe(OnUndo);
         }
-        void OnDisable() { Undo.undoRedoPerformed -= OnUndo; }
+        void OnDisable() { MacaronUndoHelper.Unsubscribe(OnUndo); }
         void OnUndo() { Repaint(); SceneView.RepaintAll(); }
 
         Mesh FaceMesh => comp != null && comp.sourceRenderer != null ? comp.sourceRenderer.sharedMesh : null;

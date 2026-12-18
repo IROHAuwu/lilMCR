@@ -76,7 +76,7 @@ namespace liltoon_MCR.ColorChanger
         void OnEnable()
         {
             titleContent = new GUIContent("lilMCR · Color Changer");
-            Undo.undoRedoPerformed += OnUndo;
+            MacaronUndoHelper.Subscribe(OnUndo);
             EditorApplication.update += OnUpdate;
             AssemblyReloadEvents.beforeAssemblyReload += StoreDraft;
             CCPreview.ExternalChange += OnExternalChange;
@@ -109,7 +109,7 @@ namespace liltoon_MCR.ColorChanger
 
         void OnDisable()
         {
-            Undo.undoRedoPerformed -= OnUndo;
+            MacaronUndoHelper.Unsubscribe(OnUndo);
             EditorApplication.update -= OnUpdate;
             AssemblyReloadEvents.beforeAssemblyReload -= StoreDraft;
             CCPreview.ExternalChange -= OnExternalChange;
