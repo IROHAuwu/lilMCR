@@ -721,6 +721,36 @@ float2 MCR_SurfaceNoiseCS(MCRSurface s)
 #endif
 }
 
+float2 MCR_AONoiseCS(MCRSurface s, MCRDepthInfo di)
+{
+    // Both eyes use the left eye projection. Project the root at camera height:
+    // projecting a foot-level origin directly amplifies pitch and forward motion.
+    // A fixed vertical scale targets close-ups at one third of a world unit.
+    // Rounding the translation preserves the blue-noise pixel grid.
+    float4 pivot = float4(LIL_MATRIX_M._m03_m13_m23, 1.0);
+#if defined(USING_STEREO_MATRICES)
+    float3 anchorCam = unity_StereoWorldSpaceCameraPos[0];
+#else
+    float3 anchorCam = _WorldSpaceCameraPos;
+#endif
+    float vertical = pivot.y - anchorCam.y;
+    pivot.y = anchorCam.y;
+#if defined(USING_STEREO_MATRICES)
+    float4 pivotCS = mul(unity_StereoMatrixVP[0], pivot);
+    float focalY = unity_StereoMatrixP[0]._m11;
+#else
+    float4 pivotCS = mul(UNITY_MATRIX_VP, pivot);
+    float focalY = LIL_MATRIX_P._m11;
+#endif
+    float2 projected = pivotCS.xy / max(pivotCS.w,0.05);
+    projected.y += vertical * focalY * 3.0;
+#if UNITY_UV_STARTS_AT_TOP
+    projected.y = -projected.y;
+#endif
+    float2 offset = pivotCS.w > 0.05 ? round(projected * (0.5 * di.screenSize)) : 0.0.xx;
+    return MCR_SurfaceNoiseCS(s) - offset;
+}
+
 MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di, out float coverDepth)
 {
     MCRSurface s;
@@ -987,7 +1017,7 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
     // Depth texture precision drops with distance: the self-occlusion tolerance follows it.
     float bias = max(_MCR_SSAOBias, 0.0) + s.depth * 0.0003;
     float spread = saturate(_MCR_SSAOSpread);
-    float rotate = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_JitterNoise(MCR_AONoiseCS(s, di), int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Hemisphere frame in clip space: a sample is origin + T*a + B*b + N*c (3 multiply-adds, no matrix per sample).
     // Pre-scale T, B, N and facetH by the constant Spread normalization factor outside the loop.
@@ -1210,7 +1240,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene, bool stan
     float rangeStart = max(rangeEnd * 0.25, radius);
     float spiralPower = lerp(0.5, 2.0, saturate(_MCR_SoftFocus));
     float liftAmount = saturate(_MCR_SoftLift);
-    float rotate = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
+    float rotate = MCR_JitterNoise(MCR_AONoiseCS(s, di), int2(0, 0)) * saturate(_MCR_OccNoise) * MCR_TWO_PI;
 
     // Sample frame in clip space: pre-scale T, B, N and facetH outside the loop.
     float invDirLen = rsqrt(max((1.0 - liftAmount) * (1.0 - liftAmount) + liftAmount * liftAmount, MCR_EPS));
@@ -1483,7 +1513,7 @@ float MCR_RTWeightAt(bool regular, float4 clip, MCRSurface s, MCRDepthInfo di, M
 float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, int rays, int steps)
 {
     float k = MCR_OccFocusPower();
-    float3 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
+    float3 noise = MCR_OccNoiseValues(MCR_AONoiseCS(s, di));
 
     // Soft: a hit lets part of the ray through (averages several steps, less noise). Softness 0: the first hit decides.
     // The partial opacity is per step, scaled so that the quality level (step count) does not change the level.
@@ -1510,9 +1540,10 @@ float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, i
     float invRays = rcp((float)max(rays, 1));
     float azimuthStep = MCR_TWO_PI * invRays;
     float bandScale = amount * invRays;
-    // Jitter within the central half of each band. noise.z = (B - 0.25) * amount.
-    float bandOffset = (0.375 * amount + 0.5 * noise.z) * invRays;
+    // Jitter within the central quarter of each band. noise.z = (B - 0.25) * amount.
+    float bandOffset = (0.4375 * amount + 0.25 * noise.z) * invRays;
     float rotation = noise.x * (float)rays;
+    noise.y *= 0.625;
     MCRHitParams hp;
     hp.pxFix = s.centerCS - MCR_ViewToEyePixel(s.positionVS, di);
     hp.bias = 0.005 * reach;
@@ -1877,36 +1908,12 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
         float wideRatioSpan = (wideReach - reach) / reach;
         wideSteps = clamp(ceil((float)steps * min(wideRatioSpan, 1.0)), 2.0, (float)max(steps, 4));
     }
-    // Both eyes use the left eye projection. Project the root at camera height:
-    // projecting a foot-level origin directly amplifies pitch and forward motion.
-    // A fixed vertical scale targets close-ups at one third of a world unit.
-    // Rounding the translation preserves the blue-noise pixel grid.
-    float4 pivot = float4(LIL_MATRIX_M._m03_m13_m23, 1.0);
-#if defined(USING_STEREO_MATRICES)
-    float3 anchorCam = unity_StereoWorldSpaceCameraPos[0];
-#else
-    float3 anchorCam = _WorldSpaceCameraPos;
-#endif
-    float vertical = pivot.y - anchorCam.y;
-    pivot.y = anchorCam.y;
-#if defined(USING_STEREO_MATRICES)
-    float4 pivotCS = mul(unity_StereoMatrixVP[0], pivot);
-    float focalY = unity_StereoMatrixP[0]._m11;
-#else
-    float4 pivotCS = mul(UNITY_MATRIX_VP, pivot);
-    float focalY = LIL_MATRIX_P._m11;
-#endif
-    float2 projected = pivotCS.xy / max(pivotCS.w,0.05);
-    projected.y += vertical * focalY * 3.0;
-#if UNITY_UV_STARTS_AT_TOP
-    projected.y = -projected.y;
-#endif
-    float2 offset = pivotCS.w > 0.05 ? round(projected * (0.5 * di.screenSize)) : 0.0.xx;
-    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s) - offset).xy;
+    float2 noise = MCR_OccNoiseValues(MCR_AONoiseCS(s, di)).xy;
     // Keep the rotation centered on half a slice and use opposite step
     // jitter on alternating slices. Zero noise still gives zero offsets.
-    noise.y *= 0.8;
-    noise.x = 0.5 * saturate(_MCR_OccNoise) + (noise.x - 0.5 * saturate(_MCR_OccNoise)) * 0.9;
+    // Limit radial jitter without changing the step count or its midpoint.
+    noise.y *= 0.55;
+    noise.x = 0.5 * saturate(_MCR_OccNoise) + (noise.x - 0.5 * saturate(_MCR_OccNoise)) * 0.8;
     float focus = saturate(_MCR_OccFocus);
     float extent = wideSteps > 0.0 ? wideReach / reach : 1.0;
     float decay = MCR_GTAO_THIN_RELAX;
@@ -2913,6 +2920,29 @@ void Macaron_SkinEnd(inout lilFragData fd)
 }
 
 //------------------------------------------------------------------------------------------------------------------------------
+// Fine derivatives need SM5 on D3D11. Lower targets (including BRP Lite)
+// keep the independent per-pixel AO result.
+#if defined(SHADER_API_D3D11) && SHADER_TARGET >= 45 && (!defined(LIL_RENDER) || LIL_RENDER != 2) && !defined(_MCR_NO_DEPTH_FX) && !defined(LIL_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_MULTI) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS) && !defined(LIL_PASS_FORWARDADD)
+    #define MCR_FILTER_AO 1
+// Work on the two axial differences directly. No diagonal or second derivative.
+// The center keeps at least 65% of its own AO. Invalid partners get zero weight.
+float MCR_FilterAO(float2 pixel, MCRSurface s, float centerDepth, bool eligible, float occ)
+{
+    bool valid = eligible;
+    float z = valid ? min(s.depth, centerDepth) : -1.0;
+    float2 dz = abs(float2(ddx_fine(z), ddy_fine(z)));
+    float3 nx = ddx_fine(s.nView);
+    float3 ny = ddy_fine(s.nView);
+    float2 dn = float2(dot(nx, nx), dot(ny, ny));
+    float2 w = saturate(1.0 - dz * rcp(max(0.002, 0.01 * s.depth)) - 5.0 * dn);
+    float2 signXY = 1.0 - 2.0 * (float2)((uint2)pixel & 1u);
+    float2 delta = float2(ddx_fine(occ), ddy_fine(occ));
+    return valid ? occ + dot(signXY * w, delta) * (0.175 * saturate(_MCR_OccNoise)) : occ;
+}
+#else
+    #define MCR_FILTER_AO 0
+#endif
+
 // Entry point (called from BEFORE_FOG, see custom.hlsl)
 
 void Macaron_Apply(inout lilFragData fd)
@@ -2972,6 +3002,10 @@ void Macaron_Apply(inout lilFragData fd)
     int method = (int)round(_MCR_OccMethod);   // 0 SSAO, 1 Ray March, 2 GTAO, 3 Soft SSAO
 #endif
 
+#if MCR_FILTER_AO
+    bool filterAO = useOcc && _MCR_OccNoise > 0.001 && !MCR_OccIsPhoto();
+#endif
+
     // Masks are sampled before any per-pixel early return (implicit gradients), and only for the features in use
     // (a mask with amount 0 is not read at all; the condition is per material, so it is uniform).
     float globalMask = 1.0;
@@ -3019,8 +3053,13 @@ void Macaron_Apply(inout lilFragData fd)
     useOcc = useOcc && occMask > 0.0 && alive;
     useShadow = useShadow && shadowMask > 0.0 && alive;
     useRim = useRim && rimMask > 0.0 && alive;
+#if MCR_FILTER_AO
+    // Inactive lanes must reconverge for fine derivatives before returning.
+    bool computedAO = false;
+#else
     [branch]
     if(!(useOcc || useShadow || useRim)) return;
+#endif
 
     MCRDepthInfo di = MCR_GetDepthInfo();
 
@@ -3101,6 +3140,9 @@ void Macaron_Apply(inout lilFragData fd)
             float2 r = MCR_RayFinalize(MCR_RayMarchSums(s, di, reach, rays, steps), rayWeight * rayVRComp);
             occ = r.x;
             occDistance = r.y;
+#if MCR_FILTER_AO
+            computedAO = true;
+#endif
         }
     }
 #endif
@@ -3114,6 +3156,9 @@ void Macaron_Apply(inout lilFragData fd)
     )
     {
         occ = MCR_CalcSSAO(s, di) * occMask;
+#if MCR_FILTER_AO
+        computedAO = true;
+#endif
     }
 #endif
 
@@ -3132,6 +3177,9 @@ void Macaron_Apply(inout lilFragData fd)
         else
 #endif
             occ = MCR_CalcSoftAO(s, di, centerScene, false) * occMask;
+#if MCR_FILTER_AO
+        computedAO = true;
+#endif
     }
 #endif
 
@@ -3160,8 +3208,25 @@ void Macaron_Apply(inout lilFragData fd)
             float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop);
             occ = g.x;
             occDistance = g.y;
+#if MCR_FILTER_AO
+            computedAO = true;
+#endif
         }
     }
+#endif
+
+#if MCR_FILTER_AO
+    [branch]
+    if(filterAO)
+    {
+        bool eligible = computedAO && occMask >= 0.999;
+    #if defined(LIL_RENDER) && LIL_RENDER == 1
+        eligible = eligible && fd.col.a >= _Cutoff;
+    #endif
+        occ = MCR_FilterAO(fd.positionCS.xy, s, centerScene, eligible, occ);
+    }
+    [branch]
+    if(!(useOcc || useShadow || useRim)) return;
 #endif
 
     [branch]
