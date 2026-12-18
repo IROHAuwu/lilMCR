@@ -263,7 +263,8 @@ namespace lilMCR.BodyStudio
             Mesh sourceMesh,
             IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
             IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
-            Renderer weightSourceRenderer = null)
+            Renderer weightSourceRenderer = null,
+            bool forceFast = false)
         {
             if (renderer == null || sourceMesh == null || sourceMesh.vertexCount == 0)
                 return null;
@@ -282,6 +283,7 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] preBlended = null;
             Matrix4x4[] postBlended = null;
             bool transformBlendShapes = sourceMesh.blendShapeCount > 0
+                && !forceFast
                 && !BodyStudioPreviewState.IsInteractiveDrag
                 && HasAnyBoneLinearDelta(preSkins, postSkins, in fbPre, in fbPost);
 
