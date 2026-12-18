@@ -293,7 +293,7 @@ namespace lilMCR.MenuStudio
             if (!InsertPoint(page, index, out parent, out sibling)) return null;
 
             string plain = string.IsNullOrEmpty(name) ? "LI Item" : PlainName(name);
-            var go = new GameObject(plain + " [MS LI Proxy]");
+            var go = new GameObject(plain);
             Undo.RegisterCreatedObjectUndo(go, UndoName);
             Undo.SetTransformParent(go.transform, parent, UndoName);
             ResetLocal(go.transform);
