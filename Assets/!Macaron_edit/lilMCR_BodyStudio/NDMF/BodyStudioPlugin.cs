@@ -103,6 +103,10 @@ namespace lilMCR.BodyStudio
             if (state.ActiveStudio != null && state.BoneResult != null)
             {
                 RefreshMatricesAfterFloor(ctx.AvatarRootObject, state.ActiveStudio, state.BoneResult);
+                Animator diagAnim = state.BoneResult.BoneMap != null && state.BoneResult.BoneMap.Animator != null
+                    ? state.BoneResult.BoneMap.Animator
+                    : ctx.AvatarRootObject.GetComponent<Animator>();
+                BodyStudioBonePass.LogLegDiag("Pass2-AfterFloor", diagAnim, state.BoneResult.BoneMap);
                 List<ClothFitBlendShapeResult> clothShapes = BodyStudioClothFitPass.Execute(ctx, state.ActiveStudio, state.BoneResult);
                 BodyStudioToggleBaker.BakeToggleFX(ctx, state.ActiveStudio, state.BoneResult, clothShapes);
             }

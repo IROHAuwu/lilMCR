@@ -163,7 +163,7 @@ namespace lilMCR.BodyStudio
             var postWorldNoFloor = new Dictionary<Transform, Matrix4x4>(128);
             CapturePostMatrices(avatarRoot.transform, isolatedDeltas, propWorldNoFloor, postWorldNoFloor);
 
-            float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, propWorldNoFloor);
+            float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, postWorldNoFloor);
             float deltaYFoot = yAfter - yBefore;
             float manualFloorOffset = prot.floorOffsetY;
             // Combine automatic floorProtection and manual floorOffsetY once so deltaYFoot is never applied twice.
@@ -286,7 +286,7 @@ namespace lilMCR.BodyStudio
             }
 
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
-            if ((hasNonDefaultStart && prot.floorProtection) || Mathf.Abs(prot.floorOffsetY) > 1e-4f || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
+            if ((hasNonDefaultStart && (prot.floorProtection || prot.syncViewPosition)) || Mathf.Abs(prot.floorOffsetY) > 1e-4f || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
             {
                 BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                     avatarRoot, map, in defaultMain, in defaultFine, in prot,
@@ -1070,10 +1070,24 @@ namespace lilMCR.BodyStudio
                 byName[sb.name] = i;
             }
 
-            // Fallback for VRM/VRoid or previously rebuilt Humanoid Avatars where SkeletonBone.parentName may be empty.
+            // Fallback for VRM/VRoid, duplicate "Armature" names, or previously rebuilt Humanoid Avatars where SkeletonBone.parentName may be empty.
             if (anyUnmapped)
             {
+                var skeletonIndicesByName = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+                for (int i = 1; i < desc.skeleton.Length; i++)
+                {
+                    string sn = desc.skeleton[i].name;
+                    if (string.IsNullOrEmpty(sn)) continue;
+                    if (!skeletonIndicesByName.TryGetValue(sn, out List<int> list))
+                    {
+                        list = new List<int>(1);
+                        skeletonIndicesByName[sn] = list;
+                    }
+                    list.Add(i);
+                }
+
                 var humanByBoneName = new Dictionary<string, Transform>(StringComparer.Ordinal);
+                var mappedHumanTransforms = new List<Transform>(desc.human.Length);
                 string[] traitNames = HumanTrait.BoneName;
                 var humanEnumByName = new Dictionary<string, HumanBodyBones>(traitNames.Length, StringComparer.Ordinal);
                 for (int h = 0; h < traitNames.Length && h < (int)HumanBodyBones.LastBone; h++)
@@ -1087,7 +1101,48 @@ namespace lilMCR.BodyStudio
                     if (!humanEnumByName.TryGetValue(hb.humanName, out HumanBodyBones boneEnum)) continue;
                     Transform bt = anim.GetBoneTransform(boneEnum);
                     if (bt != null && bt != avatarRoot.transform)
+                    {
                         humanByBoneName[hb.boneName] = bt;
+                        mappedHumanTransforms.Add(bt);
+                    }
+                }
+
+                // Pass A: map remaining entries via HumanDescription.human + Animator.GetBoneTransform first.
+                for (int i = 1; i < desc.skeleton.Length; i++)
+                {
+                    if (mappedLive[i] != null) continue;
+                    string boneName = desc.skeleton[i].name;
+                    if (!string.IsNullOrEmpty(boneName)
+                        && humanByBoneName.TryGetValue(boneName, out Transform ht)
+                        && ht != null
+                        && usedLive.Add(ht))
+                    {
+                        mappedLive[i] = ht;
+                    }
+                }
+
+                // Pass A2: walk upward from every mapped Humanoid bone to avatarRoot to recover the true
+                // ancestor chain (e.g. the real "Armature" or intermediate bones) even when duplicate outfit
+                // "Armature" objects exist elsewhere in the hierarchy.
+                for (int m = 0; m < mappedHumanTransforms.Count; m++)
+                {
+                    Transform cur = mappedHumanTransforms[m].parent;
+                    while (cur != null && cur != avatarRoot.transform)
+                    {
+                        if (!usedLive.Contains(cur) && skeletonIndicesByName.TryGetValue(cur.name, out List<int> candidates))
+                        {
+                            for (int c = 0; c < candidates.Count; c++)
+                            {
+                                int idx = candidates[c];
+                                if (mappedLive[idx] == null && usedLive.Add(cur))
+                                {
+                                    mappedLive[idx] = cur;
+                                    break;
+                                }
+                            }
+                        }
+                        cur = cur.parent;
+                    }
                 }
 
                 // BFS unique-name map under avatarRoot as final fallback (skip ambiguous duplicate names).
@@ -1116,20 +1171,6 @@ namespace lilMCR.BodyStudio
                     }
                 }
 
-                // Pass A: map remaining entries via HumanDescription.human + Animator.GetBoneTransform first.
-                for (int i = 1; i < desc.skeleton.Length; i++)
-                {
-                    if (mappedLive[i] != null) continue;
-                    string boneName = desc.skeleton[i].name;
-                    if (!string.IsNullOrEmpty(boneName)
-                        && humanByBoneName.TryGetValue(boneName, out Transform ht)
-                        && ht != null
-                        && usedLive.Add(ht))
-                    {
-                        mappedLive[i] = ht;
-                    }
-                }
-
                 // Pass B: map remaining entries via unique BFS name match under avatarRoot.
                 for (int i = 1; i < desc.skeleton.Length; i++)
                 {
@@ -1146,6 +1187,7 @@ namespace lilMCR.BodyStudio
             }
 
             // Skip rebuild if no skeleton bone changed meaningfully relative to the existing avatar description.
+            // Preserve the FBX-calibrated T-Pose rotation (sb.rotation); only update position and scale.
             bool anyChanged = false;
             var skeletonCopy = (SkeletonBone[])desc.skeleton.Clone();
             for (int i = 1; i < skeletonCopy.Length; i++)
@@ -1157,7 +1199,6 @@ namespace lilMCR.BodyStudio
                     || (sb.scale - live.localScale).sqrMagnitude > 1e-8f)
                 {
                     sb.position = live.localPosition;
-                    sb.rotation = live.localRotation;
                     sb.scale = live.localScale;
                     skeletonCopy[i] = sb;
                     anyChanged = true;
@@ -1171,11 +1212,13 @@ namespace lilMCR.BodyStudio
             {
                 var proxyByLive = new Dictionary<Transform, Transform>(skeletonCopy.Length);
                 var validNames = new HashSet<string>(StringComparer.Ordinal);
+                var keptSkeleton = new List<SkeletonBone>(skeletonCopy.Length);
                 SkeletonBone rootSb = skeletonCopy[0];
                 rootSb.position = Vector3.zero;
                 rootSb.rotation = Quaternion.identity;
                 rootSb.scale = Vector3.one;
                 skeletonCopy[0] = rootSb;
+                keptSkeleton.Add(rootSb);
                 proxyRoot = new GameObject(rootSb.name);
                 proxyRoot.transform.localPosition = Vector3.zero;
                 proxyRoot.transform.localRotation = Quaternion.identity;
@@ -1203,20 +1246,24 @@ namespace lilMCR.BodyStudio
 
                 for (int k = 0; k < orderedIndices.Count; k++)
                 {
-                    Transform live = mappedLive[orderedIndices[k].idx];
+                    int idx = orderedIndices[k].idx;
+                    Transform live = mappedLive[idx];
                     if (!proxyByLive.TryGetValue(live.parent, out Transform proxyParent)) continue;
+                    SkeletonBone sb = skeletonCopy[idx];
                     var go = new GameObject(live.name);
                     Transform pt = go.transform;
                     pt.SetParent(proxyParent, false);
-                    pt.localPosition = live.localPosition;
-                    pt.localRotation = live.localRotation;
-                    pt.localScale = live.localScale;
+                    // Preserve calibrated T-Pose rotation from skeletonCopy (never inject scene A-Pose live.localRotation).
+                    pt.localPosition = sb.position;
+                    pt.localRotation = sb.rotation;
+                    pt.localScale = sb.scale;
                     proxyByLive[live] = pt;
                     validNames.Add(live.name);
+                    keptSkeleton.Add(sb);
                     poseBackup.Add((live, live.localPosition, live.localRotation, live.localScale));
                 }
 
-                // Keep only valid human bone entries while preserving all muscle limits & twist/stretch settings.
+                // Keep only valid human bone & skeleton entries while preserving all muscle limits & twist/stretch settings.
                 var keptHuman = new List<HumanBone>(desc.human.Length);
                 for (int i = 0; i < desc.human.Length; i++)
                 {
@@ -1224,10 +1271,10 @@ namespace lilMCR.BodyStudio
                         keptHuman.Add(desc.human[i]);
                 }
                 desc.human = keptHuman.ToArray();
-                desc.skeleton = skeletonCopy;
+                desc.skeleton = keptSkeleton.ToArray();
 
                 Avatar rebuilt = AvatarBuilder.BuildHumanAvatar(proxyRoot, desc);
-                if (rebuilt == null || !rebuilt.isValid)
+                if (rebuilt == null || !rebuilt.isValid || !rebuilt.isHuman)
                 {
                     if (rebuilt != null) UnityEngine.Object.DestroyImmediate(rebuilt);
                     Debug.LogWarning("[lilMCR Body Studio] Failed to rebuild Humanoid Avatar skeleton; keeping original avatar.");
@@ -1236,6 +1283,7 @@ namespace lilMCR.BodyStudio
 
                 rebuilt.name = srcAvatar.name + "_BodyStudio";
                 ctx.AssetSaver.SaveAsset(rebuilt);
+                anim.avatar = null;
                 anim.avatar = rebuilt;
 
                 // Restore live deformed bone transforms in case assigning anim.avatar rebinds rest pose in edit mode.
@@ -1247,6 +1295,8 @@ namespace lilMCR.BodyStudio
                     snap.tf.localRotation = snap.rot;
                     snap.tf.localScale = snap.scale;
                 }
+
+                LogLegDiag("Pass1-AfterRebuild", anim, map);
             }
             catch (Exception ex)
             {
@@ -1256,6 +1306,38 @@ namespace lilMCR.BodyStudio
             {
                 if (proxyRoot != null) UnityEngine.Object.DestroyImmediate(proxyRoot);
             }
+        }
+
+        internal static void LogLegDiag(string stage, Animator anim, BodyBoneMap map)
+        {
+            if (anim == null || map == null) return;
+            Avatar av = anim.avatar;
+            string lUp = FormatLegBone(map.LeftUpperLeg);
+            string lLo = FormatLegBone(map.LeftLowerLeg);
+            string lFt = FormatLegBone(map.LeftFoot);
+            string skInfo = "no-avatar";
+            if (av != null && av.humanDescription.skeleton != null)
+            {
+                var sk = av.humanDescription.skeleton;
+                string FindSk(Transform tf)
+                {
+                    if (tf == null) return "null";
+                    for (int i = 0; i < sk.Length; i++)
+                        if (sk[i].name == tf.name)
+                            return $"{sk[i].name} pos={sk[i].position:F4} scl={sk[i].scale:F4}";
+                    return $"{tf.name}:missing";
+                }
+                skInfo = $"root={sk[0].name}, {FindSk(map.LeftUpperLeg)}, {FindSk(map.LeftLowerLeg)}, {FindSk(map.LeftFoot)}, transDoF={av.humanDescription.hasTranslationDoF}";
+            }
+            Debug.Log($"[lilMCR Body Studio Diag][{stage}] avatar={(av != null ? av.name : "null")} valid={(av != null && av.isValid)} human={(av != null && av.isHuman)} | live: {lUp}; {lLo}; {lFt} | skel: {skInfo}");
+        }
+
+        private static string FormatLegBone(Transform tf)
+        {
+            if (tf == null) return "null";
+            Transform bs = tf.Find(tf.name + "_BodyStudioScale");
+            string bsStr = bs != null ? $" bsScale={bs.localScale:F4}" : "";
+            return $"{tf.name} pos={tf.localPosition:F4} scl={tf.localScale:F4}{bsStr}";
         }
 
         internal static Vector3 ReadMAScale(Component scaleAdj)

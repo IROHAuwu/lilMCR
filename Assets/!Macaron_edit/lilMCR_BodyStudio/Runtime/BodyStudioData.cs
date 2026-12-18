@@ -144,6 +144,8 @@ namespace lilMCR.BodyStudio
         public float headSize;
         public float neckLength;
         public float neckThickness;
+        public float neckWidth;                 // X (left-right) thickness multiplier
+        public float neckDepth;                 // Z (front-back) thickness multiplier
 
         // Shoulders & Chest/Breast
         public SymmetricFloat shoulderWidth;    // metric delta per side (meters)
@@ -164,9 +166,13 @@ namespace lilMCR.BodyStudio
         // Limbs
         public SymmetricFloat armLength;        // length scale multiplier
         public SymmetricFloat armThickness;     // radial scale multiplier
+        public SymmetricFloat armThicknessY;    // vertical (up-down) cross-section multiplier
+        public SymmetricFloat armThicknessZ;    // forward-back cross-section multiplier
         public SymmetricFloat legLength;        // length scale multiplier
         public SymmetricFloat thighThickness;   // radial scale multiplier
         public SymmetricFloat calfThickness;    // radial scale multiplier
+        public SymmetricFloat calfWidth;        // left-right (X) cross-section multiplier
+        public SymmetricFloat calfDepth;        // front-back (Z) cross-section multiplier
 
         public static BodyMainParams Default()
         {
@@ -176,6 +182,8 @@ namespace lilMCR.BodyStudio
                 headSize = 1f,
                 neckLength = 1f,
                 neckThickness = 1f,
+                neckWidth = 1f,
+                neckDepth = 1f,
                 shoulderWidth = SymmetricFloat.Create(0f),
                 breastSize = SymmetricFloat.Create(1f),
                 breastWidthScale = SymmetricFloat.Create(1f),
@@ -190,9 +198,13 @@ namespace lilMCR.BodyStudio
                 hipDepth = 1f,
                 armLength = SymmetricFloat.Create(1f),
                 armThickness = SymmetricFloat.Create(1f),
+                armThicknessY = SymmetricFloat.Create(1f),
+                armThicknessZ = SymmetricFloat.Create(1f),
                 legLength = SymmetricFloat.Create(1f),
                 thighThickness = SymmetricFloat.Create(1f),
                 calfThickness = SymmetricFloat.Create(1f),
+                calfWidth = SymmetricFloat.Create(1f),
+                calfDepth = SymmetricFloat.Create(1f),
             };
         }
 
@@ -202,6 +214,8 @@ namespace lilMCR.BodyStudio
             headSize = SanitizeScale(headSize, 0.5f, 1.8f);
             neckLength = SanitizeScale(neckLength, 0.5f, 1.8f);
             neckThickness = SanitizeScale(neckThickness, 0.5f, 1.8f);
+            neckWidth = SanitizeScale(neckWidth, 0.5f, 1.8f);
+            neckDepth = SanitizeScale(neckDepth, 0.5f, 1.8f);
             shoulderWidth.Clamp(-0.10f, 0.10f);
             breastSize.Clamp(0.4f, 2.2f);
             breastWidthScale.ClampScale(0.4f, 2.2f);
@@ -216,9 +230,13 @@ namespace lilMCR.BodyStudio
             hipDepth = SanitizeScale(hipDepth, 0.5f, 1.8f);
             armLength.Clamp(0.5f, 1.6f);
             armThickness.Clamp(0.5f, 1.8f);
+            armThicknessY.ClampScale(0.5f, 1.8f);
+            armThicknessZ.ClampScale(0.5f, 1.8f);
             legLength.Clamp(0.5f, 1.6f);
             thighThickness.Clamp(0.5f, 1.8f);
             calfThickness.Clamp(0.5f, 1.8f);
+            calfWidth.ClampScale(0.5f, 1.8f);
+            calfDepth.ClampScale(0.5f, 1.8f);
         }
 
         public bool IsDefault(float eps = 1e-4f)
@@ -227,6 +245,8 @@ namespace lilMCR.BodyStudio
                 && Mathf.Abs(headSize - 1f) <= eps
                 && Mathf.Abs(neckLength - 1f) <= eps
                 && Mathf.Abs(neckThickness - 1f) <= eps
+                && (neckWidth <= 0f || Mathf.Abs(neckWidth - 1f) <= eps)
+                && (neckDepth <= 0f || Mathf.Abs(neckDepth - 1f) <= eps)
                 && !shoulderWidth.IsModified(0f, eps)
                 && !breastSize.IsModified(1f, eps)
                 && !IsOptionalScaleModified(breastWidthScale, eps)
@@ -241,9 +261,13 @@ namespace lilMCR.BodyStudio
                 && Mathf.Abs(hipDepth - 1f) <= eps
                 && !armLength.IsModified(1f, eps)
                 && !armThickness.IsModified(1f, eps)
+                && !IsOptionalScaleModified(armThicknessY, eps)
+                && !IsOptionalScaleModified(armThicknessZ, eps)
                 && !legLength.IsModified(1f, eps)
                 && !thighThickness.IsModified(1f, eps)
-                && !calfThickness.IsModified(1f, eps);
+                && !calfThickness.IsModified(1f, eps)
+                && !IsOptionalScaleModified(calfWidth, eps)
+                && !IsOptionalScaleModified(calfDepth, eps);
         }
 
         private static float SanitizeScale(float v, float min, float max)
@@ -289,13 +313,19 @@ namespace lilMCR.BodyStudio
         // Independent Upper / Lower Arm
         public SymmetricFloat upperArmLength;     // length scale multiplier
         public SymmetricFloat upperArmThickness;  // radial scale multiplier
+        public SymmetricFloat upperArmThicknessY; // vertical (up-down) cross-section multiplier
+        public SymmetricFloat upperArmThicknessZ; // forward-back cross-section multiplier
         public SymmetricFloat lowerArmLength;     // length scale multiplier
         public SymmetricFloat lowerArmThickness;  // radial scale multiplier
+        public SymmetricFloat lowerArmThicknessY; // vertical (up-down) cross-section multiplier
+        public SymmetricFloat lowerArmThicknessZ; // forward-back cross-section multiplier
 
         // Hand & Fingers (axis-agnostic)
         public SymmetricFloat handSize;           // uniform scale multiplier
         public SymmetricFloat fingerLength;       // dynamic axis length multiplier
         public SymmetricFloat fingerThickness;    // dynamic axis radial multiplier
+        public SymmetricFloat fingerThicknessY;   // vertical (up-down) cross-section multiplier
+        public SymmetricFloat fingerThicknessZ;   // forward-back cross-section multiplier
 
         // Auxiliary Hip Meat L/R (applied when detected by BodyStudioBoneResolver)
         public SymmetricFloat hipMeatSize;        // uniform scale multiplier
@@ -307,10 +337,15 @@ namespace lilMCR.BodyStudio
         public SymmetricFloat upperLegLength;     // thigh length multiplier
         public SymmetricFloat lowerLegLength;     // calf/shin length multiplier
         public SymmetricFloat thighGap;           // metric X delta per side (meters)
+        public SymmetricFloat thighWidth;         // X (left-right) cross-section multiplier
         public SymmetricFloat thighDepth;         // Z scale multiplier
         public SymmetricFloat calfLengthRatio;    // calf/upper-leg length ratio multiplier
         public SymmetricFloat ankleThickness;     // distal calf/ankle radial multiplier
+        public SymmetricFloat ankleWidth;         // X (left-right) cross-section multiplier
+        public SymmetricFloat ankleDepth;         // Z (front-back) cross-section multiplier
         public SymmetricFloat footSize;           // uniform scale multiplier
+        public SymmetricFloat footWidth;          // X (left-right) width multiplier
+        public SymmetricFloat footHeight;         // Y (up-down) thickness multiplier
         public SymmetricFloat footLength;         // forward Z length multiplier
 
         public bool HasNonUniformHeadScale
@@ -337,11 +372,17 @@ namespace lilMCR.BodyStudio
                 chestLength = 1f,
                 upperArmLength = SymmetricFloat.Create(1f),
                 upperArmThickness = SymmetricFloat.Create(1f),
+                upperArmThicknessY = SymmetricFloat.Create(1f),
+                upperArmThicknessZ = SymmetricFloat.Create(1f),
                 lowerArmLength = SymmetricFloat.Create(1f),
                 lowerArmThickness = SymmetricFloat.Create(1f),
+                lowerArmThicknessY = SymmetricFloat.Create(1f),
+                lowerArmThicknessZ = SymmetricFloat.Create(1f),
                 handSize = SymmetricFloat.Create(1f),
                 fingerLength = SymmetricFloat.Create(1f),
                 fingerThickness = SymmetricFloat.Create(1f),
+                fingerThicknessY = SymmetricFloat.Create(1f),
+                fingerThicknessZ = SymmetricFloat.Create(1f),
                 hipMeatSize = SymmetricFloat.Create(1f),
                 hipMeatWidth = SymmetricFloat.Create(1f),
                 hipMeatDepth = SymmetricFloat.Create(1f),
@@ -349,10 +390,15 @@ namespace lilMCR.BodyStudio
                 upperLegLength = SymmetricFloat.Create(1f),
                 lowerLegLength = SymmetricFloat.Create(1f),
                 thighGap = SymmetricFloat.Create(0f),
+                thighWidth = SymmetricFloat.Create(1f),
                 thighDepth = SymmetricFloat.Create(1f),
                 calfLengthRatio = SymmetricFloat.Create(1f),
                 ankleThickness = SymmetricFloat.Create(1f),
+                ankleWidth = SymmetricFloat.Create(1f),
+                ankleDepth = SymmetricFloat.Create(1f),
                 footSize = SymmetricFloat.Create(1f),
+                footWidth = SymmetricFloat.Create(1f),
+                footHeight = SymmetricFloat.Create(1f),
                 footLength = SymmetricFloat.Create(1f),
             };
         }
@@ -374,12 +420,18 @@ namespace lilMCR.BodyStudio
 
             upperArmLength.Clamp(0.5f, 1.6f);
             upperArmThickness.Clamp(0.5f, 1.8f);
+            upperArmThicknessY.ClampScale(0.5f, 1.8f);
+            upperArmThicknessZ.ClampScale(0.5f, 1.8f);
             lowerArmLength.Clamp(0.5f, 1.6f);
             lowerArmThickness.Clamp(0.5f, 1.8f);
+            lowerArmThicknessY.ClampScale(0.5f, 1.8f);
+            lowerArmThicknessZ.ClampScale(0.5f, 1.8f);
 
             handSize.Clamp(0.5f, 1.8f);
             fingerLength.Clamp(0.5f, 1.8f);
             fingerThickness.Clamp(0.5f, 1.8f);
+            fingerThicknessY.ClampScale(0.5f, 1.8f);
+            fingerThicknessZ.ClampScale(0.5f, 1.8f);
 
             hipMeatSize.Clamp(0.4f, 2.2f);
             hipMeatWidth.Clamp(0.4f, 2.2f);
@@ -389,11 +441,16 @@ namespace lilMCR.BodyStudio
             upperLegLength.ClampScale(0.5f, 1.6f);
             lowerLegLength.ClampScale(0.5f, 1.6f);
             thighGap.Clamp(-0.06f, 0.08f);
+            thighWidth.ClampScale(0.5f, 1.8f);
             thighDepth.Clamp(0.5f, 1.8f);
             calfLengthRatio.Clamp(0.6f, 1.5f);
             ankleThickness.Clamp(0.5f, 1.8f);
+            ankleWidth.ClampScale(0.5f, 1.8f);
+            ankleDepth.ClampScale(0.5f, 1.8f);
 
             footSize.Clamp(0.5f, 1.8f);
+            footWidth.ClampScale(0.5f, 1.8f);
+            footHeight.ClampScale(0.5f, 1.8f);
             footLength.Clamp(0.5f, 1.8f);
         }
 
@@ -410,11 +467,17 @@ namespace lilMCR.BodyStudio
                 && Mathf.Abs(chestLength - 1f) <= eps
                 && !upperArmLength.IsModified(1f, eps)
                 && !upperArmThickness.IsModified(1f, eps)
+                && !BodyMainParams.IsOptionalScaleModified(upperArmThicknessY, eps)
+                && !BodyMainParams.IsOptionalScaleModified(upperArmThicknessZ, eps)
                 && !lowerArmLength.IsModified(1f, eps)
                 && !lowerArmThickness.IsModified(1f, eps)
+                && !BodyMainParams.IsOptionalScaleModified(lowerArmThicknessY, eps)
+                && !BodyMainParams.IsOptionalScaleModified(lowerArmThicknessZ, eps)
                 && !handSize.IsModified(1f, eps)
                 && !fingerLength.IsModified(1f, eps)
                 && !fingerThickness.IsModified(1f, eps)
+                && !BodyMainParams.IsOptionalScaleModified(fingerThicknessY, eps)
+                && !BodyMainParams.IsOptionalScaleModified(fingerThicknessZ, eps)
                 && !hipMeatSize.IsModified(1f, eps)
                 && !hipMeatWidth.IsModified(1f, eps)
                 && !hipMeatDepth.IsModified(1f, eps)
@@ -422,10 +485,15 @@ namespace lilMCR.BodyStudio
                 && !upperLegLength.IsModified(1f, eps)
                 && !lowerLegLength.IsModified(1f, eps)
                 && !thighGap.IsModified(0f, eps)
+                && !BodyMainParams.IsOptionalScaleModified(thighWidth, eps)
                 && !thighDepth.IsModified(1f, eps)
                 && !calfLengthRatio.IsModified(1f, eps)
                 && !ankleThickness.IsModified(1f, eps)
+                && !BodyMainParams.IsOptionalScaleModified(ankleWidth, eps)
+                && !BodyMainParams.IsOptionalScaleModified(ankleDepth, eps)
                 && !footSize.IsModified(1f, eps)
+                && !BodyMainParams.IsOptionalScaleModified(footWidth, eps)
+                && !BodyMainParams.IsOptionalScaleModified(footHeight, eps)
                 && !footLength.IsModified(1f, eps);
         }
 
@@ -914,6 +982,8 @@ namespace lilMCR.BodyStudio
                 case BodyStudioRegionId.Neck:
                     main.neckLength = dm.neckLength;
                     main.neckThickness = dm.neckThickness;
+                    main.neckWidth = dm.neckWidth;
+                    main.neckDepth = dm.neckDepth;
                     fine.neckOffsetY = df.neckOffsetY;
                     fine.neckOffsetZ = df.neckOffsetZ;
                     break;
@@ -950,35 +1020,52 @@ namespace lilMCR.BodyStudio
                 case BodyStudioRegionId.UpperArm:
                     main.armLength = dm.armLength;
                     main.armThickness = dm.armThickness;
+                    main.armThicknessY = dm.armThicknessY;
+                    main.armThicknessZ = dm.armThicknessZ;
                     fine.upperArmLength = df.upperArmLength;
                     fine.upperArmThickness = df.upperArmThickness;
+                    fine.upperArmThicknessY = df.upperArmThicknessY;
+                    fine.upperArmThicknessZ = df.upperArmThicknessZ;
                     break;
                 case BodyStudioRegionId.LowerArm:
                     main.armLength = dm.armLength;
                     main.armThickness = dm.armThickness;
+                    main.armThicknessY = dm.armThicknessY;
+                    main.armThicknessZ = dm.armThicknessZ;
                     fine.lowerArmLength = df.lowerArmLength;
                     fine.lowerArmThickness = df.lowerArmThickness;
+                    fine.lowerArmThicknessY = df.lowerArmThicknessY;
+                    fine.lowerArmThicknessZ = df.lowerArmThicknessZ;
                     break;
                 case BodyStudioRegionId.Hand:
                     fine.handSize = df.handSize;
                     fine.fingerLength = df.fingerLength;
                     fine.fingerThickness = df.fingerThickness;
+                    fine.fingerThicknessY = df.fingerThicknessY;
+                    fine.fingerThicknessZ = df.fingerThicknessZ;
                     break;
                 case BodyStudioRegionId.UpperLeg:
                     main.legLength = dm.legLength;
                     main.thighThickness = dm.thighThickness;
                     fine.upperLegLength = df.upperLegLength;
                     fine.thighGap = df.thighGap;
+                    fine.thighWidth = df.thighWidth;
                     fine.thighDepth = df.thighDepth;
                     break;
                 case BodyStudioRegionId.LowerLeg:
                     main.calfThickness = dm.calfThickness;
+                    main.calfWidth = dm.calfWidth;
+                    main.calfDepth = dm.calfDepth;
                     fine.lowerLegLength = df.lowerLegLength;
                     fine.calfLengthRatio = df.calfLengthRatio;
                     fine.ankleThickness = df.ankleThickness;
+                    fine.ankleWidth = df.ankleWidth;
+                    fine.ankleDepth = df.ankleDepth;
                     break;
                 case BodyStudioRegionId.Foot:
                     fine.footSize = df.footSize;
+                    fine.footWidth = df.footWidth;
+                    fine.footHeight = df.footHeight;
                     fine.footLength = df.footLength;
                     break;
             }
@@ -1003,7 +1090,11 @@ namespace lilMCR.BodyStudio
                 {
                     case BodyStudioRegionId.OverallHeight: return Mathf.Abs(main.overallHeight - 1f) > eps;
                     case BodyStudioRegionId.Head: return Mathf.Abs(main.headSize - 1f) > eps;
-                    case BodyStudioRegionId.Neck: return Mathf.Abs(main.neckLength - 1f) > eps || Mathf.Abs(main.neckThickness - 1f) > eps;
+                    case BodyStudioRegionId.Neck:
+                        return Mathf.Abs(main.neckLength - 1f) > eps
+                            || Mathf.Abs(main.neckThickness - 1f) > eps
+                            || (main.neckWidth > 0f && Mathf.Abs(main.neckWidth - 1f) > eps)
+                            || (main.neckDepth > 0f && Mathf.Abs(main.neckDepth - 1f) > eps);
                     case BodyStudioRegionId.Shoulders: return main.shoulderWidth.IsModified(0f, eps);
                     case BodyStudioRegionId.Chest:
                         return main.breastSize.IsModified(1f, eps)
@@ -1020,11 +1111,16 @@ namespace lilMCR.BodyStudio
                         return Mathf.Abs(main.hipWidth - 1f) > eps || Mathf.Abs(main.hipDepth - 1f) > eps;
                     case BodyStudioRegionId.UpperArm:
                     case BodyStudioRegionId.LowerArm:
-                        return main.armLength.IsModified(1f, eps) || main.armThickness.IsModified(1f, eps);
+                        return main.armLength.IsModified(1f, eps)
+                            || main.armThickness.IsModified(1f, eps)
+                            || BodyMainParams.IsOptionalScaleModified(main.armThicknessY, eps)
+                            || BodyMainParams.IsOptionalScaleModified(main.armThicknessZ, eps);
                     case BodyStudioRegionId.UpperLeg:
                         return main.legLength.IsModified(1f, eps) || main.thighThickness.IsModified(1f, eps);
                     case BodyStudioRegionId.LowerLeg:
-                        return main.calfThickness.IsModified(1f, eps);
+                        return main.calfThickness.IsModified(1f, eps)
+                            || BodyMainParams.IsOptionalScaleModified(main.calfWidth, eps)
+                            || BodyMainParams.IsOptionalScaleModified(main.calfDepth, eps);
                     default:
                         return false;
                 }
@@ -1048,19 +1144,37 @@ namespace lilMCR.BodyStudio
                         || fine.hipMeatDepth.IsModified(1f, eps)
                         || fine.hipMeatHeight.IsModified(0f, eps);
                 case BodyStudioRegionId.UpperArm:
-                    return fine.upperArmLength.IsModified(1f, eps) || fine.upperArmThickness.IsModified(1f, eps);
+                    return fine.upperArmLength.IsModified(1f, eps)
+                        || fine.upperArmThickness.IsModified(1f, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.upperArmThicknessY, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.upperArmThicknessZ, eps);
                 case BodyStudioRegionId.LowerArm:
-                    return fine.lowerArmLength.IsModified(1f, eps) || fine.lowerArmThickness.IsModified(1f, eps);
+                    return fine.lowerArmLength.IsModified(1f, eps)
+                        || fine.lowerArmThickness.IsModified(1f, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.lowerArmThicknessY, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.lowerArmThicknessZ, eps);
                 case BodyStudioRegionId.Hand:
                     return fine.handSize.IsModified(1f, eps)
                         || fine.fingerLength.IsModified(1f, eps)
-                        || fine.fingerThickness.IsModified(1f, eps);
+                        || fine.fingerThickness.IsModified(1f, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.fingerThicknessY, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.fingerThicknessZ, eps);
                 case BodyStudioRegionId.UpperLeg:
-                    return fine.upperLegLength.IsModified(1f, eps) || fine.thighGap.IsModified(0f, eps) || fine.thighDepth.IsModified(1f, eps);
+                    return fine.upperLegLength.IsModified(1f, eps)
+                        || fine.thighGap.IsModified(0f, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.thighWidth, eps)
+                        || fine.thighDepth.IsModified(1f, eps);
                 case BodyStudioRegionId.LowerLeg:
-                    return fine.lowerLegLength.IsModified(1f, eps) || fine.calfLengthRatio.IsModified(1f, eps) || fine.ankleThickness.IsModified(1f, eps);
+                    return fine.lowerLegLength.IsModified(1f, eps)
+                        || fine.calfLengthRatio.IsModified(1f, eps)
+                        || fine.ankleThickness.IsModified(1f, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.ankleWidth, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.ankleDepth, eps);
                 case BodyStudioRegionId.Foot:
-                    return fine.footSize.IsModified(1f, eps) || fine.footLength.IsModified(1f, eps);
+                    return fine.footSize.IsModified(1f, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.footWidth, eps)
+                        || BodyMainParams.IsOptionalScaleModified(fine.footHeight, eps)
+                        || fine.footLength.IsModified(1f, eps);
                 default:
                     return false;
             }
@@ -1076,7 +1190,9 @@ namespace lilMCR.BodyStudio
             sb.Append(main.overallHeight.ToString("R")).Append('|')
               .Append(main.headSize.ToString("R")).Append('|')
               .Append(main.neckLength.ToString("R")).Append('|')
-              .Append(main.neckThickness.ToString("R")).Append('|');
+              .Append(main.neckThickness.ToString("R")).Append('|')
+              .Append(main.neckWidth.ToString("R")).Append('|')
+              .Append(main.neckDepth.ToString("R")).Append('|');
             AppendSym(sb, main.shoulderWidth);
             AppendSym(sb, main.breastSize);
             AppendSym(sb, main.breastWidthScale);
@@ -1091,9 +1207,13 @@ namespace lilMCR.BodyStudio
               .Append(main.hipDepth.ToString("R")).Append('|');
             AppendSym(sb, main.armLength);
             AppendSym(sb, main.armThickness);
+            AppendSym(sb, main.armThicknessY);
+            AppendSym(sb, main.armThicknessZ);
             AppendSym(sb, main.legLength);
             AppendSym(sb, main.thighThickness);
             AppendSym(sb, main.calfThickness);
+            AppendSym(sb, main.calfWidth);
+            AppendSym(sb, main.calfDepth);
 
             sb.Append(fine.headScaleXYZ.x.ToString("R")).Append(',')
               .Append(fine.headScaleXYZ.y.ToString("R")).Append(',')
@@ -1108,11 +1228,17 @@ namespace lilMCR.BodyStudio
               .Append(fine.chestLength.ToString("R")).Append('|');
             AppendSym(sb, fine.upperArmLength);
             AppendSym(sb, fine.upperArmThickness);
+            AppendSym(sb, fine.upperArmThicknessY);
+            AppendSym(sb, fine.upperArmThicknessZ);
             AppendSym(sb, fine.lowerArmLength);
             AppendSym(sb, fine.lowerArmThickness);
+            AppendSym(sb, fine.lowerArmThicknessY);
+            AppendSym(sb, fine.lowerArmThicknessZ);
             AppendSym(sb, fine.handSize);
             AppendSym(sb, fine.fingerLength);
             AppendSym(sb, fine.fingerThickness);
+            AppendSym(sb, fine.fingerThicknessY);
+            AppendSym(sb, fine.fingerThicknessZ);
             AppendSym(sb, fine.hipMeatSize);
             AppendSym(sb, fine.hipMeatWidth);
             AppendSym(sb, fine.hipMeatDepth);
@@ -1120,10 +1246,15 @@ namespace lilMCR.BodyStudio
             AppendSym(sb, fine.upperLegLength);
             AppendSym(sb, fine.lowerLegLength);
             AppendSym(sb, fine.thighGap);
+            AppendSym(sb, fine.thighWidth);
             AppendSym(sb, fine.thighDepth);
             AppendSym(sb, fine.calfLengthRatio);
             AppendSym(sb, fine.ankleThickness);
+            AppendSym(sb, fine.ankleWidth);
+            AppendSym(sb, fine.ankleDepth);
             AppendSym(sb, fine.footSize);
+            AppendSym(sb, fine.footWidth);
+            AppendSym(sb, fine.footHeight);
             AppendSym(sb, fine.footLength);
 
             if (protection != null)
@@ -1269,6 +1400,7 @@ namespace lilMCR.BodyStudio
         private static bool s_livePreviewEnabled = true;
         private static bool s_clothPreviewEnabled = false;
         private static bool s_posePreviewActive = false;
+        private static bool s_interactiveDrag = false;
         private static int s_activeComponentId;
         private static int s_revision;
         private static int s_topologyRevision;
@@ -1278,6 +1410,7 @@ namespace lilMCR.BodyStudio
         public static bool LivePreviewEnabled => s_livePreviewEnabled;
         public static bool ClothPreviewEnabled => s_livePreviewEnabled && s_clothPreviewEnabled;
         public static bool IsPosePreviewActive => s_posePreviewActive;
+        public static bool IsInteractiveDrag => s_interactiveDrag;
         public static int ActiveComponentId => s_activeComponentId;
         public static int Revision => s_revision;
         public static int TopologyRevision => s_topologyRevision;
@@ -1295,6 +1428,13 @@ namespace lilMCR.BodyStudio
             if (s_posePreviewActive == active) return;
             s_posePreviewActive = active;
             Notify();
+        }
+
+        public static void SetInteractiveDrag(bool active)
+        {
+            if (s_interactiveDrag == active) return;
+            s_interactiveDrag = active;
+            if (!active) Notify();
         }
 
         public static void SetActiveStudio(MacaronBodyStudio studio)

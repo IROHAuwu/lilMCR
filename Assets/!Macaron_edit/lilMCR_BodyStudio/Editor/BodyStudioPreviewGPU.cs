@@ -282,6 +282,7 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] preBlended = null;
             Matrix4x4[] postBlended = null;
             bool transformBlendShapes = sourceMesh.blendShapeCount > 0
+                && !BodyStudioPreviewState.IsInteractiveDrag
                 && HasAnyBoneLinearDelta(preSkins, postSkins, in fbPre, in fbPost);
 
             if (preSkins == null || postSkins == null)
@@ -320,6 +321,60 @@ namespace lilMCR.BodyStudio
             }
             previewMesh.RecalculateBounds();
             return previewMesh;
+        }
+
+        /// <summary>
+        /// Fast in-place vertex/normal update for an existing preview mesh during interactive slider drags,
+        /// avoiding Object.Instantiate/DestroyImmediate and BlendShape rebuild overhead on every drag tick.
+        /// </summary>
+        internal static bool UpdateSkeletonDeltaPreviewMeshInPlace(
+            Mesh previewMesh,
+            Renderer renderer,
+            Mesh sourceMesh,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            Renderer weightSourceRenderer = null)
+        {
+            if (previewMesh == null || renderer == null || sourceMesh == null
+                || sourceMesh.vertexCount == 0 || previewMesh.vertexCount != sourceMesh.vertexCount)
+                return false;
+
+            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(renderer, sourceMesh, false, out Vector3[] srcPos, out Vector3[] srcNrm, weightSourceRenderer);
+            int vc = srcPos.Length;
+            Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, sourceMesh, preWorld);
+            Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, sourceMesh, postWorld);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, preWorld, out Matrix4x4 fbPre);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, postWorld, out Matrix4x4 fbPost);
+
+            var outPos = new Vector3[vc];
+            var outNrm = new Vector3[vc];
+            if (preSkins == null || postSkins == null)
+            {
+                Matrix4x4 delta = ComputeSafeAffineDelta(in fbPre, in fbPost);
+                for (int i = 0; i < vc; i++)
+                {
+                    outPos[i] = delta.MultiplyPoint3x4(srcPos[i]);
+                    outNrm[i] = BodyStudioMeshEval.TransformNormalSafe(in delta, srcNrm[i]);
+                }
+            }
+            else
+            {
+                var preBlended = new Matrix4x4[vc];
+                var postWorldPos = new Vector3[vc];
+                var postWorldNrm = new Vector3[vc];
+                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, preSkins, fbPre, outPos, null, preBlended);
+                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, postSkins, fbPost, postWorldPos, postWorldNrm, null);
+                for (int i = 0; i < vc; i++)
+                {
+                    outPos[i] = InvertAffinePoint(in preBlended[i], postWorldPos[i]);
+                    outNrm[i] = TransformNormalByTranspose(in preBlended[i], postWorldNrm[i]);
+                }
+            }
+
+            previewMesh.vertices = outPos;
+            previewMesh.normals = outNrm;
+            previewMesh.RecalculateBounds();
+            return true;
         }
 
         private struct BodyRefMeshData
@@ -884,6 +939,7 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] preBlended = null;
             Matrix4x4[] postBlended = null;
             bool transformBlendShapes = sourceMesh.blendShapeCount > 0
+                && !BodyStudioPreviewState.IsInteractiveDrag
                 && HasAnyBoneLinearDelta(preSkins, postSkins, in fbPre, in fbPost);
 
             if (preSkins == null || postSkins == null)

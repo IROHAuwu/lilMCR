@@ -35,10 +35,34 @@ namespace lilMCR.BodyStudio
             public bool UseSkinMatrix;
         }
 
+        private struct VisemeCacheEntry
+        {
+            public int TransformCount;
+            public SkinnedMeshRenderer Smr;
+            public int MeshId;
+            public bool IsUnifiedBody;
+        }
+
+        private sealed class FootVertCacheEntry
+        {
+            public int VertexCount;
+            public int BlendShapeHash;
+            public int FootBonesHash;
+            public int BoneLen;
+            public Matrix4x4[] Bindposes;
+            public Vector3[] Positions;
+            public int[] Offsets;
+            public int[] Counts;
+            public int[] BoneIndices;
+            public float[] Weights;
+        }
+
         private static readonly Dictionary<int, CacheEntry> s_cache = new Dictionary<int, CacheEntry>();
         private static readonly Dictionary<int, (int tfCount, BodyBaselineProfile profile)> s_baselineCache = new Dictionary<int, (int, BodyBaselineProfile)>();
         private static readonly Dictionary<int, (int sig, HeadVisualBounds bounds)> s_headBoundsCache = new Dictionary<int, (int, HeadVisualBounds)>();
         private static readonly Dictionary<int, (int tfCount, List<MaBoneBinding> bindings)> s_maBindingCache = new Dictionary<int, (int, List<MaBoneBinding>)>();
+        private static readonly Dictionary<int, VisemeCacheEntry> s_visemeCache = new Dictionary<int, VisemeCacheEntry>();
+        private static readonly Dictionary<long, FootVertCacheEntry> s_footVertCache = new Dictionary<long, FootVertCacheEntry>();
         private static bool s_hierarchyHooked;
 
         private static Type s_cachedMaMergeType;
@@ -121,6 +145,8 @@ namespace lilMCR.BodyStudio
                 s_baselineCache.Clear();
                 s_headBoundsCache.Clear();
                 s_maBindingCache.Clear();
+                s_visemeCache.Clear();
+                s_footVertCache.Clear();
             };
         }
 
@@ -132,6 +158,8 @@ namespace lilMCR.BodyStudio
                 s_baselineCache.Clear();
                 s_headBoundsCache.Clear();
                 s_maBindingCache.Clear();
+                s_visemeCache.Clear();
+                s_footVertCache.Clear();
                 return;
             }
             int id = avatarRoot.GetInstanceID();
@@ -139,6 +167,8 @@ namespace lilMCR.BodyStudio
             s_baselineCache.Remove(id);
             s_headBoundsCache.Remove(id);
             s_maBindingCache.Remove(id);
+            s_visemeCache.Remove(id);
+            s_footVertCache.Clear();
         }
 
         public static BodyBoneMap Resolve(GameObject avatarRoot)
@@ -528,6 +558,7 @@ namespace lilMCR.BodyStudio
 
             var mapByBone = new Dictionary<Transform, BodyBoneTransformTarget>();
             Transform rootTf = avatarRoot.transform;
+            HashSet<Transform> skinnedBoneSet = CollectSkinnedBoneAncestors(rootTf);
             Vector3 leftOutward = ComputeLeftOutwardDir(rootTf, map);
             Vector3 rightOutward = -leftOutward;
 
@@ -561,17 +592,23 @@ namespace lilMCR.BodyStudio
             }
 
             // 3. Spine / Chest / UpperChest (isolated scale + torso length propagation + posture)
-            ApplyTorsoChain(rootTf, map, m, f, mapByBone);
+            ApplyTorsoChain(rootTf, map, m, f, mapByBone, skinnedBoneSet);
 
             // 4. Neck (isolated scale + offset + length propagation to Head)
             if (map.Neck != null)
             {
                 int neckLenAxis = ResolveLengthAxis(rootTf, map.Neck, map.Head, 1);
-                Vector3 ns = BuildAxisScale(neckLenAxis, m.neckLength, m.neckThickness, m.neckThickness);
+                GetCrossAxesForLengthAxis(rootTf, map.Neck, neckLenAxis, out int neckWidthAxis, out int neckDepthAxis);
+                float nW = m.neckWidth > 0f ? m.neckWidth : 1f;
+                float nD = m.neckDepth > 0f ? m.neckDepth : 1f;
+                Vector3 ns = Vector3.one;
+                ns[neckLenAxis] = m.neckLength;
+                ns[neckWidthAxis] = m.neckThickness * nW;
+                ns[neckDepthAxis] = m.neckThickness * nD;
                 Vector3 neckWorldOffset = rootTf.up * f.neckOffsetY + rootTf.forward * f.neckOffsetZ;
                 Vector3 neckLocalDelta = WorldDeltaToParentLocal(map.Neck, neckWorldOffset);
                 MergeTarget(mapByBone, map.Neck, ns, neckLocalDelta, true, false, -1);
-                PropagateLengthToChild(mapByBone, map.Neck, map.Head, neckLenAxis, m.neckLength);
+                PropagateLengthToChild(mapByBone, map.Neck, map.Head, neckLenAxis, m.neckLength, skinnedBoneSet);
             }
 
             // 5. Head (propagating scale, non-uniform XYZ override)
@@ -583,20 +620,42 @@ namespace lilMCR.BodyStudio
             }
 
             // 6. Shoulders / Collarbone & Breasts & Hip Aux (Left & Right)
-            ApplySideShoulderAndChest(rootTf, map, m, f, true, leftOutward, mapByBone);
-            ApplySideShoulderAndChest(rootTf, map, m, f, false, rightOutward, mapByBone);
+            ApplySideShoulderAndChest(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet);
+            ApplySideShoulderAndChest(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet);
 
             // 7. Arms, Hands & Fingers
-            ApplySideArmAndHand(rootTf, map, m, f, true, mapByBone);
-            ApplySideArmAndHand(rootTf, map, m, f, false, mapByBone);
+            ApplySideArmAndHand(rootTf, map, m, f, true, mapByBone, skinnedBoneSet);
+            ApplySideArmAndHand(rootTf, map, m, f, false, mapByBone, skinnedBoneSet);
 
             // 8. Legs & Feet
-            ApplySideLegAndFoot(rootTf, map, m, f, true, leftOutward, mapByBone);
-            ApplySideLegAndFoot(rootTf, map, m, f, false, rightOutward, mapByBone);
+            ApplySideLegAndFoot(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet);
+            ApplySideLegAndFoot(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet);
 
             // Emit in strict hierarchy top-down order
             EmitTopDown(rootTf, mapByBone, targets);
             return targets;
+        }
+
+        private static HashSet<Transform> CollectSkinnedBoneAncestors(Transform avatarRoot)
+        {
+            var set = new HashSet<Transform>();
+            if (avatarRoot == null) return set;
+            foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr == null) continue;
+                Transform[] bones = smr.bones;
+                if (bones == null) continue;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    Transform cur = bones[i];
+                    while (cur != null && cur != avatarRoot)
+                    {
+                        if (!set.Add(cur)) break;
+                        cur = cur.parent;
+                    }
+                }
+            }
+            return set;
         }
 
         private static void ApplyTorsoChain(
@@ -604,7 +663,8 @@ namespace lilMCR.BodyStudio
             BodyBoneMap map,
             in BodyMainParams m,
             in BodyFineParams f,
-            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            HashSet<Transform> skinnedBoneSet)
         {
             float spineLen = m.torsoLength * (f.spineLength > 0f ? f.spineLength : 1f);
             float chestLen = m.torsoLength * (f.chestLength > 0f ? f.chestLength : 1f);
@@ -621,7 +681,7 @@ namespace lilMCR.BodyStudio
                 Vector3 postureDelta = WorldDeltaToParentLocal(map.Spine, rootTf.forward * f.torsoPostureZ);
                 MergeTarget(mapByBone, map.Spine, ss, postureDelta, true, false, -1);
 
-                PropagateLengthToTorsoChildren(mapByBone, map.Spine, map, lenAxis, spineLen);
+                PropagateLengthToTorsoChildren(mapByBone, map.Spine, map, lenAxis, spineLen, skinnedBoneSet);
             }
 
             if (map.Chest != null)
@@ -636,7 +696,7 @@ namespace lilMCR.BodyStudio
                 cs[depthAxis] = Mathf.Lerp(1f, m.torsoWaistDepth, blend);
                 MergeTarget(mapByBone, map.Chest, cs, Vector3.zero, true, false, -1);
 
-                PropagateLengthToTorsoChildren(mapByBone, map.Chest, map, lenAxis, chestLen);
+                PropagateLengthToTorsoChildren(mapByBone, map.Chest, map, lenAxis, chestLen, skinnedBoneSet);
             }
 
             if (map.UpperChest != null)
@@ -650,7 +710,7 @@ namespace lilMCR.BodyStudio
                 ucs[depthAxis] = Mathf.Lerp(1f, m.torsoWaistDepth, 0.25f);
                 MergeTarget(mapByBone, map.UpperChest, ucs, Vector3.zero, true, false, -1);
 
-                PropagateLengthToTorsoChildren(mapByBone, map.UpperChest, map, lenAxis, chestLen);
+                PropagateLengthToTorsoChildren(mapByBone, map.UpperChest, map, lenAxis, chestLen, skinnedBoneSet);
             }
         }
 
@@ -659,7 +719,8 @@ namespace lilMCR.BodyStudio
             Transform parentBone,
             BodyBoneMap map,
             int lenAxis,
-            float lengthScale)
+            float lengthScale,
+            HashSet<Transform> skinnedBoneSet = null)
         {
             if (parentBone == null || Mathf.Approximately(lengthScale, 1f)) return;
 
@@ -688,6 +749,24 @@ namespace lilMCR.BodyStudio
                 delta[lenAxis] = direct.localPosition[lenAxis] * (lengthScale - 1f);
                 MergeTarget(mapByBone, direct, Vector3.one, delta, false, false, -1);
             }
+
+            // Also propagate torso length to any auxiliary skinned bone directly under parentBone
+            // (e.g. twist/helper/rib/back strap bones), skipping virtual scale proxies and non-skinned rigid accessories.
+            if (skinnedBoneSet != null)
+            {
+                for (int i = 0; i < parentBone.childCount; i++)
+                {
+                    Transform c = parentBone.GetChild(i);
+                    if (c == null || handledDirectChildren.Contains(c)) continue;
+                    if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || c.name.StartsWith("$", StringComparison.Ordinal)) continue;
+                    if (!skinnedBoneSet.Contains(c)) continue;
+                    float offset = c.localPosition[lenAxis] * (lengthScale - 1f);
+                    if (Mathf.Abs(offset) <= 1e-7f) continue;
+                    Vector3 delta = Vector3.zero;
+                    delta[lenAxis] = offset;
+                    MergeTarget(mapByBone, c, Vector3.one, delta, false, false, -1);
+                }
+            }
         }
 
         private static void ApplySideShoulderAndChest(
@@ -697,7 +776,8 @@ namespace lilMCR.BodyStudio
             in BodyFineParams f,
             bool isLeft,
             Vector3 outwardDir,
-            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            HashSet<Transform> skinnedBoneSet)
         {
             Transform shoulder = isLeft ? map.LeftShoulder : map.RightShoulder;
             Transform upperArm = isLeft ? map.LeftUpperArm : map.RightUpperArm;
@@ -713,7 +793,7 @@ namespace lilMCR.BodyStudio
                 Vector3 cs = BuildAxisScale(clavLenAxis, clavLen, 1f, 1f);
                 Vector3 localDelta = WorldDeltaToParentLocal(shoulder, shoulderWorldOffset);
                 MergeTarget(mapByBone, shoulder, cs, localDelta, true, false, -1);
-                PropagateLengthToChild(mapByBone, shoulder, upperArm, clavLenAxis, clavLen);
+                PropagateLengthToChild(mapByBone, shoulder, upperArm, clavLenAxis, clavLen, skinnedBoneSet);
             }
             else if (upperArm != null)
             {
@@ -770,7 +850,8 @@ namespace lilMCR.BodyStudio
             in BodyMainParams m,
             in BodyFineParams f,
             bool isLeft,
-            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            HashSet<Transform> skinnedBoneSet)
         {
             Transform upperArm = isLeft ? map.LeftUpperArm : map.RightUpperArm;
             Transform lowerArm = isLeft ? map.LeftLowerArm : map.RightLowerArm;
@@ -778,25 +859,45 @@ namespace lilMCR.BodyStudio
 
             float armLen = m.armLength.Get(isLeft);
             float armThick = m.armThickness.Get(isLeft);
+            float armThickY = m.armThicknessY.Get(isLeft);
+            float armThickZ = m.armThicknessZ.Get(isLeft);
+            if (armThickY <= 0f) armThickY = 1f;
+            if (armThickZ <= 0f) armThickZ = 1f;
 
             if (upperArm != null)
             {
                 float uLen = armLen * f.upperArmLength.Get(isLeft);
                 float uThick = armThick * f.upperArmThickness.Get(isLeft);
+                float uSegY = f.upperArmThicknessY.Get(isLeft);
+                float uSegZ = f.upperArmThicknessZ.Get(isLeft);
+                if (uSegY <= 0f) uSegY = 1f;
+                if (uSegZ <= 0f) uSegZ = 1f;
                 int lenAxis = ResolveLengthAxis(rootTf, upperArm, lowerArm, 0);
-                Vector3 us = BuildAxisScale(lenAxis, uLen, uThick, uThick);
+                GetUpDepthCrossAxesForLengthAxis(rootTf, upperArm, lenAxis, out int upAxis, out int depthAxis);
+                Vector3 us = Vector3.one;
+                us[lenAxis] = uLen;
+                us[upAxis] = uThick * armThickY * uSegY;
+                us[depthAxis] = uThick * armThickZ * uSegZ;
                 MergeTarget(mapByBone, upperArm, us, Vector3.zero, true, false, -1);
-                PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen);
+                PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet);
             }
 
             if (lowerArm != null)
             {
                 float lLen = armLen * f.lowerArmLength.Get(isLeft);
                 float lThick = armThick * f.lowerArmThickness.Get(isLeft);
+                float lSegY = f.lowerArmThicknessY.Get(isLeft);
+                float lSegZ = f.lowerArmThicknessZ.Get(isLeft);
+                if (lSegY <= 0f) lSegY = 1f;
+                if (lSegZ <= 0f) lSegZ = 1f;
                 int lenAxis = ResolveLengthAxis(rootTf, lowerArm, hand, 0);
-                Vector3 ls = BuildAxisScale(lenAxis, lLen, lThick, lThick);
+                GetUpDepthCrossAxesForLengthAxis(rootTf, lowerArm, lenAxis, out int upAxis, out int depthAxis);
+                Vector3 ls = Vector3.one;
+                ls[lenAxis] = lLen;
+                ls[upAxis] = lThick * armThickY * lSegY;
+                ls[depthAxis] = lThick * armThickZ * lSegZ;
                 MergeTarget(mapByBone, lowerArm, ls, Vector3.zero, true, false, -1);
-                PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen);
+                PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet);
             }
 
             if (hand != null)
@@ -811,6 +912,10 @@ namespace lilMCR.BodyStudio
             {
                 float fLen = f.fingerLength.Get(isLeft);
                 float fThick = f.fingerThickness.Get(isLeft);
+                float fThickY = f.fingerThicknessY.Get(isLeft);
+                float fThickZ = f.fingerThicknessZ.Get(isLeft);
+                if (fThickY <= 0f) fThickY = 1f;
+                if (fThickZ <= 0f) fThickZ = 1f;
                 var fingerSet = new HashSet<Transform>(fingers);
                 var axisByFinger = new Dictionary<Transform, int>(fingers.Count);
 
@@ -845,7 +950,11 @@ namespace lilMCR.BodyStudio
                     if (!parentIsFinger)
                     {
                         bool chainAligned = IsFingerChainAxisAligned(fb, childFinger, axisByFinger, fingerSet);
-                        Vector3 fs = BuildAxisScale(axis, fLen, fThick, fThick);
+                        GetUpDepthCrossAxesForLengthAxis(rootTf, fb, axis, out int fUpAxis, out int fDepthAxis);
+                        Vector3 fs = Vector3.one;
+                        fs[axis] = fLen;
+                        fs[fUpAxis] = fThick * fThickY;
+                        fs[fDepthAxis] = fThick * fThickZ;
                         if (chainAligned)
                         {
                             // Propagating scale on proximal scales entire aligned finger cleanly once
@@ -855,7 +964,7 @@ namespace lilMCR.BodyStudio
                         {
                             // Rotated thumb/phalanx: isolate parent phalanges so each scales along its own axis without shear
                             MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
-                            PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen);
+                            PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
                         }
                     }
                     else
@@ -867,9 +976,13 @@ namespace lilMCR.BodyStudio
                         }
                         else
                         {
-                            Vector3 fs = BuildAxisScale(axis, fLen, fThick, fThick);
+                            GetUpDepthCrossAxesForLengthAxis(rootTf, fb, axis, out int fUpAxis, out int fDepthAxis);
+                            Vector3 fs = Vector3.one;
+                            fs[axis] = fLen;
+                            fs[fUpAxis] = fThick * fThickY;
+                            fs[fDepthAxis] = fThick * fThickZ;
                             MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
-                            PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen);
+                            PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
                         }
                     }
                 }
@@ -937,7 +1050,8 @@ namespace lilMCR.BodyStudio
             in BodyFineParams f,
             bool isLeft,
             Vector3 outwardDir,
-            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            HashSet<Transform> skinnedBoneSet)
         {
             Transform upperLeg = isLeft ? map.LeftUpperLeg : map.RightUpperLeg;
             Transform lowerLeg = isLeft ? map.LeftLowerLeg : map.RightLowerLeg;
@@ -962,33 +1076,53 @@ namespace lilMCR.BodyStudio
                 int lenAxis = ResolveLengthAxis(rootTf, upperLeg, lowerLeg, 1);
                 GetCrossAxesForLengthAxis(rootTf, upperLeg, lenAxis, out int widthAxis, out int depthAxis);
                 float tThick = m.thighThickness.Get(isLeft);
+                float tWidth = f.thighWidth.Get(isLeft);
                 float tDepth = f.thighDepth.Get(isLeft);
+                if (tWidth <= 0f) tWidth = 1f;
+                if (tDepth <= 0f) tDepth = 1f;
                 Vector3 us = Vector3.one;
                 us[lenAxis] = finalScaleU;
-                us[widthAxis] = tThick;
+                us[widthAxis] = tThick * tWidth;
                 us[depthAxis] = tThick * tDepth;
 
                 Vector3 gapDelta = WorldDeltaToParentLocal(upperLeg, outwardDir * f.thighGap.Get(isLeft));
                 MergeTarget(mapByBone, upperLeg, us, gapDelta, true, false, -1);
-                PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU);
+                PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet);
             }
 
             if (lowerLeg != null)
             {
                 int lenAxis = ResolveLengthAxis(rootTf, lowerLeg, foot, 1);
+                GetCrossAxesForLengthAxis(rootTf, lowerLeg, lenAxis, out int widthAxis, out int depthAxis);
                 float cThick = m.calfThickness.Get(isLeft);
-                float ankleBlend = Mathf.Lerp(1f, f.ankleThickness.Get(isLeft), 0.45f);
-                float radial = cThick * ankleBlend;
-                Vector3 ls = BuildAxisScale(lenAxis, finalScaleL, radial, radial);
+                float cWidth = m.calfWidth.Get(isLeft);
+                float cDepth = m.calfDepth.Get(isLeft);
+                float aThick = f.ankleThickness.Get(isLeft);
+                float aWidth = f.ankleWidth.Get(isLeft);
+                float aDepth = f.ankleDepth.Get(isLeft);
+                if (cWidth <= 0f) cWidth = 1f;
+                if (cDepth <= 0f) cDepth = 1f;
+                if (aWidth <= 0f) aWidth = 1f;
+                if (aDepth <= 0f) aDepth = 1f;
+                float ankleBlendW = Mathf.Lerp(1f, aThick * aWidth, 0.45f);
+                float ankleBlendD = Mathf.Lerp(1f, aThick * aDepth, 0.45f);
+                Vector3 ls = Vector3.one;
+                ls[lenAxis] = finalScaleL;
+                ls[widthAxis] = cThick * cWidth * ankleBlendW;
+                ls[depthAxis] = cThick * cDepth * ankleBlendD;
                 MergeTarget(mapByBone, lowerLeg, ls, Vector3.zero, true, false, -1);
-                PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL);
+                PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet);
             }
 
             if (foot != null)
             {
                 float fSize = f.footSize.Get(isLeft);
+                float fWidth = f.footWidth.Get(isLeft);
+                float fHeight = f.footHeight.Get(isLeft);
                 float fLen = f.footLength.Get(isLeft);
-                Vector3 avatarFootScale = new Vector3(fSize, fSize, fSize * fLen);
+                if (fWidth <= 0f) fWidth = 1f;
+                if (fHeight <= 0f) fHeight = 1f;
+                Vector3 avatarFootScale = new Vector3(fSize * fWidth, fSize * fHeight, fSize * fLen);
                 Vector3 localFootScale = MapAvatarVectorToBoneLocalScale(rootTf, foot, avatarFootScale);
                 MergeTarget(mapByBone, foot, localFootScale, Vector3.zero, false, false, -1);
                 if (toes != null && toes.parent == foot)
@@ -1003,26 +1137,51 @@ namespace lilMCR.BodyStudio
             Transform parentBone,
             Transform childBone,
             int parentLenAxis,
-            float parentLengthScale)
+            float parentLengthScale,
+            HashSet<Transform> skinnedBoneSet = null)
         {
-            if (parentBone == null || childBone == null || Mathf.Approximately(parentLengthScale, 1f)) return;
-            if (childBone.parent == parentBone)
+            if (parentBone == null || Mathf.Approximately(parentLengthScale, 1f)) return;
+            Transform handledChild = null;
+            if (childBone != null)
             {
-                Vector3 delta = Vector3.zero;
-                delta[parentLenAxis] = childBone.localPosition[parentLenAxis] * (parentLengthScale - 1f);
-                MergeTarget(mapByBone, childBone, Vector3.one, delta, false, false, -1);
-            }
-            else if (childBone.IsChildOf(parentBone))
-            {
-                // Walk up from childBone until direct child of parentBone
-                Transform direct = childBone;
-                while (direct.parent != null && direct.parent != parentBone)
-                    direct = direct.parent;
-                if (direct.parent == parentBone)
+                if (childBone.parent == parentBone)
                 {
+                    handledChild = childBone;
                     Vector3 delta = Vector3.zero;
-                    delta[parentLenAxis] = direct.localPosition[parentLenAxis] * (parentLengthScale - 1f);
-                    MergeTarget(mapByBone, direct, Vector3.one, delta, false, false, -1);
+                    delta[parentLenAxis] = childBone.localPosition[parentLenAxis] * (parentLengthScale - 1f);
+                    MergeTarget(mapByBone, childBone, Vector3.one, delta, false, false, -1);
+                }
+                else if (childBone.IsChildOf(parentBone))
+                {
+                    // Walk up from childBone until direct child of parentBone
+                    Transform direct = childBone;
+                    while (direct.parent != null && direct.parent != parentBone)
+                        direct = direct.parent;
+                    if (direct.parent == parentBone)
+                    {
+                        handledChild = direct;
+                        Vector3 delta = Vector3.zero;
+                        delta[parentLenAxis] = direct.localPosition[parentLenAxis] * (parentLengthScale - 1f);
+                        MergeTarget(mapByBone, direct, Vector3.one, delta, false, false, -1);
+                    }
+                }
+            }
+
+            // Also shift auxiliary skinned bones directly under parentBone (e.g. twist, knee helper, stocking/garter bones)
+            // so isolated limb scaling never leaves them anchored at the unscaled 1.0x position.
+            if (skinnedBoneSet != null)
+            {
+                for (int i = 0; i < parentBone.childCount; i++)
+                {
+                    Transform c = parentBone.GetChild(i);
+                    if (c == null || c == handledChild) continue;
+                    if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || c.name.StartsWith("$", StringComparison.Ordinal)) continue;
+                    if (!skinnedBoneSet.Contains(c)) continue;
+                    float offset = c.localPosition[parentLenAxis] * (parentLengthScale - 1f);
+                    if (Mathf.Abs(offset) <= 1e-7f) continue;
+                    Vector3 delta = Vector3.zero;
+                    delta[parentLenAxis] = offset;
+                    MergeTarget(mapByBone, c, Vector3.one, delta, false, false, -1);
                 }
             }
         }
@@ -1148,7 +1307,21 @@ namespace lilMCR.BodyStudio
             PropagateModularAvatarBindings(avatarRoot, map, preWorld, propagatingWorld, postWorld);
         }
 
-        private static void PropagateModularAvatarBindings(
+        internal static List<Transform> CollectModularAvatarSourceBones(GameObject avatarRoot, BodyBoneMap map)
+        {
+            var result = new List<Transform>();
+            List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
+            if (bindings == null || bindings.Count == 0) return result;
+            var seen = new HashSet<Transform>();
+            for (int i = 0; i < bindings.Count; i++)
+            {
+                Transform src = bindings[i].SourceBone;
+                if (src != null && seen.Add(src)) result.Add(src);
+            }
+            return result;
+        }
+
+        internal static void PropagateModularAvatarBindings(
             GameObject avatarRoot,
             BodyBoneMap map,
             Dictionary<Transform, Matrix4x4> preWorld,
@@ -1522,8 +1695,7 @@ namespace lilMCR.BodyStudio
 
             if (footBones.Count > 0)
             {
-                SkinnedMeshRenderer visemeSmr = FindVisemeSkinnedMesh(avatarRoot);
-                bool visemeIsUnifiedBody = visemeSmr != null && IsUnifiedBodyVisemeMesh(avatarRoot, visemeSmr, map);
+                GetCachedVisemeInfo(avatarRoot, map, out SkinnedMeshRenderer visemeSmr, out bool visemeIsUnifiedBody);
 
                 foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
@@ -1815,40 +1987,94 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static float EvaluateSkinnedFootMinY(
-            SkinnedMeshRenderer smr,
-            Transform[] bones,
-            HashSet<Transform> footBones,
-            Dictionary<Transform, Matrix4x4> boneWorldMatrices)
+        private static void GetCachedVisemeInfo(
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            out SkinnedMeshRenderer visemeSmr,
+            out bool visemeIsUnifiedBody)
         {
-            Mesh mesh = smr.sharedMesh;
-            if (!mesh.isReadable) return float.PositiveInfinity;
-            int vertCount = mesh.vertexCount;
-            if (vertCount == 0) return float.PositiveInfinity;
-
-            Matrix4x4[] bindposes = mesh.bindposes;
-            int boneLen = Mathf.Min(bones.Length, bindposes.Length);
-            if (boneLen == 0) return float.PositiveInfinity;
-
-            var isFootBoneIdx = new bool[boneLen];
-            var skinMats = new Matrix4x4[boneLen];
-            for (int i = 0; i < boneLen; i++)
+            EnsureHierarchyHook();
+            int id = avatarRoot.GetInstanceID();
+            int tfCount = CountTransforms(avatarRoot.transform);
+            if (s_visemeCache.TryGetValue(id, out VisemeCacheEntry cached) && cached.TransformCount == tfCount)
             {
-                Transform b = bones[i];
-                if (b != null)
+                int curMeshId = (cached.Smr != null && cached.Smr.sharedMesh != null) ? cached.Smr.sharedMesh.GetInstanceID() : 0;
+                if (cached.MeshId == curMeshId)
                 {
-                    isFootBoneIdx[i] = footBones.Contains(b);
-                    Matrix4x4 w = boneWorldMatrices.TryGetValue(b, out Matrix4x4 bm) ? bm : b.localToWorldMatrix;
-                    skinMats[i] = w * bindposes[i];
-                }
-                else
-                {
-                    skinMats[i] = Matrix4x4.identity;
+                    visemeSmr = cached.Smr;
+                    visemeIsUnifiedBody = cached.IsUnifiedBody;
+                    return;
                 }
             }
 
+            visemeSmr = FindVisemeSkinnedMesh(avatarRoot);
+            visemeIsUnifiedBody = visemeSmr != null && IsUnifiedBodyVisemeMesh(avatarRoot, visemeSmr, map);
+            s_visemeCache[id] = new VisemeCacheEntry
+            {
+                TransformCount = tfCount,
+                Smr = visemeSmr,
+                MeshId = (visemeSmr != null && visemeSmr.sharedMesh != null) ? visemeSmr.sharedMesh.GetInstanceID() : 0,
+                IsUnifiedBody = visemeIsUnifiedBody,
+            };
+        }
+
+        private static int ComputeActiveBlendShapeHash(SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            int shapeCount = mesh.blendShapeCount;
+            if (shapeCount == 0) return 0;
+            unchecked
+            {
+                int h = 17;
+                for (int s = 0; s < shapeCount; s++)
+                {
+                    float w = smr.GetBlendShapeWeight(s);
+                    if (Mathf.Abs(w) <= 1e-3f) continue;
+                    h = (h * 31 ^ s) * 31 ^ Mathf.RoundToInt(w * 100f);
+                }
+                return h;
+            }
+        }
+
+        private static FootVertCacheEntry GetOrBuildFootVertCache(
+            SkinnedMeshRenderer smr,
+            Mesh mesh,
+            Transform[] bones,
+            HashSet<Transform> footBones)
+        {
+            int bsHash = ComputeActiveBlendShapeHash(smr, mesh);
+            int footHash = 17;
+            int boneLen = Mathf.Min(bones.Length, mesh.bindposes.Length);
+            unchecked
+            {
+                for (int i = 0; i < boneLen; i++)
+                {
+                    Transform b = bones[i];
+                    if (b != null && footBones.Contains(b))
+                        footHash = footHash * 31 ^ b.GetInstanceID() ^ i;
+                }
+            }
+
+            long key = ((long)(uint)smr.GetInstanceID() << 32) | (uint)mesh.GetInstanceID();
+            if (s_footVertCache.TryGetValue(key, out FootVertCacheEntry cached)
+                && cached.VertexCount == mesh.vertexCount
+                && cached.BlendShapeHash == bsHash
+                && cached.FootBonesHash == footHash
+                && cached.BoneLen == boneLen)
+            {
+                return cached;
+            }
+
+            Matrix4x4[] bindposes = mesh.bindposes;
+            var isFootBoneIdx = new bool[boneLen];
+            for (int i = 0; i < boneLen; i++)
+            {
+                Transform b = bones[i];
+                if (b != null && footBones.Contains(b))
+                    isFootBoneIdx[i] = true;
+            }
+
+            int vertCount = mesh.vertexCount;
             Vector3[] verts = mesh.vertices;
-            // Apply active BlendShape offsets if any
             int shapeCount = mesh.blendShapeCount;
             if (shapeCount > 0)
             {
@@ -1860,7 +2086,6 @@ namespace lilMCR.BodyStudio
                     int frameCount = mesh.GetBlendShapeFrameCount(s);
                     if (frameCount <= 0) continue;
                     if (deltaV == null) deltaV = new Vector3[vertCount];
-                    // Evaluate last frame scaled (or frame-interpolated for multi-frame shapes)
                     float scale = weight / Mathf.Max(1e-4f, mesh.GetBlendShapeFrameWeight(s, frameCount - 1));
                     mesh.GetBlendShapeFrameVertices(s, frameCount - 1, deltaV, null, null);
                     for (int v = 0; v < vertCount; v++)
@@ -1868,7 +2093,12 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            float minY = float.PositiveInfinity;
+            var posList = new List<Vector3>(256);
+            var offsetList = new List<int>(256);
+            var countList = new List<int>(256);
+            var idxList = new List<int>(1024);
+            var wtList = new List<float>(1024);
+
             var bonesPerVert = mesh.GetBonesPerVertex();
             var allWeights = mesh.GetAllBoneWeights();
             int offset = 0;
@@ -1885,19 +2115,88 @@ namespace lilMCR.BodyStudio
 
                 if (footWeightSum > 0.25f)
                 {
-                    Vector3 p = verts[v];
-                    float wy = 0f;
+                    posList.Add(verts[v]);
+                    offsetList.Add(idxList.Count);
+                    int added = 0;
                     for (int k = 0; k < count; k++)
                     {
                         BoneWeight1 bw = allWeights[offset + k];
                         if (bw.boneIndex < 0 || bw.boneIndex >= boneLen || bw.weight <= 0f) continue;
-                        Matrix4x4 sm = skinMats[bw.boneIndex];
-                        float py = sm.m10 * p.x + sm.m11 * p.y + sm.m12 * p.z + sm.m13;
-                        wy += py * bw.weight;
+                        idxList.Add(bw.boneIndex);
+                        wtList.Add(bw.weight);
+                        added++;
                     }
-                    if (wy < minY) minY = wy;
+                    countList.Add(added);
                 }
                 offset += count;
+            }
+
+            var entry = new FootVertCacheEntry
+            {
+                VertexCount = vertCount,
+                BlendShapeHash = bsHash,
+                FootBonesHash = footHash,
+                BoneLen = boneLen,
+                Bindposes = bindposes,
+                Positions = posList.ToArray(),
+                Offsets = offsetList.ToArray(),
+                Counts = countList.ToArray(),
+                BoneIndices = idxList.ToArray(),
+                Weights = wtList.ToArray(),
+            };
+            s_footVertCache[key] = entry;
+            return entry;
+        }
+
+        private static float EvaluateSkinnedFootMinY(
+            SkinnedMeshRenderer smr,
+            Transform[] bones,
+            HashSet<Transform> footBones,
+            Dictionary<Transform, Matrix4x4> boneWorldMatrices)
+        {
+            Mesh mesh = smr.sharedMesh;
+            if (!mesh.isReadable) return float.PositiveInfinity;
+            int vertCount = mesh.vertexCount;
+            if (vertCount == 0) return float.PositiveInfinity;
+
+            FootVertCacheEntry cache = GetOrBuildFootVertCache(smr, mesh, bones, footBones);
+            int footVertCount = cache.Positions.Length;
+            if (footVertCount == 0 || cache.BoneLen == 0) return float.PositiveInfinity;
+
+            int boneLen = cache.BoneLen;
+            var skinMats = new Matrix4x4[boneLen];
+            for (int i = 0; i < boneLen; i++)
+            {
+                Transform b = bones[i];
+                if (b != null)
+                {
+                    Matrix4x4 w = boneWorldMatrices.TryGetValue(b, out Matrix4x4 bm) ? bm : b.localToWorldMatrix;
+                    skinMats[i] = w * cache.Bindposes[i];
+                }
+                else
+                {
+                    skinMats[i] = Matrix4x4.identity;
+                }
+            }
+
+            float minY = float.PositiveInfinity;
+            Vector3[] positions = cache.Positions;
+            int[] offsets = cache.Offsets;
+            int[] counts = cache.Counts;
+            int[] boneIndices = cache.BoneIndices;
+            float[] weights = cache.Weights;
+            for (int i = 0; i < footVertCount; i++)
+            {
+                Vector3 p = positions[i];
+                int start = offsets[i];
+                int count = counts[i];
+                float wy = 0f;
+                for (int k = 0; k < count; k++)
+                {
+                    Matrix4x4 sm = skinMats[boneIndices[start + k]];
+                    wy += (sm.m10 * p.x + sm.m11 * p.y + sm.m12 * p.z + sm.m13) * weights[start + k];
+                }
+                if (wy < minY) minY = wy;
             }
 
             return minY;
@@ -2910,6 +3209,34 @@ namespace lilMCR.BodyStudio
             else
             {
                 widthAxis = b;
+                depthAxis = a;
+            }
+        }
+
+        /// <summary>
+        /// Maps the two cross axes perpendicular to a horizontal limb/finger bone to avatar Up (Y) and Forward (Z).
+        /// </summary>
+        internal static void GetUpDepthCrossAxesForLengthAxis(Transform avatarRoot, Transform bone, int lenAxis, out int upAxis, out int depthAxis)
+        {
+            int a = (lenAxis + 1) % 3;
+            int b = (lenAxis + 2) % 3;
+            if (avatarRoot == null || bone == null)
+            {
+                upAxis = a;
+                depthAxis = b;
+                return;
+            }
+
+            Vector3 dirA = avatarRoot.InverseTransformDirection(LocalAxisWorldDir(bone, a)).normalized;
+            Vector3 dirB = avatarRoot.InverseTransformDirection(LocalAxisWorldDir(bone, b)).normalized;
+            if (Mathf.Abs(dirA.y) >= Mathf.Abs(dirB.y))
+            {
+                upAxis = a;
+                depthAxis = b;
+            }
+            else
+            {
+                upAxis = b;
                 depthAxis = a;
             }
         }

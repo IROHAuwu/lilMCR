@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using liltoon_MCR;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -34,6 +35,28 @@ namespace lilMCR.BodyStudio
         private static AnimationClip s_activeClip;
         private static BodyStudioPoseKind s_activeKind = BodyStudioPoseKind.Rest;
         private static float s_normalizedTime;
+
+        private struct RestTransformSnapshot
+        {
+            public Transform Tf;
+            public Vector3 LocalPos;
+            public Quaternion LocalRot;
+            public Vector3 LocalScale;
+        }
+
+        private static readonly List<RestTransformSnapshot> s_restBackups = new List<RestTransformSnapshot>();
+        private static readonly Dictionary<Transform, RestTransformSnapshot> s_restByTf = new Dictionary<Transform, RestTransformSnapshot>();
+        private static readonly Dictionary<Transform, Matrix4x4> s_restWorldByTf = new Dictionary<Transform, Matrix4x4>();
+        private static List<BodyBoneTransformTarget> s_cachedBoneTargets;
+        private static List<Transform> s_maSourceBones;
+        private static BodyBoneMap s_cachedBoneMap;
+
+        internal static IReadOnlyDictionary<Transform, Matrix4x4> RestWorldMatrices => s_restWorldByTf;
+        private static Transform s_hipsBone;
+        private static Transform s_floorPivot;
+        private static Vector3 s_floorPivotRestWorldPos;
+        private static float s_floorDeltaY;
+        private static float s_overallHeight = 1f;
 
         public static bool IsActive => s_ownsAnimationMode && s_activeClip != null && s_targetAvatar != null;
         public static BodyStudioPoseKind ActiveKind => IsActive ? s_activeKind : BodyStudioPoseKind.Rest;
@@ -104,8 +127,9 @@ namespace lilMCR.BodyStudio
 
             if (!s_ownsAnimationMode)
             {
-                // Mark pose preview active BEFORE sampling so BodyStudioPreviewFilter freezes rest-pose meshes
-                // and BodyStudioBoneResolver is never polluted by the posed bones.
+                // Capture clean T/A rest-pose bone deltas BEFORE starting AnimationMode so posed bones never pollute
+                // BodyStudioBoneResolver and we can drive the clean un-baked mesh on deformed bone pivots (no hand/finger stretch).
+                CaptureRestPoseAndDeltas(avatarRoot);
                 BodyStudioPreviewState.SetPosePreviewActive(true);
                 if (!AnimationMode.InAnimationMode())
                 {
@@ -130,8 +154,238 @@ namespace lilMCR.BodyStudio
             {
                 AnimationMode.EndSampling();
             }
+            ApplyRigidBoneDeltasOnPose();
             SceneView.RepaintAll();
             return true;
+        }
+
+        private static void CaptureRestPoseAndDeltas(GameObject avatarRoot)
+        {
+            s_restBackups.Clear();
+            s_restByTf.Clear();
+            s_restWorldByTf.Clear();
+            s_cachedBoneTargets = null;
+            s_maSourceBones = null;
+            s_cachedBoneMap = null;
+            s_hipsBone = null;
+            s_floorPivot = null;
+            s_floorDeltaY = 0f;
+            s_overallHeight = 1f;
+
+            // Snapshot clean T/A world matrices for every transform under avatarRoot so 2D preview can propagate
+            // Modular Avatar MergeArmature / BoneProxy outfits onto the live posed skeleton during AnimationMode.
+            foreach (Transform tf in avatarRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (tf != null) s_restWorldByTf[tf] = tf.localToWorldMatrix;
+            }
+            foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr == null || smr.bones == null) continue;
+                Transform[] bones = smr.bones;
+                for (int b = 0; b < bones.Length; b++)
+                {
+                    Transform bt = bones[b];
+                    if (bt != null && !s_restWorldByTf.ContainsKey(bt))
+                        s_restWorldByTf[bt] = bt.localToWorldMatrix;
+                }
+            }
+
+            BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(avatarRoot);
+            MacaronBodyStudio studio = null;
+            if (draft == null)
+            {
+                Transform t = MacaronContainer.FindBodyStudio(avatarRoot);
+                studio = t != null ? t.GetComponent<MacaronBodyStudio>() : avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
+            }
+            if (draft == null && studio == null) return;
+
+            BodyMainParams main = draft != null ? draft.main : studio.main;
+            BodyFineParams fine = draft != null ? draft.fine : studio.fine;
+            BodyProtectionSettings prot = (draft != null ? draft.protection : studio.protection) ?? BodyProtectionSettings.Default();
+            main.Clamp();
+            fine.Clamp();
+            prot.Clamp();
+            s_overallHeight = main.overallHeight;
+
+            BodyBoneMap map = BodyStudioBoneResolver.Resolve(avatarRoot);
+            if (!map.IsHumanoid) return;
+            s_cachedBoneMap = map;
+            s_hipsBone = map.Hips;
+            s_cachedBoneTargets = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in main, in fine, in prot);
+            s_maSourceBones = BodyStudioBoneResolver.CollectModularAvatarSourceBones(avatarRoot, map);
+            if (s_maSourceBones != null && s_maSourceBones.Count > 1)
+            {
+                Transform rootTf = avatarRoot.transform;
+                s_maSourceBones.Sort((a, b) => GetDepth(a, rootTf).CompareTo(GetDepth(b, rootTf)));
+            }
+
+            BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
+                avatarRoot, map, in main, in fine, in prot,
+                out _, out _, out float yBefore, out float yAfter);
+            s_floorDeltaY = (prot.floorProtection ? (yAfter - yBefore) : 0f) + prot.floorOffsetY;
+            s_floorPivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
+            s_floorPivotRestWorldPos = s_floorPivot != null ? s_floorPivot.position : Vector3.zero;
+
+            if (s_cachedBoneTargets != null)
+            {
+                for (int i = 0; i < s_cachedBoneTargets.Count; i++)
+                    BackupRestTransform(s_cachedBoneTargets[i].Bone);
+            }
+            BackupRestTransform(s_hipsBone);
+            BackupRestTransform(s_floorPivot);
+            if (s_maSourceBones != null)
+            {
+                for (int i = 0; i < s_maSourceBones.Count; i++)
+                    BackupRestTransform(s_maSourceBones[i]);
+            }
+        }
+
+        private static int GetDepth(Transform tf, Transform root)
+        {
+            int d = 0;
+            for (Transform cur = tf; cur != null && cur != root; cur = cur.parent)
+                d++;
+            return d;
+        }
+
+        private static void BackupRestTransform(Transform tf)
+        {
+            if (tf == null || s_restByTf.ContainsKey(tf)) return;
+            var snap = new RestTransformSnapshot
+            {
+                Tf = tf,
+                LocalPos = tf.localPosition,
+                LocalRot = tf.localRotation,
+                LocalScale = tf.localScale,
+            };
+            s_restBackups.Add(snap);
+            s_restByTf[tf] = snap;
+        }
+
+        private static void ApplyRigidBoneDeltasOnPose()
+        {
+            if (s_cachedBoneTargets != null)
+            {
+                for (int i = 0; i < s_cachedBoneTargets.Count; i++)
+                {
+                    BodyBoneTransformTarget bt = s_cachedBoneTargets[i];
+                    if (bt.Bone == null || !s_restByTf.TryGetValue(bt.Bone, out RestTransformSnapshot rest))
+                        continue;
+
+                    if (bt.Bone == s_hipsBone)
+                    {
+                        if (Mathf.Abs(s_overallHeight - 1f) > 1e-4f)
+                        {
+                            // Keep posed crouch/prone animation relative to rest height.
+                            Vector3 posed = bt.Bone.localPosition;
+                            Vector3 offset = posed - rest.LocalPos;
+                            bt.Bone.localPosition = rest.LocalPos + bt.LocalPositionDelta + offset * s_overallHeight;
+                        }
+                        else if (bt.LocalPositionDelta.sqrMagnitude > 1e-12f)
+                        {
+                            bt.Bone.localPosition += bt.LocalPositionDelta;
+                        }
+                    }
+                    else
+                    {
+                        // Reset non-Hips localPosition to rest + rigid length delta so rotated hands/fingers never drift.
+                        bt.Bone.localPosition = rest.LocalPos + bt.LocalPositionDelta;
+                    }
+
+                    // Apply only non-isolated scales directly on live transforms; non-uniform limb thickness scales
+                    // on parent bones would shear/stretch rotated child hands and fingers without ScaleProxy nodes.
+                    if (!bt.IsIsolatedScale && (bt.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
+                    {
+                        bt.Bone.localScale = Vector3.Scale(rest.LocalScale, bt.ScaleMultiplier);
+                    }
+                    else
+                    {
+                        bt.Bone.localScale = rest.LocalScale;
+                    }
+                }
+            }
+
+            if (s_floorPivot != null && Mathf.Abs(s_floorDeltaY) > 1e-4f)
+            {
+                if (s_floorPivot == s_hipsBone)
+                    s_floorPivot.position -= new Vector3(0f, s_floorDeltaY, 0f);
+                else
+                    s_floorPivot.position = s_floorPivotRestWorldPos - new Vector3(0f, s_floorDeltaY, 0f);
+            }
+
+            ApplyModularAvatarBindingsOnPose(s_targetAvatar);
+        }
+
+        private static void ApplyModularAvatarBindingsOnPose(GameObject avatarRoot)
+        {
+            if (avatarRoot == null || s_cachedBoneMap == null || s_maSourceBones == null || s_maSourceBones.Count == 0)
+                return;
+
+            var preWorld = new Dictionary<Transform, Matrix4x4>(s_restWorldByTf.Count + 16);
+            var propWorld = new Dictionary<Transform, Matrix4x4>(s_restWorldByTf.Count + 16);
+            var postWorld = new Dictionary<Transform, Matrix4x4>(s_restWorldByTf.Count + 16);
+
+            foreach (var kv in s_restWorldByTf)
+            {
+                if (kv.Key == null) continue;
+                Matrix4x4 live = kv.Key.localToWorldMatrix;
+                preWorld[kv.Key] = kv.Value;
+                propWorld[kv.Key] = live;
+                postWorld[kv.Key] = live;
+            }
+
+            BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, s_cachedBoneMap, preWorld, propWorld, postWorld);
+
+            // Apply top-down so each outfit bone's parent.worldToLocalMatrix reflects the already-posed parent.
+            for (int i = 0; i < s_maSourceBones.Count; i++)
+            {
+                Transform src = s_maSourceBones[i];
+                if (src == null || !postWorld.TryGetValue(src, out Matrix4x4 targetWorld)) continue;
+                ApplyLocalFromWorld(src, targetWorld);
+            }
+        }
+
+        private static void ApplyLocalFromWorld(Transform tf, Matrix4x4 targetWorld)
+        {
+            Matrix4x4 parentInv = tf.parent != null ? tf.parent.worldToLocalMatrix : Matrix4x4.identity;
+            Matrix4x4 local = parentInv * targetWorld;
+            tf.localPosition = local.GetColumn(3);
+            Vector3 c0 = local.GetColumn(0);
+            Vector3 c1 = local.GetColumn(1);
+            Vector3 c2 = local.GetColumn(2);
+            float sx = c0.magnitude;
+            float sy = c1.magnitude;
+            float sz = c2.magnitude;
+            if (sx <= 1e-6f || sy <= 1e-6f || sz <= 1e-6f) return;
+            if (Vector3.Dot(Vector3.Cross(c0, c1), c2) < 0f)
+                sx = -sx;
+            Vector3 fwd = c2 / sz;
+            Vector3 up = c1 / sy;
+            if (Mathf.Abs(Vector3.Dot(fwd, up)) < 0.9999f)
+                tf.localRotation = Quaternion.LookRotation(fwd, up);
+            tf.localScale = new Vector3(sx, sy, sz);
+        }
+
+        private static void RestoreRestBackups()
+        {
+            for (int i = 0; i < s_restBackups.Count; i++)
+            {
+                RestTransformSnapshot snap = s_restBackups[i];
+                if (snap.Tf == null) continue;
+                snap.Tf.localPosition = snap.LocalPos;
+                snap.Tf.localRotation = snap.LocalRot;
+                snap.Tf.localScale = snap.LocalScale;
+            }
+            s_restBackups.Clear();
+            s_restByTf.Clear();
+            s_restWorldByTf.Clear();
+            s_cachedBoneTargets = null;
+            s_maSourceBones = null;
+            s_cachedBoneMap = null;
+            s_hipsBone = null;
+            s_floorPivot = null;
+            s_floorDeltaY = 0f;
+            s_overallHeight = 1f;
         }
 
         public static void Stop()
@@ -150,6 +404,8 @@ namespace lilMCR.BodyStudio
                     AnimationMode.StopAnimationMode();
                 }
             }
+
+            RestoreRestBackups();
 
             if (wasActive)
             {

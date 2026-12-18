@@ -154,8 +154,18 @@ namespace lilMCR.BodyStudio
             GUILayout.Space(4f);
 
             // 4. Real-Time 2D Front & Side Render Area
-            float canvasHeight = Mathf.Max(230f, paneHeight - 210f);
-            Rect outerRect = GUILayoutUtility.GetRect(180f, canvasHeight, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            // When paneHeight <= 0 (wide dual-pane), let IMGUI flex the canvas between min 140px and available space
+            // so status/doctor banners above never push the measurement card, pose bar, or bottom action bar off-window.
+            Rect outerRect;
+            if (paneHeight <= 0f)
+            {
+                outerRect = GUILayoutUtility.GetRect(180f, 4096f, 140f, 4096f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            }
+            else
+            {
+                float canvasHeight = Mathf.Max(230f, paneHeight - 210f);
+                outerRect = GUILayoutUtility.GetRect(180f, canvasHeight, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            }
             if (DrawLivePreviewArea(avatarRoot, boneMap, draft, activeTab, viewSide, outerRect, ref selectedRegion))
             {
                 regionClicked = true;

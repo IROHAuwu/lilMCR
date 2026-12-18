@@ -57,6 +57,7 @@ namespace lilMCR.BodyStudio
         private int lastAvatarTransformCount = -1;
         private int lastAvatarRendererCount = -1;
         private int lastStudioInstanceId;
+        private int lastObservedTopoRev = -1;
         private string statusBanner;
         private MessageType statusBannerType = MessageType.Info;
         private bool hairPauseHeld;
@@ -88,6 +89,16 @@ namespace lilMCR.BodyStudio
         private bool placementCacheHasMAFloor;
         private bool placementCacheHasExistingFloorAdj;
         private string placementCacheDraftHash;
+
+        private bool wasInteractiveDrag;
+        private bool pendingPreviewPush;
+        private double nextPreviewPushTime;
+        private double lastDragEventTime;
+        private int cachedBaseMetricsAvatarId;
+        private int cachedBaseMetricsTopoRev = -1;
+        private string cachedMetricsHash;
+        private bool draftDirtyCacheValid;
+        private bool cachedDraftDirty;
 
         [MenuItem(MacaronCore.MenuRoot + "Body Studio 体型調整", false, 53)]
         public static void Open()
@@ -128,10 +139,45 @@ namespace lilMCR.BodyStudio
 
         private void Update()
         {
+            if (wasInteractiveDrag)
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if (pendingPreviewPush && now >= nextPreviewPushTime)
+                {
+                    pendingPreviewPush = false;
+                    nextPreviewPushTime = now + 0.05;
+                    PushDraftToPreviewState();
+                }
+                // Run the final full-quality BlendShape polish pass once clicking/dragging pauses for 0.22s.
+                if (now - lastDragEventTime > 0.22)
+                {
+                    EndInteractiveDrag();
+                }
+            }
+            else if (pendingPreviewPush && EditorApplication.timeSinceStartup >= nextPreviewPushTime)
+            {
+                pendingPreviewPush = false;
+                nextPreviewPushTime = EditorApplication.timeSinceStartup + 0.05;
+                PushDraftToPreviewState();
+            }
+
             if (previewView != null && previewView.ProcessPendingRender())
             {
                 Repaint();
             }
+        }
+
+        private void EndInteractiveDrag()
+        {
+            wasInteractiveDrag = false;
+            if (pendingPreviewPush)
+            {
+                pendingPreviewPush = false;
+                PushDraftToPreviewState();
+            }
+            BodyStudioPreviewState.SetInteractiveDrag(false);
+            SceneView.RepaintAll();
+            Repaint();
         }
 
         private void OnEnable()
@@ -167,6 +213,9 @@ namespace lilMCR.BodyStudio
             BodyStudioPreviewState.StateChanged -= OnPreviewStateChanged;
             SceneView.duringSceneGui -= OnSceneGUI;
             BodyStudioPosePreview.Stop();
+            BodyStudioPreviewState.SetInteractiveDrag(false);
+            pendingPreviewPush = false;
+            wasInteractiveDrag = false;
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
@@ -181,6 +230,9 @@ namespace lilMCR.BodyStudio
         {
             SceneView.duringSceneGui -= OnSceneGUI;
             BodyStudioPosePreview.Stop();
+            BodyStudioPreviewState.SetInteractiveDrag(false);
+            pendingPreviewPush = false;
+            wasInteractiveDrag = false;
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
@@ -218,6 +270,7 @@ namespace lilMCR.BodyStudio
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             workingDraft.Clamp();
             cachesDirty = true;
+            draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             BodyStudioBoneResolver.InvalidateCache(avatar);
             previewView?.InvalidateRender();
@@ -288,6 +341,7 @@ namespace lilMCR.BodyStudio
 
             cachedBoneMap = null;
             cachesDirty = true;
+            draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             lastAvatarTransformCount = -1;
             BodyStudioBoneResolver.InvalidateCache(avatar);
@@ -324,11 +378,13 @@ namespace lilMCR.BodyStudio
             lastAvatarRendererCount = rendCount;
             lastStudioInstanceId = stId;
             cachesDirty = true;
+            draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             BodyStudioBoneResolver.InvalidateCache(avatar);
             previewView?.Preview2D?.ClearAvatarCache();
             previewView?.MarkDraftDirty();
-            BodyStudioPreviewState.NotifyTopologyChanged();
+            // Let BodyStudioPreviewFilter's single debounced delayCall trigger NotifyTopologyChanged() once
+            // so dropping an outfit does not trigger two back-to-back full NDMF proxy rebuilds.
             Repaint();
         }
 
@@ -342,6 +398,21 @@ namespace lilMCR.BodyStudio
 
         private void OnPreviewStateChanged()
         {
+            int topoRev = BodyStudioPreviewState.TopologyRevision;
+            if (topoRev != lastObservedTopoRev)
+            {
+                lastObservedTopoRev = topoRev;
+                if (IsSceneObject(avatar))
+                {
+                    lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
+                    lastAvatarRendererCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
+                    cachesDirty = true;
+                    InvalidatePlacementCache();
+                    BodyStudioBoneResolver.InvalidateCache(avatar);
+                    previewView?.Preview2D?.ClearAvatarCache();
+                    previewView?.MarkDraftDirty();
+                }
+            }
             UpdateHairPreviewPause();
             Repaint();
         }
@@ -387,6 +458,7 @@ namespace lilMCR.BodyStudio
             avatar = resolved;
             statusBanner = null;
             cachesDirty = true;
+            draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             draftInitialized = false;
             BodyStudioBoneResolver.InvalidateCache(avatar);
@@ -424,6 +496,7 @@ namespace lilMCR.BodyStudio
         private void RevertDraftToBaseline()
         {
             workingDraft = (baselineDraft ?? BodyStudioDraft.Default()).Clone();
+            draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             previewView?.MarkDraftDirty();
             if (IsSceneObject(avatar))
@@ -442,7 +515,12 @@ namespace lilMCR.BodyStudio
         {
             if (!draftInitialized || !IsSceneObject(avatar)) return false;
             if (workingDraft == null || baselineDraft == null) return false;
-            return !workingDraft.ContentEquals(baselineDraft);
+            if (!draftDirtyCacheValid)
+            {
+                cachedDraftDirty = !workingDraft.ContentEquals(baselineDraft);
+                draftDirtyCacheValid = true;
+            }
+            return cachedDraftDirty;
         }
 
         private void SyncUnsavedState()
@@ -477,8 +555,9 @@ namespace lilMCR.BodyStudio
 
         private void RefreshCachesNow()
         {
+            bool wasDirty = cachesDirty;
             cachesDirty = false;
-            nextAutoRefreshTime = EditorApplication.timeSinceStartup + 0.5;
+            nextAutoRefreshTime = EditorApplication.timeSinceStartup + 2.0;
 
             if (!IsSceneObject(avatar))
             {
@@ -504,6 +583,7 @@ namespace lilMCR.BodyStudio
             cachedStudio = FindStudioOnAvatar(avatar);
             RefreshPlacementComponents(avatar, BodyStudioPreviewState.TopologyRevision);
             lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
+            lastAvatarRendererCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
             lastStudioInstanceId = cachedStudio != null ? cachedStudio.GetInstanceID() : 0;
             if (!draftInitialized)
             {
@@ -514,7 +594,11 @@ namespace lilMCR.BodyStudio
             }
 
             cachedBoneMap = BodyStudioBoneResolver.Resolve(avatar);
-            RecomputeMetricsNow();
+            string curHash = workingDraft != null ? workingDraft.ComputePreviewHash() : "";
+            if (wasDirty || !string.Equals(curHash, cachedMetricsHash, StringComparison.Ordinal))
+            {
+                RecomputeMetricsNow();
+            }
             cachedBaselineProfile = BodyStudioBoneResolver.MeasureBaselineProfile(avatar, cachedBoneMap);
             cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
             cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
@@ -536,16 +620,25 @@ namespace lilMCR.BodyStudio
             BodyMainParams defMain = BodyMainParams.Default();
             BodyFineParams defFine = BodyFineParams.Default();
             BodyProtectionSettings defProt = BodyProtectionSettings.Default();
-            cachedBaseMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in defMain, in defFine, in defProt);
+            int avatarId = avatar.GetInstanceID();
+            int topoRev = BodyStudioPreviewState.TopologyRevision;
+            if (cachedBaseMetricsAvatarId != avatarId || cachedBaseMetricsTopoRev != topoRev)
+            {
+                cachedBaseMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in defMain, in defFine, in defProt);
+                cachedBaseMetricsAvatarId = avatarId;
+                cachedBaseMetricsTopoRev = topoRev;
+            }
 
             if (workingDraft != null)
             {
                 BodyProtectionSettings p = workingDraft.protection ?? defProt;
                 cachedMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in workingDraft.main, in workingDraft.fine, in p);
+                cachedMetricsHash = workingDraft.ComputePreviewHash();
             }
             else
             {
                 cachedMetrics = cachedBaseMetrics;
+                cachedMetricsHash = "";
             }
         }
 
@@ -732,7 +825,14 @@ namespace lilMCR.BodyStudio
 
             if (!string.IsNullOrEmpty(statusBanner))
             {
-                EditorGUILayout.HelpBox(statusBanner, statusBannerType);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.HelpBox(statusBanner, statusBannerType);
+                    if (GUILayout.Button("×", EditorStyles.miniButton, GUILayout.Width(22f), GUILayout.Height(22f)))
+                    {
+                        statusBanner = null;
+                    }
+                }
             }
         }
 
@@ -786,7 +886,7 @@ namespace lilMCR.BodyStudio
                         ref activeTab,
                         ref viewSide,
                         ref selectedRegion,
-                        Mathf.Max(380f, position.height - 210f),
+                        0f,
                         out bool tabChanged,
                         out bool regionClicked);
 
@@ -1110,6 +1210,10 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Neck Length", d => d.main.neckLength = v));
                     DrawScaleSlider(BodyStudioLocalization.T("頸部粗細"), workingDraft.main.neckThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Neck Thickness", d => d.main.neckThickness = v));
+                    DrawScaleSlider(BodyStudioLocalization.T("頸部左右粗細"), workingDraft.main.neckWidth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Neck Width", d => d.main.neckWidth = v));
+                    DrawScaleSlider(BodyStudioLocalization.T("頸部前後粗細"), workingDraft.main.neckDepth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Neck Depth", d => d.main.neckDepth = v));
                     break;
 
                 case BodyStudioRegionId.Shoulders:
@@ -1157,17 +1261,29 @@ namespace lilMCR.BodyStudio
                     DrawUnifiedArmLengthGroup();
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("手臂粗細"), workingDraft.main.armThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Arm Thickness", d => d.main.armThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("手臂上下粗細"), workingDraft.main.armThicknessY, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Arm Thickness Y", d => d.main.armThicknessY = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("手臂前後粗細"), workingDraft.main.armThicknessZ, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Arm Thickness Z", d => d.main.armThicknessZ = v));
                     break;
 
                 case BodyStudioRegionId.UpperLeg:
                     DrawUnifiedLegLengthGroup();
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿粗細"), workingDraft.main.thighThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Thigh Thickness", d => d.main.thighThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿左右粗細"), workingDraft.fine.thighWidth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Thigh Width", d => d.fine.thighWidth = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿前後厚度"), workingDraft.fine.thighDepth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Thigh Depth", d => d.fine.thighDepth = v));
                     break;
 
                 case BodyStudioRegionId.LowerLeg:
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("小腿粗細"), workingDraft.main.calfThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Calf Thickness", d => d.main.calfThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("小腿左右粗細"), workingDraft.main.calfWidth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Calf Width", d => d.main.calfWidth = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("小腿前後粗細"), workingDraft.main.calfDepth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Calf Depth", d => d.main.calfDepth = v));
                     break;
             }
         }
@@ -1303,6 +1419,10 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Upper Arm Length", d => d.fine.upperArmLength = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("上臂粗細"), workingDraft.fine.upperArmThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Upper Arm Thickness", d => d.fine.upperArmThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("上臂上下粗細"), workingDraft.fine.upperArmThicknessY, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Upper Arm Thickness Y", d => d.fine.upperArmThicknessY = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("上臂前後粗細"), workingDraft.fine.upperArmThicknessZ, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Upper Arm Thickness Z", d => d.fine.upperArmThicknessZ = v));
                     break;
 
                 case BodyStudioRegionId.LowerArm:
@@ -1310,6 +1430,10 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Lower Arm Length", d => d.fine.lowerArmLength = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("前臂粗細"), workingDraft.fine.lowerArmThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Lower Arm Thickness", d => d.fine.lowerArmThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("前臂上下粗細"), workingDraft.fine.lowerArmThicknessY, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Lower Arm Thickness Y", d => d.fine.lowerArmThicknessY = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("前臂前後粗細"), workingDraft.fine.lowerArmThicknessZ, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Lower Arm Thickness Z", d => d.fine.lowerArmThicknessZ = v));
                     break;
 
                 case BodyStudioRegionId.Hand:
@@ -1319,6 +1443,10 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Finger Length", d => d.fine.fingerLength = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("手指粗細"), workingDraft.fine.fingerThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Finger Thickness", d => d.fine.fingerThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("手指上下粗細"), workingDraft.fine.fingerThicknessY, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Finger Thickness Y", d => d.fine.fingerThicknessY = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("手指前後粗細"), workingDraft.fine.fingerThicknessZ, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Finger Thickness Z", d => d.fine.fingerThicknessZ = v));
                     break;
 
                 case BodyStudioRegionId.UpperLeg:
@@ -1326,6 +1454,8 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Upper Leg Length", d => d.fine.upperLegLength = v));
                     DrawSymmetricCmSlider(BodyStudioLocalization.T("大腿內側間距 (cm)"), workingDraft.fine.thighGap, -6f, 8f, 0f,
                         v => MutateDraft("Thigh Gap", d => d.fine.thighGap = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿左右粗細"), workingDraft.fine.thighWidth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Thigh Width", d => d.fine.thighWidth = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿前後厚度"), workingDraft.fine.thighDepth, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Thigh Depth", d => d.fine.thighDepth = v));
                     break;
@@ -1337,11 +1467,19 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Calf Length Ratio", d => d.fine.calfLengthRatio = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳踝粗細"), workingDraft.fine.ankleThickness, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Ankle Thickness", d => d.fine.ankleThickness = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳踝左右粗細"), workingDraft.fine.ankleWidth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Ankle Width", d => d.fine.ankleWidth = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳踝前後粗細"), workingDraft.fine.ankleDepth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Ankle Depth", d => d.fine.ankleDepth = v));
                     break;
 
                 case BodyStudioRegionId.Foot:
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳掌整體大小"), workingDraft.fine.footSize, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Foot Size", d => d.fine.footSize = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳掌左右寬度"), workingDraft.fine.footWidth, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Foot Width", d => d.fine.footWidth = v));
+                    DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳掌上下厚度"), workingDraft.fine.footHeight, 0.5f, 1.8f, 1f,
+                        v => MutateDraft("Foot Height", d => d.fine.footHeight = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("腳掌長度"), workingDraft.fine.footLength, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Foot Length", d => d.fine.footLength = v));
                     break;
@@ -1716,6 +1854,10 @@ namespace lilMCR.BodyStudio
                     BodyStudioLocalization.T("平台限制說明：VRChat 建置後，ViewPosition（視角高度）與 MA Floor Adjuster 會固定在預設建置體型；PhysBone 半徑於遊戲內亦不會隨體型動畫動態縮放。"),
                     MessageType.Info);
 
+                EditorGUILayout.HelpBox(
+                    BodyStudioLocalization.T("重要提醒：遊戲內切換模式不支援動態更改非 Hips 骨骼長度（腿長／手長／軀幹長），VRChat 會以原始骨長覆寫 m_LocalPosition 並可能造成膝蓋／手肘折疊破圖。建議改用靜態模式，或僅切換粗細／胸／臀／整體身高。"),
+                    MessageType.Warning);
+
                 if (!BodyStudioMenuIntegrator.IsModularAvatarAvailable)
                 {
                     EditorGUILayout.HelpBox(
@@ -1876,25 +2018,39 @@ namespace lilMCR.BodyStudio
                     if (GUILayout.Button(BodyStudioLocalization.T("T/A 原始"), EditorStyles.miniButton, GUILayout.MinWidth(58f)))
                     {
                         BodyStudioPosePreview.Stop();
+                        previewView?.InvalidateRender();
+                        Repaint();
                     }
 
                     if (BodyStudioPosePreview.HasBuiltInIdle)
                     {
                         GUI.backgroundColor = cur == BodyStudioPoseKind.Idle ? new Color(0.65f, 0.90f, 1f) : Color.white;
                         if (GUILayout.Button(BodyStudioLocalization.T("站姿 Idle"), EditorStyles.miniButton, GUILayout.MinWidth(60f)))
+                        {
                             BodyStudioPosePreview.StartBuiltIn(avatar, BodyStudioPoseKind.Idle);
+                            previewView?.InvalidateRender();
+                            Repaint();
+                        }
                     }
                     if (BodyStudioPosePreview.HasBuiltInCrouch)
                     {
                         GUI.backgroundColor = cur == BodyStudioPoseKind.Crouch ? new Color(0.65f, 0.90f, 1f) : Color.white;
                         if (GUILayout.Button(BodyStudioLocalization.T("蹲姿"), EditorStyles.miniButton, GUILayout.MinWidth(44f)))
+                        {
                             BodyStudioPosePreview.StartBuiltIn(avatar, BodyStudioPoseKind.Crouch);
+                            previewView?.InvalidateRender();
+                            Repaint();
+                        }
                     }
                     if (BodyStudioPosePreview.HasBuiltInProne)
                     {
                         GUI.backgroundColor = cur == BodyStudioPoseKind.Prone ? new Color(0.65f, 0.90f, 1f) : Color.white;
                         if (GUILayout.Button(BodyStudioLocalization.T("趴姿"), EditorStyles.miniButton, GUILayout.MinWidth(44f)))
+                        {
                             BodyStudioPosePreview.StartBuiltIn(avatar, BodyStudioPoseKind.Prone);
+                            previewView?.InvalidateRender();
+                            Repaint();
+                        }
                     }
                     GUI.backgroundColor = Color.white;
                 }
@@ -1912,12 +2068,18 @@ namespace lilMCR.BodyStudio
                         customPoseClip = picked;
                         if (customPoseClip != null) BodyStudioPosePreview.Sample(avatar, BodyStudioPoseKind.Custom, customPoseClip, 0f);
                         else if (BodyStudioPosePreview.ActiveKind == BodyStudioPoseKind.Custom) BodyStudioPosePreview.Stop();
+                        previewView?.InvalidateRender();
+                        Repaint();
                     }
 
                     using (new EditorGUI.DisabledScope(customPoseClip == null))
                     {
                         if (GUILayout.Button(BodyStudioLocalization.T("預覽"), EditorStyles.miniButton, GUILayout.Width(46f)))
+                        {
                             BodyStudioPosePreview.Sample(avatar, BodyStudioPoseKind.Custom, customPoseClip, BodyStudioPosePreview.NormalizedTime);
+                            previewView?.InvalidateRender();
+                            Repaint();
+                        }
                     }
                 }
 
@@ -1932,8 +2094,14 @@ namespace lilMCR.BodyStudio
                     if (EditorGUI.EndChangeCheck())
                     {
                         BodyStudioPosePreview.Sample(avatar, BodyStudioPosePreview.ActiveKind, BodyStudioPosePreview.ActiveClip, nextT);
+                        previewView?.InvalidateRender();
+                        Repaint();
                     }
                 }
+
+                EditorGUILayout.LabelField(
+                    BodyStudioLocalization.T("動作預覽採原始骨架軸心，大比例腿長／手長調整請以上傳／Play Mode 建置結果為準。"),
+                    EditorStyles.wordWrappedMiniLabel);
             }
         }
 
@@ -2407,13 +2575,28 @@ namespace lilMCR.BodyStudio
             edit(workingDraft);
             workingDraft.Clamp();
             workingDraft.protection.Clamp();
+            draftDirtyCacheValid = false;
             InvalidatePlacementCache();
 
             previewView?.MarkDraftDirty();
-            PushDraftToPreviewState();
+            // Always update SceneView via fast in-place mesh update first (no Instantiate / ApplyDeformedBlendShapes
+            // hitch on clicks or drags), then run one clean full BlendShape polish pass 0.22s after input settles.
+            double now = EditorApplication.timeSinceStartup;
+            wasInteractiveDrag = true;
+            lastDragEventTime = now;
+            BodyStudioPreviewState.SetInteractiveDrag(true);
+            if (now >= nextPreviewPushTime)
+            {
+                nextPreviewPushTime = now + 0.05;
+                pendingPreviewPush = false;
+                PushDraftToPreviewState();
+            }
+            else
+            {
+                pendingPreviewPush = true;
+            }
             RecomputeMetricsNow();
             SyncUnsavedState();
-            SceneView.RepaintAll();
             Repaint();
         }
 

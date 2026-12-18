@@ -32,17 +32,177 @@ namespace lilMCR.BodyStudio
         private static BodyStudioPreviewGPU s_gpuSolver;
         private static string s_lastWarnedMsg;
         private static string s_lastTopologyKey = BuildTopologyKey();
+        private static bool s_delayedTopoCheckQueued;
+        private static bool s_lastPosePreviewActive;
+        private static readonly HashSet<BodyStudioPreviewNode> s_activeNodes = new HashSet<BodyStudioPreviewNode>();
+        private static readonly Dictionary<int, int> s_avatarTopoHashes = new Dictionary<int, int>();
+        private static readonly Dictionary<int, int> s_avatarBindingRevs = new Dictionary<int, int>();
+
+        internal static void RegisterActiveNode(BodyStudioPreviewNode node)
+        {
+            if (node != null) s_activeNodes.Add(node);
+        }
+
+        internal static void UnregisterActiveNode(BodyStudioPreviewNode node)
+        {
+            if (node != null) s_activeNodes.Remove(node);
+        }
 
         static BodyStudioPreviewFilter()
         {
             BodyStudioPreviewState.StateChanged -= OnPreviewStateChanged;
             BodyStudioPreviewState.StateChanged += OnPreviewStateChanged;
+            EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
+            EditorApplication.hierarchyChanged += OnEditorHierarchyChanged;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
             AssemblyReloadEvents.beforeAssemblyReload -= DisposeSharedGpu;
             AssemblyReloadEvents.beforeAssemblyReload += DisposeSharedGpu;
             EditorApplication.quitting -= DisposeSharedGpu;
             EditorApplication.quitting += DisposeSharedGpu;
+        }
+
+        internal static int GetAvatarBindingRevision(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return 0;
+            return s_avatarBindingRevs.TryGetValue(avatarRoot.GetInstanceID(), out int rev) ? rev : 0;
+        }
+
+        private static void OnEditorHierarchyChanged()
+        {
+            if (!BodyStudioPreviewState.LivePreviewEnabled || BodyStudioPreviewState.IsPosePreviewActive) return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (s_delayedTopoCheckQueued) return;
+            s_delayedTopoCheckQueued = true;
+            // Defer until after Unity finishes prefab instantiation, Awake/OnEnable, and Modular Avatar reference updates
+            // (dragging an outfit directly from Project onto an Avatar can fire hierarchyChanged before state settles).
+            EditorApplication.delayCall += RunDelayedTopologyCheck;
+        }
+
+        private static void RunDelayedTopologyCheck()
+        {
+            s_delayedTopoCheckQueued = false;
+            if (!BodyStudioPreviewState.LivePreviewEnabled || BodyStudioPreviewState.IsPosePreviewActive) return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+
+            var avatars = new HashSet<GameObject>();
+            GameObject draftRoot = BodyStudioPreviewState.DraftAvatarRoot;
+            if (draftRoot != null && draftRoot.activeInHierarchy)
+                avatars.Add(draftRoot);
+
+            foreach (MacaronBodyStudio studio in Object.FindObjectsOfType<MacaronBodyStudio>())
+            {
+                if (studio == null || !studio.enabled || !studio.gameObject.activeInHierarchy) continue;
+                Transform rootTf = MacaronCore.FindAvatarRoot(studio.transform);
+                GameObject root = rootTf != null ? rootTf.gameObject : studio.transform.root.gameObject;
+                if (root != null && root.activeInHierarchy)
+                    avatars.Add(root);
+            }
+
+            if (avatars.Count == 0)
+            {
+                s_avatarTopoHashes.Clear();
+                return;
+            }
+
+            Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeArmature");
+            Type tProxy = BodyStudioMenuIntegrator.MAType("ModularAvatarBoneProxy");
+            bool anyChanged = false;
+            var liveIds = new HashSet<int>();
+
+            foreach (GameObject avatarRoot in avatars)
+            {
+                int id = avatarRoot.GetInstanceID();
+                liveIds.Add(id);
+                int sig = ComputeAvatarTopologySignature(avatarRoot, tMerge, tProxy);
+                if (!s_avatarTopoHashes.TryGetValue(id, out int prev) || prev != sig)
+                {
+                    s_avatarTopoHashes[id] = sig;
+                    s_avatarBindingRevs[id] = (s_avatarBindingRevs.TryGetValue(id, out int r) ? r : 0) + 1;
+                    BodyStudioBoneResolver.InvalidateCache(avatarRoot);
+                    anyChanged = true;
+                }
+            }
+
+            if (s_avatarTopoHashes.Count != liveIds.Count)
+            {
+                var stale = new List<int>();
+                foreach (int k in s_avatarTopoHashes.Keys)
+                    if (!liveIds.Contains(k)) stale.Add(k);
+                for (int i = 0; i < stale.Count; i++)
+                {
+                    s_avatarTopoHashes.Remove(stale[i]);
+                    s_avatarBindingRevs.Remove(stale[i]);
+                }
+            }
+
+            if (anyChanged)
+            {
+                BodyStudioPreviewState.NotifyTopologyChanged();
+            }
+        }
+
+        private static int ComputeAvatarTopologySignature(GameObject avatarRoot, Type tMerge, Type tProxy)
+        {
+            Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
+            int hash = 17;
+            int tfCount = 0;
+            foreach (Transform tf in avatarRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (tf == null) continue;
+                if (mcrContainer != null && tf.IsChildOf(mcrContainer)) continue;
+                tfCount++;
+            }
+            hash = unchecked(hash * 31 + tfCount);
+
+            foreach (Renderer r in MacaronCore.AvatarRenderers(avatarRoot))
+            {
+                if (r == null) continue;
+                if (mcrContainer != null && r.transform.IsChildOf(mcrContainer)) continue;
+                if (string.Equals(r.gameObject.name, "lilMCR_EyeAOGuard_Lid", StringComparison.Ordinal)) continue;
+                Mesh m = BodyStudioClothingDetector.GetSharedMesh(r);
+                hash = unchecked(hash * 31 + r.GetInstanceID());
+                hash = unchecked(hash * 31 + (m != null ? m.GetInstanceID() : 0));
+                hash = unchecked(hash * 31 + (m != null ? m.vertexCount : 0));
+                if (r is SkinnedMeshRenderer smr)
+                {
+                    Transform[] bones = smr.bones;
+                    hash = unchecked(hash * 31 + (bones != null ? bones.Length : 0));
+                    hash = unchecked(hash * 31 + (smr.rootBone != null ? smr.rootBone.GetInstanceID() : 0));
+                }
+            }
+
+            if (tMerge != null)
+            {
+                foreach (Component ma in avatarRoot.GetComponentsInChildren(tMerge, true))
+                {
+                    if (ma == null) continue;
+                    bool en = !(ma is Behaviour b) || b.enabled;
+                    var targetGo = BodyStudioMenuIntegrator.GetMember(ma, "mergeTargetObject") as GameObject;
+                    string prefix = BodyStudioMenuIntegrator.GetMember(ma, "prefix") as string ?? "";
+                    string suffix = BodyStudioMenuIntegrator.GetMember(ma, "suffix") as string ?? "";
+                    hash = unchecked(hash * 31 + ma.GetInstanceID());
+                    hash = unchecked(hash * 31 + (en ? 1 : 0));
+                    hash = unchecked(hash * 31 + (targetGo != null ? targetGo.GetInstanceID() : 0));
+                    hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(prefix));
+                    hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(suffix));
+                }
+            }
+
+            if (tProxy != null)
+            {
+                foreach (Component bp in avatarRoot.GetComponentsInChildren(tProxy, true))
+                {
+                    if (bp == null) continue;
+                    bool en = !(bp is Behaviour b) || b.enabled;
+                    var targetTf = BodyStudioMenuIntegrator.GetMember(bp, "target") as Transform;
+                    hash = unchecked(hash * 31 + bp.GetInstanceID());
+                    hash = unchecked(hash * 31 + (en ? 1 : 0));
+                    hash = unchecked(hash * 31 + (targetTf != null ? targetTf.GetInstanceID() : 0));
+                }
+            }
+
+            return hash;
         }
 
         private static void OnPlayModeStateChanged(PlayModeStateChange state)
@@ -67,6 +227,24 @@ namespace lilMCR.BodyStudio
             bool live = BodyStudioPreviewState.LivePreviewEnabled;
             if (PublishedLiveEnabled.Value != live)
                 PublishedLiveEnabled.Value = live;
+
+            bool poseActive = BodyStudioPreviewState.IsPosePreviewActive;
+            if (poseActive != s_lastPosePreviewActive)
+            {
+                s_lastPosePreviewActive = poseActive;
+                if (s_activeNodes.Count > 0)
+                {
+                    var snapshot = new BodyStudioPreviewNode[s_activeNodes.Count];
+                    s_activeNodes.CopyTo(snapshot);
+                    for (int i = 0; i < snapshot.Length; i++)
+                    {
+                        BodyStudioPreviewNode n = snapshot[i];
+                        if (n == null) continue;
+                        if (poseActive) n.RestoreBaseMeshesImmediate();
+                        else n.OnFrameGroup();
+                    }
+                }
+            }
 
             string topo = BuildTopologyKey();
             if (!string.Equals(s_lastTopologyKey, topo, StringComparison.Ordinal))
@@ -234,8 +412,8 @@ namespace lilMCR.BodyStudio
         {
             for (int i = 0; i < pairs.Count; i++)
             {
-                if (!(pairs[i].original is SkinnedMeshRenderer origSmr)) continue;
-                if (!(pairs[i].proxy is SkinnedMeshRenderer proxySmr)) continue;
+                if (!(pairs[i].original is SkinnedMeshRenderer origSmr) || origSmr == null) continue;
+                if (!(pairs[i].proxy is SkinnedMeshRenderer proxySmr) || proxySmr == null) continue;
 
                 Transform[] origBones = origSmr.bones;
                 Transform[] proxyBones = proxySmr.bones;
@@ -272,6 +450,21 @@ namespace lilMCR.BodyStudio
             _avatarRoot = avatarRoot;
             _pairs = pairs;
             _baseProxyMeshes = baseProxyMeshes;
+            BodyStudioPreviewFilter.RegisterActiveNode(this);
+        }
+
+        internal void RestoreBaseMeshesImmediate()
+        {
+            if (_pairs == null || _baseProxyMeshes == null) return;
+            for (int i = 0; i < _pairs.Count; i++)
+            {
+                Renderer orig = _pairs[i].original;
+                Renderer proxy = _pairs[i].proxy;
+                if (orig == null || proxy == null) continue;
+                if (_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) && baseMesh != null)
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
+            }
+            _lastAppliedHash = null;
         }
 
         public RenderAspects WhatChanged => RenderAspects.Mesh;
@@ -335,6 +528,12 @@ namespace lilMCR.BodyStudio
         public void OnFrame(Renderer original, Renderer proxy)
         {
             if (original == null || proxy == null) return;
+            if (BodyStudioPreviewState.IsPosePreviewActive)
+            {
+                if (_baseProxyMeshes != null && _baseProxyMeshes.TryGetValue(original, out Mesh baseMesh) && baseMesh != null)
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
+                return;
+            }
             if (_outputs.TryGetValue(original, out Mesh mesh) && mesh != null)
             {
                 BodyStudioClothingDetector.SetSharedMesh(proxy, mesh);
@@ -344,8 +543,13 @@ namespace lilMCR.BodyStudio
         public void OnFrameGroup()
         {
             if (_avatarRoot == null || _pairs == null || _pairs.Count == 0 || _baseProxyMeshes == null) return;
-            // Freeze rest-pose deformation meshes while AnimationMode pose preview is active so posed bones never pollute rest calculations.
-            if (BodyStudioPreviewState.IsPosePreviewActive) return;
+            // While AnimationMode pose preview is active, swap proxies back to their clean un-baked meshes so the live
+            // bone pivots drive posed hands/fingers cleanly with zero pre-baked rest-space stretching or shearing.
+            if (BodyStudioPreviewState.IsPosePreviewActive)
+            {
+                RestoreBaseMeshesImmediate();
+                return;
+            }
 
             BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(_avatarRoot);
             MacaronBodyStudio studio = BodyStudioPreviewFilter.FindStudioOnAvatar(_avatarRoot);
@@ -358,6 +562,8 @@ namespace lilMCR.BodyStudio
             bool clothPreviewOn = BodyStudioPreviewState.ClothPreviewEnabled && activeCloth.enabled;
 
             string currentHash = (clothPreviewOn ? "C1|" : "C0|")
+                + (BodyStudioPreviewState.IsInteractiveDrag ? "D1|" : "D0|")
+                + "B" + BodyStudioPreviewFilter.GetAvatarBindingRevision(_avatarRoot) + "|"
                 + (draft != null ? draft.ComputePreviewHash() : studio.ComputePreviewHash());
             if (clothPreviewOn)
                 currentHash += "|" + ComputePairsBlendShapeHash(_pairs, _baseProxyMeshes);
@@ -367,7 +573,8 @@ namespace lilMCR.BodyStudio
 
             _lastAppliedHash = currentHash;
 
-            bool isDefault = draft != null ? draft.IsDefault() : studio.IsDefault();
+            bool hasFloorOffset = Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f;
+            bool isDefault = (draft != null ? draft.IsDefault() : studio.IsDefault()) && !hasFloorOffset;
             var nextOutputs = new Dictionary<Renderer, Mesh>(_pairs.Count);
             var nextCreated = new List<Mesh>(_pairs.Count);
 
@@ -463,6 +670,17 @@ namespace lilMCR.BodyStudio
                             if (!string.IsNullOrEmpty(fallbackWarning))
                                 BodyStudioPreviewFilter.LogWarningOnce(fallbackWarning, studio);
                         }
+                        else if (BodyStudioPreviewState.IsInteractiveDrag
+                            && _outputs.TryGetValue(orig, out Mesh existingMesh)
+                            && existingMesh != null
+                            && existingMesh != baseMesh
+                            && BodyStudioPreviewGPU.UpdateSkeletonDeltaPreviewMeshInPlace(
+                                existingMesh, proxy, baseMesh, preWorld, postWorld, PickWeightSource(orig, proxy, baseMesh)))
+                        {
+                            nextOutputs[orig] = existingMesh;
+                            nextCreated.Add(existingMesh);
+                            continue;
+                        }
                         else
                         {
                             previewMesh = BodyStudioPreviewGPU.CreateSkeletonDeltaPreviewMesh(
@@ -488,6 +706,7 @@ namespace lilMCR.BodyStudio
             }
 
             // Swap outputs before destroying old meshes so proxy never references a destroyed mesh
+            var retained = new HashSet<Mesh>(nextCreated);
             var oldMeshes = new List<Mesh>(_created);
             _outputs.Clear();
             foreach (var kv in nextOutputs) _outputs[kv.Key] = kv.Value;
@@ -501,13 +720,14 @@ namespace lilMCR.BodyStudio
 
             for (int i = 0; i < oldMeshes.Count; i++)
             {
-                if (oldMeshes[i] != null) Object.DestroyImmediate(oldMeshes[i]);
+                if (oldMeshes[i] != null && !retained.Contains(oldMeshes[i]))
+                    Object.DestroyImmediate(oldMeshes[i]);
             }
         }
 
         private static Renderer PickWeightSource(Renderer orig, Renderer proxy, Mesh baseMesh)
         {
-            if (baseMesh != null && proxy is SkinnedMeshRenderer pSmr && pSmr.sharedMesh != null
+            if (baseMesh != null && proxy is SkinnedMeshRenderer pSmr && pSmr != null && pSmr.sharedMesh != null
                 && pSmr.sharedMesh.blendShapeCount == baseMesh.blendShapeCount)
             {
                 return proxy;
@@ -545,6 +765,7 @@ namespace lilMCR.BodyStudio
 
         public void Dispose()
         {
+            BodyStudioPreviewFilter.UnregisterActiveNode(this);
             if (_created.Count > 0 && _pairs != null && _baseProxyMeshes != null)
             {
                 var createdSet = new HashSet<Mesh>(_created);

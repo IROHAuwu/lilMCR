@@ -71,6 +71,7 @@ namespace lilMCR.BodyStudio
         }
 
         private PreviewRenderUtility _previewUtil;
+        private GameObject _camParent;
         private RenderTexture _frontRT;
         private RenderTexture _sideRT;
         private bool _disposed;
@@ -78,6 +79,7 @@ namespace lilMCR.BodyStudio
         private GameObject _cachedAvatar;
         private int _cachedRendererSignature;
         private string _cachedDraftHash;
+        private int _cachedPoseKey;
         private bool _cachedProSkin;
         private bool _renderedValid;
 
@@ -102,6 +104,15 @@ namespace lilMCR.BodyStudio
         private float _sideBaselineBottomV = 0.92f;
 
         private bool _hasPendingRequest;
+        private int _lastCheckedPreviewRev = -1;
+        private int _lastCheckedTopoRev = -1;
+        private int _lastCheckedPoseKey;
+        private bool _lastCheckedProSkin;
+        private GameObject _lastCheckedAvatar;
+        private Rect _lastCheckedFrontRect;
+        private Rect _lastCheckedSideRect;
+        private bool _lastCheckedRenderFront;
+        private bool _lastCheckedRenderSide;
         private GameObject _reqAvatar;
         private BodyBoneMap _reqBoneMap;
         private BodyStudioDraft _reqDraft;
@@ -150,8 +161,12 @@ namespace lilMCR.BodyStudio
             _cachedAvatar = null;
             _cachedRendererSignature = 0;
             _cachedDraftHash = null;
+            _cachedPoseKey = 0;
             _renderedValid = false;
             _hasPendingRequest = false;
+            _lastCheckedPreviewRev = -1;
+            _lastCheckedTopoRev = -1;
+            _lastCheckedAvatar = null;
             _reqAvatar = null;
             _reqBoneMap = null;
             _reqDraft = null;
@@ -176,9 +191,42 @@ namespace lilMCR.BodyStudio
                 return;
             }
 
+            int previewRev = BodyStudioPreviewState.Revision;
+            int topoRev = BodyStudioPreviewState.TopologyRevision;
+            int poseKey = ComputeCurrentPoseKey();
+            bool pro = EditorGUIUtility.isProSkin;
+
+            // Fast skip on repeated OnGUI Layout/Repaint/MouseMove events when nothing changed.
+            if (_renderedValid
+                && _cachedAvatar == avatarRoot
+                && _lastCheckedAvatar == avatarRoot
+                && _lastCheckedPreviewRev == previewRev
+                && _lastCheckedTopoRev == topoRev
+                && _lastCheckedPoseKey == poseKey
+                && _lastCheckedProSkin == pro
+                && _lastCheckedRenderFront == renderFront
+                && _lastCheckedRenderSide == renderSide
+                && Mathf.Abs(_lastCheckedFrontRect.width - frontGuiRect.width) <= 2f
+                && Mathf.Abs(_lastCheckedFrontRect.height - frontGuiRect.height) <= 2f
+                && Mathf.Abs(_lastCheckedSideRect.width - sideGuiRect.width) <= 2f
+                && Mathf.Abs(_lastCheckedSideRect.height - sideGuiRect.height) <= 2f
+                && !string.IsNullOrEmpty(_cachedDraftHash))
+            {
+                return;
+            }
+
+            _lastCheckedAvatar = avatarRoot;
+            _lastCheckedPreviewRev = previewRev;
+            _lastCheckedTopoRev = topoRev;
+            _lastCheckedPoseKey = poseKey;
+            _lastCheckedProSkin = pro;
+            _lastCheckedRenderFront = renderFront;
+            _lastCheckedRenderSide = renderSide;
+            _lastCheckedFrontRect = frontGuiRect;
+            _lastCheckedSideRect = sideGuiRect;
+
             BodyStudioDraft snap = draft != null ? draft.Clone() : BodyStudioDraft.Default();
             string draftHash = snap.ComputePreviewHash();
-            bool pro = EditorGUIUtility.isProSkin;
             float ppp = Mathf.Max(1f, EditorGUIUtility.pixelsPerPoint);
             int targetFrontW = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _frontTexW);
             int targetFrontH = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _frontTexH);
@@ -193,6 +241,7 @@ namespace lilMCR.BodyStudio
                 && _cachedAvatar == avatarRoot
                 && _cachedRendererSignature == sig
                 && string.Equals(_cachedDraftHash, draftHash, StringComparison.Ordinal)
+                && _cachedPoseKey == poseKey
                 && _cachedProSkin == pro
                 && !sizeChanged)
             {
@@ -270,6 +319,7 @@ namespace lilMCR.BodyStudio
             int targetSideH = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _sideTexH);
 
             string draftHash = draft.ComputePreviewHash();
+            int poseKey = ComputeCurrentPoseKey();
             bool pro = EditorGUIUtility.isProSkin;
             bool sizeChanged = (renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null))
                             || (renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null));
@@ -277,6 +327,7 @@ namespace lilMCR.BodyStudio
             if (!meshCacheRebuilt
                 && _renderedValid
                 && string.Equals(_cachedDraftHash, draftHash, StringComparison.Ordinal)
+                && _cachedPoseKey == poseKey
                 && _cachedProSkin == pro
                 && !sizeChanged)
             {
@@ -305,9 +356,24 @@ namespace lilMCR.BodyStudio
             }
 
             _cachedDraftHash = draftHash;
+            _cachedPoseKey = poseKey;
             _cachedProSkin = pro;
             _renderedValid = true;
             return true;
+        }
+
+        private static int ComputeCurrentPoseKey()
+        {
+            if (!BodyStudioPosePreview.IsActive) return 0;
+            unchecked
+            {
+                AnimationClip clip = BodyStudioPosePreview.ActiveClip;
+                int h = 17;
+                h = h * 31 + (int)BodyStudioPosePreview.ActiveKind;
+                h = h * 31 + (clip != null ? clip.GetInstanceID() : 0);
+                h = h * 31 + Mathf.RoundToInt(BodyStudioPosePreview.NormalizedTime * 1000f);
+                return h == 0 ? 1 : h;
+            }
         }
 
         private int ComputeAvatarRendererSignature(GameObject avatarRoot)
@@ -457,14 +523,51 @@ namespace lilMCR.BodyStudio
         private void UpdateDeformedMeshes(GameObject avatarRoot, BodyBoneMap boneMap, BodyStudioDraft draft)
         {
             BodyProtectionSettings prot = draft.protection ?? BodyProtectionSettings.Default();
-            BodyStudioBoneResolver.ComputePrePostBoneMatrices(
-                avatarRoot,
-                boneMap,
-                in draft.main,
-                in draft.fine,
-                in prot,
-                out _,
-                out Dictionary<Transform, Matrix4x4> postWorld);
+            Dictionary<Transform, Matrix4x4> postWorld;
+            if (BodyStudioPosePreview.IsActive)
+            {
+                // Read live posed world matrices from scene transforms and propagate Modular Avatar MergeArmature/BoneProxy
+                // bindings using the clean T/A rest world matrices captured before AnimationMode started, so clothes follow
+                // the posed body cleanly in 2D preview.
+                IReadOnlyDictionary<Transform, Matrix4x4> restWorld = BodyStudioPosePreview.RestWorldMatrices;
+                var preWorld = new Dictionary<Transform, Matrix4x4>(128);
+                var propWorld = new Dictionary<Transform, Matrix4x4>(128);
+                postWorld = new Dictionary<Transform, Matrix4x4>(128);
+                foreach (Transform tf in avatarRoot.GetComponentsInChildren<Transform>(true))
+                {
+                    if (tf == null) continue;
+                    Matrix4x4 live = tf.localToWorldMatrix;
+                    postWorld[tf] = live;
+                    propWorld[tf] = live;
+                    preWorld[tf] = (restWorld != null && restWorld.TryGetValue(tf, out Matrix4x4 rw)) ? rw : live;
+                }
+                for (int i = 0; i < _renderers.Count; i++)
+                {
+                    Transform[] bones = _renderers[i].Bones;
+                    if (bones == null) continue;
+                    for (int b = 0; b < bones.Length; b++)
+                    {
+                        Transform bt = bones[b];
+                        if (bt == null || postWorld.ContainsKey(bt)) continue;
+                        Matrix4x4 live = bt.localToWorldMatrix;
+                        postWorld[bt] = live;
+                        propWorld[bt] = live;
+                        preWorld[bt] = (restWorld != null && restWorld.TryGetValue(bt, out Matrix4x4 rw)) ? rw : live;
+                    }
+                }
+                BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, boneMap, preWorld, propWorld, postWorld);
+            }
+            else
+            {
+                BodyStudioBoneResolver.ComputePrePostBoneMatrices(
+                    avatarRoot,
+                    boneMap,
+                    in draft.main,
+                    in draft.fine,
+                    in prot,
+                    out _,
+                    out postWorld);
+            }
 
             _lastPostWorld = postWorld;
             var defBounds = new Bounds();
@@ -727,6 +830,16 @@ namespace lilMCR.BodyStudio
         {
             if (_previewUtil != null) return;
             _previewUtil = new PreviewRenderUtility();
+            _camParent = new GameObject("lilMCR_BodyStudio_2DCamParent")
+            {
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            if (_previewUtil.camera != null && _previewUtil.camera.scene.IsValid() && _camParent.scene != _previewUtil.camera.scene)
+            {
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(_camParent, _previewUtil.camera.scene);
+            }
+            _camParent.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            _camParent.transform.localScale = Vector3.one;
             _previewUtil.cameraFieldOfView = 30f;
             _previewUtil.camera.allowHDR = false;
             _previewUtil.camera.allowMSAA = true;
@@ -808,7 +921,17 @@ namespace lilMCR.BodyStudio
                         }
                     }
 
-                    cam.Render();
+                    // Temporarily parent the preview camera so NDMF's ProxyManager.ShouldHookCamera ignores this
+                    // offscreen 2D render instead of re-running ProxyPipeline.OnFrame twice per 2D update.
+                    if (_camParent != null) cam.transform.SetParent(_camParent.transform, true);
+                    try
+                    {
+                        cam.Render();
+                    }
+                    finally
+                    {
+                        if (_camParent != null) cam.transform.SetParent(null, true);
+                    }
                     rendered = _previewUtil.EndPreview();
                     previewBegun = false;
                 }
@@ -1001,6 +1124,11 @@ namespace lilMCR.BodyStudio
             {
                 _previewUtil.Cleanup();
                 _previewUtil = null;
+            }
+            if (_camParent != null)
+            {
+                Object.DestroyImmediate(_camParent);
+                _camParent = null;
             }
         }
     }
