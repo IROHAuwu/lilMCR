@@ -50,7 +50,11 @@ namespace lilMCR.BodyStudio
                 return ExecuteForToggleMode(avatarRoot, studio, map, result);
             }
 
-            if (studio.IsDefault())
+            BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
+            prot.Clamp();
+            bool hasManualPlacement = Mathf.Abs(prot.floorOffsetY) > 1e-4f
+                || prot.viewPositionOffset.sqrMagnitude > 1e-10f;
+            if (studio.IsDefault() && !hasManualPlacement)
             {
                 CaptureAllMatrices(avatarRoot.transform, result.PreWorldMatrices);
                 foreach (var kv in result.PreWorldMatrices)
@@ -58,7 +62,6 @@ namespace lilMCR.BodyStudio
                 return result;
             }
 
-            BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
             Type tScaleAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarScaleAdjuster");
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
             Type tBoneProxy = BodyStudioMenuIntegrator.MAType("ModularAvatarBoneProxy");
@@ -287,10 +290,10 @@ namespace lilMCR.BodyStudio
             {
                 BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                     avatarRoot, map, in defaultMain, in defaultFine, in prot,
-                    out _, out Dictionary<Transform, Matrix4x4> defPost, out _, out _);
+                    out _, out Dictionary<Transform, Matrix4x4> defPost, out _, out float defYAfter);
                 PropagateCustomIsolatedScalesToScaleProxies(avatarRoot.transform, defPost);
 
-                float defYAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, defPost);
+                // Use the unshifted defYAfter returned by ComputePrePostBoneMatricesInternal (defPost is already floor-shifted).
                 float defDeltaY = (prot.floorProtection ? (defYAfter - yBefore) : 0f) + prot.floorOffsetY;
                 float defTargetFloorY = (prot.floorProtection ? defYAfter : avatarRoot.transform.position.y) + prot.floorOffsetY;
                 result.FloorDeltaY = defDeltaY;
@@ -1089,7 +1092,12 @@ namespace lilMCR.BodyStudio
             {
                 var proxyByLive = new Dictionary<Transform, Transform>(skeletonCopy.Length);
                 var validNames = new HashSet<string>(StringComparer.Ordinal);
-                proxyRoot = new GameObject(avatarRoot.name);
+                SkeletonBone rootSb = skeletonCopy[0];
+                rootSb.position = Vector3.zero;
+                rootSb.rotation = Quaternion.identity;
+                rootSb.scale = Vector3.one;
+                skeletonCopy[0] = rootSb;
+                proxyRoot = new GameObject(rootSb.name);
                 proxyRoot.transform.localPosition = Vector3.zero;
                 proxyRoot.transform.localRotation = Quaternion.identity;
                 proxyRoot.transform.localScale = Vector3.one;
