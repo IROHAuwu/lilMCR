@@ -25,6 +25,8 @@ namespace lilMCR.BodyStudio
         [SerializeField] private bool showClothPanel = false;
         [SerializeField] private bool showTogglePanel = false;
         [SerializeField] private bool showProtectionPanel = false;
+        [SerializeField] private bool showPlacementGizmos = true;
+        [SerializeField] private AnimationClip customPoseClip;
         [SerializeField] private bool expandBodyLengths = false;
         [SerializeField] private bool expandArmLengths = false;
         [SerializeField] private bool expandLegLengths = false;
@@ -53,6 +55,7 @@ namespace lilMCR.BodyStudio
         private bool cachesDirty = true;
         private double nextAutoRefreshTime;
         private int lastAvatarTransformCount = -1;
+        private int lastAvatarRendererCount = -1;
         private int lastStudioInstanceId;
         private string statusBanner;
         private MessageType statusBannerType = MessageType.Info;
@@ -121,6 +124,8 @@ namespace lilMCR.BodyStudio
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
             Selection.selectionChanged += OnSelectionChanged;
             BodyStudioPreviewState.StateChanged += OnPreviewStateChanged;
+            SceneView.duringSceneGui -= OnSceneGUI;
+            SceneView.duringSceneGui += OnSceneGUI;
 
             if (IsSceneObject(avatar))
             {
@@ -136,6 +141,8 @@ namespace lilMCR.BodyStudio
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             Selection.selectionChanged -= OnSelectionChanged;
             BodyStudioPreviewState.StateChanged -= OnPreviewStateChanged;
+            SceneView.duringSceneGui -= OnSceneGUI;
+            BodyStudioPosePreview.Stop();
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
@@ -148,6 +155,8 @@ namespace lilMCR.BodyStudio
 
         private void OnDestroy()
         {
+            SceneView.duringSceneGui -= OnSceneGUI;
+            BodyStudioPosePreview.Stop();
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
@@ -274,19 +283,25 @@ namespace lilMCR.BodyStudio
         private void OnHierarchyChanged()
         {
             if (!IsSceneObject(avatar)) return;
+            // Ignore hierarchy churn while AnimationMode pose preview is active.
+            if (BodyStudioPosePreview.IsActive) return;
             int tfCount = avatar.GetComponentsInChildren<Transform>(true).Length;
+            int rendCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
             MacaronBodyStudio st = FindStudioOnAvatar(avatar);
             int stId = st != null ? st.GetInstanceID() : 0;
-            if (tfCount == lastAvatarTransformCount && stId == lastStudioInstanceId)
+            if (tfCount == lastAvatarTransformCount && rendCount == lastAvatarRendererCount && stId == lastStudioInstanceId)
             {
                 // Ignore NDMF background preview proxy hierarchy churn to prevent 2D/UI flicker
                 return;
             }
             lastAvatarTransformCount = tfCount;
+            lastAvatarRendererCount = rendCount;
             lastStudioInstanceId = stId;
             cachesDirty = true;
             BodyStudioBoneResolver.InvalidateCache(avatar);
+            previewView?.Preview2D?.ClearAvatarCache();
             previewView?.MarkDraftDirty();
+            BodyStudioPreviewState.NotifyTopologyChanged();
             Repaint();
         }
 
@@ -323,6 +338,7 @@ namespace lilMCR.BodyStudio
                 resolved = root != null ? root.gameObject : target;
             }
             if (avatar == resolved) return;
+            BodyStudioPosePreview.Stop();
 
             if (draftInitialized && IsSceneObject(avatar) && IsDraftDirty())
             {
@@ -749,6 +765,7 @@ namespace lilMCR.BodyStudio
                     {
                         Repaint();
                     }
+                    DrawPosePreviewBar();
                 }
 
                 GUILayout.Space(6f);
@@ -798,6 +815,7 @@ namespace lilMCR.BodyStudio
                 {
                     Repaint();
                 }
+                DrawPosePreviewBar();
             }
 
             GUILayout.Space(6f);
@@ -1807,6 +1825,163 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void DrawPosePreviewBar()
+        {
+            if (!IsSceneObject(avatar)) return;
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(BodyStudioLocalization.T("動作預覽"), EditorStyles.miniBoldLabel, GUILayout.Width(62f));
+                    BodyStudioPoseKind cur = BodyStudioPosePreview.ActiveKind;
+
+                    GUI.backgroundColor = cur == BodyStudioPoseKind.Rest ? new Color(0.65f, 0.90f, 1f) : Color.white;
+                    if (GUILayout.Button(BodyStudioLocalization.T("T/A 原始"), EditorStyles.miniButton, GUILayout.MinWidth(58f)))
+                    {
+                        BodyStudioPosePreview.Stop();
+                    }
+
+                    if (BodyStudioPosePreview.HasBuiltInIdle)
+                    {
+                        GUI.backgroundColor = cur == BodyStudioPoseKind.Idle ? new Color(0.65f, 0.90f, 1f) : Color.white;
+                        if (GUILayout.Button(BodyStudioLocalization.T("站姿 Idle"), EditorStyles.miniButton, GUILayout.MinWidth(60f)))
+                            BodyStudioPosePreview.StartBuiltIn(avatar, BodyStudioPoseKind.Idle);
+                    }
+                    if (BodyStudioPosePreview.HasBuiltInCrouch)
+                    {
+                        GUI.backgroundColor = cur == BodyStudioPoseKind.Crouch ? new Color(0.65f, 0.90f, 1f) : Color.white;
+                        if (GUILayout.Button(BodyStudioLocalization.T("蹲姿"), EditorStyles.miniButton, GUILayout.MinWidth(44f)))
+                            BodyStudioPosePreview.StartBuiltIn(avatar, BodyStudioPoseKind.Crouch);
+                    }
+                    if (BodyStudioPosePreview.HasBuiltInProne)
+                    {
+                        GUI.backgroundColor = cur == BodyStudioPoseKind.Prone ? new Color(0.65f, 0.90f, 1f) : Color.white;
+                        if (GUILayout.Button(BodyStudioLocalization.T("趴姿"), EditorStyles.miniButton, GUILayout.MinWidth(44f)))
+                            BodyStudioPosePreview.StartBuiltIn(avatar, BodyStudioPoseKind.Prone);
+                    }
+                    GUI.backgroundColor = Color.white;
+                }
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUI.BeginChangeCheck();
+                    var picked = (AnimationClip)EditorGUILayout.ObjectField(
+                        BodyStudioLocalization.T("自訂動作"),
+                        customPoseClip,
+                        typeof(AnimationClip),
+                        false);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        customPoseClip = picked;
+                        if (customPoseClip != null) BodyStudioPosePreview.Sample(avatar, BodyStudioPoseKind.Custom, customPoseClip, 0f);
+                        else if (BodyStudioPosePreview.ActiveKind == BodyStudioPoseKind.Custom) BodyStudioPosePreview.Stop();
+                    }
+
+                    using (new EditorGUI.DisabledScope(customPoseClip == null))
+                    {
+                        if (GUILayout.Button(BodyStudioLocalization.T("預覽"), EditorStyles.miniButton, GUILayout.Width(46f)))
+                            BodyStudioPosePreview.Sample(avatar, BodyStudioPoseKind.Custom, customPoseClip, BodyStudioPosePreview.NormalizedTime);
+                    }
+                }
+
+                if (BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveClip != null && BodyStudioPosePreview.ActiveClip.length > 0.001f)
+                {
+                    EditorGUI.BeginChangeCheck();
+                    float nextT = EditorGUILayout.Slider(
+                        BodyStudioLocalization.T("動作進度"),
+                        BodyStudioPosePreview.NormalizedTime,
+                        0f,
+                        1f);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        BodyStudioPosePreview.Sample(avatar, BodyStudioPosePreview.ActiveKind, BodyStudioPosePreview.ActiveClip, nextT);
+                    }
+                }
+            }
+        }
+
+        private void OnSceneGUI(SceneView sv)
+        {
+            if (!showPlacementGizmos || !IsSceneObject(avatar) || workingDraft == null) return;
+            if (Event.current.type != EventType.Repaint) return;
+            if (BodyStudioPosePreview.IsActive) return;
+
+            Transform rootTf = avatar.transform;
+            BodyProtectionSettings p = workingDraft.protection ?? BodyProtectionSettings.Default();
+
+            // Compute estimated ViewPosition and deformed foot Y strictly from current draft & rest pose.
+            if (TryComputePreviewPlacement(out Vector3 viewLocal, out float footWorldY))
+            {
+                Vector3 viewWorld = rootTf.TransformPoint(viewLocal);
+                using (new Handles.DrawingScope(new Color(0.15f, 0.90f, 1.0f, 0.95f)))
+                {
+                    Handles.SphereHandleCap(0, viewWorld, Quaternion.identity, 0.032f, EventType.Repaint);
+                    Handles.DrawWireDisc(viewWorld, Vector3.up, 0.045f);
+                    Handles.DrawWireDisc(viewWorld, rootTf.right, 0.045f);
+                }
+
+                // Target floor plane (y = avatar root Y) and current foot marker line (amber).
+                float floorY = rootTf.position.y;
+                Vector3 floorCenter = new Vector3(rootTf.position.x, floorY, rootTf.position.z);
+                using (new Handles.DrawingScope(new Color(0.30f, 0.95f, 0.45f, 0.80f)))
+                {
+                    Handles.DrawWireDisc(floorCenter, Vector3.up, 0.25f);
+                }
+                if (Mathf.Abs(footWorldY - floorY) > 1e-4f)
+                {
+                    Vector3 footCenter = new Vector3(rootTf.position.x, footWorldY, rootTf.position.z);
+                    using (new Handles.DrawingScope(new Color(1.0f, 0.65f, 0.15f, 0.95f)))
+                    {
+                        Handles.DrawWireDisc(footCenter, Vector3.up, 0.20f);
+                        Handles.DrawDottedLine(floorCenter, footCenter, 3f);
+                    }
+                }
+            }
+        }
+
+        private bool TryComputePreviewPlacement(out Vector3 viewLocal, out float footWorldY)
+        {
+            viewLocal = Vector3.zero;
+            footWorldY = avatar != null ? avatar.transform.position.y : 0f;
+            if (!IsSceneObject(avatar) || workingDraft == null) return false;
+
+            BodyBoneMap map = cachedBoneMap ?? BodyStudioBoneResolver.Resolve(avatar);
+            BodyProtectionSettings p = workingDraft.protection ?? BodyProtectionSettings.Default();
+            BodyMainParams main = workingDraft.main;
+            BodyFineParams fine = workingDraft.fine;
+            BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
+                avatar, map, in main, in fine, in p,
+                out Dictionary<Transform, Matrix4x4> preWorld,
+                out Dictionary<Transform, Matrix4x4> postWorld,
+                out _,
+                out _);
+
+            footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld);
+
+            Component vrcDesc = avatar.GetComponent("VRCAvatarDescriptor");
+            if (vrcDesc != null)
+            {
+                using (var so = new SerializedObject(vrcDesc))
+                {
+                    SerializedProperty vp = so.FindProperty("ViewPosition");
+                    if (vp != null)
+                    {
+                        Vector3 baseLocal = vp.vector3Value;
+                        if (p.syncViewPosition && map.Head != null
+                            && preWorld.TryGetValue(map.Head, out Matrix4x4 hPre)
+                            && postWorld.TryGetValue(map.Head, out Matrix4x4 hPost))
+                        {
+                            Vector3 inHead = hPre.inverse.MultiplyPoint3x4(avatar.transform.TransformPoint(baseLocal));
+                            baseLocal = avatar.transform.InverseTransformPoint(hPost.MultiplyPoint3x4(inHead));
+                        }
+                        viewLocal = baseLocal + p.viewPositionOffset;
+                        return true;
+                    }
+                }
+            }
+            return true;
+        }
+
         private void DrawProtectionPanel()
         {
             showProtectionPanel = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("相容性與安全保護"), showProtectionPanel);
@@ -1831,6 +2006,47 @@ namespace lilMCR.BodyStudio
                         d.protection.compensateBoneProxies = boneProxy;
                         d.protection.handleDirectBoneParentedAccessories = directChild;
                     });
+                }
+
+                EditorGUILayout.Space(4f);
+                showPlacementGizmos = EditorGUILayout.ToggleLeft(BodyStudioLocalization.T("於 SceneView 顯示視角球與地板參考線"), showPlacementGizmos);
+
+                Vector3 vpCm = p.viewPositionOffset * 100f;
+                EditorGUI.BeginChangeCheck();
+                vpCm = EditorGUILayout.Vector3Field(BodyStudioLocalization.T("視角球微調 (cm)"), vpCm);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Vector3 nextM = new Vector3(
+                        Mathf.Clamp(vpCm.x, -30f, 30f) * 0.01f,
+                        Mathf.Clamp(vpCm.y, -30f, 30f) * 0.01f,
+                        Mathf.Clamp(vpCm.z, -30f, 30f) * 0.01f);
+                    MutateDraft("Adjust ViewPosition Offset", d => d.protection.viewPositionOffset = nextM);
+                }
+
+                float floorCm = p.floorOffsetY * 100f;
+                EditorGUI.BeginChangeCheck();
+                floorCm = EditorGUILayout.Slider(BodyStudioLocalization.T("地板位置微調 (cm)"), floorCm, -30f, 30f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    float nextFloorM = floorCm * 0.01f;
+                    MutateDraft("Adjust Floor Offset", d => d.protection.floorOffsetY = nextFloorM);
+                }
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button(BodyStudioLocalization.T("重設視角球微調"), EditorStyles.miniButton))
+                        MutateDraft("Reset ViewPosition Offset", d => d.protection.viewPositionOffset = Vector3.zero);
+                    if (GUILayout.Button(BodyStudioLocalization.T("重設地板微調"), EditorStyles.miniButton))
+                        MutateDraft("Reset Floor Offset", d => d.protection.floorOffsetY = 0f);
+                }
+
+                if (!BodyStudioPosePreview.IsActive && TryComputePreviewPlacement(out Vector3 previewVp, out float previewFootY))
+                {
+                    float relFootCm = (previewFootY - avatar.transform.position.y) * 100f;
+                    EditorGUILayout.LabelField(
+                        BodyStudioLocalization.F("預估結果：視角球 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 腳底離地 {3:+0.0;-0.0;0.0} cm",
+                            previewVp.x * 100f, previewVp.y * 100f, previewVp.z * 100f, relFootCm),
+                        EditorStyles.miniLabel);
                 }
             }
         }
@@ -1950,6 +2166,7 @@ namespace lilMCR.BodyStudio
 
         private bool ApplyDraft()
         {
+            BodyStudioPosePreview.Stop();
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 ShowPlayModeBlockedBanner();
@@ -1998,11 +2215,14 @@ namespace lilMCR.BodyStudio
 
         private void MutateDraft(string undoLabel, Action<BodyStudioDraft> edit)
         {
+            BodyStudioPosePreview.Stop();
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
+            if (workingDraft.protection == null) workingDraft.protection = BodyProtectionSettings.Default();
 
             Undo.RecordObject(this, undoLabel);
             edit(workingDraft);
             workingDraft.Clamp();
+            workingDraft.protection.Clamp();
 
             previewView?.MarkDraftDirty();
             PushDraftToPreviewState();

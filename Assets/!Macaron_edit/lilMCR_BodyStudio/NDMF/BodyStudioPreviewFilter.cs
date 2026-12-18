@@ -58,6 +58,7 @@ namespace lilMCR.BodyStudio
                 : 0;
             return (BodyStudioPreviewState.LivePreviewEnabled ? "1|" : "0|")
                 + (BodyStudioPreviewState.ClothPreviewEnabled ? "1|" : "0|")
+                + BodyStudioPreviewState.TopologyRevision + "|"
                 + draftId;
         }
 
@@ -343,6 +344,8 @@ namespace lilMCR.BodyStudio
         public void OnFrameGroup()
         {
             if (_avatarRoot == null || _pairs == null || _pairs.Count == 0 || _baseProxyMeshes == null) return;
+            // Freeze rest-pose deformation meshes while AnimationMode pose preview is active so posed bones never pollute rest calculations.
+            if (BodyStudioPreviewState.IsPosePreviewActive) return;
 
             BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(_avatarRoot);
             MacaronBodyStudio studio = BodyStudioPreviewFilter.FindStudioOnAvatar(_avatarRoot);

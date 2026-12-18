@@ -524,10 +524,20 @@ namespace lilMCR.BodyStudio
     public sealed class BodyProtectionSettings
     {
         public bool floorProtection = true;
+        public float floorOffsetY = 0f;
         public bool syncViewPosition = true;
+        public Vector3 viewPositionOffset = Vector3.zero;
         public bool syncPhysBones = true;
         public bool compensateBoneProxies = true;
         public bool handleDirectBoneParentedAccessories = true;
+
+        public void Clamp()
+        {
+            floorOffsetY = (float.IsNaN(floorOffsetY) || float.IsInfinity(floorOffsetY)) ? 0f : Mathf.Clamp(floorOffsetY, -0.30f, 0.30f);
+            viewPositionOffset.x = (float.IsNaN(viewPositionOffset.x) || float.IsInfinity(viewPositionOffset.x)) ? 0f : Mathf.Clamp(viewPositionOffset.x, -0.30f, 0.30f);
+            viewPositionOffset.y = (float.IsNaN(viewPositionOffset.y) || float.IsInfinity(viewPositionOffset.y)) ? 0f : Mathf.Clamp(viewPositionOffset.y, -0.30f, 0.30f);
+            viewPositionOffset.z = (float.IsNaN(viewPositionOffset.z) || float.IsInfinity(viewPositionOffset.z)) ? 0f : Mathf.Clamp(viewPositionOffset.z, -0.30f, 0.30f);
+        }
 
         public static BodyProtectionSettings Default()
         {
@@ -843,6 +853,7 @@ namespace lilMCR.BodyStudio
             if (cloth == null) cloth = BodyClothSettings.Default();
             cloth.Clamp();
             if (protection == null) protection = BodyProtectionSettings.Default();
+            protection.Clamp();
             if (toggle == null) toggle = BodyToggleSettings.Default();
             toggle.Clamp();
             if (activePresetName == null) activePresetName = "";
@@ -1118,7 +1129,11 @@ namespace lilMCR.BodyStudio
             if (protection != null)
             {
                 sb.Append(protection.floorProtection ? 1 : 0)
+                  .Append(protection.floorOffsetY.ToString("R")).Append('|')
                   .Append(protection.syncViewPosition ? 1 : 0)
+                  .Append(protection.viewPositionOffset.x.ToString("R")).Append(',')
+                  .Append(protection.viewPositionOffset.y.ToString("R")).Append(',')
+                  .Append(protection.viewPositionOffset.z.ToString("R")).Append('|')
                   .Append(protection.syncPhysBones ? 1 : 0)
                   .Append(protection.compensateBoneProxies ? 1 : 0)
                   .Append(protection.handleDirectBoneParentedAccessories ? 1 : 0)
@@ -1202,14 +1217,18 @@ namespace lilMCR.BodyStudio
         private static BodyProtectionSettings CloneProtection(BodyProtectionSettings src)
         {
             if (src == null) return BodyProtectionSettings.Default();
-            return new BodyProtectionSettings
+            var p = new BodyProtectionSettings
             {
                 floorProtection = src.floorProtection,
+                floorOffsetY = src.floorOffsetY,
                 syncViewPosition = src.syncViewPosition,
+                viewPositionOffset = src.viewPositionOffset,
                 syncPhysBones = src.syncPhysBones,
                 compensateBoneProxies = src.compensateBoneProxies,
                 handleDirectBoneParentedAccessories = src.handleDirectBoneParentedAccessories,
             };
+            p.Clamp();
+            return p;
         }
 
         private static BodyToggleSettings CloneToggle(BodyToggleSettings src)
@@ -1249,17 +1268,34 @@ namespace lilMCR.BodyStudio
 
         private static bool s_livePreviewEnabled = true;
         private static bool s_clothPreviewEnabled = false;
+        private static bool s_posePreviewActive = false;
         private static int s_activeComponentId;
         private static int s_revision;
+        private static int s_topologyRevision;
         private static GameObject s_draftAvatarRoot;
         private static BodyStudioDraft s_draftOverride;
 
         public static bool LivePreviewEnabled => s_livePreviewEnabled;
         public static bool ClothPreviewEnabled => s_livePreviewEnabled && s_clothPreviewEnabled;
+        public static bool IsPosePreviewActive => s_posePreviewActive;
         public static int ActiveComponentId => s_activeComponentId;
         public static int Revision => s_revision;
+        public static int TopologyRevision => s_topologyRevision;
         public static GameObject DraftAvatarRoot => s_draftAvatarRoot;
         public static BodyStudioDraft DraftOverride => s_draftOverride;
+
+        public static void NotifyTopologyChanged()
+        {
+            s_topologyRevision++;
+            Notify();
+        }
+
+        public static void SetPosePreviewActive(bool active)
+        {
+            if (s_posePreviewActive == active) return;
+            s_posePreviewActive = active;
+            Notify();
+        }
 
         public static void SetActiveStudio(MacaronBodyStudio studio)
         {

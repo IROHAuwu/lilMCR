@@ -380,6 +380,20 @@ namespace lilMCR.BodyStudio
             { "小腿長度", new[] { "Calf Length", "ふくらはぎの長さ", "종아리 길이" } },
             { "目前處於 Play Mode，請先離開 Play Mode 再將 Body Studio 變更套用至場景。", new[] { "Play Mode is active. Exit Play Mode before applying Body Studio changes to the scene.", "Play Mode 中です。シーンに Body Studio の変更を適用する前に Play Mode を終了してください。", "Play Mode가 활성화되어 있습니다. 씬에 Body Studio 변경 사항을 적용하기 전에 Play Mode를 종료해 주세요." } },
             { "無法在 Play Mode 下套用 Body Studio 變更，請先離開 Play Mode。", new[] { "Cannot apply Body Studio changes while in Play Mode. Exit Play Mode first.", "Play Mode 中は Body Studio の変更を適用できません。先に Play Mode を終了してください。", "Play Mode 중에는 Body Studio 변경 사항을 적용할 수 없습니다. 먼저 Play Mode를 종료해 주세요." } },
+            { "動作預覽", new[] { "Pose Preview", "ポーズ確認", "포즈 미리보기" } },
+            { "T/A 原始", new[] { "T/A Rest", "T/A 初期", "T/A 기본" } },
+            { "站姿 Idle", new[] { "Idle", "待機 Idle", "대기 Idle" } },
+            { "蹲姿", new[] { "Crouch", "しゃがみ", "앉기" } },
+            { "趴姿", new[] { "Prone", "伏せ", "엎드리기" } },
+            { "自訂動作", new[] { "Custom Clip", "カスタムClip", "커스텀 클립" } },
+            { "預覽", new[] { "Play", "確認", "확인" } },
+            { "動作進度", new[] { "Clip Time", "再生位置", "재생 위치" } },
+            { "於 SceneView 顯示視角球與地板參考線", new[] { "Show ViewPosition & Floor Gizmos in SceneView", "SceneView に視点球と床ガイドを表示", "SceneView에 시점 구와 바닥 가이드 표시" } },
+            { "視角球微調 (cm)", new[] { "ViewPosition Offset (cm)", "視点球オフセット (cm)", "시점 구 오프셋 (cm)" } },
+            { "地板位置微調 (cm)", new[] { "Floor Position Offset (cm)", "床位置オフセット (cm)", "바닥 위치 오프셋 (cm)" } },
+            { "重設視角球微調", new[] { "Reset ViewPosition Offset", "視点球オフセットをリセット", "시점 구 오프셋 초기화" } },
+            { "重設地板微調", new[] { "Reset Floor Offset", "床位置オフセットをリセット", "바닥 위치 오프셋 초기화" } },
+            { "預估結果：視角球 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 腳底離地 {3:+0.0;-0.0;0.0} cm", new[] { "Result: View ({0:0.0}, {1:0.0}, {2:0.0}) cm · Foot Y {3:+0.0;-0.0;0.0} cm", "結果：視点 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 足裏 Y {3:+0.0;-0.0;0.0} cm", "결과: 시점 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 발바닥 Y {3:+0.0;-0.0;0.0} cm" } },
         };
     }
 }

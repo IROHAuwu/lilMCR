@@ -162,23 +162,27 @@ namespace lilMCR.BodyStudio
 
             float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, propWorldNoFloor);
             float deltaYFoot = yAfter - yBefore;
-            result.FloorDeltaY = deltaYFoot;
-            result.DeformedFootY = yAfter;
+            float manualFloorOffset = prot.floorOffsetY;
+            // Combine automatic floorProtection and manual floorOffsetY once so deltaYFoot is never applied twice.
+            float effectiveDeltaY = (prot.floorProtection ? deltaYFoot : 0f) + manualFloorOffset;
+            float targetFloorY = (prot.floorProtection ? yAfter : avatarRoot.transform.position.y) + manualFloorOffset;
+            result.FloorDeltaY = effectiveDeltaY;
+            result.DeformedFootY = targetFloorY;
 
             bool hasMAFloor = tFloorAdj != null;
-            if (prot.floorProtection && Mathf.Abs(deltaYFoot) > 1e-4f)
+            if (Mathf.Abs(effectiveDeltaY) > 1e-4f)
             {
                 result.FloorAdjusted = true;
                 if (hasMAFloor)
                 {
-                    ApplyMAFloorProtection(avatarRoot, studio, tFloorAdj, deltaYFoot, yAfter);
+                    ApplyMAFloorProtection(avatarRoot, studio, tFloorAdj, effectiveDeltaY, targetFloorY);
                 }
                 else
                 {
                     Transform pivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
                     if (pivot != null)
                     {
-                        pivot.position += new Vector3(0f, -deltaYFoot, 0f);
+                        pivot.position += new Vector3(0f, -effectiveDeltaY, 0f);
                     }
                 }
             }
@@ -191,18 +195,22 @@ namespace lilMCR.BodyStudio
             // (preventing calf compression/knee folding and floating feet after upload) while keeping MA's Hips floor shift intact.
             RebuildHumanoidAvatarSkeleton(ctx, avatarRoot, map);
 
-            // 6. ViewPosition sync
+            // 6. ViewPosition sync (+ optional manual user offset)
             if (hasViewPos && map.Head != null)
             {
-                // With MA Floor Adjuster, late-transform-stages shifts both Armature and ViewPosition by -deltaYFoot.
-                // Without MA, pivot was already shifted by -deltaYFoot so result.PostWorldMatrices[Head] already includes it.
+                // With MA Floor Adjuster, late-transform-stages shifts both Armature and ViewPosition by -effectiveDeltaY.
+                // Without MA, pivot was already shifted by -effectiveDeltaY so result.PostWorldMatrices[Head] already includes it.
                 var headMatMap = (hasMAFloor && result.FloorAdjusted) ? propWorldNoFloor : result.PostWorldMatrices;
                 if (headMatMap.TryGetValue(map.Head, out Matrix4x4 headPost))
                 {
                     Vector3 newViewWorld = headPost.MultiplyPoint3x4(viewInHead);
-                    Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(newViewWorld);
+                    Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(newViewWorld) + prot.viewPositionOffset;
                     WriteViewPosition(vrcDesc, newViewLocal);
                 }
+            }
+            else if (vrcDesc != null && prot.viewPositionOffset.sqrMagnitude > 1e-10f && TryReadViewPosition(vrcDesc, out Vector3 curView))
+            {
+                WriteViewPosition(vrcDesc, curView + prot.viewPositionOffset);
             }
 
             // 7. MA Bone Proxy similarity compensation (fallback if any unmerged BoneProxy remains)
@@ -275,7 +283,7 @@ namespace lilMCR.BodyStudio
             }
 
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
-            if (hasNonDefaultStart && prot.floorProtection)
+            if ((hasNonDefaultStart && prot.floorProtection) || Mathf.Abs(prot.floorOffsetY) > 1e-4f || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
             {
                 BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                     avatarRoot, map, in defaultMain, in defaultFine, in prot,
@@ -283,13 +291,14 @@ namespace lilMCR.BodyStudio
                 PropagateCustomIsolatedScalesToScaleProxies(avatarRoot.transform, defPost);
 
                 float defYAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, defPost);
-                float defDeltaY = defYAfter - yBefore;
+                float defDeltaY = (prot.floorProtection ? (defYAfter - yBefore) : 0f) + prot.floorOffsetY;
+                float defTargetFloorY = (prot.floorProtection ? defYAfter : avatarRoot.transform.position.y) + prot.floorOffsetY;
                 result.FloorDeltaY = defDeltaY;
-                result.DeformedFootY = defYAfter;
+                result.DeformedFootY = defTargetFloorY;
                 if (tFloorAdj != null && Mathf.Abs(defDeltaY) > 1e-4f)
                 {
                     result.FloorAdjusted = true;
-                    ApplyMAFloorProtection(avatarRoot, studio, tFloorAdj, defDeltaY, defYAfter);
+                    ApplyMAFloorProtection(avatarRoot, studio, tFloorAdj, defDeltaY, defTargetFloorY);
                 }
 
                 Component vrcDesc = FindVrcAvatarDescriptor(avatarRoot);
@@ -302,8 +311,12 @@ namespace lilMCR.BodyStudio
                     Matrix4x4 hPostBeforeMA = result.FloorAdjusted
                         ? Matrix4x4.Translate(new Vector3(0f, defDeltaY, 0f)) * hPost
                         : hPost;
-                    Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(hPostBeforeMA.MultiplyPoint3x4(viewInHead));
+                    Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(hPostBeforeMA.MultiplyPoint3x4(viewInHead)) + prot.viewPositionOffset;
                     WriteViewPosition(vrcDesc, newViewLocal);
+                }
+                else if (vrcDesc != null && prot.viewPositionOffset.sqrMagnitude > 1e-10f && TryReadViewPosition(vrcDesc, out Vector3 curView))
+                {
+                    WriteViewPosition(vrcDesc, curView + prot.viewPositionOffset);
                 }
             }
             else

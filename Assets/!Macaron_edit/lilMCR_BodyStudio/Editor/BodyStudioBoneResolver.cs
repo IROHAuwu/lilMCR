@@ -1127,19 +1127,21 @@ namespace lilMCR.BodyStudio
             yBefore = MeasureFootReferenceY(avatarRoot, map, preWorld);
             yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld);
 
-            if (protection != null && protection.floorProtection)
+            // Combine automatic floor protection and manual Y offset once so deltaY is never subtracted twice.
+            float effectiveDeltaY = 0f;
+            if (protection != null)
             {
-                float deltaY = yAfter - yBefore;
-                if (Mathf.Abs(deltaY) > 1e-6f)
+                if (protection.floorProtection) effectiveDeltaY += (yAfter - yBefore);
+                effectiveDeltaY += protection.floorOffsetY;
+            }
+            if (Mathf.Abs(effectiveDeltaY) > 1e-6f)
+            {
+                Transform floorPivot = FindFloorShiftPivot(avatarRoot, map);
+                if (floorPivot != null)
                 {
-                    // Apply floor shift (-deltaY along world Y) to the Armature/Hips subtree
-                    Transform floorPivot = FindFloorShiftPivot(avatarRoot, map);
-                    if (floorPivot != null)
-                    {
-                        Matrix4x4 shift = Matrix4x4.Translate(new Vector3(0f, -deltaY, 0f));
-                        ShiftSubtreeMatrices(floorPivot, shift, postWorld);
-                        ShiftSubtreeMatrices(floorPivot, shift, propagatingWorld);
-                    }
+                    Matrix4x4 shift = Matrix4x4.Translate(new Vector3(0f, -effectiveDeltaY, 0f));
+                    ShiftSubtreeMatrices(floorPivot, shift, postWorld);
+                    ShiftSubtreeMatrices(floorPivot, shift, propagatingWorld);
                 }
             }
 
