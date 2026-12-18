@@ -894,13 +894,10 @@ float MCR_SoftCapScale(float px, float capPx)
     return rsqrt(sqrt(1.0 + r2 * r2));
 }
 
-// R rotates azimuth, G offsets march steps, B selects elevation.
-// At zero noise the elevation phase stays at 0.25. GTAO uses only xy.
-float3 MCR_OccNoiseValues(float2 centerCS)
+// R rotates azimuth, G offsets march steps, B selects elevation (raw 0..1 before amount/centering).
+float3 MCR_OccNoiseRaw(float2 centerCS)
 {
-    float amount = saturate(_MCR_OccNoise);
     float2 p = floor(centerCS);
-    float3 n;
 #if defined(SHADER_API_D3D11)
     [branch]
     if(_MCR_BlueNoiseReady > 0.5)
@@ -908,7 +905,7 @@ float3 MCR_OccNoiseValues(float2 centerCS)
         float3 bn = _MCR_BlueNoise.Load(int3(int2(p) & 63, 0)).rgb;
         // The new tile stores B in 1..254. Older RG tiles have B = 0.
         float elevation = bn.b > 0.0 ? bn.b : bn.g;
-        n = float3(bn.r, bn.g - 0.5, elevation - 0.25);
+        return float3(bn.r, bn.g, elevation);
     }
     else
 #endif
@@ -916,9 +913,17 @@ float3 MCR_OccNoiseValues(float2 centerCS)
         float rotation = MCR_IGN(p);
         float stepNoise = frac(dot(p, float2(0.75487767, 0.56984029)));
         float elevation = MCR_IGN(p.yx + float2(17.0, 41.0));
-        n = float3(rotation, stepNoise - 0.5, elevation - 0.25);
+        return float3(rotation, stepNoise, elevation);
     }
-    return n * amount;
+}
+
+// R rotates azimuth, G offsets march steps, B selects elevation.
+// At zero noise the elevation phase stays at 0.25. GTAO uses only xy.
+float3 MCR_OccNoiseValues(float2 centerCS)
+{
+    float amount = saturate(_MCR_OccNoise);
+    float3 raw = MCR_OccNoiseRaw(centerCS);
+    return (raw - float3(0.0, 0.5, 0.25)) * amount;
 }
 
 // Occlusion Contrast (-1..1, 0 = unchanged). Below 0 a rational bias curve brings up faint occlusion; above 0
@@ -1483,7 +1488,7 @@ float MCR_RTWeightAt(bool regular, float4 clip, MCRSurface s, MCRDepthInfo di, M
 float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, int rays, int steps)
 {
     float k = MCR_OccFocusPower();
-    float3 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s));
+    float3 rawNoise = MCR_OccNoiseRaw(MCR_SurfaceNoiseCS(s));
 
     // Soft: a hit lets part of the ray through (averages several steps, less noise). Softness 0: the first hit decides.
     // The partial opacity is per step, scaled so that the quality level (step count) does not change the level.
@@ -1510,9 +1515,9 @@ float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, i
     float invRays = rcp((float)max(rays, 1));
     float azimuthStep = MCR_TWO_PI * invRays;
     float bandScale = amount * invRays;
-    // Jitter within the central half of each band. noise.z = (B - 0.25) * amount.
-    float bandOffset = (0.375 * amount + 0.5 * noise.z) * invRays;
-    float rotation = noise.x * (float)rays;
+    // Jitter within the central half of each band. elevationNoise = (B - 0.25) * amount.
+    float bandOffset = (0.375 * amount + 0.5 * (rawNoise.z - 0.25) * amount) * invRays;
+    float rotation = rawNoise.x * amount * (float)rays;
     MCRHitParams hp;
     hp.pxFix = s.centerCS - MCR_ViewToEyePixel(s.positionVS, di);
     hp.bias = 0.005 * reach;
@@ -1526,6 +1531,7 @@ float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, i
     for(int n = 0; n < min(MCR_OCC_MAX_RAYS, rays); n++)
     {
         float ray = (float)n;
+        float stepJitter = (frac(rawNoise.y + ray * MCR_GOLDEN_RATIO) - 0.5) * amount;
         // Keep the original deterministic pattern when Noise is zero.
         float band = (float)(((n < 8 ? bands.x : bands.y) >> (((uint)n & 7u) * 4u)) & 15u);
         float fixedU = frac(ray * MCR_GOLDEN_RATIO + 0.25);
@@ -1559,7 +1565,7 @@ float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, i
             for(int lane = 0; lane < 2; lane++)
             {
                 int i = first + lane;
-                float f = saturate(((float)i + 0.75 + noise.y) * invSteps);
+                float f = saturate(((float)i + 0.75 + stepJitter) * invSteps);
                 float x = f * f;
                 float dist = reach * x;             // denser close to the surface
                 bool onScreen;
@@ -1902,11 +1908,12 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
     projected.y = -projected.y;
 #endif
     float2 offset = pivotCS.w > 0.05 ? round(projected * (0.5 * di.screenSize)) : 0.0.xx;
-    float2 noise = MCR_OccNoiseValues(MCR_SurfaceNoiseCS(s) - offset).xy;
-    // Keep the rotation centered on half a slice and use opposite step
-    // jitter on alternating slices. Zero noise still gives zero offsets.
-    noise.y *= 0.8;
-    noise.x = 0.5 * saturate(_MCR_OccNoise) + (noise.x - 0.5 * saturate(_MCR_OccNoise)) * 0.9;
+    float2 rawNoise = MCR_OccNoiseRaw(MCR_SurfaceNoiseCS(s) - offset).xy;
+    float noiseAmount = saturate(_MCR_OccNoise);
+    // Keep the rotation centered on half a slice and use per-slice golden-ratio step jitter
+    // (antithetic across opposite sides). Zero noise still gives zero offsets.
+    float rotNoise = 0.5 * noiseAmount + (rawNoise.x * noiseAmount - 0.5 * noiseAmount) * 0.9;
+    float stepScale = 0.8 * noiseAmount;
     float focus = saturate(_MCR_OccFocus);
     float extent = wideSteps > 0.0 ? wideReach / reach : 1.0;
     float decay = MCR_GTAO_THIN_RELAX;
@@ -1922,7 +1929,8 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
     [loop]
     for(int slice = 0; slice < min(MCR_GTAO_MAX_SLICES, slices); slice++)
     {
-        float phi = ((float)slice + noise.x) * (MCR_PI / (float)slices);
+        float phi = ((float)slice + rotNoise) * (MCR_PI / (float)slices);
+        float sliceJitter = (frac(rawNoise.y + (float)slice * MCR_GOLDEN_RATIO) - 0.5) * stepScale;
         float3 dir;
         sincos(phi, dir.y, dir.x);
         dir.z = 0.0;
@@ -1977,7 +1985,7 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
             float d;
             float h = MCR_GTAOHorizon(bandMode, regular, s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
                 side == 0 ? lowCos0 : lowCos1, reachLenPx, steps, wideSteps, wideReach,
-                side == (slice & 1) ? noise.y : -noise.y, focus, decay, edgeSoft, d);
+                side == 0 ? sliceJitter : -sliceJitter, focus, decay, edgeSoft, d);
             if(side == 0) { cos0 = h; d0 = d; }
             else          { cos1 = h; d1 = d; }
         }
@@ -2021,6 +2029,53 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
         result = MCR_GTAOKernel(MCR_BAND_DYNAMIC, false, s, di, reach, weight, qualityDrop);
     return result;
 }
+
+#if defined(SHADER_API_D3D11)
+// 2x2 quad bilateral denoise using fine screen-space derivatives (0 extra depth reads).
+// Must be called in uniform control flow across the quad.
+void MCR_QuadBilateralOcc(lilFragData fd, MCRSurface s, float centerScene, bool occValid, inout float occ)
+{
+    float blendScale = saturate(_MCR_OccNoise);
+    [branch]
+    if(blendScale <= 0.001) return;
+
+    float valid = occValid ? 1.0 : 0.0;
+    #if defined(LIL_RENDER) && LIL_RENDER == 1
+        if(fd.col.a < _Cutoff) valid = 0.0;
+    #endif
+    #if !(defined(LIL_RENDER) && LIL_RENDER == 2)
+        if(abs(s.depth - centerScene) > 0.008 + 0.01 * s.depth) valid = 0.0;
+    #endif
+    if(valid < 0.5) occ = 0.0;
+
+    uint2 qLane = (uint2)floor(fd.positionCS.xy) & 1u;
+    float sx = qLane.x == 0u ? 1.0 : -1.0;
+    float sy = qLane.y == 0u ? 1.0 : -1.0;
+    float invDepthTol = rcp(max(0.002, s.depth * 0.01));
+
+    // Horizontal quad partner
+    float vX = valid + sx * ddx_fine(valid);
+    float dX = s.depth + sx * ddx_fine(s.depth);
+    float3 nX = s.nView + sx * ddx_fine(s.nView);
+    float occX = occ + sx * ddx_fine(occ);
+    float wX = saturate(vX) * blendScale
+        * saturate(1.0 - abs(dX - s.depth) * invDepthTol)
+        * saturate((dot(s.nView, nX) - 0.90) * 10.0);
+    float occH = (occ + occX * wX) * rcp(1.0 + wX);
+
+    // Vertical quad partner (blends H-filtered pairs -> full 2x2 quad)
+    float vY = valid + sy * ddy_fine(valid);
+    float dY = s.depth + sy * ddy_fine(s.depth);
+    float3 nY = s.nView + sy * ddy_fine(s.nView);
+    float occHY = occH + sy * ddy_fine(occH);
+    float wY = saturate(vY) * blendScale
+        * saturate(1.0 - abs(dY - s.depth) * invDepthTol)
+        * saturate((dot(s.nView, nY) - 0.90) * 10.0);
+    float occV = (occH + occHY * wY) * rcp(1.0 + wY);
+
+    if(valid > 0.5) occ = occV;
+}
+#endif
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
 float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, out float backShade)
@@ -3074,6 +3129,8 @@ void Macaron_Apply(inout lilFragData fd)
 
     }
 
+    bool occComputed = false;
+
 #if MCR_HAS_RAY
     [branch]
     if(active && useOcc && !covered
@@ -3101,6 +3158,7 @@ void Macaron_Apply(inout lilFragData fd)
             float2 r = MCR_RayFinalize(MCR_RayMarchSums(s, di, reach, rays, steps), rayWeight * rayVRComp);
             occ = r.x;
             occDistance = r.y;
+            occComputed = true;
         }
     }
 #endif
@@ -3114,6 +3172,7 @@ void Macaron_Apply(inout lilFragData fd)
     )
     {
         occ = MCR_CalcSSAO(s, di) * occMask;
+        occComputed = occMask > 0.0;
     }
 #endif
 
@@ -3132,6 +3191,7 @@ void Macaron_Apply(inout lilFragData fd)
         else
 #endif
             occ = MCR_CalcSoftAO(s, di, centerScene, false) * occMask;
+        occComputed = occMask > 0.0;
     }
 #endif
 
@@ -3160,7 +3220,16 @@ void Macaron_Apply(inout lilFragData fd)
             float2 g = MCR_CalcGTAO(s, di, gtaoReach, gtaoWeight, gtaoQualityDrop);
             occ = g.x;
             occDistance = g.y;
+            occComputed = true;
         }
+    }
+#endif
+
+#if defined(SHADER_API_D3D11)
+    [branch]
+    if(useOcc)
+    {
+        MCR_QuadBilateralOcc(fd, s, centerScene, occComputed, occ);
     }
 #endif
 
