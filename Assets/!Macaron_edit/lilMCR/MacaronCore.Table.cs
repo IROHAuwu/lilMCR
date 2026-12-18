@@ -99,7 +99,7 @@ namespace liltoon_MCR
             occ.Props.Add(Popup("_MCR_OccMethod", "方式", new[] { "SSAO（輕量）", "柔和 SSAO（輕量）", "光線步進 Ray March（高負擔）", "GTAO（高負擔）" }, new[] { 0f, 3f, 1f, 2f },
                 "Ray March 效能負擔比 SSAO 高。GTAO 依遮蔽物的角度計算被遮住的比例，陰影柔和且遠近一致。"));
             // Keep option 4 hidden and normalize legacy materials (Standard no 2x2 -> Standard).
-            occ.Props.Add(HideOptions(Popup("_MCR_OccQuality", "品質", new[] { "輕量", "標準", "標準（無 2×2）", "精細", "最高" }, new[] { 0f, 1f, 4f, 2f, 3f }),
+            occ.Props.Add(HideOptions(Popup("_MCR_OccQuality", "品質", new[] { "輕量", "標準", "標準（無 2×2）", "精細", "最高", "⚠️ 拍照用（超高負擔）" }, new[] { 0f, 1f, 4f, 2f, 3f, OccQualityPhoto }),
                 (g, v) => Mathf.Approximately(v, OccQualityNo2x2), v => OccQualityStandard));
             occ.Props.Add(When(Adv(P("_MCR_OccScreenLOD", "依畫面大小調整品質", MacaronPropKind.Toggle, "減少看不出差別的採樣：Ray March 範圍在畫面上很小時減少採樣、近看時限制範圍在畫面上的大小。關閉可保留原本的品質與範圍。")), g => !IsSSAO(g)));
             occ.Props.Add(P("_MCR_OccAmount", "濃度", MacaronPropKind.Slider));

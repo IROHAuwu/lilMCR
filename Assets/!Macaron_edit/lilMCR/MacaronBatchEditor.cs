@@ -612,6 +612,18 @@ namespace liltoon_MCR
                 }
             }
             EditorGUI.showMixedValue = false;
+            if(prop.Name == "_MCR_OccQuality")
+            {
+                for(int i = 0; i < activeCache.Count; i++)
+                {
+                    Material t = activeCache[i];
+                    if(t != null && t.HasProperty("_MCR_OccQuality") && Mathf.Approximately(t.GetFloat("_MCR_OccQuality"), MacaronCore.OccQualityPhoto))
+                    {
+                        EditorGUILayout.HelpBox(ML.T(MacaronCore.OccPhotoWarning), MessageType.Warning);
+                        break;
+                    }
+                }
+            }
         }
 
         // true when the active targets do not all have the same value for this property.

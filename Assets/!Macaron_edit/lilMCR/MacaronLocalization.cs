@@ -383,6 +383,8 @@ namespace liltoon_MCR
             new[] { "標準（無 2×2）", "Standard (no 2x2)", "標準（2×2 なし）", "표준 (2×2 없음)" },
             new[] { "精細", "Fine", "精細", "정밀" },
             new[] { "最高", "Best", "最高", "최고" },
+            new[] { "⚠️ 拍照用（超高負擔）", "⚠️ Photo (Very Heavy)", "⚠️ 撮影用（超高負荷）", "⚠️ 촬영용 (초고부하)" },
+            new[] { "僅供靜態攝影與特寫截圖使用，會大幅增加 GPU 負擔。不建議作為日常常駐設定（VR 頭顯會自動降一檔為最高，拍照相機與桌機則全效執行）。", "For still photography and close-up screenshots only; heavily increases GPU load. Not recommended for everyday use (VR headset drops one level to Best, while photo camera and desktop run at full quality).", "静止画撮影やアップのスクリーンショット専用です。GPU 負荷が大幅に増加するため常時使用は推奨されません（VR ヘッドセットでは自動で 1 段階下の最高に下がり、撮影カメラとデスクトップではフル品質で動作します）。", "정지 사진 촬영 및 클로즈업 스크린샷 전용으로 GPU 부하가 크게 증가합니다. 일상 상시 사용은 권장하지 않습니다 (VR 헤드셋에서는 자동으로 한 단계 낮춘 최고 등급으로, 촬영 카메라와 데스크톱에서는 최대 품질로 동작합니다)." },
             new[] { "顏色", "Color", "色", "색상" },
             new[] { "合成方式", "Blend mode", "合成モード", "합성 방식" },
             new[] { "乘算", "Multiply", "乗算", "곱하기" },

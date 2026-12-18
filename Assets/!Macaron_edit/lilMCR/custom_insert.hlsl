@@ -824,10 +824,18 @@ float MCR_SubPixelFade(float sizeOnScreenPx)
 //------------------------------------------------------------------------------------------------------------------------------
 // Shared occlusion controls
 
-// Stored setting: 0 Light / 1 Standard / 2 Fine / 3 Best (legacy 4 maps to Standard).
+// Stored setting: 0 Light / 1 Standard / 2 Fine / 3 Best / 5 Photo (legacy 4 maps to Standard).
 int MCR_OccQualitySetting()
 {
-    return (int)clamp(round(_MCR_OccQuality), 0.0, 4.0);
+    return (int)clamp(round(_MCR_OccQuality), 0.0, 5.0);
+}
+
+// Internal base quality level 0..4 before VR drop (0 Light / 1 Standard / 2 Fine / 3 Best / 4 Photo).
+int MCR_OccQualityBaseLevel()
+{
+    int q = MCR_OccQualitySetting();
+    if(q == 4) return 1;
+    return q == 5 ? 4 : q;
 }
 
 // Sample budget level 0..3: legacy 4 maps to the Standard budget.
@@ -863,8 +871,12 @@ float MCR_NearFade(float viewDepth)
 int MCR_OccQualityLevel()
 {
     if(MCR_MirrorLowest()) return 0;
-    int q = MCR_OccQualitySetting();
-    return max((q == 4 ? 1 : q) - MCR_VR_LEVELS, 0);
+    return max(MCR_OccQualityBaseLevel() - MCR_VR_LEVELS, 0);
+}
+
+bool MCR_OccIsPhoto()
+{
+    return MCR_OccQualityLevel() >= 4;
 }
 
 // Adaptive Screen Quality of the occlusion (material toggle, uniform per draw).
@@ -942,7 +954,7 @@ float MCR_OccContrastMap(float x)
 //   disagree, points near the tangent plane (low Spread) would sink into the real surface and darken it. Every point is
 //   kept at least MCR_SSAO_FACET_LIFT x its distance above the plane of the triangle, so only real occluders count.
 
-#define MCR_SSAO_MAX_SAMPLES 24
+#define MCR_SSAO_MAX_SAMPLES 48
 // Minimum rise above the triangle plane per unit of sample distance (about 11 degrees).
 #define MCR_SSAO_FACET_LIFT 0.2
 // Occlusion at Occlusion Amount 1 for the average coverage.
@@ -959,7 +971,7 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
     float radiusPx = min(radiusFullPx, MCR_MAX_RADIUS_PX);
     float pixelWeight = MCR_SubPixelFade(radiusPx);
     int q = MCR_OccQualityLevel();
-    int samples = q == 0 ? 6 : (q == 1 ? 12 : (q == 2 ? 18 : 24));
+    int samples = q == 0 ? 6 : (q == 1 ? 12 : (q == 2 ? 18 : (q == 3 ? 24 : 48)));
     // Sub-pixel radius: no samples (the loop ends at once). One exit point only: an early return here made the d3d11
     // compiler warn about a potentially uninitialized return value.
     if(pixelWeight <= 0.0) samples = 0;
@@ -1042,7 +1054,7 @@ float MCR_CalcSSAO(MCRSurface s, MCRDepthInfo di)
 // It weighs an occluder by its distance (Reach, Focus) and returns sums (occlusion, occluder distance, rays) before
 // MCR_RayFinalize turns them into (occlusion, mean distance 0..1); the tint goes from near to far color.
 
-#define MCR_OCC_MAX_STEPS 18
+#define MCR_OCC_MAX_STEPS 24
 #define MCR_MARCH_GAIN 1.4
 // Occluders more than Thickness behind the visible surface count this much less (may be free space).
 #define MCR_OCC_BEHIND_REJECT 0.5
@@ -1055,11 +1067,12 @@ int MCR_DistanceLOD(float viewDepth)
 // qualityDrop: extra levels removed by Adaptive Screen Quality (near cap).
 void MCR_OccBudget(float viewDepth, float reachPx, int qualityDrop, out int rays, out int steps)
 {
-    int q = max(0, MCR_OccQualityLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
-    rays = q == 0 ? 3 : (q == 1 ? 4 : (q == 2 ? 6 : 8));
-    steps = q == 0 ? 6 : (q == 1 ? 8 : (q == 2 ? 12 : 18));
+    bool isPhoto = MCR_OccIsPhoto();
+    int q = isPhoto ? 4 : max(0, MCR_OccQualityLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
+    rays = q == 0 ? 3 : (q == 1 ? 4 : (q == 2 ? 6 : (q == 3 ? 8 : 16)));
+    steps = q == 0 ? 6 : (q == 1 ? 8 : (q == 2 ? 12 : (q == 3 ? 18 : 24)));
     // Caps by effect radius in eye-local screen pixels; never above the quality setting or the distance LOD.
-    if(MCR_OccAdaptive())
+    if(!isPhoto && MCR_OccAdaptive())
     {
         int capRays = reachPx < 3.0 ? 2 : (reachPx < 6.0 ? 3 : (reachPx < 12.0 ? 4 : (reachPx < 24.0 ? 6 : 8)));
         int capSteps = reachPx < 3.0 ? 4 : (reachPx < 6.0 ? 6 : (reachPx < 12.0 ? 8 : (reachPx < 24.0 ? 12 : 18)));
@@ -1077,13 +1090,11 @@ void MCR_OccBudget(float viewDepth, float reachPx, int qualityDrop, out int rays
 // which costs no depth read. Where the screen size of Reach limits the steps anyway, both counts are equal and
 // nothing changes. Higher = darker in VR. Fewer directions only add noise and are not compensated.
 #define MCR_VR_STEP_COMP 1.0
-// Quality level 0..3 as on desktop: without the VR drop. qualityDrop as in MCR_OccBudget.
+// Quality level 0..4 as on desktop: without the VR drop. qualityDrop as in MCR_OccBudget.
 int MCR_OccLevelNoVR(float viewDepth, int qualityDrop)
 {
     if(MCR_MirrorLowest()) return 0;
-    int q = MCR_OccQualitySetting();
-    q = q == 4 ? 1 : q;
-    return max(0, q - MCR_DistanceLOD(viewDepth) - qualityDrop);
+    return max(0, MCR_OccQualityBaseLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
 }
 float MCR_VRStepComp(int refSteps, int steps)
 {
@@ -1093,10 +1104,10 @@ float MCR_VRStepComp(int refSteps, int steps)
 float MCR_OccVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 {
     int q = MCR_OccLevelNoVR(viewDepth, qualityDrop);
-    int refSteps = q == 0 ? 6 : (q == 1 ? 8 : (q == 2 ? 12 : 18));
+    int refSteps = q == 0 ? 6 : (q == 1 ? 8 : (q == 2 ? 12 : (q == 3 ? 18 : 24)));
     if(MCR_OccAdaptive())
     {
-        int capSteps = reachPx < 3.0 ? 4 : (reachPx < 6.0 ? 6 : (reachPx < 12.0 ? 8 : (reachPx < 24.0 ? 12 : 18)));
+        int capSteps = reachPx < 3.0 ? 4 : (reachPx < 6.0 ? 6 : (reachPx < 12.0 ? 8 : (reachPx < 24.0 ? 12 : 24)));
         refSteps = min(refSteps, capSteps);
     }
     return MCR_VRStepComp(refSteps, steps);
@@ -1136,7 +1147,7 @@ float MCR_OccCapReach(float reach, float viewDepth, MCRDepthInfo di)
 {
     float scale = 1.0;
     [branch]
-    if(MCR_OccAdaptive())
+    if(!MCR_OccIsPhoto() && MCR_OccAdaptive())
     {
         float reachPx = reach * di.focalPx / max(viewDepth, 0.05);
         float capPx = clamp(di.screenSize.y * MCR_OCC_REACH_CAP_FRAC, MCR_OCC_REACH_CAP_MIN_PX, MCR_OCC_REACH_CAP_MAX_PX);
@@ -1161,7 +1172,7 @@ float MCR_OccCapReach(float reach, float viewDepth, MCRDepthInfo di)
 //            contact shadow, facet floor of the SSAO above). 0 = none: surfaces turning away from the camera get a
 //            light, even shade of their own; 1 = only real occluders count.
 
-#define MCR_SOFT_MAX_SAMPLES 32
+#define MCR_SOFT_MAX_SAMPLES 64
 // Occlusion at Occlusion Amount 1 for the average coverage.
 #define MCR_SOFT_GAIN 2.5
 
@@ -1170,7 +1181,7 @@ float MCR_CalcSoftAO(MCRSurface s, MCRDepthInfo di, float centerScene, bool stan
     float radius = MCR_OccCapReach(max(_MCR_SoftRadius, 0.0005), s.viewDepth, di);
     float pixelWeight = MCR_SubPixelFade(radius * di.focalPx / s.viewDepth);
     int q = MCR_OccQualityLevel();
-    int samples = q == 0 ? 8 : (q == 1 ? 12 : (q == 2 ? 20 : 32));
+    int samples = q == 0 ? 8 : (q == 1 ? 12 : (q == 2 ? 20 : (q == 3 ? 32 : 64)));
     // One exit point only (see MCR_CalcSSAO).
     if(pixelWeight <= 0.0) samples = 0;
 
@@ -1466,7 +1477,7 @@ float MCR_RTWeightAt(bool regular, float4 clip, MCRSurface s, MCRDepthInfo di, M
 
 // Returns the sums of every ray this pixel marched: (occlusion sum, occluder distance sum, rays).
 // The distance sum is weighted by occlusion.
-#define MCR_OCC_MAX_RAYS 8
+#define MCR_OCC_MAX_RAYS 16
 float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, int rays, int steps)
 {
     float k = MCR_OccFocusPower();
@@ -1487,11 +1498,12 @@ float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, i
     // One cosine-weighted elevation band per ray. Read the packed
     // permutations from the low nibble up, in order around the cone.
     // Separate outer rays instead of clustering them on one side.
-    uint bands = rays == 8 ? 0x46152370u : // 0 7 3 2 5 1 6 4
-                 rays == 6 ? 0x00324051u : // 1 5 0 4 2 3
-                 rays == 4 ? 0x00003120u : // 0 2 1 3
-                 rays == 3 ? 0x00000021u : // 1 2 0
-                             0x00000010u;  // 0 1
+    uint2 bands = rays == 16 ? uint2(0xB4C387F0u, 0x5A2D691Eu) : // 0 15 7 8 3 12 4 11 | 14 1 9 6 13 2 10 5
+                  rays == 8  ? uint2(0x46152370u, 0u) :          // 0 7 3 2 5 1 6 4
+                  rays == 6  ? uint2(0x00324051u, 0u) :          // 1 5 0 4 2 3
+                  rays == 4  ? uint2(0x00003120u, 0u) :          // 0 2 1 3
+                  rays == 3  ? uint2(0x00000021u, 0u) :          // 1 2 0
+                               uint2(0x00000010u, 0u);           // 0 1
     float amount = saturate(_MCR_OccNoise);
     float invRays = rcp((float)max(rays, 1));
     float azimuthStep = MCR_TWO_PI * invRays;
@@ -1513,7 +1525,7 @@ float3 MCR_RayKernel(bool regular, MCRSurface s, MCRDepthInfo di, float reach, i
     {
         float ray = (float)n;
         // Keep the original deterministic pattern when Noise is zero.
-        float band = (float)((bands >> ((uint)n * 4u)) & 15u);
+        float band = (float)(((n < 8 ? bands.x : bands.y) >> (((uint)n & 7u) * 4u)) & 15u);
         float fixedU = frac(ray * MCR_GOLDEN_RATIO + 0.25);
         float u = fixedU * (1.0 - amount) + band * bandScale + bandOffset;
         float sinTheta = sqrt(u) * sinMax;
@@ -1618,8 +1630,8 @@ float2 MCR_RayFinalize(float3 sums, float weight)
 //   The cosine-weighted visibility is raised to a power before it becomes occlusion: the raw value of a mostly open
 //   surface stays close to 1 and would read as a faint veil, the power gives creases and overlaps their usual depth.
 
-#define MCR_GTAO_MAX_SLICES 6
-#define MCR_GTAO_MAX_STEPS 12
+#define MCR_GTAO_MAX_SLICES 12
+#define MCR_GTAO_MAX_STEPS 16
 #define MCR_HALF_PI 1.57079632679
 // Visibility -> occlusion curve (occlusion = 1 - visibility^power).
 #define MCR_GTAO_POWER 2.2
@@ -1653,22 +1665,24 @@ float MCR_GTAOEdgeFade(float f, float invSoft, float exponent)
     return s * s * (3.0 - 2.0 * s) * pow(max(1.0 - f, 0.00001), exponent);
 }
 
-// Steps per side for quality 0..3 before the adaptive cap (_MCR_GTAOFullSteps: the earlier full count).
+// Steps per side for quality 0..4 before the adaptive cap (_MCR_GTAOFullSteps: the earlier full count).
 int MCR_GTAOBaseSteps(int q)
 {
+    if(q >= 4) return _MCR_GTAOFullSteps > 0.5 ? 16 : 12;
     if(_MCR_GTAOFullSteps > 0.5) return q == 0 ? 4 : (q == 1 ? 6 : (q == 2 ? 8 : 12));
     return q == 0 ? 3 : (q == 1 ? 4 : (q == 2 ? 6 : 8));
 }
 
-// Slices and steps per side for quality 0..3, lowered by the distance LOD and optional near-cap drop.
+// Slices and steps per side for quality 0..4, lowered by the distance LOD and optional near-cap drop.
 void MCR_GTAOBudget(float viewDepth, float reachPx, int qualityDrop, out int slices, out int steps)
 {
-    int q = max(0, MCR_OccQualityLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
-    slices = q == 0 ? 2 : (q == 1 ? 3 : (q == 2 ? 4 : 6));
-    // Steps per side: 3 / 4 / 6 / 8, or the earlier 4 / 6 / 8 / 12 with Full Steps. The grain comes from the number of
-    // slices, and the per-pixel step jitter hides the coarser steps: about 1.3-1.5x faster, same grain.
+    bool isPhoto = MCR_OccIsPhoto();
+    int q = isPhoto ? 4 : max(0, MCR_OccQualityLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
+    slices = q == 0 ? 2 : (q == 1 ? 3 : (q == 2 ? 4 : (q == 3 ? 6 : 12)));
+    // Steps per side: 3 / 4 / 6 / 8 / 12, or the earlier 4 / 6 / 8 / 12 / 16 with Full Steps. The grain comes from the
+    // number of slices, and the per-pixel step jitter hides the coarser steps: about 1.3-1.5x faster, same grain.
     steps = MCR_GTAOBaseSteps(q);
-    if(MCR_OccAdaptive())
+    if(!isPhoto && MCR_OccAdaptive())
     {
         // A few pixels of Reach cannot hold more distinct steps than pixels.
         steps = min(steps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));

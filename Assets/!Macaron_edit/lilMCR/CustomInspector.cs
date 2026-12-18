@@ -553,6 +553,20 @@ namespace lilToon
             else if(prop.InverseScale) DrawInverseScale(p, prop);
             else if(!string.IsNullOrEmpty(prop.ColorExtra)) DrawSliderWithColor(p, prop, Find(prop.ColorExtra));
             else m_MaterialEditor.ShaderProperty(p, prop.Content);
+
+            if(prop.Name == "_MCR_OccQuality")
+            {
+                Material[] targets = Targets();
+                for(int i = 0; i < targets.Length; i++)
+                {
+                    Material t = targets[i];
+                    if(t != null && t.HasProperty("_MCR_OccQuality") && Mathf.Approximately(t.GetFloat("_MCR_OccQuality"), MacaronCore.OccQualityPhoto))
+                    {
+                        EditorGUILayout.HelpBox(ML.T(MacaronCore.OccPhotoWarning), MessageType.Warning);
+                        break;
+                    }
+                }
+            }
         }
 
         private void DrawSliderWithColor(MaterialProperty sliderProp, MacaronProp prop, MaterialProperty colorProp)

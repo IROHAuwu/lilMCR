@@ -1066,8 +1066,9 @@ namespace liltoon_MCR
 
         /// <summary>Changes the occlusion method of a material, keeping each method's own shared settings.
         /// The caller records Undo and marks the material dirty.</summary>
-        // Occlusion Quality values: Standard, and Standard without the 2x2 quad share (Ray March only).
-        public const float OccQualityStandard = 1f, OccQualityNo2x2 = 4f;
+        // Occlusion Quality values: Standard, legacy Standard without the 2x2 quad share, and Photo (Very Heavy).
+        public const float OccQualityStandard = 1f, OccQualityNo2x2 = 4f, OccQualityPhoto = 5f;
+        public const string OccPhotoWarning = "僅供靜態攝影與特寫截圖使用，會大幅增加 GPU 負擔。不建議作為日常常駐設定（VR 頭顯會自動降一檔為最高，拍照相機與桌機則全效執行）。";
 
         public static void SwitchOccMethod(Material m, float method)
         {

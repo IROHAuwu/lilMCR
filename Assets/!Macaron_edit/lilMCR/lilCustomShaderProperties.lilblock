@@ -20,7 +20,7 @@
         // Occlusion
         [ToggleUI] _MCR_OccEnable ("Occlusion", Float) = 1
         _MCR_OccMethod ("Occlusion Method (0 SSAO / 1 Ray March / 2 GTAO / 3 Soft SSAO)", Float) = 1
-        _MCR_OccQuality ("Occlusion Quality (0 Light / 1 Standard / 2 Fine / 3 Best)", Float) = 1
+        _MCR_OccQuality ("Occlusion Quality (0 Light / 1 Standard / 2 Fine / 3 Best / 5 Photo)", Float) = 1
         [ToggleUI] _MCR_OccScreenLOD ("Adaptive Screen Quality", Float) = 1
         _MCR_OccAmount ("Occlusion Amount", Range(0, 4)) = 1
         _MCR_OccContrast ("Occlusion Contrast", Range(-1, 1)) = 0
