@@ -836,18 +836,20 @@ namespace lilMCR.MenuStudio
             return true;
         }
 
-        static void UpdateSubtreePaths(MSSlot slot, string newPath, MSPage newParent)
+        static void UpdateSubtreePaths(MSSlot slot, string newPath, MSPage newParent, HashSet<MSPage> visited = null)
         {
             if (slot == null) return;
             slot.vfCurrentPath = newPath;
             if (slot.submenu == null) return;
+            if (visited == null) visited = new HashSet<MSPage>();
+            if (!visited.Add(slot.submenu)) return;
             slot.submenu.parent = newParent;
             slot.submenu.title = slot.name;
             slot.submenu.vfFolderPath = newPath;
             foreach (var c in slot.submenu.slots)
             {
                 if (c == null || c.kind == MSSlotKind.More) continue;
-                UpdateSubtreePaths(c, CombinePath(newPath, c.name), slot.submenu);
+                UpdateSubtreePaths(c, CombinePath(newPath, c.name), slot.submenu, visited);
             }
         }
 
@@ -868,7 +870,8 @@ namespace lilMCR.MenuStudio
         static void PruneVirtualUpward(MSModel model, MSPage page)
         {
             var cur = page;
-            while (cur != null && !cur.IsRoot && cur.isVrcFuryVirtual && cur.slots.Count == 0 && cur.parent != null)
+            var visited = new HashSet<MSPage>();
+            while (cur != null && visited.Add(cur) && !cur.IsRoot && cur.isVrcFuryVirtual && cur.slots.Count == 0 && cur.parent != null)
             {
                 var p = cur.parent;
                 for (int i = p.slots.Count - 1; i >= 0; i--)
@@ -881,13 +884,15 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        static void PruneEmptyVirtualFolders(MSModel model, MSPage page)
+        static void PruneEmptyVirtualFolders(MSModel model, MSPage page, HashSet<MSPage> visited = null)
         {
             if (page == null) return;
+            if (visited == null) visited = new HashSet<MSPage>();
+            if (!visited.Add(page)) return;
             for (int i = page.slots.Count - 1; i >= 0; i--)
             {
                 var s = page.slots[i];
-                if (s.submenu != null) PruneEmptyVirtualFolders(model, s.submenu);
+                if (s.submenu != null) PruneEmptyVirtualFolders(model, s.submenu, visited);
                 if (s.kind == MSSlotKind.VrcFuryVirtualFolder && (s.submenu == null || s.submenu.slots.Count == 0))
                 {
                     if (s.submenu != null) model.pages.Remove(s.submenu.key);
@@ -1006,35 +1011,40 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            var copy = Undo.AddComponent(go, src.GetType());
-            if (copy == null) return null;
-            EditorUtility.CopySerialized(src, copy);
-
-            var so = new SerializedObject(copy);
-            var content = so.FindProperty("content");
-            var nameProp = content != null ? content.FindPropertyRelative("name") : null;
-            if (nameProp == null || nameProp.propertyType != SerializedPropertyType.String)
+            try
             {
-                Undo.DestroyObjectImmediate(copy);
-                return null;
+                var copy = Undo.AddComponent(go, src.GetType());
+                if (copy == null) return null;
+                EditorUtility.CopySerialized(src, copy);
+
+                var so = new SerializedObject(copy);
+                var content = so.FindProperty("content");
+                var nameProp = content != null ? content.FindPropertyRelative("name") : null;
+                if (nameProp == null || nameProp.propertyType != SerializedPropertyType.String)
+                {
+                    Undo.DestroyObjectImmediate(copy);
+                    return null;
+                }
+
+                string origPath = nameProp.stringValue;
+                var segs = SplitPath(origPath);
+                string folder = segs.Count > 1 ? JoinPath(segs.GetRange(0, segs.Count - 1)) : "";
+                string baseLeaf = segs.Count > 0 ? segs[segs.Count - 1] : src.gameObject.name;
+
+                string candidateLeaf = baseLeaf + " (Copy)";
+                int n = 2;
+                while (PathExists(model, CombinePath(folder, candidateLeaf)))
+                    candidateLeaf = baseLeaf + " (Copy " + (n++) + ")";
+
+                nameProp.stringValue = CombinePath(folder, candidateLeaf);
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(copy);
+                return copy;
             }
-
-            string origPath = nameProp.stringValue;
-            var segs = SplitPath(origPath);
-            string folder = segs.Count > 1 ? JoinPath(segs.GetRange(0, segs.Count - 1)) : "";
-            string baseLeaf = segs.Count > 0 ? segs[segs.Count - 1] : src.gameObject.name;
-
-            string candidateLeaf = baseLeaf + " (Copy)";
-            int n = 2;
-            while (PathExists(model, CombinePath(folder, candidateLeaf)))
-                candidateLeaf = baseLeaf + " (Copy " + (n++) + ")";
-
-            nameProp.stringValue = CombinePath(folder, candidateLeaf);
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(copy);
-            Undo.CollapseUndoOperations(group);
-            return copy;
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         static bool PathExists(MSModel model, string vfPath)
@@ -1056,10 +1066,14 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            bool ok = DeleteOrHideInternal(slot, avatar);
-            Undo.CollapseUndoOperations(group);
-            return ok;
+            try
+            {
+                return DeleteOrHideInternal(slot, avatar);
+            }
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         static bool DeleteOrHideInternal(MSSlot slot, VRCAvatarDescriptor avatar)
@@ -1094,14 +1108,16 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
-        static void CollectAllLeafSlots(MSPage page, List<MSSlot> outList)
+        static void CollectAllLeafSlots(MSPage page, List<MSSlot> outList, HashSet<MSPage> visited = null)
         {
             if (page == null) return;
+            if (visited == null) visited = new HashSet<MSPage>();
+            if (!visited.Add(page)) return;
             foreach (var s in page.slots)
             {
                 if (s == null || s.kind == MSSlotKind.More) continue;
                 if (s.kind == MSSlotKind.VrcFuryVirtualFolder && s.submenu != null)
-                    CollectAllLeafSlots(s.submenu, outList);
+                    CollectAllLeafSlots(s.submenu, outList, visited);
                 else
                     outList.Add(s);
             }

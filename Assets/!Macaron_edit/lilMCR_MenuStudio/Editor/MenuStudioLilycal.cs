@@ -607,8 +607,8 @@ namespace lilMCR.MenuStudio
                     icon = groupIcon,
                     type = VRCExpressionsMenu.Control.ControlType.SubMenu,
                     submenu = groupPage,
-                    liComponent = settingsComp != null ? settingsComp : dressers[0],
-                    liSourceObject = (settingsComp != null ? settingsComp : dressers[0]).gameObject,
+                    liComponent = settingsComp,
+                    liSourceObject = settingsComp != null ? settingsComp.gameObject : null,
                     liAutoDresser = true,
                 });
             }
@@ -710,8 +710,8 @@ namespace lilMCR.MenuStudio
                     name = folderName,
                     type = VRCExpressionsMenu.Control.ControlType.SubMenu,
                     submenu = sub,
-                    liComponent = contextComp,
-                    liSourceObject = contextComp != null ? contextComp.gameObject : null,
+                    liComponent = null,
+                    liSourceObject = null,
                 });
                 cur = sub;
             }
