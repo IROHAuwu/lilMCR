@@ -246,7 +246,7 @@ namespace liltoon_MCR.MeshEditor
                 for (int i = 0; i < targetSlots; i++)
                 {
                     Material m = (origMaterials != null && i < origMaterials.Length) ? origMaterials[i] : null;
-                    if (m == null && currentMats != null && i < currentMats.Length) m = currentMats[i];
+                    if (m == null && currentMats != null && i < currentMats.Length) m = MacaronCore.UnwrapPreviewMaterial(currentMats[i]);
                     nextMats[i] = m;
                 }
                 source.sharedMaterials = nextMats;
@@ -254,7 +254,16 @@ namespace liltoon_MCR.MeshEditor
 
             if (PrefabUtility.IsPartOfPrefabInstance(source)) PrefabUtility.RecordPrefabInstancePropertyModifications(source);
             EditorUtility.SetDirty(source);
-            SyncSheerHairAfterRestore(source, previousMesh, origMesh);
+            DispatchMeshEdit(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Restore,
+                AvatarRoot = ResolveEventAvatarRoot(source),
+                SourceRenderer = source,
+                PreviousMesh = previousMesh,
+                NewMesh = origMesh,
+                EditedSlot = -1,
+                SourceMeshChanged = true,
+            });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
 
@@ -341,7 +350,20 @@ namespace liltoon_MCR.MeshEditor
 
             Mesh newMesh = BuildMeshAsset(source, spec, outVerts, outTris, null, "Deleted", out List<Material> keptMaterials, out string assetPath, recordOrigin: true);
             ApplyMeshAndMaterialsWithUndo(source, newMesh, keptMaterials);
-            SyncSheerHairAfterEdit(source, slot, oldToNew, newSlotTriCount, null, newMesh);
+            DispatchMeshEdit(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Delete,
+                AvatarRoot = ResolveEventAvatarRoot(source),
+                SourceRenderer = source,
+                PreviousMesh = mesh,
+                NewMesh = newMesh,
+                EditedSlot = slot,
+                SourceMeshChanged = true,
+                PreviousSlotTriCount = oldSlotTriCount,
+                NewSlotTriCount = newSlotTriCount,
+                OldToNewTriangles = oldToNew,
+                OldToNewVertices = BuildOldToNewVertices(spec.Vertices.Count, outVerts),
+            });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
 
@@ -376,6 +398,7 @@ namespace liltoon_MCR.MeshEditor
             var detTris = new List<EmittedTri>(selCount);
             var detVerts = new List<EmittedVert>(selCount * 2);
             var detMap = new Dictionary<int, int>(selCount * 2);
+            int[] oldToCreatedTris = CreateFilledIntArray(selectedTris.Length, -1);
 
             for (int t = 0; t < selectedTris.Length; t++)
             {
@@ -383,6 +406,7 @@ namespace liltoon_MCR.MeshEditor
                 int v0 = MapVert(slotTris[t * 3], VertexTransformKind.Original, detMap, detVerts);
                 int v1 = MapVert(slotTris[t * 3 + 1], VertexTransformKind.Original, detMap, detVerts);
                 int v2 = MapVert(slotTris[t * 3 + 2], VertexTransformKind.Original, detMap, detVerts);
+                oldToCreatedTris[t] = detTris.Count;
                 detTris.Add(new EmittedTri { Submesh = 0, I0 = v0, I1 = v1, I2 = v2 });
             }
 
@@ -395,6 +419,7 @@ namespace liltoon_MCR.MeshEditor
             int remainTris = totalTrisAll;
             Mesh remMesh = null;
             List<int>[] oldToNew = null;
+            IReadOnlyList<int>[] oldToNewVerts = null;
             int remSlotTriCount = 0;
             if (removeFromOriginal)
             {
@@ -422,10 +447,30 @@ namespace liltoon_MCR.MeshEditor
                 }
                 remMesh = BuildMeshAsset(source, spec, remVerts, remTris, null, "Remaining", out List<Material> remMats, out _, recordOrigin: true);
                 ApplyMeshAndMaterialsWithUndo(source, remMesh, remMats);
+                oldToNewVerts = BuildOldToNewVertices(spec.Vertices.Count, remVerts);
                 remainTris = totalTrisAll - selCount;
             }
 
-            SyncSheerHairAfterEdit(source, slot, oldToNew, remSlotTriCount, detachedGo.GetComponent<Renderer>(), remMesh);
+            DispatchMeshEdit(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Detach,
+                AvatarRoot = ResolveEventAvatarRoot(source),
+                SourceRenderer = source,
+                PreviousMesh = mesh,
+                NewMesh = removeFromOriginal ? remMesh : mesh,
+                CreatedRenderer = detachedGo.GetComponent<Renderer>(),
+                CreatedMesh = detMesh,
+                EditedSlot = slot,
+                SourceMeshChanged = removeFromOriginal,
+                RemovedFromSource = removeFromOriginal,
+                IsIndependentDetach = false,
+                PreviousSlotTriCount = selectedTris.Length,
+                NewSlotTriCount = removeFromOriginal ? remSlotTriCount : selectedTris.Length,
+                OldToNewTriangles = oldToNew,
+                OldToCreatedTriangles = oldToCreatedTris,
+                OldToNewVertices = oldToNewVerts,
+                OldToCreatedVertices = BuildOldToCreatedVertices(spec.Vertices.Count, detVerts),
+            });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
 
@@ -496,7 +541,21 @@ namespace liltoon_MCR.MeshEditor
 
             Mesh newMesh = BuildMeshAsset(source, spec, outVerts, outTris, null, "Flipped", out List<Material> keptMaterials, out string assetPath, recordOrigin: true);
             ApplyMeshAndMaterialsWithUndo(source, newMesh, keptMaterials);
-            SyncSheerHairAfterEdit(source, slot, keepFrontDoubleSided ? oldToNew : null, newSlotTriCount, null, newMesh);
+            DispatchMeshEdit(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Flip,
+                AvatarRoot = ResolveEventAvatarRoot(source),
+                SourceRenderer = source,
+                PreviousMesh = mesh,
+                NewMesh = newMesh,
+                EditedSlot = slot,
+                SourceMeshChanged = true,
+                IsDoubleSided = keepFrontDoubleSided,
+                PreviousSlotTriCount = selectedTris.Length,
+                NewSlotTriCount = newSlotTriCount,
+                OldToNewTriangles = oldToNew,
+                OldToNewVertices = BuildOldToNewVertices(spec.Vertices.Count, outVerts),
+            });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
 
@@ -552,6 +611,8 @@ namespace liltoon_MCR.MeshEditor
             var outVerts = new List<EmittedVert>(spec.Vertices.Count);
             var origMap = new Dictionary<int, int>(spec.Vertices.Count);
             var rotMap = new Dictionary<int, int>(selCount * 2);
+            var oldToNew = new List<int>[selectedTris.Length];
+            int newSlotTriCount = 0;
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
                 int[] tris = mesh.GetTriangles(sm);
@@ -564,13 +625,32 @@ namespace liltoon_MCR.MeshEditor
                     int v0 = MapVert(tris[t * 3], kind, map, outVerts);
                     int v1 = MapVert(tris[t * 3 + 1], kind, map, outVerts);
                     int v2 = MapVert(tris[t * 3 + 2], kind, map, outVerts);
+                    if (sm == slot)
+                    {
+                        var list = oldToNew[t] ?? (oldToNew[t] = new List<int>(1));
+                        list.Add(newSlotTriCount++);
+                    }
                     outTris.Add(new EmittedTri { Submesh = sm, I0 = v0, I1 = v1, I2 = v2 });
                 }
             }
 
             Mesh flipped = BuildMeshAsset(source, spec, outVerts, outTris, null, "Flipped", out List<Material> mats, out string assetPath, recordOrigin: true);
             ApplyMeshAndMaterialsWithUndo(source, flipped, mats);
-            NotifySheerHairRefresh();
+            DispatchMeshEdit(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Flip,
+                AvatarRoot = avatarRoot,
+                SourceRenderer = source,
+                PreviousMesh = mesh,
+                NewMesh = flipped,
+                EditedSlot = slot,
+                SourceMeshChanged = true,
+                IsUpsideDown = true,
+                PreviousSlotTriCount = selectedTris.Length,
+                NewSlotTriCount = newSlotTriCount,
+                OldToNewTriangles = oldToNew,
+                OldToNewVertices = BuildOldToNewVertices(spec.Vertices.Count, outVerts),
+            });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
 
@@ -606,12 +686,14 @@ namespace liltoon_MCR.MeshEditor
             var detTris = new List<EmittedTri>(selCount);
             var detVerts = new List<EmittedVert>(selCount * 2);
             var detMap = new Dictionary<int, int>(selCount * 2);
+            int[] oldToCreatedTris = CreateFilledIntArray(selectedTris.Length, -1);
             for (int t = 0; t < selectedTris.Length; t++)
             {
                 if (!selectedTris[t]) continue;
                 int v0 = MapVert(slotTris[t * 3], VertexTransformKind.Original, detMap, detVerts);
                 int v1 = MapVert(slotTris[t * 3 + 1], VertexTransformKind.Original, detMap, detVerts);
                 int v2 = MapVert(slotTris[t * 3 + 2], VertexTransformKind.Original, detMap, detVerts);
+                oldToCreatedTris[t] = detTris.Count;
                 detTris.Add(new EmittedTri { Submesh = 0, I0 = v0, I1 = v1, I2 = v2 });
             }
 
@@ -724,6 +806,7 @@ namespace liltoon_MCR.MeshEditor
             int remainTris = totalTrisAll;
             Mesh remMesh = null;
             List<int>[] oldToNew = null;
+            IReadOnlyList<int>[] oldToNewVerts = null;
             int remSlotTriCount = 0;
             if (removeFromOriginal)
             {
@@ -751,10 +834,30 @@ namespace liltoon_MCR.MeshEditor
                 }
                 remMesh = BuildMeshAsset(source, spec, remVerts, remTris, null, "Remaining", out List<Material> remMats, out _, recordOrigin: true);
                 ApplyMeshAndMaterialsWithUndo(source, remMesh, remMats);
+                oldToNewVerts = BuildOldToNewVertices(spec.Vertices.Count, remVerts);
                 remainTris = totalTrisAll - selCount;
             }
 
-            SyncSheerHairAfterEdit(source, slot, oldToNew, remSlotTriCount, dstSmr, remMesh);
+            DispatchMeshEdit(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Detach,
+                AvatarRoot = avatarRoot,
+                SourceRenderer = source,
+                PreviousMesh = mesh,
+                NewMesh = removeFromOriginal ? remMesh : mesh,
+                CreatedRenderer = dstSmr,
+                CreatedMesh = detMesh,
+                EditedSlot = slot,
+                SourceMeshChanged = removeFromOriginal,
+                RemovedFromSource = removeFromOriginal,
+                IsIndependentDetach = true,
+                PreviousSlotTriCount = selectedTris.Length,
+                NewSlotTriCount = removeFromOriginal ? remSlotTriCount : selectedTris.Length,
+                OldToNewTriangles = oldToNew,
+                OldToCreatedTriangles = oldToCreatedTris,
+                OldToNewVertices = oldToNewVerts,
+                OldToCreatedVertices = BuildOldToCreatedVertices(spec.Vertices.Count, detVerts),
+            });
             Undo.CollapseUndoOperations(group);
             MeshAssetJanitor.AfterOperation();
 
@@ -944,12 +1047,14 @@ namespace liltoon_MCR.MeshEditor
                 var mirTris = new List<EmittedTri>(selCount);
                 var mirVerts = new List<EmittedVert>(selectedVertSet.Count);
                 var mirMap = new Dictionary<int, int>(selectedVertSet.Count);
+                int[] oldToCreatedTris = CreateFilledIntArray(selectedTris.Length, -1);
                 for (int t = 0; t < selectedTris.Length; t++)
                 {
                     if (!selectedTris[t]) continue;
                     int m0 = MapVert(slotTris[t * 3], VertexTransformKind.Mirror, mirMap, mirVerts);
                     int m1 = MapVert(slotTris[t * 3 + 1], VertexTransformKind.Mirror, mirMap, mirVerts);
                     int m2 = MapVert(slotTris[t * 3 + 2], VertexTransformKind.Mirror, mirMap, mirVerts);
+                    oldToCreatedTris[t] = mirTris.Count;
                     mirTris.Add(new EmittedTri { Submesh = 0, I0 = m0, I1 = m2, I2 = m1 });
                 }
 
@@ -957,7 +1062,22 @@ namespace liltoon_MCR.MeshEditor
                 MeshSpec mirSpec = CloneSpecForSingleSubmesh(spec, slotMat);
                 Mesh mirMesh = BuildMeshAsset(source, mirSpec, mirVerts, mirTris, boneRemap, "Mirrored", out List<Material> mirMats, out string assetPath);
                 GameObject createdGo = CreateSiblingRendererObject(source, "_Mirrored", mirMesh, mirMats, spec.Bones);
-                SyncSheerHairAfterEdit(source, slot, null, 0, createdGo.GetComponent<Renderer>(), null);
+                DispatchMeshEdit(new MacaronMeshEditEvent
+                {
+                    Operation = MacaronMeshEditOperation.Mirror,
+                    AvatarRoot = avatarRoot,
+                    SourceRenderer = source,
+                    PreviousMesh = mesh,
+                    NewMesh = mesh,
+                    CreatedRenderer = createdGo.GetComponent<Renderer>(),
+                    CreatedMesh = mirMesh,
+                    EditedSlot = slot,
+                    SourceMeshChanged = false,
+                    PreviousSlotTriCount = selectedTris.Length,
+                    NewSlotTriCount = selectedTris.Length,
+                    OldToCreatedTriangles = oldToCreatedTris,
+                    OldToCreatedVertices = BuildOldToCreatedVertices(spec.Vertices.Count, mirVerts),
+                });
                 Undo.CollapseUndoOperations(group);
                 MeshAssetJanitor.AfterOperation();
 
@@ -1016,7 +1136,20 @@ namespace liltoon_MCR.MeshEditor
                     smr.bones = spec.Bones;
                 }
                 ApplyMeshAndMaterialsWithUndo(source, mergedMesh, keptMats);
-                SyncSheerHairAfterEdit(source, slot, oldToNew, newSlotTriCount, null, mergedMesh);
+                DispatchMeshEdit(new MacaronMeshEditEvent
+                {
+                    Operation = MacaronMeshEditOperation.Mirror,
+                    AvatarRoot = avatarRoot,
+                    SourceRenderer = source,
+                    PreviousMesh = mesh,
+                    NewMesh = mergedMesh,
+                    EditedSlot = slot,
+                    SourceMeshChanged = true,
+                    PreviousSlotTriCount = selectedTris.Length,
+                    NewSlotTriCount = newSlotTriCount,
+                    OldToNewTriangles = oldToNew,
+                    OldToNewVertices = BuildOldToNewVertices(spec.Vertices.Count, outVerts),
+                });
                 Undo.CollapseUndoOperations(group);
                 MeshAssetJanitor.AfterOperation();
 
@@ -1171,11 +1304,11 @@ namespace liltoon_MCR.MeshEditor
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
                 spec.Submeshes.Add(mesh.GetTriangles(sm));
-                spec.Materials.Add(mats != null && sm < mats.Length ? mats[sm] : null);
+                spec.Materials.Add(mats != null && sm < mats.Length ? MacaronCore.UnwrapPreviewMaterial(mats[sm]) : null);
             }
             // Material slots past the last submesh (extra passes) are kept as they are.
             if (mats != null)
-                for (int i = mesh.subMeshCount; i < mats.Length; i++) spec.ExtraMaterials.Add(mats[i]);
+                for (int i = mesh.subMeshCount; i < mats.Length; i++) spec.ExtraMaterials.Add(MacaronCore.UnwrapPreviewMaterial(mats[i]));
             return spec;
         }
 
@@ -1618,7 +1751,8 @@ namespace liltoon_MCR.MeshEditor
             var matLocalIds = new long[matCount];
             for (int i = 0; i < matCount; i++)
             {
-                if (originMats[i] != null && TryGetObjectGlobalId(originMats[i], out string mg, out long mlid))
+                Material originMat = MacaronCore.UnwrapPreviewMaterial(originMats[i]);
+                if (originMat != null && TryGetObjectGlobalId(originMat, out string mg, out long mlid))
                 {
                     matGuids[i] = mg;
                     matLocalIds[i] = mlid;
@@ -2163,371 +2297,65 @@ namespace liltoon_MCR.MeshEditor
         }
 
         //------------------------------------------------------------------------------------------
-        // Sheer Hair Synchronization (reflection + SerializedObject, zero asmdef dependency)
+        // Downstream Event Dispatch (MacaronMeshEditEvents)
 
-        private static bool s_sheerHairBound;
-        private static Type s_sheerHairType;
-        private static System.Reflection.MethodInfo s_hairUvRepaint;
-
-        private static void EnsureSheerHairBinding()
+        private static Transform ResolveEventAvatarRoot(Renderer source)
         {
-            if (s_sheerHairBound) return;
-            s_sheerHairBound = true;
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            if (source == null) return null;
+            return MacaronCore.FindAvatarRoot(source.transform) ?? source.transform.root;
+        }
+
+        private static int[] CreateFilledIntArray(int length, int value)
+        {
+            var arr = new int[length];
+            for (int i = 0; i < length; i++) arr[i] = value;
+            return arr;
+        }
+
+        private static IReadOnlyList<int>[] BuildOldToNewVertices(int srcVertCount, List<EmittedVert> outVerts)
+        {
+            if (srcVertCount <= 0 || outVerts == null) return null;
+            var map = new List<int>[srcVertCount];
+            for (int newIdx = 0; newIdx < outVerts.Count; newIdx++)
             {
-                if (s_sheerHairType == null)
-                    s_sheerHairType = asm.GetType("Macaron.Hair.MacaronSheerHair");
-                if (s_hairUvRepaint == null)
+                int oldIdx = outVerts[newIdx].SourceVertIndex;
+                if ((uint)oldIdx >= (uint)srcVertCount) continue;
+                List<int> list = map[oldIdx];
+                if (list == null)
                 {
-                    var uvWinType = asm.GetType("Macaron.Hair.HairUvWindow");
-                    if (uvWinType != null)
-                    {
-                        s_hairUvRepaint = uvWinType.GetMethod(
-                            "RepaintIfOpen",
-                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
-                            null,
-                            Type.EmptyTypes,
-                            null);
-                    }
+                    list = new List<int>(1) { newIdx };
+                    map[oldIdx] = list;
                 }
-                if (s_sheerHairType != null && s_hairUvRepaint != null) break;
+                else if (outVerts[newIdx].Kind == VertexTransformKind.Original)
+                {
+                    // Prefer the unmodified vertex as index 0 when boundary vertices are split for Flip/Mirror/Rotate.
+                    list.Insert(0, newIdx);
+                }
+                else
+                {
+                    list.Add(newIdx);
+                }
             }
+            return map;
         }
 
-        private static Component[] FindSheerHairComponents(Renderer source)
+        private static int[] BuildOldToCreatedVertices(int srcVertCount, List<EmittedVert> createdVerts)
         {
-            if (source == null) return Array.Empty<Component>();
-            EnsureSheerHairBinding();
-            if (s_sheerHairType == null) return Array.Empty<Component>();
-            Transform root = MacaronCore.FindAvatarRoot(source.transform) ?? source.transform.root;
-            if (root == null) return Array.Empty<Component>();
-            return root.GetComponentsInChildren(s_sheerHairType, true);
-        }
-
-        private static void NotifySheerHairRefresh()
-        {
-            EnsureSheerHairBinding();
-            if (s_hairUvRepaint != null)
+            if (srcVertCount <= 0 || createdVerts == null) return null;
+            int[] map = CreateFilledIntArray(srcVertCount, -1);
+            for (int newIdx = 0; newIdx < createdVerts.Count; newIdx++)
             {
-                try { s_hairUvRepaint.Invoke(null, null); } catch { }
+                int oldIdx = createdVerts[newIdx].SourceVertIndex;
+                if ((uint)oldIdx < (uint)srcVertCount && map[oldIdx] < 0)
+                    map[oldIdx] = newIdx;
             }
+            return map;
+        }
+
+        private static void DispatchMeshEdit(MacaronMeshEditEvent evt)
+        {
+            MacaronMeshEditEvents.Notify(evt);
             SceneView.RepaintAll();
-        }
-
-        private static void SyncSheerHairAfterEdit(
-            Renderer source,
-            int editedSlot,
-            List<int>[] oldToNew,
-            int newSlotTriCount,
-            Renderer createdRenderer,
-            Mesh updatedSourceMesh)
-        {
-            Component[] comps = FindSheerHairComponents(source);
-            if (comps.Length == 0) return;
-
-            bool anyUpdated = false;
-            foreach (Component comp in comps)
-            {
-                if (comp == null) continue;
-                var so = new SerializedObject(comp);
-                bool dirty = false;
-
-                SerializedProperty faceProp = so.FindProperty("face");
-                Renderer faceRenderer = faceProp != null ? faceProp.objectReferenceValue as Renderer : null;
-
-                // Case A: Face selection remap when face == source and triangle indices changed
-                if (faceRenderer == source && oldToNew != null)
-                {
-                    SerializedProperty selList = so.FindProperty("selection");
-                    if (selList != null)
-                    {
-                        for (int i = selList.arraySize - 1; i >= 0; i--)
-                        {
-                            SerializedProperty item = selList.GetArrayElementAtIndex(i);
-                            SerializedProperty subProp = item.FindPropertyRelative("subMesh");
-                            SerializedProperty cntProp = item.FindPropertyRelative("triangleCount");
-                            SerializedProperty trisProp = item.FindPropertyRelative("triangles");
-                            if (subProp == null || trisProp == null || subProp.intValue != editedSlot) continue;
-
-                            var remapped = new SortedSet<int>();
-                            for (int k = 0; k < trisProp.arraySize; k++)
-                            {
-                                int oldT = trisProp.GetArrayElementAtIndex(k).intValue;
-                                if ((uint)oldT >= (uint)oldToNew.Length || oldToNew[oldT] == null) continue;
-                                List<int> mapped = oldToNew[oldT];
-                                for (int m = 0; m < mapped.Count; m++)
-                                {
-                                    int nt = mapped[m];
-                                    if ((uint)nt < (uint)newSlotTriCount) remapped.Add(nt);
-                                }
-                            }
-
-                            if (remapped.Count == 0)
-                            {
-                                selList.DeleteArrayElementAtIndex(i);
-                                dirty = true;
-                            }
-                            else
-                            {
-                                if (cntProp != null) cntProp.intValue = newSlotTriCount;
-                                trisProp.arraySize = remapped.Count;
-                                int idx = 0;
-                                foreach (int nt in remapped)
-                                    trisProp.GetArrayElementAtIndex(idx++).intValue = nt;
-                                dirty = true;
-                            }
-                        }
-                    }
-                }
-
-                // Case B: Hair targets sync when source is referenced in hair list
-                SerializedProperty hairList = so.FindProperty("hair");
-                if (hairList != null)
-                {
-                    bool sourceMatchesEditedSlot = false;
-                    bool createdAlreadyPresent = createdRenderer == null;
-                    for (int i = 0; i < hairList.arraySize; i++)
-                    {
-                        SerializedProperty entry = hairList.GetArrayElementAtIndex(i);
-                        SerializedProperty renProp = entry.FindPropertyRelative("renderer");
-                        SerializedProperty slotsProp = entry.FindPropertyRelative("slots");
-                        if (renProp == null || slotsProp == null) continue;
-                        var r = renProp.objectReferenceValue as Renderer;
-                        if (r == createdRenderer) createdAlreadyPresent = true;
-                        if (r == source && editedSlot >= 0 && editedSlot < 32 && (slotsProp.intValue & (1 << editedSlot)) != 0)
-                            sourceMatchesEditedSlot = true;
-                    }
-
-                    if (sourceMatchesEditedSlot && createdRenderer != null && createdRenderer != faceRenderer && !createdAlreadyPresent)
-                    {
-                        int addIdx = hairList.arraySize;
-                        hairList.InsertArrayElementAtIndex(addIdx);
-                        SerializedProperty added = hairList.GetArrayElementAtIndex(addIdx);
-                        added.FindPropertyRelative("renderer").objectReferenceValue = createdRenderer;
-                        added.FindPropertyRelative("slots").intValue = -1;
-                        dirty = true;
-                    }
-
-                    if (sourceMatchesEditedSlot && updatedSourceMesh != null)
-                    {
-                        int smLimit = Mathf.Min(32, updatedSourceMesh.subMeshCount);
-                        for (int i = hairList.arraySize - 1; i >= 0; i--)
-                        {
-                            SerializedProperty entry = hairList.GetArrayElementAtIndex(i);
-                            SerializedProperty renProp = entry.FindPropertyRelative("renderer");
-                            SerializedProperty slotsProp = entry.FindPropertyRelative("slots");
-                            if (renProp == null || slotsProp == null || renProp.objectReferenceValue != source) continue;
-
-                            int mask = slotsProp.intValue;
-                            bool anyValidSlot = false;
-                            for (int sm = 0; sm < smLimit; sm++)
-                            {
-                                if ((mask & (1 << sm)) != 0 &&
-                                    updatedSourceMesh.GetTopology(sm) == MeshTopology.Triangles &&
-                                    updatedSourceMesh.GetIndexCount(sm) >= 3)
-                                {
-                                    anyValidSlot = true;
-                                    break;
-                                }
-                            }
-                            if (!anyValidSlot)
-                            {
-                                hairList.DeleteArrayElementAtIndex(i);
-                                dirty = true;
-                            }
-                        }
-                    }
-                }
-
-                if (dirty)
-                {
-                    so.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(comp);
-                    anyUpdated = true;
-                }
-            }
-
-            if (anyUpdated || comps.Length > 0) NotifySheerHairRefresh();
-        }
-
-        private readonly struct GeoUvVertKey : IComparable<GeoUvVertKey>, IEquatable<GeoUvVertKey>
-        {
-            private readonly int px, py, pz, ux, uy;
-
-            public GeoUvVertKey(Vector3 p, Vector2 uv)
-            {
-                px = Mathf.RoundToInt(p.x * 20000f);
-                py = Mathf.RoundToInt(p.y * 20000f);
-                pz = Mathf.RoundToInt(p.z * 20000f);
-                ux = Mathf.RoundToInt(uv.x * 65536f);
-                uy = Mathf.RoundToInt(uv.y * 65536f);
-            }
-
-            public int CompareTo(GeoUvVertKey o)
-            {
-                int c = px.CompareTo(o.px); if (c != 0) return c;
-                c = py.CompareTo(o.py); if (c != 0) return c;
-                c = pz.CompareTo(o.pz); if (c != 0) return c;
-                c = ux.CompareTo(o.ux); if (c != 0) return c;
-                return uy.CompareTo(o.uy);
-            }
-
-            public bool Equals(GeoUvVertKey o) => px == o.px && py == o.py && pz == o.pz && ux == o.ux && uy == o.uy;
-            public override bool Equals(object obj) => obj is GeoUvVertKey o && Equals(o);
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    int h = px;
-                    h = h * 397 ^ py;
-                    h = h * 397 ^ pz;
-                    h = h * 397 ^ ux;
-                    h = h * 397 ^ uy;
-                    return h;
-                }
-            }
-        }
-
-        private readonly struct TriGeoKey : IEquatable<TriGeoKey>
-        {
-            private readonly GeoUvVertKey a, b, c;
-
-            public TriGeoKey(GeoUvVertKey v0, GeoUvVertKey v1, GeoUvVertKey v2)
-            {
-                if (v0.CompareTo(v1) > 0) { var tmp = v0; v0 = v1; v1 = tmp; }
-                if (v1.CompareTo(v2) > 0) { var tmp = v1; v1 = v2; v2 = tmp; }
-                if (v0.CompareTo(v1) > 0) { var tmp = v0; v0 = v1; v1 = tmp; }
-                a = v0; b = v1; c = v2;
-            }
-
-            public bool Equals(TriGeoKey o) => a.Equals(o.a) && b.Equals(o.b) && c.Equals(o.c);
-            public override bool Equals(object obj) => obj is TriGeoKey o && Equals(o);
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    int h = a.GetHashCode();
-                    h = h * 397 ^ b.GetHashCode();
-                    h = h * 397 ^ c.GetHashCode();
-                    return h;
-                }
-            }
-        }
-
-        private static TriGeoKey MakeTriGeoKey(Vector3[] verts, Vector2[] uvs, int i0, int i1, int i2)
-        {
-            Vector2 u0 = uvs != null && i0 < uvs.Length ? uvs[i0] : Vector2.zero;
-            Vector2 u1 = uvs != null && i1 < uvs.Length ? uvs[i1] : Vector2.zero;
-            Vector2 u2 = uvs != null && i2 < uvs.Length ? uvs[i2] : Vector2.zero;
-            return new TriGeoKey(
-                new GeoUvVertKey(verts[i0], u0),
-                new GeoUvVertKey(verts[i1], u1),
-                new GeoUvVertKey(verts[i2], u2));
-        }
-
-        private static void SyncSheerHairAfterRestore(Renderer source, Mesh previousMesh, Mesh restoredMesh)
-        {
-            Component[] comps = FindSheerHairComponents(source);
-            if (comps.Length == 0) return;
-
-            Vector3[] prevVerts = previousMesh != null ? previousMesh.vertices : null;
-            Vector2[] prevUvs = previousMesh != null ? previousMesh.uv : null;
-            Vector3[] dstVerts = restoredMesh != null ? restoredMesh.vertices : null;
-            Vector2[] dstUvs = restoredMesh != null ? restoredMesh.uv : null;
-
-            foreach (Component comp in comps)
-            {
-                if (comp == null) continue;
-                var so = new SerializedObject(comp);
-                SerializedProperty faceProp = so.FindProperty("face");
-                if (faceProp == null || faceProp.objectReferenceValue != source) continue;
-
-                SerializedProperty selList = so.FindProperty("selection");
-                if (selList == null) continue;
-
-                bool dirty = false;
-                for (int i = selList.arraySize - 1; i >= 0; i--)
-                {
-                    SerializedProperty item = selList.GetArrayElementAtIndex(i);
-                    SerializedProperty subProp = item.FindPropertyRelative("subMesh");
-                    SerializedProperty cntProp = item.FindPropertyRelative("triangleCount");
-                    SerializedProperty trisProp = item.FindPropertyRelative("triangles");
-                    if (subProp == null || trisProp == null) continue;
-
-                    int sm = subProp.intValue;
-                    if (restoredMesh == null || dstVerts == null || sm < 0 || sm >= restoredMesh.subMeshCount ||
-                        restoredMesh.GetTopology(sm) != MeshTopology.Triangles)
-                    {
-                        selList.DeleteArrayElementAtIndex(i);
-                        dirty = true;
-                        continue;
-                    }
-
-                    int[] dstTris = restoredMesh.GetTriangles(sm);
-                    int dstTriCount = dstTris.Length / 3;
-                    var remapped = new SortedSet<int>();
-
-                    if (previousMesh != null && prevVerts != null && sm < previousMesh.subMeshCount &&
-                        previousMesh.GetTopology(sm) == MeshTopology.Triangles)
-                    {
-                        int[] prevTris = previousMesh.GetTriangles(sm);
-                        int prevTriCount = prevTris.Length / 3;
-                        var dstMap = new Dictionary<TriGeoKey, List<int>>(dstTriCount);
-                        for (int dt = 0; dt < dstTriCount; dt++)
-                        {
-                            TriGeoKey key = MakeTriGeoKey(dstVerts, dstUvs, dstTris[dt * 3], dstTris[dt * 3 + 1], dstTris[dt * 3 + 2]);
-                            if (!dstMap.TryGetValue(key, out List<int> list))
-                            {
-                                list = new List<int>(1);
-                                dstMap[key] = list;
-                            }
-                            list.Add(dt);
-                        }
-
-                        for (int k = 0; k < trisProp.arraySize; k++)
-                        {
-                            int oldT = trisProp.GetArrayElementAtIndex(k).intValue;
-                            if ((uint)oldT >= (uint)prevTriCount) continue;
-                            TriGeoKey key = MakeTriGeoKey(prevVerts, prevUvs, prevTris[oldT * 3], prevTris[oldT * 3 + 1], prevTris[oldT * 3 + 2]);
-                            if (dstMap.TryGetValue(key, out List<int> matches))
-                            {
-                                for (int m = 0; m < matches.Count; m++) remapped.Add(matches[m]);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        for (int k = 0; k < trisProp.arraySize; k++)
-                        {
-                            int oldT = trisProp.GetArrayElementAtIndex(k).intValue;
-                            if ((uint)oldT < (uint)dstTriCount) remapped.Add(oldT);
-                        }
-                    }
-
-                    if (remapped.Count == 0)
-                    {
-                        selList.DeleteArrayElementAtIndex(i);
-                        dirty = true;
-                    }
-                    else
-                    {
-                        if (cntProp != null) cntProp.intValue = dstTriCount;
-                        trisProp.arraySize = remapped.Count;
-                        int idx = 0;
-                        foreach (int nt in remapped)
-                            trisProp.GetArrayElementAtIndex(idx++).intValue = nt;
-                        dirty = true;
-                    }
-                }
-
-                if (dirty)
-                {
-                    so.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(comp);
-                }
-            }
-
-            NotifySheerHairRefresh();
         }
     }
 

@@ -84,6 +84,7 @@ namespace liltoon_MCR.Indent
                 .AfterPlugin("macaron.lilmcr-hair")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
                 .Run("lilMCR Contact Indent: apply scoped material slots", ApplyMaterialSlots)
+                .PreviewingWith(new MacaronIndentPreviewFilter())
                 .Then.Run("lilMCR Contact Indent: snapshot target meshes", Snapshot);
 
             InPhase(BuildPhase.Optimizing)
@@ -735,105 +736,122 @@ namespace liltoon_MCR.Indent
     }
 
 
-    // NDMF swaps non-serialized proxy renderers only while drawing the preview cameras.
-    // Original renderer materials remain safe for scene serialization, SDK build and Undo.
+    // Standard NDMF preview filter for scoped Skin Press material overrides and contact sync.
+    // Respects NDMF's global preview toggle and never creates standalone sessions or overrides cameras.
     [InitializeOnLoad]
-    internal static class MacaronIndentScopedPreviewFilter
+    internal sealed class MacaronIndentPreviewFilter : IRenderFilter
     {
+        internal static readonly TogglablePreviewNode Toggle =
+            TogglablePreviewNode.Create(() => "lilMCR Skin Press", "liltoon_MCR.indent/Preview", true);
+
         private static readonly PublishedValue<Renderer[]> Targets =
             new PublishedValue<Renderer[]>(Array.Empty<Renderer>(), "lilMCR Skin Press");
-        private static PreviewSession session;
-        private static PreviewSession standalone;
-        private static IDisposable registration;
-        private static readonly HashSet<Camera> SceneCameras = new HashSet<Camera>();
+        private static readonly PublishedValue<int> StateVersion =
+            new PublishedValue<int>(0, "lilMCR Skin Press State");
 
-        static MacaronIndentScopedPreviewFilter()
+        static MacaronIndentPreviewFilter()
         {
-            MacaronIndentPreview.ScopedPreviewTargetsChanged += SetTargets;
-            EditorApplication.update += Bind;
-            AssemblyReloadEvents.beforeAssemblyReload += Stop;
-            EditorApplication.quitting += Stop;
+            MacaronIndentPreview.ScopedPreviewTargetsChanged -= OnTargetsChanged;
+            MacaronIndentPreview.ScopedPreviewTargetsChanged += OnTargetsChanged;
+            MacaronIndentPreview.ScopedPreviewStateChanged -= OnStateChanged;
+            MacaronIndentPreview.ScopedPreviewStateChanged += OnStateChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= Cleanup;
+            AssemblyReloadEvents.beforeAssemblyReload += Cleanup;
+            EditorApplication.quitting -= Cleanup;
+            EditorApplication.quitting += Cleanup;
+            Targets.Value = MacaronIndentPreview.GetScopedPreviewTargets() ?? Array.Empty<Renderer>();
         }
 
-        private static void SetTargets(Renderer[] targets)
+        private static void OnTargetsChanged(Renderer[] targets)
         {
-            Targets.Value = targets;
-            Bind();
+            Targets.Value = targets ?? Array.Empty<Renderer>();
         }
 
-        private static void Bind()
+        private static void OnStateChanged()
         {
-            if (Targets.Value.Length == 0 || EditorApplication.isPlayingOrWillChangePlaymode)
+            StateVersion.Value = StateVersion.Value + 1;
+        }
+
+        private static void Cleanup()
+        {
+            MacaronIndentPreview.ScopedPreviewTargetsChanged -= OnTargetsChanged;
+            MacaronIndentPreview.ScopedPreviewStateChanged -= OnStateChanged;
+        }
+
+        public IEnumerable<TogglablePreviewNode> GetPreviewControlNodes() { yield return Toggle; }
+        public bool IsEnabled(ComputeContext context) { return context.Observe(Toggle.IsEnabled); }
+        public bool CanEnableRenderers => false;
+
+        public ImmutableList<RenderGroup> GetTargetGroups(ComputeContext context)
+        {
+            var groups = ImmutableList.CreateBuilder<RenderGroup>();
+            foreach (var renderer in context.Observe(Targets, targets => targets, (a, b) => ReferenceEquals(a, b)))
             {
-                if (session != null) Stop();
-                return;
+                if (renderer != null) groups.Add(RenderGroup.For(renderer));
             }
-            var current = PreviewSession.Current;
-            if (current == null)
+            return groups.ToImmutable();
+        }
+
+        public Task<IRenderFilterNode> Instantiate(
+            RenderGroup group,
+            IEnumerable<(Renderer, Renderer)> proxyPairs,
+            ComputeContext context)
+        {
+            context.Observe(StateVersion);
+            var node = new MacaronIndentPreviewNode();
+            node.UpdatePairsAndApply(proxyPairs);
+            return Task.FromResult<IRenderFilterNode>(node);
+        }
+
+        private sealed class MacaronIndentPreviewNode : IRenderFilterNode
+        {
+            private readonly MacaronIndentPreview.ScopedProxySession _session =
+                new MacaronIndentPreview.ScopedProxySession();
+            private readonly List<(Renderer original, Renderer proxy)> _pairs =
+                new List<(Renderer original, Renderer proxy)>();
+
+            public RenderAspects WhatChanged => RenderAspects.Material;
+
+            public void UpdatePairsAndApply(IEnumerable<(Renderer, Renderer)> proxyPairs)
             {
-                if (standalone == null) standalone = new PreviewSession();
-                current = standalone;
-                foreach (SceneView view in SceneView.sceneViews)
+                _pairs.Clear();
+                if (proxyPairs != null)
                 {
-                    if (view == null || view.camera == null || !SceneCameras.Add(view.camera)) continue;
-                    standalone.OverrideCamera(view.camera);
+                    foreach (var pair in proxyPairs) _pairs.Add(pair);
+                }
+                _session.PruneRemovedProxies(_pairs);
+                for (int i = 0; i < _pairs.Count; i++)
+                {
+                    _session.Apply(_pairs[i].original, _pairs[i].proxy);
                 }
             }
-            else if (standalone != null)
+
+            public Task<IRenderFilterNode> Refresh(
+                IEnumerable<(Renderer, Renderer)> proxyPairs,
+                ComputeContext context,
+                RenderAspects updatedAspects)
             {
-                ClearCameraOverrides();
-                if (session == standalone) { registration?.Dispose(); registration = null; session = null; }
-                standalone.Dispose();
-                standalone = null;
-            }
-            if (session == current) return;
-            registration?.Dispose();
-            session = current;
-            registration = session.AddMutator(new SequencePoint { DebugString = "lilMCR Skin Press test hand" }, new Filter());
-        }
-
-        private static void ClearCameraOverrides()
-        {
-            foreach (var camera in SceneCameras)
-                if (!ReferenceEquals(camera, null)) PreviewSession.ClearCameraOverride(camera);
-            SceneCameras.Clear();
-        }
-
-        private static void Stop()
-        {
-            registration?.Dispose();
-            registration = null;
-            session = null;
-            ClearCameraOverrides();
-            standalone?.Dispose();
-            standalone = null;
-        }
-
-        private sealed class Filter : IRenderFilter
-        {
-            public ImmutableList<RenderGroup> GetTargetGroups(ComputeContext context)
-            {
-                var groups = ImmutableList.CreateBuilder<RenderGroup>();
-                foreach (var renderer in context.Observe(Targets, targets => targets, (a, b) => ReferenceEquals(a, b)))
-                    if (renderer != null) groups.Add(RenderGroup.For(renderer));
-                return groups.ToImmutable();
+                if ((updatedAspects & RenderAspects.Material) != 0)
+                {
+                    return Task.FromResult<IRenderFilterNode>(null);
+                }
+                if (context != null) context.Observe(StateVersion);
+                UpdatePairsAndApply(proxyPairs);
+                return Task.FromResult<IRenderFilterNode>(this);
             }
 
-            public Task<IRenderFilterNode> Instantiate(RenderGroup group,
-                IEnumerable<(Renderer, Renderer)> proxyPairs, ComputeContext context)
+            public void OnFrame(Renderer original, Renderer proxy)
             {
-                var node = new Node();
-                foreach (var (original, proxy) in proxyPairs)
-                    node.OnFrame(original, proxy);
-                return Task.FromResult<IRenderFilterNode>(node);
+                _session.Apply(original, proxy);
             }
-        }
 
-        private sealed class Node : IRenderFilterNode
-        {
-            public RenderAspects WhatChanged => RenderAspects.Material;
-            public void OnFrame(Renderer original, Renderer proxy) =>
-                MacaronIndentPreview.ApplyScopedPreviewProxy(original, proxy);
+            public void OnFrameGroup() { }
+
+            public void Dispose()
+            {
+                _session.Dispose();
+                _pairs.Clear();
+            }
         }
     }
 }

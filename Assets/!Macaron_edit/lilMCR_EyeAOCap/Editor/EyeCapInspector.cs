@@ -13,6 +13,8 @@ namespace lilMCR.EyeAOCap
 
         CapAnalysis analysis;
         string analysisKey;
+        Mesh previewBakeMesh;
+        readonly List<Vector3> previewWorld = new List<Vector3>();
 
         [MenuItem("Macaron/Eye AO Guard 白目のAO対策", false, 48)]
         static void AddToSelectedAvatar()
@@ -100,11 +102,30 @@ namespace lilMCR.EyeAOCap
             head = anim.GetBoneTransform(HumanBodyBones.Head);
         }
 
+        internal static bool InvalidateCacheFor(Renderer sourceRenderer)
+        {
+            bool any = false;
+            var inspectors = Resources.FindObjectsOfTypeAll<EyeCapInspector>();
+            for (int i = 0; i < inspectors.Length; i++)
+            {
+                var insp = inspectors[i];
+                if (insp == null) continue;
+                var cap = insp.target as MacaronEyeAOCap;
+                if (sourceRenderer != null && (cap == null || cap.sourceRenderer != sourceRenderer)) continue;
+                insp.analysis = null;
+                insp.analysisKey = null;
+                insp.Repaint();
+                any = true;
+            }
+            return any;
+        }
+
         CapAnalysis GetAnalysis(MacaronEyeAOCap c)
         {
             string key = c.sourceRenderer ? c.sourceRenderer.GetInstanceID() + "|" + (c.sourceRenderer.sharedMesh ? c.sourceRenderer.sharedMesh.GetInstanceID() : 0) : "0";
-            key += "|" + (int)c.rimMode + "|" + c.blinkShapeName + "|" + c.weldEpsilon.ToString("R");
-            foreach (var t in c.manualHoles) key += "," + t;
+            key += "|" + (int)c.rimMode + "|" + c.blinkShapeName + "|" + c.weldEpsilon.ToString("R") + "|" + c.manualVertexCount;
+            if (c.manualHoles != null)
+                foreach (var t in c.manualHoles) key += "," + t;
             if (analysis != null && key == analysisKey) return analysis;
             EyeBones(c, out var l, out var r, out var h);
             try { analysis = EyeCapBuilder.Analyze(c.sourceRenderer, c, l, r, h); }
@@ -256,8 +277,29 @@ namespace lilMCR.EyeAOCap
             SceneView.RepaintAll();
         }
 
-        void OnEnable() { SetPreview(false); }    // a value left on from an earlier session never starts by itself
-        void OnDisable() { SetPreview(false); }
+        void OnEnable()
+        {
+            SetPreview(false);    // a value left on from an earlier session never starts by itself
+            AssemblyReloadEvents.beforeAssemblyReload -= DisposePreviewResources;
+            AssemblyReloadEvents.beforeAssemblyReload += DisposePreviewResources;
+        }
+
+        void OnDisable()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= DisposePreviewResources;
+            DisposePreviewResources();
+            SetPreview(false);
+        }
+
+        void DisposePreviewResources()
+        {
+            if (previewBakeMesh != null)
+            {
+                UnityEngine.Object.DestroyImmediate(previewBakeMesh);
+                previewBakeMesh = null;
+            }
+            previewWorld.Clear();
+        }
 
         static GUIStyle s_previewButton;
 
@@ -299,16 +341,36 @@ namespace lilMCR.EyeAOCap
             }
         }
 
+        IReadOnlyList<Vector3> ResolveDrawWorld(SkinnedMeshRenderer face, CapAnalysis a)
+        {
+            if (face == null || a.mesh == null) return a.world;
+            if (!MacaronCore.TryResolvePreviewGeometry(face, a.mesh, out Renderer targetR, out Mesh targetMesh, allowAppendedVertices: true))
+                return a.world;
+            var targetSmr = targetR as SkinnedMeshRenderer;
+            if (targetSmr == null || targetSmr == face || targetMesh == null || targetMesh.vertexCount < a.mesh.vertexCount)
+                return a.world;
+            if (previewBakeMesh == null)
+                previewBakeMesh = new Mesh { name = "lilMCR_EyeAOGuard_PreviewBake", hideFlags = HideFlags.HideAndDontSave };
+            if (EyeCapBuilder.BakeWorldInto(targetSmr, previewBakeMesh, previewWorld) && previewWorld.Count >= a.mesh.vertexCount)
+                return previewWorld;
+            return a.world;
+        }
+
         void OnSceneGUI()
         {
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
             var c = (MacaronEyeAOCap)target;
             if (c.sourceRenderer == null) return;
             var a = GetAnalysis(c);
             if (a.mesh == null || a.world == null) return;
+            // Sample world-space overlay positions from the active NDMF preview proxy when present,
+            // while keeping analysis/manualHoles indices anchored to c.sourceRenderer.sharedMesh's prefix vertices.
+            IReadOnlyList<Vector3> world = ResolveDrawWorld(c.sourceRenderer, a);
+            if (world == null) return;
             var chosen = new HashSet<int[]>(EyeCapBuilder.ChosenOutlines(a, c));
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
             Handles.color = Color.green;
-            foreach (var o in chosen) DrawLoop(a, o, 4f);
+            foreach (var o in chosen) DrawLoop(world, o, 4f);
             if (EyeCapBuilder.UsesLidPatch(a, c) && a.lidTriangles.Count > 0)
             {
                 // Outline of the eyelid patch (its open edges).
@@ -324,15 +386,22 @@ namespace lilMCR.EyeAOCap
                 {
                     if (pair.Value != 1) continue;
                     int p = (int)(pair.Key >> 32), q = (int)(pair.Key & 0xffffffff);
-                    Handles.DrawAAPolyLine(3f, a.world[p], a.world[q]);
+                    if ((uint)p < (uint)world.Count && (uint)q < (uint)world.Count)
+                        Handles.DrawAAPolyLine(3f, world[p], world[q]);
                 }
             }
         }
 
-        static void DrawLoop(CapAnalysis a, int[] loop, float width)
+        static void DrawLoop(IReadOnlyList<Vector3> world, int[] loop, float width)
         {
+            if (loop == null || loop.Length < 2) return;
             var pts = new Vector3[loop.Length + 1];
-            for (int i = 0; i < loop.Length; i++) pts[i] = a.world[loop[i]];
+            for (int i = 0; i < loop.Length; i++)
+            {
+                int idx = loop[i];
+                if ((uint)idx >= (uint)world.Count) return;
+                pts[i] = world[idx];
+            }
             pts[loop.Length] = pts[0];
             Handles.DrawAAPolyLine(width, pts);
         }

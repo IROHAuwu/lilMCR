@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using liltoon_MCR;
 using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -17,12 +18,19 @@ namespace lilMCR.MenuStudio
     ///   renderer enabled and transform curves non-destructively, saving originals for restore.
     /// - Menu Studio's own drives (Radial, 2D pad, Cycle): sets only driven values directly without sampling the humanoid Animator.
     /// </summary>
+    [InitializeOnLoad]
     internal static class MSPreview
     {
+        const string PreviewId = "lilMCR.MenuStudio";
+        const string OwnerWindowTypeName = "MenuStudioWindow";
+        const string MpbLayerId = "lilMCR.MenuStudio";
+        const int MpbPriority = 10;
+
         struct ValueRestore
         {
             public Transform target;
             public Action<Transform> restoreOn;
+            public bool isMpb;
         }
 
         struct LayerSource
@@ -31,36 +39,228 @@ namespace lilMCR.MenuStudio
             public Transform pathRoot;
         }
 
+        struct SavedDrive
+        {
+            public GameObject target;
+            public MSDriveKind kind;
+            public string property;
+            public Vector4 value;
+        }
+
+        sealed class MpbProps
+        {
+            public Dictionary<string, float> floats;
+            public Dictionary<string, Color> colors;
+            public Dictionary<string, Vector4> vectors;
+
+            public bool IsEmpty
+            {
+                get
+                {
+                    return (floats == null || floats.Count == 0)
+                        && (colors == null || colors.Count == 0)
+                        && (vectors == null || vectors.Count == 0);
+                }
+            }
+
+            public void SetFloat(string name, float value)
+            {
+                if (floats == null) floats = new Dictionary<string, float>();
+                floats[name] = value;
+            }
+
+            public void SetColor(string name, Color value)
+            {
+                if (colors == null) colors = new Dictionary<string, Color>();
+                colors[name] = value;
+            }
+
+            public void SetVector(string name, Vector4 value)
+            {
+                if (vectors == null) vectors = new Dictionary<string, Vector4>();
+                vectors[name] = value;
+            }
+
+            public void ApplyTo(MaterialPropertyBlock block)
+            {
+                if (floats != null)
+                    foreach (var kv in floats) block.SetFloat(kv.Key, kv.Value);
+                if (colors != null)
+                    foreach (var kv in colors) block.SetColor(kv.Key, kv.Value);
+                if (vectors != null)
+                    foreach (var kv in vectors) block.SetVector(kv.Key, kv.Value);
+            }
+        }
+
         static readonly Dictionary<ModularAvatarMenuItem, bool> s_saved = new Dictionary<ModularAvatarMenuItem, bool>();
         static VRCAvatarDescriptor s_fxAvatar;
         static readonly Dictionary<string, float> s_fxParams = new Dictionary<string, float>();
         static readonly Dictionary<string, ValueRestore> s_originals = new Dictionary<string, ValueRestore>();
         static readonly HashSet<string> s_driveTouched = new HashSet<string>();
         static readonly HashSet<string> s_fxTouched = new HashSet<string>();
+        static readonly Dictionary<int, MpbProps> s_driveMpb = new Dictionary<int, MpbProps>();
+        static readonly Dictionary<int, MpbProps> s_fxMpb = new Dictionary<int, MpbProps>();
+        static readonly Dictionary<int, Renderer> s_mpbRenderers = new Dictionary<int, Renderer>();
+        static readonly List<int> s_mpbIdScratch = new List<int>();
+        static readonly List<SavedDrive> s_activeDrives = new List<SavedDrive>();
         static GameObject s_sampleRoot;
         static AnimationClip s_clip;
         static float s_time;
+        static bool s_ownsAnimationMode;
+
+        // Snapshot retained while suspended by MacaronPreviewCoordinator (save or another material tool focused).
+        static bool s_suspended;
+        static readonly Dictionary<ModularAvatarMenuItem, bool> s_suspendedSavedValues = new Dictionary<ModularAvatarMenuItem, bool>();
+        static readonly List<SavedDrive> s_suspendedDrives = new List<SavedDrive>();
+        static GameObject s_suspendedSampleRoot;
+        static AnimationClip s_suspendedClip;
+        static float s_suspendedTime;
 
         /// <summary>Raised after preview ended for any reason (the window turns its preview switch off).</summary>
         public static event Action Ended;
 
         static MSPreview()
         {
+            MacaronPreviewCoordinator.RegisterLivePreview(
+                PreviewId,
+                () => HasOwnState,
+                Suspend,
+                Resume,
+                null,
+                RestoreOnBuild,
+                OwnerWindowTypeName);
             AssemblyReloadEvents.beforeAssemblyReload += EndAll;
             EditorApplication.quitting += EndAll;
-            // the preview values must never be saved with the scene
-            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += (scene, path) => EndAll();
             // Play Mode without a domain reload (Gesture Manager, Av3Emulator) would otherwise keep the preview state.
             EditorApplication.playModeStateChanged += state => { if (state == PlayModeStateChange.ExitingEditMode) EndAll(); };
         }
 
-        /// <summary>
-        /// Upload / build guard. The SDK may build a copy of the avatar made before this runs,
-        /// so original Default flags and FX-previewed properties are written onto the copy too, then preview ends.
-        /// </summary>
-        internal static void RestoreOnBuild(GameObject built)
+        static bool HasOwnState
         {
-            if (built != null && s_saved.Count > 0)
+            get
+            {
+                return s_suspended
+                    || s_saved.Count > 0
+                    || s_originals.Count > 0
+                    || s_fxParams.Count > 0
+                    || s_fxMpb.Count > 0
+                    || s_driveMpb.Count > 0
+                    || s_activeDrives.Count > 0
+                    || s_clip != null
+                    || s_sampleRoot != null;
+            }
+        }
+
+        /// <summary>
+        /// Temporarily restores all scene edits while keeping preview state so Resume() can re-apply them
+        /// after scene/prefab saves or after another material/mesh tool window releases focus.
+        /// </summary>
+        static void Suspend()
+        {
+            if (s_suspended || !HasOwnState) return;
+
+            s_suspendedSavedValues.Clear();
+            foreach (var kv in s_saved)
+            {
+                var item = kv.Key;
+                if (item == null) continue;
+                s_suspendedSavedValues[item] = item.isDefault;
+                item.isDefault = kv.Value;
+                EditorUtility.SetDirty(item);
+            }
+            s_saved.Clear();
+
+            s_suspendedDrives.Clear();
+            s_suspendedDrives.AddRange(s_activeDrives);
+
+            if (s_clip != null && s_sampleRoot != null)
+            {
+                if (s_suspendedClip != null && s_suspendedClip != s_clip) Object.DestroyImmediate(s_suspendedClip);
+                s_suspendedSampleRoot = s_sampleRoot;
+                s_suspendedClip = s_clip;
+                s_suspendedTime = s_time;
+                s_sampleRoot = null;
+                s_clip = null;
+            }
+
+            RestoreFxOnly();
+            RestoreDrivesOnly();
+            if (s_ownsAnimationMode && AnimationMode.InAnimationMode())
+            {
+                AnimationMode.StopAnimationMode();
+                s_ownsAnimationMode = false;
+            }
+            if (s_originals.Count > 0)
+            {
+                foreach (var entry in s_originals.Values)
+                {
+                    if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
+                    try { entry.restoreOn(entry.target); }
+                    catch (Exception) { }
+                }
+                s_originals.Clear();
+            }
+            MacaronPreviewCoordinator.ClearPropertyBlockLayer(MpbLayerId);
+
+            s_suspended = true;
+            SceneView.RepaintAll();
+        }
+
+        /// <summary>Re-applies suspended preview state onto current scene objects (idempotent).</summary>
+        static void Resume()
+        {
+            if (!s_suspended) return;
+            s_suspended = false;
+
+            if (s_suspendedSavedValues.Count > 0)
+            {
+                var toRestore = new List<KeyValuePair<ModularAvatarMenuItem, bool>>(s_suspendedSavedValues);
+                s_suspendedSavedValues.Clear();
+                foreach (var kv in toRestore)
+                {
+                    if (kv.Key == null) continue;
+                    Set(kv.Key, kv.Value);
+                }
+            }
+
+            if (s_fxAvatar != null && s_fxParams.Count > 0)
+            {
+                ApplyFxPreview(s_fxAvatar);
+            }
+
+            if (s_suspendedDrives.Count > 0)
+            {
+                var drives = new List<SavedDrive>(s_suspendedDrives);
+                s_suspendedDrives.Clear();
+                for (int i = 0; i < drives.Count; i++)
+                {
+                    var d = drives[i];
+                    if (d.target != null) ApplyDrive(d.target, d.kind, d.property, d.value);
+                }
+            }
+
+            if (s_suspendedClip != null && s_suspendedSampleRoot != null)
+            {
+                var sr = s_suspendedSampleRoot;
+                var sc = s_suspendedClip;
+                var st = s_suspendedTime;
+                s_suspendedSampleRoot = null;
+                s_suspendedClip = null;
+                Sample(sr, sc, st);
+            }
+
+            SceneView.RepaintAll();
+        }
+
+        /// <summary>
+        /// Idempotently restores original Default flags, FX/drive overrides, and Menu Studio MPB layers onto a build clone.
+        /// Safe when <paramref name="built"/> is null or when preview is inactive/suspended.
+        /// </summary>
+        internal static int RestoreOnBuild(GameObject built)
+        {
+            if (built == null) return 0;
+            int restored = 0;
+            if (s_saved.Count > 0)
             {
                 foreach (var kv in s_saved)
                 {
@@ -75,14 +275,19 @@ namespace lilMCR.MenuStudio
                     var src = item.GetComponents<ModularAvatarMenuItem>();
                     var dst = t.GetComponents<ModularAvatarMenuItem>();
                     int idx = Array.IndexOf(src, item);
-                    if (idx >= 0 && idx < dst.Length) dst[idx].isDefault = kv.Value;
+                    if (idx >= 0 && idx < dst.Length && dst[idx].isDefault != kv.Value)
+                    {
+                        dst[idx].isDefault = kv.Value;
+                        restored++;
+                    }
                 }
             }
-            if (built != null && s_originals.Count > 0)
+            if (s_originals.Count > 0)
             {
+                var restoredTargets = new HashSet<Transform>();
                 foreach (var entry in s_originals.Values)
                 {
-                    if (entry.target == null || entry.restoreOn == null) continue;
+                    if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
                     Transform root = (s_fxAvatar != null && entry.target.IsChildOf(s_fxAvatar.transform))
                         ? s_fxAvatar.transform
                         : FindAvatarRoot(entry.target);
@@ -92,12 +297,96 @@ namespace lilMCR.MenuStudio
                     var t = rel.Length == 0 ? built.transform : built.transform.Find(rel);
                     if (t != null)
                     {
-                        try { entry.restoreOn(t); }
+                        try
+                        {
+                            entry.restoreOn(t);
+                            restoredTargets.Add(t);
+                        }
                         catch (Exception) { }
                     }
                 }
+                restored += restoredTargets.Count;
             }
-            EndAll();
+            MacaronPreviewCoordinator.ClearPropertyBlockLayer(built, MpbLayerId);
+            return restored;
+        }
+
+        static MpbProps GetOrCreateMpbProps(Dictionary<int, MpbProps> dict, int rendererId, Renderer renderer)
+        {
+            MpbProps props;
+            if (!dict.TryGetValue(rendererId, out props))
+            {
+                props = new MpbProps();
+                dict[rendererId] = props;
+            }
+            s_mpbRenderers[rendererId] = renderer;
+            return props;
+        }
+
+        static void ApplyMpbProps(int rendererId, MaterialPropertyBlock block)
+        {
+            MpbProps fx;
+            if (s_fxMpb.TryGetValue(rendererId, out fx)) fx.ApplyTo(block);
+            MpbProps drive;
+            if (s_driveMpb.TryGetValue(rendererId, out drive)) drive.ApplyTo(block);
+        }
+
+        static void SyncMpbLayer(Renderer r)
+        {
+            if (r == null) return;
+            int id = r.GetInstanceID();
+            MpbProps fx;
+            bool hasFx = s_fxMpb.TryGetValue(id, out fx) && !fx.IsEmpty;
+            MpbProps drive;
+            bool hasDrive = s_driveMpb.TryGetValue(id, out drive) && !drive.IsEmpty;
+            if (!hasFx && !hasDrive)
+            {
+                s_mpbRenderers.Remove(id);
+                MacaronPreviewCoordinator.RemovePropertyBlockLayer(r, -1, MpbLayerId);
+                return;
+            }
+            s_mpbRenderers[id] = r;
+            MacaronPreviewCoordinator.SetPropertyBlockLayer(r, -1, MpbLayerId, block => ApplyMpbProps(id, block), MpbPriority);
+        }
+
+        static void ClearMpbDict(Dictionary<int, MpbProps> dict)
+        {
+            if (dict.Count == 0) return;
+            s_mpbIdScratch.Clear();
+            foreach (int id in dict.Keys) s_mpbIdScratch.Add(id);
+            for (int i = 0; i < s_mpbIdScratch.Count; i++)
+            {
+                int id = s_mpbIdScratch[i];
+                dict.Remove(id);
+                Renderer r;
+                if (s_mpbRenderers.TryGetValue(id, out r) && r != null)
+                    SyncMpbLayer(r);
+                else if (!s_fxMpb.ContainsKey(id) && !s_driveMpb.ContainsKey(id))
+                    s_mpbRenderers.Remove(id);
+            }
+            s_mpbIdScratch.Clear();
+        }
+
+        static void RemoveMpbLayerOnTransform(Transform tr, Type rType)
+        {
+            var rr = tr != null ? tr.GetComponent(rType) as Renderer : null;
+            if (rr != null) MacaronPreviewCoordinator.RemovePropertyBlockLayer(rr, -1, MpbLayerId);
+        }
+
+        static void RecordSavedDrive(List<SavedDrive> list, GameObject target, MSDriveKind kind, string property, Vector4 value)
+        {
+            string prop = property ?? "";
+            for (int i = 0; i < list.Count; i++)
+            {
+                var cur = list[i];
+                if (cur.target == target && cur.kind == kind && string.Equals(cur.property ?? "", prop, StringComparison.Ordinal))
+                {
+                    cur.value = value;
+                    list[i] = cur;
+                    return;
+                }
+            }
+            list.Add(new SavedDrive { target = target, kind = kind, property = prop, value = value });
         }
 
         static Transform FindAvatarRoot(Transform t)
@@ -120,7 +409,7 @@ namespace lilMCR.MenuStudio
 
         public static bool Active
         {
-            get { return s_saved.Count > 0 || s_originals.Count > 0 || s_fxParams.Count > 0 || AnimationMode.InAnimationMode(); }
+            get { return HasOwnState || AnimationMode.InAnimationMode(); }
         }
 
         // ---- direct preview of Menu Studio's own drives ----
@@ -136,6 +425,12 @@ namespace lilMCR.MenuStudio
             s_driveTouched.Add(key);
         }
 
+        static void KeepDriveMpb(string key, Transform target, Action<Transform> restoreOn)
+        {
+            if (!s_originals.ContainsKey(key)) s_originals[key] = new ValueRestore { target = target, restoreOn = restoreOn, isMpb = true };
+            s_driveTouched.Add(key);
+        }
+
         /// <summary>Shows the drives at the given values on the avatar (nothing is recorded or saved).</summary>
         public static void ApplyDrives(IList<MSDrive> drives, Func<MSDrive, Vector4> valueOf)
         {
@@ -144,82 +439,92 @@ namespace lilMCR.MenuStudio
             {
                 if (d == null || d.target == null) continue;
                 Vector4 v = valueOf(d);
-                var go = d.target;
-                var t = go.transform;
-                switch (d.kind)
+                if (s_suspended)
                 {
-                    case MSDriveKind.ObjectActive:
+                    RecordSavedDrive(s_suspendedDrives, d.target, d.kind, d.property, v);
+                    continue;
+                }
+                ApplyDrive(d.target, d.kind, d.property, v);
+            }
+            if (!s_suspended) SceneView.RepaintAll();
+        }
+
+        static void ApplyDrive(GameObject go, MSDriveKind kind, string property, Vector4 v)
+        {
+            if (go == null) return;
+            var t = go.transform;
+            switch (kind)
+            {
+                case MSDriveKind.ObjectActive:
+                {
+                    bool was = go.activeSelf;
+                    Keep(go.GetInstanceID() + "|active", t, tr => { if (tr != null) tr.gameObject.SetActive(was); });
+                    go.SetActive(v.x > 0.5f);
+                    RecordSavedDrive(s_activeDrives, go, kind, property, v);
+                    break;
+                }
+                case MSDriveKind.BlendShape:
+                {
+                    var smr = go.GetComponent<SkinnedMeshRenderer>();
+                    if (smr == null || smr.sharedMesh == null) break;
+                    string shapeName = property;
+                    int i = smr.sharedMesh.GetBlendShapeIndex(shapeName);
+                    if (i < 0) break;
+                    float was = smr.GetBlendShapeWeight(i);
+                    Keep(smr.GetInstanceID() + "|bs|" + shapeName, t, tr =>
                     {
-                        bool was = go.activeSelf;
-                        Keep(go.GetInstanceID() + "|active", t, tr => { if (tr != null) tr.gameObject.SetActive(was); });
-                        go.SetActive(v.x > 0.5f);
-                        break;
-                    }
-                    case MSDriveKind.BlendShape:
-                    {
-                        var smr = go.GetComponent<SkinnedMeshRenderer>();
-                        if (smr == null || smr.sharedMesh == null) break;
-                        string shapeName = d.property;
-                        int i = smr.sharedMesh.GetBlendShapeIndex(shapeName);
-                        if (i < 0) break;
-                        float was = smr.GetBlendShapeWeight(i);
-                        Keep(smr.GetInstanceID() + "|bs|" + shapeName, t, tr =>
+                        var s = tr != null ? tr.GetComponent<SkinnedMeshRenderer>() : null;
+                        if (s != null && s.sharedMesh != null)
                         {
-                            var s = tr != null ? tr.GetComponent<SkinnedMeshRenderer>() : null;
-                            if (s != null && s.sharedMesh != null)
-                            {
-                                int ii = s.sharedMesh.GetBlendShapeIndex(shapeName);
-                                if (ii >= 0) s.SetBlendShapeWeight(ii, was);
-                            }
-                        });
-                        smr.SetBlendShapeWeight(i, v.x);
-                        break;
-                    }
-                    case MSDriveKind.MaterialFloat:
-                    case MSDriveKind.MaterialColor:
-                    {
-                        // a property block shows the value without touching the material asset
-                        var r = go.GetComponent<Renderer>();
-                        if (r == null || string.IsNullOrEmpty(d.property)) break;
-                        var was = new MaterialPropertyBlock();
-                        r.GetPropertyBlock(was);
-                        Type rType = r.GetType();
-                        Keep(r.GetInstanceID() + "|mpb", t, tr =>
-                        {
-                            var rr = tr != null ? tr.GetComponent(rType) as Renderer : null;
-                            if (rr != null) rr.SetPropertyBlock(was.isEmpty ? null : was);
-                        });
-                        var mpb = new MaterialPropertyBlock();
-                        r.GetPropertyBlock(mpb);
-                        if (d.kind == MSDriveKind.MaterialFloat) mpb.SetFloat(d.property, v.x);
-                        else mpb.SetColor(d.property, new Color(v.x, v.y, v.z, v.w));
-                        r.SetPropertyBlock(mpb);
-                        break;
-                    }
-                    case MSDriveKind.LocalPosition:
-                    {
-                        Vector3 was = t.localPosition;
-                        Keep(t.GetInstanceID() + "|pos", t, tr => { if (tr != null) tr.localPosition = was; });
-                        t.localPosition = v;
-                        break;
-                    }
-                    case MSDriveKind.LocalRotation:
-                    {
-                        Quaternion was = t.localRotation;
-                        Keep(t.GetInstanceID() + "|rot", t, tr => { if (tr != null) tr.localRotation = was; });
-                        t.localEulerAngles = v;
-                        break;
-                    }
-                    case MSDriveKind.LocalScale:
-                    {
-                        Vector3 was = t.localScale;
-                        Keep(t.GetInstanceID() + "|scale", t, tr => { if (tr != null) tr.localScale = was; });
-                        t.localScale = v;
-                        break;
-                    }
+                            int ii = s.sharedMesh.GetBlendShapeIndex(shapeName);
+                            if (ii >= 0) s.SetBlendShapeWeight(ii, was);
+                        }
+                    });
+                    smr.SetBlendShapeWeight(i, v.x);
+                    RecordSavedDrive(s_activeDrives, go, kind, property, v);
+                    break;
+                }
+                case MSDriveKind.MaterialFloat:
+                case MSDriveKind.MaterialColor:
+                {
+                    // Layered property block shows the value without touching material assets or clobbering other previews.
+                    var r = go.GetComponent<Renderer>();
+                    if (r == null || string.IsNullOrEmpty(property)) break;
+                    int rId = r.GetInstanceID();
+                    Type rType = r.GetType();
+                    KeepDriveMpb(rId + "|drivempb", t, tr => RemoveMpbLayerOnTransform(tr, rType));
+                    MpbProps props = GetOrCreateMpbProps(s_driveMpb, rId, r);
+                    if (kind == MSDriveKind.MaterialFloat) props.SetFloat(property, v.x);
+                    else props.SetColor(property, new Color(v.x, v.y, v.z, v.w));
+                    SyncMpbLayer(r);
+                    RecordSavedDrive(s_activeDrives, go, kind, property, v);
+                    break;
+                }
+                case MSDriveKind.LocalPosition:
+                {
+                    Vector3 was = t.localPosition;
+                    Keep(t.GetInstanceID() + "|pos", t, tr => { if (tr != null) tr.localPosition = was; });
+                    t.localPosition = v;
+                    RecordSavedDrive(s_activeDrives, go, kind, property, v);
+                    break;
+                }
+                case MSDriveKind.LocalRotation:
+                {
+                    Quaternion was = t.localRotation;
+                    Keep(t.GetInstanceID() + "|rot", t, tr => { if (tr != null) tr.localRotation = was; });
+                    t.localEulerAngles = v;
+                    RecordSavedDrive(s_activeDrives, go, kind, property, v);
+                    break;
+                }
+                case MSDriveKind.LocalScale:
+                {
+                    Vector3 was = t.localScale;
+                    Keep(t.GetInstanceID() + "|scale", t, tr => { if (tr != null) tr.localScale = was; });
+                    t.localScale = v;
+                    RecordSavedDrive(s_activeDrives, go, kind, property, v);
+                    break;
                 }
             }
-            SceneView.RepaintAll();
         }
 
         // ---- slot & FX Animator preview ----
@@ -267,12 +572,12 @@ namespace lilMCR.MenuStudio
             if (avatar == null || string.IsNullOrEmpty(parameter)) return;
             if (s_fxAvatar != null && s_fxAvatar != avatar)
             {
-                RestoreFxOnly();
+                if (!s_suspended) RestoreFxOnly();
                 s_fxParams.Clear();
             }
             s_fxAvatar = avatar;
             s_fxParams[parameter] = value;
-            ApplyFxPreview(avatar);
+            if (!s_suspended) ApplyFxPreview(avatar);
         }
 
         static float GetDefaultParam(VRCAvatarDescriptor avatar, AnimatorController ctrl, string parameter)
@@ -311,21 +616,51 @@ namespace lilMCR.MenuStudio
             s_fxTouched.Add(key);
         }
 
+        static void KeepFxMpb(string key, Transform target, Action<Transform> restoreOn)
+        {
+            if (!s_originals.ContainsKey(key)) s_originals[key] = new ValueRestore { target = target, restoreOn = restoreOn, isMpb = true };
+            s_fxTouched.Add(key);
+        }
+
         static void RestoreFxOnly()
         {
-            if (s_fxTouched.Count == 0) return;
-            foreach (var key in s_fxTouched)
+            if (s_fxTouched.Count > 0)
             {
-                ValueRestore entry;
-                if (!s_originals.TryGetValue(key, out entry)) continue;
-                if (entry.target != null && entry.restoreOn != null)
+                foreach (var key in s_fxTouched)
                 {
-                    try { entry.restoreOn(entry.target); }
-                    catch (Exception) { }
+                    ValueRestore entry;
+                    if (!s_originals.TryGetValue(key, out entry)) continue;
+                    if (!entry.isMpb && entry.target != null && entry.restoreOn != null)
+                    {
+                        try { entry.restoreOn(entry.target); }
+                        catch (Exception) { }
+                    }
+                    if (!s_driveTouched.Contains(key)) s_originals.Remove(key);
                 }
-                if (!s_driveTouched.Contains(key)) s_originals.Remove(key);
+                s_fxTouched.Clear();
             }
-            s_fxTouched.Clear();
+            ClearMpbDict(s_fxMpb);
+        }
+
+        static void RestoreDrivesOnly()
+        {
+            if (s_driveTouched.Count > 0)
+            {
+                foreach (var key in s_driveTouched)
+                {
+                    ValueRestore entry;
+                    if (!s_originals.TryGetValue(key, out entry)) continue;
+                    if (!entry.isMpb && entry.target != null && entry.restoreOn != null)
+                    {
+                        try { entry.restoreOn(entry.target); }
+                        catch (Exception) { }
+                    }
+                    if (!s_fxTouched.Contains(key)) s_originals.Remove(key);
+                }
+                s_driveTouched.Clear();
+            }
+            s_activeDrives.Clear();
+            ClearMpbDict(s_driveMpb);
         }
 
         static void ApplyFxPreview(VRCAvatarDescriptor avatar)
@@ -925,19 +1260,13 @@ namespace lilMCR.MenuStudio
                 }
                 if (targetRenderer != null && (matColors.Count > 0 || matFloats.Count > 0))
                 {
-                    var was = new MaterialPropertyBlock();
-                    targetRenderer.GetPropertyBlock(was);
+                    int rId = targetRenderer.GetInstanceID();
                     Type rType = targetRenderer.GetType();
-                    KeepFx(targetRenderer.GetInstanceID() + "|mpb", t, tr =>
-                    {
-                        var rr = tr.GetComponent(rType) as Renderer;
-                        if (rr != null) rr.SetPropertyBlock(was.isEmpty ? null : was);
-                    });
-                    var mpb = new MaterialPropertyBlock();
-                    targetRenderer.GetPropertyBlock(mpb);
-                    foreach (var mc in matColors) mpb.SetVector(mc.Key, mc.Value);
-                    foreach (var mf in matFloats) mpb.SetFloat(mf.Key, mf.Value);
-                    targetRenderer.SetPropertyBlock(mpb);
+                    KeepFxMpb(rId + "|fxmpb", t, tr => RemoveMpbLayerOnTransform(tr, rType));
+                    MpbProps props = GetOrCreateMpbProps(s_fxMpb, rId, targetRenderer);
+                    foreach (var mc in matColors) props.SetVector(mc.Key, mc.Value);
+                    foreach (var mf in matFloats) props.SetFloat(mf.Key, mf.Value);
+                    SyncMpbLayer(targetRenderer);
                 }
             }
         }
@@ -966,6 +1295,11 @@ namespace lilMCR.MenuStudio
 
         static void Set(ModularAvatarMenuItem item, bool value)
         {
+            if (s_suspended)
+            {
+                s_suspendedSavedValues[item] = value;
+                return;
+            }
             if (item.isDefault == value) return;
             if (!s_saved.ContainsKey(item)) s_saved[item] = item.isDefault;
             item.isDefault = value;
@@ -977,11 +1311,23 @@ namespace lilMCR.MenuStudio
         public static void Sample(GameObject avatarRoot, AnimationClip clip, float time)
         {
             if (avatarRoot == null || clip == null) return;
+            if (s_suspended)
+            {
+                if (s_suspendedClip != null && s_suspendedClip != clip) UnityEngine.Object.DestroyImmediate(s_suspendedClip);
+                s_suspendedSampleRoot = avatarRoot;
+                s_suspendedClip = clip;
+                s_suspendedTime = time;
+                return;
+            }
             if (s_clip != null && s_clip != clip) UnityEngine.Object.DestroyImmediate(s_clip);
             s_sampleRoot = avatarRoot;
             s_clip = clip;
             s_time = time;
-            if (!AnimationMode.InAnimationMode()) AnimationMode.StartAnimationMode();
+            if (!AnimationMode.InAnimationMode())
+            {
+                AnimationMode.StartAnimationMode();
+                s_ownsAnimationMode = true;
+            }
             AnimationMode.BeginSampling();
             AnimationMode.SampleAnimationClip(s_sampleRoot, s_clip, s_time * MSAnim.ClipLength);
             AnimationMode.EndSampling();
@@ -990,22 +1336,16 @@ namespace lilMCR.MenuStudio
 
         public static void StopSampling()
         {
-            if (s_driveTouched.Count > 0)
+            s_suspendedDrives.Clear();
+            if (s_suspendedClip != null) UnityEngine.Object.DestroyImmediate(s_suspendedClip);
+            s_suspendedClip = null;
+            s_suspendedSampleRoot = null;
+            RestoreDrivesOnly();
+            if (s_ownsAnimationMode && AnimationMode.InAnimationMode())
             {
-                foreach (var key in s_driveTouched)
-                {
-                    ValueRestore entry;
-                    if (!s_originals.TryGetValue(key, out entry)) continue;
-                    if (entry.target != null && entry.restoreOn != null)
-                    {
-                        try { entry.restoreOn(entry.target); }
-                        catch (Exception) { }
-                    }
-                    if (!s_fxTouched.Contains(key)) s_originals.Remove(key);
-                }
-                s_driveTouched.Clear();
+                AnimationMode.StopAnimationMode();
+                s_ownsAnimationMode = false;
             }
-            if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
             if (s_clip != null) UnityEngine.Object.DestroyImmediate(s_clip);
             s_clip = null;
             s_sampleRoot = null;
@@ -1015,6 +1355,13 @@ namespace lilMCR.MenuStudio
         /// <summary>Puts every flipped Default flag and FX preview state back and stops sampling.</summary>
         public static void EndAll()
         {
+            s_suspended = false;
+            s_suspendedSavedValues.Clear();
+            s_suspendedDrives.Clear();
+            if (s_suspendedClip != null) UnityEngine.Object.DestroyImmediate(s_suspendedClip);
+            s_suspendedClip = null;
+            s_suspendedSampleRoot = null;
+
             RestoreFxOnly();
             s_fxParams.Clear();
             s_fxAvatar = null;
@@ -1030,12 +1377,16 @@ namespace lilMCR.MenuStudio
             {
                 foreach (var entry in s_originals.Values)
                 {
-                    if (entry.target == null || entry.restoreOn == null) continue;
+                    if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
                     try { entry.restoreOn(entry.target); }
                     catch (Exception) { }
                 }
                 s_originals.Clear();
             }
+            s_fxMpb.Clear();
+            s_driveMpb.Clear();
+            s_mpbRenderers.Clear();
+            MacaronPreviewCoordinator.ClearPropertyBlockLayer(MpbLayerId);
             if (Ended != null) Ended();
         }
     }
@@ -1047,7 +1398,11 @@ namespace lilMCR.MenuStudio
 
         public bool OnPreprocessAvatar(GameObject avatarGameObject)
         {
-            try { MSPreview.RestoreOnBuild(avatarGameObject); }
+            try
+            {
+                MSPreview.RestoreOnBuild(avatarGameObject);
+                MSPreview.EndAll();
+            }
             catch (Exception e) { Debug.LogWarning("[lilMCR Menu Studio] Preview build guard: " + e.Message); }
             return true;
         }

@@ -95,9 +95,10 @@ namespace liltoon_MCR.ColorChanger
 
         void OnExternalChange()
         {
+            if(reanalyzePending) return;
             EditorApplication.delayCall += () =>
             {
-                if(target == null || working == null) return;
+                if(this == null || target == null || working == null || reanalyzePending) return;
                 if(session != null) { session.Dispose(); session = null; }
                 analyzed = false;
                 Analyze();
@@ -155,12 +156,68 @@ namespace liltoon_MCR.ColorChanger
         }
 
         string lastRules;
+        string lastMeshKey;
+        bool reanalyzePending;
+
+        internal GameObject Target { get { return target; } }
+        internal MacaronColorChanger WorkingComponent { get { return working; } }
+        internal bool IsDraftWindow { get { return IsDraft; } }
+
+        internal void RefreshAfterMeshEdit()
+        {
+            flashSlot = null;
+            flashPart = -1;
+            if(flashSlots.Count > 0) flashSlots.Clear();
+            if(pickGroup != null && (working == null || working.partGroups == null || !working.partGroups.Contains(pickGroup)))
+                SetPartPick(null);
+            if(openGroup != null && (working == null || working.partGroups == null || !working.partGroups.Contains(openGroup)))
+                openGroup = null;
+            ScheduleReanalyze();
+        }
+
+        void ScheduleReanalyze()
+        {
+            if(reanalyzePending) return;
+            reanalyzePending = true;
+            EditorApplication.delayCall += () =>
+            {
+                reanalyzePending = false;
+                if(this == null || target == null || working == null) return;
+                CCMesh.FlushCache();
+                if(analyzed)
+                {
+                    if(session != null) { session.Dispose(); session = null; }
+                    analyzed = false;
+                    Analyze();
+                }
+                else
+                {
+                    CCPreview.Stop();
+                    if(session != null) { session.Dispose(); session = null; }
+                }
+                regen = true;
+                Repaint();
+                SceneView.RepaintAll();
+            };
+        }
 
         void OnUndo()
         {
             string rules = RulesKey();
-            if(analyzed && lastRules != null && rules != lastRules) EditorApplication.delayCall += () => { Analyze(); Repaint(); };
+            string meshes = MeshKey();
+            bool rulesChanged = analyzed && lastRules != null && rules != lastRules;
+            bool meshesChanged = analyzed && lastMeshKey != null && meshes != lastMeshKey;
             lastRules = rules;
+            lastMeshKey = meshes;
+            if(meshesChanged)
+            {
+                CCMesh.FlushCache();
+                RefreshAfterMeshEdit();
+            }
+            else if(rulesChanged)
+            {
+                ScheduleReanalyze();
+            }
             regen = true;
             Repaint();
         }
@@ -169,6 +226,20 @@ namespace liltoon_MCR.ColorChanger
         {
             if(working == null || working.materialRules == null) return "";
             return string.Join(";", working.materialRules.Where(r => r != null).Select(r => r.key + "=" + (int)r.category).ToArray());
+        }
+
+        string MeshKey()
+        {
+            if(target == null) return "";
+            var sb = new System.Text.StringBuilder();
+            foreach(Renderer r in target.GetComponentsInChildren<Renderer>(true))
+            {
+                if(!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue;
+                if(r.CompareTag("EditorOnly")) continue;
+                Mesh m = CCMesh.SharedMesh(r);
+                sb.Append(r.GetInstanceID()).Append(':').Append(m != null ? m.GetInstanceID() : 0).Append(';');
+            }
+            return sb.ToString();
         }
 
         static bool PreviewOn
@@ -227,6 +298,7 @@ namespace liltoon_MCR.ColorChanger
             CCPreview.Stop();
             if(session != null) { session.Dispose(); session = null; }
             analyzed = false;
+            lastMeshKey = null;
             error = null;
             avatarPalettes = null; avatarNote = null;
             draftInitialized = false;
@@ -272,6 +344,7 @@ namespace liltoon_MCR.ColorChanger
                 session.Analyze(target, working);
                 analyzed = true;
                 lastRules = RulesKey();
+                lastMeshKey = MeshKey();
                 error = null;
                 if(!session.HasOutfit && (session.FoundHair || session.HasEyes)) tab = 1;
                 if(IsDraft && !draftInitialized)
@@ -780,7 +853,9 @@ namespace liltoon_MCR.ColorChanger
             CCSlot hit = null; int tri = -1; float best = float.MaxValue;
             foreach(var s in session.slots)
             {
-                if(s.boneEye || s.renderer == null || !s.renderer.gameObject.activeInHierarchy || !s.renderer.enabled) continue;
+                if(s.boneEye || s.renderer == null) continue;
+                Renderer hitTarget = MacaronCore.ResolvePreviewRenderer(s.renderer);
+                if(hitTarget == null || !hitTarget.enabled || !hitTarget.gameObject.activeInHierarchy) continue;
                 float d;
                 int t = CCMesh.Raycast(s, ray, out d);
                 if(t >= 0 && d < best) { best = d; hit = s; tri = t; }

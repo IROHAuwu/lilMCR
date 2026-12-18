@@ -25,7 +25,7 @@ namespace Chromaloom
         class Group {
             public Material original,source;
             public readonly List<int> slots=new List<int>();
-            public readonly Dictionary<int,MaterialPropertyBlock> saved=new Dictionary<int,MaterialPropertyBlock>();
+            public readonly HashSet<int> activeSlots=new HashSet<int>();
             public Channel[] channels;
             public int tab;
             public bool dirty,psdPreview;
@@ -50,10 +50,14 @@ namespace Chromaloom
         static readonly Color accent=new Color32(139,124,246,255);
         static readonly Color[] palette={new Color(.27f,.77f,.72f),new Color(.45f,.66f,1),new Color(.91f,.57f,.81f)};
         void OnEnable(){
+            RegisterPreviewCoordinator();
+            s_instances.Add(this);
             titleContent=new GUIContent("PhotoCraft");
             minSize=new Vector2(268,595);
             if(mesh)Scan();
             EditorApplication.playModeStateChanged+=Play;
+            AssemblyReloadEvents.beforeAssemblyReload-=OnBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload+=OnBeforeAssemblyReload;
             liltoon_MCR.MacaronUndoHelper.Subscribe(Sync);
         }
         void Play(PlayModeStateChange state){
@@ -81,9 +85,30 @@ namespace Chromaloom
                 Repaint();
             }
         }
-        void OnDisable(){EndLayerTransform(true);if(transformMaterial)DestroyImmediate(transformMaterial);FinishNativeBrushColor();DisposeLiquify();DisposeSelection();if(brushPreviewMask)DestroyImmediate(brushPreviewMask);ResumeHair();EditorApplication.playModeStateChanged-=Play;liltoon_MCR.MacaronUndoHelper.Unsubscribe(Sync);ClearClipboard();Clear();if(fx)DestroyImmediate(fx);if(layerBoundsMaterial)DestroyImmediate(layerBoundsMaterial);}
+        void OnBeforeAssemblyReload(){CleanupResources();}
+        void CleanupResources(){
+            suspendedByCoordinator=false;
+            EndLayerTransform(true);
+            if(transformMaterial){DestroyImmediate(transformMaterial);transformMaterial=null;}
+            FinishNativeBrushColor();
+            DisposeLiquify();
+            DisposeSelection();
+            if(brushPreviewMask){DestroyImmediate(brushPreviewMask);brushPreviewMask=null;}
+            ResumeHair();
+            ClearClipboard();
+            Clear();
+            if(fx){DestroyImmediate(fx);fx=null;}
+            if(layerBoundsMaterial){DestroyImmediate(layerBoundsMaterial);layerBoundsMaterial=null;}
+        }
+        void OnDisable(){
+            s_instances.Remove(this);
+            EditorApplication.playModeStateChanged-=Play;
+            AssemblyReloadEvents.beforeAssemblyReload-=OnBeforeAssemblyReload;
+            liltoon_MCR.MacaronUndoHelper.Unsubscribe(Sync);
+            CleanupResources();
+        }
         void Sync(){if(mesh && groups.Any(g=>g.slots.Any(i=>!Matches(g,i))))Scan();Repaint();}
-        bool Matches(Group g,int i)=>mesh&&i<mesh.sharedMaterials.Length&&mesh.sharedMaterials[i]==g.original;
+        bool Matches(Group g,int i)=>mesh&&i<mesh.sharedMaterials.Length&&liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(mesh.sharedMaterials[i])==g.original;
         void Bind(GameObject go){
             Clear();model=go;mesh=null;
             if(go){mesh=Meshes().FirstOrDefault();Scan();}
@@ -92,7 +117,7 @@ namespace Chromaloom
         void Scan(){
             Clear();
             if(!mesh||EditorUtility.IsPersistent(mesh)||!mesh.gameObject.scene.IsValid())return;
-            var mats=mesh.sharedMaterials;
+            var mats=liltoon_MCR.MacaronPreviewCoordinator.UnwrapRendererMaterials(mesh);
             for(int i=0;i<mats.Length;i++){
                 var m=mats[i];
                 if(!m||!m.shader||!m.HasProperty("_MainTex")||!m.HasProperty("_MainTexHSVG"))continue;
@@ -102,10 +127,14 @@ namespace Chromaloom
             }
         }
         void Restore(Group g){
-            foreach(var kv in g.saved)if(mesh&&kv.Key<mesh.sharedMaterials.Length)mesh.SetPropertyBlock(kv.Value.isEmpty?null:kv.Value,kv.Key);
-            g.saved.Clear();SyncDirectPreview();SceneView.RepaintAll();
+            if(mesh){
+                foreach(int i in g.activeSlots)
+                    liltoon_MCR.MacaronPreviewCoordinator.RemovePropertyBlockLayer(mesh,i,MpbLayerId);
+            }
+            g.activeSlots.Clear();SyncDirectPreview();SceneView.RepaintAll();
         }
         void Clear(){
+            suspendedByCoordinator=false;
             EndLayerTransform(true);ReleaseLiquify();ResetSelectionShape();moveDrag=null;queuedLayerDrag=null;ResetView();ReleaseCanvas();
             foreach(var g in groups){Restore(g);foreach(var c in g.channels)c.Clear();}
             groups.Clear();current=0;focus=null;compare=false;ClearUndo();
@@ -127,18 +156,21 @@ namespace Chromaloom
             }
         }
         void Preview(Group g){
-            if(compare){Restore(g);return;}
+            if(compare||suspendedByCoordinator){Restore(g);return;}
             foreach(int i in g.slots){
                 if(!Matches(g,i))throw new Exception(L("材質已變更，請重新讀取。","マテリアルが変更されました。再読み込みしてください。"));
-                if(!g.saved.ContainsKey(i)){var prior=new MaterialPropertyBlock();mesh.GetPropertyBlock(prior,i);g.saved.Add(i,prior);}
-                var mp=new MaterialPropertyBlock();
-                mesh.GetPropertyBlock(mp,i);if(mp.isEmpty)mesh.GetPropertyBlock(mp);
-                foreach(var c in g.channels)c.Set(g.source,mp);
-                if(g.original!=g.source)foreach(string n in new[]{"_MainGradationStrength"})
-                    if(g.source.HasProperty(n))mp.SetFloat(n,g.source.GetFloat(n));
-                mesh.SetPropertyBlock(mp,i);
+                var sourceMat=g.source;
+                var groupRef=g;
+                bool copyGradation=g.original!=g.source&&sourceMat&&sourceMat.HasProperty("_MainGradationStrength");
+                float gradation=copyGradation?sourceMat.GetFloat("_MainGradationStrength"):0f;
+                liltoon_MCR.MacaronPreviewCoordinator.SetPropertyBlockLayer(mesh,i,MpbLayerId,mp=>{
+                    if(!sourceMat||groupRef.channels==null)return;
+                    foreach(var c in groupRef.channels)c.Set(sourceMat,mp);
+                    if(copyGradation)mp.SetFloat("_MainGradationStrength",gradation);
+                },MpbLayerPriority);
+                g.activeSlots.Add(i);
             }
-            if(previewExclusion==null)SyncDirectPreview();
+            if(!hasDirectPreviewExclusion)SyncDirectPreview();
             SceneView.RepaintAll();EditorApplication.QueuePlayerLoopUpdate();
         }
         // Lazily prepare visible PSD channels for this material only. Unity can import a flattened

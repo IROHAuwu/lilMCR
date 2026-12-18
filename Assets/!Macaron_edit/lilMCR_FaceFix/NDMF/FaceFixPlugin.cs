@@ -236,7 +236,7 @@ namespace lilMCR.FaceFix
         internal static readonly TogglablePreviewNode Toggle =
             TogglablePreviewNode.Create(() => "lilMCR Face Fix", "macaron.lilmcr-face-fix/Preview", true);
 
-        static readonly PublishedValue<int> ToggleVersion = new PublishedValue<int>(0, "lilMCR Face Fix preview toggle");
+        internal static readonly PublishedValue<int> ToggleVersion = new PublishedValue<int>(0, "lilMCR Face Fix preview toggle");
 
         static FaceFixPreviewFilter()
         {
@@ -270,10 +270,16 @@ namespace lilMCR.FaceFix
         public Task<IRenderFilterNode> Instantiate(RenderGroup group, IEnumerable<(Renderer, Renderer)> proxyPairs, ComputeContext context)
         {
             var c = group.GetData<MacaronFaceFix>();
+            string snapshot = Snapshot(c);
+            int revision = FaceFixPreviewState.Revision;
             context.Observe(c, Snapshot, (a, b) => a == b);
             context.Observe(ToggleVersion, _ => FaceFixPreviewState.Revision);
             int compId = c.GetInstanceID();
 
+            SkinnedMeshRenderer trackedOrigSmr = null;
+            Mesh origBaseMesh = null;
+            int observedShapeCount = 0;
+            int weightHash = 0;
             Mesh builtMesh = null;
             List<int> weightsToZero = null;
 
@@ -284,7 +290,12 @@ namespace lilMCR.FaceFix
                 if (origSmr == null || proxySmr == null || proxySmr.sharedMesh == null) continue;
 
                 int sc = proxySmr.sharedMesh.blendShapeCount;
+                weightHash = WeightHash(origSmr, sc);
                 context.Observe(origSmr, r => WeightHash(r, sc), (a, b) => a == b);
+
+                trackedOrigSmr = origSmr;
+                origBaseMesh = origSmr.sharedMesh;
+                observedShapeCount = sc;
 
                 GameObject root = FaceFixInspector.FindAvatarRoot(c.gameObject);
                 FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(root, c, origSmr, proxySmr.sharedMesh);
@@ -301,10 +312,12 @@ namespace lilMCR.FaceFix
                 break;
             }
 
-            return Task.FromResult<IRenderFilterNode>(new FaceFixPreviewNode(compId, builtMesh, weightsToZero));
+            return Task.FromResult<IRenderFilterNode>(new FaceFixPreviewNode(
+                compId, c, trackedOrigSmr, origBaseMesh, observedShapeCount,
+                snapshot, revision, weightHash, builtMesh, weightsToZero));
         }
 
-        static int WeightHash(SkinnedMeshRenderer smr, int shapeCount)
+        internal static int WeightHash(SkinnedMeshRenderer smr, int shapeCount)
         {
             unchecked
             {
@@ -315,7 +328,7 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static string Snapshot(MacaronFaceFix c)
+        internal static string Snapshot(MacaronFaceFix c)
         {
             var sb = new System.Text.StringBuilder();
             sb.Append(c.faceRenderer ? c.faceRenderer.GetInstanceID() : 0)
@@ -339,14 +352,38 @@ namespace lilMCR.FaceFix
     internal sealed class FaceFixPreviewNode : IRenderFilterNode
     {
         readonly int compId;
-        readonly Mesh mesh;
+        readonly MacaronFaceFix comp;
+        readonly SkinnedMeshRenderer origSmr;
+        readonly Mesh origBaseMesh;
+        readonly int observedShapeCount;
+        readonly string snapshot;
+        readonly int revision;
+        readonly int weightHash;
+        Mesh mesh;
         readonly List<int> weightsToZero;
         string cachedShapeName = "";
         int cachedShapeIndex = -1;
 
-        public FaceFixPreviewNode(int compId, Mesh mesh, List<int> weightsToZero)
+        public FaceFixPreviewNode(
+            int compId,
+            MacaronFaceFix comp,
+            SkinnedMeshRenderer origSmr,
+            Mesh origBaseMesh,
+            int observedShapeCount,
+            string snapshot,
+            int revision,
+            int weightHash,
+            Mesh mesh,
+            List<int> weightsToZero)
         {
             this.compId = compId;
+            this.comp = comp;
+            this.origSmr = origSmr;
+            this.origBaseMesh = origBaseMesh;
+            this.observedShapeCount = observedShapeCount;
+            this.snapshot = snapshot;
+            this.revision = revision;
+            this.weightHash = weightHash;
             this.mesh = mesh;
             this.weightsToZero = weightsToZero;
         }
@@ -355,7 +392,42 @@ namespace lilMCR.FaceFix
 
         public Task<IRenderFilterNode> Refresh(IEnumerable<(Renderer, Renderer)> proxyPairs, ComputeContext context, RenderAspects updatedAspects)
         {
-            return Task.FromResult<IRenderFilterNode>(null);
+            if ((updatedAspects & (RenderAspects.Mesh | RenderAspects.Shapes)) != 0)
+                return Task.FromResult<IRenderFilterNode>(null);
+
+            if (comp == null || origSmr == null || origSmr.sharedMesh == null || origSmr.sharedMesh != origBaseMesh)
+                return Task.FromResult<IRenderFilterNode>(null);
+
+            // OnFrame receives the latest proxy directly, so verify the matching pair still exists.
+            bool foundPair = false;
+            if (proxyPairs != null)
+            {
+                foreach (var (original, proxy) in proxyPairs)
+                {
+                    if (original == origSmr && proxy is SkinnedMeshRenderer)
+                    {
+                        foundPair = true;
+                        break;
+                    }
+                }
+            }
+            if (!foundPair)
+                return Task.FromResult<IRenderFilterNode>(null);
+
+            // Guard against Refresh triggered by our own ComputeContext invalidations (updatedAspects == 0).
+            if (!string.Equals(FaceFixPreviewFilter.Snapshot(comp), snapshot, StringComparison.Ordinal)
+                || FaceFixPreviewState.Revision != revision
+                || FaceFixPreviewFilter.WeightHash(origSmr, observedShapeCount) != weightHash)
+                return Task.FromResult<IRenderFilterNode>(null);
+
+            if (context != null)
+            {
+                context.Observe(comp, FaceFixPreviewFilter.Snapshot, (a, b) => a == b);
+                context.Observe(FaceFixPreviewFilter.ToggleVersion, _ => FaceFixPreviewState.Revision);
+                context.Observe(origSmr, r => FaceFixPreviewFilter.WeightHash(r, observedShapeCount), (a, b) => a == b);
+            }
+
+            return Task.FromResult<IRenderFilterNode>(this);
         }
 
         public void OnFrame(Renderer original, Renderer proxy)
@@ -397,7 +469,11 @@ namespace lilMCR.FaceFix
 
         public void Dispose()
         {
-            if (mesh != null) Object.DestroyImmediate(mesh);
+            if (mesh != null)
+            {
+                Object.DestroyImmediate(mesh);
+                mesh = null;
+            }
         }
     }
 }

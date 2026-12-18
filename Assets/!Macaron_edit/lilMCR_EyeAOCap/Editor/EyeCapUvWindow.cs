@@ -15,6 +15,7 @@ namespace lilMCR.EyeAOCap
     {
         [SerializeField] MacaronEyeAOCap comp;
         [SerializeField] int sub = -1;
+        Mesh loadedMesh;
         Vector2[] uv;
         int[] tris;
         Vector4 st = new Vector4(1, 1, 0, 0);
@@ -42,22 +43,67 @@ namespace lilMCR.EyeAOCap
         {
             titleContent = new GUIContent(EyeCapText.T("眼洞的 UV 選取"));    // also after a script reload
             MacaronUndoHelper.Subscribe(OnUndo);
+            AssemblyReloadEvents.beforeAssemblyReload -= DisposeLineMat;
+            AssemblyReloadEvents.beforeAssemblyReload += DisposeLineMat;
         }
-        void OnDisable() { MacaronUndoHelper.Unsubscribe(OnUndo); }
-        void OnUndo() { Repaint(); SceneView.RepaintAll(); }
+        void OnDisable()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= DisposeLineMat;
+            MacaronUndoHelper.Unsubscribe(OnUndo);
+            DisposeLineMat();
+        }
+        static void DisposeLineMat()
+        {
+            if (lineMat != null)
+            {
+                UnityEngine.Object.DestroyImmediate(lineMat);
+                lineMat = null;
+            }
+        }
+        void OnUndo()
+        {
+            if (loadedMesh != FaceMesh)
+            {
+                loadedMesh = null;
+                tris = null;
+                uv = null;
+                tex = null;
+                holes.Clear();
+                fills.Clear();
+                hover.Clear();
+            }
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        internal bool InvalidateCacheFor(Renderer sourceRenderer)
+        {
+            if (sourceRenderer != null && (comp == null || comp.sourceRenderer != sourceRenderer))
+                return false;
+            loadedMesh = null;
+            tris = null;
+            uv = null;
+            tex = null;
+            holes.Clear();
+            fills.Clear();
+            hover.Clear();
+            Repaint();
+            return true;
+        }
 
         Mesh FaceMesh => comp != null && comp.sourceRenderer != null ? comp.sourceRenderer.sharedMesh : null;
 
         void Load()
         {
-            holes.Clear(); fills.Clear(); tex = null; tris = null;
+            holes.Clear(); fills.Clear(); hover.Clear(); tex = null; tris = null; uv = null; loadedMesh = null;
             var mesh = FaceMesh;
-            if (mesh == null) return;
+            if (mesh == null || mesh.subMeshCount <= 0) return;
+            loadedMesh = mesh;
             if (sub < 0)
             {
                 // Start on the sub mesh of the first picked hole, else the one with the most holes.
                 sub = 0;
-                if (comp.manualHoles.Count > 0) sub = comp.manualHoles[0] >> 24;
+                if (comp.manualHoles != null && comp.manualHoles.Count > 0) sub = comp.manualHoles[0] >> 24;
                 else
                 {
                     int best = -1;
@@ -66,7 +112,7 @@ namespace lilMCR.EyeAOCap
             }
             sub = Mathf.Clamp(sub, 0, mesh.subMeshCount - 1);
             var list = new List<Vector2>(); mesh.GetUVs(0, list); uv = list.ToArray();
-            tris = mesh.GetTriangles(sub);
+            tris = mesh.GetTopology(sub) == MeshTopology.Triangles ? mesh.GetTriangles(sub) : Array.Empty<int>();
             holes = EyeCapBuilder.UvHoles(mesh, sub);
             foreach (var h in holes) fills.Add(EyeCapBuilder.EarClip(h.uv));
             var mats = comp.sourceRenderer.sharedMaterials;
@@ -121,7 +167,8 @@ namespace lilMCR.EyeAOCap
         {
             ML.LanguagePopup();
             if (comp == null || FaceMesh == null) { EditorGUILayout.HelpBox(EyeCapText.T("請指定臉部的 Skinned Mesh Renderer。"), MessageType.Info); return; }
-            if (tris == null) Load();
+            if (FaceMesh.subMeshCount <= 0) return;
+            if (tris == null || loadedMesh != FaceMesh) Load();
             EditorGUILayout.HelpBox(EyeCapText.T("點一下皮膚 UV 上的眼洞（白框）就會選取（橘色 = 已選）。左右眼共用 UV 時一次會選到兩隻。洞的外框就是蓋子的形狀，Scene 中以綠色顯示。滾輪縮放、中鍵拖曳移動。"), MessageType.None);
             var mats = comp.sourceRenderer.sharedMaterials;
             var names = new string[FaceMesh.subMeshCount];
@@ -179,7 +226,9 @@ namespace lilMCR.EyeAOCap
         {
             if (lineMat == null)
             {
-                lineMat = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
+                var shader = Shader.Find("Hidden/Internal-Colored");
+                if (shader == null) return;
+                lineMat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
                 lineMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
                 lineMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
                 lineMat.SetInt("_Cull", 0);
@@ -188,14 +237,16 @@ namespace lilMCR.EyeAOCap
             }
             lineMat.SetPass(0);
             GL.PushMatrix();
-            if (showWire && tris != null)
+            if (showWire && tris != null && uv != null && uv.Length > 0)
             {
                 GL.Begin(GL.LINES);
                 GL.Color(new Color(1f, 0.15f, 0.15f, 0.5f));
                 for (int i = 0; i + 2 < tris.Length; i += 3)
                     for (int k = 0; k < 3; k++)
                     {
-                        var p = ToCanvas(canvas, uv[tris[i + k]]); var q = ToCanvas(canvas, uv[tris[i + (k + 1) % 3]]);
+                        int ia = tris[i + k], ib = tris[i + (k + 1) % 3];
+                        if ((uint)ia >= (uint)uv.Length || (uint)ib >= (uint)uv.Length) continue;
+                        var p = ToCanvas(canvas, uv[ia]); var q = ToCanvas(canvas, uv[ib]);
                         if (ClipLine(ref p, ref q, w, h)) { GL.Vertex3(p.x, p.y, 0); GL.Vertex3(q.x, q.y, 0); }
                     }
                 GL.End();

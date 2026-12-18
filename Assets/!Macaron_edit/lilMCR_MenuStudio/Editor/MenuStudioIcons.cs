@@ -125,16 +125,22 @@ namespace lilMCR.MenuStudio
             var existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
             if (existing != null) return existing;
             Texture2D src = ReadableCopy(white);
-            var px = src.GetPixels();
-            for (int i = 0; i < px.Length; i++)
+            try
             {
-                var p = px[i];
-                px[i] = new Color(p.r * color.r, p.g * color.g, p.b * color.b, p.a);
+                var px = src.GetPixels();
+                for (int i = 0; i < px.Length; i++)
+                {
+                    var p = px[i];
+                    px[i] = new Color(p.r * color.r, p.g * color.g, p.b * color.b, p.a);
+                }
+                src.SetPixels(px);
+                src.Apply();
+                File.WriteAllBytes(path, src.EncodeToPNG());
             }
-            src.SetPixels(px);
-            src.Apply();
-            File.WriteAllBytes(path, src.EncodeToPNG());
-            UnityEngine.Object.DestroyImmediate(src);
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(src);
+            }
             AssetDatabase.ImportAsset(path);
             ConfigureIconImporter(path);
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
@@ -157,22 +163,50 @@ namespace lilMCR.MenuStudio
         {
             var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var prev = RenderTexture.active;
-            Graphics.Blit(tex, rt);
-            RenderTexture.active = rt;
-            var copy = new Texture2D(tex.width, tex.height, TextureFormat.RGBA32, false);
-            copy.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0);
-            copy.Apply();
-            RenderTexture.active = prev;
-            RenderTexture.ReleaseTemporary(rt);
-            return copy;
+            try
+            {
+                Graphics.Blit(tex, rt);
+                RenderTexture.active = rt;
+                var copy = new Texture2D(tex.width, tex.height, TextureFormat.RGBA32, false);
+                copy.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0);
+                copy.Apply();
+                return copy;
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+            }
         }
 
         // ---------------------------------------------------------------------------------------------------------------
         // Thumbnail studio
 
+        struct CaptureItem
+        {
+            public Mesh mesh;
+            public Matrix4x4 matrix;
+            public Material[] materials;
+        }
+
+        static Bounds TransformBounds(Matrix4x4 m, Bounds b)
+        {
+            Vector3 center = m.MultiplyPoint3x4(b.center);
+            Vector3 ext = b.extents;
+            Vector3 axisX = m.MultiplyVector(new Vector3(ext.x, 0f, 0f));
+            Vector3 axisY = m.MultiplyVector(new Vector3(0f, ext.y, 0f));
+            Vector3 axisZ = m.MultiplyVector(new Vector3(0f, 0f, ext.z));
+            Vector3 worldExt = new Vector3(
+                Mathf.Abs(axisX.x) + Mathf.Abs(axisY.x) + Mathf.Abs(axisZ.x),
+                Mathf.Abs(axisX.y) + Mathf.Abs(axisY.y) + Mathf.Abs(axisZ.y),
+                Mathf.Abs(axisX.z) + Mathf.Abs(axisY.z) + Mathf.Abs(axisZ.z));
+            return new Bounds(center, worldExt * 2f);
+        }
+
         /// <summary>
         /// Renders the renderers under an object (alone, on a transparent background) into a 128 px icon, from the
-        /// front by default. yaw / pitch turn the camera around the object. Skinned meshes are baked in their current pose.
+        /// front by default. yaw / pitch turn the camera around the object. Skinned meshes are baked in their current pose,
+        /// sampling active NDMF preview proxies when present so Body Studio deformations appear accurately.
         /// </summary>
         public static Texture2D Capture(GameObject target, float yaw, float pitch, float zoom, string fileName)
         {
@@ -182,11 +216,60 @@ namespace lilMCR.MenuStudio
             const int size = 128;
             var pru = new PreviewRenderUtility();
             var baked = new List<Mesh>();
+            var items = new List<CaptureItem>(renderers.Length);
+            RenderTexture rt = null;
+            RenderTexture prevActive = null;
+            bool activeCaptured = false;
+            Texture2D big = null;
+            Texture2D small = null;
             Texture2D result = null;
             try
             {
-                Bounds bounds = renderers[0].bounds;
-                foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+                bool hasBounds = false;
+                Bounds bounds = default;
+                foreach (var r in renderers)
+                {
+                    if (r == null) continue;
+                    Mesh sourceMesh = MacaronCore.GetRendererSharedMesh(r);
+                    Renderer targetR;
+                    Mesh targetMesh;
+                    if (!MacaronCore.TryResolvePreviewGeometry(r, sourceMesh, out targetR, out targetMesh, allowAppendedVertices: true))
+                        continue;
+                    if (targetR == null || targetMesh == null) continue;
+
+                    Mesh mesh;
+                    Matrix4x4 matrix;
+                    Bounds itemBounds;
+                    var targetSmr = targetR as SkinnedMeshRenderer;
+                    if (targetSmr != null)
+                    {
+                        mesh = new Mesh();
+                        baked.Add(mesh);
+                        targetSmr.BakeMesh(mesh);
+                        if (mesh.vertexCount == 0) continue;
+                        mesh.RecalculateBounds();
+                        matrix = Matrix4x4.TRS(targetR.transform.position, targetR.transform.rotation, Vector3.one);
+                        itemBounds = TransformBounds(matrix, mesh.bounds);
+                    }
+                    else
+                    {
+                        mesh = targetMesh;
+                        if (mesh.vertexCount == 0) continue;
+                        matrix = targetR.transform.localToWorldMatrix;
+                        itemBounds = TransformBounds(matrix, mesh.bounds);
+                    }
+
+                    var mats = targetR.sharedMaterials;
+                    if (mats == null || mats.Length == 0) mats = r.sharedMaterials;
+                    if (mats == null || mats.Length == 0) continue;
+
+                    if (!hasBounds) { bounds = itemBounds; hasBounds = true; }
+                    else bounds.Encapsulate(itemBounds);
+
+                    items.Add(new CaptureItem { mesh = mesh, matrix = matrix, materials = mats });
+                }
+                if (items.Count == 0 || !hasBounds) return null;
+
                 float radius = Mathf.Max(bounds.extents.magnitude, 0.01f);
 
                 var cam = pru.camera;
@@ -205,46 +288,33 @@ namespace lilMCR.MenuStudio
                 pru.lights[1].intensity = 0.6f;
                 pru.ambientColor = new Color(0.45f, 0.45f, 0.5f);
 
-                var rt = RenderTexture.GetTemporary(size * 2, size * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                rt = RenderTexture.GetTemporary(size * 2, size * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                 cam.targetTexture = rt;
-                foreach (var r in renderers)
+                for (int i = 0; i < items.Count; i++)
                 {
-                    Mesh mesh = null;
-                    Matrix4x4 matrix = r.transform.localToWorldMatrix;
-                    var smr = r as SkinnedMeshRenderer;
-                    if (smr != null)
+                    var item = items[i];
+                    for (int s = 0; s < item.mesh.subMeshCount; s++)
                     {
-                        mesh = new Mesh();
-                        smr.BakeMesh(mesh);
-                        baked.Add(mesh);
-                        matrix = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
-                    }
-                    else
-                    {
-                        var mf = r.GetComponent<MeshFilter>();
-                        mesh = mf != null ? mf.sharedMesh : null;
-                    }
-                    if (mesh == null) continue;
-                    var mats = r.sharedMaterials;
-                    for (int s = 0; s < mesh.subMeshCount; s++)
-                    {
-                        var m = mats.Length > 0 ? mats[Mathf.Min(s, mats.Length - 1)] : null;
-                        if (m != null) pru.DrawMesh(mesh, matrix, m, s);
+                        var m = item.materials[Mathf.Min(s, item.materials.Length - 1)];
+                        if (m != null) pru.DrawMesh(item.mesh, item.matrix, m, s);
                     }
                 }
                 pru.Render(false, false);
 
-                var prev = RenderTexture.active;
+                prevActive = RenderTexture.active;
+                activeCaptured = true;
                 RenderTexture.active = rt;
-                var big = new Texture2D(size * 2, size * 2, TextureFormat.RGBA32, false);
+                big = new Texture2D(size * 2, size * 2, TextureFormat.RGBA32, false);
                 big.ReadPixels(new Rect(0, 0, size * 2, size * 2), 0, 0);
                 big.Apply();
-                RenderTexture.active = prev;
+                RenderTexture.active = prevActive;
+                activeCaptured = false;
                 cam.targetTexture = null;
                 RenderTexture.ReleaseTemporary(rt);
+                rt = null;
 
                 // 2x2 average down to 128 (smooth edges).
-                var small = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                small = new Texture2D(size, size, TextureFormat.RGBA32, false);
                 for (int y = 0; y < size; y++)
                     for (int x = 0; x < size; x++)
                     {
@@ -253,18 +323,26 @@ namespace lilMCR.MenuStudio
                     }
                 small.Apply();
                 UnityEngine.Object.DestroyImmediate(big);
+                big = null;
 
                 MacaronCore.EnsureFolder(OutFolder);
                 string path = AssetDatabase.GenerateUniqueAssetPath(OutFolder + "/" + MacaronCore.SafeFileName(fileName) + ".png");
                 File.WriteAllBytes(path, small.EncodeToPNG());
                 UnityEngine.Object.DestroyImmediate(small);
+                small = null;
                 AssetDatabase.ImportAsset(path);
                 ConfigureIconImporter(path);
                 result = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
             }
             finally
             {
-                foreach (var m in baked) UnityEngine.Object.DestroyImmediate(m);
+                if (activeCaptured) RenderTexture.active = prevActive;
+                if (pru.camera != null) pru.camera.targetTexture = null;
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (big != null) UnityEngine.Object.DestroyImmediate(big);
+                if (small != null) UnityEngine.Object.DestroyImmediate(small);
+                foreach (var m in baked)
+                    if (m != null) UnityEngine.Object.DestroyImmediate(m);
                 pru.Cleanup();
             }
             return result;

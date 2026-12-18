@@ -107,7 +107,8 @@ namespace lilMCR.PCSS
             {
                 foreach(Material m in r.sharedMaterials)
                 {
-                    if((IsMacaron(m) || IsPcss(m)) && seen.Add(m)) list.Add(m);
+                    Material unwrapped = liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(m);
+                    if((IsMacaron(unwrapped) || IsPcss(unwrapped)) && seen.Add(unwrapped)) list.Add(unwrapped);
                 }
             }
             return list;
@@ -120,7 +121,8 @@ namespace lilMCR.PCSS
             {
                 foreach(Material m in r.sharedMaterials)
                 {
-                    if(IsMacaron(m) || IsPcss(m)) { list.Add(r); break; }
+                    Material unwrapped = liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(m);
+                    if(IsMacaron(unwrapped) || IsPcss(unwrapped)) { list.Add(r); break; }
                 }
             }
             return list;

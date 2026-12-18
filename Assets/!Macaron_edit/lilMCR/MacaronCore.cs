@@ -950,7 +950,10 @@ namespace liltoon_MCR
             {
                 if(r == null) continue;
                 foreach(Material m in r.sharedMaterials)
-                    if(m != null && seen.Add(m)) result.Add(m);
+                {
+                    Material unwrapped = UnwrapPreviewMaterial(m);
+                    if(unwrapped != null && seen.Add(unwrapped)) result.Add(unwrapped);
+                }
             }
             foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatar }))
             {
@@ -1359,16 +1362,30 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // NDMF Preview Proxy Resolution (side-effect-free reflection, zero new asmdef dependencies)
 
+        private const string NdmfProxyNamePrefix = "Proxy renderer for ";
         private static bool s_ndmfProxyBound;
+        private static bool s_ndmfCleanupHooked;
         private static MethodInfo s_getOriginalForProxy;
         private static FieldInfo s_previewSceneField;
         private static string s_previewSceneName = "___NDMF Preview___";
-        private static readonly Dictionary<GameObject, Renderer> s_previewProxyMap = new Dictionary<GameObject, Renderer>();
+        private static readonly Dictionary<GameObject, List<Renderer>> s_previewProxyMap = new Dictionary<GameObject, List<Renderer>>();
+        private static readonly List<Renderer> s_previewProxyScratch = new List<Renderer>();
+        private static readonly List<GameObject> s_previewRootScratch = new List<GameObject>();
         private static double s_previewProxyScanTime = -1.0;
         private static int s_lastPreviewRootCount = -1;
 
         private static void EnsureNdmfProxyBinding()
         {
+            if(!s_ndmfCleanupHooked)
+            {
+                s_ndmfCleanupHooked = true;
+                AssemblyReloadEvents.beforeAssemblyReload += InvalidatePreviewProxyCache;
+                EditorApplication.playModeStateChanged += state =>
+                {
+                    if(state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.EnteredEditMode)
+                        InvalidatePreviewProxyCache();
+                };
+            }
             if(s_ndmfProxyBound) return;
             s_ndmfProxyBound = true;
             try
@@ -1436,24 +1453,167 @@ namespace liltoon_MCR
 
         private static void ScanPreviewProxies(Scene previewScene)
         {
+            foreach(List<Renderer> list in s_previewProxyMap.Values) list.Clear();
             s_previewProxyMap.Clear();
-            GameObject[] roots = previewScene.GetRootGameObjects();
-            for(int i = 0; i < roots.Length; i++)
+
+            previewScene.GetRootGameObjects(s_previewRootScratch);
+            int rootCount = s_previewRootScratch.Count;
+            if(s_getOriginalForProxy != null)
             {
-                GameObject root = roots[i];
-                if(root == null) continue;
-                foreach(Renderer r in root.GetComponentsInChildren<Renderer>(true))
+                for(int i = 0; i < rootCount; i++)
                 {
-                    if(r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
-                    GameObject orig = ResolveOriginalObject(r.gameObject);
-                    if(orig != null && orig != r.gameObject)
+                    GameObject root = s_previewRootScratch[i];
+                    if(root == null) continue;
+                    foreach(Renderer r in root.GetComponentsInChildren<Renderer>(true))
                     {
-                        s_previewProxyMap[orig] = r;
+                        if(r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                        GameObject orig = ResolveOriginalObject(r.gameObject);
+                        if(orig == null || orig == r.gameObject) continue;
+                        if(!s_previewProxyMap.TryGetValue(orig, out List<Renderer> list))
+                        {
+                            list = new List<Renderer>(1);
+                            s_previewProxyMap[orig] = list;
+                        }
+                        list.Add(r);
                     }
                 }
             }
             s_previewProxyScanTime = EditorApplication.timeSinceStartup;
-            s_lastPreviewRootCount = roots.Length;
+            s_lastPreviewRootCount = rootCount;
+        }
+
+        private static bool SameRendererKind(Renderer a, Renderer b)
+        {
+            return (a is SkinnedMeshRenderer && b is SkinnedMeshRenderer)
+                || (a is MeshRenderer && b is MeshRenderer);
+        }
+
+        private static void CollectFallbackProxies(Scene previewScene, Renderer original, List<Renderer> results)
+        {
+            string expectedName = NdmfProxyNamePrefix + original.gameObject.name;
+            previewScene.GetRootGameObjects(s_previewRootScratch);
+            var origSmr = original as SkinnedMeshRenderer;
+            MeshFilter origMf = origSmr == null ? original.GetComponent<MeshFilter>() : null;
+            Mesh origMesh = origMf != null ? origMf.sharedMesh : null;
+            Transform expectedRoot = origSmr != null ? (origSmr.rootBone != null ? origSmr.rootBone : origSmr.transform) : null;
+
+            for(int i = 0; i < s_previewRootScratch.Count; i++)
+            {
+                GameObject root = s_previewRootScratch[i];
+                if(root == null || !string.Equals(root.name, expectedName, StringComparison.Ordinal)) continue;
+                Renderer proxy = root.GetComponent<Renderer>();
+                if(proxy == null || proxy == original || !proxy.enabled || !proxy.gameObject.activeInHierarchy) continue;
+                if(!SameRendererKind(original, proxy)) continue;
+
+                bool same;
+                if(origSmr != null)
+                {
+                    var proxySmr = proxy as SkinnedMeshRenderer;
+                    same = proxySmr != null && proxySmr.rootBone == expectedRoot;
+                }
+                else
+                {
+                    MeshFilter proxyMf = proxy.GetComponent<MeshFilter>();
+                    Mesh proxyMesh = proxyMf != null ? proxyMf.sharedMesh : null;
+                    bool posMatch = (proxy.transform.position - original.transform.position).sqrMagnitude < 1e-6f;
+                    same = posMatch && (proxyMesh == origMesh || IsPrefixVertexCompatible(origMesh, proxyMesh));
+                }
+                if(same) results.Add(proxy);
+            }
+        }
+
+        private static bool RefreshProxyCacheIfNeeded(out Scene previewScene)
+        {
+            EnsureNdmfProxyBinding();
+            previewScene = FindActiveNdmfPreviewScene();
+            if(!previewScene.IsValid() || !previewScene.isLoaded)
+            {
+                if(s_previewProxyMap.Count > 0) s_previewProxyMap.Clear();
+                return false;
+            }
+            if(s_getOriginalForProxy != null)
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if(now - s_previewProxyScanTime > 0.05 || previewScene.rootCount != s_lastPreviewRootCount)
+                {
+                    ScanPreviewProxies(previewScene);
+                }
+            }
+            return true;
+        }
+
+        /// <summary>Returns the sharedMesh of a SkinnedMeshRenderer or the sibling MeshFilter of a MeshRenderer.</summary>
+        public static Mesh GetRendererSharedMesh(Renderer r)
+        {
+            if(r == null) return null;
+            if(r is SkinnedMeshRenderer smr) return smr.sharedMesh;
+            MeshFilter mf = r.GetComponent<MeshFilter>();
+            return mf != null ? mf.sharedMesh : null;
+        }
+
+        /// <summary>
+        /// True when <paramref name="candidateMesh"/> preserves the vertex prefix and original submesh layout
+        /// of <paramref name="sourceMesh"/> (e.g. BodyStudio deformed vertices or EyeCap appended lid submesh).
+        /// Zero-allocation and safe on non-readable meshes.
+        /// </summary>
+        public static bool IsPrefixVertexCompatible(Mesh sourceMesh, Mesh candidateMesh)
+        {
+            if(sourceMesh == null || candidateMesh == null) return false;
+            if(candidateMesh == sourceMesh) return true;
+            if(candidateMesh.vertexCount < sourceMesh.vertexCount) return false;
+            int srcSub = sourceMesh.subMeshCount;
+            if(candidateMesh.subMeshCount < srcSub) return false;
+            if(candidateMesh.vertexCount == sourceMesh.vertexCount && candidateMesh.subMeshCount == srcSub) return true;
+            for(int s = 0; s < srcSub; s++)
+            {
+                if(candidateMesh.GetTopology(s) != sourceMesh.GetTopology(s)) return false;
+                if(candidateMesh.GetIndexCount(s) != sourceMesh.GetIndexCount(s)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Collects all active NDMF preview proxy renderers corresponding to <paramref name="original"/>.
+        /// Returns the number of proxies added to <paramref name="results"/>.
+        /// </summary>
+        public static int ResolvePreviewRenderers(Renderer original, List<Renderer> results)
+        {
+            if(results == null) return 0;
+            results.Clear();
+            if(original == null || EditorApplication.isPlayingOrWillChangePlaymode) return 0;
+            if(!RefreshProxyCacheIfNeeded(out Scene previewScene)) return 0;
+
+            if(s_getOriginalForProxy != null)
+            {
+                bool rescanNeeded = false;
+                if(s_previewProxyMap.TryGetValue(original.gameObject, out List<Renderer> cached))
+                {
+                    for(int i = 0; i < cached.Count; i++)
+                    {
+                        Renderer p = cached[i];
+                        if(p == null || !p.enabled || !p.gameObject.activeInHierarchy) { rescanNeeded = true; break; }
+                        if(SameRendererKind(original, p)) results.Add(p);
+                    }
+                }
+                if(rescanNeeded)
+                {
+                    results.Clear();
+                    ScanPreviewProxies(previewScene);
+                    if(s_previewProxyMap.TryGetValue(original.gameObject, out cached))
+                    {
+                        for(int i = 0; i < cached.Count; i++)
+                        {
+                            Renderer p = cached[i];
+                            if(p != null && p.enabled && p.gameObject.activeInHierarchy && SameRendererKind(original, p))
+                                results.Add(p);
+                        }
+                    }
+                }
+                return results.Count;
+            }
+
+            CollectFallbackProxies(previewScene, original, results);
+            return results.Count;
         }
 
         /// <summary>
@@ -1463,39 +1623,86 @@ namespace liltoon_MCR
         public static Renderer ResolvePreviewRenderer(Renderer original)
         {
             if(original == null || EditorApplication.isPlayingOrWillChangePlaymode) return original;
-            EnsureNdmfProxyBinding();
-            if(s_getOriginalForProxy == null) return original;
+            int count = ResolvePreviewRenderers(original, s_previewProxyScratch);
+            Renderer result = count > 0 ? s_previewProxyScratch[count - 1] : original;
+            s_previewProxyScratch.Clear();
+            return result;
+        }
 
-            Scene previewScene = FindActiveNdmfPreviewScene();
-            if(!previewScene.IsValid() || !previewScene.isLoaded)
-            {
-                if(s_previewProxyMap.Count > 0) s_previewProxyMap.Clear();
-                return original;
-            }
+        /// <summary>
+        /// Resolves the preferred renderer and mesh for Scene View raycasting, bounds, and BakeMesh overlays.
+        /// When <paramref name="allowAppendedVertices"/> is true, accepts proxies whose mesh preserves the
+        /// source vertex prefix and submesh layout (e.g. EyeCapPreviewFilter combined with BodyStudioPreviewFilter).
+        /// </summary>
+        public static bool TryResolvePreviewGeometry(
+            Renderer original,
+            Mesh sourceMesh,
+            out Renderer targetRenderer,
+            out Mesh targetMesh,
+            bool allowAppendedVertices = true)
+        {
+            targetRenderer = original;
+            targetMesh = sourceMesh != null ? sourceMesh : GetRendererSharedMesh(original);
+            if(original == null) return false;
+            if(sourceMesh == null) sourceMesh = targetMesh;
 
-            double now = EditorApplication.timeSinceStartup;
-            if(now - s_previewProxyScanTime > 0.05 || previewScene.rootCount != s_lastPreviewRootCount)
+            int count = ResolvePreviewRenderers(original, s_previewProxyScratch);
+            for(int i = count - 1; i >= 0; i--)
             {
-                ScanPreviewProxies(previewScene);
-            }
-
-            Renderer proxy;
-            if(s_previewProxyMap.TryGetValue(original.gameObject, out proxy))
-            {
-                if(proxy == null || !proxy.enabled || !proxy.gameObject.activeInHierarchy)
+                Renderer proxy = s_previewProxyScratch[i];
+                Mesh proxyMesh = GetRendererSharedMesh(proxy);
+                if(proxyMesh == null) continue;
+                bool ok = sourceMesh == null
+                    || (allowAppendedVertices
+                        ? IsPrefixVertexCompatible(sourceMesh, proxyMesh)
+                        : (proxyMesh.vertexCount == sourceMesh.vertexCount && proxyMesh.subMeshCount == sourceMesh.subMeshCount));
+                if(ok)
                 {
-                    ScanPreviewProxies(previewScene);
-                    s_previewProxyMap.TryGetValue(original.gameObject, out proxy);
+                    targetRenderer = proxy;
+                    targetMesh = proxyMesh;
+                    s_previewProxyScratch.Clear();
+                    return true;
                 }
             }
+            s_previewProxyScratch.Clear();
+            return targetMesh != null;
+        }
 
-            if(proxy != null && proxy.enabled && proxy.gameObject.activeInHierarchy &&
-               ((original is SkinnedMeshRenderer && proxy is SkinnedMeshRenderer) ||
-                (original is MeshRenderer && proxy is MeshRenderer)))
+        /// <summary>
+        /// Overload of <see cref="TryResolvePreviewGeometry(Renderer, Mesh, out Renderer, out Mesh, bool)"/>
+        /// for callers that track only the source vertex count (e.g. Color Changer cached slot positions).
+        /// </summary>
+        public static bool TryResolvePreviewGeometry(
+            Renderer original,
+            int requiredVertexCount,
+            out Renderer targetRenderer,
+            out Mesh targetMesh,
+            bool allowAppendedVertices = true)
+        {
+            targetRenderer = original;
+            targetMesh = GetRendererSharedMesh(original);
+            if(original == null) return false;
+
+            int count = ResolvePreviewRenderers(original, s_previewProxyScratch);
+            for(int i = count - 1; i >= 0; i--)
             {
-                return proxy;
+                Renderer proxy = s_previewProxyScratch[i];
+                Mesh proxyMesh = GetRendererSharedMesh(proxy);
+                if(proxyMesh == null) continue;
+                bool ok = requiredVertexCount <= 0
+                    || (allowAppendedVertices
+                        ? proxyMesh.vertexCount >= requiredVertexCount
+                        : proxyMesh.vertexCount == requiredVertexCount);
+                if(ok)
+                {
+                    targetRenderer = proxy;
+                    targetMesh = proxyMesh;
+                    s_previewProxyScratch.Clear();
+                    return true;
+                }
             }
-            return original;
+            s_previewProxyScratch.Clear();
+            return targetMesh != null;
         }
 
         /// <summary>
@@ -1542,7 +1749,16 @@ namespace liltoon_MCR
         {
             s_previewProxyScanTime = -1.0;
             s_lastPreviewRootCount = -1;
+            s_previewProxyScratch.Clear();
+            s_previewRootScratch.Clear();
+            foreach(List<Renderer> list in s_previewProxyMap.Values) list.Clear();
             s_previewProxyMap.Clear();
+        }
+
+        /// <summary>Unwraps a temporary live-preview material back to its original asset material.</summary>
+        public static Material UnwrapPreviewMaterial(Material material)
+        {
+            return MacaronPreviewCoordinator.UnwrapMaterial(material);
         }
 
     }

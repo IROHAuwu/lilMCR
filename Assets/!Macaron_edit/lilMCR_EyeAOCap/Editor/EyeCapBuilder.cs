@@ -146,6 +146,20 @@ namespace lilMCR.EyeAOCap
             finally { Object.DestroyImmediate(baked); }
         }
 
+        /// <summary>Bakes world-space vertex positions into reusable buffers for Scene View overlay drawing.</summary>
+        internal static bool BakeWorldInto(SkinnedMeshRenderer bakeSource, Mesh reusableBaked, List<Vector3> outWorld)
+        {
+            if (bakeSource == null || bakeSource.sharedMesh == null || reusableBaked == null || outWorld == null)
+                return false;
+            outWorld.Clear();
+            reusableBaked.Clear();
+            bakeSource.BakeMesh(reusableBaked, false);
+            reusableBaked.GetVertices(outWorld);
+            var m = Matrix4x4.TRS(bakeSource.transform.position, bakeSource.transform.rotation, Vector3.one);
+            for (int i = 0; i < outWorld.Count; i++) outWorld[i] = m.MultiplyPoint3x4(outWorld[i]);
+            return true;
+        }
+
         //------------------------------------------------------------------------------------------
         // Weld & boundary loops
 

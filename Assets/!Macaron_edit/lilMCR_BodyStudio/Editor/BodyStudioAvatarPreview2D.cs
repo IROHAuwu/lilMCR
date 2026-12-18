@@ -373,58 +373,67 @@ namespace lilMCR.BodyStudio
                 var dynMesh = Object.Instantiate(srcMesh);
                 dynMesh.name = srcMesh.name + "_MCR_2DPreview";
                 dynMesh.hideFlags = HideFlags.HideAndDontSave;
-                dynMesh.ClearBlendShapes();
-                dynMesh.MarkDynamic();
-
-                var entry = new CachedRendererEntry
+                CachedRendererEntry entry;
+                try
                 {
-                    SourceRenderer = r,
-                    SourceMesh = srcMesh,
-                    DynamicMesh = dynMesh,
-                    Materials = mats,
-                    Bones = r is SkinnedMeshRenderer smr ? smr.bones : null,
-                    Bindposes = srcMesh.bindposes,
-                    RestPos = restPos,
-                    RestNrm = restNrm,
-                    OutPos = new Vector3[vc],
-                    OutNrm = new Vector3[vc],
-                    SubMeshCount = Mathf.Min(dynMesh.subMeshCount, mats.Length),
-                };
+                    dynMesh.ClearBlendShapes();
+                    dynMesh.MarkDynamic();
 
-                if (entry.Bones != null && entry.Bones.Length > 0)
-                {
-                    NativeArray<byte> counts = srcMesh.GetBonesPerVertex();
-                    NativeArray<BoneWeight1> weights = srcMesh.GetAllBoneWeights();
-                    try
+                    entry = new CachedRendererEntry
                     {
-                        if (counts.IsCreated && counts.Length == vc && weights.IsCreated)
+                        SourceRenderer = r,
+                        SourceMesh = srcMesh,
+                        DynamicMesh = dynMesh,
+                        Materials = mats,
+                        Bones = r is SkinnedMeshRenderer smr ? smr.bones : null,
+                        Bindposes = srcMesh.bindposes,
+                        RestPos = restPos,
+                        RestNrm = restNrm,
+                        OutPos = new Vector3[vc],
+                        OutNrm = new Vector3[vc],
+                        SubMeshCount = Mathf.Min(dynMesh.subMeshCount, mats.Length),
+                    };
+
+                    if (entry.Bones != null && entry.Bones.Length > 0)
+                    {
+                        NativeArray<byte> counts = srcMesh.GetBonesPerVertex();
+                        NativeArray<BoneWeight1> weights = srcMesh.GetAllBoneWeights();
+                        try
                         {
-                            entry.HasVarWeights = true;
-                            entry.BoneCounts = counts.ToArray();
-                            entry.BoneWeights = weights.ToArray();
-                            entry.WeightOffsets = new int[vc];
-                            int cursor = 0;
-                            for (int v = 0; v < vc; v++)
+                            if (counts.IsCreated && counts.Length == vc && weights.IsCreated)
                             {
-                                entry.WeightOffsets[v] = cursor;
-                                cursor += entry.BoneCounts[v];
+                                entry.HasVarWeights = true;
+                                entry.BoneCounts = counts.ToArray();
+                                entry.BoneWeights = weights.ToArray();
+                                entry.WeightOffsets = new int[vc];
+                                int cursor = 0;
+                                for (int v = 0; v < vc; v++)
+                                {
+                                    entry.WeightOffsets[v] = cursor;
+                                    cursor += entry.BoneCounts[v];
+                                }
                             }
                         }
-                    }
-                    finally
-                    {
-                        if (counts.IsCreated) counts.Dispose();
-                        if (weights.IsCreated) weights.Dispose();
+                        finally
+                        {
+                            if (counts.IsCreated) counts.Dispose();
+                            if (weights.IsCreated) weights.Dispose();
+                        }
+
+                        if (!entry.HasVarWeights)
+                        {
+                            entry.FallbackWeights4 = srcMesh.boneWeights;
+                        }
                     }
 
-                    if (!entry.HasVarWeights)
-                    {
-                        entry.FallbackWeights4 = srcMesh.boneWeights;
-                    }
+                    // Evaluate baseline world bounds once
+                    SkinEntry(entry, restMatrices);
                 }
-
-                // Evaluate baseline world bounds once
-                SkinEntry(entry, restMatrices);
+                catch
+                {
+                    Object.DestroyImmediate(dynMesh);
+                    throw;
+                }
                 Bounds b = ComputePointBounds(entry.OutPos);
                 if (b.size.sqrMagnitude > 1e-6f)
                 {
@@ -780,22 +789,33 @@ namespace lilMCR.BodyStudio
                 _previewUtil.ambientColor = new Color(0.46f, 0.46f, 0.50f, 1f);
 
                 Rect pixelAlignedRect = new Rect(0f, 0f, guiRect.width, guiRect.height);
-                _previewUtil.BeginPreview(pixelAlignedRect, GUIStyle.none);
-
-                for (int i = 0; i < _renderers.Count; i++)
+                bool previewBegun = false;
+                Texture rendered = null;
+                try
                 {
-                    CachedRendererEntry e = _renderers[i];
-                    if (e.DynamicMesh == null || e.Materials == null) continue;
-                    for (int s = 0; s < e.SubMeshCount; s++)
-                    {
-                        Material mat = e.Materials[s];
-                        if (mat == null) continue;
-                        _previewUtil.DrawMesh(e.DynamicMesh, Matrix4x4.identity, mat, s);
-                    }
-                }
+                    _previewUtil.BeginPreview(pixelAlignedRect, GUIStyle.none);
+                    previewBegun = true;
 
-                cam.Render();
-                Texture rendered = _previewUtil.EndPreview();
+                    for (int i = 0; i < _renderers.Count; i++)
+                    {
+                        CachedRendererEntry e = _renderers[i];
+                        if (e.DynamicMesh == null || e.Materials == null) continue;
+                        for (int s = 0; s < e.SubMeshCount; s++)
+                        {
+                            Material mat = e.Materials[s];
+                            if (mat == null) continue;
+                            _previewUtil.DrawMesh(e.DynamicMesh, Matrix4x4.identity, mat, s);
+                        }
+                    }
+
+                    cam.Render();
+                    rendered = _previewUtil.EndPreview();
+                    previewBegun = false;
+                }
+                finally
+                {
+                    if (previewBegun) _previewUtil.EndPreview();
+                }
                 if (rendered != null && targetRT != null)
                 {
                     Graphics.Blit(rendered, targetRT);

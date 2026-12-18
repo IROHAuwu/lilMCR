@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace liltoon_MCR.ColorChanger
@@ -21,29 +20,26 @@ namespace liltoon_MCR.ColorChanger
         static readonly Dictionary<Material, Material> originalOfPreview = new Dictionary<Material, Material>();
         static CCSession.Result current;
         static bool suspended;
-        static bool suspendedForTool;
 
         public static event System.Action ExternalChange;
-
-        // Windows (by type name) that write the avatar's materials or meshes: while one has focus the real materials are
-        // put back, so that tool never edits or saves a preview copy.
-        static readonly string[] MaterialTools =
-        {
-            "MacaronConverter", "MacaronBatchEditor", "MacaronWorldShadow", "LilMCRPcssWindow", "LilMCRPcssBatch",
-            "UvMaskWindow", "MacaronNeckWindow"
-        };
 
         static CCPreview()
         {
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.quitting += Stop;
             EditorApplication.playModeStateChanged += s => { if(s == PlayModeStateChange.ExitingEditMode) Stop(); };
-            EditorSceneManager.sceneSaving += (scene, path) => Suspend();
-            EditorSceneManager.sceneSaved += scene => Resume();
-            PrefabStage.prefabSaving += go => Suspend();
-            PrefabStage.prefabSaved += go => Resume();
             EditorApplication.update += Watch;
             EditorApplication.hierarchyChanged += () => { if(originalOfPreview.Count > 0) FixStrays(true); };
+            MacaronPreviewCoordinator.RegisterLivePreview(new MacaronLivePreviewRegistration
+            {
+                Id = "lilMCR.ColorChanger",
+                OwnerWindowTypeName = "CCWindow",
+                IsActive = () => Active,
+                Suspend = Suspend,
+                Resume = Resume,
+                UnwrapMaterial = OriginalOf,
+                RestoreCloneForBuild = RestoreCloneForBuild,
+            });
         }
 
         public static bool Suspended { get { return suspended; } }
@@ -73,22 +69,11 @@ namespace liltoon_MCR.ColorChanger
 
         static void Watch()
         {
-            if(entries.Count == 0) return;
-            EditorWindow w = EditorWindow.focusedWindow;
-            bool tool = w != null && MaterialTools.Contains(w.GetType().Name);
-            if(tool && !suspended) { Suspend(); suspendedForTool = true; }
-            else if(!tool && suspendedForTool)
+            if(entries.Count == 0 || suspended) return;
+            foreach(var e in entries)
             {
-                suspendedForTool = false;
-                Resume();
-            }
-            else if(!suspended)
-            {
-                foreach(var e in entries)
-                {
-                    if(e.renderer == null) continue;
-                    if(!SameMaterials(e.renderer.sharedMaterials, e.preview)) { Drop(); return; }
-                }
+                if(e.renderer == null) continue;
+                if(!SameMaterials(e.renderer.sharedMaterials, e.preview)) { Drop(); return; }
             }
         }
 
@@ -118,7 +103,6 @@ namespace liltoon_MCR.ColorChanger
             entries.Clear();
             originalOfPreview.Clear();
             suspended = false;
-            suspendedForTool = false;
             if(current != null) { current.Dispose(); current = null; }
             if(ExternalChange != null) ExternalChange();
         }
@@ -155,7 +139,9 @@ namespace liltoon_MCR.ColorChanger
 
         public static void Show(IEnumerable<Renderer> renderers, CCSession.Result result)
         {
+            bool keepSuspended = suspended && entries.Count > 0;
             Stop();
+            suspended = keepSuspended;
             current = result;
             foreach(var kv in result.materials) originalOfPreview[kv.Value] = kv.Key;
             foreach(var ps in result.perSlot) if(ps.material != null) originalOfPreview[ps.material] = ps.original;
@@ -178,6 +164,7 @@ namespace liltoon_MCR.ColorChanger
                 entries.Add(e);
                 if(!suspended) r.sharedMaterials = pv;
             }
+            if(entries.Count == 0) suspended = false;
             SceneView.RepaintAll();
         }
 
@@ -187,6 +174,7 @@ namespace liltoon_MCR.ColorChanger
             FixStrays(false);
             entries.Clear();
             originalOfPreview.Clear();
+            suspended = false;
             if(current != null) { current.Dispose(); current = null; }
             SceneView.RepaintAll();
         }

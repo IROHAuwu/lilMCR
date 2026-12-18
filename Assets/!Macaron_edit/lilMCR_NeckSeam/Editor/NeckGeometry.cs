@@ -16,6 +16,8 @@ namespace liltoon_MCR.NeckSeam
     internal sealed class NeckField
     {
         public Mesh Mesh;
+        public Renderer DisplayRenderer;
+        public Mesh DisplayMesh;
         public int Slot;
         public Vector3[] Positions, Normals;
         public Vector2[] UV;
@@ -198,31 +200,91 @@ namespace liltoon_MCR.NeckSeam
             public int[] Spot;
             public int SpotCount;
             public bool[] SharedSpot;
+            public Renderer DisplayRenderer;
+            public Mesh DisplayMesh;
         }
 
         static string Msg(string zh, string en, string ja, string ko) => NeckText.Pick(zh, en, ja, ko);
 
         static Surface Read(SkinnedMeshRenderer renderer, int slot, Vector3 center, float cutoff)
         {
-            if (!renderer || !renderer.sharedMesh)
+            var origMesh = NeckLive.OriginalMesh(renderer);
+            if (!renderer || !origMesh)
                 throw new InvalidOperationException(Msg("請指定有網格的 Renderer。", "Assign renderers with meshes.",
                     "メッシュを持つレンダラーを指定してください。", "메시가 있는 렌더러를 지정하세요."));
-            var shared = renderer.sharedMesh;
-            if (slot < 0 || slot >= shared.subMeshCount || shared.GetTopology(slot) != MeshTopology.Triangles)
+            if (slot < 0 || slot >= origMesh.subMeshCount || origMesh.GetTopology(slot) != MeshTopology.Triangles)
                 throw new InvalidOperationException(Msg("所選材質槽沒有對應的三角形子網格。", "The selected material slot has no triangle submesh.",
                     "選択したマテリアルスロットに三角形のサブメッシュがありません。", "선택한 머티리얼 슬롯에 삼각형 서브메시가 없습니다."));
+
+            SkinnedMeshRenderer geomRenderer = renderer;
+            Mesh geomMesh = origMesh;
+            if (MacaronCore.TryResolvePreviewGeometry(renderer, origMesh, out var targetR, out var targetMesh, allowAppendedVertices: true)
+                && targetR is SkinnedMeshRenderer targetSmr && targetMesh != null)
+            {
+                geomRenderer = targetSmr;
+                geomMesh = targetMesh;
+            }
+
+            if (geomRenderer != renderer && TryBakeSurface(geomRenderer, origMesh, geomMesh, slot, center, cutoff, allowFallback: true, out var proxySurface))
+                return proxySurface;
+
+            TryBakeSurface(renderer, origMesh, origMesh, slot, center, cutoff, allowFallback: false, out var origSurface);
+            return origSurface;
+        }
+
+        static bool TryBakeSurface(SkinnedMeshRenderer geomRenderer, Mesh origMesh, Mesh geomMesh, int slot,
+            Vector3 center, float cutoff, bool allowFallback, out Surface surface)
+        {
+            surface = null;
+            int origVertCount = origMesh.vertexCount;
+            int origSubCount = origMesh.subMeshCount;
             var baked = new Mesh();
             try
             {
-                renderer.BakeMesh(baked, false);
+                geomRenderer.BakeMesh(baked, false);
                 var points = baked.vertices;
                 var normals = baked.normals;
                 var uv = baked.uv;
+                if (points.Length < origVertCount || baked.subMeshCount < origSubCount
+                    || baked.GetTopology(slot) != MeshTopology.Triangles)
+                {
+                    if (allowFallback) return false;
+                    throw new InvalidOperationException(Msg("所選材質槽沒有對應的三角形子網格。", "The selected material slot has no triangle submesh.",
+                        "選択したマテリアルスロットに三角形のサブメッシュがありません。", "선택한 머티리얼 슬롯에 삼각형 서브메시가 없습니다."));
+                }
                 if (uv.Length != points.Length)
-                    throw new InvalidOperationException(Msg("網格「" + shared.name + "」缺少完整的 UV0。", "Mesh \"" + shared.name + "\" needs UV0 on every vertex.",
-                        "メッシュ「" + shared.name + "」の各頂点に UV0 が必要です。", "메시 \"" + shared.name + "\"의 모든 정점에 UV0가 필요합니다."));
+                {
+                    if (allowFallback) return false;
+                    throw new InvalidOperationException(Msg("網格「" + origMesh.name + "」缺少完整的 UV0。", "Mesh \"" + origMesh.name + "\" needs UV0 on every vertex.",
+                        "メッシュ「" + origMesh.name + "」の各頂点に UV0 が必要です。", "메시 \"" + origMesh.name + "\"의 모든 정점에 UV0가 필요합니다."));
+                }
+
+                // Read original submeshes only so appended preview submeshes (e.g. EyeCap lid) never affect indices or SharedSpot.
+                var subTris = new int[origSubCount][];
+                bool trimToOrig = points.Length > origVertCount;
+                for (int sub = 0; sub < origSubCount; ++sub)
+                {
+                    if (baked.GetTopology(sub) != MeshTopology.Triangles) continue;
+                    var tris = baked.GetTriangles(sub);
+                    if (trimToOrig)
+                    {
+                        for (int i = 0; i < tris.Length; ++i)
+                        {
+                            if ((uint)tris[i] >= (uint)origVertCount) return false;
+                        }
+                    }
+                    subTris[sub] = tris;
+                }
+
                 if (normals.Length != points.Length) normals = new Vector3[points.Length];
-                var matrix = Matrix4x4.TRS(renderer.transform.position, renderer.transform.rotation, Vector3.one);
+                if (trimToOrig)
+                {
+                    Array.Resize(ref points, origVertCount);
+                    Array.Resize(ref normals, origVertCount);
+                    Array.Resize(ref uv, origVertCount);
+                }
+
+                var matrix = Matrix4x4.TRS(geomRenderer.transform.position, geomRenderer.transform.rotation, Vector3.one);
                 var normalMatrix = matrix.inverse.transpose;
                 for (int i = 0; i < points.Length; ++i)
                 {
@@ -230,7 +292,7 @@ namespace liltoon_MCR.NeckSeam
                     normals[i] = normalMatrix.MultiplyVector(normals[i]).normalized;
                 }
 
-                var rest = shared.isReadable ? shared.vertices : null;
+                var rest = origMesh.isReadable ? origMesh.vertices : null;
                 if (rest == null || rest.Length != points.Length) rest = points;
                 var spot = new int[points.Length];
                 var lookup = new Dictionary<Vector3, int>(points.Length);
@@ -240,7 +302,7 @@ namespace liltoon_MCR.NeckSeam
                     spot[i] = s;
                 }
 
-                var indices = baked.GetTriangles(slot);
+                var indices = subTris[slot];
                 var kept = new List<int>(indices.Length);
                 var near = new List<Face>();
                 var inSlot = new bool[lookup.Count];
@@ -258,14 +320,19 @@ namespace liltoon_MCR.NeckSeam
                         near.Add(new Face { A = a, B = b, C = c, Box = box });
                 }
                 var shared2 = new bool[lookup.Count];
-                for (int sub = 0; sub < baked.subMeshCount; ++sub)
+                for (int sub = 0; sub < origSubCount; ++sub)
                 {
-                    if (sub == slot || baked.GetTopology(sub) != MeshTopology.Triangles) continue;
-                    foreach (int v in baked.GetTriangles(sub))
+                    if (sub == slot || subTris[sub] == null) continue;
+                    foreach (int v in subTris[sub])
                         if (inSlot[spot[v]]) shared2[spot[v]] = true;
                 }
-                return new Surface { Points = points, Normals = normals, UV = uv, Slot = kept.ToArray(),
-                    Near = near.ToArray(), Spot = spot, SpotCount = lookup.Count, SharedSpot = shared2 };
+                surface = new Surface
+                {
+                    Points = points, Normals = normals, UV = uv, Slot = kept.ToArray(),
+                    Near = near.ToArray(), Spot = spot, SpotCount = lookup.Count, SharedSpot = shared2,
+                    DisplayRenderer = geomRenderer, DisplayMesh = geomMesh
+                };
+                return true;
             }
             finally { UnityEngine.Object.DestroyImmediate(baked); }
         }
@@ -677,7 +744,10 @@ namespace liltoon_MCR.NeckSeam
 
             var field = new NeckField
             {
-                Mesh = receiver.sharedMesh, Slot = receiverSlot, Positions = own.Points, Normals = own.Normals,
+                Mesh = NeckLive.OriginalMesh(receiver),
+                DisplayRenderer = own.DisplayRenderer,
+                DisplayMesh = own.DisplayMesh,
+                Slot = receiverSlot, Positions = own.Points, Normals = own.Normals,
                 UV = own.UV, Triangles = own.Slot, Distance = new float[count], Amount = new float[count], Origin = new int[count], Spot = own.Spot,
                 Seeds = seeds.ToArray(), Decay = decay, Limit = limit, Tolerance = tolerance, NeckRadius = neck,
                 ContactFaces = scan.Faces, Spreader = spreader

@@ -192,6 +192,85 @@ namespace lilMCR.BodyStudio
             Repaint();
         }
 
+        internal bool IsTargetingAvatar(GameObject targetAvatar)
+        {
+            if (targetAvatar == null || !IsSceneObject(avatar)) return false;
+            if (avatar == targetAvatar) return true;
+            Transform winRoot = MacaronCore.FindAvatarRoot(avatar.transform);
+            Transform evtRoot = MacaronCore.FindAvatarRoot(targetAvatar.transform);
+            return winRoot != null && winRoot == evtRoot;
+        }
+
+        internal bool HandleMeshEdited(
+            MacaronMeshEditEvent evt,
+            HashSet<MacaronBodyStudio> modifiedStudios,
+            bool loggedWarningInScene)
+        {
+            if (!IsSceneObject(avatar)) return false;
+
+            cachedStudio = FindStudioOnAvatar(avatar);
+            bool wasDirty = IsDraftDirty();
+
+            if (draftInitialized)
+            {
+                bool studioWasModified = cachedStudio != null
+                    && modifiedStudios != null
+                    && modifiedStudios.Contains(cachedStudio);
+
+                if (!wasDirty && studioWasModified)
+                {
+                    BodyStudioDraft synced = BodyStudioDraft.FromComponent(cachedStudio);
+                    Undo.RecordObject(this, BodyStudioMeshEditSync.UndoLabel);
+                    baselineDraft = synced;
+                    workingDraft = synced.Clone();
+                }
+                else
+                {
+                    BodyStudioMeshEditSync.ClothSyncPlan basePlan = studioWasModified && baselineDraft != null
+                        ? BodyStudioMeshEditSync.ComputeClothSyncPlan(baselineDraft.cloth, evt)
+                        : default;
+                    BodyStudioMeshEditSync.ClothSyncPlan workPlan = workingDraft != null
+                        ? BodyStudioMeshEditSync.ComputeClothSyncPlan(workingDraft.cloth, evt)
+                        : default;
+
+                    if (basePlan.HasChanges || workPlan.HasChanges)
+                    {
+                        Undo.RecordObject(this, BodyStudioMeshEditSync.UndoLabel);
+                        if (basePlan.HasChanges)
+                        {
+                            BodyStudioMeshEditSync.ApplyClothSyncPlan(
+                                baselineDraft.cloth, evt, in basePlan, null, logWarnings: false);
+                            baselineDraft.Clamp();
+                        }
+                        if (workPlan.HasChanges)
+                        {
+                            BodyStudioMeshEditSync.ApplyClothSyncPlan(
+                                workingDraft.cloth, evt, in workPlan, this, logWarnings: !loggedWarningInScene);
+                            workingDraft.Clamp();
+                        }
+                    }
+                }
+            }
+
+            cachedBoneMap = null;
+            cachesDirty = true;
+            lastAvatarTransformCount = -1;
+            BodyStudioBoneResolver.InvalidateCache(avatar);
+            previewView?.Preview2D?.ClearAvatarCache();
+            previewView?.InvalidateRender();
+
+            bool previewNotified = false;
+            if (workingDraft != null)
+            {
+                PushDraftToPreviewState();
+                previewNotified = true;
+            }
+
+            SyncUnsavedState();
+            Repaint();
+            return previewNotified;
+        }
+
         private void OnHierarchyChanged()
         {
             if (!IsSceneObject(avatar)) return;

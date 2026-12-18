@@ -95,6 +95,8 @@ namespace liltoon_MCR.MeshEditor
             SceneView.beforeSceneGui += OnBeforeSceneGUI;
             SceneView.duringSceneGui -= OnDuringSceneGUI;
             SceneView.duringSceneGui += OnDuringSceneGUI;
+            AssemblyReloadEvents.beforeAssemblyReload -= CleanupResources;
+            AssemblyReloadEvents.beforeAssemblyReload += CleanupResources;
             UndoHook(true);
             Load();
         }
@@ -102,9 +104,16 @@ namespace liltoon_MCR.MeshEditor
         private void OnDisable()
         {
             scenePickActive = false;
+            AssemblyReloadEvents.beforeAssemblyReload -= CleanupResources;
             SceneView.beforeSceneGui -= OnBeforeSceneGUI;
             SceneView.duringSceneGui -= OnDuringSceneGUI;
             UndoHook(false);
+            CleanupResources();
+            SceneView.RepaintAll();
+        }
+
+        private void CleanupResources()
+        {
             if (sceneBridge != null)
             {
                 sceneBridge.Dispose();
@@ -115,7 +124,6 @@ namespace liltoon_MCR.MeshEditor
                 DestroyImmediate(overlayMat);
                 overlayMat = null;
             }
-            SceneView.RepaintAll();
         }
 
         // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there

@@ -66,11 +66,13 @@ namespace liltoon_MCR.MeshEditor
                 return;
             }
 
-            Renderer target = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(cachedRenderer) ?? cachedRenderer;
-            Mesh targetMesh = target is SkinnedMeshRenderer ts
-                ? ts.sharedMesh
-                : (target.GetComponent<MeshFilter>() != null ? target.GetComponent<MeshFilter>().sharedMesh : null);
-            if (targetMesh == null || targetMesh.vertexCount != cachedMesh.vertexCount)
+            liltoon_MCR.MacaronCore.TryResolvePreviewGeometry(
+                cachedRenderer,
+                cachedMesh,
+                out Renderer target,
+                out Mesh targetMesh,
+                allowAppendedVertices: true);
+            if (target == null || targetMesh == null)
             {
                 target = cachedRenderer;
                 targetMesh = cachedMesh;

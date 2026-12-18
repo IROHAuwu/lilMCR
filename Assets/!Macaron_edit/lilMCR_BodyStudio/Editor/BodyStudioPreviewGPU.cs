@@ -258,10 +258,14 @@ namespace lilMCR.BodyStudio
 
             var outPos = new Vector3[vc];
             var outNrm = new Vector3[vc];
+            Matrix4x4[] preBlended = null;
+            Matrix4x4[] postBlended = null;
+            bool transformBlendShapes = sourceMesh.blendShapeCount > 0
+                && HasAnyBoneLinearDelta(preSkins, postSkins, in fbPre, in fbPost);
 
             if (preSkins == null || postSkins == null)
             {
-                Matrix4x4 delta = fbPre.inverse * fbPost;
+                Matrix4x4 delta = ComputeSafeAffineDelta(in fbPre, in fbPost);
                 for (int i = 0; i < vc; i++)
                 {
                     outPos[i] = delta.MultiplyPoint3x4(srcPos[i]);
@@ -270,11 +274,12 @@ namespace lilMCR.BodyStudio
             }
             else
             {
-                var preBlended = new Matrix4x4[vc];
+                preBlended = new Matrix4x4[vc];
+                postBlended = transformBlendShapes ? new Matrix4x4[vc] : null;
                 var postWorldPos = new Vector3[vc];
                 var postWorldNrm = new Vector3[vc];
-                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, preSkins, fbPre, new Vector3[vc], null, preBlended);
-                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, postSkins, fbPost, postWorldPos, postWorldNrm, null);
+                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, preSkins, fbPre, outPos, null, preBlended);
+                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, postSkins, fbPost, postWorldPos, postWorldNrm, postBlended);
 
                 for (int i = 0; i < vc; i++)
                 {
@@ -288,6 +293,10 @@ namespace lilMCR.BodyStudio
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
             previewMesh.vertices = outPos;
             previewMesh.normals = outNrm;
+            if (transformBlendShapes)
+            {
+                ApplyDeformedBlendShapes(sourceMesh, previewMesh, srcNrm, preBlended, postBlended, in fbPre, in fbPost);
+            }
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
@@ -819,6 +828,17 @@ namespace lilMCR.BodyStudio
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
             previewMesh.vertices = outPos;
             previewMesh.normals = outNrm;
+            if (sourceMesh.blendShapeCount > 0 && HasAnyBoneLinearDelta(cPre, cPost, in clothFallbackPre, in clothFallbackPost))
+            {
+                var preMats = new Matrix4x4[clothVc];
+                var postMats = new Matrix4x4[clothVc];
+                for (int i = 0; i < clothVc; i++)
+                {
+                    preMats[i] = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], cPre, clothFallbackPre);
+                    postMats[i] = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], cPost, clothFallbackPost);
+                }
+                ApplyDeformedBlendShapes(sourceMesh, previewMesh, rest.RawRestNormals, preMats, postMats, in clothFallbackPre, in clothFallbackPost);
+            }
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
@@ -834,9 +854,14 @@ namespace lilMCR.BodyStudio
             int vc = rest.ClothVertCount;
             var outPos = new Vector3[vc];
             var outNrm = new Vector3[vc];
+            Matrix4x4[] preBlended = null;
+            Matrix4x4[] postBlended = null;
+            bool transformBlendShapes = sourceMesh.blendShapeCount > 0
+                && HasAnyBoneLinearDelta(preSkins, postSkins, in fbPre, in fbPost);
+
             if (preSkins == null || postSkins == null)
             {
-                Matrix4x4 delta = fbPre.inverse * fbPost;
+                Matrix4x4 delta = ComputeSafeAffineDelta(in fbPre, in fbPost);
                 for (int i = 0; i < vc; i++)
                 {
                     outPos[i] = delta.MultiplyPoint3x4(rest.RawRestPos[i]);
@@ -845,10 +870,20 @@ namespace lilMCR.BodyStudio
             }
             else
             {
+                if (transformBlendShapes)
+                {
+                    preBlended = new Matrix4x4[vc];
+                    postBlended = new Matrix4x4[vc];
+                }
                 for (int i = 0; i < vc; i++)
                 {
                     Matrix4x4 mPre = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], preSkins, fbPre);
                     Matrix4x4 mPost = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], postSkins, fbPost);
+                    if (transformBlendShapes)
+                    {
+                        preBlended[i] = mPre;
+                        postBlended[i] = mPost;
+                    }
                     Vector3 pW = mPost.MultiplyPoint3x4(rest.RawRestPos[i]);
                     Vector3 nW = BodyStudioMeshEval.TransformNormalSafe(in mPost, rest.RawRestNormals[i]);
                     outPos[i] = InvertAffinePoint(in mPre, pW);
@@ -861,6 +896,10 @@ namespace lilMCR.BodyStudio
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
             previewMesh.vertices = outPos;
             previewMesh.normals = outNrm;
+            if (transformBlendShapes)
+            {
+                ApplyDeformedBlendShapes(sourceMesh, previewMesh, rest.RawRestNormals, preBlended, postBlended, in fbPre, in fbPost);
+            }
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
@@ -981,6 +1020,10 @@ namespace lilMCR.BodyStudio
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
             previewMesh.vertices = outPos;
             previewMesh.normals = outNrm;
+            if (sourceMesh.blendShapeCount > 0 && HasAnyBoneLinearDelta(clothPreSkins, clothPostSkins, in clothFallbackPre, in clothFallbackPost))
+            {
+                ApplyDeformedBlendShapes(sourceMesh, previewMesh, rest.RawRestNormals, preMats, postMats, in clothFallbackPre, in clothFallbackPost);
+            }
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
@@ -1037,6 +1080,424 @@ namespace lilMCR.BodyStudio
             }
             if (fallback != null) return fallback;
             return smr != null && mesh != null ? BuildRawRestSkins(smr, mesh) : null;
+        }
+
+        private readonly struct Linear3x3
+        {
+            public readonly float m00, m01, m02;
+            public readonly float m10, m11, m12;
+            public readonly float m20, m21, m22;
+
+            public static readonly Linear3x3 Identity = new Linear3x3(
+                1f, 0f, 0f,
+                0f, 1f, 0f,
+                0f, 0f, 1f);
+
+            public Linear3x3(
+                float m00, float m01, float m02,
+                float m10, float m11, float m12,
+                float m20, float m21, float m22)
+            {
+                this.m00 = m00; this.m01 = m01; this.m02 = m02;
+                this.m10 = m10; this.m11 = m11; this.m12 = m12;
+                this.m20 = m20; this.m21 = m21; this.m22 = m22;
+            }
+
+            public Vector3 Multiply(Vector3 v)
+            {
+                return new Vector3(
+                    m00 * v.x + m01 * v.y + m02 * v.z,
+                    m10 * v.x + m11 * v.y + m12 * v.z,
+                    m20 * v.x + m21 * v.y + m22 * v.z);
+            }
+
+            public bool IsApproximatelyIdentity(float eps = 1e-4f)
+            {
+                return Mathf.Abs(m00 - 1f) <= eps && Mathf.Abs(m01) <= eps && Mathf.Abs(m02) <= eps
+                    && Mathf.Abs(m10) <= eps && Mathf.Abs(m11 - 1f) <= eps && Mathf.Abs(m12) <= eps
+                    && Mathf.Abs(m20) <= eps && Mathf.Abs(m21) <= eps && Mathf.Abs(m22 - 1f) <= eps;
+            }
+
+            public bool IsApproximatelyPositiveScalarIdentity(float eps = 1e-4f)
+            {
+                float c = (m00 + m11 + m22) * (1f / 3f);
+                if (c <= 1e-6f) return false;
+                float tol = eps * c;
+                return Mathf.Abs(m00 - c) <= tol && Mathf.Abs(m01) <= tol && Mathf.Abs(m02) <= tol
+                    && Mathf.Abs(m10) <= tol && Mathf.Abs(m11 - c) <= tol && Mathf.Abs(m12) <= tol
+                    && Mathf.Abs(m20) <= tol && Mathf.Abs(m21) <= tol && Mathf.Abs(m22 - c) <= tol;
+            }
+        }
+
+        private static bool IsSingular3x3(in Vector3 c0, in Vector3 c1, in Vector3 c2, float det)
+        {
+            float normSq = c0.sqrMagnitude * c1.sqrMagnitude * c2.sqrMagnitude;
+            return Mathf.Abs(det) < 1e-10f || (normSq > 1e-24f && det * det < 1e-12f * normSq);
+        }
+
+        private static Matrix4x4 ComputeSafeAffineDelta(in Matrix4x4 pre, in Matrix4x4 post)
+        {
+            Vector3 c0 = new Vector3(pre.m00, pre.m10, pre.m20);
+            Vector3 c1 = new Vector3(pre.m01, pre.m11, pre.m21);
+            Vector3 c2 = new Vector3(pre.m02, pre.m12, pre.m22);
+            float det = Vector3.Dot(c0, Vector3.Cross(c1, c2));
+            if (IsSingular3x3(in c0, in c1, in c2, det))
+                return Matrix4x4.identity;
+            return pre.inverse * post;
+        }
+
+        private static bool LinearPartDiffers(in Matrix4x4 pre, in Matrix4x4 post, float relTol = 1e-5f)
+        {
+            return Mathf.Abs(post.m00 - pre.m00) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m00))
+                || Mathf.Abs(post.m01 - pre.m01) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m01))
+                || Mathf.Abs(post.m02 - pre.m02) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m02))
+                || Mathf.Abs(post.m10 - pre.m10) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m10))
+                || Mathf.Abs(post.m11 - pre.m11) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m11))
+                || Mathf.Abs(post.m12 - pre.m12) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m12))
+                || Mathf.Abs(post.m20 - pre.m20) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m20))
+                || Mathf.Abs(post.m21 - pre.m21) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m21))
+                || Mathf.Abs(post.m22 - pre.m22) > relTol * Mathf.Max(1f, Mathf.Abs(pre.m22));
+        }
+
+        private static bool HasAnyBoneLinearDelta(
+            Matrix4x4[] preSkins,
+            Matrix4x4[] postSkins,
+            in Matrix4x4 fbPre,
+            in Matrix4x4 fbPost)
+        {
+            if (LinearPartDiffers(in fbPre, in fbPost))
+                return true;
+            if (preSkins == null || postSkins == null)
+                return false;
+            if (preSkins.Length != postSkins.Length)
+                return true;
+            for (int b = 0; b < preSkins.Length; b++)
+            {
+                if (LinearPartDiffers(in preSkins[b], in postSkins[b]))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool TryComputeVertexLinearTransforms(
+            in Matrix4x4 pre,
+            in Matrix4x4 post,
+            out Linear3x3 posDelta,
+            out Linear3x3 nrmDelta,
+            out bool isPosIdentity,
+            out bool isPosScalarPosIdentity,
+            out bool isNrmScalarPosIdentity)
+        {
+            Vector3 pc0 = new Vector3(pre.m00, pre.m10, pre.m20);
+            Vector3 pc1 = new Vector3(pre.m01, pre.m11, pre.m21);
+            Vector3 pc2 = new Vector3(pre.m02, pre.m12, pre.m22);
+            Vector3 pr0 = Vector3.Cross(pc1, pc2);
+            Vector3 pr1 = Vector3.Cross(pc2, pc0);
+            Vector3 pr2 = Vector3.Cross(pc0, pc1);
+            float detPre = Vector3.Dot(pc0, pr0);
+
+            if (IsSingular3x3(in pc0, in pc1, in pc2, detPre))
+            {
+                posDelta = Linear3x3.Identity;
+                nrmDelta = Linear3x3.Identity;
+                isPosIdentity = true;
+                isPosScalarPosIdentity = true;
+                isNrmScalarPosIdentity = true;
+                return false;
+            }
+
+            // Build applies P_post * (v0 + delta) while preview proxy skins with P_pre * (v_prev + delta_prev),
+            // so matching for all weights requires delta_prev = L_pre^-1 * L_post * delta.
+            float invDetPre = 1f / detPre;
+            Vector3 r0 = pr0 * invDetPre;
+            Vector3 r1 = pr1 * invDetPre;
+            Vector3 r2 = pr2 * invDetPre;
+
+            Vector3 qc0 = new Vector3(post.m00, post.m10, post.m20);
+            Vector3 qc1 = new Vector3(post.m01, post.m11, post.m21);
+            Vector3 qc2 = new Vector3(post.m02, post.m12, post.m22);
+
+            posDelta = new Linear3x3(
+                Vector3.Dot(r0, qc0), Vector3.Dot(r0, qc1), Vector3.Dot(r0, qc2),
+                Vector3.Dot(r1, qc0), Vector3.Dot(r1, qc1), Vector3.Dot(r1, qc2),
+                Vector3.Dot(r2, qc0), Vector3.Dot(r2, qc1), Vector3.Dot(r2, qc2));
+
+            // Normals match TransformNormalByTranspose(pre, TransformNormalSafe(post, n)):
+            // N = sign(det(L_post)) * L_pre^T * cof(L_post), later scaled by 1 / |N * n0|.
+            Vector3 qr0 = Vector3.Cross(qc1, qc2);
+            Vector3 qr1 = Vector3.Cross(qc2, qc0);
+            Vector3 qr2 = Vector3.Cross(qc0, qc1);
+            float signPost = Vector3.Dot(qc0, qr0) < 0f ? -1f : 1f;
+
+            nrmDelta = new Linear3x3(
+                signPost * Vector3.Dot(pc0, qr0), signPost * Vector3.Dot(pc0, qr1), signPost * Vector3.Dot(pc0, qr2),
+                signPost * Vector3.Dot(pc1, qr0), signPost * Vector3.Dot(pc1, qr1), signPost * Vector3.Dot(pc1, qr2),
+                signPost * Vector3.Dot(pc2, qr0), signPost * Vector3.Dot(pc2, qr1), signPost * Vector3.Dot(pc2, qr2));
+
+            isPosIdentity = posDelta.IsApproximatelyIdentity();
+            isPosScalarPosIdentity = isPosIdentity || posDelta.IsApproximatelyPositiveScalarIdentity();
+            isNrmScalarPosIdentity = nrmDelta.IsApproximatelyPositiveScalarIdentity();
+            return true;
+        }
+
+        private static bool HasAnyNonZero(Vector3[] arr)
+        {
+            if (arr == null) return false;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                if (arr[i].sqrMagnitude > 1e-16f) return true;
+            }
+            return false;
+        }
+
+        private static void ApplyDeformedBlendShapes(
+            Mesh sourceMesh,
+            Mesh previewMesh,
+            Vector3[] srcNrm,
+            Matrix4x4[] preBlended,
+            Matrix4x4[] postBlended,
+            in Matrix4x4 uniformPre,
+            in Matrix4x4 uniformPost)
+        {
+            int shapeCount = sourceMesh.blendShapeCount;
+            if (shapeCount == 0 || previewMesh == null) return;
+            int vc = sourceMesh.vertexCount;
+            if (vc == 0 || srcNrm == null || srcNrm.Length != vc) return;
+
+            bool isUniform = preBlended == null || postBlended == null;
+            Linear3x3 uPosDelta = Linear3x3.Identity;
+            Linear3x3 uNrmDelta = Linear3x3.Identity;
+            bool uPosId = true;
+            bool uPosScalarPosId = true;
+            bool uNrmScalarPosId = true;
+
+            if (isUniform)
+            {
+                TryComputeVertexLinearTransforms(
+                    in uniformPre, in uniformPost,
+                    out uPosDelta, out uNrmDelta,
+                    out uPosId, out uPosScalarPosId, out uNrmScalarPosId);
+                if (uPosId && uNrmScalarPosId) return;
+            }
+
+            // Per-vertex lazy cache (0 = uncomputed, 1 = identity/no-op, 2 = active transform).
+            byte[] vtxState = isUniform ? null : new byte[vc];
+            Linear3x3[] vtxPos = null;
+            Linear3x3[] vtxNrm = null;
+            byte[] vtxFlags = null;
+
+            var dv = new Vector3[vc];
+            var dn = new Vector3[vc];
+            var dt = new Vector3[vc];
+
+            Vector4[] srcTan = null;
+            Vector4[] outTan = null;
+            bool tangentsChecked = false;
+            bool tangentsModified = false;
+            bool rebuilt = false;
+
+            for (int s = 0; s < shapeCount; s++)
+            {
+                string shapeName = sourceMesh.GetBlendShapeName(s);
+                int frameCount = sourceMesh.GetBlendShapeFrameCount(s);
+                for (int f = 0; f < frameCount; f++)
+                {
+                    float frameWeight = sourceMesh.GetBlendShapeFrameWeight(s, f);
+                    sourceMesh.GetBlendShapeFrameVertices(s, f, dv, dn, dt);
+
+                    bool frameChanged = false;
+                    bool frameHasNrm = false;
+                    bool frameHasTan = false;
+
+                    for (int v = 0; v < vc; v++)
+                    {
+                        Vector3 dvv = dv[v];
+                        Vector3 dnn = dn[v];
+                        Vector3 dtt = dt[v];
+                        bool hasV = dvv.sqrMagnitude > 1e-16f;
+                        bool hasN = dnn.sqrMagnitude > 1e-16f;
+                        bool hasT = dtt.sqrMagnitude > 1e-16f;
+                        if (!hasV && !hasN && !hasT) continue;
+
+                        Linear3x3 posMat, nrmMat;
+                        bool posNotId, posNotScalar, nrmNotScalar;
+
+                        if (isUniform)
+                        {
+                            posMat = uPosDelta;
+                            nrmMat = uNrmDelta;
+                            posNotId = !uPosId;
+                            posNotScalar = !uPosScalarPosId;
+                            nrmNotScalar = !uNrmScalarPosId;
+                        }
+                        else
+                        {
+                            byte st = vtxState[v];
+                            if (st == 0)
+                            {
+                                TryComputeVertexLinearTransforms(
+                                    in preBlended[v], in postBlended[v],
+                                    out Linear3x3 pd, out Linear3x3 nd,
+                                    out bool pi, out bool psi, out bool nsi);
+                                if (pi && nsi)
+                                {
+                                    vtxState[v] = 1;
+                                    if (hasN) frameHasNrm = true;
+                                    if (hasT) frameHasTan = true;
+                                    continue;
+                                }
+                                if (vtxPos == null)
+                                {
+                                    vtxPos = new Linear3x3[vc];
+                                    vtxNrm = new Linear3x3[vc];
+                                    vtxFlags = new byte[vc];
+                                }
+                                vtxPos[v] = pd;
+                                vtxNrm[v] = nd;
+                                byte fl = 0;
+                                if (!pi) fl |= 1;
+                                if (!psi) fl |= 2;
+                                if (!nsi) fl |= 4;
+                                vtxFlags[v] = fl;
+                                vtxState[v] = 2;
+                                posMat = pd;
+                                nrmMat = nd;
+                                posNotId = !pi;
+                                posNotScalar = !psi;
+                                nrmNotScalar = !nsi;
+                            }
+                            else if (st == 1)
+                            {
+                                if (hasN) frameHasNrm = true;
+                                if (hasT) frameHasTan = true;
+                                continue;
+                            }
+                            else
+                            {
+                                posMat = vtxPos[v];
+                                nrmMat = vtxNrm[v];
+                                byte fl = vtxFlags[v];
+                                posNotId = (fl & 1) != 0;
+                                posNotScalar = (fl & 2) != 0;
+                                nrmNotScalar = (fl & 4) != 0;
+                            }
+                        }
+
+                        if (hasV && posNotId)
+                        {
+                            dv[v] = posMat.Multiply(dvv);
+                            frameChanged = true;
+                        }
+                        if (hasN)
+                        {
+                            if (nrmNotScalar)
+                            {
+                                Vector3 nBase = nrmMat.Multiply(srcNrm[v]);
+                                float nLenSq = nBase.sqrMagnitude;
+                                Vector3 nextDn = nLenSq > 1e-12f
+                                    ? nrmMat.Multiply(dnn) * (1f / Mathf.Sqrt(nLenSq))
+                                    : Vector3.zero;
+                                dn[v] = nextDn;
+                                if (nextDn.sqrMagnitude > 1e-16f) frameHasNrm = true;
+                                frameChanged = true;
+                            }
+                            else
+                            {
+                                frameHasNrm = true;
+                            }
+                        }
+                        if (hasT)
+                        {
+                            if (posNotScalar)
+                            {
+                                if (!tangentsChecked)
+                                {
+                                    tangentsChecked = true;
+                                    Vector4[] tArr = sourceMesh.tangents;
+                                    if (tArr != null && tArr.Length == vc)
+                                    {
+                                        srcTan = tArr;
+                                        outTan = (Vector4[])tArr.Clone();
+                                    }
+                                }
+                                Vector3 nextDt;
+                                if (srcTan != null)
+                                {
+                                    Vector4 t4 = srcTan[v];
+                                    Vector3 tBase = posMat.Multiply(new Vector3(t4.x, t4.y, t4.z));
+                                    float tLenSq = tBase.sqrMagnitude;
+                                    if (tLenSq > 1e-12f)
+                                    {
+                                        float invT = 1f / Mathf.Sqrt(tLenSq);
+                                        nextDt = posMat.Multiply(dtt) * invT;
+                                        Vector3 tNorm = tBase * invT;
+                                        outTan[v] = new Vector4(tNorm.x, tNorm.y, tNorm.z, t4.w);
+                                        tangentsModified = true;
+                                    }
+                                    else
+                                    {
+                                        nextDt = Vector3.zero;
+                                    }
+                                }
+                                else
+                                {
+                                    nextDt = posMat.Multiply(dtt);
+                                }
+                                dt[v] = nextDt;
+                                if (nextDt.sqrMagnitude > 1e-16f) frameHasTan = true;
+                                frameChanged = true;
+                            }
+                            else
+                            {
+                                frameHasTan = true;
+                            }
+                        }
+                    }
+
+                    if (!rebuilt && frameChanged)
+                    {
+                        rebuilt = true;
+                        previewMesh.ClearBlendShapes();
+                        if (s > 0 || f > 0)
+                        {
+                            var rdv = new Vector3[vc];
+                            var rdn = new Vector3[vc];
+                            var rdt = new Vector3[vc];
+                            for (int ps = 0; ps <= s; ps++)
+                            {
+                                string pName = sourceMesh.GetBlendShapeName(ps);
+                                int pCount = ps < s ? sourceMesh.GetBlendShapeFrameCount(ps) : f;
+                                for (int pf = 0; pf < pCount; pf++)
+                                {
+                                    float pWeight = sourceMesh.GetBlendShapeFrameWeight(ps, pf);
+                                    sourceMesh.GetBlendShapeFrameVertices(ps, pf, rdv, rdn, rdt);
+                                    previewMesh.AddBlendShapeFrame(
+                                        pName,
+                                        pWeight,
+                                        rdv,
+                                        HasAnyNonZero(rdn) ? rdn : null,
+                                        HasAnyNonZero(rdt) ? rdt : null);
+                                }
+                            }
+                        }
+                    }
+
+                    if (rebuilt)
+                    {
+                        previewMesh.AddBlendShapeFrame(
+                            shapeName,
+                            frameWeight,
+                            dv,
+                            frameHasNrm ? dn : null,
+                            frameHasTan ? dt : null);
+                    }
+                }
+            }
+
+            if (tangentsModified && outTan != null)
+            {
+                previewMesh.tangents = outTan;
+            }
         }
 
         private static Vector3 InvertAffinePoint(in Matrix4x4 m, Vector3 p)

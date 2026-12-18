@@ -220,19 +220,41 @@ namespace Macaron.Hair
         {
             s = target as MacaronSheerHair;
             UndoHook(true);
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             SceneView.duringSceneGui += DrawScene;
         }
 
         void OnDisable()
         {
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             UndoHook(false);
             SceneView.duringSceneGui -= DrawScene;
+            CleanupCaches();
+            if (picker == this) SetPicking(false);
+        }
+
+        void OnBeforeAssemblyReload()
+        {
+            CleanupCaches();
+            if (picker == this)
+            {
+                SceneView.beforeSceneGui -= BeforeSceneGui;
+                foreach (var kv in pickMeshes) kv.Value?.Dispose();
+                pickMeshes.Clear();
+                pickHover = null;
+                picker = null;
+                mode = Mode.None;
+            }
+        }
+
+        void CleanupCaches()
+        {
             cache?.Dispose();
             cache = null;
             hoverCache?.Dispose();
             hoverCache = null;
             hoverCacheRenderer = null;
-            if (picker == this) SetPicking(false);
         }
 
         // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there

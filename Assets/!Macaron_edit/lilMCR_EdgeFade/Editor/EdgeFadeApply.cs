@@ -64,6 +64,45 @@ namespace lilMCR.EdgeFade
             catch { return null; }
         }
 
+        /// <summary>
+        /// Updates an applied Edge Fade material's importer userData inside the caller's active Undo group
+        /// via EdgeFadeFileUndo so Ctrl+Z restores the material metadata atomically with mesh edits.
+        /// </summary>
+        internal static bool UpdateAppliedInfoWithUndo(Material m, AppliedInfo info)
+        {
+            if (m == null || info == null) return false;
+            string path = AssetDatabase.GetAssetPath(m);
+            if (!IsOutput(path)) return false;
+            var importer = AssetImporter.GetAtPath(path);
+            if (importer == null) return false;
+
+            if (string.IsNullOrEmpty(info.tool)) info.tool = "lilMCR.EdgeFade";
+            string metadata = JsonUtility.ToJson(info);
+            if (importer.userData == metadata) return false;
+
+            string stem = path.Substring(0, path.Length - 4);
+            EdgeFadeFileUndo history = null;
+            try
+            {
+                history = EdgeFadeFileUndo.Begin(stem);
+                if (!history) return false;
+                importer.userData = metadata;
+                importer.SaveAndReimport();
+                history.Commit(stem);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (history)
+                {
+                    try { history.Restore(true); }
+                    catch (Exception rollbackEx) { Debug.LogWarning("[lilMCR Edge Fade] " + rollbackEx.Message); }
+                }
+                Debug.LogWarning("[lilMCR Edge Fade] Failed to update applied metadata for '" + path + "': " + ex.Message);
+                return false;
+            }
+        }
+
         public static Material LoadOriginal(AppliedInfo info)
         {
             if (info == null || string.IsNullOrEmpty(info.originalGuid)) return null;
@@ -78,9 +117,9 @@ namespace lilMCR.EdgeFade
         public static bool Apply(EdgeFadeSettings settings, EdgeFadeTarget t, List<string> messages)
         {
             if (t == null || t.renderer == null) { messages.Add(EFText.T("沒有可以套用的對象。請先選取範圍。")); return false; }
-            var mats = t.renderer.sharedMaterials;
-            if (t.slot < 0 || t.slot >= mats.Length) return false;
-            var source = EdgeFadeBaker.SourceMaterial(t, mats);
+            var sourceMats = MacaronPreviewCoordinator.UnwrapRendererMaterials(t.renderer);
+            if (t.slot < 0 || t.slot >= sourceMats.Length) return false;
+            var source = EdgeFadeBaker.SourceMaterial(t, sourceMats);
             if (source == null || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(source, out string srcGuid, out long srcId))
             {
                 messages.Add(EFText.T("原本的材質不是專案中的檔案，無法套用。"));
@@ -88,7 +127,7 @@ namespace lilMCR.EdgeFade
             }
             var job = settings.Clone();
             job.targets.Add(t);
-            var result = EdgeFadeBaker.Build(job, MeshOf, r => r.sharedMaterials);
+            var result = EdgeFadeBaker.Build(job, MeshOf, MacaronPreviewCoordinator.UnwrapRendererMaterials);
             messages.AddRange(result.warnings);
             if (result.outputs.Count == 0)
             {
@@ -102,7 +141,7 @@ namespace lilMCR.EdgeFade
             try
             {
                 MacaronCore.EnsureFolder(folder);
-                string basePath = BasePath(folder, o, mats[t.slot]);
+                string basePath = BasePath(folder, o, sourceMats[t.slot]);
                 history = EdgeFadeFileUndo.Begin(basePath);
                 AssetDatabase.StartAssetEditing();
                 try
@@ -134,7 +173,7 @@ namespace lilMCR.EdgeFade
                 }
 
                 Undo.RecordObject(t.renderer, "lilMCR Edge Fade Apply");
-                mats = t.renderer.sharedMaterials;
+                var mats = t.renderer.sharedMaterials;
                 mats[t.slot] = mat;
                 t.renderer.sharedMaterials = mats;
                 if (PrefabUtility.IsPartOfPrefabInstance(t.renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(t.renderer);
@@ -163,7 +202,7 @@ namespace lilMCR.EdgeFade
             if (renderer == null) return false;
             var mats = renderer.sharedMaterials;
             if (slot < 0 || slot >= mats.Length) return false;
-            var original = LoadOriginal(ReadInfo(mats[slot]));
+            var original = LoadOriginal(ReadInfo(MacaronCore.UnwrapPreviewMaterial(mats[slot])));
             if (original == null) return false;
             Undo.RecordObject(renderer, "lilMCR Edge Fade Restore");
             mats[slot] = original;
@@ -207,7 +246,7 @@ namespace lilMCR.EdgeFade
                 if (!r) continue;
                 var slots = r.sharedMaterials;
                 for (int i = 0; i < slots.Length; ++i)
-                    if ((r != o.renderer || i != o.slot) && slots[i] == current) return false;
+                    if ((r != o.renderer || i != o.slot) && MacaronCore.UnwrapPreviewMaterial(slots[i]) == current) return false;
             }
             foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
             {

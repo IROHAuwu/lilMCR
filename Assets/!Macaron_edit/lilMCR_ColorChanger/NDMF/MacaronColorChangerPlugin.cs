@@ -42,7 +42,7 @@ namespace liltoon_MCR.ColorChanger
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 Material[] current = r.sharedMaterials;
-                Material[] restored = System.Array.ConvertAll<Material, Material>(current, CCPreview.OriginalOf);
+                Material[] restored = System.Array.ConvertAll<Material, Material>(current, MacaronCore.UnwrapPreviewMaterial);
                 if(!restored.SequenceEqual(current)) r.sharedMaterials = restored;
             }
 

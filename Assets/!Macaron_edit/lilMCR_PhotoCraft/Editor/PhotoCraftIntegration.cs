@@ -1,5 +1,5 @@
 using System;
-using System.Reflection;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using liltoon_MCR;
@@ -23,51 +23,115 @@ namespace Chromaloom
             menu.DropDown(area);
         }
 
-        // NDMF is optional. Use the same per-plugin preview switch as its Preferences UI.
-        const string HairId="macaron.lilmcr-hair";
-        // NDMF may still render a proxy after the hair pass is suspended. That proxy
-        // does not inherit Photo Craft's per-slot MaterialPropertyBlocks.
-        bool previewVisible,exclusionWarning;
-        IDisposable previewExclusion;
+        const string PreviewCoordinatorId="lilMCR.PhotoCraft";
+        const string MpbLayerId="lilMCR.PhotoCraft";
+        const int MpbLayerPriority=20;
+        static readonly HashSet<PhotoCraft> s_instances=new HashSet<PhotoCraft>();
+        static bool s_coordinatorRegistered;
+
+        // NDMF is optional. Exclude only the resolved avatar root via MacaronPreviewCoordinator
+        // (refcounted) because NDMF proxies do not inherit Photo Craft's per-slot MaterialPropertyBlocks.
+        bool previewVisible,exclusionWarning,hasDirectPreviewExclusion,suspendedByCoordinator;
         GameObject previewTarget;
-        static readonly Type NdmfPreview=Type.GetType("nadena.dev.ndmf.preview.NDMFPreview, nadena.dev.ndmf");
-        const BindingFlags PreviewFlags=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
-        static readonly MethodInfo ExcludeTarget=NdmfPreview?.GetMethod("ExcludeAvatarFromDefaultPreview",PreviewFlags);
-        static readonly MethodInfo AlreadyExcluded=NdmfPreview?.GetMethod("IsExcludedFromDefaultPreview",PreviewFlags);
+
+        [InitializeOnLoadMethod]
+        static void RegisterPreviewCoordinator()
+        {
+            if(s_coordinatorRegistered)return;
+            s_coordinatorRegistered=true;
+            MacaronPreviewCoordinator.RegisterLivePreview(new MacaronLivePreviewRegistration
+            {
+                Id=PreviewCoordinatorId,
+                OwnerWindowTypeName=nameof(PhotoCraft),
+                IsActive=IsAnyPreviewActive,
+                Suspend=SuspendAllPreviews,
+                Resume=ResumeAllPreviews,
+                RestoreCloneForBuild=RestoreCloneForBuild,
+            });
+            AssemblyReloadEvents.beforeAssemblyReload-=OnStaticBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload+=OnStaticBeforeAssemblyReload;
+        }
+        static void OnStaticBeforeAssemblyReload()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload-=OnStaticBeforeAssemblyReload;
+            s_coordinatorRegistered=false;
+            MacaronPreviewCoordinator.UnregisterLivePreview(PreviewCoordinatorId);
+        }
+        static bool IsAnyPreviewActive()
+        {
+            foreach(var w in s_instances)
+                if(w!=null&&(w.suspendedByCoordinator||w.hasDirectPreviewExclusion||w.groups.Exists(g=>g.activeSlots.Count!=0)))
+                    return true;
+            return false;
+        }
+        static void SuspendAllPreviews()
+        {
+            if(s_instances.Count==0)return;
+            foreach(var w in new List<PhotoCraft>(s_instances))
+                if(w!=null)w.SuspendPreview();
+        }
+        static void ResumeAllPreviews()
+        {
+            if(s_instances.Count==0)return;
+            foreach(var w in new List<PhotoCraft>(s_instances))
+                if(w!=null)w.ResumePreview();
+        }
+        static int RestoreCloneForBuild(GameObject avatarRoot)
+        {
+            if(avatarRoot!=null)MacaronPreviewCoordinator.ClearPropertyBlockLayer(avatarRoot,MpbLayerId);
+            return 0;
+        }
+        void SuspendPreview()
+        {
+            if(suspendedByCoordinator){ReleaseDirectPreview();return;}
+            if(!hasDirectPreviewExclusion&&!groups.Exists(g=>g.activeSlots.Count!=0))return;
+            suspendedByCoordinator=true;
+            foreach(var g in groups)Restore(g);
+            ReleaseDirectPreview();
+        }
+        void ResumePreview()
+        {
+            if(!suspendedByCoordinator)return;
+            suspendedByCoordinator=false;
+            if(compare||!mesh||EditorApplication.isPlayingOrWillChangePlaymode)return;
+            foreach(var g in groups)
+            {
+                if(!g.dirty&&!g.psdPreview)continue;
+                try{Preview(g);}
+                catch(Exception e){message=e.GetBaseException().Message;failed=true;}
+            }
+            SyncDirectPreview();
+            Repaint();
+        }
 
         void ReleaseDirectPreview()
         {
-            var token=previewExclusion;
-            previewExclusion=null;
+            hasDirectPreviewExclusion=false;
             previewTarget=null;
-            if(token==null)return;
-            try{token.Dispose();}
-            catch(Exception e){PreviewWarning(e);}
+            MacaronPreviewCoordinator.ReleaseNdmfAvatarExclusion(this);
         }
-        void PreviewWarning(Exception e)
+        void PreviewWarning(string detail)
         {
             if(exclusionWarning)return;
             exclusionWarning=true;
-            Debug.LogWarning("[PhotoCraft] "+PhotoCraftText.L("無法隔離 NDMF 代理預覽。","NDMF のプロキシ表示を解除できませんでした。")+" "+e.GetBaseException().Message);
+            Debug.LogWarning("[PhotoCraft] "+PhotoCraftText.L("無法隔離 NDMF 代理預覽。","NDMF のプロキシ表示を解除できませんでした。")+(string.IsNullOrEmpty(detail)?"":" "+detail));
         }
         void SyncDirectPreview()
         {
-            if(!previewVisible||!mesh||compare||EditorApplication.isPlayingOrWillChangePlaymode||
-               !groups.Exists(g=>g.saved.Count!=0)){
+            if(!previewVisible||suspendedByCoordinator||!mesh||compare||EditorApplication.isPlayingOrWillChangePlaymode||
+               !groups.Exists(g=>g.activeSlots.Count!=0)){
                 ReleaseDirectPreview();
                 return;
             }
-            if(NdmfPreview==null||previewTarget==mesh.gameObject)return;
-            ReleaseDirectPreview();
-            try{
-                if(ExcludeTarget==null||AlreadyExcluded==null)
-                    throw new MissingMethodException("NDMF preview exclusion");
-                var args=new object[]{mesh.gameObject};
-                // NDMF uses a set, not a refcount. Never dispose another tool's exclusion.
-                if((bool)AlreadyExcluded.Invoke(null,args))return;
-                previewExclusion=(IDisposable)ExcludeTarget.Invoke(null,args);
-                if(previewExclusion!=null)previewTarget=mesh.gameObject;
-            }catch(Exception e){PreviewWarning(e);}
+            if(hasDirectPreviewExclusion&&previewTarget==mesh.gameObject)return;
+            if(!MacaronPreviewCoordinator.AcquireNdmfAvatarExclusion(this,mesh.gameObject,out string err)){
+                hasDirectPreviewExclusion=false;
+                previewTarget=null;
+                PreviewWarning(err);
+                return;
+            }
+            hasDirectPreviewExclusion=true;
+            previewTarget=mesh.gameObject;
         }
 
         bool hairWarning;

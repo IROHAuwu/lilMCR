@@ -312,8 +312,9 @@ namespace liltoon_MCR.Indent
                 foreach (Renderer r in renderers)
                 {
                     if (r == null || !r.transform.IsChildOf(avatarRoot.transform)) continue;
-                    foreach (Material m in r.sharedMaterials)
+                    foreach (Material rawMat in r.sharedMaterials)
                     {
+                        Material m = MacaronCore.UnwrapPreviewMaterial(rawMat);
                         if (m == null || mats.Contains(m) || !m.HasProperty("_MCR_IndentEnable")) continue;
                         if (m.GetFloat("_MCR_IndentEnable") > 0.5f || m.IsKeywordEnabled(MacaronCore.KeywordIndent)) mats.Add(m);
                     }

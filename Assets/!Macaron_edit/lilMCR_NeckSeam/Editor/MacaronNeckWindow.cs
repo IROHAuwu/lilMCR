@@ -43,6 +43,27 @@ namespace liltoon_MCR.NeckSeam
             w.Focus();
         }
 
+        sealed class CachedAnchorOffset
+        {
+            public SkinnedMeshRenderer OrigRenderer, ProxyRenderer;
+            public Mesh OrigMesh, ProxyMesh;
+            public Transform OrigAnchor, MappedAnchor;
+            public float Radius;
+            public Vector3 BoneOffset;
+        }
+
+        sealed class CachedDots
+        {
+            public Renderer Renderer;
+            public Mesh Mesh;
+            public Vector3 Position;
+            public Quaternion Rotation;
+            public Vector3[] Points;
+        }
+
+        readonly Dictionary<SkinnedMeshRenderer, CachedAnchorOffset> anchorOffsetCache = new Dictionary<SkinnedMeshRenderer, CachedAnchorOffset>();
+        readonly Dictionary<NeckPart, CachedDots> dotCache = new Dictionary<NeckPart, CachedDots>();
+
         void OnEnable()
         {
             minSize = new Vector2(440, 540);
@@ -50,7 +71,14 @@ namespace liltoon_MCR.NeckSeam
             SceneView.duringSceneGui += DrawScene;
             UndoHook(true);
             EditorApplication.update += Tick;
+            AssemblyReloadEvents.beforeAssemblyReload += ClearPlan;
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
             NeckLive.Dropped += OnDropped;
+        }
+
+        void OnPlayModeChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode) { ClearPlan(); Repaint(); }
         }
 
         // Another tool changed a previewed renderer: the preview was built from the old materials, so start over.
@@ -66,6 +94,8 @@ namespace liltoon_MCR.NeckSeam
             SceneView.duringSceneGui -= DrawScene;
             UndoHook(false);
             EditorApplication.update -= Tick;
+            AssemblyReloadEvents.beforeAssemblyReload -= ClearPlan;
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
             NeckLive.Dropped -= OnDropped;
             ClearPlan();
             SceneView.RepaintAll();
@@ -73,8 +103,246 @@ namespace liltoon_MCR.NeckSeam
 
         static bool IsSceneObject(GameObject go) => go && go.scene.IsValid() && !EditorUtility.IsPersistent(go);
         bool Owned(Component c) => avatar && c && c.transform.IsChildOf(avatar.transform);
-        Vector3 Center => anchor ? anchor.TransformPoint(offset) : Vector3.zero;
+        Vector3 Center
+        {
+            get
+            {
+                ResolveEffectiveAnchor(out var effectiveAnchor, out var deformBoneOffset);
+                return effectiveAnchor ? effectiveAnchor.TransformPoint(offset + deformBoneOffset) : Vector3.zero;
+            }
+        }
         NeckDirection Direction => (NeckDirection)Mathf.Clamp(direction, 0, 2);
+
+        void ResolveEffectiveAnchor(out Transform effectiveAnchor, out Vector3 deformBoneOffset)
+        {
+            effectiveAnchor = anchor;
+            deformBoneOffset = Vector3.zero;
+            if (!anchor) return;
+
+            bool hasMapped = false;
+            Transform fallbackMapped = anchor;
+            SkinnedMeshRenderer first = target ? target : source;
+            SkinnedMeshRenderer second = source && source != first ? source : null;
+
+            if (TryResolveAnchorOnRenderer(first, anchor, out var mappedA, out var deltaA, out bool hasDeformA))
+            {
+                if (hasDeformA) { effectiveAnchor = mappedA; deformBoneOffset = deltaA; return; }
+                fallbackMapped = mappedA;
+                hasMapped = true;
+            }
+            if (second && TryResolveAnchorOnRenderer(second, anchor, out var mappedB, out var deltaB, out bool hasDeformB))
+            {
+                if (hasDeformB) { effectiveAnchor = mappedB; deformBoneOffset = deltaB; return; }
+                if (!hasMapped) fallbackMapped = mappedB;
+            }
+            effectiveAnchor = fallbackMapped;
+        }
+
+        bool TryResolveAnchorOnRenderer(SkinnedMeshRenderer origSmr, Transform origAnchor,
+            out Transform mappedAnchor, out Vector3 deformBoneOffset, out bool hasDeform)
+        {
+            mappedAnchor = origAnchor;
+            deformBoneOffset = Vector3.zero;
+            hasDeform = false;
+            if (!origSmr || !origAnchor) return false;
+
+            var origMesh = NeckLive.OriginalMesh(origSmr);
+            if (!origMesh) return false;
+            if (!MacaronCore.TryResolvePreviewGeometry(origSmr, origMesh, out var targetR, out var targetMesh, allowAppendedVertices: true))
+                return false;
+            if (targetR == origSmr || !(targetR is SkinnedMeshRenderer proxySmr) || !targetMesh)
+                return false;
+
+            var origBones = origSmr.bones;
+            int boneIdx = origBones != null ? Array.IndexOf(origBones, origAnchor) : -1;
+            var proxyBones = proxySmr.bones;
+            if (boneIdx >= 0 && proxyBones != null && boneIdx < proxyBones.Length && proxyBones[boneIdx])
+                mappedAnchor = proxyBones[boneIdx];
+
+            if (targetMesh == origMesh)
+                return mappedAnchor != origAnchor;
+
+            if (anchorOffsetCache.TryGetValue(origSmr, out var cache)
+                && cache.OrigRenderer == origSmr && cache.ProxyRenderer == proxySmr
+                && cache.OrigMesh == origMesh && cache.ProxyMesh == targetMesh
+                && cache.OrigAnchor == origAnchor && cache.MappedAnchor == mappedAnchor
+                && Mathf.Approximately(cache.Radius, radiusCm))
+            {
+                deformBoneOffset = cache.BoneOffset;
+                hasDeform = deformBoneOffset.sqrMagnitude > 1e-10f;
+                return hasDeform || mappedAnchor != origAnchor;
+            }
+
+            bool ok = TryComputeBoneLocalDeformOffset(origSmr, origMesh, proxySmr, targetMesh, origAnchor, mappedAnchor, boneIdx, radiusCm * .01f, out var computed);
+            Vector3 storedOffset = ok ? computed : Vector3.zero;
+            anchorOffsetCache[origSmr] = new CachedAnchorOffset
+            {
+                OrigRenderer = origSmr,
+                ProxyRenderer = proxySmr,
+                OrigMesh = origMesh,
+                ProxyMesh = targetMesh,
+                OrigAnchor = origAnchor,
+                MappedAnchor = mappedAnchor,
+                Radius = radiusCm,
+                BoneOffset = storedOffset
+            };
+            deformBoneOffset = storedOffset;
+            hasDeform = storedOffset.sqrMagnitude > 1e-10f;
+            return hasDeform || mappedAnchor != origAnchor;
+        }
+
+        static bool TryComputeBoneLocalDeformOffset(SkinnedMeshRenderer origSmr, Mesh origMesh, SkinnedMeshRenderer proxySmr,
+            Mesh proxyMesh, Transform origAnchor, Transform mappedAnchor, int boneIdx, float searchRadius, out Vector3 boneOffset)
+        {
+            boneOffset = Vector3.zero;
+            int origVertCount = origMesh.vertexCount;
+            if (origVertCount <= 0 || proxyMesh.vertexCount < origVertCount) return false;
+
+            if (origMesh.isReadable && proxyMesh.isReadable && boneIdx >= 0)
+            {
+                var origBinds = origMesh.bindposes;
+                var proxyBinds = proxyMesh.bindposes;
+                if (boneIdx < origBinds.Length && boneIdx < proxyBinds.Length && MatricesClose(origBinds[boneIdx], proxyBinds[boneIdx]))
+                {
+                    var per = origMesh.GetBonesPerVertex();
+                    var all = origMesh.GetAllBoneWeights();
+                    if (per.Length == origVertCount)
+                    {
+                        var strong = new List<(int vertex, float weight)>();
+                        var weak = new List<(int vertex, float weight)>();
+                        int cursor = 0;
+                        for (int v = 0; v < origVertCount; v++)
+                        {
+                            int n = per[v];
+                            for (int j = 0; j < n; j++, cursor++)
+                            {
+                                var bw = all[cursor];
+                                if (bw.boneIndex != boneIdx || bw.weight <= 0.01f) continue;
+                                if (bw.weight >= 0.5f) strong.Add((v, bw.weight));
+                                else if (strong.Count == 0) weak.Add((v, bw.weight));
+                            }
+                        }
+                        var chosen = strong.Count > 0 ? strong : weak;
+                        if (chosen.Count == 0) return false;
+
+                        var origVerts = origMesh.vertices;
+                        var proxyVerts = proxyMesh.vertices;
+                        if (origVerts.Length == origVertCount && proxyVerts.Length >= origVertCount)
+                        {
+                            var origBind = origBinds[boneIdx];
+                            int step = Math.Max(1, chosen.Count / 64);
+                            Vector3 sum = Vector3.zero;
+                            float wSum = 0f;
+                            for (int i = 0; i < chosen.Count; i += step)
+                            {
+                                int v = chosen[i].vertex;
+                                float w = chosen[i].weight;
+                                sum += origBind.MultiplyVector(proxyVerts[v] - origVerts[v]) * w;
+                                wSum += w;
+                            }
+                            if (wSum > 1e-6f)
+                            {
+                                boneOffset = sum / wSum;
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                }
+            }
+
+            // Fallback for unreadable meshes or unweighted anchor transforms: sample nearest vertices via BakeMesh.
+            var origBaked = new Mesh();
+            var proxyBaked = new Mesh();
+            try
+            {
+                origSmr.BakeMesh(origBaked, false);
+                proxySmr.BakeMesh(proxyBaked, false);
+                var p0 = origBaked.vertices;
+                var p1 = proxyBaked.vertices;
+                if (p0.Length == 0 || p1.Length < p0.Length) return false;
+                var m0 = Matrix4x4.TRS(origSmr.transform.position, origSmr.transform.rotation, Vector3.one);
+                var m1 = Matrix4x4.TRS(proxySmr.transform.position, proxySmr.transform.rotation, Vector3.one);
+                Vector3 anchorPos = origAnchor.position;
+                float r2 = Mathf.Max(searchRadius * 1.5f, 0.08f);
+                r2 *= r2;
+                var near = new List<int>();
+                for (int v = 0; v < p0.Length; v++)
+                {
+                    if ((m0.MultiplyPoint3x4(p0[v]) - anchorPos).sqrMagnitude <= r2) near.Add(v);
+                }
+                if (near.Count == 0) return false;
+                int step = Math.Max(1, near.Count / 64);
+                Vector3 worldSum = Vector3.zero;
+                int count = 0;
+                for (int i = 0; i < near.Count; i += step)
+                {
+                    int v = near[i];
+                    worldSum += m1.MultiplyPoint3x4(p1[v]) - m0.MultiplyPoint3x4(p0[v]);
+                    count++;
+                }
+                if (count > 0)
+                {
+                    boneOffset = mappedAnchor.InverseTransformVector(worldSum / count);
+                    return true;
+                }
+                return false;
+            }
+            finally
+            {
+                DestroyImmediate(origBaked);
+                DestroyImmediate(proxyBaked);
+            }
+        }
+
+        static bool MatricesClose(Matrix4x4 a, Matrix4x4 b)
+        {
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 4; c++)
+                    if (Mathf.Abs(a[r, c] - b[r, c]) > 1e-4f) return false;
+            return true;
+        }
+
+        Vector3[] ResolveDisplayDots(NeckPart part)
+        {
+            if (part == null || part.Dots == null) return null;
+            var field = part.Field;
+            if (field == null || !part.Renderer || !field.Mesh) return part.Dots;
+
+            if (!MacaronCore.TryResolvePreviewGeometry(part.Renderer, field.Mesh, out var targetR, out var targetMesh, allowAppendedVertices: true))
+                return part.Dots;
+            if (targetR == field.DisplayRenderer && targetMesh == field.DisplayMesh)
+                return part.Dots;
+            if (!(targetR is SkinnedMeshRenderer targetSmr) || !targetMesh || part.DotVertices == null || part.DotVertices.Length == 0)
+                return part.Dots;
+
+            Vector3 pos = targetSmr.transform.position;
+            Quaternion rot = targetSmr.transform.rotation;
+            if (dotCache.TryGetValue(part, out var cached)
+                && cached.Renderer == targetR && cached.Mesh == targetMesh
+                && (cached.Position - pos).sqrMagnitude < 1e-10f
+                && Quaternion.Angle(cached.Rotation, rot) < 1e-3f)
+            {
+                return cached.Points;
+            }
+
+            var baked = new Mesh();
+            try
+            {
+                targetSmr.BakeMesh(baked, false);
+                var verts = baked.vertices;
+                var matrix = Matrix4x4.TRS(pos, rot, Vector3.one);
+                var pts = new Vector3[part.DotVertices.Length];
+                for (int i = 0; i < pts.Length; i++)
+                {
+                    int vIdx = part.DotVertices[i];
+                    pts[i] = (uint)vIdx < (uint)verts.Length ? matrix.MultiplyPoint3x4(verts[vIdx]) : part.Dots[i];
+                }
+                dotCache[part] = new CachedDots { Renderer = targetR, Mesh = targetMesh, Position = pos, Rotation = rot, Points = pts };
+                return pts;
+            }
+            finally { DestroyImmediate(baked); }
+        }
 
         void SetAvatar(GameObject go)
         {
@@ -110,14 +378,15 @@ namespace liltoon_MCR.NeckSeam
                 var mats = renderer.sharedMaterials;
                 for (int i = 0; i < Mathf.Min(mats.Length, renderer.sharedMesh.subMeshCount); i++)
                 {
-                    if (!mats[i]) continue;
-                    string n = mats[i].name.ToLowerInvariant();
+                    var mat = MacaronCore.UnwrapPreviewMaterial(mats[i]);
+                    if (!mat) continue;
+                    string n = mat.name.ToLowerInvariant();
                     string r = renderer.name.ToLowerInvariant();
                     bool named = head ? n.Contains("face") || n.Contains("head") || n.Contains("顔") || n.Contains("臉") :
                         n.Contains("body") || n.Contains("skin") || n.Contains("身体") || n.Contains("身體");
                     bool meshNamed = head ? r == "head" || r == "face" : r == "body";
                     if (!named && (!meshNamed || mats.Length != 1)) continue;
-                    bool opaque = mats[i].renderQueue <= 2450;
+                    bool opaque = mat.renderQueue <= 2450;
                     int score = (named ? 4 : 0) + (meshNamed ? 2 : 0) + (opaque ? 1 : 0);
                     if (score == highest) best = null;
                     if (score <= highest) continue;
@@ -139,6 +408,8 @@ namespace liltoon_MCR.NeckSeam
             refreshAt = -1;
             previewSource = previewTarget = null;
             previewSourceMesh = previewTargetMesh = null;
+            anchorOffsetCache.Clear();
+            dotCache.Clear();
         }
 
         void SettingsChanged()
@@ -150,6 +421,7 @@ namespace liltoon_MCR.NeckSeam
         void Tick()
         {
             if (refreshAt < 0 || EditorApplication.timeSinceStartup < refreshAt || GUIUtility.hotControl != 0) return;
+            if (MacaronPreviewCoordinator.IsMaterialToolFocused("MacaronNeckWindow")) return;
             refreshAt = -1;
             Material a = Original(source, sourceSlot), b = Original(target, targetSlot);
             if (Problem(a, b) == null) Generate(a, b, false);
@@ -184,19 +456,23 @@ namespace liltoon_MCR.NeckSeam
                 var full = new Color(1f, .55f, .75f, 1f);
                 foreach (var part in plan.Parts)
                 {
-                    if (part.Dots == null) continue;
-                    for (int i = 0; i < part.Dots.Length; i++)
+                    var dots = ResolveDisplayDots(part);
+                    if (dots == null || part.DotAmounts == null) continue;
+                    int count = Mathf.Min(dots.Length, part.DotAmounts.Length);
+                    for (int i = 0; i < count; i++)
                     {
-                        var p = part.Dots[i];
+                        var p = dots[i];
                         Handles.color = Color.Lerp(dim, full, part.DotAmounts[i]);
                         Handles.DotHandleCap(0, p, Quaternion.identity, HandleUtility.GetHandleSize(p) * .008f, EventType.Repaint);
                     }
                 }
             }
             if (!moveCenter || !Owned(anchor)) return;
+            ResolveEffectiveAnchor(out var effectiveAnchor, out var deformBoneOffset);
+            if (!effectiveAnchor) return;
             using (new Handles.DrawingScope(MacaronGUI.Accent))
             {
-                var c = Center;
+                var c = effectiveAnchor.TransformPoint(offset + deformBoneOffset);
                 float r = radiusCm * .01f;
                 Handles.DrawWireDisc(c, Vector3.up, r);
                 Handles.DrawWireDisc(c, Vector3.right, r);
@@ -205,7 +481,7 @@ namespace liltoon_MCR.NeckSeam
                 Vector3 next = Handles.PositionHandle(c, Quaternion.identity);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    offset = anchor.InverseTransformPoint(next);
+                    offset = effectiveAnchor.InverseTransformPoint(next) - deformBoneOffset;
                     SettingsChanged();
                 }
             }
@@ -463,7 +739,8 @@ namespace liltoon_MCR.NeckSeam
             foreach (var p in plan.Parts) if (!renderers.Contains(p.Renderer)) renderers.Add(p.Renderer);
             foreach (var r in renderers)
             {
-                var mats = (Material[])r.sharedMaterials.Clone();
+                var mats = NeckLive.OriginalMaterials(r);
+                if (mats == null) continue;
                 bool changedMats = false;
                 foreach (var part in plan.Parts)
                 {
@@ -502,11 +779,26 @@ namespace liltoon_MCR.NeckSeam
             bool any = false;
             var box = new Bounds();
             foreach (var p in plan.Parts)
-                foreach (var seed in p.Field.Seeds)
+            {
+                var dots = ResolveDisplayDots(p);
+                bool useDots = dots != null && dots != p.Dots && dots.Length > 0;
+                if (useDots)
                 {
-                    if (!any) { box = new Bounds(seed.Point, Vector3.zero); any = true; }
-                    else box.Encapsulate(seed.Point);
+                    foreach (var d in dots)
+                    {
+                        if (!any) { box = new Bounds(d, Vector3.zero); any = true; }
+                        else box.Encapsulate(d);
+                    }
                 }
+                else
+                {
+                    foreach (var seed in p.Field.Seeds)
+                    {
+                        if (!any) { box = new Bounds(seed.Point, Vector3.zero); any = true; }
+                        else box.Encapsulate(seed.Point);
+                    }
+                }
+            }
             if (!any) return;
             float reach = 0f;
             foreach (var p in plan.Parts) reach = Mathf.Max(reach, p.Field.Limit);
@@ -530,7 +822,7 @@ namespace liltoon_MCR.NeckSeam
                 plan = NeckPlan.Build(source, sourceSlot, target, targetSlot, settings,
                     (text, t) => EditorUtility.DisplayProgressBar(Title, text, t));
                 previewSource = a; previewTarget = b;
-                previewSourceMesh = source.sharedMesh; previewTargetMesh = target.sharedMesh;
+                previewSourceMesh = NeckLive.OriginalMesh(source); previewTargetMesh = NeckLive.OriginalMesh(target);
                 if (!keepPage) { page = 1; partPage = 0; showAfter = true; }
                 BuildLive();
                 ShowLive();

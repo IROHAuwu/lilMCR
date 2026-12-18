@@ -31,6 +31,7 @@ namespace liltoon_MCR.NeckSeam
         public bool[] NormalChanged;
         public int NormalCount;
         public Vector3[] Dots;
+        public int[] DotVertices;
         public float[] DotAmounts;
         public List<NeckMaterialLayer> Layers = new List<NeckMaterialLayer>();
         public NeckBones[] WeightGoal;
@@ -58,12 +59,7 @@ namespace liltoon_MCR.NeckSeam
             Parts.Clear();
         }
 
-        internal static Material SlotMaterial(SkinnedMeshRenderer r, int slot)
-        {
-            if (!r || !r.sharedMesh || slot < 0 || slot >= r.sharedMesh.subMeshCount) return null;
-            var mats = r.sharedMaterials;
-            return slot < mats.Length ? mats[slot] : null;
-        }
+        internal static Material SlotMaterial(SkinnedMeshRenderer r, int slot) => NeckLive.OriginalMaterial(r, slot);
 
         internal static NeckPlan Build(SkinnedMeshRenderer head, int headSlot, SkinnedMeshRenderer body, int bodySlot,
             NeckSettings s, Action<string, float> progress)
@@ -209,15 +205,18 @@ namespace liltoon_MCR.NeckSeam
             var f = part.Field;
             var seen = new HashSet<int>();
             var points = new List<Vector3>();
+            var vertices = new List<int>();
             var amounts = new List<float>();
             for (int v = 0; v < f.Positions.Length && points.Count < MaxDots; v++)
             {
                 float w = f.Amount[v];
                 if (w <= .01f || !seen.Add(f.Spot[v])) continue;
                 points.Add(f.Positions[v]);
+                vertices.Add(v);
                 amounts.Add(w);
             }
             part.Dots = points.ToArray();
+            part.DotVertices = vertices.ToArray();
             part.DotAmounts = amounts.ToArray();
         }
 

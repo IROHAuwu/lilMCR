@@ -223,18 +223,47 @@ namespace lilMCR.EyeAOCap
                 if (face == null || proxySmr == null || proxySmr.sharedMesh == null) continue;
                 var shader = Shader.Find(EyeCapInspector.ShaderName);
                 if (shader == null) break;
-                EyeCapInspector.EyeBones(c, out var l, out var r, out var h);
-                var analysis = EyeCapBuilder.Analyze(face, c, l, r, h);
-                // The proxy may already carry other tools' mesh edits; only reuse the analysis when the vertices match.
+                // Keep exact vertex count match here (do not loosen to IsPrefixVertexCompatible):
+                // if an upstream preview filter already appended a lid or extra vertices, we must not double-append.
                 if (face.sharedMesh == null || proxySmr.sharedMesh.vertexCount != face.sharedMesh.vertexCount) break;
                 // This preview filter can only combine meshes, not add a separate Renderer.
                 if (proxySmr.sharedMaterials.Length > proxySmr.sharedMesh.subMeshCount) break;
+                EyeCapInspector.EyeBones(c, out var l, out var r, out var h);
+                var analysis = EyeCapBuilder.Analyze(face, c, l, r, h);
+                if (EyeCapBuilder.UsesLidPatch(analysis, c) && analysis.blinkShape >= 0)
+                {
+                    if (proxySmr.sharedMesh != face.sharedMesh)
+                    {
+                        string blinkName = face.sharedMesh.GetBlendShapeName(analysis.blinkShape);
+                        int proxyBlink = proxySmr.sharedMesh.GetBlendShapeIndex(blinkName);
+                        if (proxyBlink < 0) break;
+                        analysis.blinkShape = proxyBlink;
+                    }
+                    else if (analysis.blinkShape >= proxySmr.sharedMesh.blendShapeCount)
+                    {
+                        break;
+                    }
+                }
                 analysis.mesh = proxySmr.sharedMesh;
                 var result = EyeCapBuilder.Build(face, c, analysis);
-                if (result.cap == null) break;
-                combined = EyeCapBuilder.CombineWithFace(proxySmr.sharedMesh, result.cap);
-                result.Destroy();
-                mat = new Material(shader);
+                try
+                {
+                    if (result.cap == null) break;
+                    combined = EyeCapBuilder.CombineWithFace(proxySmr.sharedMesh, result.cap);
+                    combined.hideFlags = HideFlags.HideAndDontSave;
+                    mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+                    break;
+                }
+                catch
+                {
+                    if (combined != null) { Object.DestroyImmediate(combined); combined = null; }
+                    if (mat != null) { Object.DestroyImmediate(mat); mat = null; }
+                    throw;
+                }
+                finally
+                {
+                    result.Destroy();
+                }
             }
             return Task.FromResult<IRenderFilterNode>(new EyeCapPreviewNode(combined, mat));
         }

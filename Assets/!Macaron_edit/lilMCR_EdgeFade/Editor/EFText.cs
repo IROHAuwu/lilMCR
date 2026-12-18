@@ -113,6 +113,9 @@ namespace lilMCR.EdgeFade
             { "顏色判斷", new[] { "Color", "色判定", "색 판정" } },
             { "顏色判斷（橘色的 UV 島）", new[] { "Color (orange islands)", "色判定（オレンジの UV アイランド）", "색 판정 (주황색 UV 섬)" } },
             { "透明度低於這個值的像素不畫。太大會切掉淡出的部分，建議 0.001。", new[] { "Pixels with alpha below this are not drawn. Too high cuts the fade off; 0.001 recommended.", "透明度がこの値より低いピクセルは描画しません。大きすぎるとフェード部分が切れます。0.001 推奨。", "투명도가 이 값보다 낮은 픽셀은 그리지 않습니다. 너무 크면 페이드 부분이 잘립니다. 0.001 권장." } },
+            { "網格三角面數已變更（{0} → {1}），已清除先前儲存的選取範圍，請重新選取。", new[] { "The mesh triangle count changed ({0} -> {1}). The previously saved selection was cleared; please select the area again.", "メッシュの三角面数が変更されました（{0} → {1}）。保存されていた選択範囲をクリアしました。範囲を選び直してください。", "메시의 삼각형 수가 변경되었습니다({0} → {1}). 이전에 저장된 선택 범위를 지웠으니 영역을 다시 선택해 주세요." } },
+            { "先前選取的三角面已在網格編輯中全數移除，已清除選取範圍，請重新選取。", new[] { "All previously selected triangles were removed by the mesh edit. The selection was cleared; please select the area again.", "選択していた三角面はメッシュ編集ですべて削除されました。選択範囲をクリアしました。範囲を選び直してください。", "이전에 선택한 삼각형이 메시 편집으로 모두 제거되었습니다. 선택 범위를 지웠으니 영역을 다시 선택해 주세요." } },
+            { "還原後的網格無法讀取幾何資料，無法對應先前的選取範圍，已清除選取，請重新選取。", new[] { "The restored mesh is not readable, so the previous selection could not be remapped. The selection was cleared; please select the area again.", "復元後のメッシュはジオメトリを読み取れないため、以前の選択範囲を対応付けられませんでした。選択範囲をクリアしました。範囲を選び直してください。", "복원된 메시의 지오메트리를 읽을 수 없어 이전 선택 범위를 매핑할 수 없습니다. 선택 범위를 지웠으니 영역을 다시 선택해 주세요." } },
         };
     }
 }

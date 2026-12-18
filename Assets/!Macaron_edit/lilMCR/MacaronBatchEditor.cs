@@ -710,7 +710,7 @@ namespace liltoon_MCR
                 if(avatar == null) return;
                 foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
                 {
-                    foreach(Material m in r.sharedMaterials) AddTarget(m, seen);
+                    foreach(Material m in r.sharedMaterials) AddTarget(MacaronCore.UnwrapPreviewMaterial(m), seen);
                 }
                 return;
             }

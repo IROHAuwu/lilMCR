@@ -51,7 +51,7 @@ namespace liltoon_MCR
                 var materials = r.sharedMaterials; bool changed = false;
                 for(int i=0;i<materials.Length;i++)
                 {
-                    Material source=materials[i]; if(source == null) continue;
+                    Material source = MacaronCore.UnwrapPreviewMaterial(materials[i]); if(source == null) continue;
                     bool canMark = CanMark(source);
                     bool keyed = capture.HasValue && source.HasProperty("_MCR_WorldCapture");
                     if(!canMark) skipped.Add(source.name);

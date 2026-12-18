@@ -1533,9 +1533,10 @@ namespace liltoon_MCR
             {
                 foreach(Material m in r.sharedMaterials)
                 {
-                    if(m == null || !seen.Add(m)) continue;
-                    bool isExcl = excludeSet != null && excludeSet.Contains(m);
-                    entries.Add(isExcl ? new Entry { Material = m, Renderer = r, Action = Job.Exclude } : Classify(m, r));
+                    Material unwrapped = MacaronCore.UnwrapPreviewMaterial(m);
+                    if(unwrapped == null || !seen.Add(unwrapped)) continue;
+                    bool isExcl = excludeSet != null && excludeSet.Contains(unwrapped);
+                    entries.Add(isExcl ? new Entry { Material = unwrapped, Renderer = r, Action = Job.Exclude } : Classify(unwrapped, r));
                 }
             }
             Transform root = targetAvatar.transform;

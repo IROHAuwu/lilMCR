@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace liltoon_MCR.NeckSeam
@@ -27,49 +26,25 @@ namespace liltoon_MCR.NeckSeam
         }
 
         static readonly List<Saved> saved = new List<Saved>();
-        static Dictionary<SkinnedMeshRenderer, (Material[] materials, Mesh mesh, Transform[] bones)> shown;
-        static Dictionary<SkinnedMeshRenderer, (Material[] materials, Mesh mesh, Transform[] bones)> afterSave;
+        static readonly Dictionary<Material, Material> shownToOriginal = new Dictionary<Material, Material>();
+        static readonly Dictionary<Mesh, Saved> shownMeshToSaved = new Dictionary<Mesh, Saved>();
         static bool suspended;
-        static bool suspendedForTool;
 
         /// <summary>Raised when the preview was dropped because something else changed a previewed renderer.</summary>
         internal static event Action Dropped;
-
-        // Windows (by type name) that write materials or meshes of the avatar.
-        static readonly HashSet<string> MaterialTools = new HashSet<string>
-        {
-            "MacaronConverter", "MacaronBatchEditor", "MacaronWorldShadow", "LilMCRPcssWindow", "LilMCRPcssBatch",
-            "UvMaskWindow", "CCWindow", "MeshEditorWindow", "EdgeFadeWindow"
-        };
 
         internal static bool Active => saved.Count > 0;
 
         static NeckLive()
         {
-            EditorSceneManager.sceneSaving += (scene, path) =>
-            {
-                if (!Active) return;
-                afterSave = shown;
-                Restore();
-            };
-            EditorSceneManager.sceneSaved += scene =>
-            {
-                var again = afterSave;
-                afterSave = null;
-                if (again != null) Show(again);
-            };
-            PrefabStage.prefabSaving += go =>
-            {
-                if (!Active) return;
-                afterSave = shown;
-                Restore();
-            };
-            PrefabStage.prefabSaved += go =>
-            {
-                var again = afterSave;
-                afterSave = null;
-                if (again != null) Show(again);
-            };
+            MacaronPreviewCoordinator.RegisterLivePreview(
+                id: "lilMCR.NeckSeam",
+                isActive: () => Active,
+                suspend: Suspend,
+                resume: Resume,
+                unwrapMaterial: UnwrapMaterial,
+                restoreCloneForBuild: RestoreCloneForBuild,
+                ownerWindowTypeName: "MacaronNeckWindow");
             EditorApplication.playModeStateChanged += state => { if (state == PlayModeStateChange.ExitingEditMode) Restore(); };
             AssemblyReloadEvents.beforeAssemblyReload += Restore;
             EditorApplication.quitting += Restore;
@@ -93,9 +68,9 @@ namespace liltoon_MCR.NeckSeam
                 s.ShownMesh = r.sharedMesh;
                 s.ShownBones = r.bones;
                 saved.Add(s);
+                AddRestoreMapEntries(s);
             }
-            shown = wanted;
-            suspended = suspendedForTool = false;
+            suspended = false;
             SceneView.RepaintAll();
         }
 
@@ -104,10 +79,31 @@ namespace liltoon_MCR.NeckSeam
             if (saved.Count == 0) return;
             if (!suspended) foreach (var s in saved) PutBack(s);
             RestoreStrays(false);
-            saved.Clear();
-            shown = null;
-            suspended = suspendedForTool = false;
+            ClearState();
             SceneView.RepaintAll();
+        }
+
+        static void ClearState()
+        {
+            saved.Clear();
+            shownToOriginal.Clear();
+            shownMeshToSaved.Clear();
+            suspended = false;
+        }
+
+        static void AddRestoreMapEntries(Saved s)
+        {
+            if (s.ShownMaterials != null && s.Materials != null)
+            {
+                int n = Math.Min(s.ShownMaterials.Length, s.Materials.Length);
+                for (int i = 0; i < n; i++)
+                {
+                    if (s.ShownMaterials[i] != null && s.ShownMaterials[i] != s.Materials[i])
+                        shownToOriginal[s.ShownMaterials[i]] = s.Materials[i];
+                }
+            }
+            if (s.ShownMesh != null && s.ShownMesh != s.Mesh)
+                shownMeshToSaved[s.ShownMesh] = s;
         }
 
         // Puts the originals back, but only what still shows the preview: a slot / mesh someone else changed meanwhile
@@ -154,8 +150,9 @@ namespace liltoon_MCR.NeckSeam
         static void Resume()
         {
             if (!suspended) return;
-            suspended = false;
+            // Keep suspended = true if dropping so Drop() does not overwrite external edits made while suspended.
             foreach (var s in saved) if (!Original(s)) { Drop(); return; }
+            suspended = false;
             foreach (var s in saved)
             {
                 var r = s.Renderer;
@@ -171,23 +168,16 @@ namespace liltoon_MCR.NeckSeam
         {
             if (!suspended) foreach (var s in saved) PutBack(s);
             RestoreStrays(false);
-            saved.Clear();
-            shown = null;
-            suspended = suspendedForTool = false;
+            ClearState();
             SceneView.RepaintAll();
             Dropped?.Invoke();
         }
 
         static void Watch()
         {
-            if (saved.Count == 0) return;
-            var w = EditorWindow.focusedWindow;
-            bool tool = w != null && MaterialTools.Contains(w.GetType().Name);
-            if (tool && !suspended) { Suspend(); suspendedForTool = true; }
-            else if (!tool && suspendedForTool) { suspendedForTool = false; Resume(); }
-            else if (!suspended)
-                foreach (var s in saved)
-                    if (s.Renderer && !Showing(s)) { Drop(); return; }
+            if (saved.Count == 0 || suspended) return;
+            foreach (var s in saved)
+                if (s.Renderer && !Showing(s)) { Drop(); return; }
         }
 
         static bool SameMaterials(Material[] a, Material[] b)
@@ -211,6 +201,12 @@ namespace liltoon_MCR.NeckSeam
             return null;
         }
 
+        internal static Material UnwrapMaterial(Material material)
+        {
+            if (!material || shownToOriginal.Count == 0) return material;
+            return shownToOriginal.TryGetValue(material, out var orig) && orig ? orig : material;
+        }
+
         internal static Material OriginalMaterial(SkinnedMeshRenderer r, int slot)
         {
             if (!r) return null;
@@ -218,7 +214,7 @@ namespace liltoon_MCR.NeckSeam
             var mesh = s != null ? s.Mesh : r.sharedMesh;
             var mats = s != null ? s.Materials : r.sharedMaterials;
             if (!mesh || slot < 0 || slot >= mesh.subMeshCount || slot >= mats.Length) return null;
-            return mats[slot];
+            return MacaronCore.UnwrapPreviewMaterial(mats[slot]);
         }
 
         internal static Mesh OriginalMesh(SkinnedMeshRenderer r)
@@ -232,30 +228,14 @@ namespace liltoon_MCR.NeckSeam
         {
             if (!r) return null;
             var s = Find(r);
-            return s != null ? s.Materials : r.sharedMaterials;
+            var mats = s != null ? s.Materials : r.sharedMaterials;
+            if (mats == null) return null;
+            var copy = new Material[mats.Length];
+            for (int i = 0; i < mats.Length; i++) copy[i] = MacaronCore.UnwrapPreviewMaterial(mats[i]);
+            return copy;
         }
 
-        static void BuildPreviewRestoreMaps(out Dictionary<Material, Material> matMap, out Dictionary<Mesh, Saved> meshMap)
-        {
-            matMap = new Dictionary<Material, Material>();
-            meshMap = new Dictionary<Mesh, Saved>();
-            foreach (var s in saved)
-            {
-                if (s.ShownMaterials != null && s.Materials != null)
-                {
-                    for (int i = 0; i < s.ShownMaterials.Length && i < s.Materials.Length; i++)
-                    {
-                        if (s.ShownMaterials[i] != null && s.ShownMaterials[i] != s.Materials[i])
-                            matMap[s.ShownMaterials[i]] = s.Materials[i];
-                    }
-                }
-                if (s.ShownMesh != null && s.ShownMesh != s.Mesh)
-                    meshMap[s.ShownMesh] = s;
-            }
-        }
-
-        static int RestoreRenderersFromMaps(IEnumerable<Renderer> renderers, HashSet<SkinnedMeshRenderer> skip,
-            Dictionary<Material, Material> matMap, Dictionary<Mesh, Saved> meshMap)
+        static int RestoreRenderersFromMaps(IEnumerable<Renderer> renderers, HashSet<SkinnedMeshRenderer> skip)
         {
             int restored = 0;
             foreach (var r in renderers)
@@ -263,13 +243,13 @@ namespace liltoon_MCR.NeckSeam
                 if (!r) continue;
                 if (skip != null && r is SkinnedMeshRenderer ownSmr && skip.Contains(ownSmr)) continue;
                 bool changed = false;
-                if (matMap.Count > 0)
+                if (shownToOriginal.Count > 0)
                 {
                     var mats = r.sharedMaterials;
                     bool matChanged = false;
                     for (int i = 0; i < mats.Length; i++)
                     {
-                        if (mats[i] != null && matMap.TryGetValue(mats[i], out var orig))
+                        if (mats[i] != null && shownToOriginal.TryGetValue(mats[i], out var orig))
                         {
                             mats[i] = orig;
                             matChanged = true;
@@ -277,7 +257,7 @@ namespace liltoon_MCR.NeckSeam
                     }
                     if (matChanged) { r.sharedMaterials = mats; changed = true; }
                 }
-                if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null && meshMap.TryGetValue(smr.sharedMesh, out var entry))
+                if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null && shownMeshToSaved.TryGetValue(smr.sharedMesh, out var entry))
                 {
                     smr.sharedMesh = entry.Mesh;
                     // NeckMesh only appends extra bones at the end; trim clone bones back to original prefix length.
@@ -298,9 +278,7 @@ namespace liltoon_MCR.NeckSeam
 
         static void RestoreStrays(bool outsideOnly)
         {
-            if (saved.Count == 0) return;
-            BuildPreviewRestoreMaps(out var matMap, out var meshMap);
-            if (matMap.Count == 0 && meshMap.Count == 0) return;
+            if (saved.Count == 0 || (shownToOriginal.Count == 0 && shownMeshToSaved.Count == 0)) return;
 
             HashSet<SkinnedMeshRenderer> own = null;
             if (outsideOnly)
@@ -314,21 +292,19 @@ namespace liltoon_MCR.NeckSeam
                 var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(si);
                 if (!scene.isLoaded) continue;
                 foreach (var root in scene.GetRootGameObjects())
-                    RestoreRenderersFromMaps(root.GetComponentsInChildren<Renderer>(true), own, matMap, meshMap);
+                    RestoreRenderersFromMaps(root.GetComponentsInChildren<Renderer>(true), own);
             }
         }
 
         /// <summary>
-        /// Restores original materials, meshes, and trimmed clone bone arrays on a VRCSDK build clone
+        /// Restores original materials, meshes, and trimmed clone bone arrays on a VRCSDK or NDMF build clone
         /// without altering the live scene preview.
         /// </summary>
         internal static int RestoreCloneForBuild(GameObject avatarRoot)
         {
-            if (avatarRoot == null || saved.Count == 0) return 0;
-            BuildPreviewRestoreMaps(out var matMap, out var meshMap);
-            if (matMap.Count == 0 && meshMap.Count == 0) return 0;
+            if (avatarRoot == null || saved.Count == 0 || (shownToOriginal.Count == 0 && shownMeshToSaved.Count == 0)) return 0;
 
-            return RestoreRenderersFromMaps(avatarRoot.GetComponentsInChildren<Renderer>(true), null, matMap, meshMap);
+            return RestoreRenderersFromMaps(avatarRoot.GetComponentsInChildren<Renderer>(true), null);
         }
     }
 

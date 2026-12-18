@@ -186,14 +186,10 @@ namespace liltoon_MCR.ColorChanger
             worldBounds = default;
             if(s == null || s.renderer == null || !LoadGeometry(s)) return null;
 
-            Renderer target = MacaronCore.ResolvePreviewRenderer(s.renderer);
-            Mesh targetMesh = target != null ? SharedMesh(target) : null;
-            if(target == null || targetMesh == null || targetMesh.vertexCount != s.positions.Length)
-            {
-                target = s.renderer;
-                targetMesh = SharedMesh(target);
-            }
-            if(target == null || targetMesh == null || targetMesh.vertexCount != s.positions.Length)
+            Renderer target;
+            Mesh targetMesh;
+            if(!MacaronCore.TryResolvePreviewGeometry(s.renderer, s.positions.Length, out target, out targetMesh, allowAppendedVertices: true)
+                || target == null || targetMesh == null || targetMesh.vertexCount < s.positions.Length)
             {
                 worldBounds = ComputeBounds(s.positions);
                 return s.positions;

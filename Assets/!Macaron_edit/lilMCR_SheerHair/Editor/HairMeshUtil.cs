@@ -103,26 +103,22 @@ namespace Macaron.Hair
             return parents;
         }
 
-        static Mesh ResolveRendererMesh(Renderer r)
-        {
-            if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
-            var mf = r != null ? r.GetComponent<MeshFilter>() : null;
-            return mf != null ? mf.sharedMesh : null;
-        }
-
         void ResolveTarget(Renderer r, out Renderer target, out Mesh targetMesh)
         {
-            target = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(r) ?? r;
-            targetMesh = ResolveRendererMesh(target);
             if (islands == null)
             {
+                target = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(r) ?? r;
+                targetMesh = liltoon_MCR.MacaronCore.GetRendererSharedMesh(target);
                 if (targetMesh == null)
                 {
                     target = r;
-                    targetMesh = ResolveRendererMesh(target) ?? source;
+                    targetMesh = liltoon_MCR.MacaronCore.GetRendererSharedMesh(target) ?? source;
                 }
+                return;
             }
-            else if (targetMesh == null || source == null || targetMesh.vertexCount != source.vertexCount)
+
+            liltoon_MCR.MacaronCore.TryResolvePreviewGeometry(r, source, out target, out targetMesh, allowAppendedVertices: true);
+            if (target == null || targetMesh == null)
             {
                 target = r;
                 targetMesh = source;
@@ -233,7 +229,14 @@ namespace Macaron.Hair
             worldBounds = hasBounds ? ComputeBounds(world) : default;
         }
 
-        public void Dispose() { if (baked) Object.DestroyImmediate(baked); }
+        public void Dispose()
+        {
+            if (baked != null)
+            {
+                Object.DestroyImmediate(baked);
+                baked = null;
+            }
+        }
 
         /// <summary>Nearest triangle hit by the ray: sub mesh, triangle number, hit point.</summary>
         public bool Raycast(Ray ray, out int subMesh, out int triangle, out Vector3 point)

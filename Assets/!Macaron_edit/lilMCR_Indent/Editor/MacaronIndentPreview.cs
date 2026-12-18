@@ -85,26 +85,47 @@ namespace liltoon_MCR.Indent
         private static readonly HashSet<Renderer> TrackedRenderers = new HashSet<Renderer>();
 
 
+        public const string CoordinatorId = "lilMCR.Indent";
+        private const int MpbPriority = 0;
+        private static bool suspendedByCoordinator;
+
         private sealed class SlotPreview
         {
             public Material Source;
             public Material Temporary;
             public bool Enabled;
             public int SourceRevision;
+            public int Version;
         }
         private static readonly Dictionary<(Renderer, int), SlotPreview> SlotPreviews =
             new Dictionary<(Renderer, int), SlotPreview>();
 
-
-
         // Preview materials are never assigned to a saved renderer: Unity's Undo snapshots
         // otherwise retain the temporary object ID when an avatar is deleted.
         public static event Action<Renderer[]> ScopedPreviewTargetsChanged;
+        public static event Action ScopedPreviewStateChanged;
         private static readonly HashSet<Renderer> PublishedPreviewTargets = new HashSet<Renderer>();
-        private static readonly Dictionary<Renderer, Dictionary<int, (Material Source, Material Temporary)>> ProxySlots =
-            new Dictionary<Renderer, Dictionary<int, (Material, Material)>>();
         private static readonly List<Material> ProxyMaterialsScratch = new List<Material>();
         private static readonly HashSet<Renderer> CurrentPreviewTargets = new HashSet<Renderer>();
+        private static readonly HashSet<ScopedProxySession> ActiveProxySessions = new HashSet<ScopedProxySession>();
+        private static readonly List<ScopedProxySession> SessionScratch = new List<ScopedProxySession>();
+        private static readonly List<int> SlotRemoveScratch = new List<int>();
+        private static readonly List<Renderer> ProxyDisposeScratch = new List<Renderer>();
+        private static readonly HashSet<Renderer> KeepProxyScratch = new HashSet<Renderer>();
+        private static readonly Dictionary<Material, Material> OwnedCloneUpstream = new Dictionary<Material, Material>();
+        private static ScopedProxySession defaultProxySession;
+
+        public static Renderer[] GetScopedPreviewTargets()
+        {
+            var targets = new Renderer[PublishedPreviewTargets.Count];
+            PublishedPreviewTargets.CopyTo(targets);
+            return targets;
+        }
+
+        private static void NotifyScopedPreviewStateChanged()
+        {
+            ScopedPreviewStateChanged?.Invoke();
+        }
 
         private static void PublishPreviewTargets()
         {
@@ -119,26 +140,314 @@ namespace liltoon_MCR.Indent
             ScopedPreviewTargetsChanged?.Invoke(targets);
         }
 
+        /// <summary>
+        /// Tracks per-node scoped preview material overrides applied to ephemeral NDMF preview proxies.
+        /// Reuses SlotPreview.Temporary when the proxy slot still holds Source; clones the upstream proxy
+        /// material otherwise so chained preview filters (e.g. Sheer Hair / Color Changer) compose safely.
+        /// Only clones created by this session are destroyed on release or Dispose().
+        /// </summary>
+        public sealed class ScopedProxySession : IDisposable
+        {
+            private sealed class SlotOverride
+            {
+                public Renderer Original;
+                public Material SourceTemp;
+                public Material UpstreamBase;
+                public Material Applied;
+                public bool OwnsApplied;
+                public int AppliedVersion;
+            }
+
+            private readonly Dictionary<Renderer, Dictionary<int, SlotOverride>> overridesByProxy =
+                new Dictionary<Renderer, Dictionary<int, SlotOverride>>();
+            private bool disposed;
+
+            public ScopedProxySession()
+            {
+                ActiveProxySessions.Add(this);
+            }
+
+            public void Apply(Renderer original, Renderer proxy)
+            {
+                if (disposed || original == null || proxy == null || original == proxy ||
+                    (proxy.gameObject.hideFlags & HideFlags.DontSaveInEditor) == 0) return;
+
+                proxy.GetSharedMaterials(ProxyMaterialsScratch);
+                Material[] writableMats = null;
+                overridesByProxy.TryGetValue(proxy, out Dictionary<int, SlotOverride> proxyOverrides);
+
+                for (int slot = 0; slot < ProxyMaterialsScratch.Count; slot++)
+                {
+                    Material currentMat = ProxyMaterialsScratch[slot];
+                    SlotOverride existing = null;
+                    bool hasExisting = proxyOverrides != null && proxyOverrides.TryGetValue(slot, out existing);
+                    bool hasPreview = SlotPreviews.TryGetValue((original, slot), out SlotPreview p) && p.Temporary != null;
+
+                    if (!hasPreview)
+                    {
+                        if (hasExisting)
+                        {
+                            if (currentMat == existing.Applied)
+                            {
+                                if (writableMats == null) writableMats = proxy.sharedMaterials;
+                                if (slot < writableMats.Length && writableMats[slot] == existing.Applied && existing.UpstreamBase != null)
+                                    writableMats[slot] = existing.UpstreamBase;
+                            }
+                            DestroyOverrideIfOwned(existing);
+                            proxyOverrides.Remove(slot);
+                        }
+                        continue;
+                    }
+
+                    if (hasExisting && currentMat == existing.Applied)
+                    {
+                        if (existing.SourceTemp == p.Temporary && existing.Original == original)
+                        {
+                            if (existing.OwnsApplied && existing.AppliedVersion != p.Version && existing.Applied != null)
+                            {
+                                CopyIndentProperties(p.Temporary, existing.Applied);
+                                existing.Applied.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
+                                MacaronCore.SyncShaderKeywords(existing.Applied);
+                                existing.AppliedVersion = p.Version;
+                            }
+                            continue;
+                        }
+
+                        // SlotPreview was recreated; unwrap back to UpstreamBase before re-applying.
+                        currentMat = existing.UpstreamBase;
+                        DestroyOverrideIfOwned(existing);
+                        proxyOverrides.Remove(slot);
+                        hasExisting = false;
+                    }
+                    else if (hasExisting)
+                    {
+                        // Upstream filter replaced the slot material; drop stale override safely.
+                        DestroyOverrideIfOwned(existing);
+                        proxyOverrides.Remove(slot);
+                        hasExisting = false;
+                    }
+
+                    if (currentMat == null) continue;
+
+                    Material applied;
+                    bool ownsApplied;
+                    if (currentMat == p.Source)
+                    {
+                        applied = p.Temporary;
+                        ownsApplied = false;
+                    }
+                    else
+                    {
+                        if (!currentMat.HasProperty("_MCR_IndentEnable")) continue;
+                        applied = new Material(currentMat)
+                        {
+                            name = currentMat.name + MacaronIndent.PreviewMaterialSuffix,
+                            hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave,
+                        };
+                        CopyIndentProperties(p.Temporary, applied);
+                        applied.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
+                        MacaronCore.SyncShaderKeywords(applied);
+                        OwnedCloneUpstream[applied] = currentMat;
+                        ownsApplied = true;
+                    }
+
+                    if (proxyOverrides == null)
+                    {
+                        proxyOverrides = new Dictionary<int, SlotOverride>();
+                        overridesByProxy.Add(proxy, proxyOverrides);
+                    }
+                    proxyOverrides[slot] = new SlotOverride
+                    {
+                        Original = original,
+                        SourceTemp = p.Temporary,
+                        UpstreamBase = currentMat,
+                        Applied = applied,
+                        OwnsApplied = ownsApplied,
+                        AppliedVersion = p.Version,
+                    };
+
+                    if (writableMats == null) writableMats = proxy.sharedMaterials;
+                    if (slot < writableMats.Length) writableMats[slot] = applied;
+                }
+
+                // Release any recorded slot index beyond the proxy's current material count.
+                if (proxyOverrides != null)
+                {
+                    SlotRemoveScratch.Clear();
+                    foreach (var kv in proxyOverrides)
+                    {
+                        if (kv.Key >= ProxyMaterialsScratch.Count)
+                        {
+                            DestroyOverrideIfOwned(kv.Value);
+                            SlotRemoveScratch.Add(kv.Key);
+                        }
+                    }
+                    for (int i = 0; i < SlotRemoveScratch.Count; i++) proxyOverrides.Remove(SlotRemoveScratch[i]);
+                    SlotRemoveScratch.Clear();
+                    if (proxyOverrides.Count == 0) overridesByProxy.Remove(proxy);
+                }
+
+                if (writableMats != null) proxy.sharedMaterials = writableMats;
+                CopyScopedContacts(original, proxy);
+            }
+
+            public void PruneRemovedProxies(IReadOnlyList<(Renderer original, Renderer proxy)> currentPairs)
+            {
+                if (overridesByProxy.Count == 0) return;
+                KeepProxyScratch.Clear();
+                if (currentPairs != null)
+                {
+                    for (int i = 0; i < currentPairs.Count; i++)
+                    {
+                        if (currentPairs[i].proxy != null) KeepProxyScratch.Add(currentPairs[i].proxy);
+                    }
+                }
+                ProxyDisposeScratch.Clear();
+                foreach (Renderer proxy in overridesByProxy.Keys)
+                {
+                    if (proxy == null || !KeepProxyScratch.Contains(proxy)) ProxyDisposeScratch.Add(proxy);
+                }
+                for (int i = 0; i < ProxyDisposeScratch.Count; i++)
+                {
+                    ReleaseProxy(ProxyDisposeScratch[i]);
+                }
+                ProxyDisposeScratch.Clear();
+                KeepProxyScratch.Clear();
+            }
+
+            internal void ReleaseTemporary(Material temporary)
+            {
+                if (overridesByProxy.Count == 0 || temporary == null) return;
+                ProxyDisposeScratch.Clear();
+                foreach (var pair in overridesByProxy)
+                {
+                    Renderer proxy = pair.Key;
+                    if (proxy == null)
+                    {
+                        foreach (SlotOverride ov in pair.Value.Values) DestroyOverrideIfOwned(ov);
+                        ProxyDisposeScratch.Add(proxy);
+                        continue;
+                    }
+                    Material[] mats = null;
+                    SlotRemoveScratch.Clear();
+                    foreach (var slotPair in pair.Value)
+                    {
+                        SlotOverride ov = slotPair.Value;
+                        if (ov.SourceTemp != temporary && ov.Applied != temporary) continue;
+                        if (mats == null) mats = proxy.sharedMaterials;
+                        if (slotPair.Key < mats.Length && mats[slotPair.Key] == ov.Applied && ov.UpstreamBase != null)
+                            mats[slotPair.Key] = ov.UpstreamBase;
+                        DestroyOverrideIfOwned(ov);
+                        SlotRemoveScratch.Add(slotPair.Key);
+                    }
+                    if (mats != null) proxy.sharedMaterials = mats;
+                    for (int i = 0; i < SlotRemoveScratch.Count; i++) pair.Value.Remove(SlotRemoveScratch[i]);
+                    SlotRemoveScratch.Clear();
+                    if (pair.Value.Count == 0) ProxyDisposeScratch.Add(proxy);
+                }
+                for (int i = 0; i < ProxyDisposeScratch.Count; i++) overridesByProxy.Remove(ProxyDisposeScratch[i]);
+                ProxyDisposeScratch.Clear();
+            }
+
+            private void ReleaseProxy(Renderer proxy)
+            {
+                if (!overridesByProxy.TryGetValue(proxy, out Dictionary<int, SlotOverride> proxyOverrides)) return;
+                if (proxy != null)
+                {
+                    Material[] mats = proxy.sharedMaterials;
+                    bool changed = false;
+                    foreach (var slotPair in proxyOverrides)
+                    {
+                        SlotOverride ov = slotPair.Value;
+                        if (slotPair.Key < mats.Length && mats[slotPair.Key] == ov.Applied && ov.UpstreamBase != null)
+                        {
+                            mats[slotPair.Key] = ov.UpstreamBase;
+                            changed = true;
+                        }
+                        DestroyOverrideIfOwned(ov);
+                    }
+                    if (changed) proxy.sharedMaterials = mats;
+                }
+                else
+                {
+                    foreach (SlotOverride ov in proxyOverrides.Values) DestroyOverrideIfOwned(ov);
+                }
+                overridesByProxy.Remove(proxy);
+            }
+
+            private static void DestroyOverrideIfOwned(SlotOverride ov)
+            {
+                if (ov == null || !ov.OwnsApplied || ov.Applied == null) return;
+                OwnedCloneUpstream.Remove(ov.Applied);
+                UnityEngine.Object.DestroyImmediate(ov.Applied);
+                ov.Applied = null;
+                ov.OwnsApplied = false;
+            }
+
+            internal void ReleaseAll()
+            {
+                if (overridesByProxy.Count == 0) return;
+                ProxyDisposeScratch.Clear();
+                foreach (Renderer proxy in overridesByProxy.Keys) ProxyDisposeScratch.Add(proxy);
+                for (int i = 0; i < ProxyDisposeScratch.Count; i++) ReleaseProxy(ProxyDisposeScratch[i]);
+                ProxyDisposeScratch.Clear();
+                overridesByProxy.Clear();
+            }
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                ActiveProxySessions.Remove(this);
+                ReleaseAll();
+            }
+        }
+
+        private static void CopyIndentProperties(Material src, Material dst)
+        {
+            if (src == null || dst == null || src.shader == null || dst.shader == null) return;
+            Shader shader = src.shader;
+            int count = shader.GetPropertyCount();
+            for (int i = 0; i < count; i++)
+            {
+                string name = shader.GetPropertyName(i);
+                if (!name.StartsWith("_MCR_Indent", StringComparison.Ordinal)) continue;
+                if (!dst.HasProperty(name)) continue;
+                var type = shader.GetPropertyType(i);
+                switch (type)
+                {
+                    case UnityEngine.Rendering.ShaderPropertyType.Color:
+                        dst.SetColor(name, src.GetColor(name));
+                        break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Vector:
+                        dst.SetVector(name, src.GetVector(name));
+                        break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Float:
+                    case UnityEngine.Rendering.ShaderPropertyType.Range:
+                        dst.SetFloat(name, src.GetFloat(name));
+                        break;
+#if UNITY_2021_1_OR_NEWER
+                    case UnityEngine.Rendering.ShaderPropertyType.Int:
+                        dst.SetInteger(name, src.GetInteger(name));
+                        break;
+#else
+                    case UnityEngine.Rendering.ShaderPropertyType.Int:
+                        dst.SetInt(name, src.GetInt(name));
+                        break;
+#endif
+                    case UnityEngine.Rendering.ShaderPropertyType.Texture:
+                        dst.SetTexture(name, src.GetTexture(name));
+                        dst.SetTextureScale(name, src.GetTextureScale(name));
+                        dst.SetTextureOffset(name, src.GetTextureOffset(name));
+                        break;
+                }
+            }
+        }
+
         public static void ApplyScopedPreviewProxy(Renderer original, Renderer proxy)
         {
-            if (original == null || proxy == null || original == proxy ||
-                (proxy.gameObject.hideFlags & HideFlags.DontSaveInEditor) == 0) return;
-            proxy.GetSharedMaterials(ProxyMaterialsScratch);
-            for (int slot = 0; slot < ProxyMaterialsScratch.Count; slot++)
-            {
-                if (!SlotPreviews.TryGetValue((original, slot), out SlotPreview p) || p.Temporary == null ||
-                    ProxyMaterialsScratch[slot] != p.Source) continue;
-                if (!ProxySlots.TryGetValue(proxy, out var owned))
-                {
-                    owned = new Dictionary<int, (Material, Material)>();
-                    ProxySlots.Add(proxy, owned);
-                }
-                owned[slot] = (p.Source, p.Temporary);
-                var materials = proxy.sharedMaterials;
-                materials[slot] = p.Temporary;
-                proxy.sharedMaterials = materials;
-            }
-            CopyScopedContacts(original, proxy);
+            if (defaultProxySession == null) defaultProxySession = new ScopedProxySession();
+            defaultProxySession.Apply(original, proxy);
         }
 
         private static void CopyScopedContacts(Renderer original, Renderer proxy)
@@ -157,35 +466,61 @@ namespace liltoon_MCR.Indent
 
         private static void RestoreProxyMaterial(Material temporary)
         {
-            var stale = new List<Renderer>();
-            foreach (var pair in ProxySlots)
+            if (ActiveProxySessions.Count == 0 || temporary == null) return;
+            SessionScratch.Clear();
+            SessionScratch.AddRange(ActiveProxySessions);
+            for (int i = 0; i < SessionScratch.Count; i++)
             {
-                var renderer = pair.Key;
-                if (renderer == null) { stale.Add(renderer); continue; }
-                Material[] slots = null;
-                var remove = new List<int>();
-                foreach (var slot in pair.Value)
-                {
-                    if (slot.Value.Temporary != temporary) continue;
-                    if (slots == null) slots = renderer.sharedMaterials;
-                    if (slot.Key < slots.Length && slots[slot.Key] == temporary) slots[slot.Key] = slot.Value.Source;
-                    remove.Add(slot.Key);
-                }
-                if (slots != null) renderer.sharedMaterials = slots;
-                foreach (int key in remove) pair.Value.Remove(key);
-                if (pair.Value.Count == 0) stale.Add(renderer);
+                SessionScratch[i].ReleaseTemporary(temporary);
             }
-            foreach (var renderer in stale) ProxySlots.Remove(renderer);
+            SessionScratch.Clear();
+        }
+
+        private static void ReleaseAllProxySessions()
+        {
+            if (ActiveProxySessions.Count > 0)
+            {
+                SessionScratch.Clear();
+                SessionScratch.AddRange(ActiveProxySessions);
+                for (int i = 0; i < SessionScratch.Count; i++)
+                {
+                    SessionScratch[i].ReleaseAll();
+                }
+                SessionScratch.Clear();
+            }
+            OwnedCloneUpstream.Clear();
+        }
+
+        private static void DisposeAllProxySessions()
+        {
+            if (ActiveProxySessions.Count > 0)
+            {
+                SessionScratch.Clear();
+                SessionScratch.AddRange(ActiveProxySessions);
+                for (int i = 0; i < SessionScratch.Count; i++)
+                {
+                    SessionScratch[i].Dispose();
+                }
+                SessionScratch.Clear();
+            }
+            defaultProxySession = null;
+            OwnedCloneUpstream.Clear();
         }
 
         private static readonly HashSet<Material> EditedPreviewSources = new HashSet<Material>();
 
-        internal static Material ResolvePreviewSource(Material material)
+        public static Material UnwrapMaterial(Material material)
         {
             if (material == null || (material.hideFlags & HideFlags.DontSaveInEditor) == 0) return material;
+            if (OwnedCloneUpstream.TryGetValue(material, out Material upstream) && upstream != null) return upstream;
             foreach (var preview in SlotPreviews.Values)
                 if (preview.Temporary == material && preview.Source != null) return preview.Source;
             return material;
+        }
+
+        internal static Material ResolvePreviewSource(Material material)
+        {
+            return UnwrapMaterial(material);
         }
 
         internal static void SyncEditablePreviewSources()
@@ -205,6 +540,7 @@ namespace liltoon_MCR.Indent
                     preview.Temporary.SetFloat("_MCR_IndentEnable", preview.Enabled ? 1f : 0f);
                     MacaronCore.SyncShaderKeywords(preview.Temporary);
                 }
+                preview.Version++;
                 if (EditorUtility.IsPersistent(preview.Source) && EditorUtility.IsDirty(preview.Source))
                     EditedPreviewSources.Add(preview.Source);
                 changed = true;
@@ -231,9 +567,13 @@ namespace liltoon_MCR.Indent
             if (FindSceneTestHand() != null) SceneView.RepaintAll();
         }
 
-        private static void RestoreSlotPreviews(HashSet<(Renderer, int)> keep = null)
+        private static bool RestoreSlotPreviews(HashSet<(Renderer, int)> keep = null)
         {
-            if (SlotPreviews.Count == 0) return;
+            if (SlotPreviews.Count == 0)
+            {
+                if (keep == null) ReleaseAllProxySessions();
+                return false;
+            }
             var remove = new List<(Renderer, int)>();
             foreach (var pair in SlotPreviews)
             {
@@ -246,12 +586,15 @@ namespace liltoon_MCR.Indent
                 remove.Add(pair.Key);
             }
             foreach (var key in remove) SlotPreviews.Remove(key);
+            if (keep == null) ReleaseAllProxySessions();
             PublishPreviewTargets();
+            return remove.Count > 0;
         }
 
         private static void UpdateSlotPreviews(GameObject avatar)
         {
             var keep = new HashSet<(Renderer, int)>();
+            bool stateChanged = false;
             foreach (var c in avatar.GetComponentsInChildren<MacaronIndent>(true))
             {
                 if (!c.enabled || !c.gameObject.activeInHierarchy || c.materialSlots == null) continue;
@@ -262,17 +605,19 @@ namespace liltoon_MCR.Indent
                         MacaronIndentMaterialSync.IsOn(entry.source) == entry.enabled) continue;
                     var renderer = entry.renderer;
                     var slots = renderer.sharedMaterials;
-                    if (entry.slot >= slots.Length || slots[entry.slot] != entry.source)
+                    if (entry.slot >= slots.Length || MacaronCore.UnwrapPreviewMaterial(slots[entry.slot]) != entry.source)
                         continue;
 
                     var key = (renderer, entry.slot);
                     if (SlotPreviews.TryGetValue(key, out SlotPreview existing) && existing.Source == entry.source)
                     {
-                        if(existing.Enabled != entry.enabled)
+                        if (existing.Enabled != entry.enabled)
                         {
                             existing.Enabled = entry.enabled;
                             existing.Temporary.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
                             MacaronCore.SyncShaderKeywords(existing.Temporary);
+                            existing.Version++;
+                            stateChanged = true;
                         }
                     }
                     else
@@ -282,24 +627,51 @@ namespace liltoon_MCR.Indent
                             RestoreProxyMaterial(existing.Temporary);
                             UnityEngine.Object.DestroyImmediate(existing.Temporary);
                         }
-                        var copy = new Material(entry.source) { name = entry.source.name + MacaronIndent.PreviewMaterialSuffix,
-                            hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave };
+                        var copy = new Material(entry.source)
+                        {
+                            name = entry.source.name + MacaronIndent.PreviewMaterialSuffix,
+                            hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave,
+                        };
                         copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
                         MacaronCore.SyncShaderKeywords(copy);
-                        SlotPreviews[key] = new SlotPreview { Source = entry.source, Temporary = copy,
-                            Enabled = entry.enabled, SourceRevision = EditorUtility.GetDirtyCount(entry.source) };
-
+                        SlotPreviews[key] = new SlotPreview
+                        {
+                            Source = entry.source,
+                            Temporary = copy,
+                            Enabled = entry.enabled,
+                            SourceRevision = EditorUtility.GetDirtyCount(entry.source),
+                            Version = 1,
+                        };
+                        stateChanged = true;
                     }
                     keep.Add(key);
                 }
             }
-            RestoreSlotPreviews(keep);
+            bool removedAny = RestoreSlotPreviews(keep);
+            if (stateChanged || removedAny) NotifyScopedPreviewStateChanged();
         }
 
-        private static void BeforeSceneSave(UnityEngine.SceneManagement.Scene scene, string path)
+        private static void Suspend()
         {
-            RestoreSlotPreviews();
+            if (suspendedByCoordinator) return;
+            suspendedByCoordinator = true;
+            hasCachedTestHandState = false;
             testHandPreviewDirty = true;
+            ClearAllTrackedPreviewMPB();
+            SceneView.RepaintAll();
+        }
+
+        private static void Resume()
+        {
+            if (!suspendedByCoordinator) return;
+            suspendedByCoordinator = false;
+            hasCachedTestHandState = false;
+            testHandPreviewDirty = true;
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (FindSceneTestHand() != null || (previewEnabled && activeAvatar != null))
+            {
+                RefreshActivePreview();
+            }
         }
 
         private static GameObject activeAvatar;
@@ -361,8 +733,15 @@ namespace liltoon_MCR.Indent
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.quitting -= OnEditorQuitting;
             EditorApplication.quitting += OnEditorQuitting;
-            UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += BeforeSceneSave;
             UndoHook(true);
+            MacaronPreviewCoordinator.RegisterLivePreview(
+                CoordinatorId,
+                () => suspendedByCoordinator || previewEnabled || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0,
+                Suspend,
+                Resume,
+                UnwrapMaterial,
+                RestoreCloneForBuild,
+                "MacaronIndentWindow");
             MacaronIndentInspector.RegisterBridge();
             EditorApplication.delayCall += () =>
             {
@@ -410,6 +789,7 @@ namespace liltoon_MCR.Indent
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
             if (sceneTestHandGo == null && !sceneHandLookupDirty && TrackedRenderers.Count == 0 && SlotPreviews.Count == 0) return;
+            if (suspendedByCoordinator) return;
             UpdateTestHandLivePreview(false);
             if (SlotPreviews.Count > 0) SyncEditablePreviewSources();
 
@@ -424,59 +804,21 @@ namespace liltoon_MCR.Indent
         }
 
         //------------------------------------------------------------------------------------------
-        // NDMF preview proxies
+        // NDMF preview proxies (delegated to MacaronCore.ResolvePreviewRenderers)
 
-        private const string NdmfPreviewSceneName = "___NDMF Preview___";
-        private const string NdmfProxyNamePrefix = "Proxy renderer for ";
         private const double ProxySyncInterval = 0.2;
         private static double nextProxySyncTime;
         private static readonly HashSet<Renderer> TrackedOriginals = new HashSet<Renderer>();
         private static readonly MaterialPropertyBlock ProxyBlock = new MaterialPropertyBlock();
         private static readonly List<Renderer> ProxyScratch = new List<Renderer>();
-        // Reused every sync (every 0.2 s while previewing), so the proxy sync allocates nothing.
-        private static readonly List<GameObject> ProxyRootScratch = new List<GameObject>();
         private static readonly List<Matrix4x4> ProxyTransformScratch = new List<Matrix4x4>();
         private static readonly List<Vector4> ProxyDataScratch = new List<Vector4>();
         private static readonly List<Renderer> ProxyStaleScratch = new List<Renderer>();
 
-        // Proxies of one original renderer: root objects of NDMF's preview scene named after it that render the same
-        // skeleton (skinned) or the same mesh at the same place (static). No NDMF internals are used.
-        private static void FindNdmfProxies(Renderer original, List<Renderer> results)
-        {
-            results.Clear();
-            if (original == null) return;
-            UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetSceneByName(NdmfPreviewSceneName);
-            if (!scene.IsValid() || !scene.isLoaded) return;
-            string expectedName = NdmfProxyNamePrefix + original.gameObject.name;
-            scene.GetRootGameObjects(ProxyRootScratch);
-            foreach (GameObject root in ProxyRootScratch)
-            {
-                if (root == null || root.name != expectedName) continue;
-                Renderer proxy = root.GetComponent<Renderer>();
-                if (proxy == null || proxy == original || proxy.GetType() != original.GetType()) continue;
-                bool same;
-                var proxySmr = proxy as SkinnedMeshRenderer;
-                var originalSmr = original as SkinnedMeshRenderer;
-                if (proxySmr != null && originalSmr != null)
-                {
-                    Transform expectedRoot = originalSmr.rootBone != null ? originalSmr.rootBone : originalSmr.transform;
-                    same = proxySmr.rootBone == expectedRoot;
-                }
-                else
-                {
-                    MeshFilter pf = proxy.GetComponent<MeshFilter>();
-                    MeshFilter of = original.GetComponent<MeshFilter>();
-                    same = pf != null && of != null && pf.sharedMesh == of.sharedMesh
-                        && (proxy.transform.position - original.transform.position).sqrMagnitude < 1e-8f;
-                }
-                if (same) results.Add(proxy);
-            }
-        }
-
         // Copies (or clears) the two contact arrays of the original's block onto its proxies, keeping their other keys.
         private static void CopyContactsToProxies(Renderer original, bool clear)
         {
-            FindNdmfProxies(original, ProxyScratch);
+            MacaronCore.ResolvePreviewRenderers(original, ProxyScratch);
             if (ProxyScratch.Count == 0) return;
             if (!clear)
             {
@@ -494,6 +836,10 @@ namespace liltoon_MCR.Indent
                 proxy.GetPropertyBlock(ProxyBlock);
                 if (clear)
                 {
+                    ProxyBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
+                    ProxyBlock.GetVectorArray(DataPropId, ProxyDataScratch);
+                    if ((ProxyTransformScratch.Count == 0 && ProxyDataScratch.Count == 0) ||
+                        IsClearedContactBlock(ProxyTransformScratch, ProxyDataScratch)) continue;
                     PrepareZeroBuffers();
                     ProxyBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
                     ProxyBlock.SetVectorArray(DataPropId, DataBuffer);
@@ -519,13 +865,24 @@ namespace liltoon_MCR.Indent
             ProxyStaleScratch.Clear();
         }
 
+        private static void DestroyTestHandVisualMaterial()
+        {
+            if (testHandVisualMat != null)
+            {
+                UnityEngine.Object.DestroyImmediate(testHandVisualMat);
+                testHandVisualMat = null;
+            }
+        }
+
         private static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
             if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.EnteredPlayMode || state == PlayModeStateChange.ExitingPlayMode)
             {
                 previewEnabled = false;
+                suspendedByCoordinator = false;
                 hasCachedTestHandState = false;
                 ClearAllTrackedPreviewMPB();
+                if (state == PlayModeStateChange.ExitingEditMode) DestroyTestHandVisualMaterial();
             }
             if (state == PlayModeStateChange.EnteredPlayMode || state == PlayModeStateChange.EnteredEditMode)
             {
@@ -543,18 +900,21 @@ namespace liltoon_MCR.Indent
         private static void OnBeforeAssemblyReload()
         {
             previewEnabled = false;
+            suspendedByCoordinator = false;
             ClearAllTrackedPreviewMPB();
+            DisposeAllProxySessions();
+            DestroyTestHandVisualMaterial();
+            MacaronPreviewCoordinator.UnregisterLivePreview(CoordinatorId);
         }
 
         private static void OnEditorQuitting()
         {
             previewEnabled = false;
+            suspendedByCoordinator = false;
             ClearAllTrackedPreviewMPB();
-            if (testHandVisualMat != null)
-            {
-                UnityEngine.Object.DestroyImmediate(testHandVisualMat);
-                testHandVisualMat = null;
-            }
+            DisposeAllProxySessions();
+            DestroyTestHandVisualMaterial();
+            MacaronPreviewCoordinator.UnregisterLivePreview(CoordinatorId);
         }
 
         public static float IntToFloatBits(int value)
@@ -777,7 +1137,7 @@ namespace liltoon_MCR.Indent
 
         private static bool UpdateTestHandLivePreview(bool force)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return false;
+            if (EditorApplication.isPlayingOrWillChangePlaymode || suspendedByCoordinator) return false;
 
             GameObject testHand = FindSceneTestHand();
             if (testHand == null || !testHand.activeInHierarchy)
@@ -891,7 +1251,7 @@ namespace liltoon_MCR.Indent
         public static void RefreshActivePreview()
         {
             testHandPreviewDirty = true;
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode || suspendedByCoordinator) return;
 
             if (FindSceneTestHand() != null)
             {
@@ -983,15 +1343,20 @@ namespace liltoon_MCR.Indent
             TransformsBuffer[SelfIndex] = receiverRoot != null ? receiverRoot.localToWorldMatrix : Matrix4x4.identity;
             DataBuffer[SelfIndex] = new Vector4(IntToFloatBits(selfPlayerId), IntToFloatBits(count), 0f, 0f);
 
+            // Capture an immutable snapshot for the layered MPB callback so later updates never mutate earlier layers.
+            var snapshotTransforms = (Matrix4x4[])TransformsBuffer.Clone();
+            var snapshotData = (Vector4[])DataBuffer.Clone();
+            Action<MaterialPropertyBlock> applyLayer = block =>
+            {
+                block.SetMatrixArray(TransformsPropId, snapshotTransforms);
+                block.SetVectorArray(DataPropId, snapshotData);
+            };
+
             for (int i = 0; i < renderers.Count; i++)
             {
                 Renderer r = renderers[i];
                 if (r == null) continue;
-                SharedBlock.Clear();
-                r.GetPropertyBlock(SharedBlock);
-                SharedBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
-                SharedBlock.SetVectorArray(DataPropId, DataBuffer);
-                r.SetPropertyBlock(SharedBlock);
+                MacaronPreviewCoordinator.SetPropertyBlockLayer(r, -1, CoordinatorId, applyLayer, priority: MpbPriority);
                 TrackedRenderers.Add(r);
                 TrackedOriginals.Add(r);
                 CopyContactsToProxies(r, false);
@@ -999,7 +1364,8 @@ namespace liltoon_MCR.Indent
         }
 
         /// <summary>
-        /// Zeroes TARGETCOUNT to 0 on all given renderers that currently have an MPB, preserving any foreign MPB keys.
+        /// Removes the lilMCR.Indent MPB layer from tracked renderers, or zeroes residual contact arrays
+        /// on untracked renderers (such as build clones) while preserving foreign MPB keys.
         /// </summary>
         public static void ClearPreviewMPB(IReadOnlyList<Renderer> renderers)
         {
@@ -1011,18 +1377,101 @@ namespace liltoon_MCR.Indent
                 Renderer r = renderers[i];
                 if (r == null) continue;
                 CopyContactsToProxies(r, true);
+                bool wasTracked = TrackedRenderers.Remove(r);
+                TrackedOriginals.Remove(r);
+                MacaronPreviewCoordinator.RemovePropertyBlockLayer(r, -1, CoordinatorId);
+                if (wasTracked) continue;
+
                 PrepareZeroBuffers();
                 if (r.HasPropertyBlock())
                 {
                     SharedBlock.Clear();
                     r.GetPropertyBlock(SharedBlock);
-                    SharedBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
-                    SharedBlock.SetVectorArray(DataPropId, DataBuffer);
-                    r.SetPropertyBlock(SharedBlock);
+                    SharedBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
+                    SharedBlock.GetVectorArray(DataPropId, ProxyDataScratch);
+                    if ((ProxyTransformScratch.Count > 0 || ProxyDataScratch.Count > 0) &&
+                        !IsClearedContactBlock(ProxyTransformScratch, ProxyDataScratch))
+                    {
+                        SharedBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
+                        SharedBlock.SetVectorArray(DataPropId, DataBuffer);
+                        r.SetPropertyBlock(SharedBlock);
+                    }
                 }
-                TrackedRenderers.Remove(r);
-                TrackedOriginals.Remove(r);
             }
+        }
+
+        /// <summary>
+        /// Idempotently removes live preview MPB layers, scrubs residual cloned contact arrays,
+        /// and unwraps any temporary Indent preview material on a build clone.
+        /// </summary>
+        public static int RestoreCloneForBuild(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return 0;
+            int restored = 0;
+            PrepareZeroBuffers();
+            Renderer[] renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                bool changed = false;
+
+                MacaronPreviewCoordinator.RemovePropertyBlockLayer(r, -1, CoordinatorId);
+                if (r.HasPropertyBlock())
+                {
+                    SharedBlock.Clear();
+                    r.GetPropertyBlock(SharedBlock);
+                    SharedBlock.GetMatrixArray(TransformsPropId, ProxyTransformScratch);
+                    SharedBlock.GetVectorArray(DataPropId, ProxyDataScratch);
+                    if ((ProxyTransformScratch.Count > 0 || ProxyDataScratch.Count > 0) &&
+                        !IsClearedContactBlock(ProxyTransformScratch, ProxyDataScratch))
+                    {
+                        SharedBlock.SetMatrixArray(TransformsPropId, TransformsBuffer);
+                        SharedBlock.SetVectorArray(DataPropId, DataBuffer);
+                        r.SetPropertyBlock(SharedBlock);
+                        changed = true;
+                    }
+                }
+
+                Material[] mats = r.sharedMaterials;
+                if (mats != null)
+                {
+                    bool matChanged = false;
+                    for (int s = 0; s < mats.Length; s++)
+                    {
+                        Material cur = mats[s];
+                        Material unwrapped = UnwrapMaterial(cur);
+                        if (unwrapped != cur)
+                        {
+                            mats[s] = unwrapped;
+                            matChanged = true;
+                        }
+                    }
+                    if (matChanged)
+                    {
+                        r.sharedMaterials = mats;
+                        changed = true;
+                    }
+                }
+
+                if (TrackedRenderers.Remove(r)) changed = true;
+                TrackedOriginals.Remove(r);
+                if (changed) restored++;
+            }
+            return restored;
+        }
+
+        private static bool IsClearedContactBlock(List<Matrix4x4> transforms, List<Vector4> data)
+        {
+            if (transforms.Count != BufferSize || data.Count != BufferSize) return false;
+            Vector4 clearedSelf = new Vector4(IntToFloatBits(-1), IntToFloatBits(0), 0f, 0f);
+            if (data[SelfIndex] != clearedSelf) return false;
+            for (int i = 0; i < BufferSize; i++)
+            {
+                if (transforms[i] != Matrix4x4.identity) return false;
+                if (i != SelfIndex && data[i] != Vector4.zero) return false;
+            }
+            return true;
         }
 
         public static void ClearAllTrackedPreviewMPB()
@@ -1046,7 +1495,7 @@ namespace liltoon_MCR.Indent
 
         private static void OnSceneGUI(SceneView sceneView)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode || suspendedByCoordinator) return;
 
             GameObject testHand = FindSceneTestHand();
             if (testHand != null)
@@ -1556,8 +2005,7 @@ namespace liltoon_MCR.Indent
             {
                 if (avatarGameObject != null)
                 {
-                    Renderer[] renderers = avatarGameObject.GetComponentsInChildren<Renderer>(true);
-                    MacaronIndentPreview.ClearPreviewMPB(renderers);
+                    MacaronIndentPreview.RestoreCloneForBuild(avatarGameObject);
                 }
             }
             catch (Exception e)

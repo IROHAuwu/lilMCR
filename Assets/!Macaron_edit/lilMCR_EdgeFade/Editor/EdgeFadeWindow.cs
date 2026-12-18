@@ -22,9 +22,15 @@ namespace lilMCR.EdgeFade
         [SerializeField] bool scenePreview = true;
         [SerializeField] int[] savedTriangles = Array.Empty<int>();
         [SerializeField] int[] savedEdge = Array.Empty<int>();
+        [SerializeField] int savedTriangleCount;
+        [SerializeField] string meshSyncWarning;
+
+        internal Renderer TargetRenderer => targetRenderer;
+        internal int Slot => slot;
 
         readonly EdgeFadeTarget target = new EdgeFadeTarget();
         Mesh mesh;
+        Material loadedSlotMaterial;
         int[] tris;
         int[] island;               // per triangle
         Vector2[] uv;
@@ -49,10 +55,126 @@ namespace lilMCR.EdgeFade
         bool applied;               // the slot holds a material made by Apply
 
         // Scene preview
+        const string PreviewCoordinatorId = "lilMCR.EdgeFade";
+        static readonly HashSet<EdgeFadeWindow> s_instances = new HashSet<EdgeFadeWindow>();
+        static bool s_coordinatorRegistered;
+
         GameObject previewObject;
         Renderer previewRenderer;
         Renderer hiddenRenderer;
         bool originalForceRenderingOff;
+        bool suspendedByCoordinator;
+        Material suspendedSlotMaterial;
+
+        [InitializeOnLoadMethod]
+        static void RegisterPreviewCoordinator()
+        {
+            if (s_coordinatorRegistered) return;
+            s_coordinatorRegistered = true;
+            MacaronPreviewCoordinator.RegisterLivePreview(new MacaronLivePreviewRegistration
+            {
+                Id = PreviewCoordinatorId,
+                OwnerWindowTypeName = nameof(EdgeFadeWindow),
+                IsActive = IsAnyPreviewActive,
+                Suspend = SuspendAllPreviews,
+                Resume = ResumeAllPreviews,
+                UnwrapMaterial = UnwrapPreviewMaterial,
+                RestoreCloneForBuild = RestoreCloneForBuild,
+                IsOwnedPreviewObject = IsOwnedPreviewObject,
+            });
+            AssemblyReloadEvents.beforeAssemblyReload -= OnStaticBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload += OnStaticBeforeAssemblyReload;
+        }
+
+        static void OnStaticBeforeAssemblyReload()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= OnStaticBeforeAssemblyReload;
+            s_coordinatorRegistered = false;
+            MacaronPreviewCoordinator.UnregisterLivePreview(PreviewCoordinatorId);
+            DestroyLineMat();
+        }
+
+        static bool IsAnyPreviewActive()
+        {
+            foreach (var w in s_instances)
+                if (w != null && (w.previewObject != null || w.hiddenRenderer != null || w.suspendedByCoordinator))
+                    return true;
+            return false;
+        }
+
+        static void SuspendAllPreviews()
+        {
+            if (s_instances.Count == 0) return;
+            foreach (var w in new List<EdgeFadeWindow>(s_instances))
+                if (w != null) w.SuspendPreview();
+        }
+
+        static void ResumeAllPreviews()
+        {
+            if (s_instances.Count == 0) return;
+            foreach (var w in new List<EdgeFadeWindow>(s_instances))
+                if (w != null) w.ResumePreview();
+        }
+
+        static Material UnwrapPreviewMaterial(Material mat)
+        {
+            if (mat == null) return null;
+            foreach (var w in s_instances)
+            {
+                if (w == null || w.preview == null) continue;
+                var outputs = w.preview.outputs;
+                for (int i = 0; i < outputs.Count; i++)
+                {
+                    if (outputs[i].material == mat && outputs[i].source != null)
+                        return outputs[i].source;
+                }
+            }
+            return null;
+        }
+
+        static bool IsOwnedPreviewObject(GameObject obj)
+        {
+            if (obj == null) return false;
+            foreach (var w in s_instances)
+                if (w != null && w.previewObject == obj)
+                    return true;
+            return false;
+        }
+
+        static int RestoreCloneForBuild(GameObject avatarRoot)
+        {
+            if (avatarRoot == null || s_instances.Count == 0) return 0;
+            int restored = 0;
+            foreach (var w in s_instances)
+            {
+                if (w == null || w.hiddenRenderer == null || w.originalForceRenderingOff) continue;
+                Transform srcRoot = MacaronCore.FindAvatarRoot(w.hiddenRenderer.transform);
+                if (srcRoot == null) srcRoot = w.hiddenRenderer.transform.root;
+                Renderer targetRendererOnClone = null;
+                if (avatarRoot == srcRoot.gameObject)
+                {
+                    targetRendererOnClone = w.hiddenRenderer;
+                }
+                else
+                {
+                    string relPath = AnimationUtility.CalculateTransformPath(w.hiddenRenderer.transform, srcRoot);
+                    Transform cloneTf = string.IsNullOrEmpty(relPath) ? avatarRoot.transform : avatarRoot.transform.Find(relPath);
+                    if (cloneTf != null) targetRendererOnClone = cloneTf.GetComponent(w.hiddenRenderer.GetType()) as Renderer;
+                }
+                if (targetRendererOnClone != null && targetRendererOnClone.forceRenderingOff)
+                {
+                    targetRendererOnClone.forceRenderingOff = false;
+                    restored++;
+                }
+            }
+            return restored;
+        }
+
+        static void DestroyLineMat()
+        {
+            if (lineMat != null) DestroyImmediate(lineMat);
+            lineMat = null;
+        }
 
         [MenuItem("Macaron/Edge Fade 眉・アイラインのぼかし", false, 50)]
         static void Open()
@@ -73,49 +195,214 @@ namespace lilMCR.EdgeFade
                         if (n == "body" || n.Contains("face") || n.Contains("head")) { r = s; break; }
                     }
                 }
-                if (r != null && r != w.targetRenderer) { w.targetRenderer = r; w.slot = 0; w.savedTriangles = Array.Empty<int>(); w.savedEdge = Array.Empty<int>(); w.LoadTarget(true); }
+                if (r != null && r != w.targetRenderer) { w.targetRenderer = r; w.slot = 0; w.savedTriangles = Array.Empty<int>(); w.savedEdge = Array.Empty<int>(); w.savedTriangleCount = 0; w.lastApply = null; w.meshSyncWarning = null; w.LoadTarget(true); }
             }
             w.Show();
         }
 
         void OnEnable()
         {
+            RegisterPreviewCoordinator();
+            s_instances.Add(this);
             EditorApplication.update += Tick;
-            AssemblyReloadEvents.beforeAssemblyReload += EndScenePreview;
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged += OnPlayMode;
+            MacaronUndoHelper.Subscribe(OnUndoRedo);
             LoadTarget(false);
         }
 
         void OnDisable()
         {
+            s_instances.Remove(this);
             EditorApplication.update -= Tick;
-            AssemblyReloadEvents.beforeAssemblyReload -= EndScenePreview;
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged -= OnPlayMode;
+            MacaronUndoHelper.Unsubscribe(OnUndoRedo);
+            suspendedByCoordinator = false;
+            suspendedSlotMaterial = null;
             EndScenePreview();
             ClearPreview();
+            if (s_instances.Count == 0) DestroyLineMat();
         }
 
-        void OnPlayMode(PlayModeStateChange s) { EndScenePreview(); }
+        void OnBeforeAssemblyReload()
+        {
+            suspendedByCoordinator = false;
+            suspendedSlotMaterial = null;
+            EndScenePreview();
+            ClearPreview();
+            DestroyLineMat();
+        }
+
+        void OnPlayMode(PlayModeStateChange s)
+        {
+            suspendedByCoordinator = false;
+            suspendedSlotMaterial = null;
+            EndScenePreview();
+        }
+
+        void OnUndoRedo()
+        {
+            if (targetRenderer == null)
+            {
+                if (mesh != null) { LoadTarget(false); Repaint(); }
+                return;
+            }
+            var currentMesh = EdgeFadeApply.MeshOf(targetRenderer);
+            var mats = targetRenderer.sharedMaterials ?? Array.Empty<Material>();
+            int clampedSlot = currentMesh != null && currentMesh.subMeshCount > 0
+                ? Mathf.Clamp(slot, 0, Mathf.Max(0, Mathf.Min(mats.Length, currentMesh.subMeshCount) - 1))
+                : 0;
+            var currentMat = clampedSlot < mats.Length ? MacaronCore.UnwrapPreviewMaterial(mats[clampedSlot]) : null;
+            int currentSubTriCount = EdgeFadeMeshEditSync.GetSubMeshTriCount(currentMesh, clampedSlot);
+            bool meshChanged = currentMesh != mesh;
+            bool slotChanged = targetRenderer != target.renderer || slot != target.slot;
+            bool matChanged = currentMat != loadedSlotMaterial;
+            bool triCountChanged = currentMesh != null && (tris == null || Math.Max(0, currentSubTriCount) * 3 != tris.Length);
+            bool selChanged = !MatchesSet(selected, savedTriangles) || !MatchesSet(edgeSelected, savedEdge);
+            if (!meshChanged && !slotChanged && !matChanged && !triCountChanged && !selChanged) return;
+
+            if (meshChanged && savedTriangles != null && savedTriangles.Length > 0 &&
+                savedTriangleCount > 0 && currentSubTriCount >= 0 && savedTriangleCount != currentSubTriCount)
+            {
+                var info = EdgeFadeApply.ReadInfo(currentMat);
+                if (info != null && info.triangleCount == currentSubTriCount)
+                {
+                    LoadTarget(true);
+                    Repaint();
+                    return;
+                }
+                int oldCount = savedTriangleCount;
+                savedTriangles = Array.Empty<int>();
+                savedEdge = Array.Empty<int>();
+                lastApply = null;
+                meshSyncWarning = EFText.F(
+                    "網格三角面數已變更（{0} → {1}），已清除先前儲存的選取範圍，請重新選取。",
+                    oldCount, currentSubTriCount);
+            }
+            LoadTarget(false);
+            Repaint();
+        }
+
+        static bool MatchesSet(HashSet<int> set, int[] arr)
+        {
+            int len = arr != null ? arr.Length : 0;
+            if (set.Count != len) return false;
+            for (int i = 0; i < len; i++)
+                if (!set.Contains(arr[i])) return false;
+            return true;
+        }
+
+        internal void RefreshAfterMeshEdit()
+        {
+            LoadTarget(false);
+            Repaint();
+        }
+
+        internal void SyncSelectionAfterMeshEdit(MacaronMeshEditEvent evt)
+        {
+            if (evt == null || evt.NewMesh == null) return;
+
+            bool hadSelection = savedTriangles != null && savedTriangles.Length > 0;
+            int prevSubTriCount = EdgeFadeMeshEditSync.GetPreviousSubMeshTriCount(evt, slot);
+            int newSubTriCount = EdgeFadeMeshEditSync.GetSubMeshTriCount(evt.NewMesh, slot);
+            int trackedTriCount = savedTriangleCount > 0 ? savedTriangleCount : target.triangleCount;
+
+            Undo.RecordObject(this, "lilMCR Mesh Edit Sync Edge Fade");
+
+            if (evt.Operation == MacaronMeshEditOperation.Restore &&
+                (!evt.NewMesh.isReadable || (evt.PreviousMesh != null && !evt.PreviousMesh.isReadable)))
+            {
+                if (hadSelection)
+                {
+                    savedTriangles = Array.Empty<int>();
+                    savedEdge = Array.Empty<int>();
+                    lastApply = null;
+                    meshSyncWarning = EFText.T("還原後的網格無法讀取幾何資料，無法對應先前的選取範圍，已清除選取，請重新選取。");
+                }
+                LoadTarget(false);
+                EditorUtility.SetDirty(this);
+                Repaint();
+                return;
+            }
+
+            if (hadSelection && prevSubTriCount >= 0 && trackedTriCount > 0 && trackedTriCount != prevSubTriCount)
+            {
+                savedTriangles = Array.Empty<int>();
+                savedEdge = Array.Empty<int>();
+                lastApply = null;
+                meshSyncWarning = EFText.F(
+                    "網格三角面數已變更（{0} → {1}），已清除先前儲存的選取範圍，請重新選取。",
+                    trackedTriCount, Mathf.Max(0, newSubTriCount));
+                LoadTarget(false);
+                EditorUtility.SetDirty(this);
+                Repaint();
+                return;
+            }
+
+            if (hadSelection && prevSubTriCount < 0 && newSubTriCount >= 0 && trackedTriCount > 0 && trackedTriCount != newSubTriCount)
+            {
+                savedTriangles = Array.Empty<int>();
+                savedEdge = Array.Empty<int>();
+                lastApply = null;
+                meshSyncWarning = EFText.F(
+                    "網格三角面數已變更（{0} → {1}），已清除先前儲存的選取範圍，請重新選取。",
+                    trackedTriCount, newSubTriCount);
+                LoadTarget(false);
+                EditorUtility.SetDirty(this);
+                Repaint();
+                return;
+            }
+
+            int[] remappedTris = evt.RemapTrianglesForSubMesh(slot, savedTriangles, out _);
+            int[] remappedEdge = remappedTris.Length > 0
+                ? EdgeFadeMeshEditSync.IntersectSortedSubset(
+                    evt.RemapTrianglesForSubMesh(slot, savedEdge, out _), remappedTris)
+                : Array.Empty<int>();
+
+            savedTriangles = remappedTris;
+            savedEdge = remappedEdge;
+
+            if (hadSelection && remappedTris.Length == 0)
+            {
+                lastApply = null;
+                meshSyncWarning = EFText.T("先前選取的三角面已在網格編輯中全數移除，已清除選取範圍，請重新選取。");
+            }
+            else if (remappedTris.Length > 0)
+            {
+                meshSyncWarning = null;
+            }
+
+            LoadTarget(false);
+            EditorUtility.SetDirty(this);
+            Repaint();
+        }
 
         /// <summary>Reads mesh, UVs and the slot's state. fromSlot: take the selection and settings stored by an earlier Apply.</summary>
         void LoadTarget(bool fromSlot)
         {
+            suspendedByCoordinator = false;
+            suspendedSlotMaterial = null;
             EndScenePreview();
-            mesh = null; tris = null; island = null; tex = null; applied = false;
+            mesh = null; tris = null; island = null; tex = null; applied = false; loadedSlotMaterial = null;
+            if (fromSlot) meshSyncWarning = null;
             target.renderer = targetRenderer; target.slot = slot; target.originalMaterial = null;
             if (targetRenderer == null) return;
             mesh = EdgeFadeApply.MeshOf(targetRenderer);
-            if (mesh == null) return;
-            var mats = targetRenderer.sharedMaterials;
+            if (mesh == null || mesh.subMeshCount == 0) return;
+            var mats = MacaronPreviewCoordinator.UnwrapRendererMaterials(targetRenderer);
             slot = Mathf.Clamp(slot, 0, Mathf.Max(0, Mathf.Min(mats.Length, mesh.subMeshCount) - 1));
             target.slot = slot;
-            tris = mesh.GetTriangles(slot);
+            tris = mesh.GetTopology(slot) == MeshTopology.Triangles ? mesh.GetTriangles(slot) : Array.Empty<int>();
             var list = new List<Vector2>(); mesh.GetUVs(0, list); uv = list.ToArray();
             if (uv.Length != mesh.vertexCount) uv = new Vector2[mesh.vertexCount];
             island = Islands(tris, mesh.vertexCount);
 
             var current = slot < mats.Length ? mats[slot] : null;
+            loadedSlotMaterial = current;
             var info = EdgeFadeApply.ReadInfo(current);
+            int n = tris.Length / 3;
             if (info != null)
             {
                 applied = true;
@@ -123,8 +410,20 @@ namespace lilMCR.EdgeFade
                 if (fromSlot)
                 {
                     if (!string.IsNullOrEmpty(info.settings)) JsonUtility.FromJsonOverwrite(info.settings, settings);
-                    savedTriangles = info.triangles ?? Array.Empty<int>();
-                    savedEdge = info.edgeTriangles ?? Array.Empty<int>();
+                    if (info.triangleCount > 0 && info.triangleCount != n)
+                    {
+                        savedTriangles = Array.Empty<int>();
+                        savedEdge = Array.Empty<int>();
+                        lastApply = null;
+                        meshSyncWarning = EFText.F(
+                            "網格三角面數已變更（{0} → {1}），已清除先前儲存的選取範圍，請重新選取。",
+                            info.triangleCount, n);
+                    }
+                    else
+                    {
+                        savedTriangles = info.triangles ?? Array.Empty<int>();
+                        savedEdge = info.edgeTriangles ?? Array.Empty<int>();
+                    }
                 }
             }
             var mat = EdgeFadeBaker.SourceMaterial(target, mats);
@@ -134,7 +433,6 @@ namespace lilMCR.EdgeFade
                 : new Vector4(1, 1, 0, 0);
             selected = new HashSet<int>(savedTriangles ?? Array.Empty<int>());
             edgeSelected = new HashSet<int>(savedEdge ?? Array.Empty<int>());
-            int n = tris.Length / 3;
             selected.RemoveWhere(i => i < 0 || i >= n);
             edgeSelected.IntersectWith(selected);
             SyncTarget();
@@ -147,9 +445,10 @@ namespace lilMCR.EdgeFade
             var edges = new List<int>(edgeSelected); edges.Sort();
             savedTriangles = arr.ToArray();
             savedEdge = edges.ToArray();
+            savedTriangleCount = tris != null ? tris.Length / 3 : 0;
             target.triangles = savedTriangles;
             target.edgeTriangles = savedEdge;
-            target.triangleCount = tris != null ? tris.Length / 3 : 0;
+            target.triangleCount = savedTriangleCount;
         }
 
         void RequestPreview() { previewAt = EditorApplication.timeSinceStartup + 0.2; }
@@ -170,13 +469,13 @@ namespace lilMCR.EdgeFade
             if (targetRenderer == null || mesh == null) { EndScenePreview(); Repaint(); return; }
             var job = settings.Clone();
             if (selected.Count > 0) job.targets.Add(target);
-            try { preview = EdgeFadeBaker.Build(job, EdgeFadeApply.MeshOf, r => r.sharedMaterials); }
+            try { preview = EdgeFadeBaker.Build(job, EdgeFadeApply.MeshOf, MacaronPreviewCoordinator.UnwrapRendererMaterials); }
             catch (Exception e) { preview = new EdgeFadeResult(); preview.warnings.Add(e.Message); }
             if (preview.outputs.Count > 0)
             {
                 maskGray = Gray(preview.outputs[0].maskView);
-                if (scenePreview) ShowScenePreview(preview.outputs[0].material);
-                else EndScenePreview();
+                if (scenePreview && !suspendedByCoordinator) ShowScenePreview(preview.outputs[0].material);
+                else if (!scenePreview) EndScenePreview();
             }
             else EndScenePreview();
             Repaint();
@@ -199,7 +498,7 @@ namespace lilMCR.EdgeFade
 
         void ShowScenePreview(Material m)
         {
-            if (targetRenderer == null || m == null) { EndScenePreview(); return; }
+            if (EditorApplication.isPlayingOrWillChangePlaymode || targetRenderer == null || m == null) { EndScenePreview(); return; }
             if (previewObject == null || hiddenRenderer != targetRenderer)
             {
                 EndScenePreview();
@@ -225,7 +524,7 @@ namespace lilMCR.EdgeFade
                 originalForceRenderingOff = hiddenRenderer.forceRenderingOff;
                 PauseNdmfPreview(true);
             }
-            var mats = targetRenderer.sharedMaterials;
+            var mats = MacaronPreviewCoordinator.UnwrapRendererMaterials(targetRenderer);
             if (slot < mats.Length) mats[slot] = m;
             previewRenderer.sharedMaterials = mats;
             hiddenRenderer.forceRenderingOff = true;    // not serialized: the scene is not modified
@@ -235,7 +534,8 @@ namespace lilMCR.EdgeFade
 
         void SyncScenePreview()
         {
-            if (previewObject == null || hiddenRenderer == null) return;
+            if (previewObject == null) return;
+            if (hiddenRenderer == null) { EndScenePreview(); return; }
             var t = hiddenRenderer.transform;
             previewObject.transform.SetPositionAndRotation(t.position, t.rotation);
             previewObject.transform.localScale = t.lossyScale;
@@ -248,43 +548,59 @@ namespace lilMCR.EdgeFade
                 }
         }
 
-        // NDMF draws its own copy of a renderer that any NDMF preview (Sheer Hair, Skin Press, Color Changer ...) touches
-        // and hides everything else drawn in its place, so this preview would not show. NDMF previews are paused while
-        // it is on and turned back on afterwards (also after a script reload, through the session flag).
-        const string NdmfPausedKey = "lilMCR.EdgeFade.NdmfPaused";
-
-        static System.Reflection.PropertyInfo NdmfSwitch()
+        Material CurrentUnwrappedSlotMaterial()
         {
-            var t = Type.GetType("nadena.dev.ndmf.preview.NDMFPreview, nadena.dev.ndmf");
-            return t?.GetProperty("EnablePreviewsUI", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            if (targetRenderer == null) return null;
+            var mats = targetRenderer.sharedMaterials;
+            if (mats == null || slot < 0 || slot >= mats.Length) return null;
+            return MacaronCore.UnwrapPreviewMaterial(mats[slot]);
         }
 
-        static void PauseNdmfPreview(bool pause)
+        void SuspendPreview()
         {
-            var p = NdmfSwitch();
-            if (p == null || p.PropertyType != typeof(bool)) return;
-            try
+            if (previewObject == null && hiddenRenderer == null) return;
+            suspendedSlotMaterial = CurrentUnwrappedSlotMaterial();
+            suspendedByCoordinator = true;
+            EndScenePreview();
+        }
+
+        void ResumePreview()
+        {
+            if (!suspendedByCoordinator) return;
+            Material prevMat = suspendedSlotMaterial;
+            suspendedByCoordinator = false;
+            suspendedSlotMaterial = null;
+            if (!scenePreview || targetRenderer == null || mesh == null || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+            if (CurrentUnwrappedSlotMaterial() == prevMat &&
+                preview != null && preview.outputs.Count > 0 && preview.outputs[0].material != null)
             {
-                if (pause)
+                ShowScenePreview(preview.outputs[0].material);
+            }
+            else
+            {
+                LoadTarget(false);
+            }
+        }
+
+        // NDMF draws its own copy of a renderer that any NDMF preview (Sheer Hair, Skin Press, Color Changer ...) touches
+        // and hides everything else drawn in its place, so this preview would not show. Exclude only this avatar via
+        // MacaronPreviewCoordinator (refcounted) instead of toggling NDMF's global EnablePreviewsUI switch.
+        void PauseNdmfPreview(bool pause)
+        {
+            if (pause)
+            {
+                if (targetRenderer == null) return;
+                if (!MacaronPreviewCoordinator.AcquireNdmfAvatarExclusion(this, targetRenderer.gameObject, out string exclError)
+                    && !string.IsNullOrEmpty(exclError))
                 {
-                    if (!(bool)p.GetValue(null)) return;
-                    p.SetValue(null, false);
-                    SessionState.SetBool(NdmfPausedKey, true);
-                }
-                else if (SessionState.GetBool(NdmfPausedKey, false))
-                {
-                    SessionState.EraseBool(NdmfPausedKey);
-                    p.SetValue(null, true);
+                    Debug.LogWarning("[lilMCR Edge Fade] " + exclError);
                 }
             }
-            catch (Exception e) { Debug.LogWarning("[lilMCR Edge Fade] " + e.Message); }
-        }
-
-        [InitializeOnLoadMethod]
-        static void RestoreNdmfAfterReload()
-        {
-            // A preview that was on across a script reload ended without its window: give NDMF its previews back.
-            EditorApplication.delayCall += () => { if (!HasOpenInstances<EdgeFadeWindow>()) PauseNdmfPreview(false); };
+            else
+            {
+                MacaronPreviewCoordinator.ReleaseNdmfAvatarExclusion(this);
+            }
         }
 
         void EndScenePreview()
@@ -311,17 +627,17 @@ namespace lilMCR.EdgeFade
                 var r = (Renderer)EditorGUILayout.ObjectField(EFText.T("網格"), targetRenderer, typeof(Renderer), true);
                 if (EditorGUI.EndChangeCheck() && (r == null || !EditorUtility.IsPersistent(r)))
                 {
-                    targetRenderer = r; slot = 0; savedTriangles = Array.Empty<int>(); savedEdge = Array.Empty<int>();
-                    lastApply = null;
+                    targetRenderer = r; slot = 0; savedTriangles = Array.Empty<int>(); savedEdge = Array.Empty<int>(); savedTriangleCount = 0;
+                    lastApply = null; meshSyncWarning = null;
                     LoadTarget(true);
                 }
                 if (targetRenderer != null)
                 {
-                    var mats = targetRenderer.sharedMaterials;
+                    var mats = MacaronPreviewCoordinator.UnwrapRendererMaterials(targetRenderer);
                     var names = new string[mats.Length];
                     for (int i = 0; i < mats.Length; i++) names[i] = i + ": " + (mats[i] != null ? mats[i].name : "None");
                     int s = EditorGUILayout.Popup(slot, names, GUILayout.Width(220));
-                    if (s != slot) { slot = s; savedTriangles = Array.Empty<int>(); savedEdge = Array.Empty<int>(); lastApply = null; LoadTarget(true); }
+                    if (s != slot) { slot = s; savedTriangles = Array.Empty<int>(); savedEdge = Array.Empty<int>(); savedTriangleCount = 0; lastApply = null; meshSyncWarning = null; LoadTarget(true); }
                 }
             }
             if (targetRenderer == null || mesh == null || tris == null)
@@ -329,6 +645,8 @@ namespace lilMCR.EdgeFade
                 EditorGUILayout.HelpBox(EFText.T("請指定要處理的網格（Skinned Mesh Renderer 或 Mesh Renderer）。"), MessageType.Info);
                 return;
             }
+            if (!string.IsNullOrEmpty(meshSyncWarning))
+                EditorGUILayout.HelpBox(meshSyncWarning, MessageType.Warning);
 
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -420,7 +738,7 @@ namespace lilMCR.EdgeFade
         {
             GUILayout.Space(4);
             bool newScene = EditorGUILayout.ToggleLeft(EFText.T("在 Scene 中預覽"), scenePreview);
-            if (newScene != scenePreview) { scenePreview = newScene; if (!scenePreview) EndScenePreview(); else RequestPreview(); }
+            if (newScene != scenePreview) { scenePreview = newScene; if (!scenePreview) { suspendedByCoordinator = false; suspendedSlotMaterial = null; EndScenePreview(); } else RequestPreview(); }
             if (scenePreview) EditorGUILayout.LabelField(EFText.T("Scene 預覽期間會暫停 NDMF 預覽，關閉預覽或視窗後自動恢復。"), EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUI.DisabledScope(selected.Count == 0))
             using (new EditorGUILayout.HorizontalScope())
@@ -434,6 +752,7 @@ namespace lilMCR.EdgeFade
                     catch (Exception e) { Debug.LogException(e); messages.Add(e.Message); }
                     lastApply = string.Join("\n", messages);
                     lastApplyOk = ok;
+                    meshSyncWarning = null;
                     LoadTarget(false);
                     GUIUtility.ExitGUI();
                 }
@@ -444,6 +763,7 @@ namespace lilMCR.EdgeFade
                     EndScenePreview();
                     lastApplyOk = EdgeFadeApply.Restore(targetRenderer, slot);
                     lastApply = lastApplyOk ? EFText.T("已還原。產生的檔案沒有刪除。") : EFText.T("找不到原本的材質。");
+                    meshSyncWarning = null;
                     LoadTarget(false);
                     GUIUtility.ExitGUI();
                 }
@@ -527,6 +847,7 @@ namespace lilMCR.EdgeFade
 
         void Commit()
         {
+            meshSyncWarning = null;
             SyncTarget();
             RequestPreview();
             Repaint();
