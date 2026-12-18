@@ -1,0 +1,2128 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using liltoon_MCR;
+using Unity.Collections;
+using UnityEngine;
+
+[assembly: InternalsVisibleTo("lilMCR.BodyStudio.NDMF")]
+
+namespace lilMCR.BodyStudio
+{
+    /// <summary>
+    /// Auto-classifies avatar renderers into body reference meshes, target clothing meshes
+    /// (native, Modular Avatar Merge Armature, and direct bone-parented renderers), and exclusions.
+    /// Also provides shared BlendShape-aware mesh evaluation, LBS skinning, and BVH signed-distance queries.
+    /// </summary>
+    public static class BodyStudioClothingDetector
+    {
+        private const string LidObjectName = "lilMCR_EyeAOGuard_Lid";
+
+        private static readonly string[] BodyExactNames =
+        {
+            "body", "avatarbody", "basebody", "bodymesh", "body_base", "素体", "体", "からだ"
+        };
+
+        private static readonly string[] ClothingNameHints =
+        {
+            "cloth", "dress", "shirt", "skirt", "pants", "shorts", "shoe", "boot", "sock",
+            "stocking", "tights", "bra", "panties", "underwear", "jacket", "coat", "hoodie",
+            "sweater", "glove", "sleeve", "collar", "ribbon", "belt", "apron", "cape",
+            "vest", "blazer", "uniform", "bikini", "swim", "lingerie", "outfit", "costume",
+            "服", "衣装", "スカート", "シャツ", "パンツ", "靴", "靴下", "下着"
+        };
+
+        private static readonly string[] BodyMatHints =
+        {
+            "body", "skin", "素体", "肌"
+        };
+
+        private static readonly string[] NonBodyMatHints =
+        {
+            "cloth", "hair", "eye", "lash", "brow", "teeth", "tooth", "tongue", "outfit", "dress"
+        };
+
+        private static readonly string[] DefaultExcludeNameTokens =
+        {
+            "hair", "ahoge", "twintail", "ponytail", "odango", "kemono", "mimi", "cushion",
+            "eyelash", "eyebrow", "lash", "brow", "teeth", "tooth", "tongue", "halo",
+            "髪", "前髪", "横髪", "後髪", "耳", "尻尾", "しっぽ", "羽", "翼", "アホ毛", "角"
+        };
+
+        private static readonly string[] DefaultExcludeDelimitedTokens =
+        {
+            "bang", "bangs", "ear", "ears", "tail", "tails", "wing", "wings",
+            "horn", "horns", "eye", "eyes", "iris", "pupil", "sclera",
+            "tear", "blush", "afk", "prop", "toast", "jam"
+        };
+
+        private static readonly string[] KeepClothAccessoryTokens =
+        {
+            "cloth", "dress", "shirt", "hood", "ribbon", "pin", "clip",
+            "band", "acc", "hat", "cap", "ornament"
+        };
+
+        private static readonly string[] HairMaterialExcludeTokens =
+        {
+            "hair", "髪", "bang", "kemono"
+        };
+
+        private static Type s_cachedSheerHairType;
+        private static FieldInfo s_cachedSheerHairField;
+        private static Type s_cachedSheerItemType;
+        private static FieldInfo s_cachedSheerItemRendererField;
+
+        public static BodyClothingClassification Detect(GameObject avatarRoot, MacaronBodyStudio studio, bool estimateClearance = true)
+        {
+            return Detect(avatarRoot, studio != null ? studio.cloth : null, estimateClearance);
+        }
+
+        public static BodyClothingClassification Detect(GameObject avatarRoot, BodyClothSettings clothSettings, bool estimateClearance = true)
+        {
+            var result = new BodyClothingClassification();
+            if (avatarRoot == null) return result;
+
+            Transform rootTf = avatarRoot.transform;
+            Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
+            SkinnedMeshRenderer visemeFace = FindVisemeSkinnedMesh(avatarRoot);
+            ScanAvatarMonoBehaviours(
+                avatarRoot,
+                out HashSet<Renderer> sheerHairRenderers,
+                out HashSet<Transform> hairCompTransforms,
+                out HashSet<Transform> mergeArmatureTransforms);
+            HashSet<Transform> headSubtree = CollectHeadSubtree(avatarRoot);
+
+            List<Renderer> allRenderers = MacaronCore.AvatarRenderers(avatarRoot);
+            var validCandidates = new List<Renderer>(allRenderers.Count);
+
+            for (int i = 0; i < allRenderers.Count; i++)
+            {
+                Renderer r = allRenderers[i];
+                if (r == null) continue;
+                if (mcrContainer != null && r.transform.IsChildOf(mcrContainer)) continue;
+
+                Mesh mesh = GetSharedMesh(r);
+                if (mesh == null || mesh.vertexCount == 0 || !HasAnyTriangles(mesh)) continue;
+
+                if (IsDefaultExcluded(r, rootTf, visemeFace, sheerHairRenderers, hairCompTransforms, headSubtree))
+                {
+                    result.ExcludedRenderers.Add(r);
+                    continue;
+                }
+
+                validCandidates.Add(r);
+            }
+
+            // 1. Identify body reference renderers (manual override or heuristic scoring).
+            var bodySet = new HashSet<Renderer>();
+            if (clothSettings != null &&
+                clothSettings.bodyReferenceRenderers != null &&
+                clothSettings.bodyReferenceRenderers.Count > 0)
+            {
+                for (int i = 0; i < clothSettings.bodyReferenceRenderers.Count; i++)
+                {
+                    Renderer br = clothSettings.bodyReferenceRenderers[i];
+                    if (br != null && br.transform.IsChildOf(rootTf) && GetSharedMesh(br) != null)
+                    {
+                        if (bodySet.Add(br)) result.BodyRenderers.Add(br);
+                    }
+                }
+            }
+
+            if (result.BodyRenderers.Count == 0 && validCandidates.Count > 0)
+            {
+                SelectAutoBodyRenderers(avatarRoot, validCandidates, mergeArmatureTransforms, bodySet, result.BodyRenderers);
+            }
+
+            // Build rest-pose BVH on body reference meshes only when clearance estimation is requested.
+            bool respectShapes = clothSettings == null || clothSettings.respectActiveBlendShapes;
+            BodySurfaceBvh bodyBvh = estimateClearance && result.BodyRenderers.Count > 0
+                ? BodySurfaceBvh.BuildFromRenderers(result.BodyRenderers, respectShapes)
+                : null;
+
+            // 2. Classify remaining valid renderers as clothing targets (preserving user-exclusion flag).
+            for (int i = 0; i < validCandidates.Count; i++)
+            {
+                Renderer r = validCandidates[i];
+                if (bodySet.Contains(r)) continue;
+
+                bool userExcluded = clothSettings != null && clothSettings.IsRendererExcluded(r);
+                if (userExcluded) result.ExcludedRenderers.Add(r);
+
+                Mesh mesh = GetSharedMesh(r);
+                bool directParented = IsDirectBoneParented(r);
+                float meanClearance = bodyBvh != null
+                    ? EstimateMeanPositiveClearance(r, bodyBvh, respectShapes)
+                    : 0f;
+
+                string reason = directParented
+                    ? "DirectBoneParented"
+                    : (HasMergeArmatureAncestor(r.transform, rootTf, mergeArmatureTransforms) ? "MergeArmature" : "SkinnedClothing");
+
+                result.ClothingTargets.Add(new BodyClothingTarget
+                {
+                    Renderer = r,
+                    VertexCount = mesh != null ? mesh.vertexCount : 0,
+                    MeanOriginalClearance = meanClearance,
+                    IsExcludedByUser = userExcluded,
+                    IsDirectBoneParented = directParented,
+                    Reason = reason,
+                });
+            }
+
+            return result;
+        }
+
+        public static Mesh GetSharedMesh(Renderer r)
+        {
+            if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
+            if (r is MeshRenderer)
+            {
+                MeshFilter mf = r.GetComponent<MeshFilter>();
+                return mf != null ? mf.sharedMesh : null;
+            }
+            return null;
+        }
+
+        public static void SetSharedMesh(Renderer r, Mesh mesh)
+        {
+            if (r is SkinnedMeshRenderer smr)
+            {
+                smr.sharedMesh = mesh;
+            }
+            else if (r is MeshRenderer)
+            {
+                MeshFilter mf = r.GetComponent<MeshFilter>();
+                if (mf != null) mf.sharedMesh = mesh;
+            }
+        }
+
+        internal static bool IsDirectBoneParented(Renderer r)
+        {
+            if (r is MeshRenderer) return true;
+            if (r is SkinnedMeshRenderer smr)
+            {
+                return smr.bones == null || smr.bones.Length == 0;
+            }
+            return false;
+        }
+
+        private static bool HasStrongClothingName(string objName)
+        {
+            if (string.IsNullOrEmpty(objName)) return false;
+            string lower = objName.ToLowerInvariant();
+            if (ContainsAny(lower, ClothingNameHints)) return true;
+            if (ContainsDelimitedToken(objName, KeepClothAccessoryTokens)) return true;
+            return false;
+        }
+
+        private static bool IsHardNonClothPropOrKemono(string objName)
+        {
+            if (string.IsNullOrEmpty(objName)) return false;
+            string lower = objName.ToLowerInvariant();
+            if (lower.Contains("kemono") || lower.Contains("cushion")) return true;
+            if (ContainsDelimitedToken(objName, new[] { "afk" })) return true;
+            if (lower.Contains("hair") && !lower.Contains("mohair")) return true;
+            return false;
+        }
+
+        private static bool IsHairOrKemonoOrPropName(string objName)
+        {
+            if (string.IsNullOrEmpty(objName)) return false;
+            if (IsHardNonClothPropOrKemono(objName)) return true;
+
+            string lower = objName.ToLowerInvariant();
+            if (lower.Contains("mohair") && !lower.Contains("hair_") && !lower.Contains("_hair") && !lower.Contains(" hair"))
+                return false;
+
+            if (HasStrongClothingName(objName)) return false;
+
+            if (ContainsAny(lower, DefaultExcludeNameTokens)) return true;
+            if (ContainsDelimitedToken(objName, DefaultExcludeDelimitedTokens)) return true;
+            return false;
+        }
+
+        private static bool ContainsDelimitedToken(string text, string[] tokens)
+        {
+            if (string.IsNullOrEmpty(text) || tokens == null || tokens.Length == 0) return false;
+            List<string> words = TokenizeIdentifier(text);
+            for (int w = 0; w < words.Count; w++)
+            {
+                string word = words[w];
+                for (int t = 0; t < tokens.Length; t++)
+                {
+                    if (string.Equals(word, tokens[t], StringComparison.Ordinal))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private static List<string> TokenizeIdentifier(string text)
+        {
+            var words = new List<string>(8);
+            if (string.IsNullOrEmpty(text)) return words;
+
+            int start = -1;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (!char.IsLetterOrDigit(c))
+                {
+                    if (start >= 0)
+                    {
+                        words.Add(text.Substring(start, i - start).ToLowerInvariant());
+                        start = -1;
+                    }
+                    continue;
+                }
+
+                if (start < 0)
+                {
+                    start = i;
+                    continue;
+                }
+
+                char prev = text[i - 1];
+                bool split = (char.IsLower(prev) && char.IsUpper(c))
+                    || (char.IsLetter(prev) && char.IsDigit(c))
+                    || (char.IsDigit(prev) && char.IsLetter(c))
+                    || (i + 1 < text.Length && char.IsUpper(prev) && char.IsUpper(c) && char.IsLower(text[i + 1]));
+
+                if (split)
+                {
+                    words.Add(text.Substring(start, i - start).ToLowerInvariant());
+                    start = i;
+                }
+            }
+
+            if (start >= 0)
+                words.Add(text.Substring(start).ToLowerInvariant());
+
+            return words;
+        }
+
+        private static HashSet<Transform> CollectHeadSubtree(GameObject avatarRoot)
+        {
+            var set = new HashSet<Transform>();
+            if (avatarRoot == null) return set;
+
+            Animator anim = avatarRoot.GetComponent<Animator>();
+            if (anim == null || !anim.isHuman)
+            {
+                foreach (Animator a in avatarRoot.GetComponentsInChildren<Animator>(true))
+                {
+                    if (a != null && a.isHuman) { anim = a; break; }
+                }
+            }
+
+            Transform head = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
+            if (head == null) return set;
+
+            var queue = new Queue<Transform>();
+            queue.Enqueue(head);
+            while (queue.Count > 0)
+            {
+                Transform t = queue.Dequeue();
+                if (!set.Add(t)) continue;
+                for (int c = 0; c < t.childCount; c++)
+                    queue.Enqueue(t.GetChild(c));
+            }
+            return set;
+        }
+
+        private static bool HasHairMaterial(Renderer r)
+        {
+            if (r == null) return false;
+            Material[] mats = r.sharedMaterials;
+            if (mats == null || mats.Length == 0) return false;
+
+            int validCount = 0;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material m = mats[i];
+                if (m == null) continue;
+                validCount++;
+                string mn = m.name.ToLowerInvariant();
+                if (mn.Contains("mohair")) return false;
+                if (!ContainsAny(mn, HairMaterialExcludeTokens))
+                    return false;
+            }
+            return validCount > 0;
+        }
+
+        private static bool IsHeadSubtreeOnlyRenderer(Renderer r, HashSet<Transform> headSubtree)
+        {
+            if (r == null || headSubtree == null || headSubtree.Count == 0) return false;
+            if (r is SkinnedMeshRenderer smr)
+            {
+                Transform[] bones = smr.bones;
+                if (bones == null || bones.Length == 0)
+                    return headSubtree.Contains(r.transform);
+
+                bool hasAnyBone = false;
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    Transform b = bones[i];
+                    if (b == null) continue;
+                    hasAnyBone = true;
+                    if (!headSubtree.Contains(b)) return false;
+                }
+                return hasAnyBone;
+            }
+            return r is MeshRenderer && headSubtree.Contains(r.transform);
+        }
+
+        private static bool HasAnyTriangles(Mesh mesh)
+        {
+            int subCount = mesh.subMeshCount;
+            for (int s = 0; s < subCount; s++)
+            {
+                if (mesh.GetTopology(s) == MeshTopology.Triangles && mesh.GetIndexCount(s) >= 3)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsDefaultExcluded(
+            Renderer r,
+            Transform avatarRoot,
+            SkinnedMeshRenderer visemeFace,
+            HashSet<Renderer> sheerHairRenderers,
+            HashSet<Transform> hairCompTransforms,
+            HashSet<Transform> headSubtree)
+        {
+            if (visemeFace != null && r == visemeFace) return true;
+            if (sheerHairRenderers.Contains(r)) return true;
+
+            if (string.Equals(r.gameObject.name, "Face", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (IsHairOrKemonoOrPropName(r.gameObject.name))
+                return true;
+
+            bool strongClothName = HasStrongClothingName(r.gameObject.name);
+            if (!strongClothName)
+            {
+                if (HasHairMaterial(r))
+                    return true;
+
+                if (IsHeadSubtreeOnlyRenderer(r, headSubtree))
+                    return true;
+            }
+
+            for (Transform cur = r.transform; cur != null; cur = cur.parent)
+            {
+                if (string.Equals(cur.name, LidObjectName, StringComparison.Ordinal))
+                    return true;
+
+                if (hairCompTransforms.Contains(cur))
+                    return true;
+
+                if (cur != r.transform && cur != avatarRoot && !strongClothName)
+                {
+                    string ancLow = cur.name.ToLowerInvariant();
+                    if (ContainsAny(ancLow, DefaultExcludeNameTokens) || ContainsDelimitedToken(cur.name, DefaultExcludeDelimitedTokens))
+                        return true;
+                }
+
+                if (cur == avatarRoot) break;
+            }
+
+            return false;
+        }
+
+        private static void SelectAutoBodyRenderers(
+            GameObject avatarRoot,
+            List<Renderer> candidates,
+            HashSet<Transform> mergeArmatureTransforms,
+            HashSet<Renderer> bodySet,
+            List<Renderer> bodyList)
+        {
+            Transform rootTf = avatarRoot.transform;
+            var torsoBones = CollectTorsoBones(avatarRoot);
+            var scored = new List<(Renderer r, int score)>(candidates.Count);
+            int bestScore = int.MinValue;
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (!(candidates[i] is SkinnedMeshRenderer smr)) continue;
+                if (HasMergeArmatureAncestor(smr.transform, rootTf, mergeArmatureTransforms)) continue;
+
+                int score = ScoreBodyCandidate(smr, torsoBones);
+                scored.Add((smr, score));
+                if (score > bestScore) bestScore = score;
+            }
+
+            if (scored.Count == 0) return;
+
+            if (bestScore >= 100)
+            {
+                for (int i = 0; i < scored.Count; i++)
+                {
+                    if (scored[i].score >= 95 && bodySet.Add(scored[i].r))
+                        bodyList.Add(scored[i].r);
+                }
+                if (bodyList.Count > 0) return;
+            }
+
+            if (bestScore >= 40)
+            {
+                for (int i = 0; i < scored.Count; i++)
+                {
+                    if (scored[i].score >= bestScore - 15 && scored[i].score >= 40 && bodySet.Add(scored[i].r))
+                        bodyList.Add(scored[i].r);
+                }
+                if (bodyList.Count > 0) return;
+            }
+
+            // Fallback: single highest-scoring SkinnedMeshRenderer with positive score.
+            Renderer best = null;
+            int top = 0;
+            for (int i = 0; i < scored.Count; i++)
+            {
+                if (scored[i].score > top)
+                {
+                    top = scored[i].score;
+                    best = scored[i].r;
+                }
+            }
+            if (best != null && bodySet.Add(best))
+                bodyList.Add(best);
+        }
+
+        private static int ScoreBodyCandidate(SkinnedMeshRenderer smr, HashSet<Transform> torsoBones)
+        {
+            int score = 0;
+            string name = smr.gameObject.name.Trim();
+            string lower = name.ToLowerInvariant();
+
+            bool exactBody = false;
+            for (int i = 0; i < BodyExactNames.Length; i++)
+            {
+                if (string.Equals(lower, BodyExactNames[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    exactBody = true;
+                    break;
+                }
+            }
+            if (exactBody) score += 100;
+
+            bool hasClothHint = ContainsAny(lower, ClothingNameHints);
+            if (!exactBody && !hasClothHint && (lower.Contains("body") || lower.Contains("素体") || lower.Contains("肌")))
+                score += 45;
+            if (hasClothHint) score -= 60;
+
+            Material[] mats = smr.sharedMaterials;
+            if (mats != null)
+            {
+                bool hasSkinMat = false;
+                bool hasNonBodyMat = false;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    Material m = mats[i];
+                    if (m == null) continue;
+                    string mn = m.name.ToLowerInvariant();
+                    if (ContainsAny(mn, BodyMatHints)) hasSkinMat = true;
+                    if (ContainsAny(mn, NonBodyMatHints)) hasNonBodyMat = true;
+                }
+                if (hasSkinMat && !hasNonBodyMat) score += 25;
+                else if (hasSkinMat) score += 10;
+            }
+
+            if (torsoBones.Count > 0 && smr.bones != null)
+            {
+                int hits = 0;
+                for (int i = 0; i < smr.bones.Length; i++)
+                {
+                    if (smr.bones[i] != null && torsoBones.Contains(smr.bones[i]))
+                        hits++;
+                }
+                if (hits >= 3) score += 25;
+                else if (hits >= 1) score += 10;
+            }
+
+            Mesh mesh = smr.sharedMesh;
+            if (mesh != null && mesh.vertexCount >= 1500) score += 10;
+
+            return score;
+        }
+
+        private static bool ContainsAny(string text, string[] needles)
+        {
+            for (int i = 0; i < needles.Length; i++)
+            {
+                if (text.IndexOf(needles[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        private static HashSet<Transform> CollectTorsoBones(GameObject avatarRoot)
+        {
+            var set = new HashSet<Transform>();
+            Animator anim = avatarRoot.GetComponent<Animator>();
+            if (anim == null || !anim.isHuman) return set;
+
+            HumanBodyBones[] keys =
+            {
+                HumanBodyBones.Hips,
+                HumanBodyBones.Spine,
+                HumanBodyBones.Chest,
+                HumanBodyBones.UpperChest,
+                HumanBodyBones.LeftUpperLeg,
+                HumanBodyBones.RightUpperLeg,
+                HumanBodyBones.LeftUpperArm,
+                HumanBodyBones.RightUpperArm,
+            };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                Transform b = anim.GetBoneTransform(keys[i]);
+                if (b != null) set.Add(b);
+            }
+            return set;
+        }
+
+        private static SkinnedMeshRenderer FindVisemeSkinnedMesh(GameObject avatarRoot)
+        {
+            Component[] comps = avatarRoot.GetComponents<Component>();
+            for (int i = 0; i < comps.Length; i++)
+            {
+                Component c = comps[i];
+                if (c == null) continue;
+                Type t = c.GetType();
+                if (t.Name != "VRCAvatarDescriptor") continue;
+
+                FieldInfo fi = t.GetField("VisemeSkinnedMesh", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (fi != null && fi.GetValue(c) is SkinnedMeshRenderer fSmr) return fSmr;
+
+                PropertyInfo pi = t.GetProperty("VisemeSkinnedMesh", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (pi != null && pi.GetValue(c, null) is SkinnedMeshRenderer pSmr) return pSmr;
+            }
+            return null;
+        }
+
+        private static void ScanAvatarMonoBehaviours(
+            GameObject avatarRoot,
+            out HashSet<Renderer> sheerHairRenderers,
+            out HashSet<Transform> hairCompTransforms,
+            out HashSet<Transform> mergeArmatureTransforms)
+        {
+            sheerHairRenderers = new HashSet<Renderer>();
+            hairCompTransforms = new HashSet<Transform>();
+            mergeArmatureTransforms = new HashSet<Transform>();
+
+            MonoBehaviour[] mbs = avatarRoot.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < mbs.Length; i++)
+            {
+                MonoBehaviour mb = mbs[i];
+                if (mb == null) continue;
+                Type t = mb.GetType();
+                string typeName = t.Name;
+
+                if (typeName == "MacaronHair")
+                {
+                    hairCompTransforms.Add(mb.transform);
+                }
+                else if (typeName == "ModularAvatarMergeArmature")
+                {
+                    mergeArmatureTransforms.Add(mb.transform);
+                }
+                else if (typeName == "MacaronSheerHair")
+                {
+                    hairCompTransforms.Add(mb.transform);
+                    if (s_cachedSheerHairType != t)
+                    {
+                        s_cachedSheerHairType = t;
+                        s_cachedSheerHairField = t.GetField("hair", BindingFlags.Instance | BindingFlags.Public);
+                    }
+                    if (s_cachedSheerHairField == null) continue;
+                    if (!(s_cachedSheerHairField.GetValue(mb) is System.Collections.IEnumerable list)) continue;
+
+                    foreach (object item in list)
+                    {
+                        if (item == null) continue;
+                        Type it = item.GetType();
+                        if (s_cachedSheerItemType != it)
+                        {
+                            s_cachedSheerItemType = it;
+                            s_cachedSheerItemRendererField = it.GetField("renderer", BindingFlags.Instance | BindingFlags.Public);
+                        }
+                        if (s_cachedSheerItemRendererField != null && s_cachedSheerItemRendererField.GetValue(item) is Renderer r && r != null)
+                            sheerHairRenderers.Add(r);
+                    }
+                }
+            }
+        }
+
+        private static bool HasMergeArmatureAncestor(Transform tf, Transform avatarRoot, HashSet<Transform> mergeArmatureTransforms)
+        {
+            for (Transform cur = tf; cur != null; cur = cur.parent)
+            {
+                if (mergeArmatureTransforms.Contains(cur))
+                    return true;
+                if (cur == avatarRoot) break;
+            }
+            return false;
+        }
+
+        private static float EstimateMeanPositiveClearance(Renderer r, BodySurfaceBvh bodyBvh, bool respectShapes)
+        {
+            Mesh mesh = GetSharedMesh(r);
+            if (mesh == null || mesh.vertexCount == 0) return 0f;
+
+            Vector3[] worldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(r, mesh, respectShapes, null, out _);
+            int n = worldPos.Length;
+            int step = n > 1200 ? Math.Max(1, n / 1200) : 1;
+
+            double sumPos = 0.0;
+            int countPos = 0;
+            int[] stack = new int[64];
+
+            for (int i = 0; i < n; i += step)
+            {
+                bodyBvh.QueryClosest(worldPos[i], out float signedDist, out _, out _, stack);
+                if (signedDist > 0f)
+                {
+                    sumPos += signedDist;
+                    countPos++;
+                }
+            }
+
+            return countPos > 0 ? (float)(sumPos / countPos) : 0f;
+        }
+    }
+
+    /// <summary>
+    /// Shared BlendShape-aware mesh evaluation and variable-bone-count LBS skinning utilities.
+    /// </summary>
+    internal static class BodyStudioMeshEval
+    {
+        public static void ReadRestMeshWithBlendShapes(
+            Renderer renderer,
+            Mesh mesh,
+            bool respectActiveBlendShapes,
+            out Vector3[] positions,
+            out Vector3[] normals,
+            Renderer weightSourceRenderer = null)
+        {
+            positions = mesh.vertices;
+            int vc = positions.Length;
+            normals = mesh.normals;
+            if (normals == null || normals.Length != vc)
+                normals = ComputeAreaWeightedNormals(positions, mesh);
+
+            if (!respectActiveBlendShapes || mesh.blendShapeCount == 0)
+                return;
+
+            SkinnedMeshRenderer weightSmr = (weightSourceRenderer ?? renderer) as SkinnedMeshRenderer;
+            if (weightSmr == null) return;
+
+            int bsCount = mesh.blendShapeCount;
+            if (weightSmr.sharedMesh != null)
+                bsCount = Math.Min(bsCount, weightSmr.sharedMesh.blendShapeCount);
+
+            Vector3[] dv0 = null, dn0 = null, dt0 = null;
+            Vector3[] dv1 = null, dn1 = null, dt1 = null;
+
+            for (int s = 0; s < bsCount; s++)
+            {
+                float weight = weightSmr.GetBlendShapeWeight(s);
+                if (Mathf.Abs(weight) < 1e-4f) continue;
+
+                int frameCount = mesh.GetBlendShapeFrameCount(s);
+                if (frameCount <= 0) continue;
+
+                if (dv0 == null)
+                {
+                    dv0 = new Vector3[vc];
+                    dn0 = new Vector3[vc];
+                    dt0 = new Vector3[vc];
+                }
+
+                if (frameCount == 1)
+                {
+                    float fw = mesh.GetBlendShapeFrameWeight(s, 0);
+                    if (Mathf.Abs(fw) < 1e-6f) continue;
+                    float factor = weight / fw;
+                    mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, dt0);
+                    for (int i = 0; i < vc; i++)
+                    {
+                        positions[i] += dv0[i] * factor;
+                        normals[i] += dn0[i] * factor;
+                    }
+                    continue;
+                }
+
+                // Multi-frame BlendShape piecewise linear interpolation.
+                int upper = 0;
+                while (upper < frameCount && mesh.GetBlendShapeFrameWeight(s, upper) < weight)
+                    upper++;
+
+                if (upper == 0)
+                {
+                    float fw = mesh.GetBlendShapeFrameWeight(s, 0);
+                    if (Mathf.Abs(fw) < 1e-6f) continue;
+                    float factor = weight / fw;
+                    mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, dt0);
+                    for (int i = 0; i < vc; i++)
+                    {
+                        positions[i] += dv0[i] * factor;
+                        normals[i] += dn0[i] * factor;
+                    }
+                }
+                else if (upper >= frameCount)
+                {
+                    float fw = mesh.GetBlendShapeFrameWeight(s, frameCount - 1);
+                    float factor = Mathf.Abs(fw) > 1e-6f ? weight / fw : 1f;
+                    mesh.GetBlendShapeFrameVertices(s, frameCount - 1, dv0, dn0, dt0);
+                    for (int i = 0; i < vc; i++)
+                    {
+                        positions[i] += dv0[i] * factor;
+                        normals[i] += dn0[i] * factor;
+                    }
+                }
+                else
+                {
+                    if (dv1 == null)
+                    {
+                        dv1 = new Vector3[vc];
+                        dn1 = new Vector3[vc];
+                        dt1 = new Vector3[vc];
+                    }
+                    float w0 = mesh.GetBlendShapeFrameWeight(s, upper - 1);
+                    float w1 = mesh.GetBlendShapeFrameWeight(s, upper);
+                    float span = w1 - w0;
+                    float t = Mathf.Abs(span) > 1e-6f ? (weight - w0) / span : 1f;
+                    mesh.GetBlendShapeFrameVertices(s, upper - 1, dv0, dn0, dt0);
+                    mesh.GetBlendShapeFrameVertices(s, upper, dv1, dn1, dt1);
+                    for (int i = 0; i < vc; i++)
+                    {
+                        positions[i] += Vector3.LerpUnclamped(dv0[i], dv1[i], t);
+                        normals[i] += Vector3.LerpUnclamped(dn0[i], dn1[i], t);
+                    }
+                }
+            }
+
+            for (int i = 0; i < vc; i++)
+            {
+                float sq = normals[i].sqrMagnitude;
+                if (sq > 1e-12f) normals[i] *= 1f / Mathf.Sqrt(sq);
+                else normals[i] = Vector3.up;
+            }
+        }
+
+        public static Vector3[] ComputeAreaWeightedNormals(Vector3[] positions, Mesh mesh)
+        {
+            int vc = positions.Length;
+            var normals = new Vector3[vc];
+            int subCount = mesh.subMeshCount;
+            for (int s = 0; s < subCount; s++)
+            {
+                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                int[] tris = mesh.GetTriangles(s);
+                for (int t = 0; t + 2 < tris.Length; t += 3)
+                {
+                    int a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                    if ((uint)a >= (uint)vc || (uint)b >= (uint)vc || (uint)c >= (uint)vc) continue;
+                    Vector3 fn = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+                    normals[a] += fn;
+                    normals[b] += fn;
+                    normals[c] += fn;
+                }
+            }
+            for (int i = 0; i < vc; i++)
+            {
+                float sq = normals[i].sqrMagnitude;
+                normals[i] = sq > 1e-16f ? normals[i] * (1f / Mathf.Sqrt(sq)) : Vector3.up;
+            }
+            return normals;
+        }
+
+        public static int[] CollectAllTriangles(Mesh mesh)
+        {
+            int subCount = mesh.subMeshCount;
+            int total = 0;
+            for (int s = 0; s < subCount; s++)
+            {
+                if (mesh.GetTopology(s) == MeshTopology.Triangles)
+                    total += (int)mesh.GetIndexCount(s);
+            }
+            var result = new int[total];
+            int offset = 0;
+            for (int s = 0; s < subCount; s++)
+            {
+                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                int[] tris = mesh.GetTriangles(s);
+                Array.Copy(tris, 0, result, offset, tris.Length);
+                offset += tris.Length;
+            }
+            return result;
+        }
+
+        public static bool ResolveBoneWorldMatrix(
+            Transform bone,
+            IReadOnlyDictionary<Transform, Matrix4x4> overrides,
+            out Matrix4x4 worldMatrix)
+        {
+            if (bone == null)
+            {
+                worldMatrix = Matrix4x4.identity;
+                return false;
+            }
+            if (overrides != null && overrides.TryGetValue(bone, out worldMatrix))
+                return true;
+
+            // Walk ancestors for child/virtual bones (e.g. direct bone-parented or MA scale bones).
+            if (overrides != null && overrides.Count > 0)
+            {
+                Matrix4x4 localChain = Matrix4x4.identity;
+                Transform cur = bone;
+                while (cur != null)
+                {
+                    if (overrides.TryGetValue(cur, out Matrix4x4 ancWorld))
+                    {
+                        worldMatrix = ancWorld * localChain;
+                        return true;
+                    }
+                    localChain = Matrix4x4.TRS(cur.localPosition, cur.localRotation, cur.localScale) * localChain;
+                    cur = cur.parent;
+                }
+            }
+
+            worldMatrix = bone.localToWorldMatrix;
+            return true;
+        }
+
+        public static Matrix4x4[] BuildSkinningMatrices(
+            Renderer renderer,
+            Mesh mesh,
+            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices)
+        {
+            if (!(renderer is SkinnedMeshRenderer smr) || smr.bones == null || smr.bones.Length == 0)
+                return null;
+
+            Transform[] bones = smr.bones;
+            Matrix4x4[] bindposes = mesh.bindposes;
+            int count = bones.Length;
+            var mats = new Matrix4x4[count];
+
+            for (int b = 0; b < count; b++)
+            {
+                Transform bone = bones[b];
+                Matrix4x4 bind = bindposes != null && b < bindposes.Length ? bindposes[b] : Matrix4x4.identity;
+                if (bone != null && ResolveBoneWorldMatrix(bone, boneWorldMatrices, out Matrix4x4 world))
+                    mats[b] = world * bind;
+                else
+                    mats[b] = renderer.transform.localToWorldMatrix * bind;
+            }
+            return mats;
+        }
+
+        public static Vector3[] EvaluateRestWorldPositions(
+            Renderer renderer,
+            Mesh mesh,
+            bool respectActiveBlendShapes,
+            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices,
+            out Vector3[] worldNormals)
+        {
+            ReadRestMeshWithBlendShapes(renderer, mesh, respectActiveBlendShapes, out Vector3[] localPos, out Vector3[] localNrm);
+            int vc = localPos.Length;
+            var worldPos = new Vector3[vc];
+            worldNormals = new Vector3[vc];
+
+            Matrix4x4[] skinMats = BuildSkinningMatrices(renderer, mesh, boneWorldMatrices);
+            if (skinMats == null)
+            {
+                ResolveBoneWorldMatrix(renderer.transform, boneWorldMatrices, out Matrix4x4 objToWorld);
+                Matrix4x4 normalMat = objToWorld.inverse.transpose;
+                for (int i = 0; i < vc; i++)
+                {
+                    worldPos[i] = objToWorld.MultiplyPoint3x4(localPos[i]);
+                    Vector3 wn = normalMat.MultiplyVector(localNrm[i]);
+                    float sq = wn.sqrMagnitude;
+                    worldNormals[i] = sq > 1e-12f ? wn * (1f / Mathf.Sqrt(sq)) : Vector3.up;
+                }
+                return worldPos;
+            }
+
+            EvaluateSkinned(localPos, localNrm, mesh, skinMats, renderer.transform.localToWorldMatrix, worldPos, worldNormals, null);
+            return worldPos;
+        }
+
+        public static void EvaluateSkinned(
+            Vector3[] localPos,
+            Vector3[] localNrm,
+            Mesh mesh,
+            Matrix4x4[] skinMats,
+            Matrix4x4 fallbackWorld,
+            Vector3[] outWorldPos,
+            Vector3[] outWorldNormals,
+            Matrix4x4[] outBlendedMatrices)
+        {
+            int vc = localPos.Length;
+            NativeArray<byte> counts = mesh.GetBonesPerVertex();
+            NativeArray<BoneWeight1> weights = mesh.GetAllBoneWeights();
+
+            try
+            {
+                bool hasVarWeights = counts.IsCreated && counts.Length == vc && weights.IsCreated;
+                if (hasVarWeights)
+                {
+                    int cursor = 0;
+                    for (int v = 0; v < vc; v++)
+                    {
+                        byte c = counts[v];
+                        Matrix4x4 m = ZeroMatrix();
+                        float wSum = 0f;
+                        for (int k = 0; k < c && cursor + k < weights.Length; k++)
+                        {
+                            BoneWeight1 bw = weights[cursor + k];
+                            if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)skinMats.Length) continue;
+                            AccumulateScaledMatrix(ref m, in skinMats[bw.boneIndex], bw.weight);
+                            wSum += bw.weight;
+                        }
+                        cursor += c;
+
+                        if (wSum < 1e-4f) m = fallbackWorld;
+                        else if (Mathf.Abs(wSum - 1f) > 1e-4f) ScaleMatrix(ref m, 1f / wSum);
+
+                        if (outBlendedMatrices != null) outBlendedMatrices[v] = m;
+                        outWorldPos[v] = m.MultiplyPoint3x4(localPos[v]);
+                        if (outWorldNormals != null)
+                            outWorldNormals[v] = TransformNormalSafe(in m, localNrm[v]);
+                    }
+                    return;
+                }
+            }
+            finally
+            {
+                if (counts.IsCreated) counts.Dispose();
+                if (weights.IsCreated) weights.Dispose();
+            }
+
+            BoneWeight[] bw4 = mesh.boneWeights;
+            bool has4 = bw4 != null && bw4.Length == vc;
+            for (int v = 0; v < vc; v++)
+            {
+                Matrix4x4 m = fallbackWorld;
+                if (has4)
+                {
+                    BoneWeight bw = bw4[v];
+                    Matrix4x4 acc = ZeroMatrix();
+                    float wSum = 0f;
+                    AddWeight(ref acc, ref wSum, skinMats, bw.boneIndex0, bw.weight0);
+                    AddWeight(ref acc, ref wSum, skinMats, bw.boneIndex1, bw.weight1);
+                    AddWeight(ref acc, ref wSum, skinMats, bw.boneIndex2, bw.weight2);
+                    AddWeight(ref acc, ref wSum, skinMats, bw.boneIndex3, bw.weight3);
+                    if (wSum >= 1e-4f)
+                    {
+                        if (Mathf.Abs(wSum - 1f) > 1e-4f) ScaleMatrix(ref acc, 1f / wSum);
+                        m = acc;
+                    }
+                }
+                if (outBlendedMatrices != null) outBlendedMatrices[v] = m;
+                outWorldPos[v] = m.MultiplyPoint3x4(localPos[v]);
+                if (outWorldNormals != null)
+                    outWorldNormals[v] = TransformNormalSafe(in m, localNrm[v]);
+            }
+        }
+
+        private static void AddWeight(ref Matrix4x4 acc, ref float wSum, Matrix4x4[] mats, int idx, float w)
+        {
+            if (w <= 0f || (uint)idx >= (uint)mats.Length) return;
+            AccumulateScaledMatrix(ref acc, in mats[idx], w);
+            wSum += w;
+        }
+
+        public static Vector3 TransformNormalSafe(in Matrix4x4 m, Vector3 n)
+        {
+            // Cofactor transpose (adjugate transpose) handles non-uniform scale without requiring matrix.inverse.
+            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
+            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
+            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
+            Vector3 r0 = Vector3.Cross(c1, c2);
+            Vector3 r1 = Vector3.Cross(c2, c0);
+            Vector3 r2 = Vector3.Cross(c0, c1);
+            float det = Vector3.Dot(c0, r0);
+            Vector3 tn = new Vector3(
+                r0.x * n.x + r1.x * n.y + r2.x * n.z,
+                r0.y * n.x + r1.y * n.y + r2.y * n.z,
+                r0.z * n.x + r1.z * n.y + r2.z * n.z);
+            if (det < 0f) tn = -tn;
+            float sq = tn.sqrMagnitude;
+            if (sq > 1e-16f) return tn * (1f / Mathf.Sqrt(sq));
+            Vector3 fallback = m.MultiplyVector(n);
+            float fsq = fallback.sqrMagnitude;
+            return fsq > 1e-16f ? fallback * (1f / Mathf.Sqrt(fsq)) : Vector3.up;
+        }
+
+        public static void PackTop4Weights(Mesh mesh, int vertCount, out Vector4[] outIndices, out Vector4[] outWeights)
+        {
+            outIndices = new Vector4[vertCount];
+            outWeights = new Vector4[vertCount];
+
+            NativeArray<byte> counts = mesh.GetBonesPerVertex();
+            NativeArray<BoneWeight1> all = mesh.GetAllBoneWeights();
+            try
+            {
+                if (counts.IsCreated && counts.Length == vertCount && all.IsCreated)
+                {
+                    int cursor = 0;
+                    for (int v = 0; v < vertCount; v++)
+                    {
+                        byte c = counts[v];
+                        int i0 = 0, i1 = 0, i2 = 0, i3 = 0;
+                        float w0 = 0f, w1 = 0f, w2 = 0f, w3 = 0f;
+                        for (int k = 0; k < c && cursor + k < all.Length; k++)
+                        {
+                            BoneWeight1 bw = all[cursor + k];
+                            if (bw.weight <= 0f) continue;
+                            if (bw.weight > w0)
+                            {
+                                w3 = w2; i3 = i2; w2 = w1; i2 = i1; w1 = w0; i1 = i0; w0 = bw.weight; i0 = bw.boneIndex;
+                            }
+                            else if (bw.weight > w1)
+                            {
+                                w3 = w2; i3 = i2; w2 = w1; i2 = i1; w1 = bw.weight; i1 = bw.boneIndex;
+                            }
+                            else if (bw.weight > w2)
+                            {
+                                w3 = w2; i3 = i2; w2 = bw.weight; i2 = bw.boneIndex;
+                            }
+                            else if (bw.weight > w3)
+                            {
+                                w3 = bw.weight; i3 = bw.boneIndex;
+                            }
+                        }
+                        cursor += c;
+                        float sum = w0 + w1 + w2 + w3;
+                        if (sum > 1e-6f)
+                        {
+                            float inv = 1f / sum;
+                            w0 *= inv; w1 *= inv; w2 *= inv; w3 *= inv;
+                        }
+                        outIndices[v] = new Vector4(i0, i1, i2, i3);
+                        outWeights[v] = new Vector4(w0, w1, w2, w3);
+                    }
+                    return;
+                }
+            }
+            finally
+            {
+                if (counts.IsCreated) counts.Dispose();
+                if (all.IsCreated) all.Dispose();
+            }
+
+            BoneWeight[] bw4 = mesh.boneWeights;
+            if (bw4 != null && bw4.Length == vertCount)
+            {
+                for (int v = 0; v < vertCount; v++)
+                {
+                    BoneWeight bw = bw4[v];
+                    outIndices[v] = new Vector4(bw.boneIndex0, bw.boneIndex1, bw.boneIndex2, bw.boneIndex3);
+                    outWeights[v] = new Vector4(bw.weight0, bw.weight1, bw.weight2, bw.weight3);
+                }
+            }
+        }
+
+        private static Matrix4x4 ZeroMatrix()
+        {
+            return new Matrix4x4();
+        }
+
+        private static void AccumulateScaledMatrix(ref Matrix4x4 dst, in Matrix4x4 src, float w)
+        {
+            dst.m00 += src.m00 * w; dst.m01 += src.m01 * w; dst.m02 += src.m02 * w; dst.m03 += src.m03 * w;
+            dst.m10 += src.m10 * w; dst.m11 += src.m11 * w; dst.m12 += src.m12 * w; dst.m13 += src.m13 * w;
+            dst.m20 += src.m20 * w; dst.m21 += src.m21 * w; dst.m22 += src.m22 * w; dst.m23 += src.m23 * w;
+            dst.m30 += src.m30 * w; dst.m31 += src.m31 * w; dst.m32 += src.m32 * w; dst.m33 += src.m33 * w;
+        }
+
+        private static void ScaleMatrix(ref Matrix4x4 dst, float s)
+        {
+            dst.m00 *= s; dst.m01 *= s; dst.m02 *= s; dst.m03 *= s;
+            dst.m10 *= s; dst.m11 *= s; dst.m12 *= s; dst.m13 *= s;
+            dst.m20 *= s; dst.m21 *= s; dst.m22 *= s; dst.m23 *= s;
+            dst.m30 *= s; dst.m31 *= s; dst.m32 *= s; dst.m33 *= s;
+        }
+    }
+
+    /// <summary>
+    /// Flat-array AABB BVH with Baerentzen & Aanaes angle-weighted pseudonormals
+    /// for exact O(log M) closest-point signed distance queries on reference surfaces.
+    /// </summary>
+    internal sealed class BodySurfaceBvh
+    {
+        private struct BvhNode
+        {
+            public Vector3 Min;
+            public Vector3 Max;
+            public int LeftOrStart;
+            public int RightOrCount;
+            public bool IsLeaf;
+        }
+
+        private readonly struct PosKey : IEquatable<PosKey>
+        {
+            private readonly int x, y, z;
+            public PosKey(Vector3 v)
+            {
+                x = Mathf.RoundToInt(v.x * 10000f);
+                y = Mathf.RoundToInt(v.y * 10000f);
+                z = Mathf.RoundToInt(v.z * 10000f);
+            }
+            public bool Equals(PosKey other) => x == other.x && y == other.y && z == other.z;
+            public override bool Equals(object obj) => obj is PosKey o && Equals(o);
+            public override int GetHashCode()
+            {
+                unchecked { return (((x * 397) ^ y) * 397) ^ z; }
+            }
+        }
+
+        private const int LeafMaxTris = 4;
+
+        private readonly Vector3[] _verts;
+        private readonly int[] _tris;
+        private readonly int _triCount;
+        private readonly Vector3[] _faceNormals;
+        private readonly Vector3[] _vertPseudoNormals;
+        private readonly Vector3[] _edgePseudoNormals; // 3 per triangle: (0,1), (1,2), (2,0)
+        private readonly int[] _triOrder;
+        private readonly Vector3[] _triMin;
+        private readonly Vector3[] _triMax;
+        private readonly Vector3[] _triCentroid;
+        private readonly BvhNode[] _nodes;
+        private int _nodeCount;
+
+        public int TriangleCount => _triCount;
+        public Vector3[] Vertices => _verts;
+        public int[] Triangles => _tris;
+        public Vector3 RootMin => _triCount > 0 ? _nodes[0].Min : Vector3.zero;
+        public Vector3 RootMax => _triCount > 0 ? _nodes[0].Max : Vector3.zero;
+
+        private BodySurfaceBvh(Vector3[] verts, int[] tris)
+        {
+            _verts = verts;
+            _tris = tris;
+            _triCount = tris.Length / 3;
+            _faceNormals = new Vector3[_triCount];
+            _vertPseudoNormals = new Vector3[verts.Length];
+            _edgePseudoNormals = new Vector3[_triCount * 3];
+            _triOrder = new int[_triCount];
+            _triMin = new Vector3[_triCount];
+            _triMax = new Vector3[_triCount];
+            _triCentroid = new Vector3[_triCount];
+            _nodes = new BvhNode[Math.Max(1, _triCount * 2)];
+
+            BuildGeometryData();
+            if (_triCount > 0)
+            {
+                BuildRecursive(0, _triCount);
+            }
+        }
+
+        public static BodySurfaceBvh BuildFromRenderers(
+            IReadOnlyList<Renderer> renderers,
+            bool respectActiveBlendShapes,
+            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices = null)
+        {
+            var vertList = new List<Vector3>(16384);
+            var triList = new List<int>(49152);
+
+            for (int i = 0; i < renderers.Count; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+                Mesh mesh = BodyStudioClothingDetector.GetSharedMesh(r);
+                if (mesh == null || mesh.vertexCount == 0) continue;
+
+                Vector3[] worldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(
+                    r, mesh, respectActiveBlendShapes, boneWorldMatrices, out _);
+                int baseVertex = vertList.Count;
+                vertList.AddRange(worldPos);
+
+                int subCount = mesh.subMeshCount;
+                for (int s = 0; s < subCount; s++)
+                {
+                    if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                    int[] subTris = mesh.GetTriangles(s);
+                    for (int t = 0; t + 2 < subTris.Length; t += 3)
+                    {
+                        int a = subTris[t];
+                        int b = subTris[t + 1];
+                        int c = subTris[t + 2];
+                        if ((uint)a >= (uint)worldPos.Length || (uint)b >= (uint)worldPos.Length || (uint)c >= (uint)worldPos.Length)
+                            continue;
+                        triList.Add(baseVertex + a);
+                        triList.Add(baseVertex + b);
+                        triList.Add(baseVertex + c);
+                    }
+                }
+            }
+
+            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray());
+        }
+
+        public static BodySurfaceBvh BuildFromWorldSurface(Vector3[] verts, int[] tris)
+        {
+            if (verts == null || tris == null || verts.Length == 0 || tris.Length < 3)
+                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>());
+            return new BodySurfaceBvh(verts, tris);
+        }
+
+        public static BodySurfaceBvh BuildFromWorldSurfaces(IReadOnlyList<(Vector3[] verts, int[] tris)> surfaces)
+        {
+            var vertList = new List<Vector3>(16384);
+            var triList = new List<int>(49152);
+            for (int i = 0; i < surfaces.Count; i++)
+            {
+                Vector3[] v = surfaces[i].verts;
+                int[] t = surfaces[i].tris;
+                if (v == null || t == null || v.Length == 0 || t.Length < 3) continue;
+                int baseV = vertList.Count;
+                vertList.AddRange(v);
+                for (int k = 0; k < t.Length; k++) triList.Add(baseV + t[k]);
+            }
+            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray());
+        }
+
+        private void BuildGeometryData()
+        {
+            // Weld positions to compute continuous angle-weighted vertex and edge pseudonormals across UV seams.
+            int vc = _verts.Length;
+            var weldId = new int[vc];
+            var posToWeld = new Dictionary<PosKey, int>(vc);
+            var weldCount = 0;
+            for (int i = 0; i < vc; i++)
+            {
+                var key = new PosKey(_verts[i]);
+                if (!posToWeld.TryGetValue(key, out int id))
+                {
+                    id = weldCount++;
+                    posToWeld.Add(key, id);
+                }
+                weldId[i] = id;
+            }
+
+            var weldNormSum = new Vector3[weldCount];
+            var edgeNormSum = new Dictionary<ulong, Vector3>(_triCount * 2);
+
+            for (int t = 0; t < _triCount; t++)
+            {
+                _triOrder[t] = t;
+                int ia = _tris[t * 3];
+                int ib = _tris[t * 3 + 1];
+                int ic = _tris[t * 3 + 2];
+
+                Vector3 a = _verts[ia];
+                Vector3 b = _verts[ib];
+                Vector3 c = _verts[ic];
+
+                _triMin[t] = Vector3.Min(a, Vector3.Min(b, c));
+                _triMax[t] = Vector3.Max(a, Vector3.Max(b, c));
+                _triCentroid[t] = (a + b + c) * (1f / 3f);
+
+                Vector3 ab = b - a;
+                Vector3 ac = c - a;
+                Vector3 bc = c - b;
+                Vector3 cross = Vector3.Cross(ab, ac);
+                float crossMag = cross.magnitude;
+                if (crossMag <= 1e-12f)
+                {
+                    _faceNormals[t] = Vector3.up;
+                    continue;
+                }
+                Vector3 fn = cross * (1f / crossMag);
+                _faceNormals[t] = fn;
+
+                float angA = SafeAngle(ab, ac);
+                float angB = SafeAngle(-ab, bc);
+                float angC = SafeAngle(-ac, -bc);
+
+                weldNormSum[weldId[ia]] += fn * angA;
+                weldNormSum[weldId[ib]] += fn * angB;
+                weldNormSum[weldId[ic]] += fn * angC;
+
+                AccumulateEdgeNormal(edgeNormSum, weldId[ia], weldId[ib], fn);
+                AccumulateEdgeNormal(edgeNormSum, weldId[ib], weldId[ic], fn);
+                AccumulateEdgeNormal(edgeNormSum, weldId[ic], weldId[ia], fn);
+            }
+
+            for (int i = 0; i < vc; i++)
+            {
+                Vector3 n = weldNormSum[weldId[i]];
+                float sq = n.sqrMagnitude;
+                _vertPseudoNormals[i] = sq > 1e-16f ? n * (1f / Mathf.Sqrt(sq)) : Vector3.up;
+            }
+
+            for (int t = 0; t < _triCount; t++)
+            {
+                int ia = _tris[t * 3];
+                int ib = _tris[t * 3 + 1];
+                int ic = _tris[t * 3 + 2];
+                _edgePseudoNormals[t * 3 + 0] = LookupEdgeNormal(edgeNormSum, weldId[ia], weldId[ib], _faceNormals[t]);
+                _edgePseudoNormals[t * 3 + 1] = LookupEdgeNormal(edgeNormSum, weldId[ib], weldId[ic], _faceNormals[t]);
+                _edgePseudoNormals[t * 3 + 2] = LookupEdgeNormal(edgeNormSum, weldId[ic], weldId[ia], _faceNormals[t]);
+            }
+        }
+
+        private static float SafeAngle(Vector3 u, Vector3 v)
+        {
+            float lu = u.magnitude;
+            float lv = v.magnitude;
+            if (lu <= 1e-8f || lv <= 1e-8f) return 0f;
+            float d = Mathf.Clamp(Vector3.Dot(u, v) / (lu * lv), -1f, 1f);
+            return Mathf.Acos(d);
+        }
+
+        private static void AccumulateEdgeNormal(Dictionary<ulong, Vector3> map, int w0, int w1, Vector3 fn)
+        {
+            if (w0 == w1) return;
+            ulong key = EdgeKey(w0, w1);
+            map.TryGetValue(key, out Vector3 acc);
+            map[key] = acc + fn;
+        }
+
+        private static Vector3 LookupEdgeNormal(Dictionary<ulong, Vector3> map, int w0, int w1, Vector3 fallback)
+        {
+            if (w0 == w1) return fallback;
+            if (map.TryGetValue(EdgeKey(w0, w1), out Vector3 acc))
+            {
+                float sq = acc.sqrMagnitude;
+                if (sq > 1e-16f) return acc * (1f / Mathf.Sqrt(sq));
+            }
+            return fallback;
+        }
+
+        private static ulong EdgeKey(int a, int b)
+        {
+            int lo = a < b ? a : b;
+            int hi = a < b ? b : a;
+            return ((ulong)(uint)lo << 32) | (uint)hi;
+        }
+
+        private int BuildRecursive(int start, int count)
+        {
+            int nodeIdx = _nodeCount++;
+            Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            Vector3 cMin = bMin;
+            Vector3 cMax = bMax;
+
+            for (int i = start; i < start + count; i++)
+            {
+                int t = _triOrder[i];
+                bMin = Vector3.Min(bMin, _triMin[t]);
+                bMax = Vector3.Max(bMax, _triMax[t]);
+                cMin = Vector3.Min(cMin, _triCentroid[t]);
+                cMax = Vector3.Max(cMax, _triCentroid[t]);
+            }
+
+            if (count <= LeafMaxTris)
+            {
+                _nodes[nodeIdx] = new BvhNode
+                {
+                    Min = bMin,
+                    Max = bMax,
+                    LeftOrStart = start,
+                    RightOrCount = count,
+                    IsLeaf = true
+                };
+                return nodeIdx;
+            }
+
+            Vector3 cExt = cMax - cMin;
+            int axis = cExt.x >= cExt.y && cExt.x >= cExt.z ? 0 : (cExt.y >= cExt.z ? 1 : 2);
+            float split = 0.5f * (cMin[axis] + cMax[axis]);
+
+            int mid = start;
+            for (int i = start; i < start + count; i++)
+            {
+                int t = _triOrder[i];
+                if (_triCentroid[t][axis] < split)
+                {
+                    int tmp = _triOrder[mid];
+                    _triOrder[mid] = t;
+                    _triOrder[i] = tmp;
+                    mid++;
+                }
+            }
+
+            if (mid == start || mid == start + count)
+                mid = start + count / 2;
+
+            int left = BuildRecursive(start, mid - start);
+            int right = BuildRecursive(mid, start + count - mid);
+
+            _nodes[nodeIdx] = new BvhNode
+            {
+                Min = bMin,
+                Max = bMax,
+                LeftOrStart = left,
+                RightOrCount = right,
+                IsLeaf = false
+            };
+            return nodeIdx;
+        }
+
+        public bool QueryClosest(
+            Vector3 p,
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
+            return QueryClosest(p, float.MaxValue, out signedDist, out outwardNormal, out closestPoint, stackScratch);
+        }
+
+        public bool QueryClosest(
+            Vector3 p,
+            float maxDistSq,
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
+            if (_triCount == 0 || AabbDistSq(p, _nodes[0].Min, _nodes[0].Max) >= maxDistSq)
+            {
+                signedDist = 1f;
+                outwardNormal = Vector3.up;
+                closestPoint = p;
+                return false;
+            }
+
+            float bestDistSq = maxDistSq;
+            int bestTri = -1;
+            Vector3 bestQ = p;
+            Vector3 bestPseudo = Vector3.up;
+
+            int sp = 0;
+            stackScratch[sp++] = 0;
+
+            while (sp > 0)
+            {
+                int nIdx = stackScratch[--sp];
+                ref readonly BvhNode node = ref _nodes[nIdx];
+                if (AabbDistSq(p, node.Min, node.Max) >= bestDistSq) continue;
+
+                if (node.IsLeaf)
+                {
+                    int end = node.LeftOrStart + node.RightOrCount;
+                    for (int k = node.LeftOrStart; k < end; k++)
+                    {
+                        int t = _triOrder[k];
+                        int ia = _tris[t * 3];
+                        int ib = _tris[t * 3 + 1];
+                        int ic = _tris[t * 3 + 2];
+
+                        Vector3 q = ClosestPointOnTriangle(
+                            p, _verts[ia], _verts[ib], _verts[ic],
+                            out int regionKind, out int regionLocalIdx);
+
+                        float dSq = (p - q).sqrMagnitude;
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            bestTri = t;
+                            bestQ = q;
+                            bestPseudo = SelectPseudonormal(t, ia, ib, ic, regionKind, regionLocalIdx);
+                        }
+                    }
+                }
+                else
+                {
+                    int left = node.LeftOrStart;
+                    int right = node.RightOrCount;
+                    float dL = AabbDistSq(p, _nodes[left].Min, _nodes[left].Max);
+                    float dR = AabbDistSq(p, _nodes[right].Min, _nodes[right].Max);
+
+                    if (dL < dR)
+                    {
+                        if (dR < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = right;
+                        if (dL < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = left;
+                    }
+                    else
+                    {
+                        if (dL < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = left;
+                        if (dR < bestDistSq && sp < stackScratch.Length) stackScratch[sp++] = right;
+                    }
+                }
+            }
+
+            if (bestTri < 0)
+            {
+                signedDist = 1f;
+                outwardNormal = Vector3.up;
+                closestPoint = p;
+                return false;
+            }
+
+            float dist = Mathf.Sqrt(bestDistSq);
+            Vector3 diff = p - bestQ;
+            float sign = Vector3.Dot(diff, bestPseudo) >= 0f ? 1f : -1f;
+            signedDist = sign * dist;
+            closestPoint = bestQ;
+
+            if (dist > 1e-5f)
+            {
+                Vector3 dir = diff * (sign / dist);
+                outwardNormal = Vector3.Dot(dir, bestPseudo) > 0.25f ? dir : bestPseudo;
+            }
+            else
+            {
+                outwardNormal = bestPseudo;
+            }
+            return true;
+        }
+
+        public static bool QueryMultiBvh(
+            IReadOnlyList<BodySurfaceBvh> bvhs,
+            Vector3 p,
+            float maxDistSq,
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
+            signedDist = 1f;
+            outwardNormal = Vector3.up;
+            closestPoint = p;
+            if (bvhs == null || bvhs.Count == 0) return false;
+
+            float bestDistSq = maxDistSq;
+            bool found = false;
+
+            for (int i = 0; i < bvhs.Count; i++)
+            {
+                BodySurfaceBvh bvh = bvhs[i];
+                if (bvh == null || bvh.TriangleCount == 0) continue;
+                if (AabbDistSq(p, bvh.RootMin, bvh.RootMax) >= bestDistSq) continue;
+
+                if (bvh.QueryClosest(p, bestDistSq, out float sd, out Vector3 n, out Vector3 q, stackScratch))
+                {
+                    float dSq = sd * sd;
+                    if (dSq < bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        signedDist = sd;
+                        outwardNormal = n;
+                        closestPoint = q;
+                        found = true;
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        public static bool AabbOverlaps(Vector3 minA, Vector3 maxA, Vector3 minB, Vector3 maxB)
+        {
+            return minA.x <= maxB.x && maxA.x >= minB.x
+                && minA.y <= maxB.y && maxA.y >= minB.y
+                && minA.z <= maxB.z && maxA.z >= minB.z;
+        }
+
+        private Vector3 SelectPseudonormal(int tri, int ia, int ib, int ic, int regionKind, int localIdx)
+        {
+            // regionKind: 0 = vertex, 1 = edge, 2 = face
+            if (regionKind == 0)
+            {
+                return localIdx == 0 ? _vertPseudoNormals[ia]
+                    : (localIdx == 1 ? _vertPseudoNormals[ib] : _vertPseudoNormals[ic]);
+            }
+            if (regionKind == 1)
+            {
+                return _edgePseudoNormals[tri * 3 + localIdx];
+            }
+            return _faceNormals[tri];
+        }
+
+        public static float AabbDistSq(Vector3 p, Vector3 min, Vector3 max)
+        {
+            float dx = p.x < min.x ? min.x - p.x : (p.x > max.x ? p.x - max.x : 0f);
+            float dy = p.y < min.y ? min.y - p.y : (p.y > max.y ? p.y - max.y : 0f);
+            float dz = p.z < min.z ? min.z - p.z : (p.z > max.z ? p.z - max.z : 0f);
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        // Ericson Voronoi-region closest point on triangle (a, b, c)
+        private static Vector3 ClosestPointOnTriangle(
+            Vector3 p, Vector3 a, Vector3 b, Vector3 c,
+            out int regionKind, out int localIdx)
+        {
+            Vector3 ab = b - a;
+            Vector3 ac = c - a;
+            Vector3 ap = p - a;
+            float d1 = Vector3.Dot(ab, ap);
+            float d2 = Vector3.Dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f)
+            {
+                regionKind = 0; localIdx = 0;
+                return a;
+            }
+
+            Vector3 bp = p - b;
+            float d3 = Vector3.Dot(ab, bp);
+            float d4 = Vector3.Dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3)
+            {
+                regionKind = 0; localIdx = 1;
+                return b;
+            }
+
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f)
+            {
+                float v = d1 / (d1 - d3);
+                regionKind = 1; localIdx = 0; // edge ab
+                return a + v * ab;
+            }
+
+            Vector3 cp = p - c;
+            float d5 = Vector3.Dot(ab, cp);
+            float d6 = Vector3.Dot(ac, cp);
+            if (d6 >= 0f && d5 <= d6)
+            {
+                regionKind = 0; localIdx = 2;
+                return c;
+            }
+
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f)
+            {
+                float w = d2 / (d2 - d6);
+                regionKind = 1; localIdx = 2; // edge ca
+                return a + w * ac;
+            }
+
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
+            {
+                float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                regionKind = 1; localIdx = 1; // edge bc
+                return b + w * (c - b);
+            }
+
+            float denom = 1f / (va + vb + vc);
+            float bv = vb * denom;
+            float bw = vc * denom;
+            regionKind = 2; localIdx = 0;
+            return a + ab * bv + ac * bw;
+        }
+    }
+
+    /// <summary>
+    /// Welded cloth topology graph storing resolution-independent Laplacian weights,
+    /// dihedral crease attenuation [20 deg, 40 deg], and rigid accessory islands.
+    /// </summary>
+    internal sealed class BodyClothGraph
+    {
+        private readonly struct PosKey : IEquatable<PosKey>
+        {
+            private readonly int x, y, z;
+            public PosKey(Vector3 v)
+            {
+                x = Mathf.RoundToInt(v.x * 10000f);
+                y = Mathf.RoundToInt(v.y * 10000f);
+                z = Mathf.RoundToInt(v.z * 10000f);
+            }
+            public bool Equals(PosKey other) => x == other.x && y == other.y && z == other.z;
+            public override bool Equals(object obj) => obj is PosKey o && Equals(o);
+            public override int GetHashCode()
+            {
+                unchecked { return (((x * 397) ^ y) * 397) ^ z; }
+            }
+        }
+
+        public readonly int OrigVertCount;
+        public readonly int WeldCount;
+        public readonly int[] VertToWeld;
+        public readonly int[][] WeldToVerts;
+
+        // CSR adjacency on welded vertices
+        public readonly int[] AdjOffsets;
+        public readonly int[] AdjNeighbors;
+        public readonly float[] AdjEdgeWeights;   // full PCG weight (with h^4 + crease vector preservation)
+        public readonly float[] AdjSmoothWeights; // GPU K3 smoothing weight (attenuated across >40 deg creases)
+        public readonly float[] VertStiffness;    // per-weld (h_ref / h_i)^4 clamped
+        public readonly float[] OrigVertStiffness;
+
+        // Rigid islands (in welded vertex indices)
+        public readonly List<int[]> RigidIslands = new List<int[]>();
+        public readonly bool[] IsWeldRigid;
+
+        // Original CSR for GPU K3 (indexed by original vertex index)
+        public readonly uint[] OrigAdjOffsets;
+        public readonly uint[] OrigAdjNeighbors;
+        public readonly float[] OrigAdjSmoothWeights;
+
+        private BodyClothGraph(
+            int origVertCount,
+            int weldCount,
+            int[] vertToWeld,
+            int[][] weldToVerts,
+            int[] adjOffsets,
+            int[] adjNeighbors,
+            float[] adjEdgeWeights,
+            float[] adjSmoothWeights,
+            float[] vertStiffness,
+            bool[] isWeldRigid,
+            uint[] origAdjOffsets,
+            uint[] origAdjNeighbors,
+            float[] origAdjSmoothWeights)
+        {
+            OrigVertCount = origVertCount;
+            WeldCount = weldCount;
+            VertToWeld = vertToWeld;
+            WeldToVerts = weldToVerts;
+            AdjOffsets = adjOffsets;
+            AdjNeighbors = adjNeighbors;
+            AdjEdgeWeights = adjEdgeWeights;
+            AdjSmoothWeights = adjSmoothWeights;
+            VertStiffness = vertStiffness;
+            IsWeldRigid = isWeldRigid;
+            OrigAdjOffsets = origAdjOffsets;
+            OrigAdjNeighbors = origAdjNeighbors;
+            OrigAdjSmoothWeights = origAdjSmoothWeights;
+
+            OrigVertStiffness = new float[origVertCount];
+            for (int v = 0; v < origVertCount; v++)
+            {
+                OrigVertStiffness[v] = vertStiffness[vertToWeld[v]];
+            }
+        }
+
+        public static BodyClothGraph Build(
+            Renderer renderer,
+            Mesh mesh,
+            Vector3[] restPositions,
+            BodyClothSettings settings)
+        {
+            int vc = restPositions.Length;
+            var vertToWeld = new int[vc];
+            var posMap = new Dictionary<PosKey, int>(vc);
+            int weldCount = 0;
+
+            for (int v = 0; v < vc; v++)
+            {
+                var key = new PosKey(restPositions[v]);
+                if (!posMap.TryGetValue(key, out int wid))
+                {
+                    wid = weldCount++;
+                    posMap.Add(key, wid);
+                }
+                vertToWeld[v] = wid;
+            }
+
+            var weldMemberCounts = new int[weldCount];
+            for (int v = 0; v < vc; v++) weldMemberCounts[vertToWeld[v]]++;
+            var weldToVerts = new int[weldCount][];
+            for (int w = 0; w < weldCount; w++) weldToVerts[w] = new int[weldMemberCounts[w]];
+            Array.Clear(weldMemberCounts, 0, weldCount);
+            for (int v = 0; v < vc; v++)
+            {
+                int w = vertToWeld[v];
+                weldToVerts[w][weldMemberCounts[w]++] = v;
+            }
+
+            var weldPos = new Vector3[weldCount];
+            for (int w = 0; w < weldCount; w++)
+                weldPos[w] = restPositions[weldToVerts[w][0]];
+
+            // Collect triangle adjacency & dihedral angles across welded edges.
+            var edgeFaces = new Dictionary<ulong, (Vector3 n0, int count, Vector3 n1)>(vc * 3);
+            var manualRigidWeld = new bool[weldCount];
+            Material[] mats = renderer != null ? renderer.sharedMaterials : null;
+            int subCount = mesh.subMeshCount;
+
+            for (int sm = 0; sm < subCount; sm++)
+            {
+                if (mesh.GetTopology(sm) != MeshTopology.Triangles) continue;
+                int[] tris = mesh.GetTriangles(sm);
+                Material mat = mats != null && sm < mats.Length ? mats[sm] : null;
+                bool lockedSubMesh = settings != null && settings.IsSubMeshLockedRigid(renderer, sm, mat);
+
+                for (int t = 0; t + 2 < tris.Length; t += 3)
+                {
+                    int ia = tris[t], ib = tris[t + 1], ic = tris[t + 2];
+                    if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc) continue;
+                    int wa = vertToWeld[ia], wb = vertToWeld[ib], wc = vertToWeld[ic];
+                    if (lockedSubMesh)
+                    {
+                        manualRigidWeld[wa] = true;
+                        manualRigidWeld[wb] = true;
+                        manualRigidWeld[wc] = true;
+                    }
+                    if (wa == wb || wb == wc || wc == wa) continue;
+
+                    Vector3 fn = Vector3.Cross(weldPos[wb] - weldPos[wa], weldPos[wc] - weldPos[wa]);
+                    float sq = fn.sqrMagnitude;
+                    if (sq <= 1e-16f) continue;
+                    fn *= 1f / Mathf.Sqrt(sq);
+
+                    RegisterEdgeFace(edgeFaces, wa, wb, fn);
+                    RegisterEdgeFace(edgeFaces, wb, wc, fn);
+                    RegisterEdgeFace(edgeFaces, wc, wa, fn);
+                }
+            }
+
+            // Build unique undirected neighbor lists per welded vertex.
+            var nbrLists = new List<(int nbr, float len, float dihedralDeg)>[weldCount];
+            for (int w = 0; w < weldCount; w++) nbrLists[w] = new List<(int, float, float)>(6);
+
+            float creaseMin = settings != null ? settings.creaseMinDeg : 20f;
+            float creaseMax = settings != null ? settings.creaseMaxDeg : 40f;
+
+            foreach (var kv in edgeFaces)
+            {
+                int a = (int)(kv.Key >> 32);
+                int b = (int)(kv.Key & 0xFFFFFFFFu);
+                float len = Vector3.Distance(weldPos[a], weldPos[b]);
+                if (len < 1e-6f) continue;
+
+                float dihedralDeg = 0f;
+                if (kv.Value.count >= 2)
+                {
+                    float d = Mathf.Clamp(Vector3.Dot(kv.Value.n0, kv.Value.n1), -1f, 1f);
+                    dihedralDeg = Mathf.Acos(d) * Mathf.Rad2Deg;
+                }
+
+                nbrLists[a].Add((b, len, dihedralDeg));
+                nbrLists[b].Add((a, len, dihedralDeg));
+            }
+
+            // Compute local mean edge length h_i and median reference h_ref.
+            var localH = new float[weldCount];
+            var validH = new List<float>(weldCount);
+            for (int w = 0; w < weldCount; w++)
+            {
+                var list = nbrLists[w];
+                if (list.Count == 0) continue;
+                float sumL = 0f;
+                for (int k = 0; k < list.Count; k++) sumL += list[k].len;
+                float h = sumL / list.Count;
+                localH[w] = h;
+                if (h > 1e-5f) validH.Add(h);
+            }
+
+            float hRef = 0.01f;
+            if (validH.Count > 0)
+            {
+                validH.Sort();
+                hRef = Mathf.Max(1e-4f, validH[validH.Count / 2]);
+            }
+
+            var vertStiff = new float[weldCount];
+            for (int w = 0; w < weldCount; w++)
+            {
+                float h = localH[w] > 1e-5f ? localH[w] : hRef;
+                float ratio = hRef / h;
+                float pow4 = ratio * ratio * ratio * ratio;
+                vertStiff[w] = Mathf.Clamp(pow4, 0.05f, 25f);
+            }
+
+            // Build welded CSR arrays.
+            var adjOffsets = new int[weldCount + 1];
+            int totalEdges = 0;
+            for (int w = 0; w < weldCount; w++)
+            {
+                adjOffsets[w] = totalEdges;
+                totalEdges += nbrLists[w].Count;
+            }
+            adjOffsets[weldCount] = totalEdges;
+
+            var adjNeighbors = new int[totalEdges];
+            var adjEdgeWeights = new float[totalEdges];
+            var adjSmoothWeights = new float[totalEdges];
+
+            for (int w = 0; w < weldCount; w++)
+            {
+                var list = nbrLists[w];
+                int at = adjOffsets[w];
+                for (int k = 0; k < list.Count; k++)
+                {
+                    int nb = list[k].nbr;
+                    float deg = list[k].dihedralDeg;
+                    float smoothT = SmoothStep(creaseMin, creaseMax, deg);
+                    float smoothFactor = 1f - smoothT;
+
+                    float baseStiff = 0.5f * (vertStiff[w] + vertStiff[nb]);
+                    // Above 40 deg: boost relative edge-vector weight to preserve pleats/collars while attenuating cross-crease smoothing.
+                    float edgeVecWeight = baseStiff * Mathf.Lerp(1f, 3.0f, smoothT);
+
+                    adjNeighbors[at] = nb;
+                    adjEdgeWeights[at] = edgeVecWeight;
+                    adjSmoothWeights[at] = Mathf.Max(0.02f, smoothFactor);
+                    at++;
+                }
+            }
+
+            // Connected components & rigid island detection.
+            var isWeldRigid = new bool[weldCount];
+            var rigidIslands = new List<int[]>();
+            DetectRigidIslands(mesh, vc, weldCount, weldToVerts, weldPos, nbrLists, manualRigidWeld, settings, isWeldRigid, rigidIslands);
+
+            // Build original-vertex CSR for GPU K3_SmoothField (zero-allocation per-frame).
+            var origOffsets = new uint[vc + 1];
+            int origTotal = 0;
+            for (int v = 0; v < vc; v++)
+            {
+                origOffsets[v] = (uint)origTotal;
+                int w = vertToWeld[v];
+                origTotal += nbrLists[w].Count;
+            }
+            origOffsets[vc] = (uint)origTotal;
+
+            var origNeighbors = new uint[origTotal];
+            var origSmoothWeights = new float[origTotal];
+            for (int v = 0; v < vc; v++)
+            {
+                int w = vertToWeld[v];
+                int wStart = adjOffsets[w];
+                int wEnd = adjOffsets[w + 1];
+                uint oAt = origOffsets[v];
+                for (int e = wStart; e < wEnd; e++)
+                {
+                    int nbW = adjNeighbors[e];
+                    origNeighbors[oAt] = (uint)weldToVerts[nbW][0];
+                    origSmoothWeights[oAt] = adjSmoothWeights[e];
+                    oAt++;
+                }
+            }
+
+            var result = new BodyClothGraph(
+                vc, weldCount, vertToWeld, weldToVerts,
+                adjOffsets, adjNeighbors, adjEdgeWeights, adjSmoothWeights,
+                vertStiff, isWeldRigid,
+                origOffsets, origNeighbors, origSmoothWeights);
+            result.RigidIslands.AddRange(rigidIslands);
+            return result;
+        }
+
+        private static void DetectRigidIslands(
+            Mesh mesh,
+            int origVertCount,
+            int wc,
+            int[][] weldToVerts,
+            Vector3[] weldPos,
+            List<(int nbr, float len, float dihedralDeg)>[] nbrLists,
+            bool[] manualRigidWeld,
+            BodyClothSettings settings,
+            bool[] isWeldRigid,
+            List<int[]> rigidIslands)
+        {
+            bool autoDetect = settings == null || settings.autoDetectRigidIslands;
+
+            // Gather distinct active bone indices per welded vertex for bone-spread check.
+            int[] primaryBone = new int[wc];
+            for (int i = 0; i < wc; i++) primaryBone[i] = -1;
+            if (autoDetect && mesh != null)
+            {
+                BoneWeight[] bw4 = mesh.boneWeights;
+                if (bw4 != null && bw4.Length == origVertCount)
+                {
+                    for (int w = 0; w < wc; w++)
+                    {
+                        BoneWeight bw = bw4[weldToVerts[w][0]];
+                        if (bw.weight0 >= bw.weight1 && bw.weight0 >= bw.weight2 && bw.weight0 >= bw.weight3 && bw.weight0 > 0.05f)
+                            primaryBone[w] = bw.boneIndex0;
+                        else if (bw.weight1 >= bw.weight2 && bw.weight1 >= bw.weight3 && bw.weight1 > 0.05f)
+                            primaryBone[w] = bw.boneIndex1;
+                        else if (bw.weight2 >= bw.weight3 && bw.weight2 > 0.05f)
+                            primaryBone[w] = bw.boneIndex2;
+                        else if (bw.weight3 > 0.05f)
+                            primaryBone[w] = bw.boneIndex3;
+                    }
+                }
+            }
+
+            var visited = new bool[wc];
+            var queue = new Queue<int>(256);
+            var comp = new List<int>(256);
+            var compBones = new HashSet<int>();
+            int maxAutoVerts = Math.Min(500, Math.Max(4, wc / 4));
+
+            for (int start = 0; start < wc; start++)
+            {
+                if (visited[start]) continue;
+                visited[start] = true;
+                queue.Clear();
+                comp.Clear();
+                compBones.Clear();
+                queue.Enqueue(start);
+
+                bool hasManualRigid = false;
+                Vector3 bMin = weldPos[start];
+                Vector3 bMax = weldPos[start];
+
+                while (queue.Count > 0)
+                {
+                    int cur = queue.Dequeue();
+                    comp.Add(cur);
+                    if (manualRigidWeld[cur]) hasManualRigid = true;
+                    if (primaryBone[cur] >= 0) compBones.Add(primaryBone[cur]);
+                    bMin = Vector3.Min(bMin, weldPos[cur]);
+                    bMax = Vector3.Max(bMax, weldPos[cur]);
+
+                    var nbrs = nbrLists[cur];
+                    for (int k = 0; k < nbrs.Count; k++)
+                    {
+                        int nb = nbrs[k].nbr;
+                        if (!visited[nb])
+                        {
+                            visited[nb] = true;
+                            queue.Enqueue(nb);
+                        }
+                    }
+                }
+
+                float diag = Vector3.Distance(bMin, bMax);
+                bool isAutoRigid = autoDetect
+                    && comp.Count >= 4
+                    && comp.Count <= maxAutoVerts
+                    && diag > 1e-4f
+                    && diag <= 0.065f
+                    && compBones.Count <= 2;
+
+                if (hasManualRigid || isAutoRigid)
+                {
+                    int[] island = comp.ToArray();
+                    rigidIslands.Add(island);
+                    for (int i = 0; i < island.Length; i++)
+                        isWeldRigid[island[i]] = true;
+                }
+            }
+        }
+
+        private static void RegisterEdgeFace(
+            Dictionary<ulong, (Vector3 n0, int count, Vector3 n1)> map,
+            int a, int b, Vector3 fn)
+        {
+            ulong key = a < b
+                ? (((ulong)(uint)a << 32) | (uint)b)
+                : (((ulong)(uint)b << 32) | (uint)a);
+
+            if (map.TryGetValue(key, out var entry))
+            {
+                if (entry.count == 1)
+                    map[key] = (entry.n0, 2, fn);
+                else
+                    map[key] = (entry.n0, entry.count + 1, entry.n1);
+            }
+            else
+            {
+                map.Add(key, (fn, 1, fn));
+            }
+        }
+
+        private static float SmoothStep(float edge0, float edge1, float x)
+        {
+            float span = Mathf.Max(1e-4f, edge1 - edge0);
+            float t = Mathf.Clamp01((x - edge0) / span);
+            return t * t * (3f - 2f * t);
+        }
+    }
+}

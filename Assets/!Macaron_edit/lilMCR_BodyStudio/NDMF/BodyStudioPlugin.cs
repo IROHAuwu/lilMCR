@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using liltoon_MCR;
+using nadena.dev.ndmf;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+[assembly: ExportsPlugin(typeof(lilMCR.BodyStudio.BodyStudioPlugin))]
+
+namespace lilMCR.BodyStudio
+{
+    /// <summary>
+    /// NDMF build plugin for lilMCR Body Studio (3-stage Transforming pipeline):
+    /// - Pass 0 (after Eye AO Guard, before Modular Avatar):
+    ///   Opt-in Layer 3 toggle menu/parameter/FX MergeAnimator &amp; MA Scale Adjuster target prep
+    ///   (all bone transforms stay untouched at rest so MA MergeArmature never inverts clothing bindposes).
+    /// - Pass 1 (after nadena.dev.modular-avatar, before nadena.dev.modular-avatar.late-transform-stages):
+    ///   Skeleton deformation on the unified post-MA skeleton (ScaleProxy stacking + _BodyStudioScale for
+    ///   merged clothes, propagating scales, metric offsets, animated curve stacking, direct accessories,
+    ///   ViewPosition, PhysBones, and FloorAdjuster prep before late-transform-stages).
+    /// - Pass 2 (after nadena.dev.modular-avatar.late-transform-stages, before Sheer Hair / Skin Press / AAO):
+    ///   Refresh post-floor matrices, run BodyStudioClothFitPass, bake Layer 3 FX BlendShape curves,
+    ///   strip authoring components, and register BodyStudioPreviewFilter.
+    /// </summary>
+    public sealed class BodyStudioPlugin : Plugin<BodyStudioPlugin>
+    {
+        public override string QualifiedName => "macaron.lilmcr-body-studio";
+        public override string DisplayName => "lilMCR Body Studio";
+
+        private sealed class BodyStudioBuildState
+        {
+            public MacaronBodyStudio ActiveStudio;
+            public BodyBonePassResult BoneResult;
+        }
+
+        protected override void Configure()
+        {
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("macaron.lilmcr-eye-ao-guard")
+                .BeforePlugin("nadena.dev.modular-avatar")
+                .Run("lilMCR Body Studio: toggle prep", RunPass0);
+
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("nadena.dev.modular-avatar")
+                .BeforePlugin("nadena.dev.modular-avatar.late-transform-stages")
+                .Run("lilMCR Body Studio: skeleton deformation", RunPass1);
+
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("nadena.dev.modular-avatar.late-transform-stages")
+                .BeforePlugin("macaron.lilmcr-hair")
+                .BeforePlugin("liltoon_MCR.indent")
+                .BeforePlugin("com.anatawa12.avatar-optimizer")
+                .Run("lilMCR Body Studio: cloth fit & toggle bake", RunPass2)
+                .PreviewingWith(new BodyStudioPreviewFilter());
+        }
+
+        private static void RunPass0(BuildContext ctx)
+        {
+            if (ctx == null || ctx.AvatarRootObject == null) return;
+
+            var studios = ctx.AvatarRootObject.GetComponentsInChildren<MacaronBodyStudio>(true);
+            if (studios == null || studios.Length == 0) return;
+
+            MacaronBodyStudio active = null;
+            for (int i = 0; i < studios.Length; i++)
+            {
+                MacaronBodyStudio s = studios[i];
+                if (s == null || !s.enabled || !s.gameObject.activeInHierarchy) continue;
+                if (active == null)
+                {
+                    active = s;
+                }
+                else
+                {
+                    Debug.LogWarning("[lilMCR Body Studio] Multiple active MacaronBodyStudio components found; ignoring '"
+                        + s.name + "'.", s);
+                }
+            }
+
+            if (active == null) return;
+
+            var state = ctx.GetState<BodyStudioBuildState>();
+            state.ActiveStudio = active;
+            BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null);
+        }
+
+        private static void RunPass1(BuildContext ctx)
+        {
+            if (ctx == null || ctx.AvatarRootObject == null) return;
+
+            var state = ctx.GetState<BodyStudioBuildState>();
+            if (state.ActiveStudio == null) return;
+
+            state.BoneResult = BodyStudioBonePass.Execute(ctx, state.ActiveStudio);
+        }
+
+        private static void RunPass2(BuildContext ctx)
+        {
+            if (ctx == null || ctx.AvatarRootObject == null) return;
+
+            var state = ctx.GetState<BodyStudioBuildState>();
+            if (state.ActiveStudio != null && state.BoneResult != null)
+            {
+                RefreshMatricesAfterFloor(ctx.AvatarRootObject, state.ActiveStudio, state.BoneResult);
+                List<ClothFitBlendShapeResult> clothShapes = BodyStudioClothFitPass.Execute(ctx, state.ActiveStudio, state.BoneResult);
+                BodyStudioToggleBaker.BakeToggleFX(ctx, state.ActiveStudio, state.BoneResult, clothShapes);
+            }
+
+            // Remove editor-only authoring components on build clone so AAO / VRCSDK see a clean hierarchy.
+            // Never destroy the shared <AvatarRoot>/lilMCR container.
+            foreach (MacaronBodyStudio s in ctx.AvatarRootObject.GetComponentsInChildren<MacaronBodyStudio>(true))
+            {
+                if (s == null) continue;
+                GameObject go = s.gameObject;
+                Object.DestroyImmediate(s);
+                if (go != ctx.AvatarRootObject
+                    && go.name != MacaronContainer.RootName
+                    && go.transform.childCount == 0
+                    && go.GetComponents<Component>().Length == 1)
+                {
+                    Object.DestroyImmediate(go);
+                }
+            }
+        }
+
+        internal static bool IsVirtualScaleBone(Transform t)
+        {
+            if (t == null) return false;
+            return t.name == "ScaleProxy"
+                || t.name.Contains("ScaleProxy")
+                || t.name.Contains("ScaleAdjuster")
+                || t.name.EndsWith("_BodyStudioScale", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Updates PreWorldMatrices / PostWorldMatrices after nadena.dev.modular-avatar.late-transform-stages
+        /// (MA FloorAdjusterPass) has executed between Pass 1 and Pass 2.
+        /// </summary>
+        private static void RefreshMatricesAfterFloor(
+            GameObject avatarRoot,
+            MacaronBodyStudio studio,
+            BodyBonePassResult boneResult)
+        {
+            if (avatarRoot == null || boneResult == null) return;
+            bool toggleMode = studio != null && studio.toggle != null && studio.toggle.enabled
+                && BodyStudioMenuIntegrator.IsModularAvatarAvailable;
+
+            float toggleFloorShiftY = 0f;
+            if (toggleMode && boneResult.BoneMap != null && boneResult.BoneMap.Hips != null
+                && boneResult.PreWorldMatrices.TryGetValue(boneResult.BoneMap.Hips, out Matrix4x4 preHips))
+            {
+                toggleFloorShiftY = boneResult.BoneMap.Hips.position.y - preHips.GetColumn(3).y;
+            }
+
+            RefreshSubtreeMatrices(avatarRoot.transform, toggleMode, toggleFloorShiftY, boneResult);
+        }
+
+        private static void RefreshSubtreeMatrices(
+            Transform current,
+            bool toggleMode,
+            float toggleFloorShiftY,
+            BodyBonePassResult boneResult)
+        {
+            if (current == null) return;
+            bool isVirtualScale = IsVirtualScaleBone(current);
+
+            if (!boneResult.PreWorldMatrices.ContainsKey(current))
+            {
+                Transform parent = current.parent;
+                if (parent != null && boneResult.PreWorldMatrices.TryGetValue(parent, out Matrix4x4 parentPre))
+                {
+                    boneResult.PreWorldMatrices[current] = isVirtualScale
+                        ? parentPre
+                        : parentPre * Matrix4x4.TRS(current.localPosition, current.localRotation, current.localScale);
+                }
+                else
+                {
+                    boneResult.PreWorldMatrices[current] = current.localToWorldMatrix;
+                }
+            }
+
+            if (!toggleMode)
+            {
+                // Non-toggle mode: live hierarchy after late-transform-stages reflects ScaleProxy / _BodyStudioScale + FloorAdjuster
+                boneResult.PostWorldMatrices[current] = current.localToWorldMatrix;
+            }
+            else
+            {
+                if (!boneResult.PostWorldMatrices.ContainsKey(current))
+                {
+                    Transform parent = current.parent;
+                    if (parent != null && boneResult.PostWorldMatrices.TryGetValue(parent, out Matrix4x4 parentPost))
+                    {
+                        boneResult.PostWorldMatrices[current] = isVirtualScale
+                            ? parentPost * Matrix4x4.Scale(current.localScale)
+                            : parentPost * Matrix4x4.TRS(current.localPosition, current.localRotation, current.localScale);
+                    }
+                    else
+                    {
+                        boneResult.PostWorldMatrices[current] = current.localToWorldMatrix;
+                    }
+                }
+                else if (Mathf.Abs(toggleFloorShiftY) > 1e-6f
+                    && boneResult.BoneMap != null
+                    && boneResult.BoneMap.Hips != null
+                    && (current == boneResult.BoneMap.Hips || current.IsChildOf(boneResult.BoneMap.Hips)))
+                {
+                    boneResult.PostWorldMatrices[current] = Matrix4x4.Translate(new Vector3(0f, toggleFloorShiftY, 0f))
+                        * boneResult.PostWorldMatrices[current];
+                }
+            }
+
+            for (int i = 0; i < current.childCount; i++)
+                RefreshSubtreeMatrices(current.GetChild(i), toggleMode, toggleFloorShiftY, boneResult);
+        }
+    }
+}

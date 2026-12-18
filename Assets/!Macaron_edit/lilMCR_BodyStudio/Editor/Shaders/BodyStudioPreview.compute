@@ -1,0 +1,469 @@
+#pragma kernel K1_SkinAndHash
+#pragma kernel K2_QueryClearance
+#pragma kernel K3_SmoothField
+#pragma kernel K4_ApplyPreview
+
+struct BodyTriWorld
+{
+    float4 p0;
+    float4 p1;
+    float4 p2;
+    float4 fn;
+    float4 n0;
+    float4 n1;
+    float4 n2;
+};
+
+struct HashNode
+{
+    uint triIndex;
+    uint nextNode;
+};
+
+// Shared parameters
+uint _BodyTriCount;
+uint _ClothVertCount;
+uint _HashMask;
+uint _MaxHashNodes;
+float _CellSize;
+float _EpsilonMin;
+float _DCap;
+float _LaplacianStiffness;
+float4x4 _BodyFallbackWorld;
+float4x4 _ClothFallbackPre;
+float4x4 _ClothFallbackPost;
+
+// Body SRVs
+StructuredBuffer<float4> _BodyRestVerts;
+StructuredBuffer<float4> _BodyRestNormals;
+StructuredBuffer<float4> _BodyBoneIndices;
+StructuredBuffer<float4> _BodyBoneWeights;
+StructuredBuffer<uint> _BodyIndices;
+StructuredBuffer<float4x4> _BodyPostSkinMats;
+
+// Cloth SRVs
+StructuredBuffer<float4> _ClothRestVerts;
+StructuredBuffer<float4> _ClothRestNormals;
+StructuredBuffer<float4> _ClothBoneIndices;
+StructuredBuffer<float4> _ClothBoneWeights;
+StructuredBuffer<float4x4> _ClothPreSkinMats;
+StructuredBuffer<float4x4> _ClothPostSkinMats;
+StructuredBuffer<float> _ClothOrigClearance;
+
+// Cloth graph SRVs (K3)
+StructuredBuffer<uint> _ClothAdjOffsets;
+StructuredBuffer<uint> _ClothAdjNeighbors;
+StructuredBuffer<float> _ClothAdjWeights;
+StructuredBuffer<float> _ClothVertStiff;
+
+// Spatial hash SRVs (K2) & Ping-Pong SRVs (K3, K4)
+StructuredBuffer<BodyTriWorld> _BodyTriWorld;
+StructuredBuffer<uint> _CellHead;
+StructuredBuffer<HashNode> _HashNodes;
+StructuredBuffer<float4> _DispIn;
+StructuredBuffer<float4> _PushNormal;
+
+// K1 UAVs (4 UAVs <= 7)
+RWStructuredBuffer<BodyTriWorld> _RWBodyTriWorld;
+RWStructuredBuffer<uint> _RWCellHead;
+RWStructuredBuffer<HashNode> _RWHashNodes;
+RWStructuredBuffer<uint> _RWHashCounter;
+
+// K2 UAVs (4 UAVs <= 7)
+RWStructuredBuffer<float4> _RWClothWorldPos;
+RWStructuredBuffer<float4> _RWDispPing;
+RWStructuredBuffer<float4> _RWDispPong;
+RWStructuredBuffer<float4> _RWPushNormal;
+
+// K3 UAVs (1 UAV <= 7)
+RWStructuredBuffer<float4> _RWDispOut;
+
+// K4 UAVs (2 UAVs <= 7)
+RWStructuredBuffer<float4> _RWOutVerts;
+RWStructuredBuffer<float4> _RWOutNormals;
+
+float4x4 ComputeBlendedSkinMatrix(
+    uint vertIdx,
+    StructuredBuffer<float4> indicesBuf,
+    StructuredBuffer<float4> weightsBuf,
+    StructuredBuffer<float4x4> matsBuf,
+    float4x4 fallbackMat)
+{
+    float4 bi = indicesBuf[vertIdx];
+    float4 bw = weightsBuf[vertIdx];
+    float wSum = bw.x + bw.y + bw.z + bw.w;
+    if (wSum < 1e-4)
+    {
+        return fallbackMat;
+    }
+
+    float invSum = 1.0 / wSum;
+    float4x4 m = matsBuf[(uint)bi.x] * (bw.x * invSum);
+    if (bw.y > 0.0) m += matsBuf[(uint)bi.y] * (bw.y * invSum);
+    if (bw.z > 0.0) m += matsBuf[(uint)bi.z] * (bw.z * invSum);
+    if (bw.w > 0.0) m += matsBuf[(uint)bi.w] * (bw.w * invSum);
+    return m;
+}
+
+float3 TransformNormalCofactor(float4x4 m, float3 n)
+{
+    float3 c0 = float3(m[0][0], m[1][0], m[2][0]);
+    float3 c1 = float3(m[0][1], m[1][1], m[2][1]);
+    float3 c2 = float3(m[0][2], m[1][2], m[2][2]);
+    float3 r0 = cross(c1, c2);
+    float3 r1 = cross(c2, c0);
+    float3 r2 = cross(c0, c1);
+    float det = dot(c0, r0);
+    float3 tn = float3(dot(r0, n), dot(r1, n), dot(r2, n));
+    if (det < 0.0) tn = -tn;
+    float sq = dot(tn, tn);
+    return sq > 1e-16 ? tn * rsqrt(sq) : float3(0.0, 1.0, 0.0);
+}
+
+uint HashCell(int3 cell)
+{
+    uint h = ((uint)cell.x * 73856093u) ^ ((uint)cell.y * 19349663u) ^ ((uint)cell.z * 83492791u);
+    return h & _HashMask;
+}
+
+int3 WorldToCell(float3 p)
+{
+    return int3(floor(p / _CellSize));
+}
+
+[numthreads(64, 1, 1)]
+void K1_SkinAndHash(uint3 id : SV_DispatchThreadID)
+{
+    uint t = id.x;
+    if (t >= _BodyTriCount) return;
+
+    uint i0 = _BodyIndices[t * 3u + 0u];
+    uint i1 = _BodyIndices[t * 3u + 1u];
+    uint i2 = _BodyIndices[t * 3u + 2u];
+
+    float4x4 m0 = ComputeBlendedSkinMatrix(i0, _BodyBoneIndices, _BodyBoneWeights, _BodyPostSkinMats, _BodyFallbackWorld);
+    float4x4 m1 = ComputeBlendedSkinMatrix(i1, _BodyBoneIndices, _BodyBoneWeights, _BodyPostSkinMats, _BodyFallbackWorld);
+    float4x4 m2 = ComputeBlendedSkinMatrix(i2, _BodyBoneIndices, _BodyBoneWeights, _BodyPostSkinMats, _BodyFallbackWorld);
+
+    float3 p0 = mul(m0, float4(_BodyRestVerts[i0].xyz, 1.0)).xyz;
+    float3 p1 = mul(m1, float4(_BodyRestVerts[i1].xyz, 1.0)).xyz;
+    float3 p2 = mul(m2, float4(_BodyRestVerts[i2].xyz, 1.0)).xyz;
+
+    float3 n0 = TransformNormalCofactor(m0, _BodyRestNormals[i0].xyz);
+    float3 n1 = TransformNormalCofactor(m1, _BodyRestNormals[i1].xyz);
+    float3 n2 = TransformNormalCofactor(m2, _BodyRestNormals[i2].xyz);
+
+    float3 fc = cross(p1 - p0, p2 - p0);
+    float fcSq = dot(fc, fc);
+    float3 fn = fcSq > 1e-16 ? fc * rsqrt(fcSq) : float3(0.0, 1.0, 0.0);
+
+    BodyTriWorld tri;
+    tri.p0 = float4(p0, 0.0);
+    tri.p1 = float4(p1, 0.0);
+    tri.p2 = float4(p2, 0.0);
+    tri.fn = float4(fn, 0.0);
+    tri.n0 = float4(n0, 0.0);
+    tri.n1 = float4(n1, 0.0);
+    tri.n2 = float4(n2, 0.0);
+    _RWBodyTriWorld[t] = tri;
+
+    float3 triMin = min(p0, min(p1, p2));
+    float3 triMax = max(p0, max(p1, p2));
+    int3 cMin = WorldToCell(triMin);
+    int3 cMax = WorldToCell(triMax);
+
+    // Clamp overly large triangle cell span to prevent node pool exhaustion on degenerate meshes.
+    int3 cSpan = cMax - cMin;
+    if (cSpan.x > 2 || cSpan.y > 2 || cSpan.z > 2)
+    {
+        int3 center = WorldToCell((p0 + p1 + p2) * (1.0 / 3.0));
+        cMin = max(cMin, center - int3(1, 1, 1));
+        cMax = min(cMax, center + int3(1, 1, 1));
+    }
+
+    for (int cz = cMin.z; cz <= cMax.z; cz++)
+    {
+        for (int cy = cMin.y; cy <= cMax.y; cy++)
+        {
+            for (int cx = cMin.x; cx <= cMax.x; cx++)
+            {
+                uint nodeIdx;
+                InterlockedAdd(_RWHashCounter[0], 1u, nodeIdx);
+                if (nodeIdx >= _MaxHashNodes) return;
+
+                uint bucket = HashCell(int3(cx, cy, cz));
+                uint prevHead;
+                InterlockedExchange(_RWCellHead[bucket], nodeIdx, prevHead);
+
+                HashNode hn;
+                hn.triIndex = t;
+                hn.nextNode = prevHead;
+                _RWHashNodes[nodeIdx] = hn;
+            }
+        }
+    }
+}
+
+float3 ClosestPointOnTriangleBary(float3 p, float3 a, float3 b, float3 c, out float3 bary)
+{
+    float3 ab = b - a;
+    float3 ac = c - a;
+    float3 ap = p - a;
+    float d1 = dot(ab, ap);
+    float d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0)
+    {
+        bary = float3(1.0, 0.0, 0.0);
+        return a;
+    }
+
+    float3 bp = p - b;
+    float d3 = dot(ab, bp);
+    float d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3)
+    {
+        bary = float3(0.0, 1.0, 0.0);
+        return b;
+    }
+
+    float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
+    {
+        float v = d1 / (d1 - d3);
+        bary = float3(1.0 - v, v, 0.0);
+        return a + v * ab;
+    }
+
+    float3 cp = p - c;
+    float d5 = dot(ab, cp);
+    float d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6)
+    {
+        bary = float3(0.0, 0.0, 1.0);
+        return c;
+    }
+
+    float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
+    {
+        float w = d2 / (d2 - d6);
+        bary = float3(1.0 - w, 0.0, w);
+        return a + w * ac;
+    }
+
+    float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0)
+    {
+        float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        bary = float3(0.0, 1.0 - w, w);
+        return b + w * (c - b);
+    }
+
+    float denom = 1.0 / (va + vb + vc);
+    float bv = vb * denom;
+    float bw = vc * denom;
+    bary = float3(1.0 - bv - bw, bv, bw);
+    return a + ab * bv + ac * bw;
+}
+
+[numthreads(64, 1, 1)]
+void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _ClothVertCount) return;
+
+    float4x4 mPost = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPostSkinMats, _ClothFallbackPost);
+    float3 pPost = mul(mPost, float4(_ClothRestVerts[i].xyz, 1.0)).xyz;
+    float dOrig = _ClothOrigClearance[i];
+
+    _RWClothWorldPos[i] = float4(pPost, dOrig);
+
+    if (dOrig <= 0.0)
+    {
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, -1.0);
+        _RWDispPong[i] = float4(0.0, 0.0, 0.0, -1.0);
+        _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
+        return;
+    }
+
+    int3 centerCell = WorldToCell(pPost);
+    float maxQueryDist = max(_CellSize * 1.75, _DCap + 0.045);
+    float bestDistSq = maxQueryDist * maxQueryDist;
+    float3 bestQ = pPost;
+    float3 bestNormal = float3(0.0, 1.0, 0.0);
+    bool found = false;
+
+    for (int dz = -1; dz <= 1; dz++)
+    {
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                uint bucket = HashCell(centerCell + int3(dx, dy, dz));
+                uint nodeIdx = _CellHead[bucket];
+                uint guard = 0u;
+                while (nodeIdx != 0xFFFFFFFFu && guard < 2048u)
+                {
+                    HashNode hn = _HashNodes[nodeIdx];
+                    BodyTriWorld tri = _BodyTriWorld[hn.triIndex];
+
+                    float3 bary;
+                    float3 q = ClosestPointOnTriangleBary(pPost, tri.p0.xyz, tri.p1.xyz, tri.p2.xyz, bary);
+                    float3 diff = pPost - q;
+                    float dSq = dot(diff, diff);
+                    if (dSq < bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        bestQ = q;
+                        float3 nSmooth = bary.x * tri.n0.xyz + bary.y * tri.n1.xyz + bary.z * tri.n2.xyz;
+                        float nSq = dot(nSmooth, nSmooth);
+                        bestNormal = nSq > 1e-10 ? nSmooth * rsqrt(nSq) : tri.fn.xyz;
+                        found = true;
+                    }
+
+                    nodeIdx = hn.nextNode;
+                    guard++;
+                }
+            }
+        }
+    }
+
+    if (!found)
+    {
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
+        _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
+        _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
+        return;
+    }
+
+    float dist = sqrt(bestDistSq);
+    float3 diffBest = pPost - bestQ;
+    float signVal = dot(diffBest, bestNormal) >= 0.0 ? 1.0 : -1.0;
+    float dNew = signVal * dist;
+    float dTarget = max(_EpsilonMin, min(dOrig, _DCap));
+
+    float maxFalseInsideDepth = max(_DCap * 2.0, 0.045);
+    float distantRestThresh = max(_DCap * 3.0, 0.075);
+    bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02);
+
+    if (!falseInside && dNew < dTarget)
+    {
+        float maxPush = max(_DCap * 1.8, 0.045);
+        float deltaD = min(dTarget - dNew, maxPush);
+        float3 nPush = bestNormal;
+        if (dist > 1e-5)
+        {
+            float3 outwardVec = dNew >= 0.0 ? (diffBest / dist) : (-diffBest / dist);
+            if (dot(outwardVec, bestNormal) > 0.25) nPush = outwardVec;
+        }
+        float4 initDisp = float4(nPush * deltaD, deltaD);
+        _RWDispPing[i] = initDisp;
+        _RWDispPong[i] = initDisp;
+        _RWPushNormal[i] = float4(nPush, 1.0);
+    }
+    else
+    {
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
+        _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
+        _RWPushNormal[i] = float4(bestNormal, 0.0);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void K3_SmoothField(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _ClothVertCount) return;
+
+    float4 cur = _DispIn[i];
+    if (cur.w < -0.5)
+    {
+        _RWDispOut[i] = float4(0.0, 0.0, 0.0, cur.w);
+        return;
+    }
+
+    uint start = _ClothAdjOffsets[i];
+    uint end = _ClothAdjOffsets[i + 1u];
+
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float wSum = 0.0;
+    for (uint e = start; e < end; e++)
+    {
+        uint nbr = _ClothAdjNeighbors[e];
+        float w = _ClothAdjWeights[e];
+        float4 nbrDisp = _DispIn[nbr];
+        if (nbrDisp.w < -0.5) continue;
+        sum += nbrDisp.xyz * w;
+        wSum += w;
+    }
+
+    float3 nextDisp = cur.xyz;
+    if (wSum > 1e-8)
+    {
+        float alpha = clamp(_LaplacianStiffness * _ClothVertStiff[i], 0.0, 0.85);
+        nextDisp = lerp(cur.xyz, sum / wSum, alpha);
+    }
+
+    if (cur.w > 0.0)
+    {
+        float3 n = _PushNormal[i].xyz;
+        float proj = dot(nextDisp, n);
+        if (proj < cur.w)
+        {
+            nextDisp += n * (cur.w - proj);
+        }
+    }
+
+    _RWDispOut[i] = float4(nextDisp, cur.w);
+}
+
+float3 InvertAffinePoint(float4x4 m, float3 p)
+{
+    float3 c0 = float3(m[0][0], m[1][0], m[2][0]);
+    float3 c1 = float3(m[0][1], m[1][1], m[2][1]);
+    float3 c2 = float3(m[0][2], m[1][2], m[2][2]);
+    float3 t = float3(m[0][3], m[1][3], m[2][3]);
+
+    float3 r0 = cross(c1, c2);
+    float3 r1 = cross(c2, c0);
+    float3 r2 = cross(c0, c1);
+    float det = dot(c0, r0);
+    if (abs(det) < 1e-10) return p - t;
+
+    float invDet = 1.0 / det;
+    float3 d = p - t;
+    return float3(dot(r0, d), dot(r1, d), dot(r2, d)) * invDet;
+}
+
+float3 TransformNormalByPreTranspose(float4x4 m, float3 n)
+{
+    float3 c0 = float3(m[0][0], m[1][0], m[2][0]);
+    float3 c1 = float3(m[0][1], m[1][1], m[2][1]);
+    float3 c2 = float3(m[0][2], m[1][2], m[2][2]);
+    float3 tn = float3(dot(c0, n), dot(c1, n), dot(c2, n));
+    float sq = dot(tn, tn);
+    return sq > 1e-16 ? tn * rsqrt(sq) : n;
+}
+
+[numthreads(64, 1, 1)]
+void K4_ApplyPreview(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _ClothVertCount) return;
+
+    float4x4 mPre = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPreSkinMats, _ClothFallbackPre);
+    float4x4 mPost = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPostSkinMats, _ClothFallbackPost);
+
+    float3 vRest = _ClothRestVerts[i].xyz;
+    float3 nRest = _ClothRestNormals[i].xyz;
+
+    float3 disp = _DispIn[i].xyz;
+    float3 pFinalWorld = mul(mPost, float4(vRest, 1.0)).xyz + disp;
+    float3 nFinalWorld = TransformNormalCofactor(mPost, nRest);
+
+    float3 vOut = InvertAffinePoint(mPre, pFinalWorld);
+    float3 nOut = TransformNormalByPreTranspose(mPre, nFinalWorld);
+
+    _RWOutVerts[i] = float4(vOut, 1.0);
+    _RWOutNormals[i] = float4(nOut, 0.0);
+}

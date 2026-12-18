@@ -1,0 +1,447 @@
+using System;
+using System.Collections.Generic;
+using liltoon_MCR;
+using nadena.dev.ndmf;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+
+namespace lilMCR.BodyStudio
+{
+    /// <summary>
+    /// Layer 3 In-Game Toggle Baker:
+    /// - Pass 0 (PrepareToggleTargets, before MA): configures MA Menu/Parameters/MergeAnimator, ensures
+    ///   ModularAvatarScaleAdjuster targets exist for animated isolated bones, and builds an in-memory FX
+    ///   AnimatorController driving isolated MA Scale Adjusters (m_Scale.*) and propagating/offset bones
+    ///   while leaving all rest-pose Transform scales untouched so MA MergeArmature never inverts bindposes.
+    /// - Pass 2 (BakeToggleFX, after MA late-transform-stages and cloth fit, before AAO): injects cloth fit
+    ///   BlendShape curves (lilMCR_BodyStudio_Fit_* 0->100) into the merged FX clips so AAO Trace and Optimize preserves them.
+    /// Zero temporary .asset files are created on disk.
+    /// </summary>
+    public static class BodyStudioToggleBaker
+    {
+        private const string LayerName = "lilMCR Body Studio";
+        private const string ClipPrefix = "BS_Toggle_State_";
+
+        private sealed class ToggleBakeState
+        {
+            public bool Active;
+            public bool IsBinary;
+            public int StateCount;
+            public readonly Dictionary<int, AnimationClip> StateClips = new Dictionary<int, AnimationClip>();
+        }
+
+        private struct StateSpec
+        {
+            public string Name;
+            public BodyMainParams Main;
+            public BodyFineParams Fine;
+        }
+
+        public static void PrepareToggleTargets(BuildContext ctx, MacaronBodyStudio studio, BodyBonePassResult boneResult)
+        {
+            if (ctx == null || ctx.AvatarRootObject == null) return;
+            var state = ctx.GetState<ToggleBakeState>();
+            state.Active = false;
+            state.StateClips.Clear();
+
+            if (studio == null || studio.toggle == null || !studio.toggle.enabled)
+            {
+                BodyStudioMenuIntegrator.CleanupInGameToggleSetupInternal(ctx.AvatarRootObject, recordUndo: false);
+                return;
+            }
+
+            if (!BodyStudioMenuIntegrator.IsModularAvatarAvailable)
+            {
+                Debug.LogWarning("[lilMCR Body Studio] Modular Avatar is not installed; skipping Layer 3 in-game toggle.", studio);
+                return;
+            }
+
+            GameObject avatarRoot = ctx.AvatarRootObject;
+            studio.toggle.Clamp();
+
+            // Build state specifications
+            var specs = BuildStateSpecs(studio, out bool isBinary);
+            if (specs.Count < 2)
+            {
+                BodyStudioMenuIntegrator.CleanupInGameToggleSetupInternal(avatarRoot, recordUndo: false);
+                return;
+            }
+
+            // Ensure MA MenuItem / Parameters exist on studio.gameObject
+            BodyStudioMenuIntegrator.SyncInGameToggleSetupInternal(avatarRoot, studio, recordUndo: false);
+            Transform rootT = MacaronContainer.FindRoot(avatarRoot);
+            Type tItem = BodyStudioMenuIntegrator.MAType("ModularAvatarMenuItem");
+            Type tInstaller = BodyStudioMenuIntegrator.MAType("ModularAvatarMenuInstaller");
+            if (rootT != null && tItem != null && tInstaller != null && rootT.GetComponent(tItem) != null)
+            {
+                Component childInst = studio.GetComponent(tInstaller);
+                if (childInst != null) UnityEngine.Object.DestroyImmediate(childInst);
+            }
+
+            // Build in-memory FX controller (zero disk .asset files)
+            AnimatorController controller = BuildInMemoryController(ctx, avatarRoot, studio, boneResult, specs, isBinary, state);
+            if (controller == null) return;
+
+            Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeAnimator");
+            if (tMerge == null) return;
+
+            Component merge = studio.GetComponent(tMerge) ?? studio.gameObject.AddComponent(tMerge);
+            BodyStudioMenuIntegrator.SetMember(merge, "animator", controller, true);
+            BodyStudioMenuIntegrator.SetEnum(merge, "layerType", "FX", true);
+            BodyStudioMenuIntegrator.SetEnum(merge, "pathMode", "Absolute", true);
+            BodyStudioMenuIntegrator.SetMember(merge, "matchAvatarWriteDefaults", true, false);
+            BodyStudioMenuIntegrator.SetMember(merge, "deleteAttachedAnimator", true, false);
+
+            state.Active = true;
+            state.IsBinary = isBinary;
+            state.StateCount = specs.Count;
+        }
+
+        public static void BakeToggleFX(
+            BuildContext ctx,
+            MacaronBodyStudio studio,
+            BodyBonePassResult boneResult,
+            IReadOnlyList<ClothFitBlendShapeResult> clothShapes)
+        {
+            if (ctx == null || ctx.AvatarRootObject == null || studio == null || studio.toggle == null || !studio.toggle.enabled)
+                return;
+
+            var state = ctx.GetState<ToggleBakeState>();
+            if (!state.Active || state.StateClips.Count == 0)
+                return;
+
+            if (clothShapes == null || clothShapes.Count == 0)
+                return;
+
+            // Collect both original clips and any MA-cloned clips in the merged FX controller
+            var clipsByStateIndex = new Dictionary<int, List<AnimationClip>>();
+            foreach (var kv in state.StateClips)
+            {
+                if (kv.Value != null)
+                    clipsByStateIndex[kv.Key] = new List<AnimationClip> { kv.Value };
+            }
+
+            CollectMergedFxStateClips(ctx.AvatarRootObject, state.StateCount, clipsByStateIndex);
+
+            Transform avatarTf = ctx.AvatarRootTransform;
+            for (int c = 0; c < clothShapes.Count; c++)
+            {
+                ClothFitBlendShapeResult shape = clothShapes[c];
+                if (shape == null || shape.TargetRenderer == null || string.IsNullOrEmpty(shape.BlendShapeName))
+                    continue;
+
+                Mesh mesh = shape.TargetRenderer.sharedMesh;
+                if (mesh == null || mesh.GetBlendShapeIndex(shape.BlendShapeName) < 0)
+                    continue;
+
+                string rPath = AnimationUtility.CalculateTransformPath(shape.TargetRenderer.transform, avatarTf);
+                EditorCurveBinding binding = EditorCurveBinding.FloatCurve(
+                    rPath,
+                    typeof(SkinnedMeshRenderer),
+                    "blendShape." + shape.BlendShapeName);
+
+                for (int s = 0; s < state.StateCount; s++)
+                {
+                    if (!clipsByStateIndex.TryGetValue(s, out List<AnimationClip> clips)) continue;
+
+                    float weight = state.IsBinary
+                        ? (s == 1 ? 100f : 0f)
+                        : (s == shape.PresetIndex ? 100f : 0f);
+
+                    AnimationCurve curve = ConstantCurve(weight);
+                    for (int k = 0; k < clips.Count; k++)
+                    {
+                        if (clips[k] != null)
+                            AnimationUtility.SetEditorCurve(clips[k], binding, curve);
+                    }
+                }
+            }
+        }
+
+        private static List<StateSpec> BuildStateSpecs(MacaronBodyStudio studio, out bool isBinary)
+        {
+            var specs = new List<StateSpec>();
+            BodyToggleSettings toggle = studio.toggle;
+
+            if (toggle.mode == BodyToggleMode.Binary || (toggle.presets == null || toggle.presets.Count < 2))
+            {
+                isBinary = true;
+                specs.Add(new StateSpec
+                {
+                    Name = "Original",
+                    Main = BodyMainParams.Default(),
+                    Fine = BodyFineParams.Default(),
+                });
+                specs.Add(new StateSpec
+                {
+                    Name = "Custom",
+                    Main = studio.main,
+                    Fine = studio.fine,
+                });
+                return specs;
+            }
+
+            isBinary = false;
+            int count = Mathf.Min(BodyToggleSettings.MaxPresets, toggle.presets.Count);
+            for (int i = 0; i < count; i++)
+            {
+                BodyTogglePresetEntry entry = toggle.presets[i];
+                specs.Add(new StateSpec
+                {
+                    Name = !string.IsNullOrWhiteSpace(entry?.name) ? entry.name : ("Preset_" + i),
+                    Main = entry != null ? entry.main : BodyMainParams.Default(),
+                    Fine = entry != null ? entry.fine : BodyFineParams.Default(),
+                });
+            }
+            return specs;
+        }
+
+        private static AnimatorController BuildInMemoryController(
+            BuildContext ctx,
+            GameObject avatarRoot,
+            MacaronBodyStudio studio,
+            BodyBonePassResult boneResult,
+            List<StateSpec> specs,
+            bool isBinary,
+            ToggleBakeState bakeState)
+        {
+            BodyBoneMap map = boneResult?.BoneMap ?? BodyStudioBoneResolver.Resolve(avatarRoot);
+            BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
+            Type tScaleAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarScaleAdjuster");
+
+            // Collect targets for each state and discover union of animated bones
+            var perStateTargets = new List<Dictionary<Transform, BodyBoneTransformTarget>>(specs.Count);
+            var animatedIsolated = new HashSet<Transform>();
+            var animatedPropScale = new HashSet<Transform>();
+            var animatedPosition = new HashSet<Transform>();
+
+            for (int s = 0; s < specs.Count; s++)
+            {
+                BodyMainParams m = specs[s].Main;
+                BodyFineParams f = specs[s].Fine;
+                var list = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in m, in f, in prot);
+                var dict = new Dictionary<Transform, BodyBoneTransformTarget>(list.Count);
+                for (int i = 0; i < list.Count; i++)
+                {
+                    BodyBoneTransformTarget t = list[i];
+                    if (t.Bone == null) continue;
+                    dict[t.Bone] = t;
+
+                    if ((t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
+                    {
+                        if (t.IsIsolatedScale && tScaleAdj != null) animatedIsolated.Add(t.Bone);
+                        else animatedPropScale.Add(t.Bone);
+                    }
+                    if (t.LocalPositionDelta.sqrMagnitude > 1e-12f)
+                    {
+                        animatedPosition.Add(t.Bone);
+                    }
+                }
+                perStateTargets.Add(dict);
+            }
+
+            // Capture baseline (Original) values and ensure MA Scale Adjuster exists before MA ScaleAdjusterPass runs
+            var baseIsolatedScale = new Dictionary<Transform, Vector3>();
+            foreach (Transform b in animatedIsolated)
+            {
+                Component adj = b.GetComponent(tScaleAdj);
+                if (adj == null)
+                {
+                    adj = b.gameObject.AddComponent(tScaleAdj);
+                    BodyStudioBonePass.WriteMAScale(adj, Vector3.one);
+                }
+                baseIsolatedScale[b] = BodyStudioBonePass.ReadMAScale(adj);
+            }
+            var baseLocalScale = new Dictionary<Transform, Vector3>();
+            foreach (Transform b in animatedPropScale)
+                baseLocalScale[b] = b.localScale;
+            var baseLocalPos = new Dictionary<Transform, Vector3>();
+            foreach (Transform b in animatedPosition)
+                baseLocalPos[b] = b.localPosition;
+
+            var controller = new AnimatorController { name = "lilMCR_BodyStudio_FX" };
+            ctx.AssetSaver.SaveAsset(controller);
+
+            string paramName = BodyStudioMenuIntegrator.GetPrimaryParameterName(studio.toggle);
+            if (isBinary)
+            {
+                controller.AddParameter(new AnimatorControllerParameter
+                {
+                    name = paramName,
+                    type = AnimatorControllerParameterType.Bool,
+                    defaultBool = studio.toggle.defaultToCustom,
+                });
+            }
+            else
+            {
+                controller.AddParameter(new AnimatorControllerParameter
+                {
+                    name = paramName,
+                    type = AnimatorControllerParameterType.Int,
+                    defaultInt = Mathf.Clamp(studio.toggle.defaultPresetIndex, 0, specs.Count - 1),
+                });
+            }
+
+            controller.AddLayer(LayerName);
+            AnimatorControllerLayer[] layers = controller.layers;
+            layers[0].defaultWeight = 1f;
+            AnimatorStateMachine sm = layers[0].stateMachine;
+
+            Transform avatarTf = avatarRoot.transform;
+            var states = new AnimatorState[specs.Count];
+
+            for (int s = 0; s < specs.Count; s++)
+            {
+                var clip = new AnimationClip { name = ClipPrefix + s };
+                var dict = perStateTargets[s];
+
+                foreach (Transform b in animatedIsolated)
+                {
+                    Vector3 baseS = baseIsolatedScale[b];
+                    Vector3 delta = dict.TryGetValue(b, out BodyBoneTransformTarget t) ? t.ScaleMultiplier : Vector3.one;
+                    Vector3 finalS = Vector3.Scale(baseS, delta);
+                    string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
+                    SetVector3ConstantCurves(clip, path, tScaleAdj, "m_Scale", finalS);
+                }
+
+                foreach (Transform b in animatedPropScale)
+                {
+                    Vector3 baseS = baseLocalScale[b];
+                    Vector3 delta = dict.TryGetValue(b, out BodyBoneTransformTarget t) ? t.ScaleMultiplier : Vector3.one;
+                    Vector3 finalS = Vector3.Scale(baseS, delta);
+                    string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
+                    SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", finalS);
+                }
+
+                foreach (Transform b in animatedPosition)
+                {
+                    Vector3 baseP = baseLocalPos[b];
+                    Vector3 deltaP = dict.TryGetValue(b, out BodyBoneTransformTarget t) ? t.LocalPositionDelta : Vector3.zero;
+                    Vector3 finalP = baseP + deltaP;
+                    string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
+                    SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalPosition", finalP);
+                }
+
+                ctx.AssetSaver.SaveAsset(clip);
+                bakeState.StateClips[s] = clip;
+
+                AnimatorState st = sm.AddState(specs[s].Name);
+                st.motion = clip;
+                st.writeDefaultValues = false;
+                states[s] = st;
+            }
+
+            if (isBinary)
+            {
+                sm.defaultState = studio.toggle.defaultToCustom ? states[1] : states[0];
+
+                AnimatorStateTransition toCustom = states[0].AddTransition(states[1]);
+                toCustom.hasExitTime = false;
+                toCustom.duration = 0f;
+                toCustom.AddCondition(AnimatorConditionMode.If, 0f, paramName);
+
+                AnimatorStateTransition toOrig = states[1].AddTransition(states[0]);
+                toOrig.hasExitTime = false;
+                toOrig.duration = 0f;
+                toOrig.AddCondition(AnimatorConditionMode.IfNot, 0f, paramName);
+            }
+            else
+            {
+                int defIdx = Mathf.Clamp(studio.toggle.defaultPresetIndex, 0, states.Length - 1);
+                sm.defaultState = states[defIdx];
+
+                for (int s = 0; s < states.Length; s++)
+                {
+                    AnimatorStateTransition anyTr = sm.AddAnyStateTransition(states[s]);
+                    anyTr.hasExitTime = false;
+                    anyTr.duration = 0f;
+                    anyTr.canTransitionToSelf = false;
+                    anyTr.AddCondition(AnimatorConditionMode.Equals, s, paramName);
+                }
+            }
+
+            controller.layers = layers;
+            return controller;
+        }
+
+        private static void CollectMergedFxStateClips(
+            GameObject avatarRoot,
+            int stateCount,
+            Dictionary<int, List<AnimationClip>> clipsByStateIndex)
+        {
+            foreach (Component comp in avatarRoot.GetComponents<Component>())
+            {
+                if (comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
+                using (var so = new SerializedObject(comp))
+                {
+                    SerializedProperty baseLayers = so.FindProperty("baseAnimationLayers");
+                    if (baseLayers == null || !baseLayers.isArray) continue;
+
+                    for (int i = 0; i < baseLayers.arraySize; i++)
+                    {
+                        SerializedProperty layerProp = baseLayers.GetArrayElementAtIndex(i);
+                        SerializedProperty isDef = layerProp.FindPropertyRelative("isDefault");
+                        if (isDef != null && isDef.boolValue) continue;
+
+                        var ac = layerProp.FindPropertyRelative("animatorController")?.objectReferenceValue as AnimatorController;
+                        if (ac == null) continue;
+
+                        foreach (AnimatorControllerLayer acLayer in ac.layers)
+                        {
+                            if (acLayer == null || acLayer.stateMachine == null) continue;
+                            CollectStateMachineClips(acLayer.stateMachine, stateCount, clipsByStateIndex);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void CollectStateMachineClips(
+            AnimatorStateMachine sm,
+            int stateCount,
+            Dictionary<int, List<AnimationClip>> clipsByStateIndex)
+        {
+            if (sm == null) return;
+            foreach (ChildAnimatorState childState in sm.states)
+            {
+                AnimationClip clip = childState.state != null ? childState.state.motion as AnimationClip : null;
+                if (clip == null || string.IsNullOrEmpty(clip.name)) continue;
+                if (!clip.name.StartsWith(ClipPrefix, StringComparison.Ordinal)) continue;
+
+                if (int.TryParse(clip.name.Substring(ClipPrefix.Length), out int idx)
+                    && idx >= 0 && idx < stateCount)
+                {
+                    if (!clipsByStateIndex.TryGetValue(idx, out List<AnimationClip> list))
+                    {
+                        list = new List<AnimationClip>();
+                        clipsByStateIndex[idx] = list;
+                    }
+                    if (!list.Contains(clip)) list.Add(clip);
+                }
+            }
+            foreach (ChildAnimatorStateMachine sub in sm.stateMachines)
+            {
+                if (sub.stateMachine != null)
+                    CollectStateMachineClips(sub.stateMachine, stateCount, clipsByStateIndex);
+            }
+        }
+
+        private static void SetVector3ConstantCurves(
+            AnimationClip clip,
+            string path,
+            Type targetType,
+            string propertyPrefix,
+            Vector3 value)
+        {
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".x"), ConstantCurve(value.x));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".y"), ConstantCurve(value.y));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, targetType, propertyPrefix + ".z"), ConstantCurve(value.z));
+        }
+
+        private static AnimationCurve ConstantCurve(float value)
+        {
+            return AnimationCurve.Constant(0f, 1f / 60f, value);
+        }
+    }
+}

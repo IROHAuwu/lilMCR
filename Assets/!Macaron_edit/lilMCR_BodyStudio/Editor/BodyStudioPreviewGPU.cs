@@ -1,0 +1,1129 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace lilMCR.BodyStudio
+{
+    /// <summary>
+    /// Edit-time 4-kernel GPU Compute Shader clothing preview solver with grow-only buffer reuse,
+    /// automatic VRAM cleanup on Dispose/AssemblyReload, and throttled CPU fallback.
+    /// </summary>
+    [InitializeOnLoad]
+    public sealed class BodyStudioPreviewGPU : IDisposable
+    {
+        private const string ComputeShaderGuid = "669be40b23684bb5bc5c63fdcdd5cfda";
+        private const string ComputeShaderName = "BodyStudioPreview";
+        private const int HashTableSize = 131072; // 2^17
+        private const uint HashMask = HashTableSize - 1u;
+        private const int SmoothIterations = 4;
+
+        private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
+        private static readonly uint[] EmptyHashHeads = CreateEmptyHashHeads();
+        private static readonly uint[] ZeroCounter = { 0u };
+        private static ComputeShader s_cachedShader;
+
+        static BodyStudioPreviewGPU()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload += DisposeAllActive;
+            EditorApplication.quitting += DisposeAllActive;
+        }
+
+        private static uint[] CreateEmptyHashHeads()
+        {
+            var arr = new uint[HashTableSize];
+            for (int i = 0; i < arr.Length; i++) arr[i] = uint.MaxValue;
+            return arr;
+        }
+
+        private static void DisposeAllActive()
+        {
+            if (ActiveInstances.Count == 0) return;
+            var snapshot = new BodyStudioPreviewGPU[ActiveInstances.Count];
+            ActiveInstances.CopyTo(snapshot);
+            for (int i = 0; i < snapshot.Length; i++)
+                snapshot[i]?.Dispose();
+            ActiveInstances.Clear();
+        }
+
+        public static bool IsComputeSupported =>
+            SystemInfo.supportsComputeShaders && LoadComputeShader() != null;
+
+        private static ComputeShader LoadComputeShader()
+        {
+            if (s_cachedShader != null) return s_cachedShader;
+
+            string path = AssetDatabase.GUIDToAssetPath(ComputeShaderGuid);
+            if (!string.IsNullOrEmpty(path))
+                s_cachedShader = AssetDatabase.LoadAssetAtPath<ComputeShader>(path);
+
+            if (s_cachedShader == null)
+            {
+                string[] guids = AssetDatabase.FindAssets(ComputeShaderName + " t:ComputeShader");
+                for (int i = 0; i < guids.Length; i++)
+                {
+                    string p = AssetDatabase.GUIDToAssetPath(guids[i]);
+                    if (p.EndsWith("/BodyStudioPreview.compute", StringComparison.OrdinalIgnoreCase))
+                    {
+                        s_cachedShader = AssetDatabase.LoadAssetAtPath<ComputeShader>(p);
+                        if (s_cachedShader != null) break;
+                    }
+                }
+            }
+            return s_cachedShader;
+        }
+
+        private bool _disposed;
+
+        // Grow-only GPU ComputeBuffers (released cleanly on Dispose/Reload)
+        private ComputeBuffer _bodyRestVerts;
+        private ComputeBuffer _bodyRestNormals;
+        private ComputeBuffer _bodyBoneIndices;
+        private ComputeBuffer _bodyBoneWeights;
+        private ComputeBuffer _bodyIndices;
+        private ComputeBuffer _bodyPostSkinMats;
+        private ComputeBuffer _bodyTriWorld;
+        private ComputeBuffer _cellHead;
+        private ComputeBuffer _hashNodes;
+        private ComputeBuffer _hashCounter;
+
+        private ComputeBuffer _clothRestVerts;
+        private ComputeBuffer _clothRestNormals;
+        private ComputeBuffer _clothRawRestVerts;
+        private ComputeBuffer _clothRawRestNormals;
+        private ComputeBuffer _clothBoneIndices;
+        private ComputeBuffer _clothBoneWeights;
+        private ComputeBuffer _clothPreSkinMats;
+        private ComputeBuffer _clothPostSkinMats;
+        private ComputeBuffer _clothOrigClearance;
+        private ComputeBuffer _clothAdjOffsets;
+        private ComputeBuffer _clothAdjNeighbors;
+        private ComputeBuffer _clothAdjWeights;
+        private ComputeBuffer _clothVertStiff;
+
+        private ComputeBuffer _clothWorldPos;
+        private ComputeBuffer _dispPing;
+        private ComputeBuffer _dispPong;
+        private ComputeBuffer _pushNormal;
+        private ComputeBuffer _outVerts;
+        private ComputeBuffer _outNormals;
+
+        // Readback scratch arrays
+        private Vector4[] _readVertsScratch = Array.Empty<Vector4>();
+        private Vector4[] _readNormalsScratch = Array.Empty<Vector4>();
+
+        // Rest-pose cache keyed by (clothMeshId, bodySignature) to avoid recomputing d_orig/graph every slider drag.
+        private readonly Dictionary<long, RestMeshCacheEntry> _restCache = new Dictionary<long, RestMeshCacheEntry>();
+
+        private sealed class RestMeshCacheEntry
+        {
+            public int ClothVertCount;
+            public int ClothGraphHash;
+            public Vector3[] RawRestPos;
+            public Vector3[] RawRestNormals;
+            public Vector3[] RestPos;
+            public Vector3[] RestNormals;
+            public Vector4[] BoneIndices;
+            public Vector4[] BoneWeights;
+            public BodyClothGraph Graph;
+            public float[] OrigClearance;
+        }
+
+        public BodyStudioPreviewGPU()
+        {
+            ActiveInstances.Add(this);
+        }
+
+        public void ClearRestCache()
+        {
+            _restCache.Clear();
+        }
+
+        /// <summary>
+        /// Contract overload accepting raw reference meshes and pre/post skinning matrices for targetSmr.
+        /// Reference meshes without bones are treated as already posed in world space.
+        /// </summary>
+        public Mesh SolvePreviewMesh(
+            SkinnedMeshRenderer targetSmr,
+            Mesh sourceMesh,
+            IReadOnlyList<Mesh> bodyReferenceMeshes,
+            IReadOnlyList<Matrix4x4> preBoneMatrices,
+            IReadOnlyList<Matrix4x4> postBoneMatrices,
+            BodyClothSettings settings,
+            out string fallbackWarning)
+        {
+            fallbackWarning = null;
+            if (targetSmr == null || sourceMesh == null || sourceMesh.vertexCount == 0)
+                return null;
+
+            Matrix4x4[] preSkins = ToMatrixArray(preBoneMatrices, targetSmr, sourceMesh, null);
+            Matrix4x4[] postSkins = ToMatrixArray(postBoneMatrices, targetSmr, sourceMesh, null);
+
+            var bodyInputs = new List<BodyRefMeshData>(bodyReferenceMeshes != null ? bodyReferenceMeshes.Count : 0);
+            if (bodyReferenceMeshes != null)
+            {
+                for (int i = 0; i < bodyReferenceMeshes.Count; i++)
+                {
+                    Mesh bm = bodyReferenceMeshes[i];
+                    if (bm == null || bm.vertexCount == 0) continue;
+                    bodyInputs.Add(BuildWorldMeshInput(bm));
+                }
+            }
+
+            return SolveInternal(
+                targetSmr,
+                sourceMesh,
+                bodyInputs,
+                preSkins,
+                postSkins,
+                targetSmr.transform.localToWorldMatrix,
+                targetSmr.transform.localToWorldMatrix,
+                settings,
+                out fallbackWarning);
+        }
+
+        /// <summary>
+        /// Full avatar-aware overload used by BodyStudioPreviewFilter with live body reference renderers,
+        /// optional un-wiped BlendShape weight sources, and pre/post bone world matrices.
+        /// </summary>
+        internal Mesh SolvePreviewMesh(
+            Renderer targetRenderer,
+            Mesh sourceMesh,
+            IReadOnlyList<(Renderer renderer, Mesh mesh, Renderer weightSource)> bodyRefs,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            BodyClothSettings settings,
+            out string fallbackWarning,
+            Renderer weightSourceRenderer = null)
+        {
+            fallbackWarning = null;
+            if (targetRenderer == null || sourceMesh == null || sourceMesh.vertexCount == 0)
+                return null;
+
+            bool respectShapes = settings == null || settings.respectActiveBlendShapes;
+
+            Matrix4x4[] clothPreSkins = BodyStudioMeshEval.BuildSkinningMatrices(targetRenderer, sourceMesh, preWorld);
+            Matrix4x4[] clothPostSkins = BodyStudioMeshEval.BuildSkinningMatrices(targetRenderer, sourceMesh, postWorld);
+
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(targetRenderer.transform, preWorld, out Matrix4x4 clothFallbackPre);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(targetRenderer.transform, postWorld, out Matrix4x4 clothFallbackPost);
+
+            var bodyInputs = new List<BodyRefMeshData>(bodyRefs != null ? bodyRefs.Count : 0);
+            if (bodyRefs != null)
+            {
+                for (int i = 0; i < bodyRefs.Count; i++)
+                {
+                    Renderer br = bodyRefs[i].renderer;
+                    Mesh bm = bodyRefs[i].mesh;
+                    Renderer ws = bodyRefs[i].weightSource;
+                    if (br == null || bm == null || bm.vertexCount == 0) continue;
+                    bodyInputs.Add(BuildRendererBodyInput(br, bm, respectShapes, preWorld, postWorld, ws));
+                }
+            }
+
+            return SolveInternal(
+                targetRenderer,
+                sourceMesh,
+                bodyInputs,
+                clothPreSkins,
+                clothPostSkins,
+                clothFallbackPre,
+                clothFallbackPost,
+                settings,
+                out fallbackWarning,
+                weightSourceRenderer);
+        }
+
+        /// <summary>
+        /// Applies skeleton-only LBS preview delta (without cloth collision) for body, face, hair, and excluded meshes.
+        /// </summary>
+        internal static Mesh CreateSkeletonDeltaPreviewMesh(
+            Renderer renderer,
+            Mesh sourceMesh,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            Renderer weightSourceRenderer = null)
+        {
+            if (renderer == null || sourceMesh == null || sourceMesh.vertexCount == 0)
+                return null;
+
+            // Keep un-blended base vertices so all BlendShapes on previewMesh stay live without double-baking.
+            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(renderer, sourceMesh, false, out Vector3[] srcPos, out Vector3[] srcNrm, weightSourceRenderer);
+            int vc = srcPos.Length;
+
+            Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, sourceMesh, preWorld);
+            Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, sourceMesh, postWorld);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, preWorld, out Matrix4x4 fbPre);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, postWorld, out Matrix4x4 fbPost);
+
+            var outPos = new Vector3[vc];
+            var outNrm = new Vector3[vc];
+
+            if (preSkins == null || postSkins == null)
+            {
+                Matrix4x4 delta = fbPre.inverse * fbPost;
+                for (int i = 0; i < vc; i++)
+                {
+                    outPos[i] = delta.MultiplyPoint3x4(srcPos[i]);
+                    outNrm[i] = BodyStudioMeshEval.TransformNormalSafe(in delta, srcNrm[i]);
+                }
+            }
+            else
+            {
+                var preBlended = new Matrix4x4[vc];
+                var postWorldPos = new Vector3[vc];
+                var postWorldNrm = new Vector3[vc];
+                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, preSkins, fbPre, new Vector3[vc], null, preBlended);
+                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, postSkins, fbPost, postWorldPos, postWorldNrm, null);
+
+                for (int i = 0; i < vc; i++)
+                {
+                    outPos[i] = InvertAffinePoint(in preBlended[i], postWorldPos[i]);
+                    outNrm[i] = TransformNormalByTranspose(in preBlended[i], postWorldNrm[i]);
+                }
+            }
+
+            Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
+            previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
+            previewMesh.hideFlags = HideFlags.HideAndDontSave;
+            previewMesh.vertices = outPos;
+            previewMesh.normals = outNrm;
+            previewMesh.RecalculateBounds();
+            return previewMesh;
+        }
+
+        private struct BodyRefMeshData
+        {
+            public Vector3[] RestPos;
+            public Vector3[] RestNormals;
+            public Vector4[] BoneIndices;
+            public Vector4[] BoneWeights;
+            public int[] Indices;
+            public Matrix4x4[] PreSkinMats;
+            public Matrix4x4[] PostSkinMats;
+            public Matrix4x4 FallbackPreWorld;
+            public Matrix4x4 FallbackPostWorld;
+            public int Signature;
+        }
+
+        private static BodyRefMeshData BuildWorldMeshInput(Mesh mesh)
+        {
+            Vector3[] pos = mesh.vertices;
+            Vector3[] nrm = mesh.normals;
+            if (nrm == null || nrm.Length != pos.Length)
+                nrm = BodyStudioMeshEval.ComputeAreaWeightedNormals(pos, mesh);
+
+            int vc = pos.Length;
+            return new BodyRefMeshData
+            {
+                RestPos = pos,
+                RestNormals = nrm,
+                BoneIndices = new Vector4[vc],
+                BoneWeights = new Vector4[vc],
+                Indices = BodyStudioMeshEval.CollectAllTriangles(mesh),
+                PreSkinMats = new[] { Matrix4x4.identity },
+                PostSkinMats = new[] { Matrix4x4.identity },
+                FallbackPreWorld = Matrix4x4.identity,
+                FallbackPostWorld = Matrix4x4.identity,
+                Signature = mesh.GetInstanceID() ^ (vc * 397),
+            };
+        }
+
+        private static BodyRefMeshData BuildRendererBodyInput(
+            Renderer br,
+            Mesh bm,
+            bool respectActiveBlendShapes,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            Renderer weightSource = null)
+        {
+            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectActiveBlendShapes, out Vector3[] pos, out Vector3[] nrm, weightSource);
+            int vc = pos.Length;
+            BodyStudioMeshEval.PackTop4Weights(bm, vc, out Vector4[] bi, out Vector4[] bw);
+            Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(br, bm, preWorld);
+            Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(br, bm, postWorld);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(br.transform, preWorld, out Matrix4x4 fbPre);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(br.transform, postWorld, out Matrix4x4 fbPost);
+
+            if (preSkins == null || preSkins.Length == 0) preSkins = new[] { fbPre };
+            if (postSkins == null || postSkins.Length == 0) postSkins = new[] { fbPost };
+
+            int sig = bm.GetInstanceID() ^ (vc * 397) ^ bm.blendShapeCount;
+            SkinnedMeshRenderer weightSmr = (weightSource ?? br) as SkinnedMeshRenderer;
+            if (respectActiveBlendShapes && weightSmr != null)
+            {
+                int bsLimit = weightSmr.sharedMesh != null
+                    ? Math.Min(bm.blendShapeCount, weightSmr.sharedMesh.blendShapeCount)
+                    : bm.blendShapeCount;
+                for (int s = 0; s < bsLimit; s++)
+                {
+                    float w = weightSmr.GetBlendShapeWeight(s);
+                    if (Mathf.Abs(w) > 1e-3f)
+                        sig = unchecked(sig * 31 + s * 17 + Mathf.RoundToInt(w * 100f));
+                }
+            }
+
+            return new BodyRefMeshData
+            {
+                RestPos = pos,
+                RestNormals = nrm,
+                BoneIndices = bi,
+                BoneWeights = bw,
+                Indices = BodyStudioMeshEval.CollectAllTriangles(bm),
+                PreSkinMats = preSkins,
+                PostSkinMats = postSkins,
+                FallbackPreWorld = fbPre,
+                FallbackPostWorld = fbPost,
+                Signature = sig,
+            };
+        }
+
+        private Mesh SolveInternal(
+            Renderer targetRenderer,
+            Mesh sourceMesh,
+            List<BodyRefMeshData> bodyInputs,
+            Matrix4x4[] clothPreSkins,
+            Matrix4x4[] clothPostSkins,
+            Matrix4x4 clothFallbackPre,
+            Matrix4x4 clothFallbackPost,
+            BodyClothSettings settings,
+            out string fallbackWarning,
+            Renderer weightSource = null)
+        {
+            fallbackWarning = null;
+            if (_disposed) throw new ObjectDisposedException(nameof(BodyStudioPreviewGPU));
+
+            bool respectShapes = settings == null || settings.respectActiveBlendShapes;
+            RestMeshCacheEntry rest = GetOrBuildRestCache(targetRenderer, sourceMesh, bodyInputs, clothPreSkins, clothFallbackPre, respectShapes, settings, weightSource);
+            int clothVertCount = rest.ClothVertCount;
+
+            if (bodyInputs.Count == 0)
+            {
+                return CreateSkeletonDeltaPreviewMeshInternal(sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost);
+            }
+
+            ComputeShader shader = IsComputeSupported ? LoadComputeShader() : null;
+            if (shader == null)
+            {
+                fallbackWarning = "ComputeShader unavailable; using CPU preview fallback.";
+                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings);
+            }
+
+            try
+            {
+                return DispatchComputePipeline(
+                    shader,
+                    sourceMesh,
+                    rest,
+                    bodyInputs,
+                    clothPreSkins,
+                    clothPostSkins,
+                    clothFallbackPre,
+                    clothFallbackPost,
+                    settings);
+            }
+            catch (Exception ex)
+            {
+                fallbackWarning = "GPU compute preview failed (" + ex.Message + "); using CPU fallback.";
+                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings);
+            }
+        }
+
+        private RestMeshCacheEntry GetOrBuildRestCache(
+            Renderer targetRenderer,
+            Mesh sourceMesh,
+            List<BodyRefMeshData> bodyInputs,
+            Matrix4x4[] clothPreSkins,
+            Matrix4x4 clothFallbackPre,
+            bool respectShapes,
+            BodyClothSettings settings,
+            Renderer weightSource = null)
+        {
+            int bodySig = 17;
+            for (int i = 0; i < bodyInputs.Count; i++)
+                bodySig = unchecked(bodySig * 31 + bodyInputs[i].Signature);
+
+            int clothSig = sourceMesh.GetInstanceID() ^ (sourceMesh.vertexCount * 13);
+            SkinnedMeshRenderer weightSmr = (weightSource ?? targetRenderer) as SkinnedMeshRenderer;
+            if (respectShapes && weightSmr != null)
+            {
+                int bsLimit = weightSmr.sharedMesh != null
+                    ? Math.Min(sourceMesh.blendShapeCount, weightSmr.sharedMesh.blendShapeCount)
+                    : sourceMesh.blendShapeCount;
+                for (int s = 0; s < bsLimit; s++)
+                {
+                    float w = weightSmr.GetBlendShapeWeight(s);
+                    if (Mathf.Abs(w) > 1e-3f)
+                        clothSig = unchecked(clothSig * 31 + s * 19 + Mathf.RoundToInt(w * 100f));
+                }
+            }
+            int graphSig = settings != null
+                ? unchecked((int)(settings.creaseMinDeg * 100f) * 397 ^ (int)(settings.creaseMaxDeg * 100f))
+                : 0;
+
+            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)(clothSig ^ bodySig);
+            if (_restCache.TryGetValue(cacheKey, out RestMeshCacheEntry cached)
+                && cached.ClothVertCount == sourceMesh.vertexCount
+                && cached.ClothGraphHash == graphSig)
+            {
+                return cached;
+            }
+
+            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(targetRenderer, sourceMesh, false, out Vector3[] rawRestPos, out Vector3[] rawRestNrm, weightSource);
+            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(targetRenderer, sourceMesh, respectShapes, out Vector3[] restPos, out Vector3[] restNrm, weightSource);
+            int vc = restPos.Length;
+            BodyStudioMeshEval.PackTop4Weights(sourceMesh, vc, out Vector4[] bi, out Vector4[] bw);
+            BodyClothGraph graph = BodyClothGraph.Build(targetRenderer, sourceMesh, restPos, settings);
+
+            var origClearance = new float[vc];
+            if (bodyInputs.Count > 0)
+            {
+                // Evaluate rest-pose body surface and cloth rest world positions for exact d_orig.
+                var bodyRestSurfaces = new List<(Vector3[] verts, int[] tris)>(bodyInputs.Count);
+                for (int i = 0; i < bodyInputs.Count; i++)
+                {
+                    var b = bodyInputs[i];
+                    var bWorld = new Vector3[b.RestPos.Length];
+                    EvaluateTop4Skinned(b.RestPos, b.BoneIndices, b.BoneWeights, b.PreSkinMats, b.FallbackPreWorld, bWorld);
+                    bodyRestSurfaces.Add((bWorld, b.Indices));
+                }
+                BodySurfaceBvh restBvh = BodySurfaceBvh.BuildFromWorldSurfaces(bodyRestSurfaces);
+
+                var clothRestWorld = new Vector3[vc];
+                if (clothPreSkins != null && clothPreSkins.Length > 0)
+                    EvaluateTop4Skinned(restPos, bi, bw, clothPreSkins, clothFallbackPre, clothRestWorld);
+                else
+                {
+                    for (int v = 0; v < vc; v++) clothRestWorld[v] = clothFallbackPre.MultiplyPoint3x4(restPos[v]);
+                }
+
+                int[] stack = new int[64];
+                for (int v = 0; v < vc; v++)
+                {
+                    restBvh.QueryClosest(clothRestWorld[v], out float dOrig, out _, out _, stack);
+                    origClearance[v] = dOrig;
+                }
+            }
+            else
+            {
+                for (int v = 0; v < vc; v++) origClearance[v] = 1f;
+            }
+
+            // Mark rigid-locked vertices as negative clearance in GPU preview so they don't distort independently.
+            for (int v = 0; v < vc; v++)
+            {
+                int wid = graph.VertToWeld[v];
+                if (graph.IsWeldRigid[wid]) origClearance[v] = -1f;
+            }
+
+            var entry = new RestMeshCacheEntry
+            {
+                ClothVertCount = vc,
+                ClothGraphHash = graphSig,
+                RawRestPos = rawRestPos,
+                RawRestNormals = rawRestNrm,
+                RestPos = restPos,
+                RestNormals = restNrm,
+                BoneIndices = bi,
+                BoneWeights = bw,
+                Graph = graph,
+                OrigClearance = origClearance,
+            };
+            if (_restCache.Count > 32) _restCache.Clear();
+            _restCache[cacheKey] = entry;
+            return entry;
+        }
+
+        private static Matrix4x4[] BuildRawRestSkins(SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            Transform[] bones = smr.bones;
+            Matrix4x4[] binds = mesh.bindposes;
+            var mats = new Matrix4x4[bones.Length];
+            for (int b = 0; b < bones.Length; b++)
+            {
+                Matrix4x4 bind = binds != null && b < binds.Length ? binds[b] : Matrix4x4.identity;
+                mats[b] = bones[b] != null ? bones[b].localToWorldMatrix * bind : smr.transform.localToWorldMatrix * bind;
+            }
+            return mats;
+        }
+
+        private Mesh DispatchComputePipeline(
+            ComputeShader shader,
+            Mesh sourceMesh,
+            RestMeshCacheEntry rest,
+            List<BodyRefMeshData> bodyInputs,
+            Matrix4x4[] clothPreSkins,
+            Matrix4x4[] clothPostSkins,
+            Matrix4x4 clothFallbackPre,
+            Matrix4x4 clothFallbackPost,
+            BodyClothSettings settings)
+        {
+            // Merge body inputs into flat GPU arrays.
+            int totalBodyVerts = 0;
+            int totalBodyTris = 0;
+            int totalBodyMats = 0;
+            for (int i = 0; i < bodyInputs.Count; i++)
+            {
+                totalBodyVerts += bodyInputs[i].RestPos.Length;
+                totalBodyTris += bodyInputs[i].Indices.Length / 3;
+                totalBodyMats += bodyInputs[i].PostSkinMats.Length;
+            }
+            if (totalBodyVerts == 0 || totalBodyTris == 0)
+                return CreateSkeletonDeltaPreviewMeshInternal(sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost);
+
+            var bodyVerts4 = new Vector4[totalBodyVerts];
+            var bodyNorms4 = new Vector4[totalBodyVerts];
+            var bodyBi = new Vector4[totalBodyVerts];
+            var bodyBw = new Vector4[totalBodyVerts];
+            var bodyTris = new uint[totalBodyTris * 3];
+            var bodyPostMats = new Matrix4x4[Math.Max(1, totalBodyMats)];
+
+            Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+
+            int vOff = 0, tOff = 0, mOff = 0;
+            for (int i = 0; i < bodyInputs.Count; i++)
+            {
+                BodyRefMeshData b = bodyInputs[i];
+                int n = b.RestPos.Length;
+                for (int v = 0; v < n; v++)
+                {
+                    Vector3 p = b.RestPos[v];
+                    Vector3 nr = b.RestNormals[v];
+                    bodyVerts4[vOff + v] = new Vector4(p.x, p.y, p.z, 1f);
+                    bodyNorms4[vOff + v] = new Vector4(nr.x, nr.y, nr.z, 0f);
+                    Vector4 bi = b.BoneIndices[v];
+                    int maxB = b.PostSkinMats.Length - 1;
+                    bodyBi[vOff + v] = new Vector4(
+                        Mathf.Clamp((int)bi.x, 0, maxB) + mOff,
+                        Mathf.Clamp((int)bi.y, 0, maxB) + mOff,
+                        Mathf.Clamp((int)bi.z, 0, maxB) + mOff,
+                        Mathf.Clamp((int)bi.w, 0, maxB) + mOff);
+                    bodyBw[vOff + v] = b.BoneWeights[v];
+                }
+                for (int k = 0; k < b.Indices.Length; k++)
+                    bodyTris[tOff + k] = (uint)(vOff + b.Indices[k]);
+                Array.Copy(b.PostSkinMats, 0, bodyPostMats, mOff, b.PostSkinMats.Length);
+
+                // Quick bounds estimate using each sampled vertex's primary bone matrix
+                for (int v = 0; v < n; v += Math.Max(1, n / 128))
+                {
+                    int bIdx = Mathf.Clamp((int)b.BoneIndices[v].x, 0, b.PostSkinMats.Length - 1);
+                    Vector3 wp = b.PostSkinMats[bIdx].MultiplyPoint3x4(b.RestPos[v]);
+                    bMin = Vector3.Min(bMin, wp);
+                    bMax = Vector3.Max(bMax, wp);
+                }
+
+                vOff += n;
+                tOff += b.Indices.Length;
+                mOff += b.PostSkinMats.Length;
+            }
+
+            float diag = Vector3.Distance(bMin, bMax);
+            float dCap = settings != null ? settings.dCap : 0.025f;
+            float cellSize = Mathf.Clamp(Mathf.Max(diag / 56f, dCap * 1.15f), 0.022f, 0.040f);
+            int maxHashNodes = Math.Max(4096, totalBodyTris * 12);
+
+            EnsureBuffer(ref _bodyRestVerts, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyRestNormals, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyBoneIndices, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyBoneWeights, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyIndices, totalBodyTris * 3, 4);
+            EnsureBuffer(ref _bodyPostSkinMats, bodyPostMats.Length, 64);
+            EnsureBuffer(ref _bodyTriWorld, totalBodyTris, 112); // 7 * float4
+            EnsureBuffer(ref _cellHead, HashTableSize, 4);
+            EnsureBuffer(ref _hashNodes, maxHashNodes, 8);
+            EnsureBuffer(ref _hashCounter, 1, 4);
+
+            _bodyRestVerts.SetData(bodyVerts4);
+            _bodyRestNormals.SetData(bodyNorms4);
+            _bodyBoneIndices.SetData(bodyBi);
+            _bodyBoneWeights.SetData(bodyBw);
+            _bodyIndices.SetData(bodyTris);
+            _bodyPostSkinMats.SetData(bodyPostMats);
+            _cellHead.SetData(EmptyHashHeads);
+            _hashCounter.SetData(ZeroCounter);
+
+            int clothVc = rest.ClothVertCount;
+            var clothVerts4 = new Vector4[clothVc];
+            var clothNorms4 = new Vector4[clothVc];
+            var clothRawVerts4 = new Vector4[clothVc];
+            var clothRawNorms4 = new Vector4[clothVc];
+            for (int i = 0; i < clothVc; i++)
+            {
+                Vector3 p = rest.RestPos[i];
+                Vector3 n = rest.RestNormals[i];
+                clothVerts4[i] = new Vector4(p.x, p.y, p.z, 1f);
+                clothNorms4[i] = new Vector4(n.x, n.y, n.z, 0f);
+
+                Vector3 rp = rest.RawRestPos[i];
+                Vector3 rn = rest.RawRestNormals[i];
+                clothRawVerts4[i] = new Vector4(rp.x, rp.y, rp.z, 1f);
+                clothRawNorms4[i] = new Vector4(rn.x, rn.y, rn.z, 0f);
+            }
+
+            Matrix4x4[] cPre = clothPreSkins != null && clothPreSkins.Length > 0 ? clothPreSkins : new[] { clothFallbackPre };
+            Matrix4x4[] cPost = clothPostSkins != null && clothPostSkins.Length > 0 ? clothPostSkins : new[] { clothFallbackPost };
+            int maxClothMat = Math.Min(cPre.Length, cPost.Length) - 1;
+            var clothBi = new Vector4[clothVc];
+            for (int i = 0; i < clothVc; i++)
+            {
+                Vector4 bi = rest.BoneIndices[i];
+                clothBi[i] = new Vector4(
+                    Mathf.Clamp((int)bi.x, 0, maxClothMat),
+                    Mathf.Clamp((int)bi.y, 0, maxClothMat),
+                    Mathf.Clamp((int)bi.z, 0, maxClothMat),
+                    Mathf.Clamp((int)bi.w, 0, maxClothMat));
+            }
+
+            EnsureBuffer(ref _clothRestVerts, clothVc, 16);
+            EnsureBuffer(ref _clothRestNormals, clothVc, 16);
+            EnsureBuffer(ref _clothRawRestVerts, clothVc, 16);
+            EnsureBuffer(ref _clothRawRestNormals, clothVc, 16);
+            EnsureBuffer(ref _clothBoneIndices, clothVc, 16);
+            EnsureBuffer(ref _clothBoneWeights, clothVc, 16);
+            EnsureBuffer(ref _clothPreSkinMats, cPre.Length, 64);
+            EnsureBuffer(ref _clothPostSkinMats, cPost.Length, 64);
+            EnsureBuffer(ref _clothOrigClearance, clothVc, 4);
+            EnsureBuffer(ref _clothAdjOffsets, rest.Graph.OrigAdjOffsets.Length, 4);
+            EnsureBuffer(ref _clothAdjNeighbors, Math.Max(1, rest.Graph.OrigAdjNeighbors.Length), 4);
+            EnsureBuffer(ref _clothAdjWeights, Math.Max(1, rest.Graph.OrigAdjSmoothWeights.Length), 4);
+            EnsureBuffer(ref _clothVertStiff, clothVc, 4);
+
+            EnsureBuffer(ref _clothWorldPos, clothVc, 16);
+            EnsureBuffer(ref _dispPing, clothVc, 16);
+            EnsureBuffer(ref _dispPong, clothVc, 16);
+            EnsureBuffer(ref _pushNormal, clothVc, 16);
+            EnsureBuffer(ref _outVerts, clothVc, 16);
+            EnsureBuffer(ref _outNormals, clothVc, 16);
+
+            _clothRestVerts.SetData(clothVerts4);
+            _clothRestNormals.SetData(clothNorms4);
+            _clothRawRestVerts.SetData(clothRawVerts4);
+            _clothRawRestNormals.SetData(clothRawNorms4);
+            _clothBoneIndices.SetData(clothBi);
+            _clothBoneWeights.SetData(rest.BoneWeights);
+            _clothPreSkinMats.SetData(cPre);
+            _clothPostSkinMats.SetData(cPost);
+            _clothOrigClearance.SetData(rest.OrigClearance);
+            _clothAdjOffsets.SetData(rest.Graph.OrigAdjOffsets);
+            if (rest.Graph.OrigAdjNeighbors.Length > 0)
+            {
+                _clothAdjNeighbors.SetData(rest.Graph.OrigAdjNeighbors);
+                _clothAdjWeights.SetData(rest.Graph.OrigAdjSmoothWeights);
+            }
+            _clothVertStiff.SetData(rest.Graph.OrigVertStiffness);
+
+            float epsMin = settings != null ? settings.epsilonMin : 0.0015f;
+            float lap = settings != null ? settings.laplacianStiffness : 0.35f;
+
+            shader.SetInt("_BodyTriCount", totalBodyTris);
+            shader.SetInt("_ClothVertCount", clothVc);
+            shader.SetInt("_HashMask", (int)HashMask);
+            shader.SetInt("_MaxHashNodes", maxHashNodes);
+            shader.SetFloat("_CellSize", cellSize);
+            shader.SetFloat("_EpsilonMin", epsMin);
+            shader.SetFloat("_DCap", dCap);
+            shader.SetFloat("_LaplacianStiffness", lap);
+            shader.SetMatrix("_BodyFallbackWorld", bodyInputs[0].FallbackPostWorld);
+            shader.SetMatrix("_ClothFallbackPre", clothFallbackPre);
+            shader.SetMatrix("_ClothFallbackPost", clothFallbackPost);
+
+            // K1_SkinAndHash (4 UAVs)
+            int k1 = shader.FindKernel("K1_SkinAndHash");
+            shader.SetBuffer(k1, "_BodyRestVerts", _bodyRestVerts);
+            shader.SetBuffer(k1, "_BodyRestNormals", _bodyRestNormals);
+            shader.SetBuffer(k1, "_BodyBoneIndices", _bodyBoneIndices);
+            shader.SetBuffer(k1, "_BodyBoneWeights", _bodyBoneWeights);
+            shader.SetBuffer(k1, "_BodyIndices", _bodyIndices);
+            shader.SetBuffer(k1, "_BodyPostSkinMats", _bodyPostSkinMats);
+            shader.SetBuffer(k1, "_RWBodyTriWorld", _bodyTriWorld);
+            shader.SetBuffer(k1, "_RWCellHead", _cellHead);
+            shader.SetBuffer(k1, "_RWHashNodes", _hashNodes);
+            shader.SetBuffer(k1, "_RWHashCounter", _hashCounter);
+            shader.Dispatch(k1, (totalBodyTris + 63) / 64, 1, 1);
+
+            // K2_QueryClearance (4 UAVs)
+            int k2 = shader.FindKernel("K2_QueryClearance");
+            shader.SetBuffer(k2, "_ClothRestVerts", _clothRestVerts);
+            shader.SetBuffer(k2, "_ClothBoneIndices", _clothBoneIndices);
+            shader.SetBuffer(k2, "_ClothBoneWeights", _clothBoneWeights);
+            shader.SetBuffer(k2, "_ClothPostSkinMats", _clothPostSkinMats);
+            shader.SetBuffer(k2, "_ClothOrigClearance", _clothOrigClearance);
+            shader.SetBuffer(k2, "_BodyTriWorld", _bodyTriWorld);
+            shader.SetBuffer(k2, "_CellHead", _cellHead);
+            shader.SetBuffer(k2, "_HashNodes", _hashNodes);
+            shader.SetBuffer(k2, "_RWClothWorldPos", _clothWorldPos);
+            shader.SetBuffer(k2, "_RWDispPing", _dispPing);
+            shader.SetBuffer(k2, "_RWDispPong", _dispPong);
+            shader.SetBuffer(k2, "_RWPushNormal", _pushNormal);
+            shader.Dispatch(k2, (clothVc + 63) / 64, 1, 1);
+
+            // K3_SmoothField (1 UAV, ping-pong 4 iterations)
+            int k3 = shader.FindKernel("K3_SmoothField");
+            shader.SetBuffer(k3, "_ClothAdjOffsets", _clothAdjOffsets);
+            shader.SetBuffer(k3, "_ClothAdjNeighbors", _clothAdjNeighbors);
+            shader.SetBuffer(k3, "_ClothAdjWeights", _clothAdjWeights);
+            shader.SetBuffer(k3, "_ClothVertStiff", _clothVertStiff);
+            shader.SetBuffer(k3, "_PushNormal", _pushNormal);
+
+            ComputeBuffer finalDisp = _dispPing;
+            for (int it = 0; it < SmoothIterations; it++)
+            {
+                bool even = (it & 1) == 0;
+                ComputeBuffer src = even ? _dispPing : _dispPong;
+                ComputeBuffer dst = even ? _dispPong : _dispPing;
+                shader.SetBuffer(k3, "_DispIn", src);
+                shader.SetBuffer(k3, "_RWDispOut", dst);
+                shader.Dispatch(k3, (clothVc + 63) / 64, 1, 1);
+                finalDisp = dst;
+            }
+
+            // K4_ApplyPreview (2 UAVs) - bind un-blended base geometry so Mesh BlendShapes remain live
+            int k4 = shader.FindKernel("K4_ApplyPreview");
+            shader.SetBuffer(k4, "_ClothRestVerts", _clothRawRestVerts);
+            shader.SetBuffer(k4, "_ClothRestNormals", _clothRawRestNormals);
+            shader.SetBuffer(k4, "_ClothBoneIndices", _clothBoneIndices);
+            shader.SetBuffer(k4, "_ClothBoneWeights", _clothBoneWeights);
+            shader.SetBuffer(k4, "_ClothPreSkinMats", _clothPreSkinMats);
+            shader.SetBuffer(k4, "_ClothPostSkinMats", _clothPostSkinMats);
+            shader.SetBuffer(k4, "_DispIn", finalDisp);
+            shader.SetBuffer(k4, "_RWOutVerts", _outVerts);
+            shader.SetBuffer(k4, "_RWOutNormals", _outNormals);
+            shader.Dispatch(k4, (clothVc + 63) / 64, 1, 1);
+
+            if (_readVertsScratch.Length < clothVc)
+            {
+                _readVertsScratch = new Vector4[clothVc];
+                _readNormalsScratch = new Vector4[clothVc];
+            }
+            _outVerts.GetData(_readVertsScratch, 0, 0, clothVc);
+            _outNormals.GetData(_readNormalsScratch, 0, 0, clothVc);
+
+            var outPos = new Vector3[clothVc];
+            var outNrm = new Vector3[clothVc];
+            for (int i = 0; i < clothVc; i++)
+            {
+                Vector4 vp = _readVertsScratch[i];
+                Vector4 vn = _readNormalsScratch[i];
+                outPos[i] = float.IsNaN(vp.x) || float.IsNaN(vp.y) || float.IsNaN(vp.z)
+                    ? rest.RawRestPos[i]
+                    : new Vector3(vp.x, vp.y, vp.z);
+                outNrm[i] = float.IsNaN(vn.x) || float.IsNaN(vn.y) || float.IsNaN(vn.z)
+                    ? rest.RawRestNormals[i]
+                    : new Vector3(vn.x, vn.y, vn.z);
+            }
+
+            Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
+            previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
+            previewMesh.hideFlags = HideFlags.HideAndDontSave;
+            previewMesh.vertices = outPos;
+            previewMesh.normals = outNrm;
+            previewMesh.RecalculateBounds();
+            return previewMesh;
+        }
+
+        private static Mesh CreateSkeletonDeltaPreviewMeshInternal(
+            Mesh sourceMesh,
+            RestMeshCacheEntry rest,
+            Matrix4x4[] preSkins,
+            Matrix4x4[] postSkins,
+            Matrix4x4 fbPre,
+            Matrix4x4 fbPost)
+        {
+            int vc = rest.ClothVertCount;
+            var outPos = new Vector3[vc];
+            var outNrm = new Vector3[vc];
+            if (preSkins == null || postSkins == null)
+            {
+                Matrix4x4 delta = fbPre.inverse * fbPost;
+                for (int i = 0; i < vc; i++)
+                {
+                    outPos[i] = delta.MultiplyPoint3x4(rest.RawRestPos[i]);
+                    outNrm[i] = BodyStudioMeshEval.TransformNormalSafe(in delta, rest.RawRestNormals[i]);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < vc; i++)
+                {
+                    Matrix4x4 mPre = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], preSkins, fbPre);
+                    Matrix4x4 mPost = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], postSkins, fbPost);
+                    Vector3 pW = mPost.MultiplyPoint3x4(rest.RawRestPos[i]);
+                    Vector3 nW = BodyStudioMeshEval.TransformNormalSafe(in mPost, rest.RawRestNormals[i]);
+                    outPos[i] = InvertAffinePoint(in mPre, pW);
+                    outNrm[i] = TransformNormalByTranspose(in mPre, nW);
+                }
+            }
+
+            Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
+            previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
+            previewMesh.hideFlags = HideFlags.HideAndDontSave;
+            previewMesh.vertices = outPos;
+            previewMesh.normals = outNrm;
+            previewMesh.RecalculateBounds();
+            return previewMesh;
+        }
+
+        private static Mesh SolveCpuFallbackPreview(
+            Mesh sourceMesh,
+            RestMeshCacheEntry rest,
+            List<BodyRefMeshData> bodyInputs,
+            Matrix4x4[] clothPreSkins,
+            Matrix4x4[] clothPostSkins,
+            Matrix4x4 clothFallbackPre,
+            Matrix4x4 clothFallbackPost,
+            BodyClothSettings settings)
+        {
+            var bodySurfaces = new List<(Vector3[] verts, int[] tris)>(bodyInputs.Count);
+            for (int i = 0; i < bodyInputs.Count; i++)
+            {
+                var b = bodyInputs[i];
+                var bWorld = new Vector3[b.RestPos.Length];
+                EvaluateTop4Skinned(b.RestPos, b.BoneIndices, b.BoneWeights, b.PostSkinMats, b.FallbackPostWorld, bWorld);
+                bodySurfaces.Add((bWorld, b.Indices));
+            }
+            BodySurfaceBvh postBvh = BodySurfaceBvh.BuildFromWorldSurfaces(bodySurfaces);
+
+            int vc = rest.ClothVertCount;
+            var disp = new Vector3[vc];
+            var pushN = new Vector3[vc];
+            var deltaReq = new float[vc];
+            var postPos = new Vector3[vc];
+            var preMats = new Matrix4x4[vc];
+            var postMats = new Matrix4x4[vc];
+
+            float epsMin = settings != null ? settings.epsilonMin : 0.0015f;
+            float dCap = settings != null ? settings.dCap : 0.025f;
+            float lap = settings != null ? settings.laplacianStiffness : 0.35f;
+            int[] stack = new int[64];
+
+            for (int i = 0; i < vc; i++)
+            {
+                Matrix4x4 mPre = clothPreSkins != null && clothPreSkins.Length > 0
+                    ? BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], clothPreSkins, clothFallbackPre)
+                    : clothFallbackPre;
+                Matrix4x4 mPost = clothPostSkins != null && clothPostSkins.Length > 0
+                    ? BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], clothPostSkins, clothFallbackPost)
+                    : clothFallbackPost;
+                preMats[i] = mPre;
+                postMats[i] = mPost;
+                postPos[i] = mPost.MultiplyPoint3x4(rest.RestPos[i]);
+
+                float dOrig = rest.OrigClearance[i];
+                if (dOrig <= 0f)
+                {
+                    deltaReq[i] = -1f;
+                    continue;
+                }
+
+                postBvh.QueryClosest(postPos[i], out float dNew, out Vector3 nOut, out _, stack);
+                float dTarget = Mathf.Max(epsMin, Mathf.Min(dOrig, dCap));
+                float maxFalseInsideDepth = Mathf.Max(dCap * 2.0f, 0.045f);
+                float distantRestThresh = Mathf.Max(dCap * 3.0f, 0.075f);
+                bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02f);
+                if (!falseInside && dNew < dTarget)
+                {
+                    float maxPush = Mathf.Max(dCap * 1.8f, 0.045f);
+                    float dd = Mathf.Min(dTarget - dNew, maxPush);
+                    disp[i] = nOut * dd;
+                    pushN[i] = nOut;
+                    deltaReq[i] = dd;
+                }
+            }
+
+            var dispNext = new Vector3[vc];
+            for (int it = 0; it < SmoothIterations; it++)
+            {
+                for (int i = 0; i < vc; i++)
+                {
+                    if (deltaReq[i] < -0.5f) { dispNext[i] = Vector3.zero; continue; }
+                    uint start = rest.Graph.OrigAdjOffsets[i];
+                    uint end = rest.Graph.OrigAdjOffsets[i + 1];
+                    Vector3 sum = Vector3.zero;
+                    float wSum = 0f;
+                    for (uint e = start; e < end; e++)
+                    {
+                        uint nb = rest.Graph.OrigAdjNeighbors[e];
+                        if (deltaReq[nb] < -0.5f) continue;
+                        float w = rest.Graph.OrigAdjSmoothWeights[e];
+                        sum += disp[nb] * w;
+                        wSum += w;
+                    }
+                    Vector3 u = disp[i];
+                    if (wSum > 1e-8f)
+                    {
+                        float alpha = Mathf.Clamp(lap * rest.Graph.OrigVertStiffness[i], 0f, 0.85f);
+                        u = Vector3.Lerp(u, sum / wSum, alpha);
+                    }
+                    if (deltaReq[i] > 0f)
+                    {
+                        float proj = Vector3.Dot(u, pushN[i]);
+                        if (proj < deltaReq[i]) u += pushN[i] * (deltaReq[i] - proj);
+                    }
+                    dispNext[i] = u;
+                }
+                var tmp = disp; disp = dispNext; dispNext = tmp;
+            }
+
+            var outPos = new Vector3[vc];
+            var outNrm = new Vector3[vc];
+            for (int i = 0; i < vc; i++)
+            {
+                Vector3 pFinal = postMats[i].MultiplyPoint3x4(rest.RawRestPos[i]) + disp[i];
+                Vector3 nFinal = BodyStudioMeshEval.TransformNormalSafe(in postMats[i], rest.RawRestNormals[i]);
+                outPos[i] = InvertAffinePoint(in preMats[i], pFinal);
+                outNrm[i] = TransformNormalByTranspose(in preMats[i], nFinal);
+            }
+
+            Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
+            previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
+            previewMesh.hideFlags = HideFlags.HideAndDontSave;
+            previewMesh.vertices = outPos;
+            previewMesh.normals = outNrm;
+            previewMesh.RecalculateBounds();
+            return previewMesh;
+        }
+
+        private static void EvaluateTop4Skinned(
+            Vector3[] restPos,
+            Vector4[] boneIndices,
+            Vector4[] boneWeights,
+            Matrix4x4[] mats,
+            Matrix4x4 fallbackMat,
+            Vector3[] outWorld)
+        {
+            for (int i = 0; i < restPos.Length; i++)
+            {
+                Matrix4x4 m = mats != null && mats.Length > 0
+                    ? BlendTop4(boneIndices[i], boneWeights[i], mats, fallbackMat)
+                    : fallbackMat;
+                outWorld[i] = m.MultiplyPoint3x4(restPos[i]);
+            }
+        }
+
+        private static Matrix4x4 BlendTop4(Vector4 bi, Vector4 bw, Matrix4x4[] mats, Matrix4x4 fallbackMat)
+        {
+            float sum = bw.x + bw.y + bw.z + bw.w;
+            if (sum < 1e-4f) return fallbackMat;
+            float inv = 1f / sum;
+            Matrix4x4 m = new Matrix4x4();
+            Accumulate(ref m, in mats[Mathf.Clamp((int)bi.x, 0, mats.Length - 1)], bw.x * inv);
+            if (bw.y > 0f) Accumulate(ref m, in mats[Mathf.Clamp((int)bi.y, 0, mats.Length - 1)], bw.y * inv);
+            if (bw.z > 0f) Accumulate(ref m, in mats[Mathf.Clamp((int)bi.z, 0, mats.Length - 1)], bw.z * inv);
+            if (bw.w > 0f) Accumulate(ref m, in mats[Mathf.Clamp((int)bi.w, 0, mats.Length - 1)], bw.w * inv);
+            return m;
+        }
+
+        private static void Accumulate(ref Matrix4x4 dst, in Matrix4x4 src, float w)
+        {
+            dst.m00 += src.m00 * w; dst.m01 += src.m01 * w; dst.m02 += src.m02 * w; dst.m03 += src.m03 * w;
+            dst.m10 += src.m10 * w; dst.m11 += src.m11 * w; dst.m12 += src.m12 * w; dst.m13 += src.m13 * w;
+            dst.m20 += src.m20 * w; dst.m21 += src.m21 * w; dst.m22 += src.m22 * w; dst.m23 += src.m23 * w;
+            dst.m30 += src.m30 * w; dst.m31 += src.m31 * w; dst.m32 += src.m32 * w; dst.m33 += src.m33 * w;
+        }
+
+        private static Matrix4x4[] ToMatrixArray(
+            IReadOnlyList<Matrix4x4> list,
+            SkinnedMeshRenderer smr,
+            Mesh mesh,
+            Matrix4x4[] fallback)
+        {
+            if (list != null && list.Count > 0)
+            {
+                var arr = new Matrix4x4[list.Count];
+                for (int i = 0; i < list.Count; i++) arr[i] = list[i];
+                return arr;
+            }
+            if (fallback != null) return fallback;
+            return smr != null && mesh != null ? BuildRawRestSkins(smr, mesh) : null;
+        }
+
+        private static Vector3 InvertAffinePoint(in Matrix4x4 m, Vector3 p)
+        {
+            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
+            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
+            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
+            Vector3 t = new Vector3(m.m03, m.m13, m.m23);
+
+            Vector3 r0 = Vector3.Cross(c1, c2);
+            Vector3 r1 = Vector3.Cross(c2, c0);
+            Vector3 r2 = Vector3.Cross(c0, c1);
+            float det = Vector3.Dot(c0, r0);
+            if (Mathf.Abs(det) < 1e-10f) return p - t;
+
+            float invDet = 1f / det;
+            Vector3 d = p - t;
+            return new Vector3(Vector3.Dot(r0, d), Vector3.Dot(r1, d), Vector3.Dot(r2, d)) * invDet;
+        }
+
+        private static Vector3 TransformNormalByTranspose(in Matrix4x4 m, Vector3 n)
+        {
+            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
+            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
+            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
+            Vector3 tn = new Vector3(Vector3.Dot(c0, n), Vector3.Dot(c1, n), Vector3.Dot(c2, n));
+            float sq = tn.sqrMagnitude;
+            return sq > 1e-16f ? tn * (1f / Mathf.Sqrt(sq)) : n;
+        }
+
+        private static void EnsureBuffer(ref ComputeBuffer buf, int count, int stride)
+        {
+            int targetCount = Math.Max(1, count);
+            if (buf != null && buf.IsValid() && buf.count >= targetCount && buf.stride == stride)
+                return;
+            buf?.Release();
+            buf = new ComputeBuffer(targetCount, stride, ComputeBufferType.Structured);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ActiveInstances.Remove(this);
+
+            ReleaseBuffer(ref _bodyRestVerts);
+            ReleaseBuffer(ref _bodyRestNormals);
+            ReleaseBuffer(ref _bodyBoneIndices);
+            ReleaseBuffer(ref _bodyBoneWeights);
+            ReleaseBuffer(ref _bodyIndices);
+            ReleaseBuffer(ref _bodyPostSkinMats);
+            ReleaseBuffer(ref _bodyTriWorld);
+            ReleaseBuffer(ref _cellHead);
+            ReleaseBuffer(ref _hashNodes);
+            ReleaseBuffer(ref _hashCounter);
+
+            ReleaseBuffer(ref _clothRestVerts);
+            ReleaseBuffer(ref _clothRestNormals);
+            ReleaseBuffer(ref _clothRawRestVerts);
+            ReleaseBuffer(ref _clothRawRestNormals);
+            ReleaseBuffer(ref _clothBoneIndices);
+            ReleaseBuffer(ref _clothBoneWeights);
+            ReleaseBuffer(ref _clothPreSkinMats);
+            ReleaseBuffer(ref _clothPostSkinMats);
+            ReleaseBuffer(ref _clothOrigClearance);
+            ReleaseBuffer(ref _clothAdjOffsets);
+            ReleaseBuffer(ref _clothAdjNeighbors);
+            ReleaseBuffer(ref _clothAdjWeights);
+            ReleaseBuffer(ref _clothVertStiff);
+
+            ReleaseBuffer(ref _clothWorldPos);
+            ReleaseBuffer(ref _dispPing);
+            ReleaseBuffer(ref _dispPong);
+            ReleaseBuffer(ref _pushNormal);
+            ReleaseBuffer(ref _outVerts);
+            ReleaseBuffer(ref _outNormals);
+
+            _restCache.Clear();
+        }
+
+        private static void ReleaseBuffer(ref ComputeBuffer buf)
+        {
+            if (buf != null)
+            {
+                buf.Release();
+                buf = null;
+            }
+        }
+    }
+}

@@ -27,6 +27,7 @@ namespace liltoon_MCR
         public const string SheerHairName = "lilMCR_SheerHair";
         public const string IndentName = "lilMCR_SkinPress";
         public const string LegacyIndentName = "lilMCR_Indent";
+        public const string BodyStudioName = "lilMCR_BodyStudio";
         public const string MasterSwitchName = "lilMCR_MasterSwitch";
 
         // Legacy avatar-root names (v1.6.5 / v1.6.6 / All Tool v1.0.1)
@@ -188,6 +189,13 @@ namespace liltoon_MCR
             Transform named = FindChild(avatar, IndentName, LegacyIndentName);
             if(named != null) return named;
             return FindByComponentTypeName(avatar, "MacaronIndent");
+        }
+
+        public static Transform FindBodyStudio(GameObject avatar)
+        {
+            Transform named = FindChild(avatar, BodyStudioName, null);
+            if(named != null) return named;
+            return FindByComponentTypeName(avatar, "MacaronBodyStudio");
         }
 
         public static Transform FindColorChanger(GameObject avatar)

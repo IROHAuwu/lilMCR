@@ -1,0 +1,1460 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using liltoon_MCR;
+using nadena.dev.ndmf;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace lilMCR.BodyStudio
+{
+    /// <summary>
+    /// Build-time high-precision Layer 2 CPU clothing anti-clipping solver (NDMF Pass 2, after Modular Avatar).
+    /// Performs multi-layer inside-out ordering, Jacobi-PCG active-set energy minimization with normal-only contact,
+    /// resolution-independent Laplacian, dihedral crease preservation, Kabsch rigid island preservation,
+    /// incremental normal updates, and post-solve strain/flip/NaN safety guards.
+    /// Zero temporary .asset files are written to disk.
+    /// </summary>
+    public static class BodyStudioClothFitPass
+    {
+        private const int MaxActiveSetIters = 4;
+        private const int MaxPcgIters = 50;
+        private const float PcgRelTol = 5e-4f;
+        private const int XpbdStrainIters = 8;
+        private const int FlipRollbackPasses = 4;
+        private const int PcgParallelThreshold = 4096;
+        private const int BvhParallelThreshold = 1024;
+        private const float DistantLayerCutoffMeters = 0.08f;
+
+        public static List<ClothFitBlendShapeResult> Execute(
+            BuildContext ctx,
+            MacaronBodyStudio studio,
+            BodyBonePassResult boneResult)
+        {
+            var results = new List<ClothFitBlendShapeResult>();
+            if (ctx == null || ctx.AvatarRootObject == null || studio == null || boneResult == null)
+                return results;
+
+            BodyClothSettings settings = studio.cloth ?? BodyClothSettings.Default();
+            if (!settings.enabled) return results;
+
+            bool toggleEnabled = studio.toggle != null && studio.toggle.enabled;
+            if (!toggleEnabled && studio.IsDefault())
+                return results;
+
+            BodyClothingClassification classification = BodyStudioClothingDetector.Detect(
+                ctx.AvatarRootObject, studio, estimateClearance: false);
+            if (classification.BodyRenderers.Count == 0 || classification.ClothingTargets.Count == 0)
+                return results;
+
+            var activeTargets = new List<BodyClothingTarget>(classification.ClothingTargets.Count);
+            for (int i = 0; i < classification.ClothingTargets.Count; i++)
+            {
+                BodyClothingTarget t = classification.ClothingTargets[i];
+                if (t != null && !t.IsExcludedByUser && t.Renderer != null)
+                    activeTargets.Add(t);
+            }
+            if (activeTargets.Count == 0) return results;
+
+            bool respectShapes = settings.respectActiveBlendShapes;
+
+            var boundsCache = new Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)>();
+
+            if (!toggleEnabled)
+            {
+                SolvePoseAndApply(
+                    ctx,
+                    classification.BodyRenderers,
+                    activeTargets,
+                    boneResult.PreWorldMatrices,
+                    boneResult.PostWorldMatrices,
+                    settings,
+                    respectShapes,
+                    exportAsBlendShape: false,
+                    blendShapeName: null,
+                    presetIndex: -1,
+                    clonedMeshCache: null,
+                    boundsCache: boundsCache,
+                    results: results);
+                return results;
+            }
+
+            // Layer 3 In-Game Toggle: keep base mesh at Original and bake fit BlendShapes on SMRs.
+            var clonedMeshCache = new Dictionary<Renderer, Mesh>();
+            if (studio.toggle.mode == BodyToggleMode.Binary)
+            {
+                string shapeName = MacaronBodyStudio.FitBlendShapePrefix + "Custom";
+                SolvePoseAndApply(
+                    ctx,
+                    classification.BodyRenderers,
+                    activeTargets,
+                    boneResult.PreWorldMatrices,
+                    boneResult.PostWorldMatrices,
+                    settings,
+                    respectShapes,
+                    exportAsBlendShape: true,
+                    blendShapeName: shapeName,
+                    presetIndex: 0,
+                    clonedMeshCache: clonedMeshCache,
+                    boundsCache: boundsCache,
+                    results: results);
+            }
+            else if (studio.toggle.presets != null)
+            {
+                for (int p = 0; p < studio.toggle.presets.Count; p++)
+                {
+                    BodyTogglePresetEntry preset = studio.toggle.presets[p];
+                    if (preset == null) continue;
+
+                    BodyStudioBoneResolver.ComputePrePostBoneMatrices(
+                        ctx.AvatarRootObject,
+                        boneResult.BoneMap,
+                        in preset.main,
+                        in preset.fine,
+                        in studio.protection,
+                        out Dictionary<Transform, Matrix4x4> presetPre,
+                        out Dictionary<Transform, Matrix4x4> presetPost);
+
+                    string shapeName = MacaronBodyStudio.FitBlendShapePrefix + p;
+                    SolvePoseAndApply(
+                        ctx,
+                        classification.BodyRenderers,
+                        activeTargets,
+                        presetPre,
+                        presetPost,
+                        settings,
+                        respectShapes,
+                        exportAsBlendShape: true,
+                        blendShapeName: shapeName,
+                        presetIndex: p,
+                        clonedMeshCache: clonedMeshCache,
+                        boundsCache: boundsCache,
+                        results: results);
+                }
+            }
+
+            return results;
+        }
+
+        private sealed class PreparedTarget
+        {
+            public BodyClothingTarget Target;
+            public Mesh SourceMesh;
+            public Vector3[] RestPos;
+            public Vector3[] RestNormals;
+            public int[] AllTris;
+            public float[] OrigClearance;
+            public float MeanPositiveClearance;
+            public BodyClothGraph Graph;
+            public Vector3[] PostWorldPos;
+            public Matrix4x4[] PostBlendedMats;
+            public Vector3 PostMin;
+            public Vector3 PostMax;
+        }
+
+        private static void SolvePoseAndApply(
+            BuildContext ctx,
+            IReadOnlyList<Renderer> bodyRenderers,
+            IReadOnlyList<BodyClothingTarget> targets,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            BodyClothSettings settings,
+            bool respectShapes,
+            bool exportAsBlendShape,
+            string blendShapeName,
+            int presetIndex,
+            Dictionary<Renderer, Mesh> clonedMeshCache,
+            Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)> boundsCache,
+            List<ClothFitBlendShapeResult> results)
+        {
+            BodySurfaceBvh restBodyBvh = BodySurfaceBvh.BuildFromRenderers(bodyRenderers, respectShapes, preWorld);
+            if (restBodyBvh.TriangleCount == 0) return;
+
+            var prepared = new List<PreparedTarget>(targets.Count);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                BodyClothingTarget target = targets[i];
+                Mesh srcMesh = BodyStudioClothingDetector.GetSharedMesh(target.Renderer);
+                if (srcMesh == null || srcMesh.vertexCount == 0) continue;
+
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
+                    target.Renderer, srcMesh, respectShapes,
+                    out Vector3[] restPos, out Vector3[] restNrm);
+
+                Vector3[] restWorldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(
+                    target.Renderer, srcMesh, respectShapes, preWorld, out _);
+
+                int vc = restPos.Length;
+                var origClearance = new float[vc];
+                EvaluateOrigClearanceParallel(restWorldPos, restBodyBvh, settings.dCap, origClearance, out float meanPos);
+
+                BodyClothGraph graph = BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings);
+
+                var postWorldPos = new Vector3[vc];
+                var postWorldNrm = new Vector3[vc];
+                var postBlendedMats = new Matrix4x4[vc];
+                Matrix4x4[] skinMats = BodyStudioMeshEval.BuildSkinningMatrices(target.Renderer, srcMesh, postWorld);
+                BodyStudioMeshEval.ResolveBoneWorldMatrix(target.Renderer.transform, postWorld, out Matrix4x4 fallbackPost);
+
+                if (skinMats != null)
+                {
+                    BodyStudioMeshEval.EvaluateSkinned(
+                        restPos, restNrm, srcMesh, skinMats, fallbackPost,
+                        postWorldPos, postWorldNrm, postBlendedMats);
+                }
+                else
+                {
+                    for (int v = 0; v < vc; v++)
+                    {
+                        postBlendedMats[v] = fallbackPost;
+                        postWorldPos[v] = fallbackPost.MultiplyPoint3x4(restPos[v]);
+                        postWorldNrm[v] = BodyStudioMeshEval.TransformNormalSafe(in fallbackPost, restNrm[v]);
+                    }
+                }
+
+                ComputeAabb(postWorldPos, out Vector3 postMin, out Vector3 postMax);
+
+                prepared.Add(new PreparedTarget
+                {
+                    Target = target,
+                    SourceMesh = srcMesh,
+                    RestPos = restPos,
+                    RestNormals = restNrm,
+                    AllTris = BodyStudioMeshEval.CollectAllTriangles(srcMesh),
+                    OrigClearance = origClearance,
+                    MeanPositiveClearance = meanPos,
+                    Graph = graph,
+                    PostWorldPos = postWorldPos,
+                    PostBlendedMats = postBlendedMats,
+                    PostMin = postMin,
+                    PostMax = postMax,
+                });
+            }
+
+            if (prepared.Count == 0) return;
+
+            // Inside-out multi-layer ordering by ascending rest-pose clearance.
+            if (settings.multiLayerOrdering && prepared.Count > 1)
+            {
+                prepared.Sort((a, b) =>
+                {
+                    int cmp = a.MeanPositiveClearance.CompareTo(b.MeanPositiveClearance);
+                    return cmp != 0 ? cmp : a.RestPos.Length.CompareTo(b.RestPos.Length);
+                });
+            }
+
+            // Build one persistent BVH per body reference renderer (never rebuilt across layers).
+            var collisionBvhs = new List<BodySurfaceBvh>(bodyRenderers.Count + prepared.Count);
+            for (int i = 0; i < bodyRenderers.Count; i++)
+            {
+                Renderer br = bodyRenderers[i];
+                Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
+                if (br == null || bm == null || bm.vertexCount == 0) continue;
+                Vector3[] bWorld = BodyStudioMeshEval.EvaluateRestWorldPositions(br, bm, respectShapes, postWorld, out _);
+                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, BodyStudioMeshEval.CollectAllTriangles(bm));
+                if (bvh.TriangleCount > 0) collisionBvhs.Add(bvh);
+            }
+            if (collisionBvhs.Count == 0) return;
+
+            int bodyBvhCount = collisionBvhs.Count;
+            var filteredBvhs = new List<BodySurfaceBvh>(collisionBvhs.Count);
+            float pad = settings.dCap + 0.12f;
+            Vector3 padVec = new Vector3(pad, pad, pad);
+
+            for (int layerIdx = 0; layerIdx < prepared.Count; layerIdx++)
+            {
+                PreparedTarget item = prepared[layerIdx];
+                int vc = item.RestPos.Length;
+
+                // Filter collision BVHs to body BVHs (first) + overlapping inner layers.
+                filteredBvhs.Clear();
+                for (int b = 0; b < bodyBvhCount; b++)
+                    filteredBvhs.Add(collisionBvhs[b]);
+
+                Vector3 qMin = item.PostMin - padVec;
+                Vector3 qMax = item.PostMax + padVec;
+                for (int b = bodyBvhCount; b < collisionBvhs.Count; b++)
+                {
+                    BodySurfaceBvh innerBvh = collisionBvhs[b];
+                    if (BodySurfaceBvh.AabbOverlaps(qMin, qMax, innerBvh.RootMin, innerBvh.RootMax))
+                        filteredBvhs.Add(innerBvh);
+                }
+
+                Vector3[] solvedWorldDisp = SolveClothLayer(
+                    item,
+                    filteredBvhs,
+                    settings,
+                    out bool usedFallback,
+                    out string warningMessage);
+
+                if (!string.IsNullOrEmpty(warningMessage))
+                    Debug.LogWarning("[lilMCR Body Studio] " + item.Target.Renderer.name + ": " + warningMessage, item.Target.Renderer);
+
+                int movedCount = 0;
+                for (int v = 0; v < vc; v++)
+                {
+                    if (solvedWorldDisp[v].sqrMagnitude > 1e-12f) movedCount++;
+                }
+
+                // Only build a per-layer BVH for active, close inner layers that overlap at least one outer layer.
+                bool canStackLayer = settings.multiLayerOrdering
+                    && (layerIdx + 1 < prepared.Count)
+                    && item.Target.Renderer.gameObject.activeInHierarchy
+                    && item.Target.Renderer.enabled
+                    && !item.Target.IsDirectBoneParented
+                    && item.MeanPositiveClearance < DistantLayerCutoffMeters;
+
+                if (canStackLayer)
+                {
+                    var solvedWorldPos = new Vector3[vc];
+                    for (int v = 0; v < vc; v++)
+                        solvedWorldPos[v] = item.PostWorldPos[v] + solvedWorldDisp[v];
+
+                    ComputeAabb(solvedWorldPos, out Vector3 solvedMin, out Vector3 solvedMax);
+                    Vector3 sMinPad = solvedMin - padVec;
+                    Vector3 sMaxPad = solvedMax + padVec;
+
+                    bool hasOverlappingOuter = false;
+                    for (int j = layerIdx + 1; j < prepared.Count; j++)
+                    {
+                        if (BodySurfaceBvh.AabbOverlaps(sMinPad, sMaxPad, prepared[j].PostMin, prepared[j].PostMax))
+                        {
+                            hasOverlappingOuter = true;
+                            break;
+                        }
+                    }
+
+                    if (hasOverlappingOuter)
+                    {
+                        BodySurfaceBvh layerBvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.AllTris);
+                        if (layerBvh.TriangleCount > 0) collisionBvhs.Add(layerBvh);
+                    }
+                }
+
+                if (movedCount == 0)
+                    continue;
+
+                // Map solved world displacement back to object space.
+                var objDisp = new Vector3[vc];
+                for (int v = 0; v < vc; v++)
+                {
+                    Vector3 wd = solvedWorldDisp[v];
+                    objDisp[v] = wd.sqrMagnitude > 1e-14f
+                        ? InvertAffineVector(in item.PostBlendedMats[v], wd)
+                        : Vector3.zero;
+                }
+
+                ApplyDisplacementToTargetMesh(
+                    ctx,
+                    item.Target.Renderer,
+                    item.SourceMesh,
+                    item.AllTris,
+                    objDisp,
+                    exportAsBlendShape,
+                    blendShapeName,
+                    presetIndex,
+                    movedCount,
+                    usedFallback,
+                    clonedMeshCache,
+                    boundsCache,
+                    results);
+            }
+        }
+
+        private static void ComputeAabb(Vector3[] points, out Vector3 min, out Vector3 max)
+        {
+            if (points == null || points.Length == 0)
+            {
+                min = Vector3.zero;
+                max = Vector3.zero;
+                return;
+            }
+            min = points[0];
+            max = points[0];
+            for (int i = 1; i < points.Length; i++)
+            {
+                min = Vector3.Min(min, points[i]);
+                max = Vector3.Max(max, points[i]);
+            }
+        }
+
+        private static void EvaluateOrigClearanceParallel(
+            Vector3[] restWorldPos,
+            BodySurfaceBvh restBodyBvh,
+            float dCap,
+            float[] origClearance,
+            out float meanPositive)
+        {
+            int vc = restWorldPos.Length;
+            Vector3 rootMin = restBodyBvh.RootMin;
+            Vector3 rootMax = restBodyBvh.RootMax;
+            float cutoff = dCap + 0.05f;
+            float cutoffSq = cutoff * cutoff;
+
+            if (vc < BvhParallelThreshold)
+            {
+                var stack = new int[64];
+                for (int v = 0; v < vc; v++)
+                {
+                    Vector3 p = restWorldPos[v];
+                    float aabbDistSq = BodySurfaceBvh.AabbDistSq(p, rootMin, rootMax);
+                    if (aabbDistSq > cutoffSq)
+                    {
+                        origClearance[v] = Mathf.Sqrt(aabbDistSq);
+                        continue;
+                    }
+                    restBodyBvh.QueryClosest(p, float.MaxValue, out float d, out _, out _, stack);
+                    origClearance[v] = d;
+                }
+            }
+            else
+            {
+                var rangePart = Partitioner.Create(0, vc, Math.Max(512, vc / (Environment.ProcessorCount * 2)));
+                Parallel.ForEach(rangePart, range =>
+                {
+                    var stack = new int[64];
+                    for (int v = range.Item1; v < range.Item2; v++)
+                    {
+                        Vector3 p = restWorldPos[v];
+                        float aabbDistSq = BodySurfaceBvh.AabbDistSq(p, rootMin, rootMax);
+                        if (aabbDistSq > cutoffSq)
+                        {
+                            origClearance[v] = Mathf.Sqrt(aabbDistSq);
+                            continue;
+                        }
+                        restBodyBvh.QueryClosest(p, float.MaxValue, out float d, out _, out _, stack);
+                        origClearance[v] = d;
+                    }
+                });
+            }
+
+            double sum = 0.0;
+            int count = 0;
+            for (int v = 0; v < vc; v++)
+            {
+                if (origClearance[v] > 0f)
+                {
+                    sum += origClearance[v];
+                    count++;
+                }
+            }
+            meanPositive = count > 0 ? (float)(sum / count) : 0f;
+        }
+
+        private static Vector3[] SolveClothLayer(
+            PreparedTarget item,
+            IReadOnlyList<BodySurfaceBvh> collisionBvhs,
+            BodyClothSettings settings,
+            out bool usedFallback,
+            out string warningMessage)
+        {
+            usedFallback = false;
+            warningMessage = null;
+
+            BodyClothGraph graph = item.Graph;
+            Vector3[] postWorldPos = item.PostWorldPos;
+            int vc = item.RestPos.Length;
+            int wc = graph.WeldCount;
+
+            // Aggregate per-vertex d_orig and post-deform positions to welded super-vertices.
+            var weldOrigDist = new float[wc];
+            var weldPostPos = new Vector3[wc];
+            for (int w = 0; w < wc; w++)
+            {
+                int[] members = graph.WeldToVerts[w];
+                float minD = item.OrigClearance[members[0]];
+                for (int m = 1; m < members.Length; m++)
+                {
+                    float d = item.OrigClearance[members[m]];
+                    if (d < minD) minD = d;
+                }
+                weldOrigDist[w] = minD;
+                weldPostPos[w] = postWorldPos[members[0]];
+            }
+
+            var weldNewDist = new float[wc];
+            var weldNormal = new Vector3[wc];
+            var signedGap = new float[wc];
+            int initialViolations = 0;
+
+            float epsMin = settings.epsilonMin;
+            float dCap = settings.dCap;
+            float maxQueryDist = Mathf.Max(0.12f, dCap * 3.0f);
+            float queryMaxDistSq = maxQueryDist * maxQueryDist;
+
+            if (wc < BvhParallelThreshold)
+            {
+                var stack = new int[64];
+                for (int w = 0; w < wc; w++)
+                {
+                    if (EvaluateWeldedClearanceAt(
+                        w, collisionBvhs, weldOrigDist, weldPostPos,
+                        epsMin, dCap, queryMaxDistSq, stack,
+                        weldNewDist, weldNormal, signedGap))
+                    {
+                        initialViolations++;
+                    }
+                }
+            }
+            else
+            {
+                var rangePart = Partitioner.Create(0, wc, Math.Max(512, wc / (Environment.ProcessorCount * 2)));
+                Parallel.ForEach(rangePart, range =>
+                {
+                    var stack = new int[64];
+                    int localViolations = 0;
+                    for (int w = range.Item1; w < range.Item2; w++)
+                    {
+                        if (EvaluateWeldedClearanceAt(
+                            w, collisionBvhs, weldOrigDist, weldPostPos,
+                            epsMin, dCap, queryMaxDistSq, stack,
+                            weldNewDist, weldNormal, signedGap))
+                        {
+                            localViolations++;
+                        }
+                    }
+                    if (localViolations > 0) Interlocked.Add(ref initialViolations, localViolations);
+                });
+            }
+
+            var outWorldDisp = new Vector3[vc];
+            if (initialViolations == 0)
+                return outWorldDisp;
+
+            // Precompute welded edge stiffness row sums for SPD system & Jacobi preconditioner.
+            var rowEdgeSum = new float[wc];
+            for (int w = 0; w < wc; w++)
+            {
+                int start = graph.AdjOffsets[w];
+                int end = graph.AdjOffsets[w + 1];
+                float s = 0f;
+                for (int e = start; e < end; e++) s += graph.AdjEdgeWeights[e];
+                rowEdgeSum[w] = s;
+            }
+
+            float wLap = Mathf.Max(0.01f, settings.laplacianStiffness);
+            float wAnchor = 0.005f * wLap;
+            float wContact = Mathf.Max(0.5f, settings.contactWeight) * 20f;
+
+            var u = new Vector3[wc];
+            var active = new bool[wc];
+            bool pcgFailed = false;
+
+            // Reusable PCG buffers (zero inner-loop allocations)
+            var b = new Vector3[wc];
+            var r = new Vector3[wc];
+            var z = new Vector3[wc];
+            var p = new Vector3[wc];
+            var q = new Vector3[wc];
+            var alphaDiag = new float[wc];
+
+            for (int w = 0; w < wc; w++)
+                alphaDiag[w] = wAnchor + wLap * rowEdgeSum[w];
+
+            for (int outer = 0; outer < MaxActiveSetIters; outer++)
+            {
+                bool activeChanged = false;
+                for (int w = 0; w < wc; w++)
+                {
+                    bool nextActive = false;
+                    if (weldOrigDist[w] > 0f)
+                    {
+                        float gap = signedGap[w];
+                        if (outer == 0)
+                            nextActive = gap > 1e-6f;
+                        else
+                            nextActive = Vector3.Dot(u[w], weldNormal[w]) < gap - 1e-5f;
+                    }
+                    if (nextActive != active[w])
+                    {
+                        active[w] = nextActive;
+                        activeChanged = true;
+                    }
+                    b[w] = nextActive ? weldNormal[w] * (wContact * signedGap[w]) : Vector3.zero;
+                }
+
+                if (outer > 0 && !activeChanged) break;
+
+                if (!SolvePcgSystem(
+                    graph, wLap, wContact, alphaDiag, active, weldNormal, b, u, r, z, p, q))
+                {
+                    pcgFailed = true;
+                    break;
+                }
+            }
+
+            if (pcgFailed || HasInvalidVectors(u))
+            {
+                usedFallback = true;
+                warningMessage = "PCG solver did not converge cleanly; fell back to damped normal-only push.";
+                ComputeSafeNormalFallback(graph, weldOrigDist, signedGap, weldNormal, settings.laplacianStiffness, u);
+            }
+            else
+            {
+                // Enforce exact normal lower bound on penetrating vertices.
+                for (int w = 0; w < wc; w++)
+                {
+                    if (weldOrigDist[w] <= 0f || graph.IsWeldRigid[w]) continue;
+                    float gap = signedGap[w];
+                    if (gap <= 0f) continue;
+                    Vector3 n = weldNormal[w];
+                    float proj = Vector3.Dot(u[w], n);
+                    if (proj < gap) u[w] += n * (gap - proj);
+                }
+
+                // Rigid island Kabsch-Procrustes projection (proper rotation det(R) = +1).
+                ApplyRigidIslandsKabsch(graph, weldPostPos, weldOrigDist, signedGap, weldNormal, u);
+
+                // XPBD distance strain projection guard (> maxEdgeStrain).
+                ApplyXpbdStrainGuard(graph, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.maxEdgeStrain, u);
+
+                // Flipped triangle damped rollback guard.
+                ApplyFlippedTriangleGuard(graph, item.AllTris, weldPostPos, weldOrigDist, signedGap, weldNormal, u);
+
+                if (HasInvalidVectors(u))
+                {
+                    usedFallback = true;
+                    warningMessage = "Post-solve guard detected invalid displacement; fell back to safe normal push.";
+                    ComputeSafeNormalFallback(graph, weldOrigDist, signedGap, weldNormal, settings.laplacianStiffness, u);
+                }
+            }
+
+            for (int v = 0; v < vc; v++)
+            {
+                int w = graph.VertToWeld[v];
+                outWorldDisp[v] = (weldOrigDist[w] > 0f || graph.IsWeldRigid[w]) ? u[w] : Vector3.zero;
+            }
+            return outWorldDisp;
+        }
+
+        private static bool EvaluateWeldedClearanceAt(
+            int w,
+            IReadOnlyList<BodySurfaceBvh> collisionBvhs,
+            float[] weldOrigDist,
+            Vector3[] weldPostPos,
+            float epsMin,
+            float dCap,
+            float queryMaxDistSq,
+            int[] stack,
+            float[] weldNewDist,
+            Vector3[] weldNormal,
+            float[] signedGap)
+        {
+            float dOrig = weldOrigDist[w];
+            if (dOrig <= 0f)
+            {
+                weldNewDist[w] = 1f;
+                weldNormal[w] = Vector3.up;
+                signedGap[w] = 0f;
+                return false;
+            }
+
+            bool hit = BodySurfaceBvh.QueryMultiBvh(
+                collisionBvhs, weldPostPos[w], queryMaxDistSq,
+                out float dNew, out Vector3 nOut, out _, stack);
+            if (!hit)
+            {
+                weldNewDist[w] = 1f;
+                weldNormal[w] = Vector3.up;
+                signedGap[w] = 0f;
+                return false;
+            }
+
+            weldNewDist[w] = dNew;
+            weldNormal[w] = nOut;
+            float dTarget = Mathf.Max(epsMin, Mathf.Min(dOrig, dCap));
+            float gap = dTarget - dNew;
+            // Guard against open-rim false-inside hits and teleported / animated BoneProxy props.
+            float maxFalseInsideDepth = Mathf.Max(0.055f, dCap * 2.2f);
+            float distantRestThresh = Mathf.Max(0.08f, dCap * 3.0f);
+            if (dNew < -maxFalseInsideDepth || gap > Mathf.Max(0.08f, dCap * 3.0f) || (dOrig > distantRestThresh && dNew < -0.025f))
+                gap = 0f;
+
+            signedGap[w] = gap;
+            return gap > 1e-6f;
+        }
+
+        private static bool SolvePcgSystem(
+            BodyClothGraph graph,
+            float wLap,
+            float wContact,
+            float[] alphaDiag,
+            bool[] active,
+            Vector3[] weldNormal,
+            Vector3[] b,
+            Vector3[] u,
+            Vector3[] r,
+            Vector3[] z,
+            Vector3[] p,
+            Vector3[] q)
+        {
+            int wc = graph.WeldCount;
+
+            // Compute initial residual r = b - H * u, preconditioned z = M^-1 * r.
+            double bb = 0.0;
+            double rz = 0.0;
+
+            if (wc < PcgParallelThreshold)
+            {
+                for (int w = 0; w < wc; w++)
+                {
+                    Vector3 hu = ComputeRowMatVec(graph, wLap, wContact, alphaDiag, active, weldNormal, u, w);
+                    Vector3 rw = b[w] - hu;
+                    r[w] = rw;
+                    Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, active[w], weldNormal[w], rw);
+                    z[w] = zw;
+                    p[w] = zw;
+                    bb += Vector3.Dot(b[w], b[w]);
+                    rz += Vector3.Dot(rw, zw);
+                }
+            }
+            else
+            {
+                var rangePart = Partitioner.Create(0, wc, Math.Max(1024, wc / (Environment.ProcessorCount * 2)));
+                object lockObj = new object();
+                Parallel.ForEach(rangePart, range =>
+                {
+                    double localBb = 0.0;
+                    double localRz = 0.0;
+                    for (int w = range.Item1; w < range.Item2; w++)
+                    {
+                        Vector3 hu = ComputeRowMatVec(graph, wLap, wContact, alphaDiag, active, weldNormal, u, w);
+                        Vector3 rw = b[w] - hu;
+                        r[w] = rw;
+                        Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, active[w], weldNormal[w], rw);
+                        z[w] = zw;
+                        p[w] = zw;
+                        localBb += Vector3.Dot(b[w], b[w]);
+                        localRz += Vector3.Dot(rw, zw);
+                    }
+                    lock (lockObj)
+                    {
+                        bb += localBb;
+                        rz += localRz;
+                    }
+                });
+            }
+
+            if (bb <= 1e-18) return true;
+            if (double.IsNaN(rz) || double.IsInfinity(rz) || rz < 0.0) return false;
+            if (rz <= 1e-20) return true;
+
+            double initRz = rz;
+            OrderablePartitioner<Tuple<int, int>> pcgPart = wc >= PcgParallelThreshold
+                ? Partitioner.Create(0, wc, Math.Max(1024, wc / (Environment.ProcessorCount * 2)))
+                : null;
+            object dotLock = pcgPart != null ? new object() : null;
+
+            for (int it = 0; it < MaxPcgIters; it++)
+            {
+                double pq = 0.0;
+                if (pcgPart == null)
+                {
+                    for (int w = 0; w < wc; w++)
+                    {
+                        Vector3 qv = ComputeRowMatVec(graph, wLap, wContact, alphaDiag, active, weldNormal, p, w);
+                        q[w] = qv;
+                        pq += Vector3.Dot(p[w], qv);
+                    }
+                }
+                else
+                {
+                    Parallel.ForEach(pcgPart, range =>
+                    {
+                        double localPq = 0.0;
+                        for (int w = range.Item1; w < range.Item2; w++)
+                        {
+                            Vector3 qv = ComputeRowMatVec(graph, wLap, wContact, alphaDiag, active, weldNormal, p, w);
+                            q[w] = qv;
+                            localPq += Vector3.Dot(p[w], qv);
+                        }
+                        lock (dotLock) pq += localPq;
+                    });
+                }
+
+                if (double.IsNaN(pq) || double.IsInfinity(pq)) return false;
+                if (pq <= 1e-20) break;
+
+                float alpha = (float)(rz / pq);
+                if (float.IsNaN(alpha) || float.IsInfinity(alpha)) return false;
+
+                double rzNext = 0.0;
+                double rr = 0.0;
+
+                if (pcgPart == null)
+                {
+                    for (int w = 0; w < wc; w++)
+                    {
+                        u[w] += alpha * p[w];
+                        Vector3 rw = r[w] - alpha * q[w];
+                        r[w] = rw;
+                        Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, active[w], weldNormal[w], rw);
+                        z[w] = zw;
+                        rr += Vector3.Dot(rw, rw);
+                        rzNext += Vector3.Dot(rw, zw);
+                    }
+                }
+                else
+                {
+                    Parallel.ForEach(pcgPart, range =>
+                    {
+                        double localRr = 0.0;
+                        double localRz = 0.0;
+                        for (int w = range.Item1; w < range.Item2; w++)
+                        {
+                            u[w] += alpha * p[w];
+                            Vector3 rw = r[w] - alpha * q[w];
+                            r[w] = rw;
+                            Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, active[w], weldNormal[w], rw);
+                            z[w] = zw;
+                            localRr += Vector3.Dot(rw, rw);
+                            localRz += Vector3.Dot(rw, zw);
+                        }
+                        lock (dotLock)
+                        {
+                            rr += localRr;
+                            rzNext += localRz;
+                        }
+                    });
+                }
+
+                if (double.IsNaN(rzNext) || double.IsInfinity(rzNext) || rzNext < 0.0) return false;
+                if (rr <= (PcgRelTol * PcgRelTol) * bb || rzNext <= 1e-12 * initRz) break;
+
+                float beta = (float)(rzNext / rz);
+                rz = rzNext;
+
+                if (pcgPart == null)
+                {
+                    for (int w = 0; w < wc; w++)
+                        p[w] = z[w] + beta * p[w];
+                }
+                else
+                {
+                    Parallel.ForEach(pcgPart, range =>
+                    {
+                        for (int w = range.Item1; w < range.Item2; w++)
+                            p[w] = z[w] + beta * p[w];
+                    });
+                }
+            }
+
+            return true;
+        }
+
+        private static Vector3 ComputeRowMatVec(
+            BodyClothGraph graph,
+            float wLap,
+            float wContact,
+            float[] alphaDiag,
+            bool[] active,
+            Vector3[] weldNormal,
+            Vector3[] vec,
+            int w)
+        {
+            Vector3 val = vec[w] * alphaDiag[w];
+            int start = graph.AdjOffsets[w];
+            int end = graph.AdjOffsets[w + 1];
+            for (int e = start; e < end; e++)
+            {
+                val -= vec[graph.AdjNeighbors[e]] * (wLap * graph.AdjEdgeWeights[e]);
+            }
+            if (active[w])
+            {
+                Vector3 n = weldNormal[w];
+                val += n * (wContact * Vector3.Dot(n, vec[w]));
+            }
+            return val;
+        }
+
+        private static Vector3 ApplyShermanMorrisonPrecond(
+            float alpha,
+            float wContact,
+            bool isActive,
+            Vector3 n,
+            Vector3 r)
+        {
+            float invAlpha = 1f / Mathf.Max(1e-8f, alpha);
+            if (!isActive) return r * invAlpha;
+            float factor = wContact / (alpha + wContact);
+            return (r - n * (factor * Vector3.Dot(n, r))) * invAlpha;
+        }
+
+        private static void ApplyRigidIslandsKabsch(
+            BodyClothGraph graph,
+            Vector3[] weldPostPos,
+            float[] weldOrigDist,
+            float[] signedGap,
+            Vector3[] weldNormal,
+            Vector3[] u)
+        {
+            for (int idx = 0; idx < graph.RigidIslands.Count; idx++)
+            {
+                int[] island = graph.RigidIslands[idx];
+                if (island == null || island.Length < 2) continue;
+
+                // Ensure any vertex in the island that collides with the body contributes at least its normal push.
+                Vector3 pBar = Vector3.zero;
+                Vector3 qBar = Vector3.zero;
+                float totalW = 0f;
+
+                for (int k = 0; k < island.Length; k++)
+                {
+                    int w = island[k];
+                    Vector3 p = weldPostPos[w];
+                    Vector3 disp = u[w];
+                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
+                    {
+                        float proj = Vector3.Dot(disp, weldNormal[w]);
+                        if (proj < signedGap[w])
+                            disp += weldNormal[w] * (signedGap[w] - proj);
+                    }
+                    float weight = (weldOrigDist[w] > 0f && signedGap[w] > 0f) ? 2f : 1f;
+                    pBar += p * weight;
+                    qBar += (p + disp) * weight;
+                    totalW += weight;
+                }
+
+                if (totalW <= 1e-6f) continue;
+                pBar /= totalW;
+                qBar /= totalW;
+
+                // Cross-covariance H = sum w_i (q_i - qBar)(p_i - pBar)^T
+                Matrix4x4 H = new Matrix4x4();
+                for (int k = 0; k < island.Length; k++)
+                {
+                    int w = island[k];
+                    Vector3 dp = weldPostPos[w] - pBar;
+                    Vector3 disp = u[w];
+                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
+                    {
+                        float proj = Vector3.Dot(disp, weldNormal[w]);
+                        if (proj < signedGap[w])
+                            disp += weldNormal[w] * (signedGap[w] - proj);
+                    }
+                    Vector3 dq = (weldPostPos[w] + disp) - qBar;
+                    float weight = (weldOrigDist[w] > 0f && signedGap[w] > 0f) ? 2f : 1f;
+
+                    H.m00 += weight * dq.x * dp.x; H.m01 += weight * dq.x * dp.y; H.m02 += weight * dq.x * dp.z;
+                    H.m10 += weight * dq.y * dp.x; H.m11 += weight * dq.y * dp.y; H.m12 += weight * dq.y * dp.z;
+                    H.m20 += weight * dq.z * dp.x; H.m21 += weight * dq.z * dp.y; H.m22 += weight * dq.z * dp.z;
+                }
+
+                // Horn's (1987) Unit Quaternion method guarantees proper rotation det(R) = +1 (no reflections).
+                Quaternion rot = SolveOptimalProperRotationHorn(in H);
+
+                // Apply rigid motion and check if any island vertex still needs pure translation to clear body.
+                Vector3 extraShift = Vector3.zero;
+                float maxNeed = 0f;
+                Vector3 pushDir = Vector3.zero;
+
+                for (int k = 0; k < island.Length; k++)
+                {
+                    int w = island[k];
+                    Vector3 qRigid = rot * (weldPostPos[w] - pBar) + qBar;
+                    Vector3 dispRigid = qRigid - weldPostPos[w];
+                    u[w] = dispRigid;
+
+                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
+                    {
+                        float remain = signedGap[w] - Vector3.Dot(dispRigid, weldNormal[w]);
+                        if (remain > maxNeed)
+                        {
+                            maxNeed = remain;
+                            pushDir = weldNormal[w];
+                        }
+                    }
+                }
+
+                if (maxNeed > 1e-5f && pushDir.sqrMagnitude > 1e-6f)
+                {
+                    extraShift = pushDir * maxNeed;
+                    for (int k = 0; k < island.Length; k++)
+                        u[island[k]] += extraShift;
+                }
+            }
+        }
+
+        // Horn's 4x4 symmetric Davenport K-matrix solved by Jacobi eigendecomposition.
+        // Always produces a unit quaternion corresponding to det(R) = +1.
+        private static Quaternion SolveOptimalProperRotationHorn(in Matrix4x4 H)
+        {
+            double Sxx = H.m00, Sxy = H.m01, Sxz = H.m02;
+            double Syx = H.m10, Syy = H.m11, Syz = H.m12;
+            double Szx = H.m20, Szy = H.m21, Szz = H.m22;
+
+            //Wait: H = sum dq * dp^T, Horn maps trace(R * H) -> symmetric 4x4 N matrix
+            // Note: trace(R * sum dq dp^T) = sum dq^T R dp, so N uses transpose(H) entries:
+            double[,] N = new double[4, 4];
+            N[0, 0] = Sxx + Syy + Szz;
+            N[0, 1] = N[1, 0] = Szy - Syz;
+            N[0, 2] = N[2, 0] = Sxz - Szx;
+            N[0, 3] = N[3, 0] = Syx - Sxy;
+
+            N[1, 1] = Sxx - Syy - Szz;
+            N[1, 2] = N[2, 1] = Sxy + Syx;
+            N[1, 3] = N[3, 1] = Szx + Sxz;
+
+            N[2, 2] = -Sxx + Syy - Szz;
+            N[2, 3] = N[3, 2] = Syz + Szy;
+
+            N[3, 3] = -Sxx - Syy + Szz;
+
+            double[,] V = new double[4, 4];
+            for (int i = 0; i < 4; i++) V[i, i] = 1.0;
+
+            for (int sweep = 0; sweep < 16; sweep++)
+            {
+                double offDiag = 0.0;
+                for (int r = 0; r < 4; r++)
+                    for (int c = r + 1; c < 4; c++)
+                        offDiag += N[r, c] * N[r, c];
+                if (offDiag < 1e-24) break;
+
+                for (int p = 0; p < 3; p++)
+                {
+                    for (int q = p + 1; q < 4; q++)
+                    {
+                        double apq = N[p, q];
+                        if (Math.Abs(apq) < 1e-16) continue;
+                        double tau = (N[q, q] - N[p, p]) / (2.0 * apq);
+                        double t = tau >= 0.0
+                            ? 1.0 / (tau + Math.Sqrt(1.0 + tau * tau))
+                            : -1.0 / (-tau + Math.Sqrt(1.0 + tau * tau));
+                        double c = 1.0 / Math.Sqrt(1.0 + t * t);
+                        double s = t * c;
+
+                        double app = N[p, p];
+                        double aqq = N[q, q];
+                        N[p, p] = app - t * apq;
+                        N[q, q] = aqq + t * apq;
+                        N[p, q] = N[q, p] = 0.0;
+
+                        for (int r = 0; r < 4; r++)
+                        {
+                            if (r == p || r == q) continue;
+                            double arp = N[r, p];
+                            double arq = N[r, q];
+                            N[r, p] = N[p, r] = c * arp - s * arq;
+                            N[r, q] = N[q, r] = s * arp + c * arq;
+                        }
+
+                        for (int r = 0; r < 4; r++)
+                        {
+                            double vrp = V[r, p];
+                            double vrq = V[r, q];
+                            V[r, p] = c * vrp - s * vrq;
+                            V[r, q] = s * vrp + c * vrq;
+                        }
+                    }
+                }
+            }
+
+            int bestCol = 0;
+            double bestVal = N[0, 0];
+            for (int i = 1; i < 4; i++)
+            {
+                if (N[i, i] > bestVal)
+                {
+                    bestVal = N[i, i];
+                    bestCol = i;
+                }
+            }
+
+            float qw = (float)V[0, bestCol];
+            float qx = (float)V[1, bestCol];
+            float qy = (float)V[2, bestCol];
+            float qz = (float)V[3, bestCol];
+            float lenSq = qw * qw + qx * qx + qy * qy + qz * qz;
+            if (lenSq < 1e-12f || float.IsNaN(lenSq)) return Quaternion.identity;
+            float inv = 1f / Mathf.Sqrt(lenSq);
+            return new Quaternion(qx * inv, qy * inv, qz * inv, qw * inv);
+        }
+
+        private static void ApplyXpbdStrainGuard(
+            BodyClothGraph graph,
+            Vector3[] weldPostPos,
+            float[] weldOrigDist,
+            float[] signedGap,
+            Vector3[] weldNormal,
+            float maxEdgeStrain,
+            Vector3[] u)
+        {
+            int wc = graph.WeldCount;
+            float maxStrain = Mathf.Max(1.05f, maxEdgeStrain);
+
+            // Check if any edge exceeds strain limit before running XPBD iterations.
+            bool hasExcessiveStrain = false;
+            for (int a = 0; a < wc && !hasExcessiveStrain; a++)
+            {
+                int start = graph.AdjOffsets[a];
+                int end = graph.AdjOffsets[a + 1];
+                Vector3 pa = weldPostPos[a];
+                Vector3 xa = pa + u[a];
+                for (int e = start; e < end; e++)
+                {
+                    int b = graph.AdjNeighbors[e];
+                    if (b <= a) continue;
+                    float restLen = Vector3.Distance(pa, weldPostPos[b]);
+                    if (restLen < 1e-5f) continue;
+                    float curLen = Vector3.Distance(xa, weldPostPos[b] + u[b]);
+                    if (curLen > restLen * maxStrain)
+                    {
+                        hasExcessiveStrain = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasExcessiveStrain) return;
+
+            for (int it = 0; it < XpbdStrainIters; it++)
+            {
+                for (int a = 0; a < wc; a++)
+                {
+                    float invMa = (weldOrigDist[a] <= 0f || graph.IsWeldRigid[a]) ? 0f : 1f;
+                    int start = graph.AdjOffsets[a];
+                    int end = graph.AdjOffsets[a + 1];
+                    for (int e = start; e < end; e++)
+                    {
+                        int b = graph.AdjNeighbors[e];
+                        if (b <= a) continue;
+                        float invMb = (weldOrigDist[b] <= 0f || graph.IsWeldRigid[b]) ? 0f : 1f;
+                        float wSum = invMa + invMb;
+                        if (wSum <= 0f) continue;
+
+                        float restLen = Vector3.Distance(weldPostPos[a], weldPostPos[b]);
+                        if (restLen < 1e-5f) continue;
+                        float maxAllowed = restLen * maxStrain;
+
+                        Vector3 xa = weldPostPos[a] + u[a];
+                        Vector3 xb = weldPostPos[b] + u[b];
+                        Vector3 diff = xb - xa;
+                        float curLen = diff.magnitude;
+                        if (curLen <= maxAllowed || curLen < 1e-7f) continue;
+
+                        Vector3 corr = diff * ((curLen - maxAllowed) / (curLen * wSum));
+                        if (invMa > 0f) u[a] += corr * invMa;
+                        if (invMb > 0f) u[b] -= corr * invMb;
+                    }
+                }
+
+                // Re-enforce contact lower bound so XPBD never pushes back into body.
+                for (int w = 0; w < wc; w++)
+                {
+                    if (weldOrigDist[w] <= 0f || graph.IsWeldRigid[w] || signedGap[w] <= 0f) continue;
+                    float proj = Vector3.Dot(u[w], weldNormal[w]);
+                    if (proj < signedGap[w])
+                        u[w] += weldNormal[w] * (signedGap[w] - proj);
+                }
+            }
+        }
+
+        private static void ApplyFlippedTriangleGuard(
+            BodyClothGraph graph,
+            int[] allTris,
+            Vector3[] weldPostPos,
+            float[] weldOrigDist,
+            float[] signedGap,
+            Vector3[] weldNormal,
+            Vector3[] u)
+        {
+            int wc = graph.WeldCount;
+            var dampMark = new bool[wc];
+
+            for (int pass = 0; pass < FlipRollbackPasses; pass++)
+            {
+                Array.Clear(dampMark, 0, wc);
+                bool anyFlipped = false;
+
+                for (int t = 0; t + 2 < allTris.Length; t += 3)
+                {
+                    int wa = graph.VertToWeld[allTris[t]];
+                    int wb = graph.VertToWeld[allTris[t + 1]];
+                    int wcIdx = graph.VertToWeld[allTris[t + 2]];
+                    if (wa == wb || wb == wcIdx || wcIdx == wa) continue;
+
+                    Vector3 pa = weldPostPos[wa], pb = weldPostPos[wb], pc = weldPostPos[wcIdx];
+                    Vector3 nBefore = Vector3.Cross(pb - pa, pc - pa);
+                    float sqBefore = nBefore.sqrMagnitude;
+                    if (sqBefore <= 1e-16f) continue;
+
+                    Vector3 qa = pa + u[wa], qb = pb + u[wb], qc = pc + u[wcIdx];
+                    Vector3 nAfter = Vector3.Cross(qb - qa, qc - qa);
+                    float sqAfter = nAfter.sqrMagnitude;
+                    if (sqAfter <= 1e-16f || Vector3.Dot(nBefore, nAfter) < 0f)
+                    {
+                        anyFlipped = true;
+                        dampMark[wa] = true;
+                        dampMark[wb] = true;
+                        dampMark[wcIdx] = true;
+                    }
+                }
+
+                if (!anyFlipped) break;
+
+                for (int w = 0; w < wc; w++)
+                {
+                    if (!dampMark[w] || graph.IsWeldRigid[w]) continue;
+                    u[w] *= 0.5f;
+                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
+                    {
+                        float proj = Vector3.Dot(u[w], weldNormal[w]);
+                        if (proj < signedGap[w] * 0.5f)
+                            u[w] += weldNormal[w] * (signedGap[w] * 0.5f - proj);
+                    }
+                }
+            }
+        }
+
+        private static bool HasInvalidVectors(Vector3[] arr)
+        {
+            for (int i = 0; i < arr.Length; i++)
+            {
+                Vector3 v = arr[i];
+                if (float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z)
+                    || float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z)
+                    || v.sqrMagnitude > 0.1225f)
+                    return true;
+            }
+            return false;
+        }
+
+        private static void ComputeSafeNormalFallback(
+            BodyClothGraph graph,
+            float[] weldOrigDist,
+            float[] signedGap,
+            Vector3[] weldNormal,
+            float lapStiff,
+            Vector3[] u)
+        {
+            int wc = graph.WeldCount;
+            for (int w = 0; w < wc; w++)
+            {
+                u[w] = (weldOrigDist[w] > 0f && signedGap[w] > 0f)
+                    ? weldNormal[w] * Mathf.Min(signedGap[w], 0.10f)
+                    : Vector3.zero;
+            }
+
+            var next = new Vector3[wc];
+            float alpha = Mathf.Clamp(lapStiff * 0.5f, 0.1f, 0.6f);
+            for (int it = 0; it < 3; it++)
+            {
+                for (int w = 0; w < wc; w++)
+                {
+                    if (weldOrigDist[w] <= 0f) { next[w] = Vector3.zero; continue; }
+                    int start = graph.AdjOffsets[w];
+                    int end = graph.AdjOffsets[w + 1];
+                    Vector3 sum = Vector3.zero;
+                    float wSum = 0f;
+                    for (int e = start; e < end; e++)
+                    {
+                        int nb = graph.AdjNeighbors[e];
+                        if (weldOrigDist[nb] <= 0f) continue;
+                        float ew = graph.AdjSmoothWeights[e];
+                        sum += u[nb] * ew;
+                        wSum += ew;
+                    }
+                    Vector3 val = wSum > 1e-8f ? Vector3.Lerp(u[w], sum / wSum, alpha) : u[w];
+                    if (signedGap[w] > 0f)
+                    {
+                        float proj = Vector3.Dot(val, weldNormal[w]);
+                        if (proj < signedGap[w]) val += weldNormal[w] * (signedGap[w] - proj);
+                    }
+                    next[w] = val;
+                }
+                Array.Copy(next, u, wc);
+            }
+        }
+
+        private static void ApplyDisplacementToTargetMesh(
+            BuildContext ctx,
+            Renderer renderer,
+            Mesh sourceMesh,
+            int[] allTris,
+            Vector3[] objDisp,
+            bool exportAsBlendShape,
+            string blendShapeName,
+            int presetIndex,
+            int movedCount,
+            bool usedFallback,
+            Dictionary<Renderer, Mesh> clonedMeshCache,
+            Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)> boundsCache,
+            List<ClothFitBlendShapeResult> results)
+        {
+            if (exportAsBlendShape && !(renderer is SkinnedMeshRenderer))
+                return;
+
+            Mesh targetMesh = null;
+            if (clonedMeshCache != null && clonedMeshCache.TryGetValue(renderer, out Mesh existingClone))
+            {
+                targetMesh = existingClone;
+            }
+            else
+            {
+                targetMesh = Object.Instantiate(sourceMesh);
+                targetMesh.name = sourceMesh.name + "_MCR_BodyStudioFit";
+                ctx.AssetSaver.SaveAsset(targetMesh);
+                BodyStudioClothingDetector.SetSharedMesh(renderer, targetMesh);
+                if (clonedMeshCache != null) clonedMeshCache[renderer] = targetMesh;
+            }
+
+            int vc = targetMesh.vertexCount;
+            Vector3[] baseVerts = targetMesh.vertices;
+            Vector3[] baseNormals = targetMesh.normals;
+            bool hasNormals = baseNormals != null && baseNormals.Length == vc;
+
+            Vector3[] newNormals = hasNormals
+                ? ComputeIncrementalNormals(baseVerts, baseNormals, allTris, objDisp)
+                : null;
+
+            if (!exportAsBlendShape)
+            {
+                for (int v = 0; v < vc; v++) baseVerts[v] += objDisp[v];
+                targetMesh.vertices = baseVerts;
+                if (newNormals != null) targetMesh.normals = newNormals;
+                targetMesh.RecalculateBounds();
+                ExpandSmrLocalBounds(renderer as SkinnedMeshRenderer, targetMesh, objDisp, boundsCache);
+                return;
+            }
+
+            string finalShapeName = blendShapeName;
+            if (targetMesh.GetBlendShapeIndex(finalShapeName) >= 0)
+                finalShapeName = blendShapeName + "_" + targetMesh.blendShapeCount;
+
+            var deltaNormals = new Vector3[vc];
+            if (newNormals != null)
+            {
+                for (int v = 0; v < vc; v++)
+                    deltaNormals[v] = newNormals[v] - baseNormals[v];
+            }
+            var zeroTangents = new Vector3[vc];
+            targetMesh.AddBlendShapeFrame(finalShapeName, 100f, objDisp, deltaNormals, zeroTangents);
+            ExpandSmrLocalBounds(renderer as SkinnedMeshRenderer, targetMesh, objDisp, boundsCache);
+
+            if (renderer is SkinnedMeshRenderer smr)
+            {
+                results.Add(new ClothFitBlendShapeResult
+                {
+                    TargetRenderer = smr,
+                    BlendShapeName = finalShapeName,
+                    PresetIndex = presetIndex,
+                    ModifiedVertexCount = movedCount,
+                    UsedFallback = usedFallback,
+                });
+            }
+        }
+
+        private static Vector3[] ComputeIncrementalNormals(
+            Vector3[] baseVerts,
+            Vector3[] baseNormals,
+            int[] allTris,
+            Vector3[] objDisp)
+        {
+            int vc = baseVerts.Length;
+            var outNormals = new Vector3[vc];
+            Array.Copy(baseNormals, outNormals, vc);
+
+            var rotAcc = new Vector3[vc];
+            var wAcc = new float[vc];
+
+            for (int t = 0; t + 2 < allTris.Length; t += 3)
+            {
+                int a = allTris[t], b = allTris[t + 1], c = allTris[t + 2];
+                if ((uint)a >= (uint)vc || (uint)b >= (uint)vc || (uint)c >= (uint)vc) continue;
+                if (objDisp[a].sqrMagnitude <= 1e-14f && objDisp[b].sqrMagnitude <= 1e-14f && objDisp[c].sqrMagnitude <= 1e-14f)
+                    continue;
+
+                Vector3 pa = baseVerts[a], pb = baseVerts[b], pc = baseVerts[c];
+                Vector3 n0 = Vector3.Cross(pb - pa, pc - pa);
+                float area2 = n0.magnitude;
+                if (area2 <= 1e-12f) continue;
+
+                Vector3 qa = pa + objDisp[a], qb = pb + objDisp[b], qc = pc + objDisp[c];
+                Vector3 n1 = Vector3.Cross(qb - qa, qc - qa);
+                float area2After = n1.magnitude;
+                if (area2After <= 1e-12f) continue;
+
+                Vector3 u0 = n0 / area2;
+                Vector3 u1 = n1 / area2After;
+                Vector3 axis = Vector3.Cross(u0, u1);
+                float sinA = axis.magnitude;
+                if (sinA <= 1e-6f) continue;
+                float cosA = Mathf.Clamp(Vector3.Dot(u0, u1), -1f, 1f);
+                float ang = Mathf.Atan2(sinA, cosA);
+                Vector3 rotVec = (axis / sinA) * (ang * area2);
+
+                rotAcc[a] += rotVec; wAcc[a] += area2;
+                rotAcc[b] += rotVec; wAcc[b] += area2;
+                rotAcc[c] += rotVec; wAcc[c] += area2;
+            }
+
+            for (int v = 0; v < vc; v++)
+            {
+                if (wAcc[v] <= 1e-12f || objDisp[v].sqrMagnitude <= 1e-14f) continue;
+                Vector3 avgRot = rotAcc[v] / wAcc[v];
+                float ang = avgRot.magnitude;
+                if (ang <= 1e-6f) continue;
+                Quaternion q = Quaternion.AngleAxis(ang * Mathf.Rad2Deg, avgRot / ang);
+                outNormals[v] = (q * baseNormals[v]).normalized;
+            }
+
+            return outNormals;
+        }
+
+        private static void ExpandSmrLocalBounds(
+            SkinnedMeshRenderer smr,
+            Mesh mesh,
+            Vector3[] objDisp,
+            Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)> boundsCache)
+        {
+            if (smr == null) return;
+            // Compute max displacement magnitude and expand non-cumulatively from original localBounds.
+            float maxDisp = 0f;
+            for (int i = 0; i < objDisp.Length; i++)
+            {
+                float d = objDisp[i].magnitude;
+                if (d > maxDisp) maxDisp = d;
+            }
+            if (maxDisp <= 1e-5f) return;
+
+            Bounds baseBounds;
+            float prevMax = 0f;
+            if (boundsCache != null && boundsCache.TryGetValue(smr, out var cached))
+            {
+                baseBounds = cached.origBounds;
+                prevMax = cached.maxDisp;
+            }
+            else
+            {
+                baseBounds = smr.localBounds;
+                if (baseBounds.size.sqrMagnitude <= 1e-8f && mesh != null)
+                    baseBounds = mesh.bounds;
+            }
+
+            float effectiveMax = Mathf.Max(prevMax, maxDisp);
+            if (boundsCache != null) boundsCache[smr] = (baseBounds, effectiveMax);
+
+            Bounds expanded = baseBounds;
+            expanded.Expand(effectiveMax * 2f);
+            smr.localBounds = expanded;
+        }
+
+        private static Vector3 InvertAffineVector(in Matrix4x4 m, Vector3 v)
+        {
+            Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
+            Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
+            Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
+
+            Vector3 r0 = Vector3.Cross(c1, c2);
+            Vector3 r1 = Vector3.Cross(c2, c0);
+            Vector3 r2 = Vector3.Cross(c0, c1);
+            float det = Vector3.Dot(c0, r0);
+            if (Mathf.Abs(det) < 1e-10f) return v;
+
+            float invDet = 1f / det;
+            return new Vector3(Vector3.Dot(r0, v), Vector3.Dot(r1, v), Vector3.Dot(r2, v)) * invDet;
+        }
+    }
+}

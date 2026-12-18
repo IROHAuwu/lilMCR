@@ -672,6 +672,7 @@ namespace liltoon_MCR
             {
                 FindAdjuster(avatar),
                 MacaronContainer.FindWorldShadow(avatar),
+                MacaronContainer.FindBodyStudio(avatar),
             };
             foreach(Transform child in candidates)
             {
