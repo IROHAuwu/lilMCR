@@ -65,6 +65,30 @@ namespace lilMCR.BodyStudio
         private GUIStyle resetButtonStyle;
         private GUIStyle dirtyBadgeStyle;
 
+        private static Type s_cachedVrcDescType;
+        private static System.Reflection.FieldInfo s_cachedViewPosField;
+
+        private Component cachedVrcDesc;
+        private int cachedVrcDescAvatarId;
+        private bool cachedHasExistingFloorAdj;
+        private int cachedFloorAdjAvatarId;
+        private int cachedFloorAdjTopoRev = -1;
+
+        private bool placementCacheValid;
+        private bool placementCacheResult;
+        private Vector3 placementCacheViewLocal;
+        private float placementCacheFootWorldY;
+        private int placementCacheAvatarId;
+        private int placementCacheTopoRev = -1;
+        private int placementCachePreviewRev = -1;
+        private Matrix4x4 placementCacheRootMatrix;
+        private int placementCacheVrcDescId;
+        private bool placementCacheHasBaseViewPos;
+        private Vector3 placementCacheBaseViewPos;
+        private bool placementCacheHasMAFloor;
+        private bool placementCacheHasExistingFloorAdj;
+        private string placementCacheDraftHash;
+
         [MenuItem(MacaronCore.MenuRoot + "Body Studio 体型調整", false, 53)]
         public static void Open()
         {
@@ -194,6 +218,7 @@ namespace lilMCR.BodyStudio
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             workingDraft.Clamp();
             cachesDirty = true;
+            InvalidatePlacementCache();
             BodyStudioBoneResolver.InvalidateCache(avatar);
             previewView?.InvalidateRender();
             PushDraftToPreviewState();
@@ -263,6 +288,7 @@ namespace lilMCR.BodyStudio
 
             cachedBoneMap = null;
             cachesDirty = true;
+            InvalidatePlacementCache();
             lastAvatarTransformCount = -1;
             BodyStudioBoneResolver.InvalidateCache(avatar);
             previewView?.Preview2D?.ClearAvatarCache();
@@ -298,6 +324,7 @@ namespace lilMCR.BodyStudio
             lastAvatarRendererCount = rendCount;
             lastStudioInstanceId = stId;
             cachesDirty = true;
+            InvalidatePlacementCache();
             BodyStudioBoneResolver.InvalidateCache(avatar);
             previewView?.Preview2D?.ClearAvatarCache();
             previewView?.MarkDraftDirty();
@@ -360,6 +387,7 @@ namespace lilMCR.BodyStudio
             avatar = resolved;
             statusBanner = null;
             cachesDirty = true;
+            InvalidatePlacementCache();
             draftInitialized = false;
             BodyStudioBoneResolver.InvalidateCache(avatar);
             previewView?.InvalidateRender();
@@ -379,6 +407,7 @@ namespace lilMCR.BodyStudio
             baselineDraft = BodyStudioDraft.FromComponent(cachedStudio);
             workingDraft = baselineDraft.Clone();
             draftInitialized = IsSceneObject(avatar);
+            InvalidatePlacementCache();
 
             if (IsSceneObject(avatar))
             {
@@ -395,6 +424,7 @@ namespace lilMCR.BodyStudio
         private void RevertDraftToBaseline()
         {
             workingDraft = (baselineDraft ?? BodyStudioDraft.Default()).Clone();
+            InvalidatePlacementCache();
             previewView?.MarkDraftDirty();
             if (IsSceneObject(avatar))
             {
@@ -461,11 +491,18 @@ namespace lilMCR.BodyStudio
                 lastStudioInstanceId = 0;
                 cachedDoctorWarnings.Clear();
                 cachedClothing = null;
+                cachedVrcDesc = null;
+                cachedVrcDescAvatarId = 0;
+                cachedHasExistingFloorAdj = false;
+                cachedFloorAdjAvatarId = 0;
+                cachedFloorAdjTopoRev = -1;
+                InvalidatePlacementCache();
                 UpdatePreviewBinding();
                 return;
             }
 
             cachedStudio = FindStudioOnAvatar(avatar);
+            RefreshPlacementComponents(avatar, BodyStudioPreviewState.TopologyRevision);
             lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
             lastStudioInstanceId = cachedStudio != null ? cachedStudio.GetInstanceID() : 0;
             if (!draftInitialized)
@@ -1939,11 +1976,131 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void InvalidatePlacementCache()
+        {
+            placementCacheValid = false;
+            placementCacheDraftHash = null;
+        }
+
+        private void RefreshPlacementComponents(GameObject targetAvatar, int topoRev)
+        {
+            if (targetAvatar == null)
+            {
+                cachedVrcDesc = null;
+                cachedVrcDescAvatarId = 0;
+                cachedHasExistingFloorAdj = false;
+                cachedFloorAdjAvatarId = 0;
+                cachedFloorAdjTopoRev = -1;
+                return;
+            }
+
+            int avatarId = targetAvatar.GetInstanceID();
+            if (cachedVrcDescAvatarId != avatarId || cachedVrcDesc == null || cachedVrcDesc.gameObject != targetAvatar)
+            {
+                cachedVrcDescAvatarId = avatarId;
+                cachedVrcDesc = FindVrcAvatarDescriptor(targetAvatar);
+            }
+
+            Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
+            cachedFloorAdjAvatarId = avatarId;
+            cachedFloorAdjTopoRev = topoRev;
+            cachedHasExistingFloorAdj = tFloorAdj != null && targetAvatar.GetComponentInChildren(tFloorAdj, true) != null;
+        }
+
+        private static Component FindVrcAvatarDescriptor(GameObject avatarRoot)
+        {
+            if (s_cachedVrcDescType != null)
+                return avatarRoot.GetComponent(s_cachedVrcDescType);
+
+            foreach (Component c in avatarRoot.GetComponents<Component>())
+            {
+                if (c != null && c.GetType().Name == "VRCAvatarDescriptor")
+                {
+                    s_cachedVrcDescType = c.GetType();
+                    s_cachedViewPosField = s_cachedVrcDescType.GetField(
+                        "ViewPosition",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                    return c;
+                }
+            }
+            return null;
+        }
+
+        private static bool TryReadBaseViewPosition(Component vrcDesc, out Vector3 viewPos)
+        {
+            if (vrcDesc != null)
+            {
+                if (s_cachedViewPosField != null
+                    && s_cachedViewPosField.FieldType == typeof(Vector3)
+                    && s_cachedVrcDescType != null
+                    && s_cachedVrcDescType.IsInstanceOfType(vrcDesc))
+                {
+                    viewPos = (Vector3)s_cachedViewPosField.GetValue(vrcDesc);
+                    return true;
+                }
+
+                using (var so = new SerializedObject(vrcDesc))
+                {
+                    SerializedProperty vp = so.FindProperty("ViewPosition");
+                    if (vp != null)
+                    {
+                        viewPos = vp.vector3Value;
+                        return true;
+                    }
+                }
+            }
+            viewPos = Vector3.zero;
+            return false;
+        }
+
         private bool TryComputePreviewPlacement(out Vector3 viewLocal, out float footWorldY)
         {
             viewLocal = Vector3.zero;
             footWorldY = avatar != null ? avatar.transform.position.y : 0f;
             if (!IsSceneObject(avatar) || workingDraft == null) return false;
+
+            Transform rootTf = avatar.transform;
+            int avatarId = avatar.GetInstanceID();
+            int topoRev = BodyStudioPreviewState.TopologyRevision;
+            int previewRev = BodyStudioPreviewState.Revision;
+            Matrix4x4 rootMatrix = rootTf.localToWorldMatrix;
+
+            if (cachedVrcDescAvatarId != avatarId || cachedFloorAdjAvatarId != avatarId || cachedFloorAdjTopoRev != topoRev)
+            {
+                RefreshPlacementComponents(avatar, topoRev);
+            }
+
+            Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
+            bool hasMAFloor = tFloorAdj != null;
+            bool hasExistingFloorAdj = cachedHasExistingFloorAdj;
+            int vrcDescId = cachedVrcDesc != null ? cachedVrcDesc.GetInstanceID() : 0;
+            bool hasBaseViewPos = TryReadBaseViewPosition(cachedVrcDesc, out Vector3 rawBaseViewPos);
+
+            bool geomMatch = placementCacheValid
+                && placementCacheAvatarId == avatarId
+                && placementCacheRootMatrix == rootMatrix
+                && placementCacheVrcDescId == vrcDescId
+                && placementCacheHasBaseViewPos == hasBaseViewPos
+                && (!hasBaseViewPos || placementCacheBaseViewPos == rawBaseViewPos)
+                && placementCacheHasMAFloor == hasMAFloor
+                && placementCacheHasExistingFloorAdj == hasExistingFloorAdj;
+
+            if (geomMatch && placementCacheTopoRev == topoRev && placementCachePreviewRev == previewRev)
+            {
+                viewLocal = placementCacheViewLocal;
+                footWorldY = placementCacheFootWorldY;
+                return placementCacheResult;
+            }
+
+            string draftHash = workingDraft.ComputePreviewHash();
+            if (geomMatch && placementCacheTopoRev == topoRev
+                && string.Equals(draftHash, placementCacheDraftHash, StringComparison.Ordinal))
+            {
+                placementCachePreviewRev = previewRev;
+                viewLocal = placementCacheViewLocal;
+                footWorldY = placementCacheFootWorldY;
+                return placementCacheResult;
+            }
 
             BodyBoneMap map = cachedBoneMap ?? BodyStudioBoneResolver.Resolve(avatar);
             BodyProtectionSettings p = workingDraft.protection ?? BodyProtectionSettings.Default();
@@ -1953,32 +2110,59 @@ namespace lilMCR.BodyStudio
                 avatar, map, in main, in fine, in p,
                 out Dictionary<Transform, Matrix4x4> preWorld,
                 out Dictionary<Transform, Matrix4x4> postWorld,
-                out _,
-                out _);
+                out float yBefore,
+                out float yAfter);
 
             footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld);
 
-            Component vrcDesc = avatar.GetComponent("VRCAvatarDescriptor");
-            if (vrcDesc != null)
+            if (hasBaseViewPos)
             {
-                using (var so = new SerializedObject(vrcDesc))
+                Vector3 baseLocal = rawBaseViewPos;
+                if (p.syncViewPosition && map.Head != null
+                    && preWorld.TryGetValue(map.Head, out Matrix4x4 hPre)
+                    && postWorld.TryGetValue(map.Head, out Matrix4x4 hPost))
                 {
-                    SerializedProperty vp = so.FindProperty("ViewPosition");
-                    if (vp != null)
+                    Vector3 inHead = hPre.inverse.MultiplyPoint3x4(rootTf.TransformPoint(baseLocal));
+                    baseLocal = rootTf.InverseTransformPoint(hPost.MultiplyPoint3x4(inHead));
+                }
+                else if (hasMAFloor)
+                {
+                    // Match MA FloorAdjusterPass shifting ViewPosition.y during late-transform-stages
+                    // even when syncViewPosition is disabled.
+                    float effectiveDeltaY = (p.floorProtection ? (yAfter - yBefore) : 0f) + p.floorOffsetY;
+                    if (Mathf.Abs(effectiveDeltaY) > 1e-4f)
                     {
-                        Vector3 baseLocal = vp.vector3Value;
-                        if (p.syncViewPosition && map.Head != null
-                            && preWorld.TryGetValue(map.Head, out Matrix4x4 hPre)
-                            && postWorld.TryGetValue(map.Head, out Matrix4x4 hPost))
+                        float eyeAdjY;
+                        if (hasExistingFloorAdj)
                         {
-                            Vector3 inHead = hPre.inverse.MultiplyPoint3x4(avatar.transform.TransformPoint(baseLocal));
-                            baseLocal = avatar.transform.InverseTransformPoint(hPost.MultiplyPoint3x4(inHead));
+                            eyeAdjY = rootTf.worldToLocalMatrix.MultiplyVector(new Vector3(0f, effectiveDeltaY, 0f)).y;
                         }
-                        viewLocal = baseLocal + p.viewPositionOffset;
-                        return true;
+                        else
+                        {
+                            float targetFloorY = (p.floorProtection ? yAfter : rootTf.position.y) + p.floorOffsetY;
+                            eyeAdjY = rootTf.worldToLocalMatrix.MultiplyPoint(
+                                new Vector3(rootTf.position.x, targetFloorY, rootTf.position.z)).y;
+                        }
+                        baseLocal.y -= eyeAdjY;
                     }
                 }
+                viewLocal = baseLocal + p.viewPositionOffset;
             }
+
+            placementCacheValid = true;
+            placementCacheResult = true;
+            placementCacheViewLocal = viewLocal;
+            placementCacheFootWorldY = footWorldY;
+            placementCacheAvatarId = avatarId;
+            placementCacheTopoRev = topoRev;
+            placementCachePreviewRev = previewRev;
+            placementCacheRootMatrix = rootMatrix;
+            placementCacheVrcDescId = vrcDescId;
+            placementCacheHasBaseViewPos = hasBaseViewPos;
+            placementCacheBaseViewPos = rawBaseViewPos;
+            placementCacheHasMAFloor = hasMAFloor;
+            placementCacheHasExistingFloorAdj = hasExistingFloorAdj;
+            placementCacheDraftHash = draftHash;
             return true;
         }
 
@@ -2223,6 +2407,7 @@ namespace lilMCR.BodyStudio
             edit(workingDraft);
             workingDraft.Clamp();
             workingDraft.protection.Clamp();
+            InvalidatePlacementCache();
 
             previewView?.MarkDraftDirty();
             PushDraftToPreviewState();

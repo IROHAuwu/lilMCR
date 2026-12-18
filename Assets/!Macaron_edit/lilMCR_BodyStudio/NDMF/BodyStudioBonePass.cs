@@ -1044,26 +1044,105 @@ namespace lilMCR.BodyStudio
             System.Reflection.FieldInfo parentNameField = typeof(SkeletonBone).GetField(
                 "parentName",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-            if (parentNameField == null) return;
 
             var byName = new Dictionary<string, int>(StringComparer.Ordinal);
             var mappedLive = new Transform[desc.skeleton.Length];
-            for (int i = 0; i < desc.skeleton.Length; i++)
+            var usedLive = new HashSet<Transform>();
+            bool anyUnmapped = false;
+            mappedLive[0] = avatarRoot.transform;
+            usedLive.Add(avatarRoot.transform);
+            byName[desc.skeleton[0].name] = 0;
+
+            for (int i = 1; i < desc.skeleton.Length; i++)
             {
                 SkeletonBone sb = desc.skeleton[i];
-                if (i == 0)
-                {
-                    mappedLive[i] = avatarRoot.transform;
-                }
-                else
+                if (parentNameField != null)
                 {
                     string parentName = parentNameField.GetValue(sb) as string;
                     if (!string.IsNullOrEmpty(parentName) && byName.TryGetValue(parentName, out int parentIdx) && mappedLive[parentIdx] != null)
                     {
-                        mappedLive[i] = mappedLive[parentIdx].Find(sb.name);
+                        Transform found = mappedLive[parentIdx].Find(sb.name);
+                        if (found != null && usedLive.Add(found))
+                            mappedLive[i] = found;
                     }
                 }
+                if (mappedLive[i] == null) anyUnmapped = true;
                 byName[sb.name] = i;
+            }
+
+            // Fallback for VRM/VRoid or previously rebuilt Humanoid Avatars where SkeletonBone.parentName may be empty.
+            if (anyUnmapped)
+            {
+                var humanByBoneName = new Dictionary<string, Transform>(StringComparer.Ordinal);
+                string[] traitNames = HumanTrait.BoneName;
+                var humanEnumByName = new Dictionary<string, HumanBodyBones>(traitNames.Length, StringComparer.Ordinal);
+                for (int h = 0; h < traitNames.Length && h < (int)HumanBodyBones.LastBone; h++)
+                {
+                    humanEnumByName[traitNames[h]] = (HumanBodyBones)h;
+                }
+                for (int h = 0; h < desc.human.Length; h++)
+                {
+                    HumanBone hb = desc.human[h];
+                    if (string.IsNullOrEmpty(hb.boneName) || string.IsNullOrEmpty(hb.humanName)) continue;
+                    if (!humanEnumByName.TryGetValue(hb.humanName, out HumanBodyBones boneEnum)) continue;
+                    Transform bt = anim.GetBoneTransform(boneEnum);
+                    if (bt != null && bt != avatarRoot.transform)
+                        humanByBoneName[hb.boneName] = bt;
+                }
+
+                // BFS unique-name map under avatarRoot as final fallback (skip ambiguous duplicate names).
+                var bfsByName = new Dictionary<string, Transform>(StringComparer.Ordinal);
+                var ambiguousNames = new HashSet<string>(StringComparer.Ordinal);
+                var queue = new Queue<Transform>();
+                queue.Enqueue(avatarRoot.transform);
+                while (queue.Count > 0)
+                {
+                    Transform cur = queue.Dequeue();
+                    for (int c = 0; c < cur.childCount; c++)
+                    {
+                        Transform child = cur.GetChild(c);
+                        if (child == null) continue;
+                        queue.Enqueue(child);
+                        if (ambiguousNames.Contains(child.name)) continue;
+                        if (bfsByName.ContainsKey(child.name))
+                        {
+                            bfsByName.Remove(child.name);
+                            ambiguousNames.Add(child.name);
+                        }
+                        else
+                        {
+                            bfsByName[child.name] = child;
+                        }
+                    }
+                }
+
+                // Pass A: map remaining entries via HumanDescription.human + Animator.GetBoneTransform first.
+                for (int i = 1; i < desc.skeleton.Length; i++)
+                {
+                    if (mappedLive[i] != null) continue;
+                    string boneName = desc.skeleton[i].name;
+                    if (!string.IsNullOrEmpty(boneName)
+                        && humanByBoneName.TryGetValue(boneName, out Transform ht)
+                        && ht != null
+                        && usedLive.Add(ht))
+                    {
+                        mappedLive[i] = ht;
+                    }
+                }
+
+                // Pass B: map remaining entries via unique BFS name match under avatarRoot.
+                for (int i = 1; i < desc.skeleton.Length; i++)
+                {
+                    if (mappedLive[i] != null) continue;
+                    string boneName = desc.skeleton[i].name;
+                    if (!string.IsNullOrEmpty(boneName)
+                        && bfsByName.TryGetValue(boneName, out Transform bt)
+                        && bt != null
+                        && usedLive.Add(bt))
+                    {
+                        mappedLive[i] = bt;
+                    }
+                }
             }
 
             // Skip rebuild if no skeleton bone changed meaningfully relative to the existing avatar description.
@@ -1103,10 +1182,28 @@ namespace lilMCR.BodyStudio
                 proxyRoot.transform.localScale = Vector3.one;
                 proxyByLive[avatarRoot.transform] = proxyRoot.transform;
 
+                // Order mapped bones by hierarchy depth from avatarRoot so parents are always built before children
+                // even when desc.skeleton is not strictly topologically sorted.
+                var orderedIndices = new List<(int idx, int depth)>(skeletonCopy.Length);
                 for (int i = 1; i < skeletonCopy.Length; i++)
                 {
                     Transform live = mappedLive[i];
                     if (live == null || live.parent == null) continue;
+                    int depth = 0;
+                    Transform cur = live;
+                    while (cur != null && cur != avatarRoot.transform)
+                    {
+                        depth++;
+                        cur = cur.parent;
+                    }
+                    if (cur == avatarRoot.transform)
+                        orderedIndices.Add((i, depth));
+                }
+                orderedIndices.Sort((a, b) => a.depth != b.depth ? a.depth.CompareTo(b.depth) : a.idx.CompareTo(b.idx));
+
+                for (int k = 0; k < orderedIndices.Count; k++)
+                {
+                    Transform live = mappedLive[orderedIndices[k].idx];
                     if (!proxyByLive.TryGetValue(live.parent, out Transform proxyParent)) continue;
                     var go = new GameObject(live.name);
                     Transform pt = go.transform;
@@ -1161,7 +1258,7 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static Vector3 ReadMAScale(Component scaleAdj)
+        internal static Vector3 ReadMAScale(Component scaleAdj)
         {
             object val = BodyStudioMenuIntegrator.GetMember(scaleAdj, "Scale")
                 ?? BodyStudioMenuIntegrator.GetMember(scaleAdj, "m_Scale");
