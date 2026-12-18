@@ -1223,13 +1223,17 @@ namespace lilMCR.BodyStudio
         public Vector3 RootMin => _triCount > 0 ? _nodes[0].Min : Vector3.zero;
         public Vector3 RootMax => _triCount > 0 ? _nodes[0].Max : Vector3.zero;
 
-        private BodySurfaceBvh(Vector3[] verts, int[] tris)
+        private const float DegenerateCrossSqThreshold = 1e-18f;
+
+        private BodySurfaceBvh(Vector3[] verts, int[] tris, bool alreadyFiltered = false)
         {
-            _verts = verts;
-            _tris = tris;
-            _triCount = tris.Length / 3;
+            _verts = verts ?? Array.Empty<Vector3>();
+            _tris = alreadyFiltered
+                ? (tris ?? Array.Empty<int>())
+                : FilterDegenerateTriangles(_verts, tris);
+            _triCount = _tris.Length / 3;
             _faceNormals = new Vector3[_triCount];
-            _vertPseudoNormals = new Vector3[verts.Length];
+            _vertPseudoNormals = new Vector3[_verts.Length];
             _edgePseudoNormals = new Vector3[_triCount * 3];
             _triOrder = new int[_triCount];
             _triMin = new Vector3[_triCount];
@@ -1242,6 +1246,110 @@ namespace lilMCR.BodyStudio
             {
                 BuildRecursive(0, _triCount);
             }
+        }
+
+        private static bool IsDegenerateTriangle(Vector3 a, Vector3 b, Vector3 c)
+        {
+            float crossSq = Vector3.Cross(b - a, c - a).sqrMagnitude;
+            return !(crossSq > DegenerateCrossSqThreshold) || float.IsInfinity(crossSq);
+        }
+
+        private static int[] FilterDegenerateTriangles(Vector3[] verts, int[] tris)
+        {
+            if (verts == null || tris == null || verts.Length == 0 || tris.Length < 3)
+                return Array.Empty<int>();
+
+            int vc = verts.Length;
+            var kept = new List<int>(tris.Length);
+            for (int t = 0; t + 2 < tris.Length; t += 3)
+            {
+                int ia = tris[t];
+                int ib = tris[t + 1];
+                int ic = tris[t + 2];
+                if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc)
+                    continue;
+                if (IsDegenerateTriangle(verts[ia], verts[ib], verts[ic]))
+                    continue;
+                kept.Add(ia);
+                kept.Add(ib);
+                kept.Add(ic);
+            }
+            return kept.Count == tris.Length ? tris : kept.ToArray();
+        }
+
+        /// <summary>
+        /// Filters out triangles collapsed to a line or point by MA Shape Changer / body-hide BlendShapes.
+        /// When respectShapes is enabled, compares triangle area before and after BlendShapes and drops
+        /// triangles shrunk below minAreaRatio of their unblended area.
+        /// </summary>
+        internal static int[] CollectActiveNonCollapsedTriangles(
+            Renderer renderer,
+            Mesh mesh,
+            bool respectShapes,
+            float minAreaRatio = 0.05f,
+            Renderer weightSource = null)
+        {
+            if (mesh == null) return Array.Empty<int>();
+            Renderer effectiveRenderer = weightSource ?? renderer;
+            if (!respectShapes || !(effectiveRenderer is SkinnedMeshRenderer) || mesh.blendShapeCount == 0)
+                return BodyStudioMeshEval.CollectAllTriangles(mesh);
+
+            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
+                renderer, mesh, true, out Vector3[] blendedVerts, out _, weightSource);
+            return FilterNonCollapsedTriangles(renderer, mesh, blendedVerts, true, minAreaRatio, weightSource);
+        }
+
+        internal static int[] FilterNonCollapsedTriangles(
+            Renderer renderer,
+            Mesh mesh,
+            Vector3[] blendedVerts,
+            bool respectShapes,
+            float minAreaRatio = 0.05f,
+            Renderer weightSource = null)
+        {
+            if (mesh == null) return Array.Empty<int>();
+            int[] allTris = BodyStudioMeshEval.CollectAllTriangles(mesh);
+            Renderer effectiveRenderer = weightSource ?? renderer;
+            if (!respectShapes || !(effectiveRenderer is SkinnedMeshRenderer) || mesh.blendShapeCount == 0 || blendedVerts == null)
+                return allTris;
+
+            Vector3[] unblendedVerts = mesh.vertices;
+            if (unblendedVerts == null || unblendedVerts.Length != blendedVerts.Length)
+                return allTris;
+
+            float ratio = float.IsNaN(minAreaRatio) || minAreaRatio < 0f ? 0f : minAreaRatio;
+            float minAreaRatioSq = ratio * ratio;
+            int vc = blendedVerts.Length;
+            var kept = new List<int>(allTris.Length);
+
+            for (int t = 0; t + 2 < allTris.Length; t += 3)
+            {
+                int ia = allTris[t];
+                int ib = allTris[t + 1];
+                int ic = allTris[t + 2];
+                if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc)
+                    continue;
+
+                float origCrossSq = Vector3.Cross(
+                    unblendedVerts[ib] - unblendedVerts[ia],
+                    unblendedVerts[ic] - unblendedVerts[ia]).sqrMagnitude;
+                float curCrossSq = Vector3.Cross(
+                    blendedVerts[ib] - blendedVerts[ia],
+                    blendedVerts[ic] - blendedVerts[ia]).sqrMagnitude;
+
+                if (!(curCrossSq > DegenerateCrossSqThreshold) || float.IsInfinity(curCrossSq))
+                    continue;
+                if (!float.IsNaN(origCrossSq) && !float.IsInfinity(origCrossSq)
+                    && origCrossSq > DegenerateCrossSqThreshold
+                    && curCrossSq < origCrossSq * minAreaRatioSq)
+                    continue;
+
+                kept.Add(ia);
+                kept.Add(ib);
+                kept.Add(ic);
+            }
+
+            return kept.Count == allTris.Length ? allTris : kept.ToArray();
         }
 
         public static BodySurfaceBvh BuildFromRenderers(
@@ -1264,37 +1372,37 @@ namespace lilMCR.BodyStudio
                 int baseVertex = vertList.Count;
                 vertList.AddRange(worldPos);
 
-                int subCount = mesh.subMeshCount;
-                for (int s = 0; s < subCount; s++)
+                int[] activeTris = CollectActiveNonCollapsedTriangles(r, mesh, respectActiveBlendShapes);
+                for (int t = 0; t + 2 < activeTris.Length; t += 3)
                 {
-                    if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                    int[] subTris = mesh.GetTriangles(s);
-                    for (int t = 0; t + 2 < subTris.Length; t += 3)
-                    {
-                        int a = subTris[t];
-                        int b = subTris[t + 1];
-                        int c = subTris[t + 2];
-                        if ((uint)a >= (uint)worldPos.Length || (uint)b >= (uint)worldPos.Length || (uint)c >= (uint)worldPos.Length)
-                            continue;
-                        triList.Add(baseVertex + a);
-                        triList.Add(baseVertex + b);
-                        triList.Add(baseVertex + c);
-                    }
+                    int a = activeTris[t];
+                    int b = activeTris[t + 1];
+                    int c = activeTris[t + 2];
+                    if ((uint)a >= (uint)worldPos.Length || (uint)b >= (uint)worldPos.Length || (uint)c >= (uint)worldPos.Length)
+                        continue;
+                    if (IsDegenerateTriangle(worldPos[a], worldPos[b], worldPos[c]))
+                        continue;
+                    triList.Add(baseVertex + a);
+                    triList.Add(baseVertex + b);
+                    triList.Add(baseVertex + c);
                 }
             }
 
-            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray());
+            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray(), alreadyFiltered: true);
         }
 
         public static BodySurfaceBvh BuildFromWorldSurface(Vector3[] verts, int[] tris)
         {
             if (verts == null || tris == null || verts.Length == 0 || tris.Length < 3)
-                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>());
-            return new BodySurfaceBvh(verts, tris);
+                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>(), alreadyFiltered: true);
+            return new BodySurfaceBvh(verts, FilterDegenerateTriangles(verts, tris), alreadyFiltered: true);
         }
 
         public static BodySurfaceBvh BuildFromWorldSurfaces(IReadOnlyList<(Vector3[] verts, int[] tris)> surfaces)
         {
+            if (surfaces == null || surfaces.Count == 0)
+                return new BodySurfaceBvh(Array.Empty<Vector3>(), Array.Empty<int>(), alreadyFiltered: true);
+
             var vertList = new List<Vector3>(16384);
             var triList = new List<int>(49152);
             for (int i = 0; i < surfaces.Count; i++)
@@ -1304,9 +1412,21 @@ namespace lilMCR.BodyStudio
                 if (v == null || t == null || v.Length == 0 || t.Length < 3) continue;
                 int baseV = vertList.Count;
                 vertList.AddRange(v);
-                for (int k = 0; k < t.Length; k++) triList.Add(baseV + t[k]);
+                for (int k = 0; k + 2 < t.Length; k += 3)
+                {
+                    int a = t[k];
+                    int b = t[k + 1];
+                    int c = t[k + 2];
+                    if ((uint)a >= (uint)v.Length || (uint)b >= (uint)v.Length || (uint)c >= (uint)v.Length)
+                        continue;
+                    if (IsDegenerateTriangle(v[a], v[b], v[c]))
+                        continue;
+                    triList.Add(baseV + a);
+                    triList.Add(baseV + b);
+                    triList.Add(baseV + c);
+                }
             }
-            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray());
+            return new BodySurfaceBvh(vertList.ToArray(), triList.ToArray(), alreadyFiltered: true);
         }
 
         private void BuildGeometryData()
@@ -1350,9 +1470,8 @@ namespace lilMCR.BodyStudio
                 Vector3 bc = c - b;
                 Vector3 cross = Vector3.Cross(ab, ac);
                 float crossMag = cross.magnitude;
-                if (crossMag <= 1e-12f)
+                if (!(crossMag > 1e-12f))
                 {
-                    _faceNormals[t] = Vector3.up;
                     continue;
                 }
                 Vector3 fn = cross * (1f / crossMag);
@@ -1696,7 +1815,8 @@ namespace lilMCR.BodyStudio
             float vc = d1 * d4 - d3 * d2;
             if (vc <= 0f && d1 >= 0f && d3 <= 0f)
             {
-                float v = d1 / (d1 - d3);
+                float denomAb = d1 - d3;
+                float v = denomAb > 1e-12f ? d1 / denomAb : 0f;
                 regionKind = 1; localIdx = 0; // edge ab
                 return a + v * ab;
             }
@@ -1713,7 +1833,8 @@ namespace lilMCR.BodyStudio
             float vb = d5 * d2 - d1 * d6;
             if (vb <= 0f && d2 >= 0f && d6 <= 0f)
             {
-                float w = d2 / (d2 - d6);
+                float denomAc = d2 - d6;
+                float w = denomAc > 1e-12f ? d2 / denomAc : 0f;
                 regionKind = 1; localIdx = 2; // edge ca
                 return a + w * ac;
             }
@@ -1721,12 +1842,19 @@ namespace lilMCR.BodyStudio
             float va = d3 * d6 - d5 * d4;
             if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
             {
-                float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                float denomBc = (d4 - d3) + (d5 - d6);
+                float w = denomBc > 1e-12f ? (d4 - d3) / denomBc : 0f;
                 regionKind = 1; localIdx = 1; // edge bc
                 return b + w * (c - b);
             }
 
-            float denom = 1f / (va + vb + vc);
+            float sumBary = va + vb + vc;
+            if (sumBary <= 1e-12f)
+            {
+                regionKind = 0; localIdx = 0;
+                return a;
+            }
+            float denom = 1f / sumBary;
             float bv = vb * denom;
             float bw = vc * denom;
             regionKind = 2; localIdx = 0;

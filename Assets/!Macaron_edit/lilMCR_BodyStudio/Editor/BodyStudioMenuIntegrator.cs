@@ -275,6 +275,8 @@ namespace lilMCR.BodyStudio
         private static void DestroyComponent(Component c, bool recordUndo)
         {
             if (c == null) return;
+            if (recordUndo && PrefabUtility.IsPartOfPrefabInstance(c) && !PrefabUtility.IsAddedComponentOverride(c))
+                return;
             if (recordUndo) Undo.DestroyObjectImmediate(c);
             else UnityEngine.Object.DestroyImmediate(c);
         }

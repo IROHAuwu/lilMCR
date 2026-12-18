@@ -137,6 +137,13 @@ namespace lilMCR.BodyStudio
                 }
                 s_ownsAnimationMode = true;
             }
+            else if (s_activeClip != null && s_activeClip != clip)
+            {
+                // Reset AnimationMode-driven properties from the previous clip without toggling IsPosePreviewActive.
+                if (AnimationMode.InAnimationMode())
+                    AnimationMode.StopAnimationMode();
+                AnimationMode.StartAnimationMode();
+            }
 
             s_targetAvatar = avatarRoot;
             s_activeKind = kind;

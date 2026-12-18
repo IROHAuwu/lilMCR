@@ -454,7 +454,7 @@ namespace lilMCR.BodyStudio
                 RestNormals = nrm,
                 BoneIndices = bi,
                 BoneWeights = bw,
-                Indices = BodyStudioMeshEval.CollectAllTriangles(bm),
+                Indices = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, pos, respectActiveBlendShapes, weightSource: weightSource),
                 PreSkinMats = preSkins,
                 PostSkinMats = postSkins,
                 FallbackPreWorld = fbPre,
@@ -897,12 +897,10 @@ namespace lilMCR.BodyStudio
             {
                 Vector4 vp = _readVertsScratch[i];
                 Vector4 vn = _readNormalsScratch[i];
-                outPos[i] = float.IsNaN(vp.x) || float.IsNaN(vp.y) || float.IsNaN(vp.z)
-                    ? rest.RawRestPos[i]
-                    : new Vector3(vp.x, vp.y, vp.z);
-                outNrm[i] = float.IsNaN(vn.x) || float.IsNaN(vn.y) || float.IsNaN(vn.z)
-                    ? rest.RawRestNormals[i]
-                    : new Vector3(vn.x, vn.y, vn.z);
+                Vector3 p = new Vector3(vp.x, vp.y, vp.z);
+                Vector3 n = new Vector3(vn.x, vn.y, vn.z);
+                outPos[i] = IsFiniteVector(p) ? p : rest.RawRestPos[i];
+                outNrm[i] = IsFiniteVector(n) ? n : rest.RawRestNormals[i];
             }
 
             Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);

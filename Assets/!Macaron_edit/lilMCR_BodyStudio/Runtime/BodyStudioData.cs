@@ -109,8 +109,9 @@ namespace lilMCR.BodyStudio
 
         public void Clamp(float min, float max)
         {
-            left = Mathf.Clamp(left, min, max);
-            right = Mathf.Clamp(right, min, max);
+            float fallback = (min <= 0f && max >= 0f) ? 0f : 1f;
+            left = (float.IsNaN(left) || float.IsInfinity(left)) ? fallback : Mathf.Clamp(left, min, max);
+            right = (float.IsNaN(right) || float.IsInfinity(right)) ? fallback : Mathf.Clamp(right, min, max);
             if (syncLR) right = left;
         }
 
@@ -572,16 +573,22 @@ namespace lilMCR.BodyStudio
 
         public void Clamp()
         {
-            epsilonMin = Mathf.Clamp(epsilonMin, 0f, 0.02f);
-            dCap = Mathf.Clamp(dCap, Mathf.Max(0.001f, epsilonMin), 0.10f);
-            laplacianStiffness = Mathf.Clamp(laplacianStiffness, 0.01f, 5.0f);
-            contactWeight = Mathf.Clamp(contactWeight, 0.5f, 100.0f);
-            creaseMinDeg = Mathf.Clamp(creaseMinDeg, 0f, 89f);
-            creaseMaxDeg = Mathf.Clamp(creaseMaxDeg, Mathf.Max(1f, creaseMinDeg + 1f), 90f);
-            maxEdgeStrain = Mathf.Clamp(maxEdgeStrain, 1.05f, 2.5f);
+            epsilonMin = SanitizeRange(epsilonMin, 0.0015f, 0f, 0.02f);
+            dCap = SanitizeRange(dCap, 0.025f, Mathf.Max(0.001f, epsilonMin), 0.10f);
+            laplacianStiffness = SanitizeRange(laplacianStiffness, 0.35f, 0.01f, 5.0f);
+            contactWeight = SanitizeRange(contactWeight, 10.0f, 0.5f, 100.0f);
+            creaseMinDeg = SanitizeRange(creaseMinDeg, 20f, 0f, 89f);
+            creaseMaxDeg = SanitizeRange(creaseMaxDeg, 40f, Mathf.Max(1f, creaseMinDeg + 1f), 90f);
+            maxEdgeStrain = SanitizeRange(maxEdgeStrain, 1.35f, 1.05f, 2.5f);
             if (excludedRenderers == null) excludedRenderers = new List<Renderer>();
             if (bodyReferenceRenderers == null) bodyReferenceRenderers = new List<Renderer>();
             if (rigidSubMeshLocks == null) rigidSubMeshLocks = new List<RigidSubMeshLock>();
+        }
+
+        private static float SanitizeRange(float v, float fallback, float min, float max)
+        {
+            float candidate = (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : v;
+            return Mathf.Clamp(candidate, min, max);
         }
     }
 
@@ -1116,7 +1123,10 @@ namespace lilMCR.BodyStudio
                             || BodyMainParams.IsOptionalScaleModified(main.armThicknessY, eps)
                             || BodyMainParams.IsOptionalScaleModified(main.armThicknessZ, eps);
                     case BodyStudioRegionId.UpperLeg:
-                        return main.legLength.IsModified(1f, eps) || main.thighThickness.IsModified(1f, eps);
+                        return main.legLength.IsModified(1f, eps)
+                            || main.thighThickness.IsModified(1f, eps)
+                            || BodyMainParams.IsOptionalScaleModified(fine.thighWidth, eps)
+                            || fine.thighDepth.IsModified(1f, eps);
                     case BodyStudioRegionId.LowerLeg:
                         return main.calfThickness.IsModified(1f, eps)
                             || BodyMainParams.IsOptionalScaleModified(main.calfWidth, eps)

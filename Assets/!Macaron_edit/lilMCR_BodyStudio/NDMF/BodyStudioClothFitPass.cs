@@ -83,7 +83,10 @@ namespace lilMCR.BodyStudio
 
             // Layer 3 In-Game Toggle: keep base mesh at Original and bake fit BlendShapes on SMRs.
             var clonedMeshCache = new Dictionary<Renderer, Mesh>();
-            if (studio.toggle.mode == BodyToggleMode.Binary)
+            bool isBinary = studio.toggle.mode == BodyToggleMode.Binary
+                || studio.toggle.presets == null
+                || studio.toggle.presets.Count < 2;
+            if (isBinary)
             {
                 string shapeName = MacaronBodyStudio.FitBlendShapePrefix + "Custom";
                 SolvePoseAndApply(
@@ -269,7 +272,8 @@ namespace lilMCR.BodyStudio
                 Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
                 if (br == null || bm == null || bm.vertexCount == 0) continue;
                 Vector3[] bWorld = BodyStudioMeshEval.EvaluateRestWorldPositions(br, bm, respectShapes, postWorld, out _);
-                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, BodyStudioMeshEval.CollectAllTriangles(bm));
+                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(
+                    bWorld, BodySurfaceBvh.CollectActiveNonCollapsedTriangles(br, bm, respectShapes));
                 if (bvh.TriangleCount > 0) collisionBvhs.Add(bvh);
             }
             if (collisionBvhs.Count == 0) return;

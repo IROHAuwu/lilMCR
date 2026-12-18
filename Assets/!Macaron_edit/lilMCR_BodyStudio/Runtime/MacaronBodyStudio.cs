@@ -59,6 +59,7 @@ namespace lilMCR.BodyStudio
             if (cloth == null) cloth = BodyClothSettings.Default();
             cloth.Clamp();
             if (protection == null) protection = BodyProtectionSettings.Default();
+            protection.Clamp();
             if (toggle == null) toggle = BodyToggleSettings.Default();
             toggle.Clamp();
         }

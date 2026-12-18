@@ -699,7 +699,8 @@ namespace lilMCR.BodyStudio
             {
                 for (int i = 0; i < nextCreated.Count; i++)
                 {
-                    if (nextCreated[i] != null) Object.DestroyImmediate(nextCreated[i]);
+                    Mesh m = nextCreated[i];
+                    if (m != null && !_created.Contains(m)) Object.DestroyImmediate(m);
                 }
                 _lastAppliedHash = null;
                 throw;

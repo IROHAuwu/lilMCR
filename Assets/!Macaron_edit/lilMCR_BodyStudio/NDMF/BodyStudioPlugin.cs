@@ -103,10 +103,12 @@ namespace lilMCR.BodyStudio
             if (state.ActiveStudio != null && state.BoneResult != null)
             {
                 RefreshMatricesAfterFloor(ctx.AvatarRootObject, state.ActiveStudio, state.BoneResult);
+#if LILMCR_BODYSTUDIO_DIAG
                 Animator diagAnim = state.BoneResult.BoneMap != null && state.BoneResult.BoneMap.Animator != null
                     ? state.BoneResult.BoneMap.Animator
                     : ctx.AvatarRootObject.GetComponent<Animator>();
                 BodyStudioBonePass.LogLegDiag("Pass2-AfterFloor", diagAnim, state.BoneResult.BoneMap);
+#endif
                 List<ClothFitBlendShapeResult> clothShapes = BodyStudioClothFitPass.Execute(ctx, state.ActiveStudio, state.BoneResult);
                 BodyStudioToggleBaker.BakeToggleFX(ctx, state.ActiveStudio, state.BoneResult, clothShapes);
             }
@@ -151,23 +153,30 @@ namespace lilMCR.BodyStudio
                 && BodyStudioMenuIntegrator.IsModularAvatarAvailable;
 
             float toggleFloorShiftY = 0f;
+            Transform floorPivot = null;
             if (toggleMode && boneResult.BoneMap != null && boneResult.BoneMap.Hips != null
                 && boneResult.PreWorldMatrices.TryGetValue(boneResult.BoneMap.Hips, out Matrix4x4 preHips))
             {
                 toggleFloorShiftY = boneResult.BoneMap.Hips.position.y - preHips.GetColumn(3).y;
+                floorPivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, boneResult.BoneMap);
             }
 
-            RefreshSubtreeMatrices(avatarRoot.transform, toggleMode, toggleFloorShiftY, boneResult);
+            RefreshSubtreeMatrices(avatarRoot.transform, toggleMode, toggleFloorShiftY, floorPivot, boneResult);
         }
 
         private static void RefreshSubtreeMatrices(
             Transform current,
             bool toggleMode,
             float toggleFloorShiftY,
+            Transform floorPivot,
             BodyBonePassResult boneResult)
         {
             if (current == null) return;
             bool isVirtualScale = IsVirtualScaleBone(current);
+            bool inToggleFloorSubtree = toggleMode
+                && Mathf.Abs(toggleFloorShiftY) > 1e-6f
+                && floorPivot != null
+                && (current == floorPivot || current.IsChildOf(floorPivot));
 
             if (!boneResult.PreWorldMatrices.ContainsKey(current))
             {
@@ -182,6 +191,11 @@ namespace lilMCR.BodyStudio
                 {
                     boneResult.PreWorldMatrices[current] = current.localToWorldMatrix;
                 }
+            }
+            else if (inToggleFloorSubtree)
+            {
+                boneResult.PreWorldMatrices[current] = Matrix4x4.Translate(new Vector3(0f, toggleFloorShiftY, 0f))
+                    * boneResult.PreWorldMatrices[current];
             }
 
             if (!toggleMode)
@@ -205,10 +219,7 @@ namespace lilMCR.BodyStudio
                         boneResult.PostWorldMatrices[current] = current.localToWorldMatrix;
                     }
                 }
-                else if (Mathf.Abs(toggleFloorShiftY) > 1e-6f
-                    && boneResult.BoneMap != null
-                    && boneResult.BoneMap.Hips != null
-                    && (current == boneResult.BoneMap.Hips || current.IsChildOf(boneResult.BoneMap.Hips)))
+                else if (inToggleFloorSubtree)
                 {
                     boneResult.PostWorldMatrices[current] = Matrix4x4.Translate(new Vector3(0f, toggleFloorShiftY, 0f))
                         * boneResult.PostWorldMatrices[current];
@@ -216,7 +227,7 @@ namespace lilMCR.BodyStudio
             }
 
             for (int i = 0; i < current.childCount; i++)
-                RefreshSubtreeMatrices(current.GetChild(i), toggleMode, toggleFloorShiftY, boneResult);
+                RefreshSubtreeMatrices(current.GetChild(i), toggleMode, toggleFloorShiftY, floorPivot, boneResult);
         }
     }
 }

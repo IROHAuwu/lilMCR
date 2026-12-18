@@ -964,7 +964,8 @@ namespace lilMCR.BodyStudio
                         {
                             // Rotated thumb/phalanx: isolate parent phalanges so each scales along its own axis without shear
                             MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
-                            PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
+                            if (childFinger != null)
+                                PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
                         }
                     }
                     else
@@ -982,7 +983,8 @@ namespace lilMCR.BodyStudio
                             fs[fUpAxis] = fThick * fThickY;
                             fs[fDepthAxis] = fThick * fThickZ;
                             MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
-                            PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
+                            if (childFinger != null)
+                                PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
                         }
                     }
                 }
