@@ -11,7 +11,7 @@ namespace Macaron.Hair
     {
         public static bool NeedsHair(MacaronSheerHair s)
         {
-            return s && s.isActiveAndEnabled && (s.sheerBangs || s.castShadow);
+            return s && (s.enabled && s.gameObject.activeInHierarchy) && (s.sheerBangs || s.castShadow);
         }
 
         // The SDK reads authoring renderers. NDMF and its preview must validate their actual

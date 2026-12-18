@@ -100,7 +100,7 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedOcc = null;
             foreach(var comp in ctx.AvatarRootObject.GetComponentsInChildren<MacaronIndent>(true))
             {
-                if(!comp.isActiveAndEnabled || comp.materialSlots == null) continue;
+                if(!comp.enabled || !comp.gameObject.activeInHierarchy || comp.materialSlots == null) continue;
                 foreach(var entry in comp.materialSlots)
                 {
                     if(entry == null || !IsValidTargetRenderer(entry.renderer, ctx.AvatarRootTransform) ||
@@ -606,7 +606,7 @@ namespace liltoon_MCR.Indent
             var active = new HashSet<Renderer>();
             foreach(var receiver in ctx.AvatarRootObject.GetComponentsInChildren<VRCContactReceiver>(true))
             {
-                if(receiver == null || !receiver.isActiveAndEnabled || !receiver.writeToMaterials ||
+                if(receiver == null || !receiver.enabled || !receiver.gameObject.activeInHierarchy || !receiver.writeToMaterials ||
                     !receiver.writeToMaterialsContactTags || (!receiver.allowSelf && !receiver.allowOthers) ||
                     receiver.separateShaderParameter != MacaronIndent.ParameterBase ||
                     receiver.shaderTargetRenderers == null) continue;

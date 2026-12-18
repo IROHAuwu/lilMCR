@@ -60,7 +60,7 @@ namespace liltoon_MCR.Indent
         internal static bool HasMaterialTarget(GameObject avatar, Renderer renderer)
         {
             return renderer != null && Array.Exists(AvatarComponents(avatar), c =>
-                c.isActiveAndEnabled && (c.autoDetectRenderers ||
+                (c.enabled && c.gameObject.activeInHierarchy) && (c.autoDetectRenderers ||
                     (c.targetRenderers != null && c.targetRenderers.Contains(renderer))));
         }
 
@@ -69,7 +69,7 @@ namespace liltoon_MCR.Indent
         {
             material = MacaronIndentPreview.SourceMaterial(renderer, slot, material);
             foreach(var c in AvatarComponents(avatar))
-                if(c.isActiveAndEnabled && c.TryGetMaterialSlot(renderer, slot, material, out bool enabled))
+                if((c.enabled && c.gameObject.activeInHierarchy) && c.TryGetMaterialSlot(renderer, slot, material, out bool enabled))
                     return enabled;
             return MacaronIndentMaterialSync.IsOn(material);
         }
@@ -103,9 +103,9 @@ namespace liltoon_MCR.Indent
 
             expectedMaterial = MacaronIndentPreview.SourceMaterial(renderer, slot, expectedMaterial);
             var components = AvatarComponents(avatar);
-            var comp = Array.Find(components, c => c.isActiveAndEnabled &&
+            var comp = Array.Find(components, c => (c.enabled && c.gameObject.activeInHierarchy) &&
                 (c.autoDetectRenderers || (c.targetRenderers != null && c.targetRenderers.Contains(renderer))));
-            if(comp == null) comp = Array.Find(components, c => c.isActiveAndEnabled);
+            if(comp == null) comp = Array.Find(components, c => (c.enabled && c.gameObject.activeInHierarchy));
             if(comp == null && components.Length > 0)
                 return "lilMCR Skin Press: Enable the existing Skin Press component first.";
             if(comp == null && !avatar.activeInHierarchy)

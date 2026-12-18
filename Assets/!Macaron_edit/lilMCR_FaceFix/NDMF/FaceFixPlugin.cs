@@ -111,7 +111,7 @@ namespace lilMCR.FaceFix
 
             foreach (var c in avatar.GetComponentsInChildren<MacaronFaceFix>(true))
             {
-                if (!c.isActiveAndEnabled || c.faceRenderer == null) continue;
+                if (!c.enabled || !c.gameObject.activeInHierarchy || c.faceRenderer == null) continue;
                 if (state.keys.ContainsKey(c.faceRenderer)) continue;
 
                 FaceFixAnalyzer.CaptureTriturboState(avatar, c.faceRenderer, out var keys, out var resetClips);

@@ -254,7 +254,7 @@ namespace liltoon_MCR.Indent
             var keep = new HashSet<(Renderer, int)>();
             foreach (var c in avatar.GetComponentsInChildren<MacaronIndent>(true))
             {
-                if (!c.isActiveAndEnabled || c.materialSlots == null) continue;
+                if (!c.enabled || !c.gameObject.activeInHierarchy || c.materialSlots == null) continue;
                 foreach (var entry in c.materialSlots)
                 {
                     if (entry == null || entry.renderer == null || entry.source == null || entry.slot < 0 ||
