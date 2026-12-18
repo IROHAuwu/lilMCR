@@ -1094,7 +1094,9 @@ void MCR_OccBudget(float viewDepth, float reachPx, int qualityDrop, out int rays
 int MCR_OccLevelNoVR(float viewDepth, int qualityDrop)
 {
     if(MCR_MirrorLowest()) return 0;
-    return max(0, MCR_OccQualityBaseLevel() - MCR_DistanceLOD(viewDepth) - qualityDrop);
+    int base = MCR_OccQualityBaseLevel();
+    if(base >= 4) return 4;
+    return max(0, base - MCR_DistanceLOD(viewDepth) - qualityDrop);
 }
 float MCR_VRStepComp(int refSteps, int steps)
 {
@@ -1105,9 +1107,9 @@ float MCR_OccVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 {
     int q = MCR_OccLevelNoVR(viewDepth, qualityDrop);
     int refSteps = q == 0 ? 6 : (q == 1 ? 8 : (q == 2 ? 12 : (q == 3 ? 18 : 24)));
-    if(MCR_OccAdaptive())
+    if(q < 4 && MCR_OccAdaptive())
     {
-        int capSteps = reachPx < 3.0 ? 4 : (reachPx < 6.0 ? 6 : (reachPx < 12.0 ? 8 : (reachPx < 24.0 ? 12 : 24)));
+        int capSteps = reachPx < 3.0 ? 4 : (reachPx < 6.0 ? 6 : (reachPx < 12.0 ? 8 : (reachPx < 24.0 ? 12 : 18)));
         refSteps = min(refSteps, capSteps);
     }
     return MCR_VRStepComp(refSteps, steps);
@@ -1695,7 +1697,7 @@ float MCR_GTAOVRComp(float viewDepth, float reachPx, int qualityDrop, int steps)
 {
     int q = MCR_OccLevelNoVR(viewDepth, qualityDrop);
     int refSteps = MCR_GTAOBaseSteps(q);     // same table as MCR_GTAOBudget
-    if(MCR_OccAdaptive())
+    if(q < 4 && MCR_OccAdaptive())
     {
         refSteps = min(refSteps, (int)clamp(ceil(reachPx * 0.75), 2.0, (float)MCR_GTAO_MAX_STEPS));
     }

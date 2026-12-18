@@ -589,6 +589,14 @@ namespace liltoon_MCR.Indent
                 }
             },
             {
+                "偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」，建置時會自動偵測並套用到合併後的網格。",
+                new[] {
+                    "AAO Merge Skinned Mesh merges target mesh(es) ({0}) into \"{1}\". Auto-detect mode will automatically follow and apply Skin Press to the merged mesh on build.",
+                    "AAO Merge Skinned Mesh により対象メッシュ（{0}）が「{1}」に統合されます。自動検出モードにより、ビルド時は統合後のメッシュへ自動で適用されます。",
+                    "AAO Merge Skinned Mesh가 대상 메시({0})를 \"{1}\"(으)로 병합합니다. 자동 감지 모드에서 빌드 시 병합된 메시에 자동으로 적용됩니다."
+                }
+            },
+            {
                 "偵測到舊版 Avatar Optimizer（AAO < 1.9.0）的 Trace and Optimize 已啟用自動合併網格；舊版 AAO 可能無法自動追蹤 Skin Press 的目標網格，建議更新至 AAO 1.9.0 以上，或在 AAO 中關閉自動合併網格。",
                 new[] {
                     "Older Avatar Optimizer (AAO < 1.9.0) has Trace and Optimize auto-merging meshes enabled. Legacy AAO may fail to remap Skin Press targets; update AAO to 1.9.0+ or disable auto-merging in Trace and Optimize.",

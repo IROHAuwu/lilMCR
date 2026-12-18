@@ -448,21 +448,27 @@ namespace liltoon_MCR.Indent
             {
                 Renderer finalDest = mergedOrder[i];
                 string joinedSources = string.Join(", ", mergedGroups[finalDest]);
-                bool destAlreadyTargeted = indent.autoDetectRenderers
-                    || (indent.targetRenderers != null && indent.targetRenderers.Contains(finalDest));
-                if (!destAlreadyTargeted)
+                bool destInManualList = indent.targetRenderers != null && indent.targetRenderers.Contains(finalDest);
+                if (indent.autoDetectRenderers)
                 {
                     EditorGUILayout.HelpBox(
-                        IT.F("偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」。建置時會自動追蹤到合併後的網格；若合併後材質被改動或仍無凹陷，請將「{1}」加入目標網格或取消合併該網格。",
+                        IT.F("偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」，建置時會自動偵測並套用到合併後的網格。",
                             joinedSources, finalDest.name),
-                        MessageType.Warning);
+                        MessageType.Info);
                 }
-                else
+                else if (destInManualList)
                 {
                     EditorGUILayout.HelpBox(
                         IT.F("偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」（已在目標清單中），建置時會自動套用到合併後的網格。",
                             joinedSources, finalDest.name),
                         MessageType.Info);
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox(
+                        IT.F("偵測到 AAO Merge Skinned Mesh 會將目標網格（{0}）合併到「{1}」。建置時會自動追蹤到合併後的網格；若合併後材質被改動或仍無凹陷，請將「{1}」加入目標網格或取消合併該網格。",
+                            joinedSources, finalDest.name),
+                        MessageType.Warning);
                 }
             }
 
@@ -661,11 +667,12 @@ namespace liltoon_MCR.Indent
             if (avatarRoot == null) return analysis;
 
             Component[] components = avatarRoot.GetComponentsInChildren<Component>(true);
+            Transform rootTransform = avatarRoot.transform;
             for (int i = 0; i < components.Length; i++)
             {
                 Component c = components[i];
                 if (c == null) continue;
-                if (c is Behaviour beh && (!beh.enabled || !beh.gameObject.activeInHierarchy)) continue;
+                if (c is Behaviour beh && (!beh.enabled || !IsActiveRelativeToRoot(beh.transform, rootTransform))) continue;
 
                 Type t = c.GetType();
                 string fullName = t.FullName;
@@ -745,6 +752,15 @@ namespace liltoon_MCR.Indent
             catch { }
 
             return false;
+        }
+
+        private static bool IsActiveRelativeToRoot(Transform t, Transform root)
+        {
+            for (Transform cur = t; cur != null && cur != root; cur = cur.parent)
+            {
+                if (!cur.gameObject.activeSelf) return false;
+            }
+            return true;
         }
     }
 }

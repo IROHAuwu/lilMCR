@@ -169,13 +169,34 @@ namespace lilMCR.MenuStudio
         public static bool IsMenuStudioProxy(GameObject go)
         {
             if (go == null) return false;
-            if (go.name.EndsWith(ProxyTag, StringComparison.Ordinal)) return true;
-            // Also check pure menu-only proxy pattern: no renderers/colliders/LI components, only Transform + MA MenuItem
-            var comps = go.GetComponents<Component>();
-            if (comps.Length == 2 && go.GetComponent<ModularAvatarMenuItem>() != null && go.transform.childCount == 0 && !IsClothingOrStructuralObject(go))
+            return go.GetComponent<MacaronMenuProxyMarker>() != null || go.name.EndsWith(ProxyTag, StringComparison.Ordinal);
+        }
+
+        static bool IsProxyReferencedByOtherLI(VRCAvatarDescriptor avatar, ModularAvatarMenuItem proxy, Component ignoreComp, int ignoreCostumeIndex)
+        {
+            EnsureInit();
+            if (proxy == null) return false;
+            if (avatar == null || s_menuBaseType == null) return true;
+            foreach (var c in avatar.GetComponentsInChildren(s_menuBaseType, true))
             {
-                EnsureInit();
-                if (s_menuBaseType != null && go.GetComponent(s_menuBaseType) == null) return true;
+                if (c == null) continue;
+                if (c != ignoreComp || ignoreCostumeIndex >= 0)
+                {
+                    if (GetParentOverrideMA(c) == proxy) return true;
+                }
+                if (s_costumeChangerType != null && s_costumeChangerType.IsInstanceOfType(c)
+                    && s_costumesField != null && s_costumeParentOverrideMAField != null)
+                {
+                    var costumes = s_costumesField.GetValue(c) as Array;
+                    if (costumes == null) continue;
+                    for (int i = 0; i < costumes.Length; i++)
+                    {
+                        if (c == ignoreComp && i == ignoreCostumeIndex) continue;
+                        var el = costumes.GetValue(i);
+                        if (el != null && s_costumeParentOverrideMAField.GetValue(el) as ModularAvatarMenuItem == proxy)
+                            return true;
+                    }
+                }
             }
             return false;
         }
@@ -307,7 +328,7 @@ namespace lilMCR.MenuStudio
             // First pass: resolve MenuFolders (both bound via parentOverrideMA and standalone)
             foreach (var c in activeList)
             {
-                if (!s_menuFolderType.IsInstanceOfType(c)) continue;
+                if (s_menuFolderType == null || !s_menuFolderType.IsInstanceOfType(c)) continue;
                 var ma = GetParentOverrideMA(c);
                 string name = RawMenuName(c);
                 var icon = s_iconField != null ? s_iconField.GetValue(c) as Texture2D : null;
@@ -384,7 +405,7 @@ namespace lilMCR.MenuStudio
             // Second pass: add Prop / ItemToggler / SmoothChanger / Preset / CostumeChanger
             foreach (var c in activeList)
             {
-                if (s_menuFolderType.IsInstanceOfType(c)) continue;
+                if (s_menuFolderType != null && s_menuFolderType.IsInstanceOfType(c)) continue;
                 if (s_autoDresserType != null && s_autoDresserType.IsInstanceOfType(c)) continue;
                 if (s_autoDresserSettingsType != null && s_autoDresserSettingsType.IsInstanceOfType(c)) continue;
 
@@ -857,30 +878,18 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
-        static bool MoveToLIFolder(MSSlot slot, Component targetFolder)
+        static void ResolveSerializedFields(SerializedObject so, int costumeIndex,
+            out SerializedProperty poProp, out SerializedProperty maProp, out SerializedProperty nameProp)
         {
-            if (slot.liComponent == targetFolder) return false;
-            // Prevent MenuFolder cycle
-            if (IsMenuFolder(slot.liComponent))
-            {
-                for (var cur = targetFolder; cur != null; cur = ResolveFolderParent(cur))
-                    if (cur == slot.liComponent) return false;
-            }
-
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName(UndoName);
-
-            var so = new SerializedObject(slot.liComponent);
-            SerializedProperty poProp;
-            SerializedProperty maProp;
-            SerializedProperty nameProp;
-
-            if (slot.liCostumeIndex >= 0)
+            if (costumeIndex >= 0)
             {
                 var arr = so.FindProperty("costumes");
-                if (arr == null || slot.liCostumeIndex >= arr.arraySize) return false;
-                var el = arr.GetArrayElementAtIndex(slot.liCostumeIndex);
+                if (arr == null || costumeIndex >= arr.arraySize)
+                {
+                    poProp = maProp = nameProp = null;
+                    return;
+                }
+                var el = arr.GetArrayElementAtIndex(costumeIndex);
                 poProp = el.FindPropertyRelative("parentOverride");
                 maProp = el.FindPropertyRelative("parentOverrideMA");
                 nameProp = el.FindPropertyRelative("menuName");
@@ -891,94 +900,142 @@ namespace lilMCR.MenuStudio
                 maProp = so.FindProperty("parentOverrideMA");
                 nameProp = so.FindProperty("menuName");
             }
+        }
 
-            if (poProp == null) return false;
-            Undo.RecordObject(slot.liComponent, UndoName);
-            poProp.objectReferenceValue = targetFolder;
-            if (nameProp != null && nameProp.propertyType == SerializedPropertyType.String)
-            {
-                string raw = nameProp.stringValue;
-                int slash = raw != null ? raw.LastIndexOf('/') : -1;
-                if (slash >= 0) nameProp.stringValue = raw.Substring(slash + 1);
-            }
-            var oldProxy = maProp != null ? maProp.objectReferenceValue as ModularAvatarMenuItem : null;
-            if (maProp != null) maProp.objectReferenceValue = null;
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(slot.liComponent);
-
-            if (oldProxy != null && IsMenuStudioProxy(oldProxy.gameObject) && MSModel.CanRestructure(oldProxy.transform))
-                Undo.DestroyObjectImmediate(oldProxy.gameObject);
-
-            Undo.CollapseUndoOperations(group);
+        static bool StripMenuNameSlash(SerializedProperty nameProp)
+        {
+            if (nameProp == null || nameProp.propertyType != SerializedPropertyType.String) return false;
+            string raw = nameProp.stringValue;
+            int slash = raw != null ? raw.LastIndexOf('/') : -1;
+            if (slash < 0) return false;
+            nameProp.stringValue = raw.Substring(slash + 1);
             return true;
+        }
+
+        static bool MoveToLIFolder(MSSlot slot, Component targetFolder)
+        {
+            if (slot.liComponent == null || slot.liComponent == targetFolder) return false;
+            // Prevent MenuFolder cycle
+            if (IsMenuFolder(slot.liComponent))
+            {
+                var visited = new HashSet<Component>();
+                for (var cur = targetFolder; cur != null && visited.Add(cur); cur = ResolveFolderParent(cur))
+                    if (cur == slot.liComponent) return false;
+            }
+
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(UndoName);
+            try
+            {
+                var so = new SerializedObject(slot.liComponent);
+                SerializedProperty poProp, maProp, nameProp;
+                ResolveSerializedFields(so, slot.liCostumeIndex, out poProp, out maProp, out nameProp);
+                if (poProp == null) return false;
+
+                Undo.RecordObject(slot.liComponent, UndoName);
+                poProp.objectReferenceValue = targetFolder;
+                StripMenuNameSlash(nameProp);
+                var oldProxy = maProp != null ? maProp.objectReferenceValue as ModularAvatarMenuItem : null;
+                if (maProp != null) maProp.objectReferenceValue = null;
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(slot.liComponent);
+
+                var avatar = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                if (oldProxy != null && IsMenuStudioProxy(oldProxy.gameObject) && oldProxy.transform.childCount == 0
+                    && !IsClothingOrStructuralObject(oldProxy.gameObject) && MSModel.CanRestructure(oldProxy.transform)
+                    && !IsProxyReferencedByOtherLI(avatar, oldProxy, slot.liComponent, slot.liCostumeIndex))
+                {
+                    Undo.DestroyObjectImmediate(oldProxy.gameObject);
+                }
+                return true;
+            }
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         static bool MoveViaProxyToMAPage(MSSlot slot, MSPage targetPage, int index)
         {
+            if (slot.liComponent == null) return false;
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            // Case A: Already uses an independent menu-only proxy object
-            if (slot.item != null && slot.liSourceObject != null && slot.item.gameObject != slot.liSourceObject
-                && MSModel.CanRestructure(slot.item.transform) && !IsProtectedTransform(slot.item.transform))
+            try
             {
-                if (!MSEdit.MoveTransformToPage(slot.item.transform, targetPage, index))
+                var avatar = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>();
+
+                // Case A: Already uses an independent menu-only proxy object not shared with other LI components
+                if (slot.item != null && slot.liSourceObject != null && slot.item.gameObject != slot.liSourceObject
+                    && MSModel.CanRestructure(slot.item.transform) && !IsProtectedTransform(slot.item.transform)
+                    && !IsProxyReferencedByOtherLI(avatar, slot.item, slot.liComponent, slot.liCostumeIndex))
                 {
-                    Undo.CollapseUndoOperations(group);
+                    if (!MSEdit.MoveTransformToPage(slot.item.transform, targetPage, index)) return false;
+
+                    var soExisting = new SerializedObject(slot.liComponent);
+                    SerializedProperty poExisting, maExisting, nameExisting;
+                    ResolveSerializedFields(soExisting, slot.liCostumeIndex, out poExisting, out maExisting, out nameExisting);
+                    bool needsClearPo = poExisting != null && poExisting.objectReferenceValue != null;
+                    bool hasSlash = nameExisting != null && nameExisting.propertyType == SerializedPropertyType.String
+                        && nameExisting.stringValue != null && nameExisting.stringValue.IndexOf('/') >= 0;
+                    if (needsClearPo || hasSlash)
+                    {
+                        Undo.RecordObject(slot.liComponent, UndoName);
+                        if (needsClearPo) poExisting.objectReferenceValue = null;
+                        StripMenuNameSlash(nameExisting);
+                        soExisting.ApplyModifiedProperties();
+                        EditorUtility.SetDirty(slot.liComponent);
+                    }
+                    return true;
+                }
+
+                // Case B: Create a dedicated lightweight menu-only proxy MA Menu Item inside targetPage.childRoot
+                var ctrlType = slot.type == VRCExpressionsMenu.Control.ControlType.SubMenu && slot.liCostumeIndex < 0 && IsMenuFolder(slot.liComponent)
+                    ? VRCExpressionsMenu.Control.ControlType.SubMenu
+                    : slot.type;
+                var proxy = MSEdit.CreateProxyMenuItemForLI(targetPage, index, MSEdit.PlainName(slot.name), slot.icon, ctrlType);
+                if (proxy == null) return false;
+
+                var oldCoLocatedItem = (slot.item != null && slot.liSourceObject != null && slot.item.gameObject == slot.liSourceObject)
+                    ? slot.item
+                    : null;
+
+                var so = new SerializedObject(slot.liComponent);
+                SerializedProperty poProp, maProp, nameProp;
+                ResolveSerializedFields(so, slot.liCostumeIndex, out poProp, out maProp, out nameProp);
+                if (maProp == null)
+                {
+                    Undo.DestroyObjectImmediate(proxy.gameObject);
                     return false;
                 }
-                Undo.CollapseUndoOperations(group);
+
+                Undo.RecordObject(slot.liComponent, UndoName);
+                maProp.objectReferenceValue = proxy;
+                if (poProp != null) poProp.objectReferenceValue = null;
+                StripMenuNameSlash(nameProp);
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(slot.liComponent);
+
+                if (oldCoLocatedItem != null)
+                {
+                    // Copy rich label if any before removing the co-located MA component (never touch the clothing GO itself).
+                    if (!string.IsNullOrEmpty(oldCoLocatedItem.label)) proxy.label = oldCoLocatedItem.label;
+                    if (oldCoLocatedItem.Control != null && oldCoLocatedItem.Control.parameter != null && !string.IsNullOrEmpty(oldCoLocatedItem.Control.parameter.name))
+                        proxy.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = oldCoLocatedItem.Control.parameter.name };
+                    if ((!PrefabUtility.IsPartOfPrefabInstance(oldCoLocatedItem) || PrefabUtility.IsAddedComponentOverride(oldCoLocatedItem))
+                        && !IsProxyReferencedByOtherLI(avatar, oldCoLocatedItem, slot.liComponent, slot.liCostumeIndex))
+                    {
+                        Undo.DestroyObjectImmediate(oldCoLocatedItem);
+                    }
+                }
+
                 return true;
             }
-
-            // Case B: Create a dedicated lightweight menu-only proxy MA Menu Item inside targetPage.childRoot
-            var ctrlType = slot.type == VRCExpressionsMenu.Control.ControlType.SubMenu && slot.liCostumeIndex < 0 && IsMenuFolder(slot.liComponent)
-                ? VRCExpressionsMenu.Control.ControlType.SubMenu
-                : slot.type;
-            var proxy = MSEdit.CreateProxyMenuItemForLI(targetPage, index, MSEdit.PlainName(slot.name), slot.icon, ctrlType);
-            if (proxy == null) return false;
-
-            var oldCoLocatedItem = (slot.item != null && slot.liSourceObject != null && slot.item.gameObject == slot.liSourceObject)
-                ? slot.item
-                : null;
-
-            var so = new SerializedObject(slot.liComponent);
-            SerializedProperty maProp = null;
-            if (slot.liCostumeIndex >= 0)
+            finally
             {
-                var arr = so.FindProperty("costumes");
-                if (arr != null && slot.liCostumeIndex < arr.arraySize)
-                    maProp = arr.GetArrayElementAtIndex(slot.liCostumeIndex).FindPropertyRelative("parentOverrideMA");
+                Undo.CollapseUndoOperations(group);
             }
-            else
-            {
-                maProp = so.FindProperty("parentOverrideMA");
-            }
-
-            if (maProp == null)
-            {
-                Undo.DestroyObjectImmediate(proxy.gameObject);
-                return false;
-            }
-
-            Undo.RecordObject(slot.liComponent, UndoName);
-            maProp.objectReferenceValue = proxy;
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(slot.liComponent);
-
-            if (oldCoLocatedItem != null)
-            {
-                // Copy rich label if any before removing the co-located MA component (never touch the clothing GO itself).
-                if (!string.IsNullOrEmpty(oldCoLocatedItem.label)) proxy.label = oldCoLocatedItem.label;
-                if (oldCoLocatedItem.Control != null && oldCoLocatedItem.Control.parameter != null && !string.IsNullOrEmpty(oldCoLocatedItem.Control.parameter.name))
-                    proxy.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = oldCoLocatedItem.Control.parameter.name };
-                if (!PrefabUtility.IsPartOfPrefabInstance(oldCoLocatedItem) || PrefabUtility.IsAddedComponentOverride(oldCoLocatedItem))
-                    Undo.DestroyObjectImmediate(oldCoLocatedItem);
-            }
-
-            Undo.CollapseUndoOperations(group);
-            return true;
         }
     }
 }

@@ -300,6 +300,7 @@ namespace lilMCR.MenuStudio
             go.transform.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
 
             var item = Undo.AddComponent<ModularAvatarMenuItem>(go);
+            Undo.AddComponent<MacaronMenuProxyMarker>(go);
             item.Control = new VRCExpressionsMenu.Control
             {
                 name = "",

@@ -1134,7 +1134,8 @@ namespace lilMCR.MenuStudio
                 bool allEditableToggles = leaves.Count > 0;
                 foreach (var l in leaves)
                 {
-                    if (l.kind != MSSlotKind.VrcFuryToggle || l.vfReadOnlySchema || l.vfComponent == null)
+                    if (l.kind != MSSlotKind.VrcFuryToggle || l.vfReadOnlySchema || l.vfComponent == null
+                        || !string.Equals(l.vfCurrentPath, l.vfSourcePath, StringComparison.Ordinal))
                     {
                         allEditableToggles = false;
                         break;
@@ -1145,29 +1146,36 @@ namespace lilMCR.MenuStudio
                     Undo.IncrementCurrentGroup();
                     int group = Undo.GetCurrentGroup();
                     Undo.SetCurrentGroupName(UndoName);
-
-                    string oldPrefix = slot.vfCurrentPath;
-                    foreach (var l in leaves)
+                    try
                     {
-                        string rel = l.vfCurrentPath;
-                        if (!string.IsNullOrEmpty(oldPrefix) && rel.StartsWith(oldPrefix + "/", StringComparison.Ordinal))
-                            rel = rel.Substring(oldPrefix.Length + 1);
-                        else
-                            rel = EscapeSegment(l.name);
-                        string dst = string.IsNullOrEmpty(toPath) ? rel : toPath + "/" + rel;
-                        var so = new SerializedObject(l.vfComponent);
-                        var content = so.FindProperty("content");
-                        var nameProp = content != null ? content.FindPropertyRelative("name") : null;
-                        if (nameProp != null)
+                        string oldPrefix = slot.vfCurrentPath;
+                        foreach (var l in leaves)
                         {
-                            Undo.RecordObject(l.vfComponent, UndoName);
-                            nameProp.stringValue = dst;
-                            so.ApplyModifiedProperties();
-                            EditorUtility.SetDirty(l.vfComponent);
+                            string rel = l.vfCurrentPath;
+                            if (!string.IsNullOrEmpty(oldPrefix) && rel.StartsWith(oldPrefix + "/", StringComparison.Ordinal))
+                                rel = rel.Substring(oldPrefix.Length + 1);
+                            else
+                                rel = EscapeSegment(l.name);
+                            string dst = string.IsNullOrEmpty(toPath) ? rel : toPath + "/" + rel;
+                            var so = new SerializedObject(l.vfComponent);
+                            var content = so.FindProperty("content");
+                            var nameProp = content != null ? content.FindPropertyRelative("name") : null;
+                            if (nameProp != null)
+                            {
+                                Undo.RecordObject(l.vfComponent, UndoName);
+                                nameProp.stringValue = dst;
+                                so.ApplyModifiedProperties();
+                                EditorUtility.SetDirty(l.vfComponent);
+                            }
                         }
+                        if (!string.IsNullOrEmpty(oldPrefix) && !string.Equals(oldPrefix, toPath, StringComparison.Ordinal))
+                            RewriteRulePaths(avatar, oldPrefix, toPath);
+                        return true;
                     }
-                    Undo.CollapseUndoOperations(group);
-                    return true;
+                    finally
+                    {
+                        Undo.CollapseUndoOperations(group);
+                    }
                 }
             }
 
@@ -1182,26 +1190,37 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            var comp = FindExistingSingleFeature(avatar, s_spsOptionsType) ?? existingOptComp;
-            if (comp == null)
+            try
             {
-                // SpsOptions carries [FeatureRootOnly] & [FeatureOnlyOneAllowed]: attach directly to avatar.gameObject.
-                comp = CreateRootFeatureComponent(avatar, s_spsOptionsType);
+                var comp = FindExistingSingleFeature(avatar, s_spsOptionsType) ?? existingOptComp;
+                bool created = false;
+                if (comp == null)
+                {
+                    // SpsOptions carries [FeatureRootOnly] & [FeatureOnlyOneAllowed]: attach directly to avatar.gameObject.
+                    comp = CreateRootFeatureComponent(avatar, s_spsOptionsType);
+                    created = comp != null;
+                }
+                if (comp == null) return false;
+
+                var so = new SerializedObject(comp);
+                var content = so.FindProperty("content");
+                var pathProp = content != null ? content.FindPropertyRelative("menuPath") : null;
+                if (pathProp == null || pathProp.propertyType != SerializedPropertyType.String)
+                {
+                    if (created) Undo.DestroyObjectImmediate(comp);
+                    return false;
+                }
+
+                Undo.RecordObject(comp, UndoName);
+                pathProp.stringValue = newMenuPath ?? "SPS";
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(comp);
+                return true;
             }
-            if (comp == null) return false;
-
-            var so = new SerializedObject(comp);
-            var content = so.FindProperty("content");
-            var pathProp = content != null ? content.FindPropertyRelative("menuPath") : null;
-            if (pathProp == null || pathProp.propertyType != SerializedPropertyType.String) return false;
-
-            Undo.RecordObject(comp, UndoName);
-            pathProp.stringValue = newMenuPath ?? "SPS";
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(comp);
-            Undo.CollapseUndoOperations(group);
-            return true;
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         public static bool SetSpsIcon(VRCAvatarDescriptor avatar, Texture2D icon, Component existingOptComp = null)
@@ -1212,22 +1231,36 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
+            try
+            {
+                var comp = FindExistingSingleFeature(avatar, s_spsOptionsType) ?? existingOptComp;
+                bool created = false;
+                if (comp == null)
+                {
+                    comp = CreateRootFeatureComponent(avatar, s_spsOptionsType);
+                    created = comp != null;
+                }
+                if (comp == null) return false;
 
-            var comp = FindExistingSingleFeature(avatar, s_spsOptionsType) ?? existingOptComp;
-            if (comp == null) comp = CreateRootFeatureComponent(avatar, s_spsOptionsType);
-            if (comp == null) return false;
+                var so = new SerializedObject(comp);
+                var content = so.FindProperty("content");
+                var iconProp = content != null ? content.FindPropertyRelative("menuIcon") : null;
+                if (iconProp == null)
+                {
+                    if (created) Undo.DestroyObjectImmediate(comp);
+                    return false;
+                }
 
-            var so = new SerializedObject(comp);
-            var content = so.FindProperty("content");
-            var iconProp = content != null ? content.FindPropertyRelative("menuIcon") : null;
-            if (iconProp == null) return false;
-
-            Undo.RecordObject(comp, UndoName);
-            WriteGuidProperty(iconProp, icon);
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(comp);
-            Undo.CollapseUndoOperations(group);
-            return true;
+                Undo.RecordObject(comp, UndoName);
+                WriteGuidProperty(iconProp, icon);
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(comp);
+                return true;
+            }
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         public static bool UpsertMoveMenuItem(VRCAvatarDescriptor avatar, string sourcePath, string currentPath, string toPath)
@@ -1239,62 +1272,70 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            // Check existing MoveMenuItem on avatar root that produced currentPath or matches sourcePath.
-            Component match = null;
-            foreach (var c in avatar.GetComponents(s_vrcFuryType))
+            try
             {
-                if (c == null || s_contentField == null) continue;
-                var f = s_contentField.GetValue(c);
-                if (f == null || f.GetType() != s_moveMenuItemType) continue;
-                string fFrom = GetString(s_moveFromPath, f);
-                string fTo = GetString(s_moveToPath, f);
-                if ((!string.IsNullOrEmpty(currentPath) && string.Equals(fTo, currentPath, StringComparison.Ordinal)) ||
-                    string.Equals(fFrom, sourcePath, StringComparison.Ordinal))
+                // Check existing MoveMenuItem on avatar root that produced currentPath or matches sourcePath.
+                Component match = null;
+                foreach (var c in avatar.GetComponents(s_vrcFuryType))
                 {
-                    match = c;
-                    break;
+                    if (c == null || s_contentField == null) continue;
+                    var f = s_contentField.GetValue(c);
+                    if (f == null || f.GetType() != s_moveMenuItemType) continue;
+                    string fFrom = GetString(s_moveFromPath, f);
+                    string fTo = GetString(s_moveToPath, f);
+                    if ((!string.IsNullOrEmpty(currentPath) && string.Equals(fTo, currentPath, StringComparison.Ordinal)) ||
+                        string.Equals(fFrom, sourcePath, StringComparison.Ordinal))
+                    {
+                        match = c;
+                        break;
+                    }
                 }
-            }
 
-            string origFrom = match != null ? GetString(s_moveFromPath, s_contentField.GetValue(match)) : (!string.IsNullOrEmpty(sourcePath) ? sourcePath : currentPath);
+                string origFrom = match != null ? GetString(s_moveFromPath, s_contentField.GetValue(match)) : (!string.IsNullOrEmpty(sourcePath) ? sourcePath : currentPath);
 
-            if (match != null && !string.IsNullOrEmpty(toPath) && string.Equals(origFrom, toPath, StringComparison.Ordinal))
-            {
-                if (CanDirectDestroyComponent(match)) Undo.DestroyObjectImmediate(match);
-                RewriteRulePaths(avatar, currentPath, toPath);
-                Undo.CollapseUndoOperations(group);
-                return true;
-            }
-
-            if (match == null)
-            {
-                if (!string.IsNullOrEmpty(toPath) && string.Equals(origFrom, toPath, StringComparison.Ordinal))
+                if (match != null && !string.IsNullOrEmpty(toPath) && string.Equals(origFrom, toPath, StringComparison.Ordinal)
+                    && CanDirectDestroyComponent(match))
                 {
-                    Undo.CollapseUndoOperations(group);
+                    Undo.DestroyObjectImmediate(match);
+                    RewriteRulePaths(avatar, currentPath, toPath);
                     return true;
                 }
-                match = CreateRootFeatureComponent(avatar, s_moveMenuItemType);
+
+                bool created = false;
+                if (match == null)
+                {
+                    if (!string.IsNullOrEmpty(toPath) && string.Equals(origFrom, toPath, StringComparison.Ordinal))
+                        return true;
+                    match = CreateRootFeatureComponent(avatar, s_moveMenuItemType);
+                    created = match != null;
+                }
+                if (match == null) return false;
+
+                var so = new SerializedObject(match);
+                var content = so.FindProperty("content");
+                var pFrom = content != null ? content.FindPropertyRelative("fromPath") : null;
+                var pTo = content != null ? content.FindPropertyRelative("toPath") : null;
+                if (pFrom == null || pTo == null)
+                {
+                    if (created) Undo.DestroyObjectImmediate(match);
+                    return false;
+                }
+
+                Undo.RecordObject(match, UndoName);
+                pFrom.stringValue = origFrom;
+                pTo.stringValue = toPath ?? "";
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(match);
+
+                if (!string.IsNullOrEmpty(toPath) && !string.IsNullOrEmpty(currentPath) && currentPath != toPath)
+                    RewriteRulePaths(avatar, currentPath, toPath);
+
+                return true;
             }
-            if (match == null) return false;
-
-            var so = new SerializedObject(match);
-            var content = so.FindProperty("content");
-            var pFrom = content != null ? content.FindPropertyRelative("fromPath") : null;
-            var pTo = content != null ? content.FindPropertyRelative("toPath") : null;
-            if (pFrom == null || pTo == null) return false;
-
-            Undo.RecordObject(match, UndoName);
-            pFrom.stringValue = origFrom;
-            pTo.stringValue = toPath ?? "";
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(match);
-
-            if (!string.IsNullOrEmpty(toPath) && !string.IsNullOrEmpty(currentPath) && currentPath != toPath)
-                RewriteRulePaths(avatar, currentPath, toPath);
-
-            Undo.CollapseUndoOperations(group);
-            return true;
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         public static bool UpsertSetIcon(VRCAvatarDescriptor avatar, string path, Texture2D icon)
@@ -1305,34 +1346,48 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            Component match = null;
-            foreach (var c in avatar.GetComponents(s_vrcFuryType))
+            try
             {
-                if (c == null || s_contentField == null) continue;
-                var f = s_contentField.GetValue(c);
-                if (f != null && f.GetType() == s_setIconType && string.Equals(GetString(s_setIconPath, f), path, StringComparison.Ordinal))
+                Component match = null;
+                foreach (var c in avatar.GetComponents(s_vrcFuryType))
                 {
-                    match = c;
-                    break;
+                    if (c == null || s_contentField == null) continue;
+                    var f = s_contentField.GetValue(c);
+                    if (f != null && f.GetType() == s_setIconType && string.Equals(GetString(s_setIconPath, f), path, StringComparison.Ordinal))
+                    {
+                        match = c;
+                        break;
+                    }
                 }
+                bool created = false;
+                if (match == null)
+                {
+                    match = CreateRootFeatureComponent(avatar, s_setIconType);
+                    created = match != null;
+                }
+                if (match == null) return false;
+
+                var so = new SerializedObject(match);
+                var content = so.FindProperty("content");
+                var pPath = content != null ? content.FindPropertyRelative("path") : null;
+                var pIcon = content != null ? content.FindPropertyRelative("icon") : null;
+                if (pPath == null || pIcon == null)
+                {
+                    if (created) Undo.DestroyObjectImmediate(match);
+                    return false;
+                }
+
+                Undo.RecordObject(match, UndoName);
+                pPath.stringValue = path;
+                WriteGuidProperty(pIcon, icon);
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(match);
+                return true;
             }
-            if (match == null) match = CreateRootFeatureComponent(avatar, s_setIconType);
-            if (match == null) return false;
-
-            var so = new SerializedObject(match);
-            var content = so.FindProperty("content");
-            var pPath = content != null ? content.FindPropertyRelative("path") : null;
-            var pIcon = content != null ? content.FindPropertyRelative("icon") : null;
-            if (pPath == null || pIcon == null) return false;
-
-            Undo.RecordObject(match, UndoName);
-            pPath.stringValue = path;
-            WriteGuidProperty(pIcon, icon);
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(match);
-            Undo.CollapseUndoOperations(group);
-            return true;
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         public static bool UpsertReorderMenuItem(VRCAvatarDescriptor avatar, string path, int position)
@@ -1343,34 +1398,48 @@ namespace lilMCR.MenuStudio
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoName);
-
-            Component match = null;
-            foreach (var c in avatar.GetComponents(s_vrcFuryType))
+            try
             {
-                if (c == null || s_contentField == null) continue;
-                var f = s_contentField.GetValue(c);
-                if (f != null && f.GetType() == s_reorderMenuItemType && string.Equals(GetString(s_reorderPath, f), path, StringComparison.Ordinal))
+                Component match = null;
+                foreach (var c in avatar.GetComponents(s_vrcFuryType))
                 {
-                    match = c;
-                    break;
+                    if (c == null || s_contentField == null) continue;
+                    var f = s_contentField.GetValue(c);
+                    if (f != null && f.GetType() == s_reorderMenuItemType && string.Equals(GetString(s_reorderPath, f), path, StringComparison.Ordinal))
+                    {
+                        match = c;
+                        break;
+                    }
                 }
+                bool created = false;
+                if (match == null)
+                {
+                    match = CreateRootFeatureComponent(avatar, s_reorderMenuItemType);
+                    created = match != null;
+                }
+                if (match == null) return false;
+
+                var so = new SerializedObject(match);
+                var content = so.FindProperty("content");
+                var pPath = content != null ? content.FindPropertyRelative("path") : null;
+                var pPos = content != null ? content.FindPropertyRelative("position") : null;
+                if (pPath == null || pPos == null)
+                {
+                    if (created) Undo.DestroyObjectImmediate(match);
+                    return false;
+                }
+
+                Undo.RecordObject(match, UndoName);
+                pPath.stringValue = path;
+                pPos.intValue = position;
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(match);
+                return true;
             }
-            if (match == null) match = CreateRootFeatureComponent(avatar, s_reorderMenuItemType);
-            if (match == null) return false;
-
-            var so = new SerializedObject(match);
-            var content = so.FindProperty("content");
-            var pPath = content != null ? content.FindPropertyRelative("path") : null;
-            var pPos = content != null ? content.FindPropertyRelative("position") : null;
-            if (pPath == null || pPos == null) return false;
-
-            Undo.RecordObject(match, UndoName);
-            pPath.stringValue = path;
-            pPos.intValue = position;
-            so.ApplyModifiedProperties();
-            EditorUtility.SetDirty(match);
-            Undo.CollapseUndoOperations(group);
-            return true;
+            finally
+            {
+                Undo.CollapseUndoOperations(group);
+            }
         }
 
         public static bool TryGetOverrideMenuSettings(VRCAvatarDescriptor avatar, out Component comp, out string nextText, out Texture2D nextIcon)
@@ -1434,7 +1503,10 @@ namespace lilMCR.MenuStudio
                 if (propName == null) continue;
                 string cur = ft == s_setIconType ? GetString(s_setIconPath, f) : GetString(s_reorderPath, f);
                 if (cur != oldPrefix && !cur.StartsWith(oldPrefix + "/", StringComparison.Ordinal)) continue;
-                string next = cur == oldPrefix ? newPrefix : newPrefix + cur.Substring(oldPrefix.Length);
+                string next;
+                if (cur == oldPrefix) next = newPrefix ?? "";
+                else if (string.IsNullOrEmpty(newPrefix)) next = cur.Substring(oldPrefix.Length + 1);
+                else next = newPrefix + cur.Substring(oldPrefix.Length);
                 var so = new SerializedObject(c);
                 var content = so.FindProperty("content");
                 var p = content != null ? content.FindPropertyRelative(propName) : null;
@@ -1449,6 +1521,9 @@ namespace lilMCR.MenuStudio
         static void RemoveAvatarRootRulesForPath(VRCAvatarDescriptor avatar, string srcPath, string curPath)
         {
             if (avatar == null) return;
+            bool hasSrc = !string.IsNullOrEmpty(srcPath);
+            bool hasCur = !string.IsNullOrEmpty(curPath);
+            if (!hasSrc && !hasCur) return;
             foreach (var c in avatar.GetComponents(s_vrcFuryType))
             {
                 if (c == null || !CanDirectDestroyComponent(c) || s_contentField == null) continue;
@@ -1460,17 +1535,17 @@ namespace lilMCR.MenuStudio
                 {
                     string fp = GetString(s_moveFromPath, f);
                     string tp = GetString(s_moveToPath, f);
-                    hit = fp == srcPath || tp == curPath;
+                    hit = (hasSrc && fp == srcPath) || (hasCur && tp == curPath);
                 }
                 else if (ft == s_setIconType)
                 {
                     string p = GetString(s_setIconPath, f);
-                    hit = p == srcPath || p == curPath;
+                    hit = (hasSrc && p == srcPath) || (hasCur && p == curPath);
                 }
                 else if (ft == s_reorderMenuItemType)
                 {
                     string p = GetString(s_reorderPath, f);
-                    hit = p == srcPath || p == curPath;
+                    hit = (hasSrc && p == srcPath) || (hasCur && p == curPath);
                 }
                 if (hit) Undo.DestroyObjectImmediate(c);
             }
