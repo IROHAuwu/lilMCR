@@ -1287,6 +1287,176 @@ namespace liltoon_MCR
             return safe.Length == 0 ? "Avatar" : safe;
         }
 
+        //------------------------------------------------------------------------------------------
+        // NDMF Preview Proxy Resolution (side-effect-free reflection, zero new asmdef dependencies)
+
+        private static bool s_ndmfProxyBound;
+        private static MethodInfo s_getOriginalForProxy;
+        private static FieldInfo s_previewSceneField;
+        private static string s_previewSceneName = "___NDMF Preview___";
+        private static readonly Dictionary<GameObject, Renderer> s_previewProxyMap = new Dictionary<GameObject, Renderer>();
+        private static double s_previewProxyScanTime = -1.0;
+        private static int s_lastPreviewRootCount = -1;
+
+        private static void EnsureNdmfProxyBinding()
+        {
+            if(s_ndmfProxyBound) return;
+            s_ndmfProxyBound = true;
+            try
+            {
+                Assembly ndmfAsm = null;
+                foreach(Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if(string.Equals(a.GetName().Name, "nadena.dev.ndmf", StringComparison.Ordinal))
+                    {
+                        ndmfAsm = a;
+                        break;
+                    }
+                }
+                if(ndmfAsm == null) return;
+
+                Type ndmfPreviewType = ndmfAsm.GetType("nadena.dev.ndmf.preview.NDMFPreview");
+                if(ndmfPreviewType != null)
+                {
+                    s_getOriginalForProxy = ndmfPreviewType.GetMethod(
+                        "GetOriginalObjectForProxy",
+                        BindingFlags.Public | BindingFlags.Static,
+                        null,
+                        new[] { typeof(GameObject) },
+                        null);
+                }
+
+                Type sceneMgrType = ndmfAsm.GetType("nadena.dev.ndmf.preview.NDMFPreviewSceneManager");
+                if(sceneMgrType != null)
+                {
+                    s_previewSceneField = sceneMgrType.GetField("_previewScene", BindingFlags.NonPublic | BindingFlags.Static);
+                    FieldInfo nameField = sceneMgrType.GetField("PreviewSceneName", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    if(nameField != null)
+                    {
+                        string val = nameField.GetValue(null) as string;
+                        if(!string.IsNullOrEmpty(val)) s_previewSceneName = val;
+                    }
+                }
+            }
+            catch
+            {
+                s_getOriginalForProxy = null;
+                s_previewSceneField = null;
+            }
+        }
+
+        private static Scene FindActiveNdmfPreviewScene()
+        {
+            Scene previewScene = default;
+            if(s_previewSceneField != null)
+            {
+                try
+                {
+                    object val = s_previewSceneField.GetValue(null);
+                    if(val is Scene sc) previewScene = sc;
+                }
+                catch { }
+            }
+            if(!previewScene.IsValid() || !previewScene.isLoaded)
+            {
+                previewScene = SceneManager.GetSceneByName(s_previewSceneName);
+            }
+            if(!previewScene.IsValid() || !previewScene.isLoaded) return default;
+            return previewScene;
+        }
+
+        private static void ScanPreviewProxies(Scene previewScene)
+        {
+            s_previewProxyMap.Clear();
+            GameObject[] roots = previewScene.GetRootGameObjects();
+            for(int i = 0; i < roots.Length; i++)
+            {
+                GameObject root = roots[i];
+                if(root == null) continue;
+                foreach(Renderer r in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if(r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    GameObject orig = ResolveOriginalObject(r.gameObject);
+                    if(orig != null && orig != r.gameObject)
+                    {
+                        s_previewProxyMap[orig] = r;
+                    }
+                }
+            }
+            s_previewProxyScanTime = EditorApplication.timeSinceStartup;
+            s_lastPreviewRootCount = roots.Length;
+        }
+
+        /// <summary>
+        /// Resolves the currently active NDMF preview proxy renderer for an original scene renderer,
+        /// or returns <paramref name="original"/> when preview is inactive or NDMF is absent.
+        /// </summary>
+        public static Renderer ResolvePreviewRenderer(Renderer original)
+        {
+            if(original == null || EditorApplication.isPlayingOrWillChangePlaymode) return original;
+            EnsureNdmfProxyBinding();
+            if(s_getOriginalForProxy == null) return original;
+
+            Scene previewScene = FindActiveNdmfPreviewScene();
+            if(!previewScene.IsValid() || !previewScene.isLoaded)
+            {
+                if(s_previewProxyMap.Count > 0) s_previewProxyMap.Clear();
+                return original;
+            }
+
+            double now = EditorApplication.timeSinceStartup;
+            if(now - s_previewProxyScanTime > 0.05 || previewScene.rootCount != s_lastPreviewRootCount)
+            {
+                ScanPreviewProxies(previewScene);
+            }
+
+            Renderer proxy;
+            if(s_previewProxyMap.TryGetValue(original.gameObject, out proxy))
+            {
+                if(proxy == null || !proxy.enabled || !proxy.gameObject.activeInHierarchy)
+                {
+                    ScanPreviewProxies(previewScene);
+                    s_previewProxyMap.TryGetValue(original.gameObject, out proxy);
+                }
+            }
+
+            if(proxy != null && proxy.enabled && proxy.gameObject.activeInHierarchy &&
+               ((original is SkinnedMeshRenderer && proxy is SkinnedMeshRenderer) ||
+                (original is MeshRenderer && proxy is MeshRenderer)))
+            {
+                return proxy;
+            }
+            return original;
+        }
+
+        /// <summary>
+        /// Resolves an NDMF preview proxy GameObject back to its original scene GameObject,
+        /// or returns <paramref name="obj"/> unchanged.
+        /// </summary>
+        public static GameObject ResolveOriginalObject(GameObject obj)
+        {
+            if(obj == null) return null;
+            EnsureNdmfProxyBinding();
+            if(s_getOriginalForProxy == null) return obj;
+            try
+            {
+                GameObject orig = s_getOriginalForProxy.Invoke(null, new object[] { obj }) as GameObject;
+                return orig != null ? orig : obj;
+            }
+            catch
+            {
+                return obj;
+            }
+        }
+
+        /// <summary>Clears the cached mapping between scene renderers and NDMF preview proxies.</summary>
+        public static void InvalidatePreviewProxyCache()
+        {
+            s_previewProxyScanTime = -1.0;
+            s_lastPreviewRootCount = -1;
+            s_previewProxyMap.Clear();
+        }
+
     }
 }
 #endif

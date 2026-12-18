@@ -14,6 +14,16 @@ namespace Macaron.Hair
         public Vector2[] uv;
         public Vector3[] world;            // last baked world positions
         Mesh baked;
+        Renderer lastTarget;
+        Mesh lastMesh;
+        Matrix4x4 lastMatrix;
+        Matrix4x4[] lastBones;
+        float[] lastBlends;
+        Bounds worldBounds;
+        bool hasBounds;
+
+        public Bounds WorldBounds => worldBounds;
+        public bool HasWorldBounds => hasBounds;
 
         public static FaceMeshCache Create(Mesh mesh)
         {
@@ -93,24 +103,134 @@ namespace Macaron.Hair
             return parents;
         }
 
+        static Mesh ResolveRendererMesh(Renderer r)
+        {
+            if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
+            var mf = r != null ? r.GetComponent<MeshFilter>() : null;
+            return mf != null ? mf.sharedMesh : null;
+        }
+
+        void ResolveTarget(Renderer r, out Renderer target, out Mesh targetMesh)
+        {
+            target = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(r) ?? r;
+            targetMesh = ResolveRendererMesh(target);
+            if (islands == null)
+            {
+                if (targetMesh == null)
+                {
+                    target = r;
+                    targetMesh = ResolveRendererMesh(target) ?? source;
+                }
+            }
+            else if (targetMesh == null || source == null || targetMesh.vertexCount != source.vertexCount)
+            {
+                target = r;
+                targetMesh = source;
+            }
+        }
+
+        static Bounds ComputeBounds(Vector3[] pts)
+        {
+            if (pts == null || pts.Length == 0) return default;
+            Bounds b = new Bounds(pts[0], Vector3.zero);
+            for (int i = 1; i < pts.Length; i++) b.Encapsulate(pts[i]);
+            b.Expand(0.01f);
+            return b;
+        }
+
+        public bool RefreshIfNeeded(Renderer r)
+        {
+            if (r == null) return false;
+            ResolveTarget(r, out var target, out var targetMesh);
+            if (target == null || targetMesh == null) return false;
+
+            Matrix4x4 rMat = target.transform.localToWorldMatrix;
+            bool changed = world == null || target != lastTarget || targetMesh != lastMesh || rMat != lastMatrix
+                || world.Length != targetMesh.vertexCount;
+
+            if (!changed && target is SkinnedMeshRenderer smr)
+            {
+                Transform[] bones = smr.bones;
+                int boneLen = bones != null ? bones.Length : 0;
+                if (lastBones == null || lastBones.Length != boneLen) changed = true;
+                else if (bones != null)
+                {
+                    for (int i = 0; i < bones.Length; i++)
+                    {
+                        Matrix4x4 bm = bones[i] != null ? bones[i].localToWorldMatrix : Matrix4x4.zero;
+                        if (lastBones[i] != bm) { changed = true; break; }
+                    }
+                }
+                if (!changed)
+                {
+                    int bsCount = targetMesh.blendShapeCount;
+                    if (lastBlends == null || lastBlends.Length != bsCount) changed = true;
+                    else
+                    {
+                        for (int i = 0; i < bsCount; i++)
+                        {
+                            if (lastBlends[i] != smr.GetBlendShapeWeight(i)) { changed = true; break; }
+                        }
+                    }
+                }
+            }
+
+            if (!changed) return false;
+            Bake(r);
+            return true;
+        }
+
         public void Bake(Renderer r)
         {
-            if (r is SkinnedMeshRenderer smr)
+            if (r == null) return;
+            ResolveTarget(r, out var target, out var targetMesh);
+            if (target == null || targetMesh == null) return;
+
+            if (islands == null && targetMesh != source)
             {
+                source = targetMesh;
+                triangles = new int[targetMesh.subMeshCount][];
+                for (int s = 0; s < targetMesh.subMeshCount; s++)
+                    triangles[s] = targetMesh.GetTopology(s) == MeshTopology.Triangles ? targetMesh.GetTriangles(s) : new int[0];
+            }
+
+            lastTarget = target;
+            lastMesh = targetMesh;
+            lastMatrix = target.transform.localToWorldMatrix;
+
+            if (target is SkinnedMeshRenderer smr)
+            {
+                Transform[] bones = smr.bones;
+                int boneLen = bones != null ? bones.Length : 0;
+                if (lastBones == null || lastBones.Length != boneLen) lastBones = new Matrix4x4[boneLen];
+                if (bones != null)
+                {
+                    for (int i = 0; i < bones.Length; i++)
+                        lastBones[i] = bones[i] != null ? bones[i].localToWorldMatrix : Matrix4x4.zero;
+                }
+                int bsCount = targetMesh.blendShapeCount;
+                if (lastBlends == null || lastBlends.Length != bsCount) lastBlends = new float[bsCount];
+                for (int i = 0; i < bsCount; i++) lastBlends[i] = smr.GetBlendShapeWeight(i);
+
                 if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
                 smr.BakeMesh(baked, false);
                 var v = baked.vertices;
-                var m = Matrix4x4.TRS(r.transform.position, r.transform.rotation, Vector3.one);
+                var m = Matrix4x4.TRS(target.transform.position, target.transform.rotation, Vector3.one);
                 world = new Vector3[v.Length];
                 for (int i = 0; i < v.Length; i++) world[i] = m.MultiplyPoint3x4(v[i]);
             }
             else
             {
-                var v = source.vertices;
-                var m = r.transform.localToWorldMatrix;
+                lastBones = null;
+                lastBlends = null;
+                var v = targetMesh.vertices;
+                var m = target.transform.localToWorldMatrix;
                 world = new Vector3[v.Length];
                 for (int i = 0; i < v.Length; i++) world[i] = m.MultiplyPoint3x4(v[i]);
             }
+
+            hasBounds = world != null && world.Length > 0;
+            worldBounds = hasBounds ? ComputeBounds(world) : default;
         }
 
         public void Dispose() { if (baked) Object.DestroyImmediate(baked); }

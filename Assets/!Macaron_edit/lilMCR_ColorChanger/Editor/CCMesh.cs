@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
 
 namespace liltoon_MCR.ColorChanger
@@ -80,7 +81,40 @@ namespace liltoon_MCR.ColorChanger
 
         static readonly Dictionary<Renderer, Vector3[][]> bakeCache = new Dictionary<Renderer, Vector3[][]>();
 
-        public static void FlushCache() { bakeCache.Clear(); }
+        sealed class LiveBakeEntry
+        {
+            public Renderer target;
+            public Mesh mesh;
+            public Matrix4x4 rendererMatrix;
+            public Matrix4x4[] boneMatrices;
+            public float[] blendWeights;
+            public Vector3[] positions;
+            public Bounds bounds;
+        }
+
+        static readonly Dictionary<Renderer, LiveBakeEntry> liveBakeCache = new Dictionary<Renderer, LiveBakeEntry>();
+        static Mesh liveBakeTempMesh;
+
+        static CCMesh()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload += ClearLiveTempMesh;
+        }
+
+        static void ClearLiveTempMesh()
+        {
+            liveBakeCache.Clear();
+            if(liveBakeTempMesh != null)
+            {
+                UnityEngine.Object.DestroyImmediate(liveBakeTempMesh);
+                liveBakeTempMesh = null;
+            }
+        }
+
+        public static void FlushCache()
+        {
+            bakeCache.Clear();
+            ClearLiveTempMesh();
+        }
 
         static Vector3[][] Baked(Renderer r)
         {
@@ -134,6 +168,121 @@ namespace liltoon_MCR.ColorChanger
             return s.triangles.Length > 0;
         }
 
+        static Bounds ComputeBounds(Vector3[] pts)
+        {
+            if(pts == null || pts.Length == 0) return new Bounds(Vector3.zero, Vector3.zero);
+            Bounds b = new Bounds(pts[0], Vector3.zero);
+            for(int i = 1; i < pts.Length; i++) b.Encapsulate(pts[i]);
+            b.Expand(0.01f);
+            return b;
+        }
+
+        /// <summary>
+        /// Returns live world-space vertex positions (preferring the active NDMF preview proxy) for Scene View
+        /// highlights and raycasting without mutating deterministic <see cref="CCSlot.positions"/>.
+        /// </summary>
+        public static Vector3[] LivePositions(CCSlot s, out Bounds worldBounds)
+        {
+            worldBounds = default;
+            if(s == null || s.renderer == null || !LoadGeometry(s)) return null;
+
+            Renderer target = MacaronCore.ResolvePreviewRenderer(s.renderer);
+            Mesh targetMesh = target != null ? SharedMesh(target) : null;
+            if(target == null || targetMesh == null || targetMesh.vertexCount != s.positions.Length)
+            {
+                target = s.renderer;
+                targetMesh = SharedMesh(target);
+            }
+            if(target == null || targetMesh == null || targetMesh.vertexCount != s.positions.Length)
+            {
+                worldBounds = ComputeBounds(s.positions);
+                return s.positions;
+            }
+
+            LiveBakeEntry entry;
+            liveBakeCache.TryGetValue(s.renderer, out entry);
+
+            Matrix4x4 rMat = target.transform.localToWorldMatrix;
+            var smr = target as SkinnedMeshRenderer;
+            bool changed = entry == null || entry.target != target || entry.mesh != targetMesh || entry.rendererMatrix != rMat
+                || entry.positions == null || entry.positions.Length != targetMesh.vertexCount;
+
+            Transform[] bones = smr != null ? smr.bones : null;
+            int bsCount = smr != null ? targetMesh.blendShapeCount : 0;
+
+            if(!changed && smr != null)
+            {
+                int boneLen = bones != null ? bones.Length : 0;
+                if(entry.boneMatrices == null || entry.boneMatrices.Length != boneLen) changed = true;
+                else if(bones != null)
+                {
+                    for(int i = 0; i < bones.Length; i++)
+                    {
+                        Matrix4x4 bm = bones[i] != null ? bones[i].localToWorldMatrix : Matrix4x4.zero;
+                        if(entry.boneMatrices[i] != bm) { changed = true; break; }
+                    }
+                }
+                if(!changed)
+                {
+                    if(entry.blendWeights == null || entry.blendWeights.Length != bsCount) changed = true;
+                    else
+                    {
+                        for(int i = 0; i < bsCount; i++)
+                        {
+                            if(entry.blendWeights[i] != smr.GetBlendShapeWeight(i)) { changed = true; break; }
+                        }
+                    }
+                }
+            }
+
+            if(!changed)
+            {
+                worldBounds = entry.bounds;
+                return entry.positions;
+            }
+
+            if(entry == null)
+            {
+                entry = new LiveBakeEntry();
+                liveBakeCache[s.renderer] = entry;
+            }
+            entry.target = target;
+            entry.mesh = targetMesh;
+            entry.rendererMatrix = rMat;
+
+            Vector3[] pos;
+            if(smr != null)
+            {
+                int boneLen = bones != null ? bones.Length : 0;
+                if(entry.boneMatrices == null || entry.boneMatrices.Length != boneLen) entry.boneMatrices = new Matrix4x4[boneLen];
+                if(bones != null)
+                {
+                    for(int i = 0; i < bones.Length; i++)
+                        entry.boneMatrices[i] = bones[i] != null ? bones[i].localToWorldMatrix : Matrix4x4.zero;
+                }
+                if(entry.blendWeights == null || entry.blendWeights.Length != bsCount) entry.blendWeights = new float[bsCount];
+                for(int i = 0; i < bsCount; i++) entry.blendWeights[i] = smr.GetBlendShapeWeight(i);
+
+                if(liveBakeTempMesh == null) liveBakeTempMesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                smr.BakeMesh(liveBakeTempMesh, false);
+                pos = liveBakeTempMesh.vertices;
+                Matrix4x4 m = Matrix4x4.TRS(target.transform.position, target.transform.rotation, Vector3.one);
+                for(int i = 0; i < pos.Length; i++) pos[i] = m.MultiplyPoint3x4(pos[i]);
+            }
+            else
+            {
+                entry.boneMatrices = null;
+                entry.blendWeights = null;
+                pos = targetMesh.vertices;
+                for(int i = 0; i < pos.Length; i++) pos[i] = rMat.MultiplyPoint3x4(pos[i]);
+            }
+
+            entry.positions = pos;
+            entry.bounds = ComputeBounds(pos);
+            worldBounds = entry.bounds;
+            return pos;
+        }
+
         public static int IslandCount(CCSlot s)
         {
             if(s.triIsland != null) return s.islandIds.Length;
@@ -182,10 +331,12 @@ namespace liltoon_MCR.ColorChanger
         {
             distance = float.MaxValue;
             int best = -1;
-            if(!LoadGeometry(s)) return -1;
+            Bounds liveBounds;
+            Vector3[] pos = LivePositions(s, out liveBounds);
+            if(pos == null || s.triangles == null || s.triangles.Length < 3 || !liveBounds.IntersectRay(ray)) return -1;
             for(int t = 0; t + 2 < s.triangles.Length; t += 3)
             {
-                Vector3 a = s.positions[s.triangles[t]], b = s.positions[s.triangles[t + 1]], c = s.positions[s.triangles[t + 2]];
+                Vector3 a = pos[s.triangles[t]], b = pos[s.triangles[t + 1]], c = pos[s.triangles[t + 2]];
                 Vector3 e1 = b - a, e2 = c - a, p = Vector3.Cross(ray.direction, e2);
                 float det = Vector3.Dot(e1, p);
                 if(Mathf.Abs(det) < 1e-9f) continue;

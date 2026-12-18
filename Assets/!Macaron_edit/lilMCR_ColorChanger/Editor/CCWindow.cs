@@ -500,10 +500,12 @@ namespace liltoon_MCR.ColorChanger
             var lines = new List<Vector3>();
             foreach(var s in flashSlots)
             {
-                if(!CCMesh.LoadGeometry(s)) continue;
+                Bounds _;
+                Vector3[] pos = CCMesh.LivePositions(s, out _);
+                if(pos == null) continue;
                 for(int t = 0; t + 2 < s.triangles.Length && lines.Count < 150000; t += 3)
                 {
-                    Vector3 a = s.positions[s.triangles[t]], b = s.positions[s.triangles[t + 1]], c = s.positions[s.triangles[t + 2]];
+                    Vector3 a = pos[s.triangles[t]], b = pos[s.triangles[t + 1]], c = pos[s.triangles[t + 2]];
                     lines.Add(a); lines.Add(b); lines.Add(b); lines.Add(c); lines.Add(c); lines.Add(a);
                 }
             }
@@ -582,7 +584,7 @@ namespace liltoon_MCR.ColorChanger
             if(e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { SetPicking(false); e.Use(); Repaint(); return; }
             if(e.type != EventType.MouseDown || e.button != 0 || e.alt) return;
             int matIndex;
-            GameObject go = HandleUtility.PickGameObject(e.mousePosition, out matIndex);
+            GameObject go = MacaronCore.ResolveOriginalObject(HandleUtility.PickGameObject(e.mousePosition, out matIndex));
             Renderer rd = go != null ? go.GetComponent<Renderer>() : null;
             CCSlot slot = rd != null ? session.slots.FirstOrDefault(s => s.renderer == rd && s.submesh == matIndex) ?? session.slots.FirstOrDefault(s => s.renderer == rd) : null;
             e.Use();
@@ -779,7 +781,6 @@ namespace liltoon_MCR.ColorChanger
             foreach(var s in session.slots)
             {
                 if(s.boneEye || s.renderer == null || !s.renderer.gameObject.activeInHierarchy || !s.renderer.enabled) continue;
-                if(!s.renderer.bounds.IntersectRay(ray)) continue;
                 float d;
                 int t = CCMesh.Raycast(s, ray, out d);
                 if(t >= 0 && d < best) { best = d; hit = s; tri = t; }
@@ -820,6 +821,9 @@ namespace liltoon_MCR.ColorChanger
                 var f = grp.First();
                 var s = session.slots.FirstOrDefault(x => x.partPath == f.path && x.submesh == f.submesh && !x.boneEye);
                 if(s == null || CCMesh.IslandCount(s) == 0) continue;
+                Bounds _;
+                Vector3[] pos = CCMesh.LivePositions(s, out _);
+                if(pos == null) continue;
                 var ids = new HashSet<int>(grp.Select(x => x.part));
                 for(int t = 0; t < s.triIsland.Length; t++)
                 {
@@ -828,7 +832,7 @@ namespace liltoon_MCR.ColorChanger
                     bool fl = s == flashSlot && id == flashPart;
                     var list = fl ? flash : lines;
                     if(list.Count > 90000) continue;
-                    Vector3 a = s.positions[s.triangles[t * 3]], b = s.positions[s.triangles[t * 3 + 1]], c = s.positions[s.triangles[t * 3 + 2]];
+                    Vector3 a = pos[s.triangles[t * 3]], b = pos[s.triangles[t * 3 + 1]], c = pos[s.triangles[t * 3 + 2]];
                     list.Add(a); list.Add(b); list.Add(b); list.Add(c); list.Add(c); list.Add(a);
                 }
             }

@@ -16,6 +16,8 @@ namespace Macaron.Hair
         MacaronSheerHair s;
         FaceMeshCache cache;
         Renderer hoverRenderer;
+        Renderer hoverCacheRenderer;
+        FaceMeshCache hoverCache;
 
         static readonly string[] HairWords = { "hair", "kami", "bang", "fringe", "maegami", "髪", "髮", "前髪", "前髮" };
 
@@ -227,6 +229,9 @@ namespace Macaron.Hair
             SceneView.duringSceneGui -= DrawScene;
             cache?.Dispose();
             cache = null;
+            hoverCache?.Dispose();
+            hoverCache = null;
+            hoverCacheRenderer = null;
             if (picker == this) SetPicking(false);
         }
 
@@ -620,7 +625,8 @@ namespace Macaron.Hair
                 foreach (var r in root.GetComponentsInChildren<Renderer>())
                 {
                     if (r == s.face || !(r is SkinnedMeshRenderer || r is MeshRenderer)) continue;
-                    var mesh = HairBuilder.GetMesh(r);
+                    var targetRenderer = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(r) ?? r;
+                    var mesh = HairBuilder.GetMesh(targetRenderer) ?? HairBuilder.GetMesh(r);
                     if (mesh == null) continue;
                     var c = FaceMeshCache.CreateLight(mesh);
                     c.Bake(r);
@@ -644,7 +650,9 @@ namespace Macaron.Hair
             float bestDist = float.MaxValue;
             foreach (var kv in pickMeshes)
             {
-                if (kv.Key == null || !kv.Key.bounds.IntersectRay(ray)) continue;
+                if (kv.Key == null) continue;
+                kv.Value.RefreshIfNeeded(kv.Key);
+                if (!kv.Value.HasWorldBounds || !kv.Value.WorldBounds.IntersectRay(ray)) continue;
                 if (kv.Value.Raycast(ray, out _, out _, out var p))
                 {
                     float d = Vector3.Distance(ray.origin, p);
@@ -697,9 +705,15 @@ namespace Macaron.Hair
             if (mode == Mode.PickHair && picker == this)
             {
                 foreach (var kv in pickMeshes)
-                    if (kv.Key != null && s.hair.Any(h => h?.renderer == kv.Key)) DrawCached(kv.Value, new Color(MacaronGUI.Mint.r, MacaronGUI.Mint.g, MacaronGUI.Mint.b, 0.3f));
-                if (pickHover != null)
-                    foreach (var kv in pickMeshes) if (kv.Key == pickHover) DrawCached(kv.Value, new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.45f));
+                {
+                    if (kv.Key == null) continue;
+                    bool isSelected = s.hair.Any(h => h?.renderer == kv.Key);
+                    bool isHovered = kv.Key == pickHover;
+                    if (!isSelected && !isHovered) continue;
+                    kv.Value.RefreshIfNeeded(kv.Key);
+                    if (isSelected) DrawCached(kv.Value, new Color(MacaronGUI.Mint.r, MacaronGUI.Mint.g, MacaronGUI.Mint.b, 0.3f));
+                    if (isHovered) DrawCached(kv.Value, new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, 0.45f));
+                }
             }
         }
 
@@ -712,6 +726,7 @@ namespace Macaron.Hair
 
         static void DrawTriangles(FaceMeshCache c, int sub, IEnumerable<int> tris, Color color)
         {
+            if (c.world == null || c.triangles == null || sub < 0 || sub >= c.triangles.Length) return;
             var idx = c.triangles[sub];
             int n = idx.Length / 3;
             HairUvWindow.OverlayMaterial().SetPass(0);
@@ -734,14 +749,21 @@ namespace Macaron.Hair
             GL.PopMatrix();
         }
 
-        static void DrawRendererOverlay(Renderer r, Color color)
+        void DrawRendererOverlay(Renderer r, Color color)
         {
-            var mesh = HairBuilder.GetMesh(r);
+            if (r == null) return;
+            var targetRenderer = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(r) ?? r;
+            var mesh = HairBuilder.GetMesh(targetRenderer) ?? HairBuilder.GetMesh(r);
             if (mesh == null) return;
-            var c = FaceMeshCache.CreateLight(mesh);
-            c.Bake(r);
-            for (int sub = 0; sub < c.triangles.Length; sub++) DrawTriangles(c, sub, Enumerable.Range(0, c.triangles[sub].Length / 3), color);
-            c.Dispose();
+            if (hoverCache == null || hoverCacheRenderer != r)
+            {
+                hoverCache?.Dispose();
+                hoverCache = FaceMeshCache.CreateLight(mesh);
+                hoverCacheRenderer = r;
+            }
+            hoverCache.RefreshIfNeeded(r);
+            if (hoverCache.world == null) return;
+            for (int sub = 0; sub < hoverCache.triangles.Length; sub++) DrawTriangles(hoverCache, sub, Enumerable.Range(0, hoverCache.triangles[sub].Length / 3), color);
         }
     }
 }

@@ -19,6 +19,8 @@ namespace liltoon_MCR.MeshEditor
         private int[] slotIndices;
         private Bounds worldBounds;
         private Mesh bakeTempMesh;
+        private Renderer lastBakeTarget;
+        private Mesh lastBakeMesh;
         private Matrix4x4 lastRendererMatrix;
         private Matrix4x4[] lastBoneSig;
         private float[] lastBlendSig;
@@ -35,6 +37,8 @@ namespace liltoon_MCR.MeshEditor
             cachedMesh = mesh;
             cachedSlot = slot;
             slotIndices = submeshTris;
+            lastBakeTarget = null;
+            lastBakeMesh = null;
             lastRendererMatrix = Matrix4x4.zero;
             lastBoneSig = null;
             lastBlendSig = null;
@@ -48,6 +52,8 @@ namespace liltoon_MCR.MeshEditor
             cachedSlot = -1;
             worldVerts = null;
             slotIndices = null;
+            lastBakeTarget = null;
+            lastBakeMesh = null;
             lastBoneSig = null;
             lastBlendSig = null;
         }
@@ -60,7 +66,18 @@ namespace liltoon_MCR.MeshEditor
                 return;
             }
 
-            if (cachedRenderer is SkinnedMeshRenderer smr)
+            Renderer target = liltoon_MCR.MacaronCore.ResolvePreviewRenderer(cachedRenderer) ?? cachedRenderer;
+            Mesh targetMesh = target is SkinnedMeshRenderer ts
+                ? ts.sharedMesh
+                : (target.GetComponent<MeshFilter>() != null ? target.GetComponent<MeshFilter>().sharedMesh : null);
+            if (targetMesh == null || targetMesh.vertexCount != cachedMesh.vertexCount)
+            {
+                target = cachedRenderer;
+                targetMesh = cachedMesh;
+            }
+            if (target != lastBakeTarget || targetMesh != lastBakeMesh) force = true;
+
+            if (target is SkinnedMeshRenderer smr)
             {
                 // Full bone matrices (rotation and scale too) and BlendShape weights decide whether to re-bake.
                 Transform[] bones = smr.bones;
@@ -73,7 +90,7 @@ namespace liltoon_MCR.MeshEditor
                         if (lastBoneSig[i] != m) { boneChanged = true; break; }
                     }
                 }
-                int bsCount = cachedMesh.blendShapeCount;
+                int bsCount = targetMesh.blendShapeCount;
                 if (!boneChanged)
                 {
                     if (lastBlendSig == null || lastBlendSig.Length != bsCount) boneChanged = true;
@@ -86,9 +103,11 @@ namespace liltoon_MCR.MeshEditor
                     }
                 }
                 Matrix4x4 rMat = smr.transform.localToWorldMatrix;
-                if (!boneChanged && rMat == lastRendererMatrix && worldVerts != null && worldVerts.Length == cachedMesh.vertexCount)
+                if (!boneChanged && rMat == lastRendererMatrix && worldVerts != null && worldVerts.Length == targetMesh.vertexCount)
                     return;
 
+                lastBakeTarget = target;
+                lastBakeMesh = targetMesh;
                 lastRendererMatrix = rMat;
                 if (bones != null)
                 {
@@ -112,12 +131,14 @@ namespace liltoon_MCR.MeshEditor
             }
             else
             {
-                Matrix4x4 l2w = cachedRenderer.transform.localToWorldMatrix;
-                if (!force && l2w == lastRendererMatrix && worldVerts != null && worldVerts.Length == cachedMesh.vertexCount)
+                Matrix4x4 l2w = target.transform.localToWorldMatrix;
+                if (!force && l2w == lastRendererMatrix && worldVerts != null && worldVerts.Length == targetMesh.vertexCount)
                     return;
 
+                lastBakeTarget = target;
+                lastBakeMesh = targetMesh;
                 lastRendererMatrix = l2w;
-                Vector3[] src = cachedMesh.vertices;
+                Vector3[] src = targetMesh.vertices;
                 if (worldVerts == null || worldVerts.Length != src.Length) worldVerts = new Vector3[src.Length];
                 for (int i = 0; i < src.Length; i++) worldVerts[i] = l2w.MultiplyPoint3x4(src[i]);
             }
