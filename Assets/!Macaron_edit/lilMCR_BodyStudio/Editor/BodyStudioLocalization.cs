@@ -376,6 +376,8 @@ namespace lilMCR.BodyStudio
             { "細部大小腿長度", new[] { "Thigh / Calf Segments", "太もも・ふくらはぎの個別長さ", "허벅지 / 종아리 세부 길이" } },
             { "大腿長度", new[] { "Thigh Length", "太ももの長さ", "허벅지 길이" } },
             { "小腿長度", new[] { "Calf Length", "ふくらはぎの長さ", "종아리 길이" } },
+            { "目前處於 Play Mode，請先離開 Play Mode 再將 Body Studio 變更套用至場景。", new[] { "Play Mode is active. Exit Play Mode before applying Body Studio changes to the scene.", "Play Mode 中です。シーンに Body Studio の変更を適用する前に Play Mode を終了してください。", "Play Mode가 활성화되어 있습니다. 씬에 Body Studio 변경 사항을 적용하기 전에 Play Mode를 종료해 주세요." } },
+            { "無法在 Play Mode 下套用 Body Studio 變更，請先離開 Play Mode。", new[] { "Cannot apply Body Studio changes while in Play Mode. Exit Play Mode first.", "Play Mode 中は Body Studio の変更を適用できません。先に Play Mode を終了してください。", "Play Mode 중에는 Body Studio 변경 사항을 적용할 수 없습니다. 먼저 Play Mode를 종료해 주세요." } },
         };
     }
 }

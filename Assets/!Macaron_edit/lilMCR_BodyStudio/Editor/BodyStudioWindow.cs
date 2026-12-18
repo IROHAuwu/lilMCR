@@ -673,7 +673,7 @@ namespace lilMCR.BodyStudio
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 EditorGUILayout.HelpBox(
-                    "Play Mode is active. Exit Play Mode before applying Body Studio changes to the scene.",
+                    BodyStudioLocalization.T("目前處於 Play Mode，請先離開 Play Mode 再將 Body Studio 變更套用至場景。"),
                     MessageType.Warning);
             }
 
@@ -1919,7 +1919,7 @@ namespace lilMCR.BodyStudio
 
         private void ShowPlayModeBlockedBanner()
         {
-            statusBanner = "Cannot apply Body Studio changes while in Play Mode. Exit Play Mode first.";
+            statusBanner = BodyStudioLocalization.T("無法在 Play Mode 下套用 Body Studio 變更，請先離開 Play Mode。");
             statusBannerType = MessageType.Warning;
             Repaint();
         }

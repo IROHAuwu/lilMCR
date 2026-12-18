@@ -205,6 +205,17 @@ namespace liltoon_MCR
             return s_materialToolWindows.Contains(name);
         }
 
+        private static bool AllLocksOwnedByWindowType(string windowTypeName)
+        {
+            if(s_toolLocks.Count == 0 || string.IsNullOrEmpty(windowTypeName)) return false;
+            foreach(object owner in s_toolLocks)
+            {
+                if(owner == null || !string.Equals(owner.GetType().Name, windowTypeName, StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
+        }
+
         private static void PruneDeadLocks()
         {
             if(s_toolLocks.Count == 0) return;
@@ -252,10 +263,11 @@ namespace liltoon_MCR
                 bool isOwnWindowFocused = focusedName != null
                     && !string.IsNullOrEmpty(reg.OwnerWindowTypeName)
                     && string.Equals(focusedName, reg.OwnerWindowTypeName, StringComparison.Ordinal);
-                bool shouldSuspend = (hasExplicitLock || (focusedIsTool && !isOwnWindowFocused))
+                bool ownsAllExplicitLocks = hasExplicitLock
+                    && !string.IsNullOrEmpty(reg.OwnerWindowTypeName)
+                    && AllLocksOwnedByWindowType(reg.OwnerWindowTypeName);
+                bool shouldSuspend = (hasExplicitLock ? !ownsAllExplicitLocks : (focusedIsTool && !isOwnWindowFocused))
                     && SafeIsActive(reg);
-
-                if(hasExplicitLock && isOwnWindowFocused) shouldSuspend = false;
 
                 if(shouldSuspend)
                 {
