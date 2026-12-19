@@ -1066,21 +1066,270 @@ body.is-lab-open .vp-rail {
 }
 
 /* ==========================================================================
-   Subpage Detail Surface Harmony
+   Subpage Obsidian Blue-Purple Glass Harmony & Motion
+   (Tool Detail, Changelog, Licenses)
    ========================================================================== */
+body.is-subpage-view {
+  background:
+    radial-gradient(ellipse 68% 420px at 50% 0%, rgba(108, 100, 210, 0.14) 0%, rgba(62, 66, 112, 0.06) 52%, transparent 82%),
+    var(--bg);
+}
+
+/* Subpage motion primitives */
+@keyframes subEnterRise {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.sub-enter {
+  animation: subEnterRise 0.44s cubic-bezier(0.22, 1, 0.36, 1) var(--rv-delay, 0ms) both;
+}
+
+.sub-reveal {
+  opacity: 0;
+  transform: translate3d(0, 20px, 0) scale(0.99);
+  transition:
+    opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1) var(--rv-delay, 0ms),
+    transform 0.50s cubic-bezier(0.22, 1, 0.36, 1) var(--rv-delay, 0ms);
+}
+
+.sub-reveal.is-revealed {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* Shared obsidian mouse spotlight on subpage cards */
+.cl-card,
+.lic-card,
+.feat-card,
+.faq-card,
+.pager-card {
+  --mx: 50%;
+  --my: 20%;
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(180, 176, 228, 0.11);
+  background: linear-gradient(165deg, rgba(20, 22, 36, 0.78) 0%, rgba(11, 13, 22, 0.94) 100%);
+  box-shadow: inset 0 1px 0 rgba(212, 208, 248, 0.06);
+  transition: border-color 0.22s var(--ease), background-color 0.22s var(--ease), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cl-card::before,
+.lic-card::before,
+.feat-card::before,
+.faq-card::before,
+.pager-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    320px circle at var(--mx) var(--my),
+    rgba(164, 156, 232, 0.11),
+    rgba(100, 108, 152, 0.05) 45%,
+    transparent 74%
+  );
+  transition: opacity 0.22s var(--ease);
+}
+
+.cl-card:hover,
+.lic-card:hover,
+.feat-card:hover,
+.faq-card:hover,
+.pager-card:hover {
+  border-color: rgba(180, 176, 228, 0.32);
+}
+
+.cl-card:hover::before,
+.lic-card:hover::before,
+.feat-card:hover::before,
+.faq-card:hover::before,
+.pager-card:hover::before {
+  opacity: 1;
+}
+
+.pager-card:hover {
+  transform: translateY(-2px);
+}
+
+/* Tool Detail Shell Harmony */
+.detail-shell .sidebar {
+  border-right-color: var(--line);
+}
+
+.back-home-btn {
+  border-radius: 999px;
+  border-color: rgba(180, 176, 228, 0.14);
+  background: rgba(16, 18, 30, 0.72);
+  color: var(--ink-soft);
+}
+
+.back-home-btn:hover {
+  border-color: rgba(185, 178, 238, 0.42);
+  background: rgba(130, 122, 224, 0.14);
+  color: var(--ink);
+}
+
+.side-active-rail {
+  background: var(--accent-light);
+  box-shadow: 0 0 10px rgba(156, 148, 228, 0.6);
+}
+
 .detail-header {
-  background: linear-gradient(125deg, rgba(32, 33, 56, 0.9) 0%, rgba(36, 40, 62, 0.42) 54%, var(--surface) 100%);
-  border-color: rgba(180, 176, 228, 0.13);
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse 68% 95% at 0% 0%, rgba(114, 106, 214, 0.18) 0%, transparent 65%),
+    linear-gradient(155deg, rgba(22, 24, 40, 0.9) 0%, rgba(12, 13, 22, 0.96) 100%);
+  border-color: rgba(180, 176, 228, 0.14);
+  box-shadow: 0 22px 48px -32px rgba(0, 0, 0, 0.94), inset 0 1px 0 rgba(212, 208, 248, 0.09);
 }
 
 .detail-ico {
-  background: rgba(16, 18, 28, 0.9);
-  border-color: rgba(180, 176, 228, 0.28);
+  background: rgba(11, 13, 22, 0.88);
+  border-color: rgba(180, 176, 228, 0.24);
+}
+
+.menu-path-pill {
+  background: rgba(9, 10, 18, 0.78);
+  border-color: rgba(180, 176, 228, 0.16);
+  color: var(--accent-light);
+}
+
+.tag-pill {
+  background: rgba(130, 122, 224, 0.16);
+  border-color: rgba(185, 178, 238, 0.30);
+  color: var(--accent-light);
+}
+
+.section-tabs {
+  border-radius: 14px;
+  background: rgba(13, 15, 24, 0.86);
+  border-color: rgba(180, 176, 228, 0.12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.sec-glider {
+  background: rgba(130, 122, 224, 0.22);
+  border-color: rgba(185, 178, 238, 0.38);
+  box-shadow: 0 6px 18px -10px rgba(130, 122, 224, 0.55);
+}
+
+.step-row {
+  border-bottom-color: var(--line-subtle);
+}
+
+.note-box {
+  border-radius: 14px;
+  border-color: rgba(180, 176, 228, 0.12);
+  background: rgba(16, 18, 29, 0.8);
 }
 
 .detail-main .btn-primary {
-  background: linear-gradient(180deg, #746cd6 0%, #5850bc 100%);
-  border-color: rgba(180, 176, 228, 0.34);
+  border-radius: 6px;
+  background: rgba(114, 106, 214, 0.9);
+  border: 1px solid rgba(185, 178, 238, 0.42);
+  box-shadow: none;
+}
+
+.detail-main .btn-primary:hover {
+  background: #7c74e0;
+  border-color: var(--accent-light);
+}
+
+/* Changelog & Licenses Obsidian Glass Harmony */
+.cl-head {
+  border-bottom-color: var(--line);
+}
+
+.cl-search {
+  border-radius: 999px;
+  border-color: rgba(180, 176, 228, 0.14);
+  background: rgba(15, 17, 27, 0.88);
+  padding: 0 16px;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.cl-search:focus {
+  border-color: var(--accent-periwinkle);
+  box-shadow: 0 0 0 3px rgba(130, 122, 224, 0.18);
+}
+
+.cl-pill,
+.lic-expand-btn {
+  border-radius: 999px;
+  border-color: rgba(180, 176, 228, 0.14);
+  background: rgba(16, 18, 29, 0.84);
+  color: var(--ink-soft);
+}
+
+.cl-pill:hover,
+.lic-expand-btn:hover {
+  color: var(--ink);
+  border-color: rgba(185, 178, 238, 0.36);
+}
+
+.cl-pill.active {
+  background: rgba(130, 122, 224, 0.24);
+  border-color: rgba(185, 178, 238, 0.48);
+  color: #f4f4fb;
+}
+
+.cl-card.is-major {
+  border-color: rgba(164, 156, 232, 0.34);
+  background:
+    radial-gradient(ellipse 60% 80px at 0% 0%, rgba(130, 122, 224, 0.14) 0%, transparent 72%),
+    linear-gradient(165deg, rgba(22, 24, 40, 0.84) 0%, rgba(11, 13, 22, 0.96) 100%);
+}
+
+.cl-card.is-empty {
+  background: rgba(13, 15, 24, 0.62);
+  border: 1px dashed rgba(180, 176, 228, 0.16);
+}
+
+.cl-ver {
+  background: rgba(114, 106, 214, 0.26);
+  border-color: rgba(185, 178, 238, 0.38);
+  color: #f4f4fb;
+}
+
+.cl-list,
+.lic-desc {
+  color: #d2d4e4;
+}
+
+.cl-note {
+  background: rgba(164, 156, 232, 0.08);
+  border-left-color: var(--accent-periwinkle);
+  color: #d8d9eb;
+}
+
+.lic-mod-tag {
+  background: rgba(180, 176, 228, 0.06);
+  border-color: rgba(180, 176, 228, 0.14);
+  color: #c2c5d8;
+}
+
+.lic-badge {
+  border-color: rgba(164, 156, 232, 0.38);
+  background: rgba(114, 106, 214, 0.22);
+  color: #e4e1ff;
+}
+
+.lic-details {
+  border-color: rgba(180, 176, 228, 0.12);
+  background: #0a0b13;
+}
+
+.lic-details summary:hover {
+  background: rgba(130, 122, 224, 0.1);
+}
+
+.lic-pre {
+  border-top-color: rgba(180, 176, 228, 0.1);
+  color: #c4c7da;
 }
 
 /* ==========================================================================
@@ -1286,14 +1535,21 @@ body.is-lab-open .vp-rail {
 @media (prefers-reduced-motion: reduce) {
   .vp-hero-bottom,
   .reveal-item,
+  .sub-enter,
+  .sub-reveal,
   .obs-hero-media,
   .obs-showcase-card,
   .obs-showcase-ico,
   .obs-tool-card,
+  .cl-card,
+  .lic-card,
+  .feat-card,
+  .pager-card,
   .obs-cta-btn,
   .obs-cta-arrow,
   .obs-card-arrow,
   .obs-tool-icon {
+    animation: none !important;
     transition: none !important;
     transform: none !important;
     opacity: 1 !important;

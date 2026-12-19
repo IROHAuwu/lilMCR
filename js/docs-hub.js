@@ -76,7 +76,56 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   let disposeHeroTerrain = null;
   let railObserver = null;
   let revealObserver = null;
+  let subpageRevealObserver = null;
   let scrollCleanup = null;
+
+  function clearSubpageMotion() {
+    if (subpageRevealObserver) {
+      subpageRevealObserver.disconnect();
+      subpageRevealObserver = null;
+    }
+  }
+
+  function bindSubpageMotion(root, animateHeader = true) {
+    if (!root) return;
+    clearSubpageMotion();
+    const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    root.querySelectorAll('.cl-card, .lic-card, .feat-card, .faq-card, .pager-card').forEach((card) => {
+      card.addEventListener('pointermove', (e) => {
+        const rect = card.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        card.style.setProperty('--mx', `${(((e.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
+        card.style.setProperty('--my', `${(((e.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
+      }, { passive: true });
+    });
+
+    const headEls = animateHeader ? root.querySelectorAll('.cl-head, .cl-controls, .lic-toolbar') : [];
+    headEls.forEach((el, i) => {
+      el.classList.add('sub-enter');
+      el.style.setProperty('--rv-delay', `${i * 55}ms`);
+    });
+
+    const items = Array.from(root.querySelectorAll('.cl-card, .lic-card, .feat-card, .step-row, .note-box, .faq-card'));
+    items.forEach((el, i) => {
+      el.classList.add('sub-reveal');
+      el.style.setProperty('--rv-delay', `${Math.min(i, 6) * 40}ms`);
+    });
+
+    if (reducedMotion || !('IntersectionObserver' in window)) {
+      items.forEach(el => el.classList.add('is-revealed'));
+      return;
+    }
+
+    subpageRevealObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-revealed');
+        subpageRevealObserver.unobserve(entry.target);
+      }
+    }, { rootMargin: '0px 0px -4% 0px', threshold: 0.02 });
+    items.forEach(el => subpageRevealObserver.observe(el));
+  }
 
   function unmountHeroTerrain() {
     if (railObserver) {
@@ -247,7 +296,6 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <button type="button" class="vp-rail-item is-active" data-scroll-target="heroTop">${esc(lab.navIntro)}</button>
           <button type="button" class="vp-rail-item" data-scroll-target="coreShaders">${esc(lab.navShaders)}</button>
           <button type="button" class="vp-rail-item" data-scroll-target="toolsList">${esc(lab.navTools)}</button>
-          <button type="button" class="vp-rail-item" data-open-lab="core">${esc(lab.navLab)}</button>
         </nav>
 
         <section class="obs-hero vp-hero" id="heroTop">
@@ -399,8 +447,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
       if (heroCanvas && heroSec) {
         disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
-          getScrollProgress: () => heroScrollProgress,
-          logoSrc
+          getScrollProgress: () => heroScrollProgress
         });
       }
 
@@ -1262,6 +1309,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         syncSecGlider(false);
         document.getElementById('tabBody').innerHTML = renderTabBody(tool);
         bindTabInnerEvents(tool);
+        bindSubpageMotion(document.getElementById('tabBody'), false);
       });
     });
 
@@ -1273,6 +1321,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     });
 
     bindTabInnerEvents(tool);
+    bindSubpageMotion(mainEl, false);
   }
 
   function mountDetailShell(toolId) {
@@ -1388,6 +1437,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     subpageRoot.querySelectorAll('[data-cl-tag]').forEach(btn => {
       btn.addEventListener('click', () => { state.clTag = btn.getAttribute('data-cl-tag'); renderChangelog(); });
     });
+    bindSubpageMotion(subpageRoot, true);
   }
 
   function renderLicenses() {
@@ -1481,6 +1531,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     });
     const expBtn = document.getElementById('licExpandAllBtn');
     if (expBtn) expBtn.addEventListener('click', () => { state.licExpandAll = !state.licExpandAll; renderLicenses(); });
+    bindSubpageMotion(subpageRoot, true);
   }
 
   function syncSidebarRail(instant) {

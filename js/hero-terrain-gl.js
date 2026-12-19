@@ -249,7 +249,7 @@ void main() {
 }
 `;
 
-function renderWordmarkCanvas(canvasEl, logoImg) {
+function renderWordmarkCanvas(canvasEl) {
   const ctx = canvasEl.getContext('2d');
   if (!ctx) return;
   const w = canvasEl.width;
@@ -262,23 +262,13 @@ function renderWordmarkCanvas(canvasEl, logoImg) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
 
-  const hasLogo = Boolean(logoImg && logoImg.complete && logoImg.naturalWidth > 0);
-  const logoSize = hasLogo ? Math.round(fontSize * 0.92) : 0;
-  const logoGap = hasLogo ? Math.round(fontSize * 0.24) : 0;
-
-  // Wide monumental letter tracking centered inside the 3072x512 canvas
+  // Wide monumental letter tracking centered inside the 2560x512 canvas
   const tracking = fontSize * 0.24;
   const chars = Array.from(label);
   const widths = chars.map((ch) => ctx.measureText(ch).width);
-  const textW = widths.reduce((acc, cw) => acc + cw, 0) + tracking * (chars.length - 1);
-  const totalW = logoSize + logoGap + textW;
+  const totalW = widths.reduce((acc, cw) => acc + cw, 0) + tracking * (chars.length - 1);
   let cursorX = (w - totalW) * 0.5;
   const centerY = h * 0.54;
-
-  if (hasLogo) {
-    ctx.drawImage(logoImg, cursorX, centerY - logoSize * 0.52, logoSize, logoSize);
-    cursorX += logoSize + logoGap;
-  }
   for (let i = 0; i < chars.length; i++) {
     ctx.fillText(chars[i], cursorX, centerY);
     cursorX += widths[i] + tracking;
@@ -693,7 +683,6 @@ function buildGrid(segX, segY) {
 export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   if (!canvas || !heroSection) return () => {};
   const getScrollProgress = typeof opts.getScrollProgress === 'function' ? opts.getScrollProgress : () => 0;
-  const logoSrc = typeof opts.logoSrc === 'string' ? opts.logoSrc : '';
 
   const gl = canvas.getContext('webgl2', {
     alpha: false,
@@ -718,12 +707,11 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     return () => {};
   }
 
-  // Offscreen high-res wordmark + official sparkle PNG texture
+  // Offscreen high-res pure wordmark texture (auto-upgrades once Jost font loads)
   const wordCanvas = document.createElement('canvas');
-  wordCanvas.width = 3072;
+  wordCanvas.width = 2560;
   wordCanvas.height = 512;
-  const logoImg = logoSrc ? new Image() : null;
-  renderWordmarkCanvas(wordCanvas, logoImg);
+  renderWordmarkCanvas(wordCanvas);
 
   const wordTex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, wordTex);
@@ -737,7 +725,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
 
   const refreshWordTex = () => {
     if (disposed) return;
-    renderWordmarkCanvas(wordCanvas, logoImg);
+    renderWordmarkCanvas(wordCanvas);
     gl.bindTexture(gl.TEXTURE_2D, wordTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, wordCanvas);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -887,11 +875,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   let markedReady = false;
   let rafId = 0;
 
-  // Refresh wordmark texture once logo PNG & Google Font 'Jost' finish loading
-  if (logoImg) {
-    logoImg.onload = () => refreshWordTex();
-    logoImg.src = logoSrc;
-  }
+  // Refresh wordmark texture once Google Font 'Jost' finishes loading
   if (document.fonts && typeof document.fonts.load === 'function') {
     document.fonts.load("700 320px 'Jost'").then(() => refreshWordTex()).catch(() => {});
   }
@@ -957,12 +941,12 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.bindVertexArray(emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // 1.5 Monumental "[LOGO] lilMCR" rising behind the distant jagged mountain silhouettes
+    // 1.5 Monumental "lilMCR" rising slightly higher behind distant mountain peaks
     const texAspect = wordCanvas.width / wordCanvas.height;
-    const hPxTarget = height * (isNarrow ? 0.21 : 0.36);
+    const hPxTarget = height * (isNarrow ? 0.19 : 0.29);
     let wPx = hPxTarget * texAspect;
     let hPx = hPxTarget;
-    const maxWPx = width * (isNarrow ? 0.94 : 0.86);
+    const maxWPx = width * (isNarrow ? 0.92 : 0.86);
     if (wPx > maxWPx) {
       wPx = maxWPx;
       hPx = wPx / texAspect;
@@ -970,8 +954,8 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     const halfW = wPx / Math.max(1, width);
     const halfH = hPx / Math.max(1, height);
     const horNdcY = horY * 2.0 - 1.0;
-    // Sink ~40% of the enlarged glyph height behind the far ridge line, drifting subtly on scroll
-    const wordCenterY = horNdcY + halfH * 0.14 - scrollSmooth * 0.16;
+    // Slightly lifted so the wordmark reads boldly above the peaks while base kisses behind the ridge
+    const wordCenterY = horNdcY + halfH * 0.24 - scrollSmooth * 0.16;
     const wordCenterX = -camNdcX * 0.022;
 
     gl.enable(gl.BLEND);
