@@ -30,6 +30,8 @@ namespace lilMCR.BodyStudio
         [SerializeField] private bool expandBodyLengths = false;
         [SerializeField] private bool expandArmLengths = false;
         [SerializeField] private bool expandLegLengths = false;
+        [SerializeField] private int expandedRegionsInitMask = 0;
+        [SerializeField] private int expandedRegionsOpenMask = 0;
 
         [SerializeField] private BodyStudioDraft workingDraft;
         [SerializeField] private BodyStudioDraft baselineDraft;
@@ -43,6 +45,17 @@ namespace lilMCR.BodyStudio
         private Vector2 rightScroll;
         private Vector2 narrowScroll;
         private BodyStudioRegionId pendingScrollRegion = BodyStudioRegionId.None;
+
+        private bool layoutStateInitialized;
+        private BodyStudioTab layoutActiveTab = BodyStudioTab.Main;
+        private BodyStudioRegionId layoutSelectedRegion = BodyStudioRegionId.OverallHeight;
+        private bool layoutShowAllRegions = true;
+        private bool layoutPoseProgressVisible;
+        private bool layoutFineHeadNonUniformWarning;
+        private string layoutAlertBanner;
+        private MessageType layoutAlertType = MessageType.Info;
+        private bool pendingClearBanner;
+        private bool pendingClearInfoBanner;
 
         private MacaronBodyStudio cachedStudio;
         private BodyBoneMap cachedBoneMap;
@@ -276,6 +289,7 @@ namespace lilMCR.BodyStudio
         {
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
+            regionExpanded.Clear();
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             workingDraft.Clamp();
             cachesDirty = true;
@@ -466,6 +480,10 @@ namespace lilMCR.BodyStudio
 
             avatar = resolved;
             statusBanner = null;
+            pendingClearBanner = false;
+            pendingClearInfoBanner = false;
+            layoutAlertBanner = null;
+            ClearRegionExpandedState();
             cachesDirty = true;
             draftDirtyCacheValid = false;
             InvalidatePlacementCache();
@@ -518,6 +536,8 @@ namespace lilMCR.BodyStudio
             SceneView.RepaintAll();
             statusBanner = BodyStudioLocalization.T("已還原為尚未套用前的狀態。");
             statusBannerType = MessageType.Info;
+            pendingClearBanner = false;
+            pendingClearInfoBanner = false;
             Repaint();
         }
 
@@ -556,6 +576,7 @@ namespace lilMCR.BodyStudio
         private void RefreshCachesIfNeeded()
         {
             if (Event.current.type != EventType.Layout) return;
+            if (GUIUtility.hotControl != 0) return;
             double now = EditorApplication.timeSinceStartup;
             if (cachesDirty || now >= nextAutoRefreshTime)
             {
@@ -726,6 +747,39 @@ namespace lilMCR.BodyStudio
             titleContent.text = "lilMCR · " + BodyStudioLocalization.T("Body Studio 體型調整");
             SyncUnsavedState();
 
+            if (!layoutStateInitialized || Event.current.type == EventType.Layout)
+            {
+                if (GUIUtility.hotControl == 0)
+                {
+                    if (pendingClearBanner)
+                    {
+                        statusBanner = null;
+                        pendingClearBanner = false;
+                        pendingClearInfoBanner = false;
+                    }
+                    else if (pendingClearInfoBanner)
+                    {
+                        if (statusBannerType == MessageType.Info)
+                            statusBanner = null;
+                        pendingClearInfoBanner = false;
+                    }
+
+                    layoutAlertBanner = (!string.IsNullOrEmpty(statusBanner) && statusBannerType != MessageType.Info)
+                        ? statusBanner
+                        : null;
+                    layoutAlertType = statusBannerType;
+                    layoutPoseProgressVisible = BodyStudioPosePreview.IsActive
+                        && BodyStudioPosePreview.ActiveClip != null
+                        && BodyStudioPosePreview.ActiveClip.length > 0.001f;
+                    layoutFineHeadNonUniformWarning = workingDraft != null && workingDraft.fine.HasNonUniformHeadScale;
+                }
+
+                layoutActiveTab = activeTab;
+                layoutSelectedRegion = selectedRegion;
+                layoutShowAllRegions = showAllRegions;
+                layoutStateInitialized = true;
+            }
+
             RefreshCachesIfNeeded();
 
             MacaronGUI.Banner(
@@ -760,6 +814,7 @@ namespace lilMCR.BodyStudio
             else
                 DrawNarrowStackedPane();
 
+            DrawBottomAlertBanner();
             DrawBottomActionBar();
 
             // Repaint smoothly while hovering 2D avatar preview
@@ -856,18 +911,6 @@ namespace lilMCR.BodyStudio
                     BodyStudioLocalization.T("目前處於 Play Mode，請先離開 Play Mode 再將 Body Studio 變更套用至場景。"),
                     MessageType.Warning);
             }
-
-            if (!string.IsNullOrEmpty(statusBanner))
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    EditorGUILayout.HelpBox(statusBanner, statusBannerType);
-                    if (GUILayout.Button("×", EditorStyles.miniButton, GUILayout.Width(22f), GUILayout.Height(22f)))
-                    {
-                        statusBanner = null;
-                    }
-                }
-            }
         }
 
         private void DrawDoctorBanners()
@@ -928,7 +971,7 @@ namespace lilMCR.BodyStudio
                     {
                         if (activeTab == BodyStudioTab.Presets)
                             activeTab = BodyStudioTab.Main;
-                        regionExpanded[selectedRegion] = true;
+                        SetRegionExpanded(selectedRegion, true);
                         pendingScrollRegion = selectedRegion;
                         Repaint();
                     }
@@ -979,7 +1022,7 @@ namespace lilMCR.BodyStudio
                 {
                     if (activeTab == BodyStudioTab.Presets)
                         activeTab = BodyStudioTab.Main;
-                    regionExpanded[selectedRegion] = true;
+                    SetRegionExpanded(selectedRegion, true);
                     Repaint();
                 }
                 else if (tabChanged)
@@ -1011,7 +1054,7 @@ namespace lilMCR.BodyStudio
 
         private void DrawRightPaneContents(float availableWidth)
         {
-            if (activeTab == BodyStudioTab.Presets)
+            if (layoutActiveTab == BodyStudioTab.Presets)
             {
                 presetView.Draw(
                     avatar,
@@ -1025,11 +1068,15 @@ namespace lilMCR.BodyStudio
                         MutateDraft("Preview Body Studio Preset", d => BodyStudioPreset.ApplyTo(preset, d));
                         statusBanner = BodyStudioLocalization.F("已載入預設預覽：{0}（請點擊「套用」寫入角色）", workingDraft.activePresetName);
                         statusBannerType = MessageType.Info;
+                        pendingClearBanner = false;
+                        pendingClearInfoBanner = false;
                     },
                     (msg, type) =>
                     {
                         statusBanner = msg;
                         statusBannerType = type;
+                        pendingClearBanner = false;
+                        pendingClearInfoBanner = false;
                         Repaint();
                     });
                 GUILayout.Space(8f);
@@ -1038,7 +1085,7 @@ namespace lilMCR.BodyStudio
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                string selTitle = BodyStudioSilhouetteView.GetRegionDisplayName(selectedRegion, activeTab);
+                string selTitle = BodyStudioSilhouetteView.GetRegionDisplayName(layoutSelectedRegion, layoutActiveTab);
                 EditorGUILayout.LabelField(selTitle, EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
                 bool nextAll = GUILayout.Toggle(
@@ -1046,12 +1093,16 @@ namespace lilMCR.BodyStudio
                     BodyStudioLocalization.T(showAllRegions ? "全部展開" : "僅顯示選取部位"),
                     EditorStyles.miniButton,
                     GUILayout.Width(116f));
-                if (nextAll != showAllRegions) showAllRegions = nextAll;
+                if (nextAll != showAllRegions)
+                {
+                    showAllRegions = nextAll;
+                    Repaint();
+                }
             }
 
             GUILayout.Space(4f);
 
-            if (activeTab == BodyStudioTab.Main)
+            if (layoutActiveTab == BodyStudioTab.Main)
                 DrawMainTabRegions();
             else
                 DrawFineTabRegions();
@@ -1081,19 +1132,20 @@ namespace lilMCR.BodyStudio
                 BodyStudioRegionId.LowerLeg,
             };
 
-            if (selectedRegion == BodyStudioRegionId.Hand || selectedRegion == BodyStudioRegionId.Foot)
+            if (layoutSelectedRegion == BodyStudioRegionId.Hand || layoutSelectedRegion == BodyStudioRegionId.Foot)
             {
                 using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
                 {
                     EditorGUILayout.LabelField(
-                        BodyStudioSilhouetteView.GetRegionDisplayName(selectedRegion, BodyStudioTab.Fine)
+                        BodyStudioSilhouetteView.GetRegionDisplayName(layoutSelectedRegion, BodyStudioTab.Fine)
                         + " — " + BodyStudioLocalization.T("此部位屬於「細小部位」分頁"),
                         EditorStyles.wordWrappedMiniLabel);
                     if (GUILayout.Button(BodyStudioLocalization.T("切換至細小部位"), GUILayout.Width(130f)))
                     {
                         activeTab = BodyStudioTab.Fine;
-                        regionExpanded[selectedRegion] = true;
+                        SetRegionExpanded(selectedRegion, true);
                         pendingScrollRegion = selectedRegion;
+                        Repaint();
                     }
                 }
                 GUILayout.Space(4f);
@@ -1102,7 +1154,7 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < order.Length; i++)
             {
                 BodyStudioRegionId r = order[i];
-                if (!showAllRegions && r != selectedRegion) continue;
+                if (!layoutShowAllRegions && r != layoutSelectedRegion) continue;
                 DrawRegionCard(r, BodyStudioTab.Main);
             }
         }
@@ -1124,19 +1176,20 @@ namespace lilMCR.BodyStudio
                 BodyStudioRegionId.Foot,
             };
 
-            if (selectedRegion == BodyStudioRegionId.OverallHeight || selectedRegion == BodyStudioRegionId.Chest)
+            if (layoutSelectedRegion == BodyStudioRegionId.OverallHeight || layoutSelectedRegion == BodyStudioRegionId.Chest)
             {
                 using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
                 {
                     EditorGUILayout.LabelField(
-                        BodyStudioSilhouetteView.GetRegionDisplayName(selectedRegion, BodyStudioTab.Main)
+                        BodyStudioSilhouetteView.GetRegionDisplayName(layoutSelectedRegion, BodyStudioTab.Main)
                         + " — " + BodyStudioLocalization.T("此部位屬於「主部位」分頁"),
                         EditorStyles.wordWrappedMiniLabel);
                     if (GUILayout.Button(BodyStudioLocalization.T("切換至主部位"), GUILayout.Width(130f)))
                     {
                         activeTab = BodyStudioTab.Main;
-                        regionExpanded[selectedRegion] = true;
+                        SetRegionExpanded(selectedRegion, true);
                         pendingScrollRegion = selectedRegion;
+                        Repaint();
                     }
                 }
                 GUILayout.Space(4f);
@@ -1145,22 +1198,68 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < order.Length; i++)
             {
                 BodyStudioRegionId r = order[i];
-                if (!showAllRegions && r != selectedRegion) continue;
+                if (!layoutShowAllRegions && r != layoutSelectedRegion) continue;
                 DrawRegionCard(r, BodyStudioTab.Fine);
             }
         }
 
+        private bool TryGetRegionExpanded(BodyStudioRegionId region, out bool open)
+        {
+            int idx = (int)region;
+            if (idx < 0 || idx >= 31)
+            {
+                open = false;
+                return false;
+            }
+            int bit = 1 << idx;
+            if ((expandedRegionsInitMask & bit) != 0)
+            {
+                open = (expandedRegionsOpenMask & bit) != 0;
+                regionExpanded[region] = open;
+                return true;
+            }
+            if (regionExpanded.TryGetValue(region, out open))
+            {
+                expandedRegionsInitMask |= bit;
+                if (open) expandedRegionsOpenMask |= bit;
+                else expandedRegionsOpenMask &= ~bit;
+                return true;
+            }
+            open = false;
+            return false;
+        }
+
+        private void SetRegionExpanded(BodyStudioRegionId region, bool open)
+        {
+            regionExpanded[region] = open;
+            int idx = (int)region;
+            if (idx >= 0 && idx < 31)
+            {
+                int bit = 1 << idx;
+                expandedRegionsInitMask |= bit;
+                if (open) expandedRegionsOpenMask |= bit;
+                else expandedRegionsOpenMask &= ~bit;
+            }
+        }
+
+        private void ClearRegionExpandedState()
+        {
+            regionExpanded.Clear();
+            expandedRegionsInitMask = 0;
+            expandedRegionsOpenMask = 0;
+        }
+
         private void DrawRegionCard(BodyStudioRegionId region, BodyStudioTab tab)
         {
-            bool isSelected = region == selectedRegion;
+            bool isSelected = region == layoutSelectedRegion;
             bool isModified = workingDraft.IsRegionModified(region, tab);
 
-            if (!regionExpanded.TryGetValue(region, out bool open))
+            if (!TryGetRegionExpanded(region, out bool open))
             {
                 open = isSelected || isModified;
-                regionExpanded[region] = open;
+                SetRegionExpanded(region, open);
             }
-            if (!showAllRegions && isSelected) open = true;
+            if (!layoutShowAllRegions && isSelected) open = true;
 
             string resetLabel = BodyStudioLocalization.T("重設此部位");
             float resetW = Mathf.Max(52f, EditorStyles.miniButton.CalcSize(new GUIContent(resetLabel)).x + 10f);
@@ -1192,8 +1291,9 @@ namespace lilMCR.BodyStudio
             bool nextOpen = EditorGUI.Foldout(foldRect, open, title, true, headerCardStyle);
             if (nextOpen != open)
             {
-                regionExpanded[region] = nextOpen;
+                SetRegionExpanded(region, nextOpen);
                 if (nextOpen) selectedRegion = region;
+                Repaint();
             }
 
             using (new EditorGUI.DisabledScope(!isModified))
@@ -1205,7 +1305,7 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            if (!nextOpen)
+            if (!open)
             {
                 GUILayout.Space(2f);
                 return;
@@ -1370,12 +1470,18 @@ namespace lilMCR.BodyStudio
             });
         }
 
-        private static void DrawLengthSubgroupToggle(ref bool expanded, string label, bool subModified, Action drawChildren)
+        private void DrawLengthSubgroupToggle(ref bool expanded, string label, bool subModified, Action drawChildren)
         {
+            bool wasExpanded = expanded;
             EditorGUI.indentLevel++;
             string foldLabel = subModified ? label + " *" : label;
-            expanded = EditorGUILayout.Foldout(expanded, foldLabel, true);
-            if (expanded)
+            bool nextExpanded = EditorGUILayout.Foldout(wasExpanded, foldLabel, true);
+            if (nextExpanded != wasExpanded)
+            {
+                expanded = nextExpanded;
+                Repaint();
+            }
+            if (wasExpanded)
             {
                 EditorGUI.indentLevel++;
                 drawChildren?.Invoke();
@@ -1389,18 +1495,18 @@ namespace lilMCR.BodyStudio
             switch (region)
             {
                 case BodyStudioRegionId.Head:
-                    if (workingDraft.fine.HasNonUniformHeadScale)
-                    {
-                        EditorGUILayout.HelpBox(
-                            BodyStudioLocalization.T(BodyFineParams.HeadNonUniformWarningKey),
-                            MessageType.Warning);
-                    }
                     DrawScaleSlider(BodyStudioLocalization.T("頭部 X 寬度"), workingDraft.fine.headScaleXYZ.x, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Head Scale X", d => d.fine.headScaleXYZ.x = v));
                     DrawScaleSlider(BodyStudioLocalization.T("頭部 Y 高度"), workingDraft.fine.headScaleXYZ.y, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Head Scale Y", d => d.fine.headScaleXYZ.y = v));
                     DrawScaleSlider(BodyStudioLocalization.T("頭部 Z 深度"), workingDraft.fine.headScaleXYZ.z, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Head Scale Z", d => d.fine.headScaleXYZ.z = v));
+                    if (layoutFineHeadNonUniformWarning)
+                    {
+                        EditorGUILayout.HelpBox(
+                            BodyStudioLocalization.T(BodyFineParams.HeadNonUniformWarningKey),
+                            MessageType.Warning);
+                    }
                     break;
 
                 case BodyStudioRegionId.Neck:
@@ -1685,8 +1791,14 @@ namespace lilMCR.BodyStudio
 
         private void DrawClothAntiClippingPanel()
         {
-            showClothPanel = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("衣服防穿模設定"), showClothPanel);
-            if (!showClothPanel) return;
+            bool wasOpen = showClothPanel;
+            bool nextOpen = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("衣服防穿模設定"), wasOpen);
+            if (nextOpen != wasOpen)
+            {
+                showClothPanel = nextOpen;
+                Repaint();
+            }
+            if (!wasOpen) return;
 
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -1868,17 +1980,25 @@ namespace lilMCR.BodyStudio
 
         private void DrawInGameTogglePanel()
         {
-            showTogglePanel = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("遊戲內一鍵切換體型（選配）"), showTogglePanel);
-            if (!showTogglePanel) return;
+            bool wasOpen = showTogglePanel;
+            bool nextOpen = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("遊戲內一鍵切換體型（選配）"), wasOpen);
+            if (nextOpen != wasOpen)
+            {
+                showTogglePanel = nextOpen;
+                Repaint();
+            }
+            if (!wasOpen) return;
 
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 BodyToggleSettings toggle = workingDraft.toggle;
+                bool wasToggleEnabled = toggle.enabled;
+                BodyToggleMode wasToggleMode = toggle.mode;
 
                 EditorGUI.BeginChangeCheck();
                 bool enabled = EditorGUILayout.ToggleLeft(
                     BodyStudioLocalization.T("啟用遊戲內體型切換（預設關閉，關閉時 0 synced bits）"),
-                    toggle.enabled);
+                    wasToggleEnabled);
                 if (EditorGUI.EndChangeCheck())
                 {
                     MutateDraft("Toggle In-Game Body Switch", d => d.toggle.enabled = enabled);
@@ -1899,7 +2019,7 @@ namespace lilMCR.BodyStudio
                         MessageType.Warning);
                 }
 
-                if (!toggle.enabled)
+                if (!wasToggleEnabled)
                 {
                     if (HasLockedToggleObjects(cachedStudio))
                     {
@@ -1918,7 +2038,7 @@ namespace lilMCR.BodyStudio
                 };
                 BodyToggleMode mode = (BodyToggleMode)EditorGUILayout.Popup(
                     BodyStudioLocalization.T("切換模式"),
-                    (int)toggle.mode,
+                    (int)wasToggleMode,
                     modeLabels);
                 string menuName = EditorGUILayout.TextField(BodyStudioLocalization.T("選單顯示名稱"), toggle.menuDisplayName);
                 string prefix = EditorGUILayout.TextField(BodyStudioLocalization.T("參數前綴"), toggle.parameterPrefix);
@@ -1934,7 +2054,7 @@ namespace lilMCR.BodyStudio
                     });
                 }
 
-                if (toggle.mode == BodyToggleMode.Binary)
+                if (wasToggleMode == BodyToggleMode.Binary)
                 {
                     EditorGUI.BeginChangeCheck();
                     bool defCustom = EditorGUILayout.ToggleLeft(BodyStudioLocalization.T("進入遊戲時預設套用自訂體型"), toggle.defaultToCustom);
@@ -2117,19 +2237,25 @@ namespace lilMCR.BodyStudio
                     }
                 }
 
-                if (BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveClip != null && BodyStudioPosePreview.ActiveClip.length > 0.001f)
+                if (layoutPoseProgressVisible)
                 {
-                    EditorGUI.BeginChangeCheck();
-                    float nextT = EditorGUILayout.Slider(
-                        BodyStudioLocalization.T("動作進度"),
-                        BodyStudioPosePreview.NormalizedTime,
-                        0f,
-                        1f);
-                    if (EditorGUI.EndChangeCheck())
+                    bool poseAlive = BodyStudioPosePreview.IsActive
+                        && BodyStudioPosePreview.ActiveClip != null
+                        && BodyStudioPosePreview.ActiveClip.length > 0.001f;
+                    using (new EditorGUI.DisabledScope(!poseAlive))
                     {
-                        BodyStudioPosePreview.Sample(avatar, BodyStudioPosePreview.ActiveKind, BodyStudioPosePreview.ActiveClip, nextT);
-                        previewView?.InvalidateRender();
-                        Repaint();
+                        EditorGUI.BeginChangeCheck();
+                        float nextT = EditorGUILayout.Slider(
+                            BodyStudioLocalization.T("動作進度"),
+                            BodyStudioPosePreview.NormalizedTime,
+                            0f,
+                            1f);
+                        if (EditorGUI.EndChangeCheck() && poseAlive)
+                        {
+                            BodyStudioPosePreview.Sample(avatar, BodyStudioPosePreview.ActiveKind, BodyStudioPosePreview.ActiveClip, nextT);
+                            previewView?.InvalidateRender();
+                            Repaint();
+                        }
                     }
                 }
 
@@ -2370,8 +2496,14 @@ namespace lilMCR.BodyStudio
 
         private void DrawProtectionPanel()
         {
-            showProtectionPanel = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("相容性與安全保護"), showProtectionPanel);
-            if (!showProtectionPanel) return;
+            bool wasOpen = showProtectionPanel;
+            bool nextOpen = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("相容性與安全保護"), wasOpen);
+            if (nextOpen != wasOpen)
+            {
+                showProtectionPanel = nextOpen;
+                Repaint();
+            }
+            if (!wasOpen) return;
 
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -2440,31 +2572,58 @@ namespace lilMCR.BodyStudio
         //------------------------------------------------------------------------------------------
         // Docked Bottom Action Bar: Apply / Revert / Cancel
 
+        private void DrawBottomAlertBanner()
+        {
+            if (string.IsNullOrEmpty(layoutAlertBanner)) return;
+
+            GUILayout.Space(2f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.HelpBox(layoutAlertBanner, layoutAlertType);
+                if (GUILayout.Button("×", EditorStyles.miniButton, GUILayout.Width(22f), GUILayout.Height(22f)))
+                {
+                    pendingClearBanner = true;
+                    Repaint();
+                }
+            }
+        }
+
         private void DrawBottomActionBar()
         {
             bool dirty = IsDraftDirty();
             bool hasComp = cachedStudio != null;
             bool pro = EditorGUIUtility.isProSkin;
+            bool hasInfoStatus = !string.IsNullOrEmpty(statusBanner)
+                && statusBannerType == MessageType.Info
+                && !pendingClearInfoBanner
+                && !pendingClearBanner;
+            float maxLabelW = Mathf.Max(60f, position.width - 284f);
 
             GUILayout.Space(2f);
             using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox, GUILayout.Height(34f)))
             {
                 Color prevColor = dirtyBadgeStyle.normal.textColor;
+                string badgeText;
                 if (dirty)
                 {
                     dirtyBadgeStyle.normal.textColor = pro ? new Color(1.0f, 0.80f, 0.35f) : new Color(0.72f, 0.44f, 0.0f);
-                    GUILayout.Label("● " + BodyStudioLocalization.T("有尚未套用的變更"), dirtyBadgeStyle, GUILayout.Height(24f));
+                    badgeText = "● " + (hasInfoStatus ? statusBanner : BodyStudioLocalization.T("有尚未套用的變更"));
                 }
                 else if (!hasComp)
                 {
                     dirtyBadgeStyle.normal.textColor = pro ? new Color(0.75f, 0.78f, 0.85f) : new Color(0.32f, 0.35f, 0.44f);
-                    GUILayout.Label(BodyStudioLocalization.T("尚未建立元件（按「套用」寫入角色）"), dirtyBadgeStyle, GUILayout.Height(24f));
+                    badgeText = hasInfoStatus ? statusBanner : BodyStudioLocalization.T("尚未建立元件（按「套用」寫入角色）");
                 }
                 else
                 {
                     dirtyBadgeStyle.normal.textColor = pro ? new Color(0.45f, 0.90f, 0.68f) : new Color(0.10f, 0.52f, 0.32f);
-                    GUILayout.Label("✓ " + BodyStudioLocalization.T("已套用至角色"), dirtyBadgeStyle, GUILayout.Height(24f));
+                    badgeText = "✓ " + (hasInfoStatus ? statusBanner : BodyStudioLocalization.T("已套用至角色"));
                 }
+                GUILayout.Label(
+                    new GUIContent(badgeText, badgeText),
+                    dirtyBadgeStyle,
+                    GUILayout.MaxWidth(maxLabelW),
+                    GUILayout.Height(24f));
                 dirtyBadgeStyle.normal.textColor = prevColor;
 
                 GUILayout.FlexibleSpace();
@@ -2530,6 +2689,8 @@ namespace lilMCR.BodyStudio
         {
             statusBanner = BodyStudioLocalization.T("無法在 Play Mode 下套用 Body Studio 變更，請先離開 Play Mode。");
             statusBannerType = MessageType.Warning;
+            pendingClearBanner = false;
+            pendingClearInfoBanner = false;
             Repaint();
         }
 
@@ -2582,12 +2743,14 @@ namespace lilMCR.BodyStudio
             else
                 BodyStudioMenuIntegrator.CleanupInGameToggleSetup(avatar);
 
-            Undo.CollapseUndoOperations(undoGroup);
-
+            Undo.RecordObject(this, "Apply lilMCR Body Studio");
             cachedStudio = targetStudio;
             baselineDraft = BodyStudioDraft.FromComponent(targetStudio);
             workingDraft = baselineDraft.Clone();
             draftInitialized = true;
+
+            Undo.CollapseUndoOperations(undoGroup);
+
             cachedDraftDirty = false;
             draftDirtyCacheValid = true;
             wasInteractiveDrag = false;
@@ -2598,11 +2761,14 @@ namespace lilMCR.BodyStudio
             PushDraftToPreviewState();
             SyncUnsavedState();
             cachesDirty = true;
+            RefreshCachesNow();
 
             statusBanner = prevHadStudio
                 ? BodyStudioLocalization.F("已套用體型設定至 {0}。", avatar.name)
                 : BodyStudioLocalization.F("已於 {0}/lilMCR/ 建立並套用 lilMCR_BodyStudio。", avatar.name);
             statusBannerType = MessageType.Info;
+            pendingClearBanner = false;
+            pendingClearInfoBanner = false;
             Repaint();
             return true;
         }
@@ -2622,7 +2788,8 @@ namespace lilMCR.BodyStudio
             workingDraft.Clamp();
             workingDraft.protection.Clamp();
             draftDirtyCacheValid = false;
-            if (statusBannerType == MessageType.Info) statusBanner = null;
+            if (statusBannerType == MessageType.Info && !string.IsNullOrEmpty(statusBanner))
+                pendingClearInfoBanner = true;
             InvalidatePlacementCache();
 
             int nextExclCount = workingDraft.cloth?.excludedRenderers != null ? workingDraft.cloth.excludedRenderers.Count : 0;
@@ -2714,6 +2881,8 @@ namespace lilMCR.BodyStudio
                 dirtyBadgeStyle = new GUIStyle(EditorStyles.miniBoldLabel)
                 {
                     alignment = TextAnchor.MiddleLeft,
+                    clipping = TextClipping.Clip,
+                    wordWrap = false,
                 };
             }
         }
