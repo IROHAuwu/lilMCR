@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using liltoon_MCR;
 using nadena.dev.ndmf;
@@ -10,10 +12,6 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
-#if LILMCR_MA
-using nadena.dev.modular_avatar.core;
-using VRC.SDK3.Avatars.ScriptableObjects;
-#endif
 
 [assembly: ExportsPlugin(typeof(lilMCR.EyeAOCap.EyeCapPlugin))]
 
@@ -64,17 +62,20 @@ namespace lilMCR.EyeAOCap
             bool separate = c.outputMode == MacaronEyeAOCap.OutputMode.SeparateRenderer;
             bool extraPasses = face.sharedMesh != null && face.sharedMaterials.Length > face.sharedMesh.subMeshCount;
             // Extra materials redraw the last face submesh. Never send those passes to the lid.
-#if LILMCR_MA
-            separate |= extraPasses;
-#else
-            if (extraPasses)
+            if (EyeCapMaBridge.IsAvailable)
             {
-                Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。"), c);
-                return;
+                separate |= extraPasses;
             }
-            if (separate) Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("沒有 Modular Avatar，無法同步表情，改用臉部子網格輸出。"), c);
-            separate = false;
-#endif
+            else
+            {
+                if (extraPasses)
+                {
+                    Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("臉部有額外的材質欄位，又沒有 Modular Avatar，無法加入蓋子。"), c);
+                    return;
+                }
+                if (separate) Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("沒有 Modular Avatar，無法同步表情，改用臉部子網格輸出。"), c);
+                separate = false;
+            }
             var shader = Shader.Find(EyeCapInspector.ShaderName);
             if (shader == null) { Debug.LogError("[lilMCR Eye AO Guard] " + EyeCapText.T("找不到眼白 AO 防止的 Shader，請重新匯入套件。"), c); return; }
             var anim = ctx.AvatarRootObject.GetComponent<Animator>();
@@ -108,7 +109,6 @@ namespace lilMCR.EyeAOCap
                 result.Destroy();
                 return;
             }
-#if LILMCR_MA
             ctx.AssetSaver.SaveAsset(result.cap);
             var lid = new GameObject(LidObjectName);
             lid.transform.SetParent(face.transform.parent, false);
@@ -137,56 +137,188 @@ namespace lilMCR.EyeAOCap
             }
 
             // Shape keys follow the face through Modular Avatar (its FX / MMD-free animations included).
-            var sync = lid.AddComponent<ModularAvatarBlendshapeSync>();
-            sync.Bindings = new List<BlendshapeBinding>();
-            foreach (var name in result.shapeNames)
-                sync.Bindings.Add(new BlendshapeBinding { ReferenceMesh = new AvatarObjectReference(face.gameObject), Blendshape = name, LocalBlendshape = name });
+            EyeCapMaBridge.AttachBlendshapeSync(lid, face.gameObject, result.shapeNames);
 
-            if (c.menuToggle)
+            if (c.menuToggle && EyeCapMaBridge.CreateMenuToggle(ctx.AvatarRootObject, lid, EyeCapText.T("眼白 AO 防止"), MenuParameter, c.defaultOn))
             {
                 // Base state off; the toggle turns the lid on (default value = defaultOn).
                 lid.SetActive(false);
+            }
+        }
+
+        // Reflection bridge avoids a hard asmdef dependency on Modular Avatar when only NDMF is installed.
+        private static class EyeCapMaBridge
+        {
+            private const string MANamespace = "nadena.dev.modular_avatar.core.";
+            private const BindingFlags MemberFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            private static readonly Dictionary<string, Type> s_types = new Dictionary<string, Type>();
+
+            public static bool IsAvailable =>
+                MAType("ModularAvatarBlendshapeSync") != null
+                && MAType("BlendshapeBinding") != null
+                && MAType("AvatarObjectReference") != null;
+
+            public static void AttachBlendshapeSync(GameObject lid, GameObject faceGo, List<string> shapeNames)
+            {
+                Type tSync = MAType("ModularAvatarBlendshapeSync");
+                Type tBinding = MAType("BlendshapeBinding");
+                Type tRef = MAType("AvatarObjectReference");
+                if (tSync == null || tBinding == null || tRef == null) return;
+
+                Component sync = lid.AddComponent(tSync);
+                IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tBinding));
+                if (shapeNames != null)
+                {
+                    foreach (string name in shapeNames)
+                    {
+                        object binding = Activator.CreateInstance(tBinding);
+                        SetMember(binding, "ReferenceMesh", CreateObjectRef(tRef, faceGo));
+                        SetMember(binding, "Blendshape", name);
+                        SetMember(binding, "LocalBlendshape", name);
+                        list.Add(binding);
+                    }
+                }
+                SetMember(sync, "Bindings", list);
+            }
+
+            public static bool CreateMenuToggle(GameObject avatarRoot, GameObject lid, string label, string parameterName, bool defaultOn)
+            {
+                Type tItem = MAType("ModularAvatarMenuItem");
+                Type tInstaller = MAType("ModularAvatarMenuInstaller");
+                Type tToggle = MAType("ModularAvatarObjectToggle");
+                Type tToggled = MAType("ToggledObject");
+                Type tRef = MAType("AvatarObjectReference");
+                if (tItem == null || tInstaller == null || tToggle == null || tToggled == null || tRef == null) return false;
+                if (FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control") == null) return false;
+
                 // MA shows the menu item's object name when no label is set.
-                var menu = new GameObject(EyeCapText.T("眼白 AO 防止"));
-                Transform mcrRoot = MacaronContainer.FindRoot(ctx.AvatarRootObject);
-                ModularAvatarMenuItem rootMenuItem = mcrRoot != null && mcrRoot.gameObject.activeInHierarchy
-                    ? mcrRoot.GetComponent<ModularAvatarMenuItem>()
+                var menu = new GameObject(label);
+                Transform mcrRoot = MacaronContainer.FindRoot(avatarRoot);
+                Component rootMenuItem = mcrRoot != null && mcrRoot.gameObject.activeInHierarchy
+                    ? mcrRoot.GetComponent(tItem)
                     : null;
-                bool nestUnderMcrRoot = rootMenuItem != null
-                    && rootMenuItem.enabled
-                    && rootMenuItem.Control != null
-                    && rootMenuItem.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
-                    && rootMenuItem.MenuSource == SubmenuSource.Children;
+                bool nestUnderMcrRoot = false;
+                if (rootMenuItem is Behaviour rootBeh && rootBeh.enabled)
+                {
+                    object rootCtrl = GetMember(rootMenuItem, "Control");
+                    object rootCtrlType = rootCtrl != null ? GetMember(rootCtrl, "type") : null;
+                    object rootMenuSource = GetMember(rootMenuItem, "MenuSource");
+                    nestUnderMcrRoot = rootCtrlType != null && rootCtrlType.ToString() == "SubMenu"
+                        && rootMenuSource != null && rootMenuSource.ToString() == "Children";
+                }
                 if (nestUnderMcrRoot)
                 {
                     menu.transform.SetParent(mcrRoot, false);
                 }
                 else
                 {
-                    menu.transform.SetParent(ctx.AvatarRootObject.transform, false);
-                    menu.AddComponent<ModularAvatarMenuInstaller>();
+                    menu.transform.SetParent(avatarRoot.transform, false);
+                    menu.AddComponent(tInstaller);
                 }
-                var item = menu.AddComponent<ModularAvatarMenuItem>();
-                item.Control = new VRCExpressionsMenu.Control
-                {
-                    name = EyeCapText.T("眼白 AO 防止"),
-                    type = VRCExpressionsMenu.Control.ControlType.Toggle,
-                    // A fixed ASCII name: an automatic parameter would be named after the label, which follows the lilMCR
-                    // language, so switching the language would rename the parameter and drop the saved state.
-                    parameter = new VRCExpressionsMenu.Control.Parameter { name = MenuParameter },
-                    value = 1,
-                    subParameters = new VRCExpressionsMenu.Control.Parameter[0],
-                    labels = new VRCExpressionsMenu.Control.Label[0],
-                };
-                item.isSynced = true;
-                item.isSaved = true;
-                item.isDefault = c.defaultOn;
-                item.automaticValue = true;
-                item.label = EyeCapText.T("眼白 AO 防止");
-                var toggle = menu.AddComponent<ModularAvatarObjectToggle>();
-                toggle.Objects = new List<ToggledObject> { new ToggledObject { Object = new AvatarObjectReference(lid), Active = true } };
+
+                Component item = menu.AddComponent(tItem);
+                object ctrl = CreateVrcMenuControl(label, "Toggle", parameterName, 1f);
+                if (ctrl != null) SetMember(item, "Control", ctrl);
+                SetMember(item, "isSynced", true);
+                SetMember(item, "isSaved", true);
+                SetMember(item, "isDefault", defaultOn);
+                SetMember(item, "automaticValue", true);
+                SetMember(item, "label", label);
+
+                Component toggle = menu.AddComponent(tToggle);
+                IList objs = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tToggled));
+                object entry = Activator.CreateInstance(tToggled);
+                SetMember(entry, "Object", CreateObjectRef(tRef, lid));
+                SetMember(entry, "Active", true);
+                objs.Add(entry);
+                SetMember(toggle, "Objects", objs);
+                return true;
             }
-#endif
+
+            private static object CreateObjectRef(Type tRef, GameObject go)
+            {
+                ConstructorInfo ctor = tRef.GetConstructor(new[] { typeof(GameObject) });
+                if (ctor != null) return ctor.Invoke(new object[] { go });
+                object obj = Activator.CreateInstance(tRef);
+                MethodInfo set = tRef.GetMethod("Set", new[] { typeof(GameObject) });
+                if (set != null) set.Invoke(obj, new object[] { go });
+                return obj;
+            }
+
+            private static object CreateVrcMenuControl(string name, string controlTypeName, string paramName, float value)
+            {
+                Type ctrlType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control");
+                if (ctrlType == null) return null;
+
+                object ctrl = Activator.CreateInstance(ctrlType);
+                SetMember(ctrl, "name", name);
+                SetEnum(ctrl, "type", controlTypeName);
+                // A fixed ASCII name: an automatic parameter would be named after the label, which follows the lilMCR
+                // language, so switching the language would rename the parameter and drop the saved state.
+                SetMember(ctrl, "value", value);
+
+                Type paramType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control+Parameter");
+                if (paramType != null)
+                {
+                    object paramObj = Activator.CreateInstance(paramType);
+                    SetMember(paramObj, "name", paramName ?? "");
+                    SetMember(ctrl, "parameter", paramObj);
+                    SetMember(ctrl, "subParameters", Array.CreateInstance(paramType, 0));
+                }
+
+                Type labelType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control+Label");
+                if (labelType != null)
+                    SetMember(ctrl, "labels", Array.CreateInstance(labelType, 0));
+
+                return ctrl;
+            }
+
+            private static Type MAType(string shortName) => FindType(MANamespace + shortName);
+
+            private static Type FindType(string fullName)
+            {
+                if (s_types.TryGetValue(fullName, out Type cached)) return cached;
+                Type found = null;
+                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    try { found = asm.GetType(fullName, false); }
+                    catch { found = null; }
+                    if (found != null) break;
+                }
+                s_types[fullName] = found;
+                return found;
+            }
+
+            private static object GetMember(object target, string name)
+            {
+                if (target == null) return null;
+                Type t = target.GetType();
+                FieldInfo f = t.GetField(name, MemberFlags);
+                if (f != null) return f.GetValue(target);
+                PropertyInfo p = t.GetProperty(name, MemberFlags);
+                return p != null && p.CanRead ? p.GetValue(target, null) : null;
+            }
+
+            private static void SetMember(object target, string name, object value)
+            {
+                if (target == null) return;
+                Type t = target.GetType();
+                FieldInfo f = t.GetField(name, MemberFlags);
+                if (f != null) { f.SetValue(target, value); return; }
+                PropertyInfo p = t.GetProperty(name, MemberFlags);
+                if (p != null && p.CanWrite) p.SetValue(target, value, null);
+            }
+
+            private static void SetEnum(object target, string name, string enumValueName)
+            {
+                if (target == null) return;
+                Type t = target.GetType();
+                FieldInfo f = t.GetField(name, MemberFlags);
+                PropertyInfo p = f == null ? t.GetProperty(name, MemberFlags) : null;
+                Type et = f != null ? f.FieldType : (p != null ? p.PropertyType : null);
+                if (et == null || !et.IsEnum) return;
+                SetMember(target, name, Enum.Parse(et, enumValueName));
+            }
         }
     }
 

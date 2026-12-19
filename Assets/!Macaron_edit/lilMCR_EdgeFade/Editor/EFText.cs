@@ -116,6 +116,10 @@ namespace lilMCR.EdgeFade
             { "網格三角面數已變更（{0} → {1}），已清除先前儲存的選取範圍，請重新選取。", new[] { "The mesh triangle count changed ({0} -> {1}). The previously saved selection was cleared; please select the area again.", "メッシュの三角面数が変更されました（{0} → {1}）。保存されていた選択範囲をクリアしました。範囲を選び直してください。", "메시의 삼각형 수가 변경되었습니다({0} → {1}). 이전에 저장된 선택 범위를 지웠으니 영역을 다시 선택해 주세요." } },
             { "先前選取的三角面已在網格編輯中全數移除，已清除選取範圍，請重新選取。", new[] { "All previously selected triangles were removed by the mesh edit. The selection was cleared; please select the area again.", "選択していた三角面はメッシュ編集ですべて削除されました。選択範囲をクリアしました。範囲を選び直してください。", "이전에 선택한 삼각형이 메시 편집으로 모두 제거되었습니다. 선택 범위를 지웠으니 영역을 다시 선택해 주세요." } },
             { "還原後的網格無法讀取幾何資料，無法對應先前的選取範圍，已清除選取，請重新選取。", new[] { "The restored mesh is not readable, so the previous selection could not be remapped. The selection was cleared; please select the area again.", "復元後のメッシュはジオメトリを読み取れないため、以前の選択範囲を対応付けられませんでした。選択範囲をクリアしました。範囲を選び直してください。", "복원된 메시의 지오메트리를 읽을 수 없어 이전 선택 범위를 매핑할 수 없습니다. 선택 범위를 지웠으니 영역을 다시 선택해 주세요." } },
+            { "背面剔除", new[] { "Backface culling", "裏面カリング", "뒷면 컬링" } },
+            { "剔除背面（建議）", new[] { "Cull Back (recommended)", "裏面をカリング（推奨）", "뒷면 컬링 (권장)" } },
+            { "保持原本設定", new[] { "Keep original", "元の設定を保持", "원래 설정 유지" } },
+            { "雙層封閉的眼睛／虹膜若保留 Cull Off，半透明前景會與背面互搶深度而產生鋸齒破面。建議剔除背面；單層雙面薄片需從背面觀看時再選「保持原本設定」。", new[] { "Closed double-layer eyes/irises with Cull Off self-occlude when made transparent with ZWrite On, causing sawtooth cracks. Cull Back is recommended; choose Keep original only for single-sheet double-sided parts.", "二層で閉じた目・虹彩を Cull Off のまま ZWrite On の半透明にすると、前後面が深度を取り合ってギザギザの破綻が起きます。裏面カリングを推奨します。片面シートを裏から見る場合のみ「元の設定を保持」を選んでください。", "양면이 닫힌 눈/홍채에 Cull Off를 유지한 채 ZWrite On 반투명으로 바꾸면 앞뒤가 깊이를 다투어 톱니 깨짐이 생깁니다. 뒷면 컬링을 권장하며, 양면이 보여야 하는 단층 시트에만 '원래 설정 유지'를 선택하세요." } },
         };
     }
 }

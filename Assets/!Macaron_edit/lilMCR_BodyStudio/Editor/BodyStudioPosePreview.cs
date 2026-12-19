@@ -68,7 +68,7 @@ namespace lilMCR.BodyStudio
         private static Vector3 s_floorPivotRestWorldPos;
         private static float s_floorDeltaY;
         private static float s_overallHeight = 1f;
-        private static readonly object s_hairPauseOwner = new object();
+        private static readonly object s_hairPauseOwner = "Body Studio Pose";
         private static bool s_hairPauseHeld;
 
         public static bool IsActive => s_ownsAnimationMode && s_activeClip != null && s_targetAvatar != null;
@@ -434,9 +434,12 @@ namespace lilMCR.BodyStudio
 
                     // Apply only non-isolated scales directly on live transforms; non-uniform limb thickness scales
                     // on parent bones would shear/stretch rotated child hands and fingers without ScaleProxy nodes.
-                    if (!bt.IsIsolatedScale && (bt.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
+                    Vector3 propScale = bt.IsIsolatedScale
+                        ? (bt.HasPropagatedScale ? bt.PropagatedScaleMultiplier : Vector3.one)
+                        : bt.ScaleMultiplier;
+                    if ((propScale - Vector3.one).sqrMagnitude > 1e-8f)
                     {
-                        bt.Bone.localScale = Vector3.Scale(rest.LocalScale, bt.ScaleMultiplier);
+                        bt.Bone.localScale = Vector3.Scale(rest.LocalScale, propScale);
                     }
                     else
                     {

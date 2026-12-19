@@ -105,15 +105,20 @@ float2 LMP_StereoNoisePixel(float2 positionCS, float3 positionWS)
 float LMP_Jitter(float2 coord, bool filterStage)
 {
     coord = floor(coord);
+    float result;
 #if defined(SHADER_API_D3D11)
     [branch]
     if(_MCR_BlueNoiseReady > 0.5)
     {
         float2 bn = _MCR_BlueNoise.Load(int3((int2(coord) + int2(16, 48)) & 63, 0)).rg;
-        return filterStage ? bn.y : bn.x;
+        result = filterStage ? bn.y : bn.x;
     }
+    else
 #endif
-    return LMP_IGN(filterStage ? coord + float2(17.0, 31.0) : coord);
+    {
+        result = LMP_IGN(filterStage ? coord + float2(17.0, 31.0) : coord);
+    }
+    return result;
 }
 
 // One ID digit of the cookie; -100 when the texel is not on a digit level.

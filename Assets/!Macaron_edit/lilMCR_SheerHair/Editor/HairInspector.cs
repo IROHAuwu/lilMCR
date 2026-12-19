@@ -308,6 +308,7 @@ namespace Macaron.Hair
             if (Shader.Find(HairBuilder.MaskShaderName) == null || Shader.Find(HairBuilder.ShadowShaderName) == null || Shader.Find(HairBuilder.DepthShaderName) == null)
                 EditorGUILayout.HelpBox(HT.T("找不到 lilMCR Sheer Hair 的 Shader，請重新匯入套件。"), MessageType.Error);
 #if LILMCR_NDMF
+            DrawPreviewPauseNotice();
             string status = HairPreviewStatus.Get(s);
             if (!string.IsNullOrEmpty(status)) EditorGUILayout.HelpBox(status, MessageType.Warning);
 #else
@@ -394,9 +395,33 @@ namespace Macaron.Hair
         string swapWarning;
         double swapCheckedAt = -100;
 
+        void DrawPreviewPauseNotice()
+        {
+            if (MacaronHairPreviewPause.IsHairPreviewEnabled()) return;
+            if (MacaronHairPreviewPause.HasActiveOwners)
+            {
+                string who = MacaronHairPreviewPause.ActiveOwnerSummary();
+                EditorGUILayout.HelpBox(HT.F("Sheer Hair 預覽目前已由下列工具暫停：{0}。Play Mode 與上傳不受影響，關閉該工具視窗後會自動恢復。", who), MessageType.Info);
+            }
+            else
+            {
+                using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField(HT.T("NDMF 預覽目前停用了 Sheer Hair，Scene 中不會顯示效果（Play Mode 與上傳不受影響）。"), EditorStyles.wordWrappedMiniLabel);
+                    if (GUILayout.Button(HT.T("重新啟用"), GUILayout.Width(84f), GUILayout.Height(22f)))
+                    {
+                        if (!MacaronHairPreviewPause.ForceEnablePreview(out Exception err) && err != null)
+                            Debug.LogWarning("[lilMCR Sheer Hair] " + err.GetBaseException().Message);
+                        SceneView.RepaintAll();
+                        Repaint();
+                    }
+                }
+            }
+        }
+
         void DrawSwapWarning(Transform root)
         {
-            if (EditorApplication.timeSinceStartup - swapCheckedAt > 5)
+            if (Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup - swapCheckedAt > 5)
             {
                 swapCheckedAt = EditorApplication.timeSinceStartup;
                 swapWarning = FindSwapClips(root);

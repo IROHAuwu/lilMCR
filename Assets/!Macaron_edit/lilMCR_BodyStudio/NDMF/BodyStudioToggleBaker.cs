@@ -228,10 +228,18 @@ namespace lilMCR.BodyStudio
                     if (t.Bone == null) continue;
                     dict[t.Bone] = t;
 
-                    if ((t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
+                    bool hasIso = t.IsIsolatedScale && (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                    bool hasProp = t.IsIsolatedScale
+                        ? (t.HasPropagatedScale && (t.PropagatedScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
+                        : (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                    if (hasIso)
                     {
-                        if (t.IsIsolatedScale && tScaleAdj != null) animatedIsolated.Add(t.Bone);
+                        if (tScaleAdj != null) animatedIsolated.Add(t.Bone);
                         else animatedPropScale.Add(t.Bone);
+                    }
+                    if (hasProp)
+                    {
+                        animatedPropScale.Add(t.Bone);
                     }
                     if (t.LocalPositionDelta.sqrMagnitude > 1e-12f)
                     {
@@ -317,7 +325,9 @@ namespace lilMCR.BodyStudio
                 foreach (Transform b in animatedIsolated)
                 {
                     Vector3 baseS = baseIsolatedScale[b];
-                    Vector3 delta = dict.TryGetValue(b, out BodyBoneTransformTarget t) ? t.ScaleMultiplier : Vector3.one;
+                    Vector3 delta = dict.TryGetValue(b, out BodyBoneTransformTarget t) && t.IsIsolatedScale
+                        ? t.ScaleMultiplier
+                        : Vector3.one;
                     Vector3 finalS = Vector3.Scale(baseS, delta);
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
                     SetVector3ConstantCurves(clip, path, tScaleAdj, "m_Scale", finalS);
@@ -326,7 +336,21 @@ namespace lilMCR.BodyStudio
                 foreach (Transform b in animatedPropScale)
                 {
                     Vector3 baseS = baseLocalScale[b];
-                    Vector3 delta = dict.TryGetValue(b, out BodyBoneTransformTarget t) ? t.ScaleMultiplier : Vector3.one;
+                    Vector3 delta = Vector3.one;
+                    if (dict.TryGetValue(b, out BodyBoneTransformTarget t))
+                    {
+                        if (t.IsIsolatedScale)
+                        {
+                            if (tScaleAdj == null)
+                                delta = t.HasPropagatedScale ? Vector3.Scale(t.PropagatedScaleMultiplier, t.ScaleMultiplier) : t.ScaleMultiplier;
+                            else
+                                delta = t.HasPropagatedScale ? t.PropagatedScaleMultiplier : Vector3.one;
+                        }
+                        else
+                        {
+                            delta = t.ScaleMultiplier;
+                        }
+                    }
                     Vector3 finalS = Vector3.Scale(baseS, delta);
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
                     SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", finalS);

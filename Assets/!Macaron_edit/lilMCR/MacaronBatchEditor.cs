@@ -511,11 +511,11 @@ namespace liltoon_MCR
 
             GUIContent label = prop.Content;
             EditorGUI.showMixedValue = mixed;
-            EditorGUI.BeginChangeCheck();
             switch(prop.Kind)
             {
                 case MacaronPropKind.Toggle:
                 {
+                    EditorGUI.BeginChangeCheck();
                     bool b = EditorGUILayout.Toggle(label, work.GetFloat(prop.Name) > 0.5f);
                     if(EditorGUI.EndChangeCheck()) { work.SetFloat(prop.Name, b ? 1f : 0f); ApplyToTargets(prop); }
                     break;
@@ -527,12 +527,14 @@ namespace liltoon_MCR
                     float cur = prop.ShownValue(work.GetFloat(prop.Name), WorkValue);
                     int idx = 0;
                     for(int i = 0; i < values.Length; i++) if(Mathf.Approximately(cur, values[i])) idx = i;
+                    EditorGUI.BeginChangeCheck();
                     idx = EditorGUILayout.Popup(label, idx, options);
                     if(EditorGUI.EndChangeCheck()) { work.SetFloat(prop.Name, values[idx]); ApplyToTargets(prop); }
                     break;
                 }
                 case MacaronPropKind.Color:
                 {
+                    EditorGUI.BeginChangeCheck();
                     Color c = prop.Hdr
                         ? EditorGUILayout.ColorField(label, work.GetColor(prop.Name), true, true, true)
                         : EditorGUILayout.ColorField(label, work.GetColor(prop.Name));
@@ -544,10 +546,20 @@ namespace liltoon_MCR
                     Vector4 v = work.GetVector(prop.Name);
                     EditorGUILayout.LabelField(label);
                     EditorGUI.indentLevel++;
-                    float x = EditorGUILayout.Slider(ML.T(prop.PairLabels[0]), v.x, prop.PairMin, prop.PairMax);
-                    float y = EditorGUILayout.Slider(ML.T(prop.PairLabels[1]), v.y, prop.PairMin, prop.PairMax);
+                    for(int c = 0; c < 2; c++)
+                    {
+                        EditorGUI.showMixedValue = IsVectorComponentMixed(prop.Name, c);
+                        EditorGUI.BeginChangeCheck();
+                        float next = EditorGUILayout.Slider(ML.T(prop.PairLabels[c]), v[c], prop.PairMin, prop.PairMax);
+                        if(EditorGUI.EndChangeCheck())
+                        {
+                            v[c] = next;
+                            work.SetVector(prop.Name, v);
+                            ApplyVectorComponentToTargets(prop, c, next);
+                        }
+                    }
+                    EditorGUI.showMixedValue = false;
                     EditorGUI.indentLevel--;
-                    if(EditorGUI.EndChangeCheck()) { work.SetVector(prop.Name, new Vector4(x, y, v.z, v.w)); ApplyToTargets(prop); }
                     break;
                 }
                 case MacaronPropKind.Vec4:
@@ -560,17 +572,27 @@ namespace liltoon_MCR
                     for(int c = 0; c < count; c++)
                     {
                         string vl = prop.Text(prop.VecLabels[c]);
-                        if(prop.VecLastToggle && c == count - 1) v[c] = EditorGUILayout.Toggle(vl, v[c] > 0.5f) ? 1f : 0f;
+                        EditorGUI.showMixedValue = IsVectorComponentMixed(prop.Name, c);
+                        EditorGUI.BeginChangeCheck();
+                        float next;
+                        if(prop.VecLastToggle && c == count - 1) next = EditorGUILayout.Toggle(vl, v[c] > 0.5f) ? 1f : 0f;
                         else if(prop.VecMin != null && prop.VecMax != null && !float.IsNaN(prop.VecMin[c]) && !float.IsNaN(prop.VecMax[c]))
-                            v[c] = EditorGUILayout.Slider(vl, v[c], prop.VecMin[c], prop.VecMax[c]);
-                        else v[c] = EditorGUILayout.FloatField(vl, v[c]);
+                            next = EditorGUILayout.Slider(vl, v[c], prop.VecMin[c], prop.VecMax[c]);
+                        else next = EditorGUILayout.FloatField(vl, v[c]);
+                        if(EditorGUI.EndChangeCheck())
+                        {
+                            v[c] = next;
+                            work.SetVector(prop.Name, v);
+                            ApplyVectorComponentToTargets(prop, c, next);
+                        }
                     }
+                    EditorGUI.showMixedValue = false;
                     EditorGUI.indentLevel--;
-                    if(EditorGUI.EndChangeCheck()) { work.SetVector(prop.Name, v); ApplyToTargets(prop); }
                     break;
                 }
                 case MacaronPropKind.Texture:
                 {
+                    EditorGUI.BeginChangeCheck();
                     Texture tex = (Texture)EditorGUILayout.ObjectField(label, work.GetTexture(prop.Name), typeof(Texture), false, GUILayout.Height(18f));
                     if(EditorGUI.EndChangeCheck()) { work.SetTexture(prop.Name, tex); ApplyToTargets(prop); }
                     break;
@@ -578,6 +600,7 @@ namespace liltoon_MCR
                 default:
                 {
                     float value = work.GetFloat(prop.Name);
+                    EditorGUI.BeginChangeCheck();
                     if(prop.InverseScale)
                     {
                         float uvSize = 1f / Mathf.Max(value, 0.25f);
@@ -624,6 +647,33 @@ namespace liltoon_MCR
                     }
                 }
             }
+        }
+
+        private bool IsVectorComponentMixed(string name, int component)
+        {
+            string key = name + "#" + component;
+            bool mixed;
+            if(mixedCache.TryGetValue(key, out mixed)) return mixed;
+            List<Material> scope = drawingLil ? lilCache : activeCache;
+            if(!drawingLil && MacaronCore.IsFinishProperty(name)) scope = scope.FindAll(m => MacaronCore.SupportsFinishProperty(m, name));
+            mixed = false;
+            if(scope.Count >= 2)
+            {
+                Material first = null;
+                foreach(Material m in scope) if(m != null && m.HasProperty(name)) { first = m; break; }
+                if(first != null)
+                {
+                    float fv = first.GetVector(name)[component];
+                    for(int k = 0; k < scope.Count; k++)
+                    {
+                        Material m = scope[k];
+                        if(m == null || m == first || !m.HasProperty(name)) continue;
+                        if(Mathf.Abs(fv - m.GetVector(name)[component]) > 1e-5f) { mixed = true; break; }
+                    }
+                }
+            }
+            mixedCache[key] = mixed;
+            return mixed;
         }
 
         // true when the active targets do not all have the same value for this property.
@@ -810,6 +860,41 @@ namespace liltoon_MCR
         }
 
         // One changed row -> every active target, immediately.
+        private void ApplyVectorComponentToTargets(MacaronProp prop, int component, float value)
+        {
+            List<Material> mats = drawingLil
+                ? LilScopeTargets().FindAll(m => m != null && m.HasProperty(prop.Name))
+                : ActiveTargets();
+            if(!drawingLil && MacaronCore.IsFinishProperty(prop.Name))
+                mats.RemoveAll(m => !MacaronCore.SupportsFinishProperty(m, prop.Name));
+            if(mats.Count == 0 || (!drawingLil && MacaronCore.IsAvatarDataProp(prop.Name))) return;
+
+            Undo.RecordObjects(mats.ToArray(), drawingLil ? "lilToon Batch Settings" : "lilMCR Batch Settings");
+            foreach(Material m in mats)
+            {
+                if(m == null || !m.HasProperty(prop.Name)) continue;
+                Vector4 mv = m.GetVector(prop.Name);
+                mv[component] = value;
+                m.SetVector(prop.Name, mv);
+                if(drawingLil)
+                {
+                    if(m.shader != null && m.shader.name.Contains("Multi"))
+                    {
+                        global::lilToon.lilMaterialUtils.SetupMultiMaterial(m);
+                        MacaronCore.SyncShaderKeywords(m);
+                    }
+                }
+                else
+                {
+                    MacaronCore.SyncShaderKeywords(m);
+                }
+                EditorUtility.SetDirty(m);
+            }
+            mixedCache.Clear();
+            if(drawingLil) lilCache = LilScopeTargets();
+            status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", prop.Content.text, mats.Count);
+        }
+
         private void ApplyToTargets(MacaronProp prop)
         {
             if(drawingLil) { ApplyLilToTargets(prop); return; }

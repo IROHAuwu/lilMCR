@@ -30,6 +30,7 @@ namespace lilMCR.BodyStudio
         private const int SmoothIterations = 4;
 
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
+        public static event Action HashPoolExpanded;
         private static readonly Dictionary<int, SkeletonDragCacheEntry> s_skelDragCache = new Dictionary<int, SkeletonDragCacheEntry>();
         private static ComputeShader s_cachedShader;
 
@@ -791,11 +792,32 @@ namespace lilMCR.BodyStudio
                         clothSig = unchecked(clothSig * 31 + s * 19 + Mathf.RoundToInt(w * 100f));
                 }
             }
-            int graphSig = settings != null
-                ? unchecked((int)(settings.creaseMinDeg * 100f) * 397 ^ (int)(settings.creaseMaxDeg * 100f))
-                : 0;
+            int graphSig = 17;
+            if (settings != null)
+            {
+                unchecked
+                {
+                    graphSig = graphSig * 31 + Mathf.RoundToInt(settings.creaseMinDeg * 100f);
+                    graphSig = graphSig * 31 + Mathf.RoundToInt(settings.creaseMaxDeg * 100f);
+                    graphSig = graphSig * 31 + (settings.autoDetectRigidIslands ? 1 : 0);
+                    graphSig = graphSig * 31 + Mathf.RoundToInt(settings.epsilonMin * 100000f);
+                    graphSig = graphSig * 31 + Mathf.RoundToInt(settings.dCap * 100000f);
+                    if (settings.rigidSubMeshLocks != null)
+                    {
+                        for (int i = 0; i < settings.rigidSubMeshLocks.Count; i++)
+                        {
+                            RigidSubMeshLock lk = settings.rigidSubMeshLocks[i];
+                            if (lk == null) continue;
+                            graphSig = graphSig * 31 + (lk.renderer != null ? lk.renderer.GetInstanceID() : 0);
+                            graphSig = graphSig * 31 + lk.subMeshIndex;
+                            graphSig = graphSig * 31 + (lk.material != null ? lk.material.GetInstanceID() : 0);
+                            graphSig = graphSig * 31 + (lk.isRigid ? 1 : 0);
+                        }
+                    }
+                }
+            }
 
-            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)unchecked(clothSig * 397 ^ bodySig);
+            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)unchecked((clothSig * 397 ^ bodySig) * 397 ^ graphSig);
             if (_restCache.TryGetValue(cacheKey, out RestMeshCacheEntry cached)
                 && cached.ClothVertCount == sourceMesh.vertexCount
                 && cached.ClothGraphHash == graphSig)
@@ -986,8 +1008,11 @@ namespace lilMCR.BodyStudio
             if (totalBodyVerts == 0 || totalBodyTris == 0) return false;
 
             bool needStaticUpload = _uploadedBodyStaticSig != staticSig
-                || _bodyRestVerts == null || _bodyRestVerts.count < totalBodyVerts
-                || _bodyIndices == null || _bodyIndices.count < totalBodyTris * 3;
+                || _bodyRestVerts == null || !_bodyRestVerts.IsValid() || _bodyRestVerts.count < totalBodyVerts
+                || _bodyRestNormals == null || !_bodyRestNormals.IsValid() || _bodyRestNormals.count < totalBodyVerts
+                || _bodyBoneIndices == null || !_bodyBoneIndices.IsValid() || _bodyBoneIndices.count < totalBodyVerts
+                || _bodyBoneWeights == null || !_bodyBoneWeights.IsValid() || _bodyBoneWeights.count < totalBodyVerts
+                || _bodyIndices == null || !_bodyIndices.IsValid() || _bodyIndices.count < totalBodyTris * 3;
 
             var bodyPostMats = new Matrix4x4[Math.Max(1, totalBodyMats)];
             Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
@@ -1181,7 +1206,17 @@ namespace lilMCR.BodyStudio
 
             bool needClothStaticUpload = _uploadedClothStaticKey != rest.CacheKey
                 || _uploadedClothMaxMat != maxClothMat
-                || _clothRestVerts == null || _clothRestVerts.count < clothVc;
+                || _clothRestVerts == null || !_clothRestVerts.IsValid() || _clothRestVerts.count < clothVc
+                || _clothRestNormals == null || !_clothRestNormals.IsValid() || _clothRestNormals.count < clothVc
+                || _clothRawRestVerts == null || !_clothRawRestVerts.IsValid() || _clothRawRestVerts.count < clothVc
+                || _clothRawRestNormals == null || !_clothRawRestNormals.IsValid() || _clothRawRestNormals.count < clothVc
+                || _clothBoneIndices == null || !_clothBoneIndices.IsValid() || _clothBoneIndices.count < clothVc
+                || _clothBoneWeights == null || !_clothBoneWeights.IsValid() || _clothBoneWeights.count < clothVc
+                || _clothOrigClearance == null || !_clothOrigClearance.IsValid() || _clothOrigClearance.count < clothVc
+                || _clothAdjOffsets == null || !_clothAdjOffsets.IsValid() || _clothAdjOffsets.count < rest.Graph.OrigAdjOffsets.Length
+                || _clothAdjNeighbors == null || !_clothAdjNeighbors.IsValid() || _clothAdjNeighbors.count < Math.Max(1, rest.Graph.OrigAdjNeighbors.Length)
+                || _clothAdjWeights == null || !_clothAdjWeights.IsValid() || _clothAdjWeights.count < Math.Max(1, rest.Graph.OrigAdjSmoothWeights.Length)
+                || _clothVertStiff == null || !_clothVertStiff.IsValid() || _clothVertStiff.count < clothVc;
 
             EnsureBuffer(ref _clothRestVerts, clothVc, 16);
             EnsureBuffer(ref _clothRestNormals, clothVc, 16);
@@ -1680,9 +1715,7 @@ namespace lilMCR.BodyStudio
             Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
             Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
             Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
-            float det = Vector3.Dot(c0, Vector3.Cross(c1, c2));
             Vector3 tn = new Vector3(Vector3.Dot(c0, n), Vector3.Dot(c1, n), Vector3.Dot(c2, n));
-            if (det < 0f) tn = -tn;
             float sq = tn.sqrMagnitude;
             return sq > 1e-16f ? tn * (1f / Mathf.Sqrt(sq)) : n;
         }
@@ -1888,7 +1921,10 @@ namespace lilMCR.BodyStudio
                 if (_overflowMinHashNodesByTris.Count > 32)
                     _overflowMinHashNodesByTris.Clear();
                 if (!_overflowMinHashNodesByTris.TryGetValue(bodyTris, out int existing) || nextCapacity > existing)
+                {
                     _overflowMinHashNodesByTris[bodyTris] = nextCapacity;
+                    HashPoolExpanded?.Invoke();
+                }
             }
 
             if (_warnedOverflowKeys.Count > 64)
@@ -1977,6 +2013,8 @@ namespace lilMCR.BodyStudio
             ReleaseBuffer(ref _outNormals);
 
             _restCache.Clear();
+            _bodyGeomCache.Clear();
+            if (ActiveInstances.Count == 0) s_skelDragCache.Clear();
             _overflowMinHashNodesByTris.Clear();
             _warnedOverflowKeys.Clear();
             _readVertsScratch = Array.Empty<Vector4>();

@@ -62,7 +62,16 @@ namespace lilMCR.MenuStudio
             else if (d.kind == MSDriveKind.MaterialFloat || d.kind == MSDriveKind.MaterialColor)
             {
                 var r = d.target.GetComponent<Renderer>();
-                var m = r != null ? r.sharedMaterial : null;
+                var m = FirstMaterialWithProperty(r, d.property);
+                if (m == null && r != null)
+                {
+                    var mats = r.sharedMaterials;
+                    if (mats != null)
+                    {
+                        for (int i = 0; i < mats.Length; i++)
+                            if (mats[i] != null && mats[i].shader != null) { m = mats[i]; break; }
+                    }
+                }
                 if (m != null && m.shader != null)
                 {
                     var items = new List<KeyValuePair<string, string>>();
@@ -107,12 +116,22 @@ namespace lilMCR.MenuStudio
             to.keys.Clear(); to.keys.AddRange(from.keys);
         }
 
+        static Material FirstMaterialWithProperty(Renderer r, string prop)
+        {
+            if (r == null || string.IsNullOrEmpty(prop)) return null;
+            var mats = r.sharedMaterials;
+            if (mats == null) return null;
+            for (int i = 0; i < mats.Length; i++)
+                if (mats[i] != null && mats[i].shader != null && mats[i].HasProperty(prop)) return mats[i];
+            return null;
+        }
+
         /// <summary>The shader's Range limits of a material float property, when it has them.</summary>
         static bool TryRange(MSDrive d, out float min, out float max)
         {
             min = 0; max = 1;
             var r = d.target != null ? d.target.GetComponent<Renderer>() : null;
-            var m = r != null ? r.sharedMaterial : null;
+            var m = FirstMaterialWithProperty(r, d.property);
             if (m == null || m.shader == null || string.IsNullOrEmpty(d.property)) return false;
             int count = ShaderUtil.GetPropertyCount(m.shader);
             for (int i = 0; i < count; i++)

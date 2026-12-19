@@ -16,6 +16,7 @@ namespace Macaron.Hair
         Mesh baked;
         Renderer lastTarget;
         Mesh lastMesh;
+        int lastPreviewGeomRev = -1;
         Matrix4x4 lastMatrix;
         Matrix4x4[] lastBones;
         float[] lastBlends;
@@ -119,7 +120,7 @@ namespace Macaron.Hair
                 return;
             }
 
-            liltoon_MCR.MacaronCore.TryResolvePreviewGeometry(r, source, out target, out targetMesh, allowAppendedVertices: true);
+            liltoon_MCR.MacaronCore.TryResolvePreviewVertexGeometry(r, source, out target, out targetMesh, allowAppendedVertices: true);
             if (target == null || targetMesh == null)
             {
                 target = r;
@@ -143,7 +144,8 @@ namespace Macaron.Hair
             if (target == null || targetMesh == null) return false;
 
             Matrix4x4 rMat = target.transform.localToWorldMatrix;
-            bool changed = world == null || target != lastTarget || targetMesh != lastMesh || rMat != lastMatrix
+            int geomRev = liltoon_MCR.MacaronCore.PreviewGeometryRevision;
+            bool changed = world == null || target != lastTarget || targetMesh != lastMesh || geomRev != lastPreviewGeomRev || rMat != lastMatrix
                 || world.Length != targetMesh.vertexCount;
 
             if (!changed && target is SkinnedMeshRenderer smr)
@@ -194,6 +196,7 @@ namespace Macaron.Hair
 
             lastTarget = target;
             lastMesh = targetMesh;
+            lastPreviewGeomRev = liltoon_MCR.MacaronCore.PreviewGeometryRevision;
             lastMatrix = target.transform.localToWorldMatrix;
 
             if (target is SkinnedMeshRenderer smr)

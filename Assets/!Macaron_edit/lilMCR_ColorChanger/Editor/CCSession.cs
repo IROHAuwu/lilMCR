@@ -1936,8 +1936,9 @@ namespace liltoon_MCR.ColorChanger
 
             public void Dispose()
             {
-                foreach(var m in materials.Values) if(m != null) UnityEngine.Object.DestroyImmediate(m);
-                foreach(var p in perSlot) if(p.material != null) UnityEngine.Object.DestroyImmediate(p.material);
+                // Never destroy materials already persisted via SaveAsset / CreateAsset (protects partial-export exception paths).
+                foreach(var m in materials.Values) if(m != null && !EditorUtility.IsPersistent(m)) UnityEngine.Object.DestroyImmediate(m);
+                foreach(var p in perSlot) if(p != null && p.material != null && !EditorUtility.IsPersistent(p.material)) UnityEngine.Object.DestroyImmediate(p.material);
                 foreach(var t in textures) CCGpu.Release(t);
                 materials.Clear(); textures.Clear(); perSlot.Clear();
             }

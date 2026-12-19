@@ -130,41 +130,47 @@ namespace lilMCR.BodyStudio
                 if (t.Bone == null) continue;
 
                 bool hasPosDelta = t.LocalPositionDelta.sqrMagnitude > 1e-12f;
-                bool hasScaleDelta = (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                bool hasIsoScale = t.IsIsolatedScale && (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                Vector3 propScale = t.IsIsolatedScale
+                    ? (t.HasPropagatedScale ? t.PropagatedScaleMultiplier : Vector3.one)
+                    : t.ScaleMultiplier;
+                bool hasPropScale = (propScale - Vector3.one).sqrMagnitude > 1e-8f;
+                bool hasScaleDelta = hasIsoScale || hasPropScale;
 
                 if (hasPosDelta)
                 {
                     t.Bone.localPosition += t.LocalPositionDelta;
                 }
 
-                if (hasScaleDelta)
+                if (hasPropScale)
+                {
+                    t.Bone.localScale = Vector3.Scale(t.Bone.localScale, propScale);
+                }
+
+                if (hasIsoScale)
                 {
                     result.AppliedScaleMultipliers[t.Bone] = t.ScaleMultiplier;
-
-                    if (t.IsIsolatedScale)
+                    isolatedDeltas[t.Bone] = t.ScaleMultiplier;
+                    Transform scaleProxy = FindDirectScaleProxy(t.Bone);
+                    if (scaleProxy != null)
                     {
-                        isolatedDeltas[t.Bone] = t.ScaleMultiplier;
-                        Transform scaleProxy = FindDirectScaleProxy(t.Bone);
-                        if (scaleProxy != null)
-                        {
-                            // Pre-existing MA Scale Adjuster already ran ScaleAdjusterPass: stack multiplicatively on ScaleProxy,
-                            // and also rebind any remaining direct bone refs (e.g. MA MergeArmature clothes) onto _BodyStudioScale.
-                            Vector3 stacked = Vector3.Scale(scaleProxy.localScale, t.ScaleMultiplier);
-                            scaleProxy.localScale = stacked;
-                            result.IsolatedBoneScales[t.Bone] = stacked;
-                            directRebindTargets[t.Bone] = t.ScaleMultiplier;
-                        }
-                        else
-                        {
-                            // No pre-existing ScaleProxy: create _BodyStudioScale virtual child and rebind all SMR refs to t.Bone.
-                            directRebindTargets[t.Bone] = t.ScaleMultiplier;
-                            result.IsolatedBoneScales[t.Bone] = t.ScaleMultiplier;
-                        }
+                        // Pre-existing MA Scale Adjuster already ran ScaleAdjusterPass: stack multiplicatively on ScaleProxy,
+                        // and also rebind any remaining direct bone refs (e.g. MA MergeArmature clothes) onto _BodyStudioScale.
+                        Vector3 stacked = Vector3.Scale(scaleProxy.localScale, t.ScaleMultiplier);
+                        scaleProxy.localScale = stacked;
+                        result.IsolatedBoneScales[t.Bone] = stacked;
+                        directRebindTargets[t.Bone] = t.ScaleMultiplier;
                     }
                     else
                     {
-                        t.Bone.localScale = Vector3.Scale(t.Bone.localScale, t.ScaleMultiplier);
+                        // No pre-existing ScaleProxy: create _BodyStudioScale virtual child and rebind all SMR refs to t.Bone.
+                        directRebindTargets[t.Bone] = t.ScaleMultiplier;
+                        result.IsolatedBoneScales[t.Bone] = t.ScaleMultiplier;
                     }
+                }
+                else if (hasPropScale)
+                {
+                    result.AppliedScaleMultipliers[t.Bone] = propScale;
                 }
 
                 if ((hasPosDelta || hasScaleDelta)
@@ -188,11 +194,20 @@ namespace lilMCR.BodyStudio
 
                         bool canRebind = CanRebindDupToTargetProxy(dup, t.Bone, nonStaticBones);
 
-                        if (t.IsIsolatedScale && hasScaleDelta)
+                        if (hasIsoScale)
                         {
+                            Quaternion relativeRot = dup.parent == t.Bone
+                                ? dup.localRotation
+                                : Quaternion.Inverse(t.Bone.rotation) * dup.rotation;
                             if (canRebind)
                             {
                                 rebindDupToIsoBone[dup] = t.Bone;
+                                if (hasPropScale && !dup.IsChildOf(t.Bone) && !HasAncestorInSet(dup, mergedDupSet))
+                                {
+                                    Vector3 propDupDelta = MapDeltaScaleToChildWithoutShear(relativeRot, propScale);
+                                    if ((propDupDelta - Vector3.one).sqrMagnitude > 1e-8f)
+                                        dup.localScale = Vector3.Scale(dup.localScale, propDupDelta);
+                                }
                                 if (skeletonSet != null) skeletonSet.Add(dup);
                                 CompensateDirectChildrenOfIsolatedDup(
                                     dup, t.Bone, t.ScaleMultiplier, rawPreWorld,
@@ -201,9 +216,12 @@ namespace lilMCR.BodyStudio
                             }
                             else if (!isolatedDeltas.ContainsKey(dup))
                             {
-                                Quaternion relativeRot = dup.parent == t.Bone
-                                    ? dup.localRotation
-                                    : Quaternion.Inverse(t.Bone.rotation) * dup.rotation;
+                                if (hasPropScale && !dup.IsChildOf(t.Bone) && !HasAncestorInSet(dup, mergedDupSet))
+                                {
+                                    Vector3 propDupDelta = MapDeltaScaleToChildWithoutShear(relativeRot, propScale);
+                                    if ((propDupDelta - Vector3.one).sqrMagnitude > 1e-8f)
+                                        dup.localScale = Vector3.Scale(dup.localScale, propDupDelta);
+                                }
                                 Vector3 dupDelta = MapDeltaScaleToChildWithoutShear(relativeRot, t.ScaleMultiplier);
                                 if ((dupDelta - Vector3.one).sqrMagnitude > 1e-8f)
                                 {
@@ -232,9 +250,19 @@ namespace lilMCR.BodyStudio
                                 }
                             }
                         }
-                        else if (!t.IsIsolatedScale && (hasScaleDelta || hasPosDelta) && dup.parent != t.Bone && canRebind)
+                        else if ((hasPropScale || hasPosDelta) && dup.parent != t.Bone)
                         {
-                            rebindDupToPropBone[dup] = t.Bone;
+                            if (canRebind)
+                            {
+                                rebindDupToPropBone[dup] = t.Bone;
+                            }
+                            if (hasPropScale && !dup.IsChildOf(t.Bone) && !HasAncestorInSet(dup, mergedDupSet))
+                            {
+                                Quaternion relativeRot = Quaternion.Inverse(t.Bone.rotation) * dup.rotation;
+                                Vector3 propDupDelta = MapDeltaScaleToChildWithoutShear(relativeRot, propScale);
+                                if ((propDupDelta - Vector3.one).sqrMagnitude > 1e-8f)
+                                    dup.localScale = Vector3.Scale(dup.localScale, propDupDelta);
+                            }
                             if (skeletonSet != null) skeletonSet.Add(dup);
                         }
                     }
@@ -256,7 +284,7 @@ namespace lilMCR.BodyStudio
             // 4. Direct bone-parented non-bone accessories under isolated-scale bones (V13)
             if (prot.handleDirectBoneParentedAccessories && skeletonSet != null)
             {
-                AdjustDirectBoneParentedAccessories(result.AppliedScaleMultipliers, result.IsolatedBoneScales, skeletonSet);
+                AdjustDirectBoneParentedAccessories(result.AppliedScaleMultipliers, result.IsolatedBoneScales, skeletonSet, compensatedDupChildren);
             }
 
             // 5. Evaluate post-deform matrices before floor shift & apply mandatory floor protection (V12)
@@ -269,7 +297,7 @@ namespace lilMCR.BodyStudio
             float manualFloorOffset = prot.floorOffsetY;
             // Combine automatic floorProtection and manual floorOffsetY once so deltaYFoot is never applied twice.
             float effectiveDeltaY = (prot.floorProtection ? deltaYFoot : 0f) + manualFloorOffset;
-            float targetFloorY = (prot.floorProtection ? yAfter : avatarRoot.transform.position.y) + manualFloorOffset;
+            float targetFloorY = avatarRoot.transform.position.y + effectiveDeltaY;
             result.FloorDeltaY = effectiveDeltaY;
             result.DeformedFootY = targetFloorY;
 
@@ -391,7 +419,10 @@ namespace lilMCR.BodyStudio
             BodyMainParams defaultMain = BodyMainParams.Default();
             BodyFineParams defaultFine = BodyFineParams.Default();
             bool hasNonDefaultStart = false;
-            if (studio.toggle.mode == BodyToggleMode.Binary)
+            bool isBinary = studio.toggle.mode == BodyToggleMode.Binary
+                || studio.toggle.presets == null
+                || studio.toggle.presets.Count < 2;
+            if (isBinary)
             {
                 if (studio.toggle.defaultToCustom && !studio.IsDefault())
                 {
@@ -419,7 +450,7 @@ namespace lilMCR.BodyStudio
 
                 // Use the unshifted defYAfter returned by ComputePrePostBoneMatricesInternal (defPost is already floor-shifted).
                 float defDeltaY = (prot.floorProtection ? (defYAfter - yBefore) : 0f) + prot.floorOffsetY;
-                float defTargetFloorY = (prot.floorProtection ? defYAfter : avatarRoot.transform.position.y) + prot.floorOffsetY;
+                float defTargetFloorY = avatarRoot.transform.position.y + defDeltaY;
                 result.FloorDeltaY = defDeltaY;
                 result.DeformedFootY = defTargetFloorY;
                 if (tFloorAdj != null && Mathf.Abs(defDeltaY) > 1e-4f)
@@ -481,8 +512,10 @@ namespace lilMCR.BodyStudio
                 allAnimatedSet,
                 preMaBoneMap,
                 out Dictionary<Transform, List<Transform>> mergedDupsByBone,
-                out targetByDup);
+                out _);
 
+            var appliedTargetByDup = new Dictionary<Transform, Transform>();
+            targetByDup = appliedTargetByDup;
             if (sortedBones.Count == 0) return;
 
             HashSet<Transform> nonStaticBones = CollectNonStaticBones(avatarRoot);
@@ -507,6 +540,7 @@ namespace lilMCR.BodyStudio
                             if (dup == null || proxyMap.ContainsKey(dup) || allAnimatedSet.Contains(dup)) continue;
                             if (!CanRebindDupToTargetProxy(dup, bone, nonStaticBones)) continue;
                             proxyMap[dup] = sp;
+                            appliedTargetByDup[dup] = bone;
                         }
                     }
                 }
@@ -520,6 +554,7 @@ namespace lilMCR.BodyStudio
                             if (dup == null || dup.parent == bone || proxyMap.ContainsKey(dup) || allAnimatedSet.Contains(dup)) continue;
                             if (!CanRebindDupToTargetProxy(dup, bone, nonStaticBones)) continue;
                             proxyMap[dup] = bone;
+                            appliedTargetByDup[dup] = bone;
                         }
                     }
                 }
@@ -857,16 +892,21 @@ namespace lilMCR.BodyStudio
                 {
                     BodyBoneTransformTarget t = list[i];
                     if (t.Bone == null) continue;
-                    bool hasScale = (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                    bool hasIso = t.IsIsolatedScale && (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                    bool hasProp = t.IsIsolatedScale
+                        ? (t.HasPropagatedScale && (t.PropagatedScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
+                        : (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
                     bool hasPos = t.LocalPositionDelta.sqrMagnitude > 1e-12f;
-                    if (t.IsIsolatedScale && hasScale)
+                    if (hasIso)
                         iso.Add(t.Bone);
-                    else if (hasScale || hasPos)
+                    else if (hasProp || hasPos)
                         prop.Add(t.Bone);
                 }
             };
 
-            if (studio.toggle.mode == BodyToggleMode.Binary)
+            if (studio.toggle.mode == BodyToggleMode.Binary
+                || studio.toggle.presets == null
+                || studio.toggle.presets.Count < 2)
             {
                 collectFrom(studio.main, studio.fine);
             }
@@ -1091,7 +1131,6 @@ namespace lilMCR.BodyStudio
 
             var scaledBindings = new HashSet<string>(StringComparer.Ordinal);
             var warnedClips = new HashSet<string>();
-            var clonedClips = new Dictionary<AnimationClip, AnimationClip>();
 
             void ProcessController(RuntimeAnimatorController rc, Transform basis)
             {
@@ -1147,7 +1186,6 @@ namespace lilMCR.BodyStudio
 
                         if (writable == null) writable = session.GetWritableClip(clip);
                         if (writable == null) continue;
-                        if (writable != clip) clonedClips[clip] = writable;
 
                         Keyframe[] keys = curve.keys;
                         for (int k = 0; k < keys.Length; k++)
@@ -1195,7 +1233,6 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            var mergeTargets = new List<(Component merge, RuntimeAnimatorController rc)>();
             Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeAnimator");
             if (tMerge != null)
             {
@@ -1215,33 +1252,11 @@ namespace lilMCR.BodyStudio
                         if (go != null) basis = go.transform;
                     }
                     ProcessController(rc, basis);
-                    mergeTargets.Add((merge, rc));
                 }
             }
 
+            // CommitRebindings clones and registers every Animator, VRC layer, and MA MergeAnimator controller once.
             session.CommitRebindings();
-
-            if (clonedClips.Count > 0 && mergeTargets.Count > 0)
-            {
-                var reboundMergeControllers = new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>();
-                for (int i = 0; i < mergeTargets.Count; i++)
-                {
-                    var entry = mergeTargets[i];
-                    if (!reboundMergeControllers.TryGetValue(entry.rc, out RuntimeAnimatorController rebound))
-                    {
-                        rebound = MacaronBuildClipUtility.RebindOneController(
-                            entry.rc,
-                            clonedClips,
-                            o => ctx.IsTemporaryAsset(o),
-                            o => ctx.AssetSaver.SaveAsset(o));
-                        reboundMergeControllers[entry.rc] = rebound;
-                    }
-                    if (rebound != null && rebound != entry.rc)
-                    {
-                        BodyStudioMenuIntegrator.SetMember(entry.merge, "animator", rebound, true);
-                    }
-                }
-            }
         }
 
         private static int ParseScaleAxis(string propertyName)
@@ -1260,10 +1275,23 @@ namespace lilMCR.BodyStudio
             return -1;
         }
 
+        private static bool HasAncestorInSet(Transform node, HashSet<Transform> set)
+        {
+            if (node == null || set == null || set.Count == 0) return false;
+            Transform cur = node.parent;
+            while (cur != null)
+            {
+                if (set.Contains(cur)) return true;
+                cur = cur.parent;
+            }
+            return false;
+        }
+
         private static void AdjustDirectBoneParentedAccessories(
             Dictionary<Transform, Vector3> appliedScales,
             Dictionary<Transform, Vector3> isolatedScales,
-            HashSet<Transform> skeletonSet)
+            HashSet<Transform> skeletonSet,
+            HashSet<Transform> compensatedDupChildren)
         {
             foreach (var kv in isolatedScales)
             {
@@ -1276,6 +1304,7 @@ namespace lilMCR.BodyStudio
                 {
                     Transform child = bone.GetChild(i);
                     if (child == null || skeletonSet.Contains(child)) continue;
+                    if (compensatedDupChildren != null && compensatedDupChildren.Contains(child)) continue;
                     if (child.name == MacaronContainer.RootName
                         || child.name.StartsWith("$", StringComparison.Ordinal)
                         || BodyStudioPlugin.IsVirtualScaleBone(child)) continue;
@@ -1310,7 +1339,19 @@ namespace lilMCR.BodyStudio
                 {
                     Transform[] bones = smr.bones;
                     if (bones == null || bones.Length == 0) return true;
-                    bool drivenByParentBone = Array.IndexOf(bones, parentBone) >= 0;
+                    bool drivenByParentBone = false;
+                    for (int bi = 0; bi < bones.Length; bi++)
+                    {
+                        Transform b = bones[bi];
+                        if (b == null) continue;
+                        if (BodyStudioPlugin.IsVirtualScaleBone(b) && b.parent != null)
+                            b = b.parent;
+                        if (b == parentBone)
+                        {
+                            drivenByParentBone = true;
+                            break;
+                        }
+                    }
                     if (!drivenByParentBone) return true;
                 }
             }
@@ -1366,18 +1407,22 @@ namespace lilMCR.BodyStudio
             float deformedFootY)
         {
             Component[] existing = avatarRoot.GetComponentsInChildren(tFloorAdj, true);
+            bool foundActive = false;
             if (existing != null && existing.Length > 0)
             {
-                // IRON RULE: Preserve existing ModularAvatarFloorAdjuster (high heels, custom floor); shift additively.
+                // IRON RULE: Preserve existing active ModularAvatarFloorAdjuster (high heels, custom floor); shift additively.
                 for (int i = 0; i < existing.Length; i++)
                 {
-                    if (existing[i] == null) continue;
-                    Vector3 p = existing[i].transform.position;
+                    Component fa = existing[i];
+                    if (fa == null || !fa.gameObject.activeInHierarchy) continue;
+                    if (fa is Behaviour beh && !beh.enabled) continue;
+                    foundActive = true;
+                    Vector3 p = fa.transform.position;
                     p.y += deltaYFoot;
-                    existing[i].transform.position = p;
+                    fa.transform.position = p;
                 }
-                return;
             }
+            if (foundActive) return;
 
             // Never mutate <AvatarRoot>/lilMCR Transform; create child under lilMCR_BodyStudio.
             var floorGo = new GameObject("lilMCR_BodyStudio_Floor");

@@ -9,6 +9,7 @@ namespace liltoon_MCR.ColorChanger
         public override void OnInspectorGUI()
         {
             var c = (MacaronColorChanger)target;
+            if(c == null) return;
             MacaronGUI.Banner("lilMCR · Color Changer", CCText.T("上傳或進入 Play 時換色，不會修改原本的檔案。"));
             using(new EditorGUILayout.HorizontalScope())
             {
@@ -22,7 +23,7 @@ namespace liltoon_MCR.ColorChanger
 #endif
             EditorGUI.BeginChangeCheck();
             var sc = (Transform)EditorGUILayout.ObjectField(new GUIContent(CCText.T("換色對象"), CCText.T("要換色的角色或衣裝。空白 = 這個物件本身")), c.scope, typeof(Transform), true);
-            if(EditorGUI.EndChangeCheck()) { Undo.RecordObject(c, "Scope"); c.scope = sc; }
+            if(EditorGUI.EndChangeCheck()) { Undo.RecordObject(c, "Scope"); c.scope = sc; EditorUtility.SetDirty(c); PrefabUtility.RecordPrefabInstancePropertyModifications(c); }
             if(MacaronGUI.BigButton(CCText.T("開啟換色視窗"), 32f)) CCWindow.OpenFor(c.Scope);
         }
     }

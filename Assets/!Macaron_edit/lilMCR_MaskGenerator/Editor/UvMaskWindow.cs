@@ -1197,6 +1197,7 @@ namespace LilMCR.MaskGenerator
             // The Skin Press mask only counts for _MCR_MASKS_ON while Skin Press is on (same rule as the core sync).
             bool indentOff = prop == "_MCR_IndentMask" && (!material.HasProperty("_MCR_IndentEnable") || material.GetFloat("_MCR_IndentEnable") <= 0.5f);
             if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask" && !indentOff) material.EnableKeyword("_MCR_MASKS_ON");
+            if(prop == "_MCR_CasterMask" || prop == "_lilMCRPCSS_CasterMask") material.DisableKeyword("_MCR_NO_CASTER_MASK");
             if(material.HasProperty(prop + "Amount")) material.SetFloat(prop + "Amount", 1);
             if(target == 0 || target == 3) { material.SetTextureScale(prop, Vector2.one); material.SetTextureOffset(prop, Vector2.zero); }
             if(target == 1 && material.HasProperty("_MCR_OccMaskFlip")) material.SetFloat("_MCR_OccMaskFlip", 0);

@@ -504,13 +504,24 @@ namespace liltoon_MCR
             public Settings Settings;
         }
 
+        private static MacaronParamCompressor FirstActive(MacaronParamCompressor[] comps)
+        {
+            for(int i = 0; i < comps.Length; i++)
+            {
+                MacaronParamCompressor c = comps[i];
+                if(c != null && c.enabled && c.gameObject.activeInHierarchy) return c;
+            }
+            return null;
+        }
+
         // Resolving: remember the settings and remove every component.
         public static void TakeSettings(BuildContext ctx)
         {
             MacaronParamCompressor[] all = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
             if(all.Length == 0) return;
             BuildState state = ctx.GetState<BuildState>();
-            if(state.Settings == null) state.Settings = Settings.From(all[0]);
+            MacaronParamCompressor active = FirstActive(all);
+            if(state.Settings == null && active != null) state.Settings = Settings.From(active);
             for(int i = 0; i < all.Length; i++) RemoveSettings(all[i], ctx.AvatarRootObject);
         }
 
@@ -519,7 +530,8 @@ namespace liltoon_MCR
             BuildState state = ctx.GetState<BuildState>();
             // A component that reached the avatar after Resolving (added by another tool) still counts.
             MacaronParamCompressor[] late = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
-            if(state.Settings == null && late.Length > 0) state.Settings = Settings.From(late[0]);
+            MacaronParamCompressor active = FirstActive(late);
+            if(state.Settings == null && active != null) state.Settings = Settings.From(active);
             for(int i = 0; i < late.Length; i++) RemoveSettings(late[i], ctx.AvatarRootObject);
             if(state.Settings == null) return;
             Run(ctx, state.Settings);

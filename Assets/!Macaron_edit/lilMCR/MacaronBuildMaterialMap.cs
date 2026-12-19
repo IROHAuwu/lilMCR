@@ -67,7 +67,8 @@ namespace liltoon_MCR
         {
             if(avatarRoot == null || source == null || replacement == null || ReferenceEquals(source, replacement)) return;
             AvatarEntry entry = GetOrCreateEntry(avatarRoot);
-            if(!entry.RegisteredReplaced.Add(source)) return;
+            // Key by replacement to match NDMF ObjectRegistry._obj2ref (one origin per replacement object).
+            if(!entry.RegisteredReplaced.Add(replacement)) return;
             EnsureNdmfRegistryBinding();
             if(s_registerReplacedMethod == null) return;
             try

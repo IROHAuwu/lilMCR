@@ -361,8 +361,11 @@ namespace lilToon
             var slots = SkinPressSlots(Selection.gameObjects, Targets(), currentAvatar);
             if(slots.Count == 0)
             {
+                bool prevMixed = EditorGUI.showMixedValue;
+                EditorGUI.showMixedValue = enable.hasMixedValue;
                 using(new EditorGUI.DisabledScope(true))
                     EditorGUILayout.ToggleLeft(title, enable.floatValue > 0.5f, customToggleFont);
+                EditorGUI.showMixedValue = prevMixed;
                 return;
             }
 
@@ -775,12 +778,47 @@ namespace lilToon
             EditorGUILayout.LabelField(prop.Content);
             EditorGUI.indentLevel++;
             Vector4 v = p.vectorValue;
-            EditorGUI.showMixedValue = p.hasMixedValue;
-            EditorGUI.BeginChangeCheck();
-            float x = EditorGUILayout.Slider(ML.T(prop.PairLabels[0]), v.x, prop.PairMin, prop.PairMax);
-            float y = EditorGUILayout.Slider(ML.T(prop.PairLabels[1]), v.y, prop.PairMin, prop.PairMax);
-            if(EditorGUI.EndChangeCheck()) p.vectorValue = new Vector4(x, y, v.z, v.w);
-            EditorGUI.showMixedValue = false;
+            bool prevMixed = EditorGUI.showMixedValue;
+            for(int c = 0; c < 2; c++)
+            {
+                bool compMixed = false;
+                if(p.targets != null && p.targets.Length > 1)
+                {
+                    float first = v[c];
+                    for(int i = 0; i < p.targets.Length; i++)
+                    {
+                        Material tm = p.targets[i] as Material;
+                        if(tm == null || !tm.HasProperty(p.name)) continue;
+                        if(!Mathf.Approximately(tm.GetVector(p.name)[c], first)) { compMixed = true; break; }
+                    }
+                }
+                EditorGUI.showMixedValue = compMixed;
+                EditorGUI.BeginChangeCheck();
+                float next = EditorGUILayout.Slider(ML.T(prop.PairLabels[c]), v[c], prop.PairMin, prop.PairMax);
+                if(EditorGUI.EndChangeCheck())
+                {
+                    if(p.targets != null && p.targets.Length > 1)
+                    {
+                        Undo.RecordObjects(p.targets, "Edit " + p.name);
+                        for(int i = 0; i < p.targets.Length; i++)
+                        {
+                            Material tm = p.targets[i] as Material;
+                            if(tm == null || !tm.HasProperty(p.name)) continue;
+                            Vector4 mv = tm.GetVector(p.name);
+                            mv[c] = next;
+                            tm.SetVector(p.name, mv);
+                            EditorUtility.SetDirty(tm);
+                        }
+                        GUI.changed = true;
+                    }
+                    else
+                    {
+                        v[c] = next;
+                        p.vectorValue = v;
+                    }
+                }
+            }
+            EditorGUI.showMixedValue = prevMixed;
             EditorGUI.indentLevel--;
         }
 

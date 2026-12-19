@@ -712,6 +712,10 @@ namespace lilMCR.EdgeFade
             {
                 c.renderQueue = EditorGUILayout.IntSlider(new GUIContent(EFText.T("Render Queue"), EFText.T("2501 以上不會被畫進深度貼圖，世界 AO 不會在薄片邊緣產生光暈。建議：眉毛 2501、眼線 2502、睫毛 2503。材質還包含皮膚時會自動改用 2460，讓皮膚保有 SSAO 和接觸影。")), c.renderQueue, 2501, 3100);
                 c.cutoff = Slider("Cutoff", EFText.T("透明度低於這個值的像素不畫。太大會切掉淡出的部分，建議 0.001。"), c.cutoff, 0f, 0.5f);
+                c.cullMode = (EdgeFadeSettings.FadeCull)EditorGUILayout.Popup(
+                    new GUIContent(EFText.T("背面剔除"), EFText.T("雙層封閉的眼睛／虹膜若保留 Cull Off，半透明前景會與背面互搶深度而產生鋸齒破面。建議剔除背面；單層雙面薄片需從背面觀看時再選「保持原本設定」。")),
+                    (int)c.cullMode,
+                    new[] { new GUIContent(EFText.T("剔除背面（建議）")), new GUIContent(EFText.T("保持原本設定")) });
             }
             int[] sizes = { 512, 1024, 2048, 4096 };
             int cur = Array.IndexOf(sizes, c.maskResolution); if (cur < 0) cur = 1;

@@ -194,9 +194,28 @@ namespace lilToon
                 using(new EditorGUILayout.VerticalScope(boxOuter))
                 {
                     // One switch: lilMCR PCSS follows lilMCR's master switch (_MCR_Active).
-                    bool disabled = material.HasProperty(MasterSwitch) && material.GetFloat(MasterSwitch) <= 0.5f;
+                    bool disabled = false;
+                    bool anyEnabled = false;
+                    bool anyDisabled = false;
+                    if(m_MaterialEditor != null && m_MaterialEditor.targets != null && m_MaterialEditor.targets.Length > 0)
+                    {
+                        foreach(Object t in m_MaterialEditor.targets)
+                        {
+                            if(!(t is Material tm) || !tm.HasProperty(MasterSwitch)) continue;
+                            if(tm.GetFloat(MasterSwitch) <= 0.5f) anyDisabled = true;
+                            else anyEnabled = true;
+                        }
+                        disabled = anyDisabled && !anyEnabled;
+                    }
+                    else
+                    {
+                        disabled = material.HasProperty(MasterSwitch) && material.GetFloat(MasterSwitch) <= 0.5f;
+                    }
                     EditorGUILayout.LabelField("PCSS", customToggleFont);
-                    EditorGUILayout.LabelField(PcssText.S(disabled ? "開關：跟隨 lilMCR 總開關（目前關閉）" : "開關：跟隨 lilMCR 總開關（目前開啟）"), EditorStyles.miniLabel);
+                    string stateLabel = anyEnabled && anyDisabled
+                        ? "開關：跟隨 lilMCR 總開關（部分開啟）"
+                        : (disabled ? "開關：跟隨 lilMCR 總開關（目前關閉）" : "開關：跟隨 lilMCR 總開關（目前開啟）");
+                    EditorGUILayout.LabelField(PcssText.S(stateLabel), EditorStyles.miniLabel);
 
                     using(new EditorGUILayout.VerticalScope(boxInner))
                     {

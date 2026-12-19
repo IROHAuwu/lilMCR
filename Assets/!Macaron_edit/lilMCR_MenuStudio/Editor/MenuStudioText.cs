@@ -271,6 +271,7 @@ namespace lilMCR.MenuStudio
             { "來源：lilycalInventory", new[] { "From lilycalInventory", "元：lilycalInventory", "출처: lilycalInventory" } },
             { "選單健檢（展開進行完整掃描）", new[] { "Menu check (expand for full scan)", "メニュー診断（開いて詳細スキャン）", "메뉴 점검 (펼쳐서 전체 스캔)" } },
             { "偵測到 VRCFury「Override Menu Settings」（分頁文字：{0}），實際上傳時「下一頁」按鈕的外觀會由 VRCFury 覆寫。", new[] { "VRCFury \"Override Menu Settings\" detected (next label: \"{0}\"); uploaded pagination button will follow VRCFury.", "VRCFury の「Override Menu Settings」（次ページ文字：{0}）が見つかりました。アップロード時のページ送り表示は VRCFury が優先されます。", "VRCFury \"Override Menu Settings\"(다음 버튼: \"{0}\")가 감지되었습니다. 업로드 시 다음 페이지 표시는 VRCFury 설정이 적용됩니다." } },
+            { "同步參數 {0} / {1} bits（已掛載 lilMCR Param Compressor，建置時將自動壓縮）。", new[] { "Synced parameters {0} / {1} bits (lilMCR Param Compressor is attached and will compress on build).", "同期パラメーター {0} / {1} bits（lilMCR Param Compressor が付いているため、ビルド時に自動圧縮されます）。", "동기화 파라미터 {0} / {1} bits (lilMCR Param Compressor가 연결되어 있어 빌드 시 자동 압축됩니다)." } },
         };
     }
 }

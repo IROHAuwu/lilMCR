@@ -276,20 +276,24 @@ namespace lilMCR.BodyStudio
                 DrawHeightRuler(rulerRect, selectedRegion == BodyStudioRegionId.OverallHeight || hoveredRegion == BodyStudioRegionId.OverallHeight, pro);
             }
 
-            // Hit-test mouse across ruler + visible viewports
+            // Hit-test mouse across ruler + visible viewports (never mutate hover state during Layout).
             Event e = Event.current;
-            BodyStudioRegionId newHover = HitTest(rulerRect, frontRect, sideRect, renderFront, renderSide, activeTab, e.mousePosition);
-            if (outerRect.Contains(e.mousePosition))
+            if (e.type != EventType.Layout)
             {
-                if (newHover != hoveredRegion)
+                BodyStudioRegionId newHover = HitTest(rulerRect, frontRect, sideRect, renderFront, renderSide, activeTab, e.mousePosition);
+                if (outerRect.Contains(e.mousePosition))
                 {
-                    hoveredRegion = newHover;
+                    if (newHover != hoveredRegion)
+                    {
+                        hoveredRegion = newHover;
+                        HandleUtility.Repaint();
+                    }
+                }
+                else if (hoveredRegion != BodyStudioRegionId.None)
+                {
+                    hoveredRegion = BodyStudioRegionId.None;
                     HandleUtility.Repaint();
                 }
-            }
-            else if (hoveredRegion != BodyStudioRegionId.None)
-            {
-                hoveredRegion = BodyStudioRegionId.None;
             }
 
             if (e.type == EventType.MouseDown && e.button == 0 && outerRect.Contains(e.mousePosition))

@@ -40,7 +40,9 @@ namespace lilMCR.BodyStudio
             BodyClothSettings settings = studio.cloth ?? BodyClothSettings.Default();
             if (!settings.enabled) return results;
 
-            bool toggleEnabled = studio.toggle != null && studio.toggle.enabled;
+            bool toggleEnabled = studio.toggle != null
+                && studio.toggle.enabled
+                && BodyStudioMenuIntegrator.IsModularAvatarAvailable;
             if (!toggleEnabled && studio.IsDefault())
                 return results;
 

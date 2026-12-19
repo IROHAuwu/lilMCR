@@ -96,7 +96,7 @@ namespace Chromaloom
             using(new EditorGUI.DisabledScope(compare||!available))
             {
                 bool wasChanged=GUI.changed;
-                bool clicked=GUI.Button(select,new GUIContent("Select",L("選擇 Unity 貼圖","Unity のテクスチャを選択")),EditorStyles.miniButton);
+                bool clicked=GUI.Button(select,new GUIContent(L("選取","選択"),L("選擇 Unity 貼圖","Unity のテクスチャを選択")),EditorStyles.miniButton);
                 GUI.changed=wasChanged;
                 if(clicked)
                 {

@@ -413,6 +413,7 @@ namespace lilMCR.BodyStudio
             { "重設地板微調", new[] { "Reset Floor Offset", "床位置オフセットをリセット", "바닥 위치 오프셋 초기화" } },
             { "預估結果：視角球 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 腳底離地 {3:+0.0;-0.0;0.0} cm", new[] { "Result: View ({0:0.0}, {1:0.0}, {2:0.0}) cm · Foot Y {3:+0.0;-0.0;0.0} cm", "結果：視点 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 足裏 Y {3:+0.0;-0.0;0.0} cm", "결과: 시점 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 발바닥 Y {3:+0.0;-0.0;0.0} cm" } },
             { "重要提醒：遊戲內切換模式不支援動態更改非 Hips 骨骼長度（腿長／手長／軀幹長），VRChat 會以原始骨長覆寫 m_LocalPosition 並可能造成膝蓋／手肘折疊破圖。建議改用靜態模式，或僅切換粗細／胸／臀／整體身高。", new[] { "Warning: Toggle mode does not support animating non-Hips bone lengths (leg/arm/torso length). VRChat Humanoid IK overrides m_LocalPosition and may fold knees/elbows. Use static mode, or toggle only thickness/bust/hips/overall height.", "注意：ゲーム内切替モードは Hips 以外のボーン長（脚／腕／胴体長）の動的変更に非対応です。VRChat 側で m_LocalPosition が上書きされ膝や肘が破綻する場合があります。静的モードを使うか、太さ・胸・ヒップ・全体身長のみ切替えてください。", "주의: 게임 내 전환 모드는 Hips 외 본 길이(다리/팔/몸통 길이)의 동적 변경을 지원하지 않습니다. VRChat Humanoid IK가 m_LocalPosition을 덮어써 무릎/팔꿈치가 꺾일 수 있습니다. 정적 모드를 사용하거나 굵기/가슴/힙/전체 키만 전환하세요." } },
+            { "儲存失敗，請確認檔案權限或路徑是否唯讀。", new[] { "Failed to save preset. Check file permissions or whether the path is read-only.", "保存に失敗しました。ファイル権限や読み取り専用属性を確認してください。", "저장에 실패했습니다. 파일 권한이나 읽기 전용 여부를 확인하세요." } },
         };
     }
 }

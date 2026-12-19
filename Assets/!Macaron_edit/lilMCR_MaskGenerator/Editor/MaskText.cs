@@ -140,6 +140,7 @@ namespace LilMCR.MaskGenerator
             { "編輯", new[] { "Edit", "編集", "편집" } },
             { "把遮罩的黑色部分讀回成橘色選取，可以再修改後用同一個名稱重新生成。", new[] { "Loads the mask's black area back as the orange selection; change it and generate again under the same name.", "マスクの黒い部分をオレンジの選択として読み戻します。修正して同じ名前で再生成できます。", "마스크의 검은 부분을 주황색 선택으로 다시 불러옵니다. 수정한 뒤 같은 이름으로 다시 생성할 수 있습니다." } },
             { "刪除這個遮罩。", new[] { "Delete this mask.", "このマスクを削除します。", "이 마스크를 삭제합니다." } },
+            { "目前槽位為暫存預覽材質，請先關閉預覽後再套用。", new[] { "This slot is using a temporary preview material. Turn off preview before applying.", "このスロットは一時プレビュー用マテリアルです。プレビューをオフにしてから適用してください。", "이 슬롯은 임시 미리보기 머티리얼을 사용 중입니다. 미리보기를 끈 후 적용하세요." } },
         };
     }
 }

@@ -36,14 +36,47 @@ namespace lilToon
                 var labels = lilToonInspector.GetLoc("sHSVGs").Split('|');
                 if(labels.Length != 4) labels = new[] { "Hue", "Saturation", "Value", "Gamma" };
                 Vector4 value = tone.vectorValue;
-                EditorGUI.BeginChangeCheck();
                 for(int i = 0; i < 4; i++)
                 {
+                    bool compMixed = false;
+                    if(tone.targets != null && tone.targets.Length > 1)
+                    {
+                        float first = value[i];
+                        for(int t = 0; t < tone.targets.Length; t++)
+                        {
+                            Material tm = tone.targets[t] as Material;
+                            if(tm == null || !tm.HasProperty(name)) continue;
+                            if(!Mathf.Approximately(tm.GetVector(name)[i], first)) { compMixed = true; break; }
+                        }
+                    }
+                    EditorGUI.showMixedValue = compMixed;
                     string componentLabel = Event.current.alt ? name + "." + "xyzw"[i] : labels[i];
-                    value[i] = EditorGUI.Slider(position, componentLabel, value[i], i == 0 ? -0.5f : i == 3 ? 0.01f : 0f, i == 0 ? 0.5f : 2f);
+                    EditorGUI.BeginChangeCheck();
+                    float next = EditorGUI.Slider(position, componentLabel, value[i], i == 0 ? -0.5f : i == 3 ? 0.01f : 0f, i == 0 ? 0.5f : 2f);
+                    if(EditorGUI.EndChangeCheck())
+                    {
+                        if(tone.targets != null && tone.targets.Length > 1)
+                        {
+                            Undo.RecordObjects(tone.targets, "Edit " + name);
+                            for(int t = 0; t < tone.targets.Length; t++)
+                            {
+                                Material tm = tone.targets[t] as Material;
+                                if(tm == null || !tm.HasProperty(name)) continue;
+                                Vector4 mv = tm.GetVector(name);
+                                mv[i] = next;
+                                tm.SetVector(name, mv);
+                                EditorUtility.SetDirty(tm);
+                            }
+                            GUI.changed = true;
+                        }
+                        else
+                        {
+                            value[i] = next;
+                            tone.vectorValue = value;
+                        }
+                    }
                     position.y += Step;
                 }
-                if(EditorGUI.EndChangeCheck()) tone.vectorValue = value;
             }
             finally
             {

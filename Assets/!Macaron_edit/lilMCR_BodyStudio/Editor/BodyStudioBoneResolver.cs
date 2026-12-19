@@ -1377,9 +1377,31 @@ namespace lilMCR.BodyStudio
             if (bone == null) return;
             if (dict.TryGetValue(bone, out BodyBoneTransformTarget existing))
             {
-                existing.ScaleMultiplier = Vector3.Scale(existing.ScaleMultiplier, scaleMult);
+                if (existing.IsIsolatedScale == isIsolated)
+                {
+                    existing.ScaleMultiplier = Vector3.Scale(existing.ScaleMultiplier, scaleMult);
+                }
+                else if (isIsolated)
+                {
+                    // Preserve any prior propagated scale (e.g., overallHeight on Hips when no Armature container exists).
+                    Vector3 prevProp = existing.ScaleMultiplier;
+                    bool keepProp = (prevProp - Vector3.one).sqrMagnitude > 1e-8f;
+                    existing.HasPropagatedScale = keepProp;
+                    existing.PropagatedScaleMultiplier = keepProp ? prevProp : Vector3.one;
+                    existing.ScaleMultiplier = scaleMult;
+                    existing.IsIsolatedScale = true;
+                }
+                else
+                {
+                    if ((scaleMult - Vector3.one).sqrMagnitude > 1e-8f)
+                    {
+                        existing.PropagatedScaleMultiplier = existing.HasPropagatedScale
+                            ? Vector3.Scale(existing.PropagatedScaleMultiplier, scaleMult)
+                            : scaleMult;
+                        existing.HasPropagatedScale = true;
+                    }
+                }
                 existing.LocalPositionDelta += localPosDelta;
-                existing.IsIsolatedScale |= isIsolated;
                 existing.IsFingerBone |= isFinger;
                 if (fingerAxis >= 0) existing.FingerLengthAxis = fingerAxis;
                 dict[bone] = existing;
@@ -1394,6 +1416,8 @@ namespace lilMCR.BodyStudio
                     IsIsolatedScale = isIsolated,
                     IsFingerBone = isFinger,
                     FingerLengthAxis = fingerAxis,
+                    HasPropagatedScale = false,
+                    PropagatedScaleMultiplier = Vector3.one,
                 };
             }
         }
@@ -1735,6 +1759,17 @@ namespace lilMCR.BodyStudio
                     });
                     CollectMergeArmatureBindingsRecursive(sc, dc, prefix, suffix, map, bindings);
                 }
+                else if (IsOptionalTorsoBridgeName(stripped) && sc.childCount > 0)
+                {
+                    // Reverse bridge: outfit has UpperChest while base lacks it; expand children against dstBone.
+                    bindings.Add(new MaBoneBinding
+                    {
+                        SourceBone = sc,
+                        TargetBone = dstBone,
+                        UseSkinMatrix = true,
+                    });
+                    CollectMergeArmatureBindingsRecursive(sc, dstBone, prefix, suffix, map, bindings);
+                }
                 else
                 {
                     CollectSubtreeBindings(sc, dstBone, bindings);
@@ -1861,9 +1896,15 @@ namespace lilMCR.BodyStudio
                 {
                     localPos += t.LocalPositionDelta;
                     if (t.IsIsolatedScale)
+                    {
                         isolatedScale = t.ScaleMultiplier;
+                        if (t.HasPropagatedScale)
+                            localScale = Vector3.Scale(localScale, t.PropagatedScaleMultiplier);
+                    }
                     else
+                    {
                         localScale = Vector3.Scale(localScale, t.ScaleMultiplier);
+                    }
                 }
 
                 Matrix4x4 localMat = Matrix4x4.TRS(localPos, current.localRotation, localScale);
@@ -2313,18 +2354,60 @@ namespace lilMCR.BodyStudio
             int shapeCount = mesh.blendShapeCount;
             if (shapeCount > 0)
             {
-                Vector3[] deltaV = null;
+                Vector3[] dv0 = null, dv1 = null;
                 for (int s = 0; s < shapeCount; s++)
                 {
                     float weight = smr.GetBlendShapeWeight(s);
                     if (Mathf.Abs(weight) <= 1e-3f) continue;
                     int frameCount = mesh.GetBlendShapeFrameCount(s);
                     if (frameCount <= 0) continue;
-                    if (deltaV == null) deltaV = new Vector3[vertCount];
-                    float scale = weight / Mathf.Max(1e-4f, mesh.GetBlendShapeFrameWeight(s, frameCount - 1));
-                    mesh.GetBlendShapeFrameVertices(s, frameCount - 1, deltaV, null, null);
-                    for (int v = 0; v < vertCount; v++)
-                        verts[v] += deltaV[v] * scale;
+                    if (dv0 == null) dv0 = new Vector3[vertCount];
+
+                    if (frameCount == 1)
+                    {
+                        float fw = mesh.GetBlendShapeFrameWeight(s, 0);
+                        if (Mathf.Abs(fw) < 1e-6f) continue;
+                        float factor = weight / fw;
+                        mesh.GetBlendShapeFrameVertices(s, 0, dv0, null, null);
+                        for (int v = 0; v < vertCount; v++)
+                            verts[v] += dv0[v] * factor;
+                        continue;
+                    }
+
+                    int upper = 0;
+                    while (upper < frameCount && mesh.GetBlendShapeFrameWeight(s, upper) < weight)
+                        upper++;
+
+                    if (upper == 0)
+                    {
+                        float fw = mesh.GetBlendShapeFrameWeight(s, 0);
+                        if (Mathf.Abs(fw) < 1e-6f) continue;
+                        float factor = weight / fw;
+                        mesh.GetBlendShapeFrameVertices(s, 0, dv0, null, null);
+                        for (int v = 0; v < vertCount; v++)
+                            verts[v] += dv0[v] * factor;
+                    }
+                    else if (upper >= frameCount)
+                    {
+                        float fw = mesh.GetBlendShapeFrameWeight(s, frameCount - 1);
+                        if (Mathf.Abs(fw) < 1e-6f) continue;
+                        float factor = weight / fw;
+                        mesh.GetBlendShapeFrameVertices(s, frameCount - 1, dv0, null, null);
+                        for (int v = 0; v < vertCount; v++)
+                            verts[v] += dv0[v] * factor;
+                    }
+                    else
+                    {
+                        if (dv1 == null) dv1 = new Vector3[vertCount];
+                        float w0 = mesh.GetBlendShapeFrameWeight(s, upper - 1);
+                        float w1 = mesh.GetBlendShapeFrameWeight(s, upper);
+                        float span = w1 - w0;
+                        float t = Mathf.Abs(span) > 1e-6f ? (weight - w0) / span : 1f;
+                        mesh.GetBlendShapeFrameVertices(s, upper - 1, dv0, null, null);
+                        mesh.GetBlendShapeFrameVertices(s, upper, dv1, null, null);
+                        for (int v = 0; v < vertCount; v++)
+                            verts[v] += Vector3.LerpUnclamped(dv0[v], dv1[v], t);
+                    }
                 }
             }
 
@@ -2852,12 +2935,41 @@ namespace lilMCR.BodyStudio
             return SolveAdaptivePreset(avatarRoot, map, template);
         }
 
-        private static bool ContainsAnyToken(string lowerName, string[] tokens)
+        private static bool ContainsAnyToken(string rawName, string[] tokens)
         {
-            if (string.IsNullOrEmpty(lowerName) || tokens == null) return false;
+            if (string.IsNullOrEmpty(rawName) || tokens == null) return false;
+            string lowerName = rawName.ToLowerInvariant();
+            bool sameLen = rawName.Length == lowerName.Length;
             for (int i = 0; i < tokens.Length; i++)
             {
-                if (lowerName.Contains(tokens[i])) return true;
+                string tok = tokens[i];
+                if (string.IsNullOrEmpty(tok)) continue;
+                bool isAscii = tok[0] < 128;
+                if (!isAscii || tok.Length >= 5 || !sameLen)
+                {
+                    if (lowerName.Contains(tok)) return true;
+                    continue;
+                }
+                int idx = lowerName.IndexOf(tok, StringComparison.Ordinal);
+                while (idx >= 0)
+                {
+                    bool leftBoundary = idx == 0
+                        || !char.IsLetter(rawName[idx - 1])
+                        || (char.IsLower(rawName[idx - 1]) && char.IsUpper(rawName[idx]));
+                    int end = idx + tok.Length;
+                    bool rightBoundary = end >= rawName.Length
+                        || !char.IsLetter(rawName[end])
+                        || (char.IsLower(rawName[end - 1]) && char.IsUpper(rawName[end]));
+                    if (!rightBoundary && end < rawName.Length && lowerName[end] == 's')
+                    {
+                        int afterS = end + 1;
+                        rightBoundary = afterS >= rawName.Length
+                            || !char.IsLetter(rawName[afterS])
+                            || (char.IsLower(rawName[end]) && char.IsUpper(rawName[afterS]));
+                    }
+                    if (leftBoundary && rightBoundary) return true;
+                    idx = lowerName.IndexOf(tok, idx + 1, StringComparison.Ordinal);
+                }
             }
             return false;
         }
@@ -2892,6 +3004,18 @@ namespace lilMCR.BodyStudio
                     hash = (hash * 31) ^ Mathf.RoundToInt(hs.x * 1000f);
                     hash = (hash * 31) ^ Mathf.RoundToInt(hs.y * 1000f);
                     hash = (hash * 31) ^ Mathf.RoundToInt(hs.z * 1000f);
+                    Quaternion hr = map.Head.rotation;
+                    hash = (hash * 31) ^ Mathf.RoundToInt(hr.x * 1000f);
+                    hash = (hash * 31) ^ Mathf.RoundToInt(hr.y * 1000f);
+                    hash = (hash * 31) ^ Mathf.RoundToInt(hr.z * 1000f);
+                    hash = (hash * 31) ^ Mathf.RoundToInt(hr.w * 1000f);
+                }
+                if (map != null && map.Neck != null)
+                {
+                    Vector3 np = map.Neck.position;
+                    hash = (hash * 31) ^ Mathf.RoundToInt(np.x * 1000f);
+                    hash = (hash * 31) ^ Mathf.RoundToInt(np.y * 1000f);
+                    hash = (hash * 31) ^ Mathf.RoundToInt(np.z * 1000f);
                 }
                 Transform mcrContainer = liltoon_MCR.MacaronContainer.FindRoot(avatarRoot);
                 foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -2952,21 +3076,31 @@ namespace lilMCR.BodyStudio
                 Mesh mesh = smr.sharedMesh;
                 if (!mesh.isReadable) continue;
 
-                string nm = smr.name.ToLowerInvariant();
-                if (HasMacaronHairComponent(smr) || nm.Contains("hair") || nm.Contains("bang") || ContainsAnyToken(nm, HeadCrownExcludeTokens))
+                string rawName = smr.name;
+                string nm = rawName.ToLowerInvariant();
+                if (HasMacaronHairComponent(smr) || nm.Contains("hair") || nm.Contains("bang") || ContainsAnyToken(rawName, HeadCrownExcludeTokens))
                     continue;
 
                 Transform[] bones = smr.bones;
-                int headIdx = bones != null ? Array.IndexOf(bones, head) : -1;
+                int headIdx = -1;
+                int neckIdx = -1;
+                if (bones != null)
+                {
+                    for (int bi = 0; bi < bones.Length; bi++)
+                    {
+                        Transform unwrapped = UnwrapVirtualScaleBone(bones[bi]);
+                        if (headIdx < 0 && unwrapped == head) headIdx = bi;
+                        if (neckIdx < 0 && map.Neck != null && unwrapped == map.Neck) neckIdx = bi;
+                    }
+                }
                 if (headIdx < 0) continue;
-                int neckIdx = (bones != null && map.Neck != null) ? Array.IndexOf(bones, map.Neck) : -1;
 
                 Matrix4x4[] bindposes = mesh.bindposes;
                 if (bindposes == null || headIdx >= bindposes.Length) continue;
 
-                Matrix4x4 headSkinMat = head.localToWorldMatrix * bindposes[headIdx];
+                Matrix4x4 headSkinMat = bones[headIdx].localToWorldMatrix * bindposes[headIdx];
                 Matrix4x4 neckSkinMat = (neckIdx >= 0 && neckIdx < bindposes.Length)
-                    ? map.Neck.localToWorldMatrix * bindposes[neckIdx]
+                    ? bones[neckIdx].localToWorldMatrix * bindposes[neckIdx]
                     : Matrix4x4.zero;
                 Vector3[] verts = mesh.vertices;
                 var bpv = mesh.GetBonesPerVertex();
@@ -3018,9 +3152,10 @@ namespace lilMCR.BodyStudio
                     SkinnedMeshRenderer smr = allSmrs[s];
                     if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer) || smr.sharedMesh == null || smr.sharedMesh.vertexCount == 0)
                         continue;
-                    string nm = smr.name.ToLowerInvariant();
+                    string rawName = smr.name;
+                    string nm = rawName.ToLowerInvariant();
                     if (!(nm.Contains("body") || nm.Contains("face") || nm.Contains("head"))) continue;
-                    if (ContainsAnyToken(nm, HeadCrownExcludeTokens) || nm.Contains("hair") || nm.Contains("bang")) continue;
+                    if (ContainsAnyToken(rawName, HeadCrownExcludeTokens) || nm.Contains("hair") || nm.Contains("bang")) continue;
 
                     var baked = new Mesh();
                     try
@@ -3086,8 +3221,7 @@ namespace lilMCR.BodyStudio
                     continue;
                 if (smr.bounds.max.y < minCapY) continue;
 
-                string nm = smr.name.ToLowerInvariant();
-                if (ContainsAnyToken(nm, HeadCrownExcludeTokens)) continue;
+                if (ContainsAnyToken(smr.name, HeadCrownExcludeTokens)) continue;
 
                 var baked = new Mesh();
                 try
@@ -3117,8 +3251,7 @@ namespace lilMCR.BodyStudio
             {
                 if (ShouldSkipHeadMeasurementRenderer(mr, mcrContainer)) continue;
                 if (mr.bounds.max.y < minCapY) continue;
-                string nm = mr.name.ToLowerInvariant();
-                if (ContainsAnyToken(nm, HeadCrownExcludeTokens)) continue;
+                if (ContainsAnyToken(mr.name, HeadCrownExcludeTokens)) continue;
 
                 MeshFilter mf = mr.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;

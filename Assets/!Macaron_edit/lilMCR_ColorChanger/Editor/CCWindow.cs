@@ -335,7 +335,7 @@ namespace liltoon_MCR.ColorChanger
 
         void Analyze()
         {
-            if(target == null || working == null) return;
+            if(target == null || working == null) { analyzed = false; return; }
             CCPreview.Stop();
             if(session == null) session = new CCSession();
             try
@@ -390,6 +390,15 @@ namespace liltoon_MCR.ColorChanger
             {
                 EditorGUILayout.HelpBox(T("找不到換色用的著色器，請重新匯入 lilMCR Color Changer。"), MessageType.Error);
                 return;
+            }
+
+            if(target != null && working == null)
+            {
+                // Applied component was deleted or undone; recover cleanly before Undo/BeginChangeCheck.
+                CCPreview.Stop();
+                SetTarget(target);
+                if(!analyzed) Analyze();
+                GUIUtility.ExitGUI();
             }
 
             EventType evType = Event.current != null ? Event.current.type : EventType.Ignore;
@@ -2139,8 +2148,11 @@ namespace liltoon_MCR.ColorChanger
             {
                 EditorUtility.DisplayProgressBar("lilMCR Color Changer", T("烘焙中…"), 0.5f);
                 CCPreview.Stop();
-                CCSession.Result r = session.Generate(working);
-                string folder = CCOutput.Export(session, r, target.name);
+                string folder;
+                using(CCSession.Result r = session.Generate(working))
+                {
+                    folder = CCOutput.Export(session, r, target.name);
+                }
                 if(!IsDraft)
                 {
                     var holder = new GameObject("lilMCR Color Changer (draft)") { hideFlags = HideFlags.HideAndDontSave };

@@ -181,6 +181,7 @@ namespace Macaron.Hair
             if (s == null || s.face == null) return;
             mesh = HairBuilder.GetMesh(s.face);
             if (mesh == null) { error = "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"; return; }
+            if (mesh.subMeshCount <= 0) { error = "Mesh 沒有任何 Submesh。"; return; }
             slot = Mathf.Clamp(slot, 0, mesh.subMeshCount - 1);
             var mats = s.face.sharedMaterials;
             material = slot < mats.Length ? liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(mats[slot]) : null;

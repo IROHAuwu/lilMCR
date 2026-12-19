@@ -153,6 +153,7 @@ namespace Macaron.Hair
             { "選取會即時存入元件，Scene 的 NDMF 預覽會同步更新。", new[] { "The selection is saved to the component right away; the NDMF preview in the Scene follows.", "選択はすぐコンポーネントに保存され、Scene の NDMF プレビューにも反映されます。", "선택은 즉시 컴포넌트에 저장되고 Scene의 NDMF 미리보기에도 반영됩니다." } },
             { "請從 lilMCR Sheer Hair 元件的「UV 選取…」按鈕開啟。", new[] { "Open this from the \"UV selection…\" button of the lilMCR Sheer Hair component.", "lilMCR Sheer Hair コンポーネントの「UV で選択…」ボタンから開いてください。", "lilMCR Sheer Hair 컴포넌트의 \"UV 선택…\" 버튼에서 여세요." } },
             { "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。", new[] { "No mesh: select a SkinnedMeshRenderer or MeshRenderer.", "Mesh が見つかりません。SkinnedMeshRenderer か MeshRenderer を選んでください。", "메시가 없습니다. SkinnedMeshRenderer 또는 MeshRenderer를 선택하세요." } },
+            { "Mesh 沒有任何 Submesh。", new[] { "This mesh has no submeshes.", "このメッシュにはサブメッシュがありません。", "이 메시에 서브메시가 없습니다." } },
             { "儲存／載入選取範圍", new[] { "Save / load the selection", "選択範囲の保存・読み込み", "선택 범위 저장 / 불러오기" } },
             { "選取範圍圖", new[] { "Selection image", "選択範囲画像", "선택 범위 이미지" } },
             { "以 PNG 保存的選取範圍（黑色 = 選中）。同一個角色、UV 相同時，在別的改版也能載入；遮罩生成器做的遮罩也可以用。", new[] { "A selection saved as PNG (black = selected). It can be loaded in another edit of the same avatar with the same UVs; masks made by the Mask Generator work too.", "PNG で保存した選択範囲（黒 = 選択）。同じアバターで UV が同じなら、別の改変でも読み込めます。マスク生成で作ったマスクも使えます。", "PNG로 저장한 선택 범위(검은색 = 선택). 같은 아바타에서 UV가 같으면 다른 개변에서도 불러올 수 있으며, 마스크 생성기로 만든 마스크도 쓸 수 있습니다." } },
@@ -183,8 +184,18 @@ namespace Macaron.Hair
             { "按一下載入到目前材質槽。", new[] { "Click to load it into this material slot.", "クリックで現在のマテリアルスロットに読み込みます。", "누르면 현재 머티리얼 슬롯에 불러옵니다." } },
             { "刪除這個選取範圍。", new[] { "Delete this selection.", "この選択範囲を削除します。", "이 선택 범위를 삭제합니다." } },
             { "刪除選取範圍", new[] { "Delete selection", "選択範囲を削除", "선택 범위 삭제" } },
+            { "假影：沒有勾選接收假影的臉部材質，假影未套用。", new[] { "Fake shadow: no face material slot is checked to receive it, so it was not applied.", "疑似影：影を受ける顔マテリアルが選択されていないため、適用されませんでした。", "가짜 그림자: 그림자를 받을 얼굴 머티리얼이 선택되지 않아 적용되지 않았습니다." } },
+            { "臉部材質的 Render Queue 太大（{0}），頭髮需要排到 2500 之後，不會寫入深度貼圖（lilMCR 的 AO／接觸影可能變淡）。", new[] { "The face material's Render Queue is too high ({0}); the hair must draw past 2500 and will not write depth (lilMCR AO / contact shadows may look weaker).", "顔マテリアルの Render Queue が大きすぎるため（{0}）、髪は 2500 以降に描画され深度テクスチャに書き込まれません（lilMCR の AO／コンタクトシャドウが薄くなる可能性があります）。", "얼굴 머티리얼의 Render Queue가 너무 높아({0}) 머리카락이 2500 이후에 그려지며 깊이 텍스처에 기록되지 않습니다(lilMCR의 AO/접촉 그림자가 옅어질 수 있습니다)." } },
+            { "假影：臉部材質 {0} 不是 lilToon／lilMCR，略過。", new[] { "Fake shadow: face material {0} is not lilToon / lilMCR; skipped.", "疑似影：顔マテリアル {0} は lilToon／lilMCR ではないためスキップしました。", "가짜 그림자: 얼굴 머티리얼 {0}이(가) lilToon/lilMCR이 아니므로 건너뜁니다." } },
+            { "{0}：原本的 FakeShadow 材質已由本工具的假影取代。", new[] { "{0}: the original FakeShadow material was replaced by this tool's fake shadow.", "{0}：元の FakeShadow マテリアルはこのツールの疑似影に置き換えられました。", "{0}: 기존 FakeShadow 머티리얼이 이 도구의 가짜 그림자로 대체되었습니다." } },
+            { "臉部網格的 UV8 原本有資料，選取區域的頂點已被側面淡出使用。", new[] { "The face mesh's UV8 already had data; vertices in the selected area were overwritten for side fade-out.", "顔メッシュの UV8 に既存データがあり、選択範囲の頂点が側面フェード用に上書きされました。", "얼굴 메시의 UV8에 기존 데이터가 있어 선택 영역의 정점이 측면 페이드용으로 덮어쓰기되었습니다." } },
+            { "找不到 Shader「{0}」。請確認 lilMCR_SheerHair 已完整匯入。", new[] { "Shader \"{0}\" was not found. Make sure lilMCR_SheerHair is fully imported.", "Shader「{0}」が見つかりません。lilMCR_SheerHair が完全にインポートされているか確認してください。", "Shader \"{0}\"을(를) 찾을 수 없습니다. lilMCR_SheerHair가 완전히 임포트되었는지 확인하세요." } },
+            { "透髮：找不到 {0} 的透明版本，{1} 在眼睛前會維持不透明。", new[] { "Sheer Hair: no transparent variant found for {0}; {1} will stay opaque in front of the eyes.", "透け髪：{0} の透過バリアントが見つからないため、{1} は目の前で不透明のままになります。", "앞머리 투과: {0}의 투명 변형을 찾을 수 없어 {1}이(가) 눈 앞에서 불투명하게 유지됩니다." } },
             { "要刪除「{0}」嗎？", new[] { "Delete \"{0}\"?", "「{0}」を削除しますか？", "'{0}'을(를) 삭제할까요?" } },
             { "刪除", new[] { "Delete", "削除", "삭제" } },
+            { "Sheer Hair 預覽目前已由下列工具暫停：{0}。Play Mode 與上傳不受影響，關閉該工具視窗後會自動恢復。", new[] { "Sheer Hair preview is currently paused by: {0}. Play Mode and uploads are unaffected; it will resume automatically when those windows close.", "Sheer Hair プレビューは現在次のツールによって一時停止されています：{0}。Play モードとアップロードには影響しません。ツールを閉じると自動で再開します。", "Sheer Hair 미리보기가 현재 다음 도구에 의해 일시 중지됨: {0}. 플레이 모드와 업로드에는 영향이 없으며 해당 창을 닫으면 자동으로 다시 켜집니다." } },
+            { "NDMF 預覽目前停用了 Sheer Hair，Scene 中不會顯示效果（Play Mode 與上傳不受影響）。", new[] { "Sheer Hair is currently disabled in NDMF Preview, so it is hidden in the Scene view (Play Mode and uploads are unaffected).", "NDMF プレビューで Sheer Hair が無効になっているため、Scene には表示されません（Play モードとアップロードには影響しません）。", "NDMF 미리보기에서 Sheer Hair가 비활성화되어 Scene에 표시되지 않습니다 (플레이 모드와 업로드에는 영향 없음)." } },
+            { "重新啟用", new[] { "Re-enable", "再有効化", "다시 활성화" } },
         };
     }
 }

@@ -86,8 +86,17 @@ namespace lilMCR.MenuStudio
                 case MSDriveKind.MaterialColor:
                 {
                     var r = d.target.GetComponent<Renderer>();
-                    var m = r != null ? r.sharedMaterial : null;
-                    if (m == null || string.IsNullOrEmpty(d.property) || !m.HasProperty(d.property)) return Vector4.zero;
+                    if (r == null || string.IsNullOrEmpty(d.property)) return Vector4.zero;
+                    Material m = null;
+                    var mats = r.sharedMaterials;
+                    if (mats != null)
+                    {
+                        for (int i = 0; i < mats.Length; i++)
+                        {
+                            if (mats[i] != null && mats[i].HasProperty(d.property)) { m = mats[i]; break; }
+                        }
+                    }
+                    if (m == null) return Vector4.zero;
                     if (d.kind == MSDriveKind.MaterialFloat) return new Vector4(m.GetFloat(d.property), 0, 0, 0);
                     Color c = m.GetColor(d.property);
                     return new Vector4(c.r, c.g, c.b, c.a);
@@ -353,6 +362,8 @@ namespace lilMCR.MenuStudio
 
             if (!any)
             {
+                generated.Remove(empty);
+                UnityEngine.Object.DestroyImmediate(empty);
                 UnityEngine.Object.DestroyImmediate(c);
                 return null;
             }

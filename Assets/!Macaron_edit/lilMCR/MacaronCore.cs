@@ -1672,6 +1672,18 @@ namespace liltoon_MCR
             return true;
         }
 
+        /// <summary>
+        /// Monotonic revision bumped when an NDMF preview filter mutates proxy mesh geometry
+        /// (vertices, normals, or bindposes) in-place without replacing the Mesh instance.
+        /// </summary>
+        public static int PreviewGeometryRevision { get; private set; }
+
+        /// <summary>Notifies Scene View geometry caches that proxy mesh data changed in-place.</summary>
+        public static void NotifyPreviewGeometryChanged()
+        {
+            PreviewGeometryRevision = unchecked(PreviewGeometryRevision + 1);
+        }
+
         /// <summary>Returns the sharedMesh of a SkinnedMeshRenderer or the sibling MeshFilter of a MeshRenderer.</summary>
         public static Mesh GetRendererSharedMesh(Renderer r)
         {
@@ -1698,6 +1710,28 @@ namespace liltoon_MCR
             {
                 if(candidateMesh.GetTopology(s) != sourceMesh.GetTopology(s)) return false;
                 if(candidateMesh.GetIndexCount(s) != sourceMesh.GetIndexCount(s)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// True when <paramref name="candidateMesh"/> preserves the vertex prefix of <paramref name="sourceMesh"/>
+        /// even if a downstream preview filter moved triangles out of original submeshes into appended submeshes
+        /// (e.g. Sheer Hair splitting eye/brow triangles out of BodyStudio's deformed face mesh).
+        /// Zero-allocation and safe on non-readable meshes.
+        /// </summary>
+        private static bool IsVertexPrefixSplitCompatible(Mesh sourceMesh, Mesh candidateMesh)
+        {
+            if(sourceMesh == null || candidateMesh == null) return false;
+            if(candidateMesh == sourceMesh) return true;
+            if(IsPrefixVertexCompatible(sourceMesh, candidateMesh)) return true;
+            if(candidateMesh.vertexCount < sourceMesh.vertexCount) return false;
+            int srcSub = sourceMesh.subMeshCount;
+            if(candidateMesh.subMeshCount < srcSub) return false;
+            for(int s = 0; s < srcSub; s++)
+            {
+                if(candidateMesh.GetTopology(s) != sourceMesh.GetTopology(s)) return false;
+                if(candidateMesh.GetIndexCount(s) > sourceMesh.GetIndexCount(s)) return false;
             }
             return true;
         }
@@ -1771,6 +1805,32 @@ namespace liltoon_MCR
             out Mesh targetMesh,
             bool allowAppendedVertices = true)
         {
+            return TryResolvePreviewGeometryCore(original, sourceMesh, out targetRenderer, out targetMesh, allowAppendedVertices, true);
+        }
+
+        /// <summary>
+        /// Like <see cref="TryResolvePreviewGeometry(Renderer, Mesh, out Renderer, out Mesh, bool)"/>, but also accepts
+        /// preview proxies whose original submeshes were split into appended submeshes without reindexing vertices
+        /// (e.g. BodyStudio combined with Sheer Hair). Only use when the caller indexes vertices using its own original triangles.
+        /// </summary>
+        public static bool TryResolvePreviewVertexGeometry(
+            Renderer original,
+            Mesh sourceMesh,
+            out Renderer targetRenderer,
+            out Mesh targetMesh,
+            bool allowAppendedVertices = true)
+        {
+            return TryResolvePreviewGeometryCore(original, sourceMesh, out targetRenderer, out targetMesh, allowAppendedVertices, false);
+        }
+
+        private static bool TryResolvePreviewGeometryCore(
+            Renderer original,
+            Mesh sourceMesh,
+            out Renderer targetRenderer,
+            out Mesh targetMesh,
+            bool allowAppendedVertices,
+            bool requireSubmeshLayout)
+        {
             targetRenderer = original;
             targetMesh = sourceMesh != null ? sourceMesh : GetRendererSharedMesh(original);
             if(original == null) return false;
@@ -1784,7 +1844,9 @@ namespace liltoon_MCR
                 if(proxyMesh == null) continue;
                 bool ok = sourceMesh == null
                     || (allowAppendedVertices
-                        ? IsPrefixVertexCompatible(sourceMesh, proxyMesh)
+                        ? (requireSubmeshLayout
+                            ? IsPrefixVertexCompatible(sourceMesh, proxyMesh)
+                            : IsVertexPrefixSplitCompatible(sourceMesh, proxyMesh))
                         : (proxyMesh.vertexCount == sourceMesh.vertexCount && proxyMesh.subMeshCount == sourceMesh.subMeshCount));
                 if(ok)
                 {

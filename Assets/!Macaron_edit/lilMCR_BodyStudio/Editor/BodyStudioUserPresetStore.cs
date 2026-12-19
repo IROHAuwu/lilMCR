@@ -210,7 +210,7 @@ namespace lilMCR.BodyStudio
             };
 
             string filePath = BuildUniqueFilePath(dir, cleanName, null);
-            WriteSinglePresetFile(filePath, entry);
+            if (!WriteSinglePresetFile(filePath, entry)) return null;
             InvalidateCache();
             return entry.Clone();
         }
@@ -249,7 +249,7 @@ namespace lilMCR.BodyStudio
                     break;
                 }
                 if (!updated) return false;
-                WriteJsonWithLf(filePath, JsonUtility.ToJson(lib, true));
+                if (!TryWriteJsonWithLf(filePath, JsonUtility.ToJson(lib, true))) return false;
                 ImportAssetIfInsideProject(filePath);
                 InvalidateCache();
                 return true;
@@ -266,7 +266,7 @@ namespace lilMCR.BodyStudio
             entry.main = m;
             entry.fine = f;
 
-            WriteSinglePresetFile(filePath, entry);
+            if (!WriteSinglePresetFile(filePath, entry)) return false;
             InvalidateCache();
             return true;
         }
@@ -298,7 +298,7 @@ namespace lilMCR.BodyStudio
                     break;
                 }
                 if (!updated) return false;
-                WriteJsonWithLf(filePath, JsonUtility.ToJson(lib, true));
+                if (!TryWriteJsonWithLf(filePath, JsonUtility.ToJson(lib, true))) return false;
                 ImportAssetIfInsideProject(filePath);
                 InvalidateCache();
                 return true;
@@ -311,7 +311,7 @@ namespace lilMCR.BodyStudio
             entry.category = BodyStudioPresetCategory.User;
             entry.name = cleanName;
             if (newDescription != null) entry.description = newDescription.Trim();
-            WriteSinglePresetFile(filePath, entry);
+            if (!WriteSinglePresetFile(filePath, entry)) return false;
 
             string dir = Path.GetDirectoryName(filePath);
             string desiredBase = SanitizeFileName(cleanName);
@@ -360,7 +360,7 @@ namespace lilMCR.BodyStudio
                     DeletePresetFile(filePath);
                 else
                 {
-                    WriteJsonWithLf(filePath, JsonUtility.ToJson(lib, true));
+                    if (!TryWriteJsonWithLf(filePath, JsonUtility.ToJson(lib, true))) return false;
                     ImportAssetIfInsideProject(filePath);
                 }
                 InvalidateCache();
@@ -422,6 +422,13 @@ namespace lilMCR.BodyStudio
             return sb.ToString();
         }
 
+        private static readonly HashSet<string> WindowsReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
         private static string SanitizeFileName(string rawName)
         {
             string s = string.IsNullOrWhiteSpace(rawName) ? "Custom_Preset" : rawName.Trim();
@@ -436,7 +443,11 @@ namespace lilMCR.BodyStudio
                     sb.Append(ch);
             }
             string clean = sb.ToString().Trim().TrimEnd('.');
-            return string.IsNullOrWhiteSpace(clean) ? "Custom_Preset" : clean;
+            if (string.IsNullOrWhiteSpace(clean)) return "Custom_Preset";
+            int dot = clean.IndexOf('.');
+            string stem = (dot >= 0 ? clean.Substring(0, dot) : clean).Trim();
+            if (WindowsReservedNames.Contains(stem)) clean = "_" + clean;
+            return clean;
         }
 
         private static string BuildUniqueFilePath(string dir, string baseName, string excludePath)
@@ -457,13 +468,14 @@ namespace lilMCR.BodyStudio
             return Path.Combine(dir, clean + "_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".json");
         }
 
-        private static void WriteSinglePresetFile(string filePath, BodyStudioPresetData entry)
+        private static bool WriteSinglePresetFile(string filePath, BodyStudioPresetData entry)
         {
-            WriteJsonWithLf(filePath, JsonUtility.ToJson(entry, true));
+            if (!TryWriteJsonWithLf(filePath, JsonUtility.ToJson(entry, true))) return false;
             ImportAssetIfInsideProject(filePath);
+            return true;
         }
 
-        private static void WriteJsonWithLf(string filePath, string json)
+        private static bool TryWriteJsonWithLf(string filePath, string json)
         {
             string normalized = (json ?? "{}").Replace("\r\n", "\n").Replace("\r", "\n");
             if (!normalized.EndsWith("\n", StringComparison.Ordinal))
@@ -474,10 +486,16 @@ namespace lilMCR.BodyStudio
             {
                 File.WriteAllText(tmpPath, normalized, Utf8NoBom);
                 File.Copy(tmpPath, filePath, true);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[lilMCR Body Studio] Failed to write preset file '" + filePath + "': " + e.Message);
+                return false;
             }
             finally
             {
-                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
             }
         }
 

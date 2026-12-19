@@ -142,7 +142,7 @@ namespace Chromaloom
         bool Discard()=>!groups.Any(g=>g.dirty)||EditorUtility.DisplayDialog(L("切換模型","モデルの切り替え"),L("未儲存的編輯會清除。","未保存の編集内容は失われます。"),L("切換","切り替え"),L("取消","キャンセル"));
         void Run(Action fn){
             message=null;failed=false;
-            try{fn();}catch(Exception e){message=e.GetBaseException().Message;failed=true;}
+            try{fn();}catch(ExitGUIException){throw;}catch(Exception e){message=e.GetBaseException().Message;failed=true;}
             Repaint();
         }
         Material Fx{

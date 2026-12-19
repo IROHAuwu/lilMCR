@@ -128,22 +128,65 @@ namespace lilMCR.BodyStudio
                     SetMember(rootItem, "isSynced", false, false);
 
                     int presetCount = GetEffectivePresetCount(toggle);
+                    var reusableChildren = CollectGeneratedPresetChildren(studio.transform, tItem);
+                    var usedChildren = new HashSet<GameObject>();
                     for (int i = 0; i < presetCount; i++)
                     {
                         string presetName = GetPresetDisplayName(toggle, i);
                         string childName = PresetChildPrefix + i + "_" + SanitizeObjectName(presetName);
-                        var childGo = new GameObject(childName);
-                        if (recordUndo)
+                        string indexPrefix = PresetChildPrefix + i + "_";
+                        GameObject childGo = null;
+                        for (int r = 0; r < reusableChildren.Count; r++)
                         {
-                            Undo.RegisterCreatedObjectUndo(childGo, "Body Studio Preset Menu Item");
-                            Undo.SetTransformParent(childGo.transform, studio.transform, false, "Body Studio Preset Menu Item");
+                            GameObject cand = reusableChildren[r];
+                            if (cand != null && !usedChildren.Contains(cand) && cand.name.StartsWith(indexPrefix, StringComparison.Ordinal))
+                            {
+                                childGo = cand;
+                                break;
+                            }
+                        }
+                        if (childGo == null)
+                        {
+                            for (int r = 0; r < reusableChildren.Count; r++)
+                            {
+                                GameObject cand = reusableChildren[r];
+                                if (cand != null && !usedChildren.Contains(cand))
+                                {
+                                    childGo = cand;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (childGo != null)
+                        {
+                            usedChildren.Add(childGo);
+                            if (recordUndo) Undo.RecordObject(childGo, "Body Studio Preset Menu Item");
+                            if (!childGo.activeSelf) childGo.SetActive(true);
+                            if (MacaronContainer.CanRestructure(childGo) && childGo.name != childName)
+                                childGo.name = childName;
+                            if (recordUndo)
+                            {
+                                PrefabUtility.RecordPrefabInstancePropertyModifications(childGo);
+                                EditorUtility.SetDirty(childGo);
+                            }
                         }
                         else
                         {
-                            childGo.transform.SetParent(studio.transform, false);
+                            childGo = new GameObject(childName);
+                            if (recordUndo)
+                            {
+                                Undo.RegisterCreatedObjectUndo(childGo, "Body Studio Preset Menu Item");
+                                Undo.SetTransformParent(childGo.transform, studio.transform, false, "Body Studio Preset Menu Item");
+                            }
+                            else
+                            {
+                                childGo.transform.SetParent(studio.transform, false);
+                            }
                         }
 
-                        Component childItem = childGo.AddComponent(tItem);
+                        Component childItem = GetOrAddComponent(childGo, tItem, recordUndo);
+                        if (recordUndo) Undo.RecordObject(childItem, "Body Studio Preset Menu Item");
                         object childCtrl = CreateVrcMenuControl(presetName, "Toggle", paramName, i);
                         if (childCtrl != null) SetMember(childItem, "Control", childCtrl, false);
                         SetMember(childItem, "label", presetName, false);
@@ -152,6 +195,22 @@ namespace lilMCR.BodyStudio
                         SetMember(childItem, "isSaved", toggle.saved, false);
                         SetMember(childItem, "isDefault", i == toggle.defaultPresetIndex, false);
                         if (recordUndo) MarkDirty(childItem);
+                    }
+
+                    // Disable any prefab-native leftover preset children that could not be destroyed.
+                    for (int r = 0; r < reusableChildren.Count; r++)
+                    {
+                        GameObject leftover = reusableChildren[r];
+                        if (leftover != null && !usedChildren.Contains(leftover) && leftover.activeSelf)
+                        {
+                            if (recordUndo) Undo.RecordObject(leftover, "Body Studio Preset Menu Item");
+                            leftover.SetActive(false);
+                            if (recordUndo)
+                            {
+                                PrefabUtility.RecordPrefabInstancePropertyModifications(leftover);
+                                EditorUtility.SetDirty(leftover);
+                            }
+                        }
                     }
                 }
                 if (recordUndo) MarkDirty(rootItem);
@@ -230,10 +289,11 @@ namespace lilMCR.BodyStudio
             return index == 0 ? "Original" : ("Preset " + index);
         }
 
-        private static void RemovePresetChildren(Transform parent, Type tMenuItem, bool recordUndo)
+        private static List<GameObject> CollectGeneratedPresetChildren(Transform parent, Type tMenuItem)
         {
-            if (parent == null) return;
-            for (int i = parent.childCount - 1; i >= 0; i--)
+            var list = new List<GameObject>();
+            if (parent == null) return list;
+            for (int i = 0; i < parent.childCount; i++)
             {
                 Transform child = parent.GetChild(i);
                 if (child == null) continue;
@@ -246,9 +306,29 @@ namespace lilMCR.BodyStudio
                     if (!string.IsNullOrEmpty(pName) && pName.StartsWith(MacaronBodyStudio.ParameterPrefix, StringComparison.Ordinal))
                         isGeneratedPreset = true;
                 }
-                if (isGeneratedPreset && (!recordUndo || MacaronContainer.CanRestructure(child.gameObject)))
+                if (isGeneratedPreset) list.Add(child.gameObject);
+            }
+            return list;
+        }
+
+        private static void RemovePresetChildren(Transform parent, Type tMenuItem, bool recordUndo)
+        {
+            if (parent == null) return;
+            var children = CollectGeneratedPresetChildren(parent, tMenuItem);
+            for (int i = children.Count - 1; i >= 0; i--)
+            {
+                GameObject go = children[i];
+                if (go == null) continue;
+                if (!recordUndo || MacaronContainer.CanRestructure(go))
                 {
-                    DestroyObject(child.gameObject, recordUndo);
+                    DestroyObject(go, recordUndo);
+                }
+                else if (go.activeSelf)
+                {
+                    Undo.RecordObject(go, "Body Studio Preset Menu Item");
+                    go.SetActive(false);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(go);
+                    EditorUtility.SetDirty(go);
                 }
             }
         }

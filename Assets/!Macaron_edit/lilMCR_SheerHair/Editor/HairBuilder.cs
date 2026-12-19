@@ -244,7 +244,7 @@ namespace Macaron.Hair
             if (shadow && !adopted)
                 for (int i = 0; i < faceGeometry.subMeshCount; i++)
                     if (s.IsReceiver(i) && HairBuildValidation.UsableSlot(faceIn, i)) receivers.Add(i);
-            if (shadow && receivers.Count == 0) { result.warnings.Add("假影：沒有勾選接收假影的臉部材質，假影未套用。"); shadow = false; }
+            if (shadow && receivers.Count == 0) { result.warnings.Add(HT.T("假影：沒有勾選接收假影的臉部材質，假影未套用。")); shadow = false; }
             if (!see && !shadow) return;
 
             int qFace = 0;
@@ -280,7 +280,7 @@ namespace Macaron.Hair
                 shadowBefore = true;
             }
             if (qHairFloor > 2500)
-                result.warnings.Add("臉部材質的 Render Queue 太大（" + qFace + "），頭髮需要排到 2500 之後，不會寫入深度貼圖（lilMCR 的 AO／接觸影可能變淡）。");
+                result.warnings.Add(HT.F("臉部材質的 Render Queue 太大（{0}），頭髮需要排到 2500 之後，不會寫入深度貼圖（lilMCR 的 AO／接觸影可能變淡）。", qFace));
 
             var clones = new Dictionary<(Material, string), Material>();
             Material Cached(Material src, string role, Func<Material, Material> make)
@@ -304,7 +304,7 @@ namespace Macaron.Hair
             foreach (int i in receivers)
             {
                 var src = face.materials[i];
-                if (!IsLilToonMaterial(src)) { result.warnings.Add("假影：臉部材質 " + src.name + " 不是 lilToon／lilMCR，略過。"); continue; }
+                if (!IsLilToonMaterial(src)) { result.warnings.Add(HT.F("假影：臉部材質 {0} 不是 lilToon／lilMCR，略過。", src.name)); continue; }
                 bool noCS = s.receiverContactShadowOff && !adopted;
                 face.materials[i] = Cached(src, noCS ? "Hair Receiver NoCS" : "Hair Receiver", m => MakeReceiver(m, noCS));
             }
@@ -421,7 +421,7 @@ namespace Macaron.Hair
                     if (IsFakeShadowMaterial(mats[i]))
                     {
                         mats[i] = null;
-                        if (reportDrop) result.warnings.Add(r.name + "：原本的 FakeShadow 材質已由本工具的假影取代。");
+                        if (reportDrop) result.warnings.Add(HT.F("{0}：原本的 FakeShadow 材質已由本工具的假影取代。", r.name));
                     }
             works[r] = w;
             return w;
@@ -782,7 +782,7 @@ namespace Macaron.Hair
             if (mesh.HasVertexAttribute(VertexAttribute.TexCoord7))
             {
                 mesh.GetUVs(ForwardChannel, data);
-                result.warnings.Add("臉部網格的 UV8 原本有資料，選取區域的頂點已被側面淡出使用。");
+                result.warnings.Add(HT.T("臉部網格的 UV8 原本有資料，選取區域的頂點已被側面淡出使用。"));
             }
             if (data.Count != mesh.vertexCount) { data.Clear(); data.AddRange(new Vector4[mesh.vertexCount]); }
             foreach (int v in vertices)
@@ -804,7 +804,7 @@ namespace Macaron.Hair
         static Shader ShaderOrFail(string name)
         {
             var shader = Shader.Find(name);
-            if (shader == null) throw new InvalidOperationException("找不到 Shader「" + name + "」。請確認 lilMCR_SheerHair 已完整匯入。");
+            if (shader == null) throw new InvalidOperationException(HT.F("找不到 Shader「{0}」。請確認 lilMCR_SheerHair 已完整匯入。", name));
             return shader;
         }
 
@@ -1022,7 +1022,7 @@ namespace Macaron.Hair
             var shader = TransparentVariant(src.shader);
             if (shader == null)
             {
-                warnings.Add("透髮：找不到 " + src.shader.name + " 的透明版本，" + src.name + " 在眼睛前會維持不透明。");
+                warnings.Add(HT.F("透髮：找不到 {0} 的透明版本，{1} 在眼睛前會維持不透明。", src.shader.name, src.name));
                 shader = src.shader;
             }
             var m = CloneStandalone(src, shader);

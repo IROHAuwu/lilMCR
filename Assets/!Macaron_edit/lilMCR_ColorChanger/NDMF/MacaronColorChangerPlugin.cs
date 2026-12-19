@@ -59,24 +59,26 @@ namespace liltoon_MCR.ColorChanger
 
             foreach(var comp in comps)
             {
-                if(comp == null) continue;
+                if(comp == null || !comp.enabled || !comp.gameObject.activeInHierarchy) continue;
                 using(var session = new CCSession())
                 {
                     try
                     {
                         session.Analyze(comp.Scope, comp);
-                        CCSession.Result result = session.Generate(comp);
-                        var perSlot = result.perSlot.ToList();
-                        var map = CCOutput.Persist(result, obj => AddToContainer(ctx, obj), animatedDepth, animatedIndent, animatedOcc, animatedSkin);
-                        result.perSlot.Clear();
-                        CCOutput.Assign(session.slots, map, perSlot, false);
-                        MacaronBuildMaterialMap.RecordClones(avatar, map);
-                        foreach(var p in perSlot)
+                        using(CCSession.Result result = session.Generate(comp))
                         {
-                            if(p != null && p.original != null && p.material != null && p.material != p.original)
-                                MacaronBuildMaterialMap.RecordClone(avatar, p.original, p.material);
+                            var perSlot = result.perSlot.ToList();
+                            var map = CCOutput.Persist(result, obj => AddToContainer(ctx, obj), animatedDepth, animatedIndent, animatedOcc, animatedSkin);
+                            result.perSlot.Clear();
+                            CCOutput.Assign(session.slots, map, perSlot, false);
+                            MacaronBuildMaterialMap.RecordClones(avatar, map);
+                            foreach(var p in perSlot)
+                            {
+                                if(p != null && p.original != null && p.material != null && p.material != p.original)
+                                    MacaronBuildMaterialMap.RecordClone(avatar, p.original, p.material);
+                            }
+                            RecordRemaps(state, map, perSlot);
                         }
-                        RecordRemaps(state, map, perSlot);
                     }
                     catch(System.Exception e)
                     {

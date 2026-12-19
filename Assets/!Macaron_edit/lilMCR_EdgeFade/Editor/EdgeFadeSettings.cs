@@ -31,6 +31,7 @@ namespace lilMCR.EdgeFade
         public enum Curve { Smoothstep = 0, Linear = 1 }
         public enum RenderMode { Transparent = 0, AlphaToCoverage = 1, Keep = 2 }
         public enum MaskMode { Auto = 0, Multiply = 1, Replace = 2 }
+        public enum FadeCull { Back = 0, Keep = 1 }
 
         [NonSerialized] public List<EdgeFadeTarget> targets = new List<EdgeFadeTarget>();
 
@@ -60,6 +61,7 @@ namespace lilMCR.EdgeFade
         public RenderMode renderMode = RenderMode.Transparent;
         public int renderQueue = 2501;
         public float cutoff = 0.001f;                           // transparent: alpha below this is discarded
+        public FadeCull cullMode = FadeCull.Back;               // transparent + ZWrite=1: cull back faces of closed 2-layer eye/brow caps
         public int maskResolution = 1024;
 
         public EdgeFadeSettings Clone()

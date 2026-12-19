@@ -305,8 +305,12 @@ namespace lilMCR.MenuStudio
                 EditorGUILayout.HelpBox(MSText.T("請在 Hierarchy 選擇 Avatar，或拖到上面的欄位。"), MessageType.Info);
                 return;
             }
-            // Hierarchy changes come in bursts (dragging in the Scene): rebuild at most four times a second.
-            if (model == null || (needsRebuild && EditorApplication.timeSinceStartup - lastBuild > 0.25)) Rebuild();
+            // Hierarchy changes come in bursts (dragging in the Scene): rebuild at most four times a second during Layout.
+            if (model == null || (needsRebuild && EditorApplication.timeSinceStartup - lastBuild > 0.25))
+            {
+                if (Event.current.type == EventType.Layout) Rebuild();
+                else Repaint();
+            }
             if (model == null || page == null) return;
 
             DrawOwnMenuBanner();
@@ -961,6 +965,7 @@ namespace lilMCR.MenuStudio
 
         void HandleWheelInput(Event e, Rect rect, List<MSSlot> shown, int offset, int sector, float frac, bool inCenter)
         {
+            int wheelControlId = GUIUtility.GetControlID(FocusType.Passive);
             if (e.type == EventType.DragExited || (e.type == EventType.DragUpdated && !rect.Contains(e.mousePosition)))
             {
                 if (externalHover != -1) { externalHover = -1; Repaint(); }
@@ -1033,7 +1038,7 @@ namespace lilMCR.MenuStudio
                         if (e.clickCount == 2 && s.submenu != null) { Navigate(s.submenu); dragSlot = null; }
                         else if (previewMode && (s.type == VRCExpressionsMenu.Control.ControlType.Toggle || s.type == VRCExpressionsMenu.Control.ControlType.Button) && (s.item != null || !string.IsNullOrEmpty(s.parameter)))
                             MSPreview.ToggleSlot(s, avatar);
-                        GUIUtility.hotControl = GUIUtility.GetControlID(FocusType.Passive);
+                        GUIUtility.hotControl = wheelControlId;
                         e.Use();
                     }
                     break;

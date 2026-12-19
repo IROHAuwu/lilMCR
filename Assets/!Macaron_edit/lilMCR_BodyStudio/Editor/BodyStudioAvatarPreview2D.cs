@@ -81,10 +81,17 @@ namespace lilMCR.BodyStudio
         private int _cachedRendererSignature;
         private int _cachedBlendShapeSignature;
         private double _nextExternalPollTime;
-        private string _cachedDraftHash;
-        private int _cachedPoseKey;
-        private bool _cachedProSkin;
-        private bool _renderedValid;
+        private string _cachedFrontDraftHash;
+        private int _cachedFrontPoseKey;
+        private bool _cachedFrontProSkin;
+        private int _cachedFrontBlendShapeSignature;
+        private bool _frontRenderedValid;
+        private string _cachedSideDraftHash;
+        private int _cachedSidePoseKey;
+        private bool _cachedSideProSkin;
+        private int _cachedSideBlendShapeSignature;
+        private bool _sideRenderedValid;
+        private float _lastGuiPixelsPerPoint = 1f;
 
         private readonly List<CachedRendererEntry> _renderers = new List<CachedRendererEntry>();
         private readonly List<RegionMarker> _frontMarkers = new List<RegionMarker>(24);
@@ -135,7 +142,7 @@ namespace lilMCR.BodyStudio
         public IReadOnlyList<RegionMarker> SideMarkers => _sideMarkers;
         public float BaselineTopV(bool isFront) => isFront ? _frontBaselineTopV : _sideBaselineTopV;
         public float BaselineBottomV(bool isFront) => isFront ? _frontBaselineBottomV : _sideBaselineBottomV;
-        public bool HasValidPreview => _renderedValid && _renderers.Count > 0;
+        public bool HasValidPreview => (_frontRenderedValid || _sideRenderedValid) && _renderers.Count > 0;
 
         public BodyStudioAvatarPreview2D()
         {
@@ -144,12 +151,14 @@ namespace lilMCR.BodyStudio
 
         public void MarkDraftDirty()
         {
-            _cachedDraftHash = null;
+            _cachedFrontDraftHash = null;
+            _cachedSideDraftHash = null;
         }
 
         public void Invalidate()
         {
-            _cachedDraftHash = null;
+            _cachedFrontDraftHash = null;
+            _cachedSideDraftHash = null;
             _hasPendingRequest = false;
         }
 
@@ -164,9 +173,14 @@ namespace lilMCR.BodyStudio
             _cachedAvatar = null;
             _cachedRendererSignature = 0;
             _cachedBlendShapeSignature = 0;
-            _cachedDraftHash = null;
-            _cachedPoseKey = 0;
-            _renderedValid = false;
+            _cachedFrontDraftHash = null;
+            _cachedFrontPoseKey = 0;
+            _cachedFrontBlendShapeSignature = 0;
+            _frontRenderedValid = false;
+            _cachedSideDraftHash = null;
+            _cachedSidePoseKey = 0;
+            _cachedSideBlendShapeSignature = 0;
+            _sideRenderedValid = false;
             _hasPendingRequest = false;
             _lastCheckedPreviewRev = -1;
             _lastCheckedTopoRev = -1;
@@ -204,7 +218,8 @@ namespace lilMCR.BodyStudio
 
             // Fast skip on repeated OnGUI Layout/Repaint/MouseMove events when nothing changed.
             if (!pollDue
-                && _renderedValid
+                && (!renderFront || (_frontRenderedValid && !string.IsNullOrEmpty(_cachedFrontDraftHash)))
+                && (!renderSide || (_sideRenderedValid && !string.IsNullOrEmpty(_cachedSideDraftHash)))
                 && _cachedAvatar == avatarRoot
                 && _lastCheckedAvatar == avatarRoot
                 && _lastCheckedPreviewRev == previewRev
@@ -216,8 +231,7 @@ namespace lilMCR.BodyStudio
                 && Mathf.Abs(_lastCheckedFrontRect.width - frontGuiRect.width) <= 2f
                 && Mathf.Abs(_lastCheckedFrontRect.height - frontGuiRect.height) <= 2f
                 && Mathf.Abs(_lastCheckedSideRect.width - sideGuiRect.width) <= 2f
-                && Mathf.Abs(_lastCheckedSideRect.height - sideGuiRect.height) <= 2f
-                && !string.IsNullOrEmpty(_cachedDraftHash))
+                && Mathf.Abs(_lastCheckedSideRect.height - sideGuiRect.height) <= 2f)
             {
                 return;
             }
@@ -236,6 +250,7 @@ namespace lilMCR.BodyStudio
             BodyStudioDraft snap = draft != null ? draft.Clone() : BodyStudioDraft.Default();
             string draftHash = snap.ComputePreviewHash();
             float ppp = Mathf.Max(1f, EditorGUIUtility.pixelsPerPoint);
+            _lastGuiPixelsPerPoint = ppp;
             int targetFrontW = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _frontTexW);
             int targetFrontH = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _frontTexH);
             int targetSideW = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _sideTexW);
@@ -243,17 +258,26 @@ namespace lilMCR.BodyStudio
 
             int sig = ComputeAvatarRendererSignature(avatarRoot);
             int bsSig = ComputeAvatarBlendShapeSignature(avatarRoot);
-            bool sizeChanged = (renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null))
-                            || (renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null));
+            bool frontSizeChanged = renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null);
+            bool sideSizeChanged = renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null);
 
-            if (_renderedValid
-                && _cachedAvatar == avatarRoot
+            bool frontUpToDate = !renderFront || (_frontRenderedValid
+                && _cachedFrontBlendShapeSignature == bsSig
+                && string.Equals(_cachedFrontDraftHash, draftHash, StringComparison.Ordinal)
+                && _cachedFrontPoseKey == poseKey
+                && _cachedFrontProSkin == pro
+                && !frontSizeChanged);
+            bool sideUpToDate = !renderSide || (_sideRenderedValid
+                && _cachedSideBlendShapeSignature == bsSig
+                && string.Equals(_cachedSideDraftHash, draftHash, StringComparison.Ordinal)
+                && _cachedSidePoseKey == poseKey
+                && _cachedSideProSkin == pro
+                && !sideSizeChanged);
+
+            if (_cachedAvatar == avatarRoot
                 && _cachedRendererSignature == sig
-                && _cachedBlendShapeSignature == bsSig
-                && string.Equals(_cachedDraftHash, draftHash, StringComparison.Ordinal)
-                && _cachedPoseKey == poseKey
-                && _cachedProSkin == pro
-                && !sizeChanged)
+                && frontUpToDate
+                && sideUpToDate)
             {
                 return;
             }
@@ -300,7 +324,8 @@ namespace lilMCR.BodyStudio
         {
             if (_disposed || avatarRoot == null || !avatarRoot.activeInHierarchy)
             {
-                _renderedValid = false;
+                _frontRenderedValid = false;
+                _sideRenderedValid = false;
                 return false;
             }
 
@@ -324,11 +349,12 @@ namespace lilMCR.BodyStudio
 
             if (_renderers.Count == 0)
             {
-                _renderedValid = false;
+                _frontRenderedValid = false;
+                _sideRenderedValid = false;
                 return false;
             }
 
-            float ppp = Mathf.Max(1f, EditorGUIUtility.pixelsPerPoint);
+            float ppp = Mathf.Max(1f, _lastGuiPixelsPerPoint);
             int targetFrontW = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _frontTexW);
             int targetFrontH = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _frontTexH);
             int targetSideW = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _sideTexW);
@@ -337,16 +363,23 @@ namespace lilMCR.BodyStudio
             string draftHash = draft.ComputePreviewHash();
             int poseKey = ComputeCurrentPoseKey();
             bool pro = EditorGUIUtility.isProSkin;
-            bool sizeChanged = (renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null))
-                            || (renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null));
+            bool frontSizeChanged = renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null);
+            bool sideSizeChanged = renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null);
 
-            if (!meshCacheRebuilt
-                && !bsChangedInPlace
-                && _renderedValid
-                && string.Equals(_cachedDraftHash, draftHash, StringComparison.Ordinal)
-                && _cachedPoseKey == poseKey
-                && _cachedProSkin == pro
-                && !sizeChanged)
+            bool frontNeedDraw = renderFront && (meshCacheRebuilt || bsChangedInPlace || !_frontRenderedValid
+                || _cachedFrontBlendShapeSignature != bsSig
+                || !string.Equals(_cachedFrontDraftHash, draftHash, StringComparison.Ordinal)
+                || _cachedFrontPoseKey != poseKey
+                || _cachedFrontProSkin != pro
+                || frontSizeChanged);
+            bool sideNeedDraw = renderSide && (meshCacheRebuilt || bsChangedInPlace || !_sideRenderedValid
+                || _cachedSideBlendShapeSignature != bsSig
+                || !string.Equals(_cachedSideDraftHash, draftHash, StringComparison.Ordinal)
+                || _cachedSidePoseKey != poseKey
+                || _cachedSideProSkin != pro
+                || sideSizeChanged);
+
+            if (!frontNeedDraw && !sideNeedDraw)
             {
                 return false;
             }
@@ -354,28 +387,34 @@ namespace lilMCR.BodyStudio
             UpdateDeformedMeshes(avatarRoot, boneMap, draft);
             ComputeFraming(avatarRoot);
 
-            if (renderFront && frontGuiRect.width > 8f && frontGuiRect.height > 8f)
+            if (frontNeedDraw && frontGuiRect.width > 8f && frontGuiRect.height > 8f)
             {
                 EnsureRenderTexture(ref _frontRT, targetFrontW, targetFrontH);
                 _frontTexW = targetFrontW;
                 _frontTexH = targetFrontH;
                 RenderView(frontGuiRect, _frontRT, isFront: true, pro);
                 RebuildRegionMarkers(boneMap, frontGuiRect, isFront: true, _frontMarkers);
+                _cachedFrontDraftHash = draftHash;
+                _cachedFrontPoseKey = poseKey;
+                _cachedFrontProSkin = pro;
+                _cachedFrontBlendShapeSignature = bsSig;
+                _frontRenderedValid = true;
             }
 
-            if (renderSide && sideGuiRect.width > 8f && sideGuiRect.height > 8f)
+            if (sideNeedDraw && sideGuiRect.width > 8f && sideGuiRect.height > 8f)
             {
                 EnsureRenderTexture(ref _sideRT, targetSideW, targetSideH);
                 _sideTexW = targetSideW;
                 _sideTexH = targetSideH;
                 RenderView(sideGuiRect, _sideRT, isFront: false, pro);
                 RebuildRegionMarkers(boneMap, sideGuiRect, isFront: false, _sideMarkers);
+                _cachedSideDraftHash = draftHash;
+                _cachedSidePoseKey = poseKey;
+                _cachedSideProSkin = pro;
+                _cachedSideBlendShapeSignature = bsSig;
+                _sideRenderedValid = true;
             }
 
-            _cachedDraftHash = draftHash;
-            _cachedPoseKey = poseKey;
-            _cachedProSkin = pro;
-            _renderedValid = true;
             return true;
         }
 
@@ -456,11 +495,26 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private static Dictionary<Transform, Matrix4x4> BuildRestMatrixSnapshot(GameObject avatarRoot)
+        {
+            var dict = new Dictionary<Transform, Matrix4x4>();
+            if (avatarRoot != null && BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveAvatar == avatarRoot)
+            {
+                var rest = BodyStudioPosePreview.RestWorldMatrices;
+                if (rest != null)
+                {
+                    foreach (var kv in rest)
+                        if (kv.Key != null) dict[kv.Key] = kv.Value;
+                }
+            }
+            return dict;
+        }
+
         private bool SyncBlendShapesInPlace(int nextBsSig)
         {
             _cachedBlendShapeSignature = nextBsSig;
             bool anyChanged = false;
-            var restMatrices = new Dictionary<Transform, Matrix4x4>();
+            var restMatrices = BuildRestMatrixSnapshot(_cachedAvatar);
             var baseBounds = new Bounds();
             bool hasBaseBounds = false;
 
@@ -486,7 +540,7 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            if (anyChanged && hasBaseBounds)
+            if (anyChanged && hasBaseBounds && !(BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveAvatar == _cachedAvatar))
                 _baselineBounds = baseBounds;
 
             return anyChanged;
@@ -500,7 +554,7 @@ namespace lilMCR.BodyStudio
             _cachedBlendShapeSignature = bsSig;
 
             Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
-            var restMatrices = new Dictionary<Transform, Matrix4x4>();
+            var restMatrices = BuildRestMatrixSnapshot(avatarRoot);
             var baseBounds = new Bounds();
             bool hasBaseBounds = false;
 

@@ -2224,11 +2224,11 @@ namespace lilMCR.BodyStudio
         private readonly struct PosKey : IEquatable<PosKey>
         {
             private readonly int x, y, z;
-            public PosKey(Vector3 v)
+            public PosKey(Vector3 v, float invCell = 10000f)
             {
-                x = Mathf.RoundToInt(v.x * 10000f);
-                y = Mathf.RoundToInt(v.y * 10000f);
-                z = Mathf.RoundToInt(v.z * 10000f);
+                x = Mathf.RoundToInt(v.x * invCell);
+                y = Mathf.RoundToInt(v.y * invCell);
+                z = Mathf.RoundToInt(v.z * invCell);
             }
             public bool Equals(PosKey other) => x == other.x && y == other.y && z == other.z;
             public override bool Equals(object obj) => obj is PosKey o && Equals(o);
@@ -2296,6 +2296,47 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private static float ComputeMeshToWorldScale(Renderer renderer, Mesh mesh)
+        {
+            if (renderer is SkinnedMeshRenderer smr && smr != null && mesh != null)
+            {
+                Transform[] bones = smr.bones;
+                Matrix4x4[] bindposes = mesh.bindposes;
+                if (bones != null && bindposes != null)
+                {
+                    int count = Mathf.Min(bones.Length, bindposes.Length);
+                    if (count > 0)
+                    {
+                        var scales = new List<float>(count);
+                        for (int i = 0; i < count; i++)
+                        {
+                            Transform b = bones[i];
+                            if (b == null) continue;
+                            Matrix4x4 m = b.localToWorldMatrix * bindposes[i];
+                            float sx = new Vector3(m.m00, m.m10, m.m20).magnitude;
+                            float sy = new Vector3(m.m01, m.m11, m.m21).magnitude;
+                            float sz = new Vector3(m.m02, m.m12, m.m22).magnitude;
+                            float ms = Mathf.Max(sx, Mathf.Max(sy, sz));
+                            if (ms > 1e-4f && !float.IsNaN(ms) && !float.IsInfinity(ms))
+                                scales.Add(ms);
+                        }
+                        if (scales.Count > 0)
+                        {
+                            scales.Sort();
+                            return scales[scales.Count / 2];
+                        }
+                    }
+                }
+            }
+            if (renderer != null)
+            {
+                Vector3 ls = renderer.transform.lossyScale;
+                float ms = Mathf.Max(Mathf.Abs(ls.x), Mathf.Max(Mathf.Abs(ls.y), Mathf.Abs(ls.z)));
+                if (ms > 1e-4f) return ms;
+            }
+            return 1f;
+        }
+
         public static BodyClothGraph Build(
             Renderer renderer,
             Mesh mesh,
@@ -2303,13 +2344,19 @@ namespace lilMCR.BodyStudio
             BodyClothSettings settings)
         {
             int vc = restPositions.Length;
+            float worldScale = ComputeMeshToWorldScale(renderer, mesh);
+            float invWeldCell = 10000f * worldScale;
+            double ws2 = (double)worldScale * worldScale;
+            float minTriAreaSq = (float)(1e-16 / (ws2 * ws2));
+            float minEdgeLen = 1e-6f / worldScale;
+            float minH = 1e-5f / worldScale;
             var vertToWeld = new int[vc];
             var posMap = new Dictionary<PosKey, int>(vc);
             int weldCount = 0;
 
             for (int v = 0; v < vc; v++)
             {
-                var key = new PosKey(restPositions[v]);
+                var key = new PosKey(restPositions[v], invWeldCell);
                 if (!posMap.TryGetValue(key, out int wid))
                 {
                     wid = weldCount++;
@@ -2361,7 +2408,7 @@ namespace lilMCR.BodyStudio
 
                     Vector3 fn = Vector3.Cross(weldPos[wb] - weldPos[wa], weldPos[wc] - weldPos[wa]);
                     float sq = fn.sqrMagnitude;
-                    if (sq <= 1e-16f) continue;
+                    if (sq <= minTriAreaSq) continue;
                     fn *= 1f / Mathf.Sqrt(sq);
 
                     RegisterEdgeFace(edgeFaces, wa, wb, fn);
@@ -2382,7 +2429,7 @@ namespace lilMCR.BodyStudio
                 int a = (int)(kv.Key >> 32);
                 int b = (int)(kv.Key & 0xFFFFFFFFu);
                 float len = Vector3.Distance(weldPos[a], weldPos[b]);
-                if (len < 1e-6f) continue;
+                if (len < minEdgeLen) continue;
 
                 float dihedralDeg = 0f;
                 if (kv.Value.count >= 2)
@@ -2406,20 +2453,20 @@ namespace lilMCR.BodyStudio
                 for (int k = 0; k < list.Count; k++) sumL += list[k].len;
                 float h = sumL / list.Count;
                 localH[w] = h;
-                if (h > 1e-5f) validH.Add(h);
+                if (h > minH) validH.Add(h);
             }
 
-            float hRef = 0.01f;
+            float hRef = 0.01f / worldScale;
             if (validH.Count > 0)
             {
                 validH.Sort();
-                hRef = Mathf.Max(1e-4f, validH[validH.Count / 2]);
+                hRef = Mathf.Max(1e-4f / worldScale, validH[validH.Count / 2]);
             }
 
             var vertStiff = new float[weldCount];
             for (int w = 0; w < weldCount; w++)
             {
-                float h = localH[w] > 1e-5f ? localH[w] : hRef;
+                float h = localH[w] > minH ? localH[w] : hRef;
                 float ratio = hRef / h;
                 float pow4 = ratio * ratio * ratio * ratio;
                 vertStiff[w] = Mathf.Clamp(pow4, 0.05f, 25f);
@@ -2464,7 +2511,7 @@ namespace lilMCR.BodyStudio
             // Connected components & rigid island detection.
             var isWeldRigid = new bool[weldCount];
             var rigidIslands = new List<int[]>();
-            DetectRigidIslands(mesh, vc, weldCount, weldToVerts, weldPos, nbrLists, manualRigidWeld, settings, isWeldRigid, rigidIslands);
+            DetectRigidIslands(mesh, vc, weldCount, weldToVerts, weldPos, nbrLists, manualRigidWeld, settings, worldScale, isWeldRigid, rigidIslands);
 
             // Build original-vertex CSR for GPU K3_SmoothField (zero-allocation per-frame).
             var origOffsets = new uint[vc + 1];
@@ -2512,6 +2559,7 @@ namespace lilMCR.BodyStudio
             List<(int nbr, float len, float dihedralDeg)>[] nbrLists,
             bool[] manualRigidWeld,
             BodyClothSettings settings,
+            float worldScale,
             bool[] isWeldRigid,
             List<int[]> rigidIslands)
         {
@@ -2580,7 +2628,7 @@ namespace lilMCR.BodyStudio
                     }
                 }
 
-                float diag = Vector3.Distance(bMin, bMax);
+                float diag = Vector3.Distance(bMin, bMax) * worldScale;
                 bool isAutoRigid = autoDetect
                     && comp.Count >= 4
                     && comp.Count <= maxAutoVerts

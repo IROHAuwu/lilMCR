@@ -313,13 +313,14 @@ namespace liltoon_MCR
             T("_MCR_ShadowColor", 0.698f, 0.788f, 0.855f, 1f),
         });
 
-        // Standard: Soft SSAO at its best quality with a medium Radius and a plain black tint, and a longer gray contact
-        // shadow with most of the back side shade.
+        // Standard: Soft SSAO at its best quality with a medium Radius, a plain black tint and subtract blend, and a
+        // longer gray contact shadow with most of the back side shade.
         private static readonly KeyValuePair<string, Vector4>[] TierStyleStd_ = WithOverrides(new[]
         {
             T("_MCR_OccMethod", 3f, 0f, 0f, 0f),
             T("_MCR_OccQuality", 3f, 0f, 0f, 0f),
             T("_MCR_OccAmount", 1f, 0f, 0f, 0f),
+            T("_MCR_OccBlend", 1f, 0f, 0f, 0f),
             T("_MCR_OccContrast", -0.2f, 0f, 0f, 0f),
             T("_MCR_OccNoise", 1f, 0f, 0f, 0f),
             T("_MCR_OccAlbedoTint", 0f, 0f, 0f, 0f),

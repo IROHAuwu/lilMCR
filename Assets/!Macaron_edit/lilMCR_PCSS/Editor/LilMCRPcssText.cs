@@ -266,6 +266,7 @@ namespace lilMCR.PCSS
               new[] { "Note: after running lilMCR's converter again the materials are back on the original lilMCR shaders; press Apply again.",
                       "注意：lilMCR の変換を再実行するとマテリアルは元の lilMCR シェーダーに戻ります。もう一度「適用」を押してください。", "주의: lilMCR 변환을 다시 실행하면 머티리얼이 원래 lilMCR 셰이더로 돌아가므로 \"적용\"을 한 번 더 누르세요." } },
             { "進階與移除", new[] { "Advanced & Remove", "詳細・削除", "고급 및 제거" } },
+            { "開關：跟隨 lilMCR 總開關（部分開啟）", new[] { "Switch: follows lilMCR master switch (mixed)", "スイッチ：lilMCR のマスタースイッチに連動（一部オン）", "스위치: lilMCR 마스터 스위치에 연동 (일부 켜짐)" } },
         };
     }
 }

@@ -259,7 +259,9 @@ static bool mcrFurShell = false;
 
 // Dedicated MCR_WORLD_CAPTURE writes packed depth/owner to the capture RT; forward passes skip it completely
 // so no forward/transparent/FakeShadow/Overlay pass can double-shade or pollute the capture RT.
-#if defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)
+// Standard Forward/ForwardAdd passes already collapse vertices in LIL_CUSTOM_VERTEX_WS above; keeping clip(-1)
+// only for passes without vertex collapse avoids emitting a discard instruction that disables hardware Early-Z/Hi-Z.
+#if (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_CUSTOM_VERTEX_WS)
 #undef BEFORE_OUTPUT
 #define BEFORE_OUTPUT if(Macaron_IsWorldCapture()) { clip(-1); }
 #endif
@@ -556,9 +558,9 @@ float MCR_ReadDepth(float2 eyePx, MCRDepthInfo di)
 // the near clip cannot contribute. HDRP keeps its own depth addressing.
 float MCR_ReadSpiralDepth(float2 px, float clipW, MCRDepthInfo di, bool standardProjection)
 {
+    float result = 1e6;
 #if defined(LIL_HDRP)
-    if(clipW <= 0.01) return 1e6;
-    return MCR_ReadDepth(px, di);
+    if(clipW > 0.01) result = MCR_ReadDepth(px, di);
 #else
     float2 uv = px * di.invScreenSize;
 #if defined(LIL_BRP)
@@ -574,14 +576,18 @@ float MCR_ReadSpiralDepth(float2 px, float clipW, MCRDepthInfo di, bool standard
         float2 texel = MCR_DepthTexel(uv, di);
 #endif
         float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, texel).r;
-        return clipW <= 0.01 || any(uv < 0.0) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
+        result = clipW <= 0.01 || any(uv < 0.0) || any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001
             ? 1e6 : lilLinearEyeDepth(raw);
     }
+    else
 #endif
-    // Preserve the original eye bounds and oblique projection correction for mirrors.
-    float depth = MCR_ReadDepthTexel(MCR_DepthTexel(uv, di), px, di);
-    return clipW > 0.01 ? depth : 1e6;
+    {
+        // Preserve the original eye bounds and oblique projection correction for mirrors.
+        float depth = MCR_ReadDepthTexel(MCR_DepthTexel(uv, di), px, di);
+        if(clipW > 0.01) result = depth;
+    }
 #endif
+    return result;
 }
 
 // Like MCR_ReadDepth, but ignores 8x8 Bayer-dithered semi-transparent geometry in front of surfaceDepth - tol.
@@ -785,12 +791,13 @@ float2 MCR_AONoiseCS(MCRSurface s, MCRDepthInfo di)
     float4 pivotCS = mul(UNITY_MATRIX_VP, pivot);
     float focalY = LIL_MATRIX_P._m11;
 #endif
-    float2 projected = pivotCS.xy / max(pivotCS.w,0.05);
+    float2 projected = pivotCS.xy / max(pivotCS.w, 0.05);
     projected.y += vertical * focalY / max(pivotCS.w, 0.33);
 #if UNITY_UV_STARTS_AT_TOP
     projected.y = -projected.y;
 #endif
-    float2 offset = pivotCS.w > 0.05 ? round(projected * (0.5 * di.screenSize)) : 0.0.xx;
+    float offsetFade = smoothstep(0.05, 0.33, pivotCS.w);
+    float2 offset = round(projected * (0.5 * di.screenSize) * offsetFade);
     return MCR_SurfaceNoiseCS(s) - offset;
 }
 
@@ -1814,6 +1821,7 @@ bool MCR_GTAOTraceBand(bool skipFade, bool regular, MCRSurface s, MCRDepthInfo d
     float invFalloffSpan = rcp(max(1.0 - lerp(0.9, 0.2, focus), 0.05));
     float invEdgeSoft = rcp(max(min(edgeSoft, 1.0), 0.001));
     float edgeGradPow = MCR_GTAO_GRADIENT_POWER * edgeSoft;
+    bool inside = true;
     [loop]
     for(int i = 0; i < min(MCR_GTAO_MAX_STEPS, count); i++)
     {
@@ -1823,7 +1831,7 @@ bool MCR_GTAOTraceBand(bool skipFade, bool regular, MCRSurface s, MCRDepthInfo d
         // A subpixel inner band can still have a visible outer band.
         if(!wide) distPx = min(max(distPx, ((float)i + 1.0) * invReachLen), maxInnerDistPx);
         float2 px = s.centerCS + stepPx * distPx;
-        if(!MCR_InsideEye(px, di)) return false;
+        if(!MCR_InsideEye(px, di)) { inside = false; break; }
         // GTAO walks outward. Load directly to avoid a loop-carried cache dependency.
 #if defined(LIL_HDRP)
         px = MCR_DepthTexelCenter(px, di);
@@ -1890,7 +1898,7 @@ bool MCR_GTAOTraceBand(bool skipFade, bool regular, MCRSurface s, MCRDepthInfo d
             horizonCos = lerp(horizonCos, max(candidate, lowCos), decay);
         }
     }
-    return true;
+    return inside;
 }
 
 // The normal projection selects the fade once per material. Other projections
@@ -2384,24 +2392,28 @@ float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
 // Uzumore: when a camera goes inside the mesh (a face buried in hair or a chest, a hand through the head), the surface it
 // went through is pushed back in front of that camera, so the viewer sees the surface instead of the inside of the mesh.
 // Same idea as UzumoreShader by sigmal00 (MIT); this implementation is Macaron's own:
-//   - Per camera, in the vertex stage: a vertex that faces the camera and lies closer than the landing plane is moved
-//     along the camera's forward axis. Within Reach it lands on a thin band right past the near plane; the farther the
-//     camera went past it, the closer it lands, so nested layers (clothes over skin) keep their order. Layer Offset adds a
-//     per-material gap on top (outer layers small, inner layers larger). Beyond Reach a vertex only moves by Reach and
-//     stays behind the camera, so the far side of the body never covers the view.
-//   - The band starts past lilToon's Clipping Canceller range (near x 1.01), which would otherwise squash the depths of
-//     every layer together (Z-fighting).
-//   - Back Side Reject uses the avatar axis written by the Macaron tools (_MCR_AvatarBasisZ = front in object space): the
-//     back of the body is not pushed into the view of a player standing right behind the avatar.
+//   - Per camera, in the vertex stage: every vertex closer than bandEnd (within Reach) is moved along the camera's
+//     forward axis and monotonically compressed into [landNear + biasEff, bandEnd]. Because no per-vertex normal or
+//     mask gradient scales Reach, neighboring vertices never tear or invert depth, and the surface originally closest
+//     to the camera always covers everything behind it. Layer Offset adds a small tie-breaker so nested layers
+//     (clothes over skin) keep their order when their depths nearly match.
+//   - The band starts past lilToon's Clipping Canceller range (near x 1.01), which would otherwise snap any vertex in
+//     (0, near x 1.01) to z_ndc = 0.999 and draw it over pushed surfaces. Vertices beyond Reach stay untouched behind
+//     the camera so far walls never cover the view and never enter the Clipping Canceller range.
+//   - Back Side Reject is evaluated per draw from camera forward vs. _MCR_AvatarBasisZ (uniform across the mesh, so it
+//     never tears side-facing geometry).
+//   - Closed double-sided (Cull Off) shells rely on the strictly monotonic depth mapping so outer front faces always
+//     win the Z-buffer over inner walls without emitting a fragment discard (preserving hardware Early-Z / Hi-Z).
+//   - Outline passes drop every vertex closer than bandEnd + outline margin (regardless of normal direction, including
+//     Cull Front back-facing triangles) so extruded outlines never float across the near plane.
 //   - Local Only (mcr_local_only.hlsl): other players' clients never push anything back.
 //   - Own view: _MCR_UzuIsLocal is 1 only on the wearer's client, set by an IsLocal layer of the Macaron Light Adjuster.
 //     Unless "In Own View" (_MCR_UzuSelf) is on, nothing is pushed for the wearer's own camera (no neck in the bottom of
 //     the view when looking down). Without the Light Adjuster the property stays 0 and every camera is handled alike.
 //   - Only the color passes are changed (see MCR_UZU_COMPILED): shadow maps, the camera depth texture, the lilMCR PCSS
 //     pass, orthographic cameras (World Shadow capture, UI) and mirrors keep the real mesh.
-//   - Outline passes drop the triangles of pushed vertices (NaN position): a pushed outline shell would stick out toward
-//     the camera. Fragments close to the camera are darkened by Brightness and Macaron's occlusion / contact shadow fades
-//     out there (per-pixel view depth, see Macaron_UzumoreFS).
+//   - Fragments close to the camera are darkened by Brightness and Macaron's occlusion / contact shadow fades out there
+//     (per-pixel view depth, see Macaron_UzumoreFS).
 
 static float mcrUzuFade = 0.0;      // fragment stage: 0..1, how much Macaron's occlusion is faded out here
 
@@ -2431,60 +2443,111 @@ float MCR_UzuLandNear()
     return _ProjectionParams.y * 1.02;
 }
 
+// Width of the landing band, scaled with the camera near plane (0.0016 m at near=0.01, 0.008 m at near=0.05, cap 0.012 m)
+// so depth separation stays far above Z-buffer precision while unpushed geometry past landNear shifts minimally.
+float MCR_UzuBandWidth()
+{
+    return min(_ProjectionParams.y * 0.16, 0.012);
+}
+
+// Effective Layer Offset inside the band: keeps the 1 : 1.5 : 2 ratio (Outer/Middle/Inner) at small near planes and
+// clamps strictly below half the band so bandNear < bandEnd always holds.
+float MCR_UzuBiasEff(float bandWidth)
+{
+    float scale = bandWidth < 0.008 ? bandWidth / 0.008 : 1.0;
+    return min(max(_MCR_UzuBias, 0.0) * 0.5 * scale, bandWidth * 0.45);
+}
+
+float3 MCR_UzuCamForwardWS()
+{
+    float3 forward = -LIL_MATRIX_V._m20_m21_m22;
+    return forward * rsqrt(max(dot(forward, forward), MCR_EPS));
+}
+
+// Uniform per-draw Back Side Reject factor (never varies per vertex, avoiding mesh tearing and depth inversion).
+float MCR_UzuBackWeight(float3 forward)
+{
+    float3 frontOS = _MCR_AvatarBasisZ.xyz;
+    float frontLen2 = dot(frontOS, frontOS);
+    if(frontLen2 <= MCR_EPS || _MCR_UzuBackReject <= 0.0) return 1.0;
+    float3 frontWS = mul((float3x3)LIL_MATRIX_M, frontOS);
+    float fwsLen2 = dot(frontWS, frontWS);
+    if(fwsLen2 <= MCR_EPS) return 1.0;
+    frontWS *= rsqrt(fwsLen2);
+    // > 0 when viewer stands behind the avatar looking in the same direction the avatar faces.
+    float behind = smoothstep(0.2, 0.7, dot(forward, frontWS));
+    return 1.0 - behind * saturate(_MCR_UzuBackReject);
+}
+
 void Macaron_UzumoreOS(float3 normalOS, float2 uvMain, inout float4 positionOS)
 {
 #if MCR_UZU_COMPILED
     [branch]
     if(!MCR_UzuActive()) return;
 
-    float3 positionWS = lilTransformOStoWS(positionOS.xyz);
-    // View depth (= SV_Position.w) and the camera's forward axis in world space (per eye in VR).
-    float depth = -mul(LIL_MATRIX_V, float4(positionWS, 1.0)).z;
-    float3 forward = -LIL_MATRIX_V._m20_m21_m22;
-    forward *= rsqrt(max(dot(forward, forward), MCR_EPS));
-
-    float landNear = MCR_UzuLandNear();
-    float bias = max(_MCR_UzuBias, 0.0);
-    float need = landNear + bias - depth;       // > 0: closer than the landing band (or behind the camera)
-    [branch]
-    if(need <= 0.0) return;
-
-    // Only the side that faces the camera: the surface the camera went through, not the inside of the far wall.
-    float3 normalWS = lilTransformDirOStoWS(normalOS, true);
-    float weight = smoothstep(0.1, 0.3, -dot(normalWS, forward));
-    // Back Side Reject: normals pointing to the back of the avatar.
-    float3 front = _MCR_AvatarBasisZ.xyz;
-    float frontLen2 = dot(front, front);
-    float normalLen2 = dot(normalOS, normalOS);
-    if(frontLen2 > MCR_EPS && normalLen2 > MCR_EPS)
-    {
-        float back = dot(normalOS, front) * rsqrt(frontLen2 * normalLen2);
-        weight *= lerp(1.0, smoothstep(-0.7, -0.2, back), saturate(_MCR_UzuBackReject));
-    }
-#if defined(_MCR_MASKS_ON) || defined(LIL_LITE) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE)
-    // Mask (main UV, like every Macaron mask). Not read at all when its amount is 0 (uniform).
-    if(_MCR_UzuMaskAmount > 0.0)
-    {
-        weight *= MCR_MaskFactor(LIL_SAMPLE_2D_LOD(_MCR_UzuMask, lil_sampler_linear_repeat, uvMain, 0).r, _MCR_UzuMaskAmount);
-    }
-#endif
-
-    float reach = max(_MCR_UzuAmount, 0.0) * weight;
+    float3 forward = MCR_UzuCamForwardWS();
+    float reach = max(_MCR_UzuAmount, 0.0) * MCR_UzuBackWeight(forward);
     [branch]
     if(reach <= MCR_TINY) return;
 
-    // Within Reach: land between landNear (went deepest) and landNear + bias (barely touched).
-    // Beyond Reach: move by Reach only (continuous at need == reach), the vertex stays behind the camera.
-    float landed = need <= reach ? landNear + bias * (1.0 - need / reach) : depth + reach - bias;
-    float move = max(landed - depth, 0.0);
-    [branch]
-    if(move <= 0.0) return;
-    positionOS.xyz = lilTransformWStoOS(positionWS + forward * move);
+    float3 positionWS = lilTransformOStoWS(positionOS.xyz);
+    // View depth (= SV_Position.w) along the camera's forward axis (per eye in VR).
+    float depth = -mul(LIL_MATRIX_V, float4(positionWS, 1.0)).z;
 
-    #if defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER)
+    float landNear = MCR_UzuLandNear();
+    float bandWidth = MCR_UzuBandWidth();
+    float bandEnd = landNear + bandWidth;
+
+#if defined(_MCR_MASKS_ON) || defined(LIL_LITE) || defined(LIL_PASS_FORWARDADD) || defined(LIL_OUTLINE)
+    // Mask (main UV, like every Macaron mask). Not read when its amount is 0 (uniform).
+    // Binary threshold avoids partial-reach depth inversion along soft mask edges.
+    if(_MCR_UzuMaskAmount > 0.0)
+    {
+        float maskVal = MCR_MaskFactor(LIL_SAMPLE_2D_LOD(_MCR_UzuMask, lil_sampler_linear_repeat, uvMain, 0).r, _MCR_UzuMaskAmount);
+        if(maskVal < 0.5) return;
+    }
+#endif
+
+#if defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER)
+    // Outline runs AFTER this hook (extruding along outline normal and pulling toward the camera by _OutlineZBias)
+    // and uses Cull Front (back-facing triangles seen from inside). Drop every vertex close enough to intrude on the
+    // band regardless of normal direction so no outline band or polygon floats in front of the pushed surface.
+    #if (!defined(LIL_MULTI) || defined(LIL_MULTI_INPUTS_OUTLINE)) && !defined(LIL_FUR) && !defined(LIL_REFRACTION) && !defined(LIL_GEM)
+        float sx = length(LIL_MATRIX_M._m00_m10_m20);
+        float sy = length(LIL_MATRIX_M._m01_m11_m21);
+        float sz = length(LIL_MATRIX_M._m02_m12_m22);
+        float objScale = max(max(sx, sy), sz);
+        float outlineMargin = (max(_OutlineWidth, 0.0) * 0.01 + max(_OutlineZBias, 0.0)) * objScale + 0.002;
+    #else
+        float outlineMargin = 0.01;
+    #endif
+    if(depth < bandEnd + outlineMargin)
+    {
         // NaN removes every triangle that uses this vertex.
         positionOS = asfloat(0x7fc00000u).xxxx;
-    #endif
+    }
+    return;
+#endif
+
+    float need = bandEnd - depth;       // > 0: closer than bandEnd (or behind the camera)
+    [branch]
+    if(need <= 0.0) return;
+
+    float span = max(reach, bandWidth + 0.001);
+    if(need > span)
+    {
+        // Beyond Reach: leave vertices behind the camera alone so far walls never cover the view and never get moved
+        // into (0, near * 1.01). Still rescue vertices sitting in front of the camera inside Clipping Canceller's zone.
+        if(!(depth > 0.0 && depth < _ProjectionParams.y * 1.015)) return;
+    }
+
+    // Strict monotonic compression into [landNear + biasEff, bandEnd]: continuous at depth == bandEnd (t = 0).
+    float t = saturate(need / span);
+    float biasEff = MCR_UzuBiasEff(bandWidth);
+    float landed = lerp(bandEnd, landNear + biasEff, t);
+    float move = landed - depth;
+    if(abs(move) <= 0.0) return;
+    positionOS.xyz = lilTransformWStoOS(positionWS + forward * move);
 #endif
 }
 
@@ -2493,6 +2556,7 @@ void Macaron_UzumoreOS(float3 normalOS, float2 uvMain, inout float4 positionOS)
 //   Occlusion: the camera depth texture holds the real mesh, not the pushed one, so Macaron's occlusion / contact shadow
 //   is faded out from the band to 5 cm behind it.
 // A surface that close to the camera without being pushed is darkened the same way, like being buried in it.
+// Note: intentionally no clip()/discard here so Opaque ForwardBase/ForwardAdd shaders keep hardware Early-Z / Hi-Z.
 #define MCR_UZU_DARK_RANGE 0.02
 #define MCR_UZU_OCC_RANGE 0.05
 void Macaron_UzumoreFS(inout lilFragData fd)
@@ -2501,7 +2565,10 @@ void Macaron_UzumoreFS(inout lilFragData fd)
     mcrUzuFade = 0.0;
     [branch]
     if(!MCR_UzuActive()) return;
-    float bandEnd = MCR_UzuLandNear() + max(_MCR_UzuBias, 0.0);
+    float reach = max(_MCR_UzuAmount, 0.0) * MCR_UzuBackWeight(MCR_UzuCamForwardWS());
+    [branch]
+    if(reach <= MCR_TINY) return;
+    float bandEnd = MCR_UzuLandNear() + MCR_UzuBandWidth();
     float depth = fd.positionCS.w;
     float dark = 1.0 - smoothstep(bandEnd, bandEnd + MCR_UZU_DARK_RANGE, depth);
     mcrUzuFade = 1.0 - smoothstep(bandEnd, bandEnd + MCR_UZU_OCC_RANGE, depth);

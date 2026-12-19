@@ -200,6 +200,7 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedSkinMats = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
             SnapshotState snapshots = ctx.GetState<SnapshotState>();
             var clonedMaterials = new Dictionary<Material, Material>();
+            var uv6ClonedMaterials = new Dictionary<Material, Material>();
             var bakedRenderers = new HashSet<Renderer>();
             var syncedRenderers = new HashSet<Renderer>();
 
@@ -233,7 +234,7 @@ namespace liltoon_MCR.Indent
 
                     if (comp.bakeSmoothNormals && targets.Count > 0)
                     {
-                        BakeRenderersUV6(ctx, targets, avatarAnimator, bakedRenderers, clonedMaterials);
+                        BakeRenderersUV6(ctx, targets, avatarAnimator, bakedRenderers, uv6ClonedMaterials);
                     }
 
                     if (targets.Count > 0)
@@ -494,13 +495,18 @@ namespace liltoon_MCR.Indent
                         if (!clonedMaterials.TryGetValue(src, out targetMat))
                         {
                             targetMat = UnityEngine.Object.Instantiate(src);
+                            if (targetMat.isVariant) targetMat.parent = null;
                             targetMat.name = src.name + "_MCR_Indent";
                             ctx.AssetSaver.SaveAsset(targetMat);
                             MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, src, targetMat);
                             clonedMaterials[src] = targetMat;
+                            clonedMaterials[targetMat] = targetMat;
                         }
-                        mats[slot] = targetMat;
-                        replacedAny = true;
+                        if (targetMat != src)
+                        {
+                            mats[slot] = targetMat;
+                            replacedAny = true;
+                        }
                     }
                     else
                     {
@@ -568,7 +574,7 @@ namespace liltoon_MCR.Indent
             List<Renderer> targets,
             Animator avatarAnimator,
             HashSet<Renderer> bakedRenderers,
-            Dictionary<Material, Material> clonedMaterials)
+            Dictionary<Material, Material> uv6ClonedMaterials)
         {
             for (int i = 0; i < targets.Count; i++)
             {
@@ -589,14 +595,14 @@ namespace liltoon_MCR.Indent
                 MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, src, baked);
                 AssignMesh(r, baked);
                 bakedRenderers.Add(r);
-                MarkMaterialsUV6Ready(ctx, r, clonedMaterials);
+                MarkMaterialsUV6Ready(ctx, r, uv6ClonedMaterials);
             }
         }
 
         private static void MarkMaterialsUV6Ready(
             BuildContext ctx,
             Renderer r,
-            Dictionary<Material, Material> clonedMaterials)
+            Dictionary<Material, Material> uv6ClonedMaterials)
         {
             Material[] mats = r.sharedMaterials;
             if (mats == null || mats.Length == 0) return;
@@ -607,27 +613,27 @@ namespace liltoon_MCR.Indent
                 Material src = mats[slot];
                 if (src == null || !MacaronCore.IsMacaronMaterial(src)) continue;
                 if (!src.HasProperty("_MCR_IndentUV6Ready")) continue;
+                if (src.GetFloat("_MCR_IndentUV6Ready") > 0.5f) continue;
 
                 Material targetMat;
-                if (EditorUtility.IsPersistent(src))
+                if (!uv6ClonedMaterials.TryGetValue(src, out targetMat))
                 {
-                    if (!clonedMaterials.TryGetValue(src, out targetMat))
-                    {
-                        targetMat = UnityEngine.Object.Instantiate(src);
-                        targetMat.name = src.name + "_MCR_Indent";
-                        ctx.AssetSaver.SaveAsset(targetMat);
-                        MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, src, targetMat);
-                        clonedMaterials[src] = targetMat;
-                    }
+                    targetMat = UnityEngine.Object.Instantiate(src);
+                    if (targetMat.isVariant) targetMat.parent = null;
+                    targetMat.name = src.name.EndsWith("_MCR_Indent", StringComparison.Ordinal)
+                        ? src.name + "_UV6"
+                        : src.name + "_MCR_Indent_UV6";
+                    targetMat.SetFloat("_MCR_IndentUV6Ready", 1f);
+                    ctx.AssetSaver.SaveAsset(targetMat);
+                    MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, src, targetMat);
+                    uv6ClonedMaterials[src] = targetMat;
+                    uv6ClonedMaterials[targetMat] = targetMat;
+                }
+                if (targetMat != src)
+                {
                     mats[slot] = targetMat;
                     replacedAny = true;
                 }
-                else
-                {
-                    targetMat = src;
-                }
-
-                targetMat.SetFloat("_MCR_IndentUV6Ready", 1f);
             }
 
             if (replacedAny) r.sharedMaterials = mats;

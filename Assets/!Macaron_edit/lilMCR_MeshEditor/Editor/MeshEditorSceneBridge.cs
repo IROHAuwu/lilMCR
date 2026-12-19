@@ -22,6 +22,7 @@ namespace liltoon_MCR.MeshEditor
         private List<Vector3> bakedVertsScratch;
         private Renderer lastBakeTarget;
         private Mesh lastBakeMesh;
+        private int lastPreviewGeomRev = -1;
         private Matrix4x4 lastRendererMatrix;
         private Matrix4x4[] lastBoneSig;
         private float[] lastBlendSig;
@@ -40,6 +41,7 @@ namespace liltoon_MCR.MeshEditor
             slotIndices = submeshTris;
             lastBakeTarget = null;
             lastBakeMesh = null;
+            lastPreviewGeomRev = -1;
             lastRendererMatrix = Matrix4x4.zero;
             lastBoneSig = null;
             lastBlendSig = null;
@@ -55,6 +57,7 @@ namespace liltoon_MCR.MeshEditor
             slotIndices = null;
             lastBakeTarget = null;
             lastBakeMesh = null;
+            lastPreviewGeomRev = -1;
             lastBoneSig = null;
             lastBlendSig = null;
         }
@@ -67,7 +70,7 @@ namespace liltoon_MCR.MeshEditor
                 return;
             }
 
-            liltoon_MCR.MacaronCore.TryResolvePreviewGeometry(
+            liltoon_MCR.MacaronCore.TryResolvePreviewVertexGeometry(
                 cachedRenderer,
                 cachedMesh,
                 out Renderer target,
@@ -78,7 +81,8 @@ namespace liltoon_MCR.MeshEditor
                 target = cachedRenderer;
                 targetMesh = cachedMesh;
             }
-            if (target != lastBakeTarget || targetMesh != lastBakeMesh) force = true;
+            int geomRev = liltoon_MCR.MacaronCore.PreviewGeometryRevision;
+            if (target != lastBakeTarget || targetMesh != lastBakeMesh || geomRev != lastPreviewGeomRev) force = true;
 
             if (target is SkinnedMeshRenderer smr)
             {
@@ -111,6 +115,7 @@ namespace liltoon_MCR.MeshEditor
 
                 lastBakeTarget = target;
                 lastBakeMesh = targetMesh;
+                lastPreviewGeomRev = geomRev;
                 lastRendererMatrix = rMat;
                 if (bones != null)
                 {
@@ -143,6 +148,7 @@ namespace liltoon_MCR.MeshEditor
 
                 lastBakeTarget = target;
                 lastBakeMesh = targetMesh;
+                lastPreviewGeomRev = geomRev;
                 lastRendererMatrix = l2w;
                 if (bakedVertsScratch == null) bakedVertsScratch = new List<Vector3>(targetMesh.vertexCount);
                 else bakedVertsScratch.Clear();

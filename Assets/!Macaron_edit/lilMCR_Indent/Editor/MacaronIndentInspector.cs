@@ -216,13 +216,6 @@ namespace liltoon_MCR.Indent
 #endif
             DrawSafeguardWarnings(avatar, indent);
 
-            if (!indent.installMenu)
-            {
-                Undo.RecordObject(indent, "Link lilMCR Master Switch");
-                indent.installMenu = true;
-                EditorUtility.SetDirty(indent);
-            }
-
             // 1. Contact reception toggles (+ Remove button when embedded)
             using (new EditorGUILayout.HorizontalScope())
             {

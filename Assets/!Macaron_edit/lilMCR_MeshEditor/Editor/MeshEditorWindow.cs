@@ -195,10 +195,10 @@ namespace liltoon_MCR.MeshEditor
                             : new GUIContent(MT.T("目前為原版網格（或尚無編輯紀錄）"), originalMeshPath ?? "");
                         EditorGUILayout.LabelField(origInfo, EditorStyles.miniLabel);
 
-                        using (new EditorGUI.DisabledScope(originalMesh == null))
+                        using (new EditorGUI.DisabledScope(EditorApplication.isPlaying || originalMesh == null))
                         {
                             Color prevBg = GUI.backgroundColor;
-                            if (originalMesh != null) GUI.backgroundColor = new Color(0.65f, 0.92f, 0.72f, 1f);
+                            if (!EditorApplication.isPlaying && originalMesh != null) GUI.backgroundColor = new Color(0.65f, 0.92f, 0.72f, 1f);
                             if (GUILayout.Button(
                                     new GUIContent(MT.T("換回原版網格"), MT.T("將目前物件的 Mesh 一鍵切回編輯前的原版網格資產（支援 Ctrl+Z 復原，不刪除已產生的資產）。")),
                                     GUILayout.Width(138f), GUILayout.Height(20f)))
@@ -304,7 +304,11 @@ namespace liltoon_MCR.MeshEditor
                 }
 
                 GUILayout.Space(3f);
-                using (new EditorGUI.DisabledScope(selected == null || selectedCount == 0))
+                if (EditorApplication.isPlaying)
+                {
+                    EditorGUILayout.HelpBox(MT.T("請先退出播放模式再編輯 Mesh。"), MessageType.Info);
+                }
+                using (new EditorGUI.DisabledScope(EditorApplication.isPlaying || selected == null || selectedCount == 0))
                 {
                     using (new EditorGUILayout.HorizontalScope())
                     {

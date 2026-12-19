@@ -57,18 +57,37 @@ namespace lilMCR.BodyStudio
 
         private static string BuildInspectorStateKey(MacaronBodyStudio studio)
         {
-            int excludedCount = studio.cloth != null && studio.cloth.excludedRenderers != null
-                ? studio.cloth.excludedRenderers.Count
-                : 0;
-            bool clothOn = studio.cloth != null && studio.cloth.enabled;
-            bool toggleOn = studio.toggle != null && studio.toggle.enabled;
-            int toggleMode = studio.toggle != null ? (int)studio.toggle.mode : 0;
-            return (clothOn ? "1|" : "0|")
-                + excludedCount + "|"
-                + (toggleOn ? "1|" : "0|")
-                + toggleMode + "|"
-                + (studio.fine.HasNonUniformHeadScale ? "1|" : "0|")
-                + (studio.IsDefault() ? "1" : "0");
+            unchecked
+            {
+                int excludedHash = 17;
+                if (studio.cloth != null && studio.cloth.excludedRenderers != null)
+                {
+                    for (int i = 0; i < studio.cloth.excludedRenderers.Count; i++)
+                    {
+                        Renderer r = studio.cloth.excludedRenderers[i];
+                        excludedHash = excludedHash * 31 + (r != null ? r.GetInstanceID() : 0);
+                    }
+                }
+                int bodyRefHash = 17;
+                if (studio.cloth != null && studio.cloth.bodyReferenceRenderers != null)
+                {
+                    for (int i = 0; i < studio.cloth.bodyReferenceRenderers.Count; i++)
+                    {
+                        Renderer r = studio.cloth.bodyReferenceRenderers[i];
+                        bodyRefHash = bodyRefHash * 31 + (r != null ? r.GetInstanceID() : 0);
+                    }
+                }
+                bool clothOn = studio.cloth != null && studio.cloth.enabled;
+                bool toggleOn = studio.toggle != null && studio.toggle.enabled;
+                int toggleMode = studio.toggle != null ? (int)studio.toggle.mode : 0;
+                return (clothOn ? "1|" : "0|")
+                    + excludedHash + "|"
+                    + bodyRefHash + "|"
+                    + (toggleOn ? "1|" : "0|")
+                    + toggleMode + "|"
+                    + (studio.fine.HasNonUniformHeadScale ? "1|" : "0|")
+                    + (studio.IsDefault() ? "1" : "0");
+            }
         }
 
         private void RefreshInspectorCache(MacaronBodyStudio studio, GameObject avatarRoot, string stateKey)
@@ -151,22 +170,23 @@ namespace lilMCR.BodyStudio
                 if (!string.IsNullOrWhiteSpace(studio.activePresetName))
                 {
                     EditorGUILayout.LabelField(
-                        "• " + BodyStudioLocalization.F("目前預設：{0}", studio.activePresetName),
+                        "• " + BodyStudioLocalization.F("目前預設：{0}", BodyStudioLocalization.T(studio.activePresetName)),
                         EditorStyles.label);
                 }
 
-                string previewText = BodyStudioPreviewState.LivePreviewEnabled && BodyStudioPreviewState.ActiveComponentId == studio.GetInstanceID()
+                string previewText = BodyStudioPreviewState.LivePreviewEnabled
                     ? BodyStudioLocalization.T("即時預覽已開啟")
                     : BodyStudioLocalization.T("即時預覽已關閉");
                 EditorGUILayout.LabelField("• " + previewText, EditorStyles.label);
 
-                string clothSummary = studio.cloth.enabled
+                bool clothEnabled = studio.cloth != null && studio.cloth.enabled;
+                string clothSummary = clothEnabled
                     ? BodyStudioLocalization.F("防穿模：已啟用（{0} 件衣物）", cachedClothCount)
                     : BodyStudioLocalization.T("防穿模：已關閉");
                 EditorGUILayout.LabelField("• " + clothSummary, EditorStyles.label);
 
                 string toggleSummary;
-                if (!studio.toggle.enabled)
+                if (studio.toggle == null || !studio.toggle.enabled)
                     toggleSummary = BodyStudioLocalization.T("遊戲內切換：已關閉（0 bits）");
                 else if (studio.toggle.mode == BodyToggleMode.Binary)
                     toggleSummary = BodyStudioLocalization.T("遊戲內切換：二元模式");

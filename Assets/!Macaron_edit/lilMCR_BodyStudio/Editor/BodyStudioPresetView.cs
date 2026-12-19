@@ -139,9 +139,16 @@ namespace lilMCR.BodyStudio
                             ? "Custom_" + DateTime.Now.ToString("MMdd_HHmm")
                             : saveNameInput.Trim();
                         BodyStudioPresetData saved = BodyStudioUserPresetStore.SaveNew(chosenName, saveDescInput, draft);
-                        draft.activePresetName = saved.name;
-                        saveDescInput = "";
-                        setBanner?.Invoke(BodyStudioLocalization.F("已儲存自訂預設：{0}", saved.name), MessageType.Info);
+                        if (saved != null)
+                        {
+                            draft.activePresetName = saved.name;
+                            saveDescInput = "";
+                            setBanner?.Invoke(BodyStudioLocalization.F("已儲存自訂預設：{0}", saved.name), MessageType.Info);
+                        }
+                        else
+                        {
+                            setBanner?.Invoke(BodyStudioLocalization.T("儲存失敗，請確認檔案權限或路徑是否唯讀。"), MessageType.Error);
+                        }
                     }
                     GUI.backgroundColor = prevBg;
                 }
@@ -161,8 +168,15 @@ namespace lilMCR.BodyStudio
                         if (BodyStudioPreset.TryFromJson(EditorGUIUtility.systemCopyBuffer, out BodyStudioPresetData data, out string err))
                         {
                             BodyStudioPresetData imported = BodyStudioUserPresetStore.ImportPreset(data);
-                            applyPreset?.Invoke(imported);
-                            setBanner?.Invoke(BodyStudioLocalization.F("已匯入並套用預設：{0}", imported.name), MessageType.Info);
+                            if (imported != null)
+                            {
+                                applyPreset?.Invoke(imported);
+                                setBanner?.Invoke(BodyStudioLocalization.F("已匯入並套用預設：{0}", imported.name), MessageType.Info);
+                            }
+                            else
+                            {
+                                setBanner?.Invoke(BodyStudioLocalization.T("儲存失敗，請確認檔案權限或路徑是否唯讀。"), MessageType.Error);
+                            }
                         }
                         else
                         {
@@ -185,8 +199,15 @@ namespace lilMCR.BodyStudio
                                 if (BodyStudioPreset.TryFromJson(json, out BodyStudioPresetData data, out string err))
                                 {
                                     BodyStudioPresetData imported = BodyStudioUserPresetStore.ImportPreset(data);
-                                    applyPreset?.Invoke(imported);
-                                    setBanner?.Invoke(BodyStudioLocalization.F("已載入預設檔案：{0}", Path.GetFileName(path)), MessageType.Info);
+                                    if (imported != null)
+                                    {
+                                        applyPreset?.Invoke(imported);
+                                        setBanner?.Invoke(BodyStudioLocalization.F("已載入預設檔案：{0}", Path.GetFileName(path)), MessageType.Info);
+                                    }
+                                    else
+                                    {
+                                        setBanner?.Invoke(BodyStudioLocalization.T("儲存失敗，請確認檔案權限或路徑是否唯讀。"), MessageType.Error);
+                                    }
                                 }
                                 else
                                 {
@@ -362,8 +383,11 @@ namespace lilMCR.BodyStudio
                                         BodyStudioLocalization.T("確定覆蓋"),
                                         BodyStudioLocalization.T("取消")))
                                     {
-                                        BodyStudioUserPresetStore.Overwrite(presetId, presetName, presetDesc, draftSnapshot);
-                                        setBanner?.Invoke(BodyStudioLocalization.F("已更新自訂預設：{0}", presetName), MessageType.Info);
+                                        bool ok = BodyStudioUserPresetStore.Overwrite(presetId, presetName, presetDesc, draftSnapshot);
+                                        if (ok)
+                                            setBanner?.Invoke(BodyStudioLocalization.F("已更新自訂預設：{0}", presetName), MessageType.Info);
+                                        else
+                                            setBanner?.Invoke(BodyStudioLocalization.T("儲存失敗，請確認檔案權限或路徑是否唯讀。"), MessageType.Error);
                                     }
                                 };
                             }
