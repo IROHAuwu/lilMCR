@@ -189,7 +189,7 @@ float ign(vec2 fc) {
 
 void main() {
   // Narrow, hushed blue-purple horizon band locked right behind the distant terrain silhouette
-  float horY = clamp(uHorY, 0.48, 0.82);
+  float horY = clamp(uHorY, 0.48, 0.88);
   float band = exp(-pow((vUv.y - horY) * 14.5, 2.0));
   float upperMist = smoothstep(min(1.0, horY + 0.22), horY - 0.04, vUv.y) * 0.12;
   float horizShift = 0.70 + 0.30 * exp(-pow((vUv.x - (0.5 + uLightNdcX * 0.24)) * 2.2, 2.0));
@@ -316,13 +316,13 @@ void main() {
 
   // 3. Soft atmospheric valley haze merging seamlessly into distant blue-purple horizon
   float camDist = length(uCamPos - vWorldPos);
-  float fogAmt = 1.0 - exp(-camDist * camDist * 0.0014);
+  float fogAmt = 1.0 - exp(-camDist * camDist * 0.00105);
   vec3 fogColor = vec3(0.0034, 0.0032, 0.0092);
   // Subtle lower-left darkness cushion (foreground near camera is vGridUv.y -> 1.0)
   float titleZone = smoothstep(0.54, 0.0, vGridUv.x) * smoothstep(0.58, 0.94, vGridUv.y);
   col *= mix(1.0, 0.40, titleZone * 0.54);
 
-  col = mix(col, fogColor, clamp(fogAmt * 0.90, 0.0, 0.94));
+  col = mix(col, fogColor, clamp(fogAmt * 0.88, 0.0, 0.92));
 
   // Soft side & horizon edge fade into deep obsidian
   float edgeFade = smoothstep(0.0, 0.08, vGridUv.x) * smoothstep(1.0, 0.92, vGridUv.x) * smoothstep(0.0, 0.08, vGridUv.y);
@@ -536,14 +536,14 @@ function unprojectPoint(invVp, ndcX, ndcY, ndcZ) {
 }
 
 function projectHorizonY(vpMat, camPos) {
-  // Project directly behind the distant terrain silhouette edge (z = -24.5) so zero gap appears
+  // Project directly behind the distant terrain silhouette edge (z = -29.0) so zero gap appears
   const hx = camPos[0];
-  const hy = 0.35;
-  const hz = -24.5;
+  const hy = 0.25;
+  const hz = -29.0;
   const cy = vpMat[1] * hx + vpMat[5] * hy + vpMat[9] * hz + vpMat[13];
   const cw = vpMat[3] * hx + vpMat[7] * hy + vpMat[11] * hz + vpMat[15];
-  if (Math.abs(cw) < 1e-6) return 0.62;
-  return clampJS((cy / cw) * 0.5 + 0.5, 0.48, 0.82);
+  if (Math.abs(cw) < 1e-6) return 0.74;
+  return clampJS((cy / cw) * 0.5 + 0.5, 0.48, 0.88);
 }
 
 // Compute exact world light position lying on the cursor's camera ray just above the terrain slope
@@ -560,7 +560,7 @@ function raycastCursorLight(invVp, ndcX, ndcY, elapsed) {
   let prevT = 2.0;
   let prevDiff = nearP[1] + dy * prevT - valleyHeightJS(nearP[0] + dx * prevT, nearP[2] + dz * prevT, elapsed);
   let hitT = -1;
-  for (let t = 3.2; t <= 34.0; t += 1.25) {
+  for (let t = 3.2; t <= 44.0; t += 1.35) {
     const px = nearP[0] + dx * t;
     const py = nearP[1] + dy * t;
     const pz = nearP[2] + dz * t;
@@ -582,7 +582,7 @@ function raycastCursorLight(invVp, ndcX, ndcY, elapsed) {
   }
 
   // Hover slightly back along the ray (still on the exact same pixel!) so lighting bathes surrounding ridges
-  const tLight = hitT > 0 ? clampJS(hitT - 1.15, 4.5, 22.0) : 18.5;
+  const tLight = hitT > 0 ? clampJS(hitT - 1.25, 4.5, 29.0) : 22.0;
   return [nearP[0] + dx * tLight, nearP[1] + dy * tLight, nearP[2] + dz * tLight];
 }
 
@@ -640,8 +640,8 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   }
 
   const isNarrow = window.innerWidth < 760;
-  const meshData = buildGrid(isNarrow ? 92 : 164, isNarrow ? 72 : 120);
-  const dustData = buildGrid(isNarrow ? 50 : 98, isNarrow ? 38 : 72);
+  const meshData = buildGrid(isNarrow ? 98 : 176, isNarrow ? 76 : 128);
+  const dustData = buildGrid(isNarrow ? 54 : 108, isNarrow ? 42 : 80);
 
   // Terrain VAO
   const terVao = gl.createVertexArray();
@@ -762,7 +762,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   let rafId = 0;
   const startAt = performance.now();
   let lastFrame = startAt;
-  const fovRad = (45 * Math.PI) / 180;
+  const fovRad = (46 * Math.PI) / 180;
   let scrollSmooth = 0;
 
   const drawFrame = (now) => {
@@ -787,20 +787,20 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     const rawScroll = clampJS(getScrollProgress(), 0.0, 1.0);
     scrollSmooth += (rawScroll - scrollSmooth) * (1.0 - Math.exp(-dt * 10.0));
 
-    // Slightly more elevated oblique vista (~12.2° pitch at rest, deepening gently on scroll)
+    // Elevated oblique overview (~22.6° pitch at rest, deepening gently on scroll)
     const camPos = [
-      camNdcX * 0.80,
-      4.65 + camNdcY * 0.22 + scrollSmooth * 1.15,
-      11.7 + scrollSmooth * 1.4
+      camNdcX * 0.85,
+      6.95 + camNdcY * 0.24 + scrollSmooth * 1.25,
+      12.2 + scrollSmooth * 1.5
     ];
     const camTarget = [
-      camNdcX * 0.44 + 0.35,
-      0.65 + camNdcY * 0.15 - scrollSmooth * 1.35,
-      -6.8
+      camNdcX * 0.46 + 0.30,
+      -0.55 + camNdcY * 0.16 - scrollSmooth * 1.45,
+      -5.8
     ];
     const aspect = width / Math.max(1, height);
     const vpMat = mulMat4(
-      perspectiveMat4(fovRad, aspect, 0.25, 70.0),
+      perspectiveMat4(fovRad, aspect, 0.25, 82.0),
       lookAtMat4(camPos, camTarget, [0, 1, 0])
     );
 
@@ -829,7 +829,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.bindVertexArray(terVao);
     gl.uniformMatrix4fv(terU.vp, false, vpMat);
     gl.uniform1f(terU.t, reducedMotion ? 0.0 : elapsed);
-    gl.uniform2f(terU.scale, 26.0, 22.0);
+    gl.uniform2f(terU.scale, 32.0, 26.0);
     gl.uniform3f(terU.cam, camPos[0], camPos[1], camPos[2]);
     gl.uniform3f(terU.light, lightPos[0], lightPos[1], lightPos[2]);
     gl.drawElements(gl.TRIANGLES, meshData.indices.length, gl.UNSIGNED_INT, 0);
@@ -843,7 +843,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.uniformMatrix4fv(dustU.vp, false, vpMat);
     gl.uniform1f(dustU.t, reducedMotion ? 0.0 : elapsed);
     gl.uniform1f(dustU.dpr, dpr);
-    gl.uniform2f(dustU.scale, 26.0, 22.0);
+    gl.uniform2f(dustU.scale, 32.0, 26.0);
     gl.uniform3f(dustU.light, lightPos[0], lightPos[1], lightPos[2]);
     gl.drawArrays(gl.POINTS, 0, dustData.verts.length / 2);
 
