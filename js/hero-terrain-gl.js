@@ -208,6 +208,73 @@ void main() {
 }
 `;
 
+// Pass 1.5: Monumental Horizon "lilMCR" Wordmark (occluded behind distant mountain peaks)
+const WORD_VERT = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 aPos;
+uniform vec2 uCenter;
+uniform vec2 uHalfSize;
+out vec2 vUv;
+out float vScreenX;
+void main() {
+  vec2 ndc = uCenter + aPos * uHalfSize;
+  vUv = vec2(aPos.x * 0.5 + 0.5, aPos.y * 0.5 + 0.5);
+  vScreenX = ndc.x * 0.5 + 0.5;
+  gl_Position = vec4(ndc, 0.999, 1.0);
+}
+`;
+
+const WORD_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec2 vUv;
+in float vScreenX;
+uniform sampler2D uWordTex;
+uniform float uLightScreenX;
+uniform float uScrollFade;
+out vec4 fragColor;
+
+void main() {
+  float mask = texture(uWordTex, vec2(vUv.x, 1.0 - vUv.y)).a;
+  if (mask <= 0.004) discard;
+
+  // Atmospheric bottom fade melting the base into the twilight mist behind the peaks
+  float vFade = smoothstep(0.02, 0.46, vUv.y) * smoothstep(1.02, 0.88, vUv.y);
+  // Subtle horizontal moonlight catch driven by the hovering cursor light
+  float moonSweep = exp(-pow((vScreenX - uLightScreenX) * 2.4, 2.0));
+  vec3 baseCol = vec3(0.46, 0.45, 0.68);
+  vec3 litCol  = vec3(0.84, 0.82, 0.99);
+  vec3 col = mix(baseCol, litCol, 0.24 + moonSweep * 0.72);
+  float alpha = mask * vFade * (0.24 + moonSweep * 0.34) * uScrollFade;
+  fragColor = vec4(col, alpha);
+}
+`;
+
+function renderWordmarkCanvas(canvasEl) {
+  const ctx = canvasEl.getContext('2d');
+  if (!ctx) return;
+  const w = canvasEl.width;
+  const h = canvasEl.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const label = 'lilMCR';
+  const fontSize = Math.round(h * 0.76);
+  ctx.font = `700 ${fontSize}px 'Jost', 'Futura', 'Segoe UI', system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+
+  // Wide monumental letter tracking centered inside the 2560x512 canvas
+  const tracking = fontSize * 0.24;
+  const chars = Array.from(label);
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const totalW = widths.reduce((acc, cw) => acc + cw, 0) + tracking * (chars.length - 1);
+  let cursorX = (w - totalW) * 0.5;
+  const centerY = h * 0.54;
+  for (let i = 0; i < chars.length; i++) {
+    ctx.fillText(chars[i], cursorX, centerY);
+    cursorX += widths[i] + tracking;
+  }
+}
+
 // Pass 2: Dramatic Dark Mountain Valley Mesh
 const TERRAIN_VERT = /* glsl */ `#version 300 es
 precision highp float;
@@ -628,9 +695,10 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
 
   const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
-  let skyProg, terProg, dustProg, orbProg;
+  let skyProg, wordProg, terProg, dustProg, orbProg;
   try {
     skyProg = linkProgram(gl, SKY_VERT, SKY_FRAG);
+    wordProg = linkProgram(gl, WORD_VERT, WORD_FRAG);
     terProg = linkProgram(gl, TERRAIN_VERT, TERRAIN_FRAG);
     dustProg = linkProgram(gl, DUST_VERT, DUST_FRAG);
     orbProg = linkProgram(gl, ORB_VERT, ORB_FRAG);
@@ -638,6 +706,36 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     console.warn('Hero 3D valley disabled:', err);
     return () => {};
   }
+
+  // Offscreen high-res wordmark texture (auto-upgrades once Jost font finishes loading)
+  const wordCanvas = document.createElement('canvas');
+  wordCanvas.width = 2560;
+  wordCanvas.height = 512;
+  renderWordmarkCanvas(wordCanvas);
+
+  const wordTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, wordTex);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, wordCanvas);
+  gl.generateMipmap(gl.TEXTURE_2D);
+
+  const wordQuadVerts = new Float32Array([
+    -1, -1,  1, -1, -1,  1,
+    -1,  1,  1, -1,  1,  1
+  ]);
+  const wordVao = gl.createVertexArray();
+  gl.bindVertexArray(wordVao);
+  const wordVbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, wordVbo);
+  gl.bufferData(gl.ARRAY_BUFFER, wordQuadVerts, gl.STATIC_DRAW);
+  const wordAPos = gl.getAttribLocation(wordProg, 'aPos');
+  gl.enableVertexAttribArray(wordAPos);
+  gl.vertexAttribPointer(wordAPos, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
 
   const isNarrow = window.innerWidth < 760;
   const meshData = buildGrid(isNarrow ? 98 : 176, isNarrow ? 76 : 128);
@@ -673,6 +771,13 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   // Uniform locations
   const skyULightX = gl.getUniformLocation(skyProg, 'uLightNdcX');
   const skyUHorY = gl.getUniformLocation(skyProg, 'uHorY');
+  const wordU = {
+    center: gl.getUniformLocation(wordProg, 'uCenter'),
+    half: gl.getUniformLocation(wordProg, 'uHalfSize'),
+    tex: gl.getUniformLocation(wordProg, 'uWordTex'),
+    lightX: gl.getUniformLocation(wordProg, 'uLightScreenX'),
+    scrollFade: gl.getUniformLocation(wordProg, 'uScrollFade')
+  };
   const terU = {
     vp: gl.getUniformLocation(terProg, 'uViewProj'),
     t: gl.getUniformLocation(terProg, 'uTime'),
@@ -760,6 +865,18 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   let disposed = false;
   let markedReady = false;
   let rafId = 0;
+
+  // Refresh wordmark texture once Google Font 'Jost' finishes loading
+  if (document.fonts && typeof document.fonts.load === 'function') {
+    document.fonts.load("700 320px 'Jost'").then(() => {
+      if (disposed) return;
+      renderWordmarkCanvas(wordCanvas);
+      gl.bindTexture(gl.TEXTURE_2D, wordTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, wordCanvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      if (reducedMotion) drawFrame(performance.now());
+    }).catch(() => {});
+  }
   const startAt = performance.now();
   let lastFrame = startAt;
   const fovRad = (46 * Math.PI) / 180;
@@ -822,7 +939,38 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.bindVertexArray(emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // 2. Mountain Valley Mesh
+    // 1.5 Monumental "lilMCR" rising behind the distant jagged mountain silhouettes
+    const texAspect = wordCanvas.width / wordCanvas.height;
+    const hPxTarget = height * (isNarrow ? 0.145 : 0.215);
+    let wPx = hPxTarget * texAspect;
+    let hPx = hPxTarget;
+    const maxWPx = width * (isNarrow ? 0.90 : 0.72);
+    if (wPx > maxWPx) {
+      wPx = maxWPx;
+      hPx = wPx / texAspect;
+    }
+    const halfW = wPx / Math.max(1, width);
+    const halfH = hPx / Math.max(1, height);
+    const horNdcY = horY * 2.0 - 1.0;
+    // Tuck bottom ~34% behind the far ridge line, drifting subtly lower on scroll
+    const wordCenterY = horNdcY + halfH * 0.34 - scrollSmooth * 0.14;
+    const wordCenterX = -camNdcX * 0.022;
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(wordProg);
+    gl.bindVertexArray(wordVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, wordTex);
+    gl.uniform1i(wordU.tex, 0);
+    gl.uniform2f(wordU.center, wordCenterX, wordCenterY);
+    gl.uniform2f(wordU.half, halfW, halfH);
+    gl.uniform1f(wordU.lightX, orbNdcX * 0.5 + 0.5);
+    gl.uniform1f(wordU.scrollFade, clampJS(1.0 - scrollSmooth * 1.15, 0.0, 1.0));
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.disable(gl.BLEND);
+
+    // 2. Mountain Valley Mesh (occludes lower base of monumental wordmark cleanly)
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.useProgram(terProg);
@@ -891,10 +1039,14 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.deleteBuffer(terVbo);
     gl.deleteBuffer(terEbo);
     gl.deleteBuffer(dustVbo);
+    gl.deleteBuffer(wordVbo);
+    gl.deleteTexture(wordTex);
     gl.deleteVertexArray(terVao);
     gl.deleteVertexArray(dustVao);
+    gl.deleteVertexArray(wordVao);
     gl.deleteVertexArray(emptyVao);
     gl.deleteProgram(skyProg);
+    gl.deleteProgram(wordProg);
     gl.deleteProgram(terProg);
     gl.deleteProgram(dustProg);
     gl.deleteProgram(orbProg);
