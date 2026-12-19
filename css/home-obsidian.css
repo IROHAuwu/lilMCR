@@ -63,6 +63,123 @@ body {
 }
 
 /* ==========================================================================
+   Frosted-Glass Cinematic Opening Intro (Plays Once on Homepage Load)
+   1. Centered lilMCR materializes over obsidian frosted glass
+   2. Glass dissolves as mountains emerge & lilMCR glides behind the ridge
+   3. Topbar, left rail, and bottom-left buttons un-blur smoothly into view
+   ========================================================================== */
+.vp-intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.vp-intro-glass {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 68% 58% at 50% 48%, rgba(28, 28, 52, 0.42) 0%, rgba(7, 8, 13, 0.90) 74%, #07080d 100%);
+  backdrop-filter: blur(28px) saturate(135%);
+  -webkit-backdrop-filter: blur(28px) saturate(135%);
+  animation: vpIntroGlassDissolve 2.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes vpIntroGlassDissolve {
+  0%, 28% {
+    opacity: 1;
+    backdrop-filter: blur(28px) saturate(135%);
+    -webkit-backdrop-filter: blur(28px) saturate(135%);
+  }
+  100% {
+    opacity: 0;
+    backdrop-filter: blur(0px) saturate(100%);
+    -webkit-backdrop-filter: blur(0px) saturate(100%);
+  }
+}
+
+.vp-intro-title {
+  position: relative;
+  z-index: 2;
+  font-family: 'Jost', var(--font-sans);
+  font-size: clamp(3.4rem, 11vw, 9.2rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.24em;
+  padding-left: 0.24em;
+  color: rgba(234, 232, 252, 0.96);
+  text-shadow: 0 0 46px rgba(156, 148, 228, 0.38);
+  animation: vpIntroWordGlide 1.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity, filter;
+}
+
+@keyframes vpIntroWordGlide {
+  0% {
+    opacity: 0;
+    filter: blur(22px);
+    transform: translate3d(0, 12px, 0) scale(0.92);
+  }
+  26% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  44% {
+    opacity: 0.94;
+    filter: blur(0px);
+    transform: translate3d(0, -1vh, 0) scale(1.01);
+  }
+  78% {
+    opacity: 0.38;
+    filter: blur(7px);
+    transform: translate3d(0, -30vh, 0) scale(1.16);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(14px);
+    transform: translate3d(0, -34vh, 0) scale(1.22);
+  }
+}
+
+.topbar,
+.vp-rail,
+.vp-hero-actions {
+  transition:
+    opacity 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.76s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.22s var(--ease),
+    border-color 0.22s var(--ease);
+}
+
+.vp-rail {
+  transition-delay: 90ms;
+}
+
+.vp-hero-actions {
+  transition-delay: 160ms;
+}
+
+body.is-intro-stage .topbar,
+body.is-intro-stage .vp-hero-actions {
+  opacity: 0;
+  filter: blur(10px);
+  transform: translate3d(0, 12px, 0);
+  pointer-events: none;
+  transition: none;
+}
+
+body.is-intro-stage .vp-rail {
+  opacity: 0;
+  filter: blur(10px);
+  transform: translate3d(0, calc(-50% + 14px), 0);
+  pointer-events: none;
+  transition: none;
+}
+
+/* ==========================================================================
    Ultra-Minimal Borderless Top Bar (vladprozapas edge-to-edge aesthetic)
    ========================================================================== */
 .topbar {

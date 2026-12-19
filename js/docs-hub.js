@@ -78,6 +78,46 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   let revealObserver = null;
   let subpageRevealObserver = null;
   let scrollCleanup = null;
+  let hasPlayedIntro = false;
+  let lastRenderedLang = null;
+  let introTimers = [];
+
+  function clearIntroTimers() {
+    while (introTimers.length) clearTimeout(introTimers.pop());
+  }
+
+  function finishIntroOverlayImmediate() {
+    clearIntroTimers();
+    document.body.classList.remove('is-intro-stage');
+    const ov = document.getElementById('vpIntroOverlay');
+    if (ov) ov.remove();
+  }
+
+  function startFrostedIntro() {
+    const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const hash = window.location.hash || '';
+    const onDirectSub = hash === '#lab' || hash.startsWith('#lab/') || hash === '#changelog' || hash === '#licenses' || hash.startsWith('#tool/');
+    if (hasPlayedIntro || reducedMotion || onDirectSub || state.route !== 'home') return false;
+    hasPlayedIntro = true;
+
+    finishIntroOverlayImmediate();
+    const ov = document.createElement('div');
+    ov.id = 'vpIntroOverlay';
+    ov.className = 'vp-intro-overlay';
+    ov.setAttribute('aria-hidden', 'true');
+    ov.innerHTML = `<div class="vp-intro-glass"></div><div class="vp-intro-title">lilMCR</div>`;
+    document.body.appendChild(ov);
+    document.body.classList.add('is-intro-stage');
+
+    introTimers.push(setTimeout(() => {
+      document.body.classList.remove('is-intro-stage');
+    }, 1360));
+    introTimers.push(setTimeout(() => {
+      const node = document.getElementById('vpIntroOverlay');
+      if (node) node.remove();
+    }, 2350));
+    return true;
+  }
 
   function clearSubpageMotion() {
     if (subpageRevealObserver) {
@@ -290,6 +330,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       .filter(Boolean);
     const list = getFilteredTools();
 
+    const shouldPlayIntro = startFrostedIntro();
+
     directoryMount.innerHTML = `
       <main class="obs-home">
         <nav class="vp-rail" id="vpRail" aria-label="Section navigation">
@@ -447,7 +489,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
       if (heroCanvas && heroSec) {
         disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
-          getScrollProgress: () => heroScrollProgress
+          getScrollProgress: () => heroScrollProgress,
+          playIntro: shouldPlayIntro
         });
       }
 
@@ -1621,11 +1664,108 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     return 'home';
   }
 
+  function patchHomeLanguageInPlace() {
+    const ui = tUI();
+    const lab = tLab();
+    const railMap = {
+      heroTop: lab.navIntro,
+      coreShaders: lab.navShaders,
+      toolsList: lab.navTools
+    };
+    directoryMount.querySelectorAll('#vpRail .vp-rail-item[data-scroll-target]').forEach((btn) => {
+      const k = btn.getAttribute('data-scroll-target');
+      if (railMap[k]) btn.textContent = railMap[k];
+    });
+
+    const primarySpan = directoryMount.querySelector('.vp-btn-primary span');
+    if (primarySpan) primarySpan.textContent = lab.enterLabBtn;
+    const browseSpan = directoryMount.querySelector('.vp-action-link span');
+    if (browseSpan) browseSpan.textContent = lab.browseToolsBtn;
+
+    const showTitle = directoryMount.querySelector('#coreShaders .obs-section-title');
+    if (showTitle) showTitle.textContent = lab.showcaseHeading;
+    directoryMount.querySelectorAll('#coreShaders .obs-showcase-card').forEach((card) => {
+      const id = card.getAttribute('data-doc-nav');
+      const tool = TOOLS.find(t => t.id === id);
+      if (!tool) return;
+      const loc = tTool(tool);
+      const h3 = card.querySelector('h3');
+      const p = card.querySelector('p');
+      if (h3) h3.textContent = loc.name;
+      if (p) p.textContent = loc.hook;
+    });
+
+    const envPairs = [
+      [ui.req1Label, ui.req1Val],
+      [ui.req2Label, ui.req2Val],
+      [ui.req3Label, ui.req3Val]
+    ];
+    directoryMount.querySelectorAll('.obs-env-cell').forEach((cell, i) => {
+      if (!envPairs[i]) return;
+      const k = cell.querySelector('.obs-env-k');
+      const v = cell.querySelector('.obs-env-v');
+      if (k) k.textContent = envPairs[i][0];
+      if (v) v.textContent = envPairs[i][1];
+    });
+
+    const idxTitle = directoryMount.querySelector('#toolsList .obs-section-title');
+    if (idxTitle) idxTitle.textContent = lab.indexHeading;
+    directoryMount.querySelectorAll('#homeCatTabs .cat-btn').forEach((btn) => {
+      const ck = btn.getAttribute('data-cat');
+      const span = btn.querySelector('span');
+      if (span && ui.cats[ck]) span.textContent = ui.cats[ck];
+    });
+    const wrap = document.getElementById('homeCatTabs');
+    const glider = document.getElementById('homeCatGlider');
+    const active = wrap && wrap.querySelector('.cat-btn.active');
+    if (active && glider) {
+      glider.style.transition = 'none';
+      glider.style.width = active.offsetWidth + 'px';
+      glider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+      void glider.offsetWidth;
+      glider.style.transition = '';
+    }
+
+    const searchEl = document.getElementById('homeSearch');
+    if (searchEl) {
+      searchEl.placeholder = ui.searchPh;
+      searchEl.setAttribute('aria-label', ui.searchPh);
+    }
+
+    const grid = document.getElementById('cardsGrid');
+    if (grid) {
+      grid.innerHTML = renderDirectoryCardsHtml(getFilteredTools());
+      bindOpticalSurfaceEffects(grid);
+    }
+
+    const footTag = directoryMount.querySelector('.obs-footer-brand span');
+    if (footTag) footTag.textContent = lab.footerTag;
+    const footLic = directoryMount.querySelector('.obs-footer-links button[data-doc-nav="licenses"]');
+    if (footLic) footLic.textContent = ui.licensesBtn;
+    const footCl = directoryMount.querySelector('.obs-footer-links button[data-doc-nav="changelog"]');
+    if (footCl) footCl.textContent = ui.changelogBtn;
+  }
+
   function refreshLanguage() {
-    renderHomeDirectory();
+    const cur = lang();
+    if (lastRenderedLang === cur) return;
+    lastRenderedLang = cur;
+
+    if (state.route === 'home') {
+      if (document.getElementById('heroTerrainCanvas')) {
+        patchHomeLanguageInPlace();
+      } else {
+        renderHomeDirectory();
+      }
+      return;
+    }
+
+    // Update subpage smoothly without destroying WebGL2 hero or flashing reveal animations
     if (state.route === 'changelog') renderChangelog();
     else if (state.route === 'licenses') renderLicenses();
-    else if (state.route !== 'home') mountDetailShell(state.route);
+    else mountDetailShell(state.route);
+    subpageRoot.querySelectorAll('.sub-reveal').forEach(el => el.classList.add('is-revealed'));
+    subpageRoot.querySelectorAll('.sub-enter').forEach(el => { el.classList.remove('sub-enter'); });
   }
 
   document.addEventListener('click', (e) => {
@@ -1647,9 +1787,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (next !== state.route) navigate(next, false);
   });
 
-  renderHomeDirectory();
+  lastRenderedLang = lang();
   const initRoute = parseHash();
-  if (initRoute && initRoute !== 'home') navigate(initRoute, false);
+  if (initRoute && initRoute !== 'home') {
+    navigate(initRoute, false);
+  } else {
+    renderHomeDirectory();
+  }
 
   return { navigate, refreshLanguage, toggleDrawer, getRoute: () => state.route, UI };
 }
