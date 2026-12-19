@@ -208,17 +208,19 @@ void main() {
 }
 `;
 
-// Pass 2.5: True 3D World-Space Monumental "lilMCR" (shares uViewProj & hardware depth buffer)
+// Pass 2.5: True 3D World-Space Monumental "lilMCR" (camera-aligned billboard to remove keystone tilt)
 const WORD_VERT = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 aPos;
 uniform mat4 uViewProj;
 uniform vec3 uWorldCenter;
+uniform vec3 uWorldRight;
+uniform vec3 uWorldUp;
 uniform vec2 uWorldHalfSize;
 out vec2 vUv;
 out vec3 vWorldPos;
 void main() {
-  vec3 wp = uWorldCenter + vec3(aPos.x * uWorldHalfSize.x, aPos.y * uWorldHalfSize.y, 0.0);
+  vec3 wp = uWorldCenter + uWorldRight * (aPos.x * uWorldHalfSize.x) + uWorldUp * (aPos.y * uWorldHalfSize.y);
   vUv = vec2(aPos.x * 0.5 + 0.5, aPos.y * 0.5 + 0.5);
   vWorldPos = wp;
   gl_Position = uViewProj * vec4(wp, 1.0);
@@ -809,6 +811,8 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   const wordU = {
     vp: gl.getUniformLocation(wordProg, 'uViewProj'),
     center: gl.getUniformLocation(wordProg, 'uWorldCenter'),
+    right: gl.getUniformLocation(wordProg, 'uWorldRight'),
+    up: gl.getUniformLocation(wordProg, 'uWorldUp'),
     half: gl.getUniformLocation(wordProg, 'uWorldHalfSize'),
     tex: gl.getUniformLocation(wordProg, 'uWordTex'),
     cam: gl.getUniformLocation(wordProg, 'uCamPos'),
@@ -981,12 +985,27 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.uniform3f(terU.light, lightPos[0], lightPos[1], lightPos[2]);
     gl.drawElements(gl.TRIANGLES, meshData.indices.length, gl.UNSIGNED_INT, 0);
 
-    // 2.5 True 3D World-Space Monumental "lilMCR" (z = -32.0, behind the far ridge edge)
-    // Shares exact uViewProj matrix + hardware depth test -> zero sticker drift or fake parallax!
+    // 2.5 True 3D World-Space Monumental "lilMCR" (z = -34.2, behind the far ridge edge)
+    // Align quad axes to the camera's pitch/roll basis so vertical strokes stay dead-straight (zero keystone tilt)
+    // while sharing exact uViewProj matrix + hardware depth buffer!
     const aspectScale = clampJS(aspect / 1.05, 0.42, 1.0);
-    const wordHalfH = 4.55 * aspectScale;
+    const wordHalfH = 4.72 * aspectScale;
     const wordHalfW = wordHalfH * (wordCanvas.width / wordCanvas.height);
     const wordY = 1.65 + (1.0 - aspectScale) * 0.85;
+
+    let fwdX = camTarget[0] - camPos[0];
+    let fwdY = camTarget[1] - camPos[1];
+    let fwdZ = camTarget[2] - camPos[2];
+    const fwdLen = Math.hypot(fwdX, fwdY, fwdZ) || 1.0;
+    fwdX /= fwdLen; fwdY /= fwdLen; fwdZ /= fwdLen;
+    // right = normalize(cross(fwd, worldUp(0,1,0))) = (-fwdZ, 0, fwdX)
+    let rX = -fwdZ, rY = 0.0, rZ = fwdX;
+    const rLen = Math.hypot(rX, rY, rZ) || 1.0;
+    rX /= rLen; rZ /= rLen;
+    // camUp = cross(right, fwd)
+    const uX = rY * fwdZ - rZ * fwdY;
+    const uY = rZ * fwdX - rX * fwdZ;
+    const uZ = rX * fwdY - rY * fwdX;
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -997,7 +1016,9 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.bindTexture(gl.TEXTURE_2D, wordTex);
     gl.uniform1i(wordU.tex, 0);
     gl.uniformMatrix4fv(wordU.vp, false, vpMat);
-    gl.uniform3f(wordU.center, 0.30, wordY, -32.0);
+    gl.uniform3f(wordU.center, 0.30, wordY, -34.2);
+    gl.uniform3f(wordU.right, rX, rY, rZ);
+    gl.uniform3f(wordU.up, uX, uY, uZ);
     gl.uniform2f(wordU.half, wordHalfW, wordHalfH);
     gl.uniform3f(wordU.cam, camPos[0], camPos[1], camPos[2]);
     gl.uniform3f(wordU.light, lightPos[0], lightPos[1], lightPos[2]);
