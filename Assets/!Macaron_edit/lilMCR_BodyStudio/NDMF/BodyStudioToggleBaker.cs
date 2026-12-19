@@ -40,6 +40,15 @@ namespace lilMCR.BodyStudio
 
         public static void PrepareToggleTargets(BuildContext ctx, MacaronBodyStudio studio, BodyBonePassResult boneResult)
         {
+            PrepareToggleTargets(ctx, studio, boneResult, null);
+        }
+
+        internal static void PrepareToggleTargets(
+            BuildContext ctx,
+            MacaronBodyStudio studio,
+            BodyBonePassResult boneResult,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
+        {
             if (ctx == null || ctx.AvatarRootObject == null) return;
             var state = ctx.GetState<ToggleBakeState>();
             state.Active = false;
@@ -80,7 +89,7 @@ namespace lilMCR.BodyStudio
             }
 
             // Build in-memory FX controller (zero disk .asset files)
-            AnimatorController controller = BuildInMemoryController(ctx, avatarRoot, studio, boneResult, specs, isBinary, state);
+            AnimatorController controller = BuildInMemoryController(ctx, avatarRoot, studio, boneResult, specs, isBinary, state, preMaBoneMap);
             if (controller == null) return;
 
             Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeAnimator");
@@ -204,7 +213,8 @@ namespace lilMCR.BodyStudio
             BodyBonePassResult boneResult,
             List<StateSpec> specs,
             bool isBinary,
-            ToggleBakeState bakeState)
+            ToggleBakeState bakeState,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             BodyBoneMap map = boneResult?.BoneMap ?? BodyStudioBoneResolver.Resolve(avatarRoot);
             BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
@@ -220,7 +230,7 @@ namespace lilMCR.BodyStudio
             {
                 BodyMainParams m = specs[s].Main;
                 BodyFineParams f = specs[s].Fine;
-                var list = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in m, in f, in prot);
+                var list = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in m, in f, in prot, preMaBoneMap);
                 var dict = new Dictionary<Transform, BodyBoneTransformTarget>(list.Count);
                 for (int i = 0; i < list.Count; i++)
                 {

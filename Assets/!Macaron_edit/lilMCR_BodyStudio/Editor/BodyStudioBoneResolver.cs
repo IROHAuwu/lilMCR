@@ -546,15 +546,24 @@ namespace lilMCR.BodyStudio
 
         public static List<BodyBoneTransformTarget> ComputeBoneTargets(GameObject avatarRoot, BodyBoneMap map, MacaronBodyStudio studio)
         {
+            return ComputeBoneTargets(avatarRoot, map, studio, null);
+        }
+
+        internal static List<BodyBoneTransformTarget> ComputeBoneTargets(
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            MacaronBodyStudio studio,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
+        {
             if (studio == null)
-                return ComputeBoneTargets(avatarRoot, map, BodyMainParams.Default(), BodyFineParams.Default(), BodyProtectionSettings.Default());
+                return ComputeBoneTargets(avatarRoot, map, BodyMainParams.Default(), BodyFineParams.Default(), BodyProtectionSettings.Default(), preMaBoneMap);
 
             BodyMainParams main = studio.main;
             BodyFineParams fine = studio.fine;
             BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
             main.Clamp();
             fine.Clamp();
-            return ComputeBoneTargets(avatarRoot, map, in main, in fine, in prot);
+            return ComputeBoneTargets(avatarRoot, map, in main, in fine, in prot, preMaBoneMap);
         }
 
         public static List<BodyBoneTransformTarget> ComputeBoneTargets(
@@ -563,6 +572,17 @@ namespace lilMCR.BodyStudio
             in BodyMainParams main,
             in BodyFineParams fine,
             in BodyProtectionSettings protection)
+        {
+            return ComputeBoneTargets(avatarRoot, map, in main, in fine, in protection, null);
+        }
+
+        internal static List<BodyBoneTransformTarget> ComputeBoneTargets(
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            in BodyMainParams main,
+            in BodyFineParams fine,
+            in BodyProtectionSettings protection,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             var targets = new List<BodyBoneTransformTarget>(64);
             if (avatarRoot == null) return targets;
@@ -611,7 +631,7 @@ namespace lilMCR.BodyStudio
             }
 
             // 3. Spine / Chest / UpperChest (isolated scale + torso length propagation + posture)
-            ApplyTorsoChain(rootTf, map, m, f, mapByBone, skinnedBoneSet);
+            ApplyTorsoChain(rootTf, map, m, f, mapByBone, skinnedBoneSet, preMaBoneMap);
 
             // 4. Neck (isolated scale + offset + length propagation to Head)
             if (map.Neck != null)
@@ -627,7 +647,7 @@ namespace lilMCR.BodyStudio
                 Vector3 neckWorldOffset = rootTf.up * f.neckOffsetY + rootTf.forward * f.neckOffsetZ;
                 Vector3 neckLocalDelta = WorldDeltaToParentLocal(map.Neck, neckWorldOffset);
                 MergeTarget(mapByBone, map.Neck, ns, neckLocalDelta, true, false, -1);
-                PropagateLengthToChild(mapByBone, map.Neck, map.Head, neckLenAxis, m.neckLength, skinnedBoneSet);
+                PropagateLengthToChild(mapByBone, map.Neck, map.Head, neckLenAxis, m.neckLength, skinnedBoneSet, preMaBoneMap);
             }
 
             // 5. Head (propagating scale, non-uniform XYZ override)
@@ -639,16 +659,16 @@ namespace lilMCR.BodyStudio
             }
 
             // 6. Shoulders / Collarbone & Breasts & Hip Aux (Left & Right)
-            ApplySideShoulderAndChest(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet);
-            ApplySideShoulderAndChest(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet);
+            ApplySideShoulderAndChest(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet, preMaBoneMap);
+            ApplySideShoulderAndChest(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet, preMaBoneMap);
 
             // 7. Arms, Hands & Fingers
-            ApplySideArmAndHand(rootTf, map, m, f, true, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
-            ApplySideArmAndHand(rootTf, map, m, f, false, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
+            ApplySideArmAndHand(rootTf, map, m, f, true, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet, preMaBoneMap);
+            ApplySideArmAndHand(rootTf, map, m, f, false, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet, preMaBoneMap);
 
             // 8. Legs & Feet
-            ApplySideLegAndFoot(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
-            ApplySideLegAndFoot(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
+            ApplySideLegAndFoot(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet, preMaBoneMap);
+            ApplySideLegAndFoot(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet, preMaBoneMap);
 
             // Emit in strict hierarchy top-down order
             EmitTopDown(rootTf, mapByBone, targets);
@@ -746,6 +766,36 @@ namespace lilMCR.BodyStudio
                 Vector3.Scale(parentScale, dz).magnitude);
         }
 
+        private static bool IsMergedDuplicateChild(
+            Transform candidate,
+            Transform parentBone,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
+        {
+            if (candidate == null) return false;
+            if (preMaBoneMap != null && preMaBoneMap.ContainsKey(candidate)) return true;
+
+            string name = candidate.name;
+            if (string.IsNullOrEmpty(name)) return false;
+            if (name.StartsWith("$", StringComparison.Ordinal)) return true;
+
+            if (parentBone != null && !string.IsNullOrEmpty(parentBone.name))
+            {
+                string pName = parentBone.name;
+                if (name.Length > pName.Length + 1
+                    && name.StartsWith(pName, StringComparison.OrdinalIgnoreCase)
+                    && name[pName.Length] == '$')
+                {
+                    return true;
+                }
+                if (string.Equals(name, pName, StringComparison.OrdinalIgnoreCase)
+                    && candidate.localPosition.sqrMagnitude <= 1e-6f)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static void ApplyLimbAuxiliaryBones(
             Transform parentLimb,
             Vector3 parentLocalScale,
@@ -754,7 +804,8 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> directSkinnedBones,
             HashSet<Transform> humanoidSet,
             HashSet<Transform> physBoneSet,
-            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             if (parentLimb == null || directSkinnedBones == null || (parentLocalScale - Vector3.one).sqrMagnitude <= 1e-8f)
                 return;
@@ -763,6 +814,7 @@ namespace lilMCR.BodyStudio
             {
                 Transform c = parentLimb.GetChild(i);
                 if (c == null || humanoidSet.Contains(c) || physBoneSet.Contains(c)) continue;
+                if (IsMergedDuplicateChild(c, parentLimb, preMaBoneMap)) continue;
                 if (!IsLimbAuxBoneName(c.name)) continue;
 
                 if (directSkinnedBones.Contains(c))
@@ -774,7 +826,7 @@ namespace lilMCR.BodyStudio
                 // Handle chained twist/helper children (e.g. twist1 -> twist2) without compounding scale.
                 ApplyChainedLimbAuxChildren(
                     parentLimb, parentLocalScale, parentLenAxis, parentLenScale,
-                    c, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+                    c, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
             }
         }
 
@@ -787,13 +839,15 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> directSkinnedBones,
             HashSet<Transform> humanoidSet,
             HashSet<Transform> physBoneSet,
-            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             Quaternion invLimbRot = Quaternion.Inverse(rootLimb.rotation);
             for (int i = 0; i < currentAux.childCount; i++)
             {
                 Transform gc = currentAux.GetChild(i);
                 if (gc == null || humanoidSet.Contains(gc) || physBoneSet.Contains(gc)) continue;
+                if (IsMergedDuplicateChild(gc, currentAux, preMaBoneMap)) continue;
                 if (!IsLimbAuxBoneName(gc.name)) continue;
 
                 Vector3 gcPosDelta = Vector3.zero;
@@ -821,7 +875,7 @@ namespace lilMCR.BodyStudio
 
                 ApplyChainedLimbAuxChildren(
                     rootLimb, rootLimbScale, rootLenAxis, rootLenScale,
-                    gc, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+                    gc, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
             }
         }
 
@@ -831,7 +885,8 @@ namespace lilMCR.BodyStudio
             in BodyMainParams m,
             in BodyFineParams f,
             Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
-            HashSet<Transform> skinnedBoneSet)
+            HashSet<Transform> skinnedBoneSet,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             float spineLen = m.torsoLength * (f.spineLength > 0f ? f.spineLength : 1f);
             float chestLen = m.torsoLength * (f.chestLength > 0f ? f.chestLength : 1f);
@@ -848,7 +903,7 @@ namespace lilMCR.BodyStudio
                 Vector3 postureDelta = WorldDeltaToParentLocal(map.Spine, rootTf.forward * f.torsoPostureZ);
                 MergeTarget(mapByBone, map.Spine, ss, postureDelta, true, false, -1);
 
-                PropagateLengthToTorsoChildren(mapByBone, map.Spine, map, lenAxis, spineLen, skinnedBoneSet);
+                PropagateLengthToTorsoChildren(mapByBone, map.Spine, map, lenAxis, spineLen, skinnedBoneSet, preMaBoneMap);
             }
 
             if (map.Chest != null)
@@ -863,7 +918,7 @@ namespace lilMCR.BodyStudio
                 cs[depthAxis] = Mathf.Lerp(1f, m.torsoWaistDepth, blend);
                 MergeTarget(mapByBone, map.Chest, cs, Vector3.zero, true, false, -1);
 
-                PropagateLengthToTorsoChildren(mapByBone, map.Chest, map, lenAxis, chestLen, skinnedBoneSet);
+                PropagateLengthToTorsoChildren(mapByBone, map.Chest, map, lenAxis, chestLen, skinnedBoneSet, preMaBoneMap);
             }
 
             if (map.UpperChest != null)
@@ -877,7 +932,7 @@ namespace lilMCR.BodyStudio
                 ucs[depthAxis] = Mathf.Lerp(1f, m.torsoWaistDepth, 0.25f);
                 MergeTarget(mapByBone, map.UpperChest, ucs, Vector3.zero, true, false, -1);
 
-                PropagateLengthToTorsoChildren(mapByBone, map.UpperChest, map, lenAxis, chestLen, skinnedBoneSet);
+                PropagateLengthToTorsoChildren(mapByBone, map.UpperChest, map, lenAxis, chestLen, skinnedBoneSet, preMaBoneMap);
             }
         }
 
@@ -887,7 +942,8 @@ namespace lilMCR.BodyStudio
             BodyBoneMap map,
             int lenAxis,
             float lengthScale,
-            HashSet<Transform> skinnedBoneSet = null)
+            HashSet<Transform> skinnedBoneSet = null,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap = null)
         {
             if (parentBone == null || Mathf.Approximately(lengthScale, 1f)) return;
 
@@ -925,7 +981,7 @@ namespace lilMCR.BodyStudio
                 {
                     Transform c = parentBone.GetChild(i);
                     if (c == null || handledDirectChildren.Contains(c)) continue;
-                    if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || c.name.StartsWith("$", StringComparison.Ordinal)) continue;
+                    if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || IsMergedDuplicateChild(c, parentBone, preMaBoneMap)) continue;
                     if (!skinnedBoneSet.Contains(c)) continue;
                     float offset = c.localPosition[lenAxis] * (lengthScale - 1f);
                     if (Mathf.Abs(offset) <= 1e-7f) continue;
@@ -944,7 +1000,8 @@ namespace lilMCR.BodyStudio
             bool isLeft,
             Vector3 outwardDir,
             Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
-            HashSet<Transform> skinnedBoneSet)
+            HashSet<Transform> skinnedBoneSet,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             Transform shoulder = isLeft ? map.LeftShoulder : map.RightShoulder;
             Transform upperArm = isLeft ? map.LeftUpperArm : map.RightUpperArm;
@@ -960,7 +1017,7 @@ namespace lilMCR.BodyStudio
                 Vector3 cs = BuildAxisScale(clavLenAxis, clavLen, 1f, 1f);
                 Vector3 localDelta = WorldDeltaToParentLocal(shoulder, shoulderWorldOffset);
                 MergeTarget(mapByBone, shoulder, cs, localDelta, true, false, -1);
-                PropagateLengthToChild(mapByBone, shoulder, upperArm, clavLenAxis, clavLen, skinnedBoneSet);
+                PropagateLengthToChild(mapByBone, shoulder, upperArm, clavLenAxis, clavLen, skinnedBoneSet, preMaBoneMap);
             }
             else if (upperArm != null)
             {
@@ -1021,7 +1078,8 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> skinnedBoneSet,
             HashSet<Transform> directSkinnedBones,
             HashSet<Transform> humanoidSet,
-            HashSet<Transform> physBoneSet)
+            HashSet<Transform> physBoneSet,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             Transform upperArm = isLeft ? map.LeftUpperArm : map.RightUpperArm;
             Transform lowerArm = isLeft ? map.LeftLowerArm : map.RightLowerArm;
@@ -1049,8 +1107,8 @@ namespace lilMCR.BodyStudio
                 us[upAxis] = uThick * armThickY * uSegY;
                 us[depthAxis] = uThick * armThickZ * uSegZ;
                 MergeTarget(mapByBone, upperArm, us, Vector3.zero, true, false, -1);
-                PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet);
-                ApplyLimbAuxiliaryBones(upperArm, us, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+                PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet, preMaBoneMap);
+                ApplyLimbAuxiliaryBones(upperArm, us, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
             }
 
             if (lowerArm != null)
@@ -1068,8 +1126,8 @@ namespace lilMCR.BodyStudio
                 ls[upAxis] = lThick * armThickY * lSegY;
                 ls[depthAxis] = lThick * armThickZ * lSegZ;
                 MergeTarget(mapByBone, lowerArm, ls, Vector3.zero, true, false, -1);
-                PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet);
-                ApplyLimbAuxiliaryBones(lowerArm, ls, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+                PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet, preMaBoneMap);
+                ApplyLimbAuxiliaryBones(lowerArm, ls, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
             }
 
             if (hand != null)
@@ -1137,7 +1195,7 @@ namespace lilMCR.BodyStudio
                             // Rotated thumb/phalanx: isolate parent phalanges so each scales along its own axis without shear
                             MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
                             if (childFinger != null)
-                                PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
+                                PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet, preMaBoneMap);
                         }
                     }
                     else
@@ -1156,7 +1214,7 @@ namespace lilMCR.BodyStudio
                             fs[fDepthAxis] = fThick * fThickZ;
                             MergeTarget(mapByBone, fb, fs, Vector3.zero, childFinger != null, true, axis);
                             if (childFinger != null)
-                                PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet);
+                                PropagateLengthToChild(mapByBone, fb, childFinger, axis, fLen, skinnedBoneSet, preMaBoneMap);
                         }
                     }
                 }
@@ -1228,7 +1286,8 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> skinnedBoneSet,
             HashSet<Transform> directSkinnedBones,
             HashSet<Transform> humanoidSet,
-            HashSet<Transform> physBoneSet)
+            HashSet<Transform> physBoneSet,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap)
         {
             Transform upperLeg = isLeft ? map.LeftUpperLeg : map.RightUpperLeg;
             Transform lowerLeg = isLeft ? map.LeftLowerLeg : map.RightLowerLeg;
@@ -1264,8 +1323,8 @@ namespace lilMCR.BodyStudio
 
                 Vector3 gapDelta = WorldDeltaToParentLocal(upperLeg, outwardDir * f.thighGap.Get(isLeft));
                 MergeTarget(mapByBone, upperLeg, us, gapDelta, true, false, -1);
-                PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet);
-                ApplyLimbAuxiliaryBones(upperLeg, us, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+                PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet, preMaBoneMap);
+                ApplyLimbAuxiliaryBones(upperLeg, us, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
             }
 
             if (lowerLeg != null)
@@ -1289,8 +1348,8 @@ namespace lilMCR.BodyStudio
                 ls[widthAxis] = cThick * cWidth * ankleBlendW;
                 ls[depthAxis] = cThick * cDepth * ankleBlendD;
                 MergeTarget(mapByBone, lowerLeg, ls, Vector3.zero, true, false, -1);
-                PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet);
-                ApplyLimbAuxiliaryBones(lowerLeg, ls, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+                PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet, preMaBoneMap);
+                ApplyLimbAuxiliaryBones(lowerLeg, ls, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
             }
 
             if (foot != null)
@@ -1317,7 +1376,8 @@ namespace lilMCR.BodyStudio
             Transform childBone,
             int parentLenAxis,
             float parentLengthScale,
-            HashSet<Transform> skinnedBoneSet = null)
+            HashSet<Transform> skinnedBoneSet = null,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap = null)
         {
             if (parentBone == null || Mathf.Approximately(parentLengthScale, 1f)) return;
             Transform handledChild = null;
@@ -1354,7 +1414,7 @@ namespace lilMCR.BodyStudio
                 {
                     Transform c = parentBone.GetChild(i);
                     if (c == null || c == handledChild) continue;
-                    if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || c.name.StartsWith("$", StringComparison.Ordinal)) continue;
+                    if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || IsMergedDuplicateChild(c, parentBone, preMaBoneMap)) continue;
                     if (!skinnedBoneSet.Contains(c)) continue;
                     float offset = c.localPosition[parentLenAxis] * (parentLengthScale - 1f);
                     if (Mathf.Abs(offset) <= 1e-7f) continue;

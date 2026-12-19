@@ -85,7 +85,7 @@ namespace lilMCR.BodyStudio
             state.ActiveStudio = active;
             BodyBoneMap preMap = BodyStudioBoneResolver.Resolve(ctx.AvatarRootObject);
             state.PreMaBoneMap = BodyStudioBoneResolver.CapturePreMaSkinBoneMap(ctx.AvatarRootObject, preMap);
-            BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null);
+            BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null, state.PreMaBoneMap);
         }
 
         private static void RunPass1(BuildContext ctx)

@@ -99,7 +99,7 @@ namespace lilMCR.BodyStudio
                 : null;
 
             // 2. Compute and apply bone targets top-down
-            List<BodyBoneTransformTarget> targets = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, studio);
+            List<BodyBoneTransformTarget> targets = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, studio, preMaBoneMap);
             var targetBoneList = new List<Transform>(targets.Count);
             var targetBoneSet = new HashSet<Transform>();
             for (int i = 0; i < targets.Count; i++)
@@ -284,7 +284,7 @@ namespace lilMCR.BodyStudio
             // 4. Direct bone-parented non-bone accessories under isolated-scale bones (V13)
             if (prot.handleDirectBoneParentedAccessories && skeletonSet != null)
             {
-                AdjustDirectBoneParentedAccessories(result.AppliedScaleMultipliers, result.IsolatedBoneScales, skeletonSet, compensatedDupChildren);
+                AdjustDirectBoneParentedAccessories(result.AppliedScaleMultipliers, result.IsolatedBoneScales, skeletonSet, compensatedDupChildren, targetByDup);
             }
 
             // 5. Evaluate post-deform matrices before floor shift & apply mandatory floor protection (V12)
@@ -496,7 +496,7 @@ namespace lilMCR.BodyStudio
             out Dictionary<Transform, Transform> targetByDup)
         {
             CollectAnimatedToggleBones(
-                avatarRoot, map, studio,
+                avatarRoot, map, studio, preMaBoneMap,
                 out HashSet<Transform> animatedIsolatedBones,
                 out HashSet<Transform> animatedPropOrPosBones);
 
@@ -878,6 +878,7 @@ namespace lilMCR.BodyStudio
             GameObject avatarRoot,
             BodyBoneMap map,
             MacaronBodyStudio studio,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap,
             out HashSet<Transform> isolatedSet,
             out HashSet<Transform> propOrPosSet)
         {
@@ -887,7 +888,7 @@ namespace lilMCR.BodyStudio
 
             Action<BodyMainParams, BodyFineParams> collectFrom = (m, f) =>
             {
-                var list = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in m, in f, in prot);
+                var list = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in m, in f, in prot, preMaBoneMap);
                 for (int i = 0; i < list.Count; i++)
                 {
                     BodyBoneTransformTarget t = list[i];
@@ -1291,7 +1292,8 @@ namespace lilMCR.BodyStudio
             Dictionary<Transform, Vector3> appliedScales,
             Dictionary<Transform, Vector3> isolatedScales,
             HashSet<Transform> skeletonSet,
-            HashSet<Transform> compensatedDupChildren)
+            HashSet<Transform> compensatedDupChildren,
+            Dictionary<Transform, Transform> targetByDup)
         {
             foreach (var kv in isolatedScales)
             {
@@ -1305,8 +1307,10 @@ namespace lilMCR.BodyStudio
                     Transform child = bone.GetChild(i);
                     if (child == null || skeletonSet.Contains(child)) continue;
                     if (compensatedDupChildren != null && compensatedDupChildren.Contains(child)) continue;
+                    if (targetByDup != null && targetByDup.ContainsKey(child)) continue;
                     if (child.name == MacaronContainer.RootName
                         || child.name.StartsWith("$", StringComparison.Ordinal)
+                        || IsMergedDuplicateOfBone(child, bone.name)
                         || BodyStudioPlugin.IsVirtualScaleBone(child)) continue;
                     if (ContainsAnyTransform(child, skeletonSet)) continue;
 
