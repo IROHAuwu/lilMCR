@@ -258,10 +258,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <div class="vp-hero-scrim" aria-hidden="true"></div>
 
           <div class="vp-hero-bottom">
-            <div class="vp-hero-brand">
-              <img src="${logoSrc}" alt="lilMCR" class="vp-hero-logo" />
-              <h1 class="vp-hero-title">lilMCR</h1>
-            </div>
+            <h1 class="sr-only">lilMCR</h1>
             <div class="vp-hero-actions">
               <button type="button" class="vp-btn-primary" data-open-lab="core">
                 <span>${esc(lab.enterLabBtn)}</span>
@@ -402,7 +399,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
       if (heroCanvas && heroSec) {
         disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
-          getScrollProgress: () => heroScrollProgress
+          getScrollProgress: () => heroScrollProgress,
+          logoSrc
         });
       }
 
