@@ -4,6 +4,7 @@ import {
   UNITY_MACARON_MENU, UV_TEX_FULL, UV_TEX_FACE, UV_TEX_OUTFIT, MU_I18N
 } from './docs-data.js';
 import { LAB_I18N } from './i18n-lab.js';
+import { mountHeroTerrainGL } from './hero-terrain-gl.js';
 
 const SHADER_SHOWCASE_IMAGES = {
   'lilmcr-core': 'assets/home/shader-core.webp',
@@ -72,6 +73,14 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   const subpageRoot = document.getElementById('subpageRoot');
   const backdrop = document.getElementById('backdrop');
   const liveAnnouncer = document.getElementById('liveAnnouncer');
+  let disposeHeroTerrain = null;
+
+  function unmountHeroTerrain() {
+    if (disposeHeroTerrain) {
+      disposeHeroTerrain();
+      disposeHeroTerrain = null;
+    }
+  }
 
   function lang() { return getLang(); }
   function tUI() { return UI[lang()] || UI.ja; }
@@ -160,31 +169,6 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (!root) return;
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    const hero = root.querySelector('.obs-hero');
-    const heroMedia = root.querySelector('.obs-hero-media');
-    if (hero && heroMedia) {
-      let heroRaf = 0;
-      let tx = 0;
-      let ty = 0;
-      hero.addEventListener('pointermove', (e) => {
-        const rect = hero.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        tx = ((e.clientX - rect.left) / rect.width - 0.5) * -18;
-        ty = ((e.clientY - rect.top) / rect.height - 0.5) * -14;
-        if (!heroRaf) {
-          heroRaf = requestAnimationFrame(() => {
-            hero.style.setProperty('--px', `${tx.toFixed(2)}px`);
-            hero.style.setProperty('--py', `${ty.toFixed(2)}px`);
-            heroRaf = 0;
-          });
-        }
-      }, { passive: true });
-      hero.addEventListener('pointerleave', () => {
-        hero.style.setProperty('--px', '0px');
-        hero.style.setProperty('--py', '0px');
-      });
-    }
-
     root.querySelectorAll('.obs-showcase-card').forEach((card) => {
       let raf = 0;
       let mx = 50;
@@ -228,6 +212,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
   function renderHomeDirectory() {
     if (!directoryMount) return;
+    unmountHeroTerrain();
     const ui = tUI();
     const lab = tLab();
     const catKeys = ['all', 'shader', 'tool'];
@@ -244,8 +229,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         <section class="obs-hero">
           <div class="obs-hero-media" aria-hidden="true">
             <img src="assets/home/hero-sculpture.webp" alt="" decoding="async" fetchpriority="high" />
+            <canvas class="hero-terrain-canvas" id="heroTerrainCanvas" aria-hidden="true"></canvas>
           </div>
-          <div class="obs-hero-dots" aria-hidden="true"></div>
           <div class="obs-hero-vignette" aria-hidden="true"></div>
 
           <div class="obs-hero-inner">
@@ -352,6 +337,14 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     `;
 
     bindOpticalSurfaceEffects(directoryMount);
+
+    if (state.route === 'home') {
+      const heroCanvas = document.getElementById('heroTerrainCanvas');
+      const heroSec = directoryMount.querySelector('.obs-hero');
+      if (heroCanvas && heroSec) {
+        disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec);
+      }
+    }
 
     function syncHomeGlider(instant) {
       const wrap = document.getElementById('homeCatTabs');
@@ -1452,6 +1445,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     }
 
     window.scrollTo({ top: 0, behavior: 'instant' });
+    unmountHeroTerrain();
     if (nextRoute === 'changelog') {
       state.detailShellMounted = false;
       renderChangelog();

@@ -252,21 +252,35 @@ body.is-subpage-view .detail-shell .sidebar {
 
 .obs-hero-media {
   position: absolute;
-  inset: -4%;
+  inset: 0;
   pointer-events: none;
   z-index: 0;
-  will-change: transform;
-  transform: translate3d(var(--px), var(--py), 0) scale(1.02);
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--bg-deep);
 }
 
 .obs-hero-media img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: 50% 48%;
   display: block;
-  opacity: 0.96;
+  opacity: 0.9;
+}
+
+.hero-terrain-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hero-terrain-canvas.is-ready {
+  opacity: 1;
 }
 
 .obs-hero-dots {
@@ -288,8 +302,8 @@ body.is-subpage-view .detail-shell .sidebar {
   z-index: 2;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 56% 50% at 50% 45%, rgba(8, 9, 16, 0.44) 0%, rgba(8, 9, 16, 0.08) 68%, rgba(7, 8, 13, 0.72) 100%),
-    linear-gradient(180deg, rgba(7, 8, 13, 0.56) 0%, rgba(8, 9, 15, 0.08) 26%, rgba(9, 10, 16, 0.14) 68%, #090a10 100%);
+    radial-gradient(ellipse 52% 44% at 50% 45%, rgba(8, 9, 16, 0.28) 0%, rgba(8, 9, 16, 0.04) 68%, rgba(7, 8, 13, 0.56) 100%),
+    linear-gradient(180deg, rgba(7, 8, 13, 0.42) 0%, rgba(8, 9, 15, 0.02) 22%, rgba(9, 10, 16, 0.08) 72%, #090a10 100%);
 }
 
 /* Centered Mysterious Low-Key Hero Stack */
