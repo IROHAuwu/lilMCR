@@ -4,10 +4,6 @@ export const LAB_I18N = {
     navIntro: 'Intro',
     navShaders: 'コアシェーダー',
     navTools: 'ツール一覧',
-    navLab: '3D 体験ラボ',
-    browseToolsBtn: 'ツール一覧を見る',
-    heroLeadA: 'VRChat アバターのための、',
-    heroLeadB: '光影と改変のスタジオ。',
     showcaseHeading: 'コアシェーダー',
     indexHeading: 'ツール一覧',
     footerTag: 'lilToon 2.x 拡張シェーダー＆改変ツール集',
@@ -34,6 +30,7 @@ export const LAB_I18N = {
     indentPinMode: 'ピン留め',
     indentClearPins: 'クリア',
     resetParams: 'リセット',
+    gameReset: 'リセット',
     uclNotice: '© Unity Technologies Japan/UCL',
 
     lighting: {
@@ -94,10 +91,6 @@ export const LAB_I18N = {
     navIntro: 'Intro',
     navShaders: '核心著色器',
     navTools: '全部工具',
-    navLab: '3D 體驗室',
-    browseToolsBtn: '瀏覽全部工具',
-    heroLeadA: '專為 VRChat 打造的',
-    heroLeadB: '光影與改編工作室。',
     showcaseHeading: '核心著色器',
     indexHeading: '全部工具',
     footerTag: 'lilToon 2.x 擴充著色器與改編工具集',
@@ -124,6 +117,7 @@ export const LAB_I18N = {
     indentPinMode: '釘選按壓',
     indentClearPins: '清除',
     resetParams: '重置',
+    gameReset: '重置',
     uclNotice: '© Unity Technologies Japan/UCL',
 
     lighting: {
@@ -184,10 +178,6 @@ export const LAB_I18N = {
     navIntro: 'Intro',
     navShaders: 'Shaders',
     navTools: 'All tools',
-    navLab: '3D Lab',
-    browseToolsBtn: 'Browse tools',
-    heroLeadA: 'Sculpted light and tools ',
-    heroLeadB: 'for VRChat avatars.',
     showcaseHeading: 'Core shaders',
     indexHeading: 'All tools',
     footerTag: 'lilToon 2.x shader extensions & avatar toolkit',
@@ -214,6 +204,7 @@ export const LAB_I18N = {
     indentPinMode: 'Pin',
     indentClearPins: 'Clear',
     resetParams: 'Reset',
+    gameReset: 'Reset',
     uclNotice: '© Unity Technologies Japan/UCL',
 
     lighting: {
@@ -274,10 +265,6 @@ export const LAB_I18N = {
     navIntro: 'Intro',
     navShaders: '코어 셰이더',
     navTools: '전체 도구',
-    navLab: '3D 체험실',
-    browseToolsBtn: '도구 둘러보기',
-    heroLeadA: 'VRChat 아바타를 위한 ',
-    heroLeadB: '빛과 그림자 스튜디오.',
     showcaseHeading: '코어 셰이더',
     indexHeading: '전체 도구',
     footerTag: 'lilToon 2.x 확장 셰이더 & 커스텀 툴킷',
@@ -304,6 +291,7 @@ export const LAB_I18N = {
     indentPinMode: '고정',
     indentClearPins: '해제',
     resetParams: '초기화',
+    gameReset: '초기화',
     uclNotice: '© Unity Technologies Japan/UCL',
 
     lighting: {

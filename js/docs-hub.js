@@ -65,7 +65,21 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       uvHairBrows: true,
       uvMaskSkirt: false,
       jacketOn: true,
-      ribbonOn: true
+      ribbonOn: true,
+      bsTab: 'main',
+      bsRegion: 'height',
+      bsHeight: 100,
+      bsHead: 100,
+      bsBust: 100,
+      bsWaist: 100,
+      bsLeg: 100,
+      bsNeck: 100,
+      bsShoulder: 100,
+      bsThigh: 100,
+      bsCloth: true,
+      bsPose: 'rest',
+      bsPreset: 'balanced',
+      bsApplied: true
     }
   };
 
@@ -81,9 +95,15 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   let hasPlayedIntro = false;
   let lastRenderedLang = null;
   let introTimers = [];
+  let gameToastTimer = 0;
+  let heroGameApi = null;
 
   function clearIntroTimers() {
     while (introTimers.length) clearTimeout(introTimers.pop());
+    if (gameToastTimer) {
+      clearTimeout(gameToastTimer);
+      gameToastTimer = 0;
+    }
   }
 
   function finishIntroOverlayImmediate() {
@@ -177,6 +197,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   }
 
   function unmountHeroTerrain() {
+    clearIntroTimers();
+    heroGameApi = null;
     if (railObserver) {
       railObserver.disconnect();
       railObserver = null;
@@ -351,13 +373,26 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
         <section class="obs-hero vp-hero" id="heroTop">
           <div class="obs-hero-media" aria-hidden="true">
-            <img src="assets/home/hero-sculpture.webp" alt="" decoding="async" fetchpriority="high" />
             <canvas class="hero-terrain-canvas" id="heroTerrainCanvas" aria-hidden="true"></canvas>
           </div>
           <div class="vp-hero-scrim" aria-hidden="true"></div>
 
           <div class="vp-hero-bottom">
             <h1 class="sr-only">lilMCR</h1>
+          </div>
+
+          <div class="vp-game-hud" id="vpGameHud" aria-label="Valley discovery progress">
+            <span class="vp-game-toast" id="vpGameToast" aria-live="polite"></span>
+            <div class="vp-game-row">
+              <span class="vp-gdot" data-gdot="0"></span>
+              <span class="vp-gdot" data-gdot="1"></span>
+              <span class="vp-gdot" data-gdot="2"></span>
+              <span class="vp-gdot" data-gdot="3"></span>
+            </div>
+            <div class="vp-game-finale">
+              <button type="button" class="vp-game-cta" data-open-lab="core" id="vpGameCta">${esc(lab.enterLabBtn)} ↗</button>
+              <button type="button" class="vp-game-reset" id="vpGameReset" title="${esc(lab.gameReset)}" aria-label="${esc(lab.gameReset)}">↺</button>
+            </div>
           </div>
         </section>
 
@@ -487,9 +522,42 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       };
 
       if (heroCanvas && heroSec) {
+        const hudEl = document.getElementById('vpGameHud');
+        const toastEl = document.getElementById('vpGameToast');
+        const showToast = (msg) => {
+          if (!toastEl || !msg) return;
+          toastEl.textContent = msg;
+          toastEl.classList.add('is-show');
+          if (gameToastTimer) clearTimeout(gameToastTimer);
+          gameToastTimer = setTimeout(() => {
+            toastEl.classList.remove('is-show');
+          }, 2400);
+        };
+        const resetBtn = document.getElementById('vpGameReset');
+        if (resetBtn) {
+          resetBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (heroGameApi && typeof heroGameApi.resetGame === 'function') heroGameApi.resetGame();
+            if (hudEl) {
+              hudEl.classList.remove('is-complete');
+              hudEl.querySelectorAll('.vp-gdot').forEach(d => d.classList.remove('is-lit'));
+            }
+            if (toastEl) toastEl.classList.remove('is-show');
+          });
+        }
+
         disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
           getScrollProgress: () => heroScrollProgress,
           playIntro: shouldPlayIntro,
+          onGameApi: (api) => { heroGameApi = api; },
+          onGameEvent: (ev) => {
+            if (ev.type === 'spark' && hudEl) {
+              const dot = hudEl.querySelector(`.vp-gdot[data-gdot="${ev.index}"]`);
+              if (dot) dot.classList.add('is-lit');
+              showToast(ev.label);
+            }
+            if (ev.allDone && hudEl) hudEl.classList.add('is-complete');
+          },
           onIntroUIReveal: () => {
             clearIntroTimers();
             document.documentElement.classList.remove('is-intro-boot');
@@ -592,6 +660,153 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
   /* ---- Mini Unity 2022.3 Simulator ---- */
   function isSelectFirstTool(toolId) { return toolId === 'face-fix'; }
+
+  function computeBodyStudioMetrics(u) {
+    const hScale = (u.bsHeight ?? 100) / 100;
+    const headS = (u.bsHead ?? 100) / 100;
+    const neckS = (u.bsNeck ?? 100) / 100;
+    const legS = (u.bsLeg ?? 100) / 100;
+    const headH = 24 * headS;
+    const torsoH = 48 * (0.22 * neckS + 0.78);
+    const legH = 72 * legS;
+    const totalUnit = headH + torsoH + legH;
+    const estHeightCm = (totalUnit * hScale * (152 / 144));
+    const headRatio = totalUnit / Math.max(8, headH);
+    return {
+      estHeightCm: estHeightCm.toFixed(1),
+      headRatio: headRatio.toFixed(1),
+      headH,
+      torsoH,
+      legH,
+      hScale
+    };
+  }
+
+  function renderBodyStudioMetrics(u) {
+    const m = tMU();
+    const calc = computeBodyStudioMetrics(u);
+    return `
+      <div class="bs-metric"><small>${m.bsEstHeight}</small><strong>${calc.estHeightCm} cm</strong></div>
+      <div class="bs-metric"><small>${m.bsHeadRatio}</small><strong>${calc.headRatio} H</strong></div>`;
+  }
+
+  function renderBodyStudioSvg(u) {
+    const headS = (u.bsHead ?? 100) / 100;
+    const bustS = (u.bsBust ?? 100) / 100;
+    const waistS = (u.bsWaist ?? 100) / 100;
+    const legS = (u.bsLeg ?? 100) / 100;
+    const neckS = (u.bsNeck ?? 100) / 100;
+    const shoulderS = (u.bsShoulder ?? 100) / 100;
+    const thighS = (u.bsThigh ?? 100) / 100;
+    const hScale = (u.bsHeight ?? 100) / 100;
+    const pose = u.bsPose || 'rest';
+    const region = u.bsRegion || 'height';
+    const clothOn = u.bsCloth !== false;
+
+    const crouchDip = pose === 'crouch' ? 20 : 0;
+    const idleShift = pose === 'idle' ? 2.5 : 0;
+
+    // Normalized body heights pinned to floor y = 172 (visualizing Floor Protection)
+    const floorY = 172;
+    const scalePx = 0.88 * (0.65 + 0.35 * hScale);
+    const legPx = Math.max(42, (72 * legS - crouchDip) * scalePx);
+    const pelvisY = floorY - legPx;
+    const torsoPx = 42 * scalePx;
+    const shoulderY = pelvisY - torsoPx;
+    const neckPx = 8.5 * neckS * scalePx;
+    const headR = Math.max(7.5, Math.min(18, 12.2 * headS * scalePx));
+    const headY = shoulderY - neckPx - headR;
+
+    const shoulderHW = 16.5 * shoulderS * scalePx;
+    const waistHW = 10.0 * waistS * scalePx;
+    const hipHW = (13.6 + (thighS - 1) * 4.5) * scalePx;
+    const legGap = 5.4 * scalePx;
+    const thighW = 6.3 * thighS * scalePx;
+    const calfW = 4.4 * (0.65 + 0.35 * thighS) * scalePx;
+
+    const armSpread = pose === 'rest' ? 16 : (pose === 'idle' ? 8 : 11);
+    const elbowDrop = pose === 'crouch' ? 14 : 21;
+    const handDrop = pose === 'crouch' ? 28 : 42;
+    const kneeBendX = pose === 'crouch' ? 7 : 0;
+
+    const cx = 90 + idleShift;
+    const topHeadY = Math.max(8, headY - headR);
+    const isAct = (id) => region === id;
+    const mFill = (id) => (isAct(id) ? '#c9c2ff' : '#7f78dc');
+
+    const torsoPath = [
+      `M ${cx - shoulderHW} ${shoulderY}`,
+      `Q ${cx} ${shoulderY - 3.2 * scalePx} ${cx + shoulderHW} ${shoulderY}`,
+      `C ${cx + shoulderHW * 0.92} ${shoulderY + torsoPx * 0.35}, ${cx + waistHW} ${pelvisY - torsoPx * 0.36}, ${cx + waistHW} ${pelvisY - torsoPx * 0.22}`,
+      `C ${cx + waistHW} ${pelvisY - torsoPx * 0.08}, ${cx + hipHW} ${pelvisY - torsoPx * 0.04}, ${cx + hipHW} ${pelvisY + 4 * scalePx}`,
+      `L ${cx - hipHW} ${pelvisY + 4 * scalePx}`,
+      `C ${cx - hipHW} ${pelvisY - torsoPx * 0.04}, ${cx - waistHW} ${pelvisY - torsoPx * 0.08}, ${cx - waistHW} ${pelvisY - torsoPx * 0.22}`,
+      `C ${cx - waistHW} ${pelvisY - torsoPx * 0.36}, ${cx - shoulderHW * 0.92} ${shoulderY + torsoPx * 0.35}, ${cx - shoulderHW} ${shoulderY}`,
+      'Z'
+    ].join(' ');
+
+    const bustR = Math.max(3.6, 5.8 * bustS * scalePx);
+    const bustY = shoulderY + torsoPx * 0.31;
+    const bustXOff = (5.3 + (bustS - 1) * 1.4) * scalePx;
+
+    const lLegPath = `M ${cx - hipHW * 0.78} ${pelvisY + 2} L ${cx - legGap - kneeBendX} ${pelvisY + legPx * 0.52} L ${cx - legGap - 1} ${floorY} L ${cx - legGap + calfW} ${floorY} L ${cx - legGap - kneeBendX * 0.5 + calfW * 1.1} ${pelvisY + legPx * 0.52} L ${cx - legGap + thighW * 0.45} ${pelvisY + 6} Z`;
+    const rLegPath = `M ${cx + hipHW * 0.78} ${pelvisY + 2} L ${cx + legGap + kneeBendX} ${pelvisY + legPx * 0.52} L ${cx + legGap + 1} ${floorY} L ${cx + legGap - calfW} ${floorY} L ${cx + legGap + kneeBendX * 0.5 - calfW * 1.1} ${pelvisY + legPx * 0.52} L ${cx + legGap - thighW * 0.45} ${pelvisY + 6} Z`;
+
+    const clothPad = clothOn ? 3.2 : 0;
+    const clothHalo = clothOn ? `<path d="${torsoPath}" fill="none" stroke="rgba(164,156,245,0.42)" stroke-width="${clothPad * 1.9}" stroke-linejoin="round" stroke-dasharray="3 2"/>` : '';
+
+    const markers = [
+      { id: 'height', x: 24, y: (topHeadY + floorY) * 0.5 },
+      { id: 'head', x: cx, y: headY },
+      { id: 'bust', x: cx, y: bustY },
+      { id: 'waist', x: cx, y: pelvisY - torsoPx * 0.24 },
+      { id: 'leg', x: cx + legGap + 1, y: pelvisY + legPx * 0.5 }
+    ];
+
+    return `
+      <svg class="bs-svg" viewBox="0 0 180 188" aria-label="Body Studio 2D Silhouette">
+        <defs>
+          <linearGradient id="bsBodyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#cbc4ff" stop-opacity="0.92"/>
+            <stop offset="52%" stop-color="#7c74db" stop-opacity="0.88"/>
+            <stop offset="100%" stop-color="#484e84" stop-opacity="0.9"/>
+          </linearGradient>
+          <radialGradient id="bsFloorGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#8b83ea" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="#8b83ea" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <g stroke="rgba(182,178,228,0.1)" stroke-width="1" stroke-dasharray="2 4">
+          <line x1="16" y1="${floorY}" x2="164" y2="${floorY}" stroke="rgba(156,148,228,0.42)" stroke-dasharray="none"/>
+          <line x1="36" y1="${shoulderY}" x2="154" y2="${shoulderY}"/>
+          <line x1="36" y1="${pelvisY}" x2="154" y2="${pelvisY}"/>
+          <line x1="36" y1="${topHeadY}" x2="154" y2="${topHeadY}"/>
+        </g>
+        <line x1="24" y1="${topHeadY}" x2="24" y2="${floorY}" stroke="rgba(156,148,228,0.45)" stroke-width="1.2"/>
+        <line x1="20" y1="${topHeadY}" x2="28" y2="${topHeadY}" stroke="rgba(156,148,228,0.65)" stroke-width="1.2"/>
+        <line x1="20" y1="${floorY}" x2="28" y2="${floorY}" stroke="rgba(156,148,228,0.65)" stroke-width="1.2"/>
+        <ellipse cx="${cx}" cy="${floorY}" rx="34" ry="4.5" fill="url(#bsFloorGlow)"/>
+        ${clothHalo}
+        <g fill="url(#bsBodyGrad)">
+          <rect x="${cx - 3.6 * scalePx}" y="${shoulderY - neckPx - 2}" width="${7.2 * scalePx}" height="${neckPx + 5}" rx="2"/>
+          <ellipse cx="${cx}" cy="${headY}" rx="${headR * 0.88}" ry="${headR}"/>
+          <path d="${torsoPath}"/>
+          <path d="${lLegPath}"/>
+          <path d="${rLegPath}"/>
+          <path d="M ${cx - shoulderHW + 1} ${shoulderY + 2} L ${cx - shoulderHW - armSpread * 0.72} ${shoulderY + elbowDrop * scalePx} L ${cx - shoulderHW - armSpread} ${shoulderY + handDrop * scalePx}" stroke="url(#bsBodyGrad)" stroke-width="${5.0 * scalePx}" stroke-linecap="round" fill="none"/>
+          <path d="M ${cx + shoulderHW - 1} ${shoulderY + 2} L ${cx + shoulderHW + armSpread * 0.72} ${shoulderY + elbowDrop * scalePx} L ${cx + shoulderHW + armSpread} ${shoulderY + handDrop * scalePx}" stroke="url(#bsBodyGrad)" stroke-width="${5.0 * scalePx}" stroke-linecap="round" fill="none"/>
+        </g>
+        <g fill="rgba(220,214,255,0.28)" stroke="rgba(235,232,255,0.34)" stroke-width="0.6">
+          <ellipse cx="${cx - bustXOff}" cy="${bustY}" rx="${bustR}" ry="${bustR * 0.82}"/>
+          <ellipse cx="${cx + bustXOff}" cy="${bustY}" rx="${bustR}" ry="${bustR * 0.82}"/>
+        </g>
+        ${markers.map(pt => `
+          <g class="bs-marker ${isAct(pt.id) ? 'is-active' : ''}" data-bs-region="${pt.id}">
+            ${isAct(pt.id) ? `<circle cx="${pt.x}" cy="${pt.y}" r="7.5" fill="rgba(164,156,245,0.24)" stroke="rgba(196,190,255,0.75)" stroke-width="1"/>` : ''}
+            <circle cx="${pt.x}" cy="${pt.y}" r="3.2" fill="${mFill(pt.id)}" stroke="#10121c" stroke-width="1"/>
+          </g>`).join('')}
+      </svg>`;
+  }
 
   function renderUnityScene() {
     return `
@@ -949,6 +1164,55 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           ${assigned && step === 2 ? `<div class="mcr-box"><button type="button" class="u-btn u-big u-mcr" style="width:100%" data-mu-step="3">${m.msStartEdit} ${ptr}</button></div>` : ''}
           ${step >= 3 ? `<div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.msDocDone : m.msDocBtn} ${!doneAll ? ptr : ''}</button></div>` : ''}
         </div></div>`;
+      case 'body-studio': {
+        const bsTab = u.bsTab || 'main';
+        const bsPreset = u.bsPreset || 'balanced';
+        const bsPose = u.bsPose || 'rest';
+        const bsDirty = !u.bsApplied && !doneAll;
+        const bsRow = (label, key, min, max, unit = '%') => {
+          const val = u[key] ?? 100;
+          return `<div class="u-srow"><span class="u-flabel">${label}</span><input type="range" min="${min}" max="${max}" value="${val}" data-uc-range="${key}" data-unit="${unit}" data-bs-slider="1" /><span class="u-numbox">${val}${unit}</span></div>`;
+        };
+        const tabBodyHtml = bsTab === 'main'
+          ? `${bsRow(m.bsHeight, 'bsHeight', 75, 125)}${bsRow(m.bsHead, 'bsHead', 70, 145)}${bsRow(m.bsBust, 'bsBust', 60, 150)}${bsRow(m.bsWaist, 'bsWaist', 75, 130)}${bsRow(m.bsLeg, 'bsLeg', 80, 125)}`
+          : (bsTab === 'fine'
+            ? `${bsRow(m.bsNeck, 'bsNeck', 75, 135)}${bsRow(m.bsShoulder, 'bsShoulder', 85, 125)}${bsRow(m.bsThigh, 'bsThigh', 80, 135)}
+               <button type="button" class="u-check bs-check ${u.bsCloth !== false ? 'u-on' : ''}" data-bs-cloth="1"><span class="u-check-box">${u.bsCloth !== false ? '✓' : ''}</span>${m.bsCloth}</button>`
+            : `<div class="bs-presets">
+                <button type="button" class="bs-pbtn ${bsPreset === 'balanced' ? 'is-on' : ''}" data-bs-preset="balanced">${m.bsPresetBal}</button>
+                <button type="button" class="bs-pbtn ${bsPreset === 'petite' ? 'is-on' : ''}" data-bs-preset="petite">${m.bsPresetPetite}</button>
+                <button type="button" class="bs-pbtn ${bsPreset === 'model' ? 'is-on' : ''}" data-bs-preset="model">${m.bsPresetModel}</button>
+                <button type="button" class="bs-pbtn" data-bs-preset="reset">${m.bsPresetReset}</button>
+               </div>`);
+        return `<div class="mu-pane bs-sim-shell">${tab(m.bsTab)}<div class="u-body">
+          <div class="mcr-banner"><div class="mcr-banner-title">${m.bsTab}</div><div class="mcr-banner-sub">${m.bsSub}</div></div>
+          ${langPop()}
+          ${dropField(m.avatarLabel, assigned ? 'UnityChan' : '', 'None (Humanoid)', step === 1)}
+          <div class="bs-sim-body ${assigned ? '' : 'u-dis'}">
+            <div class="bs-stage">
+              <div class="bs-stage-svg" id="bsSilhouetteSlot">${renderBodyStudioSvg(u)}</div>
+              <div class="bs-stage-side">
+                <div class="bs-metrics" id="bsMetricsSlot">${renderBodyStudioMetrics(u)}</div>
+                <div class="bs-pose-row">
+                  <button type="button" class="bs-chip ${bsPose === 'rest' ? 'is-on' : ''}" data-bs-pose="rest">${m.bsPoseRest}</button>
+                  <button type="button" class="bs-chip ${bsPose === 'idle' ? 'is-on' : ''}" data-bs-pose="idle">${m.bsPoseIdle}</button>
+                  <button type="button" class="bs-chip ${bsPose === 'crouch' ? 'is-on' : ''}" data-bs-pose="crouch">${m.bsPoseCrouch}</button>
+                </div>
+              </div>
+            </div>
+            <div class="bs-tabs" role="tablist">
+              <button type="button" class="bs-tab ${bsTab === 'main' ? 'is-on' : ''}" data-bs-tab="main">${m.bsMainTab}</button>
+              <button type="button" class="bs-tab ${bsTab === 'fine' ? 'is-on' : ''}" data-bs-tab="fine">${m.bsFineTab}</button>
+              <button type="button" class="bs-tab ${bsTab === 'presets' ? 'is-on' : ''}" data-bs-tab="presets">${m.bsPresetTab}</button>
+            </div>
+            <div class="bs-tab-body">${tabBodyHtml}</div>
+            <div class="bs-draft-bar">
+              <span class="bs-draft-badge ${bsDirty ? 'is-dirty' : 'is-clean'}" id="bsDraftBadge">${bsDirty ? m.bsDraftDirty : m.bsDraftClean}</span>
+              <button type="button" class="u-btn ${doneAll || u.bsApplied ? 'u-done' : 'u-mcr'}" data-mu-finish="1" data-bs-apply="1">${doneAll ? m.bsApplied : m.bsApply} ${step >= 2 && !doneAll && bsDirty ? ptr : ''}</button>
+            </div>
+          </div>
+        </div></div>`;
+      }
       case 'mesh-editor':
         return `<div class="mu-pane">${tab(m.meTab)}<div class="u-body">
           ${langPop()}
@@ -1217,6 +1481,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         }));
         muRoot.querySelectorAll('[data-mu-finish]').forEach(b => b.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (b.hasAttribute('data-bs-apply')) state.uc.bsApplied = true;
           state.simDone = true;
           syncMiniUnity();
         }));
@@ -1244,6 +1509,49 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           if (state.activeStep < 3) state.activeStep = 3;
           syncMiniUnity();
         }));
+        const markBsDirty = () => {
+          state.uc.bsApplied = false;
+          state.simDone = false;
+          if (state.activeStep < 3) state.activeStep = 3;
+        };
+        const bsPresets = {
+          balanced: { bsHeight: 100, bsHead: 100, bsBust: 100, bsWaist: 100, bsLeg: 100, bsNeck: 100, bsShoulder: 100, bsThigh: 100 },
+          petite:   { bsHeight: 88,  bsHead: 118, bsBust: 86,  bsWaist: 96,  bsLeg: 88,  bsNeck: 94,  bsShoulder: 92,  bsThigh: 96 },
+          model:    { bsHeight: 108, bsHead: 80,  bsBust: 108, bsWaist: 88,  bsLeg: 120, bsNeck: 112, bsShoulder: 106, bsThigh: 98 },
+          reset:    { bsHeight: 100, bsHead: 100, bsBust: 100, bsWaist: 100, bsLeg: 100, bsNeck: 100, bsShoulder: 100, bsThigh: 100 }
+        };
+        muRoot.querySelectorAll('[data-bs-tab]').forEach(b => b.addEventListener('click', () => {
+          state.uc.bsTab = b.getAttribute('data-bs-tab');
+          syncMiniUnity();
+        }));
+        const bsSvgSlot = document.getElementById('bsSilhouetteSlot');
+        if (bsSvgSlot) {
+          bsSvgSlot.addEventListener('click', (e) => {
+            const g = e.target && e.target.closest ? e.target.closest('[data-bs-region]') : null;
+            if (!g) return;
+            e.stopPropagation();
+            if (state.activeStep < 2) return;
+            state.uc.bsRegion = g.getAttribute('data-bs-region');
+            syncMiniUnity();
+          });
+        }
+        muRoot.querySelectorAll('[data-bs-pose]').forEach(b => b.addEventListener('click', () => {
+          state.uc.bsPose = b.getAttribute('data-bs-pose');
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-bs-cloth]').forEach(b => b.addEventListener('click', () => {
+          state.uc.bsCloth = state.uc.bsCloth === false;
+          markBsDirty();
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-bs-preset]').forEach(b => b.addEventListener('click', () => {
+          const p = b.getAttribute('data-bs-preset');
+          const vals = bsPresets[p];
+          if (vals) Object.assign(state.uc, vals);
+          state.uc.bsPreset = p === 'reset' ? 'balanced' : p;
+          markBsDirty();
+          syncMiniUnity();
+        }));
         muRoot.querySelectorAll('[data-uc-range]').forEach(inp => inp.addEventListener('input', () => {
           const k = inp.getAttribute('data-uc-range');
           const v = Number(inp.value);
@@ -1253,6 +1561,21 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
             if (k === 'wsStrength') nb.textContent = (v / 100).toFixed(2);
             else if (k === 'wsSoftness') nb.textContent = (v / 10).toFixed(1);
             else nb.textContent = v + (inp.getAttribute('data-unit') || '');
+          }
+          if (inp.hasAttribute('data-bs-slider')) {
+            state.uc.bsApplied = false;
+            state.simDone = false;
+            state.uc.bsPreset = '';
+            const svgSlot = document.getElementById('bsSilhouetteSlot');
+            if (svgSlot) svgSlot.innerHTML = renderBodyStudioSvg(state.uc);
+            const metricsSlot = document.getElementById('bsMetricsSlot');
+            if (metricsSlot) metricsSlot.innerHTML = renderBodyStudioMetrics(state.uc);
+            const badge = document.getElementById('bsDraftBadge');
+            if (badge) {
+              badge.textContent = tMU().bsDraftDirty;
+              badge.classList.remove('is-clean');
+              badge.classList.add('is-dirty');
+            }
           }
         }));
         muRoot.querySelectorAll('[data-mu-lang]').forEach(sel => sel.addEventListener('change', () => {
@@ -1751,6 +2074,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (footLic) footLic.textContent = ui.licensesBtn;
     const footCl = directoryMount.querySelector('.obs-footer-links button[data-doc-nav="changelog"]');
     if (footCl) footCl.textContent = ui.changelogBtn;
+    const gameCta = document.getElementById('vpGameCta');
+    if (gameCta) gameCta.textContent = `${lab.enterLabBtn} ↗`;
+    const gameReset = document.getElementById('vpGameReset');
+    if (gameReset) {
+      gameReset.title = lab.gameReset;
+      gameReset.setAttribute('aria-label', lab.gameReset);
+    }
   }
 
   function refreshLanguage() {

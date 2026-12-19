@@ -99,8 +99,7 @@ body {
 }
 
 .topbar,
-.vp-rail,
-.vp-hero-actions {
+.vp-rail {
   transition:
     opacity 0.92s cubic-bezier(0.22, 1, 0.36, 1),
     filter 0.92s cubic-bezier(0.22, 1, 0.36, 1),
@@ -118,20 +117,10 @@ body {
   transition-delay: 120ms;
 }
 
-.vp-hero-actions {
-  transition-delay: 220ms;
-}
-
 html.is-intro-boot,
 html.is-intro-boot body,
 body.is-intro-stage {
   background: #07080d;
-}
-
-html.is-intro-boot .obs-hero-media img,
-body.is-intro-stage .obs-hero-media img {
-  opacity: 0 !important;
-  visibility: hidden !important;
 }
 
 html.is-intro-boot .topbar,
@@ -139,15 +128,6 @@ body.is-intro-stage .topbar {
   opacity: 0;
   filter: blur(8px);
   transform: translate3d(0, -100%, 0);
-  pointer-events: none;
-  transition: none;
-}
-
-html.is-intro-boot .vp-hero-actions,
-body.is-intro-stage .vp-hero-actions {
-  opacity: 0;
-  filter: blur(10px);
-  transform: translate3d(0, 12px, 0);
   pointer-events: none;
   transition: none;
 }
@@ -161,10 +141,23 @@ body.is-intro-stage .vp-rail {
   transition: none;
 }
 
+html.is-intro-boot .vp-game-hud,
+body.is-intro-stage .vp-game-hud {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translate3d(-50%, 10px, 0);
+  transition: none;
+}
+
 /* ==========================================================================
-   Ultra-Minimal Borderless Top Bar (vladprozapas edge-to-edge aesthetic)
+   Translucent Frosted-Glass Top Bar (smooth continuous scroll ramp)
    ========================================================================== */
 .topbar {
+  --nav-bg: rgba(12, 13, 22, 0.14);
+  --nav-bd: rgba(206, 202, 246, 0.03);
+  --nav-sheen: rgba(255, 255, 255, 0.02);
+  --nav-blur: 14px;
+  --nav-sat: 128%;
   position: fixed;
   top: 0;
   left: 0;
@@ -176,21 +169,23 @@ body.is-intro-stage .vp-rail {
   padding: 0 36px;
   border-radius: 0;
   border: none;
-  border-bottom: 1px solid transparent;
-  background: linear-gradient(180deg, rgba(6, 7, 12, 0.72) 0%, rgba(6, 7, 12, 0) 100%);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-  transition: background-color 0.22s var(--ease), border-color 0.22s var(--ease);
+  border-bottom: 1px solid var(--nav-bd);
+  background: var(--nav-bg);
+  backdrop-filter: blur(var(--nav-blur)) saturate(var(--nav-sat));
+  -webkit-backdrop-filter: blur(var(--nav-blur)) saturate(var(--nav-sat));
+  box-shadow: inset 0 -1px 0 var(--nav-sheen);
+  transition:
+    opacity 0.92s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.92s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 1.05s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-body.is-scrolled .topbar,
 body.is-subpage-view .topbar {
-  background: rgba(9, 10, 16, 0.88);
-  backdrop-filter: blur(18px) saturate(130%);
-  -webkit-backdrop-filter: blur(18px) saturate(130%);
-  border-bottom-color: rgba(180, 176, 228, 0.12);
-  box-shadow: none;
+  background: rgba(9, 10, 16, 0.72);
+  backdrop-filter: blur(22px) saturate(144%);
+  -webkit-backdrop-filter: blur(22px) saturate(144%);
+  border-bottom-color: rgba(206, 202, 246, 0.095);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .brand-logo {
@@ -444,17 +439,6 @@ body.is-lab-open .vp-rail {
   background: var(--bg-deep);
 }
 
-.obs-hero-media img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 50% 48%;
-  display: block;
-  opacity: 0.9;
-}
-
 .hero-terrain-canvas {
   position: absolute;
   inset: 0;
@@ -467,18 +451,6 @@ body.is-lab-open .vp-rail {
 
 .hero-terrain-canvas.is-ready {
   opacity: 1;
-}
-
-.obs-hero-dots {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background-image: radial-gradient(rgba(180, 176, 228, 0.1) 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: radial-gradient(ellipse 42% 38% at 50% 44%, #000 0%, rgba(0, 0, 0, 0.18) 62%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 42% 38% at 50% 44%, #000 0%, rgba(0, 0, 0, 0.18) 62%, transparent 100%);
-  opacity: 0.25;
 }
 
 /* Subtle bottom-left reading scrim keeping the hero valley open for the frosted transition */
@@ -507,95 +479,125 @@ body.is-lab-open .vp-rail {
   will-change: transform, opacity;
 }
 
-.vp-hero-brand {
+/* Whisper-Minimal Valley Mini-Game HUD (4 spark dots) */
+.vp-game-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 148px;
+  z-index: 6;
+  transform: translate3d(-50%, calc(var(--vp-hero-p, 0) * -28px), 0);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 18px;
-  margin-bottom: 24px;
+  gap: 10px;
+  opacity: calc(1 - var(--vp-hero-p, 0) * 1.45);
+  transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1) 260ms, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1) 260ms;
+  pointer-events: none;
 }
 
-.vp-hero-logo {
-  width: clamp(2.8rem, 5.2vw, 4.4rem);
-  height: clamp(2.8rem, 5.2vw, 4.4rem);
-  object-fit: contain;
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 22px rgba(156, 148, 228, 0.45));
-}
-
-.vp-hero-title {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: clamp(2.8rem, 5.2vw, 4.4rem);
-  font-weight: 600;
-  line-height: 1.02;
+.vp-game-toast {
+  font-size: 0.78rem;
+  font-weight: 500;
   letter-spacing: 0.14em;
-  color: #f3f3fa;
-  text-shadow: 0 8px 32px rgba(0, 0, 0, 0.85);
+  color: rgba(226, 224, 252, 0.92);
+  text-shadow: 0 0 18px rgba(156, 148, 228, 0.75);
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  transition: opacity 0.42s var(--ease), transform 0.42s var(--ease);
+  white-space: nowrap;
 }
 
-.vp-hero-lead {
-  margin: 0 0 22px;
-  font-size: clamp(0.98rem, 1.35vw, 1.12rem);
-  font-weight: 500;
-  line-height: 1.5;
-  color: rgba(214, 215, 232, 0.88);
-  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.85);
+.vp-game-toast.is-show {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
-.obs-warm {
-  color: var(--accent-light);
-}
-
-.vp-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
+.vp-game-row {
+  display: inline-flex;
   align-items: center;
-  gap: 20px;
+  gap: 11px;
+  pointer-events: auto;
 }
 
-.vp-btn-primary {
-  height: 40px;
-  padding: 0 18px;
-  border-radius: 4px;
-  border: 1px solid rgba(185, 178, 238, 0.45);
-  background: rgba(114, 106, 214, 0.86);
-  color: #ffffff;
+.vp-gdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid rgba(190, 186, 232, 0.36);
+  background: rgba(14, 15, 26, 0.35);
+  transition: background-color 0.45s var(--ease), border-color 0.45s var(--ease), box-shadow 0.45s var(--ease), transform 0.35s var(--ease);
+}
+
+.vp-gdot.is-lit {
+  background: #dedaff;
+  border-color: #f4f2ff;
+  box-shadow: 0 0 10px rgba(164, 156, 232, 0.88), 0 0 22px rgba(130, 122, 224, 0.42);
+  transform: scale(1.18);
+}
+
+.vp-game-finale {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  pointer-events: none;
+  transition: opacity 0.55s var(--ease), transform 0.55s var(--ease);
+}
+
+.vp-game-hud.is-complete .vp-game-finale {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.vp-game-cta {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 190, 248, 0.42);
+  background: rgba(114, 106, 214, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f2f1ff;
   font-family: inherit;
-  font-size: var(--text-sm);
+  font-size: 0.76rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.18s var(--ease);
+  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease);
 }
 
-.vp-btn-primary:hover {
-  background: #7c74e0;
-  border-color: var(--accent-light);
-  transform: translateY(-1px);
+.vp-game-cta:hover {
+  background: rgba(130, 122, 224, 0.44);
+  border-color: #e4e0ff;
 }
 
-.vp-action-link {
-  border: none;
-  background: transparent;
-  padding: 6px 2px;
-  font-family: inherit;
-  font-size: var(--text-sm);
-  font-weight: 500;
+.vp-game-reset {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(180, 176, 228, 0.24);
+  background: rgba(14, 16, 28, 0.55);
   color: var(--ink-soft);
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  font-size: 0.84rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  border-bottom: 1px solid rgba(180, 176, 228, 0.24);
-  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+  transition: color 0.16s var(--ease), border-color 0.16s var(--ease), background-color 0.16s var(--ease);
 }
 
-.vp-action-link:hover {
+.vp-game-reset:hover {
   color: #f4f4fb;
-  border-bottom-color: var(--accent-light);
+  border-color: rgba(196, 190, 248, 0.48);
+  background: rgba(130, 122, 224, 0.22);
+}
+
+@media (max-width: 640px) {
+  .vp-game-hud {
+    bottom: 118px;
+  }
 }
 
 /* Reserve calm space for left rail without shifting 1440px+ centered layout */
@@ -1482,25 +1484,6 @@ body.is-subpage-view {
     padding: 76px 20px 118px;
   }
 
-  .vp-hero-brand {
-    gap: 12px;
-    margin-bottom: 18px;
-  }
-
-  .vp-hero-logo {
-    width: clamp(2.2rem, 11vw, 3rem);
-    height: clamp(2.2rem, 11vw, 3rem);
-  }
-
-  .vp-hero-title {
-    font-size: clamp(2.2rem, 11vw, 3rem);
-    letter-spacing: 0.1em;
-  }
-
-  .vp-hero-actions {
-    gap: 14px;
-  }
-
   .topbar-left {
     gap: 8px;
   }
@@ -1552,30 +1535,6 @@ body.is-subpage-view {
   .obs-hero {
     min-height: 78dvh;
     padding: 96px 20px 58px;
-  }
-
-  .obs-hero-mark {
-    width: 56px;
-    height: 56px;
-    padding: 11px;
-    border-radius: 16px;
-  }
-
-  .vp-hero-lead {
-    margin-bottom: 18px;
-    font-size: 0.94rem;
-  }
-
-  .obs-cta-btn {
-    height: 44px;
-    padding: 0 7px 0 20px;
-    font-size: 0.9rem;
-    gap: 10px;
-  }
-
-  .obs-cta-arrow {
-    width: 30px;
-    height: 30px;
   }
 
   .obs-container {
@@ -1632,6 +1591,204 @@ body.is-subpage-view {
   }
 }
 
+/* ==========================================================================
+   Body Studio Mini Unity Simulator (Obsidian Blue-Purple Aesthetic)
+   ========================================================================== */
+.bs-sim-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.bs-stage {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px;
+  border-radius: 7px;
+  background: radial-gradient(circle at 46% 42%, rgba(124, 116, 219, 0.16), rgba(10, 11, 18, 0.92));
+  border: 1px solid rgba(180, 174, 232, 0.16);
+}
+
+.bs-stage-svg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 9, 15, 0.55);
+  border-radius: 6px;
+  border: 1px solid rgba(180, 174, 232, 0.1);
+  overflow: hidden;
+}
+
+.bs-svg {
+  width: 100%;
+  max-height: 118px;
+  display: block;
+}
+
+.bs-marker {
+  cursor: pointer;
+}
+
+.bs-marker:hover circle {
+  fill: #e2ddff;
+}
+
+.bs-stage-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bs-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.bs-metric {
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: rgba(18, 20, 32, 0.85);
+  border: 1px solid rgba(180, 174, 232, 0.14);
+}
+
+.bs-metric small {
+  display: block;
+  font-size: 8px;
+  color: #9ba0b8;
+  line-height: 1.2;
+}
+
+.bs-metric strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e4e1fa;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-pose-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.bs-chip {
+  height: 20px;
+  padding: 0 3px;
+  border-radius: 4px;
+  border: 1px solid rgba(180, 174, 232, 0.18);
+  background: rgba(20, 22, 34, 0.9);
+  color: #b5b9cf;
+  font-size: 8.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bs-chip.is-on {
+  background: rgba(124, 116, 219, 0.34);
+  border-color: rgba(186, 178, 248, 0.6);
+  color: #f1efff;
+}
+
+.bs-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(10, 12, 20, 0.85);
+  border: 1px solid rgba(180, 174, 232, 0.14);
+}
+
+.bs-tab {
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #9ea2b8;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bs-tab.is-on {
+  background: rgba(124, 116, 219, 0.28);
+  color: #efecff;
+  box-shadow: inset 0 0 0 1px rgba(186, 178, 248, 0.34);
+}
+
+.bs-tab-body {
+  min-height: 76px;
+  padding: 4px 2px 0;
+}
+
+.bs-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.bs-pbtn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(180, 174, 232, 0.18);
+  background: rgba(20, 22, 34, 0.88);
+  color: #d6d4ec;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bs-pbtn.is-on {
+  background: rgba(124, 116, 219, 0.36);
+  border-color: rgba(190, 182, 250, 0.65);
+  color: #ffffff;
+}
+
+.bs-check {
+  width: 100%;
+  margin-top: 6px;
+  justify-content: flex-start;
+}
+
+.bs-draft-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(180, 174, 232, 0.12);
+}
+
+.bs-draft-badge {
+  font-size: 8.8px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.bs-draft-badge.is-dirty {
+  background: rgba(226, 180, 96, 0.14);
+  color: #f3c87c;
+  border: 1px solid rgba(226, 180, 96, 0.32);
+}
+
+.bs-draft-badge.is-clean {
+  background: rgba(110, 206, 170, 0.12);
+  color: #96e0c2;
+  border: 1px solid rgba(110, 206, 170, 0.28);
+}
+
 /* Reduced Motion Respect */
 @media (prefers-reduced-motion: reduce) {
   .vp-hero-bottom,
@@ -1646,8 +1803,6 @@ body.is-subpage-view {
   .lic-card,
   .feat-card,
   .pager-card,
-  .obs-cta-btn,
-  .obs-cta-arrow,
   .obs-card-arrow,
   .obs-tool-icon {
     animation: none !important;

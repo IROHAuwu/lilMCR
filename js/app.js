@@ -724,13 +724,33 @@ function initApp() {
   window.addEventListener('hashchange', syncHashLabState);
 
   if (topbar) {
-    const syncScroll = () => {
+    let navRaf = 0;
+    const applyNavScroll = () => {
+      navRaf = 0;
+      const t = Math.max(0, Math.min(1, window.scrollY / 260));
+      const p = t * t * (3 - 2 * t);
+      const r = Math.round(12 + (9 - 12) * p);
+      const g = Math.round(13 + (10 - 13) * p);
+      const b = Math.round(22 + (16 - 22) * p);
+      const bgA = (0.14 + 0.58 * p).toFixed(3);
+      const bdA = (0.03 + 0.065 * p).toFixed(3);
+      const shA = (0.02 + 0.02 * p).toFixed(3);
+      const blurPx = (14 + 8 * p).toFixed(1);
+      const satPct = Math.round(128 + 16 * p);
+      topbar.style.setProperty('--nav-bg', `rgba(${r}, ${g}, ${b}, ${bgA})`);
+      topbar.style.setProperty('--nav-bd', `rgba(206, 202, 246, ${bdA})`);
+      topbar.style.setProperty('--nav-sheen', `rgba(255, 255, 255, ${shA})`);
+      topbar.style.setProperty('--nav-blur', `${blurPx}px`);
+      topbar.style.setProperty('--nav-sat', `${satPct}%`);
       const scrolled = window.scrollY > 12;
       document.body.classList.toggle('is-scrolled', scrolled);
       topbar.classList.toggle('is-scrolled', scrolled);
     };
+    const syncScroll = () => {
+      if (!navRaf) navRaf = requestAnimationFrame(applyNavScroll);
+    };
     window.addEventListener('scroll', syncScroll, { passive: true });
-    syncScroll();
+    applyNavScroll();
   }
 
   bindSunPad();
