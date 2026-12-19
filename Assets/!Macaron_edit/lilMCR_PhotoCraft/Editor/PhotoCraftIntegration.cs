@@ -29,9 +29,10 @@ namespace Chromaloom
         static readonly HashSet<PhotoCraft> s_instances=new HashSet<PhotoCraft>();
         static bool s_coordinatorRegistered;
 
-        // NDMF is optional. Exclude only the resolved avatar root via MacaronPreviewCoordinator
-        // (refcounted) because NDMF proxies do not inherit Photo Craft's per-slot MaterialPropertyBlocks.
-        bool previewVisible,exclusionWarning,hasDirectPreviewExclusion,suspendedByCoordinator;
+        // MacaronPreviewCoordinator automatically mirrors per-slot MaterialPropertyBlocks onto active NDMF
+        // preview proxy renderers, so Photo Craft previews live on Body Studio / MA deformed avatars without
+        // excluding the avatar from NDMF preview.
+        bool previewVisible,hasDirectPreviewExclusion,suspendedByCoordinator;
         GameObject previewTarget;
 
         [InitializeOnLoadMethod]
@@ -110,12 +111,6 @@ namespace Chromaloom
             previewTarget=null;
             MacaronPreviewCoordinator.ReleaseNdmfAvatarExclusion(this);
         }
-        void PreviewWarning(string detail)
-        {
-            if(exclusionWarning)return;
-            exclusionWarning=true;
-            Debug.LogWarning("[PhotoCraft] "+PhotoCraftText.L("無法隔離 NDMF 代理預覽。","NDMF のプロキシ表示を解除できませんでした。")+(string.IsNullOrEmpty(detail)?"":" "+detail));
-        }
         void SyncDirectPreview()
         {
             if(!previewVisible||suspendedByCoordinator||!mesh||compare||EditorApplication.isPlayingOrWillChangePlaymode||
@@ -123,14 +118,6 @@ namespace Chromaloom
                 ReleaseDirectPreview();
                 return;
             }
-            if(hasDirectPreviewExclusion&&previewTarget==mesh.gameObject)return;
-            if(!MacaronPreviewCoordinator.AcquireNdmfAvatarExclusion(this,mesh.gameObject,out string err)){
-                hasDirectPreviewExclusion=false;
-                previewTarget=null;
-                PreviewWarning(err);
-                return;
-            }
-            hasDirectPreviewExclusion=true;
             previewTarget=mesh.gameObject;
         }
 

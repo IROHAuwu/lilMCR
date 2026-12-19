@@ -43,6 +43,46 @@ namespace lilMCR.BodyStudio
         private static readonly HashSet<BodyStudioPreviewNode> s_activeNodes = new HashSet<BodyStudioPreviewNode>();
         private static readonly Dictionary<int, int> s_avatarTopoHashes = new Dictionary<int, int>();
         private static readonly Dictionary<int, int> s_avatarBindingRevs = new Dictionary<int, int>();
+        private static readonly Dictionary<Mesh, Mesh> s_previewToUpstreamMesh = new Dictionary<Mesh, Mesh>();
+
+        internal static void RegisterPreviewMeshOrigin(Mesh previewMesh, Mesh upstreamBase)
+        {
+            if (previewMesh != null && upstreamBase != null && previewMesh != upstreamBase)
+                s_previewToUpstreamMesh[previewMesh] = upstreamBase;
+        }
+
+        internal static void UnregisterPreviewMeshOrigin(Mesh previewMesh)
+        {
+            if (previewMesh != null)
+                s_previewToUpstreamMesh.Remove(previewMesh);
+        }
+
+        internal static Mesh UnwrapUpstreamProxyMesh(Renderer original, Renderer proxy)
+        {
+            Mesh proxyMesh = BodyStudioClothingDetector.GetSharedMesh(proxy);
+            if (proxyMesh == null) return null;
+
+            if (s_previewToUpstreamMesh.TryGetValue(proxyMesh, out Mesh upstream))
+            {
+                Mesh clean = upstream != null ? upstream : BodyStudioClothingDetector.GetSharedMesh(original);
+                if (clean != null && clean != proxyMesh)
+                {
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, clean);
+                    return clean;
+                }
+            }
+            else if (proxyMesh.name.EndsWith("_MCR_BodyStudioPreview", StringComparison.Ordinal))
+            {
+                Mesh clean = BodyStudioClothingDetector.GetSharedMesh(original);
+                if (clean != null && clean != proxyMesh)
+                {
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, clean);
+                    return clean;
+                }
+            }
+
+            return proxyMesh;
+        }
 
         internal static void RegisterActiveNode(BodyStudioPreviewNode node)
         {
@@ -339,8 +379,7 @@ namespace lilMCR.BodyStudio
                     {
                         BodyStudioPreviewNode n = snapshot[i];
                         if (n == null || n.IsDisposed) continue;
-                        if (poseActive) n.RestoreBaseMeshesImmediate();
-                        else n.OnFrameGroup();
+                        n.OnFrameGroup();
                     }
                 }
             }
@@ -351,7 +390,7 @@ namespace lilMCR.BodyStudio
                 s_lastTopologyKey = topo;
                 PublishedTopologyKey.Value = topo;
             }
-            else if (live && !poseActive && !handledNodes && s_activeNodes.Count > 0)
+            else if (live && !handledNodes && s_activeNodes.Count > 0)
             {
                 var snapshot = new BodyStudioPreviewNode[s_activeNodes.Count];
                 s_activeNodes.CopyTo(snapshot);
@@ -500,7 +539,7 @@ namespace lilMCR.BodyStudio
             foreach (var (original, proxy) in proxyPairs)
             {
                 if (original == null || proxy == null) continue;
-                Mesh proxyMesh = BodyStudioClothingDetector.GetSharedMesh(proxy);
+                Mesh proxyMesh = UnwrapUpstreamProxyMesh(original, proxy);
                 if (proxyMesh == null || proxyMesh.vertexCount == 0) continue;
 
                 context.Observe(original, r => BodyStudioClothingDetector.GetSharedMesh(r), (a, b) => a == b);
@@ -514,7 +553,6 @@ namespace lilMCR.BodyStudio
 
             var node = new BodyStudioPreviewNode(avatarRoot, pairs, baseMeshes);
             node.RequestFastInitialPass();
-            node.OnFrameGroup();
             return Task.FromResult<IRenderFilterNode>(node);
         }
 
@@ -593,6 +631,78 @@ namespace lilMCR.BodyStudio
                 }
             }
         }
+
+        internal static void AugmentProxySingleMapping(
+            List<(Renderer original, Renderer proxy)> pairs,
+            Dictionary<Transform, Matrix4x4> worldMap)
+        {
+            if (pairs == null || worldMap == null) return;
+            Dictionary<string, List<Transform>> origByName = null;
+
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                if (!(pairs[i].original is SkinnedMeshRenderer origSmr) || origSmr == null) continue;
+                if (!(pairs[i].proxy is SkinnedMeshRenderer proxySmr) || proxySmr == null) continue;
+
+                Transform[] origBones = origSmr.bones;
+                Transform[] proxyBones = proxySmr.bones;
+                if (origBones == null || proxyBones == null || proxyBones.Length == 0) continue;
+
+                if (origBones.Length == proxyBones.Length)
+                {
+                    for (int b = 0; b < proxyBones.Length; b++)
+                    {
+                        Transform pb = proxyBones[b];
+                        Transform ob = origBones[b];
+                        if (pb == null || ob == null || pb == ob) continue;
+                        if (!worldMap.ContainsKey(pb) && worldMap.TryGetValue(ob, out Matrix4x4 m))
+                            worldMap[pb] = m;
+                    }
+                }
+                else if (origBones.Length > 0)
+                {
+                    if (origByName == null) origByName = new Dictionary<string, List<Transform>>(StringComparer.Ordinal);
+                    else origByName.Clear();
+
+                    for (int b = 0; b < origBones.Length; b++)
+                    {
+                        Transform ob = origBones[b];
+                        if (ob == null || string.IsNullOrEmpty(ob.name)) continue;
+                        if (!origByName.TryGetValue(ob.name, out List<Transform> list))
+                        {
+                            list = new List<Transform>(1);
+                            origByName[ob.name] = list;
+                        }
+                        list.Add(ob);
+                    }
+
+                    for (int b = 0; b < proxyBones.Length; b++)
+                    {
+                        Transform pb = proxyBones[b];
+                        if (pb == null || worldMap.ContainsKey(pb)) continue;
+                        if (!origByName.TryGetValue(pb.name, out List<Transform> candidates) || candidates.Count == 0)
+                            continue;
+
+                        Transform matched = candidates[0];
+                        if (candidates.Count > 1 && pb.parent != null)
+                        {
+                            string pName = pb.parent.name;
+                            for (int c = 0; c < candidates.Count; c++)
+                            {
+                                if (candidates[c].parent != null && string.Equals(candidates[c].parent.name, pName, StringComparison.Ordinal))
+                                {
+                                    matched = candidates[c];
+                                    break;
+                                }
+                            }
+                        }
+                        if (matched == pb) continue;
+                        if (worldMap.TryGetValue(matched, out Matrix4x4 m))
+                            worldMap[pb] = m;
+                    }
+                }
+            }
+        }
     }
 
     internal sealed class BodyStudioPreviewNode : IRenderFilterNode
@@ -612,8 +722,13 @@ namespace lilMCR.BodyStudio
         private readonly Dictionary<Renderer, int> _appliedClothBsByOrig = new Dictionary<Renderer, int>();
         private readonly Dictionary<Renderer, int> _appliedNonClothBsByOrig = new Dictionary<Renderer, int>();
         private readonly Dictionary<Renderer, int> _rawClothBsScratch = new Dictionary<Renderer, int>();
+        private readonly List<Renderer> _proxyResolveScratch = new List<Renderer>(2);
+        private readonly Dictionary<Mesh, int> _poseBindposeAppliedRev = new Dictionary<Mesh, int>();
+        private readonly Dictionary<Renderer, Mesh> _poseStaticOutputs = new Dictionary<Renderer, Mesh>();
+        private readonly Dictionary<Renderer, int> _poseStaticAppliedRev = new Dictionary<Renderer, int>();
         private Dictionary<Transform, Matrix4x4> _cachedPreWorld;
         private Dictionary<Transform, Matrix4x4> _cachedPostWorld;
+        private Dictionary<Transform, Matrix4x4> _cachedDeformedRestWorld;
         private string _cachedMatrixInputKey;
         private int _cachedFloorKey;
         private int _lastActiveMaskHash;
@@ -670,6 +785,7 @@ namespace lilMCR.BodyStudio
 
         internal void RestoreBaseMeshesImmediate()
         {
+            RestoreAllPoseBindposes();
             if (_pairs == null || _baseProxyMeshes == null) return;
             for (int i = 0; i < _pairs.Count; i++)
             {
@@ -684,6 +800,7 @@ namespace lilMCR.BodyStudio
             _appliedNonClothBsByOrig.Clear();
             _cachedPreWorld = null;
             _cachedPostWorld = null;
+            _cachedDeformedRestWorld = null;
             _cachedMatrixInputKey = null;
             _lastSkeletonHash = null;
             _lastClothConfigHash = null;
@@ -721,6 +838,10 @@ namespace lilMCR.BodyStudio
                     return Task.FromResult<IRenderFilterNode>(null);
 
                 Mesh proxyMesh = BodyStudioClothingDetector.GetSharedMesh(proxy);
+                if (proxyMesh != null && (createdSet == null || !createdSet.Contains(proxyMesh)))
+                {
+                    proxyMesh = BodyStudioPreviewFilter.UnwrapUpstreamProxyMesh(original, proxy);
+                }
                 if (proxyMesh == null || proxyMesh.vertexCount == 0)
                     return Task.FromResult<IRenderFilterNode>(null);
 
@@ -793,9 +914,23 @@ namespace lilMCR.BodyStudio
                     else if (!liveOutputs.Contains(cm))
                     {
                         _created.RemoveAt(i);
+                        _poseBindposeAppliedRev.Remove(cm);
+                        BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(cm);
                         Object.DestroyImmediate(cm);
                     }
                 }
+            }
+
+            staleOrigs.Clear();
+            foreach (Renderer key in _poseStaticOutputs.Keys)
+                if (key == null || !nextOrigSet.Contains(key)) staleOrigs.Add(key);
+            for (int i = 0; i < staleOrigs.Count; i++)
+            {
+                Renderer k = staleOrigs[i];
+                if (_poseStaticOutputs.TryGetValue(k, out Mesh sm) && sm != null)
+                    Object.DestroyImmediate(sm);
+                _poseStaticOutputs.Remove(k);
+                _poseStaticAppliedRev.Remove(k);
             }
 
             _cachedMatrixInputKey = null;
@@ -807,10 +942,22 @@ namespace lilMCR.BodyStudio
         public void OnFrame(Renderer original, Renderer proxy)
         {
             if (original == null || proxy == null) return;
-            if (BodyStudioPreviewState.IsPosePreviewActive)
+            if (_origToPairIdx.TryGetValue(original, out int pIdx) && _pairs[pIdx].proxy != proxy)
             {
-                if (_baseProxyMeshes != null && _baseProxyMeshes.TryGetValue(original, out Mesh baseMesh) && baseMesh != null)
+                _pairs[pIdx] = (original, proxy);
+            }
+            if (BodyStudioPreviewState.IsPosePreviewActive
+                && BodyStudioPosePreview.ActiveAvatar == _avatarRoot
+                && !(original is SkinnedMeshRenderer))
+            {
+                if (_poseStaticOutputs.TryGetValue(original, out Mesh staticPoseMesh) && staticPoseMesh != null)
+                {
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, staticPoseMesh);
+                }
+                else if (_baseProxyMeshes != null && _baseProxyMeshes.TryGetValue(original, out Mesh baseMesh) && baseMesh != null)
+                {
                     BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
+                }
                 return;
             }
             if (_outputs.TryGetValue(original, out Mesh mesh) && mesh != null)
@@ -819,15 +966,34 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void SyncLivePrimaryProxies()
+        {
+            if (_pairs == null) return;
+            for (int i = 0; i < _pairs.Count; i++)
+            {
+                Renderer orig = _pairs[i].original;
+                Renderer proxy = _pairs[i].proxy;
+                if (orig == null || !orig.enabled || !orig.gameObject.activeInHierarchy) continue;
+                if (proxy != null && proxy.enabled && proxy.gameObject.activeInHierarchy) continue;
+                int count = MacaronCore.ResolvePreviewRenderers(orig, _proxyResolveScratch);
+                if (count == 1 && _proxyResolveScratch[0] != null && _proxyResolveScratch[0] != proxy)
+                {
+                    _pairs[i] = (orig, _proxyResolveScratch[0]);
+                }
+                _proxyResolveScratch.Clear();
+            }
+        }
+
         public void OnFrameGroup()
         {
             if (_disposed || _avatarRoot == null || _pairs == null || _pairs.Count == 0 || _baseProxyMeshes == null) return;
-            // While AnimationMode pose preview is active, swap proxies back to their clean un-baked meshes so the live
-            // bone pivots drive posed hands/fingers cleanly with zero pre-baked rest-space stretching or shearing.
-            if (BodyStudioPreviewState.IsPosePreviewActive)
+
+            SyncLivePrimaryProxies();
+            bool posePreviewForAvatar = BodyStudioPreviewState.IsPosePreviewActive
+                && BodyStudioPosePreview.ActiveAvatar == _avatarRoot;
+            if (!posePreviewForAvatar && (_poseBindposeAppliedRev.Count > 0 || _poseStaticOutputs.Count > 0))
             {
-                RestoreBaseMeshesImmediate();
-                return;
+                RestoreAllPoseBindposes();
             }
 
             BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(_avatarRoot);
@@ -871,6 +1037,7 @@ namespace lilMCR.BodyStudio
 
                 bool hadCustomMeshes = _created.Count > 0;
                 var oldMeshes = new List<Mesh>(_created);
+                RestoreAllPoseBindposes();
                 _outputs.Clear();
                 _appliedRendererHash.Clear();
                 _appliedClothBsByOrig.Clear();
@@ -880,6 +1047,7 @@ namespace lilMCR.BodyStudio
                 _cachedClothTargetSet.Clear();
                 _cachedPreWorld = null;
                 _cachedPostWorld = null;
+                _cachedDeformedRestWorld = null;
                 _cachedMatrixInputKey = null;
                 _cachedClassificationValid = false;
                 _lastSkeletonHash = defaultKey;
@@ -904,7 +1072,11 @@ namespace lilMCR.BodyStudio
 
                 for (int i = 0; i < oldMeshes.Count; i++)
                 {
-                    if (oldMeshes[i] != null) Object.DestroyImmediate(oldMeshes[i]);
+                    if (oldMeshes[i] != null)
+                    {
+                        BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(oldMeshes[i]);
+                        Object.DestroyImmediate(oldMeshes[i]);
+                    }
                 }
                 if (hadCustomMeshes
                     && draft == null
@@ -919,28 +1091,50 @@ namespace lilMCR.BodyStudio
 
             // Evaluate pre/post bone matrices & quantized floor shift key prior to building needUpdate so
             // enabling high-heel/shoe renderers updates Face, Hair, and Body in lockstep (zero head-body detachment).
-            BodyBoneMap boneMap = BodyStudioBoneResolver.Resolve(_avatarRoot);
-            int footBsHash = activeProtection.floorProtection
-                ? ComputeFootRenderersBlendShapeHash(_pairs, _baseProxyMeshes, boneMap)
-                : 0;
-            string matrixInputKey = skeletonParamHash + "|A" + activeMaskHash + "|FB" + footBsHash;
-            if (_cachedPreWorld == null || _cachedPostWorld == null
-                || !string.Equals(_cachedMatrixInputKey, matrixInputKey, StringComparison.Ordinal))
+            if (posePreviewForAvatar)
             {
-                BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
-                    _avatarRoot,
-                    boneMap,
-                    in activeMain,
-                    in activeFine,
-                    in activeProtection,
-                    out _cachedPreWorld,
-                    out _cachedPostWorld,
-                    out float yBefore,
-                    out float yAfter);
-                BodyStudioPreviewFilter.AugmentProxyBoneMappings(_pairs, _cachedPreWorld, _cachedPostWorld);
-                float effectiveFloorDelta = (activeProtection.floorProtection ? (yAfter - yBefore) : 0f) + activeProtection.floorOffsetY;
-                _cachedFloorKey = Mathf.RoundToInt(effectiveFloorDelta * 10000f);
-                _cachedMatrixInputKey = matrixInputKey;
+                int poseRev = BodyStudioPosePreview.RestPoseRevision;
+                string poseMatrixKey = "POSE_REV_" + poseRev + "|A" + activeMaskHash;
+                if (_cachedPreWorld == null || _cachedPostWorld == null || _cachedDeformedRestWorld == null
+                    || !string.Equals(_cachedMatrixInputKey, poseMatrixKey, StringComparison.Ordinal))
+                {
+                    IReadOnlyDictionary<Transform, Matrix4x4> restSrc = BodyStudioPosePreview.RestWorldMatrices;
+                    IReadOnlyDictionary<Transform, Matrix4x4> postSrc = BodyStudioPosePreview.PostRestWorldMatrices;
+                    IReadOnlyDictionary<Transform, Matrix4x4> defRestSrc = BodyStudioPosePreview.DeformedRestWorldMatrices;
+                    _cachedPreWorld = CopyMatrixDict(restSrc);
+                    _cachedPostWorld = CopyMatrixDict(postSrc);
+                    _cachedDeformedRestWorld = CopyMatrixDict(defRestSrc);
+                    BodyStudioPreviewFilter.AugmentProxyBoneMappings(_pairs, _cachedPreWorld, _cachedPostWorld);
+                    BodyStudioPreviewFilter.AugmentProxySingleMapping(_pairs, _cachedDeformedRestWorld);
+                    _cachedFloorKey = Mathf.RoundToInt(BodyStudioPosePreview.FloorDeltaY * 10000f);
+                    _cachedMatrixInputKey = poseMatrixKey;
+                }
+            }
+            else
+            {
+                BodyBoneMap boneMap = BodyStudioBoneResolver.Resolve(_avatarRoot);
+                int footBsHash = activeProtection.floorProtection
+                    ? ComputeFootRenderersBlendShapeHash(_pairs, _baseProxyMeshes, boneMap)
+                    : 0;
+                string matrixInputKey = skeletonParamHash + "|A" + activeMaskHash + "|FB" + footBsHash;
+                if (_cachedPreWorld == null || _cachedPostWorld == null
+                    || !string.Equals(_cachedMatrixInputKey, matrixInputKey, StringComparison.Ordinal))
+                {
+                    BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
+                        _avatarRoot,
+                        boneMap,
+                        in activeMain,
+                        in activeFine,
+                        in activeProtection,
+                        out _cachedPreWorld,
+                        out _cachedPostWorld,
+                        out float yBefore,
+                        out float yAfter);
+                    BodyStudioPreviewFilter.AugmentProxyBoneMappings(_pairs, _cachedPreWorld, _cachedPostWorld);
+                    float effectiveFloorDelta = (activeProtection.floorProtection ? (yAfter - yBefore) : 0f) + activeProtection.floorOffsetY;
+                    _cachedFloorKey = Mathf.RoundToInt(effectiveFloorDelta * 10000f);
+                    _cachedMatrixInputKey = matrixInputKey;
+                }
             }
 
             string skeletonHash = skeletonParamHash + "|F" + _cachedFloorKey;
@@ -1081,6 +1275,10 @@ namespace lilMCR.BodyStudio
             {
                 _lastSkeletonHash = skeletonHash;
                 _lastClothConfigHash = clothConfigHash;
+                if (posePreviewForAvatar)
+                {
+                    SyncPosePreviewBindposesAndStaticMeshes(BodyStudioPosePreview.RestPoseRevision);
+                }
                 return;
             }
 
@@ -1184,6 +1382,11 @@ namespace lilMCR.BodyStudio
                 {
                     replacedMeshes.Add(prevMesh);
                 }
+                if (_baseProxyMeshes.TryGetValue(u.orig, out Mesh srcBase) && srcBase != null && u.mesh != srcBase)
+                {
+                    BodyStudioPreviewFilter.RegisterPreviewMeshOrigin(u.mesh, srcBase);
+                }
+                _poseBindposeAppliedRev.Remove(u.mesh);
                 _outputs[u.orig] = u.mesh;
                 _appliedRendererHash[u.orig] = u.hash;
             }
@@ -1198,6 +1401,11 @@ namespace lilMCR.BodyStudio
                 if (retained.Add(m)) _created.Add(m);
             }
 
+            if (posePreviewForAvatar)
+            {
+                SyncPosePreviewBindposesAndStaticMeshes(BodyStudioPosePreview.RestPoseRevision);
+            }
+
             for (int i = 0; i < stagedUpdates.Count; i++)
             {
                 OnFrame(stagedUpdates[i].orig, stagedUpdates[i].proxy);
@@ -1206,7 +1414,11 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < replacedMeshes.Count; i++)
             {
                 if (replacedMeshes[i] != null && !retained.Contains(replacedMeshes[i]))
+                {
+                    _poseBindposeAppliedRev.Remove(replacedMeshes[i]);
+                    BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(replacedMeshes[i]);
                     Object.DestroyImmediate(replacedMeshes[i]);
+                }
             }
 
             _lastSkeletonHash = skeletonHash;
@@ -1551,6 +1763,164 @@ namespace lilMCR.BodyStudio
             return hash;
         }
 
+        private static Dictionary<Transform, Matrix4x4> CopyMatrixDict(IReadOnlyDictionary<Transform, Matrix4x4> src)
+        {
+            var dst = new Dictionary<Transform, Matrix4x4>(src != null ? src.Count + 16 : 16);
+            if (src != null)
+            {
+                foreach (var kv in src)
+                {
+                    if (kv.Key != null) dst[kv.Key] = kv.Value;
+                }
+            }
+            return dst;
+        }
+
+        private static bool IsApproxIdentity(in Matrix4x4 m)
+        {
+            return Mathf.Abs(m.m00 - 1f) < 1e-4f && Mathf.Abs(m.m11 - 1f) < 1e-4f && Mathf.Abs(m.m22 - 1f) < 1e-4f
+                && Mathf.Abs(m.m01) < 1e-4f && Mathf.Abs(m.m02) < 1e-4f && Mathf.Abs(m.m03) < 1e-4f
+                && Mathf.Abs(m.m10) < 1e-4f && Mathf.Abs(m.m12) < 1e-4f && Mathf.Abs(m.m13) < 1e-4f
+                && Mathf.Abs(m.m20) < 1e-4f && Mathf.Abs(m.m21) < 1e-4f && Mathf.Abs(m.m23) < 1e-4f;
+        }
+
+        private void SyncPosePreviewBindposesAndStaticMeshes(int poseRev)
+        {
+            if (_pairs == null || _baseProxyMeshes == null || _cachedPreWorld == null || _cachedDeformedRestWorld == null)
+                return;
+
+            for (int i = 0; i < _pairs.Count; i++)
+            {
+                Renderer orig = _pairs[i].original;
+                Renderer proxy = _pairs[i].proxy;
+                if (orig == null || proxy == null || !orig.enabled || !orig.gameObject.activeInHierarchy) continue;
+
+                if (orig is SkinnedMeshRenderer && proxy is SkinnedMeshRenderer proxySmr)
+                {
+                    if (!_outputs.TryGetValue(orig, out Mesh outMesh) || outMesh == null) continue;
+                    if (!_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) || baseMesh == null || outMesh == baseMesh) continue;
+
+                    if (!_poseBindposeAppliedRev.TryGetValue(outMesh, out int appliedRev) || appliedRev != poseRev)
+                    {
+                        Matrix4x4[] origBind = baseMesh.bindposes;
+                        Transform[] bones = proxySmr.bones;
+                        if (origBind != null && bones != null && origBind.Length == bones.Length && origBind.Length > 0)
+                        {
+                            var poseBind = new Matrix4x4[origBind.Length];
+                            for (int b = 0; b < origBind.Length; b++)
+                            {
+                                Transform bt = bones[b];
+                                if (bt != null
+                                    && _cachedPreWorld.TryGetValue(bt, out Matrix4x4 wPre)
+                                    && _cachedDeformedRestWorld.TryGetValue(bt, out Matrix4x4 wDefRest))
+                                {
+                                    poseBind[b] = wDefRest.inverse * wPre * origBind[b];
+                                }
+                                else
+                                {
+                                    poseBind[b] = origBind[b];
+                                }
+                            }
+                            outMesh.bindposes = poseBind;
+                            _poseBindposeAppliedRev[outMesh] = poseRev;
+                        }
+                    }
+
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, outMesh);
+                }
+                else
+                {
+                    if (!_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) || baseMesh == null) continue;
+                    Matrix4x4 localIso = Matrix4x4.identity;
+                    if (_cachedPostWorld != null
+                        && BodyStudioMeshEval.ResolveBoneWorldMatrix(orig.transform, _cachedDeformedRestWorld, out Matrix4x4 wDef)
+                        && BodyStudioMeshEval.ResolveBoneWorldMatrix(orig.transform, _cachedPostWorld, out Matrix4x4 wPost))
+                    {
+                        localIso = wDef.inverse * wPost;
+                    }
+
+                    if (IsApproxIdentity(in localIso))
+                    {
+                        if (_poseStaticOutputs.TryGetValue(orig, out Mesh prevStatic) && prevStatic != null)
+                        {
+                            Object.DestroyImmediate(prevStatic);
+                        }
+                        _poseStaticOutputs.Remove(orig);
+                        _poseStaticAppliedRev.Remove(orig);
+                        BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
+                    }
+                    else
+                    {
+                        if (!_poseStaticOutputs.TryGetValue(orig, out Mesh staticMesh) || staticMesh == null
+                            || !_poseStaticAppliedRev.TryGetValue(orig, out int sRev) || sRev != poseRev)
+                        {
+                            if (staticMesh == null)
+                            {
+                                staticMesh = Object.Instantiate(baseMesh);
+                                staticMesh.name = baseMesh.name + "_MCR_BodyStudioPoseStatic";
+                                staticMesh.hideFlags = HideFlags.HideAndDontSave;
+                                _poseStaticOutputs[orig] = staticMesh;
+                            }
+                            Vector3[] sp = baseMesh.vertices;
+                            Vector3[] sn = baseMesh.normals;
+                            for (int v = 0; v < sp.Length; v++)
+                                sp[v] = localIso.MultiplyPoint3x4(sp[v]);
+                            if (sn != null && sn.Length == sp.Length)
+                            {
+                                for (int v = 0; v < sn.Length; v++)
+                                    sn[v] = BodyStudioMeshEval.TransformNormalSafe(in localIso, sn[v]);
+                                staticMesh.normals = sn;
+                            }
+                            staticMesh.vertices = sp;
+                            staticMesh.RecalculateBounds();
+                            _poseStaticAppliedRev[orig] = poseRev;
+                        }
+                        BodyStudioClothingDetector.SetSharedMesh(proxy, staticMesh);
+                    }
+                }
+            }
+        }
+
+        private void RestoreAllPoseBindposes()
+        {
+            if (_poseBindposeAppliedRev.Count > 0 && _baseProxyMeshes != null)
+            {
+                foreach (var kv in _outputs)
+                {
+                    Renderer orig = kv.Key;
+                    Mesh outMesh = kv.Value;
+                    if (orig == null || outMesh == null || !_poseBindposeAppliedRev.ContainsKey(outMesh)) continue;
+                    if (_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) && baseMesh != null && outMesh != baseMesh)
+                    {
+                        outMesh.bindposes = baseMesh.bindposes;
+                    }
+                }
+                _poseBindposeAppliedRev.Clear();
+            }
+
+            if (_poseStaticOutputs.Count > 0)
+            {
+                foreach (var kv in _poseStaticOutputs)
+                {
+                    if (kv.Value != null) Object.DestroyImmediate(kv.Value);
+                }
+                _poseStaticOutputs.Clear();
+                _poseStaticAppliedRev.Clear();
+
+                if (_pairs != null)
+                {
+                    for (int i = 0; i < _pairs.Count; i++)
+                    {
+                        Renderer orig = _pairs[i].original;
+                        Renderer proxy = _pairs[i].proxy;
+                        if (orig == null || proxy == null || orig is SkinnedMeshRenderer) continue;
+                        if (_outputs.TryGetValue(orig, out Mesh outMesh) && outMesh != null)
+                            BodyStudioClothingDetector.SetSharedMesh(proxy, outMesh);
+                    }
+                }
+            }
+        }
+
         public void Dispose()
         {
             _disposed = true;
@@ -1574,9 +1944,21 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            foreach (var kv in _poseStaticOutputs)
+            {
+                if (kv.Value != null) Object.DestroyImmediate(kv.Value);
+            }
+            _poseStaticOutputs.Clear();
+            _poseStaticAppliedRev.Clear();
+            _poseBindposeAppliedRev.Clear();
+
             for (int i = 0; i < _created.Count; i++)
             {
-                if (_created[i] != null) Object.DestroyImmediate(_created[i]);
+                if (_created[i] != null)
+                {
+                    BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(_created[i]);
+                    Object.DestroyImmediate(_created[i]);
+                }
             }
             _created.Clear();
             _outputs.Clear();
@@ -1587,6 +1969,7 @@ namespace lilMCR.BodyStudio
             _cachedClothTargetSet.Clear();
             _cachedPreWorld = null;
             _cachedPostWorld = null;
+            _cachedDeformedRestWorld = null;
             _cachedMatrixInputKey = null;
             _cachedClassificationValid = false;
             _lastSkeletonHash = null;

@@ -337,8 +337,8 @@ namespace lilMCR.BodyStudio
             { "標準日系可愛幼年／蘿莉／正太黃金比例", new[] { "Classic Japanese anime young girl/boy silhouette", "定番のアニメ系ロリ・ショタ黄金比", "표준 일본풍 귀여운 소녀/소년 황금 비율" } },
             { "5.5 頭身（日系萌系／偏嬌小）", new[] { "5.5 Heads (Petite Anime Moe)", "5.5頭身（萌え・やや小柄）", "5.5등신 (아담한 미소녀)" } },
             { "偏軟萌的日系嬌小比例，頭部略顯圓潤可愛", new[] { "Soft petite anime proportions with a slightly rounder head", "やや小柄で可愛らしい萌え系バランス", "아담하고 귀여운 미소녀 비율" } },
-            { "6 頭身（常見 VRChat 比例）", new[] { "6 Heads (Common VRC Standard)", "6頭身（定番VRChat比率）", "6등신 (일반 VRChat 비율)" } },
-            { "多數 VRChat 改模常見的均衡六頭身比例（推薦基準）", new[] { "Balanced 6-head baseline common to most VRChat avatars (recommended)", "多くのVRChat改変で見られるバランスの良い6頭身基準（推奨）", "대부분의 VRChat 아바타에서 흔한 균형 잡힌 6등신 기준(권장)" } },
+            { "6 頭身（均衡標準比例）", new[] { "6 Heads (Balanced Standard)", "6頭身（バランス標準比率）", "6등신 (균형 잡힌 표준 비율)" } },
+            { "頭身與四肢比例均衡的自然六頭身體態", new[] { "Natural and well-balanced 6-head body proportions", "頭身と手足のバランスが整った自然な6頭身体型", "등신대와 팔다리 비율이 조화로운 자연스러운 6등신 체형" } },
             { "6.5 頭身（標準動漫身形）", new[] { "6.5 Heads (Anime Lead)", "6.5頭身（標準アニメ体型）", "6.5등신 (정석 애니 비율)" } },
             { "王道動畫與輕小說常見的高挑修長比例", new[] { "Classic light-novel & anime protagonist silhouette", "王道アニメ・ライトノベル定番のスラッとした体型", "정석 애니메이션과 라이트노벨 주인공 체형" } },
             { "7 頭身（成年寫實／御姐美男）", new[] { "7 Heads (Adult / Realistic)", "7頭身（大人・リアル寄り）", "7등신 (성인/리얼)" } },
@@ -413,7 +413,6 @@ namespace lilMCR.BodyStudio
             { "重設地板微調", new[] { "Reset Floor Offset", "床位置オフセットをリセット", "바닥 위치 오프셋 초기화" } },
             { "預估結果：視角球 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 腳底離地 {3:+0.0;-0.0;0.0} cm", new[] { "Result: View ({0:0.0}, {1:0.0}, {2:0.0}) cm · Foot Y {3:+0.0;-0.0;0.0} cm", "結果：視点 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 足裏 Y {3:+0.0;-0.0;0.0} cm", "결과: 시점 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 발바닥 Y {3:+0.0;-0.0;0.0} cm" } },
             { "重要提醒：遊戲內切換模式不支援動態更改非 Hips 骨骼長度（腿長／手長／軀幹長），VRChat 會以原始骨長覆寫 m_LocalPosition 並可能造成膝蓋／手肘折疊破圖。建議改用靜態模式，或僅切換粗細／胸／臀／整體身高。", new[] { "Warning: Toggle mode does not support animating non-Hips bone lengths (leg/arm/torso length). VRChat Humanoid IK overrides m_LocalPosition and may fold knees/elbows. Use static mode, or toggle only thickness/bust/hips/overall height.", "注意：ゲーム内切替モードは Hips 以外のボーン長（脚／腕／胴体長）の動的変更に非対応です。VRChat 側で m_LocalPosition が上書きされ膝や肘が破綻する場合があります。静的モードを使うか、太さ・胸・ヒップ・全体身長のみ切替えてください。", "주의: 게임 내 전환 모드는 Hips 외 본 길이(다리/팔/몸통 길이)의 동적 변경을 지원하지 않습니다. VRChat Humanoid IK가 m_LocalPosition을 덮어써 무릎/팔꿈치가 꺾일 수 있습니다. 정적 모드를 사용하거나 굵기/가슴/힙/전체 키만 전환하세요." } },
-            { "動作預覽採原始骨架軸心，大比例腿長／手長調整請以上傳／Play Mode 建置結果為準。", new[] { "Pose preview pivots around original bone lengths. For large leg/arm length edits, verify the Play Mode / uploaded build.", "ポーズ確認は元骨格の支点を使用します。脚長・腕長の大きな調整は Play Mode やアップロード後の結果で確認してください。", "포즈 미리보기는 원본 골격 축을 기준으로 회전합니다. 다리/팔 길이의 큰 조정은 Play Mode 또는 업로드 결과로 확인하세요." } },
         };
     }
 }

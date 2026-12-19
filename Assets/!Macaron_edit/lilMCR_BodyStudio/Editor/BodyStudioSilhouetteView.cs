@@ -392,37 +392,58 @@ namespace lilMCR.BodyStudio
             if (botY > rect.y + 4f && botY < rect.yMax - 4f)
                 GUI.DrawTexture(new Rect(rect.x + 4f, botY, rect.width - 8f, 1f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, refLine, 0f, 0f);
 
-            // Region joint markers overlay
-            for (int i = 0; i < markers.Count; i++)
+            // Region joint markers overlay (layered: unmodified -> modified -> hovered -> selected,
+            // each with a dark high-contrast halo so dots remain clearly legible over bright/white outfits).
+            for (int layer = 0; layer < 4; layer++)
             {
-                BodyStudioAvatarPreview2D.RegionMarker mk = markers[i];
-                BodyStudioRegionId normReg = NormalizeRegionForTab(mk.Region, activeTab);
-                bool isSel = normReg == selectedRegion;
-                bool isHov = normReg == hoveredRegion;
-                bool isMod = draft != null && draft.IsRegionModified(normReg, activeTab);
-
-                if (!showRegionMarkers && !isSel && !isHov && !isMod) continue;
-
-                Vector2 p = new Vector2(
-                    rect.x + mk.TopUV.x * rect.width,
-                    rect.y + mk.TopUV.y * rect.height);
-                if (!rect.Contains(p)) continue;
-
-                if (isSel || isHov)
+                for (int i = 0; i < markers.Count; i++)
                 {
-                    float ringR = isSel ? 7.5f : 6.5f;
-                    Color ringCol = isSel
-                        ? MacaronGUI.Accent
-                        : new Color(1f, 1f, 1f, 0.90f);
-                    GUI.DrawTexture(new Rect(p.x - ringR, p.y - ringR, ringR * 2f, ringR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, new Color(ringCol.r, ringCol.g, ringCol.b, 0.30f), 0f, ringR);
-                    GUI.DrawTexture(new Rect(p.x - ringR, p.y - ringR, ringR * 2f, ringR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, ringCol, 1.5f, ringR);
-                }
+                    BodyStudioAvatarPreview2D.RegionMarker mk = markers[i];
+                    BodyStudioRegionId normReg = NormalizeRegionForTab(mk.Region, activeTab);
+                    bool isSel = normReg == selectedRegion;
+                    bool isHov = !isSel && normReg == hoveredRegion;
+                    bool isMod = draft != null && draft.IsRegionModified(normReg, activeTab);
 
-                float dotR = (isSel || isHov) ? 3.5f : (isMod ? 3.5f : 2.5f);
-                Color dotCol = isMod
-                    ? MacaronGUI.Mint
-                    : ((isSel || isHov) ? MacaronGUI.Accent : new Color(1f, 1f, 1f, pro ? 0.55f : 0.70f));
-                GUI.DrawTexture(new Rect(p.x - dotR, p.y - dotR, dotR * 2f, dotR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, dotCol, 0f, dotR);
+                    if (!showRegionMarkers && !isSel && !isHov && !isMod) continue;
+
+                    int mkLayer = isSel ? 3 : (isHov ? 2 : (isMod ? 1 : 0));
+                    if (mkLayer != layer) continue;
+
+                    Vector2 p = new Vector2(
+                        rect.x + mk.TopUV.x * rect.width,
+                        rect.y + mk.TopUV.y * rect.height);
+                    if (!rect.Contains(p)) continue;
+
+                    if (isSel || isHov)
+                    {
+                        float ringR = isSel ? 9.5f : 8.2f;
+                        float haloR = ringR + 1.6f;
+                        Color ringCol = isSel
+                            ? new Color(0.36f, 0.78f, 1.00f, 1.00f)
+                            : new Color(1.00f, 1.00f, 1.00f, 0.98f);
+                        GUI.DrawTexture(new Rect(p.x - haloR, p.y - haloR, haloR * 2f, haloR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, new Color(0.04f, 0.06f, 0.12f, 0.78f), 3.2f, haloR);
+                        GUI.DrawTexture(new Rect(p.x - ringR, p.y - ringR, ringR * 2f, ringR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, new Color(ringCol.r, ringCol.g, ringCol.b, 0.28f), 0f, ringR);
+                        GUI.DrawTexture(new Rect(p.x - ringR, p.y - ringR, ringR * 2f, ringR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, ringCol, 2.0f, ringR);
+                    }
+
+                    float dotR = (isSel || isHov) ? 4.4f : (isMod ? 4.3f : 3.6f);
+                    float backR = dotR + 1.6f;
+                    Color backCol = new Color(0.04f, 0.06f, 0.13f, 0.92f);
+                    Color dotCol = isMod
+                        ? new Color(0.16f, 0.95f, 0.73f, 1.00f)
+                        : (isSel
+                            ? new Color(0.38f, 0.80f, 1.00f, 1.00f)
+                            : new Color(0.97f, 0.99f, 1.00f, 0.97f));
+
+                    GUI.DrawTexture(new Rect(p.x - backR, p.y - backR, backR * 2f, backR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, backCol, 0f, backR);
+                    GUI.DrawTexture(new Rect(p.x - dotR, p.y - dotR, dotR * 2f, dotR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, dotCol, 0f, dotR);
+
+                    if (isSel || isHov || isMod)
+                    {
+                        const float specR = 1.5f;
+                        GUI.DrawTexture(new Rect(p.x - specR, p.y - specR, specR * 2f, specR * 2f), Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, new Color(1f, 1f, 1f, 0.92f), 0f, specR);
+                    }
+                }
             }
 
             GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, cardBorder, 1f, 4f);

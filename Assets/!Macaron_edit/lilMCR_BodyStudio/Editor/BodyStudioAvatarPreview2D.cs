@@ -610,20 +610,22 @@ namespace lilMCR.BodyStudio
         {
             BodyProtectionSettings prot = draft.protection ?? BodyProtectionSettings.Default();
             Dictionary<Transform, Matrix4x4> postWorld;
-            if (BodyStudioPosePreview.IsActive)
+            if (BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveAvatar == avatarRoot)
             {
-                // Read live posed world matrices from scene transforms and propagate Modular Avatar MergeArmature/BoneProxy
-                // bindings using the clean T/A rest world matrices captured before AnimationMode started, so clothes follow
-                // the posed body cleanly in 2D preview.
+                // Read live posed world matrices from scene transforms, propagate Modular Avatar MergeArmature/BoneProxy
+                // bindings from clean T/A rest matrices, and compose Play-Mode-equivalent isolated scale matrices
+                // W_posed * (W_deformedRest)^-1 * W_postRest so posed knees/limbs match T-pose & Play Mode with zero stretch.
                 IReadOnlyDictionary<Transform, Matrix4x4> restWorld = BodyStudioPosePreview.RestWorldMatrices;
+                IReadOnlyDictionary<Transform, Matrix4x4> defRestWorld = BodyStudioPosePreview.DeformedRestWorldMatrices;
+                IReadOnlyDictionary<Transform, Matrix4x4> postRestWorld = BodyStudioPosePreview.PostRestWorldMatrices;
                 var preWorld = new Dictionary<Transform, Matrix4x4>(128);
                 var propWorld = new Dictionary<Transform, Matrix4x4>(128);
-                postWorld = new Dictionary<Transform, Matrix4x4>(128);
+                var posedWorld = new Dictionary<Transform, Matrix4x4>(128);
                 foreach (Transform tf in avatarRoot.GetComponentsInChildren<Transform>(true))
                 {
                     if (tf == null) continue;
                     Matrix4x4 live = tf.localToWorldMatrix;
-                    postWorld[tf] = live;
+                    posedWorld[tf] = live;
                     propWorld[tf] = live;
                     preWorld[tf] = (restWorld != null && restWorld.TryGetValue(tf, out Matrix4x4 rw)) ? rw : live;
                 }
@@ -634,14 +636,31 @@ namespace lilMCR.BodyStudio
                     for (int b = 0; b < bones.Length; b++)
                     {
                         Transform bt = bones[b];
-                        if (bt == null || postWorld.ContainsKey(bt)) continue;
+                        if (bt == null || posedWorld.ContainsKey(bt)) continue;
                         Matrix4x4 live = bt.localToWorldMatrix;
-                        postWorld[bt] = live;
+                        posedWorld[bt] = live;
                         propWorld[bt] = live;
                         preWorld[bt] = (restWorld != null && restWorld.TryGetValue(bt, out Matrix4x4 rw)) ? rw : live;
                     }
                 }
-                BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, boneMap, preWorld, propWorld, postWorld);
+                BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, boneMap, preWorld, propWorld, posedWorld);
+
+                postWorld = new Dictionary<Transform, Matrix4x4>(posedWorld.Count);
+                foreach (var kv in posedWorld)
+                {
+                    Transform tf = kv.Key;
+                    Matrix4x4 wPosed = kv.Value;
+                    if (defRestWorld != null && postRestWorld != null
+                        && defRestWorld.TryGetValue(tf, out Matrix4x4 wDefRest)
+                        && postRestWorld.TryGetValue(tf, out Matrix4x4 wPostRest))
+                    {
+                        postWorld[tf] = wPosed * wDefRest.inverse * wPostRest;
+                    }
+                    else
+                    {
+                        postWorld[tf] = wPosed;
+                    }
+                }
             }
             else
             {

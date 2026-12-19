@@ -2258,10 +2258,6 @@ namespace lilMCR.BodyStudio
                         }
                     }
                 }
-
-                EditorGUILayout.LabelField(
-                    BodyStudioLocalization.T("動作預覽採原始骨架軸心，大比例腿長／手長調整請以上傳／Play Mode 建置結果為準。"),
-                    EditorStyles.wordWrappedMiniLabel);
             }
         }
 

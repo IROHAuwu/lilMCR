@@ -49,11 +49,20 @@ namespace lilMCR.BodyStudio
         private static readonly List<RestTransformSnapshot> s_restBackups = new List<RestTransformSnapshot>();
         private static readonly Dictionary<Transform, RestTransformSnapshot> s_restByTf = new Dictionary<Transform, RestTransformSnapshot>();
         private static readonly Dictionary<Transform, Matrix4x4> s_restWorldByTf = new Dictionary<Transform, Matrix4x4>();
+        private static readonly Dictionary<Transform, Matrix4x4> s_deformedRestWorldByTf = new Dictionary<Transform, Matrix4x4>();
+        private static readonly Dictionary<Transform, Matrix4x4> s_postRestWorldByTf = new Dictionary<Transform, Matrix4x4>();
         private static List<BodyBoneTransformTarget> s_cachedBoneTargets;
         private static List<Transform> s_maSourceBones;
         private static BodyBoneMap s_cachedBoneMap;
+        private static int s_restPoseRevision;
+        private static bool s_suppressStateCallback;
 
+        internal static GameObject ActiveAvatar => IsActive ? s_targetAvatar : null;
+        internal static int RestPoseRevision => s_restPoseRevision;
+        internal static float FloorDeltaY => s_floorDeltaY;
         internal static IReadOnlyDictionary<Transform, Matrix4x4> RestWorldMatrices => s_restWorldByTf;
+        internal static IReadOnlyDictionary<Transform, Matrix4x4> DeformedRestWorldMatrices => s_deformedRestWorldByTf;
+        internal static IReadOnlyDictionary<Transform, Matrix4x4> PostRestWorldMatrices => s_postRestWorldByTf;
         private static Transform s_hipsBone;
         private static Transform s_floorPivot;
         private static Vector3 s_floorPivotRestWorldPos;
@@ -85,6 +94,34 @@ namespace lilMCR.BodyStudio
             EditorSceneManager.sceneSaving += OnSceneSaving;
             PrefabStage.prefabSaving -= OnPrefabSaving;
             PrefabStage.prefabSaving += OnPrefabSaving;
+            BodyStudioPreviewState.StateChanged -= OnPreviewStateChanged;
+            BodyStudioPreviewState.StateChanged += OnPreviewStateChanged;
+        }
+
+        private static void OnPreviewStateChanged()
+        {
+            if (s_suppressStateCallback || !IsActive || s_targetAvatar == null || s_activeClip == null)
+                return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+
+            // Recompute deformed rest matrices & bone targets from clean T/A rest transforms so dragging Body Studio
+            // sliders while Pose Preview is active updates the posed avatar live without accumulating drift.
+            RestoreRestTransformsOnly();
+            RebuildTargetsFromCleanRest(s_targetAvatar);
+
+            float len = Mathf.Max(0f, s_activeClip.length);
+            float t = len > 0f ? s_normalizedTime * len : 0f;
+            AnimationMode.BeginSampling();
+            try
+            {
+                AnimationMode.SampleAnimationClip(s_targetAvatar, s_activeClip, t);
+            }
+            finally
+            {
+                AnimationMode.EndSampling();
+            }
+            ApplyRigidBoneDeltasOnPose(s_targetAvatar);
         }
 
         private static void OnSceneSaving(Scene scene, string path)
@@ -148,14 +185,23 @@ namespace lilMCR.BodyStudio
             if (!s_ownsAnimationMode)
             {
                 // Capture clean T/A rest-pose bone deltas BEFORE starting AnimationMode so posed bones never pollute
-                // BodyStudioBoneResolver and we can drive the clean un-baked mesh on deformed bone pivots (no hand/finger stretch).
+                // BodyStudioBoneResolver and BodyStudioPreviewFilter can bind deformed rest meshes to shifted joint pivots.
+                s_targetAvatar = avatarRoot;
                 CaptureRestPoseAndDeltas(avatarRoot);
                 if (!s_hairPauseHeld)
                 {
                     MacaronHairPreviewPause.Acquire(s_hairPauseOwner, out _);
                     s_hairPauseHeld = true;
                 }
-                BodyStudioPreviewState.SetPosePreviewActive(true);
+                s_suppressStateCallback = true;
+                try
+                {
+                    BodyStudioPreviewState.SetPosePreviewActive(true);
+                }
+                finally
+                {
+                    s_suppressStateCallback = false;
+                }
                 if (!AnimationMode.InAnimationMode())
                 {
                     AnimationMode.StartAnimationMode();
@@ -190,7 +236,7 @@ namespace lilMCR.BodyStudio
             {
                 AnimationMode.EndSampling();
             }
-            ApplyRigidBoneDeltasOnPose();
+            ApplyRigidBoneDeltasOnPose(avatarRoot);
             SceneView.RepaintAll();
             return true;
         }
@@ -200,6 +246,8 @@ namespace lilMCR.BodyStudio
             s_restBackups.Clear();
             s_restByTf.Clear();
             s_restWorldByTf.Clear();
+            s_deformedRestWorldByTf.Clear();
+            s_postRestWorldByTf.Clear();
             s_cachedBoneTargets = null;
             s_maSourceBones = null;
             s_cachedBoneMap = null;
@@ -208,8 +256,8 @@ namespace lilMCR.BodyStudio
             s_floorDeltaY = 0f;
             s_overallHeight = 1f;
 
-            // Snapshot clean T/A world matrices for every transform under avatarRoot so 2D preview can propagate
-            // Modular Avatar MergeArmature / BoneProxy outfits onto the live posed skeleton during AnimationMode.
+            // Snapshot clean T/A world matrices for every transform under avatarRoot so 2D & 3D pose previews can map
+            // Modular Avatar MergeArmature / BoneProxy outfits and deformed rest meshes onto the live posed skeleton.
             foreach (Transform tf in avatarRoot.GetComponentsInChildren<Transform>(true))
             {
                 if (tf != null) s_restWorldByTf[tf] = tf.localToWorldMatrix;
@@ -226,6 +274,23 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            RebuildTargetsFromCleanRest(avatarRoot);
+        }
+
+        private static void RebuildTargetsFromCleanRest(GameObject avatarRoot)
+        {
+            s_deformedRestWorldByTf.Clear();
+            s_postRestWorldByTf.Clear();
+            s_cachedBoneTargets = null;
+            s_maSourceBones = null;
+            s_cachedBoneMap = null;
+            s_hipsBone = null;
+            s_floorPivot = null;
+            s_floorDeltaY = 0f;
+            s_overallHeight = 1f;
+            unchecked { s_restPoseRevision++; }
+            if (s_restPoseRevision == 0) s_restPoseRevision = 1;
+
             BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(avatarRoot);
             MacaronBodyStudio studio = null;
             if (draft == null)
@@ -233,7 +298,15 @@ namespace lilMCR.BodyStudio
                 Transform t = MacaronContainer.FindBodyStudio(avatarRoot);
                 studio = t != null ? t.GetComponent<MacaronBodyStudio>() : avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
             }
-            if (draft == null && studio == null) return;
+            if (draft == null && studio == null)
+            {
+                foreach (var kv in s_restWorldByTf)
+                {
+                    s_deformedRestWorldByTf[kv.Key] = kv.Value;
+                    s_postRestWorldByTf[kv.Key] = kv.Value;
+                }
+                return;
+            }
 
             BodyMainParams main = draft != null ? draft.main : studio.main;
             BodyFineParams fine = draft != null ? draft.fine : studio.fine;
@@ -244,7 +317,15 @@ namespace lilMCR.BodyStudio
             s_overallHeight = main.overallHeight;
 
             BodyBoneMap map = BodyStudioBoneResolver.Resolve(avatarRoot);
-            if (!map.IsHumanoid) return;
+            if (!map.IsHumanoid)
+            {
+                foreach (var kv in s_restWorldByTf)
+                {
+                    s_deformedRestWorldByTf[kv.Key] = kv.Value;
+                    s_postRestWorldByTf[kv.Key] = kv.Value;
+                }
+                return;
+            }
             s_cachedBoneMap = map;
             s_hipsBone = map.Hips;
             s_cachedBoneTargets = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in main, in fine, in prot);
@@ -257,10 +338,18 @@ namespace lilMCR.BodyStudio
 
             BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                 avatarRoot, map, in main, in fine, in prot,
-                out _, out _, out float yBefore, out float yAfter);
+                out _, out Dictionary<Transform, Matrix4x4> computedPostRest, out float yBefore, out float yAfter);
+            if (computedPostRest != null)
+            {
+                foreach (var kv in computedPostRest)
+                    s_postRestWorldByTf[kv.Key] = kv.Value;
+            }
+
             s_floorDeltaY = (prot.floorProtection ? (yAfter - yBefore) : 0f) + prot.floorOffsetY;
             s_floorPivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
-            s_floorPivotRestWorldPos = s_floorPivot != null ? s_floorPivot.position : Vector3.zero;
+            s_floorPivotRestWorldPos = s_floorPivot != null
+                ? (s_restWorldByTf.TryGetValue(s_floorPivot, out Matrix4x4 fpW) ? (Vector3)fpW.GetColumn(3) : s_floorPivot.position)
+                : Vector3.zero;
 
             if (s_cachedBoneTargets != null)
             {
@@ -274,6 +363,21 @@ namespace lilMCR.BodyStudio
                 for (int i = 0; i < s_maSourceBones.Count; i++)
                     BackupRestTransform(s_maSourceBones[i]);
             }
+
+            // Temporarily evaluate rigid-only rest transforms on the clean T/A pose to capture exact deformed joint
+            // rest world matrices (W_tilde_rest), then restore clean T/A transforms before AnimationMode sampling.
+            ApplyRigidBoneDeltasOnPose(avatarRoot);
+            foreach (var kv in s_restWorldByTf)
+            {
+                if (kv.Key != null)
+                {
+                    Matrix4x4 defW = kv.Key.localToWorldMatrix;
+                    s_deformedRestWorldByTf[kv.Key] = defW;
+                    if (!s_postRestWorldByTf.ContainsKey(kv.Key))
+                        s_postRestWorldByTf[kv.Key] = defW;
+                }
+            }
+            RestoreRestTransformsOnly();
         }
 
         private static int GetDepth(Transform tf, Transform root)
@@ -298,7 +402,7 @@ namespace lilMCR.BodyStudio
             s_restByTf[tf] = snap;
         }
 
-        private static void ApplyRigidBoneDeltasOnPose()
+        private static void ApplyRigidBoneDeltasOnPose(GameObject avatarRoot)
         {
             if (s_cachedBoneTargets != null)
             {
@@ -349,7 +453,7 @@ namespace lilMCR.BodyStudio
                     s_floorPivot.position = s_floorPivotRestWorldPos - new Vector3(0f, s_floorDeltaY, 0f);
             }
 
-            ApplyModularAvatarBindingsOnPose(s_targetAvatar);
+            ApplyModularAvatarBindingsOnPose(avatarRoot);
         }
 
         private static void ApplyModularAvatarBindingsOnPose(GameObject avatarRoot)
@@ -420,6 +524,8 @@ namespace lilMCR.BodyStudio
             s_restBackups.Clear();
             s_restByTf.Clear();
             s_restWorldByTf.Clear();
+            s_deformedRestWorldByTf.Clear();
+            s_postRestWorldByTf.Clear();
             s_cachedBoneTargets = null;
             s_maSourceBones = null;
             s_cachedBoneMap = null;
@@ -456,7 +562,15 @@ namespace lilMCR.BodyStudio
 
             if (wasActive)
             {
-                BodyStudioPreviewState.SetPosePreviewActive(false);
+                s_suppressStateCallback = true;
+                try
+                {
+                    BodyStudioPreviewState.SetPosePreviewActive(false);
+                }
+                finally
+                {
+                    s_suppressStateCallback = false;
+                }
                 SceneView.RepaintAll();
             }
         }

@@ -292,7 +292,14 @@ namespace lilMCR.FaceFix
                 var proxySmr = proxy as SkinnedMeshRenderer;
                 if (origSmr == null || proxySmr == null || proxySmr.sharedMesh == null) continue;
 
-                int sc = proxySmr.sharedMesh.blendShapeCount;
+                Mesh sourceMesh = proxySmr.sharedMesh;
+                if (sourceMesh.name.EndsWith("_MCR_BodyStudioPreview", StringComparison.Ordinal) && origSmr.sharedMesh != null)
+                {
+                    sourceMesh = origSmr.sharedMesh;
+                    proxySmr.sharedMesh = sourceMesh;
+                }
+
+                int sc = sourceMesh.blendShapeCount;
                 weightHash = WeightHash(origSmr, sc);
                 context.Observe(origSmr, r => WeightHash(r, sc), (a, b) => a == b);
 
@@ -301,12 +308,18 @@ namespace lilMCR.FaceFix
                 observedShapeCount = sc;
 
                 GameObject root = FaceFixInspector.FindAvatarRoot(c.gameObject);
-                FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(root, c, origSmr, proxySmr.sharedMesh);
-                FaceFixBuildResult res = FaceFixBuilder.Build(origSmr, c, analysis, proxySmr.sharedMesh);
+                FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(root, c, origSmr, sourceMesh);
+                FaceFixBuildResult res = FaceFixBuilder.Build(origSmr, c, analysis, sourceMesh);
                 if (res != null && res.mesh != null)
                 {
                     builtMesh = res.mesh;
                     weightsToZero = c.applyMode == MacaronFaceFix.ApplyMode.BakeBase ? res.weightsToZero : null;
+                    proxySmr.sharedMesh = builtMesh;
+                    if (weightsToZero != null)
+                    {
+                        for (int i = 0; i < weightsToZero.Count; i++)
+                            proxySmr.SetBlendShapeWeight(weightsToZero[i], 0f);
+                    }
                 }
                 else
                 {

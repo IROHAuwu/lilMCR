@@ -100,12 +100,18 @@ namespace liltoon_MCR
             public int Slot;
             public MaterialPropertyBlock Baseline;
             public bool BaselineWasEmpty;
+            public bool LastCompositedNonEmpty;
             public readonly List<MpbLayer> Layers = new List<MpbLayer>();
+            public readonly List<(Renderer Proxy, int Slot)> SyncedProxies = new List<(Renderer Proxy, int Slot)>();
         }
 
         private static readonly Dictionary<MpbKey, MpbTargetState> s_mpbStates = new Dictionary<MpbKey, MpbTargetState>();
         private static readonly MaterialPropertyBlock s_mpbScratch = new MaterialPropertyBlock();
+        private static readonly MaterialPropertyBlock s_mpbCheckScratch = new MaterialPropertyBlock();
         private static readonly List<MpbKey> s_mpbKeyScratch = new List<MpbKey>();
+        private static readonly List<Renderer> s_mpbProxyScratch = new List<Renderer>(4);
+        private static readonly List<MpbTargetState> s_mpbResyncScratch = new List<MpbTargetState>(8);
+        private static bool s_mpbBeforeRenderHooked;
 
         // Refcounted NDMF default-preview exclusions keyed by resolved avatar root.
         private sealed class ExclusionGroup
@@ -526,6 +532,7 @@ namespace liltoon_MCR
             {
                 RestoreBaseline(state);
                 s_mpbStates.Remove(key);
+                UpdateMpbBeforeRenderHook();
             }
             else
             {
@@ -562,6 +569,7 @@ namespace liltoon_MCR
                 if(key.Slot < 0) wholeChanged = true;
             }
             s_mpbKeyScratch.Clear();
+            UpdateMpbBeforeRenderHook();
             if(wholeChanged) RecompositeDependentSlots(renderer);
         }
 
@@ -588,6 +596,8 @@ namespace liltoon_MCR
             }
             s_mpbStates.Clear();
             s_mpbScratch.Clear();
+            s_mpbCheckScratch.Clear();
+            UpdateMpbBeforeRenderHook();
         }
 
         private static void ClearPropertyBlockLayerInternal(Transform rootFilter, string layerId)
@@ -623,6 +633,7 @@ namespace liltoon_MCR
                 }
             }
             s_mpbKeyScratch.Clear();
+            UpdateMpbBeforeRenderHook();
 
             if(changedWhole != null)
             {
@@ -640,8 +651,14 @@ namespace liltoon_MCR
             {
                 if(kv.Value.Renderer == null) s_mpbKeyScratch.Add(kv.Key);
             }
-            for(int i = 0; i < s_mpbKeyScratch.Count; i++) s_mpbStates.Remove(s_mpbKeyScratch[i]);
+            for(int i = 0; i < s_mpbKeyScratch.Count; i++)
+            {
+                if(s_mpbStates.TryGetValue(s_mpbKeyScratch[i], out MpbTargetState deadState))
+                    ClearSyncedProxies(deadState);
+                s_mpbStates.Remove(s_mpbKeyScratch[i]);
+            }
             s_mpbKeyScratch.Clear();
+            UpdateMpbBeforeRenderHook();
         }
 
         private static void RecompositeDependentSlots(Renderer renderer)
@@ -665,7 +682,8 @@ namespace liltoon_MCR
         {
             Renderer r = state.Renderer;
             if(r == null) return;
-            RestoreBaseline(state);
+            ClearSyncedProxies(state);
+            RestoreBaselineOnRenderer(state);
             s_mpbScratch.Clear();
             ReadBlock(r, state.Slot, s_mpbScratch);
 
@@ -675,8 +693,146 @@ namespace liltoon_MCR
                     ApplyLayers(wholeState.Layers, s_mpbScratch);
             }
             ApplyLayers(state.Layers, s_mpbScratch);
+            state.LastCompositedNonEmpty = !s_mpbScratch.isEmpty;
             WriteBlock(r, state.Slot, s_mpbScratch);
+            SyncProxiesWithBlock(state, s_mpbScratch);
             s_mpbScratch.Clear();
+            UpdateMpbBeforeRenderHook();
+        }
+
+        private static void SyncProxiesWithBlock(MpbTargetState state, MaterialPropertyBlock block)
+        {
+            Renderer orig = state.Renderer;
+            if(orig == null) return;
+            int proxyCount = MacaronCore.ResolvePreviewRenderers(orig, s_mpbProxyScratch);
+            if(proxyCount <= 0)
+            {
+                s_mpbProxyScratch.Clear();
+                return;
+            }
+
+            Material[] origMats = state.Slot >= 0 ? orig.sharedMaterials : null;
+            Material origSlotMat = (origMats != null && state.Slot < origMats.Length)
+                ? UnwrapMaterial(origMats[state.Slot])
+                : null;
+
+            for(int i = 0; i < proxyCount; i++)
+            {
+                Renderer proxy = s_mpbProxyScratch[i];
+                if(proxy == null || ReferenceEquals(proxy, orig)) continue;
+                int proxySlot = ResolveProxySlot(state.Slot, origSlotMat, proxy);
+                if(state.Slot >= 0 && proxySlot < 0) continue;
+                WriteBlock(proxy, proxySlot, block);
+                state.SyncedProxies.Add((proxy, proxySlot));
+            }
+            s_mpbProxyScratch.Clear();
+        }
+
+        private static int ResolveProxySlot(int origSlot, Material origSlotMat, Renderer proxy)
+        {
+            if(origSlot < 0) return -1;
+            Material[] proxyMats = proxy.sharedMaterials;
+            if(proxyMats == null || proxyMats.Length == 0) return -1;
+
+            if(origSlot < proxyMats.Length)
+            {
+                if(origSlotMat == null) return origSlot;
+                Material pm = UnwrapMaterial(proxyMats[origSlot]);
+                if(pm == origSlotMat || (pm != null && pm.name.StartsWith(origSlotMat.name, StringComparison.Ordinal)))
+                    return origSlot;
+            }
+
+            if(origSlotMat != null)
+            {
+                for(int s = 0; s < proxyMats.Length; s++)
+                {
+                    Material pm = UnwrapMaterial(proxyMats[s]);
+                    if(pm == origSlotMat || (pm != null && pm.name.StartsWith(origSlotMat.name, StringComparison.Ordinal)))
+                        return s;
+                }
+            }
+
+            return origSlot < proxyMats.Length ? origSlot : -1;
+        }
+
+        private static void ClearSyncedProxies(MpbTargetState state)
+        {
+            if(state == null || state.SyncedProxies.Count == 0) return;
+            for(int i = 0; i < state.SyncedProxies.Count; i++)
+            {
+                var entry = state.SyncedProxies[i];
+                if(entry.Proxy != null)
+                    WriteBlock(entry.Proxy, entry.Slot, null);
+            }
+            state.SyncedProxies.Clear();
+        }
+
+        private static void UpdateMpbBeforeRenderHook()
+        {
+            bool wantHook = s_mpbStates.Count > 0 && !EditorApplication.isPlayingOrWillChangePlaymode;
+            if(wantHook == s_mpbBeforeRenderHooked) return;
+            s_mpbBeforeRenderHooked = wantHook;
+            Application.onBeforeRender -= OnBeforeRenderSyncMpbProxies;
+            if(wantHook) Application.onBeforeRender += OnBeforeRenderSyncMpbProxies;
+        }
+
+        private static void OnBeforeRenderSyncMpbProxies()
+        {
+            if(s_mpbStates.Count == 0 || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                UpdateMpbBeforeRenderHook();
+                return;
+            }
+
+            s_mpbResyncScratch.Clear();
+            foreach(MpbTargetState state in s_mpbStates.Values)
+            {
+                Renderer orig = state.Renderer;
+                if(orig == null) continue;
+                int count = MacaronCore.ResolvePreviewRenderers(orig, s_mpbProxyScratch);
+                if(!AreSyncedProxiesCurrent(state, s_mpbProxyScratch, count))
+                {
+                    s_mpbResyncScratch.Add(state);
+                }
+                s_mpbProxyScratch.Clear();
+            }
+
+            if(s_mpbResyncScratch.Count > 0)
+            {
+                for(int i = 0; i < s_mpbResyncScratch.Count; i++)
+                    Recomposite(s_mpbResyncScratch[i]);
+                s_mpbResyncScratch.Clear();
+            }
+        }
+
+        private static bool AreSyncedProxiesCurrent(MpbTargetState state, List<Renderer> resolved, int count)
+        {
+            int validCount = 0;
+            for(int i = 0; i < count; i++)
+            {
+                if(resolved[i] != null && !ReferenceEquals(resolved[i], state.Renderer))
+                    validCount++;
+            }
+            if(validCount != state.SyncedProxies.Count) return false;
+            if(validCount == 0) return true;
+
+            int idx = 0;
+            for(int i = 0; i < count; i++)
+            {
+                Renderer p = resolved[i];
+                if(p == null || ReferenceEquals(p, state.Renderer)) continue;
+                var synced = state.SyncedProxies[idx++];
+                if(!ReferenceEquals(synced.Proxy, p)) return false;
+                if(state.LastCompositedNonEmpty)
+                {
+                    s_mpbCheckScratch.Clear();
+                    ReadBlock(p, synced.Slot, s_mpbCheckScratch);
+                    bool empty = s_mpbCheckScratch.isEmpty;
+                    s_mpbCheckScratch.Clear();
+                    if(empty) return false;
+                }
+            }
+            return true;
         }
 
         private static void ApplyLayers(List<MpbLayer> layers, MaterialPropertyBlock block)
@@ -693,10 +849,16 @@ namespace liltoon_MCR
             }
         }
 
-        private static void RestoreBaseline(MpbTargetState state)
+        private static void RestoreBaselineOnRenderer(MpbTargetState state)
         {
             if(state.Renderer == null) return;
             WriteBlock(state.Renderer, state.Slot, state.BaselineWasEmpty ? null : state.Baseline);
+        }
+
+        private static void RestoreBaseline(MpbTargetState state)
+        {
+            ClearSyncedProxies(state);
+            RestoreBaselineOnRenderer(state);
         }
 
         private static void ReadBlock(Renderer r, int slot, MaterialPropertyBlock target)
