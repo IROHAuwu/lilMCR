@@ -29,6 +29,7 @@ bool LMP_MatchesCasterProjection()
 
 void LMP_CasterMask(float2 uv)
 {
+#if !defined(_MCR_NO_CASTER_MASK)
 #if defined(MCR_LOCAL_ONLY_INCLUDED)
     if(!Macaron_LocalVisible()) return;
 #endif
@@ -37,6 +38,7 @@ void LMP_CasterMask(float2 uv)
         float mask = LIL_SAMPLE_2D(_lilMCRPCSS_CasterMask, lil_sampler_linear_repeat, uv).r;
         clip(lerp(1.0, mask, saturate(_lilMCRPCSS_CasterMaskAmount)) - 0.5);
     }
+#endif
 }
 
 #undef BEFORE_UNPACK_V2F

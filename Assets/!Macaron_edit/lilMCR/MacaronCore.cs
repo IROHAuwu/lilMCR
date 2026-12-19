@@ -487,6 +487,7 @@ namespace liltoon_MCR
         public const string KeywordSkin = "_MCR_SKIN_ON";
         public const string KeywordMasks = "_MCR_MASKS_ON";
         public const string KeywordNoDepthFx = "_MCR_NO_DEPTH_FX";
+        public const string KeywordNoCasterMask = "_MCR_NO_CASTER_MASK";
         public const string KeywordIndent = "_MCR_INDENT_ON";
         public const string KeywordOccSSAO = "_MCR_OCC_SSAO";
         public const string KeywordOccRay = "_MCR_OCC_RAY";
@@ -569,12 +570,29 @@ namespace liltoon_MCR
         /// non-destructive NDMF Resolving material clones instead of mutating disk .mat assets during build.</summary>
         public static bool NdmfBuildKeywordSyncActive;
 
+        /// <summary>True when either lilMCR or PCSS caster mask texture is assigned on m.</summary>
+        public static bool UsesCasterMask(Material m)
+        {
+            if(m == null) return false;
+            if(m.HasProperty("_MCR_CasterMask") && m.GetTexture("_MCR_CasterMask") != null) return true;
+            if(m.HasProperty("_lilMCRPCSS_CasterMask") && m.GetTexture("_lilMCRPCSS_CasterMask") != null) return true;
+            return false;
+        }
+
+        private static bool WantNoCasterMask(Material m, bool forBuildClone)
+        {
+            if(m == null) return false;
+            // Editable Material Variants keep _MCR_NO_CASTER_MASK disabled so parent caster mask edits propagate safely.
+            if(!forBuildClone && m.isVariant) return false;
+            return !UsesCasterMask(m);
+        }
+
         /// <summary>SyncShaderKeywords for NDMF build clones. forceAllowIndent keeps _MCR_INDENT_ON, and lets _MCR_IndentMask
         /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.
         /// forceAllowSkin keeps _MCR_SKIN_ON when _MCR_SkinEnable is animated on at runtime.</summary>
         public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
         {
-            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc, forceAllowSkin);
+            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc, forceAllowSkin, true);
         }
 
         /// <summary>Read-only check: true when <paramref name="m"/> needs any keyword, blue-noise, or capture-pass update
@@ -607,6 +625,8 @@ namespace liltoon_MCR
             if(m.IsKeywordEnabled(KeywordIndent) != wantIndent) return true;
             bool wantNoDepthFx = !forceAllowDepthFx && !UsesDepthFeatures(m);
             if(m.IsKeywordEnabled(KeywordNoDepthFx) != wantNoDepthFx) return true;
+            bool wantNoCasterMask = WantNoCasterMask(m, true);
+            if(m.IsKeywordEnabled(KeywordNoCasterMask) != wantNoCasterMask) return true;
             string wantOccKw = null;
             if(!wantNoDepthFx && !forceAllowDynamicOcc && m.HasProperty(PropOccMethod))
             {
@@ -633,12 +653,57 @@ namespace liltoon_MCR
         private const string BlueNoiseFileName = "MCR_BlueNoise.png";
         private static string blueNoisePathCache;
         private static string blueNoiseImportChecked;   // path whose import settings were already checked (or queued)
+        private static bool blueNoiseMissing;
+
+        [InitializeOnLoadMethod]
+        private static void RegisterBlueNoiseCacheCleanup()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= ClearBlueNoiseCache;
+            AssemblyReloadEvents.beforeAssemblyReload += ClearBlueNoiseCache;
+        }
+
+        private static void ClearBlueNoiseCache()
+        {
+            blueNoisePathCache = null;
+            blueNoiseImportChecked = null;
+            blueNoiseMissing = false;
+        }
+
+        private sealed class BlueNoiseCachePostprocessor : AssetPostprocessor
+        {
+            private static readonly string[] TextureExtensions = { ".png", ".jpg", ".jpeg", ".tga", ".psd", ".exr", ".tif", ".tiff" };
+
+            private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if(HasTexturePath(importedAssets) || HasTexturePath(deletedAssets)
+                || HasTexturePath(movedAssets) || HasTexturePath(movedFromAssetPaths))
+                {
+                    ClearBlueNoiseCache();
+                }
+            }
+
+            private static bool HasTexturePath(string[] paths)
+            {
+                if(paths == null) return false;
+                for(int i = 0; i < paths.Length; i++)
+                {
+                    string p = paths[i];
+                    if(string.IsNullOrEmpty(p)) continue;
+                    for(int e = 0; e < TextureExtensions.Length; e++)
+                    {
+                        if(p.EndsWith(TextureExtensions[e], StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                }
+                return false;
+            }
+        }
 
         // GUID first. If the .meta was lost when the folder was copied (new GUID), look the file up by name, preferring a
         // copy inside a lilMCR folder, and restore the import settings the shader needs: a regenerated .meta imports it as
         // compressed sRGB with mips, which would bend the noise values. Cached so the project scan does not search per material.
         private static Texture2D FindBlueNoise()
         {
+            if(blueNoiseMissing) return null;
             string path = AssetDatabase.GUIDToAssetPath(BlueNoiseGuid);
             if(string.IsNullOrEmpty(path) || !File.Exists(path))
             {
@@ -652,12 +717,19 @@ namespace liltoon_MCR
                         if(Path.GetFileName(p) != BlueNoiseFileName) continue;
                         if(path == null || (p.IndexOf("lilMCR", StringComparison.OrdinalIgnoreCase) >= 0 && path.IndexOf("lilMCR", StringComparison.OrdinalIgnoreCase) < 0)) path = p;
                     }
-                    if(path == null) return null;
+                    if(path == null)
+                    {
+                        blueNoisePathCache = null;
+                        blueNoiseMissing = true;
+                        return null;
+                    }
                     blueNoisePathCache = path;
                 }
                 FixBlueNoiseImport(path);
             }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if(tex == null) blueNoiseMissing = true;
+            return tex;
         }
 
         // Checked once per path. The reimport itself is deferred: this runs from the Inspector's OnGUI and the upload
@@ -709,7 +781,7 @@ namespace liltoon_MCR
             return changed;
         }
 
-        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
+        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false, bool forBuildClone = false)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             bool blueNoiseChanged = SyncBlueNoise(m);
@@ -748,6 +820,12 @@ namespace liltoon_MCR
                 if(m.IsKeywordEnabled(KeywordNoDepthFx) != wantNoDepthFx)
                 {
                     if(wantNoDepthFx) m.EnableKeyword(KeywordNoDepthFx); else m.DisableKeyword(KeywordNoDepthFx);
+                    changed = true;
+                }
+                bool wantNoCasterMask = WantNoCasterMask(m, forBuildClone);
+                if(m.IsKeywordEnabled(KeywordNoCasterMask) != wantNoCasterMask)
+                {
+                    if(wantNoCasterMask) m.EnableKeyword(KeywordNoCasterMask); else m.DisableKeyword(KeywordNoCasterMask);
                     changed = true;
                 }
                 string wantOccKw = null;

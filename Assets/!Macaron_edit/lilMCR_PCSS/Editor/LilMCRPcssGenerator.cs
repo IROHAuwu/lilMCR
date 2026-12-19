@@ -57,6 +57,16 @@ namespace lilMCR.PCSS
         private static object[] lastArgs = new object[0];
         private static void SetMessage(string key, params object[] args) { lastKey = key ?? ""; lastArgs = args ?? new object[0]; }
         public static bool LastOk;
+        private static string lastSourceFingerprint;
+
+        internal static bool CanCacheMissingPcssShaders
+        {
+            get
+            {
+                string generated = GeneratedFolder;
+                return LastOk && !string.IsNullOrEmpty(generated) && Directory.Exists(generated);
+            }
+        }
 
         //------------------------------------------------------------------------------------------
         // Locations
@@ -183,6 +193,7 @@ namespace lilMCR.PCSS
                 return Fail("找不到 lilMCR（lilCustomShaderDatas.lilblock 中 ShaderName 為「{0}」的資料夾）。請先匯入 lilMCR。", SourceShaderName);
             }
 
+            string sourceFingerprint = ComputeSourceFingerprint(src, templates);
             Dictionary<string, string> plan;
             string error;
             if(!BuildPlan(src, templates, out plan, out error)) return Fail(error);
@@ -257,23 +268,61 @@ namespace lilMCR.PCSS
 
             if(written > 0 || removed > 0)
             {
-                // The .lilcontainer importer depends on every file of its folder, so importing the changed files
-                // re-imports the shaders. Containers of a new folder are picked up by the refresh first so every
-                // parent directory is registered before the batched ImportAsset pass runs.
+                // The .lilcontainer importer depends on sibling .lilblock / .hlsl files. Refresh picks up
+                // new folders and modified files first; only run a secondary ForceUpdate pass when core PCSS
+                // shaders are still missing (cold import order) or when non-.lilcontainer files changed
+                // without all containers already being refreshed.
                 AssetDatabase.Refresh();
                 if(changedPaths.Count > 0)
                 {
-                    AssetDatabase.StartAssetEditing();
-                    try
+                    bool coreShadersMissing = Shader.Find(PcssShaderName + "/lilToon") == null
+                        || Shader.Find("Hidden/" + PcssShaderName + "/ltspass_opaque") == null;
+                    int totalContainers = 0;
+                    foreach(string key in plan.Keys)
                     {
-                        foreach(string p in changedPaths)
-                            AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                        if(key.EndsWith(".lilcontainer", StringComparison.OrdinalIgnoreCase)) totalContainers++;
                     }
-                    finally
+                    int changedContainers = 0;
+                    bool hasChangedNonContainer = false;
+                    for(int i = 0; i < changedPaths.Count; i++)
                     {
-                        AssetDatabase.StopAssetEditing();
+                        if(changedPaths[i].EndsWith(".lilcontainer", StringComparison.OrdinalIgnoreCase))
+                            changedContainers++;
+                        else
+                            hasChangedNonContainer = true;
+                    }
+
+                    if(coreShadersMissing)
+                    {
+                        AssetDatabase.StartAssetEditing();
+                        try
+                        {
+                            foreach(string p in changedPaths)
+                                AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                        }
+                        finally
+                        {
+                            AssetDatabase.StopAssetEditing();
+                        }
+                    }
+                    else if(hasChangedNonContainer && changedContainers < totalContainers)
+                    {
+                        AssetDatabase.StartAssetEditing();
+                        try
+                        {
+                            foreach(string p in changedPaths)
+                            {
+                                if(!p.EndsWith(".lilcontainer", StringComparison.OrdinalIgnoreCase))
+                                    AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                            }
+                        }
+                        finally
+                        {
+                            AssetDatabase.StopAssetEditing();
+                        }
                     }
                 }
+                lilToon.MacaronInspector.InvalidateShaderCache();
                 SetMessage("已從 {0} 產生 lilMCR PCSS 著色器（更新 {1} 個檔案，刪除 {2} 個）。", src, written, removed);
                 Debug.Log("[lilMCR PCSS] " + LastMessage);
             }
@@ -282,6 +331,7 @@ namespace lilMCR.PCSS
                 SetMessage("lilMCR PCSS 著色器已是最新（來源：{0}）。", src);
                 if(logWhenUnchanged) Debug.Log("[lilMCR PCSS] " + LastMessage);
             }
+            lastSourceFingerprint = sourceFingerprint;
             LastOk = true;
             return true;
         }
@@ -303,9 +353,65 @@ namespace lilMCR.PCSS
         {
             SetMessage(key, args);
             string message = LastMessage;
+            lastSourceFingerprint = null;
             LastOk = false;
             Debug.LogWarning("[lilMCR PCSS] " + message);
             return false;
+        }
+
+        private static string ComputeSourceFingerprint(string src, string templates)
+        {
+            if(string.IsNullOrEmpty(src) || string.IsNullOrEmpty(templates)) return null;
+            if(!Directory.Exists(src) || !Directory.Exists(templates)) return null;
+            try
+            {
+                StringBuilder sb = new StringBuilder(4096);
+                sb.Append("SRC:").Append(src.Replace('\\', '/')).Append('\n');
+                AppendDirectoryFingerprint(sb, src, "S|");
+                sb.Append("TPL:").Append(templates.Replace('\\', '/')).Append('\n');
+                AppendDirectoryFingerprint(sb, templates, "T|");
+                using(var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
+                    StringBuilder hex = new StringBuilder(hash.Length * 2);
+                    for(int i = 0; i < hash.Length; i++) hex.Append(hash[i].ToString("x2"));
+                    return hex.ToString();
+                }
+            }
+            catch(Exception)
+            {
+                return null;
+            }
+        }
+
+        private static void AppendDirectoryFingerprint(StringBuilder sb, string rootDir, string tag)
+        {
+            string normRoot = rootDir.Replace('\\', '/').TrimEnd('/');
+            string[] files = Directory.GetFiles(normRoot, "*", SearchOption.AllDirectories);
+            List<KeyValuePair<string, string>> entries = new List<KeyValuePair<string, string>>(files.Length);
+            for(int i = 0; i < files.Length; i++)
+            {
+                string file = files[i];
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                if(Array.IndexOf(CopiedExtensions, ext) < 0) continue;
+                string normFile = file.Replace('\\', '/');
+                if(normFile.Length <= normRoot.Length + 1) continue;
+                string rel = normFile.Substring(normRoot.Length + 1);
+                if(IsIgnoredRelativePath(rel)) continue;
+                entries.Add(new KeyValuePair<string, string>(rel, file));
+            }
+            entries.Sort((a, b) => StringComparer.Ordinal.Compare(a.Key, b.Key));
+            for(int i = 0; i < entries.Count; i++)
+            {
+                FileInfo fi = new FileInfo(entries[i].Value);
+                sb.Append(tag)
+                  .Append(entries[i].Key)
+                  .Append('|')
+                  .Append(fi.Length)
+                  .Append('|')
+                  .Append(fi.LastWriteTimeUtc.Ticks)
+                  .Append('\n');
+            }
         }
 
         private static bool IsIgnoredRelativePath(string rel)
@@ -561,15 +667,51 @@ namespace lilMCR.PCSS
                 string generated = GeneratedFolder;
                 string templates = TemplatesFolder;
                 string src = sourceFolder ?? SourceFolder;
+                bool dataFileMovedOrAdded = HasExternalOrRelocatedDataFile(imported, src, generated, true)
+                    || HasExternalOrRelocatedDataFile(deleted, src, generated, false)
+                    || HasExternalOrRelocatedDataFile(moved, src, generated, false)
+                    || HasExternalOrRelocatedDataFile(movedFrom, src, generated, false);
+                if(dataFileMovedOrAdded)
+                {
+                    sourceFolder = null;
+                    lastSourceFingerprint = null;
+                    Schedule();
+                    return;
+                }
                 if(Touches(imported, src, templates, generated) || Touches(deleted, src, templates, generated)
                 || Touches(moved, src, templates, generated) || Touches(movedFrom, src, templates, generated))
                 {
+                    // Do not rely on BuildPipeline.isBuildingPlayer (false during VRCSDK avatar hooks).
+                    // Skip scheduling when source files were merely re-imported with identical bytes/timestamps.
+                    if(LastOk && !string.IsNullOrEmpty(generated) && Directory.Exists(generated)
+                    && !string.IsNullOrEmpty(lastSourceFingerprint)
+                    && !string.IsNullOrEmpty(src) && !string.IsNullOrEmpty(templates))
+                    {
+                        string currentFingerprint = ComputeSourceFingerprint(src, templates);
+                        if(string.Equals(currentFingerprint, lastSourceFingerprint, StringComparison.Ordinal))
+                            return;
+                    }
                     Schedule();
                 }
             }
 
+            private static bool HasExternalOrRelocatedDataFile(string[] paths, string src, string generated, bool allowSameSrc)
+            {
+                if(paths == null) return false;
+                foreach(string raw in paths)
+                {
+                    string p = raw.Replace('\\', '/');
+                    if(generated != null && (p == generated || p.StartsWith(generated + "/", StringComparison.Ordinal))) continue;
+                    if(Path.GetFileName(p) != DataFile) continue;
+                    if(allowSameSrc && src != null && string.Equals(p, src + "/" + DataFile, StringComparison.Ordinal)) continue;
+                    return true;
+                }
+                return false;
+            }
+
             private static bool Touches(string[] paths, string src, string templates, string generated)
             {
+                if(paths == null) return false;
                 foreach(string raw in paths)
                 {
                     string p = raw.Replace('\\', '/');

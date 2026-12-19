@@ -1,6 +1,5 @@
 #if UNITY_EDITOR
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using lilMCR.PCSS;
@@ -24,7 +23,6 @@ namespace lilToon
         private static bool openMask = true;
         private const string MaskGeneratorMenu = "Macaron/Mask Generator マスク生成";   // optional lilMCR_MaskGenerator add-on
 
-        private static FieldInfo[] shaderManagerFields;
         private static string cachedPcfLabel;
         private static string[] cachedModeLabels;
         private static string cachedMaskTitle;
@@ -55,27 +53,18 @@ namespace lilToon
             if(ChildSectionFoldout(SectionId, "PCSS")) DrawPcss(material);
         }
 
-        protected override void ReplaceToCustomShaders()
-        {
-            base.ReplaceToCustomShaders();       // Macaron's variants
-            RemapToPcss();                       // -> their PCSS variants (when generated)
-        }
+        protected override string TargetShaderFamily => LilMCRPcssGenerator.PcssShaderName;
+        protected override string FallbackShaderFamily => LilMCRPcssGenerator.SourceShaderName;
+        protected override bool CanCacheMissingShaders => LilMCRPcssGenerator.CanCacheMissingPcssShaders;
 
-        /// <summary>Points every lilToon shader slot that holds a Macaron shader to its PCSS variant.</summary>
+        /// <summary>Points every lilToon shader slot to its cached PCSS variant (with single-slot Macaron fallback).</summary>
+        [System.Obsolete("PCSS shaders are resolved directly by MacaronInspector.ReplaceToCustomShaders via family cache.")]
         public static void RemapToPcss()
         {
-            if(shaderManagerFields == null)
-                shaderManagerFields = typeof(lilShaderManager).GetFields(BindingFlags.Public | BindingFlags.Static);
-            foreach(FieldInfo f in shaderManagerFields)
-            {
-                if(f.FieldType != typeof(Shader)) continue;
-                Shader s = f.GetValue(null) as Shader;
-                if(s == null) continue;
-                string n = LilMCRPcssGenerator.ToPcssName(s.name);
-                if(n == null) continue;
-                Shader p = Shader.Find(n);
-                if(p != null) f.SetValue(null, p);
-            }
+            ApplyFamilyToShaderManager(
+                LilMCRPcssGenerator.PcssShaderName,
+                LilMCRPcssGenerator.SourceShaderName,
+                LilMCRPcssGenerator.CanCacheMissingPcssShaders);
         }
 
         //------------------------------------------------------------------------------------------

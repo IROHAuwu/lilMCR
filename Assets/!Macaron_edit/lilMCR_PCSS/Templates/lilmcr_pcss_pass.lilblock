@@ -34,7 +34,14 @@
             #pragma vertex lmpVert
             #pragma fragment lmpFrag
             #pragma multi_compile_fwdadd_fullshadows
-            #pragma skip_variants POINT POINT_COOKIE DIRECTIONAL DIRECTIONAL_COOKIE SHADOWS_CUBE SHADOWS_SCREEN SHADOWS_SOFT LIGHTMAP_SHADOW_MIXING SHADOWMASK
+            #pragma skip_variants POINT
+            #pragma skip_variants POINT_COOKIE
+            #pragma skip_variants DIRECTIONAL_COOKIE
+            #pragma skip_variants SHADOWS_CUBE
+            #pragma skip_variants SHADOWS_SCREEN
+            #pragma skip_variants SHADOWS_SOFT
+            #pragma skip_variants LIGHTMAP_SHADOW_MIXING
+            #pragma skip_variants SHADOWS_SHADOWMASK
             #pragma multi_compile_instancing
             #if !defined(LIL_LITE)
                 #pragma shader_feature_local _ _MCR_INDENT_ON

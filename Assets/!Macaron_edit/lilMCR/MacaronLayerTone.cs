@@ -68,8 +68,44 @@ namespace lilToon
         private const string Main = "_MainTex";
         private const string EnableSecond = "_UseMain2ndTex";
         private const string EnableThird = "_UseMain3rdTex";
+        private static Shader cachedBaker;
 #if UNITY_EDITOR
         private static bool warnedInvalidBaker;
+
+        [InitializeOnLoadMethod]
+        private static void RegisterBakerCacheCleanup()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= ClearBakerCache;
+            AssemblyReloadEvents.beforeAssemblyReload += ClearBakerCache;
+        }
+
+        private static void ClearBakerCache()
+        {
+            cachedBaker = null;
+        }
+
+        private sealed class BakerCachePostprocessor : AssetPostprocessor
+        {
+            private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if(HasShaderPath(importedAssets) || HasShaderPath(deletedAssets)
+                || HasShaderPath(movedAssets) || HasShaderPath(movedFromAssetPaths))
+                {
+                    ClearBakerCache();
+                }
+            }
+
+            private static bool HasShaderPath(string[] paths)
+            {
+                if(paths == null) return false;
+                for(int i = 0; i < paths.Length; i++)
+                {
+                    string p = paths[i];
+                    if(p != null && p.EndsWith(".shader", System.StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            }
+        }
 #endif
         private readonly Shader previous, sourceShader;
         private readonly Vector4 oldSecond, oldThird, sourceSecond, sourceThird;
@@ -97,8 +133,25 @@ namespace lilToon
             Vector4 second = ReadTone(material, EnableSecond, Second);
             Vector4 third = ReadTone(material, EnableThird, Third);
             if(second.Equals(Neutral) && third.Equals(Neutral)) return null;
-            var baker = Shader.Find(BakerShaderName);
-            return IsBakerReady(baker) ? new MacaronLayerToneBake(material, baker, second, third) : null;
+            Shader baker = cachedBaker;
+            if(baker == null)
+            {
+                baker = Shader.Find(BakerShaderName);
+                if(!IsBakerReady(baker))
+                {
+                    cachedBaker = null;
+                    return null;
+                }
+                cachedBaker = baker;
+            }
+#if UNITY_EDITOR
+            else if(!baker.isSupported)
+            {
+                cachedBaker = null;
+                return null;
+            }
+#endif
+            return new MacaronLayerToneBake(material, baker, second, third);
         }
 
         private static bool IsBakerReady(Shader baker)

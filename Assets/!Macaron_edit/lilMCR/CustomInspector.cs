@@ -23,6 +23,56 @@ namespace lilToon
         // Snapshot of the material copied with "Copy settings" (per-avatar data is skipped when pasting).
         private static Material copiedSettings;
 
+        // Per-material housekeeping cache to skip redundant SyncCapturePass / EnsureSkinTexture on steady Layout frames.
+        private static readonly int PropIdWorldCapture = Shader.PropertyToID("_MCR_WorldCapture");
+        private static readonly int PropIdSkinTex = Shader.PropertyToID("_MCR_SkinTex");
+        private static readonly int PropIdSkinEnable = Shader.PropertyToID("_MCR_SkinEnable");
+        private static readonly int PropIdSkinKind = Shader.PropertyToID(MacaronCore.PropSkinKind);
+        private static readonly Dictionary<int, MaterialHousekeepingState> housekeepingCache = new Dictionary<int, MaterialHousekeepingState>();
+
+        private struct MaterialHousekeepingState : IEquatable<MaterialHousekeepingState>
+        {
+            public int ShaderId;
+            public int SkinTexId;
+            public int SkinKind;
+            public bool SkinEnabled;
+            public bool CaptureActive;
+            public bool CapturePassEnabled;
+
+            public bool Equals(MaterialHousekeepingState other)
+            {
+                return ShaderId == other.ShaderId
+                    && SkinTexId == other.SkinTexId
+                    && SkinKind == other.SkinKind
+                    && SkinEnabled == other.SkinEnabled
+                    && CaptureActive == other.CaptureActive
+                    && CapturePassEnabled == other.CapturePassEnabled;
+            }
+        }
+
+        private static MaterialHousekeepingState CaptureHousekeepingState(Material m)
+        {
+            MaterialHousekeepingState state = default;
+            state.ShaderId = m.shader != null ? m.shader.GetInstanceID() : 0;
+            if(m.HasProperty(PropIdWorldCapture))
+            {
+                state.CaptureActive = m.GetVector(PropIdWorldCapture).w > 0.5f;
+                state.CapturePassEnabled = m.GetShaderPassEnabled(MacaronCore.CaptureLightMode);
+            }
+            if(m.HasProperty(PropIdSkinTex))
+            {
+                Texture skinTex = m.GetTexture(PropIdSkinTex);
+                state.SkinTexId = skinTex != null ? skinTex.GetInstanceID() : 0;
+            }
+            else
+            {
+                state.SkinTexId = -1;
+            }
+            state.SkinEnabled = m.HasProperty(PropIdSkinEnable) && m.GetFloat(PropIdSkinEnable) > 0.5f;
+            state.SkinKind = m.HasProperty(PropIdSkinKind) ? Mathf.RoundToInt(m.GetFloat(PropIdSkinKind)) : -1;
+            return state;
+        }
+
         private readonly Dictionary<string, MaterialProperty> props = new Dictionary<string, MaterialProperty>();
         private Material activeMaterial;
         private GameObject currentAvatar;
@@ -79,6 +129,7 @@ namespace lilToon
             }
             else ReleasePreviewSourceEditor();
 
+            EventType preEvent = Event.current != null ? Event.current.type : EventType.Ignore;
             try
             {
                 base.OnGUI(materialEditor, properties);
@@ -91,7 +142,8 @@ namespace lilToon
                 // lilToonInspector.DrawAllGUI calls lilMaterialUtils.RemoveShaderKeywords(material) on every
                 // EndChangeCheck(), stripping _MCR_SKIN_ON and _MCR_MASKS_ON while dragging any slider.
                 // Re-syncing immediately after base.OnGUI restores them before Scene View renders (no flicker).
-                if(materialEditor != null && materialEditor.targets != null)
+                // Skip only when the pre-GUI event was Repaint (MouseDrag may become EventType.Used inside base.OnGUI).
+                if(preEvent != EventType.Repaint && materialEditor != null && materialEditor.targets != null)
                 {
                     foreach(UnityEngine.Object obj in materialEditor.targets)
                     {
@@ -122,13 +174,26 @@ namespace lilToon
             activeMaterial = material;
             // Derived state (capture key -> capture pass), also fixes materials made before this setting existed.
             Material[] targets = Targets();
-            if(Event.current.type == EventType.Layout)
+            if(Event.current != null && Event.current.type == EventType.Layout)
             {
                 foreach(Material m in targets)
                 {
-                    if(MacaronCore.SyncCapturePass(m)) EditorUtility.SetDirty(m);
-                    if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
-                    if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                    if(m == null) continue;
+                    int matId = m.GetInstanceID();
+                    MaterialHousekeepingState current = CaptureHousekeepingState(m);
+                    MaterialHousekeepingState cached;
+                    if(housekeepingCache.TryGetValue(matId, out cached) && cached.Equals(current)) continue;
+
+                    bool dirty = false;
+                    if(MacaronCore.SyncCapturePass(m)) dirty = true;
+                    if(MacaronCore.EnsureSkinTexture(m)) dirty = true;
+                    if(dirty)
+                    {
+                        EditorUtility.SetDirty(m);
+                        current = CaptureHousekeepingState(m);
+                    }
+                    if(housekeepingCache.Count >= 512 && !housekeepingCache.ContainsKey(matId)) housekeepingCache.Clear();
+                    housekeepingCache[matId] = current;
                 }
             }
 
@@ -174,8 +239,10 @@ namespace lilToon
                 {
                     foreach(Material m in targets)
                     {
+                        if(m == null) continue;
                         if(MacaronCore.EnsureSkinTexture(m)) EditorUtility.SetDirty(m);
                         if(MacaronCore.SyncShaderKeywords(m)) EditorUtility.SetDirty(m);
+                        housekeepingCache.Remove(m.GetInstanceID());
                     }
                 }
             }
@@ -842,12 +909,18 @@ namespace lilToon
             });
         }
 
-        // HideAndDontSave objects survive a domain reload as orphans; destroy the snapshot before the old domain unloads.
+        // HideAndDontSave objects survive a domain reload as orphans; destroy the snapshot and clear caches before unload.
         [InitializeOnLoadMethod]
         private static void RegisterCopiedSettingsCleanup()
         {
-            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseCopiedSettings;
-            AssemblyReloadEvents.beforeAssemblyReload += ReleaseCopiedSettings;
+            AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+            AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+        }
+
+        private static void OnBeforeAssemblyReload()
+        {
+            ReleaseCopiedSettings();
+            InvalidateShaderCache();
         }
 
         private static void ReleaseCopiedSettings()
@@ -913,9 +986,70 @@ namespace lilToon
         }
 
         //------------------------------------------------------------------------------------------
-        // lilToon custom shader template: the shader variants of this custom shader.
+        // lilToon custom shader template: family-independent shader variant cache.
 
-        private static readonly Dictionary<string, Shader[]> shaderCache = new Dictionary<string, Shader[]>();
+        protected virtual string TargetShaderFamily => shaderName;
+        protected virtual string FallbackShaderFamily => null;
+        protected virtual bool CanCacheMissingShaders => true;
+
+        private static readonly Dictionary<string, Shader[]> shaderCache = new Dictionary<string, Shader[]>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, bool[]> shaderAttempted = new Dictionary<string, bool[]>(StringComparer.Ordinal);
+
+        public static void InvalidateShaderCache()
+        {
+            shaderCache.Clear();
+            shaderAttempted.Clear();
+            Array.Clear(resolvedScratch, 0, resolvedScratch.Length);
+            housekeepingCache.Clear();
+        }
+
+        private sealed class ShaderCachePostprocessor : AssetPostprocessor
+        {
+            private static readonly string[] TextureExtensions = { ".png", ".jpg", ".jpeg", ".tga", ".psd", ".exr", ".tif", ".tiff" };
+
+            private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if(HasPathWithExtension(importedAssets, ".lilcontainer")
+                || HasPathWithExtension(deletedAssets, ".lilcontainer")
+                || HasPathWithExtension(movedAssets, ".lilcontainer")
+                || HasPathWithExtension(movedFromAssetPaths, ".lilcontainer"))
+                {
+                    InvalidateShaderCache();
+                    return;
+                }
+                if(HasTexturePath(importedAssets) || HasTexturePath(deletedAssets)
+                || HasTexturePath(movedAssets) || HasTexturePath(movedFromAssetPaths))
+                {
+                    housekeepingCache.Clear();
+                }
+            }
+
+            private static bool HasPathWithExtension(string[] paths, string ext)
+            {
+                if(paths == null) return false;
+                for(int i = 0; i < paths.Length; i++)
+                {
+                    string p = paths[i];
+                    if(p != null && p.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            }
+
+            private static bool HasTexturePath(string[] paths)
+            {
+                if(paths == null) return false;
+                for(int i = 0; i < paths.Length; i++)
+                {
+                    string p = paths[i];
+                    if(string.IsNullOrEmpty(p)) continue;
+                    for(int e = 0; e < TextureExtensions.Length; e++)
+                    {
+                        if(p.EndsWith(TextureExtensions[e], StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                }
+                return false;
+            }
+        }
 
         private static readonly string[] ShaderFormats =
         {
@@ -973,70 +1107,144 @@ namespace lilToon
             "Hidden/{0}/MultiGem",
         };
 
+        private static readonly Shader[] resolvedScratch = new Shader[ShaderFormats.Length];
+
         protected override void ReplaceToCustomShaders()
         {
+            ApplyFamilyToShaderManagerCore(TargetShaderFamily, FallbackShaderFamily, null, this);
+        }
+
+        protected static void ApplyFamilyToShaderManager(string family, string fallbackFamily, bool canCacheMissing)
+        {
+            ApplyFamilyToShaderManagerCore(family, fallbackFamily, canCacheMissing, null);
+        }
+
+        private static void ApplyFamilyToShaderManagerCore(string family, string fallbackFamily, bool? canCacheMissingOverride, MacaronInspector owner)
+        {
+            if(string.IsNullOrEmpty(family)) family = shaderName;
             Shader[] c;
-            if(!shaderCache.TryGetValue(shaderName, out c) || c == null || c.Length != ShaderFormats.Length)
+            if(!shaderCache.TryGetValue(family, out c) || c == null || c.Length != ShaderFormats.Length)
             {
                 c = new Shader[ShaderFormats.Length];
-                shaderCache[shaderName] = c;
+                shaderCache[family] = c;
             }
+            bool[] attempted;
+            if(!shaderAttempted.TryGetValue(family, out attempted) || attempted == null || attempted.Length != ShaderFormats.Length)
+            {
+                attempted = new bool[ShaderFormats.Length];
+                shaderAttempted[family] = attempted;
+            }
+            bool hasFallback = !string.IsNullOrEmpty(fallbackFamily) && !string.Equals(fallbackFamily, family, StringComparison.Ordinal);
+            bool? canCacheMissing = canCacheMissingOverride;
+            Shader[] s = c;
+            bool usingScratch = false;
             for(int i = 0; i < ShaderFormats.Length; i++)
             {
-                if(c[i] == null) c[i] = Shader.Find(string.Format(ShaderFormats[i], shaderName));
+                if(!attempted[i])
+                {
+                    if(c[i] == null) c[i] = Shader.Find(string.Format(ShaderFormats[i], family));
+                    if(c[i] == null)
+                    {
+                        if(!canCacheMissing.HasValue)
+                            canCacheMissing = owner != null ? owner.CanCacheMissingShaders : true;
+                        if(canCacheMissing.Value) attempted[i] = true;
+                    }
+                }
+                if(c[i] == null && hasFallback)
+                {
+                    if(!usingScratch)
+                    {
+                        Array.Copy(c, resolvedScratch, ShaderFormats.Length);
+                        s = resolvedScratch;
+                        usingScratch = true;
+                    }
+                    s[i] = ResolveFallbackSlot(fallbackFamily, i);
+                }
+                else if(usingScratch)
+                {
+                    s[i] = c[i];
+                }
             }
-            lts         = c[0];
-            ltsc        = c[1];
-            ltst        = c[2];
-            ltsot       = c[3];
-            ltstt       = c[4];
-            ltso        = c[5];
-            ltsco       = c[6];
-            ltsto       = c[7];
-            ltsoto      = c[8];
-            ltstto      = c[9];
-            ltsoo       = c[10];
-            ltscoo      = c[11];
-            ltstoo      = c[12];
-            ltstess     = c[13];
-            ltstessc    = c[14];
-            ltstesst    = c[15];
-            ltstessot   = c[16];
-            ltstesstt   = c[17];
-            ltstesso    = c[18];
-            ltstessco   = c[19];
-            ltstessto   = c[20];
-            ltstessoto  = c[21];
-            ltstesstto  = c[22];
-            ltsl        = c[23];
-            ltslc       = c[24];
-            ltslt       = c[25];
-            ltslot      = c[26];
-            ltsltt      = c[27];
-            ltslo       = c[28];
-            ltslco      = c[29];
-            ltslto      = c[30];
-            ltsloto     = c[31];
-            ltsltto     = c[32];
-            ltsref      = c[33];
-            ltsrefb     = c[34];
-            ltsfur      = c[35];
-            ltsfurc     = c[36];
-            ltsfurtwo   = c[37];
-            ltsfuro     = c[38];
-            ltsfuroc    = c[39];
-            ltsfurotwo  = c[40];
-            ltsgem      = c[41];
-            ltsfs       = c[42];
-            ltsover     = c[43];
-            ltsoover    = c[44];
-            ltslover    = c[45];
-            ltsloover   = c[46];
-            ltsm        = c[47];
-            ltsmo       = c[48];
-            ltsmref     = c[49];
-            ltsmfur     = c[50];
-            ltsmgem     = c[51];
+            AssignShaderManagerSlots(s);
+            if(usingScratch) Array.Clear(resolvedScratch, 0, resolvedScratch.Length);
+        }
+
+        private static Shader ResolveFallbackSlot(string fallbackFamily, int index)
+        {
+            Shader[] fb;
+            if(!shaderCache.TryGetValue(fallbackFamily, out fb) || fb == null || fb.Length != ShaderFormats.Length)
+            {
+                fb = new Shader[ShaderFormats.Length];
+                shaderCache[fallbackFamily] = fb;
+            }
+            bool[] fbAttempted;
+            if(!shaderAttempted.TryGetValue(fallbackFamily, out fbAttempted) || fbAttempted == null || fbAttempted.Length != ShaderFormats.Length)
+            {
+                fbAttempted = new bool[ShaderFormats.Length];
+                shaderAttempted[fallbackFamily] = fbAttempted;
+            }
+            if(fb[index] == null && !fbAttempted[index])
+            {
+                fb[index] = Shader.Find(string.Format(ShaderFormats[index], fallbackFamily));
+                if(fb[index] == null) fbAttempted[index] = true;
+            }
+            return fb[index];
+        }
+
+        private static void AssignShaderManagerSlots(Shader[] s)
+        {
+            lilShaderManager.lts         = s[0];
+            lilShaderManager.ltsc        = s[1];
+            lilShaderManager.ltst        = s[2];
+            lilShaderManager.ltsot       = s[3];
+            lilShaderManager.ltstt       = s[4];
+            lilShaderManager.ltso        = s[5];
+            lilShaderManager.ltsco       = s[6];
+            lilShaderManager.ltsto       = s[7];
+            lilShaderManager.ltsoto      = s[8];
+            lilShaderManager.ltstto      = s[9];
+            lilShaderManager.ltsoo       = s[10];
+            lilShaderManager.ltscoo      = s[11];
+            lilShaderManager.ltstoo      = s[12];
+            lilShaderManager.ltstess     = s[13];
+            lilShaderManager.ltstessc    = s[14];
+            lilShaderManager.ltstesst    = s[15];
+            lilShaderManager.ltstessot   = s[16];
+            lilShaderManager.ltstesstt   = s[17];
+            lilShaderManager.ltstesso    = s[18];
+            lilShaderManager.ltstessco   = s[19];
+            lilShaderManager.ltstessto   = s[20];
+            lilShaderManager.ltstessoto  = s[21];
+            lilShaderManager.ltstesstto  = s[22];
+            lilShaderManager.ltsl        = s[23];
+            lilShaderManager.ltslc       = s[24];
+            lilShaderManager.ltslt       = s[25];
+            lilShaderManager.ltslot      = s[26];
+            lilShaderManager.ltsltt      = s[27];
+            lilShaderManager.ltslo       = s[28];
+            lilShaderManager.ltslco      = s[29];
+            lilShaderManager.ltslto      = s[30];
+            lilShaderManager.ltsloto     = s[31];
+            lilShaderManager.ltsltto     = s[32];
+            lilShaderManager.ltsref      = s[33];
+            lilShaderManager.ltsrefb     = s[34];
+            lilShaderManager.ltsfur      = s[35];
+            lilShaderManager.ltsfurc     = s[36];
+            lilShaderManager.ltsfurtwo   = s[37];
+            lilShaderManager.ltsfuro     = s[38];
+            lilShaderManager.ltsfuroc    = s[39];
+            lilShaderManager.ltsfurotwo  = s[40];
+            lilShaderManager.ltsgem      = s[41];
+            lilShaderManager.ltsfs       = s[42];
+            lilShaderManager.ltsover     = s[43];
+            lilShaderManager.ltsoover    = s[44];
+            lilShaderManager.ltslover    = s[45];
+            lilShaderManager.ltsloover   = s[46];
+            lilShaderManager.ltsm        = s[47];
+            lilShaderManager.ltsmo       = s[48];
+            lilShaderManager.ltsmref     = s[49];
+            lilShaderManager.ltsmfur     = s[50];
+            lilShaderManager.ltsmgem     = s[51];
         }
     }
 }
