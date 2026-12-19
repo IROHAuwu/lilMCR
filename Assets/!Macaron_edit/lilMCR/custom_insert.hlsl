@@ -146,7 +146,7 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 // program with Uzumore crashed Unity's d3d11 shader compiler (UnityShaderCompiler.exe "disappeared"), so the shadow
 // maps and the camera depth texture keep the real mesh; Macaron_UzumoreFS fades Macaron's occlusion out close to the
 // camera, where that depth texture does not match the pushed surface.
-#if !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) \
+#if !defined(LIL_FUR) && !defined(MCR_FUR_CONTAINER) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) \
     && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS)
     #define MCR_UZU_COMPILED 1
 #else

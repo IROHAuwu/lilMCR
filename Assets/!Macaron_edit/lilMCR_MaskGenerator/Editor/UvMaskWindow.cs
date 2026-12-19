@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -78,7 +79,10 @@ namespace LilMCR.MaskGenerator
             {
                 var mats = window.source.sharedMaterials;
                 for(int i = 0; i < mats.Length; i++)
-                    if(mats[i] != null && mats[i].HasProperty("_MCR_GlobalMask")) { window.slot = i; break; }
+                {
+                    Material um = UnwrapPreviewMaterial(mats[i]);
+                    if(um != null && um.HasProperty("_MCR_GlobalMask")) { window.slot = i; break; }
+                }
             }
             window.Load(); window.Show(); window.Focus();
         }
@@ -228,6 +232,39 @@ namespace LilMCR.MaskGenerator
             return filter != null ? filter.sharedMesh : null;
         }
 
+        static bool s_unwrapBound;
+        static MethodInfo s_unwrapMatMethod;
+
+        static Material UnwrapPreviewMaterial(Material m)
+        {
+            if(m == null) return null;
+            if(!s_unwrapBound)
+            {
+                s_unwrapBound = true;
+                try
+                {
+                    foreach(Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        Type core = asm.GetType("liltoon_MCR.MacaronCore");
+                        if(core == null) continue;
+                        s_unwrapMatMethod = core.GetMethod("UnwrapPreviewMaterial", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(Material) }, null);
+                        break;
+                    }
+                }
+                catch { s_unwrapMatMethod = null; }
+            }
+            if(s_unwrapMatMethod != null)
+            {
+                try
+                {
+                    var res = s_unwrapMatMethod.Invoke(null, new object[] { m }) as Material;
+                    if(res != null) return res;
+                }
+                catch { }
+            }
+            return m;
+        }
+
         // External material changes do not trigger the slot popup's change check.
         // Preserve painting for a material-only swap, but never finish a pending write
         // against a different binding from the one the user saw.
@@ -236,7 +273,8 @@ namespace LilMCR.MaskGenerator
             if(source == null) { Load(); return false; }
             Mesh current = SourceMesh();
             if(slots == null) slots = source.sharedMaterials;
-            Material next = current != null && slot >= 0 && slot < slots.Length && slot < current.subMeshCount ? slots[slot] : null;
+            Material rawNext = current != null && slot >= 0 && slot < slots.Length && slot < current.subMeshCount ? slots[slot] : null;
+            Material next = UnwrapPreviewMaterial(rawNext);
             if(current != mesh || slot != loadedSlot || (next == null) != (material == null))
             {
                 Load();
@@ -285,7 +323,7 @@ namespace LilMCR.MaskGenerator
             if(mesh == null) { error = "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"; return; }
             var mats = source.sharedMaterials;
             if(slot < 0 || slot >= mats.Length || slot >= mesh.subMeshCount) { error = "材質槽沒有對應的 Submesh。"; return; }
-            material = mats[slot];
+            material = UnwrapPreviewMaterial(mats[slot]);
             if(material == null) { error = "此槽沒有材質。"; return; }
             bool hasMain = material.HasProperty("_MainTex");
             background = hasMain ? material.GetTexture("_MainTex") : null;
@@ -1146,7 +1184,12 @@ namespace LilMCR.MaskGenerator
 
         bool Apply()
         {
-            if(exported == null || !ConfirmBinding() || !material.HasProperty(Properties[target])) return false;
+            if(exported == null || !ConfirmBinding() || material == null || !material.HasProperty(Properties[target])) return false;
+            if(!EditorUtility.IsPersistent(material))
+            {
+                ShowNotification(new GUIContent(MaskText.T("目前槽位為暫存預覽材質，請先關閉預覽後再套用。")));
+                return false;
+            }
             Undo.RecordObject(material, "Apply lilMCR UV mask");
             string prop = Properties[target];
             material.SetTexture(prop, exported);

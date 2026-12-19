@@ -1,3 +1,4 @@
+#pragma kernel K0_ClearHash
 #pragma kernel K1_SkinAndHash
 #pragma kernel K2_QueryClearance
 #pragma kernel K3_SmoothField
@@ -26,6 +27,7 @@ uint _ClothVertCount;
 uint _HashMask;
 uint _MaxHashNodes;
 float _CellSize;
+float _MaxQueryDist;
 float _EpsilonMin;
 float _DCap;
 float _LaplacianStiffness;
@@ -131,6 +133,16 @@ int3 WorldToCell(float3 p)
     return int3(floor(p / _CellSize));
 }
 
+[numthreads(256, 1, 1)]
+void K0_ClearHash(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+    if (idx <= _HashMask)
+        _RWCellHead[idx] = 0xFFFFFFFFu;
+    if (idx < 2u)
+        _RWHashCounter[idx] = 0u;
+}
+
 [numthreads(64, 1, 1)]
 void K1_SkinAndHash(uint3 id : SV_DispatchThreadID)
 {
@@ -155,7 +167,13 @@ void K1_SkinAndHash(uint3 id : SV_DispatchThreadID)
 
     float3 fc = cross(p1 - p0, p2 - p0);
     float fcSq = dot(fc, fc);
-    float3 fn = fcSq > 1e-16 ? fc * rsqrt(fcSq) : float3(0.0, 1.0, 0.0);
+    if (!(fcSq > 1e-16))
+    {
+        BodyTriWorld zeroTri = (BodyTriWorld)0;
+        _RWBodyTriWorld[t] = zeroTri;
+        return;
+    }
+    float3 fn = fc * rsqrt(fcSq);
 
     BodyTriWorld tri;
     tri.p0 = float4(p0, 0.0);
@@ -301,19 +319,22 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     }
 
     int3 centerCell = WorldToCell(pPost);
-    float maxQueryDist = max(_CellSize * 1.75, _DCap + 0.045);
+    float maxQueryDist = max(_MaxQueryDist, _DCap + 0.045);
     float bestDistSq = maxQueryDist * maxQueryDist;
     float3 bestQ = pPost;
     float3 bestNormal = float3(0.0, 1.0, 0.0);
     bool found = false;
 
-    for (int dz = -1; dz <= 1; dz++)
+    int3 qMin = max(WorldToCell(pPost - maxQueryDist), centerCell - int3(2, 2, 2));
+    int3 qMax = min(WorldToCell(pPost + maxQueryDist), centerCell + int3(2, 2, 2));
+
+    for (int dz = qMin.z; dz <= qMax.z; dz++)
     {
-        for (int dy = -1; dy <= 1; dy++)
+        for (int dy = qMin.y; dy <= qMax.y; dy++)
         {
-            for (int dx = -1; dx <= 1; dx++)
+            for (int dx = qMin.x; dx <= qMax.x; dx++)
             {
-                uint bucket = HashCell(centerCell + int3(dx, dy, dz));
+                uint bucket = HashCell(int3(dx, dy, dz));
                 uint nodeIdx = _CellHead[bucket];
                 uint guard = 0u;
                 while (nodeIdx != 0xFFFFFFFFu && guard < 2048u)

@@ -2354,8 +2354,22 @@ namespace liltoon_MCR.MeshEditor
 
         private static void DispatchMeshEdit(MacaronMeshEditEvent evt)
         {
-            MacaronMeshEditEvents.Notify(evt);
+            if (evt == null) return;
+            if (evt.Operation == MacaronMeshEditOperation.Restore)
+                SyncSheerHairAfterRestore(evt);
+            else
+                SyncSheerHairAfterEdit(evt);
             SceneView.RepaintAll();
+        }
+
+        private static void SyncSheerHairAfterEdit(MacaronMeshEditEvent evt)
+        {
+            MacaronMeshEditEvents.Notify(evt);
+        }
+
+        private static void SyncSheerHairAfterRestore(MacaronMeshEditEvent evt)
+        {
+            MacaronMeshEditEvents.Notify(evt);
         }
     }
 

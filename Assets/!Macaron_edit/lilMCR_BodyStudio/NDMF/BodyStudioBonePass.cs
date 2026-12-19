@@ -25,7 +25,10 @@ namespace lilMCR.BodyStudio
             public int AttachmentMode;
         }
 
-        public static BodyBonePassResult Execute(BuildContext ctx, MacaronBodyStudio studio)
+        public static BodyBonePassResult Execute(
+            BuildContext ctx,
+            MacaronBodyStudio studio,
+            Dictionary<Transform, Transform> preMaBoneMap = null)
         {
             var result = new BodyBonePassResult();
             if (ctx == null || ctx.AvatarRootObject == null || studio == null)
@@ -47,7 +50,7 @@ namespace lilMCR.BodyStudio
 
             if (toggleEnabled)
             {
-                return ExecuteForToggleMode(avatarRoot, studio, map, result);
+                return ExecuteForToggleMode(ctx, avatarRoot, studio, map, result, preMaBoneMap);
             }
 
             BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
@@ -97,15 +100,29 @@ namespace lilMCR.BodyStudio
 
             // 2. Compute and apply bone targets top-down
             List<BodyBoneTransformTarget> targets = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, studio);
+            var targetBoneList = new List<Transform>(targets.Count);
             var targetBoneSet = new HashSet<Transform>();
             for (int i = 0; i < targets.Count; i++)
             {
-                if (targets[i].Bone != null) targetBoneSet.Add(targets[i].Bone);
+                if (targets[i].Bone != null && targetBoneSet.Add(targets[i].Bone))
+                    targetBoneList.Add(targets[i].Bone);
             }
+
+            HashSet<Transform> nonStaticBones = CollectNonStaticBones(avatarRoot);
+            BuildMergedDuplicatesLookup(
+                avatarRoot.transform,
+                targetBoneList,
+                targetBoneSet,
+                preMaBoneMap,
+                out Dictionary<Transform, List<Transform>> mergedDupsByBone,
+                out Dictionary<Transform, Transform> targetByDup);
+
             var directRebindTargets = new Dictionary<Transform, Vector3>();
+            var rebindDupToIsoBone = new Dictionary<Transform, Transform>();
+            var rebindDupToPropBone = new Dictionary<Transform, Transform>();
             var isolatedDeltas = new Dictionary<Transform, Vector3>();
-            var mergedDupsByBone = new Dictionary<Transform, List<Transform>>();
             var processedPosDups = new HashSet<Transform>();
+            var compensatedDupChildren = new HashSet<Transform>();
 
             for (int i = 0; i < targets.Count; i++)
             {
@@ -150,29 +167,39 @@ namespace lilMCR.BodyStudio
                     }
                 }
 
-                if (hasPosDelta || (t.IsIsolatedScale && hasScaleDelta))
+                if ((hasPosDelta || hasScaleDelta)
+                    && mergedDupsByBone.TryGetValue(t.Bone, out List<Transform> mergedDups)
+                    && mergedDups != null)
                 {
-                    List<Transform> mergedDups = CollectMergedDuplicateBones(
-                        t.Bone, avatarRoot.transform, targetBoneSet, mergedDupsByBone);
-                    if (mergedDups != null)
+                    var mergedDupSet = new HashSet<Transform>(mergedDups);
+                    for (int d = 0; d < mergedDups.Count; d++)
                     {
-                        mergedDupsByBone[t.Bone] = mergedDups;
-                        var mergedDupSet = new HashSet<Transform>(mergedDups);
-                        for (int d = 0; d < mergedDups.Count; d++)
+                        Transform dup = mergedDups[d];
+                        if (dup == null) continue;
+
+                        // Skip direct/nested descendants under t.Bone or another duplicate of the same bone to avoid double-shifting.
+                        if (hasPosDelta && dup.parent != null && t.Bone.parent != null
+                            && dup.parent != t.Bone && !mergedDupSet.Contains(dup.parent)
+                            && processedPosDups.Add(dup))
                         {
-                            Transform dup = mergedDups[d];
-                            if (dup == null) continue;
+                            Vector3 worldDelta = t.Bone.parent.TransformVector(t.LocalPositionDelta);
+                            dup.localPosition += dup.parent.InverseTransformVector(worldDelta);
+                        }
 
-                            // Skip direct/nested descendants under t.Bone or another matched duplicate to avoid double-shifting.
-                            if (hasPosDelta && dup.parent != null && t.Bone.parent != null
-                                && dup.parent != t.Bone && !mergedDupSet.Contains(dup.parent)
-                                && processedPosDups.Add(dup))
+                        bool canRebind = CanRebindDupToTargetProxy(dup, t.Bone, nonStaticBones);
+
+                        if (t.IsIsolatedScale && hasScaleDelta)
+                        {
+                            if (canRebind)
                             {
-                                Vector3 worldDelta = t.Bone.parent.TransformVector(t.LocalPositionDelta);
-                                dup.localPosition += dup.parent.InverseTransformVector(worldDelta);
+                                rebindDupToIsoBone[dup] = t.Bone;
+                                if (skeletonSet != null) skeletonSet.Add(dup);
+                                CompensateDirectChildrenOfIsolatedDup(
+                                    dup, t.Bone, t.ScaleMultiplier, rawPreWorld,
+                                    targetBoneSet, targetByDup, skeletonSet,
+                                    prot.handleDirectBoneParentedAccessories, compensatedDupChildren);
                             }
-
-                            if (t.IsIsolatedScale && hasScaleDelta && !isolatedDeltas.ContainsKey(dup))
+                            else if (!isolatedDeltas.ContainsKey(dup))
                             {
                                 Quaternion relativeRot = dup.parent == t.Bone
                                     ? dup.localRotation
@@ -197,16 +224,27 @@ namespace lilMCR.BodyStudio
                                         directRebindTargets[dup] = dupDelta;
                                         result.IsolatedBoneScales[dup] = dupDelta;
                                     }
+
+                                    CompensateDirectChildrenOfIsolatedDup(
+                                        dup, t.Bone, t.ScaleMultiplier, rawPreWorld,
+                                        targetBoneSet, targetByDup, skeletonSet,
+                                        prot.handleDirectBoneParentedAccessories, compensatedDupChildren);
                                 }
                             }
+                        }
+                        else if (!t.IsIsolatedScale && (hasScaleDelta || hasPosDelta) && dup.parent != t.Bone && canRebind)
+                        {
+                            rebindDupToPropBone[dup] = t.Bone;
+                            if (skeletonSet != null) skeletonSet.Add(dup);
                         }
                     }
                 }
             }
 
-            if (directRebindTargets.Count > 0)
+            if (directRebindTargets.Count > 0 || rebindDupToIsoBone.Count > 0 || rebindDupToPropBone.Count > 0)
             {
-                RebindDirectBoneRefsToVirtualScale(avatarRoot, directRebindTargets);
+                RebindDirectBoneRefsToVirtualScale(
+                    ctx, avatarRoot, directRebindTargets, rebindDupToIsoBone, rebindDupToPropBone, rawPreWorld);
             }
 
             // 3. Stack multiplicatively onto any existing animated ScaleProxy / MA Scale Adjuster curves (V11)
@@ -295,17 +333,27 @@ namespace lilMCR.BodyStudio
         }
 
         private static BodyBonePassResult ExecuteForToggleMode(
+            BuildContext ctx,
             GameObject avatarRoot,
             MacaronBodyStudio studio,
             BodyBoneMap map,
-            BodyBonePassResult result)
+            BodyBonePassResult result,
+            Dictionary<Transform, Transform> preMaBoneMap)
         {
-            // Rebind any SMRs still pointing directly to an isolated bone (e.g. MA MergeArmature outfits merged after ScaleAdjusterPass)
-            // onto the bone's ScaleProxy child so merged clothes also follow the in-game toggle.
-            RebindMergedClothesToExistingScaleProxy(avatarRoot, map, studio);
-
             // Capture PreWorldMatrices on the unified post-MA skeleton (ScaleProxy already reflects existing MA Scale Adjuster)
             CaptureAllMatrices(avatarRoot.transform, result.PreWorldMatrices);
+
+            // Rebind any SMRs pointing directly to an isolated bone or eligible $GUID merged duplicate bone
+            // onto the target bone's ScaleProxy child (with exact bindpose compensation) so merged clothes follow toggles cleanly.
+            RebindMergedClothesToExistingScaleProxy(
+                ctx, avatarRoot, map, studio, preMaBoneMap, result.PreWorldMatrices,
+                out Dictionary<Transform, Transform> toggleTargetByDup);
+            if (toggleTargetByDup != null)
+            {
+                foreach (var kv in toggleTargetByDup)
+                    result.MergedTargetByDup[kv.Key] = kv.Value;
+            }
+
             float yBefore = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, result.PreWorldMatrices);
 
             // Compute target deformed PostWorldMatrices for BodyStudioClothFitPass (Custom params)
@@ -334,7 +382,8 @@ namespace lilMCR.BodyStudio
                 out _,
                 out float customYAfter);
 
-            PropagateCustomIsolatedScalesToScaleProxies(avatarRoot.transform, customPostWorld);
+            PropagateCustomIsolatedScalesToScaleProxies(
+                avatarRoot.transform, customPostWorld, result.PreWorldMatrices, toggleTargetByDup);
             foreach (var kv in customPostWorld)
                 result.PostWorldMatrices[kv.Key] = kv.Value;
 
@@ -365,7 +414,8 @@ namespace lilMCR.BodyStudio
                 BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                     avatarRoot, map, in defaultMain, in defaultFine, in prot,
                     out _, out Dictionary<Transform, Matrix4x4> defPost, out _, out float defYAfter);
-                PropagateCustomIsolatedScalesToScaleProxies(avatarRoot.transform, defPost);
+                PropagateCustomIsolatedScalesToScaleProxies(
+                    avatarRoot.transform, defPost, result.PreWorldMatrices, toggleTargetByDup);
 
                 // Use the unshifted defYAfter returned by ComputePrePostBoneMatricesInternal (defPost is already floor-shifted).
                 float defDeltaY = (prot.floorProtection ? (defYAfter - yBefore) : 0f) + prot.floorOffsetY;
@@ -405,59 +455,79 @@ namespace lilMCR.BodyStudio
             return result;
         }
 
-        private static void RebindMergedClothesToExistingScaleProxy(GameObject avatarRoot, BodyBoneMap map, MacaronBodyStudio studio)
+        private static void RebindMergedClothesToExistingScaleProxy(
+            BuildContext ctx,
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            MacaronBodyStudio studio,
+            Dictionary<Transform, Transform> preMaBoneMap,
+            Dictionary<Transform, Matrix4x4> preWorld,
+            out Dictionary<Transform, Transform> targetByDup)
         {
-            var animatedIsolatedBones = CollectAnimatedIsolatedBones(avatarRoot, map, studio);
-            if (animatedIsolatedBones.Count == 0) return;
+            CollectAnimatedToggleBones(
+                avatarRoot, map, studio,
+                out HashSet<Transform> animatedIsolatedBones,
+                out HashSet<Transform> animatedPropOrPosBones);
 
-            var sortedBones = new List<Transform>(animatedIsolatedBones);
+            var allAnimatedSet = new HashSet<Transform>(animatedIsolatedBones);
+            foreach (Transform b in animatedPropOrPosBones) allAnimatedSet.Add(b);
+
+            var sortedBones = new List<Transform>(allAnimatedSet);
             sortedBones.Sort((a, b) => GetTransformDepth(a).CompareTo(GetTransformDepth(b)));
 
+            BuildMergedDuplicatesLookup(
+                avatarRoot.transform,
+                sortedBones,
+                allAnimatedSet,
+                preMaBoneMap,
+                out Dictionary<Transform, List<Transform>> mergedDupsByBone,
+                out targetByDup);
+
+            if (sortedBones.Count == 0) return;
+
+            HashSet<Transform> nonStaticBones = CollectNonStaticBones(avatarRoot);
             var proxyMap = new Dictionary<Transform, Transform>();
-            var mergedDupsByBone = new Dictionary<Transform, List<Transform>>();
+
             for (int i = 0; i < sortedBones.Count; i++)
             {
                 Transform bone = sortedBones[i];
                 if (bone == null) continue;
-                Transform sp = FindDirectScaleProxy(bone);
-                if (sp == null) continue;
-                proxyMap[bone] = sp;
 
-                List<Transform> mergedDups = CollectMergedDuplicateBones(
-                    bone, avatarRoot.transform, animatedIsolatedBones, mergedDupsByBone);
-                if (mergedDups == null) continue;
-                mergedDupsByBone[bone] = mergedDups;
-
-                for (int d = 0; d < mergedDups.Count; d++)
+                if (animatedIsolatedBones.Contains(bone))
                 {
-                    Transform dup = mergedDups[d];
-                    if (dup == null || proxyMap.ContainsKey(dup) || animatedIsolatedBones.Contains(dup)) continue;
-                    if (FindDirectScaleProxy(dup) != null) continue;
-                    if ((dup.position - bone.position).sqrMagnitude <= 1e-6f
-                        && Quaternion.Angle(dup.rotation, bone.rotation) <= 1f
-                        && (dup.lossyScale - bone.lossyScale).sqrMagnitude <= 1e-6f)
+                    Transform sp = FindDirectScaleProxy(bone);
+                    if (sp == null) continue;
+                    proxyMap[bone] = sp;
+
+                    if (mergedDupsByBone.TryGetValue(bone, out List<Transform> mergedDups) && mergedDups != null)
                     {
-                        proxyMap[dup] = sp;
+                        for (int d = 0; d < mergedDups.Count; d++)
+                        {
+                            Transform dup = mergedDups[d];
+                            if (dup == null || proxyMap.ContainsKey(dup) || allAnimatedSet.Contains(dup)) continue;
+                            if (!CanRebindDupToTargetProxy(dup, bone, nonStaticBones)) continue;
+                            proxyMap[dup] = sp;
+                        }
+                    }
+                }
+                else if (animatedPropOrPosBones.Contains(bone))
+                {
+                    if (mergedDupsByBone.TryGetValue(bone, out List<Transform> mergedDups) && mergedDups != null)
+                    {
+                        for (int d = 0; d < mergedDups.Count; d++)
+                        {
+                            Transform dup = mergedDups[d];
+                            if (dup == null || dup.parent == bone || proxyMap.ContainsKey(dup) || allAnimatedSet.Contains(dup)) continue;
+                            if (!CanRebindDupToTargetProxy(dup, bone, nonStaticBones)) continue;
+                            proxyMap[dup] = bone;
+                        }
                     }
                 }
             }
-            if (proxyMap.Count == 0) return;
 
-            foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            if (proxyMap.Count > 0)
             {
-                if (smr == null) continue;
-                Transform[] bones = smr.bones;
-                if (bones == null || bones.Length == 0) continue;
-                bool changed = false;
-                for (int i = 0; i < bones.Length; i++)
-                {
-                    if (bones[i] != null && proxyMap.TryGetValue(bones[i], out Transform sp))
-                    {
-                        bones[i] = sp;
-                        changed = true;
-                    }
-                }
-                if (changed) smr.bones = bones;
+                ApplyBoneRemapWithBindposes(ctx, avatarRoot, proxyMap, preWorld);
             }
         }
 
@@ -475,16 +545,196 @@ namespace lilMCR.BodyStudio
 
             string name = candidate.name;
             if (name.Length <= baseName.Length + 1) return false;
-            if (!name.StartsWith(baseName, StringComparison.Ordinal)) return false;
-            if (name[baseName.Length] != '$') return false;
+            if (!name.StartsWith(baseName, StringComparison.OrdinalIgnoreCase)) return false;
+            return name[baseName.Length] == '$';
+        }
 
-            for (int i = baseName.Length + 1; i < name.Length; i++)
+        private static void BuildMergedDuplicatesLookup(
+            Transform avatarRoot,
+            List<Transform> orderedTargetBones,
+            HashSet<Transform> excludedBones,
+            Dictionary<Transform, Transform> preMaBoneMap,
+            out Dictionary<Transform, List<Transform>> mergedDupsByBone,
+            out Dictionary<Transform, Transform> targetByDup)
+        {
+            mergedDupsByBone = new Dictionary<Transform, List<Transform>>();
+            targetByDup = new Dictionary<Transform, Transform>();
+
+            if (preMaBoneMap != null)
             {
-                char ch = name[i];
-                if (ch == '_' || ch == '.' || char.IsWhiteSpace(ch))
-                    return false;
+                foreach (var kv in preMaBoneMap)
+                {
+                    Transform dup = kv.Key;
+                    Transform target = kv.Value;
+                    if (dup == null || target == null || dup == target) continue;
+                    if (BodyStudioPlugin.IsVirtualScaleBone(dup)) continue;
+                    if (excludedBones != null && excludedBones.Contains(dup)) continue;
+                    if (avatarRoot != null && !dup.IsChildOf(avatarRoot)) continue;
+
+                    targetByDup[dup] = target;
+                    if (!mergedDupsByBone.TryGetValue(target, out List<Transform> list))
+                    {
+                        list = new List<Transform>(2);
+                        mergedDupsByBone[target] = list;
+                    }
+                    if (!list.Contains(dup)) list.Add(dup);
+                }
+            }
+
+            if (orderedTargetBones == null) return;
+            for (int i = 0; i < orderedTargetBones.Count; i++)
+            {
+                Transform bone = orderedTargetBones[i];
+                if (bone == null) continue;
+                List<Transform> fallbackDups = CollectMergedDuplicateBones(bone, avatarRoot, excludedBones, mergedDupsByBone);
+                if (fallbackDups == null || fallbackDups.Count == 0) continue;
+
+                if (!mergedDupsByBone.TryGetValue(bone, out List<Transform> list))
+                {
+                    list = new List<Transform>(fallbackDups.Count);
+                    mergedDupsByBone[bone] = list;
+                }
+                for (int d = 0; d < fallbackDups.Count; d++)
+                {
+                    Transform dup = fallbackDups[d];
+                    if (dup == null || targetByDup.ContainsKey(dup)) continue;
+                    targetByDup[dup] = bone;
+                    if (!list.Contains(dup)) list.Add(dup);
+                }
+            }
+        }
+
+        private static HashSet<Transform> CollectNonStaticBones(GameObject avatarRoot)
+        {
+            var nonStatic = new HashSet<Transform>();
+            if (avatarRoot == null) return nonStatic;
+
+            const System.Reflection.BindingFlags bf =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+            foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null) continue;
+                Type ct = comp.GetType();
+                string tn = ct.Name;
+
+                if (tn == "VRCPhysBone")
+                {
+                    Transform root = comp.transform;
+                    var rtField = ct.GetField("rootTransform", bf);
+                    if (rtField != null && rtField.GetValue(comp) is Transform rt && rt != null)
+                        root = rt;
+
+                    HashSet<Transform> ignored = null;
+                    var igField = ct.GetField("ignoreTransforms", bf);
+                    if (igField != null && igField.GetValue(comp) is List<Transform> igList && igList.Count > 0)
+                        ignored = new HashSet<Transform>(igList);
+
+                    MarkSubtreeNonStatic(root, ignored, nonStatic);
+                }
+                else if (comp is UnityEngine.Animations.IConstraint
+                    || tn.IndexOf("Constraint", StringComparison.Ordinal) >= 0)
+                {
+                    nonStatic.Add(comp.transform);
+                }
+            }
+
+            List<MacaronCore.ScopedAnimationClip> scopedClips = MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot);
+            for (int c = 0; c < scopedClips.Count; c++)
+            {
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform basis = scopedClips[c].PathRoot;
+                if (clip == null || basis == null) continue;
+                if (!string.IsNullOrEmpty(clip.name) && clip.name.StartsWith("BS_Toggle_State_", StringComparison.Ordinal))
+                    continue;
+
+                EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
+                if (bindings == null) continue;
+                for (int i = 0; i < bindings.Length; i++)
+                {
+                    EditorCurveBinding b = bindings[i];
+                    if (b.type != typeof(Transform) || string.IsNullOrEmpty(b.path)) continue;
+                    Transform tf = basis.Find(b.path);
+                    if (tf != null) nonStatic.Add(tf);
+                }
+            }
+
+            return nonStatic;
+        }
+
+        private static void MarkSubtreeNonStatic(Transform cur, HashSet<Transform> ignored, HashSet<Transform> output)
+        {
+            if (cur == null || (ignored != null && ignored.Contains(cur))) return;
+            output.Add(cur);
+            for (int i = 0; i < cur.childCount; i++)
+                MarkSubtreeNonStatic(cur.GetChild(i), ignored, output);
+        }
+
+        private static bool CanRebindDupToTargetProxy(
+            Transform dup,
+            Transform targetBone,
+            HashSet<Transform> nonStaticBones)
+        {
+            if (dup == null || targetBone == null || dup == targetBone) return false;
+            if (FindDirectScaleProxy(dup) != null) return false;
+            if (nonStaticBones == null || nonStaticBones.Count == 0) return true;
+
+            Transform cur = dup;
+            while (cur != null && cur != targetBone && !targetBone.IsChildOf(cur))
+            {
+                if (nonStaticBones.Contains(cur)) return false;
+                cur = cur.parent;
             }
             return true;
+        }
+
+        private static void CompensateDirectChildrenOfIsolatedDup(
+            Transform dup,
+            Transform targetBone,
+            Vector3 targetDeltaScale,
+            Dictionary<Transform, Matrix4x4> rawPreWorld,
+            HashSet<Transform> targetBoneSet,
+            Dictionary<Transform, Transform> targetByDup,
+            HashSet<Transform> skeletonSet,
+            bool handleAccessories,
+            HashSet<Transform> compensatedChildren)
+        {
+            if (dup == null || targetBone == null || dup.childCount == 0) return;
+            if (!rawPreWorld.TryGetValue(targetBone, out Matrix4x4 bonePre)) return;
+            Matrix4x4 bonePreInv = bonePre.inverse;
+
+            for (int i = 0; i < dup.childCount; i++)
+            {
+                Transform c = dup.GetChild(i);
+                if (c == null || compensatedChildren.Contains(c)) continue;
+                if (targetBoneSet.Contains(c) || (targetByDup != null && targetByDup.ContainsKey(c))) continue;
+                if (BodyStudioPlugin.IsVirtualScaleBone(c)
+                    || c.name == MacaronContainer.RootName
+                    || c.name.StartsWith("$", StringComparison.Ordinal))
+                    continue;
+
+                bool isSkeletonChild = skeletonSet != null && skeletonSet.Contains(c);
+                bool isRigidAccessory = !isSkeletonChild && handleAccessories && HasRigidOrNonBoneDrivenRenderer(c, dup);
+                if (!isSkeletonChild && !isRigidAccessory) continue;
+
+                compensatedChildren.Add(c);
+
+                Vector3 cWorldPre = rawPreWorld.TryGetValue(c, out Matrix4x4 cPre) ? (Vector3)cPre.GetColumn(3) : c.position;
+                Vector3 relInBone = bonePreInv.MultiplyPoint3x4(cWorldPre);
+                Vector3 deltaInBone = Vector3.Scale(relInBone, targetDeltaScale - Vector3.one);
+                if (deltaInBone.sqrMagnitude > 1e-12f)
+                {
+                    Vector3 worldShift = targetBone.TransformVector(deltaInBone);
+                    c.localPosition += dup.InverseTransformVector(worldShift);
+                }
+
+                if (isRigidAccessory)
+                {
+                    Quaternion relRot = Quaternion.Inverse(targetBone.rotation) * c.rotation;
+                    Vector3 compScale = MapDeltaScaleToChildWithoutShear(relRot, targetDeltaScale);
+                    c.localScale = Vector3.Scale(c.localScale, compScale);
+                }
+            }
         }
 
         private static List<Transform> CollectMergedDuplicateBones(
@@ -564,7 +814,11 @@ namespace lilMCR.BodyStudio
             return found;
         }
 
-        internal static void PropagateCustomIsolatedScalesToScaleProxies(Transform current, Dictionary<Transform, Matrix4x4> postWorld)
+        internal static void PropagateCustomIsolatedScalesToScaleProxies(
+            Transform current,
+            Dictionary<Transform, Matrix4x4> postWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld = null,
+            Dictionary<Transform, Transform> targetByDup = null)
         {
             if (current == null || postWorld == null) return;
             if (BodyStudioPlugin.IsVirtualScaleBone(current) && current.parent != null
@@ -572,13 +826,28 @@ namespace lilMCR.BodyStudio
             {
                 postWorld[current] = parentPost * Matrix4x4.Scale(current.localScale);
             }
+            else if (targetByDup != null && preWorld != null
+                && targetByDup.TryGetValue(current, out Transform targetBone)
+                && targetBone != null
+                && preWorld.TryGetValue(current, out Matrix4x4 dupPre)
+                && preWorld.TryGetValue(targetBone, out Matrix4x4 targetPre)
+                && postWorld.TryGetValue(targetBone, out Matrix4x4 targetPost))
+            {
+                postWorld[current] = (targetPost * targetPre.inverse) * dupPre;
+            }
             for (int i = 0; i < current.childCount; i++)
-                PropagateCustomIsolatedScalesToScaleProxies(current.GetChild(i), postWorld);
+                PropagateCustomIsolatedScalesToScaleProxies(current.GetChild(i), postWorld, preWorld, targetByDup);
         }
 
-        private static HashSet<Transform> CollectAnimatedIsolatedBones(GameObject avatarRoot, BodyBoneMap map, MacaronBodyStudio studio)
+        private static void CollectAnimatedToggleBones(
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            MacaronBodyStudio studio,
+            out HashSet<Transform> isolatedSet,
+            out HashSet<Transform> propOrPosSet)
         {
-            var set = new HashSet<Transform>();
+            var iso = new HashSet<Transform>();
+            var prop = new HashSet<Transform>();
             var prot = studio.protection ?? BodyProtectionSettings.Default();
 
             Action<BodyMainParams, BodyFineParams> collectFrom = (m, f) =>
@@ -586,11 +855,14 @@ namespace lilMCR.BodyStudio
                 var list = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in m, in f, in prot);
                 for (int i = 0; i < list.Count; i++)
                 {
-                    if (list[i].Bone != null && list[i].IsIsolatedScale
-                        && (list[i].ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f)
-                    {
-                        set.Add(list[i].Bone);
-                    }
+                    BodyBoneTransformTarget t = list[i];
+                    if (t.Bone == null) continue;
+                    bool hasScale = (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                    bool hasPos = t.LocalPositionDelta.sqrMagnitude > 1e-12f;
+                    if (t.IsIsolatedScale && hasScale)
+                        iso.Add(t.Bone);
+                    else if (hasScale || hasPos)
+                        prop.Add(t.Bone);
                 }
             };
 
@@ -607,7 +879,10 @@ namespace lilMCR.BodyStudio
                     if (p != null) collectFrom(p.main, p.fine);
                 }
             }
-            return set;
+
+            prop.ExceptWith(iso);
+            isolatedSet = iso;
+            propOrPosSet = prop;
         }
 
         private static Transform FindDirectScaleProxy(Transform bone)
@@ -654,10 +929,16 @@ namespace lilMCR.BodyStudio
                 CapturePostMatrices(current.GetChild(i), isolatedDeltas, propWorld, postWorld);
         }
 
-        private static void RebindDirectBoneRefsToVirtualScale(GameObject avatarRoot, Dictionary<Transform, Vector3> isoTargets)
+        private static void RebindDirectBoneRefsToVirtualScale(
+            BuildContext ctx,
+            GameObject avatarRoot,
+            Dictionary<Transform, Vector3> isoTargets,
+            Dictionary<Transform, Transform> rebindDupToIsoBone,
+            Dictionary<Transform, Transform> rebindDupToPropBone,
+            Dictionary<Transform, Matrix4x4> preWorld)
         {
-            // Collect only bones that still have direct SkinnedMeshRenderer.bones references
-            var neededBones = new HashSet<Transform>();
+            // Collect isolated bones that are referenced either directly or via an eligible $GUID merged duplicate
+            var neededIsoBones = new HashSet<Transform>();
             var smrs = avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             for (int s = 0; s < smrs.Length; s++)
             {
@@ -667,54 +948,134 @@ namespace lilMCR.BodyStudio
                 if (bones == null) continue;
                 for (int b = 0; b < bones.Length; b++)
                 {
-                    if (bones[b] != null && isoTargets.ContainsKey(bones[b]))
-                        neededBones.Add(bones[b]);
+                    Transform br = bones[b];
+                    if (br == null) continue;
+                    if (isoTargets.ContainsKey(br))
+                        neededIsoBones.Add(br);
+                    else if (rebindDupToIsoBone != null && rebindDupToIsoBone.TryGetValue(br, out Transform isoTarget)
+                        && isoTarget != null && isoTargets.ContainsKey(isoTarget))
+                        neededIsoBones.Add(isoTarget);
                 }
             }
-            if (neededBones.Count == 0) return;
 
-            var virtualMap = new Dictionary<Transform, Transform>(neededBones.Count);
-            foreach (Transform bone in neededBones)
+            var boneRemap = new Dictionary<Transform, Transform>(neededIsoBones.Count + (rebindDupToIsoBone?.Count ?? 0) + (rebindDupToPropBone?.Count ?? 0));
+            foreach (Transform bone in neededIsoBones)
             {
                 Vector3 delta = isoTargets[bone];
                 string vName = bone.name + "_BodyStudioScale";
                 Transform existing = bone.Find(vName);
+                Transform vt;
                 if (existing != null)
                 {
                     existing.localScale = Vector3.Scale(existing.localScale, delta);
-                    virtualMap[bone] = existing;
+                    vt = existing;
                 }
                 else
                 {
                     var vGo = new GameObject(vName);
-                    Transform vt = vGo.transform;
+                    vt = vGo.transform;
                     vt.SetParent(bone, false);
                     vt.localPosition = Vector3.zero;
                     vt.localRotation = Quaternion.identity;
                     vt.localScale = delta;
                     Type pbBlocker = BodyStudioMenuIntegrator.MAType("ModularAvatarPBBlocker");
                     if (pbBlocker != null) vGo.AddComponent(pbBlocker);
-                    virtualMap[bone] = vt;
+                }
+                boneRemap[bone] = vt;
+                if (preWorld != null && !preWorld.ContainsKey(vt) && preWorld.TryGetValue(bone, out Matrix4x4 bonePre))
+                {
+                    preWorld[vt] = bonePre;
                 }
             }
 
-            for (int s = 0; s < smrs.Length; s++)
+            if (rebindDupToIsoBone != null)
             {
-                SkinnedMeshRenderer smr = smrs[s];
+                foreach (var kv in rebindDupToIsoBone)
+                {
+                    if (kv.Key != null && kv.Value != null && boneRemap.TryGetValue(kv.Value, out Transform vt))
+                        boneRemap[kv.Key] = vt;
+                }
+            }
+
+            if (rebindDupToPropBone != null)
+            {
+                foreach (var kv in rebindDupToPropBone)
+                {
+                    if (kv.Key != null && kv.Value != null && !boneRemap.ContainsKey(kv.Key))
+                        boneRemap[kv.Key] = kv.Value;
+                }
+            }
+
+            if (boneRemap.Count > 0)
+            {
+                ApplyBoneRemapWithBindposes(ctx, avatarRoot, boneRemap, preWorld);
+            }
+        }
+
+        private static void ApplyBoneRemapWithBindposes(
+            BuildContext ctx,
+            GameObject avatarRoot,
+            Dictionary<Transform, Transform> boneRemap,
+            Dictionary<Transform, Matrix4x4> preWorld)
+        {
+            if (avatarRoot == null || boneRemap == null || boneRemap.Count == 0) return;
+
+            foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
                 if (smr == null) continue;
                 Transform[] bones = smr.bones;
                 if (bones == null || bones.Length == 0) continue;
-                bool changed = false;
+
+                Mesh origMesh = smr.sharedMesh;
+                Matrix4x4[] origBindposes = origMesh != null ? origMesh.bindposes : null;
+                Matrix4x4[] newBindposes = null;
+                bool anyBoneChanged = false;
+                bool anyBindposeChanged = false;
+
                 for (int i = 0; i < bones.Length; i++)
                 {
-                    if (bones[i] != null && virtualMap.TryGetValue(bones[i], out Transform vt))
+                    Transform srcB = bones[i];
+                    if (srcB == null || !boneRemap.TryGetValue(srcB, out Transform dstB) || dstB == null || dstB == srcB)
+                        continue;
+
+                    bones[i] = dstB;
+                    anyBoneChanged = true;
+
+                    if (preWorld != null && origBindposes != null && i < origBindposes.Length
+                        && preWorld.TryGetValue(srcB, out Matrix4x4 srcPre)
+                        && preWorld.TryGetValue(dstB, out Matrix4x4 dstPre))
                     {
-                        bones[i] = vt;
-                        changed = true;
+                        Matrix4x4 corr = dstPre.inverse * srcPre;
+                        if (!IsIdentityMatrix(in corr, 1e-6f))
+                        {
+                            if (newBindposes == null)
+                                newBindposes = (Matrix4x4[])origBindposes.Clone();
+                            newBindposes[i] = corr * origBindposes[i];
+                            anyBindposeChanged = true;
+                        }
                     }
                 }
-                if (changed) smr.bones = bones;
+
+                if (!anyBoneChanged) continue;
+                smr.bones = bones;
+
+                if (anyBindposeChanged && origMesh != null && newBindposes != null)
+                {
+                    Mesh clonedMesh = UnityEngine.Object.Instantiate(origMesh);
+                    clonedMesh.name = origMesh.name + "_MCR_BodyStudioRig";
+                    clonedMesh.bindposes = newBindposes;
+                    ctx.AssetSaver.SaveAsset(clonedMesh);
+                    MacaronBuildMaterialMap.RegisterObjectReplacement(avatarRoot, origMesh, clonedMesh);
+                    smr.sharedMesh = clonedMesh;
+                }
             }
+        }
+
+        private static bool IsIdentityMatrix(in Matrix4x4 m, float tol)
+        {
+            return Mathf.Abs(m.m00 - 1f) <= tol && Mathf.Abs(m.m01) <= tol && Mathf.Abs(m.m02) <= tol && Mathf.Abs(m.m03) <= tol
+                && Mathf.Abs(m.m10) <= tol && Mathf.Abs(m.m11 - 1f) <= tol && Mathf.Abs(m.m12) <= tol && Mathf.Abs(m.m13) <= tol
+                && Mathf.Abs(m.m20) <= tol && Mathf.Abs(m.m21) <= tol && Mathf.Abs(m.m22 - 1f) <= tol && Mathf.Abs(m.m23) <= tol;
         }
 
         private static void ScaleExistingAnimatedScaleAdjusters(
@@ -735,7 +1096,7 @@ namespace lilMCR.BodyStudio
             void ProcessController(RuntimeAnimatorController rc, Transform basis)
             {
                 if (rc == null || basis == null) return;
-                foreach (AnimationClip clip in rc.animationClips)
+                foreach (AnimationClip clip in MacaronCore.CollectControllerClips(rc))
                 {
                     if (clip == null) continue;
                     EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
@@ -958,32 +1319,7 @@ namespace lilMCR.BodyStudio
 
         private static Vector3 MapDeltaScaleToChildWithoutShear(Quaternion childLocalRot, Vector3 parentDeltaScale)
         {
-            Vector3[] axes =
-            {
-                childLocalRot * Vector3.right,
-                childLocalRot * Vector3.up,
-                childLocalRot * Vector3.forward,
-            };
-
-            bool axisAligned = true;
-            var mapped = Vector3.one;
-            var used = new bool[3];
-            for (int i = 0; i < 3; i++)
-            {
-                int best = BodyStudioBoneResolver.ArgMaxAbs(axes[i]);
-                if (Mathf.Abs(axes[i][best]) < 0.96f || used[best])
-                {
-                    axisAligned = false;
-                    break;
-                }
-                used[best] = true;
-                mapped[i] = parentDeltaScale[best];
-            }
-
-            if (axisAligned) return mapped;
-
-            float gm = Mathf.Pow(Mathf.Max(1e-6f, parentDeltaScale.x * parentDeltaScale.y * parentDeltaScale.z), 1f / 3f);
-            return Vector3.one * gm;
+            return BodyStudioBoneResolver.MapScaleToChildDirectional(childLocalRot, parentDeltaScale);
         }
 
         private static HashSet<Transform> CollectSkeletonTransformSet(Transform avatarRoot, BodyBoneMap map)
@@ -1171,16 +1507,46 @@ namespace lilMCR.BodyStudio
                         float sTarget = GeomMeanScale(postT) / Mathf.Max(1e-6f, GeomMeanScale(preT));
                         float ratio = sTarget / Mathf.Max(1e-6f, sInherited);
 
-                        if (Mathf.Abs(ratio - 1f) > 1e-4f)
+                        bool hasIso = isolatedScales.ContainsKey(effectiveTarget)
+                            && appliedScales.TryGetValue(effectiveTarget, out Vector3 isoDelta)
+                            && (isoDelta - Vector3.one).sqrMagnitude > 1e-8f;
+
+                        if (hasIso)
+                        {
+                            Vector3 delta = appliedScales[effectiveTarget];
+                            SerializedProperty shapeProp = so.FindProperty("shapeType");
+                            SerializedProperty rotProp = so.FindProperty("rotation");
+                            int shapeType = shapeProp != null ? shapeProp.intValue : (heightProp != null && heightProp.floatValue > 0f ? 1 : 0);
+                            Quaternion colRot = rotProp != null ? rotProp.quaternionValue : Quaternion.identity;
+
+                            if (shapeType == 1) // Capsule (axis = local +Y rotated by colRot)
+                            {
+                                Vector3 axisX = colRot * Vector3.right;
+                                Vector3 axisY = colRot * Vector3.up;
+                                Vector3 axisZ = colRot * Vector3.forward;
+                                float rx = Vector3.Scale(delta, axisX).magnitude;
+                                float hy = Vector3.Scale(delta, axisY).magnitude;
+                                float rz = Vector3.Scale(delta, axisZ).magnitude;
+                                float radScale = Mathf.Sqrt(Mathf.Max(1e-8f, rx * rz));
+                                radProp.floatValue *= radScale;
+                                if (heightProp != null) heightProp.floatValue *= hy;
+                            }
+                            else
+                            {
+                                radProp.floatValue *= ratio;
+                                if (heightProp != null) heightProp.floatValue *= ratio;
+                            }
+
+                            if (posProp != null)
+                            {
+                                posProp.vector3Value = Vector3.Scale(posProp.vector3Value, delta);
+                            }
+                            so.ApplyModifiedPropertiesWithoutUndo();
+                        }
+                        else if (Mathf.Abs(ratio - 1f) > 1e-4f)
                         {
                             radProp.floatValue *= ratio;
                             if (heightProp != null) heightProp.floatValue *= ratio;
-                            if (posProp != null
-                                && isolatedScales.ContainsKey(effectiveTarget)
-                                && appliedScales.TryGetValue(effectiveTarget, out Vector3 isoDelta))
-                            {
-                                posProp.vector3Value = Vector3.Scale(posProp.vector3Value, isoDelta);
-                            }
                             so.ApplyModifiedPropertiesWithoutUndo();
                         }
                     }
@@ -1445,11 +1811,46 @@ namespace lilMCR.BodyStudio
                 }
                 orderedIndices.Sort((a, b) => a.depth != b.depth ? a.depth.CompareTo(b.depth) : a.idx.CompareTo(b.idx));
 
+                var missingChain = new List<Transform>(4);
                 for (int k = 0; k < orderedIndices.Count; k++)
                 {
                     int idx = orderedIndices[k].idx;
                     Transform live = mappedLive[idx];
-                    if (!proxyByLive.TryGetValue(live.parent, out Transform proxyParent)) continue;
+                    if (!proxyByLive.TryGetValue(live.parent, out Transform proxyParent))
+                    {
+                        // Synthesize intermediate proxy nodes for unmapped container Transforms inserted between avatarRoot and live
+                        missingChain.Clear();
+                        Transform walk = live.parent;
+                        while (walk != null && !proxyByLive.ContainsKey(walk))
+                        {
+                            missingChain.Add(walk);
+                            walk = walk.parent;
+                        }
+                        if (walk == null || !proxyByLive.TryGetValue(walk, out Transform ancProxy))
+                            continue;
+
+                        for (int m = missingChain.Count - 1; m >= 0; m--)
+                        {
+                            Transform u = missingChain[m];
+                            var uGo = new GameObject(u.name);
+                            Transform uPt = uGo.transform;
+                            uPt.SetParent(ancProxy, false);
+                            uPt.localPosition = u.localPosition;
+                            uPt.localRotation = u.localRotation;
+                            uPt.localScale = u.localScale;
+                            proxyByLive[u] = uPt;
+                            keptSkeleton.Add(new SkeletonBone
+                            {
+                                name = u.name,
+                                position = u.localPosition,
+                                rotation = u.localRotation,
+                                scale = u.localScale,
+                            });
+                            poseBackup.Add((u, u.localPosition, u.localRotation, u.localScale));
+                            ancProxy = uPt;
+                        }
+                        proxyParent = ancProxy;
+                    }
                     SkeletonBone sb = skeletonCopy[idx];
                     string boneName = string.IsNullOrEmpty(sb.name) ? live.name : sb.name;
                     var go = new GameObject(boneName);
@@ -1485,6 +1886,7 @@ namespace lilMCR.BodyStudio
 
                 rebuilt.name = srcAvatar.name + "_BodyStudio";
                 ctx.AssetSaver.SaveAsset(rebuilt);
+                MacaronBuildMaterialMap.RegisterObjectReplacement(avatarRoot, srcAvatar, rebuilt);
                 anim.avatar = null;
                 anim.avatar = rebuilt;
 

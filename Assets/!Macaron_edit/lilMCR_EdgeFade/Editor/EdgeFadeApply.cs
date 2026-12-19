@@ -335,7 +335,7 @@ namespace lilMCR.EdgeFade
                 EditorUtility.SetDirty(existing);
                 return existing;
             }
-            var mat = new Material(copy) { name = Path.GetFileNameWithoutExtension(path) };
+            var mat = new Material(copy) { name = Path.GetFileNameWithoutExtension(path), hideFlags = HideFlags.None };
             AssetDatabase.CreateAsset(mat, path);
             if (AssetDatabase.LoadAssetAtPath<Material>(path) != mat) throw new IOException("Unable to create Edge Fade material: " + path);
             return mat;

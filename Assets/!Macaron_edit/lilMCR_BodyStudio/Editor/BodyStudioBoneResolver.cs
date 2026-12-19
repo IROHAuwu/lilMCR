@@ -63,7 +63,6 @@ namespace lilMCR.BodyStudio
         private static readonly Dictionary<int, (int tfCount, List<MaBoneBinding> bindings)> s_maBindingCache = new Dictionary<int, (int, List<MaBoneBinding>)>();
         private static readonly Dictionary<int, VisemeCacheEntry> s_visemeCache = new Dictionary<int, VisemeCacheEntry>();
         private static readonly Dictionary<long, FootVertCacheEntry> s_footVertCache = new Dictionary<long, FootVertCacheEntry>();
-        private static bool s_hierarchyHooked;
 
         private static Type s_cachedMaMergeType;
         private static System.Reflection.FieldInfo s_maMergeTargetField;
@@ -117,6 +116,25 @@ namespace lilMCR.BodyStudio
             "\u5c3b", "\u304a\u5c3b"
         };
 
+        private static readonly string[] LimbAuxIncludeTokens =
+        {
+            "twist", "roll", "supplement", "supple", "helper", "support",
+            "hiza", "hiji", "tekubi", "ashikubi", "ulna", "radius", "patella",
+            "\u88dc\u52a9", "\u306d\u3058\u308a", "\u637b\u308a"
+        };
+
+        private static readonly string[] LimbAuxWordTokens =
+        {
+            "knee", "elbow", "wrist", "ankle", "sub"
+        };
+
+        private static readonly string[] LimbAuxRejectTokens =
+        {
+            "skirt", "sleeve", "cuff", "frill", "ribbon", "armor", "pad", "guard",
+            "holster", "weapon", "prop", "ring", "bracelet", "watch", "bangle",
+            "garter", "sock", "stocking", "boot", "shoe", "lace", "strap", "belt", "bag"
+        };
+
         private static readonly HumanBodyBones[] LeftFingerBones =
         {
             HumanBodyBones.LeftThumbProximal, HumanBodyBones.LeftThumbIntermediate, HumanBodyBones.LeftThumbDistal,
@@ -135,25 +153,24 @@ namespace lilMCR.BodyStudio
             HumanBodyBones.RightLittleProximal, HumanBodyBones.RightLittleIntermediate, HumanBodyBones.RightLittleDistal,
         };
 
-        private static void EnsureHierarchyHook()
+        private static readonly Dictionary<int, int> s_avatarInvalidateRev = new Dictionary<int, int>();
+        private static int s_globalInvalidateRev = 1;
+
+        private static int GetAvatarCacheToken(GameObject avatarRoot)
         {
-            if (s_hierarchyHooked) return;
-            s_hierarchyHooked = true;
-            EditorApplication.hierarchyChanged += () =>
-            {
-                s_cache.Clear();
-                s_baselineCache.Clear();
-                s_headBoundsCache.Clear();
-                s_maBindingCache.Clear();
-                s_visemeCache.Clear();
-                s_footVertCache.Clear();
-            };
+            if (avatarRoot == null) return 0;
+            int id = avatarRoot.GetInstanceID();
+            int localRev = s_avatarInvalidateRev.TryGetValue(id, out int r) ? r : 0;
+            int rootChildren = avatarRoot.transform.childCount;
+            return unchecked(((s_globalInvalidateRev * 397) ^ (localRev * 31)) ^ rootChildren);
         }
 
         public static void InvalidateCache(GameObject avatarRoot = null)
         {
             if (avatarRoot == null)
             {
+                s_globalInvalidateRev++;
+                s_avatarInvalidateRev.Clear();
                 s_cache.Clear();
                 s_baselineCache.Clear();
                 s_headBoundsCache.Clear();
@@ -163,6 +180,7 @@ namespace lilMCR.BodyStudio
                 return;
             }
             int id = avatarRoot.GetInstanceID();
+            s_avatarInvalidateRev[id] = (s_avatarInvalidateRev.TryGetValue(id, out int r) ? r : 0) + 1;
             s_cache.Remove(id);
             s_baselineCache.Remove(id);
             s_headBoundsCache.Remove(id);
@@ -174,16 +192,15 @@ namespace lilMCR.BodyStudio
         public static BodyBoneMap Resolve(GameObject avatarRoot)
         {
             if (avatarRoot == null) return new BodyBoneMap();
-            EnsureHierarchyHook();
 
             int id = avatarRoot.GetInstanceID();
             Animator anim = FindAnimator(avatarRoot);
-            int tfCount = CountTransforms(avatarRoot.transform);
+            int cacheToken = GetAvatarCacheToken(avatarRoot);
 
             if (s_cache.TryGetValue(id, out CacheEntry cached)
                 && cached.AvatarRoot == avatarRoot
                 && cached.Animator == anim
-                && cached.TransformCount == tfCount
+                && cached.TransformCount == cacheToken
                 && IsMapAlive(cached.Map))
             {
                 return cached.Map;
@@ -194,7 +211,7 @@ namespace lilMCR.BodyStudio
             {
                 AvatarRoot = avatarRoot,
                 Animator = anim,
-                TransformCount = tfCount,
+                TransformCount = cacheToken,
                 Map = map,
             };
             return map;
@@ -558,7 +575,9 @@ namespace lilMCR.BodyStudio
 
             var mapByBone = new Dictionary<Transform, BodyBoneTransformTarget>();
             Transform rootTf = avatarRoot.transform;
-            HashSet<Transform> skinnedBoneSet = CollectSkinnedBoneAncestors(rootTf);
+            HashSet<Transform> skinnedBoneSet = CollectSkinnedBoneAncestors(rootTf, out HashSet<Transform> directSkinnedBones);
+            HashSet<Transform> humanoidSet = CollectHumanoidSet(map);
+            HashSet<Transform> physBoneSet = CollectPhysBoneSubtrees(rootTf);
             Vector3 leftOutward = ComputeLeftOutwardDir(rootTf, map);
             Vector3 rightOutward = -leftOutward;
 
@@ -624,21 +643,22 @@ namespace lilMCR.BodyStudio
             ApplySideShoulderAndChest(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet);
 
             // 7. Arms, Hands & Fingers
-            ApplySideArmAndHand(rootTf, map, m, f, true, mapByBone, skinnedBoneSet);
-            ApplySideArmAndHand(rootTf, map, m, f, false, mapByBone, skinnedBoneSet);
+            ApplySideArmAndHand(rootTf, map, m, f, true, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
+            ApplySideArmAndHand(rootTf, map, m, f, false, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
 
             // 8. Legs & Feet
-            ApplySideLegAndFoot(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet);
-            ApplySideLegAndFoot(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet);
+            ApplySideLegAndFoot(rootTf, map, m, f, true, leftOutward, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
+            ApplySideLegAndFoot(rootTf, map, m, f, false, rightOutward, mapByBone, skinnedBoneSet, directSkinnedBones, humanoidSet, physBoneSet);
 
             // Emit in strict hierarchy top-down order
             EmitTopDown(rootTf, mapByBone, targets);
             return targets;
         }
 
-        private static HashSet<Transform> CollectSkinnedBoneAncestors(Transform avatarRoot)
+        private static HashSet<Transform> CollectSkinnedBoneAncestors(Transform avatarRoot, out HashSet<Transform> directSkinned)
         {
             var set = new HashSet<Transform>();
+            directSkinned = new HashSet<Transform>();
             if (avatarRoot == null) return set;
             foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
@@ -648,6 +668,7 @@ namespace lilMCR.BodyStudio
                 for (int i = 0; i < bones.Length; i++)
                 {
                     Transform cur = bones[i];
+                    if (cur != null) directSkinned.Add(cur);
                     while (cur != null && cur != avatarRoot)
                     {
                         if (!set.Add(cur)) break;
@@ -656,6 +677,152 @@ namespace lilMCR.BodyStudio
                 }
             }
             return set;
+        }
+
+        private static HashSet<Transform> CollectPhysBoneSubtrees(Transform avatarRoot)
+        {
+            var set = new HashSet<Transform>();
+            if (avatarRoot == null) return set;
+            foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null || comp.GetType().Name != "VRCPhysBone") continue;
+                Transform root = comp.transform;
+                const System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var rtField = comp.GetType().GetField("rootTransform", bf);
+                if (rtField != null && rtField.GetValue(comp) is Transform rt && rt != null)
+                    root = rt;
+
+                HashSet<Transform> ignored = null;
+                var igField = comp.GetType().GetField("ignoreTransforms", bf);
+                if (igField != null && igField.GetValue(comp) is List<Transform> igList && igList.Count > 0)
+                    ignored = new HashSet<Transform>(igList);
+
+                AddSubtreeExcluding(root, ignored, set);
+            }
+            return set;
+        }
+
+        private static void AddSubtreeExcluding(Transform cur, HashSet<Transform> ignored, HashSet<Transform> output)
+        {
+            if (cur == null || (ignored != null && ignored.Contains(cur))) return;
+            output.Add(cur);
+            for (int i = 0; i < cur.childCount; i++)
+                AddSubtreeExcluding(cur.GetChild(i), ignored, output);
+        }
+
+        private static bool IsLimbAuxBoneName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (IsVirtualScaleTransformName(name) || name == "lilMCR" || name.StartsWith("$", StringComparison.Ordinal))
+                return false;
+            if (HasExcludedToken(name)) return false;
+
+            string low = name.ToLowerInvariant();
+            for (int i = 0; i < LimbAuxRejectTokens.Length; i++)
+            {
+                if (low.Contains(LimbAuxRejectTokens[i])) return false;
+            }
+            for (int i = 0; i < LimbAuxIncludeTokens.Length; i++)
+            {
+                if (low.Contains(LimbAuxIncludeTokens[i]) || name.Contains(LimbAuxIncludeTokens[i]))
+                    return true;
+            }
+            for (int i = 0; i < LimbAuxWordTokens.Length; i++)
+            {
+                if (HasSideToken(low, LimbAuxWordTokens[i]))
+                    return true;
+            }
+            return false;
+        }
+
+        internal static Vector3 MapScaleToChildDirectional(Quaternion childRotInParent, Vector3 parentScale)
+        {
+            Vector3 dx = childRotInParent * Vector3.right;
+            Vector3 dy = childRotInParent * Vector3.up;
+            Vector3 dz = childRotInParent * Vector3.forward;
+            return new Vector3(
+                Vector3.Scale(parentScale, dx).magnitude,
+                Vector3.Scale(parentScale, dy).magnitude,
+                Vector3.Scale(parentScale, dz).magnitude);
+        }
+
+        private static void ApplyLimbAuxiliaryBones(
+            Transform parentLimb,
+            Vector3 parentLocalScale,
+            int parentLenAxis,
+            float parentLenScale,
+            HashSet<Transform> directSkinnedBones,
+            HashSet<Transform> humanoidSet,
+            HashSet<Transform> physBoneSet,
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+        {
+            if (parentLimb == null || directSkinnedBones == null || (parentLocalScale - Vector3.one).sqrMagnitude <= 1e-8f)
+                return;
+
+            for (int i = 0; i < parentLimb.childCount; i++)
+            {
+                Transform c = parentLimb.GetChild(i);
+                if (c == null || humanoidSet.Contains(c) || physBoneSet.Contains(c)) continue;
+                if (!IsLimbAuxBoneName(c.name)) continue;
+
+                if (directSkinnedBones.Contains(c))
+                {
+                    Vector3 auxScale = MapScaleToChildDirectional(c.localRotation, parentLocalScale);
+                    MergeTarget(mapByBone, c, auxScale, Vector3.zero, true, false, -1);
+                }
+
+                // Handle chained twist/helper children (e.g. twist1 -> twist2) without compounding scale.
+                ApplyChainedLimbAuxChildren(
+                    parentLimb, parentLocalScale, parentLenAxis, parentLenScale,
+                    c, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+            }
+        }
+
+        private static void ApplyChainedLimbAuxChildren(
+            Transform rootLimb,
+            Vector3 rootLimbScale,
+            int rootLenAxis,
+            float rootLenScale,
+            Transform currentAux,
+            HashSet<Transform> directSkinnedBones,
+            HashSet<Transform> humanoidSet,
+            HashSet<Transform> physBoneSet,
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone)
+        {
+            Quaternion invLimbRot = Quaternion.Inverse(rootLimb.rotation);
+            for (int i = 0; i < currentAux.childCount; i++)
+            {
+                Transform gc = currentAux.GetChild(i);
+                if (gc == null || humanoidSet.Contains(gc) || physBoneSet.Contains(gc)) continue;
+                if (!IsLimbAuxBoneName(gc.name)) continue;
+
+                Vector3 gcPosDelta = Vector3.zero;
+                if (!Mathf.Approximately(rootLenScale, 1f))
+                {
+                    Vector3 relInLimb = rootLimb.InverseTransformPoint(gc.position) - rootLimb.InverseTransformPoint(currentAux.position);
+                    float lenOffset = relInLimb[rootLenAxis] * (rootLenScale - 1f);
+                    if (Mathf.Abs(lenOffset) > 1e-7f)
+                    {
+                        Vector3 limbDelta = Vector3.zero;
+                        limbDelta[rootLenAxis] = lenOffset;
+                        gcPosDelta = currentAux.InverseTransformVector(rootLimb.TransformVector(limbDelta));
+                    }
+                }
+
+                if (directSkinnedBones.Contains(gc))
+                {
+                    Vector3 gcScale = MapScaleToChildDirectional(invLimbRot * gc.rotation, rootLimbScale);
+                    MergeTarget(mapByBone, gc, gcScale, gcPosDelta, true, false, -1);
+                }
+                else if (gcPosDelta.sqrMagnitude > 1e-12f)
+                {
+                    MergeTarget(mapByBone, gc, Vector3.one, gcPosDelta, false, false, -1);
+                }
+
+                ApplyChainedLimbAuxChildren(
+                    rootLimb, rootLimbScale, rootLenAxis, rootLenScale,
+                    gc, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
+            }
         }
 
         private static void ApplyTorsoChain(
@@ -851,7 +1018,10 @@ namespace lilMCR.BodyStudio
             in BodyFineParams f,
             bool isLeft,
             Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
-            HashSet<Transform> skinnedBoneSet)
+            HashSet<Transform> skinnedBoneSet,
+            HashSet<Transform> directSkinnedBones,
+            HashSet<Transform> humanoidSet,
+            HashSet<Transform> physBoneSet)
         {
             Transform upperArm = isLeft ? map.LeftUpperArm : map.RightUpperArm;
             Transform lowerArm = isLeft ? map.LeftLowerArm : map.RightLowerArm;
@@ -880,6 +1050,7 @@ namespace lilMCR.BodyStudio
                 us[depthAxis] = uThick * armThickZ * uSegZ;
                 MergeTarget(mapByBone, upperArm, us, Vector3.zero, true, false, -1);
                 PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet);
+                ApplyLimbAuxiliaryBones(upperArm, us, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
             }
 
             if (lowerArm != null)
@@ -898,6 +1069,7 @@ namespace lilMCR.BodyStudio
                 ls[depthAxis] = lThick * armThickZ * lSegZ;
                 MergeTarget(mapByBone, lowerArm, ls, Vector3.zero, true, false, -1);
                 PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet);
+                ApplyLimbAuxiliaryBones(lowerArm, ls, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
             }
 
             if (hand != null)
@@ -1053,7 +1225,10 @@ namespace lilMCR.BodyStudio
             bool isLeft,
             Vector3 outwardDir,
             Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
-            HashSet<Transform> skinnedBoneSet)
+            HashSet<Transform> skinnedBoneSet,
+            HashSet<Transform> directSkinnedBones,
+            HashSet<Transform> humanoidSet,
+            HashSet<Transform> physBoneSet)
         {
             Transform upperLeg = isLeft ? map.LeftUpperLeg : map.RightUpperLeg;
             Transform lowerLeg = isLeft ? map.LeftLowerLeg : map.RightLowerLeg;
@@ -1090,6 +1265,7 @@ namespace lilMCR.BodyStudio
                 Vector3 gapDelta = WorldDeltaToParentLocal(upperLeg, outwardDir * f.thighGap.Get(isLeft));
                 MergeTarget(mapByBone, upperLeg, us, gapDelta, true, false, -1);
                 PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet);
+                ApplyLimbAuxiliaryBones(upperLeg, us, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
             }
 
             if (lowerLeg != null)
@@ -1114,6 +1290,7 @@ namespace lilMCR.BodyStudio
                 ls[depthAxis] = cThick * cDepth * ankleBlendD;
                 MergeTarget(mapByBone, lowerLeg, ls, Vector3.zero, true, false, -1);
                 PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet);
+                ApplyLimbAuxiliaryBones(lowerLeg, ls, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone);
             }
 
             if (foot != null)
@@ -1309,6 +1486,22 @@ namespace lilMCR.BodyStudio
             PropagateModularAvatarBindings(avatarRoot, map, preWorld, propagatingWorld, postWorld);
         }
 
+        internal static Dictionary<Transform, Transform> CapturePreMaSkinBoneMap(GameObject avatarRoot, BodyBoneMap map)
+        {
+            var dict = new Dictionary<Transform, Transform>();
+            if (avatarRoot == null) return dict;
+            if (map == null || map.AvatarRoot != avatarRoot) map = Resolve(avatarRoot);
+            List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
+            if (bindings == null) return dict;
+            for (int i = 0; i < bindings.Count; i++)
+            {
+                MaBoneBinding b = bindings[i];
+                if (b.UseSkinMatrix && b.SourceBone != null && b.TargetBone != null && b.SourceBone != b.TargetBone)
+                    dict[b.SourceBone] = b.TargetBone;
+            }
+            return dict;
+        }
+
         internal static List<Transform> CollectModularAvatarSourceBones(GameObject avatarRoot, BodyBoneMap map)
         {
             var result = new List<Transform>();
@@ -1355,10 +1548,9 @@ namespace lilMCR.BodyStudio
         private static List<MaBoneBinding> ResolveModularAvatarBindings(GameObject avatarRoot, BodyBoneMap map)
         {
             if (avatarRoot == null) return null;
-            EnsureHierarchyHook();
 
             int id = avatarRoot.GetInstanceID();
-            int tfCount = CountTransforms(avatarRoot.transform);
+            int tfCount = GetAvatarCacheToken(avatarRoot);
             if (s_maBindingCache.TryGetValue(id, out var cached) && cached.tfCount == tfCount && cached.bindings != null)
                 return cached.bindings;
 
@@ -1426,7 +1618,7 @@ namespace lilMCR.BodyStudio
                         UseSkinMatrix = true,
                     });
 
-                    CollectMergeArmatureBindingsRecursive(ma.transform, targetGo.transform, prefix, suffix, bindings);
+                    CollectMergeArmatureBindingsRecursive(ma.transform, targetGo.transform, prefix, suffix, map, bindings);
                 }
             }
 
@@ -1525,13 +1717,14 @@ namespace lilMCR.BodyStudio
             Transform dstBone,
             string prefix,
             string suffix,
+            BodyBoneMap map,
             List<MaBoneBinding> bindings)
         {
             for (int c = 0; c < srcBone.childCount; c++)
             {
                 Transform sc = srcBone.GetChild(c);
                 string stripped = StripPrefixSuffix(sc.name, prefix, suffix);
-                Transform dc = FindMatchingChildBone(dstBone, stripped, sc.name);
+                Transform dc = FindMatchingChildBone(dstBone, stripped, sc.name, srcBone, map);
                 if (dc != null)
                 {
                     bindings.Add(new MaBoneBinding
@@ -1540,7 +1733,7 @@ namespace lilMCR.BodyStudio
                         TargetBone = dc,
                         UseSkinMatrix = true,
                     });
-                    CollectMergeArmatureBindingsRecursive(sc, dc, prefix, suffix, bindings);
+                    CollectMergeArmatureBindingsRecursive(sc, dc, prefix, suffix, map, bindings);
                 }
                 else
                 {
@@ -1560,7 +1753,48 @@ namespace lilMCR.BodyStudio
             return s;
         }
 
-        private static Transform FindMatchingChildBone(Transform dstParent, string strippedName, string rawName)
+        private static Transform FindMatchingChildBone(
+            Transform dstParent,
+            string strippedName,
+            string rawName,
+            Transform srcParent = null,
+            BodyBoneMap map = null)
+        {
+            Transform direct = FindDirectMatchingChildBone(dstParent, strippedName, rawName);
+            if (direct != null) return direct;
+            if (dstParent == null) return null;
+
+            // Bridge optional single-level intermediate torso bones (e.g. outfit has Chest -> Neck while base has Chest -> UpperChest -> Neck).
+            if (map != null && dstParent == map.Chest && map.UpperChest != null && map.UpperChest.parent == dstParent)
+            {
+                if (srcParent == null || FindDirectMatchingChildBone(srcParent, map.UpperChest.name, map.UpperChest.name) == null)
+                {
+                    Transform bridged = FindDirectMatchingChildBone(map.UpperChest, strippedName, rawName);
+                    if (bridged != null) return bridged;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < dstParent.childCount; i++)
+                {
+                    Transform ch = dstParent.GetChild(i);
+                    if (ch == null || !IsOptionalTorsoBridgeName(ch.name)) continue;
+                    if (srcParent != null && FindDirectMatchingChildBone(srcParent, ch.name, ch.name) != null) continue;
+                    Transform bridged = FindDirectMatchingChildBone(ch, strippedName, rawName);
+                    if (bridged != null) return bridged;
+                }
+            }
+            return null;
+        }
+
+        private static bool IsOptionalTorsoBridgeName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string low = name.ToLowerInvariant();
+            return low == "upperchest" || low == "upper_chest" || low == "upper chest" || low == "chest2" || low == "spine2";
+        }
+
+        private static Transform FindDirectMatchingChildBone(Transform dstParent, string strippedName, string rawName)
         {
             if (dstParent == null) return null;
             for (int i = 0; i < dstParent.childCount; i++)
@@ -1995,9 +2229,8 @@ namespace lilMCR.BodyStudio
             out SkinnedMeshRenderer visemeSmr,
             out bool visemeIsUnifiedBody)
         {
-            EnsureHierarchyHook();
             int id = avatarRoot.GetInstanceID();
-            int tfCount = CountTransforms(avatarRoot.transform);
+            int tfCount = GetAvatarCacheToken(avatarRoot);
             if (s_visemeCache.TryGetValue(id, out VisemeCacheEntry cached) && cached.TransformCount == tfCount)
             {
                 int curMeshId = (cached.Smr != null && cached.Smr.sharedMesh != null) ? cached.Smr.sharedMesh.GetInstanceID() : 0;
@@ -2282,9 +2515,8 @@ namespace lilMCR.BodyStudio
             var profile = new BodyBaselineProfile { IsValid = false };
             if (avatarRoot == null) return profile;
 
-            EnsureHierarchyHook();
             int id = avatarRoot.GetInstanceID();
-            int tfCount = CountTransforms(avatarRoot.transform);
+            int tfCount = GetAvatarCacheToken(avatarRoot);
             if (s_baselineCache.TryGetValue(id, out var cached) && cached.tfCount == tfCount && cached.profile.IsValid)
                 return cached.profile;
 
@@ -2653,7 +2885,7 @@ namespace lilMCR.BodyStudio
         {
             unchecked
             {
-                int hash = CountTransforms(avatarRoot.transform) * 397;
+                int hash = GetAvatarCacheToken(avatarRoot) * 397;
                 if (map != null && map.Head != null)
                 {
                     Vector3 hs = map.Head.lossyScale;
@@ -2688,7 +2920,6 @@ namespace lilMCR.BodyStudio
             var result = new HeadVisualBounds { IsValid = false };
             if (avatarRoot == null || map == null || map.Head == null) return result;
 
-            EnsureHierarchyHook();
             int id = avatarRoot.GetInstanceID();
             int sig = ComputeHeadRendererSignature(avatarRoot, map);
             if (s_headBoundsCache.TryGetValue(id, out var cached) && cached.sig == sig && cached.bounds.IsValid)
@@ -3051,51 +3282,11 @@ namespace lilMCR.BodyStudio
 
         private static bool HasAnimatedScaleAdjusterCurves(GameObject avatarRoot, Type tScaleAdj)
         {
-            var clips = new HashSet<AnimationClip>();
-            foreach (Animator a in avatarRoot.GetComponentsInChildren<Animator>(true))
+            List<AnimationClip> clips = liltoon_MCR.MacaronCore.CollectAvatarAnimationClips(avatarRoot);
+            for (int c = 0; c < clips.Count; c++)
             {
-                if (a != null && a.runtimeAnimatorController != null)
-                    foreach (AnimationClip c in a.runtimeAnimatorController.animationClips)
-                        if (c != null) clips.Add(c);
-            }
-            foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
-            {
-                if (comp == null) continue;
-                string tn = comp.GetType().Name;
-                if (tn == "VRCAvatarDescriptor")
-                {
-                    using (var so = new SerializedObject(comp))
-                    {
-                        foreach (string field in new[] { "baseAnimationLayers", "specialAnimationLayers" })
-                        {
-                            SerializedProperty arr = so.FindProperty(field);
-                            if (arr == null || !arr.isArray) continue;
-                            for (int i = 0; i < arr.arraySize; i++)
-                            {
-                                SerializedProperty elem = arr.GetArrayElementAtIndex(i);
-                                SerializedProperty isDef = elem.FindPropertyRelative("isDefault");
-                                if (isDef != null && isDef.boolValue) continue;
-                                var rc = elem.FindPropertyRelative("animatorController")?.objectReferenceValue as RuntimeAnimatorController;
-                                if (rc != null)
-                                    foreach (AnimationClip c in rc.animationClips)
-                                        if (c != null) clips.Add(c);
-                            }
-                        }
-                    }
-                }
-                else if (tn == "ModularAvatarMergeAnimator")
-                {
-                    var f = comp.GetType().GetField("animator");
-                    var p = comp.GetType().GetProperty("animator");
-                    var rc = (f != null ? f.GetValue(comp) : p != null ? p.GetValue(comp, null) : null) as RuntimeAnimatorController;
-                    if (rc != null)
-                        foreach (AnimationClip c in rc.animationClips)
-                            if (c != null) clips.Add(c);
-                }
-            }
-
-            foreach (AnimationClip clip in clips)
-            {
+                AnimationClip clip = clips[c];
+                if (clip == null) continue;
                 EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
                 for (int i = 0; i < bindings.Length; i++)
                 {

@@ -26,7 +26,8 @@
  }
  float3 LayerTone(float3 source,float4 tone){
    if(all(tone==float4(0,1,1,1)))return source;
-   float3 x=pow(abs(source),tone.w);
+   float3 sAbs=abs(source);
+   float3 x=sAbs>0?pow(max(sAbs,1e-12),max(tone.w,1e-4)):0.0.xxx;
    float4 p=x.b>x.g?float4(x.bg,-1,2.0/3):float4(x.gb,0,-1.0/3);
    float4 k=p.x>x.r?float4(p.xyw,x.r):float4(x.r,p.yzx);
    float delta=k.x-min(k.w,k.y);

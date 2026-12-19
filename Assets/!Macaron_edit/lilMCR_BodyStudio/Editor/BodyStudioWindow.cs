@@ -96,6 +96,9 @@ namespace lilMCR.BodyStudio
         private double lastDragEventTime;
         private int cachedBaseMetricsAvatarId;
         private int cachedBaseMetricsTopoRev = -1;
+        private int cachedHeavyAvatarId;
+        private int cachedHeavyTopoRev = -1;
+        private int cachedHeavyStudioId = -1;
         private string cachedMetricsHash;
         private bool draftDirtyCacheValid;
         private bool cachedDraftDirty;
@@ -176,6 +179,7 @@ namespace lilMCR.BodyStudio
                 PushDraftToPreviewState();
             }
             BodyStudioPreviewState.SetInteractiveDrag(false);
+            UpdateHairPreviewPause();
             SceneView.RepaintAll();
             Repaint();
         }
@@ -568,6 +572,9 @@ namespace lilMCR.BodyStudio
                 cachedBaselineProfile = default;
                 lastAvatarTransformCount = -1;
                 lastStudioInstanceId = 0;
+                cachedHeavyAvatarId = 0;
+                cachedHeavyTopoRev = -1;
+                cachedHeavyStudioId = -1;
                 cachedDoctorWarnings.Clear();
                 cachedClothing = null;
                 cachedVrcDesc = null;
@@ -581,9 +588,9 @@ namespace lilMCR.BodyStudio
             }
 
             cachedStudio = FindStudioOnAvatar(avatar);
-            RefreshPlacementComponents(avatar, BodyStudioPreviewState.TopologyRevision);
-            lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
-            lastAvatarRendererCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
+            int curTopoRev = BodyStudioPreviewState.TopologyRevision;
+            int avatarId = avatar.GetInstanceID();
+            RefreshPlacementComponents(avatar, curTopoRev);
             lastStudioInstanceId = cachedStudio != null ? cachedStudio.GetInstanceID() : 0;
             if (!draftInitialized)
             {
@@ -593,15 +600,30 @@ namespace lilMCR.BodyStudio
                 PushDraftToPreviewState();
             }
 
+            bool needHeavyRefresh = wasDirty
+                || cachedHeavyAvatarId != avatarId
+                || cachedHeavyTopoRev != curTopoRev
+                || cachedHeavyStudioId != lastStudioInstanceId
+                || cachedClothing == null;
+
             cachedBoneMap = BodyStudioBoneResolver.Resolve(avatar);
             string curHash = workingDraft != null ? workingDraft.ComputePreviewHash() : "";
             if (wasDirty || !string.Equals(curHash, cachedMetricsHash, StringComparison.Ordinal))
             {
                 RecomputeMetricsNow();
             }
-            cachedBaselineProfile = BodyStudioBoneResolver.MeasureBaselineProfile(avatar, cachedBoneMap);
-            cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
-            cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
+
+            if (needHeavyRefresh)
+            {
+                lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
+                lastAvatarRendererCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
+                cachedBaselineProfile = BodyStudioBoneResolver.MeasureBaselineProfile(avatar, cachedBoneMap);
+                cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
+                cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
+                cachedHeavyAvatarId = avatarId;
+                cachedHeavyTopoRev = curTopoRev;
+                cachedHeavyStudioId = lastStudioInstanceId;
+            }
             UpdatePreviewBinding();
             SyncUnsavedState();
         }
@@ -662,8 +684,9 @@ namespace lilMCR.BodyStudio
 
         private void UpdateHairPreviewPause()
         {
-            bool hasWork = cachedStudio != null || (workingDraft != null && !workingDraft.IsDefault());
-            bool wantPause = BodyStudioPreviewState.LivePreviewEnabled && IsSceneObject(avatar) && hasWork;
+            bool wantPause = BodyStudioPreviewState.LivePreviewEnabled
+                && IsSceneObject(avatar)
+                && (BodyStudioPreviewState.IsInteractiveDrag || BodyStudioPreviewState.IsPosePreviewActive);
             if (wantPause && !hairPauseHeld)
             {
                 MacaronHairPreviewPause.Acquire(this, out _);
@@ -2579,21 +2602,36 @@ namespace lilMCR.BodyStudio
             InvalidatePlacementCache();
 
             previewView?.MarkDraftDirty();
-            // Always update SceneView via fast in-place mesh update first (no Instantiate / ApplyDeformedBlendShapes
-            // hitch on clicks or drags), then run one clean full BlendShape polish pass 0.22s after input settles.
             double now = EditorApplication.timeSinceStartup;
-            wasInteractiveDrag = true;
-            lastDragEventTime = now;
-            BodyStudioPreviewState.SetInteractiveDrag(true);
-            if (now >= nextPreviewPushTime)
+            bool isContinuousDrag = GUIUtility.hotControl != 0 && !EditorGUIUtility.editingTextField;
+            if (isContinuousDrag)
             {
-                nextPreviewPushTime = now + 0.05;
-                pendingPreviewPush = false;
-                PushDraftToPreviewState();
+                wasInteractiveDrag = true;
+                lastDragEventTime = now;
+                BodyStudioPreviewState.SetInteractiveDrag(true);
+                if (now >= nextPreviewPushTime)
+                {
+                    nextPreviewPushTime = now + 0.05;
+                    pendingPreviewPush = false;
+                    PushDraftToPreviewState();
+                }
+                else
+                {
+                    pendingPreviewPush = true;
+                    UpdateHairPreviewPause();
+                }
             }
             else
             {
-                pendingPreviewPush = true;
+                if (wasInteractiveDrag)
+                {
+                    wasInteractiveDrag = false;
+                    BodyStudioPreviewState.SetInteractiveDrag(false);
+                }
+                pendingPreviewPush = false;
+                cachedClothing = null;
+                nextPreviewPushTime = now + 0.02;
+                PushDraftToPreviewState();
             }
             RecomputeMetricsNow();
             SyncUnsavedState();

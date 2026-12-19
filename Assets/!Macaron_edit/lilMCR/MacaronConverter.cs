@@ -7,7 +7,7 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
 using VRC.SDK3.Avatars.Components;
 #endif
 
@@ -1626,6 +1626,7 @@ namespace liltoon_MCR
                 AnimationClip clone = UnityEngine.Object.Instantiate(clip);
                 clone.name = clip.name;
                 if(saveAsset != null) saveAsset(clone);
+                if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, clone);
                 clipMap[clip] = clone;
                 return clone;
             }
@@ -1664,30 +1665,50 @@ namespace liltoon_MCR
             foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
             {
                 if(anim == null || anim.runtimeAnimatorController == null) continue;
-                RuntimeAnimatorController rebound = RebindController(anim.runtimeAnimatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RuntimeAnimatorController rebound = RebindController(avatar, anim.runtimeAnimatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
                 if(rebound != null && rebound != anim.runtimeAnimatorController)
                     anim.runtimeAnimatorController = rebound;
             }
 
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
             foreach(VRCAvatarDescriptor desc in avatar.GetComponentsInChildren<VRCAvatarDescriptor>(true))
             {
                 if(desc == null) continue;
-                RebindVrcLayers(desc.baseAnimationLayers, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
-                RebindVrcLayers(desc.specialAnimationLayers, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RebindVrcLayers(avatar, desc.baseAnimationLayers, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RebindVrcLayers(avatar, desc.specialAnimationLayers, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
             }
 #else
             foreach(Component comp in avatar.GetComponentsInChildren<Component>(true))
             {
                 if(comp == null || comp.GetType().Name != "VRCAvatarDescriptor") continue;
-                RebindVrcLayersReflect(comp, "baseAnimationLayers", clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
-                RebindVrcLayersReflect(comp, "specialAnimationLayers", clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RebindVrcLayersReflect(avatar, comp, "baseAnimationLayers", clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RebindVrcLayersReflect(avatar, comp, "specialAnimationLayers", clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
             }
 #endif
+            Type mergeType = MacaronLightAdjuster.MAType("ModularAvatarMergeAnimator");
+            if(mergeType != null)
+            {
+                const BindingFlags mFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                FieldInfo fAnim = mergeType.GetField("animator", mFlags);
+                PropertyInfo pAnim = fAnim == null ? mergeType.GetProperty("animator", mFlags) : null;
+                foreach(Component merge in avatar.GetComponentsInChildren(mergeType, true))
+                {
+                    if(merge == null) continue;
+                    var ctrl = (fAnim != null ? fAnim.GetValue(merge) : pAnim != null ? pAnim.GetValue(merge, null) : null) as RuntimeAnimatorController;
+                    if(ctrl == null) continue;
+                    RuntimeAnimatorController rebound = RebindController(avatar, ctrl, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                    if(rebound != null && rebound != ctrl)
+                    {
+                        if(fAnim != null) fAnim.SetValue(merge, rebound);
+                        else if(pAnim != null) pAnim.SetValue(merge, rebound, null);
+                    }
+                }
+            }
         }
 
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
         private static void RebindVrcLayers(
+            GameObject avatar,
             VRCAvatarDescriptor.CustomAnimLayer[] layers,
             Dictionary<AnimationClip, AnimationClip> clipMap,
             Dictionary<RuntimeAnimatorController, RuntimeAnimatorController> controllerMap,
@@ -1699,13 +1720,14 @@ namespace liltoon_MCR
             for(int i = 0; i < layers.Length; i++)
             {
                 if(layers[i].isDefault || layers[i].animatorController == null) continue;
-                RuntimeAnimatorController rebound = RebindController(layers[i].animatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RuntimeAnimatorController rebound = RebindController(avatar, layers[i].animatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
                 if(rebound != null && rebound != layers[i].animatorController)
                     layers[i].animatorController = rebound;
             }
         }
 #else
         private static void RebindVrcLayersReflect(
+            GameObject avatar,
             Component desc,
             string fieldName,
             Dictionary<AnimationClip, AnimationClip> clipMap,
@@ -1729,7 +1751,7 @@ namespace liltoon_MCR
                 if(isDefField != null && (bool)isDefField.GetValue(elem)) continue;
                 var ctrl = ctrlField.GetValue(elem) as RuntimeAnimatorController;
                 if(ctrl == null) continue;
-                RuntimeAnimatorController rebound = RebindController(ctrl, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
+                RuntimeAnimatorController rebound = RebindController(avatar, ctrl, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
                 if(rebound != null && rebound != ctrl)
                 {
                     ctrlField.SetValue(elem, rebound);
@@ -1739,20 +1761,31 @@ namespace liltoon_MCR
         }
 #endif
 
+        /// <summary>Clones a persistent AnimatorController cleanly into temporary build assets without mutating disk assets.</summary>
+        public static AnimatorController CloneControllerStandalone(AnimatorController src, GameObject avatar, Action<UnityEngine.Object> saveAsset)
+        {
+            if(src == null) return null;
+            AnimatorController cloned = CloneControllerForBuild(src, new Dictionary<AnimationClip, AnimationClip>(), new Dictionary<BlendTree, BlendTree>(), saveAsset);
+            if(avatar != null && cloned != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, src, cloned);
+            return cloned;
+        }
+
         /// <summary>One controller with the clips of clipMap swapped in (a persistent controller is cloned for the build).</summary>
         public static RuntimeAnimatorController RebindOneController(
             RuntimeAnimatorController rc,
             Dictionary<AnimationClip, AnimationClip> clipMap,
             Func<UnityEngine.Object, bool> isTemporary,
-            Action<UnityEngine.Object> saveAsset)
+            Action<UnityEngine.Object> saveAsset,
+            GameObject avatar = null)
         {
             if(rc == null || clipMap == null || clipMap.Count == 0) return rc;
             if(isTemporary == null) isTemporary = o => o == null || !EditorUtility.IsPersistent(o);
-            return RebindController(rc, clipMap, new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>(),
+            return RebindController(avatar, rc, clipMap, new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>(),
                 new Dictionary<BlendTree, BlendTree>(), isTemporary, saveAsset);
         }
 
         private static RuntimeAnimatorController RebindController(
+            GameObject avatar,
             RuntimeAnimatorController rc,
             Dictionary<AnimationClip, AnimationClip> clipMap,
             Dictionary<RuntimeAnimatorController, RuntimeAnimatorController> controllerMap,
@@ -1787,7 +1820,7 @@ namespace liltoon_MCR
                     return rc;
                 }
                 AnimatorOverrideController dst = (!isTemporary(aoc) && EditorUtility.IsPersistent(aoc))
-                    ? CloneOverrideController(aoc, saveAsset)
+                    ? CloneOverrideController(aoc, avatar, saveAsset)
                     : aoc;
                 for(int i = 0; i < overrides.Count; i++)
                 {
@@ -1812,7 +1845,7 @@ namespace liltoon_MCR
             }
 
             bool anyHit = false;
-            foreach(AnimationClip c in ac.animationClips)
+            foreach(AnimationClip c in MacaronCore.CollectControllerClips(ac))
             {
                 if(c != null && clipMap.ContainsKey(c)) { anyHit = true; break; }
             }
@@ -1830,15 +1863,17 @@ namespace liltoon_MCR
             }
 
             AnimatorController cloned = CloneControllerForBuild(ac, clipMap, blendTreeMap, saveAsset);
+            if(avatar != null && cloned != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, ac, cloned);
             controllerMap[rc] = cloned;
             return cloned;
         }
 
-        private static AnimatorOverrideController CloneOverrideController(AnimatorOverrideController src, Action<UnityEngine.Object> saveAsset)
+        private static AnimatorOverrideController CloneOverrideController(AnimatorOverrideController src, GameObject avatar, Action<UnityEngine.Object> saveAsset)
         {
             var dst = UnityEngine.Object.Instantiate(src);
             dst.name = src.name;
             if(saveAsset != null) saveAsset(dst);
+            if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, src, dst);
             return dst;
         }
 
@@ -1962,10 +1997,9 @@ namespace liltoon_MCR
             }
 
             bool mustClone = forceCloneBlendTree || (!isTemporary(bt) && EditorUtility.IsPersistent(bt));
-            BlendTree target = mustClone ? UnityEngine.Object.Instantiate(bt) : bt;
+            BlendTree target = mustClone ? CloneBlendTreeShallow(bt) : bt;
             if(mustClone)
             {
-                target.name = bt.name;
                 if(saveAsset != null) saveAsset(target);
             }
             blendTreeMap[bt] = target;
@@ -1983,6 +2017,44 @@ namespace liltoon_MCR
             }
             if(changed) target.children = children;
             return target;
+        }
+
+        // Shallow manual BlendTree copy avoiding Object.Instantiate<BlendTree>, which triggers Unity's native C++
+        // Assertion failed on expression: '(metaFlags & kStrongPPtrMask) == 0' on serialized ChildMotion PPtrs.
+        private static BlendTree CloneBlendTreeShallow(BlendTree src)
+        {
+            var dst = new BlendTree
+            {
+                name = src.name,
+                hideFlags = src.hideFlags,
+                blendType = src.blendType,
+                blendParameter = src.blendParameter,
+                blendParameterY = src.blendParameterY,
+                useAutomaticThresholds = false
+            };
+            ChildMotion[] srcChildren = src.children;
+            if(srcChildren != null && srcChildren.Length > 0)
+            {
+                var dstChildren = new ChildMotion[srcChildren.Length];
+                for(int i = 0; i < srcChildren.Length; i++)
+                {
+                    dstChildren[i] = new ChildMotion
+                    {
+                        motion = srcChildren[i].motion,
+                        threshold = srcChildren[i].threshold,
+                        position = srcChildren[i].position,
+                        timeScale = srcChildren[i].timeScale,
+                        cycleOffset = srcChildren[i].cycleOffset,
+                        directBlendParameter = srcChildren[i].directBlendParameter,
+                        mirror = srcChildren[i].mirror
+                    };
+                }
+                dst.children = dstChildren;
+            }
+            dst.minThreshold = src.minThreshold;
+            dst.maxThreshold = src.maxThreshold;
+            dst.useAutomaticThresholds = src.useAutomaticThresholds;
+            return dst;
         }
 
         private static AnimatorController CloneControllerForBuild(

@@ -173,13 +173,29 @@ namespace Macaron.Hair
             signatures[r] = Signature(r);
         }
 
+        public static void NotifyUpstreamPreviewChanged()
+        {
+            signatures.Clear();
+            Version.Value = Version.Value + 1;
+        }
+
+        static readonly List<Material> matScratch = new List<Material>(8);
+        static double nextPollTime;
+
         static int Signature(Renderer r)
         {
             unchecked
             {
                 var mesh = HairBuilder.GetMesh(r);
                 int h = mesh ? mesh.GetInstanceID() : 0;
-                foreach (var m in r.sharedMaterials) h = h * 31 + (m ? m.GetInstanceID() : 0);
+                matScratch.Clear();
+                r.GetSharedMaterials(matScratch);
+                for (int i = 0; i < matScratch.Count; i++)
+                {
+                    var m = matScratch[i];
+                    h = h * 31 + (m ? m.GetInstanceID() : 0);
+                }
+                matScratch.Clear();
                 return h;
             }
         }
@@ -189,6 +205,9 @@ namespace Macaron.Hair
         static void Poll()
         {
             if (signatures.Count == 0) return;
+            double now = UnityEditor.EditorApplication.timeSinceStartup;
+            if (now < nextPollTime) return;
+            nextPollTime = now + 0.2;
             bool changed = false;
             gone.Clear();
             foreach (var pair in signatures)

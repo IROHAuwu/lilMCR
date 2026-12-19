@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
 using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Avatars.ScriptableObjects;
 #endif
@@ -77,7 +77,7 @@ namespace liltoon_MCR
         public static List<GameObject> AvatarsUsingLilMCR()
         {
             var list = new List<GameObject>();
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
             GameObject selected = null;
             if(Selection.activeGameObject != null)
             {
@@ -116,7 +116,7 @@ namespace liltoon_MCR
         /// Modular Avatar and other tools add while uploading are not in this asset.</summary>
         public static int OwnParameterCost(GameObject avatar)
         {
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
             if(avatar == null) return -1;
             VRCAvatarDescriptor d = avatar.GetComponent<VRCAvatarDescriptor>();
             VRCExpressionParameters p = d != null ? d.expressionParameters : null;

@@ -45,7 +45,7 @@ namespace lilMCR.FaceFix
                 }
 
                 var localMap = new Dictionary<AnimationClip, AnimationClip>();
-                foreach (var clip in rc.animationClips)
+                foreach (var clip in MacaronCore.CollectControllerClips(rc))
                 {
                     if (clip == null || localMap.ContainsKey(clip)) continue;
                     if (ShouldSkipClip(clip, skipClips, skipClipNames)) continue;
@@ -53,7 +53,11 @@ namespace lilMCR.FaceFix
                     {
                         copy = PatchClip(clip, path, editWeights, ref patched);
                         pathClipCache[clip] = copy;
-                        if (copy != null && save != null) save(copy);
+                        if (copy != null)
+                        {
+                            if (save != null) save(copy);
+                            MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, copy);
+                        }
                     }
                     if (copy != null) localMap[clip] = copy;
                 }
@@ -64,7 +68,7 @@ namespace lilMCR.FaceFix
                     return rc;
                 }
 
-                var rebound = MacaronBuildClipUtility.RebindOneController(rc, localMap, null, save);
+                var rebound = MacaronBuildClipUtility.RebindOneController(rc, localMap, null, save, avatar);
                 var result = rebound != null ? rebound : rc;
                 reboundCache[rc] = result;
                 return result;
@@ -139,6 +143,9 @@ namespace lilMCR.FaceFix
             }
             return patched;
         }
+
+        internal static List<AnimationClip> CollectControllerClips(RuntimeAnimatorController rc) =>
+            liltoon_MCR.MacaronCore.CollectControllerClips(rc);
 
         internal static Component[] GetMergeAnimators(GameObject avatar)
         {

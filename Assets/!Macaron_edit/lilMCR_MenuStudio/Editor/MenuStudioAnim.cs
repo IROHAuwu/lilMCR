@@ -113,8 +113,14 @@ namespace lilMCR.MenuStudio
                 foreach (var b in Bindings(d, root))
                 {
                     var curve = new AnimationCurve();
-                    foreach (var k in keys) curve.AddKey(new Keyframe(Mathf.Clamp01(k.time) * ClipLength, k.value[b.Value]));
-                    if (keys.Count == 1) curve.AddKey(new Keyframe(ClipLength, keys[0].value[b.Value]));
+                    float firstTime = Mathf.Clamp01(keys[0].time) * ClipLength;
+                    float lastTime = Mathf.Clamp01(keys[keys.Count - 1].time) * ClipLength;
+                    if (firstTime > 1e-5f)
+                        curve.AddKey(new Keyframe(0f, keys[0].value[b.Value]));
+                    foreach (var k in keys)
+                        curve.AddKey(new Keyframe(Mathf.Clamp01(k.time) * ClipLength, k.value[b.Value]));
+                    if (lastTime < ClipLength - 1e-5f || curve.length < 2)
+                        curve.AddKey(new Keyframe(ClipLength, keys[keys.Count - 1].value[b.Value]));
                     for (int i = 0; i < curve.length; i++)
                     {
                         var mode = Stepped(d) ? AnimationUtility.TangentMode.Constant : AnimationUtility.TangentMode.Linear;
@@ -182,9 +188,10 @@ namespace lilMCR.MenuStudio
         // ---------------------------------------------------------------------------------------------------------------
         // Controllers (built at upload; nothing is written to the project)
 
-        static AnimatorControllerLayer AddLayer(AnimatorController c, string name)
+        static AnimatorControllerLayer AddLayer(AnimatorController c, string name, List<UnityEngine.Object> generated)
         {
             var sm = new AnimatorStateMachine { name = name, hideFlags = HideFlags.HideInHierarchy };
+            if (generated != null) generated.Add(sm);
             var layer = new AnimatorControllerLayer { name = name, stateMachine = sm, defaultWeight = 1f };
             c.AddLayer(layer);
             return layer;
@@ -226,7 +233,7 @@ namespace lilMCR.MenuStudio
                 if (!r.enabled || !r.gameObject.activeInHierarchy || string.IsNullOrEmpty(r.parameter) || r.drives.Count == 0) continue;
                 any = true;
                 AddParam(c, r.parameter, AnimatorControllerParameterType.Float, r.defaultValue);
-                var layer = AddLayer(c, "MS Radial " + r.parameter);
+                var layer = AddLayer(c, "MS Radial " + r.parameter, generated);
                 var clip = RadialClip(r.drives, root, r.parameter);
                 generated.Add(clip);
                 var s = AddState(layer.stateMachine, "Radial", clip, new Vector3(300, 100));
@@ -242,7 +249,7 @@ namespace lilMCR.MenuStudio
                 any = true;
                 AddParam(c, p.parameterX, AnimatorControllerParameterType.Float, 0);
                 AddParam(c, p.parameterY, AnimatorControllerParameterType.Float, 0);
-                var layer = AddLayer(c, "MS Stick " + p.parameterX);
+                var layer = AddLayer(c, "MS Stick " + p.parameterX, generated);
                 var tree = new BlendTree
                 {
                     name = "MS Stick",
@@ -276,7 +283,7 @@ namespace lilMCR.MenuStudio
                 AddParam(c, cy.PressParameter, AnimatorControllerParameterType.Bool, 0);
 
                 // Pose: one state per value of the Int.
-                var pose = AddLayer(c, "MS Cycle " + cy.parameter);
+                var pose = AddLayer(c, "MS Cycle " + cy.parameter, generated);
                 for (int i = 0; i < n; i++)
                 {
                     int k = i;
@@ -292,7 +299,7 @@ namespace lilMCR.MenuStudio
                 }
 
                 // Step: each press moves the Int on by one (local; the Int is synced to everyone).
-                var step = AddLayer(c, "MS Cycle Step " + cy.parameter);
+                var step = AddLayer(c, "MS Cycle Step " + cy.parameter, generated);
                 var idle = AddState(step.stateMachine, "Idle", empty, new Vector3(300, 0));
                 step.stateMachine.defaultState = idle;
                 for (int i = 0; i < n; i++)
@@ -323,7 +330,7 @@ namespace lilMCR.MenuStudio
                 if (!sn.enabled || !sn.gameObject.activeInHierarchy || string.IsNullOrEmpty(sn.pressParameter) || sn.values.Count == 0) continue;
                 any = true;
                 AddParam(c, sn.pressParameter, AnimatorControllerParameterType.Bool, 0);
-                var layer = AddLayer(c, "MS Snapshot " + sn.pressParameter);
+                var layer = AddLayer(c, "MS Snapshot " + sn.pressParameter, generated);
                 var idle = AddState(layer.stateMachine, "Idle", empty, new Vector3(300, 0));
                 layer.stateMachine.defaultState = idle;
                 var apply = AddState(layer.stateMachine, "Apply", empty, new Vector3(550, 0));

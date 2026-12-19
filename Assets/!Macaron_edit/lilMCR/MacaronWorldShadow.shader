@@ -86,11 +86,12 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
             FragmentOutput frag(v2f i)
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-                if(abs(i.screen.w) < 1e-6) discard;
-                float2 uv = i.screen.xy / i.screen.w;
+                bool invalidW = abs(i.screen.w) < 1e-6;
+                float2 uv = invalidW ? 0.5.xx : (i.screen.xy / i.screen.w);
                 // One read: deviceDepth is written back with a small MSAA slope bias as SV_Depth; raw is converted for projection.
                 float deviceDepth = UNITY_SAMPLE_SCREENSPACE_TEXTURE(_CameraDepthTexture, UnityStereoTransformScreenSpaceTex(uv)).r;
                 float depthBiasMSAA = min(0.5 * fwidth(deviceDepth), 1e-5);
+                if(invalidW) discard;
                 float raw = deviceDepth;
                 #if defined(UNITY_REVERSED_Z)
                     if(raw < 0.000001) discard;

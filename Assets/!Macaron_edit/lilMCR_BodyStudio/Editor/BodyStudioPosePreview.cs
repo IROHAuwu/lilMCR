@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using liltoon_MCR;
 using UnityEditor;
 using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace lilMCR.BodyStudio
 {
@@ -57,6 +59,8 @@ namespace lilMCR.BodyStudio
         private static Vector3 s_floorPivotRestWorldPos;
         private static float s_floorDeltaY;
         private static float s_overallHeight = 1f;
+        private static readonly object s_hairPauseOwner = new object();
+        private static bool s_hairPauseHeld;
 
         public static bool IsActive => s_ownsAnimationMode && s_activeClip != null && s_targetAvatar != null;
         public static BodyStudioPoseKind ActiveKind => IsActive ? s_activeKind : BodyStudioPoseKind.Rest;
@@ -77,6 +81,22 @@ namespace lilMCR.BodyStudio
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             EditorApplication.projectChanged -= InvalidateClipCache;
             EditorApplication.projectChanged += InvalidateClipCache;
+            EditorSceneManager.sceneSaving -= OnSceneSaving;
+            EditorSceneManager.sceneSaving += OnSceneSaving;
+            PrefabStage.prefabSaving -= OnPrefabSaving;
+            PrefabStage.prefabSaving += OnPrefabSaving;
+        }
+
+        private static void OnSceneSaving(Scene scene, string path)
+        {
+            if (IsActive || s_ownsAnimationMode || BodyStudioPreviewState.IsPosePreviewActive)
+                Stop();
+        }
+
+        private static void OnPrefabSaving(GameObject prefabContentsRoot)
+        {
+            if (IsActive || s_ownsAnimationMode || BodyStudioPreviewState.IsPosePreviewActive)
+                Stop();
         }
 
         private static void OnPlayModeChanged(PlayModeStateChange state)
@@ -130,6 +150,11 @@ namespace lilMCR.BodyStudio
                 // Capture clean T/A rest-pose bone deltas BEFORE starting AnimationMode so posed bones never pollute
                 // BodyStudioBoneResolver and we can drive the clean un-baked mesh on deformed bone pivots (no hand/finger stretch).
                 CaptureRestPoseAndDeltas(avatarRoot);
+                if (!s_hairPauseHeld)
+                {
+                    MacaronHairPreviewPause.Acquire(s_hairPauseOwner, out _);
+                    s_hairPauseHeld = true;
+                }
                 BodyStudioPreviewState.SetPosePreviewActive(true);
                 if (!AnimationMode.InAnimationMode())
                 {
@@ -422,6 +447,12 @@ namespace lilMCR.BodyStudio
             }
 
             RestoreRestBackups();
+
+            if (s_hairPauseHeld)
+            {
+                MacaronHairPreviewPause.Release(s_hairPauseOwner, out _);
+                s_hairPauseHeld = false;
+            }
 
             if (wasActive)
             {

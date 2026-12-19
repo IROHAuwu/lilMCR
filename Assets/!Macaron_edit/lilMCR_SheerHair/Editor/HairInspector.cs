@@ -18,6 +18,12 @@ namespace Macaron.Hair
         Renderer hoverRenderer;
         Renderer hoverCacheRenderer;
         FaceMeshCache hoverCache;
+        List<Renderer> cachedCandidates;
+        Transform cachedCandidatesRoot;
+        Renderer cachedCandidatesFace;
+        readonly List<Material> matScratch = new List<Material>(8);
+
+        static Material UnwrapMat(Material m) => MacaronCore.UnwrapPreviewMaterial(m);
 
         static readonly string[] HairWords = { "hair", "kami", "bang", "fringe", "maegami", "髪", "髮", "前髪", "前髮" };
 
@@ -72,7 +78,10 @@ namespace Macaron.Hair
                 var mats = s.face.sharedMaterials;
                 int bits = 0;
                 for (int i = 0; i < mats.Length && i < 32; i++)
-                    if (HairBuilder.IsLilToonMaterial(mats[i]) && mats[i].renderQueue <= 2450 && !mats[i].shader.name.Contains("Transparent")) bits |= 1 << i;
+                {
+                    var um = UnwrapMat(mats[i]);
+                    if (HairBuilder.IsLilToonMaterial(um) && um.renderQueue <= 2450 && !um.shader.name.Contains("Transparent")) bits |= 1 << i;
+                }
                 s.receiverSlots = bits != 0 ? bits : 1;
             }
             ImportFakeShadow(s, false);
@@ -220,6 +229,8 @@ namespace Macaron.Hair
         {
             s = target as MacaronSheerHair;
             UndoHook(true);
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             SceneView.duringSceneGui += DrawScene;
@@ -227,11 +238,17 @@ namespace Macaron.Hair
 
         void OnDisable()
         {
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             UndoHook(false);
             SceneView.duringSceneGui -= DrawScene;
             CleanupCaches();
             if (picker == this) SetPicking(false);
+        }
+
+        void OnHierarchyChanged()
+        {
+            cachedCandidates = null;
         }
 
         void OnBeforeAssemblyReload()
@@ -266,7 +283,7 @@ namespace Macaron.Hair
         void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndo; if (on) Undo.undoRedoPerformed += OnUndo; }
 #endif
 
-        void OnUndo() { Repaint(); SceneView.RepaintAll(); HairUvWindow.RepaintIfOpen(); }
+        void OnUndo() { cachedCandidates = null; Repaint(); SceneView.RepaintAll(); HairUvWindow.RepaintIfOpen(); }
 
         FaceMeshCache Cache()
         {
@@ -414,7 +431,7 @@ namespace Macaron.Hair
                 else if (c is Animator a && a.runtimeAnimatorController != null) controllers.Add(a.runtimeAnimatorController);
             }
             var hits = new List<string>();
-            foreach (var clip in controllers.SelectMany(rc => rc.animationClips).Distinct())
+            foreach (var clip in controllers.SelectMany(MacaronCore.CollectControllerClips).Distinct())
             {
                 if (clip == null) continue;
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
@@ -434,7 +451,13 @@ namespace Macaron.Hair
 
         void DrawHairList(Transform root)
         {
-            var candidates = Candidates(root, s.face);
+            if (cachedCandidates == null || cachedCandidatesRoot != root || cachedCandidatesFace != s.face)
+            {
+                cachedCandidates = Candidates(root, s.face);
+                cachedCandidatesRoot = root;
+                cachedCandidatesFace = s.face;
+            }
+            var candidates = new List<Renderer>(cachedCandidates);
             foreach (var h in s.hair) if (h?.renderer != null && !candidates.Contains(h.renderer)) candidates.Insert(0, h.renderer);
 
             EditorGUILayout.LabelField(HT.T("點一下加入／移除。滑鼠移到按鈕上會在 Scene 標示該網格。"), EditorStyles.wordWrappedMiniLabel);
@@ -460,7 +483,10 @@ namespace Macaron.Hair
                 {
                     // A saved mask can become empty after swapping meshes. Keep even the
                     // last usable slot selectable so it can be repaired in place.
-                    var mats = r.sharedMaterials;
+                    matScratch.Clear();
+                    r.GetSharedMaterials(matScratch);
+                    var mats = new Material[matScratch.Count];
+                    for (int k = 0; k < matScratch.Count; k++) mats[k] = UnwrapMat(matScratch[k]);
                     var state = new RendererState(HairBuilder.GetMesh(r), mats);
                     bool selectedSlot = false;
                     using (new EditorGUI.IndentLevelScope())
@@ -516,6 +542,36 @@ namespace Macaron.Hair
             return null;
         }
 
+        bool AnyMacaronMaterialOnFaceOrHair()
+        {
+            if (s.face != null)
+            {
+                matScratch.Clear();
+                s.face.GetSharedMaterials(matScratch);
+                for (int i = 0; i < matScratch.Count; i++)
+                {
+                    var m = UnwrapMat(matScratch[i]);
+                    if (m != null && m.HasProperty("_MCR_Active")) return true;
+                }
+            }
+            if (s.hair != null)
+            {
+                for (int h = 0; h < s.hair.Count; h++)
+                {
+                    var hr = s.hair[h]?.renderer;
+                    if (hr == null) continue;
+                    matScratch.Clear();
+                    hr.GetSharedMaterials(matScratch);
+                    for (int i = 0; i < matScratch.Count; i++)
+                    {
+                        var m = UnwrapMat(matScratch[i]);
+                        if (m != null && m.HasProperty("_MCR_Active")) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         //------------------------------------------------------------------------------------------
         // Sheer
 
@@ -536,7 +592,7 @@ namespace Macaron.Hair
 
             GUILayout.Space(4f);
             Field("Opacity", ref s.hairOpacity, v => EditorGUILayout.Slider(C("瀏海不透明度", "眼睛前方的頭髮保留多少。0＝完全透出眼睛，1＝不透。"), v, 0f, 1f));
-            if (s.face.sharedMaterials.Concat(s.hair.Where(h => h?.renderer != null).SelectMany(h => h.renderer.sharedMaterials)).Any(m => m != null && m.HasProperty("_MCR_Active")))
+            if (AnyMacaronMaterialOnFaceOrHair())
                 Field("Area", ref s.areaOcclusionOff, v => EditorGUILayout.Toggle(C("透出區域關閉 lilMCR 遮蔽", "瀏海在深度貼圖裡蓋住眼睛，lilMCR 的 AO／接觸影會把透出的眼睛壓暗，並在半透明瀏海上留下方塊點。開啟後選取區域與其上的半透明瀏海不計算 lilMCR 遮蔽。"), v));
             Field("Fade", ref s.angleFade, v => EditorGUILayout.Toggle(C("側面淡出", "從側面／上下看時漸漸恢復成不透明的頭髮。"), v));
             if (s.angleFade)
@@ -554,13 +610,15 @@ namespace Macaron.Hair
         void SelectEyeMaterials(FaceMeshCache c)
         {
             string[] words = { "eye", "iris", "pupil", "hitomi", "瞳", "目", "眼", "brow", "mayu", "眉", "lash", "matsuge", "まつげ", "睫" };
-            var mats = s.face.sharedMaterials;
+            matScratch.Clear();
+            s.face.GetSharedMaterials(matScratch);
             Undo.RecordObject(s, "Select eyes");
             int found = 0;
-            for (int i = 0; i < c.triangles.Length && i < mats.Length; i++)
+            for (int i = 0; i < c.triangles.Length && i < matScratch.Count; i++)
             {
-                if (mats[i] == null) continue;
-                string n = mats[i].name.ToLowerInvariant();
+                var um = UnwrapMat(matScratch[i]);
+                if (um == null) continue;
+                string n = um.name.ToLowerInvariant();
                 if (!words.Any(w => n.Contains(w))) continue;
                 int count = c.triangles[i].Length / 3;
                 SelectionUtil.Store(s, i, count, new HashSet<int>(Enumerable.Range(0, count)));
@@ -578,10 +636,14 @@ namespace Macaron.Hair
         // lilMCR contact shadow of the receiving face materials (non-destructive: only the build copies change).
         void DrawContactShadowButton()
         {
-            var mats = s.face.sharedMaterials;
+            matScratch.Clear();
+            s.face.GetSharedMaterials(matScratch);
             bool any = false;
-            for (int i = 0; i < mats.Length && i < 32; i++)
-                if (s.IsReceiver(i) && mats[i] != null && mats[i].HasProperty("_MCR_ShadowEnable")) any = true;
+            for (int i = 0; i < matScratch.Count && i < 32; i++)
+            {
+                var um = UnwrapMat(matScratch[i]);
+                if (s.IsReceiver(i) && um != null && um.HasProperty("_MCR_ShadowEnable")) any = true;
+            }
             if (!any) return;
             var old = GUI.backgroundColor;
             if (s.receiverContactShadowOff) GUI.backgroundColor = MacaronGUI.Accent;
@@ -598,14 +660,16 @@ namespace Macaron.Hair
 
         void DrawFakeShadow()
         {
-            var mats = s.face.sharedMaterials;
+            matScratch.Clear();
+            s.face.GetSharedMaterials(matScratch);
             EditorGUILayout.LabelField(HT.T("接收假影的臉部材質"), EditorStyles.miniBoldLabel);
             using (new EditorGUI.IndentLevelScope())
             {
-                for (int i = 0; i < mats.Length && i < 32; i++)
+                for (int i = 0; i < matScratch.Count && i < 32; i++)
                 {
+                    var um = UnwrapMat(matScratch[i]);
                     bool has = s.IsReceiver(i);
-                    bool v = EditorGUILayout.ToggleLeft(i + ": " + (mats[i] ? mats[i].name : HT.T("（空）")), has);
+                    bool v = EditorGUILayout.ToggleLeft(i + ": " + (um ? um.name : HT.T("（空）")), has);
                     if (v != has) { Undo.RecordObject(s, "Receiver"); s.receiverSlots = v ? s.receiverSlots | (1 << i) : s.receiverSlots & ~(1 << i); EditorUtility.SetDirty(s); }
                 }
             }

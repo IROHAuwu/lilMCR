@@ -229,7 +229,7 @@ namespace liltoon_MCR.ColorChanger
         }
     }
 
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
     // Runs before MacaronKeywordAvatarSync (-12000) and NDMF (-11000) so VRCSDK build clones always
     // carry real original materials even when Color Changer live preview is active (and even without NDMF).
     public sealed class MacaronColorChangerPreviewBuildGuard : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback

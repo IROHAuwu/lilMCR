@@ -2432,12 +2432,19 @@ namespace lilMCR.FaceFix
         static void ScanAvatarAnimations(GameObject avatarRoot, SkinnedMeshRenderer smr, HashSet<string> animZero, HashSet<string> animActive)
         {
             if (avatarRoot == null || smr == null) return;
-            string smrPath = AnimationUtility.CalculateTransformPath(smr.transform, avatarRoot.transform);
-            List<AnimationClip> clips = MacaronCore.CollectAvatarAnimationClips(avatarRoot);
-            for (int c = 0; c < clips.Count; c++)
+            var pathByRoot = new Dictionary<Transform, string>();
+            List<MacaronCore.ScopedAnimationClip> scopedClips = MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot);
+            for (int c = 0; c < scopedClips.Count; c++)
             {
-                AnimationClip clip = clips[c];
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform basis = scopedClips[c].PathRoot != null ? scopedClips[c].PathRoot : avatarRoot.transform;
                 if (clip == null) continue;
+                if (smr.transform != basis && !smr.transform.IsChildOf(basis)) continue;
+                if (!pathByRoot.TryGetValue(basis, out string smrPath))
+                {
+                    smrPath = AnimationUtility.CalculateTransformPath(smr.transform, basis);
+                    pathByRoot[basis] = smrPath;
+                }
                 foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
                 {
                     if (b.type != typeof(SkinnedMeshRenderer)) continue;

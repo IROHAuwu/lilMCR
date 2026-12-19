@@ -13,7 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
 using VRC.SDK3.Avatars.Components;
 #endif
 
@@ -88,7 +88,7 @@ namespace liltoon_MCR
         }
     }
 
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
     // VRChat avatar uploads build asset bundles, which do not call IPreprocessBuildWithReport. When NDMF is active,
     // the NDMF Resolving pass syncs keywords and capture passes on cloned build materials without mutating disk .mat
     // assets or Undo; this callback stays as the no-NDMF fallback at -12000 (before NDMF's -11000).

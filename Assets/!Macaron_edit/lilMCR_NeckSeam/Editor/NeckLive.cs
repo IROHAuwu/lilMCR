@@ -125,18 +125,30 @@ namespace liltoon_MCR.NeckSeam
             if (r.sharedMesh == s.Mesh && SameBones(r.bones, s.ShownBones) && !SameBones(s.Bones, s.ShownBones)) r.bones = s.Bones;
         }
 
+        static readonly List<Material> matScratch = new List<Material>(8);
+        static double nextWatchTime;
+
         static bool Showing(Saved s)
         {
             var r = s.Renderer;
-            return r && r.sharedMesh == s.ShownMesh && SameMaterials(r.sharedMaterials, s.ShownMaterials)
-                && SameBones(r.bones, s.ShownBones);
+            if (!r || r.sharedMesh != s.ShownMesh) return false;
+            matScratch.Clear();
+            r.GetSharedMaterials(matScratch);
+            bool sameMats = SameMaterials(matScratch, s.ShownMaterials);
+            matScratch.Clear();
+            return sameMats && SameBones(r.bones, s.ShownBones);
         }
 
         static bool Original(Saved s)
         {
             var r = s.Renderer;
-            return !r || (r.sharedMesh == s.Mesh && SameMaterials(r.sharedMaterials, s.Materials)
-                && SameBones(r.bones, s.Bones));
+            if (!r) return true;
+            if (r.sharedMesh != s.Mesh) return false;
+            matScratch.Clear();
+            r.GetSharedMaterials(matScratch);
+            bool sameMats = SameMaterials(matScratch, s.Materials);
+            matScratch.Clear();
+            return sameMats && SameBones(r.bones, s.Bones);
         }
 
         static void Suspend()
@@ -176,14 +188,17 @@ namespace liltoon_MCR.NeckSeam
         static void Watch()
         {
             if (saved.Count == 0 || suspended) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (now < nextWatchTime) return;
+            nextWatchTime = now + 0.2;
             foreach (var s in saved)
                 if (s.Renderer && !Showing(s)) { Drop(); return; }
         }
 
-        static bool SameMaterials(Material[] a, Material[] b)
+        static bool SameMaterials(IList<Material> a, Material[] b)
         {
-            if (a == null || b == null || a.Length != b.Length) return false;
-            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            if (a == null || b == null || a.Count != b.Length) return false;
+            for (int i = 0; i < b.Length; i++) if (a[i] != b[i]) return false;
             return true;
         }
 
@@ -308,7 +323,7 @@ namespace liltoon_MCR.NeckSeam
         }
     }
 
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
     // Runs before MacaronKeywordAvatarSync (-12000) and NDMF (-11000) so VRCSDK build clones never
     // upload HideFlags.HideAndDontSave preview materials or meshes when Neck Seam preview is active.
     public sealed class MacaronNeckSeamPreviewBuildGuard : VRC.SDKBase.Editor.BuildPipeline.IVRCSDKPreprocessAvatarCallback

@@ -462,8 +462,10 @@ namespace lilMCR.BodyStudio
         {
             Transform rootTf = avatarRoot.transform;
             var torsoBones = CollectTorsoBones(avatarRoot);
-            var scored = new List<(Renderer r, int score)>(candidates.Count);
-            int bestScore = int.MinValue;
+            var activeScored = new List<(Renderer r, int score)>(candidates.Count);
+            var allScored = new List<(Renderer r, int score)>(candidates.Count);
+            int bestActiveScore = int.MinValue;
+            int bestAllScore = int.MinValue;
 
             for (int i = 0; i < candidates.Count; i++)
             {
@@ -472,9 +474,21 @@ namespace lilMCR.BodyStudio
                 if (!isUnifiedBody && HasMergeArmatureAncestor(smr.transform, rootTf, mergeArmatureTransforms)) continue;
 
                 int score = ScoreBodyCandidate(smr, torsoBones, isUnifiedBody);
-                scored.Add((smr, score));
-                if (score > bestScore) bestScore = score;
+                allScored.Add((smr, score));
+                if (score > bestAllScore) bestAllScore = score;
+
+                if (smr.enabled && smr.gameObject.activeInHierarchy)
+                {
+                    activeScored.Add((smr, score));
+                    if (score > bestActiveScore) bestActiveScore = score;
+                }
             }
+
+            // Prefer active & enabled body renderers whenever at least one plausible active body exists,
+            // so swapping from a hidden default body to an active outfit/kisekae body tracks the visible body.
+            bool useActiveOnly = activeScored.Count > 0 && bestActiveScore >= 40;
+            var scored = useActiveOnly ? activeScored : allScored;
+            int bestScore = useActiveOnly ? bestActiveScore : bestAllScore;
 
             if (scored.Count == 0) return;
 
@@ -949,6 +963,17 @@ namespace lilMCR.BodyStudio
             out Vector3[] worldNormals)
         {
             ReadRestMeshWithBlendShapes(renderer, mesh, respectActiveBlendShapes, out Vector3[] localPos, out Vector3[] localNrm);
+            return EvaluateWorldPositionsFromRest(renderer, mesh, localPos, localNrm, boneWorldMatrices, out worldNormals);
+        }
+
+        public static Vector3[] EvaluateWorldPositionsFromRest(
+            Renderer renderer,
+            Mesh mesh,
+            Vector3[] localPos,
+            Vector3[] localNrm,
+            IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices,
+            out Vector3[] worldNormals)
+        {
             int vc = localPos.Length;
             var worldPos = new Vector3[vc];
             worldNormals = new Vector3[vc];
@@ -1223,14 +1248,14 @@ namespace lilMCR.BodyStudio
         public Vector3 RootMin => _triCount > 0 ? _nodes[0].Min : Vector3.zero;
         public Vector3 RootMax => _triCount > 0 ? _nodes[0].Max : Vector3.zero;
 
-        private const float DegenerateCrossSqThreshold = 1e-18f;
+        private const float WorldDegenerateCrossSqThreshold = 1e-16f;
 
         private BodySurfaceBvh(Vector3[] verts, int[] tris, bool alreadyFiltered = false)
         {
             _verts = verts ?? Array.Empty<Vector3>();
             _tris = alreadyFiltered
                 ? (tris ?? Array.Empty<int>())
-                : FilterDegenerateTriangles(_verts, tris);
+                : FilterDegenerateTriangles(_verts, tris, WorldDegenerateCrossSqThreshold);
             _triCount = _tris.Length / 3;
             _faceNormals = new Vector3[_triCount];
             _vertPseudoNormals = new Vector3[_verts.Length];
@@ -1248,13 +1273,46 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private static bool IsDegenerateTriangle(Vector3 a, Vector3 b, Vector3 c)
+        private static bool IsDegenerateTriangle(Vector3 a, Vector3 b, Vector3 c, float minCrossSq = WorldDegenerateCrossSqThreshold)
         {
             float crossSq = Vector3.Cross(b - a, c - a).sqrMagnitude;
-            return !(crossSq > DegenerateCrossSqThreshold) || float.IsInfinity(crossSq);
+            return !(crossSq > minCrossSq) || float.IsInfinity(crossSq);
         }
 
-        private static int[] FilterDegenerateTriangles(Vector3[] verts, int[] tris)
+        private static float ComputeObjectDegenerateCrossSq(Vector3[] verts, Mesh mesh)
+        {
+            float diagSq = mesh != null ? mesh.bounds.size.sqrMagnitude : 0f;
+            if (!(diagSq > 1e-16f) && verts != null && verts.Length > 0)
+            {
+                Vector3 bMin = verts[0];
+                Vector3 bMax = verts[0];
+                int step = Math.Max(1, verts.Length / 512);
+                for (int i = step; i < verts.Length; i += step)
+                {
+                    bMin = Vector3.Min(bMin, verts[i]);
+                    bMax = Vector3.Max(bMax, verts[i]);
+                }
+                diagSq = (bMax - bMin).sqrMagnitude;
+            }
+            // Scale-invariant object-space threshold (preserves valid millimeter skin faces on Scale=100 FBXs).
+            return Mathf.Max(1e-30f, diagSq * diagSq * 1e-18f);
+        }
+
+        private static bool HasAnyActiveBlendShapeWeight(SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            if (smr == null || mesh == null || mesh.blendShapeCount <= 0) return false;
+            int limit = smr.sharedMesh != null
+                ? Math.Min(mesh.blendShapeCount, smr.sharedMesh.blendShapeCount)
+                : mesh.blendShapeCount;
+            for (int s = 0; s < limit; s++)
+            {
+                if (Mathf.Abs(smr.GetBlendShapeWeight(s)) > 1e-3f)
+                    return true;
+            }
+            return false;
+        }
+
+        private static int[] FilterDegenerateTriangles(Vector3[] verts, int[] tris, float minCrossSq = WorldDegenerateCrossSqThreshold)
         {
             if (verts == null || tris == null || verts.Length == 0 || tris.Length < 3)
                 return Array.Empty<int>();
@@ -1268,7 +1326,7 @@ namespace lilMCR.BodyStudio
                 int ic = tris[t + 2];
                 if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc)
                     continue;
-                if (IsDegenerateTriangle(verts[ia], verts[ib], verts[ic]))
+                if (IsDegenerateTriangle(verts[ia], verts[ib], verts[ic], minCrossSq))
                     continue;
                 kept.Add(ia);
                 kept.Add(ib);
@@ -1278,9 +1336,8 @@ namespace lilMCR.BodyStudio
         }
 
         /// <summary>
-        /// Filters out triangles collapsed to a line or point by MA Shape Changer / body-hide BlendShapes.
-        /// When respectShapes is enabled, compares triangle area before and after BlendShapes and drops
-        /// triangles shrunk below minAreaRatio of their unblended area.
+        /// Filters out degenerate zero-area triangles as well as triangles collapsed to a line or point
+        /// by MA Shape Changer / body-hide BlendShapes (shrunk below minAreaRatio of their unblended area).
         /// </summary>
         internal static int[] CollectActiveNonCollapsedTriangles(
             Renderer renderer,
@@ -1291,8 +1348,16 @@ namespace lilMCR.BodyStudio
         {
             if (mesh == null) return Array.Empty<int>();
             Renderer effectiveRenderer = weightSource ?? renderer;
-            if (!respectShapes || !(effectiveRenderer is SkinnedMeshRenderer) || mesh.blendShapeCount == 0)
-                return BodyStudioMeshEval.CollectAllTriangles(mesh);
+            bool evalShapes = respectShapes
+                && effectiveRenderer is SkinnedMeshRenderer smr
+                && HasAnyActiveBlendShapeWeight(smr, mesh);
+
+            if (!evalShapes)
+            {
+                Vector3[] rawVerts = mesh.vertices;
+                int[] allTris = BodyStudioMeshEval.CollectAllTriangles(mesh);
+                return FilterDegenerateTriangles(rawVerts, allTris, ComputeObjectDegenerateCrossSq(rawVerts, mesh));
+            }
 
             BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
                 renderer, mesh, true, out Vector3[] blendedVerts, out _, weightSource);
@@ -1309,13 +1374,23 @@ namespace lilMCR.BodyStudio
         {
             if (mesh == null) return Array.Empty<int>();
             int[] allTris = BodyStudioMeshEval.CollectAllTriangles(mesh);
+            Vector3[] checkVerts = blendedVerts ?? mesh.vertices;
+            if (checkVerts == null || checkVerts.Length == 0 || allTris.Length < 3)
+                return Array.Empty<int>();
+
+            float objMinCrossSq = ComputeObjectDegenerateCrossSq(checkVerts, mesh);
             Renderer effectiveRenderer = weightSource ?? renderer;
-            if (!respectShapes || !(effectiveRenderer is SkinnedMeshRenderer) || mesh.blendShapeCount == 0 || blendedVerts == null)
-                return allTris;
+            bool compareOrigArea = respectShapes
+                && blendedVerts != null
+                && effectiveRenderer is SkinnedMeshRenderer smr
+                && HasAnyActiveBlendShapeWeight(smr, mesh);
+
+            if (!compareOrigArea)
+                return FilterDegenerateTriangles(checkVerts, allTris, objMinCrossSq);
 
             Vector3[] unblendedVerts = mesh.vertices;
             if (unblendedVerts == null || unblendedVerts.Length != blendedVerts.Length)
-                return allTris;
+                return FilterDegenerateTriangles(checkVerts, allTris, objMinCrossSq);
 
             float ratio = float.IsNaN(minAreaRatio) || minAreaRatio < 0f ? 0f : minAreaRatio;
             float minAreaRatioSq = ratio * ratio;
@@ -1330,17 +1405,17 @@ namespace lilMCR.BodyStudio
                 if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc)
                     continue;
 
-                float origCrossSq = Vector3.Cross(
-                    unblendedVerts[ib] - unblendedVerts[ia],
-                    unblendedVerts[ic] - unblendedVerts[ia]).sqrMagnitude;
                 float curCrossSq = Vector3.Cross(
                     blendedVerts[ib] - blendedVerts[ia],
                     blendedVerts[ic] - blendedVerts[ia]).sqrMagnitude;
-
-                if (!(curCrossSq > DegenerateCrossSqThreshold) || float.IsInfinity(curCrossSq))
+                if (!(curCrossSq > objMinCrossSq) || float.IsInfinity(curCrossSq))
                     continue;
+
+                float origCrossSq = Vector3.Cross(
+                    unblendedVerts[ib] - unblendedVerts[ia],
+                    unblendedVerts[ic] - unblendedVerts[ia]).sqrMagnitude;
                 if (!float.IsNaN(origCrossSq) && !float.IsInfinity(origCrossSq)
-                    && origCrossSq > DegenerateCrossSqThreshold
+                    && origCrossSq > objMinCrossSq
                     && curCrossSq < origCrossSq * minAreaRatioSq)
                     continue;
 
@@ -1367,12 +1442,16 @@ namespace lilMCR.BodyStudio
                 Mesh mesh = BodyStudioClothingDetector.GetSharedMesh(r);
                 if (mesh == null || mesh.vertexCount == 0) continue;
 
-                Vector3[] worldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(
-                    r, mesh, respectActiveBlendShapes, boneWorldMatrices, out _);
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
+                    r, mesh, respectActiveBlendShapes, out Vector3[] localPos, out Vector3[] localNrm);
+                int[] activeTris = FilterNonCollapsedTriangles(r, mesh, localPos, respectActiveBlendShapes);
+                if (activeTris.Length < 3) continue;
+
+                Vector3[] worldPos = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(
+                    r, mesh, localPos, localNrm, boneWorldMatrices, out _);
                 int baseVertex = vertList.Count;
                 vertList.AddRange(worldPos);
 
-                int[] activeTris = CollectActiveNonCollapsedTriangles(r, mesh, respectActiveBlendShapes);
                 for (int t = 0; t + 2 < activeTris.Length; t += 3)
                 {
                     int a = activeTris[t];
@@ -1380,7 +1459,7 @@ namespace lilMCR.BodyStudio
                     int c = activeTris[t + 2];
                     if ((uint)a >= (uint)worldPos.Length || (uint)b >= (uint)worldPos.Length || (uint)c >= (uint)worldPos.Length)
                         continue;
-                    if (IsDegenerateTriangle(worldPos[a], worldPos[b], worldPos[c]))
+                    if (IsDegenerateTriangle(worldPos[a], worldPos[b], worldPos[c], WorldDegenerateCrossSqThreshold))
                         continue;
                     triList.Add(baseVertex + a);
                     triList.Add(baseVertex + b);
@@ -1494,7 +1573,7 @@ namespace lilMCR.BodyStudio
             {
                 Vector3 n = weldNormSum[weldId[i]];
                 float sq = n.sqrMagnitude;
-                _vertPseudoNormals[i] = sq > 1e-16f ? n * (1f / Mathf.Sqrt(sq)) : Vector3.up;
+                _vertPseudoNormals[i] = sq > 1e-16f ? n * (1f / Mathf.Sqrt(sq)) : Vector3.zero;
             }
 
             for (int t = 0; t < _triCount; t++)
@@ -1769,12 +1848,14 @@ namespace lilMCR.BodyStudio
             // regionKind: 0 = vertex, 1 = edge, 2 = face
             if (regionKind == 0)
             {
-                return localIdx == 0 ? _vertPseudoNormals[ia]
+                Vector3 vn = localIdx == 0 ? _vertPseudoNormals[ia]
                     : (localIdx == 1 ? _vertPseudoNormals[ib] : _vertPseudoNormals[ic]);
+                return vn.sqrMagnitude > 0.5f ? vn : _faceNormals[tri];
             }
             if (regionKind == 1)
             {
-                return _edgePseudoNormals[tri * 3 + localIdx];
+                Vector3 en = _edgePseudoNormals[tri * 3 + localIdx];
+                return en.sqrMagnitude > 0.5f ? en : _faceNormals[tri];
             }
             return _faceNormals[tri];
         }

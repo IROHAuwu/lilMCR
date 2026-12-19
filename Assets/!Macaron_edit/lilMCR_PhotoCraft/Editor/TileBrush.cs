@@ -92,7 +92,7 @@ namespace Chromaloom
                     selected.xMax-offset.x,selected.yMax-offset.y));
                 fx.SetFloat("_StrokeFlow",flow);
                 fx.SetFloat("_StrokeOpacity",opacity);
-                var color=BrushWorkingColor(step.brushColor,QualitySettings.activeColorSpace==ColorSpace.Linear);fx.SetVector("_Tint",new Vector4(color.r,color.g,color.b,1));fx.SetInt("_StrokeBlend",step.brushBlend);
+                var color=BrushWorkingColor(step.brushColor,QualitySettings.activeColorSpace==ColorSpace.Linear);fx.SetVector("_Tint",new Vector4(color.r,color.g,color.b,1));fx.SetFloat("_StrokeBlend",step.brushBlend);
                 // 8-bit accumulation can round low flow to zero on soft edges.
                 bool rhalf=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
                 foreach(var tile in step.tiles){

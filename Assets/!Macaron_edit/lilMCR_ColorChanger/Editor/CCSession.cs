@@ -749,8 +749,8 @@ namespace liltoon_MCR.ColorChanger
                 new KeyValuePair<Vector3, float>(-right, 0.55f), new KeyValuePair<Vector3, float>(-fwd, 0.6f),
             };
             const int N = 320;
-            var rt = new RenderTexture(N, N, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear) { filterMode = FilterMode.Point };
-            var read = new Texture2D(N, N, TextureFormat.RGBAFloat, false, true);
+            var rt = new RenderTexture(N, N, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear) { filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
+            var read = new Texture2D(N, N, TextureFormat.RGBAFloat, false, true) { hideFlags = HideFlags.HideAndDontSave };
             Material mat = CCGpu.Mat;
             float radius = b.extents.magnitude;
             var caches = jobs.Select(_ => new Dictionary<int, int>()).ToList();
@@ -761,17 +761,18 @@ namespace liltoon_MCR.ColorChanger
                     Vector3 eye = b.center + view.Key * radius * 2f;
                     Matrix4x4 v = Matrix4x4.TRS(eye, Quaternion.LookRotation(-view.Key, up), new Vector3(1f, 1f, -1f)).inverse;
                     Matrix4x4 p = GL.GetGPUProjectionMatrix(Matrix4x4.Ortho(-radius, radius, -radius, radius, 0.01f, radius * 4f), true);
-                    var cmd = new UnityEngine.Rendering.CommandBuffer();
-                    cmd.SetRenderTarget(rt);
-                    cmd.ClearRenderTarget(true, true, Color.clear);
-                    cmd.SetViewProjectionMatrices(v, p);
-                    foreach(var kv in drawn)
+                    using(var cmd = new UnityEngine.Rendering.CommandBuffer())
                     {
-                        cmd.SetGlobalFloat("_CCJob", (kv.Value + 0.5f) / 64f);
-                        cmd.DrawRenderer(kv.Key.renderer, mat, kv.Key.submesh, CCGpu.PassVisible);
+                        cmd.SetRenderTarget(rt);
+                        cmd.ClearRenderTarget(true, true, Color.clear);
+                        cmd.SetViewProjectionMatrices(v, p);
+                        foreach(var kv in drawn)
+                        {
+                            cmd.SetGlobalFloat("_CCJob", (kv.Value + 0.5f) / 64f);
+                            cmd.DrawRenderer(kv.Key.renderer, mat, kv.Key.submesh, CCGpu.PassVisible);
+                        }
+                        Graphics.ExecuteCommandBuffer(cmd);
                     }
-                    Graphics.ExecuteCommandBuffer(cmd);
-                    cmd.Release();
                     var prev = RenderTexture.active;
                     RenderTexture.active = rt;
                     read.ReadPixels(new Rect(0, 0, N, N), 0, 0);
@@ -1686,6 +1687,7 @@ namespace liltoon_MCR.ColorChanger
 
             foreach(var j in hairJobs)
             {
+                if(j.category == CCCategory.Lash || j.category == CCCategory.Brow) continue;
                 Vector2Int size = AttrDims(j.Src);
                 j.attrC = CCGpu.NewDataRT(size.x, size.y);
                 var uvc = new CCUvMesh();
@@ -1963,7 +1965,7 @@ namespace liltoon_MCR.ColorChanger
                 hairColors.AssignRoles(ho);
                 foreach(var j in hairColors.outfitJobs) hairColors.GenerateOutfit(j, ho, r);
             }
-            if(FoundHair || HasLash || HasBrow)
+            if(FoundHair)
                 foreach(var j in hairJobs)
                 {
                     if(hairByColor && j.category == CCCategory.Hair && !j.slots.All(x => Category(x.material) == CCCategory.EarTail)) continue;

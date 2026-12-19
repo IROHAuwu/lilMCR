@@ -22,13 +22,13 @@ Shader "Hidden/lilMCR/ColorChanger"
 
     float3 SrgbToLinear3(float3 c)
     {
-        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+        return c <= 0.04045 ? c / 12.92 : pow(max((c + 0.055) / 1.055, 0.0), 2.4);
     }
 
     float3 LinearToSrgb3(float3 c)
     {
         c = max(c, 0);
-        return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+        return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(max(c, 1e-12), 1.0 / 2.4) - 0.055;
     }
 
     float3 ReadLinear(float3 c)
@@ -49,7 +49,11 @@ Shader "Hidden/lilMCR/ColorChanger"
     #endif
     }
 
-    float3 Cbrt3(float3 v) { return sign(v) * pow(abs(v), 1.0 / 3.0); }
+    float3 Cbrt3(float3 v)
+    {
+        float3 a = abs(v);
+        return a > 0 ? sign(v) * pow(max(a, 1e-20), 1.0 / 3.0) : 0.0.xxx;
+    }
 
     // OKLab: Björn Ottosson, https://bottosson.github.io/posts/oklab/
     static const float3x3 kRgbToLms = float3x3(
@@ -463,11 +467,18 @@ Shader "Hidden/lilMCR/ColorChanger"
                 }
 
                 int n = (int)_GCount;
+                float4 cAttr = 0;
+                bool cAttrLoaded = false;
                 [unroll] for(int g = 0; g < 8; g++)
                 {
                     if(g < n && (!ear || _GKind[g].y > 0.5))
                     {
-                        float t = GradientT(_GKind[g].x, a, b, tex2Dlod(_AttrC, float4(i.uv, 0, 0)), _GKind[g].z);
+                        if(_GKind[g].z > 0.5 && _GKind[g].x >= 0.5 && !cAttrLoaded)
+                        {
+                            cAttr = tex2Dlod(_AttrC, float4(i.uv, 0, 0));
+                            cAttrLoaded = true;
+                        }
+                        float t = GradientT(_GKind[g].x, a, b, cAttr, _GKind[g].z);
                         float s = smoothstep(_GRange[g].x, max(_GRange[g].y, _GRange[g].x + 0.001), t);
                         float3 ca = _GA[g].w > 0.5 ? col : Dye(lab, _GA[g].xyz);
                         float3 cb = _GB[g].w > 0.5 ? col : Dye(lab, _GB[g].xyz);
@@ -610,7 +621,8 @@ Shader "Hidden/lilMCR/ColorChanger"
             {
                 float4 c = tex2D(_MainTex, i.uv);
                 float3 s = LinearToSrgb3(ReadLinear(c.rgb));
-                s = pow(max(s, 0), _HSVG.w);
+                s = max(s, 0);
+                s = s > 0 ? pow(max(s, 1e-12), max(_HSVG.w, 1e-4)) : 0.0.xxx;
                 float3 hsv = RgbToHsv(s);
                 hsv.x = frac(hsv.x + _HSVG.x);
                 hsv.y = saturate(hsv.y * _HSVG.y);

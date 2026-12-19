@@ -99,7 +99,7 @@ Shader "Hidden/Chromaloom/PSD" {
     return k==3||k==4||k==7||k==8||k==12||k==13||k==15||k==16;
  }
  float3 blendWithFill(float3 b,float3 a,int k,float fill){
-    if(k==15)return saturate((b-fill*(1-a))/(1-fill));
+    if(k==15)return fill>=1.0-1e-6?hardmix(b,a):saturate((b-fill*(1-a))/max(1-fill,1e-6));
     float neutral=k==3||k==4?1:k==12||k==13?.5:0;
     return blendRGB(b,lerp(neutral.xxx,a,fill),k);
  }
@@ -128,11 +128,11 @@ Shader "Hidden/Chromaloom/PSD" {
  }
  #include "LayerGrade.cginc"
  float4 frag(v2f_img i):SV_Target{
-    float2 uv=i.uv,q=(uv-_Box.xy)/_Box.zw;
+    float2 uv=i.uv,q=(uv-_Box.xy)/max(_Box.zw,1e-6);
     float4 b=tex2D(_MainTex,uv);
     if(_ToneOnly>0)return float4(ApplyLayerGrade(b.rgb,_LayerTone,_Range,_Mid),b.a);
     if(any(q<0)||any(q>1))return b;
-    float2 p=(uv-_MaskBox.xy)/_MaskBox.zw;
+    float2 p=(uv-_MaskBox.xy)/max(_MaskBox.zw,1e-6);
     float mask=all(p>=0)&&all(p<=1)?tex2Dlod(_Mask,float4(p,0,0)).r:_Outside;
     float4 a=tex2Dlod(_Layer,float4(q,0,0));
     if(_Adjustment>0&&b.a<=0)return b;

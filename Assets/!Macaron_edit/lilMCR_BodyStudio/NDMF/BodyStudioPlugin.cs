@@ -30,6 +30,7 @@ namespace lilMCR.BodyStudio
         private sealed class BodyStudioBuildState
         {
             public MacaronBodyStudio ActiveStudio;
+            public Dictionary<Transform, Transform> PreMaBoneMap;
             public BodyBonePassResult BoneResult;
         }
 
@@ -82,6 +83,8 @@ namespace lilMCR.BodyStudio
 
             var state = ctx.GetState<BodyStudioBuildState>();
             state.ActiveStudio = active;
+            BodyBoneMap preMap = BodyStudioBoneResolver.Resolve(ctx.AvatarRootObject);
+            state.PreMaBoneMap = BodyStudioBoneResolver.CapturePreMaSkinBoneMap(ctx.AvatarRootObject, preMap);
             BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null);
         }
 
@@ -92,7 +95,8 @@ namespace lilMCR.BodyStudio
             var state = ctx.GetState<BodyStudioBuildState>();
             if (state.ActiveStudio == null) return;
 
-            state.BoneResult = BodyStudioBonePass.Execute(ctx, state.ActiveStudio);
+            BodyStudioBoneResolver.InvalidateCache(ctx.AvatarRootObject);
+            state.BoneResult = BodyStudioBonePass.Execute(ctx, state.ActiveStudio, state.PreMaBoneMap);
         }
 
         private static void RunPass2(BuildContext ctx)

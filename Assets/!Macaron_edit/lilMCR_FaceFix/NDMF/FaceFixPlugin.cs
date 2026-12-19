@@ -88,7 +88,7 @@ namespace lilMCR.FaceFix
                 }
                 if (!hit && resetClips != null && resetClips.Count > 0)
                 {
-                    foreach (var clip in rc.animationClips)
+                    foreach (var clip in FaceFixAnimPatch.CollectControllerClips(rc))
                     {
                         if (clip != null && resetClips.Contains(clip)) { hit = true; break; }
                     }
@@ -183,7 +183,10 @@ namespace lilMCR.FaceFix
                                 FaceFixBuildResult res = FaceFixBuilder.Build(c.faceRenderer, c, analysis);
                                 if (res != null && res.mesh != null)
                                 {
+                                    Mesh prevFaceMesh = c.faceRenderer.sharedMesh;
                                     ctx.AssetSaver.SaveAsset(res.mesh);
+                                    if (prevFaceMesh != null && prevFaceMesh != res.mesh)
+                                        ObjectRegistry.RegisterReplacedObject(prevFaceMesh, res.mesh);
                                     c.faceRenderer.sharedMesh = res.mesh;
                                     bool bakeBase = c.applyMode == MacaronFaceFix.ApplyMode.BakeBase;
                                     if (bakeBase)

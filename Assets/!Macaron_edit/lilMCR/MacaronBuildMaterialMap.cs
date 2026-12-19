@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -19,11 +20,65 @@ namespace liltoon_MCR
         {
             public GameObject Root;
             public readonly Dictionary<Material, Material> CloneToParent = new Dictionary<Material, Material>();
+            public readonly HashSet<UnityEngine.Object> RegisteredReplaced = new HashSet<UnityEngine.Object>();
         }
 
         private static readonly Dictionary<int, AvatarEntry> s_byAvatarId = new Dictionary<int, AvatarEntry>();
         private static readonly List<int> s_deadIds = new List<int>();
         private static bool s_reloadHooked;
+        private static bool s_ndmfRegistryBound;
+        private static MethodInfo s_registerReplacedMethod;
+
+        private static void EnsureNdmfRegistryBinding()
+        {
+            if(s_ndmfRegistryBound) return;
+            s_ndmfRegistryBound = true;
+            try
+            {
+                foreach(Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if(!string.Equals(asm.GetName().Name, "nadena.dev.ndmf", StringComparison.Ordinal)) continue;
+                    Type regType = asm.GetType("nadena.dev.ndmf.ObjectRegistry");
+                    if(regType != null)
+                    {
+                        s_registerReplacedMethod = regType.GetMethod(
+                            "RegisterReplacedObject",
+                            BindingFlags.Public | BindingFlags.Static,
+                            null,
+                            new[] { typeof(UnityEngine.Object), typeof(UnityEngine.Object) },
+                            null);
+                    }
+                    break;
+                }
+            }
+            catch
+            {
+                s_registerReplacedMethod = null;
+            }
+        }
+
+        /// <summary>
+        /// Registers a build-time asset replacement (<paramref name="source"/> -&gt; <paramref name="replacement"/>)
+        /// with NDMF's ObjectRegistry once per source object per build avatar, so ModularAvatarMaterialSwap, AAO,
+        /// and NDMF ErrorReport can track cloned materials, meshes, clips, and controllers back to their origin.
+        /// Safe no-op outside an active NDMF build or when NDMF is not installed.
+        /// </summary>
+        public static void RegisterObjectReplacement(GameObject avatarRoot, UnityEngine.Object source, UnityEngine.Object replacement)
+        {
+            if(avatarRoot == null || source == null || replacement == null || ReferenceEquals(source, replacement)) return;
+            AvatarEntry entry = GetOrCreateEntry(avatarRoot);
+            if(!entry.RegisteredReplaced.Add(source)) return;
+            EnsureNdmfRegistryBinding();
+            if(s_registerReplacedMethod == null) return;
+            try
+            {
+                s_registerReplacedMethod.Invoke(null, new object[] { source, replacement });
+            }
+            catch
+            {
+                // Ignore if invoked outside an active NDMF BuildContext.
+            }
+        }
 
         private static void EnsureReloadHook()
         {
@@ -92,6 +147,7 @@ namespace liltoon_MCR
             AvatarEntry entry = GetOrCreateEntry(avatarRoot);
             if(WouldCreateCycle(entry.CloneToParent, source, clone)) return;
             entry.CloneToParent[clone] = source;
+            RegisterObjectReplacement(avatarRoot, source, clone);
         }
 
         /// <summary>Records all (source -&gt; clone) pairs produced by a build pass.</summary>
@@ -106,6 +162,7 @@ namespace liltoon_MCR
                 if(src == null || copy == null || ReferenceEquals(src, copy)) continue;
                 if(WouldCreateCycle(entry.CloneToParent, src, copy)) continue;
                 entry.CloneToParent[copy] = src;
+                RegisterObjectReplacement(avatarRoot, src, copy);
             }
         }
 

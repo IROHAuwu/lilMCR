@@ -1,7 +1,10 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using lilMCR.MenuStudio;
 using nadena.dev.modular_avatar.core;
 using nadena.dev.ndmf;
+using nadena.dev.ndmf.preview;
+using UnityEditor.Animations;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
 
@@ -46,7 +49,7 @@ namespace lilMCR.MenuStudio
             var controller = MSAnim.BuildController(root, generated, parameters);
             if (controller == null) return;
             foreach (var o in generated)
-                if (o is AnimationClip || o is UnityEditor.Animations.BlendTree) ctx.AssetSaver.SaveAsset(o);
+                if (o != null) ctx.AssetSaver.SaveAsset(o);
 
             var holder = new GameObject("lilMCR Menu Studio FX");
             holder.transform.SetParent(root.transform, false);
@@ -91,6 +94,92 @@ namespace lilMCR.MenuStudio
                 string own = string.IsNullOrEmpty(item.label) ? item.gameObject.name : item.label;
                 item.label = own + "\n" + MSModel.TitleText(t);
             }
+        }
+    }
+
+    [ParameterProviderFor(typeof(MacaronMenuCycle))]
+    internal sealed class MenuCycleParameterProvider : IParameterProvider
+    {
+        private readonly MacaronMenuCycle _cycle;
+
+        public MenuCycleParameterProvider(MacaronMenuCycle cycle)
+        {
+            _cycle = cycle;
+        }
+
+        public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
+        {
+            if (_cycle == null || !_cycle.enabled || !_cycle.gameObject.activeInHierarchy) yield break;
+            int n = _cycle.stateNames != null ? _cycle.stateNames.Count : 0;
+            if (string.IsNullOrEmpty(_cycle.parameter) || n < 2) yield break;
+
+            yield return new ProvidedParameter(
+                _cycle.parameter,
+                ParameterNamespace.Animator,
+                _cycle,
+                MenuStudioPlugin.Instance,
+                AnimatorControllerParameterType.Int)
+            {
+                WantSynced = true,
+                DefaultValue = 0f,
+            };
+
+            yield return new ProvidedParameter(
+                _cycle.PressParameter,
+                ParameterNamespace.Animator,
+                _cycle,
+                MenuStudioPlugin.Instance,
+                AnimatorControllerParameterType.Bool)
+            {
+                WantSynced = false,
+                DefaultValue = 0f,
+            };
+        }
+
+        public void RemapParameters(ref ImmutableDictionary<(ParameterNamespace, string), ParameterMapping> nameMap, BuildContext context = null)
+        {
+        }
+
+        public void ObserveDependencies(ComputeContext context)
+        {
+            if (_cycle != null) context.Observe(_cycle);
+        }
+    }
+
+    [ParameterProviderFor(typeof(MacaronMenuSnapshot))]
+    internal sealed class MenuSnapshotParameterProvider : IParameterProvider
+    {
+        private readonly MacaronMenuSnapshot _snapshot;
+
+        public MenuSnapshotParameterProvider(MacaronMenuSnapshot snapshot)
+        {
+            _snapshot = snapshot;
+        }
+
+        public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
+        {
+            if (_snapshot == null || !_snapshot.enabled || !_snapshot.gameObject.activeInHierarchy) yield break;
+            if (string.IsNullOrEmpty(_snapshot.pressParameter) || _snapshot.values == null || _snapshot.values.Count == 0) yield break;
+
+            yield return new ProvidedParameter(
+                _snapshot.pressParameter,
+                ParameterNamespace.Animator,
+                _snapshot,
+                MenuStudioPlugin.Instance,
+                AnimatorControllerParameterType.Bool)
+            {
+                WantSynced = false,
+                DefaultValue = 0f,
+            };
+        }
+
+        public void RemapParameters(ref ImmutableDictionary<(ParameterNamespace, string), ParameterMapping> nameMap, BuildContext context = null)
+        {
+        }
+
+        public void ObserveDependencies(ComputeContext context)
+        {
+            if (_snapshot != null) context.Observe(_snapshot);
         }
     }
 }

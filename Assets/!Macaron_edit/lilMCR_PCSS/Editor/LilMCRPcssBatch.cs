@@ -88,8 +88,23 @@ namespace lilMCR.PCSS
             w.Show();
         }
 
-        private void OnEnable() { UndoHook(true); }
+        private void OnEnable() { UndoHook(true); InvalidateBatchCache(); }
         private void OnDisable() { UndoHook(false); }
+        private void OnFocus() { InvalidateBatchCache(); }
+        private void OnHierarchyChange() { InvalidateBatchCache(); Repaint(); }
+        private void OnProjectChange() { InvalidateBatchCache(); Repaint(); }
+
+        private List<Material> cachedPcssMaterials;
+        private Light cachedPcssLight;
+        private int cachedLegacyCount;
+        private bool batchCacheValid;
+
+        private void InvalidateBatchCache()
+        {
+            batchCacheValid = false;
+            cachedPcssMaterials = null;
+            cachedPcssLight = null;
+        }
 
         // Closing the window turns the editor preview off (the light must not reach the Default layer when uploading).
         private void OnDestroy() { PreviewOff(avatar); }
@@ -113,6 +128,7 @@ namespace lilMCR.PCSS
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
             LilMCRPcssSetup.SaveCoverageAfterUndo();
+            InvalidateBatchCache();
             ReadDirection();
             Repaint();
         }
@@ -133,6 +149,7 @@ namespace lilMCR.PCSS
             if(avatar != null && avatar != a) PreviewOff(avatar);
             avatar = a;
             excluded.Clear();
+            InvalidateBatchCache();
             ReadDirection();
         }
 
@@ -178,8 +195,15 @@ namespace lilMCR.PCSS
                 }
                 else
                 {
-                    all = LilMCRPcssSetup.AvatarMaterials(avatar).Where(LilMCRPcssSetup.IsPcss).ToList();
-                    if(all.Count == 0 || LilMCRPcssSetup.FindLight(avatar) == null)
+                    if(!batchCacheValid || cachedPcssMaterials == null)
+                    {
+                        cachedPcssMaterials = LilMCRPcssSetup.AvatarMaterials(avatar).Where(LilMCRPcssSetup.IsPcss).ToList();
+                        cachedPcssLight = LilMCRPcssSetup.FindLight(avatar);
+                        cachedLegacyCount = MacaronContainer.FindLegacyRootObjects(avatar).Count;
+                        batchCacheValid = true;
+                    }
+                    all = cachedPcssMaterials;
+                    if(all.Count == 0 || cachedPcssLight == null)
                     {
                         EditorGUILayout.HelpBox(PcssText.S("這個角色還沒有套用 lilMCR PCSS。請先在 Setup 按「套用」。"), MessageType.Warning);
                         if(MacaronGUI.BigButton(PcssText.S("開啟 Setup"), 28f)) LilMCRPcssWindow.Open();
@@ -189,7 +213,7 @@ namespace lilMCR.PCSS
                         pcssReady = true;
                         GUILayout.Space(4f);
                         LilMCRPcssSetup.PreviewButton(avatar);
-                        int legacyCount = MacaronContainer.FindLegacyRootObjects(avatar).Count;
+                        int legacyCount = cachedLegacyCount;
                         if(legacyCount > 0)
                         {
                             GUILayout.Space(4f);
@@ -197,6 +221,7 @@ namespace lilMCR.PCSS
                             if(GUILayout.Button(PcssText.S("一鍵整理至 lilMCR/ 資料夾"), GUILayout.Height(22f)))
                             {
                                 MacaronContainer.MigrateLegacyObjects(avatar, true);
+                                InvalidateBatchCache();
                                 Repaint();
                             }
                         }

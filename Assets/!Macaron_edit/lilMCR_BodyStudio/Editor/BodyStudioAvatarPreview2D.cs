@@ -50,6 +50,7 @@ namespace lilMCR.BodyStudio
             public BoneWeight[] FallbackWeights4;
             public bool HasVarWeights;
             public int SubMeshCount;
+            public int BlendShapeHash;
         }
 
         private static readonly HashSet<BodyStudioAvatarPreview2D> ActiveInstances = new HashSet<BodyStudioAvatarPreview2D>();
@@ -78,6 +79,8 @@ namespace lilMCR.BodyStudio
 
         private GameObject _cachedAvatar;
         private int _cachedRendererSignature;
+        private int _cachedBlendShapeSignature;
+        private double _nextExternalPollTime;
         private string _cachedDraftHash;
         private int _cachedPoseKey;
         private bool _cachedProSkin;
@@ -160,6 +163,7 @@ namespace lilMCR.BodyStudio
             _renderers.Clear();
             _cachedAvatar = null;
             _cachedRendererSignature = 0;
+            _cachedBlendShapeSignature = 0;
             _cachedDraftHash = null;
             _cachedPoseKey = 0;
             _renderedValid = false;
@@ -195,9 +199,12 @@ namespace lilMCR.BodyStudio
             int topoRev = BodyStudioPreviewState.TopologyRevision;
             int poseKey = ComputeCurrentPoseKey();
             bool pro = EditorGUIUtility.isProSkin;
+            double now = EditorApplication.timeSinceStartup;
+            bool pollDue = now >= _nextExternalPollTime;
 
             // Fast skip on repeated OnGUI Layout/Repaint/MouseMove events when nothing changed.
-            if (_renderedValid
+            if (!pollDue
+                && _renderedValid
                 && _cachedAvatar == avatarRoot
                 && _lastCheckedAvatar == avatarRoot
                 && _lastCheckedPreviewRev == previewRev
@@ -214,6 +221,7 @@ namespace lilMCR.BodyStudio
             {
                 return;
             }
+            if (pollDue) _nextExternalPollTime = now + 0.15;
 
             _lastCheckedAvatar = avatarRoot;
             _lastCheckedPreviewRev = previewRev;
@@ -234,12 +242,14 @@ namespace lilMCR.BodyStudio
             int targetSideH = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _sideTexH);
 
             int sig = ComputeAvatarRendererSignature(avatarRoot);
+            int bsSig = ComputeAvatarBlendShapeSignature(avatarRoot);
             bool sizeChanged = (renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null))
                             || (renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null));
 
             if (_renderedValid
                 && _cachedAvatar == avatarRoot
                 && _cachedRendererSignature == sig
+                && _cachedBlendShapeSignature == bsSig
                 && string.Equals(_cachedDraftHash, draftHash, StringComparison.Ordinal)
                 && _cachedPoseKey == poseKey
                 && _cachedProSkin == pro
@@ -299,11 +309,17 @@ namespace lilMCR.BodyStudio
                 boneMap = BodyStudioBoneResolver.Resolve(avatarRoot);
 
             int sig = ComputeAvatarRendererSignature(avatarRoot);
+            int bsSig = ComputeAvatarBlendShapeSignature(avatarRoot);
             bool meshCacheRebuilt = false;
+            bool bsChangedInPlace = false;
             if (_cachedAvatar != avatarRoot || _cachedRendererSignature != sig)
             {
-                RebuildAvatarMeshCache(avatarRoot, sig);
+                RebuildAvatarMeshCache(avatarRoot, sig, bsSig);
                 meshCacheRebuilt = true;
+            }
+            else if (_cachedBlendShapeSignature != bsSig)
+            {
+                bsChangedInPlace = SyncBlendShapesInPlace(bsSig);
             }
 
             if (_renderers.Count == 0)
@@ -325,6 +341,7 @@ namespace lilMCR.BodyStudio
                             || (renderSide && (Mathf.Abs(targetSideW - _sideTexW) > 4 || Mathf.Abs(targetSideH - _sideTexH) > 4 || _sideRT == null));
 
             if (!meshCacheRebuilt
+                && !bsChangedInPlace
                 && _renderedValid
                 && string.Equals(_cachedDraftHash, draftHash, StringComparison.Ordinal)
                 && _cachedPoseKey == poseKey
@@ -393,26 +410,94 @@ namespace lilMCR.BodyStudio
                     if (m == null || m.vertexCount == 0) continue;
                     hash = (hash * 31) ^ r.GetInstanceID();
                     hash = (hash * 31) ^ m.GetInstanceID();
-                    if (r is SkinnedMeshRenderer smr && m.blendShapeCount > 0)
-                    {
-                        int bsCount = m.blendShapeCount;
-                        for (int s = 0; s < bsCount; s++)
-                        {
-                            float w = smr.GetBlendShapeWeight(s);
-                            if (Mathf.Abs(w) > 1e-3f)
-                                hash = ((hash * 31) ^ s) * 31 ^ Mathf.RoundToInt(w * 100f);
-                        }
-                    }
                 }
                 return hash;
             }
         }
 
-        private void RebuildAvatarMeshCache(GameObject avatarRoot, int sig)
+        private static int ComputeSingleRendererBlendShapeHash(Renderer r, Mesh m)
+        {
+            if (!(r is SkinnedMeshRenderer smr) || smr == null || m == null || m.blendShapeCount == 0)
+                return 0;
+            unchecked
+            {
+                int hash = 17;
+                int bsCount = m.blendShapeCount;
+                for (int s = 0; s < bsCount; s++)
+                {
+                    float w = smr.GetBlendShapeWeight(s);
+                    if (Mathf.Abs(w) > 1e-3f)
+                        hash = ((hash * 31) ^ s) * 31 ^ Mathf.RoundToInt(w * 100f);
+                }
+                return hash;
+            }
+        }
+
+        private int ComputeAvatarBlendShapeSignature(GameObject avatarRoot)
+        {
+            unchecked
+            {
+                int hash = 17;
+                Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
+                foreach (Renderer r in MacaronCore.AvatarRenderers(avatarRoot))
+                {
+                    if (!(r is SkinnedMeshRenderer smr) || smr == null) continue;
+                    if (mcrContainer != null && smr.transform.IsChildOf(mcrContainer)) continue;
+                    if (string.Equals(smr.gameObject.name, "lilMCR_EyeAOGuard_Lid", StringComparison.Ordinal)) continue;
+                    if (string.Equals(smr.gameObject.tag, "EditorOnly", StringComparison.Ordinal)) continue;
+                    if (!smr.enabled || !smr.gameObject.activeInHierarchy) continue;
+                    Mesh m = smr.sharedMesh;
+                    if (m == null || m.blendShapeCount == 0) continue;
+                    int rh = ComputeSingleRendererBlendShapeHash(smr, m);
+                    if (rh != 0)
+                        hash = ((hash * 31) ^ smr.GetInstanceID()) * 31 ^ rh;
+                }
+                return hash;
+            }
+        }
+
+        private bool SyncBlendShapesInPlace(int nextBsSig)
+        {
+            _cachedBlendShapeSignature = nextBsSig;
+            bool anyChanged = false;
+            var restMatrices = new Dictionary<Transform, Matrix4x4>();
+            var baseBounds = new Bounds();
+            bool hasBaseBounds = false;
+
+            for (int i = 0; i < _renderers.Count; i++)
+            {
+                CachedRendererEntry entry = _renderers[i];
+                if (entry.SourceRenderer == null || entry.SourceMesh == null) continue;
+                int curBs = ComputeSingleRendererBlendShapeHash(entry.SourceRenderer, entry.SourceMesh);
+                if (curBs != entry.BlendShapeHash)
+                {
+                    BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
+                        entry.SourceRenderer, entry.SourceMesh, true, out entry.RestPos, out entry.RestNrm);
+                    entry.BlendShapeHash = curBs;
+                    anyChanged = true;
+                }
+
+                SkinEntry(entry, restMatrices);
+                Bounds b = ComputePointBounds(entry.OutPos);
+                if (b.size.sqrMagnitude > 1e-6f)
+                {
+                    if (!hasBaseBounds) { baseBounds = b; hasBaseBounds = true; }
+                    else baseBounds.Encapsulate(b);
+                }
+            }
+
+            if (anyChanged && hasBaseBounds)
+                _baselineBounds = baseBounds;
+
+            return anyChanged;
+        }
+
+        private void RebuildAvatarMeshCache(GameObject avatarRoot, int sig, int bsSig)
         {
             ClearAvatarCache();
             _cachedAvatar = avatarRoot;
             _cachedRendererSignature = sig;
+            _cachedBlendShapeSignature = bsSig;
 
             Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
             var restMatrices = new Dictionary<Transform, Matrix4x4>();
@@ -458,6 +543,7 @@ namespace lilMCR.BodyStudio
                         OutPos = new Vector3[vc],
                         OutNrm = new Vector3[vc],
                         SubMeshCount = Mathf.Min(dynMesh.subMeshCount, mats.Length),
+                        BlendShapeHash = ComputeSingleRendererBlendShapeHash(r, srcMesh),
                     };
 
                     if (entry.Bones != null && entry.Bones.Length > 0)

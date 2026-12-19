@@ -24,15 +24,29 @@ namespace liltoon_MCR.ColorChanger
 
         public static void CollectAnimatedMaterialSets(GameObject avatar, out HashSet<Material> animatedDepth, out HashSet<Material> animatedIndent)
         {
+            CollectAnimatedMaterialSets(avatar, out animatedDepth, out animatedIndent, out _, out _);
+        }
+
+        public static void CollectAnimatedMaterialSets(
+            GameObject avatar,
+            out HashSet<Material> animatedDepth,
+            out HashSet<Material> animatedIndent,
+            out HashSet<Material> animatedOcc,
+            out HashSet<Material> animatedSkin)
+        {
             animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(avatar);
             animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(avatar);
+            animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(avatar);
+            animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(avatar);
         }
 
         public static Dictionary<Material, Material> Persist(
             CCSession.Result r,
             Action<UnityEngine.Object> save,
             HashSet<Material> animatedDepth = null,
-            HashSet<Material> animatedIndent = null)
+            HashSet<Material> animatedIndent = null,
+            HashSet<Material> animatedOcc = null,
+            HashSet<Material> animatedSkin = null)
         {
             var baked = new Dictionary<RenderTexture, Texture2D>();
             var map = new Dictionary<Material, Material>();
@@ -64,11 +78,13 @@ namespace liltoon_MCR.ColorChanger
                 }
                 if(MacaronCore.IsMacaronMaterial(m))
                 {
-                    if(animatedDepth != null || animatedIndent != null)
+                    if(animatedDepth != null || animatedIndent != null || animatedOcc != null || animatedSkin != null)
                     {
                         bool allowDepth = srcKey != null && animatedDepth != null && animatedDepth.Contains(srcKey);
                         bool allowIndent = srcKey != null && animatedIndent != null && animatedIndent.Contains(srcKey);
-                        MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent);
+                        bool allowOcc = srcKey != null && animatedOcc != null && animatedOcc.Contains(srcKey);
+                        bool allowSkin = srcKey != null && animatedSkin != null && animatedSkin.Contains(srcKey);
+                        MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent, allowOcc, allowSkin);
                     }
                     else
                     {
@@ -106,9 +122,12 @@ namespace liltoon_MCR.ColorChanger
 
             Transform root = avatar.transform;
             var session = new MacaronBuildClipUtility.BuildClipSession(avatar, isTemporary, saveAsset);
-            foreach(AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(avatar))
+            var processedClips = new HashSet<(AnimationClip, Transform)>();
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar))
             {
-                if(rawClip == null) continue;
+                AnimationClip rawClip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot != null ? scoped.PathRoot : root;
+                if(rawClip == null || !processedClips.Add((rawClip, pathRoot))) continue;
                 AnimationClip writableClip = null;
                 foreach(EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
                 {
@@ -116,7 +135,7 @@ namespace liltoon_MCR.ColorChanger
                     int slotIndex;
                     if(!MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out slotIndex)) continue;
 
-                    Transform t = string.IsNullOrEmpty(binding.path) ? root : root.Find(binding.path);
+                    Transform t = string.IsNullOrEmpty(binding.path) ? pathRoot : pathRoot.Find(binding.path);
                     Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
 
                     ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);

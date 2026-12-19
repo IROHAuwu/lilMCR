@@ -16,6 +16,7 @@ Shader "Hidden/*LIL_SHADER_NAME*/FurTwoPass"
         // 1 : Cutout
         // 2 : Transparent
         #define LIL_RENDER 2
+        #define MCR_FUR_CONTAINER
 
         #include "custom.hlsl"
     ENDHLSL

@@ -185,6 +185,7 @@ Shader "Hidden/Macaron/LayerToneBaker"
             ZWrite Off
             ZTest Always
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma shader_feature _ _TRIMASK _ALPHAMASK _NORMAL_DXGL _TEXTURE_PACKING _LUT3D_TO_2D
@@ -304,6 +305,10 @@ Shader "Hidden/Macaron/LayerToneBaker"
                     col *= _Color;
 
                     bool isRightHand = input.tangentW > 0.0;
+                    float4 mcrCol2nd = _Color2nd;
+                    float4 mcrCol3rd = _Color3rd;
+                    #define _Color2nd mcrCol2nd
+                    #define _Color3rd mcrCol3rd
 
                     // 2nd
                     UNITY_BRANCH
@@ -320,6 +325,9 @@ Shader "Hidden/Macaron/LayerToneBaker"
                         _Color3rd *= McrApplyLayerTone(LIL_GET_SUBTEX(_Main3rdTex,input.uv0), _MCR_BakeMain3rdHSVG);
                         col.rgb = lilBlendColor(col.rgb, _Color3rd.rgb, LIL_SAMPLE_2D(_Main3rdBlendMask,sampler_MainTex,input.uv0).r * _Color3rd.a, _Main3rdTexBlendMode);
                     }
+
+                    #undef _Color2nd
+                    #undef _Color3rd
                 #endif
 
                 return col;

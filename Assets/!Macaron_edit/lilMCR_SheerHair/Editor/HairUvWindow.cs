@@ -183,7 +183,7 @@ namespace Macaron.Hair
             if (mesh == null) { error = "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"; return; }
             slot = Mathf.Clamp(slot, 0, mesh.subMeshCount - 1);
             var mats = s.face.sharedMaterials;
-            material = slot < mats.Length ? mats[slot] : null;
+            material = slot < mats.Length ? liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(mats[slot]) : null;
             if (mesh.GetTopology(slot) != MeshTopology.Triangles) { error = "只支援三角形拓撲。"; return; }
             var coords = mesh.uv;
             if (coords == null || coords.Length != mesh.vertexCount) coords = new Vector2[mesh.vertexCount];

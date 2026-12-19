@@ -30,9 +30,24 @@ namespace lilMCR.BodyStudio
         private const int SmoothIterations = 4;
 
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
-        private static readonly uint[] EmptyHashHeads = CreateEmptyHashHeads();
-        private static readonly uint[] ZeroCounter = { 0u, 0u };
+        private static readonly Dictionary<int, SkeletonDragCacheEntry> s_skelDragCache = new Dictionary<int, SkeletonDragCacheEntry>();
         private static ComputeShader s_cachedShader;
+
+        private sealed class SkeletonDragCacheEntry
+        {
+            public int MeshId;
+            public int VertCount;
+            public int PrePoseHash;
+            public int LastPostPoseHash;
+            public Mesh BoundPreviewMesh;
+            public Vector3[] SrcPos;
+            public Vector3[] SrcNrm;
+            public Vector4[] BoneIndices;
+            public Vector4[] BoneWeights;
+            public Matrix4x4[] PreBlended;
+            public Vector3[] OutPos;
+            public Vector3[] OutNrm;
+        }
 
         static BodyStudioPreviewGPU()
         {
@@ -40,15 +55,9 @@ namespace lilMCR.BodyStudio
             EditorApplication.quitting += DisposeAllActive;
         }
 
-        private static uint[] CreateEmptyHashHeads()
-        {
-            var arr = new uint[HashTableSize];
-            for (int i = 0; i < arr.Length; i++) arr[i] = uint.MaxValue;
-            return arr;
-        }
-
         private static void DisposeAllActive()
         {
+            s_skelDragCache.Clear();
             if (ActiveInstances.Count == 0) return;
             var snapshot = new BodyStudioPreviewGPU[ActiveInstances.Count];
             ActiveInstances.CopyTo(snapshot);
@@ -134,15 +143,46 @@ namespace lilMCR.BodyStudio
 
         // Rest-pose cache keyed by (clothMeshId, bodySignature) to avoid recomputing d_orig/graph every slider drag.
         private readonly Dictionary<long, RestMeshCacheEntry> _restCache = new Dictionary<long, RestMeshCacheEntry>();
+        private readonly Dictionary<long, StaticBodyGeomEntry> _bodyGeomCache = new Dictionary<long, StaticBodyGeomEntry>();
+        private long _cachedRestBodyBvhKey;
+        private BodySurfaceBvh _cachedRestBodyBvh;
+
+        // Optional per-frame batch state so K clothes share 1 body K0+K1 dispatch per frame
+        private bool _inFrameBatch;
+        private bool _batchGpuBodyReady;
+        private List<BodyRefMeshData> _batchBodyInputs;
+        private int _batchTotalBodyTris;
+        private int _batchEffectiveMaxHashNodes;
+        private int _batchHashNodeCap;
+        private float _batchCellSize;
+        private float _batchMaxQueryDist;
+        private float _batchDCap;
+        private int _uploadedBodyStaticSig;
+        private long _uploadedClothStaticKey;
+        private int _uploadedClothMaxMat = -1;
+
+        private sealed class StaticBodyGeomEntry
+        {
+            public Vector3[] RestPos;
+            public Vector3[] RestNormals;
+            public Vector4[] BoneIndices;
+            public Vector4[] BoneWeights;
+            public int[] Indices;
+        }
 
         private sealed class RestMeshCacheEntry
         {
+            public long CacheKey;
             public int ClothVertCount;
             public int ClothGraphHash;
             public Vector3[] RawRestPos;
             public Vector3[] RawRestNormals;
             public Vector3[] RestPos;
             public Vector3[] RestNormals;
+            public Vector4[] ClothVerts4;
+            public Vector4[] ClothNorms4;
+            public Vector4[] ClothRawVerts4;
+            public Vector4[] ClothRawNorms4;
             public Vector4[] BoneIndices;
             public Vector4[] BoneWeights;
             public BodyClothGraph Graph;
@@ -157,7 +197,60 @@ namespace lilMCR.BodyStudio
         public void ClearRestCache()
         {
             _restCache.Clear();
+            _bodyGeomCache.Clear();
+            s_skelDragCache.Clear();
+            _cachedRestBodyBvh = null;
+            _cachedRestBodyBvhKey = 0;
+            _uploadedBodyStaticSig = 0;
+            _uploadedClothStaticKey = 0;
+            _uploadedClothMaxMat = -1;
             _overflowMinHashNodesByTris.Clear();
+        }
+
+        internal void BeginFrameBodyBatch(
+            IReadOnlyList<(Renderer renderer, Mesh mesh, Renderer weightSource)> bodyRefs,
+            IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            BodyClothSettings settings)
+        {
+            EndFrameBodyBatch();
+            if (_disposed || bodyRefs == null || bodyRefs.Count == 0) return;
+
+            bool respectShapes = settings == null || settings.respectActiveBlendShapes;
+            var inputs = new List<BodyRefMeshData>(bodyRefs.Count);
+            for (int i = 0; i < bodyRefs.Count; i++)
+            {
+                Renderer br = bodyRefs[i].renderer;
+                Mesh bm = bodyRefs[i].mesh;
+                Renderer ws = bodyRefs[i].weightSource;
+                if (br == null || bm == null || bm.vertexCount == 0) continue;
+                inputs.Add(BuildRendererBodyInput(br, bm, respectShapes, preWorld, postWorld, ws));
+            }
+            if (inputs.Count == 0) return;
+
+            _inFrameBatch = true;
+            _batchBodyInputs = inputs;
+            ComputeShader shader = IsComputeSupported ? LoadComputeShader() : null;
+            if (shader != null)
+            {
+                _batchGpuBodyReady = PrepareAndDispatchBodyHash(
+                    shader,
+                    inputs,
+                    settings,
+                    out _batchTotalBodyTris,
+                    out _batchEffectiveMaxHashNodes,
+                    out _batchHashNodeCap,
+                    out _batchCellSize,
+                    out _batchMaxQueryDist,
+                    out _batchDCap);
+            }
+        }
+
+        internal void EndFrameBodyBatch()
+        {
+            _inFrameBatch = false;
+            _batchGpuBodyReady = false;
+            _batchBodyInputs = null;
         }
 
         /// <summary>
@@ -215,7 +308,8 @@ namespace lilMCR.BodyStudio
             IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
             BodyClothSettings settings,
             out string fallbackWarning,
-            Renderer weightSourceRenderer = null)
+            Renderer weightSourceRenderer = null,
+            Mesh reusePreviewMesh = null)
         {
             fallbackWarning = null;
             if (targetRenderer == null || sourceMesh == null || sourceMesh.vertexCount == 0)
@@ -229,16 +323,24 @@ namespace lilMCR.BodyStudio
             BodyStudioMeshEval.ResolveBoneWorldMatrix(targetRenderer.transform, preWorld, out Matrix4x4 clothFallbackPre);
             BodyStudioMeshEval.ResolveBoneWorldMatrix(targetRenderer.transform, postWorld, out Matrix4x4 clothFallbackPost);
 
-            var bodyInputs = new List<BodyRefMeshData>(bodyRefs != null ? bodyRefs.Count : 0);
-            if (bodyRefs != null)
+            List<BodyRefMeshData> bodyInputs;
+            if (_inFrameBatch && _batchBodyInputs != null)
             {
-                for (int i = 0; i < bodyRefs.Count; i++)
+                bodyInputs = _batchBodyInputs;
+            }
+            else
+            {
+                bodyInputs = new List<BodyRefMeshData>(bodyRefs != null ? bodyRefs.Count : 0);
+                if (bodyRefs != null)
                 {
-                    Renderer br = bodyRefs[i].renderer;
-                    Mesh bm = bodyRefs[i].mesh;
-                    Renderer ws = bodyRefs[i].weightSource;
-                    if (br == null || bm == null || bm.vertexCount == 0) continue;
-                    bodyInputs.Add(BuildRendererBodyInput(br, bm, respectShapes, preWorld, postWorld, ws));
+                    for (int i = 0; i < bodyRefs.Count; i++)
+                    {
+                        Renderer br = bodyRefs[i].renderer;
+                        Mesh bm = bodyRefs[i].mesh;
+                        Renderer ws = bodyRefs[i].weightSource;
+                        if (br == null || bm == null || bm.vertexCount == 0) continue;
+                        bodyInputs.Add(BuildRendererBodyInput(br, bm, respectShapes, preWorld, postWorld, ws));
+                    }
                 }
             }
 
@@ -252,7 +354,8 @@ namespace lilMCR.BodyStudio
                 clothFallbackPost,
                 settings,
                 out fallbackWarning,
-                weightSourceRenderer);
+                weightSourceRenderer,
+                reusePreviewMesh);
         }
 
         /// <summary>
@@ -341,16 +444,65 @@ namespace lilMCR.BodyStudio
                 || sourceMesh.vertexCount == 0 || previewMesh.vertexCount != sourceMesh.vertexCount)
                 return false;
 
-            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(renderer, sourceMesh, false, out Vector3[] srcPos, out Vector3[] srcNrm, weightSourceRenderer);
-            int vc = srcPos.Length;
+            int vc = sourceMesh.vertexCount;
             Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, sourceMesh, preWorld);
             Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(renderer, sourceMesh, postWorld);
             BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, preWorld, out Matrix4x4 fbPre);
             BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, postWorld, out Matrix4x4 fbPost);
 
-            var outPos = new Vector3[vc];
-            var outNrm = new Vector3[vc];
-            if (preSkins == null || postSkins == null)
+            int rendId = renderer.GetInstanceID();
+            int meshId = sourceMesh.GetInstanceID();
+            int preHash = HashSkinMatrices(preSkins, in fbPre);
+            int postHash = HashSkinMatrices(postSkins, in fbPost);
+
+            if (!s_skelDragCache.TryGetValue(rendId, out SkeletonDragCacheEntry cache)
+                || cache.MeshId != meshId
+                || cache.VertCount != vc
+                || cache.PrePoseHash != preHash
+                || cache.SrcPos == null)
+            {
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(renderer, sourceMesh, false, out Vector3[] sp, out Vector3[] sn, weightSourceRenderer);
+                Vector4[] bi = null;
+                Vector4[] bw = null;
+                Matrix4x4[] preB = null;
+                if (preSkins != null && postSkins != null)
+                {
+                    BodyStudioMeshEval.PackTop4Weights(sourceMesh, vc, out bi, out bw);
+                    preB = new Matrix4x4[vc];
+                    for (int i = 0; i < vc; i++)
+                        preB[i] = BlendTop4(bi[i], bw[i], preSkins, fbPre);
+                }
+
+                if (s_skelDragCache.Count > 64) s_skelDragCache.Clear();
+                cache = new SkeletonDragCacheEntry
+                {
+                    MeshId = meshId,
+                    VertCount = vc,
+                    PrePoseHash = preHash,
+                    LastPostPoseHash = 0,
+                    BoundPreviewMesh = null,
+                    SrcPos = sp,
+                    SrcNrm = sn,
+                    BoneIndices = bi,
+                    BoneWeights = bw,
+                    PreBlended = preB,
+                    OutPos = new Vector3[vc],
+                    OutNrm = new Vector3[vc],
+                };
+                s_skelDragCache[rendId] = cache;
+            }
+            else if (cache.BoundPreviewMesh == previewMesh && cache.LastPostPoseHash == postHash)
+            {
+                // Bone skinning matrices for this renderer did not move on this drag tick -> 0ms instant skip!
+                return true;
+            }
+
+            Vector3[] srcPos = cache.SrcPos;
+            Vector3[] srcNrm = cache.SrcNrm;
+            Vector3[] outPos = cache.OutPos;
+            Vector3[] outNrm = cache.OutNrm;
+
+            if (preSkins == null || postSkins == null || cache.PreBlended == null)
             {
                 Matrix4x4 delta = ComputeSafeAffineDelta(in fbPre, in fbPost);
                 for (int i = 0; i < vc; i++)
@@ -361,22 +513,73 @@ namespace lilMCR.BodyStudio
             }
             else
             {
-                var preBlended = new Matrix4x4[vc];
-                var postWorldPos = new Vector3[vc];
-                var postWorldNrm = new Vector3[vc];
-                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, preSkins, fbPre, outPos, null, preBlended);
-                BodyStudioMeshEval.EvaluateSkinned(srcPos, srcNrm, sourceMesh, postSkins, fbPost, postWorldPos, postWorldNrm, null);
-                for (int i = 0; i < vc; i++)
+                Vector4[] bi = cache.BoneIndices;
+                Vector4[] bw = cache.BoneWeights;
+                Matrix4x4[] preBlended = cache.PreBlended;
+                if (vc >= 2048)
                 {
-                    outPos[i] = InvertAffinePoint(in preBlended[i], postWorldPos[i]);
-                    outNrm[i] = TransformNormalByTranspose(in preBlended[i], postWorldNrm[i]);
+                    System.Threading.Tasks.Parallel.For(0, vc, i =>
+                    {
+                        Matrix4x4 mPost = BlendTop4(bi[i], bw[i], postSkins, fbPost);
+                        Vector3 pW = mPost.MultiplyPoint3x4(srcPos[i]);
+                        Vector3 nW = BodyStudioMeshEval.TransformNormalSafe(in mPost, srcNrm[i]);
+                        outPos[i] = InvertAffinePoint(in preBlended[i], pW);
+                        outNrm[i] = TransformNormalByTranspose(in preBlended[i], nW);
+                    });
+                }
+                else
+                {
+                    for (int i = 0; i < vc; i++)
+                    {
+                        Matrix4x4 mPost = BlendTop4(bi[i], bw[i], postSkins, fbPost);
+                        Vector3 pW = mPost.MultiplyPoint3x4(srcPos[i]);
+                        Vector3 nW = BodyStudioMeshEval.TransformNormalSafe(in mPost, srcNrm[i]);
+                        outPos[i] = InvertAffinePoint(in preBlended[i], pW);
+                        outNrm[i] = TransformNormalByTranspose(in preBlended[i], nW);
+                    }
                 }
             }
 
-            previewMesh.vertices = outPos;
-            previewMesh.normals = outNrm;
+            previewMesh.SetVertices(outPos, 0, vc);
+            previewMesh.SetNormals(outNrm, 0, vc);
             previewMesh.RecalculateBounds();
+            cache.BoundPreviewMesh = previewMesh;
+            cache.LastPostPoseHash = postHash;
             return true;
+        }
+
+        private static int HashSkinMatrices(Matrix4x4[] skins, in Matrix4x4 fb)
+        {
+            unchecked
+            {
+                int h = HashSingleMatrix(17, in fb);
+                if (skins != null)
+                {
+                    for (int i = 0; i < skins.Length; i++)
+                        h = HashSingleMatrix(h, in skins[i]);
+                }
+                return h == 0 ? 1 : h;
+            }
+        }
+
+        private static int HashSingleMatrix(int h, in Matrix4x4 m)
+        {
+            unchecked
+            {
+                h = h * 31 + Mathf.RoundToInt(m.m00 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m01 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m02 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m03 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m10 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m11 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m12 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m13 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m20 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m21 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m22 * 10000f);
+                h = h * 31 + Mathf.RoundToInt(m.m23 * 10000f);
+                return h;
+            }
         }
 
         private struct BodyRefMeshData
@@ -416,7 +619,7 @@ namespace lilMCR.BodyStudio
             };
         }
 
-        private static BodyRefMeshData BuildRendererBodyInput(
+        private BodyRefMeshData BuildRendererBodyInput(
             Renderer br,
             Mesh bm,
             bool respectActiveBlendShapes,
@@ -424,17 +627,7 @@ namespace lilMCR.BodyStudio
             IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
             Renderer weightSource = null)
         {
-            BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectActiveBlendShapes, out Vector3[] pos, out Vector3[] nrm, weightSource);
-            int vc = pos.Length;
-            BodyStudioMeshEval.PackTop4Weights(bm, vc, out Vector4[] bi, out Vector4[] bw);
-            Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(br, bm, preWorld);
-            Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(br, bm, postWorld);
-            BodyStudioMeshEval.ResolveBoneWorldMatrix(br.transform, preWorld, out Matrix4x4 fbPre);
-            BodyStudioMeshEval.ResolveBoneWorldMatrix(br.transform, postWorld, out Matrix4x4 fbPost);
-
-            if (preSkins == null || preSkins.Length == 0) preSkins = new[] { fbPre };
-            if (postSkins == null || postSkins.Length == 0) postSkins = new[] { fbPost };
-
+            int vc = bm.vertexCount;
             int sig = bm.GetInstanceID() ^ (vc * 397) ^ bm.blendShapeCount;
             SkinnedMeshRenderer weightSmr = (weightSource ?? br) as SkinnedMeshRenderer;
             if (respectActiveBlendShapes && weightSmr != null)
@@ -450,13 +643,40 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            long geomKey = ((long)(uint)bm.GetInstanceID() << 32) | (uint)sig;
+            if (!_bodyGeomCache.TryGetValue(geomKey, out StaticBodyGeomEntry geom)
+                || geom.RestPos == null || geom.RestPos.Length != vc)
+            {
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectActiveBlendShapes, out Vector3[] pos, out Vector3[] nrm, weightSource);
+                BodyStudioMeshEval.PackTop4Weights(bm, pos.Length, out Vector4[] bi, out Vector4[] bw);
+                int[] indices = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, pos, respectActiveBlendShapes, weightSource: weightSource);
+                geom = new StaticBodyGeomEntry
+                {
+                    RestPos = pos,
+                    RestNormals = nrm,
+                    BoneIndices = bi,
+                    BoneWeights = bw,
+                    Indices = indices,
+                };
+                if (_bodyGeomCache.Count > 16) _bodyGeomCache.Clear();
+                _bodyGeomCache[geomKey] = geom;
+            }
+
+            Matrix4x4[] preSkins = BodyStudioMeshEval.BuildSkinningMatrices(br, bm, preWorld);
+            Matrix4x4[] postSkins = BodyStudioMeshEval.BuildSkinningMatrices(br, bm, postWorld);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(br.transform, preWorld, out Matrix4x4 fbPre);
+            BodyStudioMeshEval.ResolveBoneWorldMatrix(br.transform, postWorld, out Matrix4x4 fbPost);
+
+            if (preSkins == null || preSkins.Length == 0) preSkins = new[] { fbPre };
+            if (postSkins == null || postSkins.Length == 0) postSkins = new[] { fbPost };
+
             return new BodyRefMeshData
             {
-                RestPos = pos,
-                RestNormals = nrm,
-                BoneIndices = bi,
-                BoneWeights = bw,
-                Indices = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, pos, respectActiveBlendShapes, weightSource: weightSource),
+                RestPos = geom.RestPos,
+                RestNormals = geom.RestNormals,
+                BoneIndices = geom.BoneIndices,
+                BoneWeights = geom.BoneWeights,
+                Indices = geom.Indices,
                 PreSkinMats = preSkins,
                 PostSkinMats = postSkins,
                 FallbackPreWorld = fbPre,
@@ -475,25 +695,25 @@ namespace lilMCR.BodyStudio
             Matrix4x4 clothFallbackPost,
             BodyClothSettings settings,
             out string fallbackWarning,
-            Renderer weightSource = null)
+            Renderer weightSource = null,
+            Mesh reusePreviewMesh = null)
         {
             fallbackWarning = null;
             if (_disposed) throw new ObjectDisposedException(nameof(BodyStudioPreviewGPU));
 
             bool respectShapes = settings == null || settings.respectActiveBlendShapes;
             RestMeshCacheEntry rest = GetOrBuildRestCache(targetRenderer, sourceMesh, bodyInputs, clothPreSkins, clothFallbackPre, respectShapes, settings, weightSource);
-            int clothVertCount = rest.ClothVertCount;
 
             if (bodyInputs.Count == 0)
             {
-                return CreateSkeletonDeltaPreviewMeshInternal(sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost);
+                return CreateSkeletonDeltaPreviewMeshInternal(sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, reusePreviewMesh);
             }
 
             ComputeShader shader = IsComputeSupported ? LoadComputeShader() : null;
             if (shader == null)
             {
                 fallbackWarning = "ComputeShader unavailable; using CPU preview fallback.";
-                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings);
+                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings, reusePreviewMesh);
             }
 
             try
@@ -507,12 +727,13 @@ namespace lilMCR.BodyStudio
                     clothPostSkins,
                     clothFallbackPre,
                     clothFallbackPost,
-                    settings);
+                    settings,
+                    reusePreviewMesh);
             }
             catch (Exception ex)
             {
                 fallbackWarning = "GPU compute preview failed (" + ex.Message + "); using CPU fallback.";
-                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings);
+                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings, reusePreviewMesh);
             }
         }
 
@@ -565,16 +786,21 @@ namespace lilMCR.BodyStudio
             var origClearance = new float[vc];
             if (bodyInputs.Count > 0)
             {
-                // Evaluate rest-pose body surface and cloth rest world positions for exact d_orig.
-                var bodyRestSurfaces = new List<(Vector3[] verts, int[] tris)>(bodyInputs.Count);
-                for (int i = 0; i < bodyInputs.Count; i++)
+                long bvhKey = ((long)(uint)bodySig << 32) | (uint)ComputeBodyPrePoseHash(bodyInputs);
+                if (_cachedRestBodyBvh == null || _cachedRestBodyBvhKey != bvhKey)
                 {
-                    var b = bodyInputs[i];
-                    var bWorld = new Vector3[b.RestPos.Length];
-                    EvaluateTop4Skinned(b.RestPos, b.BoneIndices, b.BoneWeights, b.PreSkinMats, b.FallbackPreWorld, bWorld);
-                    bodyRestSurfaces.Add((bWorld, b.Indices));
+                    var bodyRestSurfaces = new List<(Vector3[] verts, int[] tris)>(bodyInputs.Count);
+                    for (int i = 0; i < bodyInputs.Count; i++)
+                    {
+                        var b = bodyInputs[i];
+                        var bWorld = new Vector3[b.RestPos.Length];
+                        EvaluateTop4Skinned(b.RestPos, b.BoneIndices, b.BoneWeights, b.PreSkinMats, b.FallbackPreWorld, bWorld);
+                        bodyRestSurfaces.Add((bWorld, b.Indices));
+                    }
+                    _cachedRestBodyBvh = BodySurfaceBvh.BuildFromWorldSurfaces(bodyRestSurfaces);
+                    _cachedRestBodyBvhKey = bvhKey;
                 }
-                BodySurfaceBvh restBvh = BodySurfaceBvh.BuildFromWorldSurfaces(bodyRestSurfaces);
+                BodySurfaceBvh restBvh = _cachedRestBodyBvh;
 
                 var clothRestWorld = new Vector3[vc];
                 if (clothPreSkins != null && clothPreSkins.Length > 0)
@@ -603,14 +829,35 @@ namespace lilMCR.BodyStudio
                 if (graph.IsWeldRigid[wid]) origClearance[v] = -1f;
             }
 
+            var clothVerts4 = new Vector4[vc];
+            var clothNorms4 = new Vector4[vc];
+            var clothRawVerts4 = new Vector4[vc];
+            var clothRawNorms4 = new Vector4[vc];
+            for (int i = 0; i < vc; i++)
+            {
+                Vector3 p = restPos[i];
+                Vector3 n = restNrm[i];
+                clothVerts4[i] = new Vector4(p.x, p.y, p.z, 1f);
+                clothNorms4[i] = new Vector4(n.x, n.y, n.z, 0f);
+                Vector3 rp = rawRestPos[i];
+                Vector3 rn = rawRestNrm[i];
+                clothRawVerts4[i] = new Vector4(rp.x, rp.y, rp.z, 1f);
+                clothRawNorms4[i] = new Vector4(rn.x, rn.y, rn.z, 0f);
+            }
+
             var entry = new RestMeshCacheEntry
             {
+                CacheKey = cacheKey == 0 ? 1L : cacheKey,
                 ClothVertCount = vc,
                 ClothGraphHash = graphSig,
                 RawRestPos = rawRestPos,
                 RawRestNormals = rawRestNrm,
                 RestPos = restPos,
                 RestNormals = restNrm,
+                ClothVerts4 = clothVerts4,
+                ClothNorms4 = clothNorms4,
+                ClothRawVerts4 = clothRawVerts4,
+                ClothRawNorms4 = clothRawNorms4,
                 BoneIndices = bi,
                 BoneWeights = bw,
                 Graph = graph,
@@ -634,6 +881,189 @@ namespace lilMCR.BodyStudio
             return mats;
         }
 
+        private static int ComputeBodyPrePoseHash(List<BodyRefMeshData> bodyInputs)
+        {
+            unchecked
+            {
+                int h = 17;
+                for (int i = 0; i < bodyInputs.Count; i++)
+                {
+                    Matrix4x4 fb = bodyInputs[i].FallbackPreWorld;
+                    h = h * 31 + Mathf.RoundToInt(fb.m03 * 1000f);
+                    h = h * 31 + Mathf.RoundToInt(fb.m13 * 1000f);
+                    h = h * 31 + Mathf.RoundToInt(fb.m23 * 1000f);
+                    if (bodyInputs[i].PreSkinMats != null && bodyInputs[i].PreSkinMats.Length > 0)
+                    {
+                        Matrix4x4 m0 = bodyInputs[i].PreSkinMats[0];
+                        h = h * 31 + Mathf.RoundToInt(m0.m13 * 1000f);
+                    }
+                }
+                return h;
+            }
+        }
+
+        private bool PrepareAndDispatchBodyHash(
+            ComputeShader shader,
+            List<BodyRefMeshData> bodyInputs,
+            BodyClothSettings settings,
+            out int totalBodyTris,
+            out int effectiveMaxHashNodes,
+            out int hashNodeCap,
+            out float cellSize,
+            out float maxQueryDist,
+            out float dCap)
+        {
+            totalBodyTris = 0;
+            effectiveMaxHashNodes = 0;
+            hashNodeCap = 0;
+            cellSize = 0.05f;
+            dCap = settings != null ? settings.dCap : 0.025f;
+            maxQueryDist = Mathf.Max(dCap * 2.2f, dCap + 0.045f);
+
+            int totalBodyVerts = 0;
+            int totalBodyMats = 0;
+            int staticSig = 17;
+            for (int i = 0; i < bodyInputs.Count; i++)
+            {
+                totalBodyVerts += bodyInputs[i].RestPos.Length;
+                totalBodyTris += bodyInputs[i].Indices.Length / 3;
+                totalBodyMats += bodyInputs[i].PostSkinMats.Length + 1;
+                staticSig = unchecked(staticSig * 31 + bodyInputs[i].Signature);
+                staticSig = unchecked(staticSig * 31 + bodyInputs[i].PostSkinMats.Length);
+            }
+            if (staticSig == 0) staticSig = 1;
+            if (totalBodyVerts == 0 || totalBodyTris == 0) return false;
+
+            bool needStaticUpload = _uploadedBodyStaticSig != staticSig
+                || _bodyRestVerts == null || _bodyRestVerts.count < totalBodyVerts
+                || _bodyIndices == null || _bodyIndices.count < totalBodyTris * 3;
+
+            var bodyPostMats = new Matrix4x4[Math.Max(1, totalBodyMats)];
+            Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+
+            Vector4[] bodyVerts4 = needStaticUpload ? new Vector4[totalBodyVerts] : null;
+            Vector4[] bodyNorms4 = needStaticUpload ? new Vector4[totalBodyVerts] : null;
+            Vector4[] bodyBi = needStaticUpload ? new Vector4[totalBodyVerts] : null;
+            Vector4[] bodyBw = needStaticUpload ? new Vector4[totalBodyVerts] : null;
+            uint[] bodyTris = needStaticUpload ? new uint[totalBodyTris * 3] : null;
+
+            int vOff = 0, tOff = 0, mOff = 0;
+            for (int i = 0; i < bodyInputs.Count; i++)
+            {
+                BodyRefMeshData b = bodyInputs[i];
+                int n = b.RestPos.Length;
+                int maxB = b.PostSkinMats.Length - 1;
+                int fbIdx = mOff + b.PostSkinMats.Length;
+
+                if (needStaticUpload)
+                {
+                    for (int v = 0; v < n; v++)
+                    {
+                        Vector3 p = b.RestPos[v];
+                        Vector3 nr = b.RestNormals[v];
+                        bodyVerts4[vOff + v] = new Vector4(p.x, p.y, p.z, 1f);
+                        bodyNorms4[vOff + v] = new Vector4(nr.x, nr.y, nr.z, 0f);
+                        Vector4 bw = b.BoneWeights[v];
+                        float wSum = bw.x + bw.y + bw.z + bw.w;
+                        if (wSum < 1e-4f || maxB < 0)
+                        {
+                            bodyBi[vOff + v] = new Vector4(fbIdx, 0f, 0f, 0f);
+                            bodyBw[vOff + v] = new Vector4(1f, 0f, 0f, 0f);
+                        }
+                        else
+                        {
+                            Vector4 bi = b.BoneIndices[v];
+                            bodyBi[vOff + v] = new Vector4(
+                                Mathf.Clamp((int)bi.x, 0, maxB) + mOff,
+                                Mathf.Clamp((int)bi.y, 0, maxB) + mOff,
+                                Mathf.Clamp((int)bi.z, 0, maxB) + mOff,
+                                Mathf.Clamp((int)bi.w, 0, maxB) + mOff);
+                            bodyBw[vOff + v] = bw;
+                        }
+                    }
+                    for (int k = 0; k < b.Indices.Length; k++)
+                        bodyTris[tOff + k] = (uint)(vOff + b.Indices[k]);
+                }
+
+                Array.Copy(b.PostSkinMats, 0, bodyPostMats, mOff, b.PostSkinMats.Length);
+                bodyPostMats[fbIdx] = b.FallbackPostWorld;
+
+                for (int v = 0; v < n; v += Math.Max(1, n / 128))
+                {
+                    Vector4 bw = b.BoneWeights[v];
+                    float wSum = bw.x + bw.y + bw.z + bw.w;
+                    Matrix4x4 sampleMat = (wSum >= 1e-4f && maxB >= 0)
+                        ? b.PostSkinMats[Mathf.Clamp((int)b.BoneIndices[v].x, 0, maxB)]
+                        : b.FallbackPostWorld;
+                    Vector3 wp = sampleMat.MultiplyPoint3x4(b.RestPos[v]);
+                    bMin = Vector3.Min(bMin, wp);
+                    bMax = Vector3.Max(bMax, wp);
+                }
+
+                vOff += n;
+                tOff += b.Indices.Length;
+                mOff += b.PostSkinMats.Length + 1;
+            }
+
+            float diag = Vector3.Distance(bMin, bMax);
+            cellSize = Mathf.Clamp(Mathf.Max(diag / 36f, maxQueryDist * 0.75f), 0.045f, 0.165f);
+            int maxHashNodes = ComputeMaxHashNodes(bodyInputs, totalBodyTris, cellSize, out hashNodeCap);
+
+            EnsureBuffer(ref _bodyRestVerts, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyRestNormals, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyBoneIndices, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyBoneWeights, totalBodyVerts, 16);
+            EnsureBuffer(ref _bodyIndices, totalBodyTris * 3, 4);
+            EnsureBuffer(ref _bodyPostSkinMats, bodyPostMats.Length, 64);
+            EnsureBuffer(ref _bodyTriWorld, totalBodyTris, 112);
+            EnsureBuffer(ref _cellHead, HashTableSize, 4);
+            EnsureBuffer(ref _hashNodes, maxHashNodes, HashNodeStride);
+            EnsureBuffer(ref _hashCounter, HashCounterLength, 4);
+            effectiveMaxHashNodes = Math.Min(_hashNodes.count, hashNodeCap);
+
+            if (needStaticUpload)
+            {
+                _bodyRestVerts.SetData(bodyVerts4);
+                _bodyRestNormals.SetData(bodyNorms4);
+                _bodyBoneIndices.SetData(bodyBi);
+                _bodyBoneWeights.SetData(bodyBw);
+                _bodyIndices.SetData(bodyTris);
+                _uploadedBodyStaticSig = staticSig;
+            }
+            _bodyPostSkinMats.SetData(bodyPostMats);
+
+            shader.SetInt("_BodyTriCount", totalBodyTris);
+            shader.SetInt("_HashMask", (int)HashMask);
+            shader.SetInt("_MaxHashNodes", effectiveMaxHashNodes);
+            shader.SetFloat("_CellSize", cellSize);
+            shader.SetFloat("_MaxQueryDist", maxQueryDist);
+            shader.SetFloat("_DCap", dCap);
+            shader.SetMatrix("_BodyFallbackWorld", bodyInputs[0].FallbackPostWorld);
+
+            int k0 = shader.FindKernel("K0_ClearHash");
+            shader.SetBuffer(k0, "_RWCellHead", _cellHead);
+            shader.SetBuffer(k0, "_RWHashCounter", _hashCounter);
+            shader.Dispatch(k0, (HashTableSize + 255) / 256, 1, 1);
+
+            int k1 = shader.FindKernel("K1_SkinAndHash");
+            shader.SetBuffer(k1, "_BodyRestVerts", _bodyRestVerts);
+            shader.SetBuffer(k1, "_BodyRestNormals", _bodyRestNormals);
+            shader.SetBuffer(k1, "_BodyBoneIndices", _bodyBoneIndices);
+            shader.SetBuffer(k1, "_BodyBoneWeights", _bodyBoneWeights);
+            shader.SetBuffer(k1, "_BodyIndices", _bodyIndices);
+            shader.SetBuffer(k1, "_BodyPostSkinMats", _bodyPostSkinMats);
+            shader.SetBuffer(k1, "_RWBodyTriWorld", _bodyTriWorld);
+            shader.SetBuffer(k1, "_RWCellHead", _cellHead);
+            shader.SetBuffer(k1, "_RWHashNodes", _hashNodes);
+            shader.SetBuffer(k1, "_RWHashCounter", _hashCounter);
+            shader.Dispatch(k1, (totalBodyTris + 63) / 64, 1, 1);
+
+            int cellSizeBucket = Mathf.RoundToInt(cellSize * 1000f);
+            MaybeScheduleHashOverflowCheck(totalBodyTris, effectiveMaxHashNodes, cellSizeBucket, hashNodeCap);
+            return true;
+        }
+
         private Mesh DispatchComputePipeline(
             ComputeShader shader,
             Mesh sourceMesh,
@@ -643,126 +1073,48 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] clothPostSkins,
             Matrix4x4 clothFallbackPre,
             Matrix4x4 clothFallbackPost,
-            BodyClothSettings settings)
+            BodyClothSettings settings,
+            Mesh reusePreviewMesh = null)
         {
-            // Merge body inputs into flat GPU arrays.
-            int totalBodyVerts = 0;
-            int totalBodyTris = 0;
-            int totalBodyMats = 0;
-            for (int i = 0; i < bodyInputs.Count; i++)
+            int totalBodyTris;
+            int effectiveMaxHashNodes;
+            int hashNodeCap;
+            float cellSize;
+            float maxQueryDist;
+            float dCap;
+
+            if (_inFrameBatch && _batchGpuBodyReady)
             {
-                totalBodyVerts += bodyInputs[i].RestPos.Length;
-                totalBodyTris += bodyInputs[i].Indices.Length / 3;
-                totalBodyMats += bodyInputs[i].PostSkinMats.Length;
+                totalBodyTris = _batchTotalBodyTris;
+                effectiveMaxHashNodes = _batchEffectiveMaxHashNodes;
+                hashNodeCap = _batchHashNodeCap;
+                cellSize = _batchCellSize;
+                maxQueryDist = _batchMaxQueryDist;
+                dCap = _batchDCap;
             }
-            if (totalBodyVerts == 0 || totalBodyTris == 0)
-                return CreateSkeletonDeltaPreviewMeshInternal(sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost);
-
-            var bodyVerts4 = new Vector4[totalBodyVerts];
-            var bodyNorms4 = new Vector4[totalBodyVerts];
-            var bodyBi = new Vector4[totalBodyVerts];
-            var bodyBw = new Vector4[totalBodyVerts];
-            var bodyTris = new uint[totalBodyTris * 3];
-            var bodyPostMats = new Matrix4x4[Math.Max(1, totalBodyMats)];
-
-            Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-            Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-
-            int vOff = 0, tOff = 0, mOff = 0;
-            for (int i = 0; i < bodyInputs.Count; i++)
+            else if (!PrepareAndDispatchBodyHash(
+                shader,
+                bodyInputs,
+                settings,
+                out totalBodyTris,
+                out effectiveMaxHashNodes,
+                out hashNodeCap,
+                out cellSize,
+                out maxQueryDist,
+                out dCap))
             {
-                BodyRefMeshData b = bodyInputs[i];
-                int n = b.RestPos.Length;
-                for (int v = 0; v < n; v++)
-                {
-                    Vector3 p = b.RestPos[v];
-                    Vector3 nr = b.RestNormals[v];
-                    bodyVerts4[vOff + v] = new Vector4(p.x, p.y, p.z, 1f);
-                    bodyNorms4[vOff + v] = new Vector4(nr.x, nr.y, nr.z, 0f);
-                    Vector4 bi = b.BoneIndices[v];
-                    int maxB = b.PostSkinMats.Length - 1;
-                    bodyBi[vOff + v] = new Vector4(
-                        Mathf.Clamp((int)bi.x, 0, maxB) + mOff,
-                        Mathf.Clamp((int)bi.y, 0, maxB) + mOff,
-                        Mathf.Clamp((int)bi.z, 0, maxB) + mOff,
-                        Mathf.Clamp((int)bi.w, 0, maxB) + mOff);
-                    bodyBw[vOff + v] = b.BoneWeights[v];
-                }
-                for (int k = 0; k < b.Indices.Length; k++)
-                    bodyTris[tOff + k] = (uint)(vOff + b.Indices[k]);
-                Array.Copy(b.PostSkinMats, 0, bodyPostMats, mOff, b.PostSkinMats.Length);
-
-                // Quick bounds estimate using each sampled vertex's primary bone matrix
-                for (int v = 0; v < n; v += Math.Max(1, n / 128))
-                {
-                    int bIdx = Mathf.Clamp((int)b.BoneIndices[v].x, 0, b.PostSkinMats.Length - 1);
-                    Vector3 wp = b.PostSkinMats[bIdx].MultiplyPoint3x4(b.RestPos[v]);
-                    bMin = Vector3.Min(bMin, wp);
-                    bMax = Vector3.Max(bMax, wp);
-                }
-
-                vOff += n;
-                tOff += b.Indices.Length;
-                mOff += b.PostSkinMats.Length;
+                return CreateSkeletonDeltaPreviewMeshInternal(
+                    sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, reusePreviewMesh);
             }
-
-            float diag = Vector3.Distance(bMin, bMax);
-            float dCap = settings != null ? settings.dCap : 0.025f;
-            float cellSize = Mathf.Clamp(Mathf.Max(diag / 56f, dCap * 1.15f), 0.022f, 0.040f);
-            int maxHashNodes = ComputeMaxHashNodes(bodyInputs, totalBodyTris, cellSize, out int hashNodeCap);
-
-            EnsureBuffer(ref _bodyRestVerts, totalBodyVerts, 16);
-            EnsureBuffer(ref _bodyRestNormals, totalBodyVerts, 16);
-            EnsureBuffer(ref _bodyBoneIndices, totalBodyVerts, 16);
-            EnsureBuffer(ref _bodyBoneWeights, totalBodyVerts, 16);
-            EnsureBuffer(ref _bodyIndices, totalBodyTris * 3, 4);
-            EnsureBuffer(ref _bodyPostSkinMats, bodyPostMats.Length, 64);
-            EnsureBuffer(ref _bodyTriWorld, totalBodyTris, 112); // 7 * float4
-            EnsureBuffer(ref _cellHead, HashTableSize, 4);
-            EnsureBuffer(ref _hashNodes, maxHashNodes, HashNodeStride);
-            EnsureBuffer(ref _hashCounter, HashCounterLength, 4);
-            int effectiveMaxHashNodes = Math.Min(_hashNodes.count, hashNodeCap);
-
-            _bodyRestVerts.SetData(bodyVerts4);
-            _bodyRestNormals.SetData(bodyNorms4);
-            _bodyBoneIndices.SetData(bodyBi);
-            _bodyBoneWeights.SetData(bodyBw);
-            _bodyIndices.SetData(bodyTris);
-            _bodyPostSkinMats.SetData(bodyPostMats);
-            _cellHead.SetData(EmptyHashHeads);
-            _hashCounter.SetData(ZeroCounter);
 
             int clothVc = rest.ClothVertCount;
-            var clothVerts4 = new Vector4[clothVc];
-            var clothNorms4 = new Vector4[clothVc];
-            var clothRawVerts4 = new Vector4[clothVc];
-            var clothRawNorms4 = new Vector4[clothVc];
-            for (int i = 0; i < clothVc; i++)
-            {
-                Vector3 p = rest.RestPos[i];
-                Vector3 n = rest.RestNormals[i];
-                clothVerts4[i] = new Vector4(p.x, p.y, p.z, 1f);
-                clothNorms4[i] = new Vector4(n.x, n.y, n.z, 0f);
-
-                Vector3 rp = rest.RawRestPos[i];
-                Vector3 rn = rest.RawRestNormals[i];
-                clothRawVerts4[i] = new Vector4(rp.x, rp.y, rp.z, 1f);
-                clothRawNorms4[i] = new Vector4(rn.x, rn.y, rn.z, 0f);
-            }
-
             Matrix4x4[] cPre = clothPreSkins != null && clothPreSkins.Length > 0 ? clothPreSkins : new[] { clothFallbackPre };
             Matrix4x4[] cPost = clothPostSkins != null && clothPostSkins.Length > 0 ? clothPostSkins : new[] { clothFallbackPost };
             int maxClothMat = Math.Min(cPre.Length, cPost.Length) - 1;
-            var clothBi = new Vector4[clothVc];
-            for (int i = 0; i < clothVc; i++)
-            {
-                Vector4 bi = rest.BoneIndices[i];
-                clothBi[i] = new Vector4(
-                    Mathf.Clamp((int)bi.x, 0, maxClothMat),
-                    Mathf.Clamp((int)bi.y, 0, maxClothMat),
-                    Mathf.Clamp((int)bi.z, 0, maxClothMat),
-                    Mathf.Clamp((int)bi.w, 0, maxClothMat));
-            }
+
+            bool needClothStaticUpload = _uploadedClothStaticKey != rest.CacheKey
+                || _uploadedClothMaxMat != maxClothMat
+                || _clothRestVerts == null || _clothRestVerts.count < clothVc;
 
             EnsureBuffer(ref _clothRestVerts, clothVc, 16);
             EnsureBuffer(ref _clothRestNormals, clothVc, 16);
@@ -785,22 +1137,37 @@ namespace lilMCR.BodyStudio
             EnsureBuffer(ref _outVerts, clothVc, 16);
             EnsureBuffer(ref _outNormals, clothVc, 16);
 
-            _clothRestVerts.SetData(clothVerts4);
-            _clothRestNormals.SetData(clothNorms4);
-            _clothRawRestVerts.SetData(clothRawVerts4);
-            _clothRawRestNormals.SetData(clothRawNorms4);
-            _clothBoneIndices.SetData(clothBi);
-            _clothBoneWeights.SetData(rest.BoneWeights);
+            if (needClothStaticUpload)
+            {
+                var clothBi = new Vector4[clothVc];
+                for (int i = 0; i < clothVc; i++)
+                {
+                    Vector4 bi = rest.BoneIndices[i];
+                    clothBi[i] = new Vector4(
+                        Mathf.Clamp((int)bi.x, 0, maxClothMat),
+                        Mathf.Clamp((int)bi.y, 0, maxClothMat),
+                        Mathf.Clamp((int)bi.z, 0, maxClothMat),
+                        Mathf.Clamp((int)bi.w, 0, maxClothMat));
+                }
+                _clothRestVerts.SetData(rest.ClothVerts4);
+                _clothRestNormals.SetData(rest.ClothNorms4);
+                _clothRawRestVerts.SetData(rest.ClothRawVerts4);
+                _clothRawRestNormals.SetData(rest.ClothRawNorms4);
+                _clothBoneIndices.SetData(clothBi);
+                _clothBoneWeights.SetData(rest.BoneWeights);
+                _clothOrigClearance.SetData(rest.OrigClearance);
+                _clothAdjOffsets.SetData(rest.Graph.OrigAdjOffsets);
+                if (rest.Graph.OrigAdjNeighbors.Length > 0)
+                {
+                    _clothAdjNeighbors.SetData(rest.Graph.OrigAdjNeighbors);
+                    _clothAdjWeights.SetData(rest.Graph.OrigAdjSmoothWeights);
+                }
+                _clothVertStiff.SetData(rest.Graph.OrigVertStiffness);
+                _uploadedClothStaticKey = rest.CacheKey;
+                _uploadedClothMaxMat = maxClothMat;
+            }
             _clothPreSkinMats.SetData(cPre);
             _clothPostSkinMats.SetData(cPost);
-            _clothOrigClearance.SetData(rest.OrigClearance);
-            _clothAdjOffsets.SetData(rest.Graph.OrigAdjOffsets);
-            if (rest.Graph.OrigAdjNeighbors.Length > 0)
-            {
-                _clothAdjNeighbors.SetData(rest.Graph.OrigAdjNeighbors);
-                _clothAdjWeights.SetData(rest.Graph.OrigAdjSmoothWeights);
-            }
-            _clothVertStiff.SetData(rest.Graph.OrigVertStiffness);
 
             float epsMin = settings != null ? settings.epsilonMin : 0.0015f;
             float lap = settings != null ? settings.laplacianStiffness : 0.35f;
@@ -810,26 +1177,12 @@ namespace lilMCR.BodyStudio
             shader.SetInt("_HashMask", (int)HashMask);
             shader.SetInt("_MaxHashNodes", effectiveMaxHashNodes);
             shader.SetFloat("_CellSize", cellSize);
+            shader.SetFloat("_MaxQueryDist", maxQueryDist);
             shader.SetFloat("_EpsilonMin", epsMin);
             shader.SetFloat("_DCap", dCap);
             shader.SetFloat("_LaplacianStiffness", lap);
-            shader.SetMatrix("_BodyFallbackWorld", bodyInputs[0].FallbackPostWorld);
             shader.SetMatrix("_ClothFallbackPre", clothFallbackPre);
             shader.SetMatrix("_ClothFallbackPost", clothFallbackPost);
-
-            // K1_SkinAndHash (4 UAVs)
-            int k1 = shader.FindKernel("K1_SkinAndHash");
-            shader.SetBuffer(k1, "_BodyRestVerts", _bodyRestVerts);
-            shader.SetBuffer(k1, "_BodyRestNormals", _bodyRestNormals);
-            shader.SetBuffer(k1, "_BodyBoneIndices", _bodyBoneIndices);
-            shader.SetBuffer(k1, "_BodyBoneWeights", _bodyBoneWeights);
-            shader.SetBuffer(k1, "_BodyIndices", _bodyIndices);
-            shader.SetBuffer(k1, "_BodyPostSkinMats", _bodyPostSkinMats);
-            shader.SetBuffer(k1, "_RWBodyTriWorld", _bodyTriWorld);
-            shader.SetBuffer(k1, "_RWCellHead", _cellHead);
-            shader.SetBuffer(k1, "_RWHashNodes", _hashNodes);
-            shader.SetBuffer(k1, "_RWHashCounter", _hashCounter);
-            shader.Dispatch(k1, (totalBodyTris + 63) / 64, 1, 1);
 
             // K2_QueryClearance (4 UAVs)
             int k2 = shader.FindKernel("K2_QueryClearance");
@@ -888,11 +1241,6 @@ namespace lilMCR.BodyStudio
             _outVerts.GetData(_readVertsScratch, 0, 0, clothVc);
             _outNormals.GetData(_readNormalsScratch, 0, 0, clothVc);
 
-            // Check K1 hash pool usage asynchronously (or once per config change without async readback)
-            // so drag frames never pay an extra GPU sync stall.
-            int cellSizeBucket = Mathf.RoundToInt(cellSize * 1000f);
-            MaybeScheduleHashOverflowCheck(totalBodyTris, effectiveMaxHashNodes, cellSizeBucket, hashNodeCap);
-
             var outPos = new Vector3[clothVc];
             var outNrm = new Vector3[clothVc];
             for (int i = 0; i < clothVc; i++)
@@ -905,12 +1253,22 @@ namespace lilMCR.BodyStudio
                 outNrm[i] = IsFiniteVector(n) ? n : rest.RawRestNormals[i];
             }
 
+            if (BodyStudioPreviewState.IsInteractiveDrag && reusePreviewMesh != null && reusePreviewMesh.vertexCount == clothVc)
+            {
+                reusePreviewMesh.vertices = outPos;
+                reusePreviewMesh.normals = outNrm;
+                reusePreviewMesh.RecalculateBounds();
+                return reusePreviewMesh;
+            }
+
             Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
             previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
             previewMesh.vertices = outPos;
             previewMesh.normals = outNrm;
-            if (sourceMesh.blendShapeCount > 0 && HasAnyBoneLinearDelta(cPre, cPost, in clothFallbackPre, in clothFallbackPost))
+            if (sourceMesh.blendShapeCount > 0
+                && !BodyStudioPreviewState.IsInteractiveDrag
+                && HasAnyBoneLinearDelta(cPre, cPost, in clothFallbackPre, in clothFallbackPost))
             {
                 var preMats = new Matrix4x4[clothVc];
                 var postMats = new Matrix4x4[clothVc];
@@ -931,7 +1289,8 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] preSkins,
             Matrix4x4[] postSkins,
             Matrix4x4 fbPre,
-            Matrix4x4 fbPost)
+            Matrix4x4 fbPost,
+            Mesh reusePreviewMesh = null)
         {
             int vc = rest.ClothVertCount;
             var outPos = new Vector3[vc];
@@ -974,6 +1333,14 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            if (BodyStudioPreviewState.IsInteractiveDrag && reusePreviewMesh != null && reusePreviewMesh.vertexCount == vc)
+            {
+                reusePreviewMesh.vertices = outPos;
+                reusePreviewMesh.normals = outNrm;
+                reusePreviewMesh.RecalculateBounds();
+                return reusePreviewMesh;
+            }
+
             Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
             previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
@@ -995,7 +1362,8 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] clothPostSkins,
             Matrix4x4 clothFallbackPre,
             Matrix4x4 clothFallbackPost,
-            BodyClothSettings settings)
+            BodyClothSettings settings,
+            Mesh reusePreviewMesh = null)
         {
             var bodySurfaces = new List<(Vector3[] verts, int[] tris)>(bodyInputs.Count);
             for (int i = 0; i < bodyInputs.Count; i++)
@@ -1098,12 +1466,22 @@ namespace lilMCR.BodyStudio
                 outNrm[i] = TransformNormalByTranspose(in preMats[i], nFinal);
             }
 
+            if (BodyStudioPreviewState.IsInteractiveDrag && reusePreviewMesh != null && reusePreviewMesh.vertexCount == vc)
+            {
+                reusePreviewMesh.vertices = outPos;
+                reusePreviewMesh.normals = outNrm;
+                reusePreviewMesh.RecalculateBounds();
+                return reusePreviewMesh;
+            }
+
             Mesh previewMesh = UnityEngine.Object.Instantiate(sourceMesh);
             previewMesh.name = sourceMesh.name + "_MCR_BodyStudioPreview";
             previewMesh.hideFlags = HideFlags.HideAndDontSave;
             previewMesh.vertices = outPos;
             previewMesh.normals = outNrm;
-            if (sourceMesh.blendShapeCount > 0 && HasAnyBoneLinearDelta(clothPreSkins, clothPostSkins, in clothFallbackPre, in clothFallbackPost))
+            if (sourceMesh.blendShapeCount > 0
+                && !BodyStudioPreviewState.IsInteractiveDrag
+                && HasAnyBoneLinearDelta(clothPreSkins, clothPostSkins, in clothFallbackPre, in clothFallbackPost))
             {
                 ApplyDeformedBlendShapes(sourceMesh, previewMesh, rest.RawRestNormals, preMats, postMats, in clothFallbackPre, in clothFallbackPost);
             }

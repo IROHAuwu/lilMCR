@@ -124,6 +124,7 @@ namespace lilMCR.BodyStudio
                 {
                     BodyTogglePresetEntry preset = studio.toggle.presets[p];
                     if (preset == null) continue;
+                    if (preset.main.IsDefault() && preset.fine.IsDefault()) continue;
 
                     BodyStudioBoneResolver.ComputePrePostBoneMatrices(
                         ctx.AvatarRootObject,
@@ -134,7 +135,8 @@ namespace lilMCR.BodyStudio
                         out Dictionary<Transform, Matrix4x4> presetPre,
                         out Dictionary<Transform, Matrix4x4> presetPost);
 
-                    BodyStudioBonePass.PropagateCustomIsolatedScalesToScaleProxies(ctx.AvatarRootTransform, presetPost);
+                    BodyStudioBonePass.PropagateCustomIsolatedScalesToScaleProxies(
+                        ctx.AvatarRootTransform, presetPost, presetPre, boneResult.MergedTargetByDup);
 
                     string shapeName = MacaronBodyStudio.FitBlendShapePrefix + p;
                     SolvePoseAndApply(
@@ -164,6 +166,7 @@ namespace lilMCR.BodyStudio
             public Vector3[] RestPos;
             public Vector3[] RestNormals;
             public int[] AllTris;
+            public int[] NonCollapsedTris;
             public float[] OrigClearance;
             public float MeanPositiveClearance;
             public BodyClothGraph Graph;
@@ -202,8 +205,8 @@ namespace lilMCR.BodyStudio
                     target.Renderer, srcMesh, respectShapes,
                     out Vector3[] restPos, out Vector3[] restNrm);
 
-                Vector3[] restWorldPos = BodyStudioMeshEval.EvaluateRestWorldPositions(
-                    target.Renderer, srcMesh, respectShapes, preWorld, out _);
+                Vector3[] restWorldPos = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(
+                    target.Renderer, srcMesh, restPos, restNrm, preWorld, out _);
 
                 int vc = restPos.Length;
                 var origClearance = new float[vc];
@@ -242,6 +245,7 @@ namespace lilMCR.BodyStudio
                     RestPos = restPos,
                     RestNormals = restNrm,
                     AllTris = BodyStudioMeshEval.CollectAllTriangles(srcMesh),
+                    NonCollapsedTris = BodySurfaceBvh.FilterNonCollapsedTriangles(target.Renderer, srcMesh, restPos, respectShapes),
                     OrigClearance = origClearance,
                     MeanPositiveClearance = meanPos,
                     Graph = graph,
@@ -271,9 +275,11 @@ namespace lilMCR.BodyStudio
                 Renderer br = bodyRenderers[i];
                 Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
                 if (br == null || bm == null || bm.vertexCount == 0) continue;
-                Vector3[] bWorld = BodyStudioMeshEval.EvaluateRestWorldPositions(br, bm, respectShapes, postWorld, out _);
-                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(
-                    bWorld, BodySurfaceBvh.CollectActiveNonCollapsedTriangles(br, bm, respectShapes));
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out Vector3[] bRestNrm);
+                int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
+                if (bActiveTris.Length < 3) continue;
+                Vector3[] bWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, bRestNrm, postWorld, out _);
+                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, bActiveTris);
                 if (bvh.TriangleCount > 0) collisionBvhs.Add(bvh);
             }
             if (collisionBvhs.Count == 0) return;
@@ -348,7 +354,7 @@ namespace lilMCR.BodyStudio
 
                     if (hasOverlappingOuter)
                     {
-                        BodySurfaceBvh layerBvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.AllTris);
+                        BodySurfaceBvh layerBvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.NonCollapsedTris);
                         if (layerBvh.TriangleCount > 0) collisionBvhs.Add(layerBvh);
                     }
                 }
@@ -1316,6 +1322,7 @@ namespace lilMCR.BodyStudio
                 targetMesh = Object.Instantiate(sourceMesh);
                 targetMesh.name = sourceMesh.name + "_MCR_BodyStudioFit";
                 ctx.AssetSaver.SaveAsset(targetMesh);
+                MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, sourceMesh, targetMesh);
                 BodyStudioClothingDetector.SetSharedMesh(renderer, targetMesh);
                 if (clonedMeshCache != null) clonedMeshCache[renderer] = targetMesh;
             }

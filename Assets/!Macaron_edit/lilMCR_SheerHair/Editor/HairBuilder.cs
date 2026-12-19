@@ -542,9 +542,12 @@ namespace Macaron.Hair
                 IsTemporaryBuildAsset,
                 obj => { if (obj != null) result.created.Add(obj); });
 
-            foreach (AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(avatarRoot.gameObject))
+            var processedClips = new HashSet<(AnimationClip, Transform)>();
+            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot.gameObject))
             {
-                if (rawClip == null) continue;
+                AnimationClip rawClip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot != null ? scoped.PathRoot : avatarRoot;
+                if (rawClip == null || !processedClips.Add((rawClip, pathRoot))) continue;
                 AnimationClip writableClip = null;
                 foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
                 {
@@ -552,7 +555,7 @@ namespace Macaron.Hair
                     if (!MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out int slotIndex)) continue;
                     if (!byOrigSub.TryGetValue(slotIndex, out var split)) continue;
 
-                    Transform t = string.IsNullOrEmpty(binding.path) ? avatarRoot : avatarRoot.Find(binding.path);
+                    Transform t = string.IsNullOrEmpty(binding.path) ? pathRoot : pathRoot.Find(binding.path);
                     Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
                     if (r != s.face) continue;
 
@@ -621,32 +624,80 @@ namespace Macaron.Hair
             return m;
         }
 
-        // A clone keeps _MCR_INDENT_ON as its source had it: the NDMF build turns it on for a _MCR_IndentEnable that is
-        // 0 at rest but animated on, and a plain sync would turn it (and the Skin Press mask's _MCR_MASKS_ON) back off.
-        static void SyncKeywordsKeepIndent(Material m)
+        // A clone keeps animated keywords (depth / dynamic occ / indent / skin) that build-time keyword sync preserved on src.
+        static void SyncKeywordsFromSource(Material m, Material src, bool allowDepthAndOcc)
         {
-            MacaronCore.SyncShaderKeywordsForBuild(m, false, m.IsKeywordEnabled(MacaronCore.KeywordIndent));
+            bool allowIndent = src != null ? src.IsKeywordEnabled(MacaronCore.KeywordIndent) : m.IsKeywordEnabled(MacaronCore.KeywordIndent);
+            bool allowSkin = src != null ? src.IsKeywordEnabled(MacaronCore.KeywordSkin) : m.IsKeywordEnabled(MacaronCore.KeywordSkin);
+            bool allowDepth = false;
+            bool allowDynamicOcc = false;
+            if (allowDepthAndOcc && src != null)
+            {
+                allowDepth = !src.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx) && !MacaronCore.UsesDepthFeatures(src);
+                allowDynamicOcc = !src.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx)
+                    && !src.IsKeywordEnabled(MacaronCore.KeywordOccSSAO)
+                    && !src.IsKeywordEnabled(MacaronCore.KeywordOccRay)
+                    && !src.IsKeywordEnabled(MacaronCore.KeywordOccGTAO)
+                    && !src.IsKeywordEnabled(MacaronCore.KeywordOccSoft);
+            }
+            MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent, allowDynamicOcc, allowSkin);
+        }
+
+        static readonly string[] IndentAuxFloatProps =
+        {
+            "_MCR_Active", "_MCR_AdjActive", "_MCR_LocalOnly", "_MCR_AdjLocalOnly", "_MCR_UzuIsLocal",
+            "_MCR_IndentEnable", "_MCR_IndentAdjActive", "_MCR_IndentAmount", "_MCR_IndentMaxDepth",
+            "_MCR_IndentSoftness", "_MCR_IndentSharpness", "_MCR_IndentBulge", "_MCR_IndentSideSquish",
+            "_MCR_IndentNormalStrength", "_MCR_IndentBackFade", "_MCR_IndentRadiusScale", "_MCR_IndentPalmScale",
+            "_MCR_IndentCustomRadius", "_MCR_IndentCustomHeight", "_MCR_IndentExcludeOwnHands",
+            "_MCR_IndentShadowSoftness", "_MCR_IndentMaskAmount", "_MCR_IndentMaskSource", "_MCR_IndentUV6Ready",
+        };
+
+        static void CopyIndentToAux(Material hair, Material target)
+        {
+            if (hair == null || target == null) return;
+            bool hasIndent = hair.IsKeywordEnabled(MacaronCore.KeywordIndent)
+                || (hair.HasProperty("_MCR_IndentEnable") && hair.GetFloat("_MCR_IndentEnable") > 0.5f);
+            if (!hasIndent) return;
+            foreach (string p in IndentAuxFloatProps)
+                if (hair.HasProperty(p) && target.HasProperty(p)) target.SetFloat(p, hair.GetFloat(p));
+            if (hair.HasProperty("_MCR_GlobalMask") && target.HasProperty("_MCR_GlobalMask"))
+            {
+                target.SetTexture("_MCR_GlobalMask", hair.GetTexture("_MCR_GlobalMask"));
+                target.SetTextureScale("_MCR_GlobalMask", hair.GetTextureScale("_MCR_GlobalMask"));
+                target.SetTextureOffset("_MCR_GlobalMask", hair.GetTextureOffset("_MCR_GlobalMask"));
+            }
+            if (hair.HasProperty("_MCR_IndentMask") && target.HasProperty("_MCR_IndentMask"))
+                target.SetTexture("_MCR_IndentMask", hair.GetTexture("_MCR_IndentMask"));
+            target.EnableKeyword(MacaronCore.KeywordIndent);
         }
 
         static void DisableDepthFxAndSync(Material m, bool clearMasks = false)
         {
-            if (m.HasProperty("_MCR_Active")) m.SetFloat("_MCR_Active", 0f);
+            bool keepIndent = m.IsKeywordEnabled(MacaronCore.KeywordIndent)
+                || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
+            if (!keepIndent && m.HasProperty("_MCR_Active")) m.SetFloat("_MCR_Active", 0f);
             if (m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
             if (m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
             if (m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
+            if (m.HasProperty("_MCR_UzuEnable")) m.SetFloat("_MCR_UzuEnable", 0f);
             if (clearMasks)
             {
-                // _MCR_Active == 0 disables occlusion, contact shadow, depth rim, and uzumore:
-                // clear unused general mask refs so SyncShaderKeywords disables _MCR_MASKS_ON (64-texture budget).
+                // Disable occlusion, contact shadow, depth rim, and uzumore masks, while preserving Skin Press masks if active.
+                bool keepGlobalForIndent = keepIndent && m.HasProperty("_MCR_IndentMaskSource") && m.GetFloat("_MCR_IndentMaskSource") > 0.5f;
                 foreach (var prop in MacaronCore.MaskTextureProps)
+                {
+                    if (keepIndent && prop == "_MCR_IndentMask") continue;
+                    if (keepGlobalForIndent && prop == "_MCR_GlobalMask") continue;
                     if (m.HasProperty(prop)) m.SetTexture(prop, null);
+                }
             }
             if (MacaronCore.IsMacaronMaterial(m))
-                SyncKeywordsKeepIndent(m);
+                SyncKeywordsFromSource(m, m, false);
             else if (m.HasProperty("_MCR_Active"))
             {
                 m.EnableKeyword("_MCR_NO_DEPTH_FX");
-                if (clearMasks) m.DisableKeyword("_MCR_MASKS_ON");
+                if (clearMasks && !keepIndent) m.DisableKeyword("_MCR_MASKS_ON");
             }
         }
 
@@ -786,7 +837,7 @@ namespace Macaron.Hair
             SetStencil(m, "_Stencil", BitMarker | BitFace | ws, 255, BitMarker | BitFace | BitSee | BitShaded | LevelMask | ws, CompareFunction.Always, StencilOp.Replace);
             if (MacaronCore.IsMacaronMaterial(m))
             {
-                SyncKeywordsKeepIndent(m);
+                SyncKeywordsFromSource(m, src, true);
                 MacaronCore.SyncCapturePass(m);
             }
             return m;
@@ -938,6 +989,7 @@ namespace Macaron.Hair
             m.SetInt("_MHRef", BitMarker | BitFace);
             m.SetInt("_MHRead", BitMarker | BitFace | BitShaded);
             m.SetInt("_MHWrite", BitShaded);
+            CopyIndentToAux(hair, m);
             return m;
         }
 
@@ -961,6 +1013,7 @@ namespace Macaron.Hair
             m.SetInt("_MHCull", hair.HasProperty("_Cull") ? hair.GetInt("_Cull") : (int)CullMode.Back);
             m.SetInt("_MHRef", BitMarker | BitSee);
             m.SetInt("_MHRead", BitMarker | BitSee);
+            CopyIndentToAux(hair, m);
             return m;
         }
 
@@ -1000,7 +1053,7 @@ namespace Macaron.Hair
             if (m.HasProperty("_MCR_WorldCapture")) m.SetVector("_MCR_WorldCapture", Vector4.zero);
             if (MacaronCore.IsMacaronMaterial(m))
             {
-                SyncKeywordsKeepIndent(m);
+                SyncKeywordsFromSource(m, src, !occlusionOff);
                 MacaronCore.SyncCapturePass(m);
             }
             m.SetShaderPassEnabled("MCR_WORLD_CAPTURE", false);

@@ -589,6 +589,9 @@ namespace liltoon_MCR
                 case ShaderPropertyType.Range:
                     m.SetFloat(name, shader.GetPropertyDefaultFloatValue(i));
                     break;
+                case ShaderPropertyType.Int:
+                    m.SetInteger(name, shader.GetPropertyDefaultIntValue(i));
+                    break;
                 case ShaderPropertyType.Color:
                     m.SetColor(name, shader.GetPropertyDefaultVectorValue(i));
                     break;
@@ -616,6 +619,9 @@ namespace liltoon_MCR
                 case ShaderPropertyType.Float:
                 case ShaderPropertyType.Range:
                     dst.SetFloat(name, src.GetFloat(name));
+                    break;
+                case ShaderPropertyType.Int:
+                    dst.SetInteger(name, src.GetInteger(name));
                     break;
                 case ShaderPropertyType.Color:
                     dst.SetColor(name, src.GetColor(name));

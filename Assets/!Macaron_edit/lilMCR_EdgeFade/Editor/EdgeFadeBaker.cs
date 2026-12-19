@@ -164,8 +164,8 @@ namespace lilMCR.EdgeFade
             }
             Dilate(mask, covered, R, 6);
 
-            // Output material.
-            var copy = new Material(mat) { name = mat.name + "_EdgeFade" };
+            // Output material (preview-only until EdgeFadeApply writes clean assets to disk).
+            var copy = new Material(mat) { name = mat.name + "_EdgeFade", hideFlags = HideFlags.HideAndDontSave };
             r.created.Add(copy);
             var view = MaskTexture(mask, R, mat.name + "_EdgeFadeMask");
             r.created.Add(view);
@@ -710,7 +710,7 @@ namespace lilMCR.EdgeFade
 
         static Texture2D MaskTexture(float[] mask, int R, string name)
         {
-            var tex = new Texture2D(R, R, TextureFormat.R8, true, true) { name = name, wrapMode = TextureWrapMode.Clamp };
+            var tex = new Texture2D(R, R, TextureFormat.R8, true, true) { name = name, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             var bytes = new byte[R * R];
             for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(mask[i] * 255f), 0, 255);
             tex.SetPixelData(bytes, 0);
@@ -721,7 +721,7 @@ namespace lilMCR.EdgeFade
         static Texture2D ColorTexture(Color32[] px, int w, int h, Texture like, string name)
         {
             bool linear = like is Texture2D t2 && !GraphicsFormatUtility.IsSRGBFormat(t2.graphicsFormat);
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true, linear) { name = name, wrapMode = like.wrapMode, filterMode = like.filterMode, anisoLevel = like.anisoLevel };
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true, linear) { name = name, wrapMode = like.wrapMode, filterMode = like.filterMode, anisoLevel = like.anisoLevel, hideFlags = HideFlags.HideAndDontSave };
             tex.SetPixels32(px);
             tex.Apply(true, false);
             return tex;

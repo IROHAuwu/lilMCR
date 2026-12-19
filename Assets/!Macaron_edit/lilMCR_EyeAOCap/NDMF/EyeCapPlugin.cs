@@ -96,10 +96,12 @@ namespace lilMCR.EyeAOCap
 
             if (!separate)
             {
-                var combined = EyeCapBuilder.CombineWithFace(face.sharedMesh, result.cap);
+                var origFaceMesh = face.sharedMesh;
+                var combined = EyeCapBuilder.CombineWithFace(origFaceMesh, result.cap);
                 ctx.AssetSaver.SaveAsset(combined);
+                MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, origFaceMesh, combined);
                 var mats = face.sharedMaterials.ToList();
-                while (mats.Count < face.sharedMesh.subMeshCount) mats.Add(mats.Count > 0 ? mats[mats.Count - 1] : null);
+                while (mats.Count < origFaceMesh.subMeshCount) mats.Add(mats.Count > 0 ? mats[mats.Count - 1] : null);
                 mats.Add(mat);
                 face.sharedMesh = combined;
                 face.sharedMaterials = mats.ToArray();

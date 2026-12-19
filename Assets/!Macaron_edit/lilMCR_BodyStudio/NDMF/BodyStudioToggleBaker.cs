@@ -287,9 +287,27 @@ namespace lilMCR.BodyStudio
             AnimatorControllerLayer[] layers = controller.layers;
             layers[0].defaultWeight = 1f;
             AnimatorStateMachine sm = layers[0].stateMachine;
+            if (sm != null) ctx.AssetSaver.SaveAsset(sm);
 
             Transform avatarTf = avatarRoot.transform;
             var states = new AnimatorState[specs.Count];
+
+            Animator toggleAnim = map?.Animator ?? avatarRoot.GetComponent<Animator>();
+            bool hasTranslationDoF = toggleAnim != null && toggleAnim.isHuman && toggleAnim.avatar != null
+                && toggleAnim.avatar.humanDescription.hasTranslationDoF;
+            HashSet<Transform> humanoidNonHips = null;
+            if (toggleAnim != null && toggleAnim.isHuman && !hasTranslationDoF && animatedPosition.Count > 0)
+            {
+                humanoidNonHips = new HashSet<Transform>();
+                for (int h = 0; h < (int)HumanBodyBones.LastBone; h++)
+                {
+                    var hb = (HumanBodyBones)h;
+                    if (hb == HumanBodyBones.Hips) continue;
+                    Transform ht = toggleAnim.GetBoneTransform(hb);
+                    if (ht != null) humanoidNonHips.Add(ht);
+                }
+            }
+            bool hasNonHipsHumanoidPosCurve = false;
 
             for (int s = 0; s < specs.Count; s++)
             {
@@ -314,21 +332,6 @@ namespace lilMCR.BodyStudio
                     SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalScale", finalS);
                 }
 
-                bool hasNonHipsHumanoidPosCurve = false;
-                Animator toggleAnim = map?.Animator ?? avatarRoot.GetComponent<Animator>();
-                bool hasTranslationDoF = toggleAnim != null && toggleAnim.isHuman && toggleAnim.avatar != null
-                    && toggleAnim.avatar.humanDescription.hasTranslationDoF;
-                var humanoidNonHips = new HashSet<Transform>();
-                if (toggleAnim != null && toggleAnim.isHuman && !hasTranslationDoF)
-                {
-                    foreach (HumanBodyBones hb in Enum.GetValues(typeof(HumanBodyBones)))
-                    {
-                        if (hb == HumanBodyBones.Hips || hb == HumanBodyBones.LastBone) continue;
-                        Transform ht = toggleAnim.GetBoneTransform(hb);
-                        if (ht != null) humanoidNonHips.Add(ht);
-                    }
-                }
-
                 foreach (Transform b in animatedPosition)
                 {
                     Vector3 baseP = baseLocalPos[b];
@@ -336,13 +339,8 @@ namespace lilMCR.BodyStudio
                     Vector3 finalP = baseP + deltaP;
                     string path = AnimationUtility.CalculateTransformPath(b, avatarTf);
                     SetVector3ConstantCurves(clip, path, typeof(Transform), "m_LocalPosition", finalP);
-                    if (s == 0 && !hasTranslationDoF && humanoidNonHips.Contains(b))
+                    if (s == 0 && humanoidNonHips != null && humanoidNonHips.Contains(b))
                         hasNonHipsHumanoidPosCurve = true;
-                }
-
-                if (hasNonHipsHumanoidPosCurve)
-                {
-                    Debug.LogWarning("[lilMCR Body Studio] Toggle mode animates m_LocalPosition on non-Hips Humanoid bone(s) without hasTranslationDoF. VRChat Humanoid IK/retargeting may override leg/arm bone lengths when toggling at runtime; static (non-toggle) mode rebuilds the Humanoid Avatar skeleton cleanly.", studio);
                 }
 
                 ctx.AssetSaver.SaveAsset(clip);
@@ -352,6 +350,11 @@ namespace lilMCR.BodyStudio
                 st.motion = clip;
                 st.writeDefaultValues = false;
                 states[s] = st;
+            }
+
+            if (hasNonHipsHumanoidPosCurve)
+            {
+                Debug.LogWarning("[lilMCR Body Studio] Toggle mode animates m_LocalPosition on non-Hips Humanoid bone(s) without hasTranslationDoF. VRChat Humanoid IK/retargeting may override leg/arm bone lengths when toggling at runtime; static (non-toggle) mode rebuilds the Humanoid Avatar skeleton cleanly.", studio);
             }
 
             if (isBinary)

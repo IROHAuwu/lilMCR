@@ -203,7 +203,7 @@ namespace liltoon_MCR.NeckSeam
 
         internal static Texture2D Make(Color32[] pixels, int width, int height, bool linear, string name)
         {
-            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false, linear) { name = name };
+            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false, linear) { name = name, hideFlags = HideFlags.HideAndDontSave };
             try
             {
                 tex.SetPixels32(pixels);

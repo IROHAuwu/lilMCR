@@ -971,7 +971,7 @@ namespace liltoon_MCR.ColorChanger
         void DrawTabs()
         {
             string dotO = working.outfit.enabled ? " ●" : "";
-            string dotH = working.hair.enabled || working.eyes.recolor || working.eyes.lashMode != 0 || working.eyes.browMode != 0 ? " ●" : "";
+            string dotH = working.hair.enabled || working.eyes.recolor ? " ●" : "";
             string dotM = working.partGroups != null && working.partGroups.Any(g => g != null && !g.hair && g.enabled && g.parts.Count > 0) ? " ●" : "";
             int nt = CCUI.Segmented(tab, new[] { T("衣裝") + dotO, T("髮・瞳") + dotH, T("部分換色") + dotM }, 28f);
             if(nt != tab) { StopPartPicking(); StopFlash(); }
@@ -1439,7 +1439,7 @@ namespace liltoon_MCR.ColorChanger
         {
             CCHairSettings h = working.hair;
             CCEyeSettings e = working.eyes;
-            if(!session.FoundHair && !session.HasEyes && !session.HasLash && !session.HasBrow)
+            if(!session.FoundHair && !session.HasEyes)
             {
                 EditorGUILayout.HelpBox(T("找不到頭髮或眼睛的材質。按下面的按鈕再點場景裡的頭髮，或在下方「材質分類」指定。"), MessageType.Info);
                 using(new EditorGUILayout.HorizontalScope()) { QuickPickButton(CCCategory.Hair); GUILayout.FlexibleSpace(); }

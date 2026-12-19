@@ -424,7 +424,7 @@ namespace liltoon_MCR
                     if(anim == null || anim.runtimeAnimatorController == null) continue;
                     string p = AssetDatabase.GetAssetPath(anim.runtimeAnimatorController);
                     if(!string.IsNullOrEmpty(p)) paths.Add(p);
-                    foreach(AnimationClip c in anim.runtimeAnimatorController.animationClips)
+                    foreach(AnimationClip c in MacaronCore.CollectControllerClips(anim.runtimeAnimatorController))
                     {
                         string cp = c != null ? AssetDatabase.GetAssetPath(c) : null;
                         if(!string.IsNullOrEmpty(cp)) paths.Add(cp);

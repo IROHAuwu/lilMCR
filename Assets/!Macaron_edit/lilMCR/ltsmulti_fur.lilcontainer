@@ -8,6 +8,7 @@ Shader "Hidden/*LIL_SHADER_NAME*/MultiFur"
     }
 
     HLSLINCLUDE
+        #define MCR_FUR_CONTAINER
         #include "custom.hlsl"
     ENDHLSL
 

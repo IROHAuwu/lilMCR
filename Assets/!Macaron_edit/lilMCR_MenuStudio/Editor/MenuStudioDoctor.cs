@@ -31,7 +31,26 @@ namespace lilMCR.MenuStudio
             if (avatar == null) return d;
             d.CountBits(avatar);
             if (d.bitsUsed > BitBudget)
-                d.issues.Insert(0, new MSIssue { error = true, message = MSText.F("同步參數 {0} / {1} bits，超過上限，上傳會失敗。", d.bitsUsed, BitBudget), context = avatar });
+            {
+                bool hasCompressor = false;
+                foreach (var comp in avatar.GetComponentsInChildren<Component>(true))
+                {
+                    if (comp != null && comp.GetType().Name == "MacaronParamCompressor"
+                        && comp.gameObject.activeInHierarchy && (!(comp is Behaviour b) || b.enabled))
+                    {
+                        hasCompressor = true;
+                        break;
+                    }
+                }
+                d.issues.Insert(0, new MSIssue
+                {
+                    error = !hasCompressor,
+                    message = hasCompressor
+                        ? MSText.F("同步參數 {0} / {1} bits（已掛載 lilMCR Param Compressor，建置時將自動壓縮）。", d.bitsUsed, BitBudget)
+                        : MSText.F("同步參數 {0} / {1} bits，超過上限，上傳會失敗。", d.bitsUsed, BitBudget),
+                    context = avatar
+                });
+            }
             if (fullCheck) d.CheckItems(avatar, model);
             else if (model != null)
             {
@@ -59,6 +78,21 @@ namespace lilMCR.MenuStudio
         void CountBits(VRCAvatarDescriptor avatar)
         {
             var seen = new Dictionary<string, int>();
+            var localOnlyPress = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var cy in avatar.GetComponentsInChildren<MacaronMenuCycle>(true))
+            {
+                if (cy != null && cy.enabled && cy.gameObject.activeInHierarchy && !string.IsNullOrEmpty(cy.parameter))
+                {
+                    localOnlyPress.Add(cy.PressParameter);
+                    if (cy.stateNames != null && cy.stateNames.Count >= 2 && !seen.ContainsKey(cy.parameter))
+                        seen[cy.parameter] = 8;
+                }
+            }
+            foreach (var sn in avatar.GetComponentsInChildren<MacaronMenuSnapshot>(true))
+            {
+                if (sn != null && sn.enabled && sn.gameObject.activeInHierarchy && !string.IsNullOrEmpty(sn.pressParameter))
+                    localOnlyPress.Add(sn.pressParameter);
+            }
             try
             {
                 // NDMF's parameter view: everything MA (and other NDMF tools) will declare at build.
@@ -67,10 +101,14 @@ namespace lilMCR.MenuStudio
                 {
                     foreach (var p in list)
                     {
-                        if (p == null || !p.WantSynced || p.IsAnimatorOnly || p.ParameterType == null) continue;
+                        if (p == null || p.Namespace != ParameterNamespace.Animator) continue;
+                        if (!p.WantSynced || p.IsAnimatorOnly || p.ParameterType == null) continue;
                         string name = p.EffectiveName;
-                        if (string.IsNullOrEmpty(name) || seen.ContainsKey(name)) continue;
-                        seen[name] = p.ParameterType == AnimatorControllerParameterType.Bool ? 1 : 8;
+                        if (string.IsNullOrEmpty(name) || localOnlyPress.Contains(name) || seen.ContainsKey(name)) continue;
+                        int bits = p.ParameterType == AnimatorControllerParameterType.Bool ? 1 : 8;
+                        if (p.ParameterType != AnimatorControllerParameterType.Bool && p.NumericBitWidth.HasValue && p.NumericBitWidth.Value > 0)
+                            bits = Mathf.Clamp(p.NumericBitWidth.Value, 1, 8);
+                        seen[name] = bits;
                     }
                 }
             }
@@ -84,7 +122,7 @@ namespace lilMCR.MenuStudio
             {
                 foreach (var p in asset.parameters)
                 {
-                    if (p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced || seen.ContainsKey(p.name)) continue;
+                    if (p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced || localOnlyPress.Contains(p.name) || seen.ContainsKey(p.name)) continue;
                     seen[p.name] = p.valueType == VRCExpressionParameters.ValueType.Bool ? 1 : 8;
                 }
             }

@@ -103,6 +103,8 @@ namespace Macaron.Hair
             return parents;
         }
 
+        readonly List<Vector3> bakedVertsScratch = new List<Vector3>();
+
         void ResolveTarget(Renderer r, out Renderer target, out Mesh targetMesh)
         {
             if (islands == null)
@@ -210,19 +212,23 @@ namespace Macaron.Hair
 
                 if (baked == null) baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
                 smr.BakeMesh(baked, false);
-                var v = baked.vertices;
+                bakedVertsScratch.Clear();
+                baked.GetVertices(bakedVertsScratch);
+                int vCount = bakedVertsScratch.Count;
                 var m = Matrix4x4.TRS(target.transform.position, target.transform.rotation, Vector3.one);
-                world = new Vector3[v.Length];
-                for (int i = 0; i < v.Length; i++) world[i] = m.MultiplyPoint3x4(v[i]);
+                if (world == null || world.Length != vCount) world = new Vector3[vCount];
+                for (int i = 0; i < vCount; i++) world[i] = m.MultiplyPoint3x4(bakedVertsScratch[i]);
             }
             else
             {
                 lastBones = null;
                 lastBlends = null;
-                var v = targetMesh.vertices;
+                bakedVertsScratch.Clear();
+                targetMesh.GetVertices(bakedVertsScratch);
+                int vCount = bakedVertsScratch.Count;
                 var m = target.transform.localToWorldMatrix;
-                world = new Vector3[v.Length];
-                for (int i = 0; i < v.Length; i++) world[i] = m.MultiplyPoint3x4(v[i]);
+                if (world == null || world.Length != vCount) world = new Vector3[vCount];
+                for (int i = 0; i < vCount; i++) world[i] = m.MultiplyPoint3x4(bakedVertsScratch[i]);
             }
 
             hasBounds = world != null && world.Length > 0;

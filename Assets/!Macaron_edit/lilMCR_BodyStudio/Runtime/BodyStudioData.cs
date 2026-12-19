@@ -218,10 +218,10 @@ namespace lilMCR.BodyStudio
             neckWidth = SanitizeScale(neckWidth, 0.5f, 1.8f);
             neckDepth = SanitizeScale(neckDepth, 0.5f, 1.8f);
             shoulderWidth.Clamp(-0.10f, 0.10f);
-            breastSize.Clamp(0.4f, 2.2f);
+            breastSize.ClampScale(0.4f, 2.2f);
             breastWidthScale.ClampScale(0.4f, 2.2f);
             breastHeightScale.ClampScale(0.4f, 2.2f);
-            breastProjection.Clamp(0.4f, 2.2f);
+            breastProjection.ClampScale(0.4f, 2.2f);
             breastHeight.Clamp(-0.08f, 0.08f);
             breastSpacing.Clamp(-0.06f, 0.06f);
             torsoWaistWidth = SanitizeScale(torsoWaistWidth, 0.5f, 1.8f);
@@ -229,13 +229,13 @@ namespace lilMCR.BodyStudio
             torsoLength = SanitizeScale(torsoLength, 0.6f, 1.6f);
             hipWidth = SanitizeScale(hipWidth, 0.5f, 1.8f);
             hipDepth = SanitizeScale(hipDepth, 0.5f, 1.8f);
-            armLength.Clamp(0.5f, 1.6f);
-            armThickness.Clamp(0.5f, 1.8f);
+            armLength.ClampScale(0.5f, 1.6f);
+            armThickness.ClampScale(0.5f, 1.8f);
             armThicknessY.ClampScale(0.5f, 1.8f);
             armThicknessZ.ClampScale(0.5f, 1.8f);
-            legLength.Clamp(0.5f, 1.6f);
-            thighThickness.Clamp(0.5f, 1.8f);
-            calfThickness.Clamp(0.5f, 1.8f);
+            legLength.ClampScale(0.5f, 1.6f);
+            thighThickness.ClampScale(0.5f, 1.8f);
+            calfThickness.ClampScale(0.5f, 1.8f);
             calfWidth.ClampScale(0.5f, 1.8f);
             calfDepth.ClampScale(0.5f, 1.8f);
         }
@@ -410,7 +410,7 @@ namespace lilMCR.BodyStudio
             headScaleXYZ.y = SanitizeScale(headScaleXYZ.y, 0.5f, 1.8f);
             headScaleXYZ.z = SanitizeScale(headScaleXYZ.z, 0.5f, 1.8f);
 
-            collarboneLength.Clamp(0.5f, 1.8f);
+            collarboneLength.ClampScale(0.5f, 1.8f);
             shoulderHeight.Clamp(-0.08f, 0.08f);
             shoulderPosture.Clamp(-0.08f, 0.08f);
             neckOffsetY = SanitizeOffset(neckOffsetY, -0.06f, 0.06f);
@@ -419,40 +419,40 @@ namespace lilMCR.BodyStudio
             spineLength = SanitizeScale(spineLength, 0.6f, 1.6f);
             chestLength = SanitizeScale(chestLength, 0.6f, 1.6f);
 
-            upperArmLength.Clamp(0.5f, 1.6f);
-            upperArmThickness.Clamp(0.5f, 1.8f);
+            upperArmLength.ClampScale(0.5f, 1.6f);
+            upperArmThickness.ClampScale(0.5f, 1.8f);
             upperArmThicknessY.ClampScale(0.5f, 1.8f);
             upperArmThicknessZ.ClampScale(0.5f, 1.8f);
-            lowerArmLength.Clamp(0.5f, 1.6f);
-            lowerArmThickness.Clamp(0.5f, 1.8f);
+            lowerArmLength.ClampScale(0.5f, 1.6f);
+            lowerArmThickness.ClampScale(0.5f, 1.8f);
             lowerArmThicknessY.ClampScale(0.5f, 1.8f);
             lowerArmThicknessZ.ClampScale(0.5f, 1.8f);
 
-            handSize.Clamp(0.5f, 1.8f);
-            fingerLength.Clamp(0.5f, 1.8f);
-            fingerThickness.Clamp(0.5f, 1.8f);
+            handSize.ClampScale(0.5f, 1.8f);
+            fingerLength.ClampScale(0.5f, 1.8f);
+            fingerThickness.ClampScale(0.5f, 1.8f);
             fingerThicknessY.ClampScale(0.5f, 1.8f);
             fingerThicknessZ.ClampScale(0.5f, 1.8f);
 
-            hipMeatSize.Clamp(0.4f, 2.2f);
-            hipMeatWidth.Clamp(0.4f, 2.2f);
-            hipMeatDepth.Clamp(0.4f, 2.2f);
+            hipMeatSize.ClampScale(0.4f, 2.2f);
+            hipMeatWidth.ClampScale(0.4f, 2.2f);
+            hipMeatDepth.ClampScale(0.4f, 2.2f);
             hipMeatHeight.Clamp(-0.06f, 0.06f);
 
             upperLegLength.ClampScale(0.5f, 1.6f);
             lowerLegLength.ClampScale(0.5f, 1.6f);
             thighGap.Clamp(-0.06f, 0.08f);
             thighWidth.ClampScale(0.5f, 1.8f);
-            thighDepth.Clamp(0.5f, 1.8f);
-            calfLengthRatio.Clamp(0.6f, 1.5f);
-            ankleThickness.Clamp(0.5f, 1.8f);
+            thighDepth.ClampScale(0.5f, 1.8f);
+            calfLengthRatio.ClampScale(0.6f, 1.5f);
+            ankleThickness.ClampScale(0.5f, 1.8f);
             ankleWidth.ClampScale(0.5f, 1.8f);
             ankleDepth.ClampScale(0.5f, 1.8f);
 
-            footSize.Clamp(0.5f, 1.8f);
+            footSize.ClampScale(0.5f, 1.8f);
             footWidth.ClampScale(0.5f, 1.8f);
             footHeight.ClampScale(0.5f, 1.8f);
-            footLength.Clamp(0.5f, 1.8f);
+            footLength.ClampScale(0.5f, 1.8f);
         }
 
         public bool IsDefault(float eps = 1e-4f)
@@ -817,6 +817,7 @@ namespace lilMCR.BodyStudio
         public readonly Dictionary<Transform, Matrix4x4> PostWorldMatrices = new Dictionary<Transform, Matrix4x4>();
         public readonly Dictionary<Transform, Vector3> AppliedScaleMultipliers = new Dictionary<Transform, Vector3>();
         public readonly Dictionary<Transform, Vector3> IsolatedBoneScales = new Dictionary<Transform, Vector3>();
+        public readonly Dictionary<Transform, Transform> MergedTargetByDup = new Dictionary<Transform, Transform>();
         public float FloorDeltaY;
         public float DeformedFootY;
         public bool FloorAdjusted;

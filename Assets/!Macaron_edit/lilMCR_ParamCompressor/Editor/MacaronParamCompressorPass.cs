@@ -408,11 +408,13 @@ namespace liltoon_MCR
             public int Saved { get { return Removed - Added; } }
         }
 
+        // Pointer value 0 is reserved for Remote Idle (before the wearer's first sync packet arrives);
+        // active batch indices use 1 .. stateCount.
         public static int PointerBitsFor(int stateCount)
         {
             if(stateCount <= 1) return 1;
             int bits = 0;
-            for(int v = stateCount - 1; v > 0; v >>= 1) bits++;
+            for(int v = stateCount; v > 0; v >>= 1) bits++;
             return bits;
         }
 
@@ -660,15 +662,13 @@ namespace liltoon_MCR
 
             string path = AssetDatabase.GetAssetPath(fx);
             string containerPath = ctx.AssetContainer != null ? AssetDatabase.GetAssetPath(ctx.AssetContainer) : string.Empty;
-            if(!string.IsNullOrEmpty(path) && !IsTemporary(path, containerPath))
+            if(!ctx.IsTemporaryAsset(fx) && (string.IsNullOrEmpty(path) || !IsTemporary(path, containerPath)))
             {
-                if(string.IsNullOrEmpty(containerPath)) return null;      // nowhere safe to put a copy
-                // Still the user's controller (no Modular Avatar copy): work on a copy in NDMF's temporary folder.
-                string folder = System.IO.Path.GetDirectoryName(containerPath).Replace('\\', '/');
-                string copy = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + MacaronCore.SafeFileName(fx.name) + "_ParamSync.controller");
-                if(!AssetDatabase.CopyAsset(path, copy)) return null;
-                fx = AssetDatabase.LoadAssetAtPath<AnimatorController>(copy);
-                if(fx == null) return null;
+                // Still the user's controller (no Modular Avatar copy): clone cleanly into NDMF's AssetSaver
+                // (works for both disk and in-memory NDMF AssetContainers without stray disk .controller files).
+                AnimatorController cloned = MacaronBuildClipUtility.CloneControllerStandalone(fx, ctx.AvatarRootObject, o => SaveAsset(ctx, o));
+                if(cloned == null) return null;
+                fx = cloned;
                 layers[fxIndex].animatorController = fx;
                 descriptor.baseAnimationLayers = layers;
             }
@@ -771,6 +771,7 @@ namespace liltoon_MCR
             Vector3 setPos = new Vector3(0, 60), getPos = new Vector3(0, 60);
             for(int i = 0; i < plan.StateCount; i++)
             {
+                int ptr = i + 1;
                 AnimatorState set = local.AddState("Local Set #" + i, setPos);
                 set.writeDefaultValues = wd;
                 set.motion = DummyClip(ctx, set.name);
@@ -780,7 +781,7 @@ namespace liltoon_MCR
                 {
                     setDriver.parameters.Add(new VRC_AvatarParameterDriver.Parameter
                     {
-                        type = VRC_AvatarParameterDriver.ChangeType.Set, name = PointerName + bit, value = ((i >> bit) & 1) == 1 ? 1f : 0f
+                        type = VRC_AvatarParameterDriver.ChangeType.Set, name = PointerName + bit, value = ((ptr >> bit) & 1) == 1 ? 1f : 0f
                     });
                 }
 
@@ -799,7 +800,7 @@ namespace liltoon_MCR
                 AnimatorTransition entryTr = remote.AddEntryTransition(get);
                 for(int bit = 0; bit < plan.PointerBits; bit++)
                 {
-                    entryTr.AddCondition(((i >> bit) & 1) == 1 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, PointerName + bit);
+                    entryTr.AddCondition(((ptr >> bit) & 1) == 1 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, PointerName + bit);
                 }
                 AnimatorStateTransition exit = get.AddExitTransition();
                 exit.hasExitTime = false;

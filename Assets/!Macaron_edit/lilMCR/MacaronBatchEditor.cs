@@ -659,6 +659,9 @@ namespace liltoon_MCR
                     case ShaderPropertyType.Range:
                         if(!Mathf.Approximately(first.GetFloat(name), m.GetFloat(name))) return true;
                         break;
+                    case ShaderPropertyType.Int:
+                        if(first.GetInteger(name) != m.GetInteger(name)) return true;
+                        break;
                     case ShaderPropertyType.Color:
                     case ShaderPropertyType.Vector:
                         if((first.GetVector(name) - m.GetVector(name)).sqrMagnitude > 1e-10f) return true;

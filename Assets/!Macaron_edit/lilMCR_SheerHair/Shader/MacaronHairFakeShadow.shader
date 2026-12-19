@@ -29,6 +29,32 @@ Shader "Hidden/Macaron/HairFakeShadow"
         _MHRef ("Stencil Ref", Int) = 72
         _MHRead ("Stencil ReadMask", Int) = 104
         _MHWrite ("Stencil WriteMask", Int) = 32
+        [HideInInspector] _MCR_Active ("MCR Active", Float) = 1
+        [HideInInspector] _MCR_AdjActive ("MCR Adj Active", Float) = 1
+        [HideInInspector] _MCR_LocalOnly ("MCR Local Only", Float) = 0
+        [HideInInspector] _MCR_AdjLocalOnly ("MCR Adj Local Only", Float) = 0
+        [HideInInspector] _MCR_UzuIsLocal ("MCR IsLocal", Float) = 0
+        [HideInInspector] _MCR_GlobalMask ("MCR Global Mask", 2D) = "white" {}
+        [HideInInspector] _MCR_IndentEnable ("Indent Enable", Float) = 0
+        [HideInInspector] _MCR_IndentAdjActive ("Indent Adj Active", Float) = 1
+        [HideInInspector] _MCR_IndentAmount ("Indent Amount", Float) = 1
+        [HideInInspector] _MCR_IndentMaxDepth ("Indent Max Depth", Float) = 0.015
+        [HideInInspector] _MCR_IndentSoftness ("Indent Softness", Float) = 0.018
+        [HideInInspector] _MCR_IndentSharpness ("Indent Sharpness", Float) = 1
+        [HideInInspector] _MCR_IndentBulge ("Indent Bulge", Float) = 0.3
+        [HideInInspector] _MCR_IndentSideSquish ("Indent Side Squish", Float) = 0.2
+        [HideInInspector] _MCR_IndentNormalStrength ("Indent Normal Strength", Float) = 1
+        [HideInInspector] _MCR_IndentBackFade ("Indent Back Fade", Float) = 0.75
+        [HideInInspector] _MCR_IndentRadiusScale ("Indent Radius Scale", Float) = 1
+        [HideInInspector] _MCR_IndentPalmScale ("Indent Palm Scale", Float) = 1
+        [HideInInspector] _MCR_IndentCustomRadius ("Indent Custom Radius", Float) = 0.015
+        [HideInInspector] _MCR_IndentCustomHeight ("Indent Custom Height", Float) = 0
+        [HideInInspector] _MCR_IndentExcludeOwnHands ("Indent Exclude Own Hands", Float) = 0
+        [HideInInspector] _MCR_IndentShadowSoftness ("Indent Shadow Softness", Float) = 1.5
+        [HideInInspector] _MCR_IndentMask ("Indent Mask", 2D) = "white" {}
+        [HideInInspector] _MCR_IndentMaskAmount ("Indent Mask Amount", Float) = 1
+        [HideInInspector] _MCR_IndentMaskSource ("Indent Mask Source", Float) = 0
+        [HideInInspector] _MCR_IndentUV6Ready ("Indent UV6 Ready", Float) = 0
     }
     SubShader
     {
@@ -52,10 +78,12 @@ Shader "Hidden/Macaron/HairFakeShadow"
             }
 
             CGPROGRAM
+            #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
             #pragma multi_compile_fog
+            #pragma shader_feature_local _ _MCR_INDENT_ON
             #include "UnityCG.cginc"
 
             sampler2D _MainTex;     float4 _MainTex_ST;
@@ -65,10 +93,34 @@ Shader "Hidden/Macaron/HairFakeShadow"
             float _MHAlphaMaskMode, _MHAlphaMaskScale, _MHAlphaMaskValue;
             float _MHCutoff, _MHUseAlpha;
 
+            #if defined(_MCR_INDENT_ON)
+                sampler2D _MCR_GlobalMask;
+                float4 _MCR_GlobalMask_ST;
+                sampler2D _MCR_IndentMask;
+                float _MCR_Active, _MCR_AdjActive, _MCR_LocalOnly, _MCR_AdjLocalOnly, _MCR_UzuIsLocal;
+                float _MCR_IndentEnable, _MCR_IndentAdjActive, _MCR_IndentAmount, _MCR_IndentMaxDepth, _MCR_IndentSoftness;
+                float _MCR_IndentSharpness, _MCR_IndentBulge, _MCR_IndentSideSquish, _MCR_IndentNormalStrength, _MCR_IndentBackFade;
+                float _MCR_IndentRadiusScale, _MCR_IndentPalmScale, _MCR_IndentCustomRadius, _MCR_IndentCustomHeight;
+                float _MCR_IndentExcludeOwnHands, _MCR_IndentShadowSoftness, _MCR_IndentMaskAmount, _MCR_IndentMaskSource, _MCR_IndentUV6Ready;
+                uniform float4x4 _VRChatContact_Transforms_MCR_Indent[9];
+                uniform float4 _VRChatContact_Data_MCR_Indent[9];
+                #define LIL_MATRIX_M unity_ObjectToWorld
+                #define LIL_SAMPLE_2D_LOD(tex, samp, uv, lod) tex2Dlod(tex, float4(uv, 0.0, lod))
+                float3 lilTransformOStoWS(float3 posOS) { return mul(unity_ObjectToWorld, float4(posOS, 1.0)).xyz; }
+                float3 lilTransformWStoOS(float3 posWS) { return mul(unity_WorldToObject, float4(posWS, 1.0)).xyz; }
+                float3 lilTransformNormalOStoWS(float3 nOS, bool doNormalize) { return UnityObjectToWorldNormal(nOS); }
+                #include "../../lilMCR/mcr_indent.hlsl"
+            #endif
+
             struct appdata
             {
                 float4 vertex : POSITION;
                 float2 uv : TEXCOORD0;
+            #if defined(_MCR_INDENT_ON)
+                float3 normal : NORMAL;
+                float4 tangent : TANGENT;
+                float2 uv6 : TEXCOORD6;
+            #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -140,6 +192,11 @@ Shader "Hidden/Macaron/HairFakeShadow"
                         return o;
                     }
                 }
+                float2 alphaUV = TRANSFORM_TEX(v.uv, _MHAlphaTex);
+            #if defined(_MCR_INDENT_ON)
+                float mcrIndShadow = 0.0;
+                Macaron_IndentOS(v.vertex, v.normal, v.tangent, v.uv6, alphaUV, false, mcrIndShadow);
+            #endif
                 float3 world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float3 toCamVec = CenterCameraPos() - world;
                 float toCam2 = dot(toCamVec, toCamVec);
@@ -150,7 +207,7 @@ Shader "Hidden/Macaron/HairFakeShadow"
                 world += toCamera * (distance * 0.25) - across * distance;
                 o.pos = UnityWorldToClipPos(world);
                 o.uv.xy = TRANSFORM_TEX(v.uv, _MainTex);
-                o.uv.zw = TRANSFORM_TEX(v.uv, _MHAlphaTex);
+                o.uv.zw = alphaUV;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }

@@ -226,13 +226,32 @@ namespace lilMCR.PCSS
                 {
                     foreach(string stale in stalePaths)
                     {
-                        AssetDatabase.DeleteAsset(stale);
+                        if(!AssetDatabase.DeleteAsset(stale))
+                        {
+                            if(File.Exists(stale)) File.Delete(stale);
+                            if(File.Exists(stale + ".meta")) File.Delete(stale + ".meta");
+                        }
                         removed++;
                     }
                 }
                 finally
                 {
                     AssetDatabase.StopAssetEditing();
+                }
+
+                // Prune any empty or Unity-ignored (~ / .) stale subdirectories left inside Generated.
+                string[] subDirs = Directory.GetDirectories(outDir, "*", SearchOption.AllDirectories);
+                Array.Sort(subDirs, (a, b) => b.Length.CompareTo(a.Length));
+                foreach(string dir in subDirs)
+                {
+                    if(!Directory.Exists(dir)) continue;
+                    if(Directory.GetFiles(dir).Length > 0 || Directory.GetDirectories(dir).Length > 0) continue;
+                    string assetDir = dir.Replace('\\', '/');
+                    if(!AssetDatabase.DeleteAsset(assetDir))
+                    {
+                        Directory.Delete(dir, false);
+                        if(File.Exists(dir + ".meta")) File.Delete(dir + ".meta");
+                    }
                 }
             }
 
@@ -289,6 +308,19 @@ namespace lilMCR.PCSS
             return false;
         }
 
+        private static bool IsIgnoredRelativePath(string rel)
+        {
+            if(string.IsNullOrEmpty(rel)) return true;
+            string[] parts = rel.Split('/');
+            for(int i = 0; i < parts.Length; i++)
+            {
+                string p = parts[i];
+                if(p.Length == 0) continue;
+                if(p[0] == '.' || p[p.Length - 1] == '~') return true;
+            }
+            return false;
+        }
+
         /// <summary>The generated folder's content: relative path -> text. Pure (reads files, writes nothing).</summary>
         public static bool BuildPlan(string src, string templates, out Dictionary<string, string> plan, out string error)
         {
@@ -300,6 +332,7 @@ namespace lilMCR.PCSS
                 string ext = Path.GetExtension(file).ToLowerInvariant();
                 if(Array.IndexOf(CopiedExtensions, ext) < 0) continue;
                 string rel = file.Replace('\\', '/').Substring(src.Length + 1);
+                if(IsIgnoredRelativePath(rel)) continue;
                 plan[rel] = File.ReadAllText(file);
             }
 

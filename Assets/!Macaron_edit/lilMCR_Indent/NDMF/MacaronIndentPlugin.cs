@@ -586,6 +586,7 @@ namespace liltoon_MCR.Indent
                 if (baked == null) continue;
 
                 ctx.AssetSaver.SaveAsset(baked);
+                MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, src, baked);
                 AssignMesh(r, baked);
                 bakedRenderers.Add(r);
                 MarkMaterialsUV6Ready(ctx, r, clonedMaterials);

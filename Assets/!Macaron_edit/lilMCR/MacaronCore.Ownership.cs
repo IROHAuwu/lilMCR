@@ -7,13 +7,14 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
 using VRC.SDK3.Avatars.Components;
 #endif
 
@@ -297,7 +298,7 @@ namespace liltoon_MCR
                 var rc = obj as RuntimeAnimatorController;
                 if(rc != null)
                 {
-                    foreach(AnimationClip clip in rc.animationClips)
+                    foreach(AnimationClip clip in CollectControllerClips(rc))
                     {
                         if(clip == null) continue;
                         string cp = AssetDatabase.GetAssetPath(clip);
@@ -316,7 +317,7 @@ namespace liltoon_MCR
                 if(MacaronCore.IsNdmfPreviewObject(anim.gameObject)) continue;
                 checkExternalAnimAsset(anim.runtimeAnimatorController);
             }
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
             foreach(VRCAvatarDescriptor desc in UnityEngine.Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
             {
                 if(desc == null || EditorUtility.IsPersistent(desc)) continue;
@@ -914,6 +915,251 @@ namespace liltoon_MCR
             return kept;
         }
 
+        public struct ScopedAnimationClip
+        {
+            public AnimationClip Clip;
+            public Transform PathRoot;
+            public UnityEngine.Object Controller;
+        }
+
+        /// <summary>
+        /// Collects every AnimationClip referenced by <paramref name="rc"/> by walking its layers, state machines,
+        /// synced-layer overrides, and BlendTrees directly without invoking <c>rc.animationClips</c> (which triggers
+        /// Unity's native <c>AnimatorController::ValidateController()</c> C++ errors on MA unresolved parameters or
+        /// mismatched condition types).
+        /// </summary>
+        public static List<AnimationClip> CollectControllerClips(RuntimeAnimatorController rc)
+        {
+            var result = new List<AnimationClip>();
+            if(rc == null) return result;
+            CollectControllerClips(rc, result, new HashSet<AnimationClip>());
+            return result;
+        }
+
+        public static void CollectControllerClips(RuntimeAnimatorController rc, ICollection<AnimationClip> dest, HashSet<AnimationClip> seen = null)
+        {
+            if(rc == null || dest == null) return;
+            if(seen == null) seen = new HashSet<AnimationClip>();
+
+            var aoc = rc as AnimatorOverrideController;
+            if(aoc != null)
+            {
+                var overrides = new List<KeyValuePair<AnimationClip, AnimationClip>>(aoc.overridesCount);
+                aoc.GetOverrides(overrides);
+                var overrideMap = new Dictionary<AnimationClip, AnimationClip>();
+                for(int i = 0; i < overrides.Count; i++)
+                {
+                    if(overrides[i].Key != null && overrides[i].Value != null)
+                        overrideMap[overrides[i].Key] = overrides[i].Value;
+                }
+                RuntimeAnimatorController baseCtrl = aoc.runtimeAnimatorController;
+                if(baseCtrl != null)
+                {
+                    var baseClips = new List<AnimationClip>();
+                    CollectControllerClips(baseCtrl, baseClips, new HashSet<AnimationClip>());
+                    for(int i = 0; i < baseClips.Count; i++)
+                    {
+                        AnimationClip bc = baseClips[i];
+                        if(bc == null) continue;
+                        AnimationClip ov;
+                        AnimationClip effective = overrideMap.TryGetValue(bc, out ov) && ov != null ? ov : bc;
+                        if(effective != null && seen.Add(effective)) dest.Add(effective);
+                    }
+                }
+                for(int i = 0; i < overrides.Count; i++)
+                {
+                    AnimationClip eff = overrides[i].Value != null ? overrides[i].Value : overrides[i].Key;
+                    if(eff != null && seen.Add(eff)) dest.Add(eff);
+                }
+                return;
+            }
+
+            var ac = rc as AnimatorController;
+            if(ac != null)
+            {
+                AnimatorControllerLayer[] layers = ac.layers;
+                if(layers == null || layers.Length == 0) return;
+                var visitedSm = new HashSet<AnimatorStateMachine>();
+                var visitedBt = new HashSet<BlendTree>();
+                var stateLists = new List<AnimatorState>[layers.Length];
+                for(int i = 0; i < layers.Length; i++)
+                {
+                    AnimatorStateMachine sm = layers[i].stateMachine;
+                    if(sm != null) CollectStateMachineClips(sm, dest, seen, visitedSm, visitedBt);
+                }
+                for(int i = 0; i < layers.Length; i++)
+                {
+                    int syncIdx = layers[i].syncedLayerIndex;
+                    if(syncIdx < 0 || syncIdx >= layers.Length || layers[syncIdx].stateMachine == null) continue;
+                    if(stateLists[syncIdx] == null)
+                    {
+                        stateLists[syncIdx] = new List<AnimatorState>();
+                        CollectStateMachineStates(layers[syncIdx].stateMachine, stateLists[syncIdx], new HashSet<AnimatorStateMachine>());
+                    }
+                    List<AnimatorState> syncStates = stateLists[syncIdx];
+                    for(int s = 0; s < syncStates.Count; s++)
+                    {
+                        Motion ovr = layers[i].GetOverrideMotion(syncStates[s]);
+                        if(ovr != null) CollectMotionClips(ovr, dest, seen, visitedBt);
+                    }
+                }
+                return;
+            }
+
+            foreach(AnimationClip clip in rc.animationClips)
+            {
+                if(clip != null && seen.Add(clip)) dest.Add(clip);
+            }
+        }
+
+        private static void CollectStateMachineStates(AnimatorStateMachine sm, List<AnimatorState> states, HashSet<AnimatorStateMachine> visited)
+        {
+            if(sm == null || !visited.Add(sm)) return;
+            ChildAnimatorState[] cs = sm.states;
+            for(int i = 0; i < cs.Length; i++)
+            {
+                if(cs[i].state != null) states.Add(cs[i].state);
+            }
+            ChildAnimatorStateMachine[] subs = sm.stateMachines;
+            for(int i = 0; i < subs.Length; i++)
+            {
+                if(subs[i].stateMachine != null) CollectStateMachineStates(subs[i].stateMachine, states, visited);
+            }
+        }
+
+        private static void CollectStateMachineClips(
+            AnimatorStateMachine sm,
+            ICollection<AnimationClip> dest,
+            HashSet<AnimationClip> seen,
+            HashSet<AnimatorStateMachine> visitedSm,
+            HashSet<BlendTree> visitedBt)
+        {
+            if(sm == null || !visitedSm.Add(sm)) return;
+            ChildAnimatorState[] states = sm.states;
+            for(int i = 0; i < states.Length; i++)
+            {
+                AnimatorState st = states[i].state;
+                if(st != null && st.motion != null)
+                    CollectMotionClips(st.motion, dest, seen, visitedBt);
+            }
+            ChildAnimatorStateMachine[] subs = sm.stateMachines;
+            for(int i = 0; i < subs.Length; i++)
+            {
+                if(subs[i].stateMachine != null)
+                    CollectStateMachineClips(subs[i].stateMachine, dest, seen, visitedSm, visitedBt);
+            }
+        }
+
+        private static void CollectMotionClips(
+            Motion motion,
+            ICollection<AnimationClip> dest,
+            HashSet<AnimationClip> seen,
+            HashSet<BlendTree> visitedBt)
+        {
+            if(motion == null) return;
+            var clip = motion as AnimationClip;
+            if(clip != null)
+            {
+                if(seen.Add(clip)) dest.Add(clip);
+                return;
+            }
+            var bt = motion as BlendTree;
+            if(bt == null || !visitedBt.Add(bt)) return;
+            ChildMotion[] children = bt.children;
+            if(children == null) return;
+            for(int i = 0; i < children.Length; i++)
+            {
+                if(children[i].motion != null)
+                    CollectMotionClips(children[i].motion, dest, seen, visitedBt);
+            }
+        }
+
+        internal static Transform ResolveMergeAnimatorPathRoot(Component mergeAnimator, Transform avatarRoot)
+        {
+            if(mergeAnimator == null) return avatarRoot;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Type t = mergeAnimator.GetType();
+            object modeVal = null;
+            FieldInfo fMode = t.GetField("pathMode", flags);
+            if(fMode != null) modeVal = fMode.GetValue(mergeAnimator);
+            else
+            {
+                PropertyInfo pMode = t.GetProperty("pathMode", flags);
+                if(pMode != null) modeVal = pMode.GetValue(mergeAnimator, null);
+            }
+            // MergeAnimatorPathMode.Relative == 0, Absolute == 1
+            if(modeVal != null && Convert.ToInt32(modeVal) == 0)
+            {
+                Transform basis = mergeAnimator.transform;
+                FieldInfo fRel = t.GetField("relativePathRoot", flags);
+                object refObj = fRel != null ? fRel.GetValue(mergeAnimator) : null;
+                if(refObj != null)
+                {
+                    MethodInfo getM = refObj.GetType().GetMethod("Get", new[] { typeof(Component) });
+                    if(getM != null)
+                    {
+                        try
+                        {
+                            var go = getM.Invoke(refObj, new object[] { mergeAnimator }) as GameObject;
+                            if(go != null) basis = go.transform;
+                        }
+                        catch { }
+                    }
+                }
+                return basis;
+            }
+            return avatarRoot;
+        }
+
+        /// <summary>
+        /// Collects every AnimationClip on <paramref name="avatar"/> paired with its curve path basis Transform
+        /// (handling Animator sub-roots and ModularAvatarMergeAnimator Relative vs Absolute pathMode).
+        /// </summary>
+        public static List<ScopedAnimationClip> CollectAvatarScopedAnimationClips(GameObject avatar)
+        {
+            var result = new List<ScopedAnimationClip>();
+            if(avatar == null) return result;
+            var seenPairs = new HashSet<(AnimationClip, Transform)>();
+            var scratch = new List<AnimationClip>();
+            Type mergeType = FindReflectionType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator", "ModularAvatarMergeAnimator");
+
+            void AddFromController(UnityEngine.Object ctrlObj, Transform pathRoot)
+            {
+                var rc = ctrlObj as RuntimeAnimatorController;
+                if(rc == null || pathRoot == null) return;
+                scratch.Clear();
+                CollectControllerClips(rc, scratch, new HashSet<AnimationClip>());
+                for(int i = 0; i < scratch.Count; i++)
+                {
+                    AnimationClip clip = scratch[i];
+                    if(clip != null && seenPairs.Add((clip, pathRoot)))
+                        result.Add(new ScopedAnimationClip { Clip = clip, PathRoot = pathRoot, Controller = ctrlObj });
+                }
+            }
+
+            foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
+            {
+                if(anim != null && anim.runtimeAnimatorController != null)
+                    AddFromController(anim.runtimeAnimatorController, anim.transform);
+            }
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
+            foreach(VRCAvatarDescriptor desc in avatar.GetComponentsInChildren<VRCAvatarDescriptor>(true))
+            {
+                if(desc != null) CollectVrcDescriptorControllers(desc, ctrl => AddFromController(ctrl, desc.transform));
+            }
+#endif
+            if(mergeType != null)
+            {
+                foreach(Component c in avatar.GetComponentsInChildren(mergeType, true))
+                {
+                    if(c == null) continue;
+                    UnityEngine.Object ctrl = ReadObjectMember(c, "animator");
+                    if(ctrl != null) AddFromController(ctrl, ResolveMergeAnimatorPathRoot(c, avatar.transform));
+                }
+            }
+            return result;
+        }
+
         /// <summary>Animation clips of the controllers on avatar (Animators, VRC descriptor layers, MA Merge Animator),
         /// each once. Clips of an AnimatorOverrideController are the overriding ones.</summary>
         public static List<AnimationClip> CollectAvatarAnimationClips(GameObject avatar)
@@ -926,16 +1172,13 @@ namespace liltoon_MCR
             {
                 var rc = obj as RuntimeAnimatorController;
                 if(rc == null) return;
-                foreach(AnimationClip clip in rc.animationClips)
-                {
-                    if(clip != null && seen.Add(clip)) result.Add(clip);
-                }
+                CollectControllerClips(rc, result, seen);
             };
             foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
             {
                 if(anim != null && anim.runtimeAnimatorController != null) visit(anim.runtimeAnimatorController);
             }
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
             foreach(VRCAvatarDescriptor desc in avatar.GetComponentsInChildren<VRCAvatarDescriptor>(true))
             {
                 if(desc != null) CollectVrcDescriptorControllers(desc, visit);
@@ -963,7 +1206,7 @@ namespace liltoon_MCR
                 var rc = obj as RuntimeAnimatorController;
                 if(rc != null)
                 {
-                    foreach(AnimationClip clip in rc.animationClips)
+                    foreach(AnimationClip clip in CollectControllerClips(rc))
                     {
                         if(clip == null) continue;
                         string cp = AssetDatabase.GetAssetPath(clip);
@@ -977,7 +1220,7 @@ namespace liltoon_MCR
                 if(anim != null && anim.runtimeAnimatorController != null)
                     visitController(anim.runtimeAnimatorController);
             }
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
             foreach(VRCAvatarDescriptor desc in root.GetComponentsInChildren<VRCAvatarDescriptor>(true))
             {
                 if(desc != null) CollectVrcDescriptorControllers(desc, visitController);
@@ -994,7 +1237,7 @@ namespace liltoon_MCR
             }
         }
 
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
         private static void CollectVrcDescriptorControllers(VRCAvatarDescriptor desc, Action<UnityEngine.Object> onController)
         {
             CollectAnimLayers(desc.baseAnimationLayers, onController);

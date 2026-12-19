@@ -20,6 +20,11 @@
             "name": "nadena.dev.ndmf",
             "expression": "1.0.0",
             "define": "LILMCR_NDMF"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "3.0.0",
+            "define": "LILMCR_VRCSDK_AVATARS"
         }
     ],
     "noEngineReferences": false

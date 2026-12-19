@@ -19,6 +19,7 @@ namespace liltoon_MCR.MeshEditor
         private int[] slotIndices;
         private Bounds worldBounds;
         private Mesh bakeTempMesh;
+        private List<Vector3> bakedVertsScratch;
         private Renderer lastBakeTarget;
         private Mesh lastBakeMesh;
         private Matrix4x4 lastRendererMatrix;
@@ -125,11 +126,14 @@ namespace liltoon_MCR.MeshEditor
                 // so only rotation & translation remain. (useScale=true divides that scale back out and
                 // put the overlay at the scale-1 position whenever the avatar or renderer was scaled.)
                 smr.BakeMesh(bakeTempMesh, false);
-                Vector3[] baked = bakeTempMesh.vertices;
-                if (worldVerts == null || worldVerts.Length != baked.Length) worldVerts = new Vector3[baked.Length];
+                if (bakedVertsScratch == null) bakedVertsScratch = new List<Vector3>(bakeTempMesh.vertexCount);
+                else bakedVertsScratch.Clear();
+                bakeTempMesh.GetVertices(bakedVertsScratch);
+                int vCount = bakedVertsScratch.Count;
+                if (worldVerts == null || worldVerts.Length != vCount) worldVerts = new Vector3[vCount];
 
                 Matrix4x4 tr = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
-                for (int i = 0; i < baked.Length; i++) worldVerts[i] = tr.MultiplyPoint3x4(baked[i]);
+                for (int i = 0; i < vCount; i++) worldVerts[i] = tr.MultiplyPoint3x4(bakedVertsScratch[i]);
             }
             else
             {
@@ -140,9 +144,12 @@ namespace liltoon_MCR.MeshEditor
                 lastBakeTarget = target;
                 lastBakeMesh = targetMesh;
                 lastRendererMatrix = l2w;
-                Vector3[] src = targetMesh.vertices;
-                if (worldVerts == null || worldVerts.Length != src.Length) worldVerts = new Vector3[src.Length];
-                for (int i = 0; i < src.Length; i++) worldVerts[i] = l2w.MultiplyPoint3x4(src[i]);
+                if (bakedVertsScratch == null) bakedVertsScratch = new List<Vector3>(targetMesh.vertexCount);
+                else bakedVertsScratch.Clear();
+                targetMesh.GetVertices(bakedVertsScratch);
+                int vCount = bakedVertsScratch.Count;
+                if (worldVerts == null || worldVerts.Length != vCount) worldVerts = new Vector3[vCount];
+                for (int i = 0; i < vCount; i++) worldVerts[i] = l2w.MultiplyPoint3x4(bakedVertsScratch[i]);
             }
 
             if (worldVerts.Length > 0)

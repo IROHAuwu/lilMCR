@@ -13,7 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
-#if VRC_SDK_VRCSDK3
+#if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS
 using VRC.SDK3.Avatars.Components;
 #endif
 
@@ -845,12 +845,15 @@ namespace liltoon_MCR
             var result = new HashSet<Material>();
             if(avatar == null) return result;
             string adjusterCtrlPath = AdjusterControllerPath(avatar);
-            var animatedPaths = new HashSet<string>(StringComparer.Ordinal);
+            var animatedTransforms = new HashSet<Transform>();
             bool unresolvedBinding = false;
 
-            foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
+            List<ScopedAnimationClip> scopedClips = CollectAvatarScopedAnimationClips(avatar);
+            for(int c = 0; c < scopedClips.Count; c++)
             {
-                if(clip == null) continue;
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform pathRoot = scopedClips[c].PathRoot;
+                if(clip == null || pathRoot == null) continue;
                 if(!string.IsNullOrEmpty(adjusterCtrlPath) && string.Equals(AssetDatabase.GetAssetPath(clip), adjusterCtrlPath, StringComparison.Ordinal))
                     continue;
                 EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
@@ -859,13 +862,13 @@ namespace liltoon_MCR
                 {
                     if(!propPredicate(bindings[i].propertyName)) continue;
                     string path = bindings[i].path ?? "";
-                    animatedPaths.Add(path);
-                    Transform t = string.IsNullOrEmpty(path) ? avatar.transform : avatar.transform.Find(path);
+                    Transform t = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
                     if(t == null)
                     {
                         unresolvedBinding = true;
                         continue;
                     }
+                    animatedTransforms.Add(t);
                     foreach(Renderer r in t.GetComponents<Renderer>())
                     {
                         if(r == null) continue;
@@ -875,6 +878,10 @@ namespace liltoon_MCR
                 }
             }
 
+            // Also scan Menu Studio components (Radial / Puppet / Cycle), which remain serialized authoring components
+            // during BuildPhase.Resolving and only generate AnimationClips later in BuildPhase.Generating.
+            CollectMenuStudioAnimatedMaterials(avatar, propPredicate, animatedTransforms, result);
+
             if(unresolvedBinding)
             {
                 foreach(Material m in CollectAvatarMaterials(avatar))
@@ -882,14 +889,18 @@ namespace liltoon_MCR
                 return result;
             }
 
-            if(animatedPaths.Count > 0)
+            if(animatedTransforms.Count > 0)
             {
-                foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
+                for(int c = 0; c < scopedClips.Count; c++)
                 {
-                    if(clip == null) continue;
+                    AnimationClip clip = scopedClips[c].Clip;
+                    Transform pathRoot = scopedClips[c].PathRoot;
+                    if(clip == null || pathRoot == null) continue;
                     foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
                     {
-                        if(!animatedPaths.Contains(b.path ?? "")) continue;
+                        string path = b.path ?? "";
+                        Transform targetTf = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
+                        if(targetTf == null || !animatedTransforms.Contains(targetTf)) continue;
                         foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
                         {
                             Material km = k.value as Material;
@@ -899,6 +910,47 @@ namespace liltoon_MCR
                 }
             }
             return result;
+        }
+
+        private static void CollectMenuStudioAnimatedMaterials(
+            GameObject avatar,
+            Func<string, bool> propPredicate,
+            HashSet<Transform> animatedTransforms,
+            HashSet<Material> result)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach(MonoBehaviour mb in avatar.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if(mb == null || !mb.enabled || !mb.gameObject.activeInHierarchy) continue;
+                Type mbType = mb.GetType();
+                string tn = mbType.Name;
+                if(tn != "MacaronMenuRadial" && tn != "MacaronMenuPuppet" && tn != "MacaronMenuCycle") continue;
+                FieldInfo fDrives = mbType.GetField("drives", flags);
+                var drives = fDrives != null ? fDrives.GetValue(mb) as System.Collections.IEnumerable : null;
+                if(drives == null) continue;
+                foreach(object d in drives)
+                {
+                    if(d == null) continue;
+                    Type dType = d.GetType();
+                    FieldInfo fKind = dType.GetField("kind", flags);
+                    FieldInfo fProp = dType.GetField("property", flags);
+                    FieldInfo fTarget = dType.GetField("target", flags);
+                    if(fKind == null || fProp == null || fTarget == null) continue;
+                    // MSDriveKind.MaterialFloat == 2
+                    if(Convert.ToInt32(fKind.GetValue(d)) != 2) continue;
+                    string prop = fProp.GetValue(d) as string;
+                    if(string.IsNullOrEmpty(prop) || !propPredicate("material." + prop)) continue;
+                    var go = fTarget.GetValue(d) as GameObject;
+                    if(go == null) continue;
+                    animatedTransforms.Add(go.transform);
+                    foreach(Renderer r in go.GetComponents<Renderer>())
+                    {
+                        if(r == null) continue;
+                        foreach(Material m in r.sharedMaterials)
+                            if(m != null) result.Add(m);
+                    }
+                }
+            }
         }
 
         private static string AdjusterControllerPath(GameObject avatar)
