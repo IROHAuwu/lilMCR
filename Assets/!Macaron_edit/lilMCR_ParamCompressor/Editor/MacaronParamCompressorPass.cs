@@ -724,6 +724,9 @@ namespace liltoon_MCR
             int on = 0, off = 0;
             foreach(AnimatorControllerLayer l in fx.layers) CountWriteDefaults(l.stateMachine, ref on, ref off);
             bool wd = on > off;
+            if(fx.parameters == null)
+                throw new InvalidOperationException(LogPrefix + " AnimatorController parameters array is null.");
+            if(exprParams.parameters == null) exprParams.parameters = Array.Empty<VRCExpressionParameters.Parameter>();
 
             // Parameters
             if(!fx.parameters.Any(x => x.name == IsLocalName)) fx.AddParameter(IsLocalName, AnimatorControllerParameterType.Bool);
@@ -788,7 +791,11 @@ namespace liltoon_MCR
                 set.writeDefaultValues = wd;
                 set.motion = DummyClip(ctx, set.name);
                 VRCAvatarParameterDriver setDriver = set.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
+                if(setDriver == null)
+                    throw new InvalidOperationException(LogPrefix + " Failed to attach VRCAvatarParameterDriver to state '" + set.name + "'. "
+                        + "Verify the VRChat SDK assembly is valid and no script conflicts prevent StateMachineBehaviour attachment.");
                 setDriver.localOnly = false;
+                if(setDriver.parameters == null) setDriver.parameters = new List<VRC_AvatarParameterDriver.Parameter>();
                 for(int bit = 0; bit < plan.PointerBits; bit++)
                 {
                     setDriver.parameters.Add(new VRC_AvatarParameterDriver.Parameter
@@ -801,7 +808,11 @@ namespace liltoon_MCR
                 get.writeDefaultValues = wd;
                 get.motion = DummyClip(ctx, get.name);
                 VRCAvatarParameterDriver getDriver = get.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
+                if(getDriver == null)
+                    throw new InvalidOperationException(LogPrefix + " Failed to attach VRCAvatarParameterDriver to state '" + get.name + "'. "
+                        + "Verify the VRChat SDK assembly is valid and no script conflicts prevent StateMachineBehaviour attachment.");
                 getDriver.localOnly = false;
+                if(getDriver.parameters == null) getDriver.parameters = new List<VRC_AvatarParameterDriver.Parameter>();
 
                 bool last = i == plan.StateCount - 1;
                 AnimatorState extra = local.AddState("Extra Sync Frame #" + i, setPos + new Vector3(last ? -300 : 300, 0));

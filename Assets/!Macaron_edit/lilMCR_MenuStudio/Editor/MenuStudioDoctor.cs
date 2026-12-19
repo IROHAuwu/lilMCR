@@ -20,6 +20,9 @@ namespace lilMCR.MenuStudio
     internal sealed class MSDoctor
     {
         public const int BitBudget = 256;
+        private static bool s_bwPropResolved;
+        private static System.Reflection.PropertyInfo s_numericBitWidthProp;
+        private static System.Reflection.PropertyInfo s_bitUsageProp;
         public int bitsUsed;
         public readonly List<MSIssue> issues = new List<MSIssue>();
         /// <summary>Synced parameters by name: bits and the component that declares them.</summary>
@@ -106,8 +109,28 @@ namespace lilMCR.MenuStudio
                         string name = p.EffectiveName;
                         if (string.IsNullOrEmpty(name) || localOnlyPress.Contains(name) || seen.ContainsKey(name)) continue;
                         int bits = p.ParameterType == AnimatorControllerParameterType.Bool ? 1 : 8;
-                        if (p.ParameterType != AnimatorControllerParameterType.Bool && p.NumericBitWidth.HasValue && p.NumericBitWidth.Value > 0)
-                            bits = Mathf.Clamp(p.NumericBitWidth.Value, 1, 8);
+                        if (p.ParameterType != AnimatorControllerParameterType.Bool)
+                        {
+                            // NumericBitWidth was added in newer NDMF versions; check via cached reflection.
+                            if (!s_bwPropResolved)
+                            {
+                                s_bwPropResolved = true;
+                                s_numericBitWidthProp = typeof(ProvidedParameter).GetProperty("NumericBitWidth", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                                s_bitUsageProp = s_numericBitWidthProp == null
+                                    ? typeof(ProvidedParameter).GetProperty("BitUsage", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                                    : null;
+                            }
+                            if (s_numericBitWidthProp != null)
+                            {
+                                object bwObj = s_numericBitWidthProp.GetValue(p, null);
+                                if (bwObj is int bw && bw > 0) bits = Mathf.Clamp(bw, 1, 8);
+                            }
+                            else if (s_bitUsageProp != null)
+                            {
+                                object buObj = s_bitUsageProp.GetValue(p, null);
+                                if (buObj is int bu && bu > 0) bits = Mathf.Clamp(bu, 1, 8);
+                            }
+                        }
                         seen[name] = bits;
                     }
                 }
