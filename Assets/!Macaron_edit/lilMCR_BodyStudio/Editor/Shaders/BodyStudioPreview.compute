@@ -116,10 +116,31 @@ float3 TransformNormalCofactor(float4x4 m, float3 n)
     float3 r1 = cross(c2, c0);
     float3 r2 = cross(c0, c1);
     float det = dot(c0, r0);
-    float3 tn = float3(dot(r0, n), dot(r1, n), dot(r2, n));
+    float3 tn = r0 * n.x + r1 * n.y + r2 * n.z;
     if (det < 0.0) tn = -tn;
     float sq = dot(tn, tn);
     return sq > 1e-16 ? tn * rsqrt(sq) : float3(0.0, 1.0, 0.0);
+}
+
+float ComputeShrinkScaleAlongNormal(float4x4 mPre, float4x4 mPost, float3 worldNormal)
+{
+    float3 pc0 = float3(mPre[0][0], mPre[1][0], mPre[2][0]);
+    float3 pc1 = float3(mPre[0][1], mPre[1][1], mPre[2][1]);
+    float3 pc2 = float3(mPre[0][2], mPre[1][2], mPre[2][2]);
+    float3 r0 = cross(pc1, pc2);
+    float3 r1 = cross(pc2, pc0);
+    float3 r2 = cross(pc0, pc1);
+    float det = dot(pc0, r0);
+    if (abs(det) < 1e-10) return 1.0;
+
+    float invDet = 1.0 / det;
+    float3 vLocal = float3(dot(r0, worldNormal), dot(r1, worldNormal), dot(r2, worldNormal)) * invDet;
+
+    float3 qc0 = float3(mPost[0][0], mPost[1][0], mPost[2][0]);
+    float3 qc1 = float3(mPost[0][1], mPost[1][1], mPost[2][1]);
+    float3 qc2 = float3(mPost[0][2], mPost[1][2], mPost[2][2]);
+    float3 vPost = qc0 * vLocal.x + qc1 * vLocal.y + qc2 * vLocal.z;
+    return clamp(length(vPost), 0.15, 1.0);
 }
 
 uint HashCell(int3 cell)
@@ -149,9 +170,12 @@ void K1_SkinAndHash(uint3 id : SV_DispatchThreadID)
     uint t = id.x;
     if (t >= _BodyTriCount) return;
 
-    uint i0 = _BodyIndices[t * 3u + 0u];
-    uint i1 = _BodyIndices[t * 3u + 1u];
-    uint i2 = _BodyIndices[t * 3u + 2u];
+    uint raw0 = _BodyIndices[t * 3u + 0u];
+    uint raw1 = _BodyIndices[t * 3u + 1u];
+    uint raw2 = _BodyIndices[t * 3u + 2u];
+    uint i0 = raw0 & 0x3FFFFFFFu;
+    uint i1 = raw1 & 0x3FFFFFFFu;
+    uint i2 = raw2 & 0x3FFFFFFFu;
 
     float4x4 m0 = ComputeBlendedSkinMatrix(i0, _BodyBoneIndices, _BodyBoneWeights, _BodyPostSkinMats, _BodyFallbackWorld);
     float4x4 m1 = ComputeBlendedSkinMatrix(i1, _BodyBoneIndices, _BodyBoneWeights, _BodyPostSkinMats, _BodyFallbackWorld);
@@ -176,13 +200,13 @@ void K1_SkinAndHash(uint3 id : SV_DispatchThreadID)
     float3 fn = fc * rsqrt(fcSq);
 
     BodyTriWorld tri;
-    tri.p0 = float4(p0, 0.0);
-    tri.p1 = float4(p1, 0.0);
-    tri.p2 = float4(p2, 0.0);
+    tri.p0 = float4(p0, (raw0 >> 31) != 0u ? 1.0 : 0.0);
+    tri.p1 = float4(p1, (raw1 >> 31) != 0u ? 1.0 : 0.0);
+    tri.p2 = float4(p2, (raw2 >> 31) != 0u ? 1.0 : 0.0);
     tri.fn = float4(fn, 0.0);
-    tri.n0 = float4(n0, 0.0);
-    tri.n1 = float4(n1, 0.0);
-    tri.n2 = float4(n2, 0.0);
+    tri.n0 = float4(n0, ((raw0 >> 30) & 1u) != 0u ? 1.0 : 0.0);
+    tri.n1 = float4(n1, ((raw1 >> 30) & 1u) != 0u ? 1.0 : 0.0);
+    tri.n2 = float4(n2, ((raw2 >> 30) & 1u) != 0u ? 1.0 : 0.0);
     _RWBodyTriWorld[t] = tri;
 
     float3 triMin = min(p0, min(p1, p2));
@@ -323,6 +347,8 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     float bestDistSq = maxQueryDist * maxQueryDist;
     float3 bestQ = pPost;
     float3 bestNormal = float3(0.0, 1.0, 0.0);
+    float3 bestBary = float3(1.0, 0.0, 0.0);
+    BodyTriWorld bestTri = (BodyTriWorld)0;
     bool found = false;
 
     int3 qMin = max(WorldToCell(pPost - maxQueryDist), centerCell - int3(2, 2, 2));
@@ -350,6 +376,8 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
                     {
                         bestDistSq = dSq;
                         bestQ = q;
+                        bestBary = bary;
+                        bestTri = tri;
                         float3 nSmooth = bary.x * tri.n0.xyz + bary.y * tri.n1.xyz + bary.z * tri.n2.xyz;
                         float nSq = dot(nSmooth, nSmooth);
                         bestNormal = nSq > 1e-10 ? nSmooth * rsqrt(nSq) : tri.fn.xyz;
@@ -363,6 +391,33 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    bool bestOnInterior = false;
+    if (found)
+    {
+        bestOnInterior = bestBary.x > 1e-5 && bestBary.y > 1e-5 && bestBary.z > 1e-5;
+        if (dot(bestNormal, bestTri.fn.xyz) <= 0.0)
+            bestNormal = bestTri.fn.xyz;
+        if (!bestOnInterior)
+        {
+            float3 diffWin = pPost - bestQ;
+            float3 fn = bestTri.fn.xyz;
+            float dNrm = dot(diffWin, fn);
+            float3 dTan = diffWin - fn * dNrm;
+            float3 e01 = bestTri.p1.xyz - bestTri.p0.xyz;
+            float3 e12 = bestTri.p2.xyz - bestTri.p1.xyz;
+            float3 e20 = bestTri.p0.xyz - bestTri.p2.xyz;
+            float maxEdgeSq = max(dot(e01, e01), max(dot(e12, e12), dot(e20, e20)));
+            float minOverhang = clamp(0.25 * sqrt(maxEdgeSq), 0.0005, 0.003);
+            bool triTouchesOpenRim = (bestTri.p0.w + bestTri.p1.w + bestTri.p2.w
+                + bestTri.n0.w + bestTri.n1.w + bestTri.n2.w) > 0.5;
+            float overhangThresh = triTouchesOpenRim
+                ? max(minOverhang, 0.45 * abs(dNrm))
+                : max(minOverhang * 1.5, 1.15 * abs(dNrm));
+            if (dot(dTan, dTan) > overhangThresh * overhangThresh)
+                found = false;
+        }
+    }
+
     if (!found)
     {
         _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
@@ -371,25 +426,30 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    float4x4 mPre = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPreSkinMats, _ClothFallbackPre);
+    float nScale = ComputeShrinkScaleAlongNormal(mPre, mPost, bestNormal);
     float dist = sqrt(bestDistSq);
     float3 diffBest = pPost - bestQ;
-    float signVal = dot(diffBest, bestNormal) >= 0.0 ? 1.0 : -1.0;
+    float3 signNormal = bestOnInterior ? bestTri.fn.xyz : bestNormal;
+    float signVal = dot(diffBest, signNormal) >= 0.0 ? 1.0 : -1.0;
     float dNew = signVal * dist;
-    float dTarget = max(_EpsilonMin, min(dOrig, _DCap));
+    float effEps = _EpsilonMin * nScale;
+    float effCap = _DCap * nScale;
+    float dTarget = max(effEps, min(dOrig * nScale, effCap));
 
-    float maxFalseInsideDepth = max(_DCap * 2.0, 0.045);
+    float maxFalseInsideDepth = max(effCap * 2.0, 0.045 * nScale);
     float distantRestThresh = max(_DCap * 3.0, 0.075);
-    bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02);
+    bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02 * nScale);
 
     if (!falseInside && dNew < dTarget)
     {
-        float maxPush = max(_DCap * 1.8, 0.045);
+        float maxPush = max(effCap * 1.8, 0.045 * nScale);
         float deltaD = min(dTarget - dNew, maxPush);
         float3 nPush = bestNormal;
-        if (dist > 1e-5)
+        if (dNew >= 0.0 && dist > 1e-5)
         {
-            float3 outwardVec = dNew >= 0.0 ? (diffBest / dist) : (-diffBest / dist);
-            if (dot(outwardVec, bestNormal) > 0.25) nPush = outwardVec;
+            float3 outwardVec = diffBest / dist;
+            if (dot(outwardVec, bestNormal) > 0.85) nPush = outwardVec;
         }
         float4 initDisp = float4(nPush * deltaD, deltaD);
         _RWDispPing[i] = initDisp;
@@ -475,7 +535,9 @@ float3 TransformNormalByPreTranspose(float4x4 m, float3 n)
     float3 c0 = float3(m[0][0], m[1][0], m[2][0]);
     float3 c1 = float3(m[0][1], m[1][1], m[2][1]);
     float3 c2 = float3(m[0][2], m[1][2], m[2][2]);
+    float det = dot(c0, cross(c1, c2));
     float3 tn = float3(dot(c0, n), dot(c1, n), dot(c2, n));
+    if (det < 0.0) tn = -tn;
     float sq = dot(tn, tn);
     return sq > 1e-16 ? tn * rsqrt(sq) : n;
 }

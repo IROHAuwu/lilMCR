@@ -168,6 +168,7 @@ namespace lilMCR.BodyStudio
             public Vector4[] BoneIndices;
             public Vector4[] BoneWeights;
             public int[] Indices;
+            public byte[] TriBoundaryFlags;
         }
 
         private sealed class RestMeshCacheEntry
@@ -589,6 +590,7 @@ namespace lilMCR.BodyStudio
             public Vector4[] BoneIndices;
             public Vector4[] BoneWeights;
             public int[] Indices;
+            public byte[] TriBoundaryFlags;
             public Matrix4x4[] PreSkinMats;
             public Matrix4x4[] PostSkinMats;
             public Matrix4x4 FallbackPreWorld;
@@ -604,13 +606,15 @@ namespace lilMCR.BodyStudio
                 nrm = BodyStudioMeshEval.ComputeAreaWeightedNormals(pos, mesh);
 
             int vc = pos.Length;
+            int[] tris = BodySurfaceBvh.CollectActiveNonCollapsedTriangles(null, mesh, false);
             return new BodyRefMeshData
             {
                 RestPos = pos,
                 RestNormals = nrm,
                 BoneIndices = new Vector4[vc],
                 BoneWeights = new Vector4[vc],
-                Indices = BodyStudioMeshEval.CollectAllTriangles(mesh),
+                Indices = tris,
+                TriBoundaryFlags = BodySurfaceBvh.ComputeTriangleBoundaryFlags(pos, tris),
                 PreSkinMats = new[] { Matrix4x4.identity },
                 PostSkinMats = new[] { Matrix4x4.identity },
                 FallbackPreWorld = Matrix4x4.identity,
@@ -650,6 +654,7 @@ namespace lilMCR.BodyStudio
                 BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectActiveBlendShapes, out Vector3[] pos, out Vector3[] nrm, weightSource);
                 BodyStudioMeshEval.PackTop4Weights(bm, pos.Length, out Vector4[] bi, out Vector4[] bw);
                 int[] indices = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, pos, respectActiveBlendShapes, weightSource: weightSource);
+                byte[] triFlags = BodySurfaceBvh.ComputeTriangleBoundaryFlags(pos, indices);
                 geom = new StaticBodyGeomEntry
                 {
                     RestPos = pos,
@@ -657,6 +662,7 @@ namespace lilMCR.BodyStudio
                     BoneIndices = bi,
                     BoneWeights = bw,
                     Indices = indices,
+                    TriBoundaryFlags = triFlags,
                 };
                 if (_bodyGeomCache.Count > 16) _bodyGeomCache.Clear();
                 _bodyGeomCache[geomKey] = geom;
@@ -677,6 +683,7 @@ namespace lilMCR.BodyStudio
                 BoneIndices = geom.BoneIndices,
                 BoneWeights = geom.BoneWeights,
                 Indices = geom.Indices,
+                TriBoundaryFlags = geom.TriBoundaryFlags,
                 PreSkinMats = preSkins,
                 PostSkinMats = postSkins,
                 FallbackPreWorld = fbPre,
@@ -810,11 +817,14 @@ namespace lilMCR.BodyStudio
                     for (int v = 0; v < vc; v++) clothRestWorld[v] = clothFallbackPre.MultiplyPoint3x4(restPos[v]);
                 }
 
+                float restEps = Mathf.Max(1e-4f, settings != null ? settings.epsilonMin : 0.0015f);
+                float maxRestDist = Mathf.Max(0.12f, (settings != null ? settings.dCap : 0.025f) * 3.0f);
+                float maxRestDistSq = maxRestDist * maxRestDist;
                 int[] stack = new int[64];
                 for (int v = 0; v < vc; v++)
                 {
-                    restBvh.QueryClosest(clothRestWorld[v], out float dOrig, out _, out _, stack);
-                    origClearance[v] = dOrig;
+                    bool hit = restBvh.QueryClosest(clothRestWorld[v], maxRestDistSq, out float dOrig, out _, out _, stack);
+                    origClearance[v] = hit ? dOrig : restEps;
                 }
             }
             else
@@ -982,8 +992,24 @@ namespace lilMCR.BodyStudio
                             bodyBw[vOff + v] = bw;
                         }
                     }
-                    for (int k = 0; k < b.Indices.Length; k++)
-                        bodyTris[tOff + k] = (uint)(vOff + b.Indices[k]);
+                    int localTriCount = b.Indices.Length / 3;
+                    byte[] bFlags = b.TriBoundaryFlags;
+                    for (int t = 0; t < localTriCount; t++)
+                    {
+                        byte fl = bFlags != null && t < bFlags.Length ? bFlags[t] : (byte)0;
+                        uint u0 = (uint)(vOff + b.Indices[t * 3 + 0])
+                            | (((fl & 1u) != 0u ? 1u : 0u) << 31)
+                            | (((fl & 8u) != 0u ? 1u : 0u) << 30);
+                        uint u1 = (uint)(vOff + b.Indices[t * 3 + 1])
+                            | (((fl & 2u) != 0u ? 1u : 0u) << 31)
+                            | (((fl & 16u) != 0u ? 1u : 0u) << 30);
+                        uint u2 = (uint)(vOff + b.Indices[t * 3 + 2])
+                            | (((fl & 4u) != 0u ? 1u : 0u) << 31)
+                            | (((fl & 32u) != 0u ? 1u : 0u) << 30);
+                        bodyTris[tOff + t * 3 + 0] = u0;
+                        bodyTris[tOff + t * 3 + 1] = u1;
+                        bodyTris[tOff + t * 3 + 2] = u2;
+                    }
                 }
 
                 Array.Copy(b.PostSkinMats, 0, bodyPostMats, mOff, b.PostSkinMats.Length);
@@ -1189,6 +1215,7 @@ namespace lilMCR.BodyStudio
             shader.SetBuffer(k2, "_ClothRestVerts", _clothRestVerts);
             shader.SetBuffer(k2, "_ClothBoneIndices", _clothBoneIndices);
             shader.SetBuffer(k2, "_ClothBoneWeights", _clothBoneWeights);
+            shader.SetBuffer(k2, "_ClothPreSkinMats", _clothPreSkinMats);
             shader.SetBuffer(k2, "_ClothPostSkinMats", _clothPostSkinMats);
             shader.SetBuffer(k2, "_ClothOrigClearance", _clothOrigClearance);
             shader.SetBuffer(k2, "_BodyTriWorld", _bodyTriWorld);
@@ -1407,14 +1434,20 @@ namespace lilMCR.BodyStudio
                     continue;
                 }
 
-                postBvh.QueryClosest(postPos[i], out float dNew, out Vector3 nOut, out _, stack);
-                float dTarget = Mathf.Max(epsMin, Mathf.Min(dOrig, dCap));
-                float maxFalseInsideDepth = Mathf.Max(dCap * 2.0f, 0.045f);
+                float maxQueryDist = Mathf.Max(dCap * 2.2f, dCap + 0.045f);
+                if (!postBvh.QueryClosest(postPos[i], maxQueryDist * maxQueryDist, out float dNew, out Vector3 nOut, out _, stack))
+                    continue;
+
+                float nScale = ComputeShrinkScaleAlongNormal(in mPre, in mPost, nOut);
+                float effEps = epsMin * nScale;
+                float effCap = dCap * nScale;
+                float dTarget = Mathf.Max(effEps, Mathf.Min(dOrig * nScale, effCap));
+                float maxFalseInsideDepth = Mathf.Max(effCap * 2.0f, 0.045f * nScale);
                 float distantRestThresh = Mathf.Max(dCap * 3.0f, 0.075f);
-                bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02f);
+                bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02f * nScale);
                 if (!falseInside && dNew < dTarget)
                 {
-                    float maxPush = Mathf.Max(dCap * 1.8f, 0.045f);
+                    float maxPush = Mathf.Max(effCap * 1.8f, 0.045f * nScale);
                     float dd = Mathf.Min(dTarget - dNew, maxPush);
                     disp[i] = nOut * dd;
                     pushN[i] = nOut;
@@ -1979,12 +2012,38 @@ namespace lilMCR.BodyStudio
             return new Vector3(Vector3.Dot(r0, d), Vector3.Dot(r1, d), Vector3.Dot(r2, d)) * invDet;
         }
 
+        private static float ComputeShrinkScaleAlongNormal(in Matrix4x4 mPre, in Matrix4x4 mPost, Vector3 worldNormal)
+        {
+            Vector3 pc0 = new Vector3(mPre.m00, mPre.m10, mPre.m20);
+            Vector3 pc1 = new Vector3(mPre.m01, mPre.m11, mPre.m21);
+            Vector3 pc2 = new Vector3(mPre.m02, mPre.m12, mPre.m22);
+            Vector3 r0 = Vector3.Cross(pc1, pc2);
+            Vector3 r1 = Vector3.Cross(pc2, pc0);
+            Vector3 r2 = Vector3.Cross(pc0, pc1);
+            float det = Vector3.Dot(pc0, r0);
+            if (Mathf.Abs(det) < 1e-10f) return 1f;
+
+            float invDet = 1f / det;
+            Vector3 vLocal = new Vector3(
+                Vector3.Dot(r0, worldNormal),
+                Vector3.Dot(r1, worldNormal),
+                Vector3.Dot(r2, worldNormal)) * invDet;
+
+            Vector3 qc0 = new Vector3(mPost.m00, mPost.m10, mPost.m20);
+            Vector3 qc1 = new Vector3(mPost.m01, mPost.m11, mPost.m21);
+            Vector3 qc2 = new Vector3(mPost.m02, mPost.m12, mPost.m22);
+            Vector3 vPost = qc0 * vLocal.x + qc1 * vLocal.y + qc2 * vLocal.z;
+            return Mathf.Clamp(vPost.magnitude, 0.15f, 1f);
+        }
+
         private static Vector3 TransformNormalByTranspose(in Matrix4x4 m, Vector3 n)
         {
             Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
             Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
             Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
+            float det = Vector3.Dot(c0, Vector3.Cross(c1, c2));
             Vector3 tn = new Vector3(Vector3.Dot(c0, n), Vector3.Dot(c1, n), Vector3.Dot(c2, n));
+            if (det < 0f) tn = -tn;
             float sq = tn.sqrMagnitude;
             return sq > 1e-16f ? tn * (1f / Mathf.Sqrt(sq)) : n;
         }

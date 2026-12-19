@@ -279,6 +279,7 @@ namespace lilMCR.BodyStudio
             { "有尚未套用的變更", new[] { "Unapplied changes", "未適用の変更があります", "적용되지 않은 변경 있음" } },
             { "尚未建立元件（按「套用」寫入角色）", new[] { "Not applied yet (click Apply to attach)", "未適用（クリックでコンポーネント作成・反映）", "미적용 ('적용' 시 아바타에 추가)" } },
             { "已套用至角色", new[] { "Applied to avatar", "アバターに適用済み", "아바타에 적용됨" } },
+            { "已套用", new[] { "Applied", "適用済み", "적용됨" } },
             { "還原變更", new[] { "Revert", "元に戻す", "되돌리기" } },
             { "套用", new[] { "Apply", "適用", "적용" } },
             { "目前的體型調整尚未套用。要套用後關閉，還是取消變更直接關閉？", new[] { "Your body changes have not been applied yet. Apply before closing, or discard and close?", "現在の体型調整がまだ適用されていません。適用して閉じますか、変更を破棄して閉じますか？", "현재 체형 조정이 적용되지 않았습니다. 적용 후 닫으시겠습니까, 아니면 변경을 취소하고 닫으시겠습니까?" } },

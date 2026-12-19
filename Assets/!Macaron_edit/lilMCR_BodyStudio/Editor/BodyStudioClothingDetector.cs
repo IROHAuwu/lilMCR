@@ -1213,11 +1213,11 @@ namespace lilMCR.BodyStudio
         private readonly struct PosKey : IEquatable<PosKey>
         {
             private readonly int x, y, z;
-            public PosKey(Vector3 v)
+            public PosKey(Vector3 v, float scale = 10000f)
             {
-                x = Mathf.RoundToInt(v.x * 10000f);
-                y = Mathf.RoundToInt(v.y * 10000f);
-                z = Mathf.RoundToInt(v.z * 10000f);
+                x = Mathf.RoundToInt(v.x * scale);
+                y = Mathf.RoundToInt(v.y * scale);
+                z = Mathf.RoundToInt(v.z * scale);
             }
             public bool Equals(PosKey other) => x == other.x && y == other.y && z == other.z;
             public override bool Equals(object obj) => obj is PosKey o && Equals(o);
@@ -1235,6 +1235,7 @@ namespace lilMCR.BodyStudio
         private readonly Vector3[] _faceNormals;
         private readonly Vector3[] _vertPseudoNormals;
         private readonly Vector3[] _edgePseudoNormals; // 3 per triangle: (0,1), (1,2), (2,0)
+        private readonly byte[] _triBoundaryFlags;     // bits 0..2: open edges (01,12,20), bits 3..5: open verts (0,1,2)
         private readonly int[] _triOrder;
         private readonly Vector3[] _triMin;
         private readonly Vector3[] _triMax;
@@ -1260,6 +1261,7 @@ namespace lilMCR.BodyStudio
             _faceNormals = new Vector3[_triCount];
             _vertPseudoNormals = new Vector3[_verts.Length];
             _edgePseudoNormals = new Vector3[_triCount * 3];
+            _triBoundaryFlags = new byte[_triCount];
             _triOrder = new int[_triCount];
             _triMin = new Vector3[_triCount];
             _triMax = new Vector3[_triCount];
@@ -1395,6 +1397,53 @@ namespace lilMCR.BodyStudio
             float ratio = float.IsNaN(minAreaRatio) || minAreaRatio < 0f ? 0f : minAreaRatio;
             float minAreaRatioSq = ratio * ratio;
             int vc = blendedVerts.Length;
+
+            // Weld unblended vertices (scale-invariant) and detect vertices pulled into collapsed (< minAreaRatio)
+            // edges by body-hide BlendShapes (e.g. Hip_OFF, Knee_OFF, MA ShapeChanger), so stretched conical
+            // transition/cap triangles bridging unhidden rims to collapsed bone points are excluded cleanly.
+            float diagSq = mesh.bounds.size.sqrMagnitude;
+            if (!(diagSq > 1e-16f))
+            {
+                Vector3 bMin = unblendedVerts[0], bMax = unblendedVerts[0];
+                int step = Math.Max(1, vc / 512);
+                for (int i = step; i < vc; i += step)
+                {
+                    bMin = Vector3.Min(bMin, unblendedVerts[i]);
+                    bMax = Vector3.Max(bMax, unblendedVerts[i]);
+                }
+                diagSq = (bMax - bMin).sqrMagnitude;
+            }
+            float diag = Mathf.Sqrt(Mathf.Max(1e-24f, diagSq));
+            float weldScale = 15000f / Mathf.Max(1e-6f, diag);
+            float minOrigEdgeSq = Mathf.Max(1e-28f, diagSq * 1e-12f);
+
+            var unblendedWeld = new int[vc];
+            var weldLookup = new Dictionary<PosKey, int>(vc);
+            int weldCount = 0;
+            for (int i = 0; i < vc; i++)
+            {
+                var key = new PosKey(unblendedVerts[i], weldScale);
+                if (!weldLookup.TryGetValue(key, out int wid))
+                {
+                    wid = weldCount++;
+                    weldLookup.Add(key, wid);
+                }
+                unblendedWeld[i] = wid;
+            }
+
+            var collapsedWeld = new bool[weldCount];
+            for (int t = 0; t + 2 < allTris.Length; t += 3)
+            {
+                int ia = allTris[t];
+                int ib = allTris[t + 1];
+                int ic = allTris[t + 2];
+                if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc)
+                    continue;
+                MarkCollapsedEdgeVertices(unblendedVerts, blendedVerts, unblendedWeld, collapsedWeld, ia, ib, minOrigEdgeSq, minAreaRatioSq);
+                MarkCollapsedEdgeVertices(unblendedVerts, blendedVerts, unblendedWeld, collapsedWeld, ib, ic, minOrigEdgeSq, minAreaRatioSq);
+                MarkCollapsedEdgeVertices(unblendedVerts, blendedVerts, unblendedWeld, collapsedWeld, ic, ia, minOrigEdgeSq, minAreaRatioSq);
+            }
+
             var kept = new List<int>(allTris.Length);
 
             for (int t = 0; t + 2 < allTris.Length; t += 3)
@@ -1403,6 +1452,11 @@ namespace lilMCR.BodyStudio
                 int ib = allTris[t + 1];
                 int ic = allTris[t + 2];
                 if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc)
+                    continue;
+
+                if (collapsedWeld[unblendedWeld[ia]]
+                    || collapsedWeld[unblendedWeld[ib]]
+                    || collapsedWeld[unblendedWeld[ic]])
                     continue;
 
                 float curCrossSq = Vector3.Cross(
@@ -1425,6 +1479,109 @@ namespace lilMCR.BodyStudio
             }
 
             return kept.Count == allTris.Length ? allTris : kept.ToArray();
+        }
+
+        private static void MarkCollapsedEdgeVertices(
+            Vector3[] unblended,
+            Vector3[] blended,
+            int[] unblendedWeld,
+            bool[] collapsedWeld,
+            int i0,
+            int i1,
+            float minOrigEdgeSq,
+            float minRatioSq)
+        {
+            float origSq = (unblended[i1] - unblended[i0]).sqrMagnitude;
+            if (!(origSq > minOrigEdgeSq) || float.IsInfinity(origSq)) return;
+            float curSq = (blended[i1] - blended[i0]).sqrMagnitude;
+            if (curSq >= origSq * minRatioSq) return;
+
+            float minMoveSq = origSq * 0.16f;
+            if ((blended[i0] - unblended[i0]).sqrMagnitude >= minMoveSq)
+                collapsedWeld[unblendedWeld[i0]] = true;
+            if ((blended[i1] - unblended[i1]).sqrMagnitude >= minMoveSq)
+                collapsedWeld[unblendedWeld[i1]] = true;
+        }
+
+        internal static byte[] ComputeTriangleBoundaryFlags(Vector3[] verts, int[] tris)
+        {
+            int triCount = tris != null ? tris.Length / 3 : 0;
+            if (verts == null || verts.Length == 0 || triCount == 0)
+                return Array.Empty<byte>();
+
+            int vc = verts.Length;
+            Vector3 bMin = verts[0], bMax = verts[0];
+            int step = Math.Max(1, vc / 512);
+            for (int i = step; i < vc; i += step)
+            {
+                bMin = Vector3.Min(bMin, verts[i]);
+                bMax = Vector3.Max(bMax, verts[i]);
+            }
+            float diag = (bMax - bMin).magnitude;
+            float weldScale = diag > 1e-6f ? (15000f / diag) : 10000f;
+
+            var weldId = new int[vc];
+            var posToWeld = new Dictionary<PosKey, int>(vc);
+            int weldCount = 0;
+            for (int i = 0; i < vc; i++)
+            {
+                var key = new PosKey(verts[i], weldScale);
+                if (!posToWeld.TryGetValue(key, out int id))
+                {
+                    id = weldCount++;
+                    posToWeld.Add(key, id);
+                }
+                weldId[i] = id;
+            }
+
+            var edgeCounts = new Dictionary<ulong, int>(triCount * 2);
+            for (int t = 0; t < triCount; t++)
+            {
+                int ia = tris[t * 3];
+                int ib = tris[t * 3 + 1];
+                int ic = tris[t * 3 + 2];
+                if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc) continue;
+                int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
+                if (wa == wb || wb == wc || wc == wa) continue;
+                IncrementEdgeCount(edgeCounts, wa, wb);
+                IncrementEdgeCount(edgeCounts, wb, wc);
+                IncrementEdgeCount(edgeCounts, wc, wa);
+            }
+
+            var openWeld = new bool[weldCount];
+            foreach (var kv in edgeCounts)
+            {
+                if (kv.Value != 1) continue;
+                openWeld[(int)(kv.Key >> 32)] = true;
+                openWeld[(int)(kv.Key & 0xFFFFFFFFu)] = true;
+            }
+
+            var flags = new byte[triCount];
+            for (int t = 0; t < triCount; t++)
+            {
+                int ia = tris[t * 3];
+                int ib = tris[t * 3 + 1];
+                int ic = tris[t * 3 + 2];
+                if ((uint)ia >= (uint)vc || (uint)ib >= (uint)vc || (uint)ic >= (uint)vc) continue;
+                int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
+                byte f = 0;
+                if (wa != wb && edgeCounts.TryGetValue(EdgeKey(wa, wb), out int c0) && c0 == 1) f |= 1;
+                if (wb != wc && edgeCounts.TryGetValue(EdgeKey(wb, wc), out int c1) && c1 == 1) f |= 2;
+                if (wc != wa && edgeCounts.TryGetValue(EdgeKey(wc, wa), out int c2) && c2 == 1) f |= 4;
+                if (openWeld[wa]) f |= 8;
+                if (openWeld[wb]) f |= 16;
+                if (openWeld[wc]) f |= 32;
+                flags[t] = f;
+            }
+            return flags;
+        }
+
+        private static void IncrementEdgeCount(Dictionary<ulong, int> map, int w0, int w1)
+        {
+            if (w0 == w1) return;
+            ulong key = EdgeKey(w0, w1);
+            map.TryGetValue(key, out int c);
+            map[key] = c + 1;
         }
 
         public static BodySurfaceBvh BuildFromRenderers(
@@ -1512,12 +1669,24 @@ namespace lilMCR.BodyStudio
         {
             // Weld positions to compute continuous angle-weighted vertex and edge pseudonormals across UV seams.
             int vc = _verts.Length;
+            if (vc == 0 || _triCount == 0) return;
+
+            Vector3 gMin = _verts[0], gMax = _verts[0];
+            int step = Math.Max(1, vc / 512);
+            for (int i = step; i < vc; i += step)
+            {
+                gMin = Vector3.Min(gMin, _verts[i]);
+                gMax = Vector3.Max(gMax, _verts[i]);
+            }
+            float diag = (gMax - gMin).magnitude;
+            float weldScale = diag > 1e-6f ? (15000f / diag) : 10000f;
+
             var weldId = new int[vc];
             var posToWeld = new Dictionary<PosKey, int>(vc);
             var weldCount = 0;
             for (int i = 0; i < vc; i++)
             {
-                var key = new PosKey(_verts[i]);
+                var key = new PosKey(_verts[i], weldScale);
                 if (!posToWeld.TryGetValue(key, out int id))
                 {
                     id = weldCount++;
@@ -1528,6 +1697,7 @@ namespace lilMCR.BodyStudio
 
             var weldNormSum = new Vector3[weldCount];
             var edgeNormSum = new Dictionary<ulong, Vector3>(_triCount * 2);
+            var edgeCounts = new Dictionary<ulong, int>(_triCount * 2);
 
             for (int t = 0; t < _triCount; t++)
             {
@@ -1560,13 +1730,25 @@ namespace lilMCR.BodyStudio
                 float angB = SafeAngle(-ab, bc);
                 float angC = SafeAngle(-ac, -bc);
 
-                weldNormSum[weldId[ia]] += fn * angA;
-                weldNormSum[weldId[ib]] += fn * angB;
-                weldNormSum[weldId[ic]] += fn * angC;
+                int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
+                weldNormSum[wa] += fn * angA;
+                weldNormSum[wb] += fn * angB;
+                weldNormSum[wc] += fn * angC;
 
-                AccumulateEdgeNormal(edgeNormSum, weldId[ia], weldId[ib], fn);
-                AccumulateEdgeNormal(edgeNormSum, weldId[ib], weldId[ic], fn);
-                AccumulateEdgeNormal(edgeNormSum, weldId[ic], weldId[ia], fn);
+                AccumulateEdgeNormal(edgeNormSum, wa, wb, fn);
+                AccumulateEdgeNormal(edgeNormSum, wb, wc, fn);
+                AccumulateEdgeNormal(edgeNormSum, wc, wa, fn);
+                IncrementEdgeCount(edgeCounts, wa, wb);
+                IncrementEdgeCount(edgeCounts, wb, wc);
+                IncrementEdgeCount(edgeCounts, wc, wa);
+            }
+
+            var openWeld = new bool[weldCount];
+            foreach (var kv in edgeCounts)
+            {
+                if (kv.Value != 1) continue;
+                openWeld[(int)(kv.Key >> 32)] = true;
+                openWeld[(int)(kv.Key & 0xFFFFFFFFu)] = true;
             }
 
             for (int i = 0; i < vc; i++)
@@ -1581,9 +1763,19 @@ namespace lilMCR.BodyStudio
                 int ia = _tris[t * 3];
                 int ib = _tris[t * 3 + 1];
                 int ic = _tris[t * 3 + 2];
-                _edgePseudoNormals[t * 3 + 0] = LookupEdgeNormal(edgeNormSum, weldId[ia], weldId[ib], _faceNormals[t]);
-                _edgePseudoNormals[t * 3 + 1] = LookupEdgeNormal(edgeNormSum, weldId[ib], weldId[ic], _faceNormals[t]);
-                _edgePseudoNormals[t * 3 + 2] = LookupEdgeNormal(edgeNormSum, weldId[ic], weldId[ia], _faceNormals[t]);
+                int wa = weldId[ia], wb = weldId[ib], wc = weldId[ic];
+                _edgePseudoNormals[t * 3 + 0] = LookupEdgeNormal(edgeNormSum, wa, wb, _faceNormals[t]);
+                _edgePseudoNormals[t * 3 + 1] = LookupEdgeNormal(edgeNormSum, wb, wc, _faceNormals[t]);
+                _edgePseudoNormals[t * 3 + 2] = LookupEdgeNormal(edgeNormSum, wc, wa, _faceNormals[t]);
+
+                byte f = 0;
+                if (wa != wb && edgeCounts.TryGetValue(EdgeKey(wa, wb), out int c0) && c0 == 1) f |= 1;
+                if (wb != wc && edgeCounts.TryGetValue(EdgeKey(wb, wc), out int c1) && c1 == 1) f |= 2;
+                if (wc != wa && edgeCounts.TryGetValue(EdgeKey(wc, wa), out int c2) && c2 == 1) f |= 4;
+                if (openWeld[wa]) f |= 8;
+                if (openWeld[wb]) f |= 16;
+                if (openWeld[wc]) f |= 32;
+                _triBoundaryFlags[t] = f;
             }
         }
 
@@ -1714,6 +1906,7 @@ namespace lilMCR.BodyStudio
 
             float bestDistSq = maxDistSq;
             int bestTri = -1;
+            int bestRegionKind = 2;
             Vector3 bestQ = p;
             Vector3 bestPseudo = Vector3.up;
 
@@ -1745,6 +1938,7 @@ namespace lilMCR.BodyStudio
                         {
                             bestDistSq = dSq;
                             bestTri = t;
+                            bestRegionKind = regionKind;
                             bestQ = q;
                             bestPseudo = SelectPseudonormal(t, ia, ib, ic, regionKind, regionLocalIdx);
                         }
@@ -1778,16 +1972,41 @@ namespace lilMCR.BodyStudio
                 return false;
             }
 
-            float dist = Mathf.Sqrt(bestDistSq);
             Vector3 diff = p - bestQ;
+            if (bestRegionKind != 2)
+            {
+                Vector3 va = _verts[_tris[bestTri * 3]];
+                Vector3 vb = _verts[_tris[bestTri * 3 + 1]];
+                Vector3 vc = _verts[_tris[bestTri * 3 + 2]];
+                Vector3 fn = _faceNormals[bestTri];
+                float dNrm = Vector3.Dot(diff, fn);
+                Vector3 dTan = diff - fn * dNrm;
+                float maxEdgeSq = Mathf.Max(
+                    (vb - va).sqrMagnitude,
+                    Mathf.Max((vc - vb).sqrMagnitude, (va - vc).sqrMagnitude));
+                float minOverhang = Mathf.Clamp(0.25f * Mathf.Sqrt(maxEdgeSq), 0.0005f, 0.003f);
+                bool triTouchesOpenRim = _triBoundaryFlags[bestTri] != 0;
+                float overhangThresh = triTouchesOpenRim
+                    ? Mathf.Max(minOverhang, 0.45f * Mathf.Abs(dNrm))
+                    : Mathf.Max(minOverhang * 1.5f, 1.15f * Mathf.Abs(dNrm));
+                if (dTan.sqrMagnitude > overhangThresh * overhangThresh)
+                {
+                    signedDist = 1f;
+                    outwardNormal = Vector3.up;
+                    closestPoint = p;
+                    return false;
+                }
+            }
+
+            float dist = Mathf.Sqrt(bestDistSq);
             float sign = Vector3.Dot(diff, bestPseudo) >= 0f ? 1f : -1f;
             signedDist = sign * dist;
             closestPoint = bestQ;
 
-            if (dist > 1e-5f)
+            if (sign > 0f && dist > 1e-5f)
             {
-                Vector3 dir = diff * (sign / dist);
-                outwardNormal = Vector3.Dot(dir, bestPseudo) > 0.25f ? dir : bestPseudo;
+                Vector3 dir = diff * (1f / dist);
+                outwardNormal = Vector3.Dot(dir, bestPseudo) > 0.85f ? dir : bestPseudo;
             }
             else
             {

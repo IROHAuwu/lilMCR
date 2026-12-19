@@ -151,8 +151,9 @@ namespace lilMCR.BodyStudio
                     nextPreviewPushTime = now + 0.05;
                     PushDraftToPreviewState();
                 }
-                // Run the final full-quality BlendShape polish pass once clicking/dragging pauses for 0.22s.
-                if (now - lastDragEventTime > 0.22)
+                // Run the final full-quality BlendShape polish pass once mouse release settles.
+                if ((GUIUtility.hotControl == 0 && now - lastDragEventTime > 0.16)
+                    || now - lastDragEventTime > 1.5)
                 {
                     EndInteractiveDrag();
                 }
@@ -482,6 +483,7 @@ namespace lilMCR.BodyStudio
             cachedStudio = IsSceneObject(avatar) ? FindStudioOnAvatar(avatar) : null;
             baselineDraft = BodyStudioDraft.FromComponent(cachedStudio);
             workingDraft = baselineDraft.Clone();
+            draftDirtyCacheValid = false;
             draftInitialized = IsSceneObject(avatar);
             InvalidatePlacementCache();
 
@@ -596,6 +598,7 @@ namespace lilMCR.BodyStudio
             {
                 baselineDraft = BodyStudioDraft.FromComponent(cachedStudio);
                 workingDraft = baselineDraft.Clone();
+                draftDirtyCacheValid = false;
                 draftInitialized = true;
                 PushDraftToPreviewState();
             }
@@ -684,9 +687,10 @@ namespace lilMCR.BodyStudio
 
         private void UpdateHairPreviewPause()
         {
-            bool wantPause = BodyStudioPreviewState.LivePreviewEnabled
-                && IsSceneObject(avatar)
-                && (BodyStudioPreviewState.IsInteractiveDrag || BodyStudioPreviewState.IsPosePreviewActive);
+            // Keep Sheer Hair NDMF preview paused steadily while Body Studio is open with Live Preview
+            // (matching Color Changer and Photo Craft) so slider touches/releases never toggle NDMF PreviewPrefs
+            // or trigger full proxy pipeline teardowns that snap the avatar back to its unscaled shape.
+            bool wantPause = BodyStudioPreviewState.LivePreviewEnabled && IsSceneObject(avatar);
             if (wantPause && !hairPauseHeld)
             {
                 MacaronHairPreviewPause.Acquire(this, out _);
@@ -2472,11 +2476,14 @@ namespace lilMCR.BodyStudio
                 }
 
                 bool canApply = (dirty || !hasComp) && !EditorApplication.isPlayingOrWillChangePlaymode;
+                string applyLabel = (!dirty && hasComp)
+                    ? ("✓ " + BodyStudioLocalization.T("已套用"))
+                    : BodyStudioLocalization.T("套用");
                 using (new EditorGUI.DisabledScope(!canApply))
                 {
                     Color prevBg = GUI.backgroundColor;
                     if (canApply) GUI.backgroundColor = MacaronGUI.Mint;
-                    if (GUILayout.Button(BodyStudioLocalization.T("套用"), GUILayout.Width(96f), GUILayout.Height(24f)))
+                    if (GUILayout.Button(applyLabel, GUILayout.Width(96f), GUILayout.Height(24f)))
                     {
                         ApplyDraft();
                     }
@@ -2574,6 +2581,11 @@ namespace lilMCR.BodyStudio
             baselineDraft = BodyStudioDraft.FromComponent(targetStudio);
             workingDraft = baselineDraft.Clone();
             draftInitialized = true;
+            cachedDraftDirty = false;
+            draftDirtyCacheValid = true;
+            wasInteractiveDrag = false;
+            pendingPreviewPush = false;
+            BodyStudioPreviewState.SetInteractiveDrag(false);
 
             BodyStudioPreviewState.SetActiveStudio(targetStudio);
             PushDraftToPreviewState();
@@ -2599,6 +2611,7 @@ namespace lilMCR.BodyStudio
             workingDraft.Clamp();
             workingDraft.protection.Clamp();
             draftDirtyCacheValid = false;
+            if (statusBannerType == MessageType.Info) statusBanner = null;
             InvalidatePlacementCache();
 
             previewView?.MarkDraftDirty();

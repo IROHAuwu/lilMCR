@@ -904,7 +904,10 @@ namespace lilMCR.BodyStudio
                 {
                     if (oldMeshes[i] != null) Object.DestroyImmediate(oldMeshes[i]);
                 }
-                if (hadCustomMeshes && !BodyStudioPreviewState.IsInteractiveDrag && !BodyStudioPreviewState.IsPosePreviewActive)
+                if (hadCustomMeshes
+                    && draft == null
+                    && !BodyStudioPreviewState.IsInteractiveDrag
+                    && !BodyStudioPreviewState.IsPosePreviewActive)
                 {
                     BodyStudioPreviewFilter.NotifyDownstreamPreviewChanged();
                 }
@@ -1202,6 +1205,7 @@ namespace lilMCR.BodyStudio
             _lastClothConfigHash = clothConfigHash;
 
             if (anyNonClothUpdated
+                && draft == null
                 && !isFastPass
                 && !BodyStudioPreviewState.IsInteractiveDrag
                 && !BodyStudioPreviewState.IsPosePreviewActive)

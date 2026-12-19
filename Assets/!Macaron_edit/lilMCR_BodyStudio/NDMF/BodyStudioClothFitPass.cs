@@ -171,6 +171,7 @@ namespace lilMCR.BodyStudio
             public float MeanPositiveClearance;
             public BodyClothGraph Graph;
             public Vector3[] PostWorldPos;
+            public Matrix4x4[] PreBlendedMats;
             public Matrix4x4[] PostBlendedMats;
             public Vector3 PostMin;
             public Vector3 PostMax;
@@ -205,12 +206,28 @@ namespace lilMCR.BodyStudio
                     target.Renderer, srcMesh, respectShapes,
                     out Vector3[] restPos, out Vector3[] restNrm);
 
-                Vector3[] restWorldPos = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(
-                    target.Renderer, srcMesh, restPos, restNrm, preWorld, out _);
-
                 int vc = restPos.Length;
+                var restWorldPos = new Vector3[vc];
+                var preBlendedMats = new Matrix4x4[vc];
+                Matrix4x4[] preSkinMats = BodyStudioMeshEval.BuildSkinningMatrices(target.Renderer, srcMesh, preWorld);
+                BodyStudioMeshEval.ResolveBoneWorldMatrix(target.Renderer.transform, preWorld, out Matrix4x4 fallbackPre);
+                if (preSkinMats != null)
+                {
+                    BodyStudioMeshEval.EvaluateSkinned(
+                        restPos, restNrm, srcMesh, preSkinMats, fallbackPre,
+                        restWorldPos, null, preBlendedMats);
+                }
+                else
+                {
+                    for (int v = 0; v < vc; v++)
+                    {
+                        preBlendedMats[v] = fallbackPre;
+                        restWorldPos[v] = fallbackPre.MultiplyPoint3x4(restPos[v]);
+                    }
+                }
+
                 var origClearance = new float[vc];
-                EvaluateOrigClearanceParallel(restWorldPos, restBodyBvh, settings.dCap, origClearance, out float meanPos);
+                EvaluateOrigClearanceParallel(restWorldPos, restBodyBvh, settings.epsilonMin, settings.dCap, origClearance, out float meanPos);
 
                 BodyClothGraph graph = BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings);
 
@@ -250,6 +267,7 @@ namespace lilMCR.BodyStudio
                     MeanPositiveClearance = meanPos,
                     Graph = graph,
                     PostWorldPos = postWorldPos,
+                    PreBlendedMats = preBlendedMats,
                     PostBlendedMats = postBlendedMats,
                     PostMin = postMin,
                     PostMax = postMax,
@@ -409,6 +427,7 @@ namespace lilMCR.BodyStudio
         private static void EvaluateOrigClearanceParallel(
             Vector3[] restWorldPos,
             BodySurfaceBvh restBodyBvh,
+            float epsMin,
             float dCap,
             float[] origClearance,
             out float meanPositive)
@@ -416,8 +435,9 @@ namespace lilMCR.BodyStudio
             int vc = restWorldPos.Length;
             Vector3 rootMin = restBodyBvh.RootMin;
             Vector3 rootMax = restBodyBvh.RootMax;
-            float cutoff = dCap + 0.05f;
+            float cutoff = Mathf.Max(0.12f, dCap * 3.0f);
             float cutoffSq = cutoff * cutoff;
+            float openHoleFallback = Mathf.Max(1e-4f, epsMin);
 
             if (vc < BvhParallelThreshold)
             {
@@ -428,11 +448,11 @@ namespace lilMCR.BodyStudio
                     float aabbDistSq = BodySurfaceBvh.AabbDistSq(p, rootMin, rootMax);
                     if (aabbDistSq > cutoffSq)
                     {
-                        origClearance[v] = Mathf.Sqrt(aabbDistSq);
+                        origClearance[v] = openHoleFallback;
                         continue;
                     }
-                    restBodyBvh.QueryClosest(p, float.MaxValue, out float d, out _, out _, stack);
-                    origClearance[v] = d;
+                    bool hit = restBodyBvh.QueryClosest(p, cutoffSq, out float d, out _, out _, stack);
+                    origClearance[v] = hit ? d : openHoleFallback;
                 }
             }
             else
@@ -447,11 +467,11 @@ namespace lilMCR.BodyStudio
                         float aabbDistSq = BodySurfaceBvh.AabbDistSq(p, rootMin, rootMax);
                         if (aabbDistSq > cutoffSq)
                         {
-                            origClearance[v] = Mathf.Sqrt(aabbDistSq);
+                            origClearance[v] = openHoleFallback;
                             continue;
                         }
-                        restBodyBvh.QueryClosest(p, float.MaxValue, out float d, out _, out _, stack);
-                        origClearance[v] = d;
+                        bool hit = restBodyBvh.QueryClosest(p, cutoffSq, out float d, out _, out _, stack);
+                        origClearance[v] = hit ? d : openHoleFallback;
                     }
                 });
             }
@@ -515,8 +535,10 @@ namespace lilMCR.BodyStudio
                 var stack = new int[64];
                 for (int w = 0; w < wc; w++)
                 {
+                    int repVert = graph.WeldToVerts[w][0];
                     if (EvaluateWeldedClearanceAt(
-                        w, collisionBvhs, weldOrigDist, weldPostPos,
+                        w, repVert, collisionBvhs, weldOrigDist, weldPostPos,
+                        item.PreBlendedMats, item.PostBlendedMats,
                         epsMin, dCap, queryMaxDistSq, stack,
                         weldNewDist, weldNormal, signedGap))
                     {
@@ -533,8 +555,10 @@ namespace lilMCR.BodyStudio
                     int localViolations = 0;
                     for (int w = range.Item1; w < range.Item2; w++)
                     {
+                        int repVert = graph.WeldToVerts[w][0];
                         if (EvaluateWeldedClearanceAt(
-                            w, collisionBvhs, weldOrigDist, weldPostPos,
+                            w, repVert, collisionBvhs, weldOrigDist, weldPostPos,
+                            item.PreBlendedMats, item.PostBlendedMats,
                             epsMin, dCap, queryMaxDistSq, stack,
                             weldNewDist, weldNormal, signedGap))
                         {
@@ -657,9 +681,12 @@ namespace lilMCR.BodyStudio
 
         private static bool EvaluateWeldedClearanceAt(
             int w,
+            int repVert,
             IReadOnlyList<BodySurfaceBvh> collisionBvhs,
             float[] weldOrigDist,
             Vector3[] weldPostPos,
+            Matrix4x4[] preBlendedMats,
+            Matrix4x4[] postBlendedMats,
             float epsMin,
             float dCap,
             float queryMaxDistSq,
@@ -690,16 +717,31 @@ namespace lilMCR.BodyStudio
 
             weldNewDist[w] = dNew;
             weldNormal[w] = nOut;
-            float dTarget = Mathf.Max(epsMin, Mathf.Min(dOrig, dCap));
+            float nScale = (preBlendedMats != null && postBlendedMats != null && (uint)repVert < (uint)preBlendedMats.Length)
+                ? ComputeShrinkScaleAlongNormal(in preBlendedMats[repVert], in postBlendedMats[repVert], nOut)
+                : 1f;
+            float effEps = epsMin * nScale;
+            float effCap = dCap * nScale;
+            float dTarget = Mathf.Max(effEps, Mathf.Min(dOrig * nScale, effCap));
             float gap = dTarget - dNew;
             // Guard against open-rim false-inside hits and teleported / animated BoneProxy props.
-            float maxFalseInsideDepth = Mathf.Max(0.055f, dCap * 2.2f);
+            float maxFalseInsideDepth = Mathf.Max(0.055f * nScale, effCap * 2.2f);
             float distantRestThresh = Mathf.Max(0.08f, dCap * 3.0f);
-            if (dNew < -maxFalseInsideDepth || gap > Mathf.Max(0.08f, dCap * 3.0f) || (dOrig > distantRestThresh && dNew < -0.025f))
+            if (dNew < -maxFalseInsideDepth || gap > Mathf.Max(0.08f * nScale, effCap * 3.0f) || (dOrig > distantRestThresh && dNew < -0.025f * nScale))
                 gap = 0f;
 
             signedGap[w] = gap;
             return gap > 1e-6f;
+        }
+
+        private static float ComputeShrinkScaleAlongNormal(in Matrix4x4 mPre, in Matrix4x4 mPost, Vector3 worldNormal)
+        {
+            Vector3 vLocal = InvertAffineVector(in mPre, worldNormal);
+            Vector3 qc0 = new Vector3(mPost.m00, mPost.m10, mPost.m20);
+            Vector3 qc1 = new Vector3(mPost.m01, mPost.m11, mPost.m21);
+            Vector3 qc2 = new Vector3(mPost.m02, mPost.m12, mPost.m22);
+            Vector3 vPost = qc0 * vLocal.x + qc1 * vLocal.y + qc2 * vLocal.z;
+            return Mathf.Clamp(vPost.magnitude, 0.15f, 1f);
         }
 
         private static bool SolvePcgSystem(
