@@ -58,20 +58,22 @@ float fbmBase(vec2 xz) {
 
 float strataHeight(vec2 xz) {
   float b = fbmBase(xz);
-  // Subtle sweeping canyon dip across the lower-center to frame depth majestically
-  float canyon = smoothstep(0.0, 9.5, abs(xz.x * 0.85 + sin(xz.y * 0.18) * 2.4));
-  float macro = b * 2.35 + canyon * 0.48 - 1.35;
+  // Wide diagonal canyon sweeping toward the far horizon for cinematic oblique depth
+  float canyon = smoothstep(0.0, 11.5, abs((xz.x + 1.2) * 0.78 + sin(xz.y * 0.16) * 2.8));
+  float backLift = smoothstep(6.0, -18.0, xz.y) * 1.15;
+  float macro = b * 2.75 + canyon * 0.65 + backLift - 1.65;
 
-  // Soft-stepped vertex terracing (crisp razor strata shelves refined in fragment shader)
-  float layers = macro * 3.1;
+  // Soft-stepped vertex terracing (crisp carved strata shelves refined in fragment shader)
+  float scale = 3.25;
+  float layers = macro * scale;
   float idx = floor(layers);
   float f = fract(layers);
-  float stepped = idx + smoothstep(0.50, 0.92, f);
-  return stepped / 3.1;
+  float stepped = idx + smoothstep(0.50, 0.90, f);
+  return stepped / scale;
 }
 
 void main() {
-  vec2 xz = aPos * uTerrainScale;
+  vec2 xz = aPos * uTerrainScale + vec2(0.0, -3.5);
   float h = strataHeight(xz);
   vec3 worldPos = vec3(xz.x, h, xz.y);
 
@@ -134,16 +136,17 @@ float fbmBase(vec2 xz) {
 // Detailed geological strata heightfield (layered flat slate shelves + crisp carved risers)
 float strataHeightFull(vec2 xz, out float outFrac, out float outLayerIdx) {
   float b = fbmBase(xz);
-  float canyon = smoothstep(0.0, 9.5, abs(xz.x * 0.85 + sin(xz.y * 0.18) * 2.4));
+  float canyon = smoothstep(0.0, 11.5, abs((xz.x + 1.2) * 0.78 + sin(xz.y * 0.16) * 2.8));
+  float backLift = smoothstep(6.0, -18.0, xz.y) * 1.15;
   // Fine irregular edge fracture wobble so contour lines feel like real volcanic rock strata
-  float wobble = (vnoise(xz * 1.05 + vec2(0.0, -uTime * 0.005 * 7.5)) - 0.5) * 0.055;
-  float macro = b * 2.35 + canyon * 0.48 - 1.35 + wobble;
+  float wobble = (vnoise(xz * 1.05 + vec2(0.0, -uTime * 0.005 * 7.5)) - 0.5) * 0.058;
+  float macro = b * 2.75 + canyon * 0.65 + backLift - 1.65 + wobble;
 
-  float scale = 3.65;
+  float scale = 3.25;
   float layers = macro * scale;
   outLayerIdx = floor(layers);
   outFrac = fract(layers);
-  float stepped = outLayerIdx + smoothstep(0.54, 0.90, outFrac);
+  float stepped = outLayerIdx + smoothstep(0.52, 0.89, outFrac);
   return stepped / scale;
 }
 
@@ -163,11 +166,12 @@ float strataHeightFast(vec2 xz) {
     p = OCT_ROT * p * 2.02 + vec2(3.4, -2.1);
     amp *= 0.48;
   }
-  float canyon = smoothstep(0.0, 9.5, abs(xz.x * 0.85 + sin(xz.y * 0.18) * 2.4));
-  float macro = sum * 2.35 + canyon * 0.48 - 1.35;
-  float scale = 3.65;
+  float canyon = smoothstep(0.0, 11.5, abs((xz.x + 1.2) * 0.78 + sin(xz.y * 0.16) * 2.8));
+  float backLift = smoothstep(6.0, -18.0, xz.y) * 1.15;
+  float macro = sum * 2.75 + canyon * 0.65 + backLift - 1.65;
+  float scale = 3.25;
   float layers = macro * scale;
-  return (floor(layers) + smoothstep(0.54, 0.90, fract(layers))) / scale;
+  return (floor(layers) + smoothstep(0.52, 0.89, fract(layers))) / scale;
 }
 
 // Fine volcanic basalt mineral grain perturbation
@@ -271,15 +275,15 @@ void main() {
 
   // 3. Midnight distance fog blending seamlessly into #090a10
   float camDist = length(uCamPos - vWorldPos);
-  float fogAmt = 1.0 - exp(-camDist * camDist * 0.0024);
+  float fogAmt = 1.0 - exp(-camDist * camDist * 0.00145);
   vec3 fogColor = vec3(0.00048, 0.00058, 0.00160);
   col = mix(col, fogColor, clamp(fogAmt, 0.0, 1.0));
 
   // Soft outer fade on top/bottom/sides to prevent any hard mesh silhouette
-  float edgeFade = smoothstep(0.0, 0.12, vGridUv.x)
-                 * smoothstep(1.0, 0.88, vGridUv.x)
-                 * smoothstep(0.0, 0.14, vGridUv.y)
-                 * smoothstep(1.0, 0.82, vGridUv.y);
+  float edgeFade = smoothstep(0.0, 0.10, vGridUv.x)
+                 * smoothstep(1.0, 0.90, vGridUv.x)
+                 * smoothstep(0.0, 0.12, vGridUv.y)
+                 * smoothstep(1.0, 0.85, vGridUv.y);
   col = mix(fogColor, col, edgeFade);
 
   // Dark mysterious filmic curve (prevents bright washouts)
@@ -389,9 +393,9 @@ function projectNdcToPlane(ndcX, ndcY, fovRad, aspect, eye, target, planeY) {
   dx /= dl; dy /= dl; dz /= dl;
 
   if (dy >= -0.04) {
-    return [eye[0] + dx * 18.0, planeY, eye[2] + dz * 18.0];
+    return [eye[0] + dx * 22.0, planeY, eye[2] + dz * 22.0];
   }
-  const t = Math.min(26.0, Math.max(2.0, (planeY - eye[1]) / dy));
+  const t = Math.min(34.0, Math.max(2.0, (planeY - eye[1]) / dy));
   return [eye[0] + dx * t, planeY, eye[2] + dz * t];
 }
 
@@ -557,27 +561,27 @@ export function mountHeroTerrainGL(canvas, heroSection) {
     curNdcX += (targetNdcX - curNdcX) * smooth;
     curNdcY += (targetNdcY - curNdcY) * smooth;
 
-    // High aerial oblique camera looking steeply across an expansive field of basalt strata
-    const camPos = [curNdcX * 0.85, 9.2 + curNdcY * 0.28, 7.2];
-    const camTarget = [curNdcX * 0.32, -0.35, -0.95];
-    const aspect = width / Math.max(1, height);
-    const vpMat = mulMat4(
-      perspectiveMat4(fovRad, aspect, 0.2, 55.0),
-      lookAtMat4(camPos, camTarget, [0, 1, 0])
-    );
+  // Diagonal panoramic 3/4 oblique camera (~24° pitch) sweeping across vast layered basalt land
+  const camPos = [-1.55 + curNdcX * 1.15, 5.75 + curNdcY * 0.28, 10.8];
+  const camTarget = [0.65 + curNdcX * 0.42, -0.35, -3.4];
+  const aspect = width / Math.max(1, height);
+  const vpMat = mulMat4(
+    perspectiveMat4(fovRad, aspect, 0.2, 70.0),
+    lookAtMat4(camPos, camTarget, [0, 1, 0])
+  );
 
-    // Exact ray-plane hit so the light pool glides directly under the mouse cursor everywhere
-    const hit = projectNdcToPlane(curNdcX, curNdcY, fovRad, aspect, camPos, camTarget, 0.0);
-    const lightPos = [hit[0] + curNdcX * 0.45, 2.35, hit[2] + 0.55];
-    const lightTarget = [hit[0], -0.45, hit[2]];
+  // Exact ray-plane hit so the light pool glides directly under the mouse cursor across the vista
+  const hit = projectNdcToPlane(curNdcX, curNdcY, fovRad, aspect, camPos, camTarget, 0.0);
+  const lightPos = [hit[0] + curNdcX * 0.65 - 0.5, 2.35, hit[2] + 0.85];
+  const lightTarget = [hit[0], -0.45, hit[2]];
 
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(prog);
-    gl.bindVertexArray(vao);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(prog);
+  gl.bindVertexArray(vao);
 
-    gl.uniformMatrix4fv(uViewProj, false, vpMat);
-    gl.uniform1f(uTime, reducedMotion ? 0.0 : elapsed);
-    gl.uniform2f(uTerrainScale, 24.0, 20.5);
+  gl.uniformMatrix4fv(uViewProj, false, vpMat);
+  gl.uniform1f(uTime, reducedMotion ? 0.0 : elapsed);
+  gl.uniform2f(uTerrainScale, 28.0, 26.0);
     gl.uniform3f(uCamPos, camPos[0], camPos[1], camPos[2]);
     gl.uniform3f(uLightPos, lightPos[0], lightPos[1], lightPos[2]);
     gl.uniform3f(uLightTarget, lightTarget[0], lightTarget[1], lightTarget[2]);
