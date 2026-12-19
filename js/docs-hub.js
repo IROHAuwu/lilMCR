@@ -262,7 +262,6 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
               <img src="${logoSrc}" alt="lilMCR" class="vp-hero-logo" />
               <h1 class="vp-hero-title">lilMCR</h1>
             </div>
-            <p class="vp-hero-lead">${esc(lab.heroLeadA)}<span class="obs-warm">${esc(lab.heroLeadB)}</span></p>
             <div class="vp-hero-actions">
               <button type="button" class="vp-btn-primary" data-open-lab="core">
                 <span>${esc(lab.enterLabBtn)}</span>

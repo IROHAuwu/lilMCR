@@ -412,16 +412,16 @@ body.is-lab-open .vp-rail {
 .vp-hero-brand {
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 10px;
+  gap: 18px;
+  margin-bottom: 24px;
 }
 
 .vp-hero-logo {
-  width: 44px;
-  height: 44px;
+  width: clamp(2.8rem, 5.2vw, 4.4rem);
+  height: clamp(2.8rem, 5.2vw, 4.4rem);
   object-fit: contain;
   flex-shrink: 0;
-  filter: drop-shadow(0 0 18px rgba(156, 148, 228, 0.42));
+  filter: drop-shadow(0 0 22px rgba(156, 148, 228, 0.45));
 }
 
 .vp-hero-title {
@@ -1132,9 +1132,14 @@ body.is-lab-open .vp-rail {
     padding: 76px 20px 118px;
   }
 
+  .vp-hero-brand {
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
   .vp-hero-logo {
-    width: 36px;
-    height: 36px;
+    width: clamp(2.2rem, 11vw, 3rem);
+    height: clamp(2.2rem, 11vw, 3rem);
   }
 
   .vp-hero-title {
