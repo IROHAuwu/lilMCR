@@ -359,9 +359,9 @@ export function classifyAvatarSlot(meshName, matName) {
     return 'face';
   }
 
-  // Body skin (neck, arms, legs)
+  // Body skin (neck, arms — note: in Unity-Chan, 'Leg' uses body.mat for stockings & shoes!)
   if (
-    m === 'skin' || m === 'leg' ||
+    m === 'skin' ||
     mt.startsWith('skin') || mt.includes('karada') || mt.includes('hada')
   ) {
     return 'skin';

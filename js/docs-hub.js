@@ -13,7 +13,8 @@ const LAB_LINKED_TOOLS = {
   'skin-press': 'indent'
 };
 
-export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteChange }) {
+export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
+  const logoSrc = (ICONS.spark.match(/src="([^"]+)"/) || [, ''])[1];
   const state = {
     route: 'home',
     cat: 'all',
@@ -183,26 +184,60 @@ export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteCha
     const list = getFilteredTools();
 
     directoryMount.innerHTML = `
-      <div class="tools-hub-head">
-        <h2>${esc(lab.toolsHeading)}</h2>
-        <p>${esc(lab.toolsSub)}</p>
-      </div>
-      <div class="index-toolbar">
-        <div class="cat-tabs" id="homeCatTabs" role="tablist">
-          <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
-          ${catKeys.map(ck => `
-            <button type="button" class="cat-btn ${state.cat === ck ? 'active' : ''}" data-cat="${ck}" role="tab" aria-selected="${state.cat === ck}">
-              <span>${esc(ui.cats[ck])}</span>
-              <span class="cat-count">${counts[ck]}</span>
-            </button>
-          `).join('')}
-        </div>
-        <div class="search-box">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
-          <input type="search" class="search-input" id="homeSearch" value="${esc(state.query)}" placeholder="${esc(ui.searchPh)}" aria-label="${esc(ui.searchPh)}" />
-        </div>
-      </div>
-      <div id="cardsGrid">${renderDirectoryCardsHtml(list)}</div>
+      <main class="home-wrap">
+        <section class="hero-banner-coded">
+          <div class="banner-brand">
+            <img class="banner-icon" src="${logoSrc}" alt="lilMCR" />
+            <div>
+              <h1 class="banner-wordmark">lilMCR</h1>
+              <p class="banner-sub">lilToon-based avatar shader &amp; toolset for VRChat</p>
+              <div class="banner-cta-row">
+                <button type="button" class="btn-enter-lab" data-open-lab="core">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  <span>${esc(lab.enterLabBtn)}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="env-panel">
+            <div class="env-item"><span class="env-label">${esc(ui.req1Label)}</span><span class="env-val">${esc(ui.req1Val)}</span></div>
+            <div class="env-item"><span class="env-label">${esc(ui.req2Label)}</span><span class="env-val">${esc(ui.req2Val)}</span></div>
+            <div class="env-item"><span class="env-label">${esc(ui.req3Label)}</span><span class="env-val">${esc(ui.req3Val)}</span></div>
+          </div>
+        </section>
+
+        <section id="toolsList">
+          <div class="index-toolbar">
+            <div class="cat-tabs" id="homeCatTabs" role="tablist">
+              <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
+              ${catKeys.map(ck => `
+                <button type="button" class="cat-btn ${state.cat === ck ? 'active' : ''}" data-cat="${ck}" role="tab" aria-selected="${state.cat === ck}">
+                  <span>${esc(ui.cats[ck])}</span>
+                  <span class="cat-count">${counts[ck]}</span>
+                </button>
+              `).join('')}
+            </div>
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+              <input type="search" class="search-input" id="homeSearch" value="${esc(state.query)}" placeholder="${esc(ui.searchPh)}" aria-label="${esc(ui.searchPh)}" />
+            </div>
+          </div>
+          <div id="cardsGrid">${renderDirectoryCardsHtml(list)}</div>
+        </section>
+
+        <footer class="site-footer">
+          <div class="footer-brand">
+            <img src="${logoSrc}" alt="" />
+            <span>lilMCR</span>
+          </div>
+          <div class="footer-links">
+            <button type="button" data-doc-nav="licenses">■ ${esc(ui.licensesBtn)}</button>
+            <button type="button" data-doc-nav="changelog">${esc(ui.changelogBtn)}</button>
+            <a href="https://killmeplzzzzzz.booth.pm/items/9022653" target="_blank" rel="noopener noreferrer">BOOTH</a>
+            <a href="https://github.com/IROHAuwu/lilMCR" target="_blank" rel="noopener noreferrer">GitHub</a>
+          </div>
+        </footer>
+      </main>
     `;
 
     function syncHomeGlider(instant) {
@@ -981,8 +1016,7 @@ export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteCha
     mainEl.querySelectorAll('[data-jump-lab]').forEach(btn => {
       btn.addEventListener('click', () => {
         const ch = btn.getAttribute('data-jump-lab');
-        navigate('home');
-        if (onJumpToLabChapter) onJumpToLabChapter(ch);
+        if (onOpenLab) onOpenLab(ch);
       });
     });
 
@@ -1021,6 +1055,16 @@ export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteCha
       </div>`;
 
     state.detailShellMounted = true;
+    requestAnimationFrame(() => {
+      const wrap = document.getElementById('sidebarNavWrap');
+      const rail = document.getElementById('sideActiveRail');
+      const active = wrap && wrap.querySelector('.side-link.active');
+      if (active && rail) {
+        rail.style.opacity = '1';
+        rail.style.height = (active.offsetHeight - 10) + 'px';
+        rail.style.transform = 'translateY(' + (active.offsetTop + 5) + 'px)';
+      }
+    });
     renderDetailMainOnly(toolId, true);
   }
 
@@ -1220,6 +1264,7 @@ export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteCha
 
   function parseHash() {
     const h = (window.location.hash || '').replace(/^#/, '');
+    if (h === 'lab' || h.startsWith('lab/')) return null;
     if (h === 'changelog') return 'changelog';
     if (h === 'licenses') return 'licenses';
     if (h.startsWith('tool/')) {
@@ -1237,19 +1282,27 @@ export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteCha
   }
 
   document.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-doc-nav]');
-    if (target) navigate(target.getAttribute('data-doc-nav'));
+    const openLabBtn = e.target.closest('[data-open-lab]');
+    if (openLabBtn) {
+      if (onOpenLab) onOpenLab(openLabBtn.getAttribute('data-open-lab') || 'core');
+      return;
+    }
+    const target = e.target.closest('[data-doc-nav], [data-nav]');
+    if (target) {
+      navigate(target.getAttribute('data-doc-nav') || target.getAttribute('data-nav'));
+    }
   });
 
   if (backdrop) backdrop.addEventListener('click', () => toggleDrawer(false));
   window.addEventListener('hashchange', () => {
     const next = parseHash();
+    if (next === null) return;
     if (next !== state.route) navigate(next, false);
   });
 
   renderHomeDirectory();
   const initRoute = parseHash();
-  if (initRoute !== 'home') navigate(initRoute, false);
+  if (initRoute && initRoute !== 'home') navigate(initRoute, false);
 
   return { navigate, refreshLanguage, toggleDrawer, getRoute: () => state.route, UI };
 }

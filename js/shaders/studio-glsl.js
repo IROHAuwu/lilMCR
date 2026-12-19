@@ -541,57 +541,23 @@ void main() {
 `;
 
 /**
- * 3. Sheer Hair Stencil Mask Pass (1:1 port of MacaronHairMask.shader)
+ * 3. Sheer Hair Stencil Mask Pass (Marks eye/brow stencil without side-angle fade)
  */
-export const HAIR_MASK_VERT = /* glsl */ `
-${MCR_SKIN_VERT_PARS}
-${MCR_GLSL_HELPERS}
-${MCR_INDENT_SHARED_GLSL}
-
-out vec3 vWorldPos;
-out vec3 vHeadFwdWS;
-out vec2 vUv;
-
-void main() {
-  ${MCR_EVAL_SKINNED_FRAME}
-  mcrApplyIndentWS(posWS, normalWS, tangentWS, smoothWS, false);
-  vWorldPos = posWS;
-  vHeadFwdWS = headFwdWS;
-  vUv = uv;
-  gl_Position = projectionMatrix * viewMatrix * vec4(posWS, 1.0);
-}
-`;
+export const HAIR_MASK_VERT = DEPTH_CASTER_VERT;
 
 export const HAIR_MASK_FRAG = /* glsl */ `
 precision highp float;
-${MCR_GLSL_HELPERS}
 
 uniform sampler2D uMainTex;
 uniform int uAlphaMode;
 uniform float uCutoff;
-uniform vec3 uMhFade;     // x: angleFadeEnable, y: cosStart, z: cosEnd
-uniform float uMhLevel;   // 1.0, 2.0, 3.0
 
-in vec3 vWorldPos;
-in vec3 vHeadFwdWS;
 in vec2 vUv;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
   float maskAlpha = texture(uMainTex, vUv).a;
   if (uAlphaMode > 0 && maskAlpha < uCutoff) discard;
-
-  float level = 3.0;
-  if (uMhFade.x > 0.5) {
-    float len2 = dot(vHeadFwdWS, vHeadFwdWS);
-    if (len2 > 1e-8) {
-      float c = dot(vHeadFwdWS * inversesqrt(len2), normalize(cameraPosition - vWorldPos));
-      float k = saturate((c - uMhFade.z) / max(uMhFade.y - uMhFade.z, 1e-4));
-      level = min(floor(k * 3.0 + mcrBayer4(gl_FragCoord.xy)), 3.0);
-    }
-  }
-
-  if (abs(level - uMhLevel) >= 0.5) discard;
   fragColor = vec4(0.0);
 }
 `;
@@ -778,11 +744,12 @@ void main() {
   vec2 ndc = vScreenUv * 2.0 - 1.0;
   float ndcZ = raw * 2.0 - 1.0;
 
-  // Exact perspective view-space reconstruction matching MacaronWorldShadow.shader
+  // Exact WebGL2 perspective view-space reconstruction (P[3][2] < 0 and ndcZ + P[2][2] < 0 -> +P[3][2] / denom > 0)
   vec2 ray = (ndc + vec2(uCamProj[2][0], uCamProj[2][1])) / vec2(uCamProj[0][0], uCamProj[1][1]);
   float denom = ndcZ + uCamProj[2][2];
   if (abs(denom) < 1e-6) discard;
-  float linearEyeDepth = -uCamProj[3][2] / denom;
+  float linearEyeDepth = uCamProj[3][2] / denom;
+  if (linearEyeDepth <= 0.0) discard;
   vec3 viewPos = vec3(ray * linearEyeDepth, -linearEyeDepth);
   vec3 worldPos = (uCamInvView * vec4(viewPos, 1.0)).xyz;
 

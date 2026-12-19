@@ -1,69 +1,65 @@
-// Master Application Orchestrator for lilMCR Flagship Product Site & WebGL2 Rendering Lab
-// Connects:
-// - 4-Language i18n (JA default / ZH-TW / EN / KO)
-// - Living WebGL2 Avatar Stage (`LilMCRLabRenderer`)
-// - 5-Chapter Scrollytelling Camera & Shader Choreography
-// - Progressive Parameter Inspector (1-Click Presets + Core Controls + Collapsible HLSL Drawer)
-// - Hardware `gl.scissor` Split-Screen Slider & 2D Hemisphere Sun Pad
-// - Local Drag-and-Drop `.vrm` / `.glb` Avatar Preview
-// - Complete 15-Tool Reference Hub + Mini Unity 2022.3 Simulator + Changelog + Licenses
+// Application Controller for lilMCR Documentation Hub & Lazy-Loaded 3D WebGL2 Lab
+// - Instant Homepage: Zero WebGL / Three.js / FBX requests until the user enters `#lab`
+// - Original lilMCR Brand Identity & 15-Tool Interactive Documentation
+// - Concise 5-Tab WebGL2 Real-Time Shader Lab (Soft SSAO, Depth Rim, PCSS, World Shadow, Sheer Hair, Skin Press)
 
-import { UI } from './docs-data.js';
+import { UI, ICONS } from './docs-data.js';
 import { LAB_I18N } from './i18n-lab.js';
 import { createDocsHub } from './docs-hub.js';
-import { DEFAULT_PARAMS, LOOK_PRESETS } from './engine/sh-presets.js';
-import { LilMCRLabRenderer } from './engine/lilmcr-renderer.js';
 
-const BRAND_MARK_SVG = `
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <rect x="2.5" y="2.5" width="19" height="19" rx="6" stroke="currentColor" stroke-width="1.8" />
-    <path d="M7.5 14.5C7.5 11.2 10.2 8.5 13.5 8.5C15.1 8.5 16.5 9.1 17.5 10.1" stroke="#A89BF9" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="13.5" cy="13.5" r="2.6" fill="#8B7CF6" />
-  </svg>
-`;
-
-const CHAPTER_IDS = ['core', 'pcss', 'world', 'sheer', 'indent'];
+const TAB_IDS = ['core', 'pcss', 'world', 'sheer', 'indent'];
 
 function initApp() {
-  // 1. Language state (default Japanese per VRChat / BOOTH primary audience, with saved preference)
   let currentLang = 'ja';
   try {
     const saved = localStorage.getItem('lilmcr_lang');
     if (saved && LAB_I18N[saved]) currentLang = saved;
   } catch (e) {}
 
-  let activeChapter = 'core';
+  let isLabOpen = false;
   let activeInspectorTab = 'core';
   let activePreset = 'balanced';
-  let advExpanded = false;
-  let isFullscreenLab = false;
   let splitActive = true;
-  let splitRatio = 0.28;
-  let customAvatarLoaded = false;
+  let splitRatio = 0.36;
+  let hasFocusedInitialCam = false;
+
+  // Lazy-loaded 3D engine references (loaded ONLY when openLab() is invoked)
+  let labBootPromise = null;
+  let labRenderer = null;
+  let DEFAULT_PARAMS = null;
+  let LOOK_PRESETS = null;
+
+  // Original lilMCR sparkle logo from docs-data.js
+  const logoSrc = (ICONS.spark.match(/src="([^"]+)"/) || [, ''])[1];
+  if (logoSrc) {
+    let fav = document.querySelector('link[rel="icon"]');
+    if (!fav) {
+      fav = document.createElement('link');
+      fav.rel = 'icon';
+      fav.type = 'image/png';
+      document.head.appendChild(fav);
+    }
+    fav.href = logoSrc;
+  }
 
   // DOM References
   const topbar = document.getElementById('topbar');
   const skipLink = document.getElementById('skipLink');
   const brandLogoSlot = document.getElementById('brandLogoSlot');
-  const footerLogoSlot = document.getElementById('footerLogoSlot');
   const brandHomeBtn = document.getElementById('brandHomeBtn');
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
-  const navLabBtn = document.getElementById('navLabBtn');
-  const navStoryLink = document.getElementById('navStoryLink');
-  const navToolsLink = document.getElementById('navToolsLink');
+  const openLabTopBtn = document.getElementById('openLabTopBtn');
+  const openLabTopText = document.getElementById('openLabTopText');
   const langSelect = document.getElementById('langSelect');
   const changelogNavBtn = document.getElementById('changelogNavBtn');
   const licensesNavBtn = document.getElementById('licensesNavBtn');
   const dlBtn = document.getElementById('dlBtn');
 
-  const heroTitle = document.getElementById('heroTitle');
-  const heroSub = document.getElementById('heroSub');
-  const heroFullLabBtn = document.getElementById('heroFullLabBtn');
-
-  const scrollySection = document.getElementById('scrollySection');
-  const toolsSection = document.getElementById('toolsSection');
+  const labPage = document.getElementById('labPage');
   const labWorkbench = document.getElementById('labWorkbench');
   const glCanvas = document.getElementById('glCanvas');
+  const exitLabBtn = document.getElementById('exitLabBtn');
+  const exitLabText = document.getElementById('exitLabText');
 
   const splitOverlay = document.getElementById('splitOverlay');
   const splitBeforeLbl = document.getElementById('splitBeforeLbl');
@@ -87,10 +83,8 @@ function initApp() {
   const uploadAvatarBtn = document.getElementById('uploadAvatarBtn');
   const uploadAvatarText = document.getElementById('uploadAvatarText');
   const resetAvatarBtn = document.getElementById('resetAvatarBtn');
-  const fullscreenLabBtn = document.getElementById('fullscreenLabBtn');
-  const fullscreenLabText = document.getElementById('fullscreenLabText');
 
-  const fsInspectorMount = document.getElementById('fsInspectorMount');
+  const labInspectorMount = document.getElementById('labInspectorMount');
   const indentHintText = document.getElementById('indentHintText');
 
   const envStudioBtn = document.getElementById('envStudioBtn');
@@ -104,69 +98,123 @@ function initApp() {
   const dropOverlaySub = document.getElementById('dropOverlaySub');
   const stageLoader = document.getElementById('stageLoader');
   const stageLoaderText = document.getElementById('stageLoaderText');
-
-  const storyChaptersMount = document.getElementById('storyChaptersMount');
-  const footerLicBtn = document.getElementById('footerLicBtn');
-  const footerClBtn = document.getElementById('footerClBtn');
   const uclNoticeText = document.getElementById('uclNoticeText');
 
-  if (brandLogoSlot) brandLogoSlot.innerHTML = BRAND_MARK_SVG;
-  if (footerLogoSlot) footerLogoSlot.innerHTML = BRAND_MARK_SVG;
+  if (brandLogoSlot && logoSrc) {
+    brandLogoSlot.innerHTML = `<img src="${logoSrc}" alt="" />`;
+  }
   if (langSelect) langSelect.value = currentLang;
 
-  function tLab() {
-    return LAB_I18N[currentLang] || LAB_I18N.ja;
-  }
-  function tUI() {
-    return UI[currentLang] || UI.ja;
-  }
+  function tLab() { return LAB_I18N[currentLang] || LAB_I18N.ja; }
+  function tUI() { return UI[currentLang] || UI.ja; }
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // 2. Initialize WebGL2 Multi-Pass Lab Renderer
-  const labRenderer = new LilMCRLabRenderer({
-    canvas: glCanvas,
-    onFpsUpdate: (fps) => {
-      if (fpsReadout) fpsReadout.textContent = `${fps} FPS`;
-    },
-    onLoadState: (loading) => {
-      if (!stageLoader) return;
-      stageLoader.classList.toggle('is-hidden', !loading);
-    },
-    onQualityAutoStep: () => {
-      // Auto guard adjusted internal tier seamlessly
-    }
-  });
-
-  // Single live Inspector Panel node shared between inline chapter & fullscreen floating dock
-  const inspectorRoot = document.createElement('div');
-  inspectorRoot.className = 'inspector-panel';
-
-  // 3. Initialize 15-Tool Documentation Hub
+  // 1. Initialize Instant Homepage & 15-Tool Documentation Hub
   const docsHub = createDocsHub({
     getLang: () => currentLang,
     setLang: (nextLang) => applyLanguage(nextLang),
-    onJumpToLabChapter: (chapterId) => {
-      docsHub.navigate('home');
-      setFullscreenLab(false);
-      requestAnimationFrame(() => {
-        activateChapter(chapterId, { focusCamera: true, scrollIntoView: true });
-      });
+    onOpenLab: (tabId) => {
+      openLab(tabId || 'core');
     },
-    onRouteChange: (route) => {
-      if (route !== 'home' && isFullscreenLab) {
-        setFullscreenLab(false);
-      }
-      if (route === 'home') {
-        requestAnimationFrame(() => labRenderer.handleResize());
-      }
+    onRouteChange: () => {
+      if (isLabOpen) closeLab({ pushHash: false });
     }
   });
 
-  // 4. Sun Hemisphere Pad Synchronization
+  // 2. Lazy-Load WebGL2 Engine & Assets ONLY when Entering #lab
+  async function ensureLabBooted() {
+    if (labRenderer) return labRenderer;
+    if (labBootPromise) return labBootPromise;
+
+    if (stageLoader) stageLoader.classList.remove('is-hidden');
+
+    labBootPromise = Promise.all([
+      import('./engine/lilmcr-renderer.js'),
+      import('./engine/sh-presets.js')
+    ]).then(async ([rendererMod, presetsMod]) => {
+      DEFAULT_PARAMS = presetsMod.DEFAULT_PARAMS;
+      LOOK_PRESETS = presetsMod.LOOK_PRESETS;
+
+      labRenderer = new rendererMod.LilMCRLabRenderer({
+        canvas: glCanvas,
+        onFpsUpdate: (fps) => {
+          if (fpsReadout) fpsReadout.textContent = `${fps} FPS`;
+        },
+        onLoadState: (loading) => {
+          if (stageLoader) stageLoader.classList.toggle('is-hidden', !loading);
+        }
+      });
+
+      syncSplitUI();
+      syncSunPadDot();
+      renderInspector();
+      await labRenderer.loadDefaultUnityChan();
+      return labRenderer;
+    }).catch((err) => {
+      labBootPromise = null;
+      console.error('Failed to boot 3D Lab:', err);
+      throw err;
+    });
+
+    return labBootPromise;
+  }
+
+  async function openLab(tabId = 'core', { pushHash = true } = {}) {
+    if (!TAB_IDS.includes(tabId)) tabId = 'core';
+    activeInspectorTab = tabId;
+    isLabOpen = true;
+
+    if (labPage) labPage.hidden = false;
+    document.body.classList.add('is-lab-open');
+
+    if (pushHash) {
+      const targetHash = tabId === 'core' ? '#lab' : `#lab/${tabId}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
+    }
+
+    await ensureLabBooted();
+    if (!isLabOpen || !labRenderer) return;
+
+    labRenderer.setPaused(false);
+    labRenderer.handleResize();
+    syncIndentUiMode();
+    renderInspector();
+    labRenderer.focusChapterCamera(tabId, !hasFocusedInitialCam);
+    hasFocusedInitialCam = true;
+  }
+
+  function closeLab({ pushHash = true } = {}) {
+    if (!isLabOpen) return;
+    isLabOpen = false;
+
+    if (labRenderer) {
+      labRenderer.setIndentInteractiveMode(false);
+      labRenderer.setPaused(true);
+    }
+    if (labWorkbench) labWorkbench.classList.remove('is-indent-mode');
+    if (labPage) labPage.hidden = true;
+    document.body.classList.remove('is-lab-open');
+
+    if (pushHash && (window.location.hash === '#lab' || window.location.hash.startsWith('#lab/'))) {
+      const docRoute = docsHub.getRoute();
+      const restoreHash = docRoute === 'home'
+        ? ''
+        : (docRoute === 'changelog' ? '#changelog' : (docRoute === 'licenses' ? '#licenses' : `#tool/${docRoute}`));
+      if (restoreHash) {
+        window.location.hash = restoreHash;
+      } else {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    }
+  }
+
+  // 3. Sun Hemisphere Pad
   function syncSunPadDot() {
-    if (!sunDot) return;
+    if (!sunDot || !labRenderer) return;
     const { azimuthDeg, elevationDeg } = labRenderer.getSunAngles();
     const az = (azimuthDeg * Math.PI) / 180;
     const el = (elevationDeg * Math.PI) / 180;
@@ -182,6 +230,7 @@ function initApp() {
     let draggingSun = false;
 
     const updateFromEvent = (e) => {
+      if (!labRenderer) return;
       const rect = sunPad.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const cx = rect.left + rect.width * 0.5;
@@ -189,10 +238,7 @@ function initApp() {
       let nx = (e.clientX - cx) / (rect.width * 0.42);
       let ny = (e.clientY - cy) / (rect.height * 0.42);
       const r = Math.hypot(nx, ny);
-      if (r > 1.0) {
-        nx /= r;
-        ny /= r;
-      }
+      if (r > 1.0) { nx /= r; ny /= r; }
       const clampedR = Math.min(1.0, r);
       const elevationDeg = Math.max(8, (Math.acos(clampedR * 0.95) * 180) / Math.PI);
       const azimuthDeg = (Math.atan2(nx, ny) * 180) / Math.PI;
@@ -201,21 +247,21 @@ function initApp() {
     };
 
     sunPad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       draggingSun = true;
       sunPad.setPointerCapture(e.pointerId);
       updateFromEvent(e);
     });
     sunPad.addEventListener('pointermove', (e) => {
-      if (!draggingSun) return;
-      updateFromEvent(e);
+      if (draggingSun) updateFromEvent(e);
     });
     const endDrag = () => { draggingSun = false; };
     sunPad.addEventListener('pointerup', endDrag);
     sunPad.addEventListener('pointercancel', endDrag);
   }
 
-  // 5. Split-Screen Scissor Slider & Keyboard Control
-  function updateSplitUI() {
+  // 4. Before/After Split-Screen Scissor Slider (Full 44px Center Circle Ball + 28px Line Strip)
+  function syncSplitUI() {
     const pct = Math.round(splitRatio * 100);
     if (splitOverlay) splitOverlay.classList.toggle('is-active', splitActive);
     if (splitToggleBtn) {
@@ -226,36 +272,51 @@ function initApp() {
       splitLine.style.left = `${pct}%`;
       splitLine.setAttribute('aria-valuenow', String(pct));
     }
-    labRenderer.setSplitScreen(splitActive, splitRatio);
+    if (labRenderer) {
+      labRenderer.setSplitScreen(splitActive, splitRatio);
+    }
   }
 
   function bindSplitSlider() {
     if (splitToggleBtn) {
       splitToggleBtn.addEventListener('click', () => {
         splitActive = !splitActive;
-        updateSplitUI();
+        syncSplitUI();
       });
     }
     if (!splitLine || !labWorkbench) return;
 
     let draggingSplit = false;
+    let grabOffsetPx = 0;
+
     const setFromClientX = (clientX) => {
       const rect = labWorkbench.getBoundingClientRect();
       if (rect.width <= 0) return;
-      splitRatio = Math.max(0.05, Math.min(0.95, (clientX - rect.left) / rect.width));
-      updateSplitUI();
+      splitRatio = Math.max(0.05, Math.min(0.95, (clientX - grabOffsetPx - rect.left) / rect.width));
+      syncSplitUI();
     };
 
     splitLine.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault();
       e.stopPropagation();
+      const rect = labWorkbench.getBoundingClientRect();
+      const lineClientX = rect.left + splitRatio * rect.width;
+      const delta = e.clientX - lineClientX;
+      grabOffsetPx = Math.abs(delta) <= 26 ? delta : 0;
       draggingSplit = true;
       splitLine.setPointerCapture(e.pointerId);
     });
+
     splitLine.addEventListener('pointermove', (e) => {
       if (!draggingSplit) return;
       setFromClientX(e.clientX);
     });
-    const stopSplit = () => { draggingSplit = false; };
+
+    const stopSplit = () => {
+      draggingSplit = false;
+      grabOffsetPx = 0;
+    };
     splitLine.addEventListener('pointerup', stopSplit);
     splitLine.addEventListener('pointercancel', stopSplit);
 
@@ -263,114 +324,59 @@ function initApp() {
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         splitRatio = Math.max(0.05, splitRatio - 0.04);
-        updateSplitUI();
+        syncSplitUI();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         splitRatio = Math.min(0.95, splitRatio + 0.04);
-        updateSplitUI();
+        syncSplitUI();
       } else if (e.key === 'Home') {
         e.preventDefault();
         splitRatio = 0.08;
-        updateSplitUI();
+        syncSplitUI();
       } else if (e.key === 'End') {
         e.preventDefault();
         splitRatio = 0.92;
-        updateSplitUI();
+        syncSplitUI();
       }
     });
   }
 
-  // 6. Progressive Parameter Inspector Schema & Rendering
-  function getTabControlSpecs(c) {
+  // 5. Concise Parameter Inspector (Essential Controls Only)
+  function getTabControls(c) {
     return {
-      core: {
-        core: [
-          { type: 'switch', key: 'occEnable', label: c.occEnable },
-          { type: 'select', key: 'occMethod', label: c.occMethod, options: c.occMethods.map((lbl, idx) => ({ value: idx, label: lbl })) },
-          { type: 'range', key: 'occAmount', label: c.occAmount, min: 0, max: 1.5, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'select', key: 'skinKind', label: c.skinKind, options: c.skinKinds.map((lbl, idx) => ({ value: idx, label: lbl })) },
-          { type: 'range', key: 'depthRim', label: c.depthRim, min: 0, max: 1.2, step: 0.01, fmt: v => `${Math.round(v * 100)}%` }
-        ],
-        adv: [
-          { type: 'switch', key: 'skinEnable', label: c.skinEnable },
-          { type: 'range', key: 'skinSpecular', label: c.skinSpecular, min: 0, max: 1.5, step: 0.01, fmt: v => v.toFixed(2) },
-          { type: 'range', key: 'skinScatter', label: c.skinScatter, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'skinCoat', label: c.skinCoat, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'skinSheer', label: c.skinSheer, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'switch', key: 'contactEnable', label: c.contactEnable },
-          { type: 'range', key: 'contactIntensity', label: c.contactIntensity, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'contactLength', label: c.contactLength, min: 0.01, max: 0.20, step: 0.005, fmt: v => `${v.toFixed(3)}m` },
-          { type: 'range', key: 'contactWarmth', label: c.contactWarmth, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'lightTemp', label: c.lightTemp, min: -1.0, max: 1.0, step: 0.02, fmt: v => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2)) },
-          { type: 'range', key: 'fixedBright', label: c.fixedBright, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'gt7Tone', label: c.gt7Tone, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` }
-        ]
-      },
-
-      pcss: {
-        core: [
-          { type: 'switch', key: 'pcssEnable', label: c.pcssEnable },
-          { type: 'range', key: 'pcssLightSize', label: c.pcssLightSize, min: 0, max: 0.22, step: 0.002, fmt: v => v.toFixed(3) },
-          { type: 'range', key: 'pcssStrength', label: c.pcssStrength, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'pcssPenumbra', label: c.pcssPenumbra, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` }
-        ],
-        adv: [
-          { type: 'select', key: 'pcssMode', label: c.pcssMode, options: c.pcssModes.map((lbl, idx) => ({ value: idx, label: lbl })) },
-          { type: 'range', key: 'pcssBlocker', label: c.pcssBlocker, min: 0.05, max: 0.80, step: 0.01, fmt: v => `${v.toFixed(2)}m` },
-          { type: 'range', key: 'pcssMinBlur', label: c.pcssMinBlur, min: 0, max: 4.0, step: 0.05, fmt: v => `${v.toFixed(1)}px` },
-          { type: 'range', key: 'pcssQuality', label: c.pcssQuality, min: 0, max: 3, step: 1, fmt: v => ['Low', 'Med', 'High', 'Ultra'][Math.round(v)] || 'High' }
-        ]
-      },
-
-      world: {
-        core: [
-          { type: 'switch', key: 'wsEnable', label: c.wsEnable },
-          { type: 'range', key: 'wsStrength', label: c.wsStrength, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'range', key: 'wsSoftness', label: c.wsSoftness, min: 0, max: 6.0, step: 0.1, fmt: v => v.toFixed(1) }
-        ],
-        adv: [
-          { type: 'range', key: 'wsTintWarm', label: c.wsTintWarm, min: 0.12, max: 0.78, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          {
-            type: 'select',
-            key: 'wsRes',
-            label: c.wsRes,
-            options: [
-              { value: 512, label: '512 px' },
-              { value: 1024, label: '1024 px' },
-              { value: 2048, label: '2048 px' }
-            ]
-          }
-        ]
-      },
-
-      sheer: {
-        core: [
-          { type: 'switch', key: 'shEnable', label: c.shEnable },
-          { type: 'range', key: 'shOpacity', label: c.shOpacity, min: 0.10, max: 0.95, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'switch', key: 'shFakeShadow', label: c.shFakeShadow }
-        ],
-        adv: [
-          { type: 'switch', key: 'shAngleFade', label: c.shAngleFade },
-          { type: 'range', key: 'shFadeEnd', label: c.shFadeEnd, min: 22, max: 75, step: 1, fmt: v => `${Math.round(v)}°` },
-          { type: 'range', key: 'shShadowOffset', label: c.shShadowOffset, min: 0.5, max: 6.0, step: 0.1, fmt: v => `${v.toFixed(1)}mm` }
-        ]
-      },
-
-      indent: {
-        core: [
-          { type: 'switch', key: 'indEnable', label: c.indEnable },
-          { type: 'select', key: 'indShape', label: c.indShape, options: c.indShapes.map((lbl, idx) => ({ value: idx, label: lbl })) },
-          { type: 'range', key: 'indDepth', label: c.indDepth, min: 2, max: 28, step: 0.5, fmt: v => `${v.toFixed(1)}mm` },
-          { type: 'range', key: 'indBlush', label: c.indBlush, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'indentPins' }
-        ],
-        adv: [
-          { type: 'range', key: 'indSoftness', label: c.indSoftness, min: 4, max: 36, step: 0.5, fmt: v => `${v.toFixed(1)}mm` },
-          { type: 'range', key: 'indBulge', label: c.indBulge, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
-          { type: 'select', key: 'indBlushMode', label: c.indBlushMode, options: c.indBlushModes.map((lbl, idx) => ({ value: idx, label: lbl })) },
-          { type: 'range', key: 'indProxShadow', label: c.indProxShadow, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` }
-        ]
-      }
+      core: [
+        { type: 'switch', key: 'occEnable', label: c.occEnable },
+        { type: 'range', key: 'occAmount', label: c.occAmount, min: 0, max: 2.0, step: 0.02, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'range', key: 'occRadius', label: c.occRadius, min: 0.006, max: 0.060, step: 0.002, fmt: v => `${Math.round(v * 1000)}mm` },
+        { type: 'range', key: 'depthRim', label: c.depthRim, min: 0, max: 2.0, step: 0.02, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'range', key: 'contactIntensity', label: c.contactIntensity, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'select', key: 'skinKind', label: c.skinKind, options: c.skinKinds.map((lbl, idx) => ({ value: idx, label: lbl })) },
+        { type: 'range', key: 'gt7Tone', label: c.gt7Tone, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` }
+      ],
+      pcss: [
+        { type: 'switch', key: 'pcssEnable', label: c.pcssEnable },
+        { type: 'range', key: 'pcssLightSize', label: c.pcssLightSize, min: 0, max: 0.22, step: 0.002, fmt: v => v.toFixed(3) },
+        { type: 'range', key: 'pcssStrength', label: c.pcssStrength, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'range', key: 'pcssPenumbra', label: c.pcssPenumbra, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` }
+      ],
+      world: [
+        { type: 'switch', key: 'wsEnable', label: c.wsEnable },
+        { type: 'range', key: 'wsStrength', label: c.wsStrength, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'range', key: 'wsSoftness', label: c.wsSoftness, min: 0, max: 6.0, step: 0.1, fmt: v => v.toFixed(1) }
+      ],
+      sheer: [
+        { type: 'switch', key: 'shEnable', label: c.shEnable },
+        { type: 'range', key: 'shOpacity', label: c.shOpacity, min: 0.10, max: 0.95, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'switch', key: 'shFakeShadow', label: c.shFakeShadow },
+        { type: 'range', key: 'shShadowOffset', label: c.shShadowOffset, min: 0.5, max: 6.0, step: 0.1, fmt: v => `${v.toFixed(1)}mm` }
+      ],
+      indent: [
+        { type: 'switch', key: 'indEnable', label: c.indEnable },
+        { type: 'select', key: 'indShape', label: c.indShape, options: c.indShapes.map((lbl, idx) => ({ value: idx, label: lbl })) },
+        { type: 'range', key: 'indDepth', label: c.indDepth, min: 2, max: 28, step: 0.5, fmt: v => `${v.toFixed(1)}mm` },
+        { type: 'range', key: 'indBlush', label: c.indBlush, min: 0, max: 1.0, step: 0.01, fmt: v => `${Math.round(v * 100)}%` },
+        { type: 'indentPins' }
+      ]
     };
   }
 
@@ -417,54 +423,40 @@ function initApp() {
   }
 
   function renderInspector() {
+    if (!labInspectorMount || !labRenderer || !DEFAULT_PARAMS || !LOOK_PRESETS) return;
     const lab = tLab();
     const c = lab.controls;
     const curParams = labRenderer.getParams();
-    const specsByTab = getTabControlSpecs(c);
-    const activeSpec = specsByTab[activeInspectorTab] || specsByTab.core;
-
+    const specsByTab = getTabControls(c);
+    const activeSpecs = specsByTab[activeInspectorTab] || specsByTab.core;
     const presetKeys = ['balanced', 'porcelain', 'nylon', 'warmPcss', 'crispCel'];
 
-    inspectorRoot.innerHTML = `
-      <div class="insp-head">
-        <h3>${esc(lab.inspectorTitle)}</h3>
-        <button type="button" class="insp-reset-btn" data-insp-reset="1">${esc(lab.resetParams)}</button>
-      </div>
+    labInspectorMount.innerHTML = `
+      <div class="inspector-panel">
+        <div class="insp-head">
+          <select class="preset-select" id="lookPresetSelect" aria-label="Look Preset">
+            ${presetKeys.map(pk => `<option value="${pk}" ${activePreset === pk ? 'selected' : ''}>${esc(lab.presets[pk])}</option>`).join('')}
+          </select>
+          <button type="button" class="insp-reset-btn" data-insp-reset="1">${esc(lab.resetParams)}</button>
+        </div>
 
-      <div class="preset-strip">
-        <label class="preset-strip-label" for="lookPresetSelect">${esc(lab.presetLabel)}</label>
-        <select class="preset-select" id="lookPresetSelect">
-          ${presetKeys.map(pk => `<option value="${pk}" ${activePreset === pk ? 'selected' : ''}>${esc(lab.presets[pk])}</option>`).join('')}
-        </select>
-      </div>
+        <div class="insp-tabs" role="tablist">
+          ${TAB_IDS.map(tid => `
+            <button type="button" class="insp-tab ${activeInspectorTab === tid ? 'is-active' : ''}" role="tab" aria-selected="${activeInspectorTab === tid}" data-insp-tab="${tid}">
+              ${esc(c.tabs[tid])}
+            </button>
+          `).join('')}
+        </div>
 
-      <div class="insp-tabs" role="tablist">
-        ${CHAPTER_IDS.map(tid => `
-          <button type="button" class="insp-tab ${activeInspectorTab === tid ? 'is-active' : ''}" role="tab" aria-selected="${activeInspectorTab === tid}" data-insp-tab="${tid}">
-            ${esc(c.tabs[tid])}
-          </button>
-        `).join('')}
-      </div>
-
-      <div class="ctrl-list">
-        ${activeSpec.core.map(s => renderControlRowHtml(s, curParams, lab)).join('')}
-      </div>
-
-      <button type="button" class="adv-toggle-btn" data-adv-toggle="1" aria-expanded="${advExpanded}">
-        <span>${esc(advExpanded ? lab.advCollapse : lab.advExpand)}</span>
-        <span aria-hidden="true">${advExpanded ? '▴' : '▾'}</span>
-      </button>
-
-      <div class="adv-drawer ${advExpanded ? 'is-open' : ''}">
-        ${activeSpec.adv.map(s => renderControlRowHtml(s, curParams, lab)).join('')}
+        <div class="ctrl-list">
+          ${activeSpecs.map(s => renderControlRowHtml(s, curParams, lab)).join('')}
+        </div>
       </div>
     `;
 
-    // Bind events inside inspectorRoot
-    const allSpecs = [...activeSpec.core, ...activeSpec.adv];
-    const specMap = new Map(allSpecs.filter(s => s.key).map(s => [s.key, s]));
+    const specMap = new Map(activeSpecs.filter(s => s.key).map(s => [s.key, s]));
 
-    const presetSel = inspectorRoot.querySelector('#lookPresetSelect');
+    const presetSel = labInspectorMount.querySelector('#lookPresetSelect');
     if (presetSel) {
       presetSel.addEventListener('change', (e) => {
         const pk = e.target.value;
@@ -476,7 +468,7 @@ function initApp() {
       });
     }
 
-    const resetBtn = inspectorRoot.querySelector('[data-insp-reset]');
+    const resetBtn = labInspectorMount.querySelector('[data-insp-reset]');
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         activePreset = 'balanced';
@@ -486,31 +478,19 @@ function initApp() {
       });
     }
 
-    inspectorRoot.querySelectorAll('[data-insp-tab]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
+    labInspectorMount.querySelectorAll('[data-insp-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
         const tid = btn.getAttribute('data-insp-tab');
+        if (!tid) return;
         activeInspectorTab = tid;
         syncIndentUiMode();
-        if (isFullscreenLab) {
-          labRenderer.focusChapterCamera(tid, false);
-        }
+        labRenderer.focusChapterCamera(tid, false);
         renderInspector();
       });
     });
 
-    const advBtn = inspectorRoot.querySelector('[data-adv-toggle]');
-    if (advBtn) {
-      advBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        advExpanded = !advExpanded;
-        renderInspector();
-      });
-    }
-
-    inspectorRoot.querySelectorAll('[data-ctrl-switch]').forEach(sw => {
-      sw.addEventListener('click', (e) => {
-        e.stopPropagation();
+    labInspectorMount.querySelectorAll('[data-ctrl-switch]').forEach(sw => {
+      sw.addEventListener('click', () => {
         const key = sw.getAttribute('data-ctrl-switch');
         const next = sw.getAttribute('aria-checked') !== 'true';
         sw.setAttribute('aria-checked', String(next));
@@ -518,26 +498,23 @@ function initApp() {
       });
     });
 
-    inspectorRoot.querySelectorAll('[data-ctrl-select]').forEach(sel => {
-      sel.addEventListener('click', e => e.stopPropagation());
+    labInspectorMount.querySelectorAll('[data-ctrl-select]').forEach(sel => {
       sel.addEventListener('change', (e) => {
         const key = sel.getAttribute('data-ctrl-select');
         labRenderer.setParams({ [key]: Number(e.target.value) });
       });
     });
 
-    inspectorRoot.querySelectorAll('[data-ctrl-range]').forEach(rng => {
+    labInspectorMount.querySelectorAll('[data-ctrl-range]').forEach(rng => {
       const key = rng.getAttribute('data-ctrl-range');
       const spec = specMap.get(key);
-      const readout = inspectorRoot.querySelector(`[data-ctrl-readout="${key}"]`);
-      rng.addEventListener('click', e => e.stopPropagation());
+      const readout = labInspectorMount.querySelector(`[data-ctrl-readout="${key}"]`);
       rng.addEventListener('input', () => {
         const v = Number(rng.value);
         if (readout && spec?.fmt) readout.textContent = spec.fmt(v);
         labRenderer.setParams({ [key]: v });
       });
-      rng.addEventListener('dblclick', (e) => {
-        e.stopPropagation();
+      rng.addEventListener('dblclick', () => {
         if (DEFAULT_PARAMS[key] !== undefined) {
           const defVal = DEFAULT_PARAMS[key];
           rng.value = String(defVal);
@@ -547,145 +524,36 @@ function initApp() {
       });
     });
 
-    const pinToggle = inspectorRoot.querySelector('[data-pin-toggle]');
+    const pinToggle = labInspectorMount.querySelector('[data-pin-toggle]');
     if (pinToggle) {
-      pinToggle.addEventListener('click', (e) => {
-        e.stopPropagation();
+      pinToggle.addEventListener('click', () => {
         labRenderer.pinMode = !labRenderer.pinMode;
         pinToggle.classList.toggle('is-active', labRenderer.pinMode);
       });
     }
 
-    const pinClear = inspectorRoot.querySelector('[data-pin-clear]');
+    const pinClear = labInspectorMount.querySelector('[data-pin-clear]');
     if (pinClear) {
-      pinClear.addEventListener('click', (e) => {
-        e.stopPropagation();
+      pinClear.addEventListener('click', () => {
         labRenderer.clearPinnedContacts();
       });
     }
   }
 
   function syncIndentUiMode() {
-    const indentActive = activeInspectorTab === 'indent';
-    labRenderer.setIndentInteractiveMode(indentActive);
-    if (labWorkbench) {
-      labWorkbench.classList.toggle('is-indent-mode', indentActive);
-    }
+    const indentActive = isLabOpen && activeInspectorTab === 'indent';
+    if (labRenderer) labRenderer.setIndentInteractiveMode(indentActive);
+    if (labWorkbench) labWorkbench.classList.toggle('is-indent-mode', indentActive);
   }
 
-  function mountInspectorToCurrentHost() {
-    if (isFullscreenLab && fsInspectorMount) {
-      fsInspectorMount.appendChild(inspectorRoot);
-      return;
-    }
-    if (!storyChaptersMount) return;
-    const activeSlot = storyChaptersMount.querySelector(`.story-chapter[data-chapter="${activeChapter}"] .chapter-inline-controls`);
-    if (activeSlot && inspectorRoot.parentElement !== activeSlot) {
-      activeSlot.appendChild(inspectorRoot);
-    }
-  }
-
-  // 7. Scrollytelling Chapters & IntersectionObserver Choreography
-  let chapterObserver = null;
-
-  function renderStoryChapters() {
-    if (!storyChaptersMount) return;
-    const lab = tLab();
-
-    if (chapterObserver) {
-      chapterObserver.disconnect();
-      chapterObserver = null;
-    }
-
-    storyChaptersMount.innerHTML = lab.chapters.map((ch) => `
-      <article class="story-chapter ${ch.id === activeChapter ? 'is-active' : ''}" data-chapter="${ch.id}">
-        <h2>${esc(ch.title)}</h2>
-        <p>${esc(ch.desc)}</p>
-        <div class="chapter-inline-controls"></div>
-      </article>
-    `).join('');
-
-    storyChaptersMount.querySelectorAll('.story-chapter').forEach((card) => {
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('.inspector-panel')) return;
-        const cid = card.getAttribute('data-chapter');
-        activateChapter(cid, { focusCamera: true, scrollIntoView: false });
-      });
-    });
-
-    mountInspectorToCurrentHost();
-
-    chapterObserver = new IntersectionObserver(
-      (entries) => {
-        if (isFullscreenLab || docsHub.getRoute() !== 'home') return;
-        // Only auto-switch on desktop sticky layout where stage and chapters sit side-by-side
-        if (window.innerWidth <= 1080) return;
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const cid = entry.target.getAttribute('data-chapter');
-            if (cid && cid !== activeChapter) {
-              activateChapter(cid, { focusCamera: true, scrollIntoView: false });
-            }
-          }
-        }
-      },
-      { rootMargin: '-28% 0px -46% 0px', threshold: 0.15 }
-    );
-
-    storyChaptersMount.querySelectorAll('.story-chapter').forEach((el) => {
-      chapterObserver.observe(el);
-    });
-  }
-
-  function activateChapter(chapterId, { focusCamera = true, scrollIntoView = false } = {}) {
-    if (!CHAPTER_IDS.includes(chapterId)) chapterId = 'core';
-    activeChapter = chapterId;
-    activeInspectorTab = chapterId;
-
-    if (storyChaptersMount) {
-      storyChaptersMount.querySelectorAll('.story-chapter').forEach((card) => {
-        const isCur = card.getAttribute('data-chapter') === chapterId;
-        card.classList.toggle('is-active', isCur);
-      });
-    }
-
-    syncIndentUiMode();
-    renderInspector();
-    mountInspectorToCurrentHost();
-
-    if (focusCamera) {
-      labRenderer.focusChapterCamera(chapterId, false);
-    }
-
-    if (scrollIntoView && storyChaptersMount) {
-      const targetEl = storyChaptersMount.querySelector(`.story-chapter[data-chapter="${chapterId}"]`) || scrollySection;
-      if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }
-
-  // 8. Fullscreen 100dvh Lab Takeover
-  function setFullscreenLab(enable) {
-    isFullscreenLab = Boolean(enable);
-    document.body.classList.toggle('is-lab-fullscreen', isFullscreenLab);
-    const lab = tLab();
-    if (fullscreenLabText) {
-      fullscreenLabText.textContent = isFullscreenLab ? lab.fullLabExit : lab.fullLabEnter;
-    }
-    if (fullscreenLabBtn) {
-      fullscreenLabBtn.classList.toggle('is-active', isFullscreenLab);
-    }
-    mountInspectorToCurrentHost();
-    requestAnimationFrame(() => labRenderer.handleResize());
-  }
-
-  // 9. Local Client-Side `.vrm` / `.glb` Drag-and-Drop & File Upload
+  // 6. Local `.vrm` / `.glb` Drag-and-Drop & File Upload inside #lab
   async function handleAvatarFile(file) {
-    if (!file) return;
-    if (!/\.(vrm|glb|gltf)$/i.test(file.name)) return;
+    if (!file || !/\.(vrm|glb|gltf)$/i.test(file.name)) return;
+    await ensureLabBooted();
+    if (!labRenderer) return;
     const ok = await labRenderer.loadUserAvatarFile(file);
-    if (ok) {
-      customAvatarLoaded = true;
-      if (resetAvatarBtn) resetAvatarBtn.hidden = false;
+    if (ok && resetAvatarBtn) {
+      resetAvatarBtn.hidden = false;
     }
   }
 
@@ -701,9 +569,8 @@ function initApp() {
 
     if (resetAvatarBtn) {
       resetAvatarBtn.addEventListener('click', async () => {
-        customAvatarLoaded = false;
         resetAvatarBtn.hidden = true;
-        await labRenderer.loadDefaultUnityChan();
+        if (labRenderer) await labRenderer.loadDefaultUnityChan();
       });
     }
 
@@ -732,7 +599,7 @@ function initApp() {
     });
   }
 
-  // 10. Multi-Language Text Sync (`ja` / `zh` / `en` / `ko`)
+  // 7. Multi-Language Synchronization (`ja` / `zh` / `en` / `ko`)
   function applyLanguage(nextLang) {
     if (!LAB_I18N[nextLang]) nextLang = 'ja';
     currentLang = nextLang;
@@ -746,16 +613,11 @@ function initApp() {
     document.title = ui.pageTitle;
 
     if (skipLink) skipLink.textContent = ui.skipLink;
-    if (navLabBtn) navLabBtn.textContent = lab.navLab;
-    if (navStoryLink) navStoryLink.textContent = lab.navStory;
-    if (navToolsLink) navToolsLink.textContent = lab.navTools;
+    if (openLabTopText) openLabTopText.textContent = lab.enterLabTop;
+    if (exitLabText) exitLabText.textContent = lab.exitLab;
     if (changelogNavBtn) changelogNavBtn.textContent = ui.changelogBtn;
     if (licensesNavBtn) licensesNavBtn.textContent = ui.licensesBtn;
     if (dlBtn) dlBtn.textContent = ui.download;
-
-    if (heroTitle) heroTitle.textContent = lab.heroTitle;
-    if (heroSub) heroSub.textContent = lab.heroSub;
-    if (heroFullLabBtn) heroFullLabBtn.textContent = lab.heroCtaLab;
 
     if (splitBeforeLbl) splitBeforeLbl.textContent = lab.splitBefore;
     if (splitAfterLbl) splitAfterLbl.textContent = lab.splitAfter;
@@ -769,7 +631,6 @@ function initApp() {
 
     if (uploadAvatarText) uploadAvatarText.textContent = lab.dropBtn;
     if (resetAvatarBtn) resetAvatarBtn.textContent = lab.dropReset;
-    if (fullscreenLabText) fullscreenLabText.textContent = isFullscreenLab ? lab.fullLabExit : lab.fullLabEnter;
     if (indentHintText) indentHintText.textContent = lab.indentHint;
 
     if (envStudioBtn) envStudioBtn.textContent = lab.lighting.studio;
@@ -782,129 +643,94 @@ function initApp() {
     if (dropOverlayTitle) dropOverlayTitle.textContent = lab.dropOverlayTitle;
     if (dropOverlaySub) dropOverlaySub.textContent = lab.dropOverlaySub;
     if (stageLoaderText) stageLoaderText.textContent = lab.loadingModel;
-
-    if (footerLicBtn) footerLicBtn.textContent = ui.licensesBtn;
-    if (footerClBtn) footerClBtn.textContent = ui.changelogBtn;
     if (uclNoticeText) uclNoticeText.textContent = lab.uclNotice;
 
-    renderStoryChapters();
-    renderInspector();
     docsHub.refreshLanguage();
+    if (labRenderer) renderInspector();
   }
 
-  // 11. Global Header, Lighting Dock, Pose Dock & Keyboard Bindings
-  const syncScrollHeader = () => {
-    const scrolled = window.scrollY > 12;
-    document.body.classList.toggle('is-scrolled', scrolled);
-    if (topbar) topbar.classList.toggle('is-scrolled', scrolled);
-  };
-  window.addEventListener('scroll', syncScrollHeader, { passive: true });
-  syncScrollHeader();
-
-  if (langSelect) {
-    langSelect.addEventListener('change', (e) => applyLanguage(e.target.value));
-  }
-
+  // 8. Global Navigation, Hash Routing & Stage HUD Bindings
   if (brandHomeBtn) {
     brandHomeBtn.addEventListener('click', () => {
-      setFullscreenLab(false);
+      if (isLabOpen) closeLab();
       docsHub.navigate('home');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   }
 
-  if (navLabBtn) {
-    navLabBtn.addEventListener('click', () => {
-      docsHub.navigate('home');
-      setFullscreenLab(!isFullscreenLab);
-    });
-  }
-
-  if (navStoryLink) {
-    navStoryLink.addEventListener('click', (e) => {
-      if (docsHub.getRoute() !== 'home' || isFullscreenLab) {
-        e.preventDefault();
-        setFullscreenLab(false);
-        docsHub.navigate('home');
-        requestAnimationFrame(() => scrollySection?.scrollIntoView({ behavior: 'smooth' }));
-      }
-    });
-  }
-
-  if (navToolsLink) {
-    navToolsLink.addEventListener('click', (e) => {
-      if (docsHub.getRoute() !== 'home' || isFullscreenLab) {
-        e.preventDefault();
-        setFullscreenLab(false);
-        docsHub.navigate('home');
-        requestAnimationFrame(() => toolsSection?.scrollIntoView({ behavior: 'smooth' }));
-      }
-    });
-  }
-
   if (mobileMenuBtn) {
     mobileMenuBtn.addEventListener('click', () => {
-      if (docsHub.getRoute() !== 'home') {
-        const sb = document.getElementById('detailSidebar');
-        docsHub.toggleDrawer(!sb?.classList.contains('open'));
-      } else {
-        setFullscreenLab(false);
-        toolsSection?.scrollIntoView({ behavior: 'smooth' });
-      }
+      const sb = document.getElementById('detailSidebar');
+      const isOpen = sb ? sb.classList.contains('open') : false;
+      docsHub.toggleDrawer(!isOpen);
     });
   }
 
-  if (heroFullLabBtn) {
-    heroFullLabBtn.addEventListener('click', () => setFullscreenLab(true));
-  }
-  if (fullscreenLabBtn) {
-    fullscreenLabBtn.addEventListener('click', () => setFullscreenLab(!isFullscreenLab));
+  if (openLabTopBtn) {
+    openLabTopBtn.addEventListener('click', () => openLab('core'));
   }
 
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isFullscreenLab) {
-      setFullscreenLab(false);
-    }
-  });
+  if (exitLabBtn) {
+    exitLabBtn.addEventListener('click', () => closeLab());
+  }
+
+  if (langSelect) {
+    langSelect.addEventListener('change', (e) => applyLanguage(e.target.value));
+  }
 
   if (perfSelect) {
     perfSelect.addEventListener('change', (e) => {
-      labRenderer.setPerformanceMode(e.target.value);
+      if (labRenderer) labRenderer.setPerformanceMode(e.target.value);
     });
   }
 
   document.querySelectorAll('[data-env]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const env = btn.getAttribute('data-env');
+      const envKey = btn.getAttribute('data-env');
       document.querySelectorAll('[data-env]').forEach(b => b.classList.toggle('is-active', b === btn));
-      labRenderer.applyLightingEnvironment(env, false);
-      syncSunPadDot();
+      if (labRenderer) {
+        labRenderer.setEnvironment(envKey);
+        syncSunPadDot();
+      }
     });
   });
 
   document.querySelectorAll('[data-pose]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const pose = btn.getAttribute('data-pose');
+      const poseKey = btn.getAttribute('data-pose');
       document.querySelectorAll('[data-pose]').forEach(b => b.classList.toggle('is-active', b === btn));
-      labRenderer.setPoseMode(pose);
+      if (labRenderer) labRenderer.setPoseMode(poseKey);
     });
   });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isLabOpen) {
+      closeLab();
+    }
+  });
+
+  const syncHashLabState = () => {
+    const h = (window.location.hash || '').replace(/^#/, '');
+    if (h === 'lab' || h.startsWith('lab/')) {
+      const subTab = h.startsWith('lab/') ? h.slice(4) : 'core';
+      openLab(subTab, { pushHash: false });
+    } else if (isLabOpen) {
+      closeLab({ pushHash: false });
+    }
+  };
+  window.addEventListener('hashchange', syncHashLabState);
+
+  if (topbar) {
+    const syncScroll = () => topbar.classList.toggle('is-scrolled', window.scrollY > 8);
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    syncScroll();
+  }
 
   bindSunPad();
   bindSplitSlider();
   bindAvatarUploadAndDrop();
   applyLanguage(currentLang);
-  updateSplitUI();
-  syncSunPadDot();
-
-  // Boot default Unity-Chan 3D model
-  labRenderer.loadDefaultUnityChan().then(() => {
-    syncSunPadDot();
-  });
+  syncHashLabState();
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initApp);
-} else {
-  initApp();
-}
+initApp();

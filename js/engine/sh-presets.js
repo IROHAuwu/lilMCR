@@ -1,10 +1,6 @@
 // Lighting Spherical Harmonics (Unity ShadeSH9 L2 layout), Look Presets, Default Shader State & Camera Keyframes
 import * as THREE from 'three';
 
-/**
- * Helper to build physically coherent Unity L2 Spherical Harmonics (`unity_SHAr/g/b`, `unity_SHBr/g/b`, `unity_SHC`)
- * from sky zenith, horizon, ground bounce, and a soft directional ambient lobe.
- */
 function buildSH9({ sky, ground, keyDir, keyFill }) {
   const [sx, sy, sz] = sky;
   const [gx, gy, gz] = ground;
@@ -12,7 +8,6 @@ function buildSH9({ sky, ground, keyDir, keyFill }) {
   const len = Math.hypot(keyDir[0], keyDir[1], keyDir[2]) || 1;
   const dx = keyDir[0] / len, dy = keyDir[1] / len, dz = keyDir[2] / len;
 
-  // Constant L0 (w lane of SHAr/g/b) + Linear L1 (xyz lanes of SHAr/g/b)
   const l0r = (sx + gx) * 0.5 + kx * 0.22;
   const l0g = (sy + gy) * 0.5 + ky * 0.22;
   const l0b = (sz + gz) * 0.5 + kz * 0.22;
@@ -25,7 +20,6 @@ function buildSH9({ sky, ground, keyDir, keyFill }) {
     shAr: new THREE.Vector4(dx * kx * 0.28, hemiR + dy * kx * 0.28, dz * kx * 0.28, l0r),
     shAg: new THREE.Vector4(dx * ky * 0.28, hemiG + dy * ky * 0.28, dz * ky * 0.28, l0g),
     shAb: new THREE.Vector4(dx * kz * 0.28, hemiB + dy * kz * 0.28, dz * kz * 0.28, l0b),
-    // Subtle L2 vertical curvature for soft studio wrap
     shBr: new THREE.Vector4(0, 0, hemiR * 0.14, 0),
     shBg: new THREE.Vector4(0, 0, hemiG * 0.14, 0),
     shBb: new THREE.Vector4(0, 0, hemiB * 0.14, 0),
@@ -108,58 +102,56 @@ export const LIGHTING_SCENES = {
 };
 
 export const DEFAULT_PARAMS = {
-  // Core (lilMCR)
+  // Core (lilMCR — Soft SSAO + Contact Shadow + Depth Rim + Skin/Fabric + GT7)
   occEnable: true,
-  occMethod: 2,          // 0 SSAO, 1 Ray March, 2 GTAO (default), 3 Soft SSAO
-  occAmount: 0.82,
+  occAmount: 1.0,        // 0 .. 2.0
+  occRadius: 0.024,      // Soft SSAO Radius (m)
   contactEnable: true,
-  contactIntensity: 0.68,
-  contactLength: 0.085,
+  contactIntensity: 0.65,
+  contactLength: 0.065,
   contactWarmth: 0.65,
   skinEnable: true,
-  skinKind: 0,           // 0 Skin .. 8 Hair Strand (override mode: 0 uses natural per-part kind, >0 showcases chosen fabric on outfit)
+  skinKind: 0,           // 0..8
   skinSpecular: 0.65,
   skinScatter: 0.52,
   skinCoat: 0.12,
   skinSheer: 0.18,
-  depthRim: 0.42,
+  depthRim: 0.85,        // Depth Rim Intensity (0 .. 2.5)
   lightTemp: 0.0,
   fixedBright: 0.0,
   gt7Tone: 0.75,
 
   // PCSS
   pcssEnable: true,
-  pcssMode: 0,           // 0 PCSS, 1 PCF
+  pcssMode: 0,
   pcssStrength: 0.78,
   pcssLightSize: 0.075,
   pcssPenumbra: 0.72,
   pcssBlocker: 0.32,
   pcssMinBlur: 1.35,
-  pcssQuality: 2,        // 0..3
+  pcssQuality: 2,
 
   // World Shadow
   wsEnable: true,
-  wsStrength: 0.52,
+  wsStrength: 0.55,
   wsSoftness: 2.4,
   wsTintWarm: 0.38,
   wsRes: 1024,
 
-  // Sheer Hair
+  // Sheer Hair (no side-angle fade per user spec)
   shEnable: true,
   shOpacity: 0.42,
-  shAngleFade: true,
-  shFadeEnd: 46,
   shFakeShadow: true,
-  shShadowOffset: 2.4,   // mm
+  shShadowOffset: 2.6,   // mm
 
   // Contact Indent (Skin Press)
   indEnable: true,
-  indShape: 0,           // 0 Finger (6mm), 1 Palm capsule, 2 Wide sphere
+  indShape: 0,           // 0 Finger, 1 Palm, 2 Wide sphere
   indDepth: 14.0,        // mm
   indSoftness: 18.0,     // mm
   indBulge: 0.42,
   indBlush: 0.68,
-  indBlushMode: 0,       // 0 Soft blush, 1 Multiply, 2 Warm scatter
+  indBlushMode: 0,
   indProxShadow: 0.42
 };
 
@@ -168,14 +160,13 @@ export const LOOK_PRESETS = {
 
   porcelain: {
     ...DEFAULT_PARAMS,
-    occMethod: 3,        // Soft SSAO
-    occAmount: 0.72,
+    occAmount: 0.90,
     skinEnable: true,
     skinKind: 0,
-    skinSpecular: 0.92,
-    skinScatter: 0.78,
+    skinSpecular: 0.95,
+    skinScatter: 0.80,
     skinCoat: 0.48,
-    depthRim: 0.56,
+    depthRim: 1.15,
     pcssLightSize: 0.095,
     pcssPenumbra: 0.88,
     gt7Tone: 0.85
@@ -183,43 +174,36 @@ export const LOOK_PRESETS = {
 
   nylon: {
     ...DEFAULT_PARAMS,
-    occMethod: 2,
-    occAmount: 0.88,
+    occAmount: 1.15,
     skinEnable: true,
-    skinKind: 3,         // Stocking / Sheer showcase on cloth & legs
-    skinSpecular: 0.84,
+    skinKind: 3,
+    skinSpecular: 0.85,
     skinSheer: 0.78,
     skinCoat: 0.22,
-    depthRim: 0.52,
+    depthRim: 1.05,
     gt7Tone: 0.80
   },
 
   warmPcss: {
     ...DEFAULT_PARAMS,
-    occMethod: 2,
-    occAmount: 0.76,
+    occAmount: 0.95,
     contactWarmth: 0.92,
-    lightTemp: 0.26,
+    lightTemp: 0.24,
     pcssEnable: true,
-    pcssMode: 0,
     pcssStrength: 0.86,
     pcssLightSize: 0.115,
     pcssPenumbra: 1.0,
-    pcssBlocker: 0.42,
-    wsStrength: 0.62,
+    wsStrength: 0.65,
     wsSoftness: 3.2
   },
 
   crispCel: {
     ...DEFAULT_PARAMS,
-    occMethod: 0,
-    occAmount: 0.52,
+    occAmount: 0.65,
     contactIntensity: 0.78,
-    contactLength: 0.055,
     skinSpecular: 0.35,
     skinCoat: 0.0,
-    depthRim: 0.68,
-    pcssMode: 0,
+    depthRim: 1.35,
     pcssLightSize: 0.022,
     pcssMinBlur: 0.8,
     pcssPenumbra: 0.45,
@@ -227,10 +211,6 @@ export const LOOK_PRESETS = {
   }
 };
 
-/**
- * Computes responsive camera position & OrbitControls target for each of the 5 Scrollytelling chapters,
- * scaled to the active avatar's real bounding height and head position.
- */
 export function getChapterCameraPose(chapterId, metrics) {
   const h = Math.max(metrics?.size?.y || 1.52, 0.5);
   const cx = metrics?.center?.x || 0;
@@ -240,43 +220,38 @@ export function getChapterCameraPose(chapterId, metrics) {
 
   switch (chapterId) {
     case 'pcss':
-      // Bust & shoulders framing where hair-tip shadows harden near the cheek and soften onto shoulders
       return {
         target: new THREE.Vector3(head.x, head.y - h * 0.09, head.z),
-        position: new THREE.Vector3(head.x + h * 0.18, head.y - h * 0.02, head.z + h * 0.68),
+        position: new THREE.Vector3(head.x + h * 0.18, head.y - h * 0.02, head.z + h * 0.72),
         fov: 30
       };
 
     case 'world':
-      // Full-body three-quarter view revealing grounded silhouette across the studio floor and curved wall
       return {
         target: new THREE.Vector3(cx, floorY + h * 0.46, cz - h * 0.06),
-        position: new THREE.Vector3(cx + h * 0.62, floorY + h * 0.68, cz + h * 1.48),
+        position: new THREE.Vector3(cx + h * 0.62, floorY + h * 0.68, cz + h * 1.52),
         fov: 35
       };
 
     case 'sheer':
-      // Intimate eye & bangs portrait close-up showing 5-pass stencil eye reveal and fake hair strand shadow
       return {
         target: new THREE.Vector3(head.x, head.y + h * 0.005, head.z),
-        position: new THREE.Vector3(head.x + h * 0.05, head.y + h * 0.02, head.z + h * 0.43),
+        position: new THREE.Vector3(head.x + h * 0.05, head.y + h * 0.02, head.z + h * 0.45),
         fov: 27
       };
 
     case 'indent':
-      // Cheek & shoulder tactile close-up ready for direct left-click skin pressing
       return {
         target: new THREE.Vector3(head.x - h * 0.015, head.y - h * 0.035, head.z),
-        position: new THREE.Vector3(head.x - h * 0.11, head.y - h * 0.01, head.z + h * 0.48),
+        position: new THREE.Vector3(head.x - h * 0.11, head.y - h * 0.01, head.z + h * 0.50),
         fov: 28
       };
 
     case 'core':
     default:
-      // Hero three-quarter framing giving breathing room above hairband & HUD while showcasing face, outfit & legs
       return {
         target: new THREE.Vector3(cx, floorY + h * 0.53, cz),
-        position: new THREE.Vector3(cx + h * 0.20, floorY + h * 0.61, cz + h * 1.44),
+        position: new THREE.Vector3(cx + h * 0.18, floorY + h * 0.61, cz + h * 1.46),
         fov: 32
       };
   }

@@ -100,10 +100,10 @@ uniform vec2 uScreenSize;
 uniform mat4 uCamProj;
 uniform mat4 uCamView;
 
-// --- lilMCR Core Parameters ---
+// --- lilMCR Core Parameters (Soft SSAO + Contact Shadow + Depth Rim + Skin) ---
 uniform float uOccEnable;
-uniform int uOccMethod;        // 0: SSAO, 1: Ray March, 2: GTAO, 3: Soft SSAO
 uniform float uOccAmount;
+uniform float uOccRadius;
 uniform int uOccQuality;       // 0..3 (governed by FPS guard)
 
 uniform float uContactEnable;
@@ -218,7 +218,8 @@ float mcrLinearEyeDepth(float raw) {
   if (raw >= 0.999999) return 1e6;
   float ndcZ = raw * 2.0 - 1.0;
   float denom = ndcZ + uCamProj[2][2];
-  return abs(denom) > 1e-6 ? (-uCamProj[3][2] / denom) : 1e6;
+  // In WebGL2 OpenGL [-1, 1] clip space, P[3][2] = -2*f*n/(f-n) < 0 and denom < 0, so +P[3][2]/denom = +eyeZ > 0
+  return abs(denom) > 1e-6 ? max(uCamProj[3][2] / denom, 0.001) : 1e6;
 }
 
 bool mcrInsideScreen(vec2 px) {
@@ -261,81 +262,30 @@ vec3 mcrOccNoise(vec2 fragPx) {
 }
 
 // -----------------------------------------------------------------------------
-// 4 Authentic Screen-Space Occlusion Engines (custom_insert.hlsl)
-// 0: SSAO, 1: Ray March, 2: GTAO, 3: Soft SSAO
+// Authentic Soft SSAO Engine (MCR_CalcSoftAO from custom_insert.hlsl)
+// Golden-angle spiral in meters lifted off smooth normal, wide grain-free gradients
 // -----------------------------------------------------------------------------
-float mcrCalcSSAO(vec3 posVS, vec3 nView, vec3 nFacet, vec2 centerPx, float focalPx) {
-  float viewDepth = max(-posVS.z, 0.05);
-  float reach = 0.065;
-  float radiusPx = min(reach * focalPx / viewDepth, 96.0);
-  if (radiusPx < 1.0) return 0.0;
-  float reachCap = radiusPx * viewDepth / max(focalPx, 1.0);
-  float invReach = 1.0 / max(reachCap, MCR_TINY);
-  float range = max(0.16, reachCap * 1.5);
-  float bias = 0.002 + viewDepth * 0.0003;
-  float spread = 0.45;
-
-  int samples = uOccQuality == 0 ? 6 : (uOccQuality == 1 ? 12 : (uOccQuality == 2 ? 18 : 24));
-  float rotate = mcrOccNoise(centerPx).x * MCR_TWO_PI;
-  float invDirLen = inversesqrt(max((1.0 - spread) * (1.0 - spread) + spread * spread, MCR_EPS));
-  float sideScale = (1.0 - spread) * invDirLen;
-  float normScale = spread * invDirLen;
-
-  vec3 axisT, axisB;
-  mcrOrthoBasis(nView, axisT, axisB);
-  vec4 clipO = uCamProj * vec4(posVS, 1.0);
-  vec4 clipT = uCamProj * vec4(axisT * (reachCap * sideScale), 0.0);
-  vec4 clipB = uCamProj * vec4(axisB * (reachCap * sideScale), 0.0);
-  vec4 clipN = uCamProj * vec4(nView * (reachCap * normScale), 0.0);
-  vec3 facetH = vec3(dot(axisT, nFacet) * sideScale, dot(axisB, nFacet) * sideScale, dot(nView, nFacet) * normScale);
-  vec4 clipF = uCamProj * vec4(nFacet * reachCap, 0.0);
-  vec2 pxFix = centerPx - mcrClipToPixel(clipO);
-
-  float occ = 0.0;
-  float invSamples = 1.0 / float(samples);
-  const float kGoldCos = -0.73736888;
-  const float kGoldSin = 0.67549029;
-  vec2 rot = vec2(cos(rotate), sin(rotate));
-
-  for (int i = 0; i < 24; i++) {
-    if (i >= samples) break;
-    float r = sqrt((float(i) + 0.5) * invSamples);
-    vec3 d = vec3(rot.x, rot.y, 1.0) * r;
-    rot = vec2(rot.x * kGoldCos - rot.y * kGoldSin, rot.x * kGoldSin + rot.y * kGoldCos);
-    float lift = max(r * 0.2 - dot(d, facetH), 0.0);
-    vec4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
-    vec2 px = mcrClipToPixel(clip) + pxFix;
-    if (!mcrInsideScreen(px) || clip.w <= 0.02) continue;
-    float sceneDepth = mcrReadSceneDepthPx(px);
-    float delta = clip.w - sceneDepth - bias;
-    float cover = saturate(delta * invReach);
-    cover *= 1.0 - smoothstep(range - reachCap * 0.5, range + reachCap * 0.5, delta);
-    occ += cover;
-  }
-  occ /= float(samples);
-  vec3 viewDir = normalize(-posVS);
-  occ *= mix(1.0, smoothstep(0.0, 0.35, saturate(dot(nView, viewDir))), 0.65);
-  return saturate(occ * 1.5 * uOccAmount);
-}
-
 float mcrCalcSoftAO(vec3 posVS, vec3 nView, vec3 nFacet, vec2 centerPx, float focalPx, float centerScene) {
   float viewDepth = max(-posVS.z, 0.05);
-  float radius = min(0.075, 110.0 * viewDepth / max(focalPx, 1.0));
+  float baseRad = clamp(uOccRadius, 0.004, 0.12);
+  float radius = min(baseRad, 140.0 * viewDepth / max(focalPx, 1.0));
   float pxRad = radius * focalPx / viewDepth;
-  if (pxRad < 1.0) return 0.0;
+  if (pxRad < 0.75) return 0.0;
 
-  int samples = uOccQuality == 0 ? 8 : (uOccQuality == 1 ? 12 : (uOccQuality == 2 ? 20 : 32));
+  int samples = uOccQuality == 0 ? 8 : (uOccQuality == 1 ? 14 : (uOccQuality == 2 ? 22 : 32));
   vec3 viewRay = mcrViewRay(centerPx);
   float facingRay = abs(dot(nView, viewRay)) * inversesqrt(max(dot(viewRay, viewRay), MCR_EPS));
   float slopePx = viewDepth * length(nView.xy) / (max(focalPx, 1.0) * max(facingRay, 0.05));
-  float bias = 0.0015 + viewDepth * 0.0003 + min(slopePx, 0.02) * 0.85;
+  float clean = 0.42;
+  float bias = 0.002 + (viewDepth * 0.0003 + min(slopePx, 0.02)) * clean;
   float offset = viewDepth - centerScene;
-  float depthBias = (offset > 0.0 && offset < 0.01) ? offset * 0.85 : 0.0;
+  float depthBias = (offset > 0.0 && offset < 0.015) ? offset * clean : 0.0;
 
   float invRadius = 1.0 / max(radius, MCR_TINY);
-  float rangeEnd = max(0.18, radius * 1.25);
+  float rangeEnd = max(0.30, radius * 1.5);
   float rangeStart = max(rangeEnd * 0.25, radius);
-  float liftAmount = 0.52;
+  float spiralPower = mix(0.5, 2.0, 0.22); // _MCR_SoftFocus = 0.22
+  float liftAmount = 0.12;                 // _MCR_SoftLift = 0.09..0.12
   float invDirLen = inversesqrt((1.0 - liftAmount) * (1.0 - liftAmount) + liftAmount * liftAmount);
   float sideScale = (1.0 - liftAmount) * invDirLen;
   float normScale = liftAmount * invDirLen;
@@ -360,10 +310,10 @@ float mcrCalcSoftAO(vec3 posVS, vec3 nView, vec3 nFacet, vec2 centerPx, float fo
   for (int i = 0; i < 32; i++) {
     if (i >= samples) break;
     float u = (float(i) + 0.5) * invSamples;
-    float len = pow(max(u, 1e-5), 0.95);
+    float len = pow(max(u, 1e-5), spiralPower);
     vec3 d = vec3(rot.x, rot.y, 1.0) * len;
     rot = vec2(rot.x * kGoldCos - rot.y * kGoldSin, rot.x * kGoldSin + rot.y * kGoldCos);
-    float lift = max(len * 0.2 - dot(d, facetH), 0.0) * 0.85;
+    float lift = max(len * 0.2 - dot(d, facetH), 0.0) * clean;
     vec4 clip = clipO + clipT * d.x + clipB * d.y + clipN * d.z + clipF * lift;
     vec2 px = mcrClipToPixel(clip) + pxFix;
     if (!mcrInsideScreen(px) || clip.w <= 0.02) continue;
@@ -373,179 +323,8 @@ float mcrCalcSoftAO(vec3 posVS, vec3 nView, vec3 nFacet, vec2 centerPx, float fo
   }
   occ /= float(samples);
   vec3 viewDir = normalize(-posVS);
-  occ *= mix(1.0, smoothstep(0.0, 0.35, saturate(dot(nView, viewDir))), 0.65);
-  return saturate(occ * 2.4 * uOccAmount);
-}
-
-float mcrCalcRayMarchAO(vec3 posVS, vec3 nView, vec3 nFacet, vec2 centerPx, float focalPx) {
-  float viewDepth = max(-posVS.z, 0.05);
-  float reach = min(0.095, 120.0 * viewDepth / max(focalPx, 1.0));
-  if (reach * focalPx / viewDepth < 1.0) return 0.0;
-
-  int rays = uOccQuality == 0 ? 3 : (uOccQuality == 1 ? 4 : (uOccQuality == 2 ? 6 : 8));
-  int steps = uOccQuality == 0 ? 6 : (uOccQuality == 1 ? 8 : (uOccQuality == 2 ? 10 : 14));
-
-  vec3 noise = mcrOccNoise(centerPx);
-  vec3 axisA, axisB;
-  mcrOrthoBasis(nView, axisA, axisB);
-  vec3 origin = posVS + nView * (viewDepth * 0.0005);
-  vec4 clipO = uCamProj * vec4(origin, 1.0);
-  vec2 pxFix = centerPx - mcrClipToPixel(uCamProj * vec4(posVS, 1.0));
-
-  float invSteps = 1.0 / float(steps);
-  float azimuthStep = MCR_TWO_PI / float(rays);
-  float opacity = 1.0 - pow(0.45, 7.0 / float(steps));
-  float thickness = 0.065;
-  float farLimit = max(thickness * 3.0, reach * 2.2);
-  float bias = 0.005 * reach;
-  float edge = max(viewDepth * 0.0003, thickness * 0.18);
-  float occSum = 0.0;
-
-  for (int n = 0; n < 8; n++) {
-    if (n >= rays) break;
-    float u = fract(float(n) * MCR_GOLDEN_RATIO + 0.25 + noise.z * 0.35);
-    float sinT = sqrt(saturate(u)) * 0.92;
-    float cosT = sqrt(max(1.0 - sinT * sinT, 0.0));
-    float phi = (float(n) + noise.x * float(rays) + 0.5) * azimuthStep;
-    vec3 dir = (axisA * cos(phi) + axisB * sin(phi)) * sinT + nView * cosT;
-    float below = 0.2 - dot(dir, nFacet);
-    if (below > 0.0) dir = normalize(dir + nFacet * below);
-    vec4 clipDir = uCamProj * vec4(dir, 0.0);
-
-    float visible = 1.0;
-    float rayOcc = 0.0;
-    for (int i = 0; i < 14; i++) {
-      if (i >= steps) break;
-      float f = saturate((float(i) + 0.75 + noise.y * 0.6) * invSteps);
-      float x = f * f;
-      float dist = reach * x;
-      vec4 clip = clipO + clipDir * dist;
-      vec2 px = mcrClipToPixel(clip) + pxFix;
-      if (clip.w <= 0.01 || !mcrInsideScreen(px)) break;
-      float sceneDepth = mcrReadSceneDepthPx(px);
-      float gap = clip.w - sceneDepth - bias;
-      if (gap > 0.0 && gap < farLimit * 2.0) {
-        float hit = smoothstep(0.0, edge, gap);
-        hit *= 1.0 - smoothstep(thickness, thickness * 2.0, gap) * 0.5;
-        hit *= 1.0 - smoothstep(farLimit, farLimit * 2.0, gap);
-        vec3 occVS = mcrViewRay(px) * sceneDepth - posVS;
-        float hPlane = dot(occVS, nView);
-        hit *= smoothstep(0.0004 * viewDepth, 0.0008 * viewDepth + length(occVS) * 0.08, hPlane);
-        float w = hit * opacity * pow(saturate(1.0 - x), 1.8);
-        rayOcc += visible * w;
-        visible *= (1.0 - w);
-        if (visible < 0.03) break;
-      }
-    }
-    occSum += rayOcc;
-  }
-  return saturate((occSum / float(rays)) * 1.45 * uOccAmount);
-}
-
-float mcrGtaoArc(float h, float n, float cosN, float sinN) {
-  return (cosN + 2.0 * h * sinN - cos(2.0 * h - n)) * 0.25;
-}
-
-float mcrCalcGTAO(vec3 posVS, vec3 nView, vec3 nFacet, vec2 centerPx, float focalPx) {
-  float viewDepth = max(-posVS.z, 0.05);
-  float reach = min(0.058, 110.0 * viewDepth / max(focalPx, 1.0));
-  float reachPx = reach * focalPx / viewDepth;
-  if (reachPx < 1.0) return 0.0;
-
-  int slices = uOccQuality == 0 ? 2 : (uOccQuality == 1 ? 3 : (uOccQuality == 2 ? 4 : 6));
-  int steps = uOccQuality == 0 ? 3 : (uOccQuality == 1 ? 4 : (uOccQuality == 2 ? 6 : 8));
-  steps = min(steps, int(clamp(ceil(reachPx * 0.75), 2.0, 8.0)));
-
-  vec2 noise = mcrOccNoise(centerPx).xy;
-  vec3 viewDir = normalize(-posVS);
-  vec3 origin = posVS + nFacet * (0.0005 + viewDepth * 0.0004);
-  float farDist = max(0.18, reach * 2.5);
-  float visibility = 0.0;
-  float openSum = 0.0;
-
-  for (int sl = 0; sl < 6; sl++) {
-    if (sl >= slices) break;
-    float phi = (float(sl) + 0.5 * 0.65 + (noise.x - 0.325) * 0.8) * (MCR_PI / float(slices));
-    vec3 dir = vec3(cos(phi), sin(phi), 0.0);
-    vec3 orthoDir = dir - dot(dir, viewDir) * viewDir;
-    float invOrtho = inversesqrt(max(dot(orthoDir, orthoDir), MCR_EPS));
-    orthoDir *= invOrtho;
-    vec3 axis = cross(dir, viewDir) * invOrtho;
-
-    vec3 projN = nView - axis * dot(nView, axis);
-    float projLen = length(projN);
-    if (projLen < 0.001) continue;
-    float cosN = clamp(dot(projN, viewDir) / projLen, -1.0, 1.0);
-    float n = (dot(orthoDir, projN) >= 0.0 ? 1.0 : -1.0) * acos(clamp(saturate(cosN), -1.0, 1.0));
-    float sinN = sin(n);
-
-    vec3 projF = nFacet - axis * dot(nFacet, axis);
-    float projFLen = length(projF);
-    float cosNf = projFLen > 0.001 ? saturate(dot(projF, viewDir) / projFLen) : saturate(cosN);
-    float nf = projFLen > 0.001 ? ((dot(orthoDir, projF) >= 0.0 ? 1.0 : -1.0) * acos(clamp(cosNf, -1.0, 1.0))) : n;
-
-    float lowCos0 = max(-sinN, -sin(nf));
-    float lowCos1 = max(sinN, sin(nf));
-    float h0Open = clamp(min(n, nf) + MCR_HALF_PI, n - MCR_HALF_PI, n + MCR_HALF_PI);
-    float h1Open = clamp(max(n, nf) - MCR_HALF_PI, n - MCR_HALF_PI, n + MCR_HALF_PI);
-    float sliceOpen = mcrGtaoArc(h0Open, n, saturate(cosN), sinN) + mcrGtaoArc(h1Open, n, saturate(cosN), sinN);
-    openSum += projLen * sliceOpen;
-
-    vec2 baseStepPx = mcrClipToPixel(uCamProj * vec4(posVS + orthoDir * reach, 1.0)) - centerPx;
-    float sliceReachPx = length(baseStepPx);
-    if (sliceReachPx < 0.5) {
-      visibility += projLen * sliceOpen;
-      continue;
-    }
-
-    float hCos0 = lowCos0;
-    float hCos1 = lowCos1;
-    float invSteps = 1.0 / float(steps);
-    float jitter = ((sl & 1) == 0 ? noise.y : -noise.y) * 0.55;
-
-    for (int side = 0; side < 2; side++) {
-      float sgn = side == 0 ? 1.0 : -1.0;
-      vec2 stepPx = baseStepPx * sgn;
-      float lowC = side == 0 ? lowCos0 : lowCos1;
-      float hC = lowC;
-      float oDepth = -1.0;
-
-      for (int i = 0; i < 8; i++) {
-        if (i >= steps) break;
-        float t = saturate((float(i) + 0.5 + jitter) * invSteps);
-        float distFrac = min(max(t * t, float(i + 1) / max(sliceReachPx, 1.0)), 1.0);
-        vec2 px = centerPx + stepPx * distFrac;
-        if (!mcrInsideScreen(px)) break;
-        float sceneDepth = mcrReadSceneDepthPx(px);
-        vec3 v = mcrViewRay(floor(px) + 0.5) * sceneDepth - origin;
-        float dist = length(v);
-        float rise = dot(v, nFacet);
-        v -= nFacet * clamp(rise, 0.0, dist * 0.08);
-        float sampleCos = dot(v, viewDir) * inversesqrt(max(dot(v, v), 1e-12));
-
-        float w = saturate((1.0 - dist / farDist) * 1.6) * (1.0 - smoothstep(0.55, 1.0, distFrac));
-        float cand = mix(lowC, sampleCos, w);
-        if (cand > hC) {
-          hC = cand;
-          oDepth = sceneDepth;
-        } else if (oDepth > 0.0 && sceneDepth > oDepth + 0.055) {
-          hC = mix(hC, max(cand, lowC), 0.25);
-        }
-      }
-      if (side == 0) hCos0 = hC;
-      else hCos1 = hC;
-    }
-
-    float h0 = clamp(acos(clamp(hCos0, -1.0, 1.0)), n - MCR_HALF_PI, n + MCR_HALF_PI);
-    float h1 = clamp(-acos(clamp(hCos1, -1.0, 1.0)), n - MCR_HALF_PI, n + MCR_HALF_PI);
-    float sliceArc = mcrGtaoArc(h0, n, saturate(cosN), sinN) + mcrGtaoArc(h1, n, saturate(cosN), sinN);
-    visibility += projLen * sliceArc;
-  }
-
-  if (openSum <= 1e-5) return 0.0;
-  float vis = clamp(visibility / openSum, 0.0, 1.0);
-  float rawAo = 1.0 - pow(max(vis, 1e-5), 2.2);
-  return saturate(rawAo * uOccAmount);
+  occ *= mix(1.0, smoothstep(0.0, 0.35, saturate(dot(nView, viewDir))), 0.35);
+  return saturate(occ * 2.5 * max(uOccAmount, 0.0));
 }
 
 // -----------------------------------------------------------------------------
@@ -644,17 +423,18 @@ float mcrCalcDepthRim(vec3 posVS, vec3 nView, vec3 lightVS, vec2 centerPx) {
   vec3 V = normalize(-posVS);
   float graz = saturate(1.0 - saturate(dot(nView, V)));
   if (graz <= 1e-4) return 0.0;
-  float fresnel = pow(graz, 2.6);
-  if (fresnel * uDepthRim < 0.003) return 0.0;
+  float fresnel = pow(graz, 1.85);
+  if (fresnel * uDepthRim < 0.002) return 0.0;
 
-  float dirSurfaceWeight = smoothstep(-0.35, 0.45, dot(nView, lightVS));
+  // Bias gently toward key light while retaining crisp silhouette separation around all edges
+  float dirSurfaceWeight = mix(0.45, 1.0, smoothstep(-0.45, 0.45, dot(nView, lightVS)));
   vec2 light2D = vec2(lightVS.x * uCamProj[0][0], lightVS.y * uCamProj[1][1]);
   float l2Len2 = dot(light2D, light2D);
   vec2 L2D = l2Len2 > 0.0025 ? light2D * inversesqrt(l2Len2) : vec2(0.0, 1.0);
 
-  float resScale = max(uScreenSize.y / 1080.0, 1.0);
-  float wPx = 2.8 * resScale;
-  float thresh = 0.025 * (1.0 + viewDepth * 0.05);
+  float resScale = max(uScreenSize.y / 900.0, 1.0);
+  float wPx = 4.2 * resScale;
+  float thresh = 0.03 * (1.0 + viewDepth * 0.05);
   float planeD = dot(posVS, nView);
 
   const vec2 kHex[6] = vec2[6](
@@ -669,16 +449,15 @@ float mcrCalcDepthRim(vec3 posVS, vec3 nView, vec3 lightVS, vec2 centerPx) {
   float rimSum = 0.0;
   for (int i = 0; i < 6; i++) {
     vec2 dir2D = kHex[i];
-    float tapW = l2Len2 > 0.0025 ? smoothstep(-0.2, 0.65, dot(dir2D, L2D)) : 1.0;
-    if (tapW <= 0.0) continue;
+    float tapW = l2Len2 > 0.0025 ? mix(0.4, 1.0, smoothstep(-0.35, 0.65, dot(dir2D, L2D))) : 1.0;
     vec2 spx = centerPx + dir2D * wPx;
     if (!mcrInsideScreen(spx)) continue;
     float sDepth = mcrReadSceneDepthPx(spx);
     vec3 ray = mcrViewRay(spx);
     float rayDotN = dot(ray, nView);
-    float expectedDepth = rayDotN < -0.08 ? min(planeD / rayDotN, viewDepth * 1.25) : (viewDepth * 1.15);
+    float expectedDepth = rayDotN < -0.08 ? min(planeD / rayDotN, viewDepth * 1.22) : (viewDepth * 1.12);
     float stepBehind = sDepth - max(viewDepth, expectedDepth);
-    rimSum += smoothstep(thresh * 0.5, thresh * 1.5, stepBehind) * tapW;
+    rimSum += smoothstep(thresh * 0.4, thresh * 1.4, stepBehind) * tapW;
   }
 
   return saturate(rimSum / 2.2) * fresnel * dirSurfaceWeight * uDepthRim;
@@ -1278,13 +1057,10 @@ void main() {
     vec3 albedoChroma = mcrAlbedoChroma(albedo);
     vec3 baseColBeforeOcc = col;
 
-    // 1. Ambient Occlusion (4 switchable algorithms)
+    // 1. Soft SSAO Ambient Occlusion (MCR_CalcSoftAO)
     float occ = 0.0;
     if (uOccEnable > 0.5 && uOccAmount > 0.001) {
-      if (uOccMethod == 0) occ = mcrCalcSSAO(vPosVS, nView, nFacet, centerPx, focalPx);
-      else if (uOccMethod == 1) occ = mcrCalcRayMarchAO(vPosVS, nView, nFacet, centerPx, focalPx);
-      else if (uOccMethod == 3) occ = mcrCalcSoftAO(vPosVS, nView, nFacet, centerPx, focalPx, centerScene);
-      else occ = mcrCalcGTAO(vPosVS, nView, nFacet, centerPx, focalPx);
+      occ = mcrCalcSoftAO(vPosVS, nView, nFacet, centerPx, focalPx, centerScene);
     }
 
     // 2. 3D Contact Shadow + Penumbra Saturation Warmth Band
@@ -1320,8 +1096,8 @@ void main() {
     // 3. 6-Tap Silhouette Depth-Rim Light
     if (uDepthRim > 0.001) {
       float dr = mcrCalcDepthRim(vPosVS, nView, lightVS, centerPx);
-      vec3 drCol = mix(vec3(1.0, 0.96, 0.98), albedoChroma, 0.35);
-      col += drCol * dr * 0.85;
+      vec3 drCol = mix(vec3(1.0, 0.97, 1.0), albedoChroma, 0.25);
+      col += drCol * dr * 1.05;
     }
   }
 

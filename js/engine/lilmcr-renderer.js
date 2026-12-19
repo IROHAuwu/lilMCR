@@ -638,8 +638,8 @@ export class LilMCRLabRenderer {
       uCamView: { value: new THREE.Matrix4() },
 
       uOccEnable: { value: this.params.occEnable ? 1.0 : 0.0 },
-      uOccMethod: { value: this.params.occMethod },
       uOccAmount: { value: this.params.occAmount },
+      uOccRadius: { value: this.params.occRadius ?? 0.024 },
       uOccQuality: { value: 2 },
 
       uContactEnable: { value: this.params.contactEnable ? 1.0 : 0.0 },
@@ -862,18 +862,19 @@ export class LilMCRLabRenderer {
         mainMat.stencilFunc = THREE.AlwaysStencilFunc;
         mainMat.stencilRef = STENCIL_WORLD_SHADOW;
         mainMat.stencilFuncMask = 0xff;
-        mainMat.stencilWriteMask = STENCIL_WORLD_SHADOW;
+        mainMat.stencilWriteMask = STENCIL_WORLD_SHADOW | STENCIL_FACE;
         mainMat.stencilZPass = THREE.ReplaceStencilOp;
         eyeBrowEntries.push({ mesh, cfg });
       } else if (isCheek) {
         mesh.renderOrder = 14;
       } else if (isFrontHair) {
         mesh.renderOrder = 20;
-        // Opaque front bangs skip Stencil (BitMarker | BitSee = 24) when Sheer Hair is enabled!
+        // Opaque front bangs skip Stencil (BitMarker | BitSee = 24) when Sheer Hair is enabled,
+        // and write WS=1 (128) while clearing Face=0 (64) so HairFakeShadow (order 28) never draws on hair!
         mainMat.stencilFunc = THREE.NotEqualStencilFunc;
-        mainMat.stencilRef = STENCIL_MARKER | STENCIL_SEE;
+        mainMat.stencilRef = STENCIL_WORLD_SHADOW | STENCIL_MARKER | STENCIL_SEE;
         mainMat.stencilFuncMask = STENCIL_MARKER | STENCIL_SEE;
-        mainMat.stencilWriteMask = STENCIL_WORLD_SHADOW;
+        mainMat.stencilWriteMask = STENCIL_WORLD_SHADOW | STENCIL_FACE;
         mainMat.stencilZPass = THREE.ReplaceStencilOp;
         this.frontHairMainMats.push(mainMat);
       } else {
@@ -881,7 +882,7 @@ export class LilMCRLabRenderer {
         mainMat.stencilFunc = THREE.AlwaysStencilFunc;
         mainMat.stencilRef = STENCIL_WORLD_SHADOW;
         mainMat.stencilFuncMask = 0xff;
-        mainMat.stencilWriteMask = STENCIL_WORLD_SHADOW;
+        mainMat.stencilWriteMask = STENCIL_WORLD_SHADOW | STENCIL_FACE;
         mainMat.stencilZPass = THREE.ReplaceStencilOp;
       }
 
@@ -926,9 +927,9 @@ export class LilMCRLabRenderer {
           depthTest: true,
           stencilWrite: true,
           stencilFunc: isFrontHair ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc,
-          stencilRef: isFrontHair ? (STENCIL_MARKER | STENCIL_SEE) : STENCIL_WORLD_SHADOW,
+          stencilRef: isFrontHair ? (STENCIL_WORLD_SHADOW | STENCIL_MARKER | STENCIL_SEE) : STENCIL_WORLD_SHADOW,
           stencilFuncMask: isFrontHair ? (STENCIL_MARKER | STENCIL_SEE) : 0xff,
-          stencilWriteMask: STENCIL_WORLD_SHADOW,
+          stencilWriteMask: STENCIL_WORLD_SHADOW | STENCIL_FACE,
           stencilZPass: THREE.ReplaceStencilOp
         });
         this.spawnAuxPassMesh(mesh, outMat, LAYER_MAIN, 22);
@@ -937,9 +938,71 @@ export class LilMCRLabRenderer {
         if (isFrontHair) this.frontHairOutlineMats.push(outMat);
       }
 
-      // Sheer Hair Auxiliary Passes on Front Bangs (`FakeShadow`, `HairDepth`, `Translucent Levels 1..3`)
+      // Sheer Hair Auxiliary Passes on Front Bangs (`HairDepth` 24 -> `Translucent` 26 -> `FakeShadow` 28)
       if (isFrontHair) {
-        // Step 3: MacaronHairFakeShadow (Stencil Equal 72 [M|F, unshaded], Invert BitShaded 32)
+        // Nearest-layer HairDepth over M|S stencil window
+        const hdMat = new THREE.ShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          vertexShader: HAIR_DEPTH_VERT,
+          fragmentShader: HAIR_DEPTH_FRAG,
+          uniforms: this.createIndentUniformSubset(cfg.mainTex, cfg.baseColor, cfg.alphaMode, cfg.cutoff),
+          side: cfg.cull ?? THREE.DoubleSide,
+          colorWrite: false,
+          depthWrite: true,
+          depthTest: true,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+          stencilWrite: true,
+          stencilFunc: THREE.EqualStencilFunc,
+          stencilRef: STENCIL_MARKER | STENCIL_SEE,
+          stencilFuncMask: STENCIL_MARKER | STENCIL_SEE,
+          stencilWriteMask: 0,
+          stencilZPass: THREE.KeepStencilOp
+        });
+        const hdMesh = this.spawnAuxPassMesh(mesh, hdMat, LAYER_MAIN, 24);
+        this.sheerDepthMeshes.push({ mesh: hdMesh, mat: hdMat });
+        this.outlineMaterials.push(hdMat);
+        this.disposableAvatarResources.push(hdMat);
+
+        // Single Translucent Bangs Pass (no side-angle fade per user spec)
+        const transUniforms = this.createBaseUniforms({
+          ...cfg,
+          alphaMode: cfg.alphaMode === 1 ? 1 : 0,
+          opacity: this.params.shOpacity
+        });
+        const transMat = new THREE.ShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          vertexShader: LILMCR_MAIN_VERT,
+          fragmentShader: LILMCR_MAIN_FRAG,
+          uniforms: transUniforms,
+          side: cfg.cull ?? THREE.DoubleSide,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          depthFunc: THREE.LessEqualDepth,
+          stencilWrite: true,
+          stencilFunc: THREE.EqualStencilFunc,
+          stencilRef: STENCIL_MARKER | STENCIL_SEE,
+          stencilFuncMask: STENCIL_MARKER | STENCIL_SEE,
+          stencilWriteMask: STENCIL_SEE,
+          stencilFail: THREE.KeepStencilOp,
+          stencilZFail: THREE.KeepStencilOp,
+          stencilZPass: THREE.InvertStencilOp
+        });
+        transMat.userData = {
+          role: 'hairFrontTrans',
+          defaultSkinKind: cfg.defaultSkinKind ?? 8,
+          isSheerTrans: true
+        };
+        const transMesh = this.spawnAuxPassMesh(mesh, transMat, LAYER_MAIN, 26);
+        this.sheerTransMeshes.push({ mesh: transMesh, mat: transMat });
+        this.avatarMaterials.push(transMat);
+        this.disposableAvatarResources.push(transMat);
+
+        // MacaronHairFakeShadow drawn AFTER all hair & outlines (renderOrder 28)!
+        // Because all hair passes cleared STENCIL_FACE (64), Stencil Equal 72 (Marker|Face) guarantees
+        // fake shadow ONLY casts onto uncovered face skin and NEVER Z-fights on top of hair!
         const fsMat = new THREE.ShaderMaterial({
           glslVersion: THREE.GLSL3,
           vertexShader: HAIR_FAKE_SHADOW_VERT,
@@ -967,72 +1030,10 @@ export class LilMCRLabRenderer {
           stencilZFail: THREE.KeepStencilOp,
           stencilZPass: THREE.InvertStencilOp
         });
-        const fsMesh = this.spawnAuxPassMesh(mesh, fsMat, LAYER_MAIN, 18);
+        const fsMesh = this.spawnAuxPassMesh(mesh, fsMat, LAYER_MAIN, 28);
         this.sheerFakeShadowMeshes.push({ mesh: fsMesh, mat: fsMat });
         this.outlineMaterials.push(fsMat);
         this.disposableAvatarResources.push(fsMat);
-
-        // Step 4: MacaronHairDepth (writes nearest front-most hair depth over M|S stencil window)
-        const hdMat = new THREE.ShaderMaterial({
-          glslVersion: THREE.GLSL3,
-          vertexShader: HAIR_DEPTH_VERT,
-          fragmentShader: HAIR_DEPTH_FRAG,
-          uniforms: this.createIndentUniformSubset(cfg.mainTex, cfg.baseColor, cfg.alphaMode, cfg.cutoff),
-          side: cfg.cull ?? THREE.DoubleSide,
-          colorWrite: false,
-          depthWrite: true,
-          depthTest: true,
-          polygonOffset: true,
-          polygonOffsetFactor: 1,
-          polygonOffsetUnits: 1,
-          stencilWrite: true,
-          stencilFunc: THREE.EqualStencilFunc,
-          stencilRef: STENCIL_MARKER | STENCIL_SEE,
-          stencilFuncMask: STENCIL_MARKER | STENCIL_SEE,
-          stencilWriteMask: 0,
-          stencilZPass: THREE.KeepStencilOp
-        });
-        const hdMesh = this.spawnAuxPassMesh(mesh, hdMat, LAYER_MAIN, 24);
-        this.sheerDepthMeshes.push({ mesh: hdMesh, mat: hdMat });
-        this.outlineMaterials.push(hdMat);
-        this.disposableAvatarResources.push(hdMat);
-
-        // Step 5: Translucent Bangs Copies for Bayer Side-Angle Levels 1, 2, 3
-        for (let level = 1; level <= 3; level++) {
-          const transUniforms = this.createBaseUniforms({
-            ...cfg,
-            alphaMode: cfg.alphaMode === 1 ? 1 : 0,
-            opacity: THREE.MathUtils.lerp(1.0, this.params.shOpacity, level / 3.0)
-          });
-          const transMat = new THREE.ShaderMaterial({
-            glslVersion: THREE.GLSL3,
-            vertexShader: LILMCR_MAIN_VERT,
-            fragmentShader: LILMCR_MAIN_FRAG,
-            uniforms: transUniforms,
-            side: cfg.cull ?? THREE.DoubleSide,
-            transparent: true,
-            depthWrite: false,
-            depthTest: true,
-            depthFunc: THREE.LessEqualDepth,
-            stencilWrite: true,
-            stencilFunc: THREE.EqualStencilFunc,
-            stencilRef: STENCIL_MARKER | STENCIL_SEE | level,
-            stencilFuncMask: STENCIL_MARKER | STENCIL_SEE | 3,
-            stencilWriteMask: STENCIL_SEE,
-            stencilFail: THREE.KeepStencilOp,
-            stencilZFail: THREE.KeepStencilOp,
-            stencilZPass: THREE.InvertStencilOp
-          });
-          transMat.userData = {
-            role: 'hairFrontTrans',
-            defaultSkinKind: cfg.defaultSkinKind ?? 8,
-            sheerLevel: level
-          };
-          const transMesh = this.spawnAuxPassMesh(mesh, transMat, LAYER_MAIN, 24 + level);
-          this.sheerTransMeshes.push({ mesh: transMesh, mat: transMat, level });
-          this.avatarMaterials.push(transMat);
-          this.disposableAvatarResources.push(transMat);
-        }
       }
     }
 
@@ -1053,37 +1054,31 @@ export class LilMCRLabRenderer {
       }
     }
 
-    // Step 2: MacaronHairMask Passes (Levels 1, 2, 3) on Eye/Brow Meshes
+    // Single MacaronHairMask Pass on Eye/Brow Meshes (sets WS|Marker|See = 152, clears Face = 0)
     for (const eb of eyeBrowEntries) {
-      for (let level = 1; level <= 3; level++) {
-        const maskMat = new THREE.ShaderMaterial({
-          glslVersion: THREE.GLSL3,
-          vertexShader: HAIR_MASK_VERT,
-          fragmentShader: HAIR_MASK_FRAG,
-          uniforms: {
-            ...this.createIndentUniformSubset(eb.cfg.mainTex, eb.cfg.baseColor, eb.cfg.alphaMode, eb.cfg.cutoff),
-            uMhFade: { value: new THREE.Vector3(1.0, Math.cos(THREE.MathUtils.degToRad(16)), Math.cos(THREE.MathUtils.degToRad(this.params.shFadeEnd))) },
-            uMhLevel: { value: level }
-          },
-          side: eb.cfg.cull ?? THREE.FrontSide,
-          colorWrite: false,
-          depthWrite: false,
-          depthTest: true,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-          stencilWrite: true,
-          stencilFunc: THREE.AlwaysStencilFunc,
-          stencilRef: STENCIL_MARKER | STENCIL_SEE | level,
-          stencilFuncMask: 0xff,
-          stencilWriteMask: STENCIL_MARKER | STENCIL_SEE | 3,
-          stencilZPass: THREE.ReplaceStencilOp
-        });
-        const maskMesh = this.spawnAuxPassMesh(eb.mesh, maskMat, LAYER_MAIN, 15, eb.geomOverride || null);
-        this.sheerMaskMeshes.push({ mesh: maskMesh, mat: maskMat, level });
-        this.outlineMaterials.push(maskMat);
-        this.disposableAvatarResources.push(maskMat);
-      }
+      const maskMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: HAIR_MASK_VERT,
+        fragmentShader: HAIR_MASK_FRAG,
+        uniforms: this.createIndentUniformSubset(eb.cfg.mainTex, eb.cfg.baseColor, eb.cfg.alphaMode, eb.cfg.cutoff),
+        side: eb.cfg.cull ?? THREE.FrontSide,
+        colorWrite: false,
+        depthWrite: false,
+        depthTest: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        stencilWrite: true,
+        stencilFunc: THREE.AlwaysStencilFunc,
+        stencilRef: STENCIL_WORLD_SHADOW | STENCIL_MARKER | STENCIL_SEE,
+        stencilFuncMask: 0xff,
+        stencilWriteMask: STENCIL_WORLD_SHADOW | STENCIL_FACE | STENCIL_MARKER | STENCIL_SEE,
+        stencilZPass: THREE.ReplaceStencilOp
+      });
+      const maskMesh = this.spawnAuxPassMesh(eb.mesh, maskMat, LAYER_MAIN, 15, eb.geomOverride || null);
+      this.sheerMaskMeshes.push({ mesh: maskMesh, mat: maskMat });
+      this.outlineMaterials.push(maskMat);
+      this.disposableAvatarResources.push(maskMat);
     }
 
     this.syncAvatarUniforms();
@@ -1652,8 +1647,8 @@ export class LilMCRLabRenderer {
       u.uScreenSize.value.set(this.camDepthRT.width, this.camDepthRT.height);
 
       u.uOccEnable.value = (this.params.occEnable && this.activeTier > 0) ? 1.0 : 0.0;
-      u.uOccMethod.value = this.params.occMethod;
       u.uOccAmount.value = this.params.occAmount;
+      u.uOccRadius.value = this.params.occRadius ?? 0.024;
       u.uOccQuality.value = occQ;
 
       u.uContactEnable.value = (this.params.contactEnable && this.activeTier > 0) ? 1.0 : 0.0;
@@ -1689,8 +1684,8 @@ export class LilMCRLabRenderer {
       u.uIndentParams.value.copy(indVec);
       u.uIndentShadeParams.value.copy(indShadeVec);
 
-      if (m.userData.sheerLevel) {
-        u.uOpacity.value = THREE.MathUtils.lerp(1.0, this.params.shOpacity, m.userData.sheerLevel / 3.0);
+      if (m.userData.isSheerTrans) {
+        u.uOpacity.value = this.params.shOpacity;
       }
     }
 
@@ -1704,12 +1699,6 @@ export class LilMCRLabRenderer {
       if (u.uGt7Tone) u.uGt7Tone.value = this.params.gt7Tone;
       if (u.uLightDirWS) u.uLightDirWS.value.copy(this.sunDirWS);
       if (u.uShadowOffset) u.uShadowOffset.value = this.params.shShadowOffset * 0.001;
-    }
-
-    const cosStart = Math.cos(THREE.MathUtils.degToRad(14));
-    const cosEnd = Math.cos(THREE.MathUtils.degToRad(Math.max(18, this.params.shFadeEnd)));
-    for (const sm of this.sheerMaskMeshes) {
-      sm.mat.uniforms.uMhFade.value.set(this.params.shAngleFade ? 1.0 : 0.0, cosStart, cosEnd);
     }
   }
 
@@ -1975,14 +1964,15 @@ export class LilMCRLabRenderer {
     }
 
     // Toggle front-bangs opaque stencil skip (NotEqual 24 when Sheer Hair is active, Always when off/Vanilla)
+    // Keeping STENCIL_WORLD_SHADOW (128) in stencilRef so ReplaceStencilOp sets WS=1 and clears Face=0!
     for (const m of this.frontHairMainMats) {
       m.stencilFunc = sheerOn ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc;
-      m.stencilRef = sheerOn ? (STENCIL_MARKER | STENCIL_SEE) : STENCIL_WORLD_SHADOW;
+      m.stencilRef = sheerOn ? (STENCIL_WORLD_SHADOW | STENCIL_MARKER | STENCIL_SEE) : STENCIL_WORLD_SHADOW;
       m.stencilFuncMask = sheerOn ? (STENCIL_MARKER | STENCIL_SEE) : 0xff;
     }
     for (const m of this.frontHairOutlineMats) {
       m.stencilFunc = sheerOn ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc;
-      m.stencilRef = sheerOn ? (STENCIL_MARKER | STENCIL_SEE) : STENCIL_WORLD_SHADOW;
+      m.stencilRef = sheerOn ? (STENCIL_WORLD_SHADOW | STENCIL_MARKER | STENCIL_SEE) : STENCIL_WORLD_SHADOW;
       m.stencilFuncMask = sheerOn ? (STENCIL_MARKER | STENCIL_SEE) : 0xff;
     }
 
@@ -2018,13 +2008,21 @@ export class LilMCRLabRenderer {
     }
   }
 
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (!this.paused) {
+      this.clock.getDelta();
+      this.handleResize();
+    }
+  }
+
   startLoop() {
     const tick = () => {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
 
-      // Pause rendering when tab hidden or subpage completely hides canvas
-      if (document.hidden || document.body.classList.contains('is-subpage-view')) {
+      // Pause rendering when tab hidden or when viewing documentation pages (0% GPU usage on Home)
+      if (document.hidden || this.paused) {
         this.clock.getDelta();
         return;
       }
