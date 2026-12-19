@@ -6,12 +6,12 @@ import {
 import { LAB_I18N } from './i18n-lab.js';
 import { mountHeroTerrainGL } from './hero-terrain-gl.js';
 
-const SHADER_SHOWCASE_IMAGES = {
-  'lilmcr-core': 'assets/home/shader-core.webp',
-  'pcss': 'assets/home/shader-pcss.webp',
-  'world-shadow': 'assets/home/shader-world-shadow.webp',
-  'skin-press': 'assets/home/shader-skin-press.webp'
-};
+const SHOWCASE_TOOL_IDS = [
+  'lilmcr-core',
+  'pcss',
+  'world-shadow',
+  'skin-press'
+];
 
 const LAB_LINKED_TOOLS = {
   'lilmcr-core': 'core',
@@ -75,11 +75,21 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   const liveAnnouncer = document.getElementById('liveAnnouncer');
   let disposeHeroTerrain = null;
   let railObserver = null;
+  let revealObserver = null;
+  let scrollCleanup = null;
 
   function unmountHeroTerrain() {
     if (railObserver) {
       railObserver.disconnect();
       railObserver = null;
+    }
+    if (revealObserver) {
+      revealObserver.disconnect();
+      revealObserver = null;
+    }
+    if (scrollCleanup) {
+      scrollCleanup();
+      scrollCleanup = null;
     }
     if (disposeHeroTerrain) {
       disposeHeroTerrain();
@@ -226,7 +236,9 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       shader: TOOLS.filter(t => t.cat === 'shader').length,
       tool: TOOLS.filter(t => t.cat === 'tool').length
     };
-    const showcaseTools = TOOLS.filter(t => SHADER_SHOWCASE_IMAGES[t.id]);
+    const showcaseTools = SHOWCASE_TOOL_IDS
+      .map(id => TOOLS.find(t => t.id === id))
+      .filter(Boolean);
     const list = getFilteredTools();
 
     directoryMount.innerHTML = `
@@ -266,29 +278,31 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
         <section class="obs-showcase" id="coreShaders">
           <div class="obs-container">
-            <h2 class="obs-section-title">${esc(lab.showcaseHeading)}</h2>
+            <h2 class="obs-section-title reveal-item">${esc(lab.showcaseHeading)}</h2>
             <div class="obs-shader-grid">
-              ${showcaseTools.map(tool => {
+              ${showcaseTools.map((tool, idx) => {
                 const loc = tTool(tool);
+                const num = String(idx + 1).padStart(2, '0');
                 return `
-                  <button type="button" class="obs-showcase-card" data-doc-nav="${tool.id}">
-                    <div class="obs-showcase-media">
-                      <img src="${SHADER_SHOWCASE_IMAGES[tool.id]}" alt="${esc(loc.name)}" loading="lazy" decoding="async" />
-                    </div>
-                    <div class="obs-showcase-body">
-                      <div class="obs-showcase-copy">
-                        <h3>${esc(loc.name)}</h3>
-                        <p>${esc(loc.hook)}</p>
+                  <button type="button" class="obs-showcase-card reveal-item" style="--rv-delay:${idx * 75}ms" data-doc-nav="${tool.id}">
+                    <div class="obs-showcase-head">
+                      <div class="obs-showcase-badge">
+                        <span class="obs-showcase-ico">${ICONS[tool.icon] || ICONS.spark}</span>
+                        <span class="obs-showcase-num">${num}</span>
                       </div>
                       <span class="obs-card-arrow" aria-hidden="true">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
                       </span>
                     </div>
+                    <div class="obs-showcase-copy">
+                      <h3>${esc(loc.name)}</h3>
+                      <p>${esc(loc.hook)}</p>
+                    </div>
                   </button>`;
               }).join('')}
             </div>
 
-            <div class="obs-env-strip">
+            <div class="obs-env-strip reveal-item">
               <div class="obs-env-cell">
                 <span class="obs-env-k">${esc(ui.req1Label)}</span>
                 <span class="obs-env-v">${esc(ui.req1Val)}</span>
@@ -307,8 +321,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
         <section class="obs-index" id="toolsList">
           <div class="obs-container">
-            <h2 class="obs-section-title">${esc(lab.indexHeading)}</h2>
-            <div class="index-toolbar">
+            <h2 class="obs-section-title reveal-item">${esc(lab.indexHeading)}</h2>
+            <div class="index-toolbar reveal-item">
               <div class="cat-tabs" id="homeCatTabs" role="tablist">
                 <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
                 ${catKeys.map(ck => `
@@ -327,7 +341,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           </div>
         </section>
 
-        <div class="obs-footer-wrap">
+        <div class="obs-footer-wrap reveal-item">
           <footer class="obs-footer">
             <div class="obs-footer-top">
               <div class="obs-footer-brand">
@@ -363,8 +377,54 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (state.route === 'home') {
       const heroCanvas = document.getElementById('heroTerrainCanvas');
       const heroSec = directoryMount.querySelector('.obs-hero');
+      let heroScrollProgress = 0;
+
+      const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+      let scrollRaf = 0;
+      const syncScrollMotion = () => {
+        scrollRaf = 0;
+        if (!heroSec) return;
+        const h = Math.max(1, heroSec.offsetHeight);
+        heroScrollProgress = Math.max(0, Math.min(1, window.scrollY / h));
+        if (!reducedMotion) {
+          heroSec.style.setProperty('--vp-hero-p', heroScrollProgress.toFixed(4));
+        }
+      };
+      const onScroll = () => {
+        if (!scrollRaf) scrollRaf = requestAnimationFrame(syncScrollMotion);
+      };
+      window.addEventListener('scroll', onScroll, { passive: true });
+      syncScrollMotion();
+      scrollCleanup = () => {
+        window.removeEventListener('scroll', onScroll);
+        if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      };
+
       if (heroCanvas && heroSec) {
-        disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec);
+        disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
+          getScrollProgress: () => heroScrollProgress
+        });
+      }
+
+      // Staggered scroll-reveal choreography on home sections & tool grid cards
+      const gridCards = directoryMount.querySelectorAll('#cardsGrid .obs-tool-card');
+      gridCards.forEach((card, i) => {
+        card.classList.add('reveal-item');
+        card.style.setProperty('--rv-delay', `${(i % 3) * 55}ms`);
+      });
+      const revealEls = Array.from(directoryMount.querySelectorAll('.reveal-item'));
+      if (reducedMotion || !('IntersectionObserver' in window)) {
+        revealEls.forEach(el => el.classList.add('is-revealed'));
+      } else {
+        revealObserver = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            entry.target.classList.add('is-revealed');
+            revealObserver.unobserve(entry.target);
+          }
+        }, { rootMargin: '0px 0px -8% 0px', threshold: 0.04 });
+        revealEls.forEach(el => revealObserver.observe(el));
       }
 
       const railItems = Array.from(directoryMount.querySelectorAll('#vpRail .vp-rail-item[data-scroll-target]'));
@@ -379,7 +439,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
               btn.classList.toggle('is-active', btn.getAttribute('data-scroll-target') === curId);
             });
           }
-        }, { rootMargin: '-32% 0px -54% 0px', threshold: 0.01 });
+        }, { rootMargin: '-28% 0px -56% 0px', threshold: 0.01 });
         sections.forEach(sec => railObserver.observe(sec));
       }
     }

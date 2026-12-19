@@ -1,11 +1,11 @@
 // Lightweight Pure WebGL2 Panoramic Dark Mountain Valley Hero (vladprozapas-inspired)
 // Zero external dependencies (no Three.js / FBX download on homepage open).
-// 4 ultra-fast passes:
-//   1. Midnight sky + whisper-soft blue-purple atmospheric horizon band
-//   2. Sculpted 3D ridged-multifractal volcanic mountain valley with mouse moonlight & self-shadows
-//   3. Glistening micro-dust point grid sitting on the terrain, revealed by the mouse light
-//   4. Tiny crisp floating cursor-light orb gliding smoothly across the valley
-// Auto-pauses when scrolled offscreen, tab hidden, or #lab is open (0% wasted GPU).
+// Features:
+//   - Slightly elevated oblique vista with lowered left ridge for open valley sightlines
+//   - Exact 1:1 ray-unprojection cursor tracking (light orb sits sub-pixel dead-center on pointer)
+//   - Dynamically projected twilight blue-purple horizon band locked to the 3D camera horizon
+//   - Scroll-linked parallax drift (camera gently tilts as the user scrolls past the hero)
+//   - Auto-pauses when scrolled offscreen, tab hidden, or #lab is open (0% wasted GPU)
 
 const TERRAIN_GLSL_HEIGHT = /* glsl */ `
 float hash21(vec2 p) {
@@ -42,30 +42,29 @@ float valleyHeight(vec2 xz, float t) {
   p += (warp - 0.5) * 0.78;
 
   float sum = 0.0;
-  float amp = 1.42;
+  float amp = 1.38;
   float weight = 1.0;
   for (int i = 0; i < 4; i++) {
     float r = ridgedOct(p);
     r *= weight;
-    weight = clamp(r * 1.52, 0.25, 1.0);
+    weight = clamp(r * 1.50, 0.25, 1.0);
     sum += r * amp;
     p = OCT_ROT * p * 2.02 + vec2(3.1, -1.9);
     amp *= 0.50;
   }
 
-  // Sculpt a sweeping panoramic valley matching the reference composition:
-  // - Broad cascading right mountain massif spanning from center-right across the right frame
-  // - Sculpted dark foreground-left ridge anchoring the bottom-left typography
-  // - Open dark valley corridor plunging diagonally into center-left
-  // - Layered distant silhouette range under the razor-thin twilight horizon band
-  float rightFlank = smoothstep(-4.8, 5.4, xz.x + sin(xz.y * 0.15) * 1.9) * smoothstep(-14.5, 4.2, xz.y);
-  float rightPeak  = exp(-pow((xz.x - 6.8) / 7.2, 2.0) - pow((xz.y + 1.8) / 9.2, 2.0)) * 2.35;
-  float leftFore   = smoothstep(2.4, -5.8, xz.x + cos(xz.y * 0.18) * 1.2) * smoothstep(-1.5, 8.8, xz.y) * 1.58;
-  float midRidge   = exp(-pow((xz.x + 1.2) / 5.4, 2.0) - pow((xz.y + 4.8) / 5.2, 2.0)) * 0.85;
-  float farRange   = smoothstep(-5.8, -17.5, xz.y) * (0.95 + 0.55 * sin(xz.x * 0.24 + 0.7));
-  float centerDip  = 1.0 - 0.50 * exp(-pow((xz.x + 1.6) / 4.2, 2.0) - pow((xz.y - 1.2) / 6.4, 2.0));
+  // Elevated oblique valley silhouette:
+  // - Lowered, calm left foreground so the vista opens wide across the whole valley floor
+  // - Sculpted sweeping right mountain massif with multi-tiered ridges (no sky clipping)
+  // - Layered distant range tucked beneath the locked twilight horizon band
+  float rightFlank = smoothstep(-3.8, 6.2, xz.x + sin(xz.y * 0.15) * 1.9) * smoothstep(-14.5, 4.2, xz.y);
+  float rightPeak  = exp(-pow((xz.x - 7.4) / 7.6, 2.0) - pow((xz.y + 1.8) / 9.2, 2.0)) * 1.48;
+  float leftFore   = smoothstep(0.6, -7.8, xz.x + cos(xz.y * 0.18) * 1.1) * smoothstep(-2.0, 9.0, xz.y) * 0.42;
+  float midRidge   = exp(-pow((xz.x + 0.8) / 5.6, 2.0) - pow((xz.y + 5.2) / 5.4, 2.0)) * 0.62;
+  float farRange   = smoothstep(-5.8, -17.5, xz.y) * (0.85 + 0.48 * sin(xz.x * 0.24 + 0.7));
+  float centerDip  = 1.0 - 0.48 * exp(-pow((xz.x + 2.0) / 4.8, 2.0) - pow((xz.y - 1.0) / 7.0, 2.0));
 
-  return (sum * (0.64 + 0.72 * rightFlank + 0.34 * farRange) * centerDip) + rightFlank * 1.42 + rightPeak + leftFore + midRidge - 1.62;
+  return (sum * (0.58 + 0.68 * rightFlank + 0.30 * farRange) * centerDip) + rightFlank * 1.14 + rightPeak + leftFore + midRidge - 1.56;
 }
 
 float valleyHeightFast(vec2 xz, float t) {
@@ -77,29 +76,96 @@ float valleyHeightFast(vec2 xz, float t) {
   p += (warp - 0.5) * 0.78;
 
   float sum = 0.0;
-  float amp = 1.42;
+  float amp = 1.38;
   float weight = 1.0;
   for (int i = 0; i < 3; i++) {
     float r = ridgedOct(p);
     r *= weight;
-    weight = clamp(r * 1.52, 0.25, 1.0);
+    weight = clamp(r * 1.50, 0.25, 1.0);
     sum += r * amp;
     p = OCT_ROT * p * 2.02 + vec2(3.1, -1.9);
     amp *= 0.50;
   }
 
-  float rightFlank = smoothstep(-4.8, 5.4, xz.x + sin(xz.y * 0.15) * 1.9) * smoothstep(-14.5, 4.2, xz.y);
-  float rightPeak  = exp(-pow((xz.x - 6.8) / 7.2, 2.0) - pow((xz.y + 1.8) / 9.2, 2.0)) * 2.35;
-  float leftFore   = smoothstep(2.4, -5.8, xz.x + cos(xz.y * 0.18) * 1.2) * smoothstep(-1.5, 8.8, xz.y) * 1.58;
-  float midRidge   = exp(-pow((xz.x + 1.2) / 5.4, 2.0) - pow((xz.y + 4.8) / 5.2, 2.0)) * 0.85;
-  float farRange   = smoothstep(-5.8, -17.5, xz.y) * (0.95 + 0.55 * sin(xz.x * 0.24 + 0.7));
-  float centerDip  = 1.0 - 0.50 * exp(-pow((xz.x + 1.6) / 4.2, 2.0) - pow((xz.y - 1.2) / 6.4, 2.0));
+  float rightFlank = smoothstep(-3.8, 6.2, xz.x + sin(xz.y * 0.15) * 1.9) * smoothstep(-14.5, 4.2, xz.y);
+  float rightPeak  = exp(-pow((xz.x - 7.4) / 7.6, 2.0) - pow((xz.y + 1.8) / 9.2, 2.0)) * 1.48;
+  float leftFore   = smoothstep(0.6, -7.8, xz.x + cos(xz.y * 0.18) * 1.1) * smoothstep(-2.0, 9.0, xz.y) * 0.42;
+  float midRidge   = exp(-pow((xz.x + 0.8) / 5.6, 2.0) - pow((xz.y + 5.2) / 5.4, 2.0)) * 0.62;
+  float farRange   = smoothstep(-5.8, -17.5, xz.y) * (0.85 + 0.48 * sin(xz.x * 0.24 + 0.7));
+  float centerDip  = 1.0 - 0.48 * exp(-pow((xz.x + 2.0) / 4.8, 2.0) - pow((xz.y - 1.0) / 7.0, 2.0));
 
-  return (sum * (0.64 + 0.72 * rightFlank + 0.34 * farRange) * centerDip) + rightFlank * 1.42 + rightPeak + leftFore + midRidge - 1.62;
+  return (sum * (0.58 + 0.68 * rightFlank + 0.30 * farRange) * centerDip) + rightFlank * 1.14 + rightPeak + leftFore + midRidge - 1.56;
 }
 `;
 
-// Pass 1: Fullscreen Midnight Sky + Subtle Blue-Purple Atmospheric Horizon Glow
+// Exact JS mirror of valleyHeight() for 1:1 mouse ray-unprojection onto terrain slopes
+function fractJS(x) { return x - Math.floor(x); }
+function clampJS(x, lo, hi) { return x < lo ? lo : (x > hi ? hi : x); }
+function smoothstepJS(e0, e1, x) {
+  const t = clampJS((x - e0) / (e1 - e0), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+function hash21JS(px, py) {
+  let x = fractJS(px * 127.1);
+  let y = fractJS(py * 311.7);
+  const d = x * (x + 34.23) + y * (y + 34.23);
+  x += d; y += d;
+  return fractJS(x * y);
+}
+function vnoiseJS(px, py) {
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const fx = px - ix;
+  const fy = py - iy;
+  const ux = fx * fx * (3.0 - 2.0 * fx);
+  const uy = fy * fy * (3.0 - 2.0 * fy);
+  const a = hash21JS(ix, iy);
+  const b = hash21JS(ix + 1.0, iy);
+  const c = hash21JS(ix, iy + 1.0);
+  const d = hash21JS(ix + 1.0, iy + 1.0);
+  const ab = a + (b - a) * ux;
+  const cd = c + (d - c) * ux;
+  return ab + (cd - ab) * uy;
+}
+function ridgedOctJS(px, py) {
+  const n = vnoiseJS(px, py);
+  const r = 1.0 - Math.abs(n * 2.0 - 1.0);
+  return r * r;
+}
+function valleyHeightJS(x, z, t) {
+  let px = x * 0.155;
+  let py = z * 0.155 - t * 0.004;
+  const wx = vnoiseJS(px * 0.80 + 1.7, py * 0.80 + 9.2);
+  const wy = vnoiseJS(px * 0.80 + 8.3, py * 0.80 + 2.8);
+  px += (wx - 0.5) * 0.78;
+  py += (wy - 0.5) * 0.78;
+
+  let sum = 0.0;
+  let amp = 1.38;
+  let weight = 1.0;
+  for (let i = 0; i < 4; i++) {
+    let r = ridgedOctJS(px, py) * weight;
+    weight = clampJS(r * 1.50, 0.25, 1.0);
+    sum += r * amp;
+    // GLSL mat2(0.80, -0.60, 0.60, 0.80) is column-major: col0=(0.80,-0.60), col1=(0.60,0.80)
+    const nx = (0.80 * px + 0.60 * py) * 2.02 + 3.1;
+    const ny = (-0.60 * px + 0.80 * py) * 2.02 - 1.9;
+    px = nx;
+    py = ny;
+    amp *= 0.50;
+  }
+
+  const rightFlank = smoothstepJS(-3.8, 6.2, x + Math.sin(z * 0.15) * 1.9) * smoothstepJS(-14.5, 4.2, z);
+  const rightPeak  = Math.exp(-Math.pow((x - 7.4) / 7.6, 2.0) - Math.pow((z + 1.8) / 9.2, 2.0)) * 1.48;
+  const leftFore   = smoothstepJS(0.6, -7.8, x + Math.cos(z * 0.18) * 1.1) * smoothstepJS(-2.0, 9.0, z) * 0.42;
+  const midRidge   = Math.exp(-Math.pow((x + 0.8) / 5.6, 2.0) - Math.pow((z + 5.2) / 5.4, 2.0)) * 0.62;
+  const farRange   = smoothstepJS(-5.8, -17.5, z) * (0.85 + 0.48 * Math.sin(x * 0.24 + 0.7));
+  const centerDip  = 1.0 - 0.48 * Math.exp(-Math.pow((x + 2.0) / 4.8, 2.0) - Math.pow((z - 1.0) / 7.0, 2.0));
+
+  return (sum * (0.58 + 0.68 * rightFlank + 0.30 * farRange) * centerDip) + rightFlank * 1.14 + rightPeak + leftFore + midRidge - 1.56;
+}
+
+// Pass 1: Fullscreen Midnight Sky + Horizon-Locked Blue-Purple Glow Band
 const SKY_VERT = /* glsl */ `#version 300 es
 precision highp float;
 out vec2 vUv;
@@ -114,6 +180,7 @@ const SKY_FRAG = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform float uLightNdcX;
+uniform float uHorY;
 out vec4 fragColor;
 
 float ign(vec2 fc) {
@@ -121,18 +188,18 @@ float ign(vec2 fc) {
 }
 
 void main() {
-  // Narrow, hushed blue-purple horizon band behind distant ridges (deep black zenith)
-  float horY = 0.625;
-  float band = exp(-pow((vUv.y - horY) * 16.0, 2.0));
-  float upperMist = smoothstep(0.86, 0.58, vUv.y) * 0.10;
-  float horizShift = 0.68 + 0.32 * exp(-pow((vUv.x - (0.5 + uLightNdcX * 0.22)) * 2.2, 2.0));
+  // Narrow, hushed blue-purple horizon band locked right behind the distant terrain silhouette
+  float horY = clamp(uHorY, 0.48, 0.82);
+  float band = exp(-pow((vUv.y - horY) * 14.5, 2.0));
+  float upperMist = smoothstep(min(1.0, horY + 0.22), horY - 0.04, vUv.y) * 0.12;
+  float horizShift = 0.70 + 0.30 * exp(-pow((vUv.x - (0.5 + uLightNdcX * 0.24)) * 2.2, 2.0));
 
   vec3 skyTop = vec3(0.00018, 0.00020, 0.00048);
-  vec3 horTint = vec3(0.015, 0.013, 0.042);
-  vec3 col = skyTop + horTint * (band * 0.82 + upperMist * 0.18) * horizShift;
+  vec3 horTint = vec3(0.017, 0.015, 0.046);
+  vec3 col = skyTop + horTint * (band * 0.86 + upperMist * 0.18) * horizShift;
 
-  // Delicate linear horizon haze core
-  col += vec3(0.026, 0.022, 0.064) * exp(-pow((vUv.y - (horY - 0.006)) * 48.0, 2.0)) * horizShift * 0.72;
+  // Delicate linear horizon haze core hugging the peak line
+  col += vec3(0.028, 0.024, 0.068) * exp(-pow((vUv.y - (horY - 0.008)) * 42.0, 2.0)) * horizShift * 0.75;
 
   col = col / (col + vec3(0.88));
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
@@ -209,55 +276,55 @@ void main() {
 
   float avgN = 0.5 * (hx + hz);
   float curv = clamp((hc - avgN) * 6.5, -1.0, 1.0);
-  float ao = clamp(0.24 + 0.54 * smoothstep(-1.2, 2.4, hc) + curv * 0.26, 0.10, 1.0);
+  float ao = clamp(0.26 + 0.52 * smoothstep(-1.2, 2.2, hc) + curv * 0.26, 0.12, 1.0);
 
   // Matte volcanic charcoal-slate albedo
   float grain = vnoise(xz * 9.0) * 0.5 + vnoise(xz * 24.0) * 0.5;
-  vec3 albedo = mix(vec3(0.022, 0.023, 0.036), vec3(0.054, 0.055, 0.082), grain * 0.55 + smoothstep(-0.6, 2.4, hc) * 0.45);
+  vec3 albedo = mix(vec3(0.022, 0.023, 0.036), vec3(0.056, 0.057, 0.086), grain * 0.52 + smoothstep(-0.6, 2.2, hc) * 0.48);
 
   // 1. Hushed midnight ambient + distant horizon rim light
   vec3 horDir = normalize(vec3(0.24, 0.22, -0.95));
   float horNdl = clamp(dot(N, horDir), 0.0, 1.0);
   float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-  vec3 col = albedo * vec3(0.14, 0.15, 0.30) * ao;
-  col += albedo * vec3(0.32, 0.30, 0.62) * horNdl * 0.52 * ao;
-  col += vec3(0.34, 0.31, 0.68) * fres * smoothstep(-0.2, 0.85, curv + 0.38) * 0.072 * ao;
+  vec3 col = albedo * vec3(0.15, 0.16, 0.32) * ao;
+  col += albedo * vec3(0.32, 0.30, 0.62) * horNdl * 0.54 * ao;
+  col += vec3(0.35, 0.32, 0.68) * fres * smoothstep(-0.2, 0.85, curv + 0.38) * 0.075 * ao;
 
-  // 2. Real-Time Floating Mouse 3D Moonlight Source + Soft Ridge Self-Shadows
+  // 2. Exact Cursor-Locked 3D Moonlight Source + Soft Ridge Self-Shadows
   vec3 toL = uLightPos - vWorldPos;
   float dist = length(toL);
   vec3 L = toL / max(dist, 0.001);
   vec3 H = normalize(L + V);
 
-  float atten = 1.0 / (1.0 + dist * dist * 0.022);
-  float pool = exp(-dist * dist * 0.0085);
-  float gain = atten * (0.38 + 0.62 * pool);
+  float atten = 1.0 / (1.0 + dist * dist * 0.026);
+  float pool = exp(-dist * dist * 0.011);
+  float gain = atten * (0.36 + 0.64 * pool);
 
   float wrapNdl = clamp((dot(N, L) + 0.24) / 1.24, 0.0, 1.0);
   float spec = pow(clamp(dot(N, H), 0.0, 1.0), 20.0);
   float ridgeSpec = pow(clamp(dot(N, H), 0.0, 1.0), 7.0) * smoothstep(-0.10, 0.76, curv);
   float sh = calcShadow(vWorldPos, uLightPos);
 
-  vec3 moonTint = vec3(0.48, 0.45, 0.92);
-  vec3 moonCore = vec3(0.76, 0.74, 0.99);
+  vec3 moonTint = vec3(0.49, 0.46, 0.94);
+  vec3 moonCore = vec3(0.78, 0.76, 0.99);
 
   vec3 lit = vec3(0.0);
-  lit += albedo * moonTint * wrapNdl * (0.09 + 2.65 * sh) * ao * 3.4;
-  lit += moonCore * spec * (0.05 + 0.48 * sh) * 0.24;
-  lit += moonTint * ridgeSpec * (0.18 + 0.82 * sh) * 0.18;
-  col += lit * gain * 1.52;
+  lit += albedo * moonTint * wrapNdl * (0.10 + 2.65 * sh) * ao * 3.5;
+  lit += moonCore * spec * (0.06 + 0.48 * sh) * 0.25;
+  lit += moonTint * ridgeSpec * (0.18 + 0.82 * sh) * 0.19;
+  col += lit * gain * 1.56;
 
   // 3. Soft atmospheric valley haze merging seamlessly into distant blue-purple horizon
   float camDist = length(uCamPos - vWorldPos);
-  float fogAmt = 1.0 - exp(-camDist * camDist * 0.00145);
+  float fogAmt = 1.0 - exp(-camDist * camDist * 0.0014);
   vec3 fogColor = vec3(0.0034, 0.0032, 0.0092);
   // Subtle lower-left darkness cushion (foreground near camera is vGridUv.y -> 1.0)
   float titleZone = smoothstep(0.54, 0.0, vGridUv.x) * smoothstep(0.58, 0.94, vGridUv.y);
-  col *= mix(1.0, 0.36, titleZone * 0.62);
+  col *= mix(1.0, 0.40, titleZone * 0.54);
 
-  col = mix(col, fogColor, clamp(fogAmt * 0.92, 0.0, 0.94));
+  col = mix(col, fogColor, clamp(fogAmt * 0.90, 0.0, 0.94));
 
-  // Soft side & front edge fade into #07080d
+  // Soft side & horizon edge fade into deep obsidian
   float edgeFade = smoothstep(0.0, 0.08, vGridUv.x) * smoothstep(1.0, 0.92, vGridUv.x) * smoothstep(0.0, 0.08, vGridUv.y);
   col = mix(vec3(0.00048, 0.00058, 0.00160), col, edgeFade);
 
@@ -268,7 +335,7 @@ void main() {
 }
 `;
 
-// Pass 3: Delicate Lit Micro-Dust Points (vladprozapas dot shimmer on mountain slopes)
+// Pass 3: Delicate Lit Micro-Dust Points (organic jittered shimmer on mountain slopes)
 const DUST_VERT = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 aPos;
@@ -280,18 +347,22 @@ uniform vec3 uLightPos;
 out float vAlpha;
 ${TERRAIN_GLSL_HEIGHT}
 void main() {
-  vec2 xz = aPos * uTerrainScale + vec2(0.0, -4.5);
+  vec2 jitter = vec2(
+    hash21(aPos * 97.3 + vec2(3.1, 7.7)) - 0.5,
+    hash21(aPos * 53.7 + vec2(11.3, 2.9)) - 0.5
+  ) * 0.62;
+  vec2 xz = aPos * uTerrainScale + vec2(0.0, -4.5) + jitter;
   float h = valleyHeight(xz, uTime);
   vec3 wp = vec3(xz.x, h + 0.035, xz.y);
   gl_Position = uViewProj * vec4(wp, 1.0);
 
   float dist = length(uLightPos - wp);
   float reveal = exp(-dist * dist * 0.0145);
-  float ridgeAmbient = smoothstep(0.4, 2.3, h) * 0.16;
-  float rnd = 0.52 + 0.48 * hash21(floor(xz * 4.2));
+  float ridgeAmbient = smoothstep(0.3, 1.9, h) * 0.16;
+  float rnd = 0.50 + 0.50 * hash21(floor(xz * 4.2));
   float edge = smoothstep(0.0, 0.12, aPos.x * 0.5 + 0.5) * smoothstep(1.0, 0.88, aPos.x * 0.5 + 0.5);
-  vAlpha = clamp((reveal * 0.86 + ridgeAmbient) * rnd * edge, 0.0, 0.85);
-  gl_PointSize = (1.35 + reveal * 1.25) * uDpr;
+  vAlpha = clamp((reveal * 0.90 + ridgeAmbient) * rnd * edge, 0.0, 0.88);
+  gl_PointSize = (1.25 + reveal * 1.35) * uDpr;
 }
 `;
 
@@ -307,7 +378,7 @@ void main() {
 }
 `;
 
-// Pass 4: Delicate Floating Cursor Light Orb (matches reference tiny luminous pinpoint)
+// Pass 4: Delicate Floating Cursor Light Orb (exact mouse-ray pinpoint)
 const ORB_VERT = /* glsl */ `#version 300 es
 precision highp float;
 uniform mat4 uViewProj;
@@ -315,7 +386,7 @@ uniform vec3 uLightPos;
 uniform float uDpr;
 void main() {
   gl_Position = uViewProj * vec4(uLightPos, 1.0);
-  gl_PointSize = 26.0 * uDpr;
+  gl_PointSize = 24.0 * uDpr;
 }
 `;
 
@@ -325,9 +396,9 @@ out vec4 fragColor;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
   if (d > 1.0) discard;
-  float core = smoothstep(0.26, 0.0, d);
-  float halo = exp(-d * d * 7.5) * 0.38;
-  vec3 col = mix(vec3(0.68, 0.66, 0.98), vec3(0.97, 0.97, 1.0), core);
+  float core = smoothstep(0.28, 0.0, d);
+  float halo = exp(-d * d * 7.2) * 0.42;
+  vec3 col = mix(vec3(0.68, 0.66, 0.98), vec3(0.98, 0.98, 1.0), core);
   fragColor = vec4(col, clamp(core + halo, 0.0, 1.0));
 }
 `;
@@ -412,6 +483,109 @@ function mulMat4(a, b) {
   return out;
 }
 
+function invertMat4(m) {
+  const out = new Float32Array(16);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-8) return null;
+  det = 1.0 / det;
+
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+function unprojectPoint(invVp, ndcX, ndcY, ndcZ) {
+  const x = invVp[0] * ndcX + invVp[4] * ndcY + invVp[8] * ndcZ + invVp[12];
+  const y = invVp[1] * ndcX + invVp[5] * ndcY + invVp[9] * ndcZ + invVp[13];
+  const z = invVp[2] * ndcX + invVp[6] * ndcY + invVp[10] * ndcZ + invVp[14];
+  const w = invVp[3] * ndcX + invVp[7] * ndcY + invVp[11] * ndcZ + invVp[15];
+  const iw = Math.abs(w) > 1e-6 ? 1.0 / w : 1.0;
+  return [x * iw, y * iw, z * iw];
+}
+
+function projectHorizonY(vpMat, camPos) {
+  // Project directly behind the distant terrain silhouette edge (z = -24.5) so zero gap appears
+  const hx = camPos[0];
+  const hy = 0.35;
+  const hz = -24.5;
+  const cy = vpMat[1] * hx + vpMat[5] * hy + vpMat[9] * hz + vpMat[13];
+  const cw = vpMat[3] * hx + vpMat[7] * hy + vpMat[11] * hz + vpMat[15];
+  if (Math.abs(cw) < 1e-6) return 0.62;
+  return clampJS((cy / cw) * 0.5 + 0.5, 0.48, 0.82);
+}
+
+// Compute exact world light position lying on the cursor's camera ray just above the terrain slope
+function raycastCursorLight(invVp, ndcX, ndcY, elapsed) {
+  const nearP = unprojectPoint(invVp, ndcX, ndcY, -1.0);
+  const farP = unprojectPoint(invVp, ndcX, ndcY, 1.0);
+  let dx = farP[0] - nearP[0];
+  let dy = farP[1] - nearP[1];
+  let dz = farP[2] - nearP[2];
+  const len = Math.hypot(dx, dy, dz) || 1.0;
+  dx /= len; dy /= len; dz /= len;
+
+  // Coarse march along ray to hit the terrain ridge under the cursor
+  let prevT = 2.0;
+  let prevDiff = nearP[1] + dy * prevT - valleyHeightJS(nearP[0] + dx * prevT, nearP[2] + dz * prevT, elapsed);
+  let hitT = -1;
+  for (let t = 3.2; t <= 34.0; t += 1.25) {
+    const px = nearP[0] + dx * t;
+    const py = nearP[1] + dy * t;
+    const pz = nearP[2] + dz * t;
+    const diff = py - valleyHeightJS(px, pz, elapsed);
+    if (diff <= 0.0 && prevDiff > 0.0) {
+      // Binary refine for sub-unit terrain hug
+      let lo = prevT;
+      let hi = t;
+      for (let k = 0; k < 4; k++) {
+        const mid = (lo + hi) * 0.5;
+        const mDiff = nearP[1] + dy * mid - valleyHeightJS(nearP[0] + dx * mid, nearP[2] + dz * mid, elapsed);
+        if (mDiff > 0.0) lo = mid; else hi = mid;
+      }
+      hitT = (lo + hi) * 0.5;
+      break;
+    }
+    prevT = t;
+    prevDiff = diff;
+  }
+
+  // Hover slightly back along the ray (still on the exact same pixel!) so lighting bathes surrounding ridges
+  const tLight = hitT > 0 ? clampJS(hitT - 1.15, 4.5, 22.0) : 18.5;
+  return [nearP[0] + dx * tLight, nearP[1] + dy * tLight, nearP[2] + dz * tLight];
+}
+
 function buildGrid(segX, segY) {
   const verts = new Float32Array((segX + 1) * (segY + 1) * 2);
   let vp = 0;
@@ -439,8 +613,9 @@ function buildGrid(segX, segY) {
   return { verts, indices };
 }
 
-export function mountHeroTerrainGL(canvas, heroSection) {
+export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   if (!canvas || !heroSection) return () => {};
+  const getScrollProgress = typeof opts.getScrollProgress === 'function' ? opts.getScrollProgress : () => 0;
 
   const gl = canvas.getContext('webgl2', {
     alpha: false,
@@ -497,6 +672,7 @@ export function mountHeroTerrainGL(canvas, heroSection) {
 
   // Uniform locations
   const skyULightX = gl.getUniformLocation(skyProg, 'uLightNdcX');
+  const skyUHorY = gl.getUniformLocation(skyProg, 'uHorY');
   const terU = {
     vp: gl.getUniformLocation(terProg, 'uViewProj'),
     t: gl.getUniformLocation(terProg, 'uTime'),
@@ -540,29 +716,36 @@ export function mountHeroTerrainGL(canvas, heroSection) {
   const ro = new ResizeObserver(() => resize());
   ro.observe(heroSection);
 
+  // Separate crisp orb cursor state from calm camera parallax state
   let targetNdcX = 0.24;
-  let targetNdcY = 0.06;
-  let curNdcX = 0.24;
-  let curNdcY = 0.06;
+  let targetNdcY = 0.02;
+  let orbNdcX = 0.24;
+  let orbNdcY = 0.02;
+  let camNdcX = 0.24;
+  let camNdcY = 0.02;
   let userMovedPointer = false;
   let lastPointerMoveAt = 0;
 
   const updatePointer = (clientX, clientY) => {
     const rect = heroSection.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    targetNdcX = Math.max(-1, Math.min(1, ((clientX - rect.left) / rect.width) * 2 - 1));
-    targetNdcY = Math.max(-1, Math.min(1, 1 - ((clientY - rect.top) / rect.height) * 2));
+    targetNdcX = clampJS(((clientX - rect.left) / rect.width) * 2.0 - 1.0, -1.0, 1.0);
+    targetNdcY = clampJS(1.0 - ((clientY - rect.top) / rect.height) * 2.0, -1.0, 1.0);
     userMovedPointer = true;
     lastPointerMoveAt = performance.now();
   };
 
-  const onPointerMove = (e) => updatePointer(e.clientX, e.clientY);
+  const onPointerMove = (e) => {
+    if (!inView || document.body.classList.contains('is-lab-open')) return;
+    updatePointer(e.clientX, e.clientY);
+  };
   const onTouchMove = (e) => {
+    if (!inView || document.body.classList.contains('is-lab-open')) return;
     if (e.touches && e.touches[0]) {
       updatePointer(e.touches[0].clientX, e.touches[0].clientY);
     }
   };
-  heroSection.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
   heroSection.addEventListener('touchmove', onTouchMove, { passive: true });
 
   let inView = true;
@@ -579,47 +762,63 @@ export function mountHeroTerrainGL(canvas, heroSection) {
   let rafId = 0;
   const startAt = performance.now();
   let lastFrame = startAt;
-  const fovRad = (44 * Math.PI) / 180;
+  const fovRad = (45 * Math.PI) / 180;
+  let scrollSmooth = 0;
 
   const drawFrame = (now) => {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) * 0.001));
     lastFrame = now;
     const elapsed = (now - startAt) * 0.001;
 
-    const idleLong = userMovedPointer && (now - lastPointerMoveAt > 6500);
+    const idleLong = userMovedPointer && (now - lastPointerMoveAt > 12000);
     if (!reducedMotion && (!userMovedPointer || idleLong)) {
-      targetNdcX = 0.22 + Math.sin(elapsed * 0.21) * 0.42;
-      targetNdcY = 0.02 + Math.cos(elapsed * 0.16) * 0.18;
+      targetNdcX = 0.22 + Math.sin(elapsed * 0.21) * 0.40;
+      targetNdcY = 0.00 + Math.cos(elapsed * 0.16) * 0.16;
     }
 
-    const smooth = 1.0 - Math.exp(-dt * (userMovedPointer && !idleLong ? 7.0 : 1.4));
-    curNdcX += (targetNdcX - curNdcX) * smooth;
-    curNdcY += (targetNdcY - curNdcY) * smooth;
+    // Crisp near-1:1 orb tracking right under mouse cursor, silky slower camera parallax
+    const orbAlpha = userMovedPointer && !idleLong ? (1.0 - Math.exp(-dt * 34.0)) : (1.0 - Math.exp(-dt * 2.2));
+    const camAlpha = 1.0 - Math.exp(-dt * 3.8);
+    orbNdcX += (targetNdcX - orbNdcX) * orbAlpha;
+    orbNdcY += (targetNdcY - orbNdcY) * orbAlpha;
+    camNdcX += (targetNdcX - camNdcX) * camAlpha;
+    camNdcY += (targetNdcY - camNdcY) * camAlpha;
 
-    // Horizon-gazing panoramic valley camera (vladprozapas composition)
-    const camPos = [curNdcX * 0.85, 3.25 + curNdcY * 0.25, 11.8];
-    const camTarget = [curNdcX * 0.52 + 0.45, 0.85 + curNdcY * 0.18, -7.2];
+    const rawScroll = clampJS(getScrollProgress(), 0.0, 1.0);
+    scrollSmooth += (rawScroll - scrollSmooth) * (1.0 - Math.exp(-dt * 10.0));
+
+    // Slightly more elevated oblique vista (~12.2° pitch at rest, deepening gently on scroll)
+    const camPos = [
+      camNdcX * 0.80,
+      4.65 + camNdcY * 0.22 + scrollSmooth * 1.15,
+      11.7 + scrollSmooth * 1.4
+    ];
+    const camTarget = [
+      camNdcX * 0.44 + 0.35,
+      0.65 + camNdcY * 0.15 - scrollSmooth * 1.35,
+      -6.8
+    ];
     const aspect = width / Math.max(1, height);
     const vpMat = mulMat4(
-      perspectiveMat4(fovRad, aspect, 0.25, 65.0),
+      perspectiveMat4(fovRad, aspect, 0.25, 70.0),
       lookAtMat4(camPos, camTarget, [0, 1, 0])
     );
 
-    // Hovering 3D light gliding smoothly inside the valley (lights right/left ridges dynamically)
-    const lightPos = [
-      curNdcX * 7.8,
-      2.1 + curNdcY * 1.35,
-      -0.4 - curNdcY * 3.4
-    ];
+    const invVp = invertMat4(vpMat);
+    const lightPos = invVp
+      ? raycastCursorLight(invVp, orbNdcX, orbNdcY, reducedMotion ? 0.0 : elapsed)
+      : [orbNdcX * 7.0, 1.8 + orbNdcY * 1.2, -1.0];
+    const horY = projectHorizonY(vpMat, camPos);
 
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 1. Sky + subtle blue-purple horizon haze
+    // 1. Sky + horizon-locked twilight glow band
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
     gl.disable(gl.BLEND);
     gl.useProgram(skyProg);
-    gl.uniform1f(skyULightX, curNdcX);
+    gl.uniform1f(skyULightX, orbNdcX);
+    gl.uniform1f(skyUHorY, horY);
     gl.bindVertexArray(emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -648,7 +847,7 @@ export function mountHeroTerrainGL(canvas, heroSection) {
     gl.uniform3f(dustU.light, lightPos[0], lightPos[1], lightPos[2]);
     gl.drawArrays(gl.POINTS, 0, dustData.verts.length / 2);
 
-    // 4. Tiny delicate hovering cursor-light pinpoint orb
+    // 4. Tiny crisp floating cursor-light pinpoint orb (exact pixel alignment on ray)
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(orbProg);
     gl.bindVertexArray(emptyVao);
@@ -687,7 +886,7 @@ export function mountHeroTerrainGL(canvas, heroSection) {
     cancelAnimationFrame(rafId);
     ro.disconnect();
     io.disconnect();
-    heroSection.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointermove', onPointerMove);
     heroSection.removeEventListener('touchmove', onTouchMove);
     gl.deleteBuffer(terVbo);
     gl.deleteBuffer(terEbo);
