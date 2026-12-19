@@ -51,6 +51,8 @@ function initApp() {
   const openLabTopBtn = document.getElementById('openLabTopBtn');
   const openLabTopText = document.getElementById('openLabTopText');
   const langSelect = document.getElementById('langSelect');
+  const langDisplayText = document.getElementById('langDisplayText');
+  const LANG_LABELS = { ja: '日本語', zh: '繁體中文', en: 'English', ko: '한국어' };
   const changelogNavBtn = document.getElementById('changelogNavBtn');
   const licensesNavBtn = document.getElementById('licensesNavBtn');
   const dlBtn = document.getElementById('dlBtn');
@@ -607,6 +609,7 @@ function initApp() {
 
     document.documentElement.lang = currentLang === 'zh' ? 'zh-Hant' : currentLang;
     if (langSelect && langSelect.value !== currentLang) langSelect.value = currentLang;
+    if (langDisplayText) langDisplayText.textContent = LANG_LABELS[currentLang] || '日本語';
 
     const lab = tLab();
     const ui = tUI();
@@ -721,7 +724,11 @@ function initApp() {
   window.addEventListener('hashchange', syncHashLabState);
 
   if (topbar) {
-    const syncScroll = () => topbar.classList.toggle('is-scrolled', window.scrollY > 8);
+    const syncScroll = () => {
+      const scrolled = window.scrollY > 12;
+      document.body.classList.toggle('is-scrolled', scrolled);
+      topbar.classList.toggle('is-scrolled', scrolled);
+    };
     window.addEventListener('scroll', syncScroll, { passive: true });
     syncScroll();
   }

@@ -1,6 +1,11 @@
 // Concise Multi-Language Strings for the Dedicated 3D WebGL2 Shader Lab (JA / ZH / EN / KO)
 export const LAB_I18N = {
   ja: {
+    heroLeadA: 'VRChat アバターのための、',
+    heroLeadB: '光影と改変のスタジオ。',
+    showcaseHeading: 'コアシェーダー',
+    indexHeading: 'ツール一覧',
+    footerTag: 'lilToon 2.x 拡張シェーダー＆改変ツール集',
     enterLabBtn: '3D シェーダー体験を開く',
     enterLabTop: '3D 体験ラボ',
     exitLab: '← ホームへ戻る',
@@ -81,6 +86,11 @@ export const LAB_I18N = {
   },
 
   zh: {
+    heroLeadA: '專為 VRChat 打造的',
+    heroLeadB: '光影與改編工作室。',
+    showcaseHeading: '核心著色器',
+    indexHeading: '全部工具',
+    footerTag: 'lilToon 2.x 擴充著色器與改編工具集',
     enterLabBtn: '開啟 3D 即時體驗室',
     enterLabTop: '3D 體驗室',
     exitLab: '← 返回首頁',
@@ -161,6 +171,11 @@ export const LAB_I18N = {
   },
 
   en: {
+    heroLeadA: 'Sculpted light and tools ',
+    heroLeadB: 'for VRChat avatars.',
+    showcaseHeading: 'Core shaders',
+    indexHeading: 'All tools',
+    footerTag: 'lilToon 2.x shader extensions & avatar toolkit',
     enterLabBtn: 'Open 3D Live Shader Lab',
     enterLabTop: '3D Lab',
     exitLab: '← Back to Home',
@@ -241,6 +256,11 @@ export const LAB_I18N = {
   },
 
   ko: {
+    heroLeadA: 'VRChat 아바타를 위한 ',
+    heroLeadB: '빛과 그림자 스튜디오.',
+    showcaseHeading: '코어 셰이더',
+    indexHeading: '전체 도구',
+    footerTag: 'lilToon 2.x 확장 셰이더 & 커스텀 툴킷',
     enterLabBtn: '3D 실시간 체험실 열기',
     enterLabTop: '3D 체험실',
     exitLab: '← 홈으로',

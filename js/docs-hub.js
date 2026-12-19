@@ -5,6 +5,13 @@ import {
 } from './docs-data.js';
 import { LAB_I18N } from './i18n-lab.js';
 
+const SHADER_SHOWCASE_IMAGES = {
+  'lilmcr-core': 'assets/home/shader-core.webp',
+  'pcss': 'assets/home/shader-pcss.webp',
+  'world-shadow': 'assets/home/shader-world-shadow.webp',
+  'skin-press': 'assets/home/shader-skin-press.webp'
+};
+
 const LAB_LINKED_TOOLS = {
   'lilmcr-core': 'core',
   'pcss': 'pcss',
@@ -123,52 +130,100 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     const tools = list.filter(t => t.cat === 'tool');
     let out = '';
 
-    if (shaders.length) {
-      out += `
-        <div class="dir-section">
-          <div class="dir-section-head">
-            <h2>${esc(ui.cats.shader)}</h2>
-          </div>
-          <div class="shader-grid">
-            ${shaders.map(tool => {
-              const loc = tTool(tool);
-              return `
-                <button type="button" class="shader-card" data-doc-nav="${tool.id}">
-                  <div class="card-top">
-                    <div class="card-ico">${ICONS[tool.icon] || ICONS.spark}</div>
-                    <span class="card-tag">${esc(loc.tag)}</span>
-                  </div>
+    const renderGroup = (items, title) => `
+      <div class="obs-tool-group">
+        <h3 class="obs-group-title">${esc(title)}</h3>
+        <div class="obs-tool-grid">
+          ${items.map(tool => {
+            const loc = tTool(tool);
+            return `
+              <button type="button" class="obs-tool-card" data-doc-nav="${tool.id}">
+                <div class="obs-tool-head">
+                  <div class="obs-tool-icon">${ICONS[tool.icon] || ICONS.spark}</div>
+                  <svg class="obs-tool-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+                </div>
+                <div class="obs-tool-copy">
                   <h3>${esc(loc.name)}</h3>
                   <p>${esc(loc.hook)}</p>
-                </button>`;
-            }).join('')}
-          </div>
-        </div>`;
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+      </div>`;
+
+    if (shaders.length) out += renderGroup(shaders, ui.cats.shader);
+    if (tools.length) out += renderGroup(tools, ui.cats.tool);
+    return out;
+  }
+
+  function bindOpticalSurfaceEffects(root) {
+    if (!root) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const hero = root.querySelector('.obs-hero');
+    const heroMedia = root.querySelector('.obs-hero-media');
+    if (hero && heroMedia) {
+      let heroRaf = 0;
+      let tx = 0;
+      let ty = 0;
+      hero.addEventListener('pointermove', (e) => {
+        const rect = hero.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        tx = ((e.clientX - rect.left) / rect.width - 0.5) * -18;
+        ty = ((e.clientY - rect.top) / rect.height - 0.5) * -14;
+        if (!heroRaf) {
+          heroRaf = requestAnimationFrame(() => {
+            hero.style.setProperty('--px', `${tx.toFixed(2)}px`);
+            hero.style.setProperty('--py', `${ty.toFixed(2)}px`);
+            heroRaf = 0;
+          });
+        }
+      }, { passive: true });
+      hero.addEventListener('pointerleave', () => {
+        hero.style.setProperty('--px', '0px');
+        hero.style.setProperty('--py', '0px');
+      });
     }
 
-    if (tools.length) {
-      out += `
-        <div class="dir-section">
-          <div class="dir-section-head is-tool">
-            <h2>${esc(ui.cats.tool)}</h2>
-          </div>
-          <div class="tools-grid">
-            ${tools.map(tool => {
-              const loc = tTool(tool);
-              return `
-                <button type="button" class="tool-card" data-doc-nav="${tool.id}">
-                  <div class="card-top">
-                    <div class="card-ico">${ICONS[tool.icon] || ICONS.spark}</div>
-                    <span class="card-tag">${esc(loc.tag)}</span>
-                  </div>
-                  <h3>${esc(loc.name)}</h3>
-                  <p>${esc(loc.hook)}</p>
-                </button>`;
-            }).join('')}
-          </div>
-        </div>`;
-    }
-    return out;
+    root.querySelectorAll('.obs-showcase-card').forEach((card) => {
+      let raf = 0;
+      let mx = 50;
+      let my = 24;
+      let rx = 0;
+      let ry = 0;
+      card.addEventListener('pointermove', (e) => {
+        const rect = card.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const nx = (e.clientX - rect.left) / rect.width;
+        const ny = (e.clientY - rect.top) / rect.height;
+        mx = nx * 100;
+        my = ny * 100;
+        rx = (0.5 - ny) * 4.5;
+        ry = (nx - 0.5) * 4.5;
+        if (!raf) {
+          raf = requestAnimationFrame(() => {
+            card.style.setProperty('--mx', `${mx.toFixed(1)}%`);
+            card.style.setProperty('--my', `${my.toFixed(1)}%`);
+            card.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
+            card.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
+            raf = 0;
+          });
+        }
+      }, { passive: true });
+      card.addEventListener('pointerleave', () => {
+        card.style.setProperty('--rx', '0deg');
+        card.style.setProperty('--ry', '0deg');
+      });
+    });
+
+    root.querySelectorAll('.obs-tool-card').forEach((card) => {
+      card.addEventListener('pointermove', (e) => {
+        const rect = card.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        card.style.setProperty('--mx', `${(((e.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
+        card.style.setProperty('--my', `${(((e.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
+      }, { passive: true });
+    });
   }
 
   function renderHomeDirectory() {
@@ -181,64 +236,122 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       shader: TOOLS.filter(t => t.cat === 'shader').length,
       tool: TOOLS.filter(t => t.cat === 'tool').length
     };
+    const showcaseTools = TOOLS.filter(t => SHADER_SHOWCASE_IMAGES[t.id]);
     const list = getFilteredTools();
 
     directoryMount.innerHTML = `
-      <main class="home-wrap">
-        <section class="hero-banner-coded">
-          <div class="banner-brand">
-            <img class="banner-icon" src="${logoSrc}" alt="lilMCR" />
-            <div>
-              <h1 class="banner-wordmark">lilMCR</h1>
-              <p class="banner-sub">lilToon-based avatar shader &amp; toolset for VRChat</p>
-              <div class="banner-cta-row">
-                <button type="button" class="btn-enter-lab" data-open-lab="core">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                  <span>${esc(lab.enterLabBtn)}</span>
-                </button>
+      <main class="obs-home">
+        <section class="obs-hero">
+          <div class="obs-hero-media" aria-hidden="true">
+            <img src="assets/home/hero-sculpture.webp" alt="" decoding="async" fetchpriority="high" />
+          </div>
+          <div class="obs-hero-dots" aria-hidden="true"></div>
+          <div class="obs-hero-vignette" aria-hidden="true"></div>
+
+          <div class="obs-hero-inner">
+            <div class="obs-hero-mark">
+              <img src="${logoSrc}" alt="lilMCR" />
+            </div>
+            <h1 class="obs-hero-title">lilMCR</h1>
+            <p class="obs-hero-lead">${esc(lab.heroLeadA)}<span class="obs-warm">${esc(lab.heroLeadB)}</span></p>
+            <div class="obs-cta-orbit">
+              <button type="button" class="obs-cta-btn" data-open-lab="core">
+                <span>${esc(lab.enterLabBtn)}</span>
+                <span class="obs-cta-arrow" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                </span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="obs-showcase">
+          <div class="obs-container">
+            <h2 class="obs-section-title">${esc(lab.showcaseHeading)}</h2>
+            <div class="obs-shader-grid">
+              ${showcaseTools.map(tool => {
+                const loc = tTool(tool);
+                return `
+                  <button type="button" class="obs-showcase-card" data-doc-nav="${tool.id}">
+                    <div class="obs-showcase-media">
+                      <img src="${SHADER_SHOWCASE_IMAGES[tool.id]}" alt="${esc(loc.name)}" loading="lazy" decoding="async" />
+                    </div>
+                    <div class="obs-showcase-body">
+                      <div class="obs-showcase-copy">
+                        <h3>${esc(loc.name)}</h3>
+                        <p>${esc(loc.hook)}</p>
+                      </div>
+                      <span class="obs-card-arrow" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+                      </span>
+                    </div>
+                  </button>`;
+              }).join('')}
+            </div>
+
+            <div class="obs-env-strip">
+              <div class="obs-env-cell">
+                <span class="obs-env-k">${esc(ui.req1Label)}</span>
+                <span class="obs-env-v">${esc(ui.req1Val)}</span>
+              </div>
+              <div class="obs-env-cell">
+                <span class="obs-env-k">${esc(ui.req2Label)}</span>
+                <span class="obs-env-v">${esc(ui.req2Val)}</span>
+              </div>
+              <div class="obs-env-cell">
+                <span class="obs-env-k">${esc(ui.req3Label)}</span>
+                <span class="obs-env-v">${esc(ui.req3Val)}</span>
               </div>
             </div>
           </div>
-          <div class="env-panel">
-            <div class="env-item"><span class="env-label">${esc(ui.req1Label)}</span><span class="env-val">${esc(ui.req1Val)}</span></div>
-            <div class="env-item"><span class="env-label">${esc(ui.req2Label)}</span><span class="env-val">${esc(ui.req2Val)}</span></div>
-            <div class="env-item"><span class="env-label">${esc(ui.req3Label)}</span><span class="env-val">${esc(ui.req3Val)}</span></div>
+        </section>
+
+        <section class="obs-index" id="toolsList">
+          <div class="obs-container">
+            <h2 class="obs-section-title">${esc(lab.indexHeading)}</h2>
+            <div class="index-toolbar">
+              <div class="cat-tabs" id="homeCatTabs" role="tablist">
+                <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
+                ${catKeys.map(ck => `
+                  <button type="button" class="cat-btn ${state.cat === ck ? 'active' : ''}" data-cat="${ck}" role="tab" aria-selected="${state.cat === ck}">
+                    <span>${esc(ui.cats[ck])}</span>
+                    <span class="cat-count">${counts[ck]}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+                <input type="search" class="search-input" id="homeSearch" value="${esc(state.query)}" placeholder="${esc(ui.searchPh)}" aria-label="${esc(ui.searchPh)}" />
+              </div>
+            </div>
+            <div id="cardsGrid">${renderDirectoryCardsHtml(list)}</div>
           </div>
         </section>
 
-        <section id="toolsList">
-          <div class="index-toolbar">
-            <div class="cat-tabs" id="homeCatTabs" role="tablist">
-              <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
-              ${catKeys.map(ck => `
-                <button type="button" class="cat-btn ${state.cat === ck ? 'active' : ''}" data-cat="${ck}" role="tab" aria-selected="${state.cat === ck}">
-                  <span>${esc(ui.cats[ck])}</span>
-                  <span class="cat-count">${counts[ck]}</span>
-                </button>
-              `).join('')}
+        <div class="obs-footer-wrap">
+          <footer class="obs-footer">
+            <div class="obs-footer-top">
+              <div class="obs-footer-brand">
+                <img src="${logoSrc}" alt="" />
+                <div>
+                  <strong>lilMCR</strong>
+                  <span>${esc(lab.footerTag)}</span>
+                </div>
+              </div>
+              <div class="obs-footer-links">
+                <button type="button" data-doc-nav="licenses">${esc(ui.licensesBtn)}</button>
+                <button type="button" data-doc-nav="changelog">${esc(ui.changelogBtn)}</button>
+                <a href="https://killmeplzzzzzz.booth.pm/items/9022653" target="_blank" rel="noopener noreferrer">BOOTH</a>
+                <a href="https://github.com/IROHAuwu/lilMCR" target="_blank" rel="noopener noreferrer">GitHub</a>
+              </div>
             </div>
-            <div class="search-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
-              <input type="search" class="search-input" id="homeSearch" value="${esc(state.query)}" placeholder="${esc(ui.searchPh)}" aria-label="${esc(ui.searchPh)}" />
-            </div>
-          </div>
-          <div id="cardsGrid">${renderDirectoryCardsHtml(list)}</div>
-        </section>
-
-        <footer class="site-footer">
-          <div class="footer-brand">
-            <img src="${logoSrc}" alt="" />
-            <span>lilMCR</span>
-          </div>
-          <div class="footer-links">
-            <button type="button" data-doc-nav="licenses">■ ${esc(ui.licensesBtn)}</button>
-            <button type="button" data-doc-nav="changelog">${esc(ui.changelogBtn)}</button>
-            <a href="https://killmeplzzzzzz.booth.pm/items/9022653" target="_blank" rel="noopener noreferrer">BOOTH</a>
-            <a href="https://github.com/IROHAuwu/lilMCR" target="_blank" rel="noopener noreferrer">GitHub</a>
-          </div>
-        </footer>
+            <div class="obs-watermark" aria-hidden="true">lilMCR</div>
+          </footer>
+        </div>
       </main>
     `;
+
+    bindOpticalSurfaceEffects(directoryMount);
 
     function syncHomeGlider(instant) {
       const wrap = document.getElementById('homeCatTabs');
@@ -270,7 +383,10 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         syncHomeGlider(false);
         const filtered = getFilteredTools();
         const grid = document.getElementById('cardsGrid');
-        if (grid) grid.innerHTML = `<div class="dir-swap-x ${nextIdx < prevIdx ? 'dir-left' : ''}">${renderDirectoryCardsHtml(filtered)}</div>`;
+        if (grid) {
+          grid.innerHTML = `<div class="dir-swap-x ${nextIdx < prevIdx ? 'dir-left' : ''}">${renderDirectoryCardsHtml(filtered)}</div>`;
+          bindOpticalSurfaceEffects(grid);
+        }
         announce(`${ui.cats[nextCat]} (${filtered.length})`);
       });
     });
@@ -280,7 +396,10 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       searchInp.addEventListener('input', (e) => {
         state.query = e.target.value;
         const grid = document.getElementById('cardsGrid');
-        if (grid) grid.innerHTML = renderDirectoryCardsHtml(getFilteredTools());
+        if (grid) {
+          grid.innerHTML = renderDirectoryCardsHtml(getFilteredTools());
+          bindOpticalSurfaceEffects(grid);
+        }
       });
     }
   }

@@ -567,7 +567,7 @@ body.is-lab-open #subpageRoot {
   width: 100%;
   height: 5px;
   border-radius: 999px;
-  background: var(--surface-soft);
+  background: rgba(242, 241, 245, 0.16);
   outline: none;
   cursor: pointer;
 }
