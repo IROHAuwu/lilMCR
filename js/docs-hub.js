@@ -1,0 +1,1255 @@
+// Integrated 15-Tool Documentation Hub, Detail Shell, Mini Unity 2022.3 Simulator, Changelog & Licenses
+import {
+  UI, ICONS, TOOLS, CHANGELOG, LICENSES, TAB_ICONS,
+  UNITY_MACARON_MENU, UV_TEX_FULL, UV_TEX_FACE, UV_TEX_OUTFIT, MU_I18N
+} from './docs-data.js';
+import { LAB_I18N } from './i18n-lab.js';
+
+const LAB_LINKED_TOOLS = {
+  'lilmcr-core': 'core',
+  'pcss': 'pcss',
+  'world-shadow': 'world',
+  'sheer-hair': 'sheer',
+  'skin-press': 'indent'
+};
+
+export function createDocsHub({ getLang, setLang, onJumpToLabChapter, onRouteChange }) {
+  const state = {
+    route: 'home',
+    cat: 'all',
+    query: '',
+    clQuery: '',
+    clTag: 'all',
+    licQuery: '',
+    licMod: 'all',
+    licExpandAll: false,
+    tab: 'features',
+    shaderMode: 'full',
+    openFaq: {},
+    activeStep: 0,
+    usageMode: 'sim',
+    simDone: false,
+    batchPopup: null,
+    detailShellMounted: false,
+    uc: {
+      outfitColor: '#8B7CF6',
+      accentColor: '#CABDF3',
+      shadowBlur: 58,
+      wsStrength: 40,
+      wsSoftness: 15,
+      wsFollowMat: false,
+      wsQuality: 1024,
+      contactShadow: 65,
+      rimLight: 40,
+      lightBack: false,
+      skinDent: 62,
+      sheerAlpha: 0.45,
+      blush: true,
+      eyesClosed: false,
+      uvMaskTorso: true,
+      uvMaskFace: false,
+      uvMaskHair: false,
+      uvMeshSleeve: true,
+      uvBrowPainted: true,
+      uvWire: true,
+      uvHairEyes: true,
+      uvHairBrows: true,
+      uvMaskSkirt: false,
+      jacketOn: true,
+      ribbonOn: true
+    }
+  };
+
+  const directoryMount = document.getElementById('toolsDirectoryMount');
+  const subpageRoot = document.getElementById('subpageRoot');
+  const backdrop = document.getElementById('backdrop');
+  const liveAnnouncer = document.getElementById('liveAnnouncer');
+
+  function lang() { return getLang(); }
+  function tUI() { return UI[lang()] || UI.ja; }
+  function tLab() { return LAB_I18N[lang()] || LAB_I18N.ja; }
+  function tTool(tool) { return tool.l[lang()] || tool.l.ja; }
+  function tMU() { return MU_I18N[lang()] || MU_I18N.ja; }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+  function announce(msg) {
+    if (!liveAnnouncer) return;
+    liveAnnouncer.textContent = '';
+    requestAnimationFrame(() => { liveAnnouncer.textContent = msg; });
+  }
+
+  function bindTablistKeyboard(container) {
+    if (!container) return;
+    container.addEventListener('keydown', (e) => {
+      const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
+      const cur = tabs.indexOf(document.activeElement);
+      if (cur === -1) return;
+      let next = -1;
+      if (e.key === 'ArrowRight') next = (cur + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (cur - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      if (next !== -1) {
+        e.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      }
+    });
+  }
+
+  function toggleDrawer(open) {
+    const sb = document.getElementById('detailSidebar');
+    if (!sb) return;
+    sb.classList.toggle('open', open);
+    if (backdrop) backdrop.classList.toggle('open', open);
+  }
+
+  function getFilteredTools() {
+    const q = state.query.trim().toLowerCase();
+    return TOOLS.filter(tool => {
+      if (state.cat !== 'all' && tool.cat !== state.cat) return false;
+      if (!q) return true;
+      const loc = tTool(tool);
+      return loc.name.toLowerCase().includes(q) || loc.hook.toLowerCase().includes(q) || tool.menu.toLowerCase().includes(q);
+    });
+  }
+
+  function renderDirectoryCardsHtml(list) {
+    const ui = tUI();
+    if (!list.length) return `<div class="empty-msg">${esc(ui.empty)}</div>`;
+
+    const shaders = list.filter(t => t.cat === 'shader');
+    const tools = list.filter(t => t.cat === 'tool');
+    let out = '';
+
+    if (shaders.length) {
+      out += `
+        <div class="dir-section">
+          <div class="dir-section-head">
+            <h3>${esc(ui.cats.shader)}</h3>
+          </div>
+          <div class="shader-grid">
+            ${shaders.map(tool => {
+              const loc = tTool(tool);
+              return `
+                <button type="button" class="shader-card" data-doc-nav="${tool.id}">
+                  <div class="card-top">
+                    <div class="card-ico">${ICONS[tool.icon] || ICONS.spark}</div>
+                    <span class="card-tag">${esc(loc.tag)}</span>
+                  </div>
+                  <h3>${esc(loc.name)}</h3>
+                  <p>${esc(loc.hook)}</p>
+                </button>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+
+    if (tools.length) {
+      out += `
+        <div class="dir-section">
+          <div class="dir-section-head is-tool">
+            <h3>${esc(ui.cats.tool)}</h3>
+          </div>
+          <div class="tools-grid">
+            ${tools.map(tool => {
+              const loc = tTool(tool);
+              return `
+                <button type="button" class="tool-card" data-doc-nav="${tool.id}">
+                  <div class="card-top">
+                    <div class="card-ico">${ICONS[tool.icon] || ICONS.spark}</div>
+                    <span class="card-tag">${esc(loc.tag)}</span>
+                  </div>
+                  <h3>${esc(loc.name)}</h3>
+                  <p>${esc(loc.hook)}</p>
+                </button>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+    return out;
+  }
+
+  function renderHomeDirectory() {
+    if (!directoryMount) return;
+    const ui = tUI();
+    const lab = tLab();
+    const catKeys = ['all', 'shader', 'tool'];
+    const counts = {
+      all: TOOLS.length,
+      shader: TOOLS.filter(t => t.cat === 'shader').length,
+      tool: TOOLS.filter(t => t.cat === 'tool').length
+    };
+    const list = getFilteredTools();
+
+    directoryMount.innerHTML = `
+      <div class="tools-hub-head">
+        <h2>${esc(lab.toolsHeading)}</h2>
+        <p>${esc(lab.toolsSub)}</p>
+      </div>
+      <div class="index-toolbar">
+        <div class="cat-tabs" id="homeCatTabs" role="tablist">
+          <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
+          ${catKeys.map(ck => `
+            <button type="button" class="cat-btn ${state.cat === ck ? 'active' : ''}" data-cat="${ck}" role="tab" aria-selected="${state.cat === ck}">
+              <span>${esc(ui.cats[ck])}</span>
+              <span class="cat-count">${counts[ck]}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input type="search" class="search-input" id="homeSearch" value="${esc(state.query)}" placeholder="${esc(ui.searchPh)}" aria-label="${esc(ui.searchPh)}" />
+        </div>
+      </div>
+      <div id="cardsGrid">${renderDirectoryCardsHtml(list)}</div>
+    `;
+
+    function syncHomeGlider(instant) {
+      const wrap = document.getElementById('homeCatTabs');
+      const glider = document.getElementById('homeCatGlider');
+      if (!wrap || !glider) return;
+      const active = wrap.querySelector('.cat-btn.active');
+      if (!active) { glider.style.opacity = '0'; return; }
+      if (instant) glider.style.transition = 'none';
+      glider.style.opacity = '1';
+      glider.style.width = active.offsetWidth + 'px';
+      glider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+      if (instant) { void glider.offsetWidth; glider.style.transition = ''; }
+    }
+    requestAnimationFrame(() => syncHomeGlider(true));
+    bindTablistKeyboard(document.getElementById('homeCatTabs'));
+
+    directoryMount.querySelectorAll('.cat-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextCat = btn.getAttribute('data-cat');
+        if (nextCat === state.cat) return;
+        const prevIdx = catKeys.indexOf(state.cat);
+        const nextIdx = catKeys.indexOf(nextCat);
+        state.cat = nextCat;
+        directoryMount.querySelectorAll('.cat-btn').forEach(b => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        syncHomeGlider(false);
+        const filtered = getFilteredTools();
+        const grid = document.getElementById('cardsGrid');
+        if (grid) grid.innerHTML = `<div class="dir-swap-x ${nextIdx < prevIdx ? 'dir-left' : ''}">${renderDirectoryCardsHtml(filtered)}</div>`;
+        announce(`${ui.cats[nextCat]} (${filtered.length})`);
+      });
+    });
+
+    const searchInp = document.getElementById('homeSearch');
+    if (searchInp) {
+      searchInp.addEventListener('input', (e) => {
+        state.query = e.target.value;
+        const grid = document.getElementById('cardsGrid');
+        if (grid) grid.innerHTML = renderDirectoryCardsHtml(getFilteredTools());
+      });
+    }
+  }
+
+  /* ---- Mini Unity 2022.3 Simulator ---- */
+  function isSelectFirstTool(toolId) { return toolId === 'face-fix'; }
+
+  function renderUnityScene() {
+    return `
+      <div class="mu-pane">
+        <div class="u-tabbar">
+          <div style="display:flex;align-items:flex-end">
+            <span class="u-tab-active"><span>#</span>Scene</span>
+            <span class="u-tab-inactive">Game</span>
+          </div>
+          <span class="u-tab-kebab">⋮</span>
+        </div>
+        <div class="mu-scene-bar">
+          <span>Shaded ▾ &nbsp; 2D &nbsp; 💡</span>
+          <span>Gizmos ▾</span>
+        </div>
+        <div class="mu-scene-stage" style="background:linear-gradient(180deg,#2B2F3A 0%,#262930 52%,#1F2127 52%,#1C1D22 100%)">
+          <div class="mu-scene-grid"></div>
+          <svg class="mu-gizmo" viewBox="0 0 46 52" aria-hidden="true">
+            <line x1="23" y1="20" x2="38" y2="20" stroke="#E05A5A" stroke-width="2"/>
+            <line x1="23" y1="20" x2="23" y2="5" stroke="#62C76E" stroke-width="2"/>
+            <line x1="23" y1="20" x2="12" y2="30" stroke="#5A9CF0" stroke-width="2"/>
+            <circle cx="38" cy="20" r="2.2" fill="#E05A5A"/>
+            <circle cx="23" cy="5" r="2.2" fill="#62C76E"/>
+            <circle cx="12" cy="30" r="2.2" fill="#5A9CF0"/>
+            <rect x="19" y="16" width="8" height="8" rx="1" fill="#8C8C96" stroke="#222" stroke-width="0.8"/>
+            <text x="23" y="46" fill="#9A9AA4" font-size="8" text-anchor="middle">Persp</text>
+          </svg>
+        </div>
+      </div>`;
+  }
+
+  function renderUnityChanUV(mode) {
+    const u = state.uc;
+    const m = tMU();
+    const wireOp = u.uvWire !== false ? 0.36 : 0;
+    if (mode === 'face-psd') {
+      return `
+        <div style="position:relative;width:100%;height:100%">
+          <img src="${UV_TEX_FACE}" alt="Face_Base.psd UV" style="width:100%;height:100%;object-fit:cover;display:block" />
+          <svg class="u-uv-svg" viewBox="0 0 100 100" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
+            ${u.blush
+              ? '<ellipse cx="30" cy="54" rx="10" ry="5" fill="rgba(255,104,148,0.34)"/><ellipse cx="70" cy="54" rx="10" ry="5" fill="rgba(255,104,148,0.34)"/>'
+              : '<ellipse cx="30" cy="54" rx="10" ry="5" fill="rgba(246,214,198,0.58)"/><ellipse cx="70" cy="54" rx="10" ry="5" fill="rgba(246,214,198,0.58)"/>'}
+          </svg>
+          <span class="pc-canvas-tag">Face_Base.psd (UV0)</span>
+        </div>`;
+    }
+    if (mode === 'hair-uv') {
+      const eyesOn = u.uvHairEyes;
+      const browsOn = u.uvHairBrows;
+      return `
+        <div class="u-uv-svg-wrap">
+          <svg class="u-uv-svg" viewBox="0 0 200 200" aria-label="Sheer Hair Face UV Picker">
+            <image href="${UV_TEX_FACE}" x="0" y="0" width="200" height="200" preserveAspectRatio="xMidYMid slice"/>
+            <g stroke="rgba(115,190,255,${wireOp})" stroke-width="0.65" fill="none">
+              <path d="M40,20 L160,20 L174,105 L100,152 L26,105 Z"/>
+              <line x1="100" y1="20" x2="100" y2="152"/><line x1="26" y1="84" x2="174" y2="84"/>
+            </g>
+            <g class="u-uv-island ${browsOn ? 'is-painted' : ''}" data-uc-hairuv="uvHairBrows">
+              <rect x="46" y="52" width="44" height="16" rx="4" fill="${browsOn ? 'rgba(255,148,42,0.52)' : 'rgba(115,168,255,0.12)'}" stroke="${browsOn ? '#FFB969' : '#73A8FF'}" stroke-width="1.2"/>
+              <rect x="110" y="52" width="44" height="16" rx="4" fill="${browsOn ? 'rgba(255,148,42,0.52)' : 'rgba(115,168,255,0.12)'}" stroke="${browsOn ? '#FFB969' : '#73A8FF'}" stroke-width="1.2"/>
+            </g>
+            <g class="u-uv-island ${eyesOn ? 'is-painted' : ''}" data-uc-hairuv="uvHairEyes">
+              <rect x="44" y="70" width="48" height="30" rx="5" fill="${eyesOn ? 'rgba(255,148,42,0.52)' : 'rgba(115,168,255,0.12)'}" stroke="${eyesOn ? '#FFB969' : '#73A8FF'}" stroke-width="1.4"/>
+              <rect x="108" y="70" width="48" height="30" rx="5" fill="${eyesOn ? 'rgba(255,148,42,0.52)' : 'rgba(115,168,255,0.12)'}" stroke="${eyesOn ? '#FFB969' : '#73A8FF'}" stroke-width="1.4"/>
+            </g>
+          </svg>
+        </div>`;
+    }
+    if (mode === 'brow') {
+      return `
+        <div class="u-uv-svg-wrap">
+          <svg class="u-uv-svg" viewBox="0 0 180 104" aria-label="Eyebrow UV Texture">
+            <image href="${UV_TEX_FACE}" x="0" y="-22" width="180" height="180" preserveAspectRatio="xMidYMid slice"/>
+            <g class="u-uv-island ${u.uvBrowPainted ? 'is-painted' : ''}" data-uc-uvbrow="1" data-mu-step="3">
+              <rect x="38" y="24" width="44" height="18" rx="4" fill="${u.uvBrowPainted ? 'rgba(255,148,42,0.48)' : 'rgba(115,168,255,0.14)'}" stroke="${u.uvBrowPainted ? '#FFB969' : '#73A8FF'}" stroke-width="1.3"/>
+              <rect x="98" y="24" width="44" height="18" rx="4" fill="${u.uvBrowPainted ? 'rgba(255,148,42,0.48)' : 'rgba(115,168,255,0.14)'}" stroke="${u.uvBrowPainted ? '#FFB969' : '#73A8FF'}" stroke-width="1.3"/>
+            </g>
+            <rect x="0" y="86" width="180" height="18" fill="rgba(16,16,20,0.78)"/>
+            <text x="90" y="98" fill="#D2D2DC" font-size="8.5" text-anchor="middle">${m.uvBrow} · UV0</text>
+          </svg>
+        </div>`;
+    }
+    if (mode === 'outfit') {
+      const sel = u.uvMeshSleeve;
+      return `
+        <div class="u-uv-svg-wrap">
+          <svg class="u-uv-svg" viewBox="0 0 220 116" aria-label="Outfit UV Wireframe">
+            <image href="${UV_TEX_OUTFIT}" x="0" y="0" width="220" height="116" preserveAspectRatio="xMidYMid slice"/>
+            <g class="u-uv-island ${sel ? 'is-selected' : ''}" data-uc-uvsleeve="1" data-mu-step="3">
+              <rect x="4" y="56" width="32" height="56" rx="4" fill="${sel ? 'rgba(232,145,207,0.48)' : 'rgba(115,168,255,0.1)'}" stroke="${sel ? '#E891CF' : '#73A8FF'}" stroke-width="1.4"/>
+              <rect x="78" y="56" width="32" height="56" rx="4" fill="${sel ? 'rgba(232,145,207,0.48)' : 'rgba(115,168,255,0.1)'}" stroke="${sel ? '#E891CF' : '#73A8FF'}" stroke-width="1.4"/>
+            </g>
+          </svg>
+        </div>`;
+    }
+    return `
+      <div class="u-uv-svg-wrap">
+        <svg class="u-uv-svg" viewBox="0 0 200 200" aria-label="Avatar UV Atlas">
+          <image href="${UV_TEX_FULL}" x="0" y="0" width="200" height="200" preserveAspectRatio="xMidYMid slice"/>
+          <g stroke="rgba(115,190,255,${wireOp})" stroke-width="0.65" fill="none">
+            <line x1="100" y1="0" x2="100" y2="200"/><line x1="0" y1="100" x2="200" y2="100"/>
+          </g>
+          <g class="u-uv-island ${u.uvMaskFace ? 'is-painted' : ''}" data-uc-uvisland="uvMaskFace" data-mu-step="3">
+            <rect x="4" y="4" width="92" height="92" rx="3" fill="${u.uvMaskFace ? 'rgba(255,148,42,0.44)' : 'transparent'}" stroke="${u.uvMaskFace ? '#FFB969' : 'rgba(115,168,255,0.45)'}" stroke-width="1.2"/>
+          </g>
+          <g class="u-uv-island ${u.uvMaskHair ? 'is-painted' : ''}" data-uc-uvisland="uvMaskHair" data-mu-step="3">
+            <rect x="104" y="4" width="92" height="92" rx="3" fill="${u.uvMaskHair ? 'rgba(255,148,42,0.44)' : 'transparent'}" stroke="${u.uvMaskHair ? '#FFB969' : 'rgba(115,168,255,0.45)'}" stroke-width="1.2"/>
+          </g>
+          <g class="u-uv-island ${u.uvMaskTorso ? 'is-painted' : ''}" data-uc-uvisland="uvMaskTorso" data-mu-step="3">
+            <rect x="4" y="104" width="92" height="92" rx="3" fill="${u.uvMaskTorso ? 'rgba(255,148,42,0.44)' : 'transparent'}" stroke="${u.uvMaskTorso ? '#FFB969' : 'rgba(115,168,255,0.45)'}" stroke-width="1.2"/>
+          </g>
+          <g class="u-uv-island ${u.uvMaskSkirt ? 'is-painted' : ''}" data-uc-uvisland="uvMaskSkirt" data-mu-step="3">
+            <rect x="104" y="104" width="92" height="92" rx="3" fill="${u.uvMaskSkirt ? 'rgba(255,148,42,0.44)' : 'transparent'}" stroke="${u.uvMaskSkirt ? '#FFB969' : 'rgba(115,168,255,0.45)'}" stroke-width="1.2"/>
+          </g>
+        </svg>
+      </div>`;
+  }
+
+  function buildMiniUnityMenuRows(tool, step, ptr) {
+    const selFirst = isSelectFirstTool(tool.id);
+    const menuStep = selFirst ? 1 : 0;
+    const nextStep = selFirst ? 2 : 1;
+    return UNITY_MACARON_MENU.map((item) => {
+      if (item.sep) return '<div class="mu-dd-sep"></div>';
+      const isCur = item.toolId === tool.id && (
+        !item.sub ||
+        (tool.id === 'lilmcr-core' && item.label === 'lilMCR') ||
+        (tool.id === 'pcss' && item.label === 'lilMCR PCSS') ||
+        (tool.id === 'param-compressor' && item.label.startsWith('Param Compressor'))
+      );
+      const disabledCur = isCur && selFirst && step === 0;
+      const subHtml = item.children ? `
+        <div class="mu-subdd">
+          ${item.children.map((c, ci) => {
+            const isLeafTarget = isCur && ci === 0;
+            const batchAttr = c.openBatch ? ` data-mu-openbatch="${c.openBatch}"` : '';
+            return `<button type="button" class="mu-dd-row ${isLeafTarget ? 'is-target' : ''}" ${isLeafTarget ? `data-mu-step="${nextStep}"` : `data-mu-jump="${c.toolId}"`}${batchAttr}>
+              <span>${c.label}</span>${isLeafTarget && step === menuStep ? ptr : ''}
+            </button>`;
+          }).join('')}
+        </div>` : '';
+
+      return `
+        <div class="mu-dd-wrap ${isCur && item.children && step === menuStep ? 'sub-open' : ''}">
+          <button type="button" class="mu-dd-row ${isCur ? 'is-target' : ''} ${disabledCur ? 'u-dis' : ''}" ${disabledCur ? 'disabled' : (isCur ? `data-mu-step="${nextStep}"` : `data-mu-jump="${item.toolId}"`)}>
+            <span>${item.label}</span>
+            <span style="display:inline-flex;align-items:center;gap:4px">${isCur && !item.children && step === menuStep ? ptr : ''}${item.sub ? '<span>▸</span>' : ''}</span>
+          </button>
+          ${subHtml}
+        </div>`;
+    }).join('');
+  }
+
+  function buildMiniUnityHier(tool, step, ptr) {
+    const selFirst = isSelectFirstTool(tool.id);
+    const dragHint = (name) => {
+      if (selFirst) return (step === 0 && name === 'UnityChan') ? ptr : '';
+      if (step !== 1) return '';
+      const bodyTools = ['eye-ao-guard', 'edge-fade', 'mask-generator', 'sheer-hair'];
+      const outfitTools = ['mesh-editor'];
+      if (bodyTools.includes(tool.id) && name === 'Body') return ptr;
+      if (outfitTools.includes(tool.id) && name === 'Outfit_Dress') return ptr;
+      if (!bodyTools.includes(tool.id) && !outfitTools.includes(tool.id) && tool.id !== 'photo-craft' && name === 'UnityChan') return ptr;
+      return '';
+    };
+    const hierDim = selFirst ? (step === 1) : (step === 0);
+    const unityChanSel = selFirst ? (step === 1) : (step >= 1);
+    return `
+      <div class="mu-pane ${hierDim ? 'is-soft' : ''}">
+        <div class="u-tabbar"><span class="u-tab-active"><span>≡</span>Hierarchy</span><span class="u-tab-kebab">⋮</span></div>
+        <div class="u-hier-toolbar"><span>＋ ▾</span><span class="u-hier-search">🔍</span></div>
+        <div class="u-hier-scene">▾ SampleScene*</div>
+        <div class="u-hier-list">
+          <button type="button" class="u-hrow ${unityChanSel ? 'u-sel' : ''}" draggable="true" data-mu-drag="UnityChan" ${selFirst && step === 0 ? 'data-mu-step="1"' : ''}>
+            <span class="u-tri">▾</span><span class="u-cube prefab"></span><span class="u-prefab-name">UnityChan</span>${dragHint('UnityChan')}
+          </button>
+          <button type="button" class="u-hrow u-sub" draggable="true" data-mu-drag="Armature"><span class="u-tri">▸</span><span class="u-cube"></span><span>Armature</span></button>
+          <button type="button" class="u-hrow u-sub" draggable="true" data-mu-drag="Body"><span class="u-tri"></span><span class="u-cube"></span><span>Body</span>${dragHint('Body')}</button>
+          <button type="button" class="u-hrow u-sub" draggable="true" data-mu-drag="Hair_Front"><span class="u-tri"></span><span class="u-cube"></span><span>Hair_Front</span></button>
+          <button type="button" class="u-hrow u-sub" draggable="true" data-mu-drag="Outfit_Dress"><span class="u-tri"></span><span class="u-cube"></span><span>Outfit_Dress</span>${dragHint('Outfit_Dress')}</button>
+        </div>
+      </div>`;
+  }
+
+  function buildMiniUnitySteps(step, doneAll) {
+    return `
+      ${[0, 1, 2, 3].map(i => `<button type="button" class="mu-sdot ${doneAll || i < step ? 'done' : (i === step ? 'active' : '')}" data-mu-jumpstep="${i}">${doneAll && i === 3 ? '✓' : i + 1}</button>`).join('')}
+      <button type="button" class="mu-sdot" data-mu-replay="1" title="Reset">↺</button>`;
+  }
+
+  function buildFloatingBatchWindow(doneAll, ptr) {
+    if (!state.batchPopup) return '';
+    const u = state.uc;
+    const m = tMU();
+    if (state.batchPopup === 'core') {
+      return `
+        <div class="mu-float-win" role="dialog" aria-label="lilMCR Batch Settings">
+          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.batchCoreTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1">✕</button></div>
+          <div class="u-body">
+            <div class="mcr-banner"><div class="mcr-banner-title">${m.batchCoreTab}</div><div class="mcr-banner-sub">${m.batchCoreSub}</div></div>
+            <div class="u-srow"><span class="u-flabel">${m.contactShadow}</span><input type="range" min="0" max="100" value="${u.contactShadow || 65}" data-uc-range="contactShadow" data-unit="%" /><span class="u-numbox">${u.contactShadow || 65}%</span></div>
+            <div class="u-srow"><span class="u-flabel">${m.depthRim}</span><input type="range" min="0" max="100" value="${u.rimLight || 40}" data-uc-range="rimLight" data-unit="%" /><span class="u-numbox">${u.rimLight || 40}%</span></div>
+            <div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.btnBatchApplied : m.btnBatchDone} ${!doneAll ? ptr : ''}</button></div>
+          </div>
+        </div>`;
+    }
+    if (state.batchPopup === 'pcss') {
+      return `
+        <div class="mu-float-win" role="dialog" aria-label="lilMCR PCSS Batch">
+          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.batchPcssTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1">✕</button></div>
+          <div class="u-body">
+            <div class="mcr-banner"><div class="mcr-banner-title">${m.batchPcssTab}</div><div class="mcr-banner-sub">${m.batchPcssSub}</div></div>
+            <div class="u-srow"><span class="u-flabel">${m.pcssSoft}</span><input type="range" min="10" max="100" value="${u.shadowBlur || 58}" data-uc-range="shadowBlur" data-unit="%" /><span class="u-numbox">${u.shadowBlur || 58}%</span></div>
+            <div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.btnPcssDone : m.btnConfirm} ${!doneAll ? ptr : ''}</button></div>
+          </div>
+        </div>`;
+    }
+    if (state.batchPopup === 'hair-uv') {
+      const picked = (u.uvHairEyes ? 30 : 0) + (u.uvHairBrows ? 12 : 0);
+      return `
+        <div class="mu-float-win" role="dialog" aria-label="Sheer Hair UV Picker">
+          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.hairUvTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1">✕</button></div>
+          <div class="u-body">
+            <div style="font-weight:700;font-size:10px;color:#E6E6EE;margin-bottom:4px">${m.hairUvHint}</div>
+            <div id="muHairUvCanvas">${renderUnityChanUV('hair-uv')}</div>
+            <div id="muHairUvCount" style="font-size:9.5px;color:#C8C8D4;margin:4px 0">${m.uvPicked.replace('{0}', String(picked))}</div>
+            <div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.shDone : m.btnConfirm} ${!doneAll ? ptr : ''}</button></div>
+          </div>
+        </div>`;
+    }
+    return '';
+  }
+
+  function buildLiveToolPane(toolId, step, doneAll, ptr) {
+    const m = tMU();
+    const curLang = lang();
+    const tab = (name, ico = '⊞') => `<div class="u-tabbar"><span class="u-tab-active"><span>${ico}</span>${name}</span><span class="u-tab-kebab">⋮</span></div>`;
+    const langPop = () => `
+      <div class="u-lang-row">
+        <span>${m.langLabel}</span>
+        <select class="u-lang-select" data-mu-lang="1" aria-label="Tool Language">
+          <option value="ja" ${curLang === 'ja' ? 'selected' : ''}>日本語</option>
+          <option value="zh" ${curLang === 'zh' ? 'selected' : ''}>繁體中文</option>
+          <option value="en" ${curLang === 'en' ? 'selected' : ''}>English</option>
+          <option value="ko" ${curLang === 'ko' ? 'selected' : ''}>한국어</option>
+        </select>
+      </div>`;
+    const compHead = (title) => `<div class="u-comp-head"><span class="u-comp-left"><span class="u-tri">▾</span><span class="u-cs-ico">C#</span><span>${title}</span></span><span class="u-tab-kebab">? ⋮</span></div>`;
+    const dropField = (label, assignedName, emptyLabel, isTargetStep) => `
+      <div class="u-frow">
+        <span class="u-flabel">${label}</span>
+        <div style="display:flex;align-items:center;gap:4px;min-width:0">
+          <div class="u-obj ${assignedName ? '' : 'is-empty'}" style="flex:1" data-mu-drop="1">
+            <span class="u-obj-l"><span style="color:${assignedName ? '#7CC0FF' : '#777'}">◇</span><span>${assignedName || emptyLabel}</span></span>
+            <span class="u-obj-pick">◎</span>
+          </div>
+          ${isTargetStep ? ptr : ''}
+        </div>
+      </div>`;
+
+    if (step === 0 || (isSelectFirstTool(toolId) && step === 1)) {
+      const selInfo = (isSelectFirstTool(toolId) && step === 1) ? 'UnityChan (GameObject)' : 'Inspector';
+      return `<div class="mu-pane is-soft">${tab('Inspector', 'ⓘ')}<div class="mu-idle">${selInfo}</div></div>`;
+    }
+
+    const assigned = step >= 2;
+    const u = state.uc;
+
+    switch (toolId) {
+      case 'lilmcr-core':
+        return `<div class="mu-pane">${tab(m.coreTab)}<div class="u-body">
+          <div class="mcr-banner"><div class="mcr-banner-title">lilMCR</div><div class="mcr-banner-sub">${m.coreSub}</div></div>
+          ${langPop()}
+          <div class="mcr-step-hdr"><span class="mcr-step-num">1</span><span>${m.stepAvatar}</span></div>
+          <div class="mcr-box">${dropField('Avatar', assigned ? 'UnityChan' : '', 'None (GameObject)', step === 1)}</div>
+          <div class="mcr-step-hdr ${assigned ? '' : 'u-dis'}"><span class="mcr-step-num">3</span><span>${m.stepQualConv}</span></div>
+          <div class="mcr-box ${assigned ? '' : 'u-dis'}">
+            <div class="u-btn-row"><button type="button" class="u-btn u-big ${step >= 3 ? 'u-done' : 'u-mcr'}" data-mu-step="3">${step >= 3 ? m.btnConverted : m.btnConvert} ${step === 2 ? ptr : ''}</button></div>
+          </div>
+          ${step >= 3 ? `<div class="u-helpbox ok"><span>✓</span><span>${m.coreDoneMsg}</span></div><div class="u-btn-row"><button type="button" class="u-btn u-big u-mcr" data-mu-openbatch="core">${m.btnOpenBatchCore} ${!state.batchPopup && !doneAll ? ptr : ''}</button></div>` : ''}
+        </div></div>`;
+      case 'pcss':
+        return `<div class="mu-pane">${tab(m.pcssTab)}<div class="u-body">
+          <div class="mcr-banner"><div class="mcr-banner-title">lilMCR PCSS</div><div class="mcr-banner-sub">${m.pcssSub}</div></div>
+          ${langPop()}
+          <div class="mcr-box">${dropField('Avatar', assigned ? 'UnityChan' : '', 'None (GameObject)', step === 1)}</div>
+          <div class="mcr-box ${assigned ? '' : 'u-dis'}"><div class="u-btn-row"><button type="button" class="u-btn u-big ${step >= 3 ? 'u-done' : 'u-mcr'}" data-mu-step="3">${step >= 3 ? m.btnAppliedPcss : m.btnApply} ${step === 2 ? ptr : ''}</button></div></div>
+          ${step >= 3 ? `<div class="u-helpbox ok"><span>✓</span><span>${m.pcssDoneMsg}</span></div><div class="u-btn-row"><button type="button" class="u-btn u-big u-mcr" data-mu-openbatch="pcss">${m.btnOpenBatchPcss} ${!state.batchPopup && !doneAll ? ptr : ''}</button></div>` : ''}
+        </div></div>`;
+      case 'world-shadow':
+        return `<div class="mu-pane">${tab(m.wsTab)}<div class="u-body">
+          <div class="mcr-banner"><div class="mcr-banner-title">${m.wsTab}</div><div class="mcr-banner-sub">${m.wsSub}</div></div>
+          ${langPop()}
+          <div class="mcr-box">${dropField(m.avatarLabel, assigned ? 'UnityChan' : '', 'None (GameObject)', step === 1)}</div>
+          <div class="mcr-box ${assigned ? '' : 'u-dis'}">
+            <div class="u-srow"><span class="u-flabel">${m.wsStrength}</span><input type="range" min="0" max="100" value="${u.wsStrength ?? 40}" data-uc-range="wsStrength" /><span class="u-numbox">${((u.wsStrength ?? 40) / 100).toFixed(2)}</span></div>
+            <div class="u-srow"><span class="u-flabel">${m.wsSoftness}</span><input type="range" min="0" max="60" value="${u.wsSoftness ?? 15}" data-uc-range="wsSoftness" /><span class="u-numbox">${((u.wsSoftness ?? 15) / 10).toFixed(1)}</span></div>
+            <div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.wsBtnDone : m.wsBtnCreate} ${step >= 2 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      case 'skin-press':
+        return `<div class="mu-pane">${tab(m.spTab)}<div class="u-body">
+          <div class="mcr-banner"><div class="mcr-banner-title">${m.spTab}</div><div class="mcr-banner-sub">${m.spSub}</div></div>
+          ${langPop()}
+          <div class="mcr-box">
+            ${dropField('Avatar', assigned ? 'UnityChan' : '', 'None (GameObject)', step === 1)}
+            ${assigned && step === 2 ? `<div class="u-btn-row"><button type="button" class="u-btn u-big u-mcr" data-mu-step="3">${m.spAddBtn} ${ptr}</button></div>` : ''}
+          </div>
+          <div class="mcr-box ${step >= 3 ? '' : 'u-dis'}">
+            <div class="u-srow"><span class="u-flabel">${m.spTestDepth}</span><input type="range" min="0" max="100" value="${u.skinDent || 62}" data-uc-range="skinDent" data-unit="%" /><span class="u-numbox">${u.skinDent || 62}%</span></div>
+            <div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.spHandDone : m.spMakeHand} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      case 'sheer-hair':
+        return `<div class="mu-pane">${tab('Inspector', 'ⓘ')}${compHead('Macaron Sheer Hair (Script)')}<div class="u-body">
+          ${langPop()}
+          ${dropField(m.shFaceRen, assigned ? 'Body' : '', 'None (Renderer)', step === 1)}
+          <div class="${assigned ? '' : 'u-dis'}">
+            <button type="button" class="u-check u-on" data-sim-toggle data-mu-step="3"><span class="u-check-box">✓</span>0: Hair_Main (lilMCR) ${step === 2 ? ptr : ''}</button>
+            <div class="u-srow" style="margin-top:5px"><span class="u-flabel">${m.shAlpha}</span><input type="range" min="15" max="100" value="${Math.round(u.sheerAlpha * 100)}" data-uc-range="sheerAlpha" data-unit="%" /><span class="u-numbox">${Math.round(u.sheerAlpha * 100)}%</span></div>
+            <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-openbatch="hair-uv">${doneAll ? m.shDone : m.shUvBtn} ${step >= 3 && !state.batchPopup && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      case 'photo-craft':
+        return `<div class="mu-pane pc-theme">${tab('PhotoCraft')}<div class="u-body">
+          ${langPop()}
+          ${dropField('PSD / Material', assigned ? 'Face_Base.psd' : '', 'None (PSD / Texture)', step === 1)}
+          <div class="pc-layout ${assigned ? '' : 'u-dis'}" style="margin-top:5px">
+            <div class="pc-rail"><button type="button" class="pc-tool u-on">V</button><button type="button" class="pc-tool">B</button><button type="button" class="pc-tool">U</button></div>
+            <div class="pc-canvas">${renderUnityChanUV('face-psd')}</div>
+            <div class="pc-layers"><div class="pc-lrow u-marked"><span>Eye_Blush</span><button type="button" class="u-eye-btn ${u.blush ? '' : 'u-off'}" data-uc-blush="1">👁 ${step === 2 ? ptr : ''}</button></div></div>
+          </div>
+          <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.pcBakeDone : m.pcBake} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+        </div></div>`;
+      case 'color-changer':
+        return `<div class="mu-pane">${tab('lilMCR · Color Changer')}<div class="u-body">
+          ${langPop()}
+          ${dropField('Target', assigned ? 'UnityChan' : '', 'None (GameObject)', step === 1)}
+          <div class="${assigned ? '' : 'u-dis'}">
+            <div class="cc-swatches">
+              <button type="button" class="cc-sw ${u.outfitColor === '#8B7CF6' ? 'u-on' : ''}" style="background:#8B7CF6" data-uc-color="#8B7CF6"></button>
+              <button type="button" class="cc-sw ${u.outfitColor === '#73A8FF' ? 'u-on' : ''}" style="background:#73A8FF" data-uc-color="#73A8FF"></button>
+              <button type="button" class="cc-sw ${u.outfitColor === '#E891CF' ? 'u-on' : ''}" style="background:#E891CF" data-uc-color="#E891CF"></button>
+              <button type="button" class="cc-sw ${u.outfitColor === '#45C4B8' ? 'u-on' : ''}" style="background:#45C4B8" data-uc-color="#45C4B8"></button>
+            </div>
+            <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.ccDone : m.ccApply} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      case 'menu-studio':
+        return `<div class="mu-pane">${tab('Menu Studio')}<div class="u-body">
+          <div class="mcr-banner"><div class="mcr-banner-title">lilMCR Menu Studio</div><div class="mcr-banner-sub">${m.msSub}</div></div>
+          ${langPop()}
+          ${dropField('Avatar', assigned ? 'UnityChan' : '', 'None (VRCAvatarDescriptor)', step === 1)}
+          ${assigned && step === 2 ? `<div class="mcr-box"><button type="button" class="u-btn u-big u-mcr" style="width:100%" data-mu-step="3">${m.msStartEdit} ${ptr}</button></div>` : ''}
+          ${step >= 3 ? `<div class="u-btn-row"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.msDocDone : m.msDocBtn} ${!doneAll ? ptr : ''}</button></div>` : ''}
+        </div></div>`;
+      case 'mesh-editor':
+        return `<div class="mu-pane">${tab(m.meTab)}<div class="u-body">
+          ${langPop()}
+          ${dropField(m.meRen, assigned ? 'Outfit_Dress' : '', 'None (Renderer)', step === 1)}
+          <div class="${assigned ? '' : 'u-dis'}">
+            <div style="margin-top:4px">${renderUnityChanUV('outfit')}</div>
+            <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.meDone : m.meDelete} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      case 'mask-generator':
+        return `<div class="mu-pane">${tab('Mask Generator')}<div class="u-body">
+          ${langPop()}
+          ${dropField(m.meRen, assigned ? 'Body' : '', 'None (Renderer)', step === 1)}
+          <div class="${assigned ? '' : 'u-dis'}">
+            <div style="margin-top:4px">${renderUnityChanUV('body')}</div>
+            <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.mgDone : m.mgExport} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      case 'edge-fade':
+        return `<div class="mu-pane">${tab(m.efTab)}<div class="u-body">
+          ${langPop()}
+          ${dropField(m.efMesh, assigned ? 'Body' : '', 'None (Renderer)', step === 1)}
+          <div class="${assigned ? '' : 'u-dis'}">
+            <div style="margin-top:4px">${renderUnityChanUV('brow')}</div>
+            <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? m.efDone : m.btnApply} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+      default:
+        return `<div class="mu-pane">${tab('Inspector', 'ⓘ')}<div class="u-body">
+          ${langPop()}
+          ${dropField('Avatar / Mesh', assigned ? 'UnityChan' : '', 'None (Object)', step === 1)}
+          <div class="${assigned ? '' : 'u-dis'}">
+            ${step === 2 ? `<div class="u-btn-row"><button type="button" class="u-btn u-big u-mcr" data-mu-step="3">${m.btnApply} ${ptr}</button></div>` : ''}
+            <div class="u-btn-row ${step >= 3 ? '' : 'u-dis'}"><button type="button" class="u-btn u-big ${doneAll ? 'u-done' : 'u-mcr'}" data-mu-finish="1">${doneAll ? '✓ OK' : m.btnConfirm} ${step >= 3 && !doneAll ? ptr : ''}</button></div>
+          </div>
+        </div></div>`;
+    }
+  }
+
+  function renderMiniUnity(tool) {
+    const step = Math.max(0, Math.min(3, state.activeStep || 0));
+    const doneAll = Boolean(state.simDone);
+    const ptr = '<span class="u-ptr" aria-hidden="true">◀</span>';
+    const menuOpen = isSelectFirstTool(tool.id) ? (step === 1) : (step === 0);
+
+    return `
+      <div class="mini-unity" id="miniUnity" data-tool="${tool.id}">
+        <div class="mu-topbar">
+          <div class="mu-menus">
+            <span class="mu-mitem">File</span><span class="mu-mitem">Edit</span><span class="mu-mitem">Assets</span><span class="mu-mitem">GameObject</span>
+            <div class="mu-macaron-anchor">
+              <button type="button" class="mu-macaron-btn ${menuOpen ? 'open' : ''}" id="muMacaronToggle"><span>Macaron</span></button>
+              <div class="mu-dd ${menuOpen ? 'open' : ''}" id="muMacaronDd">${buildMiniUnityMenuRows(tool, step, ptr)}</div>
+            </div>
+            <span class="mu-mitem">Window</span>
+          </div>
+          <div class="mu-steps" id="muStepsSlot">${buildMiniUnitySteps(step, doneAll)}</div>
+        </div>
+        <div class="mu-playbar" aria-hidden="true">
+          <div class="mu-play-group"><span class="mu-pbtn active">✥</span><span class="mu-pbtn">↻</span><span class="mu-pbtn">⤢</span></div>
+          <div class="mu-play-group"><span class="mu-pbtn">▶</span><span class="mu-pbtn">⏸</span></div>
+          <div class="mu-play-group"><span class="mu-pbtn">Default ▾</span></div>
+        </div>
+        <div class="mu-workspace">
+          <div id="muHierSlot" style="display:contents">${buildMiniUnityHier(tool, step, ptr)}</div>
+          ${renderUnityScene()}
+          <div id="muRightSlot" style="display:contents">${buildLiveToolPane(tool.id, step, doneAll, ptr)}</div>
+          <div id="muFloatSlot" style="display:contents">${buildFloatingBatchWindow(doneAll, ptr)}</div>
+        </div>
+      </div>`;
+  }
+
+  function renderTabBody(tool) {
+    const ui = tUI();
+    const loc = tTool(tool);
+
+    if (state.tab === 'features') {
+      const extra = tool.id === 'lilmcr-core' ? `
+        <div class="mini-compare">
+          <div>
+            <strong style="display:block;font-size:0.94rem;">${esc(ui.modeTitle)}</strong>
+            <span style="font-size:0.86rem;color:var(--ink-soft);">
+              ${esc(state.shaderMode === 'full' ? ui.modeFullDesc : ui.modePcssDesc)}
+            </span>
+          </div>
+          <div class="mini-switch">
+            <button type="button" class="${state.shaderMode === 'full' ? 'active' : ''}" data-smode="full">${esc(ui.modeFullBtn)}</button>
+            <button type="button" class="${state.shaderMode === 'pcss' ? 'active' : ''}" data-smode="pcss">${esc(ui.modePcssBtn)}</button>
+          </div>
+        </div>` : '';
+
+      return `
+        <div class="tab-panel">
+          <div class="feat-grid">
+            ${loc.features.map(f => `<div class="feat-card"><h3>${esc(f.t)}</h3><p>${esc(f.d)}</p></div>`).join('')}
+          </div>
+          ${extra}
+        </div>`;
+    }
+
+    if (state.tab === 'usage') {
+      const mode = state.usageMode || 'sim';
+      const subTabBar = `
+        <div class="usage-mode-bar">
+          <div class="usage-subtabs" role="tablist">
+            <button type="button" role="tab" class="usage-subtab ${mode === 'sim' ? 'active' : ''}" data-usage-mode="sim" aria-selected="${mode === 'sim'}">
+              <span>${esc(ui.usageTabSim)}</span>
+            </button>
+            <button type="button" role="tab" class="usage-subtab ${mode === 'text' ? 'active' : ''}" data-usage-mode="text" aria-selected="${mode === 'text'}">
+              <span>${esc(ui.usageTabText)}</span>
+            </button>
+          </div>
+        </div>`;
+
+      if (mode === 'text') {
+        return `
+          <div class="tab-panel">
+            ${subTabBar}
+            <div class="steps-panel">
+              ${loc.steps.map((s, i) => `
+                <div class="step-row">
+                  <div class="step-badge">${i + 1}</div>
+                  <div><h3>${esc(s.t)}</h3><p>${esc(s.d)}</p></div>
+                </div>`).join('')}
+            </div>
+          </div>`;
+      }
+      return `<div class="tab-panel">${subTabBar}${renderMiniUnity(tool)}</div>`;
+    }
+
+    if (state.tab === 'notes') {
+      return `
+        <div class="tab-panel notes">
+          ${loc.notes.map(n => `
+            <div class="note-box ${n.kind === 'tip' ? 'tip' : ''}">
+              <div><strong>${esc(n.t)}</strong><p>${esc(n.d)}</p></div>
+            </div>`).join('')}
+        </div>`;
+    }
+
+    return `
+      <div class="tab-panel faqs">
+        ${loc.faqs.map((f, i) => {
+          const key = `${tool.id}-${i}`;
+          const isOpen = state.openFaq[key] !== undefined ? state.openFaq[key] : i === 0;
+          return `
+            <div class="faq-card ${isOpen ? 'open' : ''}" data-fq="${key}">
+              <button type="button" class="faq-btn" aria-expanded="${isOpen}">
+                <span class="faq-q-badge">Q</span>
+                <span>${esc(f.q)}</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="faq-body"><div class="faq-body-inner"><div class="faq-ans">${f.a}</div></div></div>
+            </div>`;
+        }).join('')}
+      </div>`;
+  }
+
+  function bindTabInnerEvents(tool) {
+    if (!subpageRoot) return;
+    subpageRoot.querySelectorAll('[data-smode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.shaderMode = btn.getAttribute('data-smode');
+        const bodyEl = document.getElementById('tabBody');
+        if (bodyEl) { bodyEl.innerHTML = renderTabBody(tool); bindTabInnerEvents(tool); }
+      });
+    });
+
+    if (state.tab === 'usage') {
+      const rerenderUsage = () => {
+        const bodyEl = document.getElementById('tabBody');
+        if (bodyEl) { bodyEl.innerHTML = renderTabBody(tool); bindTabInnerEvents(tool); }
+      };
+
+      const syncMiniUnity = () => rerenderUsage();
+
+      subpageRoot.querySelectorAll('[data-usage-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.usageMode = btn.getAttribute('data-usage-mode');
+          rerenderUsage();
+        });
+      });
+
+      const muRoot = document.getElementById('miniUnity');
+      if (muRoot) {
+        const macBtn = document.getElementById('muMacaronToggle');
+        const macDd = document.getElementById('muMacaronDd');
+        if (macBtn && macDd) {
+          macBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            macBtn.classList.toggle('open', macDd.classList.toggle('open'));
+          });
+        }
+        muRoot.querySelectorAll('[data-mu-jumpstep]').forEach(b => b.addEventListener('click', () => {
+          state.activeStep = Number(b.getAttribute('data-mu-jumpstep'));
+          state.simDone = false;
+          if (state.activeStep < 3) state.batchPopup = null;
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-mu-replay]').forEach(b => b.addEventListener('click', () => {
+          state.activeStep = 0; state.simDone = false; state.batchPopup = null; syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-mu-jump]').forEach(b => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const dest = b.getAttribute('data-mu-jump');
+          if (dest) navigate(dest);
+        }));
+        muRoot.querySelectorAll('[data-mu-step]').forEach(b => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = Number(b.getAttribute('data-mu-step'));
+          if (next > state.activeStep) { state.activeStep = next; state.simDone = false; syncMiniUnity(); }
+        }));
+        muRoot.querySelectorAll('[data-mu-openbatch]').forEach(b => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.batchPopup = b.getAttribute('data-mu-openbatch');
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-mu-closebatch]').forEach(b => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.batchPopup = null;
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-mu-finish]').forEach(b => b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.simDone = true;
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-mu-drop], [data-mu-drag]').forEach(el => el.addEventListener('click', () => {
+          if (state.activeStep === 1) { state.activeStep = 2; syncMiniUnity(); }
+        }));
+        muRoot.querySelectorAll('[data-uc-color]').forEach(sw => sw.addEventListener('click', () => {
+          state.uc.outfitColor = sw.getAttribute('data-uc-color');
+          state.activeStep = 3;
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-uc-blush]').forEach(b => b.addEventListener('click', () => {
+          state.uc.blush = !state.uc.blush;
+          state.activeStep = 3;
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-uc-uvisland], [data-uc-uvsleeve], [data-uc-uvbrow], [data-uc-hairuv]').forEach(el => el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const k = el.getAttribute('data-uc-uvisland') || el.getAttribute('data-uc-hairuv');
+          if (k) state.uc[k] = !state.uc[k];
+          if (el.hasAttribute('data-uc-uvsleeve')) state.uc.uvMeshSleeve = !state.uc.uvMeshSleeve;
+          if (el.hasAttribute('data-uc-uvbrow')) state.uc.uvBrowPainted = !state.uc.uvBrowPainted;
+          if (state.activeStep < 3) state.activeStep = 3;
+          syncMiniUnity();
+        }));
+        muRoot.querySelectorAll('[data-uc-range]').forEach(inp => inp.addEventListener('input', () => {
+          const k = inp.getAttribute('data-uc-range');
+          const v = Number(inp.value);
+          state.uc[k] = k === 'sheerAlpha' ? v / 100 : v;
+          const nb = inp.parentElement && inp.parentElement.querySelector('.u-numbox');
+          if (nb) {
+            if (k === 'wsStrength') nb.textContent = (v / 100).toFixed(2);
+            else if (k === 'wsSoftness') nb.textContent = (v / 10).toFixed(1);
+            else nb.textContent = v + (inp.getAttribute('data-unit') || '');
+          }
+        }));
+        muRoot.querySelectorAll('[data-mu-lang]').forEach(sel => sel.addEventListener('change', () => {
+          setLang(sel.value);
+        }));
+      }
+    }
+
+    subpageRoot.querySelectorAll('.faq-card').forEach(card => {
+      const key = card.getAttribute('data-fq');
+      const btn = card.querySelector('.faq-btn');
+      btn.addEventListener('click', () => {
+        const open = !card.classList.contains('open');
+        state.openFaq[key] = open;
+        card.classList.toggle('open', open);
+        btn.setAttribute('aria-expanded', String(open));
+      });
+    });
+  }
+
+  function renderDetailMainOnly(toolId, animate = true) {
+    const mainEl = document.getElementById('detailMain');
+    if (!mainEl) return;
+    const idx = TOOLS.findIndex(t => t.id === toolId);
+    const tool = TOOLS[idx];
+    if (!tool) return;
+
+    const ui = tUI();
+    const lab = tLab();
+    const loc = tTool(tool);
+    const prev = idx > 0 ? TOOLS[idx - 1] : null;
+    const next = idx < TOOLS.length - 1 ? TOOLS[idx + 1] : null;
+    const labChapter = LAB_LINKED_TOOLS[tool.id];
+
+    const tabDefs = [
+      { k: 'features', label: ui.tabs.features, count: loc.features.length },
+      { k: 'usage', label: ui.tabs.usage, count: loc.steps.length },
+      { k: 'notes', label: ui.tabs.notes, count: loc.notes.length },
+      { k: 'faq', label: ui.tabs.faq, count: loc.faqs.length }
+    ];
+
+    mainEl.innerHTML = `
+      <div class="${animate ? 'detail-pane-enter' : ''}">
+        <div class="detail-header">
+          <div class="detail-title-row">
+            <div class="detail-ico">${ICONS[tool.icon] || ICONS.spark}</div>
+            <div style="flex:1;min-width:0">
+              <h1>${esc(loc.name)}</h1>
+            </div>
+            ${labChapter ? `<button type="button" class="btn-primary" data-jump-lab="${labChapter}">${esc(lab.tryInLab)}</button>` : ''}
+          </div>
+          <p class="detail-one-liner">${esc(loc.hook)}</p>
+          <div class="detail-meta-row">
+            <span class="menu-path-pill">${esc(tool.menu)}</span>
+          </div>
+        </div>
+
+        <div class="section-tabs" id="detailSecTabs" role="tablist">
+          <div class="sec-glider" id="detailSecGlider" aria-hidden="true"></div>
+          ${tabDefs.map(td => `
+            <button type="button" class="sec-tab ${state.tab === td.k ? 'active' : ''}" data-tab="${td.k}" role="tab" aria-selected="${state.tab === td.k}">
+              ${TAB_ICONS[td.k]}
+              <span>${esc(td.label)}</span>
+              <span class="tab-count">${td.count}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        <div id="tabBody" role="tabpanel">${renderTabBody(tool)}</div>
+
+        <nav class="pager">
+          ${prev
+            ? `<button type="button" class="pager-card" data-doc-nav="${prev.id}"><small>${esc(ui.prevLabel)}</small><span>${esc(tTool(prev).name)}</span></button>`
+            : `<button type="button" class="pager-card" data-doc-nav="home"><small>${esc(ui.backLabel)}</small><span>${esc(ui.homeName)}</span></button>`}
+          ${next
+            ? `<button type="button" class="pager-card right" data-doc-nav="${next.id}"><small>${esc(ui.nextLabel)}</small><span>${esc(tTool(next).name)}</span></button>`
+            : `<button type="button" class="pager-card right" data-doc-nav="home"><small>${esc(ui.topLabel)}</small><span>${esc(ui.homeName)}</span></button>`}
+        </nav>
+      </div>`;
+
+    function syncSecGlider(instant) {
+      const wrap = document.getElementById('detailSecTabs');
+      const glider = document.getElementById('detailSecGlider');
+      if (!wrap || !glider) return;
+      const active = wrap.querySelector('.sec-tab.active');
+      if (!active || window.innerWidth <= 640) { glider.style.opacity = '0'; return; }
+      if (instant) glider.style.transition = 'none';
+      glider.style.opacity = '1';
+      glider.style.width = active.offsetWidth + 'px';
+      glider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+      if (instant) { void glider.offsetWidth; glider.style.transition = ''; }
+    }
+    requestAnimationFrame(() => syncSecGlider(true));
+    bindTablistKeyboard(document.getElementById('detailSecTabs'));
+
+    mainEl.querySelectorAll('.sec-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-tab');
+        if (nextTab === state.tab) return;
+        state.tab = nextTab;
+        mainEl.querySelectorAll('.sec-tab').forEach(b => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        syncSecGlider(false);
+        document.getElementById('tabBody').innerHTML = renderTabBody(tool);
+        bindTabInnerEvents(tool);
+      });
+    });
+
+    mainEl.querySelectorAll('[data-jump-lab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const ch = btn.getAttribute('data-jump-lab');
+        navigate('home');
+        if (onJumpToLabChapter) onJumpToLabChapter(ch);
+      });
+    });
+
+    bindTabInnerEvents(tool);
+  }
+
+  function mountDetailShell(toolId) {
+    if (!subpageRoot) return;
+    const ui = tUI();
+    const groupKeys = ['shader', 'tool'];
+
+    subpageRoot.innerHTML = `
+      <div class="detail-shell">
+        <aside class="sidebar" id="detailSidebar" aria-label="Tool Navigation">
+          <button type="button" class="back-home-btn" data-doc-nav="home">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            <span id="backHomeLabel">${esc(ui.backHome)}</span>
+          </button>
+          <div class="sidebar-nav-wrap" id="sidebarNavWrap">
+            <div class="side-active-rail" id="sideActiveRail" aria-hidden="true"></div>
+            ${groupKeys.map(gk => {
+              const items = TOOLS.filter(t => t.cat === gk);
+              return `
+                <div class="side-group-title" data-sg="${gk}">${esc(ui.cats[gk])}</div>
+                ${items.map(item => `
+                  <button type="button" class="side-link ${item.id === toolId ? 'active' : ''}" data-doc-nav="${item.id}" data-side-id="${item.id}">
+                    <img class="side-ico" src="${((ICONS[item.icon] || ICONS.spark).match(/src="([^"]+)"/) || [, ''])[1]}" alt="" />
+                    <span class="side-name">${esc(tTool(item).name)}</span>
+                  </button>
+                `).join('')}
+              `;
+            }).join('')}
+          </div>
+        </aside>
+        <main class="detail-main" id="detailMain"></main>
+      </div>`;
+
+    state.detailShellMounted = true;
+    renderDetailMainOnly(toolId, true);
+  }
+
+  function renderChangelog() {
+    if (!subpageRoot) return;
+    const ui = tUI();
+    const q = (state.clQuery || '').trim().toLowerCase();
+    const tag = state.clTag || 'all';
+
+    const filtered = [];
+    for (const entry of CHANGELOG) {
+      const rawItems = (lang() === 'zh' && entry.zh) ? entry.zh : entry.ja;
+      let items = tag === 'all' ? rawItems : rawItems.filter(it => it.k === tag);
+      if (q) {
+        const verMatch = (entry.ver + ' ' + entry.date).toLowerCase().includes(q);
+        if (!verMatch) {
+          items = items.filter(it => it.t.toLowerCase().includes(q));
+          if (!items.length) continue;
+        }
+      }
+      filtered.push({ entry, items });
+    }
+
+    const cards = filtered.map(({ entry, items }) => {
+      const note = (lang() === 'zh' && entry.note_zh) ? entry.note_zh : (entry.note_ja || '');
+      const isEmpty = items.length === 0;
+      return `
+        <article class="cl-card ${entry.major && !isEmpty ? 'is-major' : ''} ${isEmpty ? 'is-empty' : ''}">
+          <div class="cl-card-head">
+            <span class="cl-ver">${esc(entry.ver)}</span>
+            <span class="cl-date">${esc(entry.date)}</span>
+          </div>
+          ${isEmpty ? `<p class="cl-none">${esc(ui.clNone || '')}</p>` : `<ul class="cl-list">${items.map(it => `<li>${esc(it.t)}</li>`).join('')}</ul>`}
+          ${note && tag === 'all' ? `<div class="cl-note">${esc(note)}</div>` : ''}
+        </article>`;
+    }).join('') || `<div class="empty-msg">${esc(ui.empty)}</div>`;
+
+    subpageRoot.innerHTML = `
+      <main class="cl-page">
+        <div class="cl-head">
+          <div>
+            <h1>${esc(ui.clTitle)}</h1>
+            <p>${esc(ui.clSub)}</p>
+          </div>
+          <button type="button" class="top-link" data-doc-nav="home">${esc(ui.clBack)}</button>
+        </div>
+        <div class="cl-controls">
+          <input type="search" class="cl-search" id="clSearchInput" value="${esc(state.clQuery || '')}" placeholder="${esc(ui.clSearch)}" />
+          <div class="cl-pills">
+            ${['all', 'new', 'perf', 'fix'].map(k => {
+              const lbl = k === 'all' ? ui.clAll : (k === 'new' ? ui.clNew : (k === 'perf' ? ui.clPerf : ui.clFix));
+              return `<button type="button" class="cl-pill ${tag === k ? 'active' : ''}" data-cl-tag="${k}">${esc(lbl)}</button>`;
+            }).join('')}
+          </div>
+        </div>
+        <div class="cl-timeline">${cards}</div>
+      </main>`;
+
+    const inp = document.getElementById('clSearchInput');
+    if (inp) {
+      inp.addEventListener('input', () => {
+        state.clQuery = inp.value;
+        const pos = inp.selectionStart;
+        renderChangelog();
+        const nextInp = document.getElementById('clSearchInput');
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch (e) {} }
+      });
+    }
+    subpageRoot.querySelectorAll('[data-cl-tag]').forEach(btn => {
+      btn.addEventListener('click', () => { state.clTag = btn.getAttribute('data-cl-tag'); renderChangelog(); });
+    });
+  }
+
+  function renderLicenses() {
+    if (!subpageRoot) return;
+    const ui = tUI();
+    const q = (state.licQuery || '').trim().toLowerCase();
+    const mod = state.licMod || 'all';
+    const expandAll = !!state.licExpandAll;
+    const modKeys = ['all', 'WebGL2 Lab', 'lilMCR', 'lilMCR_PCSS', 'lilMCR_ParamCompressor', 'lilMCR_ColorChanger', 'lilMCR_PhotoCraft', 'lilMCR_Indent'];
+    const modLabel = (k) => k === 'all' ? ui.licAll : (k === 'lilMCR' || k === 'WebGL2 Lab' ? k : k.replace(/^lilMCR_/, ''));
+
+    const filtered = LICENSES.filter(entry => {
+      if (mod !== 'all' && !entry.modules.includes(mod)) return false;
+      if (!q) return true;
+      const descText = entry.desc[lang()] || entry.desc.ja;
+      const hay = [entry.name, entry.license, entry.copyright, entry.modules.join(' '), descText, entry.fullText].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    const cards = filtered.map(entry => {
+      const desc = entry.desc[lang()] || entry.desc.ja;
+      const badgeCls = entry.badgeType === 'cc0' ? 'is-cc0' : (entry.badgeType === 'isc' ? 'is-isc' : (entry.badgeType === 'ref' ? 'is-ref' : ''));
+      const uclLogo = entry.id === 'unity-chan-ucl'
+        ? `<img src="assets/unitychan/ucl_logo_light.svg" alt="Unity-Chan License" style="height:44px;width:auto;margin-bottom:10px;display:block" />`
+        : '';
+      return `
+        <article class="lic-card">
+          ${uclLogo}
+          <div class="lic-card-head">
+            <div class="lic-title-wrap">
+              <h2 class="lic-title">${esc(entry.name)}</h2>
+              <span class="lic-badge ${badgeCls}">${esc(entry.license)}</span>
+            </div>
+            <div class="lic-title-wrap">
+              ${entry.modules.map(m => `<span class="lic-mod-tag">${esc(m)}</span>`).join('')}
+            </div>
+          </div>
+          <div class="lic-meta">
+            <span>${esc(entry.copyright)}</span>
+            ${entry.url ? `<a class="lic-link" href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">${esc(entry.url)}</a>` : ''}
+          </div>
+          <p class="lic-desc">${esc(desc)}</p>
+          <div class="lic-source-path">${esc(ui.licSourceLabel)}${entry.sourceFiles.map(f => esc(f)).join(' / ')}</div>
+          <details class="lic-details"${expandAll ? ' open' : ''}>
+            <summary>${esc(ui.licShowText)}</summary>
+            <pre class="lic-pre">${esc(entry.fullText)}</pre>
+          </details>
+        </article>`;
+    }).join('') || `<div class="empty-msg">${esc(ui.licEmpty)}</div>`;
+
+    subpageRoot.innerHTML = `
+      <main class="cl-page">
+        <div class="cl-head">
+          <div>
+            <h1>${esc(ui.licTitle.replace(/^■\s*/, ''))}</h1>
+            <p>${esc(ui.licSub)}</p>
+          </div>
+          <button type="button" class="top-link" data-doc-nav="home">${esc(ui.clBack)}</button>
+        </div>
+        <div class="cl-controls">
+          <input type="search" class="cl-search" id="licSearchInput" value="${esc(state.licQuery || '')}" placeholder="${esc(ui.licSearch)}" />
+          <button type="button" class="lic-expand-btn" id="licExpandAllBtn">${esc(expandAll ? ui.licCollapseAll : ui.licExpandAll)}</button>
+        </div>
+        <div class="lic-toolbar">
+          <div class="cl-pills">
+            ${modKeys.map(k => `<button type="button" class="cl-pill ${mod === k ? 'active' : ''}" data-lic-mod="${k}">${esc(modLabel(k))}</button>`).join('')}
+          </div>
+        </div>
+        <div class="lic-list">${cards}</div>
+      </main>`;
+
+    const inp = document.getElementById('licSearchInput');
+    if (inp) {
+      inp.addEventListener('input', () => {
+        state.licQuery = inp.value;
+        const pos = inp.selectionStart;
+        renderLicenses();
+        const nextInp = document.getElementById('licSearchInput');
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch (e) {} }
+      });
+    }
+    subpageRoot.querySelectorAll('[data-lic-mod]').forEach(btn => {
+      btn.addEventListener('click', () => { state.licMod = btn.getAttribute('data-lic-mod'); renderLicenses(); });
+    });
+    const expBtn = document.getElementById('licExpandAllBtn');
+    if (expBtn) expBtn.addEventListener('click', () => { state.licExpandAll = !state.licExpandAll; renderLicenses(); });
+  }
+
+  function navigate(route, pushHash = true) {
+    const valid = route === 'home' || route === 'changelog' || route === 'licenses' || TOOLS.some(t => t.id === route);
+    const nextRoute = valid ? route : 'home';
+    state.route = nextRoute;
+    state.tab = 'features';
+    state.activeStep = 0;
+    state.batchPopup = null;
+
+    if (pushHash) {
+      const h = nextRoute === 'home' ? '' : (nextRoute === 'changelog' ? '#changelog' : (nextRoute === 'licenses' ? '#licenses' : '#tool/' + nextRoute));
+      if (h) window.location.hash = h;
+      else if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+
+    if (backdrop) backdrop.classList.remove('open');
+    const isSubpage = nextRoute !== 'home';
+    document.body.classList.toggle('is-subpage-view', isSubpage);
+    if (onRouteChange) onRouteChange(nextRoute);
+
+    if (nextRoute === 'home') {
+      state.detailShellMounted = false;
+      if (subpageRoot) subpageRoot.innerHTML = '';
+      renderHomeDirectory();
+      return;
+    }
+
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (nextRoute === 'changelog') {
+      state.detailShellMounted = false;
+      renderChangelog();
+    } else if (nextRoute === 'licenses') {
+      state.detailShellMounted = false;
+      renderLicenses();
+    } else {
+      mountDetailShell(nextRoute);
+    }
+  }
+
+  function parseHash() {
+    const h = (window.location.hash || '').replace(/^#/, '');
+    if (h === 'changelog') return 'changelog';
+    if (h === 'licenses') return 'licenses';
+    if (h.startsWith('tool/')) {
+      const id = h.slice(5);
+      if (TOOLS.some(t => t.id === id)) return id;
+    }
+    return 'home';
+  }
+
+  function refreshLanguage() {
+    renderHomeDirectory();
+    if (state.route === 'changelog') renderChangelog();
+    else if (state.route === 'licenses') renderLicenses();
+    else if (state.route !== 'home') mountDetailShell(state.route);
+  }
+
+  document.addEventListener('click', (e) => {
+    const target = e.target.closest('[data-doc-nav]');
+    if (target) navigate(target.getAttribute('data-doc-nav'));
+  });
+
+  if (backdrop) backdrop.addEventListener('click', () => toggleDrawer(false));
+  window.addEventListener('hashchange', () => {
+    const next = parseHash();
+    if (next !== state.route) navigate(next, false);
+  });
+
+  renderHomeDirectory();
+  const initRoute = parseHash();
+  if (initRoute !== 'home') navigate(initRoute, false);
+
+  return { navigate, refreshLanguage, toggleDrawer, getRoute: () => state.route, UI };
+}
