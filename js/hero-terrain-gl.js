@@ -1713,11 +1713,16 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   };
 
   const SPARK_DEFS = [
-    { id: 'lilmcr-core', label: 'lilMCR Core', x: -7.2, z: -6.4 },
-    { id: 'pcss', label: 'PCSS', x: 6.2, z: -4.6 },
-    { id: 'world-shadow', label: 'World Shadow', x: -1.2, z: -14.2 },
-    { id: 'skin-press', label: 'Skin Press', x: 2.2, z: 2.8 }
+    { id: 'lilmcr-core', label: 'lilMCR Core', x: -7.2, z: -6.4, pz: -11.2 },
+    { id: 'pcss', label: 'PCSS', x: 6.2, z: -4.6, pz: -4.6 },
+    { id: 'world-shadow', label: 'World Shadow', x: -1.2, z: -14.2, pz: -14.2 },
+    { id: 'skin-press', label: 'Skin Press', x: 2.2, z: 2.8, pz: 2.8 }
   ];
+  const getSparkXZ = (sp, aspect) => {
+    const spread = clampJS(aspect / 1.34, 0.34, 1.0);
+    const pt = clampJS((1.05 - aspect) / 0.55, 0.0, 1.0);
+    return [sp.x * spread, sp.z + (sp.pz - sp.z) * pt];
+  };
   const sparkLit = [false, false, false, false];
   const sparkFlare = [0, 0, 0, 0];
   const sparkPosFlat = new Float32Array(12);
@@ -1727,6 +1732,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   let lastVpMat = null;
   let lastInvVp = null;
   let lastElapsed = 0;
+  let lastAspect = 1.6;
 
   const resetGame = () => {
     for (let i = 0; i < 4; i++) {
@@ -1793,24 +1799,40 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     if (e.clientY < rect.top || e.clientY > rect.bottom) return;
     updatePointer(e.clientX, e.clientY);
 
-    // 1. Check click on any unlit hidden shader spark first (generous 40px radius)
+    // 1. Check tap/click on closest unlit hidden shader spark (larger radius on touch/mobile)
     if (lastVpMat) {
+      const isTouchLike = e.pointerType === 'touch' || rect.width < 760;
+      const hitRadius = isTouchLike ? 48 : 40;
+      let bestIdx = -1;
+      let bestDist = hitRadius + 0.001;
+      let bestX = 0;
+      let bestZ = 0;
       for (let i = 0; i < SPARK_DEFS.length; i++) {
         if (sparkLit[i]) continue;
         const sp = SPARK_DEFS[i];
-        const sy = valleyHeightJS(sp.x, sp.z, lastElapsed) + 0.48;
-        const sc = projectToClient(lastVpMat, sp.x, sy, sp.z);
-        if (sc && Math.hypot(e.clientX - sc[0], e.clientY - sc[1]) <= 40) {
-          sparkLit[i] = true;
-          sparkFlare[i] = 1.0;
-          spawnRipple(sp.x, sp.z, 1.35, true);
-          const litCount = countLitSparks();
-          const allDone = litCount === SPARK_DEFS.length;
-          if (onGameEvent) {
-            onGameEvent({ type: 'spark', index: i, id: sp.id, label: sp.label, count: litCount, total: SPARK_DEFS.length, allDone });
-          }
-          return;
+        const [sx, sz] = getSparkXZ(sp, lastAspect);
+        const sy = valleyHeightJS(sx, sz, lastElapsed) + 0.48;
+        const sc = projectToClient(lastVpMat, sx, sy, sz);
+        if (!sc) continue;
+        const dist = Math.hypot(e.clientX - sc[0], e.clientY - sc[1]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+          bestX = sx;
+          bestZ = sz;
         }
+      }
+      if (bestIdx >= 0) {
+        const sp = SPARK_DEFS[bestIdx];
+        sparkLit[bestIdx] = true;
+        sparkFlare[bestIdx] = 1.0;
+        spawnRipple(bestX, bestZ, 1.35, true);
+        const litCount = countLitSparks();
+        const allDone = litCount === SPARK_DEFS.length;
+        if (onGameEvent) {
+          onGameEvent({ type: 'spark', index: bestIdx, id: sp.id, label: sp.label, count: litCount, total: SPARK_DEFS.length, allDone });
+        }
+        return;
       }
     }
 
@@ -1894,18 +1916,19 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     }
     const skyP = runIntro ? smooth01(clampJS((elapsed - 1.65) / 1.60, 0.0, 1.0)) : 1.0;
 
-    // Elevated oblique overview (~22.6° pitch at rest, deepening gently on scroll)
+    // Elevated oblique overview (~22.6° pitch at rest, gentle horizontal parallax on portrait)
+    const aspect = width / Math.max(1, height);
+    const parScale = 0.28 + (0.85 - 0.28) * clampJS((aspect - 0.46) / 0.88, 0.0, 1.0);
     const camPos = [
-      camNdcX * 0.85,
+      camNdcX * parScale,
       6.95 + camNdcY * 0.24 + scrollSmooth * 1.25,
       12.2 + scrollSmooth * 1.5
     ];
     const camTarget = [
-      camNdcX * 0.46 + 0.30,
+      camNdcX * 0.46 * (parScale / 0.85) + 0.30,
       -0.55 + camNdcY * 0.16 - scrollSmooth * 1.45,
       -5.8
     ];
-    const aspect = width / Math.max(1, height);
     const vpMat = mulMat4(
       perspectiveMat4(fovRad, aspect, 0.25, 82.0),
       lookAtMat4(camPos, camTarget, [0, 1, 0])
@@ -1916,6 +1939,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     lastVpMat = vpMat;
     lastInvVp = invVp;
     lastElapsed = curElapsed;
+    lastAspect = aspect;
 
     const lightPos = invVp
       ? raycastCursorLight(invVp, orbNdcX, orbNdcY, curElapsed)
@@ -1930,7 +1954,8 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
         const front = rp.age * 2.85;
         for (let s = 0; s < SPARK_DEFS.length; s++) {
           if (sparkLit[s]) continue;
-          const d = Math.hypot(SPARK_DEFS[s].x - rp.x, SPARK_DEFS[s].z - rp.z);
+          const [sx, sz] = getSparkXZ(SPARK_DEFS[s], aspect);
+          const d = Math.hypot(sx - rp.x, sz - rp.z);
           if (Math.abs(d - front) < 1.35) {
             sparkFlare[s] = Math.max(sparkFlare[s], Math.exp(-rp.age * 0.42) * 0.92);
           }
@@ -1950,13 +1975,13 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
 
     // Update 4 spark positions & visibility
     for (let i = 0; i < SPARK_DEFS.length; i++) {
-      const sp = SPARK_DEFS[i];
-      const sy = valleyHeightJS(sp.x, sp.z, curElapsed) + 0.48;
-      sparkPosFlat[i * 3 + 0] = sp.x;
+      const [sx, sz] = getSparkXZ(SPARK_DEFS[i], aspect);
+      const sy = valleyHeightJS(sx, sz, curElapsed) + 0.48;
+      sparkPosFlat[i * 3 + 0] = sx;
       sparkPosFlat[i * 3 + 1] = sy;
-      sparkPosFlat[i * 3 + 2] = sp.z;
+      sparkPosFlat[i * 3 + 2] = sz;
       sparkFlare[i] = Math.max(0.0, sparkFlare[i] - dt * 0.72);
-      const dL = Math.hypot(lightPos[0] - sp.x, lightPos[2] - sp.z);
+      const dL = Math.hypot(lightPos[0] - sx, lightPos[2] - sz);
       const nearLight = Math.exp(-dL * dL * 0.095);
       const breath = 0.09 + 0.06 * Math.sin(curElapsed * 1.9 + i * 2.1);
       sparkVisFlat[i] = sparkLit[i] ? 0.96 : Math.min(0.95, Math.max(breath, nearLight * 0.92, sparkFlare[i]));
