@@ -177,9 +177,13 @@ namespace lilMCR.BodyStudio
             if (pendingPreviewPush)
             {
                 pendingPreviewPush = false;
+                BodyStudioPreviewState.SetInteractiveDrag(false, notify: false);
                 PushDraftToPreviewState();
             }
-            BodyStudioPreviewState.SetInteractiveDrag(false);
+            else
+            {
+                BodyStudioPreviewState.SetInteractiveDrag(false, notify: true);
+            }
             UpdateHairPreviewPause();
             SceneView.RepaintAll();
             Repaint();
@@ -606,8 +610,7 @@ namespace lilMCR.BodyStudio
             bool needHeavyRefresh = wasDirty
                 || cachedHeavyAvatarId != avatarId
                 || cachedHeavyTopoRev != curTopoRev
-                || cachedHeavyStudioId != lastStudioInstanceId
-                || cachedClothing == null;
+                || cachedHeavyStudioId != lastStudioInstanceId;
 
             cachedBoneMap = BodyStudioBoneResolver.Resolve(avatar);
             string curHash = workingDraft != null ? workingDraft.ComputePreviewHash() : "";
@@ -626,6 +629,10 @@ namespace lilMCR.BodyStudio
                 cachedHeavyAvatarId = avatarId;
                 cachedHeavyTopoRev = curTopoRev;
                 cachedHeavyStudioId = lastStudioInstanceId;
+            }
+            else if (cachedClothing == null)
+            {
+                cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
             }
             UpdatePreviewBinding();
             SyncUnsavedState();
@@ -2606,6 +2613,10 @@ namespace lilMCR.BodyStudio
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             if (workingDraft.protection == null) workingDraft.protection = BodyProtectionSettings.Default();
 
+            int prevExclCount = workingDraft.cloth?.excludedRenderers != null ? workingDraft.cloth.excludedRenderers.Count : 0;
+            int prevBodyRefCount = workingDraft.cloth?.bodyReferenceRenderers != null ? workingDraft.cloth.bodyReferenceRenderers.Count : 0;
+            bool prevClothEn = workingDraft.cloth != null && workingDraft.cloth.enabled;
+
             Undo.RecordObject(this, undoLabel);
             edit(workingDraft);
             workingDraft.Clamp();
@@ -2613,6 +2624,14 @@ namespace lilMCR.BodyStudio
             draftDirtyCacheValid = false;
             if (statusBannerType == MessageType.Info) statusBanner = null;
             InvalidatePlacementCache();
+
+            int nextExclCount = workingDraft.cloth?.excludedRenderers != null ? workingDraft.cloth.excludedRenderers.Count : 0;
+            int nextBodyRefCount = workingDraft.cloth?.bodyReferenceRenderers != null ? workingDraft.cloth.bodyReferenceRenderers.Count : 0;
+            bool nextClothEn = workingDraft.cloth != null && workingDraft.cloth.enabled;
+            if (prevExclCount != nextExclCount || prevBodyRefCount != nextBodyRefCount || prevClothEn != nextClothEn)
+            {
+                cachedClothing = null;
+            }
 
             previewView?.MarkDraftDirty();
             double now = EditorApplication.timeSinceStartup;
@@ -2639,10 +2658,9 @@ namespace lilMCR.BodyStudio
                 if (wasInteractiveDrag)
                 {
                     wasInteractiveDrag = false;
-                    BodyStudioPreviewState.SetInteractiveDrag(false);
+                    BodyStudioPreviewState.SetInteractiveDrag(false, notify: false);
                 }
                 pendingPreviewPush = false;
-                cachedClothing = null;
                 nextPreviewPushTime = now + 0.02;
                 PushDraftToPreviewState();
             }

@@ -734,12 +734,38 @@ namespace lilMCR.BodyStudio
     /// </summary>
     internal static class BodyStudioMeshEval
     {
-        public static void ReadRestMeshWithBlendShapes(
+        public static int ComputeActiveBlendShapeHash(
+            Renderer renderer,
+            Mesh mesh,
+            Renderer weightSourceRenderer = null)
+        {
+            if (mesh == null || mesh.blendShapeCount == 0) return 0;
+            SkinnedMeshRenderer weightSmr = (weightSourceRenderer ?? renderer) as SkinnedMeshRenderer;
+            if (weightSmr == null) return 0;
+            int bsCount = weightSmr.sharedMesh != null
+                ? Math.Min(mesh.blendShapeCount, weightSmr.sharedMesh.blendShapeCount)
+                : mesh.blendShapeCount;
+            unchecked
+            {
+                int hash = 17;
+                for (int s = 0; s < bsCount; s++)
+                {
+                    float w = weightSmr.GetBlendShapeWeight(s);
+                    if (Mathf.Abs(w) >= 1e-4f)
+                        hash = ((hash * 31) ^ s) * 31 ^ Mathf.RoundToInt(w * 100f);
+                }
+                return hash == 17 ? 0 : hash;
+            }
+        }
+
+        public static void ReadRestMeshWithActiveShapeDeltas(
             Renderer renderer,
             Mesh mesh,
             bool respectActiveBlendShapes,
             out Vector3[] positions,
             out Vector3[] normals,
+            out Vector3[] activeDeltaPos,
+            out Vector3[] activeDeltaNrm,
             Renderer weightSourceRenderer = null)
         {
             positions = mesh.vertices;
@@ -747,6 +773,9 @@ namespace lilMCR.BodyStudio
             normals = mesh.normals;
             if (normals == null || normals.Length != vc)
                 normals = ComputeAreaWeightedNormals(positions, mesh);
+
+            activeDeltaPos = null;
+            activeDeltaNrm = null;
 
             if (!respectActiveBlendShapes || mesh.blendShapeCount == 0)
                 return;
@@ -774,6 +803,8 @@ namespace lilMCR.BodyStudio
                     dv0 = new Vector3[vc];
                     dn0 = new Vector3[vc];
                     dt0 = new Vector3[vc];
+                    activeDeltaPos = new Vector3[vc];
+                    activeDeltaNrm = new Vector3[vc];
                 }
 
                 if (frameCount == 1)
@@ -784,13 +815,12 @@ namespace lilMCR.BodyStudio
                     mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, dt0);
                     for (int i = 0; i < vc; i++)
                     {
-                        positions[i] += dv0[i] * factor;
-                        normals[i] += dn0[i] * factor;
+                        activeDeltaPos[i] += dv0[i] * factor;
+                        activeDeltaNrm[i] += dn0[i] * factor;
                     }
                     continue;
                 }
 
-                // Multi-frame BlendShape piecewise linear interpolation.
                 int upper = 0;
                 while (upper < frameCount && mesh.GetBlendShapeFrameWeight(s, upper) < weight)
                     upper++;
@@ -803,8 +833,8 @@ namespace lilMCR.BodyStudio
                     mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, dt0);
                     for (int i = 0; i < vc; i++)
                     {
-                        positions[i] += dv0[i] * factor;
-                        normals[i] += dn0[i] * factor;
+                        activeDeltaPos[i] += dv0[i] * factor;
+                        activeDeltaNrm[i] += dn0[i] * factor;
                     }
                 }
                 else if (upper >= frameCount)
@@ -814,8 +844,8 @@ namespace lilMCR.BodyStudio
                     mesh.GetBlendShapeFrameVertices(s, frameCount - 1, dv0, dn0, dt0);
                     for (int i = 0; i < vc; i++)
                     {
-                        positions[i] += dv0[i] * factor;
-                        normals[i] += dn0[i] * factor;
+                        activeDeltaPos[i] += dv0[i] * factor;
+                        activeDeltaNrm[i] += dn0[i] * factor;
                     }
                 }
                 else
@@ -834,18 +864,41 @@ namespace lilMCR.BodyStudio
                     mesh.GetBlendShapeFrameVertices(s, upper, dv1, dn1, dt1);
                     for (int i = 0; i < vc; i++)
                     {
-                        positions[i] += Vector3.LerpUnclamped(dv0[i], dv1[i], t);
-                        normals[i] += Vector3.LerpUnclamped(dn0[i], dn1[i], t);
+                        activeDeltaPos[i] += Vector3.LerpUnclamped(dv0[i], dv1[i], t);
+                        activeDeltaNrm[i] += Vector3.LerpUnclamped(dn0[i], dn1[i], t);
                     }
                 }
             }
 
+            if (activeDeltaPos == null)
+                return;
+
             for (int i = 0; i < vc; i++)
             {
-                float sq = normals[i].sqrMagnitude;
-                if (sq > 1e-12f) normals[i] *= 1f / Mathf.Sqrt(sq);
-                else normals[i] = Vector3.up;
+                positions[i] += activeDeltaPos[i];
+                Vector3 bn = normals[i] + activeDeltaNrm[i];
+                float sq = bn.sqrMagnitude;
+                normals[i] = sq > 1e-12f ? bn * (1f / Mathf.Sqrt(sq)) : Vector3.up;
             }
+        }
+
+        public static void ReadRestMeshWithBlendShapes(
+            Renderer renderer,
+            Mesh mesh,
+            bool respectActiveBlendShapes,
+            out Vector3[] positions,
+            out Vector3[] normals,
+            Renderer weightSourceRenderer = null)
+        {
+            ReadRestMeshWithActiveShapeDeltas(
+                renderer,
+                mesh,
+                respectActiveBlendShapes,
+                out positions,
+                out normals,
+                out _,
+                out _,
+                weightSourceRenderer);
         }
 
         public static Vector3[] ComputeAreaWeightedNormals(Vector3[] positions, Mesh mesh)

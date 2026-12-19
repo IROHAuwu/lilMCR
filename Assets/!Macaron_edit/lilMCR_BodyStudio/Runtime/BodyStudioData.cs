@@ -1441,11 +1441,11 @@ namespace lilMCR.BodyStudio
             Notify();
         }
 
-        public static void SetInteractiveDrag(bool active)
+        public static void SetInteractiveDrag(bool active, bool notify = true)
         {
             if (s_interactiveDrag == active) return;
             s_interactiveDrag = active;
-            if (!active) Notify();
+            if (!active && notify) Notify();
         }
 
         public static void SetActiveStudio(MacaronBodyStudio studio)

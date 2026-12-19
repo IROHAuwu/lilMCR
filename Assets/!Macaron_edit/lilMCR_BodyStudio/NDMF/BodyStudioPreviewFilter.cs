@@ -610,6 +610,7 @@ namespace lilMCR.BodyStudio
         private readonly List<Renderer> _cachedBodyRenderers = new List<Renderer>();
         private readonly HashSet<Renderer> _cachedClothTargetSet = new HashSet<Renderer>();
         private readonly Dictionary<Renderer, int> _appliedClothBsByOrig = new Dictionary<Renderer, int>();
+        private readonly Dictionary<Renderer, int> _appliedNonClothBsByOrig = new Dictionary<Renderer, int>();
         private readonly Dictionary<Renderer, int> _rawClothBsScratch = new Dictionary<Renderer, int>();
         private Dictionary<Transform, Matrix4x4> _cachedPreWorld;
         private Dictionary<Transform, Matrix4x4> _cachedPostWorld;
@@ -680,6 +681,7 @@ namespace lilMCR.BodyStudio
             }
             _appliedRendererHash.Clear();
             _appliedClothBsByOrig.Clear();
+            _appliedNonClothBsByOrig.Clear();
             _cachedPreWorld = null;
             _cachedPostWorld = null;
             _cachedMatrixInputKey = null;
@@ -846,8 +848,7 @@ namespace lilMCR.BodyStudio
                 _cachedClassificationValid = false;
             }
 
-            string skeletonParamHash = (BodyStudioPreviewState.IsInteractiveDrag ? "D1|" : "D0|")
-                + "B" + BodyStudioPreviewFilter.GetAvatarBindingRevision(_avatarRoot) + "|"
+            string skeletonParamHash = "B" + BodyStudioPreviewFilter.GetAvatarBindingRevision(_avatarRoot) + "|"
                 + ComputeSkeletonParamHash(in activeMain, in activeFine, activeProtection);
             string clothConfigHash = clothPreviewOn ? ComputeClothConfigHash(activeCloth) : "OFF";
 
@@ -873,6 +874,7 @@ namespace lilMCR.BodyStudio
                 _outputs.Clear();
                 _appliedRendererHash.Clear();
                 _appliedClothBsByOrig.Clear();
+                _appliedNonClothBsByOrig.Clear();
                 _created.Clear();
                 _cachedBodyRenderers.Clear();
                 _cachedClothTargetSet.Clear();
@@ -946,7 +948,7 @@ namespace lilMCR.BodyStudio
             bool clothConfigChanged = !string.Equals(_lastClothConfigHash, clothConfigHash, StringComparison.Ordinal);
             bool refineDue = _pendingRefinementAt > 0 && now >= _pendingRefinementAt;
             if (refineDue) _pendingRefinementAt = 0;
-            if (isFastPass)
+            if (isFastPass && clothPreviewOn)
             {
                 _pendingRefinementAt = now + InitialRefineDelaySeconds;
                 BodyStudioPreviewFilter.EnsureTimerPump();
@@ -1041,11 +1043,7 @@ namespace lilMCR.BodyStudio
 
                 bool isClothTarget = !isFastPass && clothPreviewOn && hasBodyRefs && _cachedClothTargetSet.Contains(orig);
                 string desiredHash;
-                if (isFastPass)
-                {
-                    desiredHash = skeletonHash + "|FAST";
-                }
-                else if (isClothTarget)
+                if (isClothTarget)
                 {
                     int perClothBs = respectShapes && _appliedClothBsByOrig.TryGetValue(orig, out int cbs) ? cbs : 0;
                     int targetBs = respectShapes ? unchecked((_appliedBodyBsHash * 397) ^ perClothBs) : 0;
@@ -1053,7 +1051,18 @@ namespace lilMCR.BodyStudio
                 }
                 else
                 {
-                    desiredHash = skeletonHash + "|C0";
+                    int nonClothBs;
+                    if (BodyStudioPreviewState.IsInteractiveDrag
+                        && _appliedNonClothBsByOrig.TryGetValue(orig, out int cachedBs))
+                    {
+                        nonClothBs = cachedBs;
+                    }
+                    else
+                    {
+                        nonClothBs = AccumulateRendererBlendShapeHash(17, orig, _origToPairIdx, _pairs, _baseProxyMeshes);
+                        _appliedNonClothBsByOrig[orig] = nonClothBs;
+                    }
+                    desiredHash = skeletonHash + "|C0|BS" + nonClothBs;
                 }
 
                 if (_appliedRendererHash.TryGetValue(orig, out string appliedHash)
@@ -1103,8 +1112,7 @@ namespace lilMCR.BodyStudio
                     Renderer weightSrc = PickWeightSource(orig, proxy, baseMesh);
 
                     Mesh reuseMesh = null;
-                    if (!isFastPass && BodyStudioPreviewState.IsInteractiveDrag
-                        && _outputs.TryGetValue(orig, out Mesh curOut)
+                    if (_outputs.TryGetValue(orig, out Mesh curOut)
                         && curOut != null && curOut != baseMesh)
                     {
                         reuseMesh = curOut;
@@ -1574,6 +1582,7 @@ namespace lilMCR.BodyStudio
             _outputs.Clear();
             _appliedRendererHash.Clear();
             _appliedClothBsByOrig.Clear();
+            _appliedNonClothBsByOrig.Clear();
             _cachedBodyRenderers.Clear();
             _cachedClothTargetSet.Clear();
             _cachedPreWorld = null;
