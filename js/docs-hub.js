@@ -101,21 +101,23 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     hasPlayedIntro = true;
 
     finishIntroOverlayImmediate();
+    // Background frosted veil ONLY (no duplicate HTML text — the single real 3D WebGL2 lilMCR animates seamlessly!)
+    document.body.classList.add('is-intro-stage');
     const ov = document.createElement('div');
     ov.id = 'vpIntroOverlay';
     ov.className = 'vp-intro-overlay';
     ov.setAttribute('aria-hidden', 'true');
-    ov.innerHTML = `<div class="vp-intro-glass"></div><div class="vp-intro-title">lilMCR</div>`;
+    ov.innerHTML = `<div class="vp-intro-glass"></div>`;
     document.body.appendChild(ov);
-    document.body.classList.add('is-intro-stage');
 
+    // Safety fallback in case tab was backgrounded
     introTimers.push(setTimeout(() => {
       document.body.classList.remove('is-intro-stage');
-    }, 1360));
+    }, 3400));
     introTimers.push(setTimeout(() => {
       const node = document.getElementById('vpIntroOverlay');
       if (node) node.remove();
-    }, 2350));
+    }, 3900));
     return true;
   }
 
@@ -490,7 +492,15 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       if (heroCanvas && heroSec) {
         disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
           getScrollProgress: () => heroScrollProgress,
-          playIntro: shouldPlayIntro
+          playIntro: shouldPlayIntro,
+          onIntroUIReveal: () => {
+            clearIntroTimers();
+            document.body.classList.remove('is-intro-stage');
+            introTimers.push(setTimeout(() => {
+              const node = document.getElementById('vpIntroOverlay');
+              if (node) node.remove();
+            }, 900));
+          }
         });
       }
 

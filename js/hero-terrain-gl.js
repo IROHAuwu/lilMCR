@@ -237,7 +237,8 @@ uniform sampler2D uWordTex;
 uniform vec3 uCamPos;
 uniform vec3 uLightPos;
 uniform float uScrollFade;
-uniform float uIntroP;
+uniform float uMoveP;
+uniform float uFadeInP;
 out vec4 fragColor;
 
 float ign(vec2 fc) {
@@ -246,37 +247,43 @@ float ign(vec2 fc) {
 
 void main() {
   vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
-  // True optical distance softness via mipmap LOD bias + subtle aerial-scatter halo
-  float core = texture(uWordTex, uv, 0.95).a;
-  float halo = texture(uWordTex, uv, 2.85).a;
+  // Seamless optical LOD transition: soft glass de-blur in -> razor crisp at center -> distant DoF softness at horizon
+  float centerLod = (1.0 - uFadeInP) * 2.85;
+  float coreLod = max(centerLod, mix(0.0, 0.95, uMoveP));
+  float haloLod = max(centerLod + 1.4, mix(2.2, 2.85, uMoveP));
+  float core = texture(uWordTex, uv, coreLod).a;
+  float halo = texture(uWordTex, uv, haloLod).a;
   float shape = clamp(core * 0.88 + halo * 0.24, 0.0, 1.0);
   if (shape <= 0.004) discard;
 
   // Real 3D distance to hovering mouse moonlight orb (matches terrain HDR lighting space)
   float dLight = length(uLightPos.xz - vWorldPos.xz);
   float moon = exp(-dLight * dLight * 0.0018);
-  // Slight side grazing lift when orb sweeps laterally across the horizon
   float horizLight = exp(-pow((vWorldPos.x - uLightPos.x * 2.2) * 0.068, 2.0));
   float litAmt = clamp(moon * 0.55 + horizLight * 0.65, 0.0, 1.0);
+  float restBlend = smoothstep(0.25, 1.0, uMoveP);
 
-  // Height-based horizon mist wrapping naturally over the base behind distant ridges
-  float mistLayer = smoothstep(4.6, -0.4, vWorldPos.y);
+  // Height-based horizon mist wrapping naturally over the base once resting behind ridges
+  float mistLayer = smoothstep(4.6, -0.4, vWorldPos.y) * restBlend;
   vec3 hazeLinear = vec3(0.020, 0.018, 0.052);
-  vec3 monoLinear = mix(vec3(0.068, 0.066, 0.145), vec3(0.24, 0.23, 0.44), litAmt);
+  vec3 monoRest = mix(vec3(0.068, 0.066, 0.145), vec3(0.24, 0.23, 0.44), litAmt);
+  vec3 monoCenter = vec3(0.58, 0.56, 0.86);
+  vec3 monoLinear = mix(monoCenter, monoRest, restBlend);
   vec3 col = mix(monoLinear, hazeLinear, mistLayer * 0.52);
 
-  // Subtle atmospheric halo tint (soft blue-violet scatter around upper silhouettes)
-  col += vec3(0.048, 0.044, 0.11) * halo * (0.35 + 0.65 * litAmt);
+  // Subtle atmospheric halo tint (soft lavender aura at center -> distant blue-violet scatter at horizon)
+  col += mix(vec3(0.18, 0.16, 0.34), vec3(0.048, 0.044, 0.11), restBlend) * halo * (0.45 + 0.55 * litAmt);
 
-  // Match SKY_FRAG / TERRAIN_FRAG filmic shoulder & gamma encoding so scene shares one HDR look
+  // Match SKY_FRAG / TERRAIN_FRAG filmic shoulder & gamma encoding
   col = col / (col + vec3(0.88));
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
   col += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
 
-  // Vertical aerial extinction fading the bottom softly into the valley mist
-  float vFade = smoothstep(-1.1, 1.9, vWorldPos.y);
-  float introWord = smoothstep(0.32, 0.88, uIntroP);
-  float alpha = clamp((core * 0.48 + halo * 0.14) * (0.28 + 0.72 * vFade) * (0.72 + 0.28 * litAmt) * uScrollFade * introWord, 0.0, 0.72);
+  // Seamless alpha transition: luminous center hero -> subtle atmospheric monolith behind peaks
+  float vFade = mix(1.0, smoothstep(-1.1, 1.9, vWorldPos.y), restBlend);
+  float restAlpha = (core * 0.48 + halo * 0.14) * (0.28 + 0.72 * vFade) * (0.72 + 0.28 * litAmt);
+  float centerAlpha = core * 0.90 + halo * 0.22;
+  float alpha = clamp(mix(centerAlpha, restAlpha, restBlend) * uFadeInP * uScrollFade, 0.0, 0.94);
   fragColor = vec4(col, alpha);
 }
 `;
@@ -321,8 +328,8 @@ ${TERRAIN_GLSL_HEIGHT}
 void main() {
   vec2 xz = aPos * uTerrainScale + vec2(0.0, -4.5);
   float h = valleyHeight(xz, uTime);
-  float rise = smoothstep(0.14, 0.90, uIntroP);
-  h = mix(-2.2, h, rise);
+  float rise = smoothstep(0.0, 1.0, uIntroP);
+  h = mix(-7.5, h, rise);
   vec3 wp = vec3(xz.x, h, xz.y);
   vWorldPos = wp;
   vGridUv = aPos * 0.5 + 0.5;
@@ -427,10 +434,11 @@ void main() {
 
   col = mix(col, fogColor, clamp(fogAmt * 0.88, 0.0, 0.92));
 
-  // Soft side & horizon edge fade into deep obsidian
+  // Soft side & horizon edge fade into deep obsidian (blends seamlessly from SKY_FRAG skyTop during intro)
   float edgeFade = smoothstep(0.0, 0.08, vGridUv.x) * smoothstep(1.0, 0.92, vGridUv.x) * smoothstep(0.0, 0.08, vGridUv.y);
+  vec3 skyMatch = vec3(0.00018, 0.00020, 0.00048);
   col = mix(vec3(0.00048, 0.00058, 0.00160), col, edgeFade);
-  col *= mix(0.06, 1.0, smoothstep(0.18, 0.92, uIntroP));
+  col = mix(skyMatch, col, smoothstep(0.0, 0.86, uIntroP));
 
   col = col / (col + vec3(0.84));
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
@@ -458,8 +466,8 @@ void main() {
   ) * 0.62;
   vec2 xz = aPos * uTerrainScale + vec2(0.0, -4.5) + jitter;
   float h = valleyHeight(xz, uTime);
-  float rise = smoothstep(0.14, 0.90, uIntroP);
-  vec3 wp = vec3(xz.x, mix(-2.2, h, rise) + 0.035, xz.y);
+  float rise = smoothstep(0.0, 1.0, uIntroP);
+  vec3 wp = vec3(xz.x, mix(-7.5, h, rise) + 0.035, xz.y);
   gl_Position = uViewProj * vec4(wp, 1.0);
 
   float dist = length(uLightPos - wp);
@@ -467,7 +475,7 @@ void main() {
   float ridgeAmbient = smoothstep(0.3, 1.9, h) * 0.16;
   float rnd = 0.50 + 0.50 * hash21(floor(xz * 4.2));
   float edge = smoothstep(0.0, 0.12, aPos.x * 0.5 + 0.5) * smoothstep(1.0, 0.88, aPos.x * 0.5 + 0.5);
-  vAlpha = clamp((reveal * 0.90 + ridgeAmbient) * rnd * edge, 0.0, 0.88) * smoothstep(0.42, 0.96, uIntroP);
+  vAlpha = clamp((reveal * 0.90 + ridgeAmbient) * rnd * edge, 0.0, 0.88) * smoothstep(0.45, 1.0, uIntroP);
   gl_PointSize = (1.25 + reveal * 1.35) * uDpr;
 }
 `;
@@ -724,6 +732,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   if (!canvas || !heroSection) return () => {};
   const getScrollProgress = typeof opts.getScrollProgress === 'function' ? opts.getScrollProgress : () => 0;
   const playIntro = Boolean(opts.playIntro);
+  const onIntroUIReveal = typeof opts.onIntroUIReveal === 'function' ? opts.onIntroUIReveal : null;
 
   const gl = canvas.getContext('webgl2', {
     alpha: false,
@@ -832,7 +841,8 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     cam: gl.getUniformLocation(wordProg, 'uCamPos'),
     light: gl.getUniformLocation(wordProg, 'uLightPos'),
     scrollFade: gl.getUniformLocation(wordProg, 'uScrollFade'),
-    intro: gl.getUniformLocation(wordProg, 'uIntroP')
+    moveP: gl.getUniformLocation(wordProg, 'uMoveP'),
+    fadeInP: gl.getUniformLocation(wordProg, 'uFadeInP')
   };
   const terU = {
     vp: gl.getUniformLocation(terProg, 'uViewProj'),
@@ -923,6 +933,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
 
   let disposed = false;
   let markedReady = false;
+  let didSignalUI = false;
   let rafId = 0;
 
   // Refresh wordmark texture once Google Font 'Jost' finishes loading
@@ -956,10 +967,24 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     const rawScroll = clampJS(getScrollProgress(), 0.0, 1.0);
     scrollSmooth += (rawScroll - scrollSmooth) * (1.0 - Math.exp(-dt * 10.0));
 
-    // Synchronized opening reveal clock (mountains emerge after centered lilMCR)
-    const introDur = 1.95;
-    const rawIntro = (playIntro && !reducedMotion) ? clampJS((elapsed - 0.18) / introDur, 0.0, 1.0) : 1.0;
-    const introP = 1.0 - Math.pow(1.0 - rawIntro, 2.6);
+    // Unified 3.4s cinematic intro clock (single 3D lilMCR glides seamlessly from dead-center behind the rising mountains)
+    const runIntro = playIntro && !reducedMotion;
+    const smooth01 = (t) => t * t * (3.0 - 2.0 * t);
+    const easeInOutCubic = (t) => (t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.pow(-2.0 * t + 2.0, 3.0) / 2.0);
+    const easeOutCubic = (t) => 1.0 - Math.pow(1.0 - t, 3.0);
+
+    // 0.00 -> 0.85s: lilMCR de-blurs & materializes dead-center
+    const fadeInP = runIntro ? easeOutCubic(clampJS(elapsed / 0.85, 0.0, 1.0)) : 1.0;
+    // 1.15 -> 2.85s (1.70s unhurried glide): exact same 3D lilMCR travels back behind the horizon
+    const moveP = runIntro ? easeInOutCubic(clampJS((elapsed - 1.15) / 1.70, 0.0, 1.0)) : 1.0;
+    // 1.25 -> 3.05s (1.80s rise): mountains emerge & horizon glow blooms around it
+    const terrainP = runIntro ? easeOutCubic(clampJS((elapsed - 1.25) / 1.80, 0.0, 1.0)) : 1.0;
+    // 2.55s: reveal topbar, left rail, and bottom-left buttons in frame-locked sync
+    if (runIntro && !didSignalUI && elapsed >= 2.55) {
+      didSignalUI = true;
+      if (onIntroUIReveal) onIntroUIReveal();
+    }
+    const skyP = runIntro ? smooth01(clampJS((elapsed - 1.10) / 1.75, 0.0, 1.0)) : 1.0;
 
     // Elevated oblique overview (~22.6° pitch at rest, deepening gently on scroll)
     const camPos = [
@@ -993,30 +1018,34 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.useProgram(skyProg);
     gl.uniform1f(skyULightX, orbNdcX);
     gl.uniform1f(skyUHorY, horY);
-    gl.uniform1f(skyUIntro, introP);
+    gl.uniform1f(skyUIntro, skyP);
     gl.bindVertexArray(emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // 2. Mountain Valley Mesh (populates real hardware depth buffer for true 3D occlusion)
+    // 2. Mountain Valley Mesh (skip until rise begins so centered intro has zero horizontal seam!)
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
-    gl.useProgram(terProg);
-    gl.bindVertexArray(terVao);
-    gl.uniformMatrix4fv(terU.vp, false, vpMat);
-    gl.uniform1f(terU.t, reducedMotion ? 0.0 : elapsed);
-    gl.uniform2f(terU.scale, 32.0, 26.0);
-    gl.uniform3f(terU.cam, camPos[0], camPos[1], camPos[2]);
-    gl.uniform3f(terU.light, lightPos[0], lightPos[1], lightPos[2]);
-    gl.uniform1f(terU.intro, introP);
-    gl.drawElements(gl.TRIANGLES, meshData.indices.length, gl.UNSIGNED_INT, 0);
+    if (terrainP > 0.002) {
+      gl.useProgram(terProg);
+      gl.bindVertexArray(terVao);
+      gl.uniformMatrix4fv(terU.vp, false, vpMat);
+      gl.uniform1f(terU.t, reducedMotion ? 0.0 : elapsed);
+      gl.uniform2f(terU.scale, 32.0, 26.0);
+      gl.uniform3f(terU.cam, camPos[0], camPos[1], camPos[2]);
+      gl.uniform3f(terU.light, lightPos[0], lightPos[1], lightPos[2]);
+      gl.uniform1f(terU.intro, terrainP);
+      gl.drawElements(gl.TRIANGLES, meshData.indices.length, gl.UNSIGNED_INT, 0);
+    }
 
-    // 2.5 True 3D World-Space Monumental "lilMCR" (z = -34.2, behind the far ridge edge)
-    // Align quad axes to the camera's pitch/roll basis so vertical strokes stay dead-straight (zero keystone tilt)
-    // while sharing exact uViewProj matrix + hardware depth buffer!
+    // 2.5 SINGLE Unified 3D World-Space "lilMCR":
+    // Starts dead-center on camera optical axis (d=22) -> glides smoothly into resting horizon monolith (0.30, 1.65, -34.2)
+    // Zero duplicate HTML text, zero font/size/color handoff jump!
     const aspectScale = clampJS(aspect / 1.05, 0.42, 1.0);
-    const wordHalfH = 4.72 * aspectScale;
-    const wordHalfW = wordHalfH * (wordCanvas.width / wordCanvas.height);
-    const wordY = 1.65 + (1.0 - aspectScale) * 0.85;
+    const texRatio = wordCanvas.width / wordCanvas.height;
+    const restHalfH = 4.72 * aspectScale;
+    const restY = 1.65 + (1.0 - aspectScale) * 0.85;
+    const restX = 0.30;
+    const restZ = -34.2;
 
     let fwdX = camTarget[0] - camPos[0];
     let fwdY = camTarget[1] - camPos[1];
@@ -1032,6 +1061,19 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     const uY = rZ * fwdX - rX * fwdZ;
     const uZ = rX * fwdY - rY * fwdX;
 
+    // Dead-center 3D position at rest camera distance d = 22
+    const cDist = 22.0;
+    const cenX = camPos[0] + fwdX * cDist;
+    const cenY = camPos[1] + fwdY * cDist;
+    const cenZ = camPos[2] + fwdZ * cDist;
+    const cenHalfH = 2.05 * clampJS(aspect / 1.15, 0.45, 1.05) * (0.94 + 0.06 * fadeInP);
+
+    const wX = cenX + (restX - cenX) * moveP;
+    const wY = cenY + (restY - cenY) * moveP;
+    const wZ = cenZ + (restZ - cenZ) * moveP;
+    const wordHalfH = cenHalfH + (restHalfH - cenHalfH) * moveP;
+    const wordHalfW = wordHalfH * texRatio;
+
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
@@ -1041,14 +1083,15 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.bindTexture(gl.TEXTURE_2D, wordTex);
     gl.uniform1i(wordU.tex, 0);
     gl.uniformMatrix4fv(wordU.vp, false, vpMat);
-    gl.uniform3f(wordU.center, 0.30, wordY, -34.2);
+    gl.uniform3f(wordU.center, wX, wY, wZ);
     gl.uniform3f(wordU.right, rX, rY, rZ);
     gl.uniform3f(wordU.up, uX, uY, uZ);
     gl.uniform2f(wordU.half, wordHalfW, wordHalfH);
     gl.uniform3f(wordU.cam, camPos[0], camPos[1], camPos[2]);
     gl.uniform3f(wordU.light, lightPos[0], lightPos[1], lightPos[2]);
     gl.uniform1f(wordU.scrollFade, clampJS(1.0 - scrollSmooth * 0.9, 0.0, 1.0));
-    gl.uniform1f(wordU.intro, introP);
+    gl.uniform1f(wordU.moveP, moveP);
+    gl.uniform1f(wordU.fadeInP, fadeInP);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
     // 3. Additive sparkling dust grid revealed where the mouse light lands
@@ -1061,7 +1104,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.uniform1f(dustU.dpr, dpr);
     gl.uniform2f(dustU.scale, 32.0, 26.0);
     gl.uniform3f(dustU.light, lightPos[0], lightPos[1], lightPos[2]);
-    gl.uniform1f(dustU.intro, introP);
+    gl.uniform1f(dustU.intro, terrainP);
     gl.drawArrays(gl.POINTS, 0, dustData.verts.length / 2);
 
     // 4. Tiny crisp floating cursor-light pinpoint orb (exact pixel alignment on ray)
@@ -1071,7 +1114,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     gl.uniformMatrix4fv(orbU.vp, false, vpMat);
     gl.uniform3f(orbU.light, lightPos[0], lightPos[1], lightPos[2]);
     gl.uniform1f(orbU.dpr, dpr);
-    gl.uniform1f(orbU.intro, introP);
+    gl.uniform1f(orbU.intro, terrainP);
     gl.drawArrays(gl.POINTS, 0, 1);
 
     gl.depthMask(true);
