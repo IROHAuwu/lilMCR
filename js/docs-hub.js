@@ -351,16 +351,6 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
           <div class="vp-hero-bottom">
             <h1 class="sr-only">lilMCR</h1>
-            <div class="vp-hero-actions">
-              <button type="button" class="vp-btn-primary" data-open-lab="core">
-                <span>${esc(lab.enterLabBtn)}</span>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
-              </button>
-              <button type="button" class="vp-action-link" data-scroll-target="toolsList">
-                <span>${esc(lab.browseToolsBtn)}</span>
-                <span aria-hidden="true">↓</span>
-              </button>
-            </div>
           </div>
         </section>
 
@@ -1686,11 +1676,6 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       const k = btn.getAttribute('data-scroll-target');
       if (railMap[k]) btn.textContent = railMap[k];
     });
-
-    const primarySpan = directoryMount.querySelector('.vp-btn-primary span');
-    if (primarySpan) primarySpan.textContent = lab.enterLabBtn;
-    const browseSpan = directoryMount.querySelector('.vp-action-link span');
-    if (browseSpan) browseSpan.textContent = lab.browseToolsBtn;
 
     const showTitle = directoryMount.querySelector('#coreShaders .obs-section-title');
     if (showTitle) showTitle.textContent = lab.showcaseHeading;
