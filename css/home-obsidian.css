@@ -109,6 +109,11 @@ body {
     border-color 0.22s var(--ease);
 }
 
+.topbar {
+  transform: translate3d(0, 0, 0);
+  transition-duration: 1.05s, 0.95s, 1.05s, 0.22s, 0.22s;
+}
+
 .vp-rail {
   transition-delay: 120ms;
 }
@@ -117,7 +122,14 @@ body {
   transition-delay: 220ms;
 }
 
-body.is-intro-stage .topbar,
+body.is-intro-stage .topbar {
+  opacity: 0;
+  filter: blur(8px);
+  transform: translate3d(0, -100%, 0);
+  pointer-events: none;
+  transition: none;
+}
+
 body.is-intro-stage .vp-hero-actions {
   opacity: 0;
   filter: blur(10px);
@@ -142,7 +154,6 @@ body.is-intro-stage .vp-rail {
   top: 0;
   left: 0;
   right: 0;
-  transform: none;
   z-index: 50;
   width: 100%;
   max-width: none;
