@@ -4,30 +4,46 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.1.0-ff8fab?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
-[![lilToon](https://img.shields.io/badge/lilToon-2.x-8ecae6?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
-[![VRChat](https://img.shields.io/badge/VRChat-Avatar-b8a1ff?style=for-the-badge)](https://creators.vrchat.com/avatars/)
-[![Unity](https://img.shields.io/badge/Unity-2022.3-555?style=for-the-badge&logo=unity)](https://unity.com/)
+[![version](https://img.shields.io/badge/version-v2.1.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
+[![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
+[![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
+[![Unity](https://img.shields.io/badge/Unity-2022.3-161824?style=for-the-badge&logo=unity&logoColor=b9b2ee)](https://unity.com/)
 
 [English](README.md) · **繁體中文** · [日本語](README.ja.md)
+
+<br>
+
+[**互動式文件**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 體驗室**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**更新履歷**](https://irohauwu.github.io/lilMCR/#changelog) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
 
 </div>
 
 ---
 
-lilMCR 是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自訂著色器與模組化角色工具組。
-在保留 lilToon 原有外觀與設定的前提下，加上接觸陰影、遮蔽、深度輪廓光、皮膚凹陷、部位細節、光線調整、PCSS 軟陰影，並整合多款非破壞性角色工具。
+**lilMCR** 是專為 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 打造的模組化自訂著色器與非破壞角色工具組。
+在完整保留 lilToon 外觀與設定的前提下，加上深度接觸陰影、遮蔽、深度輪廓光、PCSS 軟陰影、世界落影、即時按壓凹陷與非破壞骨架體型調整，並將所有改模工具整合於 Unity 的 **`Macaron`** 選單。
 
 <table>
 <tr>
-<td align="center">🌗<br><b>陰影與深度</b><br><sub>接觸陰影・遮蔽・深度輪廓光</sub></td>
-<td align="center">🤏<br><b>皮膚凹陷</b><br><sub>Contacts 即時凹陷與接觸暗影</sub></td>
-<td align="center">💡<br><b>PCSS 軟陰影</b><br><sub>僅 PCSS 模式：1 盞燈、零深度負擔</sub></td>
-<td align="center">🛠️<br><b>角色工具</b><br><sub>Color Changer・Sheer Hair・Neck Seam…</sub></td>
+<td align="center" width="25%"><b>陰影與深度</b><br><sub>接觸陰影・遮蔽<br>Photo 品質・深度輪廓光</sub></td>
+<td align="center" width="25%"><b>Body Studio</b> <sup>NEW</sup><br><sub>非破壞骨架體型調整<br>防穿模・0 bit 切換</sub></td>
+<td align="center" width="25%"><b>Skin Press・PCSS</b><br><sub>VRChat Contacts 凹陷<br>僅 PCSS（1 盞燈）</sub></td>
+<td align="center" width="25%"><b>角色工具</b><br><sub>Menu Studio・Face Fix<br>Photo Craft・Mesh Editor…</sub></td>
 </tr>
 </table>
 
-## 📑 目錄
+> [!NOTE]
+> 不必開啟 Unity，也能直接在瀏覽器透過 [**WebGL2 即時體驗室**](https://irohauwu.github.io/lilMCR/#lab) 預覽 lilMCR 的各項著色器效果。
+
+## ✦ v2.1.0 重點更新
+
+- **Body Studio 體型調整（`lilMCR_BodyStudio`）** — 主部位／細小部位分頁、2D 正面／側面／正+側預覽與可點擊部位標記、11 種頭身比與 16 種動漫體型預設庫＋JSON 匯入／匯出、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale／Bone Proxy 安全保護，以及選配遊戲內體型切換（**預設關閉＝0 synced bits**，最多 8 組預設）。
+- **著色器與 Inspector 效能優化** — 依家族快取著色器、節流 Repaint／維護掛鉤、快取 LayerTone 烘焙與藍噪聲、PCSS 產生 SHA-256 指紋，並新增依角色隔離的 `MacaronShaderStripper`。
+- **AO 與 PCSS 畫質強化** — SSAO、柔和 SSAO、GTAO 與 Ray March 新增 **Photo** 品質層級；導入 65% 雙邊四像素 AO 濾波與統一噪聲網格、2D 雙層分層 SSAO／柔和 SSAO、黃金比例 GTAO 切片、暗色反照率彩度保護、立體中點 LOD 與反轉 `_MCR_NO_CASTER_MASK` 關鍵字。
+- **Menu Studio 與 Skin Press 強化** — **Menu Studio** 新增 VRCFury／SPS 與 lilycalInventory 支援、Fast Load 快速載入與循環子選單防護；**Skin Press** 新增 AAO 合併追蹤與非啟用 AAO 掃描防護。
+- **跨模組穩定性修復** — 修正 `Face Fix` 薄片覆蓋間距與嘴部／下顎補償、`Mesh Editor`↔`Sheer Hair` 編輯連動、統一 NDMF 預覽協調與 Proxy 追蹤、`Edge Fade` 預設剔除、`Photo Craft` 整合更新、`Color Changer` null／無 UV 防護與 Play Mode NDMF 略過問題。
+
+## ✦ 目錄
 
 - [功能](#-功能)
 - [安裝](#-安裝)
@@ -37,97 +53,97 @@ lilMCR 是 [lilToon](https://github.com/lilxyzw/lilToon) 2.x 的自訂著色器�
 - [授權與致謝](#-授權與致謝)
 - [作者](#-作者)
 
-## ✨ 功能
+## ✦ 功能
 
-### 🎨 著色器
+### 著色器
 
 | 功能 | 說明 |
 |---|---|
-| **接觸陰影** Contact Shadow | 依光源方向在角色身上產生貼近的陰影，邊界可著色，並可用遮罩限制範圍 |
-| **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。四種方式（SSAO、柔和 SSAO、GTAO、Ray March），並有半透明陰影門檻。GTAO 預設減少每個方向的步數，約快 1.3～1.5 倍且顆粒相同；勾選「完整步數」可恢復原版精度 |
-| **深度輪廓光** Depth Rim Light | 依畫面真實的前景／背景深度差產生俐落的輪廓光 |
-| **Skin Press（肌膚按壓凹陷）** 🆕 | 透過 VRChat Contacts 即時偵測手指、手掌或自訂 `MCR_Indent` 接觸，產生平滑表面凹陷、薄片背面防穿透、凹陷泛紅、立體微陰影與乾淨手部暗影；支援在 **Batch Settings（統一設定）** 一鍵加入、自動連動 `lilMCR` 總開關、即時 2D 剖面視覺預覽圖、4 種預設風格與指定網格與個別材質球勾選、烘焙 `UV6` 平滑法線與避免自己雙手互壓 |
+| **接觸陰影** Contact Shadow | 依光源方向在角色身上產生貼合陰影，支援邊界著色與遮罩範圍控制 |
+| **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。四種方式（`SSAO`、`柔和 SSAO`、`GTAO`、`Ray March`）、**Photo** 品質層級、65% 雙邊四像素濾波與半透明陰影門檻。GTAO 預設減少每方向步數（約快 1.3～1.5 倍且顆粒相同）；勾選「完整步數」可恢復原版精度 |
+| **深度輪廓光** Depth Rim Light | 依畫面真實前景／背景深度差產生俐落輪廓光 |
+| **Skin Press（肌膚按壓凹陷）** | 透過 VRChat Contacts 即時偵測手指、手掌或自訂 `MCR_Indent` 接觸，產生平滑表面凹陷、薄片背面防穿透、凹陷泛紅、立體微陰影與乾淨手部暗影；支援在 **Batch Settings（統一設定）** 一鍵加入、自動連動 `lilMCR` 總開關、即時 2D 剖面視覺預覽圖、4 種預設風格、網格與個別材質球勾選、烘焙 `UV6` 平滑法線與避免自己雙手互壓 |
 | **部位細節** Part Detail | 皮膚、布料纖維、黑絲、絲綢、針織、皮革、金屬刮痕、頭髮流線或自備法線貼圖的細節與專屬高光，並支援透明漆／濕潤與透膚丹數感 |
 | **埋入** Uzumore | 鏡頭進入網格內部時，把頂點推回鏡頭前方，避免看穿 |
-| **僅自己可見** Local Only | lilMCR 的效果只在自己的畫面顯示，其他玩家看到的是一般 lilToon |
-| **僅 PCSS 模式** | 只用 1 盞 PCSS 聚光燈（維持 `Poor` 等級）。以 `_MCR_NO_DEPTH_FX` 在編譯時拿掉深度採樣，也不建立深度光源 |
+| **僅自己可見** Local Only | lilMCR 的效果只在自己畫面顯示，其他玩家看到一般 lilToon |
+| **僅 PCSS 模式** | 只用 1 盞 PCSS 聚光燈（維持 `Poor` 等級）。以 `_MCR_NO_DEPTH_FX` 在編譯時移除深度採樣，也不建立深度光源 |
 | **自適應畫質** | 依角色在畫面中的佔比自動調整陰影與遮蔽品質 |
 
-Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 lilToon 變體（Opaque、Cutout、Transparent、Outline、Fur、Refraction、Overlay、Multi 與 PCSS）。標準 lilMCR 深度與細節功能支援 lilToon 所有變體。
+Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 lilToon 變體（`Opaque`、`Cutout`、`Transparent`、`Outline`、`Fur`、`Refraction`、`Overlay`、`Multi`、`PCSS`）。標準 lilMCR 深度與細節功能支援 lilToon 所有變體。
 
-### 🧰 工具
+### 工具（`Macaron/` 底下共 15 個模組）
 
-全部位在 Unity 上方選單的 **`Macaron`**。
-工具加到角色上的物件與 Modular Avatar 選單項目，會統一整合在單一 **`lilMCR/`** 容器與統一的 **`lilMCR`** VRChat 主選單底下（`lilMCR 總開關`、`lilMCR 光照`、`世界落影`）。Skin Press 共用單一 `lilMCR 總開關`，不額外佔用任何同步參數。
+工具加到角色上的物件與 Modular Avatar 選單項目，統一收納在單一 **`lilMCR/`** 容器與統一的 **`lilMCR`** VRChat 主選單（`lilMCR 總開關`、`lilMCR 光照`、`世界落影`）。Skin Press 共用單一總開關，**不額外佔用任何同步參數（0 bit）**。
 
 | 工具 | 選單 | 說明 |
 |---|---|---|
-| **角色轉換** | `Macaron/lilMCR/Avatar Converter` | 放入角色，選擇**完整模式**或**僅 PCSS**，一鍵轉換 lilToon 材質。原始材質不會被修改 |
-| **批次設定** | `Macaron/lilMCR/Batch Settings` | 一次調整整個角色、資料夾或專案的 lilMCR／lilToon 材質；內建一鍵加入 **Skin Press**、即時剖面視覺預覽圖、假手／測試手與角色接收設定 |
-| **Light Adjuster** | `Macaron/Light Adjuster` | 在統一的 **`lilMCR`** VRChat 選單（`lilMCR 光照` ＋ `lilMCR 總開關`）調整亮度、色溫、飽和度與光源方向 |
-| **World Shadow** | `Macaron/World Shadow` | 本地與遠端的世界落影設定，並收納在統一的 **`lilMCR`** VRChat 選單（`世界落影`）中 |
-| **Mask Generator** | `Macaron/Mask Generator` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖。可命名保存，從清單一鍵套用、編輯或刪除 |
-| **Skin Press（肌膚按壓凹陷）** 🆕 | `Macaron/Skin Press 肌のへこみ` | 設定 VRChat Contacts 肌膚按壓凹陷（`lilMCR/lilMCR_SkinPress`），支援自選網格與個別材質球、Edit／Play 雙模式共用的一體化測試手（手掌＋5 根手指）、NDMF（AAO 後）Receiver 自動建立與 `UV6` 平滑法線／手部權重烘焙 |
-| **Mesh Editor（網格編輯器）** 🆕 | `Macaron/Mesh Editor メッシュ編集` | 在 UV 畫布或 Scene 視窗選取網格三角面（支援雙向高亮連動），進行刪除、獨立成同級物件、反轉法線或左右鏡像，完整保留骨骼、BlendShape 與動態骨骼，並支援一鍵換回原版網格資產 |
-| **Color Changer** | `Macaron/Color Changer` | 衣裝、頭髮、眼睛一鍵換色，可即時預覽與收藏色票。支援 NDMF 非破壞性建置或烘焙匯出 |
-| **Sheer Hair** | `Macaron/Sheer Hair` | 讓眼睛、眉毛透過瀏海，並只在臉上產生瀏海假影（NDMF 非破壞性）。UV 選取範圍可命名保存並一鍵套用 |
-| **Eye AO Guard** | `Macaron/Eye AO Guard 白目のAO対策` | 在眼白前方建立僅寫入深度的眼蓋網格（獨立物件或 Submesh），避免螢幕空間 AO 使眼白發黑 |
+| **角色轉換** | `Macaron/lilMCR/Avatar Converter 変換` | 放入角色，選擇**完整模式**或**僅 PCSS**，不更動原始材質一鍵轉換 |
+| **批次設定** | `Macaron/lilMCR/Batch Settings 一括設定` | 一次調整整個角色、資料夾或專案的 lilMCR／lilToon 材質；內建一鍵加入 **Skin Press**、即時剖面視覺圖與測試手控制 |
+| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 在統一的 **`lilMCR`** VRChat 選單調整亮度、色溫、飽和度與光源方向 |
+| **World Shadow** | `Macaron/World Shadow ワールド影` | 在統一的 **`lilMCR`** VRChat 選單建立 PC 本地與遠端世界落影 |
+| **Mask Generator** | `Macaron/Mask Generator マスク生成` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖，支援命名收藏庫 |
+| **Skin Press（肌膚按壓凹陷）** | `Macaron/Skin Press 肌のへこみ` | 設定 VRChat Contacts 按壓凹陷（`lilMCR/lilMCR_SkinPress`），支援自選網格／材質球、Edit／Play 一體化測試手、AAO 合併追蹤、NDMF（AAO 後）Receiver 自動建立與 `UV6` 平滑法線烘焙 |
+| **Body Studio（體型調整）** <sup>NEW</sup> | `Macaron/Body Studio 体型調整` | 非破壞 Humanoid 骨架比例調整器：主／細小部位、2D 正面／側面預覽與部位標記、11 種頭身比／16 種動漫體型／JSON 預設庫、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale 保護與選配 0 bit 遊戲內切換（最多 8 組） |
+| **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壞性眼瞼與嘴部 BlendShape 修復，讓改臉設定在表情切換與面捕時維持對齊 |
+| **Menu Studio** | `Macaron/Menu Studio メニュー編集` | 視覺化 8 格 VRChat 表情選單編輯器，支援 Scene 即時預覽、Fast Load、VRCFury／SPS 與 lilycalInventory（開關、FX 層、圓盤、2D 搖桿、循環鈕、快照、置中標題） |
+| **Mesh Editor（網格編輯器）** | `Macaron/Mesh Editor メッシュ編集` | 在 UV 畫布或 Scene 視窗選取三角面（雙向高亮），執行刪除、分離、反轉法線或左右鏡像，完整保留骨骼、BlendShape 與動態骨骼，並支援一鍵還原 |
+| **Color Changer** | `Macaron/Color Changer 色替え` | 衣裝、頭髮、眼睛一鍵換色，支援即時預覽、色票收藏、NDMF 非破壞建置或烘焙匯出 |
+| **Sheer Hair** | `Macaron/Sheer Hair 前髪の透け・疑似影` | 讓眼睛、眉毛透過瀏海，並只在臉上產生瀏海假影（NDMF 非破壞）。支援 UV 選取範圍命名保存 |
+| **Eye AO Guard** | `Macaron/Eye AO Guard 白目のAO対策` | 在眼白前方建立僅寫入深度的眼蓋網格，避免螢幕空間 AO 使眼白發黑 |
 | **Edge Fade** | `Macaron/Edge Fade 眉・アイラインのぼかし` | 柔化眉毛與眼線硬邊，支援即時預覽與烘焙匯出 |
-| **Face Fix** 🆕 | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壞性眼瞼與嘴部 BlendShape 修復，讓改臉設定在表情切換與面捕時維持對齊 |
-| **Menu Studio** 🆕 | `Macaron/Menu Studio メニュー編集` | 視覺化 VRChat 表情選單編輯器，支援 Scene 即時預覽（開關、FX 層、圓盤、2D 搖桿、循環鈕、快照與置中標題） |
-| **Neck Seam** | `Macaron/Neck Seam` | 沿頭身接縫自然銜接顏色、法線、材質與骨骼權重 |
-| **Photo Craft** 🆕 | `Macaron/Photo Craft テクスチャ編集` | 編輯與繪製 PSD／圖層，即時預覽角色，並可分別儲存或合併烘焙 lilToon 主色 1～3。僅在 Unity 編輯器執行 |
+| **Neck Seam** | `Macaron/Neck Seam 首のつなぎ目` | 沿頭身接縫自然銜接顏色、法線、材質與骨骼權重 |
+| **Photo Craft** | `Macaron/Photo Craft テクスチャ編集` | 編輯與繪製 8-bit RGB PSD／圖層，即時預覽角色，可分別儲存 PNG／草稿或合併烘焙至 lilToon 主色 1～3（僅限編輯器） |
 
-### 🧩 附加元件
+### 附加元件
 
-| 資料夾 | 說明 |
+| 模組 | 說明 |
 |---|---|
-| **lilMCR PCSS** | 專用聚光燈的 PCSS 軟陰影。可切換 PCF（輕量）、半影著色、對原版 lilToon 材質一鍵套用僅 PCSS，以及不產生陰影的遮罩。使用硬體比較濾波，軟陰影約快 1.4～1.9 倍。選單：`Macaron/lilMCR PCSS` |
-| **lilMCR Param Compressor** | 只有在同步參數超過 VRChat 256 bit 上限時才用 NDMF 壓縮，沒超過就完全不動。選單：`Macaron/Param Compressor` |
-| **Skin Press** 🆕 | 即時 VRChat Contacts 肌膚按壓凹陷與 NDMF `UV6` 平滑法線烘焙模組（`lilMCR_Indent`）。選單：`Macaron/Skin Press 肌のへこみ` |
-| **Mesh Editor** 🆕 | 互動式 UV 與 Scene 網格三角形編輯工具（刪除／獨立／反轉法線／左右鏡像，`lilMCR_MeshEditor`）。選單：`Macaron/Mesh Editor メッシュ編集` |
+| **lilMCR PCSS** | 專用聚光燈的 PCSS 軟陰影，支援 PCF（輕量）、半影著色、對原版 lilToon 一鍵套用僅 PCSS、硬體比較濾波（約快 1.4～1.9 倍）與反轉不投影遮罩（`_MCR_NO_CASTER_MASK`）。選單：`Macaron/lilMCR PCSS` |
+| **lilMCR Param Compressor** | 只有在同步參數超過 VRChat 256 bit 上限時才用 NDMF 壓縮。選單：`Macaron/Param Compressor パラメータ圧縮` |
+| **Body Studio** <sup>NEW</sup> | 獨立的非破壞骨架比例調整與衣物防穿模模組（`lilMCR_BodyStudio`）。選單：`Macaron/Body Studio 体型調整` |
+| **Skin Press／Mesh Editor** | 獨立的 Contacts 按壓凹陷（`lilMCR_Indent`）與 UV／Scene 網格編輯（`lilMCR_MeshEditor`）模組 |
 | **Color Changer／Sheer Hair／Neck Seam** | 獨立模組，可個別保留或刪除，不影響主著色器 |
 
 > [!TIP]
-> 每個附加元件與工具模組都是獨立資料夾，不需要的可以直接刪除。
+> 每個附加元件與工具模組皆位於 `Assets/!Macaron_edit/` 下的獨立資料夾，不需要的可以直接刪除。
 
-## 📦 安裝
+## ✦ 安裝
 
 **需求**
 
 | 套件 | 必要 | 用途 |
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | 基礎著色器 |
-| VRChat SDK（Avatars） | ✅ | 角色上傳、選單、Contacts。Skin Press 需要 **3.10.6 以上**（Material Contacts） |
-| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統一 `lilMCR` 遊戲內選單（Light Adjuster、World Shadow、Skin Press 總開關連動）；**Menu Studio** 需 **1.10.0 以上** |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | Param Compressor、Skin Press、非破壞性 Color Changer、Sheer Hair、Eye AO Guard、Face Fix；**Menu Studio** 需 **1.0.0 以上** |
+| VRChat SDK（Avatars） | ✅ | 角色上傳、選單、Contacts（Skin Press 需 **3.10.6 以上**） |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（即時預覽與建置必須）、Param Compressor、Skin Press、非破壞 Color Changer、Sheer Hair、Eye AO Guard、Face Fix；**Menu Studio** 需 **1.0.0 以上** |
+| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統一 `lilMCR` 遊戲內選單、**Body Studio** 選配遊戲內體型切換；**Menu Studio** 需 **1.10.0 以上** |
 
 **步驟**
 
-1. 先在專案裡安裝 lilToon。
-2. 從 [Releases](https://github.com/IROHAuwu/lilMCR/releases) 下載 `.unitypackage` 並匯入。
-   或把本儲存庫的 `Assets/!Macaron_edit` 資料夾複製到專案的 `Assets/` 底下。
+1. 先在 Unity 2022.3 專案中安裝 **lilToon 2.x**。
+2. 從 [Releases](https://github.com/IROHAuwu/lilMCR/releases) 下載 `.unitypackage` 並匯入，或將本儲存庫的 `Assets/!Macaron_edit` 資料夾複製到專案的 `Assets/` 底下。
 
-## 🚀 快速開始
+## ✦ 快速開始
 
-1. 開啟 `Macaron > lilMCR > Avatar Converter`。
-2. 把角色拖進視窗，選擇**完整模式**或**僅 PCSS**。
-3. 按下轉換。之後可用 `Batch Settings`、`lilMCR PCSS`、`Skin Press` 或 `Mesh Editor` 微調。
+1. 開啟 `Macaron > lilMCR > Avatar Converter 変換`。
+2. 拖入角色，選擇**完整模式**或**僅 PCSS**並按下轉換。
+3. 之後可依需求使用 **批次設定**、**lilMCR PCSS**、**Body Studio**、**Skin Press** 或 **Mesh Editor** 微調。
 
 產生的資產會放在 `Assets/lilMCR/`（`ConvertedMaterials`、`Generated`、`ColorChanger`、`NeckSeam`、`MeshEditor`）。舊版 `Assets/liltoon_MCR_*` 路徑仍可讀取與還原。
 
-**Photo Craft：**選取場景角色、Renderer 和材質後即可即時預覽。使用「分別儲存」保留 PNG 及可重新編輯的草稿，或對支援的材質使用「合成至主色 1」。分層編輯以 8-bit RGB PSD 為主，Photoshop 文字、智慧型物件等專用可編輯元素並非完整支援。Photo Craft 提供繁中與日文。
+**Photo Craft：**選取場景角色、Renderer 與材質即可即時預覽。可使用「分別儲存」保留 PNG 與可再編輯的草稿，或對支援的材質使用「合成至主色 1」。分層編輯以 8-bit RGB PSD 為主，Photoshop 文字與智慧型物件等專用可編輯元素並非完整支援。支援繁中與日文。
 
-## 📁 資料夾結構
+## ✦ 資料夾結構
 
-```
+```text
 Assets/!Macaron_edit/
-├─ lilMCR/                  主著色器、Inspector、轉換器、批次設定、World Shadow、Light Adjuster
+├─ lilMCR/                  主著色器、Inspector、轉換器、批次設定、World Shadow、Light Adjuster、Shader Stripper
 ├─ lilMCR_PCSS/             PCSS 軟陰影附加元件
 ├─ lilMCR_ParamCompressor/  NDMF 參數壓縮
 ├─ lilMCR_MaskGenerator/    UV 遮罩產生器
-├─ lilMCR_Indent/           Skin Press 按壓凹陷、預覽與 NDMF 平滑法線烘焙
-├─ lilMCR_MeshEditor/       互動式 UV／Scene 網格編輯器（刪除／獨立／反轉法線／左右鏡像）
+├─ lilMCR_Indent/           Skin Press 按壓凹陷、預覽、AAO 追蹤與 NDMF 平滑法線烘焙
+├─ lilMCR_BodyStudio/       Body Studio 非破壞體型調整、衣物防穿模與動作預覽（NDMF）
+├─ lilMCR_MeshEditor/       互動式 UV／Scene 網格編輯器（刪除／分離／反轉法線／左右鏡像）
 ├─ lilMCR_ColorChanger/     衣裝／頭髮／眼睛換色工具
 ├─ lilMCR_SheerHair/        透髮與瀏海假影（NDMF）
 ├─ lilMCR_EyeAOCap/         眼白 AO 深度遮罩（NDMF）
@@ -138,11 +154,11 @@ Assets/!Macaron_edit/
 └─ lilMCR_NeckSeam/         頭身接縫銜接工具
 ```
 
-## 🌐 語言
+## ✦ 語言
 
-除 Photo Craft 外，所有工具介面皆支援 **English、繁體中文、日本語、한국어**，並跟隨 lilToon Inspector 的語言設定；Photo Craft 提供 **繁體中文與日本語** 介面。
+除 Photo Craft 外，所有工具介面（包含 **Body Studio**）皆支援 **English、繁體中文、日本語、한국어**，並跟隨 lilToon Inspector 的語言設定；Photo Craft 提供 **繁體中文與日本語** 介面。
 
-## 📜 授權與致謝
+## ✦ 授權與致謝
 
 - **lilToon** — lilxyzw。授權見 [`LICENSE_lilToon.txt`](Assets/!Macaron_edit/lilMCR/LICENSE_lilToon.txt)
 - **UzumoreShader** — sigmal00（MIT）。埋入功能參考其構想，實作為 lilMCR 自行撰寫
@@ -151,10 +167,10 @@ Assets/!Macaron_edit/
 
 完整的第三方聲明見各資料夾內的 `THIRD_PARTY_NOTICES.txt`。
 
-## 👤 作者
+## ✦ 作者
 
 **Macaron_uwu**（[@IROHAuwu](https://github.com/IROHAuwu)）
 
 <div align="center">
-<sub>Made with 💜 for VRChat avatars</sub>
+<sub>✦ Crafted for VRChat avatars · <a href="https://irohauwu.github.io/lilMCR/">irohauwu.github.io/lilMCR</a> ✦</sub>
 </div>
