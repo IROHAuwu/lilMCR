@@ -11,6 +11,14 @@
   <link rel="stylesheet" href="css/docs-hub.css" />
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="css/home-obsidian.css" />
+  <script>
+    (function () {
+      var h = location.hash || '';
+      var directSub = h === '#lab' || h.indexOf('#lab/') === 0 || h === '#changelog' || h === '#licenses' || h.indexOf('#tool/') === 0;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!directSub && !reduce) document.documentElement.classList.add('is-intro-boot');
+    })();
+  </script>
 
   <script type="importmap">
     {

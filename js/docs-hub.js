@@ -88,6 +88,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
   function finishIntroOverlayImmediate() {
     clearIntroTimers();
+    document.documentElement.classList.remove('is-intro-boot');
     document.body.classList.remove('is-intro-stage');
     const ov = document.getElementById('vpIntroOverlay');
     if (ov) ov.remove();
@@ -97,12 +98,17 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const hash = window.location.hash || '';
     const onDirectSub = hash === '#lab' || hash.startsWith('#lab/') || hash === '#changelog' || hash === '#licenses' || hash.startsWith('#tool/');
-    if (hasPlayedIntro || reducedMotion || onDirectSub || state.route !== 'home') return false;
+    if (hasPlayedIntro || reducedMotion || onDirectSub || state.route !== 'home') {
+      document.documentElement.classList.remove('is-intro-boot');
+      return false;
+    }
     hasPlayedIntro = true;
 
-    finishIntroOverlayImmediate();
+    clearIntroTimers();
     // Background frosted veil ONLY (no duplicate HTML text — the single real 3D WebGL2 lilMCR animates seamlessly!)
     document.body.classList.add('is-intro-stage');
+    const existing = document.getElementById('vpIntroOverlay');
+    if (existing) existing.remove();
     const ov = document.createElement('div');
     ov.id = 'vpIntroOverlay';
     ov.className = 'vp-intro-overlay';
@@ -112,12 +118,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
     // Safety fallback in case tab was backgrounded
     introTimers.push(setTimeout(() => {
+      document.documentElement.classList.remove('is-intro-boot');
       document.body.classList.remove('is-intro-stage');
-    }, 3400));
+    }, 4100));
     introTimers.push(setTimeout(() => {
       const node = document.getElementById('vpIntroOverlay');
       if (node) node.remove();
-    }, 3900));
+    }, 4900));
     return true;
   }
 
@@ -485,11 +492,12 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           playIntro: shouldPlayIntro,
           onIntroUIReveal: () => {
             clearIntroTimers();
+            document.documentElement.classList.remove('is-intro-boot');
             document.body.classList.remove('is-intro-stage');
             introTimers.push(setTimeout(() => {
               const node = document.getElementById('vpIntroOverlay');
               if (node) node.remove();
-            }, 900));
+            }, 1100));
           }
         });
       }
@@ -1213,7 +1221,9 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           syncMiniUnity();
         }));
         muRoot.querySelectorAll('[data-mu-drop], [data-mu-drag]').forEach(el => el.addEventListener('click', () => {
-          if (state.activeStep === 1) { state.activeStep = 2; syncMiniUnity(); }
+          // Elements carrying [data-mu-step] already advance cleanly (prevents Face Fix skipping Macaron menu step!)
+          if (el.hasAttribute('data-mu-step')) return;
+          if (state.activeStep === 1 && !isSelectFirstTool(tool.id)) { state.activeStep = 2; syncMiniUnity(); }
         }));
         muRoot.querySelectorAll('[data-uc-color]').forEach(sw => sw.addEventListener('click', () => {
           state.uc.outfitColor = sw.getAttribute('data-uc-color');
@@ -1328,12 +1338,14 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       const wrap = document.getElementById('detailSecTabs');
       const glider = document.getElementById('detailSecGlider');
       if (!wrap || !glider) return;
-      const active = wrap.querySelector('.sec-tab.active');
-      if (!active || window.innerWidth <= 640) { glider.style.opacity = '0'; return; }
+      const tabs = Array.from(wrap.querySelectorAll('.sec-tab'));
+      const activeIdx = tabs.findIndex(b => b.classList.contains('active'));
+      if (activeIdx < 0 || window.innerWidth <= 640) { glider.style.opacity = '0'; return; }
       if (instant) glider.style.transition = 'none';
       glider.style.opacity = '1';
-      glider.style.width = active.offsetWidth + 'px';
-      glider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+      glider.style.width = '';
+      glider.style.transform = '';
+      glider.style.setProperty('--tab-idx', String(activeIdx));
       if (instant) { void glider.offsetWidth; glider.style.transition = ''; }
     }
     requestAnimationFrame(() => syncSecGlider(true));

@@ -975,16 +975,16 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
 
     // 0.00 -> 0.85s: lilMCR de-blurs & materializes dead-center
     const fadeInP = runIntro ? easeOutCubic(clampJS(elapsed / 0.85, 0.0, 1.0)) : 1.0;
-    // 1.15 -> 2.85s (1.70s unhurried glide): exact same 3D lilMCR travels back behind the horizon
-    const moveP = runIntro ? easeInOutCubic(clampJS((elapsed - 1.15) / 1.70, 0.0, 1.0)) : 1.0;
-    // 1.25 -> 3.05s (1.80s rise): mountains emerge & horizon glow blooms around it
-    const terrainP = runIntro ? easeOutCubic(clampJS((elapsed - 1.25) / 1.80, 0.0, 1.0)) : 1.0;
-    // 2.55s: reveal topbar, left rail, and bottom-left buttons in frame-locked sync
-    if (runIntro && !didSignalUI && elapsed >= 2.55) {
+    // 1.05 -> 2.25s (1.20s smooth glide): lilMCR clears the far ridge (-30.5) BEFORE mountains rise!
+    const moveP = runIntro ? easeInOutCubic(clampJS((elapsed - 1.05) / 1.20, 0.0, 1.0)) : 1.0;
+    // 1.90 -> 3.60s (1.70s majestic rise): starts gently with easeInOutCubic -> zero collision with moving text
+    const terrainP = runIntro ? easeInOutCubic(clampJS((elapsed - 1.90) / 1.70, 0.0, 1.0)) : 1.0;
+    // 3.05s: reveal topbar (slides down from top edge) & left rail in frame-locked sync
+    if (runIntro && !didSignalUI && elapsed >= 3.05) {
       didSignalUI = true;
       if (onIntroUIReveal) onIntroUIReveal();
     }
-    const skyP = runIntro ? smooth01(clampJS((elapsed - 1.10) / 1.75, 0.0, 1.0)) : 1.0;
+    const skyP = runIntro ? smooth01(clampJS((elapsed - 1.65) / 1.60, 0.0, 1.0)) : 1.0;
 
     // Elevated oblique overview (~22.6° pitch at rest, deepening gently on scroll)
     const camPos = [

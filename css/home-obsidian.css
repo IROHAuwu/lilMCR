@@ -122,6 +122,19 @@ body {
   transition-delay: 220ms;
 }
 
+html.is-intro-boot,
+html.is-intro-boot body,
+body.is-intro-stage {
+  background: #07080d;
+}
+
+html.is-intro-boot .obs-hero-media img,
+body.is-intro-stage .obs-hero-media img {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+html.is-intro-boot .topbar,
 body.is-intro-stage .topbar {
   opacity: 0;
   filter: blur(8px);
@@ -130,6 +143,7 @@ body.is-intro-stage .topbar {
   transition: none;
 }
 
+html.is-intro-boot .vp-hero-actions,
 body.is-intro-stage .vp-hero-actions {
   opacity: 0;
   filter: blur(10px);
@@ -138,6 +152,7 @@ body.is-intro-stage .vp-hero-actions {
   transition: none;
 }
 
+html.is-intro-boot .vp-rail,
 body.is-intro-stage .vp-rail {
   opacity: 0;
   filter: blur(10px);
@@ -1295,6 +1310,9 @@ body.is-subpage-view {
 }
 
 .sec-glider {
+  left: 5px;
+  width: calc((100% - 28px) / 4);
+  transform: translateX(calc(var(--tab-idx, 0) * (100% + 6px)));
   background: rgba(130, 122, 224, 0.22);
   border-color: rgba(185, 178, 238, 0.38);
   box-shadow: 0 6px 18px -10px rgba(130, 122, 224, 0.55);
