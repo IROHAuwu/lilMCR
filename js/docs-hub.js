@@ -28,7 +28,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     shaderMode: 'full',
     openFaq: {},
     activeStep: 0,
-    usageMode: 'sim',
+    usageMode: 'text',
     simDone: false,
     batchPopup: null,
     detailShellMounted: false,
@@ -127,7 +127,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       out += `
         <div class="dir-section">
           <div class="dir-section-head">
-            <h3>${esc(ui.cats.shader)}</h3>
+            <h2>${esc(ui.cats.shader)}</h2>
           </div>
           <div class="shader-grid">
             ${shaders.map(tool => {
@@ -150,7 +150,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       out += `
         <div class="dir-section">
           <div class="dir-section-head is-tool">
-            <h3>${esc(ui.cats.tool)}</h3>
+            <h2>${esc(ui.cats.tool)}</h2>
           </div>
           <div class="tools-grid">
             ${tools.map(tool => {
@@ -689,11 +689,43 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     const ptr = '<span class="u-ptr" aria-hidden="true">◀</span>';
     const menuOpen = isSelectFirstTool(tool.id) ? (step === 1) : (step === 0);
 
+    const projectHtml = `
+      <div class="mu-project">
+        <div class="u-tabbar">
+          <div style="display:flex;align-items:flex-end">
+            <span class="u-tab-active"><span>▤</span>Project</span>
+            <span class="u-tab-inactive">Console</span>
+          </div>
+          <span class="u-tab-kebab">⋮</span>
+        </div>
+        <div class="mu-proj-body">
+          <div class="mu-proj-tree">
+            <div class="u-hrow"><span class="u-tri">▾</span><span>📁 Assets</span></div>
+            <div class="u-hrow u-sub u-sel"><span class="u-tri">▾</span><span>📁 !Macaron_edit</span></div>
+            <div class="u-hrow u-sub"><span class="u-tri">▸</span><span>📁 UnityChan</span></div>
+          </div>
+          <div class="mu-proj-grid">
+            <button type="button" class="mu-asset" draggable="true" data-mu-drag="UnityChan">
+              <span class="mu-asset-ico">🧊</span><span class="mu-asset-name">UnityChan.prefab</span>
+            </button>
+            <button type="button" class="mu-asset">
+              <span class="mu-asset-ico">⚪</span><span class="mu-asset-name">Body_Skin.mat</span>
+            </button>
+            <button type="button" class="mu-asset ${tool.id === 'photo-craft' && step === 1 ? 'u-sel' : ''}" draggable="true" data-mu-drag="Face_Base.psd">
+              <span class="mu-asset-ico">🖼</span><span class="mu-asset-name">Face_Base.psd</span>
+            </button>
+            <button type="button" class="mu-asset">
+              <span class="mu-asset-ico">✨</span><span class="mu-asset-name">lilMCR.shader</span>
+            </button>
+          </div>
+        </div>
+      </div>`;
+
     return `
       <div class="mini-unity" id="miniUnity" data-tool="${tool.id}">
         <div class="mu-topbar">
           <div class="mu-menus">
-            <span class="mu-mitem">File</span><span class="mu-mitem">Edit</span><span class="mu-mitem">Assets</span><span class="mu-mitem">GameObject</span>
+            <span class="mu-mitem">File</span><span class="mu-mitem">Edit</span><span class="mu-mitem">Assets</span><span class="mu-mitem">GameObject</span><span class="mu-mitem">Component</span>
             <div class="mu-macaron-anchor">
               <button type="button" class="mu-macaron-btn ${menuOpen ? 'open' : ''}" id="muMacaronToggle"><span>Macaron</span></button>
               <div class="mu-dd ${menuOpen ? 'open' : ''}" id="muMacaronDd">${buildMiniUnityMenuRows(tool, step, ptr)}</div>
@@ -704,7 +736,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         </div>
         <div class="mu-playbar" aria-hidden="true">
           <div class="mu-play-group"><span class="mu-pbtn active">✥</span><span class="mu-pbtn">↻</span><span class="mu-pbtn">⤢</span></div>
-          <div class="mu-play-group"><span class="mu-pbtn">▶</span><span class="mu-pbtn">⏸</span></div>
+          <div class="mu-play-group"><span class="mu-pbtn">▶</span><span class="mu-pbtn">⏸</span><span class="mu-pbtn">⏭</span></div>
           <div class="mu-play-group"><span class="mu-pbtn">Default ▾</span></div>
         </div>
         <div class="mu-workspace">
@@ -713,6 +745,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <div id="muRightSlot" style="display:contents">${buildLiveToolPane(tool.id, step, doneAll, ptr)}</div>
           <div id="muFloatSlot" style="display:contents">${buildFloatingBatchWindow(doneAll, ptr)}</div>
         </div>
+        ${projectHtml}
       </div>`;
   }
 
@@ -745,15 +778,17 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     }
 
     if (state.tab === 'usage') {
-      const mode = state.usageMode || 'sim';
+      const mode = state.usageMode || 'text';
       const subTabBar = `
         <div class="usage-mode-bar">
-          <div class="usage-subtabs" role="tablist">
-            <button type="button" role="tab" class="usage-subtab ${mode === 'sim' ? 'active' : ''}" data-usage-mode="sim" aria-selected="${mode === 'sim'}">
-              <span>${esc(ui.usageTabSim)}</span>
-            </button>
+          <div class="usage-subtabs" role="tablist" aria-label="Usage view mode">
             <button type="button" role="tab" class="usage-subtab ${mode === 'text' ? 'active' : ''}" data-usage-mode="text" aria-selected="${mode === 'text'}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
               <span>${esc(ui.usageTabText)}</span>
+            </button>
+            <button type="button" role="tab" class="usage-subtab ${mode === 'sim' ? 'active' : ''}" data-usage-mode="sim" aria-selected="${mode === 'sim'}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              <span>${esc(ui.usageTabSim)}</span>
             </button>
           </div>
         </div>`;
@@ -779,7 +814,16 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         <div class="tab-panel notes">
           ${loc.notes.map(n => `
             <div class="note-box ${n.kind === 'tip' ? 'tip' : ''}">
-              <div><strong>${esc(n.t)}</strong><p>${esc(n.d)}</p></div>
+              <div class="note-ico" aria-hidden="true">
+                ${n.kind === 'tip'
+                  ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
+                  : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
+                }
+              </div>
+              <div>
+                <strong>${esc(n.t)}</strong>
+                <p>${esc(n.d)}</p>
+              </div>
             </div>`).join('')}
         </div>`;
     }
@@ -956,6 +1000,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <p class="detail-one-liner">${esc(loc.hook)}</p>
           <div class="detail-meta-row">
             <span class="menu-path-pill">${esc(tool.menu)}</span>
+            <span class="tag-pill">${esc(loc.tag)}</span>
           </div>
         </div>
 
@@ -1161,6 +1206,12 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       const uclLogo = entry.id === 'unity-chan-ucl'
         ? `<img src="assets/unitychan/ucl_logo_light.svg" alt="Unity-Chan License" style="height:44px;width:auto;margin-bottom:10px;display:block" />`
         : '';
+      const itemsHtml = entry.items && entry.items.length
+        ? `<ul class="lic-items">${entry.items.map(it => {
+            const link = it.url ? ` — <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.url)}</a>` : '';
+            return `<li><strong>${esc(it.label)}</strong>: ${esc(it.text)}${link}</li>`;
+          }).join('')}</ul>`
+        : '';
       return `
         <article class="lic-card">
           ${uclLogo}
@@ -1178,6 +1229,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
             ${entry.url ? `<a class="lic-link" href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">${esc(entry.url)}</a>` : ''}
           </div>
           <p class="lic-desc">${esc(desc)}</p>
+          ${itemsHtml}
           <div class="lic-source-path">${esc(ui.licSourceLabel)}${entry.sourceFiles.map(f => esc(f)).join(' / ')}</div>
           <details class="lic-details"${expandAll ? ' open' : ''}>
             <summary>${esc(ui.licShowText)}</summary>
@@ -1224,9 +1276,33 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (expBtn) expBtn.addEventListener('click', () => { state.licExpandAll = !state.licExpandAll; renderLicenses(); });
   }
 
+  function syncSidebarRail(instant) {
+    const wrap = document.getElementById('sidebarNavWrap');
+    const rail = document.getElementById('sideActiveRail');
+    if (!wrap || !rail) return;
+    const active = wrap.querySelector('.side-link.active');
+    if (!active) { rail.style.opacity = '0'; return; }
+    if (instant) rail.style.transition = 'none';
+    rail.style.opacity = '1';
+    rail.style.height = (active.offsetHeight - 10) + 'px';
+    rail.style.transform = 'translateY(' + (active.offsetTop + 5) + 'px)';
+    if (instant) { void rail.offsetWidth; rail.style.transition = ''; }
+  }
+
+  function syncSidebarActive(toolId) {
+    document.querySelectorAll('#detailSidebar .side-link').forEach(btn => {
+      const isCur = btn.getAttribute('data-side-id') === toolId;
+      btn.classList.toggle('active', isCur);
+      if (isCur) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    syncSidebarRail(false);
+  }
+
   function navigate(route, pushHash = true) {
     const valid = route === 'home' || route === 'changelog' || route === 'licenses' || TOOLS.some(t => t.id === route);
     const nextRoute = valid ? route : 'home';
+    const prevRoute = state.route;
     state.route = nextRoute;
     state.tab = 'features';
     state.activeStep = 0;
@@ -1241,6 +1317,12 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (backdrop) backdrop.classList.remove('open');
     const isSubpage = nextRoute !== 'home';
     document.body.classList.toggle('is-subpage-view', isSubpage);
+    const mobBtn = document.getElementById('mobileMenuBtn');
+    if (mobBtn) mobBtn.classList.toggle('show-on-detail', nextRoute !== 'home' && nextRoute !== 'changelog' && nextRoute !== 'licenses');
+    const clNav = document.getElementById('changelogNavBtn');
+    if (clNav) clNav.classList.toggle('is-active', nextRoute === 'changelog');
+    const licNav = document.getElementById('licensesNavBtn');
+    if (licNav) licNav.classList.toggle('is-active', nextRoute === 'licenses');
     if (onRouteChange) onRouteChange(nextRoute);
 
     if (nextRoute === 'home') {
@@ -1257,6 +1339,12 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     } else if (nextRoute === 'licenses') {
       state.detailShellMounted = false;
       renderLicenses();
+    } else if (state.detailShellMounted && document.getElementById('detailSidebar') && document.getElementById('detailMain')) {
+      if (prevRoute !== nextRoute) {
+        syncSidebarActive(nextRoute);
+        toggleDrawer(false);
+        renderDetailMainOnly(nextRoute, true);
+      }
     } else {
       mountDetailShell(nextRoute);
     }
