@@ -1,10 +1,10 @@
-// Lightweight Pure WebGL2 Real-Time 3D Nocturnal Basalt Ridge Terrain
+// Lightweight Pure WebGL2 Aerial Top-Down Stratified Basalt Terrain
 // Zero external dependencies (no Three.js / FBX download on homepage open).
 // Features:
-// - Real 3D displaced ridged-multifractal terrain mesh with subtle camera parallax
-// - Real-time mouse-driven 3D hovering moonlight source with raymarched ridge self-shadows
-// - Per-pixel analytic heightfield normals + fine volcanic stone micro-grain + cavity AO
-// - Exponential slate fog, volumetric cursor mist, IGN anti-banding dithering
+// - Wide aerial-oblique 3D terrain grid filling 100% of the hero frame
+// - Organic domain-warped geological strata ledges (terraced basalt shelves + crevice AO)
+// - Exact cursor ray-plane projection so the hovering 3D moonlight follows the mouse directly
+// - Dark, mysterious low-key exposure with raymarched shelf self-shadows & rim glints
 // - Auto-pauses when scrolled offscreen, tab hidden, or #lab is open (0% wasted GPU)
 
 const VERT_SRC = /* glsl */ `#version 300 es
@@ -17,10 +17,8 @@ uniform float uTime;
 uniform vec2 uTerrainScale;
 
 out vec3 vWorldPos;
-out float vHeight;
 out vec2 vGridUv;
 
-// Fast deterministic hash for vertex-side terrain elevation
 float hash21(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
   p += dot(p, p + 34.23);
@@ -38,47 +36,46 @@ float vnoise(vec2 p) {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float ridgedOctave(vec2 p) {
-  float n = vnoise(p);
-  float r = 1.0 - abs(n * 2.0 - 1.0);
-  return r * r;
-}
-
 const mat2 OCT_ROT = mat2(0.80, -0.60, 0.60, 0.80);
 
-float terrainHeight(vec2 xz) {
-  // Subtle ultra-slow atmospheric breathing drift so ridges feel subtly alive
-  vec2 p = xz * 0.245 + vec2(0.0, -uTime * 0.008);
-  vec2 warp = vec2(vnoise(p * 0.85 + vec2(1.7, 9.2)), vnoise(p * 0.85 + vec2(8.3, 2.8)));
-  p += (warp - 0.5) * 0.68;
+float fbmBase(vec2 xz) {
+  vec2 p = xz * 0.14 + vec2(0.0, -uTime * 0.005);
+  vec2 w = vec2(
+    vnoise(p * 1.1 + vec2(2.3, 7.1)),
+    vnoise(p * 1.1 + vec2(8.7, 1.9))
+  );
+  p += (w - 0.5) * 1.25;
 
   float sum = 0.0;
-  float amp = 1.15;
-  float weight = 1.0;
-
+  float amp = 0.62;
   for (int i = 0; i < 4; i++) {
-    float r = ridgedOctave(p);
-    r *= weight;
-    weight = clamp(r * 1.45, 0.22, 1.0);
-    sum += r * amp;
-    p = OCT_ROT * p * 2.06 + vec2(3.1, -1.9);
+    sum += vnoise(p) * amp;
+    p = OCT_ROT * p * 2.02 + vec2(3.4, -2.1);
     amp *= 0.48;
   }
+  return sum;
+}
 
-  // Sculpt dramatic side flanks & deeper central valley for effortless hero typography legibility
-  float centerBowl = smoothstep(0.0, 6.2, length(xz * vec2(0.75, 0.95) - vec2(0.0, -0.5)));
-  float flankLift = mix(0.46, 1.18, centerBowl);
-  float backSlope = smoothstep(-10.0, 7.0, -xz.y) * 0.72;
-  return (sum - 0.88) * flankLift + backSlope;
+float strataHeight(vec2 xz) {
+  float b = fbmBase(xz);
+  // Subtle sweeping canyon dip across the lower-center to frame depth majestically
+  float canyon = smoothstep(0.0, 9.5, abs(xz.x * 0.85 + sin(xz.y * 0.18) * 2.4));
+  float macro = b * 2.35 + canyon * 0.48 - 1.35;
+
+  // Soft-stepped vertex terracing (crisp razor strata shelves refined in fragment shader)
+  float layers = macro * 3.1;
+  float idx = floor(layers);
+  float f = fract(layers);
+  float stepped = idx + smoothstep(0.50, 0.92, f);
+  return stepped / 3.1;
 }
 
 void main() {
   vec2 xz = aPos * uTerrainScale;
-  float h = terrainHeight(xz);
+  float h = strataHeight(xz);
   vec3 worldPos = vec3(xz.x, h, xz.y);
 
   vWorldPos = worldPos;
-  vHeight = h;
   vGridUv = aPos * 0.5 + 0.5;
   gl_Position = uViewProj * vec4(worldPos, 1.0);
 }
@@ -88,14 +85,12 @@ const FRAG_SRC = /* glsl */ `#version 300 es
 precision highp float;
 
 in vec3 vWorldPos;
-in float vHeight;
 in vec2 vGridUv;
 
 uniform vec3 uCamPos;
 uniform vec3 uLightPos;
 uniform vec3 uLightTarget;
 uniform float uTime;
-uniform float uLightPresence;
 
 out vec4 fragColor;
 
@@ -116,182 +111,182 @@ float vnoise(vec2 p) {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float ridgedOctave(vec2 p) {
-  float n = vnoise(p);
-  float r = 1.0 - abs(n * 2.0 - 1.0);
-  return r * r;
-}
-
 const mat2 OCT_ROT = mat2(0.80, -0.60, 0.60, 0.80);
 
-// Exact matching heightfield + fine mineral ridge detail for crisp fragment-level shading
-float heightBase(vec2 xz) {
-  vec2 p = xz * 0.245 + vec2(0.0, -uTime * 0.008);
-  vec2 warp = vec2(vnoise(p * 0.85 + vec2(1.7, 9.2)), vnoise(p * 0.85 + vec2(8.3, 2.8)));
-  p += (warp - 0.5) * 0.68;
+float fbmBase(vec2 xz) {
+  vec2 p = xz * 0.14 + vec2(0.0, -uTime * 0.005);
+  vec2 w = vec2(
+    vnoise(p * 1.1 + vec2(2.3, 7.1)),
+    vnoise(p * 1.1 + vec2(8.7, 1.9))
+  );
+  p += (w - 0.5) * 1.25;
 
   float sum = 0.0;
-  float amp = 1.15;
-  float weight = 1.0;
-
+  float amp = 0.62;
   for (int i = 0; i < 4; i++) {
-    float r = ridgedOctave(p);
-    r *= weight;
-    weight = clamp(r * 1.45, 0.22, 1.0);
-    sum += r * amp;
-    p = OCT_ROT * p * 2.06 + vec2(3.1, -1.9);
+    sum += vnoise(p) * amp;
+    p = OCT_ROT * p * 2.02 + vec2(3.4, -2.1);
     amp *= 0.48;
   }
-
-  float centerBowl = smoothstep(0.0, 6.2, length(xz * vec2(0.75, 0.95) - vec2(0.0, -0.5)));
-  float flankLift = mix(0.46, 1.18, centerBowl);
-  float backSlope = smoothstep(-10.0, 7.0, -xz.y) * 0.72;
-  return (sum - 0.88) * flankLift + backSlope;
+  return sum;
 }
 
-float heightMicro(vec2 xz) {
-  vec2 mp = xz * 1.55 + vec2(0.0, -uTime * 0.008 * 6.3);
-  float m = ridgedOctave(mp) * 0.088;
-  m += (vnoise(mp * 4.1) - 0.5) * 0.036;
-  return m;
+// Detailed geological strata heightfield (layered flat slate shelves + crisp carved risers)
+float strataHeightFull(vec2 xz, out float outFrac, out float outLayerIdx) {
+  float b = fbmBase(xz);
+  float canyon = smoothstep(0.0, 9.5, abs(xz.x * 0.85 + sin(xz.y * 0.18) * 2.4));
+  // Fine irregular edge fracture wobble so contour lines feel like real volcanic rock strata
+  float wobble = (vnoise(xz * 1.05 + vec2(0.0, -uTime * 0.005 * 7.5)) - 0.5) * 0.055;
+  float macro = b * 2.35 + canyon * 0.48 - 1.35 + wobble;
+
+  float scale = 3.65;
+  float layers = macro * scale;
+  outLayerIdx = floor(layers);
+  outFrac = fract(layers);
+  float stepped = outLayerIdx + smoothstep(0.54, 0.90, outFrac);
+  return stepped / scale;
 }
 
-// Lighter 3-octave heightfield for fast raymarched soft shadows on mobile & laptop GPUs
-float heightShadow(vec2 xz) {
-  vec2 p = xz * 0.245 + vec2(0.0, -uTime * 0.008);
-  vec2 warp = vec2(vnoise(p * 0.85 + vec2(1.7, 9.2)), vnoise(p * 0.85 + vec2(8.3, 2.8)));
-  p += (warp - 0.5) * 0.68;
+float strataHeightFast(vec2 xz) {
+  float pScale = 0.14;
+  vec2 p = xz * pScale + vec2(0.0, -uTime * 0.005);
+  vec2 w = vec2(
+    vnoise(p * 1.1 + vec2(2.3, 7.1)),
+    vnoise(p * 1.1 + vec2(8.7, 1.9))
+  );
+  p += (w - 0.5) * 1.25;
 
   float sum = 0.0;
-  float amp = 1.15;
-  float weight = 1.0;
-
+  float amp = 0.62;
   for (int i = 0; i < 3; i++) {
-    float r = ridgedOctave(p);
-    r *= weight;
-    weight = clamp(r * 1.45, 0.22, 1.0);
-    sum += r * amp;
-    p = OCT_ROT * p * 2.06 + vec2(3.1, -1.9);
+    sum += vnoise(p) * amp;
+    p = OCT_ROT * p * 2.02 + vec2(3.4, -2.1);
     amp *= 0.48;
   }
-
-  float centerBowl = smoothstep(0.0, 6.2, length(xz * vec2(0.75, 0.95) - vec2(0.0, -0.5)));
-  float flankLift = mix(0.46, 1.18, centerBowl);
-  float backSlope = smoothstep(-10.0, 7.0, -xz.y) * 0.72;
-  return (sum - 0.88) * flankLift + backSlope;
+  float canyon = smoothstep(0.0, 9.5, abs(xz.x * 0.85 + sin(xz.y * 0.18) * 2.4));
+  float macro = sum * 2.35 + canyon * 0.48 - 1.35;
+  float scale = 3.65;
+  float layers = macro * scale;
+  return (floor(layers) + smoothstep(0.54, 0.90, fract(layers))) / scale;
 }
 
-// Fast soft ridge self-shadow march toward the mouse light source
-float calcMouseShadow(vec3 ro, vec3 lp) {
+// Fine volcanic basalt mineral grain perturbation
+float mineralGrain(vec2 xz) {
+  vec2 mp = xz * 2.35 + vec2(0.0, -uTime * 0.005 * 16.8);
+  return vnoise(mp) * 0.55 + vnoise(mp * 3.8) * 0.30 + vnoise(mp * 9.2) * 0.15;
+}
+
+// Raymarched self-shadowing across stacked basalt ledges toward the mouse moonlight source
+float calcStrataShadow(vec3 ro, vec3 lp) {
   vec3 toL = lp - ro;
   float maxD = length(toL);
   vec3 rd = toL / max(maxD, 0.001);
   float shadow = 1.0;
-  float t = 0.22;
-  for (int i = 0; i < 5; i++) {
+  float t = 0.16;
+  for (int i = 0; i < 6; i++) {
     vec3 p = ro + rd * t;
-    float th = heightShadow(p.xz);
+    float th = strataHeightFast(p.xz);
     float diff = p.y - th;
-    shadow = min(shadow, clamp(diff * 2.1 + 0.04, 0.0, 1.0));
-    t += 0.48 + float(i) * 0.28;
+    shadow = min(shadow, clamp(diff * 2.65 + 0.03, 0.0, 1.0));
+    t += 0.28 + float(i) * 0.19;
     if (t >= maxD || shadow <= 0.01) break;
   }
   return smoothstep(0.0, 1.0, shadow);
 }
 
-// Interleaved Gradient Noise to remove 8-bit dark gradient banding
+// Interleaved Gradient Noise for banding-free deep midnight gradients
 float ign(vec2 fragCoord) {
   return fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715))));
 }
 
 void main() {
   vec2 xz = vWorldPos.xz;
-  float eps = 0.085;
-  float hc = heightBase(xz);
-  float hx = heightBase(xz + vec2(eps, 0.0));
-  float hz = heightBase(xz + vec2(0.0, eps));
+  float eps = 0.055;
+  float fracC, layerC, tmpF, tmpL;
+  float hc = strataHeightFull(xz, fracC, layerC);
+  float hx = strataHeightFull(xz + vec2(eps, 0.0), tmpF, tmpL);
+  float hz = strataHeightFull(xz + vec2(0.0, eps), tmpF, tmpL);
 
   // Fine mineral grain normal
-  float me = 0.036;
-  float m0 = heightMicro(xz);
-  float mcx = heightMicro(xz + vec2(me, 0.0)) - m0;
-  float mcz = heightMicro(xz + vec2(0.0, me)) - m0;
+  float me = 0.035;
+  float g0 = mineralGrain(xz);
+  float gx = mineralGrain(xz + vec2(me, 0.0)) - g0;
+  float gz = mineralGrain(xz + vec2(0.0, me)) - g0;
 
-  vec3 N = normalize(vec3((hc - hx) - mcx * 1.45, eps, (hc - hz) - mcz * 1.45));
+  vec3 N = normalize(vec3((hc - hx) - gx * 0.042, eps, (hc - hz) - gz * 0.042));
   vec3 V = normalize(uCamPos - vWorldPos);
 
-  // Curvature-based cavity AO (deep crevices darken to velvety midnight slate)
-  float avgNeighbor = 0.5 * (hx + hz);
-  float ridgeCurv = clamp((hc - avgNeighbor) * 8.5, -1.0, 1.0);
-  float ao = clamp(0.28 + 0.48 * smoothstep(-0.75, 1.35, hc) + ridgeCurv * 0.28, 0.12, 1.0);
+  // Dramatic carved strata occlusion: deep shadow tucked under each riser lip
+  float seamAO = mix(0.20, 1.0, smoothstep(0.46, 0.72, fracC));
+  float riserLip = smoothstep(0.80, 0.94, fracC) * (1.0 - smoothstep(0.95, 1.0, fracC));
+  float shelfVar = 0.80 + 0.20 * hash21(vec2(layerC, 17.3));
+  float elevationAO = smoothstep(-1.15, 1.35, hc);
+  float ao = clamp((0.20 + 0.62 * elevationAO) * mix(0.55, 1.0, seamAO), 0.08, 1.0);
 
-  // Matte volcanic basalt base albedo (linear space dark charcoal slate-gray)
-  float grain = vnoise(xz * 8.5) * 0.5 + vnoise(xz * 23.0) * 0.5;
-  vec3 albedo = mix(vec3(0.022, 0.024, 0.038), vec3(0.056, 0.060, 0.090), grain * 0.58 + smoothstep(-0.2, 1.5, hc) * 0.42);
+  // Deep matte obsidian-basalt albedo (low saturation slate charcoal)
+  vec3 baseDark = vec3(0.015, 0.016, 0.026);
+  vec3 baseMid  = vec3(0.040, 0.043, 0.068);
+  vec3 albedo = mix(baseDark, baseMid, g0 * 0.52 + elevationAO * 0.30) * shelfVar;
 
-  // 1. Ultra-dim Ambient Moonlight Horizon Rim (mysterious silhouette at rest)
-  vec3 moonDir = normalize(vec3(0.58, 0.24, -0.78));
+  // 1. Ultra-dim nocturnal ambient (keeps the overall scene dark & mysterious!)
+  vec3 moonDir = normalize(vec3(0.42, 0.45, -0.78));
   float moonNdl = clamp(dot(N, moonDir), 0.0, 1.0);
-  float moonRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.6) * smoothstep(-0.1, 0.85, ridgeCurv + 0.28);
-  vec3 moonCol = vec3(0.32, 0.30, 0.62);
-  vec3 col = albedo * vec3(0.11, 0.12, 0.22) * ao;
-  col += albedo * moonCol * moonNdl * 0.32 * ao;
-  col += moonCol * moonRim * 0.045 * (0.4 + 0.6 * ao);
+  vec3 moonCol = vec3(0.28, 0.27, 0.56);
+  vec3 col = albedo * vec3(0.065, 0.072, 0.14) * ao;
+  col += albedo * moonCol * moonNdl * 0.18 * ao;
+  // Whisper-faint moonlight rim on distant unlit strata lips so mysterious texture reads everywhere
+  col += moonCol * riserLip * 0.0085 * (0.3 + 0.7 * elevationAO);
 
-  // 2. Real-Time Mouse-Driven 3D Point Light + Directional Focus Cone + Soft Ridge Shadows
+  // 2. Focused Mouse 3D Moonlight Lantern + Real-Time Self-Shadows
   vec3 toLight = uLightPos - vWorldPos;
   float dist = length(toLight);
   vec3 L = toLight / max(dist, 0.001);
   vec3 H = normalize(L + V);
 
-  float atten = 1.0 / (1.0 + dist * dist * 0.095);
+  // Focused mysterious pool around cursor rather than flooding the whole terrain
+  float radial = exp(-dist * dist * 0.046);
+  float falloff = 1.0 / (1.0 + dist * dist * 0.075);
   vec3 spotAxis = normalize(uLightTarget - uLightPos);
-  float cone = smoothstep(0.06, 0.72, dot(-L, spotAxis));
-  float lightGain = atten * mix(0.32, 1.0, cone) * uLightPresence;
+  float cone = smoothstep(0.18, 0.88, dot(-L, spotAxis));
+  float lightGain = falloff * (0.25 + 0.75 * cone) * (0.18 + 0.82 * radial);
 
-  float wrapNdl = clamp((dot(N, L) + 0.14) / 1.14, 0.0, 1.0);
-  float spec = pow(clamp(dot(N, H), 0.0, 1.0), 28.0);
-  float crestSpec = pow(clamp(dot(N, H), 0.0, 1.0), 10.0) * smoothstep(-0.08, 0.8, ridgeCurv);
-  float grazingRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8) * pow(clamp(dot(L, -V) * 0.5 + 0.5, 0.0, 1.0), 1.4);
+  float wrapNdl = clamp((dot(N, L) + 0.12) / 1.12, 0.0, 1.0);
+  float spec = pow(clamp(dot(N, H), 0.0, 1.0), 34.0);
+  float lipSpec = riserLip * (0.38 + 0.62 * wrapNdl);
+  float sh = calcStrataShadow(vWorldPos, uLightPos);
 
-  float sh = calcMouseShadow(vWorldPos, uLightPos);
-  // Official lilMCR desaturated periwinkle blue-purple moonlight
-  vec3 mouseTint = vec3(0.46, 0.43, 0.92);
-  vec3 mouseCore = vec3(0.68, 0.66, 0.98);
+  // Desaturated official lilMCR blue-purple moonlight
+  vec3 tintViolet = vec3(0.46, 0.43, 0.92);
+  vec3 tintIce    = vec3(0.70, 0.68, 0.98);
 
   vec3 lit = vec3(0.0);
-  lit += albedo * mouseTint * wrapNdl * (0.08 + 2.45 * sh) * ao * 3.1;
-  lit += mouseCore * spec * (0.05 + 0.42 * sh) * mix(0.3, 1.0, smoothstep(-0.3, 1.1, hc)) * 0.22;
-  lit += mouseTint * crestSpec * (0.12 + 0.88 * sh) * 0.18;
-  lit += mouseTint * grazingRim * (0.12 + 0.88 * sh) * 0.14;
-  col += lit * lightGain * 1.35;
+  lit += albedo * tintViolet * wrapNdl * (0.04 + 2.9 * sh) * ao * 3.4;
+  lit += tintIce * spec * (0.04 + 0.56 * sh) * (0.4 + 0.6 * elevationAO) * 0.20;
+  // Crisp thin moonlight edge catching each carved rock stratum lip under the cursor
+  lit += tintIce * lipSpec * (0.08 + 0.92 * sh) * 0.115;
+  col += lit * lightGain * 1.48;
 
-  // 3. Subtle atmospheric scatter around cursor light
-  float glowProx = exp(-dist * dist * 0.085) * uLightPresence;
-  col += vec3(0.030, 0.028, 0.082) * glowProx * 0.82;
+  // Faint moody blue-purple atmospheric mist halo tightly around cursor light
+  col += vec3(0.022, 0.020, 0.062) * exp(-dist * dist * 0.075) * 0.55;
 
-  // Fine crest grazing rim sparkle when mouse light sweeps across sharp ridges
-  float crestEdge = smoothstep(0.04, 0.68, ridgeCurv);
-  col += mouseCore * crestEdge * lightGain * (0.14 + 0.86 * sh) * 0.14;
-
-  // 4. Exact linear-space midnight slate fog matching #090a10 seamlessly after gamma
+  // 3. Midnight distance fog blending seamlessly into #090a10
   float camDist = length(uCamPos - vWorldPos);
-  float fogAmt = 1.0 - exp(-camDist * camDist * 0.0085);
-  vec3 fogColor = vec3(0.00052, 0.00065, 0.00175);
+  float fogAmt = 1.0 - exp(-camDist * camDist * 0.0024);
+  vec3 fogColor = vec3(0.00048, 0.00058, 0.00160);
   col = mix(col, fogColor, clamp(fogAmt, 0.0, 1.0));
 
-  // Soft outer grid fade so mesh edges never clip
-  float edgeFade = smoothstep(0.0, 0.16, vGridUv.x)
-                 * smoothstep(1.0, 0.84, vGridUv.x)
-                 * smoothstep(0.0, 0.12, vGridUv.y)
-                 * smoothstep(1.0, 0.78, vGridUv.y);
+  // Soft outer fade on top/bottom/sides to prevent any hard mesh silhouette
+  float edgeFade = smoothstep(0.0, 0.12, vGridUv.x)
+                 * smoothstep(1.0, 0.88, vGridUv.x)
+                 * smoothstep(0.0, 0.14, vGridUv.y)
+                 * smoothstep(1.0, 0.82, vGridUv.y);
   col = mix(fogColor, col, edgeFade);
 
-  // Gentle Filmic shoulder (keeps shadows deep & mysterious, never blows out white)
-  col = col / (col + vec3(0.82));
+  // Dark mysterious filmic curve (prevents bright washouts)
+  col = col / (col + vec3(0.78));
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
 
-  // Subtle IGN anti-banding dither in dark midnight shadows
+  // Anti-banding IGN dither
   col += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
 
   fragColor = vec4(col, 1.0);
@@ -363,6 +358,43 @@ function mulMat4(a, b) {
   return out;
 }
 
+// Intersect cursor NDC ray directly with horizontal plane y = planeY so light tracks mouse precisely
+function projectNdcToPlane(ndcX, ndcY, fovRad, aspect, eye, target, planeY) {
+  let fx = target[0] - eye[0];
+  let fy = target[1] - eye[1];
+  let fz = target[2] - eye[2];
+  let fl = Math.hypot(fx, fy, fz) || 1;
+  fx /= fl; fy /= fl; fz /= fl;
+
+  // right = normalize(forward x (0, 1, 0)) = (-fz, 0, fx)
+  let rx = -fz;
+  let ry = 0;
+  let rz = fx;
+  let rl = Math.hypot(rx, ry, rz) || 1;
+  rx /= rl; rz /= rl;
+
+  // camUp = right x forward
+  const ux = ry * fz - rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy - ry * fx;
+
+  const tanHalf = Math.tan(fovRad * 0.5);
+  const px = ndcX * aspect * tanHalf;
+  const py = ndcY * tanHalf;
+
+  let dx = fx + rx * px + ux * py;
+  let dy = fy + ry * px + uy * py;
+  let dz = fz + rz * px + uz * py;
+  const dl = Math.hypot(dx, dy, dz) || 1;
+  dx /= dl; dy /= dl; dz /= dl;
+
+  if (dy >= -0.04) {
+    return [eye[0] + dx * 18.0, planeY, eye[2] + dz * 18.0];
+  }
+  const t = Math.min(26.0, Math.max(2.0, (planeY - eye[1]) / dy));
+  return [eye[0] + dx * t, planeY, eye[2] + dz * t];
+}
+
 export function mountHeroTerrainGL(canvas, heroSection) {
   if (!canvas || !heroSection) return () => {};
 
@@ -395,10 +427,10 @@ export function mountHeroTerrainGL(canvas, heroSection) {
     return () => {};
   }
 
-  // Adaptive resolution grid (sharp on desktop, light on mobile)
+  // Expansive dense aerial grid filling the entire hero screen edge-to-edge
   const isNarrow = window.innerWidth < 760;
-  const segX = isNarrow ? 88 : 148;
-  const segY = isNarrow ? 64 : 104;
+  const segX = isNarrow ? 96 : 168;
+  const segY = isNarrow ? 76 : 128;
   const verts = new Float32Array((segX + 1) * (segY + 1) * 2);
   let vp = 0;
   for (let iy = 0; iy <= segY; iy++) {
@@ -445,7 +477,6 @@ export function mountHeroTerrainGL(canvas, heroSection) {
   const uCamPos = gl.getUniformLocation(prog, 'uCamPos');
   const uLightPos = gl.getUniformLocation(prog, 'uLightPos');
   const uLightTarget = gl.getUniformLocation(prog, 'uLightTarget');
-  const uLightPresence = gl.getUniformLocation(prog, 'uLightPresence');
 
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
@@ -470,11 +501,10 @@ export function mountHeroTerrainGL(canvas, heroSection) {
   const ro = new ResizeObserver(() => resize());
   ro.observe(heroSection);
 
-  // Pointer-driven 3D hovering moonlight lantern state
-  let targetNdcX = 0.22;
-  let targetNdcY = 0.16;
-  let curNdcX = 0.22;
-  let curNdcY = 0.16;
+  let targetNdcX = 0.25;
+  let targetNdcY = 0.10;
+  let curNdcX = 0.25;
+  let curNdcY = 0.10;
   let userMovedPointer = false;
   let lastPointerMoveAt = 0;
 
@@ -510,38 +540,36 @@ export function mountHeroTerrainGL(canvas, heroSection) {
   let rafId = 0;
   const startAt = performance.now();
   let lastFrame = startAt;
+  const fovRad = (42 * Math.PI) / 180;
 
   const drawFrame = (now) => {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) * 0.001));
     lastFrame = now;
     const elapsed = (now - startAt) * 0.001;
 
-    // Gentle autonomous moonbeam glide until cursor moves (or after long idle)
     const idleLong = userMovedPointer && (now - lastPointerMoveAt > 6500);
     if (!reducedMotion && (!userMovedPointer || idleLong)) {
-      targetNdcX = Math.sin(elapsed * 0.24) * 0.56;
-      targetNdcY = 0.08 + Math.cos(elapsed * 0.19) * 0.24;
+      targetNdcX = Math.sin(elapsed * 0.22) * 0.52;
+      targetNdcY = Math.cos(elapsed * 0.17) * 0.36;
     }
 
-    const smooth = 1.0 - Math.exp(-dt * (userMovedPointer && !idleLong ? 7.5 : 1.6));
+    const smooth = 1.0 - Math.exp(-dt * (userMovedPointer && !idleLong ? 8.0 : 1.5));
     curNdcX += (targetNdcX - curNdcX) * smooth;
     curNdcY += (targetNdcY - curNdcY) * smooth;
 
-    // Camera with restrained 3D parallax driven by cursor position
-    const camPos = [curNdcX * 0.62, 2.38 + curNdcY * 0.22, 7.65];
-    const camTarget = [curNdcX * 0.25, 0.22 + curNdcY * 0.16, -2.4];
+    // High aerial oblique camera looking steeply across an expansive field of basalt strata
+    const camPos = [curNdcX * 0.85, 9.2 + curNdcY * 0.28, 7.2];
+    const camTarget = [curNdcX * 0.32, -0.35, -0.95];
     const aspect = width / Math.max(1, height);
     const vpMat = mulMat4(
-      perspectiveMat4((42 * Math.PI) / 180, aspect, 0.15, 45.0),
+      perspectiveMat4(fovRad, aspect, 0.2, 55.0),
       lookAtMat4(camPos, camTarget, [0, 1, 0])
     );
 
-    // Map cursor directly to a hovering 3D point light skimming across the basalt peaks
-    const lx = curNdcX * 6.8;
-    const lz = -0.8 - curNdcY * 5.2;
-    const ly = 1.95 + Math.max(-0.2, curNdcY * 0.85);
-    const tx = lx * 0.72;
-    const tz = lz - 0.65;
+    // Exact ray-plane hit so the light pool glides directly under the mouse cursor everywhere
+    const hit = projectNdcToPlane(curNdcX, curNdcY, fovRad, aspect, camPos, camTarget, 0.0);
+    const lightPos = [hit[0] + curNdcX * 0.45, 2.35, hit[2] + 0.55];
+    const lightTarget = [hit[0], -0.45, hit[2]];
 
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(prog);
@@ -549,11 +577,10 @@ export function mountHeroTerrainGL(canvas, heroSection) {
 
     gl.uniformMatrix4fv(uViewProj, false, vpMat);
     gl.uniform1f(uTime, reducedMotion ? 0.0 : elapsed);
-    gl.uniform2f(uTerrainScale, 12.2, 10.6);
+    gl.uniform2f(uTerrainScale, 24.0, 20.5);
     gl.uniform3f(uCamPos, camPos[0], camPos[1], camPos[2]);
-    gl.uniform3f(uLightPos, lx, ly, lz);
-    gl.uniform3f(uLightTarget, tx, -0.35, tz);
-    gl.uniform1f(uLightPresence, 1.0);
+    gl.uniform3f(uLightPos, lightPos[0], lightPos[1], lightPos[2]);
+    gl.uniform3f(uLightTarget, lightTarget[0], lightTarget[1], lightTarget[2]);
 
     gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
     gl.bindVertexArray(null);
@@ -574,7 +601,6 @@ export function mountHeroTerrainGL(canvas, heroSection) {
     drawFrame(now);
   };
 
-  // Render first frame immediately so transition is instant
   drawFrame(startAt);
   if (!reducedMotion) {
     rafId = requestAnimationFrame(loop);
