@@ -74,8 +74,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   const backdrop = document.getElementById('backdrop');
   const liveAnnouncer = document.getElementById('liveAnnouncer');
   let disposeHeroTerrain = null;
+  let railObserver = null;
 
   function unmountHeroTerrain() {
+    if (railObserver) {
+      railObserver.disconnect();
+      railObserver = null;
+    }
     if (disposeHeroTerrain) {
       disposeHeroTerrain();
       disposeHeroTerrain = null;
@@ -226,31 +231,40 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
     directoryMount.innerHTML = `
       <main class="obs-home">
-        <section class="obs-hero">
+        <nav class="vp-rail" id="vpRail" aria-label="Section navigation">
+          <button type="button" class="vp-rail-item is-active" data-scroll-target="heroTop">${esc(lab.navIntro)}</button>
+          <button type="button" class="vp-rail-item" data-scroll-target="coreShaders">${esc(lab.navShaders)}</button>
+          <button type="button" class="vp-rail-item" data-scroll-target="toolsList">${esc(lab.navTools)}</button>
+          <button type="button" class="vp-rail-item" data-open-lab="core">${esc(lab.navLab)}</button>
+        </nav>
+
+        <section class="obs-hero vp-hero" id="heroTop">
           <div class="obs-hero-media" aria-hidden="true">
             <img src="assets/home/hero-sculpture.webp" alt="" decoding="async" fetchpriority="high" />
             <canvas class="hero-terrain-canvas" id="heroTerrainCanvas" aria-hidden="true"></canvas>
           </div>
-          <div class="obs-hero-vignette" aria-hidden="true"></div>
+          <div class="vp-hero-scrim" aria-hidden="true"></div>
 
-          <div class="obs-hero-inner">
-            <div class="obs-hero-mark">
-              <img src="${logoSrc}" alt="lilMCR" />
+          <div class="vp-hero-bottom">
+            <div class="vp-hero-brand">
+              <img src="${logoSrc}" alt="lilMCR" class="vp-hero-logo" />
+              <h1 class="vp-hero-title">lilMCR</h1>
             </div>
-            <h1 class="obs-hero-title">lilMCR</h1>
-            <p class="obs-hero-lead">${esc(lab.heroLeadA)}<span class="obs-warm">${esc(lab.heroLeadB)}</span></p>
-            <div class="obs-cta-orbit">
-              <button type="button" class="obs-cta-btn" data-open-lab="core">
+            <p class="vp-hero-lead">${esc(lab.heroLeadA)}<span class="obs-warm">${esc(lab.heroLeadB)}</span></p>
+            <div class="vp-hero-actions">
+              <button type="button" class="vp-btn-primary" data-open-lab="core">
                 <span>${esc(lab.enterLabBtn)}</span>
-                <span class="obs-cta-arrow" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-                </span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+              </button>
+              <button type="button" class="vp-action-link" data-scroll-target="toolsList">
+                <span>${esc(lab.browseToolsBtn)}</span>
+                <span aria-hidden="true">↓</span>
               </button>
             </div>
           </div>
         </section>
 
-        <section class="obs-showcase">
+        <section class="obs-showcase" id="coreShaders">
           <div class="obs-container">
             <h2 class="obs-section-title">${esc(lab.showcaseHeading)}</h2>
             <div class="obs-shader-grid">
@@ -338,11 +352,35 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
     bindOpticalSurfaceEffects(directoryMount);
 
+    directoryMount.querySelectorAll('[data-scroll-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-scroll-target');
+        const target = id ? document.getElementById(id) : null;
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+
     if (state.route === 'home') {
       const heroCanvas = document.getElementById('heroTerrainCanvas');
       const heroSec = directoryMount.querySelector('.obs-hero');
       if (heroCanvas && heroSec) {
         disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec);
+      }
+
+      const railItems = Array.from(directoryMount.querySelectorAll('#vpRail .vp-rail-item[data-scroll-target]'));
+      const sectionIds = railItems.map(el => el.getAttribute('data-scroll-target'));
+      const sections = sectionIds.map(id => document.getElementById(id)).filter(Boolean);
+      if (sections.length && 'IntersectionObserver' in window) {
+        railObserver = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const curId = entry.target.id;
+            railItems.forEach((btn) => {
+              btn.classList.toggle('is-active', btn.getAttribute('data-scroll-target') === curId);
+            });
+          }
+        }, { rootMargin: '-32% 0px -54% 0px', threshold: 0.01 });
+        sections.forEach(sec => railObserver.observe(sec));
       }
     }
 

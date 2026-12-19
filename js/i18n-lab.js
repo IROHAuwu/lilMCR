@@ -1,6 +1,11 @@
 // Concise Multi-Language Strings for the Dedicated 3D WebGL2 Shader Lab (JA / ZH / EN / KO)
 export const LAB_I18N = {
   ja: {
+    navIntro: 'Intro',
+    navShaders: 'コアシェーダー',
+    navTools: 'ツール一覧',
+    navLab: '3D 体験ラボ',
+    browseToolsBtn: 'ツール一覧を見る',
     heroLeadA: 'VRChat アバターのための、',
     heroLeadB: '光影と改変のスタジオ。',
     showcaseHeading: 'コアシェーダー',
@@ -86,6 +91,11 @@ export const LAB_I18N = {
   },
 
   zh: {
+    navIntro: 'Intro',
+    navShaders: '核心著色器',
+    navTools: '全部工具',
+    navLab: '3D 體驗室',
+    browseToolsBtn: '瀏覽全部工具',
     heroLeadA: '專為 VRChat 打造的',
     heroLeadB: '光影與改編工作室。',
     showcaseHeading: '核心著色器',
@@ -171,6 +181,11 @@ export const LAB_I18N = {
   },
 
   en: {
+    navIntro: 'Intro',
+    navShaders: 'Shaders',
+    navTools: 'All tools',
+    navLab: '3D Lab',
+    browseToolsBtn: 'Browse tools',
     heroLeadA: 'Sculpted light and tools ',
     heroLeadB: 'for VRChat avatars.',
     showcaseHeading: 'Core shaders',
@@ -256,6 +271,11 @@ export const LAB_I18N = {
   },
 
   ko: {
+    navIntro: 'Intro',
+    navShaders: '코어 셰이더',
+    navTools: '전체 도구',
+    navLab: '3D 체험실',
+    browseToolsBtn: '도구 둘러보기',
     heroLeadA: 'VRChat 아바타를 위한 ',
     heroLeadB: '빛과 그림자 스튜디오.',
     showcaseHeading: '코어 셰이더',
