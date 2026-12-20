@@ -4533,11 +4533,11 @@ export const CHANGELOG = [
       },
       {
         "k": "fix",
-        "t": "Menu Studio／Mesh Editor／Eye AO Guard／PCSS-Only：サブメニュー複製時のパラメータ独立化とライブ Radial／Cycle スナップショット対応、衣装間のミラーボーン誤結合防止＆混合トポロジ保護＆GUID 検証 Undo、SkinnedMeshRenderer 無効時の眼蓋カバー同期、PCSS のみモード時のアニメーション差し替えマテリアル同期を修正"
+        "t": "Menu Studio／Mesh Editor／Eye AO Guard／PCSS-Only：サブメニュー複製時のパラメータ独立化とライブ Radial／Cycle スナップショット対応、衣装間のミラーボーン誤結合防止＆混合トポロジ保護＆GUID 検証 Undo、SkinnedMeshRenderer 無効時の眼蓋カバー同期＆境界ループ追跡時のサブメッシュ跨ぎ頂点ズレ解消、PCSS のみモード時のアニメーション差し替えマテリアル同期を修正"
       },
       {
         "k": "fix",
-        "t": "クロスモジュール修正：Face Fix の重み付き Bézier 曲線と通常表情クリップ誤判定、Skin Press のマルチマテリアル細分化不一致警告、UV Mask の同一メッシュ編集時の自動再読込、Edge Fade／Color Changer の軸別 wrap mode 保持と外部編集時 Undo 保護、Sheer Hair のスケール変更アバター選択ズレ（BakeMesh scale）を修正"
+        "t": "クロスモジュール修正：Face Fix の重み付き Bézier 曲線と通常表情クリップ誤判定、Skin Press のマルチマテリアル細分化不一致警告、UV Mask の同一メッシュ編集時の自動再読込、Edge Fade／Color Changer の軸別 wrap mode 保持と外部編集時 Undo 保護、Sheer Hair のスケール変更アバター選択ズレ（BakeMesh scale）および Edge Fade 併用時の半透明描画順・バウンディング交差判定（白目透過防止）を修正"
       }
     ],
     "zh": [
@@ -4567,11 +4567,11 @@ export const CHANGELOG = [
       },
       {
         "k": "fix",
-        "t": "Menu Studio／Mesh Editor／Eye AO Guard／僅 PCSS：修正複製子選單後參數獨立與即時 Radial／Cycle 快照紀錄、Mesh Editor 跨衣裝鏡像骨骼誤綁／混合拓撲防護／GUID 核對 Undo、停用臉部 SkinnedMeshRenderer 時同步關閉眼蓋深度、以及僅 PCSS 模式同步動畫換入材質"
+        "t": "Menu Studio／Mesh Editor／Eye AO Guard／僅 PCSS：修正複製子選單後參數獨立與即時 Radial／Cycle 快照紀錄、Mesh Editor 跨衣裝鏡像骨骼誤綁／混合拓撲防護／GUID 核對 Undo、停用臉部 SkinnedMeshRenderer 同步關閉眼蓋深度與邊界迴圈跨子網格頂點偏移（修復下眼尾破圖）、以及僅 PCSS 模式同步動畫換入材質"
       },
       {
         "k": "fix",
-        "t": "跨模組穩定性修正：修正 Face Fix 加權 Bézier 曲線與同名普通表情 Clip 誤判、Skin Press 多材質細分設定不一致警告、UV Mask 就地修改網格自動重載、Edge Fade／Color Changer 逐軸 wrap mode 保留與外部改圖 Undo 保護，以及 Sheer Hair 縮放角色選取偏移（BakeMesh scale）"
+        "t": "跨模組穩定性修正：修正 Face Fix 加權 Bézier 曲線與同名普通表情 Clip 誤判、Skin Press 多材質細分設定不一致警告、UV Mask 就地修改網格自動重載、Edge Fade／Color Changer 逐軸 wrap mode 保留與外部改圖 Undo 保護，以及 Sheer Hair 縮放角色選取偏移（BakeMesh scale）與搭配 Edge Fade 時眼部半透明繪製順序／包圍盒判定（修復瞳孔穿透眼白）"
       }
     ],
     "note_ja": "各モジュール（Skin Press GPU テッセレーション・Body Studio・Param Compressor）の新機能は互換性重視の既定設定を維持しており、既存アバターを壊さずそのままアップグレードできます。",
