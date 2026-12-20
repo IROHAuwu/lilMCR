@@ -64,13 +64,23 @@ namespace liltoon_MCR
                 case "Macaron/lilToon":
                 case "Hidden/Macaron/OpaqueOutline":
                 case "Hidden/Macaron/Cutout":
-                case "Hidden/Macaron/CutoutOutline": return true;
+                case "Hidden/Macaron/CutoutOutline":
+                case "Hidden/Macaron/Tessellation/Opaque":
+                case "Hidden/Macaron/Tessellation/OpaqueOutline":
+                case "Hidden/Macaron/Tessellation/Cutout":
+                case "Hidden/Macaron/Tessellation/CutoutOutline": return true;
                 case "Hidden/Macaron/Transparent":
                 case "Hidden/Macaron/TransparentOutline":
                 case "Hidden/Macaron/OnePassTransparent":
                 case "Hidden/Macaron/OnePassTransparentOutline":
                 case "Hidden/Macaron/TwoPassTransparent":
-                case "Hidden/Macaron/TwoPassTransparentOutline": return IsFinishProperty(property);
+                case "Hidden/Macaron/TwoPassTransparentOutline":
+                case "Hidden/Macaron/Tessellation/Transparent":
+                case "Hidden/Macaron/Tessellation/TransparentOutline":
+                case "Hidden/Macaron/Tessellation/OnePassTransparent":
+                case "Hidden/Macaron/Tessellation/OnePassTransparentOutline":
+                case "Hidden/Macaron/Tessellation/TwoPassTransparent":
+                case "Hidden/Macaron/Tessellation/TwoPassTransparentOutline": return IsFinishProperty(property);
                 default: return false;
             }
         }

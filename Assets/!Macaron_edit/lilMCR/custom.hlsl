@@ -9,6 +9,8 @@
 // evaluated too early, so pass filtering is done inside custom_insert.hlsl instead.
 //----------------------------------------------------------------------------------------------------------------------
 
+#define MCR_INDENT_TESS_SUPPORTED 1
+
 #if defined(_MCR_INDENT_ON)
     #define MCR_INDENT_CUSTOM_PROPERTIES \
         float _MCR_IndentEnable; \
@@ -39,7 +41,11 @@
         float _MCR_IndentMaskAmount; \
         float _MCR_IndentMaskSource; \
         float _MCR_IndentAdjActive; \
-        float _MCR_IndentUV6Ready;
+        float _MCR_IndentUV6Ready; \
+        float _MCR_IndentTessEnable; \
+        float _MCR_IndentTessMaxFactor; \
+        float _MCR_IndentTessTargetEdge; \
+        float _MCR_IndentTessMode;
     #define MCR_INDENT_CUSTOM_TEXTURES \
         TEXTURE2D(_MCR_IndentMask); \
         uniform float4x4 _VRChatContact_Transforms_MCR_Indent[9]; \
