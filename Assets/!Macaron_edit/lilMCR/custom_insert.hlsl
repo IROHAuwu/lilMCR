@@ -1410,7 +1410,24 @@ float3 MCR_LightDirView(float3 d, float spaceValue)
 
 float3 MCR_ShadowLightDirView()
 {
-    return MCR_LightDirView(_MCR_ShadowDirection.xyz, _MCR_ShadowSpace);
+    float3 baseDirVS = MCR_LightDirView(_MCR_ShadowDirection.xyz, _MCR_ShadowSpace);
+    [branch]
+    if(Macaron_LocalVisible())
+    {
+        float s = saturate(_MCR_AdjShadowStrength);
+        [branch]
+        if(s > 0.0001)
+        {
+            float yaw = radians(_MCR_AdjShadowYaw);
+            float pitch = radians(clamp(_MCR_AdjShadowPitch, -89.0, 89.0));
+            float cp = cos(pitch);
+            float3 d = float3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp);
+            float3 targetDirVS = MCR_LightDirView(d, 0.0);
+            float3 mixed = lerp(baseDirVS, targetDirVS, s);
+            return dot(mixed, mixed) > MCR_EPS ? normalize(mixed) : targetDirVS;
+        }
+    }
+    return baseDirVS;
 }
 
 // -1 Lowest / 0 Low / 1 Medium / 2 High / 3 Ultra

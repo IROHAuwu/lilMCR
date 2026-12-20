@@ -41,22 +41,29 @@ namespace liltoon_MCR
         {
             // Keep lilMCR material keywords, occlusion blue noise, and world shadow capture passes valid in Play Mode
             // (Av3Emulator / Gesture Manager) and NDMF builds without mutating disk .mat assets.
+            // Also sync Light Adjuster ShadowDirection defaults (and PCSS Inactive clips if rotated in Scene View)
+            // strictly on the build clone before Modular Avatar merges parameters and FX layers.
             // After Color Changer, whose material copies replace the renderer materials this scan reads.
             InPhase(BuildPhase.Resolving)
                 .AfterPlugin("liltoon_MCR.color-changer")
                 .BeforePlugin("nadena.dev.modular-avatar")
-                .Run("lilMCR: sync material keywords & capture pass", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx));
+                .Run("lilMCR: sync material keywords & capture pass", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx))
+                .Then.Run("lilMCR: sync shadow direction defaults", ctx => MacaronParamCompressorPass.SyncShadowDirectionDefaultsForBuild(ctx));
             // The settings are read and the component removed first, so Avatar Optimizer never meets an unknown
             // component ("unknown component" warning, and less optimization around it).
             InPhase(BuildPhase.Resolving)
+                .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Param Compressor: read settings", ctx => MacaronParamCompressorPass.TakeSettings(ctx));
-            // Remap material-swap animation clips to any cloned build materials created during Resolving.
+            // Remap material-swap animation clips to any cloned build materials created during Resolving, then
+            // capture a pre-AAO animator range snapshot (after MA has merged everything, before AAO's
+            // EntryExitToBlendTree converts Int layers to Float BlendTrees and wraps Set drivers in __AAO_tmp_).
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
                 .AfterPlugin("liltoon_MCR.color-changer")
                 .BeforePlugin("macaron.lilmcr-hair")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run("lilMCR: remap material sync clips", ctx => MacaronParamCompressorPass.RemapMaterialSyncClips(ctx));
+                .Run("lilMCR: remap material sync clips", ctx => MacaronParamCompressorPass.RemapMaterialSyncClips(ctx))
+                .Then.Run("lilMCR Param Compressor: capture pre-AAO snapshot", ctx => MacaronParamCompressorPass.CapturePreAaoSnapshot(ctx));
             // After Modular Avatar / Avatar Optimizer / VRCFury / lilycalInventory have finished, so the merged parameters are final.
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("nadena.dev.modular-avatar")
@@ -153,6 +160,27 @@ namespace liltoon_MCR
             foreach(KeyValuePair<Material, Material> kv in remap)
             {
                 state.Remap[kv.Key] = kv.Value;
+            }
+        }
+
+        /// <summary>
+        /// Syncs Light Adjuster's ShadowDirection default parameters (and PCSS Inactive clips when the PCSS rig was
+        /// rotated in Scene View) on the NDMF build copy before Modular Avatar merges parameters and FX controllers.
+        /// Never mutates disk assets or Undo.
+        /// </summary>
+        public static void SyncShadowDirectionDefaultsForBuild(BuildContext ctx)
+        {
+            if(ctx == null || ctx.AvatarRootObject == null) return;
+            try
+            {
+                MacaronLightAdjuster.SyncShadowDirectionForBuild(
+                    ctx.AvatarRootObject,
+                    o => ctx.IsTemporaryAsset(o),
+                    o => SaveAsset(ctx, o));
+            }
+            catch(Exception e)
+            {
+                Debug.LogWarning("[lilMCR] Failed to sync ShadowDirection defaults for build: " + e.Message);
             }
         }
 
@@ -301,68 +329,33 @@ namespace liltoon_MCR
             return FaceEmoCoreParams.Contains(bare);
         }
 
-        private static readonly FieldInfo ParamBitWidthField = typeof(VRCExpressionParameters.Parameter).GetField("bitWidth", BindingFlags.Public | BindingFlags.Instance);
-        private static readonly PropertyInfo ParamBitWidthProp = typeof(VRCExpressionParameters.Parameter).GetProperty("bitWidth", BindingFlags.Public | BindingFlags.Instance);
-        private static readonly FieldInfo ParamFlippedRepField = typeof(VRCExpressionParameters.Parameter).GetField("flippedRepresentation", BindingFlags.Public | BindingFlags.Instance);
-        private static readonly PropertyInfo ParamFlippedRepProp = typeof(VRCExpressionParameters.Parameter).GetProperty("flippedRepresentation", BindingFlags.Public | BindingFlags.Instance);
-
         internal static int ParamBitCost(VRCExpressionParameters.Parameter p)
         {
-            if(p == null) return 0;
-            if(p.valueType == VRCExpressionParameters.ValueType.Bool) return 1;
-            object raw = ParamBitWidthField != null ? ParamBitWidthField.GetValue(p)
-                : ParamBitWidthProp != null ? ParamBitWidthProp.GetValue(p) : null;
-            if(raw != null)
-            {
-                try
-                {
-                    int bw = Convert.ToInt32(raw);
-                    if(bw > 0) return Mathf.Clamp(bw, 1, 8);
-                }
-                catch(Exception) { }
-            }
-            return 8;
+            return VrcParamApi.ReadBitWidth(p);
         }
 
         internal static bool IsSignedInt(VRCExpressionParameters.Parameter p)
         {
-            if(p == null || p.valueType != VRCExpressionParameters.ValueType.Int) return false;
-            object raw = ParamFlippedRepField != null ? ParamFlippedRepField.GetValue(p)
-                : ParamFlippedRepProp != null ? ParamFlippedRepProp.GetValue(p) : null;
-            return raw is bool b && b;
+            return p != null && p.valueType == VRCExpressionParameters.ValueType.Int && VrcParamApi.IsSigned(p);
         }
 
         internal static VRCExpressionParameters.Parameter CreateEstimateParam(string name, VRCExpressionParameters.ValueType type, int bitWidth, bool signed)
         {
             var p = new VRCExpressionParameters.Parameter { name = name, valueType = type, networkSynced = true };
-            if(type != VRCExpressionParameters.ValueType.Bool && bitWidth > 0)
+            if(type != VRCExpressionParameters.ValueType.Bool)
             {
-                byte bw = (byte)Mathf.Clamp(bitWidth, 1, 8);
-                if(ParamBitWidthField != null)
-                {
-                    try { ParamBitWidthField.SetValue(p, Convert.ChangeType(bw, ParamBitWidthField.FieldType)); } catch(Exception) { }
-                }
-                else if(ParamBitWidthProp != null && ParamBitWidthProp.CanWrite)
-                {
-                    try { ParamBitWidthProp.SetValue(p, Convert.ChangeType(bw, ParamBitWidthProp.PropertyType)); } catch(Exception) { }
-                }
-            }
-            if(type == VRCExpressionParameters.ValueType.Int && signed)
-            {
-                if(ParamFlippedRepField != null && ParamFlippedRepField.FieldType == typeof(bool))
-                {
-                    try { ParamFlippedRepField.SetValue(p, true); } catch(Exception) { }
-                }
-                else if(ParamFlippedRepProp != null && ParamFlippedRepProp.CanWrite && ParamFlippedRepProp.PropertyType == typeof(bool))
-                {
-                    try { ParamFlippedRepProp.SetValue(p, true); } catch(Exception) { }
-                }
+                if(bitWidth > 0) VrcParamApi.WriteBitWidth(p, bitWidth);
+                VrcParamApi.SetSigned(p, signed);
             }
             return p;
         }
 
         private const string KeyCannotCompress = "liltoon_MCR.param-compressor.cannot-compress";
         private const string KeyStillOverLimit = "liltoon_MCR.param-compressor.still-over-limit";
+        private const string KeyNativeStillOverLimit = "liltoon_MCR.param-compressor.native-still-over-limit";
+        private const string KeyThirdPartyConflict = "liltoon_MCR.param-compressor.third-party-conflict";
+        private const string KeyBothModesDisabled = "liltoon_MCR.param-compressor.both-modes-disabled";
+        private const string KeySyncParamSequenceWarn = "liltoon_MCR.param-compressor.sync-param-sequence-warn";
 
         private static readonly Localizer ReportLocalizer = new Localizer("en-us", () => new List<(string, Func<string, string>)>
         {
@@ -392,6 +385,46 @@ namespace liltoon_MCR
                     case 2: return "lilMCR Param Compressor：アバター「{0}」を {1} → {2} / {3} bit に圧縮しましたが、依然として VRChat の上限を超えています。メニュー項目や同期パラメータを減らすか、最大ステップ数を増やしてください。";
                     case 3: return "lilMCR Param Compressor: 아바타 '{0}'의 파라미터를 {1} → {2} / {3} bit로 압축했지만 여전히 VRChat 한도를 초과합니다. 메뉴 항목/동기화 파라미터를 줄이거나 최대 단계 수를 늘리세요.";
                     default: return "lilMCR Param Compressor: Avatar '{0}' compressed {1} -> {2} / {3} bits, which is still over VRChat's synced parameter limit. Remove some menu items/synced parameters or increase Max Sync Steps.";
+                }
+            }
+            if(key == KeyNativeStillOverLimit)
+            {
+                switch(column)
+                {
+                    case 0: return "lilMCR Param Compressor：角色「{0}」已透過官方原生可變位元從 {1} 最佳化至 {2} / {3} bit（仍超出 {4} bit）。目前已停用「超標時允許退回時分壓縮」，因此未建立時分圖層；請刪減參數、調低 Float 最低位元，或重新勾選退回時分壓縮。";
+                    case 2: return "lilMCR Param Compressor：アバター「{0}」を公式の可変ビット幅で {1} → {2} / {3} bit まで最適化しましたが、まだ {4} bit 超過しています。「上限超過時は順番同期へフォールバック」が無効のため順番同期レイヤーは追加されていません。パラメーターを減らすか、Float 最小ビット幅を下げるか、フォールバックを有効にしてください。";
+                    case 3: return "lilMCR Param Compressor: 아바타 '{0}'을(를) 공식 가변 비트 폭으로 {1} → {2} / {3} bit까지 최적화했지만 여전히 {4} bit 초과합니다. '초과 시 교대 압축 폴백 허용'이 꺼져 있어 교대 레이어를 생성하지 않았습니다. 파라미터를 줄이거나 Float 최소 비트 폭을 낮추거나 폴백을 켜세요.";
+                    default: return "lilMCR Param Compressor: Avatar '{0}' was optimized with native variable bit widths from {1} to {2} / {3} bits ({4} bits still over). Time-division fallback is disabled, so no turn-taking layer was added. Remove parameters, lower Min Float Bit Width, or enable time-division fallback.";
+                }
+            }
+            if(key == KeyThirdPartyConflict)
+            {
+                switch(column)
+                {
+                    case 0: return "lilMCR Param Compressor：角色「{0}」偵測到已啟用其他時分壓縮器（{1}）。為避免重複疊加第二套輪流狀態機導致同步錯亂與倍增延遲，已中止時分壓縮。";
+                    case 2: return "lilMCR Param Compressor：アバター「{0}」で別の順番同期圧縮ツール（{1}）が検出されました。二重の順番同期による競合や遅延倍増を防ぐため、時分割圧縮を中止しました。";
+                    case 3: return "lilMCR Param Compressor: 아바타 '{0}'에서 다른 교대 동기화 압축 도구({1})가 감지되었습니다. 이중 상태 머신 충돌과 지연 증가를 막기 위해 교대 압축을 중단했습니다.";
+                    default: return "lilMCR Param Compressor: Avatar '{0}' already has another time-division parameter compressor active ({1}). Time-division compression was aborted to avoid stacking two competing turn-taking layers.";
+                }
+            }
+            if(key == KeyBothModesDisabled)
+            {
+                switch(column)
+                {
+                    case 0: return "lilMCR Param Compressor：角色「{0}」同步參數超標（{1} / {2} bit），但「官方原生可變位元」與「退回時分壓縮」皆已停用，本次不執行任何壓縮。";
+                    case 2: return "lilMCR Param Compressor：アバター「{0}」は上限超過（{1} / {2} bit）ですが、公式可変ビット幅と順番同期フォールバックの両方が無効のため圧縮を行いませんでした。";
+                    case 3: return "lilMCR Param Compressor: 아바타 '{0}'의 파라미터가 한도를 초과({1} / {2} bit)했지만 공식 가변 비트 폭과 교대 압축 폴백이 모두 꺼져 있어 압축을 건너뛰었습니다.";
+                    default: return "lilMCR Param Compressor: Avatar '{0}' is over the limit ({1} / {2} bits), but both native variable bit width and time-division fallback are disabled. Nothing was compressed.";
+                }
+            }
+            if(key == KeySyncParamSequenceWarn)
+            {
+                switch(column)
+                {
+                    case 0: return "lilMCR Param Compressor：角色「{0}」掛有 Modular Avatar「Sync Parameter Sequence」，且本次建置修改了同步參數的位元配置。為避免 PC 與 Quest 跨平台位元流錯位，請確認兩平台的選單／動畫參數一致，或於 MA Parameters 手動固定位元寬度。";
+                    case 2: return "lilMCR Param Compressor：アバター「{0}」に Modular Avatar の Sync Parameter Sequence が付いており、今回のビルドで同期パラメーターのビット構成を変更しました。PC／Quest 間のビット列ずれを防ぐため、両プラットフォームのメニュー・アニメーター構成を揃えるか、MA Parameters でビット幅を手動固定してください。";
+                    case 3: return "lilMCR Param Compressor: 아바타 '{0}'에 Modular Avatar Sync Parameter Sequence가 있으며 이번 빌드에서 동기화 파라미터 비트 구성이 변경되었습니다. PC와 Quest 간 비트스트림 불일치를 막기 위해 양쪽 플랫폼의 메뉴/애니메이터 구성을 동일하게 유지하거나 MA Parameters에서 비트 폭을 고정하세요.";
+                    default: return "lilMCR Param Compressor: Avatar '{0}' uses Modular Avatar Sync Parameter Sequence and its synced parameter bit layout was modified during build. To prevent PC/Quest bitstream misalignment, keep PC and Quest menus/animators identical or pin bit widths explicitly in MA Parameters.";
                 }
             }
             return null;
@@ -440,30 +473,62 @@ namespace liltoon_MCR
         }
 
         // Fewest actual states first (least delay), then fewest compressed parameters, then most bits saved.
+        // Filters out low-bit parameters where ParamBitCost(p) * steps <= 8 (net zero or negative savings in 8-bit
+        // TDM slots) and searches high-cost prefixes so Track A's 2-4 bit Ints stay zero-latency whenever possible.
         internal static Plan ChoosePlan(List<VRCExpressionParameters.Parameter> numbers, List<VRCExpressionParameters.Parameter> bools,
             int cost, int limit, int maxSteps)
         {
             var none = new List<VRCExpressionParameters.Parameter>();
             Plan bestFit = null;
             Plan bestOverflow = null;
+
+            var sortedNumbers = new List<VRCExpressionParameters.Parameter>(numbers);
+            sortedNumbers.Sort((a, b) =>
+            {
+                int cmp = ParamBitCost(b).CompareTo(ParamBitCost(a));
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.name, b.name);
+            });
+
             for(int steps = 2; steps <= maxSteps; steps++)
             {
-                Plan[] variants = { MakePlan(none, bools, steps), MakePlan(numbers, none, steps), MakePlan(numbers, bools, steps) };
-                foreach(Plan p in variants)
+                var worthwhile = new List<VRCExpressionParameters.Parameter>();
+                for(int i = 0; i < sortedNumbers.Count; i++)
                 {
-                    // Per-state caps (MaxNumbersPerState / MaxBoolsPerState) can need more steps than allowed.
-                    if(p.StateCount == 0 || p.StateCount > maxSteps || p.Saved <= 0) continue;
-                    if(cost - p.Saved <= limit)
+                    if(ParamBitCost(sortedNumbers[i]) * steps > 8) worthwhile.Add(sortedNumbers[i]);
+                }
+
+                EvaluateCandidate(MakePlan(none, bools, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                if(worthwhile.Count > 0)
+                {
+                    EvaluateCandidate(MakePlan(worthwhile, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                    EvaluateCandidate(MakePlan(worthwhile, bools, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+
+                    for(int nps = 1; nps <= MaxNumbersPerState; nps++)
                     {
-                        if(bestFit == null || IsBetterFit(p, bestFit)) bestFit = p;
-                    }
-                    else if(bestOverflow == null || p.Saved > bestOverflow.Saved)
-                    {
-                        bestOverflow = p;
+                        int cap = nps * steps;
+                        if(cap >= worthwhile.Count) break;
+                        if(cap <= nps) continue;
+                        List<VRCExpressionParameters.Parameter> prefix = worthwhile.GetRange(0, cap);
+                        EvaluateCandidate(MakePlan(prefix, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                        EvaluateCandidate(MakePlan(prefix, bools, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                     }
                 }
             }
             return bestFit ?? bestOverflow;       // overflow: the most that can be saved (the SDK will still report the error)
+        }
+
+        private static void EvaluateCandidate(Plan p, int cost, int limit, int maxSteps, ref Plan bestFit, ref Plan bestOverflow)
+        {
+            // Per-state caps (MaxNumbersPerState / MaxBoolsPerState) can need more steps than allowed.
+            if(p == null || p.StateCount == 0 || p.StateCount > maxSteps || p.Saved <= 0) return;
+            if(cost - p.Saved <= limit)
+            {
+                if(bestFit == null || IsBetterFit(p, bestFit)) bestFit = p;
+            }
+            else if(bestOverflow == null || p.Saved > bestOverflow.Saved)
+            {
+                bestOverflow = p;
+            }
         }
 
         private static bool IsBetterFit(Plan candidate, Plan current)
@@ -482,19 +547,28 @@ namespace liltoon_MCR
         {
             public int maxSyncSteps = 8;
             public bool excludeBools, excludeInts, excludeFloats;
-            public string[] excludedPrefixes, excludedSuffixes;
+            public string[] excludedNames, excludedPrefixes, excludedSuffixes;
+            public bool useNativeVariableWidth = true;
+            public bool optimizeFloatBitWidth = true;
+            public int minFloatBitWidth = 6;
+            public bool allowTimeDivisionFallback = true;
 
             public static Settings From(MacaronParamCompressor c)
             {
                 if(c == null) return null;
                 return new Settings
                 {
-                    maxSyncSteps = c.maxSyncSteps,
+                    maxSyncSteps = Mathf.Clamp(c.maxSyncSteps, 2, 32),
                     excludeBools = c.excludeBools,
                     excludeInts = c.excludeInts,
                     excludeFloats = c.excludeFloats,
+                    excludedNames = c.excludedNames != null ? (string[])c.excludedNames.Clone() : null,
                     excludedPrefixes = c.excludedPrefixes != null ? (string[])c.excludedPrefixes.Clone() : null,
                     excludedSuffixes = c.excludedSuffixes != null ? (string[])c.excludedSuffixes.Clone() : null,
+                    useNativeVariableWidth = c.useNativeVariableWidth,
+                    optimizeFloatBitWidth = c.optimizeFloatBitWidth,
+                    minFloatBitWidth = c.minFloatBitWidth <= 0 ? 6 : Mathf.Clamp(c.minFloatBitWidth, 4, 8),
+                    allowTimeDivisionFallback = c.allowTimeDivisionFallback,
                 };
             }
         }
@@ -502,6 +576,9 @@ namespace liltoon_MCR
         private sealed class BuildState
         {
             public Settings Settings;
+            public bool HasVrcFuryCompressor;
+            public bool HasSyncParameterSequence;
+            public MacaronParamRangeAnalyzer.PreAaoSnapshot PreAaoSnapshot;
         }
 
         private static MacaronParamCompressor FirstActive(MacaronParamCompressor[] comps)
@@ -514,15 +591,33 @@ namespace liltoon_MCR
             return null;
         }
 
-        // Resolving: remember the settings and remove every component.
+        // Resolving: remember the settings, detect ecosystem components, and remove every component.
         public static void TakeSettings(BuildContext ctx)
         {
+            if(ctx == null || ctx.AvatarRootObject == null) return;
+            BuildState state = ctx.GetState<BuildState>();
+            if(!state.HasVrcFuryCompressor) state.HasVrcFuryCompressor = VrcParamApi.HasActiveVrcFuryCompressor(ctx.AvatarRootObject);
+            if(!state.HasSyncParameterSequence) state.HasSyncParameterSequence = VrcParamApi.HasActiveSyncParameterSequence(ctx.AvatarRootObject);
+
             MacaronParamCompressor[] all = ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true);
             if(all.Length == 0) return;
-            BuildState state = ctx.GetState<BuildState>();
             MacaronParamCompressor active = FirstActive(all);
             if(state.Settings == null && active != null) state.Settings = Settings.From(active);
             for(int i = 0; i < all.Length; i++) RemoveSettings(all[i], ctx.AvatarRootObject);
+        }
+
+        // Transforming (After MA, Before AAO): capture pre-AAO animator range snapshot when compressor is active.
+        public static void CapturePreAaoSnapshot(BuildContext ctx)
+        {
+            if(ctx == null || ctx.AvatarRootObject == null) return;
+            BuildState state = ctx.GetState<BuildState>();
+            if(state == null) return;
+            if(!state.HasVrcFuryCompressor) state.HasVrcFuryCompressor = VrcParamApi.HasActiveVrcFuryCompressor(ctx.AvatarRootObject);
+            if(!state.HasSyncParameterSequence) state.HasSyncParameterSequence = VrcParamApi.HasActiveSyncParameterSequence(ctx.AvatarRootObject);
+
+            bool hasActive = state.Settings != null || FirstActive(ctx.AvatarRootObject.GetComponentsInChildren<MacaronParamCompressor>(true)) != null;
+            if(!hasActive || !VrcParamApi.SupportsNativeVariableWidth) return;
+            state.PreAaoSnapshot = MacaronParamRangeAnalyzer.CapturePreAaoSnapshot(ctx.AvatarRootObject);
         }
 
         public static void Execute(BuildContext ctx)
@@ -534,27 +629,226 @@ namespace liltoon_MCR
             if(state.Settings == null && active != null) state.Settings = Settings.From(active);
             for(int i = 0; i < late.Length; i++) RemoveSettings(late[i], ctx.AvatarRootObject);
             if(state.Settings == null) return;
-            Run(ctx, state.Settings);
+            Run(ctx, state);
         }
 
-        private static void Run(BuildContext ctx, Settings settings)
+        private static void Run(BuildContext ctx, BuildState state)
         {
+            Settings settings = state.Settings;
             VRCAvatarDescriptor descriptor = ctx.AvatarRootObject.GetComponent<VRCAvatarDescriptor>();
             VRCExpressionParameters source = descriptor != null ? descriptor.expressionParameters : null;
             if(source == null || source.parameters == null) return;
 
             int limit = VRCExpressionParameters.MAX_PARAMETER_COST;
-            int cost = source.CalcTotalCost();
-            if(cost <= limit)
+            int originalCost = VrcParamApi.CalcCostSafe(source);
+            if(originalCost <= limit)
             {
-                Debug.Log(LogPrefix + " " + ctx.AvatarRootObject.name + ": " + cost + " / " + limit + " bits, within the limit. Nothing is compressed.");
-                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, cost, cost);
+                Debug.Log(LogPrefix + " " + ctx.AvatarRootObject.name + ": " + originalCost + " / " + limit + " bits, within the limit. Nothing is changed.");
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, originalCost, originalCost, MacaronParamEstimate.LastMode.None);
+                return;
+            }
+
+            bool nativeSupported = VrcParamApi.SupportsNativeVariableWidth;
+
+            // Track B legacy auto-compatibility (VRChat SDK < 3.10.6): ignores allowTimeDivisionFallback.
+            if(!nativeSupported)
+            {
+                Debug.Log(LogPrefix + " " + ctx.AvatarRootObject.name + ": VRChat SDK < 3.10.6 detected; using legacy turn-taking compression. Upgrade to SDK 3.10.6+ for zero-latency native variable bit width optimization.");
+                RunTimeDivision(ctx, descriptor, source, state, originalCost, originalCost, limit, false);
+                return;
+            }
+
+            // Track A priority (VRChat SDK >= 3.10.6)
+            if(!settings.useNativeVariableWidth && !settings.allowTimeDivisionFallback)
+            {
+                Debug.LogWarning(LogPrefix + " " + ctx.AvatarRootObject.name + ": over limit (" + originalCost + " / " + limit + " bits), but both native optimization and time-division fallback are disabled.");
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, originalCost, originalCost, MacaronParamEstimate.LastMode.None);
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyBothModesDisabled,
+                    ctx.AvatarRootObject.name, originalCost.ToString(), limit.ToString());
+                return;
+            }
+
+            if(!settings.useNativeVariableWidth)
+            {
+                RunTimeDivision(ctx, descriptor, source, state, originalCost, originalCost, limit, false);
+                return;
+            }
+
+            // Always deep-clone Expression Parameters before mutating any field (never mutate disk .asset).
+            // Notice: WritableFx is NOT called here so Track A works even when FX is default and never clones FX.
+            VRCExpressionParameters exprParams = VrcParamApi.CloneExpressionParameters(source);
+            SaveAsset(ctx, exprParams);
+            descriptor.expressionParameters = exprParams;
+
+            List<MacaronParamRangeAnalyzer.ParamSpec> specs = BuildParamSpecs(exprParams);
+            MacaronParamRangeAnalyzer.NativePlan nativePlan = MacaronParamRangeAnalyzer.AnalyzeAndPlan(
+                ctx.AvatarRootObject,
+                descriptor,
+                originalCost,
+                specs,
+                settings,
+                state.PreAaoSnapshot,
+                false,
+                null);
+
+            bool modifiedNative = ApplyNativePlan(exprParams, nativePlan);
+            if(modifiedNative) EditorUtility.SetDirty(exprParams);
+
+            int costAfterNative = VrcParamApi.CalcCostSafe(exprParams);
+            LogNativeDecisions(ctx.AvatarRootObject.name, originalCost, costAfterNative, limit, nativePlan);
+
+            if(costAfterNative <= limit)
+            {
+                if(modifiedNative && state.HasSyncParameterSequence) WarnSyncParameterSequence(ctx.AvatarRootObject.name);
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, costAfterNative, costAfterNative, MacaronParamEstimate.LastMode.Native);
+                return;
+            }
+
+            // Still > 256 bits after safe native reduction
+            if(!settings.allowTimeDivisionFallback)
+            {
+                int remaining = costAfterNative - limit;
+                Debug.LogWarning(LogPrefix + " " + ctx.AvatarRootObject.name + ": native variable bit width reduced "
+                    + originalCost + " -> " + costAfterNative + " / " + limit + " bits (still " + remaining
+                    + " bits over). Time-division fallback is disabled; no FX layer was added.");
+                if(modifiedNative && state.HasSyncParameterSequence) WarnSyncParameterSequence(ctx.AvatarRootObject.name);
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, costAfterNative, costAfterNative, MacaronParamEstimate.LastMode.NativeOver);
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyNativeStillOverLimit,
+                    ctx.AvatarRootObject.name, originalCost.ToString(), costAfterNative.ToString(), limit.ToString(), remaining.ToString());
+                return;
+            }
+
+            // Opt-in hybrid fallback: compress remaining overflow on the already-cloned exprParams.
+            RunTimeDivision(ctx, descriptor, exprParams, state, originalCost, costAfterNative, limit, true);
+        }
+
+        private static List<MacaronParamRangeAnalyzer.ParamSpec> BuildParamSpecs(VRCExpressionParameters exprParams)
+        {
+            var specs = new List<MacaronParamRangeAnalyzer.ParamSpec>();
+            var byName = new Dictionary<string, MacaronParamRangeAnalyzer.ParamSpec>(StringComparer.Ordinal);
+            if(exprParams == null || exprParams.parameters == null) return specs;
+
+            for(int i = 0; i < exprParams.parameters.Length; i++)
+            {
+                VRCExpressionParameters.Parameter p = exprParams.parameters[i];
+                if(p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced) continue;
+
+                MacaronParamRangeAnalyzer.ParamSpec existing;
+                if(byName.TryGetValue(p.name, out existing))
+                {
+                    // Same name & type duplicated in asset: track multiplicity for accurate bit-saving accounting.
+                    if(existing.ValueType == p.valueType) existing.DuplicateCount++;
+                    continue;
+                }
+                var spec = new MacaronParamRangeAnalyzer.ParamSpec
+                {
+                    Name = p.name,
+                    ValueType = p.valueType,
+                    OriginalBitWidth = VrcParamApi.ReadBitWidth(p),
+                    RawBitWidth = VrcParamApi.ReadRawBitWidth(p),
+                    OriginalSigned = VrcParamApi.IsSigned(p),
+                    DefaultValue = p.defaultValue,
+                    HasCustomLerp = VrcParamApi.HasCustomLerp(p),
+                    DuplicateCount = 1
+                };
+                byName[p.name] = spec;
+                specs.Add(spec);
+            }
+            return specs;
+        }
+
+        private static bool ApplyNativePlan(VRCExpressionParameters exprParams, MacaronParamRangeAnalyzer.NativePlan plan)
+        {
+            if(exprParams == null || exprParams.parameters == null || plan == null || plan.DecisionByName.Count == 0) return false;
+            bool any = false;
+            for(int i = 0; i < exprParams.parameters.Length; i++)
+            {
+                VRCExpressionParameters.Parameter p = exprParams.parameters[i];
+                if(p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced) continue;
+
+                MacaronParamRangeAnalyzer.ParamDecision dec;
+                if(!plan.DecisionByName.TryGetValue(p.name, out dec) || !dec.Optimized) continue;
+                // Guard against malformed duplicate entries with mismatched ValueType.
+                if(p.valueType != dec.ValueType) continue;
+
+                // Belt-and-suspenders invariant: defaultValue must remain within target representable range.
+                if(p.valueType == VRCExpressionParameters.ValueType.Int)
+                {
+                    int maxVal = (1 << dec.TargetBitWidth) - 1;
+                    if(p.defaultValue < -1e-4f || p.defaultValue > maxVal + 1e-4f) continue;
+                }
+                else if(p.valueType == VRCExpressionParameters.ValueType.Float && !dec.TargetSigned)
+                {
+                    if(p.defaultValue < -1e-5f || p.defaultValue > 1.0001f) continue;
+                }
+
+                bool wroteBw = VrcParamApi.WriteBitWidth(p, dec.TargetBitWidth);
+                bool wroteSign = dec.TargetSigned == dec.OriginalSigned || VrcParamApi.SetSigned(p, dec.TargetSigned);
+                if(wroteBw || wroteSign) any = true;
+            }
+            return any;
+        }
+
+        private static void LogNativeDecisions(string avatarName, int before, int after, int limit, MacaronParamRangeAnalyzer.NativePlan plan)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append(LogPrefix).Append(' ').Append(avatarName)
+                .Append(": native variable bit width ").Append(before).Append(" -> ").Append(after)
+                .Append(" / ").Append(limit).Append(" bits (")
+                .Append(plan.OptimizedIntCount).Append(" Int, ").Append(plan.OptimizedFloatCount).Append(" Float optimized, 0 ms latency).");
+
+            int skipped = 0;
+            for(int i = 0; i < plan.Decisions.Count; i++)
+            {
+                MacaronParamRangeAnalyzer.ParamDecision d = plan.Decisions[i];
+                if(d.Optimized)
+                {
+                    sb.Append("\n  [OPT] ").Append(d.Name).Append(" (").Append(d.ValueType).Append("): ").Append(d.Reason);
+                }
+                else if(d.ValueType != VRCExpressionParameters.ValueType.Bool)
+                {
+                    skipped++;
+                    sb.Append("\n  [SKIP] ").Append(d.Name).Append(" (").Append(d.ValueType).Append(" ")
+                        .Append(d.OriginalBitWidth).Append("b): ").Append(d.Reason);
+                }
+            }
+            if(skipped > 0) sb.Append("\n  (").Append(skipped).Append(" numeric parameter(s) kept untouched for safety.)");
+            Debug.Log(sb.ToString());
+        }
+
+        private static void WarnSyncParameterSequence(string avatarName)
+        {
+            Debug.LogWarning(LogPrefix + " " + avatarName + ": ModularAvatarSyncParameterSequence detected while synced parameter layout changed. Keep PC & Quest menus/animators identical or pin bit widths in MA Parameters.");
+            ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeySyncParamSequenceWarn, avatarName);
+        }
+
+        private static void RunTimeDivision(
+            BuildContext ctx,
+            VRCAvatarDescriptor descriptor,
+            VRCExpressionParameters sourceOrClone,
+            BuildState state,
+            int originalCost,
+            int costBeforeTdm,
+            int limit,
+            bool alreadyCloned)
+        {
+            Settings settings = state.Settings;
+
+            string conflictReason;
+            if(MacaronParamRangeAnalyzer.HasThirdPartyTimeDivisionCompressor(
+                ctx.AvatarRootObject, descriptor, sourceOrClone, state.HasVrcFuryCompressor, out conflictReason))
+            {
+                Debug.LogWarning(LogPrefix + " " + ctx.AvatarRootObject.name + ": detected third-party time-division compressor (" + conflictReason + "). Aborting Track B.");
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, costBeforeTdm, costBeforeTdm,
+                    alreadyCloned ? MacaronParamEstimate.LastMode.NativeOver : MacaronParamEstimate.LastMode.None);
+                ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyThirdPartyConflict,
+                    ctx.AvatarRootObject.name, conflictReason);
                 return;
             }
 
             // Candidates (deduplicated by parameter name, matching MacaronParamEstimate)
             var byName = new Dictionary<string, VRCExpressionParameters.Parameter>(StringComparer.Ordinal);
-            foreach(VRCExpressionParameters.Parameter p in source.parameters)
+            foreach(VRCExpressionParameters.Parameter p in sourceOrClone.parameters)
             {
                 if(p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced) continue;
                 byName[p.name] = p;
@@ -568,13 +862,14 @@ namespace liltoon_MCR
                 else numbers.Add(p);
             }
 
-            Plan plan = ChoosePlan(numbers, bools, cost, limit, Mathf.Clamp(settings.maxSyncSteps, 2, 32));
+            Plan plan = ChoosePlan(numbers, bools, costBeforeTdm, limit, Mathf.Clamp(settings.maxSyncSteps, 2, 32));
             if(plan == null)
             {
-                Debug.LogWarning(LogPrefix + " " + ctx.AvatarRootObject.name + ": over the synced parameter limit (" + cost + " / " + limit + " bits), but there is nothing that compression can save. Remove some menu items.");
-                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, cost, cost);
+                Debug.LogWarning(LogPrefix + " " + ctx.AvatarRootObject.name + ": over the synced parameter limit (" + costBeforeTdm + " / " + limit + " bits), but there is nothing that compression can save. Remove some menu items.");
+                MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, costBeforeTdm, costBeforeTdm,
+                    alreadyCloned ? MacaronParamEstimate.LastMode.NativeOver : MacaronParamEstimate.LastMode.None);
                 ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyCannotCompress,
-                    ctx.AvatarRootObject.name, cost.ToString(), limit.ToString());
+                    ctx.AvatarRootObject.name, costBeforeTdm.ToString(), limit.ToString());
                 return;
             }
 
@@ -587,10 +882,13 @@ namespace liltoon_MCR
             }
 
             // Expression Parameters: always a clone (the original asset is never touched).
-            VRCExpressionParameters exprParams = UnityEngine.Object.Instantiate(source);
-            exprParams.name = source.name;
-            SaveAsset(ctx, exprParams);
-            descriptor.expressionParameters = exprParams;
+            VRCExpressionParameters exprParams = sourceOrClone;
+            if(!alreadyCloned)
+            {
+                exprParams = VrcParamApi.CloneExpressionParameters(sourceOrClone);
+                SaveAsset(ctx, exprParams);
+                descriptor.expressionParameters = exprParams;
+            }
 
             var compressed = new HashSet<string>(plan.Numbers.Select(p => p.name).Concat(plan.Bools.Select(p => p.name)));
             foreach(VRCExpressionParameters.Parameter p in exprParams.parameters)
@@ -601,9 +899,15 @@ namespace liltoon_MCR
             Build(ctx, fx, exprParams, plan);
             EditorUtility.SetDirty(exprParams);
 
-            int after = exprParams.CalcTotalCost();
-            MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, cost, after);
-            string summary = ctx.AvatarRootObject.name + ": " + cost + " -> " + after + " / " + limit + " bits (" + plan.Numbers.Count + " Int/Float, "
+            if(state.HasSyncParameterSequence) WarnSyncParameterSequence(ctx.AvatarRootObject.name);
+
+            int after = VrcParamApi.CalcCostSafe(exprParams);
+            MacaronParamEstimate.LastMode mode = alreadyCloned
+                ? MacaronParamEstimate.LastMode.Hybrid
+                : MacaronParamEstimate.LastMode.TimeDivision;
+            MacaronParamEstimate.RecordLast(ctx.AvatarRootObject.name, originalCost, costBeforeTdm, after, mode);
+
+            string summary = ctx.AvatarRootObject.name + ": " + originalCost + " -> " + after + " / " + limit + " bits (" + plan.Numbers.Count + " Int/Float, "
                 + plan.Bools.Count + " Bool parameters take turns in " + plan.StateCount + " steps).";
             if(after <= limit)
             {
@@ -613,7 +917,7 @@ namespace liltoon_MCR
             {
                 Debug.LogWarning(LogPrefix + " " + summary + " Still over the limit: remove some menu items.");
                 ErrorReport.ReportError(ReportLocalizer, ErrorSeverity.NonFatal, KeyStillOverLimit,
-                    ctx.AvatarRootObject.name, cost.ToString(), after.ToString(), limit.ToString());
+                    ctx.AvatarRootObject.name, originalCost.ToString(), after.ToString(), limit.ToString());
             }
         }
 
@@ -640,6 +944,8 @@ namespace liltoon_MCR
                 case VRCExpressionParameters.ValueType.Int: if(s.excludeInts) return true; break;
                 case VRCExpressionParameters.ValueType.Float: if(s.excludeFloats) return true; break;
             }
+            if(s.excludedNames != null)
+                foreach(string exact in s.excludedNames) if(!string.IsNullOrEmpty(exact) && string.Equals(name, exact, StringComparison.Ordinal)) return true;
             if(s.excludedPrefixes != null)
                 foreach(string prefix in s.excludedPrefixes) if(!string.IsNullOrEmpty(prefix) && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
             if(s.excludedSuffixes != null)
@@ -735,8 +1041,33 @@ namespace liltoon_MCR
                 fx.AddParameter(new AnimatorControllerParameter { name = TrueName, type = AnimatorControllerParameterType.Bool, defaultBool = true });
             }
             var added = new List<VRCExpressionParameters.Parameter>();
-            for(int i = 0; i < plan.PointerBits; i++) AddSynced(fx, added, PointerName + i, VRCExpressionParameters.ValueType.Bool);
-            for(int i = 0; i < plan.NumbersPerState && plan.Numbers.Count > 0; i++) AddSynced(fx, added, DataNumName + i, VRCExpressionParameters.ValueType.Int);
+            // On VRChat SDK 3.10.6+, encode the batch pointer as a single variable-bit-width Unsigned Int (same 2..6 bit
+            // footprint, atomic single-parameter compare/set, 0 still reserved for Remote Idle). Fall back to multi-Bool on < 3.10.6.
+            bool useIntPointer = VrcParamApi.SupportsNativeVariableWidth
+                && plan.PointerBits >= VrcParamApi.MinBitWidth
+                && plan.PointerBits <= VrcParamApi.MaxBitWidth;
+            if(useIntPointer)
+            {
+                VRCExpressionParameters.Parameter ptrParam = AddSynced(fx, added, PointerName, VRCExpressionParameters.ValueType.Int);
+                if(!VrcParamApi.WriteBitWidth(ptrParam, plan.PointerBits) || !VrcParamApi.SetSigned(ptrParam, false))
+                {
+                    added.Remove(ptrParam);
+                    useIntPointer = false;
+                }
+            }
+            if(!useIntPointer)
+            {
+                for(int i = 0; i < plan.PointerBits; i++) AddSynced(fx, added, PointerName + i, VRCExpressionParameters.ValueType.Bool);
+            }
+            for(int i = 0; i < plan.NumbersPerState && plan.Numbers.Count > 0; i++)
+            {
+                VRCExpressionParameters.Parameter numSlot = AddSynced(fx, added, DataNumName + i, VRCExpressionParameters.ValueType.Int);
+                if(VrcParamApi.SupportsNativeVariableWidth)
+                {
+                    VrcParamApi.WriteBitWidth(numSlot, 8);
+                    VrcParamApi.SetSigned(numSlot, false);
+                }
+            }
             for(int i = 0; i < plan.BoolsPerState && plan.Bools.Count > 0; i++) AddSynced(fx, added, DataBoolName + i, VRCExpressionParameters.ValueType.Bool);
             exprParams.parameters = exprParams.parameters.Concat(added).ToArray();
 
@@ -796,12 +1127,22 @@ namespace liltoon_MCR
                         + "Verify the VRChat SDK assembly is valid and no script conflicts prevent StateMachineBehaviour attachment.");
                 setDriver.localOnly = false;
                 if(setDriver.parameters == null) setDriver.parameters = new List<VRC_AvatarParameterDriver.Parameter>();
-                for(int bit = 0; bit < plan.PointerBits; bit++)
+                if(useIntPointer)
                 {
                     setDriver.parameters.Add(new VRC_AvatarParameterDriver.Parameter
                     {
-                        type = VRC_AvatarParameterDriver.ChangeType.Set, name = PointerName + bit, value = ((ptr >> bit) & 1) == 1 ? 1f : 0f
+                        type = VRC_AvatarParameterDriver.ChangeType.Set, name = PointerName, value = ptr
                     });
+                }
+                else
+                {
+                    for(int bit = 0; bit < plan.PointerBits; bit++)
+                    {
+                        setDriver.parameters.Add(new VRC_AvatarParameterDriver.Parameter
+                        {
+                            type = VRC_AvatarParameterDriver.ChangeType.Set, name = PointerName + bit, value = ((ptr >> bit) & 1) == 1 ? 1f : 0f
+                        });
+                    }
                 }
 
                 AnimatorState get = remote.AddState("Remote Get #" + i, getPos);
@@ -821,9 +1162,16 @@ namespace liltoon_MCR
                 Transition(set, extra, true);
 
                 AnimatorTransition entryTr = remote.AddEntryTransition(get);
-                for(int bit = 0; bit < plan.PointerBits; bit++)
+                if(useIntPointer)
                 {
-                    entryTr.AddCondition(((ptr >> bit) & 1) == 1 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, PointerName + bit);
+                    entryTr.AddCondition(AnimatorConditionMode.Equals, ptr, PointerName);
+                }
+                else
+                {
+                    for(int bit = 0; bit < plan.PointerBits; bit++)
+                    {
+                        entryTr.AddCondition(((ptr >> bit) & 1) == 1 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, PointerName + bit);
+                    }
                 }
                 AnimatorStateTransition exit = get.AddExitTransition();
                 exit.hasExitTime = false;
@@ -851,7 +1199,7 @@ namespace liltoon_MCR
                     if(idx >= plan.Numbers.Count) break;
                     VRCExpressionParameters.Parameter p = plan.Numbers[idx];
                     if(p.valueType == VRCExpressionParameters.ValueType.Int) CopyInt(fx, setDriver, getDriver, p.name, DataNumName + k, p.defaultValue);
-                    else CopyFloat(fx, setDriver, getDriver, p.name, DataNumName + k, p.defaultValue);
+                    else CopyFloat(fx, setDriver, getDriver, p.name, DataNumName + k, p.defaultValue, VrcParamApi.IsSigned(p));
                 }
                 for(int k = 0; k < bps; k++)
                 {
@@ -868,13 +1216,15 @@ namespace liltoon_MCR
             EditorUtility.SetDirty(fx);
         }
 
-        private static void AddSynced(AnimatorController fx, List<VRCExpressionParameters.Parameter> list, string name, VRCExpressionParameters.ValueType type)
+        private static VRCExpressionParameters.Parameter AddSynced(AnimatorController fx, List<VRCExpressionParameters.Parameter> list, string name, VRCExpressionParameters.ValueType type)
         {
             if(!fx.parameters.Any(x => x.name == name))
             {
                 fx.AddParameter(name, type == VRCExpressionParameters.ValueType.Bool ? AnimatorControllerParameterType.Bool : AnimatorControllerParameterType.Int);
             }
-            list.Add(new VRCExpressionParameters.Parameter { name = name, valueType = type, saved = false, defaultValue = 0f, networkSynced = true });
+            var p = new VRCExpressionParameters.Parameter { name = name, valueType = type, saved = false, defaultValue = 0f, networkSynced = true };
+            list.Add(p);
+            return p;
         }
 
         private static AnimatorStateMachine SubMachine(AnimatorStateMachine parent, AnimatorState entry, bool remote, AnimatorControllerParameterType isLocalType)
@@ -963,18 +1313,19 @@ namespace liltoon_MCR
             get.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Copy, name = param, source = sync });
         }
 
-        private static void CopyFloat(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync, float defaultValue)
+        private static void CopyFloat(AnimatorController fx, VRCAvatarParameterDriver set, VRCAvatarParameterDriver get, string param, string sync, float defaultValue, bool isSigned)
         {
             EnsureParam(fx, param, AnimatorControllerParameterType.Float, defaultValue);
+            float min = isSigned ? -1f : 0f;
             set.parameters.Add(new VRC_AvatarParameterDriver.Parameter
             {
                 type = VRC_AvatarParameterDriver.ChangeType.Copy, name = sync, source = param,
-                convertRange = true, sourceMin = -1, sourceMax = 1, destMin = 0, destMax = 254
+                convertRange = true, sourceMin = min, sourceMax = 1f, destMin = 0f, destMax = 254f
             });
             get.parameters.Add(new VRC_AvatarParameterDriver.Parameter
             {
                 type = VRC_AvatarParameterDriver.ChangeType.Copy, name = param, source = sync,
-                convertRange = true, sourceMin = 0, sourceMax = 254, destMin = -1, destMax = 1
+                convertRange = true, sourceMin = 0f, sourceMax = 254f, destMin = min, destMax = 1f
             });
         }
 

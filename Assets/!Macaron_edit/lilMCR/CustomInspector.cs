@@ -301,7 +301,13 @@ namespace lilToon
             EditorGUI.showMixedValue = p.hasMixedValue;
             EditorGUI.BeginChangeCheck();
             bool value = draw(p.floatValue > 0.5f);
-            if(EditorGUI.EndChangeCheck()) p.floatValue = value ? 1f : 0f;
+            if(EditorGUI.EndChangeCheck())
+            {
+                p.floatValue = value ? 1f : 0f;
+                // Enabling Contact Shadow changes which material supplies the menu defaults.
+                if(p.name == "_MCR_ShadowEnable")
+                    MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(p.targets.OfType<Material>());
+            }
             EditorGUI.showMixedValue = false;
         }
 
@@ -768,6 +774,9 @@ namespace lilToon
                     GUIUtility.ExitGUI();      // the other rows hold the old values for this frame
                 }
                 p.floatValue = value;
+                // Only avatar-space directions contribute to the generated shadow controls.
+                if(prop.Name == MacaronCore.PropShadowSpace)
+                    MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(p.targets.OfType<Material>());
             }
             EditorGUI.showMixedValue = false;
         }
@@ -830,8 +839,27 @@ namespace lilToon
             EditorGUILayout.LabelField(new GUIContent(ML.T("光源方向"), tip));
             Vector3 dir = p.vectorValue;
             Vector3 reset = MacaronCore.DefaultDirectionFor(activeMaterial, space);
-            if(MacaronGUI.DirectionPad(ref dir, space, p.hasMixedValue, reset)) p.vectorValue = new Vector4(dir.x, dir.y, dir.z, 0f);
+            EventType evType = Event.current.type;
+            if(MacaronGUI.DirectionPad(ref dir, space, p.hasMixedValue, reset))
+            {
+                p.vectorValue = new Vector4(dir.x, dir.y, dir.z, 0f);
+                if(evType != EventType.MouseDrag && evType != EventType.MouseDown)
+                {
+                    MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
+                }
+                else
+                {
+                    shadowDirSyncPending = true;
+                }
+            }
+            if(evType == EventType.MouseUp && shadowDirSyncPending)
+            {
+                shadowDirSyncPending = false;
+                MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
+            }
         }
+
+        private bool shadowDirSyncPending;
 
         //------------------------------------------------------------------------------------------
         // Editing (all selected materials, with Undo)
@@ -868,6 +896,7 @@ namespace lilToon
                 else if(section.Id == "uzu") m.SetOverrideTag(MacaronUzumore.SetupTag, "");
                 else if(section.Id == "skin") MacaronCore.ClearBundledSkinTexture(m);
             });
+            if(section.Id == "shadow") MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
         }
 
         // "⋮" options button placed inside the right end of the Macaron foldout header. The icon is looked up once;
@@ -945,6 +974,7 @@ namespace lilToon
                     if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
                 }
             });
+            MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
         }
 
         // HideAndDontSave objects survive a domain reload as orphans; destroy the snapshot and clear caches before unload.
@@ -1010,6 +1040,7 @@ namespace lilToon
                     if(m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);
                 }
             });
+            MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
         }
 
         private void DetectAvatarAxis()

@@ -68,6 +68,7 @@ namespace lilMCR.PCSS
         // Light direction (avatar space, as Macaron's direction pad), cached: computing it walks the renderers.
         private bool hasDirection;
         private Vector3 direction = Vector3.forward;
+        private bool directionSyncPending;
 
         [MenuItem("Macaron/lilMCR PCSS/Batch Settings 一括設定", false, 6)]
         public static void Open()
@@ -89,7 +90,7 @@ namespace lilMCR.PCSS
         }
 
         private void OnEnable() { UndoHook(true); InvalidateBatchCache(); }
-        private void OnDisable() { UndoHook(false); }
+        private void OnDisable() { FlushPendingDirectionSync(); UndoHook(false); }
         private void OnFocus() { InvalidateBatchCache(); }
         private void OnHierarchyChange() { InvalidateBatchCache(); Repaint(); }
         private void OnProjectChange() { InvalidateBatchCache(); Repaint(); }
@@ -107,7 +108,14 @@ namespace lilMCR.PCSS
         }
 
         // Closing the window turns the editor preview off (the light must not reach the Default layer when uploading).
-        private void OnDestroy() { PreviewOff(avatar); }
+        private void OnDestroy() { FlushPendingDirectionSync(); PreviewOff(avatar); }
+
+        private void FlushPendingDirectionSync()
+        {
+            if(!directionSyncPending) return;
+            directionSyncPending = false;
+            if(avatar != null) MacaronLightAdjuster.SyncManagedLights(avatar);
+        }
 
         private static void PreviewOff(GameObject a)
         {
@@ -146,7 +154,11 @@ namespace lilMCR.PCSS
 
         private void SetAvatar(GameObject a)
         {
-            if(avatar != null && avatar != a) PreviewOff(avatar);
+            if(avatar != null && avatar != a)
+            {
+                FlushPendingDirectionSync();
+                PreviewOff(avatar);
+            }
             avatar = a;
             excluded.Clear();
             InvalidateBatchCache();
@@ -548,7 +560,12 @@ namespace lilMCR.PCSS
         {
             // Read before the pad and the slider use the event: while dragging, skip the shared-material check (the mouse
             // down of the drag did it; repeating it froze the drag every few seconds).
-            bool dragging = Event.current.type == EventType.MouseDrag;
+            EventType evType = Event.current.type;
+            bool dragging = evType == EventType.MouseDrag;
+            if(evType == EventType.MouseUp && directionSyncPending)
+            {
+                FlushPendingDirectionSync();
+            }
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 if(!hasDirection) ReadDirection();
@@ -558,6 +575,8 @@ namespace lilMCR.PCSS
                 {
                     direction = d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
                     LilMCRPcssSetup.SetDirection(avatar, direction, !dragging);
+                    if(dragging || evType == EventType.MouseDown) directionSyncPending = true;
+                    else MacaronLightAdjuster.SyncManagedLights(avatar);
                 }
 
                 GUILayout.Space(6f);

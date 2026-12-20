@@ -145,6 +145,9 @@
         [HideInInspector] _MCR_AdjLightStrength ("Adjuster Light Direction Strength", Float) = 0
         [HideInInspector] _MCR_AdjLightYaw ("Adjuster Light Yaw (deg)", Float) = 0
         [HideInInspector] _MCR_AdjLightPitch ("Adjuster Light Pitch (deg)", Float) = 45
+        [HideInInspector] _MCR_AdjShadowStrength ("Adj Shadow Direction Strength", Float) = 0
+        [HideInInspector] _MCR_AdjShadowYaw ("Adj Shadow Direction Yaw", Float) = 0
+        [HideInInspector] _MCR_AdjShadowPitch ("Adj Shadow Direction Pitch", Float) = 45
 
         // Contact Indent (VRChat Contacts smooth skin/cloth deformation + proximity shadow)
         [ToggleUI] _MCR_IndentEnable ("Contact Indent", Float) = 0

@@ -140,6 +140,9 @@
     float _MCR_AdjLightStrength; \
     float _MCR_AdjLightYaw; \
     float _MCR_AdjLightPitch; \
+    float _MCR_AdjShadowStrength; \
+    float _MCR_AdjShadowYaw; \
+    float _MCR_AdjShadowPitch; \
     float _SrcBlendAlpha; \
     float _DstBlendAlpha; \
     float _BlendOpAlpha; \

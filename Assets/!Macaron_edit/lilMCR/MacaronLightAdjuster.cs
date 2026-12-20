@@ -36,6 +36,11 @@ namespace liltoon_MCR
         private const string PcssRigName = MacaronContainer.PcssLightName;
         private const string DepthLightLayerName = "Macaron Depth Light";
         private const string PcssLightLayerName = "Macaron PCSS Light";
+        private const string PcssShadowYawLayerName = "Macaron PCSS Shadow Yaw";
+        private const string PcssShadowPitchLayerName = "Macaron PCSS Shadow Pitch";
+        private const string ShadowFixParam = "Macaron/ShadowFix";
+        private const string ShadowYawParam = "Macaron/ShadowYaw";
+        private const string ShadowPitchParam = "Macaron/ShadowPitch";
 
         // Enable cameras through animation on both local and remote avatars.
         // Capture ownership is checked in the shaders, not by IsLocal.
@@ -143,6 +148,7 @@ namespace liltoon_MCR
                 }
                 object setting=Activator.CreateInstance(config);
                 SetField(setting,"nameOrPrefix",key,true); SetEnumField(setting,"syncType",i == 4 ? "Bool" : "Float",true);
+                if(i != 4) ApplyUnsigned7BitFloatConfig(setting);
                 SetField(setting,"defaultValue",value,true); SetField(setting,"hasExplicitDefaultValue",true,false); SetField(setting,"saved",true,false); list.Add(setting);
                 var radial=GetOrAdd(CreateChild(root.transform,names[i]),MAType("ModularAvatarMenuItem"));
                 SetMember(radial,"Control",new VRCExpressionsMenu.Control {
@@ -209,6 +215,8 @@ namespace liltoon_MCR
 
         public enum Result { Added, Updated, NoModularAvatar, NoMaterials, NoControls }
 
+        private enum SubMenuGroup { None, LightDirection, ShadowDirection }
+
         private struct Control
         {
             public string Label;      // l10n key
@@ -216,7 +224,7 @@ namespace liltoon_MCR
             public string Property;   // shader property
             public float Default;     // parameter default (0..1)
             public Vector2[] Keys;    // (parameter, property value)
-            public bool Direction;    // in the "light direction" sub menu
+            public SubMenuGroup Group;// submenu grouping ("光源方向" / "陰影方向")
             public bool Toggle;       // on / off menu toggle (parameter 0 / 1) instead of a radial puppet
             public bool OffByDefault; // item not selected in the Converter until the user turns it on
             public string Icon;       // texture filename (without .png) in lilMCR/Icons/
@@ -245,11 +253,18 @@ namespace liltoon_MCR
             // Direction defaults match the shader (strength 0 = off, pitch 45°), so the avatar looks the same with or
             // without the menu until the user changes it.
             new Control { Label = "固定方向強度", Parameter = "Macaron/LightFix", Property = "_MCR_AdjLightStrength", Default = 0f,
-                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Direction = true, Icon = "MCR_Icon_LightFix" },
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Group = SubMenuGroup.LightDirection, Icon = "MCR_Icon_LightFix" },
             new Control { Label = "左右", Parameter = "Macaron/LightYaw", Property = "_MCR_AdjLightYaw", Default = 0.5f,
-                          Keys = new[] { new Vector2(0f, -180f), new Vector2(1f, 180f) }, Direction = true, Icon = "MCR_Icon_Yaw" },
+                          Keys = new[] { new Vector2(0f, -180f), new Vector2(1f, 180f) }, Group = SubMenuGroup.LightDirection, Icon = "MCR_Icon_Yaw" },
             new Control { Label = "上下", Parameter = "Macaron/LightPitch", Property = "_MCR_AdjLightPitch", Default = 0.75f,
-                          Keys = new[] { new Vector2(0f, -90f), new Vector2(1f, 90f) }, Direction = true, Icon = "MCR_Icon_Pitch" },
+                          Keys = new[] { new Vector2(0f, -90f), new Vector2(1f, 90f) }, Group = SubMenuGroup.LightDirection, Icon = "MCR_Icon_Pitch" },
+            // Shadow direction (Contact Shadow + optional PCSS Key Light): off by default so unused avatars spend 0 extra sync bits.
+            new Control { Label = "固定陰影方向", Parameter = ShadowFixParam, Property = "_MCR_AdjShadowStrength", Default = 0f,
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Group = SubMenuGroup.ShadowDirection, OffByDefault = true, Icon = "MCR_Icon_LightFix" },
+            new Control { Label = "左右", Parameter = ShadowYawParam, Property = "_MCR_AdjShadowYaw", Default = 0.5f,
+                          Keys = new[] { new Vector2(0f, -180f), new Vector2(1f, 180f) }, Group = SubMenuGroup.ShadowDirection, OffByDefault = true, Icon = "MCR_Icon_ShadowYaw" },
+            new Control { Label = "上下", Parameter = ShadowPitchParam, Property = "_MCR_AdjShadowPitch", Default = 0.75f,
+                          Keys = new[] { new Vector2(0f, -90f), new Vector2(1f, 90f) }, Group = SubMenuGroup.ShadowDirection, OffByDefault = true, Icon = "MCR_Icon_ShadowPitch" },
         };
 
         //------------------------------------------------------------------------------------------
@@ -307,11 +322,32 @@ namespace liltoon_MCR
 
         private const string PrefItemPrefix = "Macaron.LightAdjuster.Item.";
         private const string DirectionKey = "Direction";
+        private const string ShadowDirectionKey = "ShadowDirection";
 
         private struct Item { public string Key; public string Label; public bool OffByDefault; }
         private static Item[] items;
 
-        private static string ItemKey(Control c) { return c.Direction ? DirectionKey : c.Parameter; }
+        private static string SubMenuLabelKey(SubMenuGroup group)
+        {
+            return group == SubMenuGroup.ShadowDirection ? "陰影方向" : "光源方向";
+        }
+
+        private static string SubMenuIconName(SubMenuGroup group)
+        {
+            return "MCR_Icon_DirectionSub";
+        }
+
+        private static string SubMenuRowKey(SubMenuGroup group)
+        {
+            return group == SubMenuGroup.ShadowDirection ? "__sub:ShadowDirection" : "__sub:LightDirection";
+        }
+
+        private static string ItemKey(Control c)
+        {
+            if(c.Group == SubMenuGroup.LightDirection) return DirectionKey;
+            if(c.Group == SubMenuGroup.ShadowDirection) return ShadowDirectionKey;
+            return c.Parameter;
+        }
 
         private static Item[] Items
         {
@@ -324,7 +360,8 @@ namespace liltoon_MCR
                     {
                         string key = ItemKey(c);
                         if(list.Exists(x => x.Key == key)) continue;
-                        list.Add(new Item { Key = key, Label = c.Direction ? "光源方向" : c.Label, OffByDefault = c.OffByDefault });
+                        string label = c.Group != SubMenuGroup.None ? SubMenuLabelKey(c.Group) : c.Label;
+                        list.Add(new Item { Key = key, Label = label, OffByDefault = c.OffByDefault });
                     }
                     items = list.ToArray();
                 }
@@ -481,7 +518,9 @@ namespace liltoon_MCR
                 if(reuse != null && MacaronCore.IsAssetReferencedOutsideAvatar(reusePath, avatar)) reuse = null;
             }
             string controllerPath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
-            AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore);
+            float shadowYawDefault, shadowPitchDefault;
+            ResolveShadowDirectionParamDefaults(avatar, renderers, out shadowYawDefault, out shadowPitchDefault);
+            AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore, shadowYawDefault, shadowPitchDefault);
             MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
 
             bool added = existing == null;
@@ -501,7 +540,7 @@ namespace liltoon_MCR
                 go = existing.gameObject;
             }
             var menuItems = new Dictionary<string, Component>();
-            if(!added) CollectAdjusterMenu(go.transform, tItem, controls, menuItems, false);
+            if(!added) CollectAdjusterMenu(go.transform, tItem, controls, menuItems, SubMenuGroup.None);
 
             // MA Merge Animator (FX, absolute paths: clip paths are relative to the avatar root)
             Component merge = GetOrAdd(go, tMerge);
@@ -519,11 +558,13 @@ namespace liltoon_MCR
             IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tConfig));
             foreach(Control c in controls)
             {
+                float paramDefault = EffectiveControlDefault(c, shadowYawDefault, shadowPitchDefault);
                 object cfg = Activator.CreateInstance(tConfig);   // struct: boxed copy, fields set on the box
                 SetField(cfg, "nameOrPrefix", c.Parameter, true);
                 SetField(cfg, "remapTo", "", false);
                 SetEnumField(cfg, "syncType", c.Toggle ? "Bool" : "Float", true);
-                SetField(cfg, "defaultValue", c.Default, true);
+                if(!c.Toggle) ApplyUnsigned7BitFloatConfig(cfg);
+                SetField(cfg, "defaultValue", paramDefault, true);
                 SetField(cfg, "hasExplicitDefaultValue", true, false);
                 SetField(cfg, "saved", true, false);
                 SetField(cfg, "localOnly", false, false);
@@ -552,20 +593,23 @@ namespace liltoon_MCR
             SetSubMenu(root, RootLabel, LoadMenuIcon("MCR_Icon_LightRoot"));
             Dirty(root);
 
-            GameObject dirMenu = null;
+            var subMenus = new Dictionary<SubMenuGroup, GameObject>();
             foreach(Control c in controls)
             {
                 Transform parent = go.transform;
-                if(c.Direction)
+                if(c.Group != SubMenuGroup.None)
                 {
-                    if(dirMenu == null)
+                    GameObject subGo;
+                    if(!subMenus.TryGetValue(c.Group, out subGo))
                     {
-                        Component dm = AdjusterItem(menuItems, "", go.transform, ML.T("光源方向"), tItem);
-                        dirMenu = dm.gameObject;
-                        SetSubMenu(dm, ML.T("光源方向"), LoadMenuIcon("MCR_Icon_DirectionSub"));
+                        string subLabel = ML.T(SubMenuLabelKey(c.Group));
+                        Component dm = AdjusterItem(menuItems, SubMenuRowKey(c.Group), go.transform, subLabel, tItem);
+                        subGo = dm.gameObject;
+                        SetSubMenu(dm, subLabel, LoadMenuIcon(SubMenuIconName(c.Group)));
                         Dirty(dm);
+                        subMenus[c.Group] = subGo;
                     }
-                    parent = dirMenu.transform;
+                    parent = subGo.transform;
                 }
                 Component mi = AdjusterItem(menuItems, c.Parameter, parent, ML.T(c.Label), tItem);
                 Texture2D icon = LoadMenuIcon(c.Icon);
@@ -1079,10 +1123,44 @@ namespace liltoon_MCR
 #endif
 
 #if VRC_SDK_VRCSDK3
+        private static bool MatchesSubMenuName(string name, SubMenuGroup group)
+        {
+            if(string.IsNullOrEmpty(name)) return false;
+            if(group == SubMenuGroup.ShadowDirection)
+                return name == ML.T("陰影方向") || name == "陰影方向" || name == "Shadow direction" || name == "影の方向" || name == "그림자 방향";
+            if(group == SubMenuGroup.LightDirection)
+                return name == ML.T("光源方向") || name == "光源方向" || name == "Light direction" || name == "光源の向き" || name == "광원 방향";
+            return false;
+        }
+
+        private static SubMenuGroup DetectSubMenuGroup(Transform subRoot, Type itemType, string fallbackName)
+        {
+            if(subRoot != null)
+            {
+                for(int i = 0; i < subRoot.childCount; i++)
+                {
+                    Transform grand = subRoot.GetChild(i);
+                    Component gi = grand.GetComponent(itemType);
+                    if(gi == null) continue;
+                    var gm = GetMember(gi, "Control") as VRCExpressionsMenu.Control;
+                    if(gm == null) continue;
+                    string p = gm.type == VRCExpressionsMenu.Control.ControlType.Toggle
+                        ? gm.parameter?.name
+                        : (gm.subParameters != null && gm.subParameters.Length == 1 ? gm.subParameters[0]?.name : null);
+                    if(string.IsNullOrEmpty(p)) continue;
+                    int idx = Array.FindIndex(Controls, c => c.Parameter == p && c.Group != SubMenuGroup.None);
+                    if(idx >= 0) return Controls[idx].Group;
+                }
+            }
+            if(MatchesSubMenuName(fallbackName, SubMenuGroup.ShadowDirection)) return SubMenuGroup.ShadowDirection;
+            if(MatchesSubMenuName(fallbackName, SubMenuGroup.LightDirection)) return SubMenuGroup.LightDirection;
+            return SubMenuGroup.None;
+        }
+
         // A user may add objects or MA controls under either menu. Recognize our own rows by
         // control shape, parameter and icon, not a translated GameObject name alone.
         private static void CollectAdjusterMenu(Transform parent, Type itemType, Control[] wanted,
-            Dictionary<string, Component> rows, bool direction)
+            Dictionary<string, Component> rows, SubMenuGroup group)
         {
             for(int i = parent.childCount - 1; i >= 0; i--)
             {
@@ -1093,13 +1171,15 @@ namespace liltoon_MCR
                 if(menu == null || menu.name != child.name) continue;
                 string key;
                 bool keep;
-                if(!direction && menu.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
+                if(group == SubMenuGroup.None && menu.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
                 {
-                    if(menu.icon != LoadMenuIcon("MCR_Icon_DirectionSub") ||
-                       (menu.icon == null && child.name != ML.T("光源方向")) || rows.ContainsKey("")) continue;
-                    CollectAdjusterMenu(child, itemType, wanted, rows, true);
-                    key = "";
-                    keep = Array.Exists(wanted, c => c.Direction);
+                    SubMenuGroup detected = DetectSubMenuGroup(child, itemType, child.name);
+                    if(detected == SubMenuGroup.None) continue;
+                    Texture2D expectedIcon = LoadMenuIcon(SubMenuIconName(detected));
+                    key = SubMenuRowKey(detected);
+                    if(menu.icon != expectedIcon || (menu.icon == null && !MatchesSubMenuName(child.name, detected)) || rows.ContainsKey(key)) continue;
+                    CollectAdjusterMenu(child, itemType, wanted, rows, detected);
+                    keep = Array.Exists(wanted, c => c.Group == detected);
                 }
                 else
                 {
@@ -1107,7 +1187,7 @@ namespace liltoon_MCR
                     if(!toggle && (menu.type != VRCExpressionsMenu.Control.ControlType.RadialPuppet ||
                         menu.subParameters == null || menu.subParameters.Length != 1)) continue;
                     key = toggle ? menu.parameter?.name : menu.subParameters[0]?.name;
-                    int index = Array.FindIndex(Controls, c => c.Parameter == key && c.Direction == direction && c.Toggle == toggle);
+                    int index = Array.FindIndex(Controls, c => c.Parameter == key && c.Group == group && c.Toggle == toggle);
                     if(index < 0 || menu.icon != LoadMenuIcon(Controls[index].Icon) ||
                        (menu.icon == null && child.name != ML.T(Controls[index].Label)) || rows.ContainsKey(key)) continue;
                     keep = Array.Exists(wanted, c => c.Parameter == key);
@@ -1208,6 +1288,52 @@ namespace liltoon_MCR
             try { v = Enum.Parse(et, valueName); }
             catch { if(required) Debug.LogWarning("[lilMCR Light Adjuster] Enum value not found: " + et.FullName + "." + valueName); return false; }
             return SetMember(target, name, v, required);
+        }
+
+        private static bool? s_sdkSupportsVariableBitWidth;
+
+        // Pure reflection check for VRChat SDK 3.10.6+ variable bit width support (zero compile-time 3.10.6 symbols).
+        private static bool SdkSupportsVariableBitWidth()
+        {
+            if(s_sdkSupportsVariableBitWidth.HasValue) return s_sdkSupportsVariableBitWidth.Value;
+            bool ok = false;
+#if VRC_SDK_VRCSDK3
+            try
+            {
+                Type pt = typeof(VRCExpressionParameters.Parameter);
+                const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                FieldInfo bwF = pt.GetField("bitWidth", bf);
+                PropertyInfo bwP = bwF == null ? pt.GetProperty("bitWidth", bf) : null;
+                FieldInfo flipF = pt.GetField("flippedRepresentation", bf);
+                PropertyInfo flipP = flipF == null ? pt.GetProperty("flippedRepresentation", bf) : null;
+                bool hasBw = (bwF != null && !bwF.IsInitOnly) || (bwP != null && bwP.CanRead && bwP.CanWrite);
+                bool hasFlip = (flipF != null && !flipF.IsInitOnly) || (flipP != null && flipP.CanRead && flipP.CanWrite);
+                ok = hasBw && hasFlip;
+            }
+            catch { ok = false; }
+#endif
+            s_sdkSupportsVariableBitWidth = ok;
+            return ok;
+        }
+
+        // Lossless 0..1 Radial Float encoding (7-bit Unsigned = 127 steps, identical to legacy 8-bit Signed [0..1]).
+        // Atomic: sets both bitWidth and representation together only when SDK 3.10.6+ and MA 1.20+ both support them.
+        private static void ApplyUnsigned7BitFloatConfig(object boxedConfig)
+        {
+            if(boxedConfig == null || !SdkSupportsVariableBitWidth()) return;
+            try
+            {
+                Type t = boxedConfig.GetType();
+                FieldInfo bwField = t.GetField("bitWidth", MemberFlags);
+                FieldInfo repField = t.GetField("representation", MemberFlags);
+                if(bwField == null || bwField.FieldType != typeof(int) || repField == null || !repField.FieldType.IsEnum) return;
+                object unsignedVal;
+                try { unsignedVal = Enum.Parse(repField.FieldType, "Unsigned"); }
+                catch { return; }
+                bwField.SetValue(boxedConfig, 7);
+                repField.SetValue(boxedConfig, unsignedVal);
+            }
+            catch { }
         }
 
         // Fields of a boxed struct (ParameterConfig).
@@ -1481,6 +1607,855 @@ namespace liltoon_MCR
             controller.layers = ls;
         }
 
+        // Ensures the PCSS rig has the Heading/Direction/Key Light spherical pivot without altering Light ID, Cookie,
+        // Range, SpotAngle, ShadowResolution, Preview mask, or initial world direction. Uses LilMCRPcssSetup via
+        // reflection when lilMCR.PCSS.Editor is present (preserving .asmdef isolation), with a self-contained fallback.
+        private static bool EnsurePcssSphericalPivot(
+            GameObject avatar,
+            out Transform headingTf,
+            out Transform dirTf,
+            out float initialYawDeg,
+            out float initialPitchDeg)
+        {
+            headingTf = null;
+            dirTf = null;
+            initialYawDeg = 0f;
+            initialPitchDeg = 0f;
+            if(avatar == null) return false;
+
+            Transform rig = MacaronContainer.FindPcssRig(avatar);
+            if(rig == null || !rig.gameObject.activeSelf) return false;
+            Light light = rig.GetComponentInChildren<Light>(true);
+            if(light == null) return false;
+
+            bool ready = false;
+            Type pcssSetup = FindType("lilMCR.PCSS.LilMCRPcssSetup");
+            if(pcssSetup != null)
+            {
+                MethodInfo ensureMethod = pcssSetup.GetMethod(
+                    "EnsureSphericalPivotForAdjuster",
+                    BindingFlags.Public | BindingFlags.Static);
+                if(ensureMethod != null)
+                {
+                    object[] args = { avatar, 0f, 0f };
+                    try
+                    {
+                        object res = ensureMethod.Invoke(null, args);
+                        if(res is bool ok && ok)
+                        {
+                            initialYawDeg = args[1] is float y ? y : 0f;
+                            initialPitchDeg = args[2] is float p ? p : 0f;
+                            ready = true;
+                        }
+                    }
+                    catch { ready = false; }
+                }
+            }
+
+            if(!ready)
+            {
+                ready = EnsurePcssSphericalPivotFallback(avatar, rig, light, out initialYawDeg, out initialPitchDeg);
+            }
+
+            if(!ready)
+            {
+                Debug.LogWarning("[lilMCR Light Adjuster] lilMCR_PCSS_Light could not be upgraded to Heading/Direction pivot (Prefab Instance); contact shadow direction will still work, open Prefab Stage to enable PCSS light rotation.");
+                return false;
+            }
+
+            headingTf = rig.Find("Heading");
+            dirTf = headingTf != null ? headingTf.Find("Direction") : null;
+            return headingTf != null && dirTf != null && light.transform.parent == dirTf;
+        }
+
+        private static float EffectiveControlDefault(Control c, float shadowYawDefault, float shadowPitchDefault)
+        {
+            if(c.Parameter == ShadowYawParam) return shadowYawDefault;
+            if(c.Parameter == ShadowPitchParam) return shadowPitchDefault;
+            return c.Default;
+        }
+
+        private static void DirectionToYawPitch(Vector3 direction, out float yawDeg, out float pitchDeg)
+        {
+            Vector3 d = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.forward;
+            pitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg, -89f, 89f);
+            float horizSq = d.x * d.x + d.z * d.z;
+            yawDeg = horizSq > 1e-8f ? Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg : 0f;
+        }
+
+        private static void YawPitchToNormalizedParams(float yawDeg, float pitchDeg, out float yawNorm, out float pitchNorm)
+        {
+            yawNorm = Mathf.Clamp01((Mathf.Clamp(yawDeg, -180f, 180f) + 180f) / 360f);
+            pitchNorm = Mathf.Clamp01((Mathf.Clamp(pitchDeg, -90f, 90f) + 90f) / 180f);
+        }
+
+        private static bool TryReadPcssRigYawPitch(GameObject avatar, out float yawDeg, out float pitchDeg)
+        {
+            yawDeg = 0f;
+            pitchDeg = 0f;
+            if(avatar == null) return false;
+            Transform rig = MacaronContainer.FindPcssRig(avatar);
+            if(rig == null || !rig.gameObject.activeSelf) return false;
+            Light light = rig.GetComponentInChildren<Light>(true);
+            if(light == null) return false;
+
+            Transform headingTf = rig.Find("Heading");
+            Transform dirTf = headingTf != null ? headingTf.Find("Direction") : null;
+            if(headingTf != null && dirTf != null && light.transform.parent == dirTf)
+            {
+                yawDeg = -Mathf.DeltaAngle(0f, headingTf.localEulerAngles.y);
+                pitchDeg = Mathf.Clamp(-Mathf.DeltaAngle(0f, dirTf.localEulerAngles.x), -89f, 89f);
+                return true;
+            }
+
+            Vector3 centerWS = EstimateAvatarCenterWS(avatar);
+            Vector3 vecWS = light.transform.position - centerWS;
+            if(vecWS.sqrMagnitude < 1e-8f) return false;
+            vecWS.Normalize();
+            Transform root = avatar.transform;
+            Vector3 d = new Vector3(Vector3.Dot(vecWS, -root.right), Vector3.Dot(vecWS, root.up), Vector3.Dot(vecWS, root.forward));
+            DirectionToYawPitch(d, out yawDeg, out pitchDeg);
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves the initial normalized [0..1] parameter defaults for Macaron/ShadowYaw and Macaron/ShadowPitch
+        /// from the avatar's current state:
+        ///   1. Enabled avatar-space Contact Shadow material direction (_MCR_ShadowEnable > 0.5 && _MCR_ShadowSpace == 0)
+        ///   2. Active PCSS light rig direction (PCSS-only / non-avatar contact shadow)
+        ///   3. Any avatar-space lilMCR material direction
+        ///   4. Shader fallback defaults (Yaw=0 -> 0.5, Pitch=45 -> 0.75)
+        /// </summary>
+        public static void ResolveShadowDirectionParamDefaults(GameObject avatar, List<Renderer> renderers, out float yawNorm, out float pitchNorm)
+        {
+            yawNorm = 0.5f;
+            pitchNorm = 0.75f;
+            if(avatar == null) return;
+
+            var seen = new HashSet<Material>();
+            var mats = new List<Material>();
+            if(renderers != null)
+            {
+                foreach(Renderer r in renderers)
+                {
+                    if(r == null || r.sharedMaterials == null) continue;
+                    foreach(Material m in r.sharedMaterials)
+                    {
+                        Material unwrapped = MacaronCore.UnwrapPreviewMaterial(m);
+                        if(unwrapped != null && MacaronCore.IsMacaronMaterial(unwrapped) && seen.Add(unwrapped))
+                            mats.Add(unwrapped);
+                    }
+                }
+            }
+            if(mats.Count == 0)
+            {
+                foreach(Material m in MacaronCore.CollectAvatarMaterials(avatar))
+                {
+                    if(m != null && MacaronCore.IsMacaronMaterial(m) && seen.Add(m))
+                        mats.Add(m);
+                }
+            }
+
+            // 1. Average enabled avatar-space contact shadow directions (handles uniform or subtly differing materials).
+            Vector3 enabledSum = Vector3.zero;
+            int enabledCount = 0;
+            Vector3 anyAvatarSum = Vector3.zero;
+            int anyAvatarCount = 0;
+            for(int i = 0; i < mats.Count; i++)
+            {
+                Material m = mats[i];
+                if(!m.HasProperty(MacaronCore.PropShadowDirection) || !m.HasProperty(MacaronCore.PropShadowSpace)) continue;
+                int space = Mathf.RoundToInt(m.GetFloat(MacaronCore.PropShadowSpace));
+                if(space != 0) continue;
+                Vector4 v = m.GetVector(MacaronCore.PropShadowDirection);
+                Vector3 d = new Vector3(v.x, v.y, v.z);
+                if(d.sqrMagnitude < 1e-6f) continue;
+                d.Normalize();
+
+                anyAvatarSum += d;
+                anyAvatarCount++;
+
+                bool shadowOn = (!m.HasProperty("_MCR_Active") || m.GetFloat("_MCR_Active") > 0.5f)
+                    && m.HasProperty("_MCR_ShadowEnable") && m.GetFloat("_MCR_ShadowEnable") > 0.5f;
+                if(shadowOn)
+                {
+                    enabledSum += d;
+                    enabledCount++;
+                }
+            }
+
+            if(enabledCount > 0 && enabledSum.sqrMagnitude > 1e-6f)
+            {
+                float yawDeg, pitchDeg;
+                DirectionToYawPitch(enabledSum / enabledCount, out yawDeg, out pitchDeg);
+                YawPitchToNormalizedParams(yawDeg, pitchDeg, out yawNorm, out pitchNorm);
+                return;
+            }
+
+            // 2. PCSS-only or Contact Shadow disabled / non-avatar space: follow PCSS rig direction.
+            float pcssYaw, pcssPitch;
+            if(TryReadPcssRigYawPitch(avatar, out pcssYaw, out pcssPitch))
+            {
+                YawPitchToNormalizedParams(pcssYaw, pcssPitch, out yawNorm, out pitchNorm);
+                return;
+            }
+
+            // 3. Fallback to any avatar-space material direction even if Contact Shadow is currently toggled off.
+            if(anyAvatarCount > 0 && anyAvatarSum.sqrMagnitude > 1e-6f)
+            {
+                float yawDeg, pitchDeg;
+                DirectionToYawPitch(anyAvatarSum / anyAvatarCount, out yawDeg, out pitchDeg);
+                YawPitchToNormalizedParams(yawDeg, pitchDeg, out yawNorm, out pitchNorm);
+            }
+        }
+
+        private static bool UpdateMaShadowDirectionDefaults(Component parameters, float yawNorm, float pitchNorm, bool recordUndo)
+        {
+            if(parameters == null) return false;
+            IList list = GetMember(parameters, "parameters") as IList;
+            if(list == null || list.Count == 0) return false;
+
+            bool changed = false;
+            for(int i = 0; i < list.Count; i++)
+            {
+                object cfg = list[i];
+                if(cfg == null) continue;
+                string name = GetMember(cfg, "nameOrPrefix") as string;
+                if(name != ShadowYawParam && name != ShadowPitchParam) continue;
+                float target = name == ShadowYawParam ? yawNorm : pitchNorm;
+                object curObj = GetMember(cfg, "defaultValue");
+                float cur = curObj is float f ? f : float.NaN;
+                // A zero MA value without the explicit flag inherits the animator default.
+                object explicitDefault = GetMember(cfg, "hasExplicitDefaultValue");
+                if(Mathf.Abs(cur - target) <= 1e-4f && !(explicitDefault is bool hasDefault && !hasDefault)) continue;
+
+                if(!changed && recordUndo) Undo.RecordObject(parameters, "lilMCR Sync Shadow Direction Defaults");
+                SetField(cfg, "defaultValue", target, false);
+                SetField(cfg, "hasExplicitDefaultValue", true, false);
+                list[i] = cfg;   // write boxed struct back into the List<ParameterConfig>
+                changed = true;
+            }
+            if(changed && recordUndo) Dirty(parameters);
+            return changed;
+        }
+
+        private static bool UpdateControllerShadowDirectionDefaults(AnimatorController ctrl, float yawNorm, float pitchNorm)
+        {
+            if(ctrl == null) return false;
+            AnimatorControllerParameter[] ps = ctrl.parameters;
+            if(ps == null || ps.Length == 0) return false;
+            bool changed = false;
+            for(int i = 0; i < ps.Length; i++)
+            {
+                if(ps[i] == null) continue;
+                if(ps[i].name == ShadowYawParam && Mathf.Abs(ps[i].defaultFloat - yawNorm) > 1e-4f)
+                {
+                    ps[i].defaultFloat = yawNorm;
+                    changed = true;
+                }
+                else if(ps[i].name == ShadowPitchParam && Mathf.Abs(ps[i].defaultFloat - pitchNorm) > 1e-4f)
+                {
+                    ps[i].defaultFloat = pitchNorm;
+                    changed = true;
+                }
+            }
+            if(changed) ctrl.parameters = ps;
+            return changed;
+        }
+
+        private static bool ControllerHasShadowDirectionParams(AnimatorController ctrl)
+        {
+            if(ctrl == null || ctrl.parameters == null) return false;
+            bool hasFix = false, hasYaw = false, hasPitch = false;
+            foreach(AnimatorControllerParameter p in ctrl.parameters)
+            {
+                if(p == null) continue;
+                if(p.name == ShadowFixParam) hasFix = true;
+                else if(p.name == ShadowYawParam) hasYaw = true;
+                else if(p.name == ShadowPitchParam) hasPitch = true;
+            }
+            return hasFix && hasYaw && hasPitch;
+        }
+
+        private static bool PcssInactiveCurveMatches(AnimatorController ctrl, string layerName, string path, string axis, float expectedAngle)
+        {
+            if(ctrl == null || ctrl.layers == null) return true;
+            foreach(AnimatorControllerLayer lyr in ctrl.layers)
+            {
+                if(lyr == null || lyr.name != layerName || lyr.stateMachine == null) continue;
+                foreach(ChildAnimatorState cs in lyr.stateMachine.states)
+                {
+                    if(cs.state == null || cs.state.name != "Active") continue;
+                    AnimationClip active = cs.state.motion as AnimationClip;
+                    if(active != null && HasStalePivotBinding(active, path)) return false;
+                }
+                foreach(ChildAnimatorState cs in lyr.stateMachine.states)
+                {
+                    if(cs.state == null || cs.state.name != "Inactive") continue;
+                    AnimationClip clip = cs.state.motion as AnimationClip;
+                    if(clip == null) return false;
+                    foreach(EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
+                    {
+                        if(b.type == typeof(Transform) && b.path == path && b.propertyName == "localEulerAnglesRaw." + axis)
+                        {
+                            AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
+                            if(curve == null || curve.length == 0) return false;
+                            return Mathf.Abs(Mathf.DeltaAngle(curve.Evaluate(0f), expectedAngle)) <= 0.05f;
+                        }
+                    }
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Syncs the Light Adjuster's Macaron/ShadowYaw and Macaron/ShadowPitch default values (MA Parameters +
+        /// AnimatorController parameter defaults) to match the avatar's current material / PCSS shadow direction.
+        /// Never modifies the PCSS light rig or its Inactive angle (Option A: independent PCSS vs Contact Shadow).
+        /// </summary>
+        public static bool SyncShadowDirectionDefaults(GameObject avatar, bool recordUndo = true)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null || EditorUtility.IsPersistent(avatar)) return false;
+            Transform existing = FindAdjuster(avatar);
+            if(existing == null) return false;
+
+            Type tParams = MAType("ModularAvatarParameters");
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            Component parameters = tParams != null ? existing.GetComponent(tParams) : null;
+            Component merge = tMerge != null ? existing.GetComponent(tMerge) : null;
+            AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
+
+            bool hasShadowInMa = false;
+            if(parameters != null)
+            {
+                IList list = GetMember(parameters, "parameters") as IList;
+                if(list != null)
+                {
+                    for(int i = 0; i < list.Count; i++)
+                    {
+                        string n = list[i] != null ? GetMember(list[i], "nameOrPrefix") as string : null;
+                        if(n == ShadowYawParam || n == ShadowPitchParam) { hasShadowInMa = true; break; }
+                    }
+                }
+            }
+            bool hasShadowInCtrl = ControllerHasShadowDirectionParams(ctrl);
+            if(!hasShadowInMa && !hasShadowInCtrl) return false;
+
+            float yawNorm, pitchNorm;
+            ResolveShadowDirectionParamDefaults(avatar, TargetRenderers(avatar), out yawNorm, out pitchNorm);
+
+            bool changed = false;
+            if(hasShadowInMa)
+            {
+                changed |= UpdateMaShadowDirectionDefaults(parameters, yawNorm, pitchNorm, recordUndo);
+            }
+
+            if(hasShadowInCtrl)
+            {
+                string ctrlPath = AssetDatabase.GetAssetPath(ctrl);
+                if(!string.IsNullOrEmpty(ctrlPath)
+                   && System.IO.Path.GetFileName(ctrlPath).StartsWith("MacaronLightAdjuster")
+                   && IsGeneratedController(ctrl))
+                {
+                    // Check whether controller defaults actually differ before cloning a shared controller.
+                    bool needsCtrlUpdate = false;
+                    foreach(AnimatorControllerParameter p in ctrl.parameters)
+                    {
+                        if(p == null) continue;
+                        if(p.name == ShadowYawParam && Mathf.Abs(p.defaultFloat - yawNorm) > 1e-4f) needsCtrlUpdate = true;
+                        else if(p.name == ShadowPitchParam && Mathf.Abs(p.defaultFloat - pitchNorm) > 1e-4f) needsCtrlUpdate = true;
+                    }
+                    if(needsCtrlUpdate)
+                    {
+                        if(MacaronCore.IsAssetReferencedOutsideAvatar(ctrlPath, avatar))
+                        {
+                            string folder = MacaronCore.GeneratedDir + "/" + MacaronCore.SafeFileName(avatar.name);
+                            MacaronCore.EnsureFolder(folder);
+                            string copyPath = AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
+                            if(!AssetDatabase.CopyAsset(ctrlPath, copyPath)) return changed;
+                            AnimatorController cloned = AssetDatabase.LoadAssetAtPath<AnimatorController>(copyPath);
+                            if(cloned == null) return changed;
+                            if(recordUndo) Undo.RecordObject(merge, "lilMCR Sync Shadow Direction Defaults");
+                            SetMember(merge, "animator", cloned, true);
+                            Dirty(merge);
+                            ctrl = cloned;
+                            ctrlPath = copyPath;
+                        }
+                        if(recordUndo) Undo.RecordObject(ctrl, "lilMCR Sync Shadow Direction Defaults");
+                        if(UpdateControllerShadowDirectionDefaults(ctrl, yawNorm, pitchNorm))
+                        {
+                            EditorUtility.SetDirty(ctrl);
+                            MacaronCore.MarkAssetExclusiveForAvatar(ctrlPath, avatar);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            return changed;
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>
+        /// Syncs ShadowDirection defaults for every open-scene avatar that uses any of the edited materials
+        /// (for example when edited from Material Inspector or Batch Settings in Folder/Project mode).
+        /// </summary>
+        public static void SyncShadowDirectionDefaultsForMaterials(IEnumerable<Material> editedMaterials)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || editedMaterials == null) return;
+            var targetMats = new HashSet<Material>();
+            foreach(Material m in editedMaterials)
+            {
+                Material unwrapped = MacaronCore.UnwrapPreviewMaterial(m);
+                if(unwrapped != null && MacaronCore.IsMacaronMaterial(unwrapped)) targetMats.Add(unwrapped);
+            }
+            if(targetMats.Count == 0) return;
+
+            var syncedAvatars = new HashSet<GameObject>();
+            foreach(VRCAvatarDescriptor desc in UnityEngine.Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
+            {
+                if(desc == null || EditorUtility.IsPersistent(desc.gameObject)) continue;
+                GameObject avatar = desc.gameObject;
+                if(syncedAvatars.Contains(avatar) || FindAdjuster(avatar) == null) continue;
+                bool usesAny = false;
+                foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
+                {
+                    if(r == null || r.sharedMaterials == null) continue;
+                    foreach(Material sm in r.sharedMaterials)
+                    {
+                        if(targetMats.Contains(MacaronCore.UnwrapPreviewMaterial(sm))) { usesAny = true; break; }
+                    }
+                    if(usesAny) break;
+                }
+                if(usesAny)
+                {
+                    syncedAvatars.Add(avatar);
+                    SyncShadowDirectionDefaults(avatar, true);
+                }
+            }
+#endif
+        }
+
+        private static bool HasStalePivotBinding(AnimationClip clip, string path)
+        {
+            foreach(EditorCurveBinding binding in AnimationUtility.GetCurveBindings(clip))
+                if(binding.type == typeof(Transform) && binding.path != path &&
+                   binding.propertyName.StartsWith("localEulerAnglesRaw.", StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        // Reparenting a rig changes both generated states. Preserve the authored timing and never edit a shared clip.
+        private static AnimationClip RebindPivotClip(AnimationClip source, string path, Action<UnityEngine.Object> save)
+        {
+            AnimationClip copy = UnityEngine.Object.Instantiate(source);
+            copy.name = source.name;
+            foreach(EditorCurveBinding binding in AnimationUtility.GetCurveBindings(source))
+            {
+                if(binding.type != typeof(Transform) || binding.path == path ||
+                   !binding.propertyName.StartsWith("localEulerAnglesRaw.", StringComparison.Ordinal)) continue;
+                AnimationCurve curve = AnimationUtility.GetEditorCurve(source, binding);
+                AnimationUtility.SetEditorCurve(copy, binding, null);
+                EditorCurveBinding target = binding;
+                target.path = path;
+                AnimationUtility.SetEditorCurve(copy, target, curve);
+            }
+            save?.Invoke(copy);
+            return copy;
+        }
+
+        private static AnimationClip CloneClipWithConstantEuler(AnimationClip src, string path, float x, float y, float z, Action<UnityEngine.Object> saveTempAsset)
+        {
+            AnimationClip clone = new AnimationClip { name = src != null ? src.name : "PCSS Inactive" };
+            SetConstantEuler(clone, path, x, y, z);
+            ConfigureNonLooping(clone);
+            if(saveTempAsset != null) saveTempAsset(clone);
+            return clone;
+        }
+
+        /// <summary>
+        /// Non-destructive NDMF Resolving hook (runs before Modular Avatar merges parameters and FX controllers).
+        /// Syncs Macaron/ShadowYaw &amp; Macaron/ShadowPitch defaults AND (if the PCSS rig was manually rotated in
+        /// Scene View) updates PCSS Shadow Yaw/Pitch Inactive clips strictly on build-cloned components/assets
+        /// via MacaronBuildClipUtility.CloneControllerStandalone, never mutating disk assets or Undo.
+        /// </summary>
+        public static bool SyncShadowDirectionForBuild(GameObject avatar, Func<UnityEngine.Object, bool> isTemporaryAsset, Action<UnityEngine.Object> saveTempAsset)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null) return false;
+            Transform existing = FindAdjuster(avatar);
+            if(existing == null) return false;
+
+            Type tParams = MAType("ModularAvatarParameters");
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            Component parameters = tParams != null ? existing.GetComponent(tParams) : null;
+            Component merge = tMerge != null ? existing.GetComponent(tMerge) : null;
+            AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
+
+            bool hasShadowInMa = false;
+            if(parameters != null)
+            {
+                IList list = GetMember(parameters, "parameters") as IList;
+                if(list != null)
+                {
+                    for(int i = 0; i < list.Count; i++)
+                    {
+                        string n = list[i] != null ? GetMember(list[i], "nameOrPrefix") as string : null;
+                        if(n == ShadowYawParam || n == ShadowPitchParam) { hasShadowInMa = true; break; }
+                    }
+                }
+            }
+            bool hasShadowInCtrl = ControllerHasShadowDirectionParams(ctrl);
+            if(!hasShadowInMa && !hasShadowInCtrl) return false;
+
+            float yawNorm, pitchNorm;
+            ResolveShadowDirectionParamDefaults(avatar, TargetRenderers(avatar), out yawNorm, out pitchNorm);
+
+            bool changed = false;
+            if(hasShadowInMa)
+            {
+                changed |= UpdateMaShadowDirectionDefaults(parameters, yawNorm, pitchNorm, false);
+            }
+
+            if(hasShadowInCtrl && IsGeneratedController(ctrl))
+            {
+                bool needsParamUpdate = false;
+                foreach(AnimatorControllerParameter p in ctrl.parameters)
+                {
+                    if(p == null) continue;
+                    if(p.name == ShadowYawParam && Mathf.Abs(p.defaultFloat - yawNorm) > 1e-4f) needsParamUpdate = true;
+                    else if(p.name == ShadowPitchParam && Mathf.Abs(p.defaultFloat - pitchNorm) > 1e-4f) needsParamUpdate = true;
+                }
+
+                float pcssYaw, pcssPitch;
+                bool hasPcssPivot = TryReadPcssRigYawPitch(avatar, out pcssYaw, out pcssPitch);
+                Transform pcssRig = hasPcssPivot ? MacaronContainer.FindPcssRig(avatar) : null;
+                Transform headingTf = pcssRig != null ? pcssRig.Find("Heading") : null;
+                Transform dirTf = headingTf != null ? headingTf.Find("Direction") : null;
+                bool hasPcssLayers = false;
+                foreach(AnimatorControllerLayer lyr in ctrl.layers)
+                {
+                    if(lyr != null && (lyr.name == PcssShadowYawLayerName || lyr.name == PcssShadowPitchLayerName))
+                    {
+                        hasPcssLayers = true;
+                        break;
+                    }
+                }
+                string headingPath = headingTf != null ? AnimationUtility.CalculateTransformPath(headingTf, avatar.transform) : null;
+                string dirPath = dirTf != null ? AnimationUtility.CalculateTransformPath(dirTf, avatar.transform) : null;
+                bool needsPcssInactiveUpdate = hasPcssPivot && hasPcssLayers && headingTf != null && dirTf != null
+                    && (!PcssInactiveCurveMatches(ctrl, PcssShadowYawLayerName, headingPath, "y", -pcssYaw)
+                        || !PcssInactiveCurveMatches(ctrl, PcssShadowPitchLayerName, dirPath, "x", -pcssPitch));
+
+                if(needsParamUpdate || needsPcssInactiveUpdate)
+                {
+                    bool alreadyTemp = isTemporaryAsset != null && isTemporaryAsset(ctrl);
+                    AnimatorController targetCtrl = (AssetDatabase.Contains(ctrl) && !alreadyTemp)
+                        ? MacaronBuildClipUtility.CloneControllerStandalone(ctrl, avatar, saveTempAsset)
+                        : ctrl;
+
+                    if(targetCtrl != null)
+                    {
+                        if(targetCtrl != ctrl)
+                        {
+                            SetMember(merge, "animator", targetCtrl, true);
+                        }
+                        if(needsParamUpdate)
+                        {
+                            UpdateControllerShadowDirectionDefaults(targetCtrl, yawNorm, pitchNorm);
+                        }
+                        if(needsPcssInactiveUpdate)
+                        {
+                            AnimatorControllerLayer[] layers = targetCtrl.layers;
+                            for(int i = 0; i < layers.Length; i++)
+                            {
+                                AnimatorControllerLayer lyr = layers[i];
+                                if(lyr == null || lyr.stateMachine == null) continue;
+                                if(lyr.name != PcssShadowYawLayerName && lyr.name != PcssShadowPitchLayerName) continue;
+                                foreach(ChildAnimatorState cs in lyr.stateMachine.states)
+                                {
+                                    if(cs.state == null) continue;
+                                    AnimationClip origClip = cs.state.motion as AnimationClip;
+                                    if(cs.state.name == "Active" && origClip != null)
+                                    {
+                                        string path = lyr.name == PcssShadowYawLayerName ? headingPath : dirPath;
+                                        if(HasStalePivotBinding(origClip, path))
+                                            cs.state.motion = RebindPivotClip(origClip, path, saveTempAsset);
+                                    }
+                                    if(cs.state.name != "Inactive") continue;
+                                    if(lyr.name == PcssShadowYawLayerName)
+                                        cs.state.motion = CloneClipWithConstantEuler(origClip, headingPath, 0f, -pcssYaw, 0f, saveTempAsset);
+                                    else
+                                        cs.state.motion = CloneClipWithConstantEuler(origClip, dirPath, -pcssPitch, 0f, 0f, saveTempAsset);
+                                }
+                            }
+                            targetCtrl.layers = layers;
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            return changed;
+#else
+            return false;
+#endif
+        }
+
+        private static bool EnsurePcssSphericalPivotFallback(
+            GameObject avatar,
+            Transform rig,
+            Light light,
+            out float initialYawDeg,
+            out float initialPitchDeg)
+        {
+            initialYawDeg = 0f;
+            initialPitchDeg = 0f;
+            Transform headingTf = rig.Find("Heading");
+            Transform dirTf = headingTf != null ? headingTf.Find("Direction") : null;
+            if(headingTf != null && dirTf != null && light.transform.parent == dirTf)
+            {
+                initialYawDeg = -Mathf.DeltaAngle(0f, headingTf.localEulerAngles.y);
+                initialPitchDeg = Mathf.Clamp(-Mathf.DeltaAngle(0f, dirTf.localEulerAngles.x), -89f, 89f);
+                return true;
+            }
+
+            if(!MacaronContainer.CanRestructure(light.gameObject)) return false;
+
+            Transform root = avatar.transform;
+            Vector3 centerWS = EstimateAvatarCenterWS(avatar);
+            Vector3 vecWS = light.transform.position - centerWS;
+            float distance = vecWS.magnitude;
+            if(distance < 1e-4f) return false;
+
+            Vector3 dirWS = vecWS / distance;
+            Vector3 d = new Vector3(Vector3.Dot(dirWS, -root.right), Vector3.Dot(dirWS, root.up), Vector3.Dot(dirWS, root.forward));
+            if(d.sqrMagnitude > 1e-6f) d.Normalize(); else d = Vector3.forward;
+            initialPitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg, -89f, 89f);
+            float horizSq = d.x * d.x + d.z * d.z;
+            initialYawDeg = horizSq > 1e-8f ? Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg : 0f;
+
+            if(headingTf == null)
+            {
+                GameObject hGo = new GameObject("Heading");
+                Undo.RegisterCreatedObjectUndo(hGo, "lilMCR PCSS Spherical Pivot");
+                Undo.SetTransformParent(hGo.transform, rig, false, "lilMCR PCSS Spherical Pivot");
+                headingTf = hGo.transform;
+            }
+            if(dirTf == null)
+            {
+                GameObject dGo = new GameObject("Direction");
+                Undo.RegisterCreatedObjectUndo(dGo, "lilMCR PCSS Spherical Pivot");
+                Undo.SetTransformParent(dGo.transform, headingTf, false, "lilMCR PCSS Spherical Pivot");
+                dirTf = dGo.transform;
+            }
+            if(light.transform.parent != dirTf)
+            {
+                Undo.SetTransformParent(light.transform, dirTf, false, "lilMCR PCSS Spherical Pivot");
+            }
+
+            Undo.RecordObject(rig, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(headingTf, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(dirTf, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(light.transform, "lilMCR PCSS Spherical Pivot");
+
+            rig.localPosition = rig.parent != null ? rig.parent.InverseTransformPoint(centerWS) : centerWS;
+            rig.rotation = root.rotation;
+            rig.localScale = Vector3.one;
+            headingTf.gameObject.SetActive(true);
+            headingTf.localPosition = Vector3.zero;
+            headingTf.localRotation = Quaternion.Euler(0f, -initialYawDeg, 0f);
+            headingTf.localScale = Vector3.one;
+            dirTf.gameObject.SetActive(true);
+            dirTf.localPosition = Vector3.zero;
+            dirTf.localRotation = Quaternion.Euler(-initialPitchDeg, 0f, 0f);
+            dirTf.localScale = Vector3.one;
+
+            Matrix4x4 rigMat = rig.localToWorldMatrix;
+            float rigScale = Mathf.Max((rigMat.GetColumn(0).magnitude + rigMat.GetColumn(1).magnitude + rigMat.GetColumn(2).magnitude) / 3f, 1e-4f);
+            light.transform.localPosition = new Vector3(0f, 0f, distance / rigScale);
+            light.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            light.transform.localScale = Vector3.one;
+
+            EditorUtility.SetDirty(rig);
+            EditorUtility.SetDirty(headingTf);
+            EditorUtility.SetDirty(dirTf);
+            EditorUtility.SetDirty(light.transform);
+            return true;
+        }
+
+        private static Vector3 EstimateAvatarCenterWS(GameObject avatar)
+        {
+            Animator animator = avatar.GetComponent<Animator>();
+            if(animator != null && animator.isHuman)
+            {
+                Transform chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+                if(chest == null) chest = animator.GetBoneTransform(HumanBodyBones.Spine);
+                if(chest != null) return chest.position;
+            }
+            bool has = false;
+            Bounds b = new Bounds(avatar.transform.position + Vector3.up * 0.8f, Vector3.one);
+            List<Renderer> rs = TargetRenderers(avatar);
+            if(rs.Count == 0) rs = MacaronCore.AvatarRenderers(avatar);
+            foreach(Renderer r in rs)
+            {
+                if(r == null) continue;
+                if(!has) { b = r.bounds; has = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            return b.center;
+        }
+
+        private static void SetConstantEuler(AnimationClip clip, string path, float x, float y, float z)
+        {
+            const float endTime = 1f / 60f;
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "localEulerAnglesRaw.x"), AnimationCurve.Constant(0f, endTime, x));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "localEulerAnglesRaw.y"), AnimationCurve.Constant(0f, endTime, y));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "localEulerAnglesRaw.z"), AnimationCurve.Constant(0f, endTime, z));
+        }
+
+        private static void ConfigureNonLooping(AnimationClip clip)
+        {
+            AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.loopTime = false;
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+        }
+
+        private static void AddPcssShadowDirectionAxisLayer(
+            AnimatorController controller,
+            string layerName,
+            string clipPrefix,
+            string transformPath,
+            string axis,
+            float inactiveAngle,
+            AnimationCurve activeCurve,
+            string motionTimeParam,
+            bool hasActive)
+        {
+            controller.AddLayer(layerName);
+            AnimatorControllerLayer[] ls = controller.layers;
+            int index = ls.Length - 1;
+            ls[index].defaultWeight = 1f;
+            AnimatorStateMachine sm = ls[index].stateMachine;
+
+            AnimationClip inactiveClip = new AnimationClip { name = clipPrefix + " Inactive" };
+            SetConstantEuler(
+                inactiveClip,
+                transformPath,
+                axis == "x" ? inactiveAngle : 0f,
+                axis == "y" ? inactiveAngle : 0f,
+                axis == "z" ? inactiveAngle : 0f);
+            ConfigureNonLooping(inactiveClip);
+            AssetDatabase.AddObjectToAsset(inactiveClip, controller);
+
+            AnimationClip activeClip = new AnimationClip { name = clipPrefix + " Active" };
+            SetWorldShadowEuler(activeClip, transformPath, axis, activeCurve);
+            ConfigureNonLooping(activeClip);
+            AssetDatabase.AddObjectToAsset(activeClip, controller);
+
+            AnimatorState inactive = sm.AddState("Inactive");
+            inactive.motion = inactiveClip;
+            inactive.writeDefaultValues = false;
+            inactive.timeParameterActive = false;
+            inactive.timeParameter = "";
+
+            AnimatorState active = sm.AddState("Active");
+            active.motion = activeClip;
+            active.writeDefaultValues = false;
+            active.timeParameterActive = true;
+            active.timeParameter = motionTimeParam;
+
+            sm.defaultState = inactive;
+
+            AnimatorStateTransition toActive = inactive.AddTransition(active);
+            toActive.hasExitTime = false;
+            toActive.duration = 0f;
+            toActive.AddCondition(AnimatorConditionMode.Greater, 0.01f, ShadowFixParam);
+            if(hasActive) toActive.AddCondition(AnimatorConditionMode.If, 0f, ActiveParam);
+
+            AnimatorStateTransition toInactiveFix = active.AddTransition(inactive);
+            toInactiveFix.hasExitTime = false;
+            toInactiveFix.duration = 0f;
+            // Less is strict. Use the next float above 0.01f to include the exact cutoff.
+            toInactiveFix.AddCondition(AnimatorConditionMode.Less, 0.010000001f, ShadowFixParam);
+
+            if(hasActive)
+            {
+                AnimatorStateTransition toInactiveMaster = active.AddTransition(inactive);
+                toInactiveMaster.hasExitTime = false;
+                toInactiveMaster.duration = 0f;
+                toInactiveMaster.AddCondition(AnimatorConditionMode.IfNot, 0f, ActiveParam);
+            }
+
+            controller.layers = ls;
+        }
+
+        // Drives the PCSS spherical pivot (Heading yaw + Direction pitch) when ShadowDirection is enabled and
+        // lilMCR_PCSS_Light is present. When inactive (ShadowFix <= 0.01 or Active == false), holds the light's
+        // initial Editor (yaw, pitch) so turning the override off returns seamlessly with Write Defaults = false.
+        private static void AddPcssShadowDirectionLayers(AnimatorController controller, Transform avatarRoot, bool hasActive)
+        {
+            if(controller == null || avatarRoot == null) return;
+            Transform headingTf, dirTf;
+            float initialYawDeg, initialPitchDeg;
+            if(!EnsurePcssSphericalPivot(avatarRoot.gameObject, out headingTf, out dirTf, out initialYawDeg, out initialPitchDeg))
+                return;
+
+            string headingPath = AnimationUtility.CalculateTransformPath(headingTf, avatarRoot);
+            string dirPath = AnimationUtility.CalculateTransformPath(dirTf, avatarRoot);
+
+            // Yaw: ShadowYaw [0..1] -> shader yaw [-180..+180] -> Heading.localEulerAnglesRaw.y [+180..-180].
+            // Intermediate keys every 45 deg preserve the full 360-degree revolution under quaternion conversion.
+            AnimationCurve yawCurve = new AnimationCurve();
+            for(int k = 0; k <= 8; k++)
+            {
+                yawCurve.AddKey(new Keyframe(k / 8f, 180f - 45f * k, -360f, -360f));
+            }
+            for(int k = 0; k < yawCurve.length; k++)
+            {
+                AnimationUtility.SetKeyLeftTangentMode(yawCurve, k, AnimationUtility.TangentMode.Linear);
+                AnimationUtility.SetKeyRightTangentMode(yawCurve, k, AnimationUtility.TangentMode.Linear);
+            }
+
+            // Pitch: ShadowPitch [0..1] -> shader clamp(lerp(-90, 90, t), -89, 89) -> Direction.localEulerAnglesRaw.x [+89..-89].
+            // Clamped-linear knees at 1/180 and 179/180 match shader clamp(-89, 89) exactly across all t in [0..1].
+            AnimationCurve pitchCurve = new AnimationCurve(
+                new Keyframe(0f, 89f, 0f, 0f),
+                new Keyframe(1f / 180f, 89f, 0f, -180f),
+                new Keyframe(0.5f, 0f, -180f, -180f),
+                new Keyframe(179f / 180f, -89f, -180f, 0f),
+                new Keyframe(1f, -89f, 0f, 0f));
+            for(int k = 0; k < pitchCurve.length; k++)
+            {
+                AnimationUtility.SetKeyLeftTangentMode(pitchCurve, k, AnimationUtility.TangentMode.Linear);
+                AnimationUtility.SetKeyRightTangentMode(pitchCurve, k, AnimationUtility.TangentMode.Linear);
+            }
+
+            AddPcssShadowDirectionAxisLayer(
+                controller,
+                PcssShadowYawLayerName,
+                "PCSS Shadow Yaw",
+                headingPath,
+                "y",
+                -initialYawDeg,
+                yawCurve,
+                ShadowYawParam,
+                hasActive);
+
+            AddPcssShadowDirectionAxisLayer(
+                controller,
+                PcssShadowPitchLayerName,
+                "PCSS Shadow Pitch",
+                dirPath,
+                "x",
+                -initialPitchDeg,
+                pitchCurve,
+                ShadowPitchParam,
+                hasActive);
+        }
+
         /// <summary>
         /// Refreshes the Light Adjuster controller's managed-light layer (Depth Light + PCSS Light) after adding or removing
         /// a light independently (for example running PCSS Setup after Light Adjuster was already created).
@@ -1518,7 +2493,11 @@ namespace liltoon_MCR
             AnimatorControllerLayer[] ls = ctrl.layers;
             for(int i = ls.Length - 1; i >= 0; i--)
             {
-                if(ls[i].name != DepthLightLayerName && ls[i].name != PcssLightLayerName) continue;
+                string layerName = ls[i].name;
+                if(layerName != DepthLightLayerName
+                   && layerName != PcssLightLayerName
+                   && layerName != PcssShadowYawLayerName
+                   && layerName != PcssShadowPitchLayerName) continue;
                 var sm = ls[i].stateMachine;
                 List<UnityEngine.Object> ownedSubAssets = CollectOwnedLayerSubAssets(sm, ctrlPath);
                 ctrl.RemoveLayer(i);
@@ -1530,10 +2509,28 @@ namespace liltoon_MCR
 
             bool hasActive = false;
             bool hasLocalOnly = false;
+            bool hasShadowFix = false;
+            bool hasShadowYaw = false;
+            bool hasShadowPitch = false;
             foreach(AnimatorControllerParameter p in ctrl.parameters)
             {
                 if(p.name == "Macaron/Active") hasActive = true;
                 else if(p.name == "Macaron/LocalOnly") hasLocalOnly = true;
+                else if(p.name == ShadowFixParam) hasShadowFix = true;
+                else if(p.name == ShadowYawParam) hasShadowYaw = true;
+                else if(p.name == ShadowPitchParam) hasShadowPitch = true;
+            }
+            // Upgrade PCSS spherical pivot (and add PCSS direction layers) BEFORE AddDepthLightLayer so Key Light's
+            // dynamic path in Macaron PCSS Light / Depth Light always reflects Heading/Direction/Key Light.
+            if(hasShadowFix && hasShadowYaw && hasShadowPitch)
+            {
+                AddPcssShadowDirectionLayers(ctrl, avatar.transform, hasActive);
+                float yawNorm, pitchNorm;
+                ResolveShadowDirectionParamDefaults(avatar, TargetRenderers(avatar), out yawNorm, out pitchNorm);
+                UpdateControllerShadowDirectionDefaults(ctrl, yawNorm, pitchNorm);
+                Type tParams = MAType("ModularAvatarParameters");
+                Component parameters = tParams != null ? existing.GetComponent(tParams) : null;
+                UpdateMaShadowDirectionDefaults(parameters, yawNorm, pitchNorm, true);
             }
             AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
             EditorUtility.SetDirty(ctrl);
@@ -1605,7 +2602,15 @@ namespace liltoon_MCR
             }
         }
 
-        private static AnimatorController BuildController(Transform avatarRoot, List<Renderer> renderers, Control[] controls, string path, AnimatorController reuse, bool uzumore)
+        private static AnimatorController BuildController(
+            Transform avatarRoot,
+            List<Renderer> renderers,
+            Control[] controls,
+            string path,
+            AnimatorController reuse,
+            bool uzumore,
+            float shadowYawDefault = 0.5f,
+            float shadowPitchDefault = 0.75f)
         {
             // Generated contents are rebuilt every time; an existing asset is cleared in place so its GUID stays.
             AnimatorController controller = reuse;
@@ -1625,12 +2630,13 @@ namespace liltoon_MCR
             AnimatorControllerParameter[] ps = new AnimatorControllerParameter[controls.Length];
             for(int i = 0; i < controls.Length; i++)
             {
+                float defVal = EffectiveControlDefault(controls[i], shadowYawDefault, shadowPitchDefault);
                 ps[i] = new AnimatorControllerParameter
                 {
                     name = controls[i].Parameter,
                     type = controls[i].Toggle ? AnimatorControllerParameterType.Bool : AnimatorControllerParameterType.Float,
-                    defaultBool = controls[i].Default > 0.5f,
-                    defaultFloat = controls[i].Default,
+                    defaultBool = defVal > 0.5f,
+                    defaultFloat = defVal,
                 };
             }
             controller.parameters = ps;
@@ -1686,6 +2692,25 @@ namespace liltoon_MCR
                     sm.defaultState = state;
                 }
                 controller.layers = ls;
+            }
+
+            bool hasActive = false;
+            bool hasShadowFix = false;
+            bool hasShadowYaw = false;
+            bool hasShadowPitch = false;
+            foreach(Control c in controls)
+            {
+                if(c.Parameter == ActiveParam) hasActive = true;
+                else if(c.Parameter == ShadowFixParam) hasShadowFix = true;
+                else if(c.Parameter == ShadowYawParam) hasShadowYaw = true;
+                else if(c.Parameter == ShadowPitchParam) hasShadowPitch = true;
+            }
+
+            // PCSS physical light direction linkage (also ensures Heading/Direction pivot BEFORE Depth/PCSS Light
+            // on/off layer captures Key Light's transform path).
+            if(hasShadowFix && hasShadowYaw && hasShadowPitch)
+            {
+                AddPcssShadowDirectionLayers(controller, avatarRoot, hasActive);
             }
 
             // Depth Light: off whenever nothing on this client needs the camera depth texture.

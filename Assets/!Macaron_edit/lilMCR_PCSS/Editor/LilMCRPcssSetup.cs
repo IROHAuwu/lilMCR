@@ -24,6 +24,9 @@ namespace lilMCR.PCSS
     public static class LilMCRPcssSetup
     {
         public const string RigName = liltoon_MCR.MacaronContainer.PcssLightName;
+        public const string HeadingName = "Heading";
+        public const string DirectionName = "Direction";
+        public const string KeyLightName = "Key Light";
         public const string AssetFolder = liltoon_MCR.MacaronCore.GeneratedDir + "/lilMCR_PCSS";   // light cookies
         private const string LegacyAssetFolder = liltoon_MCR.MacaronCore.LegacyConvertedMaterialsDir + "/lilMCR_PCSS_Generated";
         private const string TransitionAssetFolder = liltoon_MCR.MacaronCore.ConvertedMaterialsDir + "/lilMCR_PCSS_Generated";
@@ -561,12 +564,162 @@ namespace lilMCR.PCSS
         //------------------------------------------------------------------------------------------
         // Rig
 
+        /// <summary>Converts an avatar-space direction (x = right seen from the front / avatar left, y = up, z = front)
+        /// into spherical yaw/pitch degrees matching custom_insert.hlsl.</summary>
+        public static void DirectionToYawPitch(Vector3 direction, out float yawDeg, out float pitchDeg)
+        {
+            Vector3 d = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.forward;
+            pitchDeg = Mathf.Clamp(Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg, -89f, 89f);
+            float horizSq = d.x * d.x + d.z * d.z;
+            yawDeg = horizSq > 1e-8f ? Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg : 0f;
+        }
+
+        /// <summary>Converts spherical yaw/pitch degrees into an avatar-space unit direction matching custom_insert.hlsl.</summary>
+        public static Vector3 YawPitchToDirection(float yawDeg, float pitchDeg)
+        {
+            float yaw = yawDeg * Mathf.Deg2Rad;
+            float pitch = Mathf.Clamp(pitchDeg, -89f, 89f) * Mathf.Deg2Rad;
+            float cp = Mathf.Cos(pitch);
+            return new Vector3(Mathf.Sin(yaw) * cp, Mathf.Sin(pitch), Mathf.Cos(yaw) * cp);
+        }
+
+        private static float UniformScaleOf(Transform t)
+        {
+            if(t == null) return 1f;
+            Matrix4x4 m = t.localToWorldMatrix;
+            float s = (m.GetColumn(0).magnitude + m.GetColumn(1).magnitude + m.GetColumn(2).magnitude) / 3f;
+            return Mathf.Max(s, 1e-4f);
+        }
+
+        private static bool EnsurePivotChildren(Transform rig, Light light, string undoLabel, out Transform headingTf, out Transform dirTf, out bool hierarchyChanged)
+        {
+            headingTf = rig != null ? rig.Find(HeadingName) : null;
+            dirTf = headingTf != null ? headingTf.Find(DirectionName) : null;
+            hierarchyChanged = false;
+            if(rig == null) return false;
+
+            if(light != null && (dirTf == null || light.transform.parent != dirTf))
+            {
+                if(!liltoon_MCR.MacaronContainer.CanRestructure(light.gameObject)) return false;
+            }
+
+            if(headingTf == null)
+            {
+                GameObject headingGo = new GameObject(HeadingName);
+                Undo.RegisterCreatedObjectUndo(headingGo, undoLabel);
+                Undo.SetTransformParent(headingGo.transform, rig, false, undoLabel);
+                headingTf = headingGo.transform;
+                hierarchyChanged = true;
+            }
+            if(dirTf == null)
+            {
+                GameObject dirGo = new GameObject(DirectionName);
+                Undo.RegisterCreatedObjectUndo(dirGo, undoLabel);
+                Undo.SetTransformParent(dirGo.transform, headingTf, false, undoLabel);
+                dirTf = dirGo.transform;
+                hierarchyChanged = true;
+            }
+            if(light != null && light.transform.parent != dirTf)
+            {
+                Undo.SetTransformParent(light.transform, dirTf, false, undoLabel);
+                hierarchyChanged = true;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Upgrades an existing PCSS rig (legacy flat or spherical) to guarantee the Heading/Direction/Key Light
+        /// spherical pivot without altering Light ID, Cookie, Range, SpotAngle, ShadowResolution, Preview mask, or
+        /// initial world direction. Returns true when the pivot is ready and outputs initial (yawDeg, pitchDeg).
+        /// </summary>
+        public static bool EnsureSphericalPivotForAdjuster(GameObject avatar, out float initialYawDeg, out float initialPitchDeg)
+        {
+            initialYawDeg = 0f;
+            initialPitchDeg = 0f;
+            if(avatar == null) return false;
+            Transform rig = FindRig(avatar);
+            if(rig == null || !rig.gameObject.activeSelf) return false;
+            Light light = rig.GetComponentInChildren<Light>(true);
+            if(light == null) return false;
+
+            Transform headingTf = rig.Find(HeadingName);
+            Transform dirTf = headingTf != null ? headingTf.Find(DirectionName) : null;
+            if(headingTf != null && dirTf != null && light.transform.parent == dirTf)
+            {
+                initialYawDeg = -Mathf.DeltaAngle(0f, headingTf.localEulerAngles.y);
+                initialPitchDeg = Mathf.Clamp(-Mathf.DeltaAngle(0f, dirTf.localEulerAngles.x), -89f, 89f);
+                return true;
+            }
+
+            Transform root = avatar.transform;
+            Bounds bounds = AvatarBounds(avatar);
+            Vector3 centerWS = AvatarCenter(avatar, bounds);
+            Vector3 vecWS = light.transform.position - centerWS;
+            float distance = vecWS.magnitude;
+            if(distance < 1e-4f) return false;
+
+            Vector3 dirWS = vecWS / distance;
+            Vector3 d = new Vector3(Vector3.Dot(dirWS, -root.right), Vector3.Dot(dirWS, root.up), Vector3.Dot(dirWS, root.forward));
+            DirectionToYawPitch(d, out initialYawDeg, out initialPitchDeg);
+
+            bool hierarchyChanged;
+            if(!EnsurePivotChildren(rig, light, "lilMCR PCSS Spherical Pivot", out headingTf, out dirTf, out hierarchyChanged))
+                return false;
+
+            Undo.RecordObject(rig, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(headingTf.gameObject, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(headingTf, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(dirTf.gameObject, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(dirTf, "lilMCR PCSS Spherical Pivot");
+            Undo.RecordObject(light.transform, "lilMCR PCSS Spherical Pivot");
+
+            rig.localPosition = rig.parent != null ? rig.parent.InverseTransformPoint(centerWS) : centerWS;
+            rig.rotation = root.rotation;
+            rig.localScale = Vector3.one;
+
+            headingTf.gameObject.SetActive(true);
+            headingTf.localPosition = Vector3.zero;
+            headingTf.localRotation = Quaternion.Euler(0f, -initialYawDeg, 0f);
+            headingTf.localScale = Vector3.one;
+
+            dirTf.gameObject.SetActive(true);
+            dirTf.localPosition = Vector3.zero;
+            dirTf.localRotation = Quaternion.Euler(-initialPitchDeg, 0f, 0f);
+            dirTf.localScale = Vector3.one;
+
+            float localDistance = distance / UniformScaleOf(rig);
+            light.transform.localPosition = new Vector3(0f, 0f, localDistance);
+            light.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            light.transform.localScale = Vector3.one;
+
+            EditorUtility.SetDirty(rig);
+            EditorUtility.SetDirty(headingTf.gameObject);
+            EditorUtility.SetDirty(headingTf);
+            EditorUtility.SetDirty(dirTf.gameObject);
+            EditorUtility.SetDirty(dirTf);
+            EditorUtility.SetDirty(light.transform);
+            if(PrefabUtility.IsPartOfPrefabInstance(rig)) PrefabUtility.RecordPrefabInstancePropertyModifications(rig);
+            if(PrefabUtility.IsPartOfPrefabInstance(headingTf.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(headingTf.gameObject);
+            if(PrefabUtility.IsPartOfPrefabInstance(headingTf)) PrefabUtility.RecordPrefabInstancePropertyModifications(headingTf);
+            if(PrefabUtility.IsPartOfPrefabInstance(dirTf.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(dirTf.gameObject);
+            if(PrefabUtility.IsPartOfPrefabInstance(dirTf)) PrefabUtility.RecordPrefabInstancePropertyModifications(dirTf);
+            if(PrefabUtility.IsPartOfPrefabInstance(light.transform)) PrefabUtility.RecordPrefabInstancePropertyModifications(light.transform);
+            return true;
+        }
+
         /// <summary>
         /// Creates or updates the light for a direction in avatar space. Returns the reach (meters) the materials need,
         /// and the light ID.
         /// </summary>
         public static float EnsureRig(GameObject avatar, Vector3 direction, bool keepPreview, out int lightId)
         {
+            bool hierarchyChanged;
+            return EnsureRig(avatar, direction, keepPreview, out lightId, out hierarchyChanged);
+        }
+
+        private static float EnsureRig(GameObject avatar, Vector3 direction, bool keepPreview, out int lightId, out bool hierarchyChanged)
+        {
+            hierarchyChanged = false;
             Transform root = avatar.transform;
             Bounds bounds = AvatarBounds(avatar);
             Vector3 centerWS = AvatarCenter(avatar, bounds);
@@ -574,8 +727,11 @@ namespace lilMCR.PCSS
             float radius = AvatarRadius(avatar, centerWS, bounds) * GetCoverage(avatar);
 
             Vector3 d = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.forward;
+            float yawDeg, pitchDeg;
+            DirectionToYawPitch(d, out yawDeg, out pitchDeg);
+            Vector3 clampedD = YawPitchToDirection(yawDeg, pitchDeg);
             // avatar space -> world: x = right seen from the front (= the avatar's left), y = up, z = the avatar's front
-            Vector3 dirWS = (-root.right * d.x + root.up * d.y + root.forward * d.z).normalized;
+            Vector3 dirWS = (-root.right * clampedD.x + root.up * clampedD.y + root.forward * clampedD.z).normalized;
 
             float distance = Mathf.Max(1.2f, radius * 2.2f);
             Vector3 lightWS = centerWS + dirWS * distance;
@@ -583,18 +739,25 @@ namespace lilMCR.PCSS
             float spotAngle = Mathf.Clamp(2f * Mathf.Atan(radius * 1.08f / distance) * Mathf.Rad2Deg, 10f, 120f);
 
             Transform rig = FindRig(avatar);
+            Transform headingTf = null;
+            Transform dirTf = null;
             Light light;
+            bool usePivot;
             if(rig == null)
             {
                 Transform container = liltoon_MCR.MacaronContainer.EnsureRoot(avatar);
                 GameObject holder = new GameObject(RigName);
                 Undo.RegisterCreatedObjectUndo(holder, "lilMCR PCSS Add Light");
                 Undo.SetTransformParent(holder.transform, container, false, "lilMCR PCSS Add Light");
-                GameObject lightObject = new GameObject("Key Light");
-                Undo.RegisterCreatedObjectUndo(lightObject, "lilMCR PCSS Add Light");
-                Undo.SetTransformParent(lightObject.transform, holder.transform, false, "lilMCR PCSS Add Light");
-                light = Undo.AddComponent<Light>(lightObject);
                 rig = holder.transform;
+
+                bool dummyChanged;
+                usePivot = EnsurePivotChildren(rig, null, "lilMCR PCSS Add Light", out headingTf, out dirTf, out dummyChanged);
+                GameObject lightObject = new GameObject(KeyLightName);
+                Undo.RegisterCreatedObjectUndo(lightObject, "lilMCR PCSS Add Light");
+                Undo.SetTransformParent(lightObject.transform, usePivot ? dirTf : rig, false, "lilMCR PCSS Add Light");
+                light = Undo.AddComponent<Light>(lightObject);
+                hierarchyChanged = true;
             }
             else
             {
@@ -603,13 +766,26 @@ namespace lilMCR.PCSS
                 light = rig.GetComponentInChildren<Light>(true);
                 if(light == null)
                 {
-                    GameObject lightObject = new GameObject("Key Light");
+                    usePivot = EnsurePivotChildren(rig, null, "lilMCR PCSS Add Light", out headingTf, out dirTf, out hierarchyChanged);
+                    GameObject lightObject = new GameObject(KeyLightName);
                     Undo.RegisterCreatedObjectUndo(lightObject, "lilMCR PCSS Add Light");
-                    Undo.SetTransformParent(lightObject.transform, rig, false, "lilMCR PCSS Add Light");
+                    Undo.SetTransformParent(lightObject.transform, usePivot ? dirTf : rig, false, "lilMCR PCSS Add Light");
                     light = Undo.AddComponent<Light>(lightObject);
+                    hierarchyChanged = true;
+                }
+                else
+                {
+                    usePivot = EnsurePivotChildren(rig, light, "lilMCR PCSS Update Light", out headingTf, out dirTf, out hierarchyChanged);
                 }
                 Undo.RecordObject(rig.gameObject, "lilMCR PCSS Update Light");
                 Undo.RecordObject(rig, "lilMCR PCSS Update Light");
+                if(usePivot)
+                {
+                    Undo.RecordObject(headingTf.gameObject, "lilMCR PCSS Update Light");
+                    Undo.RecordObject(headingTf, "lilMCR PCSS Update Light");
+                    Undo.RecordObject(dirTf.gameObject, "lilMCR PCSS Update Light");
+                    Undo.RecordObject(dirTf, "lilMCR PCSS Update Light");
+                }
                 Undo.RecordObject(light.transform, "lilMCR PCSS Update Light");
                 Undo.RecordObject(light, "lilMCR PCSS Update Light");
                 Undo.RecordObject(light.gameObject, "lilMCR PCSS Update Light");
@@ -619,15 +795,40 @@ namespace lilMCR.PCSS
             lightId = IdFromCookie(light.cookie);
             if(lightId <= 0) lightId = UnityEngine.Random.Range(1, MaxLightId + 1);
 
-            Vector3 up = Mathf.Abs(Vector3.Dot(dirWS, root.up)) > 0.98f ? root.forward : root.up;
             rig.gameObject.SetActive(true);
-            rig.localPosition = Vector3.zero;
-            rig.localRotation = Quaternion.identity;
-            rig.localScale = Vector3.one;
             light.gameObject.SetActive(true);
-            light.transform.position = lightWS;
-            light.transform.rotation = Quaternion.LookRotation(centerWS - lightWS, up);
-            light.transform.localScale = Vector3.one;
+            if(usePivot)
+            {
+                rig.localPosition = rig.parent != null ? rig.parent.InverseTransformPoint(centerWS) : centerWS;
+                rig.rotation = root.rotation;
+                rig.localScale = Vector3.one;
+
+                headingTf.gameObject.SetActive(true);
+                headingTf.localPosition = Vector3.zero;
+                headingTf.localRotation = Quaternion.Euler(0f, -yawDeg, 0f);
+                headingTf.localScale = Vector3.one;
+
+                dirTf.gameObject.SetActive(true);
+                dirTf.localPosition = Vector3.zero;
+                dirTf.localRotation = Quaternion.Euler(-pitchDeg, 0f, 0f);
+                dirTf.localScale = Vector3.one;
+
+                float localDistance = distance / UniformScaleOf(rig);
+                light.transform.localPosition = new Vector3(0f, 0f, localDistance);
+                light.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                light.transform.localScale = Vector3.one;
+                lightWS = light.transform.position;
+            }
+            else
+            {
+                Vector3 up = Mathf.Abs(Vector3.Dot(dirWS, root.up)) > 0.98f ? root.forward : root.up;
+                rig.localPosition = Vector3.zero;
+                rig.localRotation = Quaternion.identity;
+                rig.localScale = Vector3.one;
+                light.transform.position = lightWS;
+                light.transform.rotation = Quaternion.LookRotation(centerWS - lightWS, up);
+                light.transform.localScale = Vector3.one;
+            }
 
             light.enabled = true;
             light.type = LightType.Spot;
@@ -657,6 +858,17 @@ namespace lilMCR.PCSS
             EditorUtility.SetDirty(light.gameObject);
             EditorUtility.SetDirty(rig);
             EditorUtility.SetDirty(rig.gameObject);
+            if(usePivot)
+            {
+                EditorUtility.SetDirty(headingTf);
+                EditorUtility.SetDirty(headingTf.gameObject);
+                EditorUtility.SetDirty(dirTf);
+                EditorUtility.SetDirty(dirTf.gameObject);
+                if(PrefabUtility.IsPartOfPrefabInstance(headingTf.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(headingTf.gameObject);
+                if(PrefabUtility.IsPartOfPrefabInstance(headingTf)) PrefabUtility.RecordPrefabInstancePropertyModifications(headingTf);
+                if(PrefabUtility.IsPartOfPrefabInstance(dirTf.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(dirTf.gameObject);
+                if(PrefabUtility.IsPartOfPrefabInstance(dirTf)) PrefabUtility.RecordPrefabInstancePropertyModifications(dirTf);
+            }
             if(PrefabUtility.IsPartOfPrefabInstance(rig.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(rig.gameObject);
             if(PrefabUtility.IsPartOfPrefabInstance(rig)) PrefabUtility.RecordPrefabInstancePropertyModifications(rig);
             if(PrefabUtility.IsPartOfPrefabInstance(light.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(light.gameObject);
@@ -664,13 +876,14 @@ namespace lilMCR.PCSS
             if(PrefabUtility.IsPartOfPrefabInstance(light)) PrefabUtility.RecordPrefabInstancePropertyModifications(light);
 
             // Reach: farthest object-space origin of a renderer (what the shader compares against) plus a margin.
-            // Normalize by each renderer's world X-axis scale so the shader's scale-adjusted reach stays valid
-            // both for sub-meshes with non-unit scale at setup time and under runtime Avatar Scaling.
+            // Use the worst-case sphere distance (centerWS -> origin + distance) so rotating the spherical pivot
+            // to any angle in game never drops shadows on distant sub-meshes, and normalize by each renderer's
+            // world X-axis scale so the shader's scale-adjusted reach stays valid under runtime Avatar Scaling.
             float reach = 0f;
             foreach(Renderer r in TargetRenderers(avatar))
             {
                 Transform t = ObjectSpaceTransform(r);
-                float dist = Vector3.Distance(t.position, lightWS);
+                float dist = Mathf.Max(Vector3.Distance(t.position, lightWS), Vector3.Distance(t.position, centerWS) + distance);
                 float scaleX = Mathf.Max(t.localToWorldMatrix.GetColumn(0).magnitude, 0.01f);
                 reach = Mathf.Max(reach, (dist + ReachMargin) / scaleX);
             }
@@ -683,7 +896,7 @@ namespace lilMCR.PCSS
         }
 
         // Computed once per avatar (it walks the renderers) and written to every material.
-        private static Vector4? ProjectionSignature(Light light, GameObject avatar)
+        public static Vector4? ProjectionSignature(Light light, GameObject avatar)
         {
             if(light == null) return null;
             float halfAngle = light.spotAngle * Mathf.Deg2Rad * 0.5f;
@@ -795,7 +1008,8 @@ namespace lilMCR.PCSS
             }
             List<Material> targets = isolate ? IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Direction") : pcssTargets;
             int id;
-            float reach = EnsureRig(avatar, direction, true, out id);
+            bool hierarchyChanged;
+            float reach = EnsureRig(avatar, direction, true, out id, out hierarchyChanged);
             Vector4? signature = ProjectionSignature(FindLight(avatar), avatar);
             foreach(Material m in targets)
             {
@@ -804,6 +1018,10 @@ namespace lilMCR.PCSS
                 m.SetFloat(PropReach, reach);
                 SetProjectionSignature(m, signature);
                 EditorUtility.SetDirty(m);
+            }
+            if(hierarchyChanged)
+            {
+                liltoon_MCR.MacaronLightAdjuster.SyncManagedLights(avatar);
             }
         }
 

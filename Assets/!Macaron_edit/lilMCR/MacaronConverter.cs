@@ -964,6 +964,10 @@ namespace liltoon_MCR
                 adjusterMessage = MacaronLightAdjuster.ResultMessage(ar);
                 log.AppendLine(adjusterMessage);
             }
+            else
+            {
+                MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+            }
 
             if(!string.IsNullOrEmpty(uzumoreMessage)) log.AppendLine(uzumoreMessage);
 

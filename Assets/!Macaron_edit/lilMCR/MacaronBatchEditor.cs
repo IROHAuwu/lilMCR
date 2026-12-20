@@ -100,8 +100,28 @@ namespace liltoon_MCR
             lilCache = LilScopeTargets();
             Repaint();
         }
+        private bool shadowDirSyncPending;
+        private List<Material> shadowDirSyncMats;
+
+        private void FlushPendingShadowDirSync()
+        {
+            if(!shadowDirSyncPending) return;
+            shadowDirSyncPending = false;
+            List<Material> pendingMats = shadowDirSyncMats;
+            shadowDirSyncMats = null;
+            if(source == Source.Avatar && avatar != null)
+            {
+                MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+            }
+            else if(pendingMats != null && pendingMats.Count > 0)
+            {
+                MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(pendingMats);
+            }
+        }
+
         private void OnDisable()
         {
+            FlushPendingShadowDirSync();
             UndoHook(false);
             if(work != null) DestroyImmediate(work);
             work = null;
@@ -469,6 +489,8 @@ namespace liltoon_MCR
                 }
             }
             if(source == Source.Avatar) MacaronCore.ApplyTierToAvatar(avatar, tier, excluded);
+            if(source == Source.Avatar && avatar != null) MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+            else MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(mats);
             AssetDatabase.SaveAssets();
             mixedCache.Clear();
             LoadFromFirstTarget();
@@ -494,8 +516,14 @@ namespace liltoon_MCR
 
             bool mixed = IsMixed(prop.Name);
 
+            if(Event.current.type == EventType.MouseUp && shadowDirSyncPending)
+            {
+                FlushPendingShadowDirSync();
+            }
+
             if(prop.Kind == MacaronPropKind.Direction)
             {
+                EventType padEv = Event.current.type;
                 EditorGUILayout.LabelField(prop.Content);
                 Vector4 v = work.GetVector(prop.Name);
                 Vector3 dir = new Vector3(v.x, v.y, v.z);
@@ -505,6 +533,17 @@ namespace liltoon_MCR
                 {
                     work.SetVector(prop.Name, new Vector4(dir.x, dir.y, dir.z, 0f));
                     ApplyToTargets(prop);
+                    if(padEv == EventType.MouseDrag || padEv == EventType.MouseDown)
+                    {
+                        shadowDirSyncPending = true;
+                        shadowDirSyncMats = new List<Material>(activeCache);
+                    }
+                    else
+                    {
+                        shadowDirSyncPending = true;
+                        shadowDirSyncMats = new List<Material>(activeCache);
+                        FlushPendingShadowDirSync();
+                    }
                 }
                 return;
             }
@@ -940,9 +979,19 @@ namespace liltoon_MCR
             }
 
             // Direction changed on an avatar: refresh its axis too.
-            if(source == Source.Avatar && avatar != null && IsDirectionProp(propName))
+            if(IsDirectionProp(propName) || propName == "_MCR_ShadowEnable")
             {
-                MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+                if(source == Source.Avatar && avatar != null)
+                {
+                    if(IsDirectionProp(propName))
+                        MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+                    if(propName != MacaronCore.PropShadowDirection)
+                        MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+                }
+                else if(propName != MacaronCore.PropShadowDirection)
+                {
+                    MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(mats);
+                }
             }
             if(!finish) activeCache = mats;
             status = ML.F("「{0}」已套用到 {1} 個材質。（可用 Ctrl+Z 復原）", displayLabel, mats.Count);
@@ -1067,7 +1116,15 @@ namespace liltoon_MCR
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
-            if(source == Source.Avatar && avatar != null) MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+            if(source == Source.Avatar && avatar != null)
+            {
+                MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+                MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+            }
+            else
+            {
+                MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(mats);
+            }
             mixedCache.Clear();
             LoadFromFirstTarget();
             AssetDatabase.SaveAssets();
@@ -1106,6 +1163,8 @@ namespace liltoon_MCR
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
+            if(source == Source.Avatar && avatar != null) MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+            else MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(mats);
             AssetDatabase.SaveAssets();
             mixedCache.Clear();
             LoadFromFirstTarget();

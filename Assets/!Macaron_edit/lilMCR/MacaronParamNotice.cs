@@ -33,12 +33,24 @@ namespace liltoon_MCR
             + "・臉部追蹤（VRCFT）與 VRChat 內建參數不會被壓縮。\n\n"
             + "只會在上傳時處理，不會修改原本的動畫或參數檔案；原本就沒有超過上限的角色不會被壓縮。刪除加入的物件即可還原。";
 
+        /// <summary>Warning shown when unofficial time-division compression is enabled or SDK &lt; 3.10.6.</summary>
+        public const string TimeDivisionWarningText = "注意：時分輪流壓縮並非 VRChat 官方支援機制。在人數較多的大型房間中，VRChat 的 Interest System（距離與頻寬管理系統）會降低遠端玩家的同步頻率或略過中間封包，可能導致遠處玩家看到的服裝／開關長期不同步、延遲放大或卡在舊狀態。建議優先使用 VRChat SDK 3.10.6+ 的「官方原生可變位元最佳化」（0 延遲、純狀態同步、不受 Interest System 影響），或刪減不必要的同步參數。";
+
+        /// <summary>Summary shown before adding the compressor on VRChat SDK 3.10.6+ (native-first).</summary>
+        public const string NativeIssuesText = "偵測到 VRChat SDK 3.10.6+：parameters 壓縮會優先使用「官方原生可變位元最佳化」（0 延遲、不新增 FX 圖層、不受 Interest System 影響）：\n\n"
+            + "・自動分析選單與動畫值域，將小範圍 Int 無損縮減至精確位元數，並在需要時將安全的 [0, 1] Float 轉為無符號位元。\n"
+            + "・臉部追蹤（VRCFT／原生臉追）、VRChat 內建參數、Contact／PhysBone／Raycast、OSC 與 FaceEmo 核心參數皆自動排除。\n"
+            + "・若原生最佳化後仍超過 256 bit，會自動僅對剩餘超標部分以最少步數退回時分壓縮確保可順利上傳（可於元件 Inspector 取消勾選，改為純原生模式）。\n\n"
+            + "只會在上傳時處理，不會修改原本的動畫或參數檔案；原本就沒有超過上限的角色不會被改動。刪除加入的物件即可還原。";
+
         /// <summary>Adds the compressor prefab to an avatar and returns the new object (set by lilMCR_ParamCompressor).</summary>
         public static Func<GameObject, GameObject> AddCompressor;
         /// <summary>True when the avatar already has the compressor (set by lilMCR_ParamCompressor).</summary>
         public static Func<GameObject, bool> HasCompressor;
         /// <summary>Draws the before / after parameter chart of an avatar (set by lilMCR_ParamCompressor).</summary>
         public static Action<GameObject> DrawEstimate;
+        /// <summary>True when VRChat SDK 3.10.6+ native variable bit width is supported (set by lilMCR_ParamCompressor).</summary>
+        public static Func<bool> SupportsNativeVariableWidth;
 
         private static bool pending;
         private static double lastShown = -1000.0;
@@ -187,6 +199,7 @@ namespace liltoon_MCR
 
             bool available = MacaronParamNotice.AddCompressor != null;
             bool already = avatar != null && MacaronParamNotice.HasCompressor != null && MacaronParamNotice.HasCompressor(avatar);
+            bool nativeSupported = MacaronParamNotice.SupportsNativeVariableWidth != null && MacaronParamNotice.SupportsNativeVariableWidth();
             int own = MacaronParamNotice.OwnParameterCost(avatar);
 
             if(!available)
@@ -195,11 +208,15 @@ namespace liltoon_MCR
             }
             else if(already)
             {
-                EditorGUILayout.HelpBox(ML.T("這個角色已經加入 parameters 壓縮，但參數仍然超過上限。請刪減一些選單或開關。"), MessageType.Warning);
+                EditorGUILayout.HelpBox(ML.T(nativeSupported
+                    ? "這個角色已經加入 parameters 壓縮，但參數仍然超過上限。請刪減一些選單或開關，或在壓縮元件中調低 Float 最低位元／勾選退回時分壓縮。"
+                    : "這個角色已經加入 parameters 壓縮，但參數仍然超過上限。請刪減一些選單或開關。"), MessageType.Warning);
             }
             if(own > MacaronParamNotice.SyncedBitLimit)
             {
-                EditorGUILayout.HelpBox(ML.F("這個角色的 Expression Parameters 檔案本身就已經使用 {0} / {1} bit。上傳前的檢查會直接看這個檔案，壓縮無法讓它通過，請先在這個檔案中刪減參數。", own, MacaronParamNotice.SyncedBitLimit), MessageType.Warning);
+                EditorGUILayout.HelpBox(ML.F(nativeSupported
+                    ? "這個角色的 Expression Parameters 檔案本身就已經使用 {0} / {1} bit。上傳前的檢查會直接看這個檔案，壓縮無法讓它通過；請先刪減參數，或在該檔案勾選 Show Advanced Options 調低個別參數的 Bit Width。"
+                    : "這個角色的 Expression Parameters 檔案本身就已經使用 {0} / {1} bit。上傳前的檢查會直接看這個檔案，壓縮無法讓它通過，請先在這個檔案中刪減參數。", own, MacaronParamNotice.SyncedBitLimit), MessageType.Warning);
             }
             if(avatar != null && MacaronParamNotice.DrawEstimate != null)
             {
@@ -224,7 +241,8 @@ namespace liltoon_MCR
         private void AddCompression(GameObject avatar)
         {
             if(avatar == null || MacaronParamNotice.AddCompressor == null) return;
-            string issues = ML.T(MacaronParamNotice.IssuesText);
+            bool nativeSupported = MacaronParamNotice.SupportsNativeVariableWidth != null && MacaronParamNotice.SupportsNativeVariableWidth();
+            string issues = ML.T(nativeSupported ? MacaronParamNotice.NativeIssuesText : MacaronParamNotice.IssuesText);
             if(!EditorUtility.DisplayDialog(ML.T("添加 parameters 壓縮"), issues, ML.T("添加"), ML.T("取消"))) return;
 
             GameObject added = MacaronParamNotice.AddCompressor(avatar);

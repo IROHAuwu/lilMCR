@@ -73,16 +73,28 @@ namespace lilMCR.BodyStudio
 
             // Synced parameter declaration (single source of truth for bit count & saved state)
             string paramName = GetPrimaryParameterName(toggle);
-            bool isBinary = toggle.mode == BodyToggleMode.Binary || GetEffectivePresetCount(toggle) < 2;
+            int effectivePresetCount = GetEffectivePresetCount(toggle);
+            bool isBinary = toggle.mode == BodyToggleMode.Binary || effectivePresetCount < 2;
+            Component existingMaParams = go.GetComponent(tParams);
 
             IList paramList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tConfig));
             object cfg = Activator.CreateInstance(tConfig);
             SetMember(cfg, "nameOrPrefix", paramName, true);
             SetMember(cfg, "remapTo", "", false);
             SetEnum(cfg, "syncType", isBinary ? "Bool" : "Int", true);
+            if (!isBinary)
+            {
+                int maxPresetIndex = Math.Max(1, effectivePresetCount - 1);
+                // Preserve already-generated encoding during non-destructive build (unless too narrow for preset count);
+                // apply lossless minimal bitWidth on explicit regenerate/Add-or-Update or fresh config.
+                if (recordUndo || !TryCopyExistingIntEncoding(existingMaParams, paramName, cfg, ComputeMinUnsignedIntBits(maxPresetIndex)))
+                {
+                    ApplyUnsignedIntBitWidthConfig(cfg, maxPresetIndex);
+                }
+            }
             float defaultVal = isBinary
                 ? (toggle.defaultToCustom ? 1f : 0f)
-                : Mathf.Clamp(toggle.defaultPresetIndex, 0, GetEffectivePresetCount(toggle) - 1);
+                : Mathf.Clamp(toggle.defaultPresetIndex, 0, effectivePresetCount - 1);
             SetMember(cfg, "defaultValue", defaultVal, true);
             SetMember(cfg, "hasExplicitDefaultValue", true, false);
             SetMember(cfg, "saved", toggle.saved, false);
@@ -91,7 +103,7 @@ namespace lilMCR.BodyStudio
             SetMember(cfg, "internalParameter", false, false);
             paramList.Add(cfg);
 
-            Component maParams = GetOrAddComponent(go, tParams, recordUndo);
+            Component maParams = existingMaParams != null ? existingMaParams : GetOrAddComponent(go, tParams, recordUndo);
             if (maParams != null)
             {
                 if (recordUndo) Undo.RecordObject(maParams, "Body Studio Parameters");
@@ -440,6 +452,99 @@ namespace lilMCR.BodyStudio
                 if (required) Debug.LogWarning("[lilMCR Body Studio] Enum value not found: " + et.FullName + "." + enumValueName);
                 return false;
             }
+        }
+
+        private static bool? s_sdkSupportsVariableBitWidth;
+
+        private static bool SdkSupportsVariableBitWidth()
+        {
+            if (s_sdkSupportsVariableBitWidth.HasValue) return s_sdkSupportsVariableBitWidth.Value;
+            bool ok = false;
+            try
+            {
+                Type pt = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters+Parameter");
+                if (pt != null)
+                {
+                    FieldInfo bwF = pt.GetField("bitWidth", MemberFlags);
+                    PropertyInfo bwP = bwF == null ? pt.GetProperty("bitWidth", MemberFlags) : null;
+                    FieldInfo flipF = pt.GetField("flippedRepresentation", MemberFlags);
+                    PropertyInfo flipP = flipF == null ? pt.GetProperty("flippedRepresentation", MemberFlags) : null;
+                    bool hasBw = (bwF != null && !bwF.IsInitOnly) || (bwP != null && bwP.CanRead && bwP.CanWrite);
+                    bool hasFlip = (flipF != null && !flipF.IsInitOnly) || (flipP != null && flipP.CanRead && flipP.CanWrite);
+                    ok = hasBw && hasFlip;
+                }
+            }
+            catch { ok = false; }
+            s_sdkSupportsVariableBitWidth = ok;
+            return ok;
+        }
+
+        internal static int ComputeMinUnsignedIntBits(int maxVal)
+        {
+            if (maxVal <= 0) return 2;
+            for (int bits = 2; bits <= 8; bits++)
+            {
+                if (((1 << bits) - 1) >= maxVal) return bits;
+            }
+            return 8;
+        }
+
+        private static void ApplyUnsignedIntBitWidthConfig(object boxedConfig, int maxVal)
+        {
+            if (boxedConfig == null || !SdkSupportsVariableBitWidth()) return;
+            try
+            {
+                Type t = boxedConfig.GetType();
+                FieldInfo bwField = t.GetField("bitWidth", MemberFlags);
+                FieldInfo repField = t.GetField("representation", MemberFlags);
+                if (bwField == null || bwField.FieldType != typeof(int) || repField == null || !repField.FieldType.IsEnum) return;
+                object unsignedVal;
+                try { unsignedVal = Enum.Parse(repField.FieldType, "Unsigned"); }
+                catch { return; }
+                bwField.SetValue(boxedConfig, ComputeMinUnsignedIntBits(maxVal));
+                repField.SetValue(boxedConfig, unsignedVal);
+            }
+            catch { }
+        }
+
+        private static bool TryCopyExistingIntEncoding(Component existingMaParams, string paramName, object targetBoxedConfig, int minRequiredBits)
+        {
+            if (existingMaParams == null || string.IsNullOrEmpty(paramName) || targetBoxedConfig == null) return false;
+            try
+            {
+                IList list = GetMember(existingMaParams, "parameters") as IList;
+                if (list == null) return false;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    object item = list[i];
+                    if (item == null) continue;
+                    string name = GetMember(item, "nameOrPrefix") as string;
+                    if (!string.Equals(name, paramName, StringComparison.Ordinal)) continue;
+                    object syncObj = GetMember(item, "syncType");
+                    if (syncObj == null || !string.Equals(syncObj.ToString(), "Int", StringComparison.Ordinal)) return false;
+
+                    object oldBwObj = GetMember(item, "bitWidth");
+                    int oldBw = oldBwObj is int bwVal ? bwVal : 0;
+                    // Never preserve an explicit bitWidth that is too narrow to represent all presets (prevents truncation).
+                    if (oldBw > 0 && oldBw < minRequiredBits) return false;
+
+                    Type t = targetBoxedConfig.GetType();
+                    FieldInfo bwField = t.GetField("bitWidth", MemberFlags);
+                    FieldInfo repField = t.GetField("representation", MemberFlags);
+                    if (bwField != null && bwField.FieldType == typeof(int))
+                    {
+                        bwField.SetValue(targetBoxedConfig, oldBw);
+                    }
+                    if (repField != null && repField.FieldType.IsEnum)
+                    {
+                        object oldRep = GetMember(item, "representation");
+                        if (oldRep != null && oldRep.GetType() == repField.FieldType) repField.SetValue(targetBoxedConfig, oldRep);
+                    }
+                    return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         internal static object CreateVrcMenuControl(string name, string controlTypeName, string paramName, float value, Texture2D icon = null)
