@@ -26,6 +26,11 @@ uint _BodyTriCount;
 uint _ClothVertCount;
 uint _HashMask;
 uint _MaxHashNodes;
+uint _WriteHeatmap;
+uint _ApplyDisplacement;
+uint _HeatmapOutCount;
+uint _ClothAdjOffsetsCount;
+uint _ClothAdjNeighborsCount;
 float _CellSize;
 float _MaxQueryDist;
 float _EpsilonMin;
@@ -80,9 +85,10 @@ RWStructuredBuffer<float4> _RWPushNormal;
 // K3 UAVs (1 UAV <= 7)
 RWStructuredBuffer<float4> _RWDispOut;
 
-// K4 UAVs (2 UAVs <= 7)
+// K4 UAVs (3 UAVs <= 8 D3D11 SM5.0 limit)
 RWStructuredBuffer<float4> _RWOutVerts;
 RWStructuredBuffer<float4> _RWOutNormals;
+RWStructuredBuffer<float2> _RWHeatmapOut;
 
 float4x4 ComputeBlendedSkinMatrix(
     uint vertIdx,
@@ -322,37 +328,24 @@ float3 ClosestPointOnTriangleBary(float3 p, float3 a, float3 b, float3 c, out fl
     return a + ab * bv + ac * bw;
 }
 
-[numthreads(64, 1, 1)]
-void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
+bool QueryBodySignedDistance(
+    float3 pQuery,
+    out float3 outBestNormal,
+    out float3 outDiffBest,
+    out float outDist,
+    out float outSignedDist)
 {
-    uint i = id.x;
-    if (i >= _ClothVertCount) return;
-
-    float4x4 mPost = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPostSkinMats, _ClothFallbackPost);
-    float3 pPost = mul(mPost, float4(_ClothRestVerts[i].xyz, 1.0)).xyz;
-    float dOrig = _ClothOrigClearance[i];
-
-    _RWClothWorldPos[i] = float4(pPost, dOrig);
-
-    if (dOrig <= 0.0)
-    {
-        _RWDispPing[i] = float4(0.0, 0.0, 0.0, -1.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, -1.0);
-        _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
-        return;
-    }
-
-    int3 centerCell = WorldToCell(pPost);
+    int3 centerCell = WorldToCell(pQuery);
     float maxQueryDist = max(_MaxQueryDist, _DCap + 0.045);
     float bestDistSq = maxQueryDist * maxQueryDist;
-    float3 bestQ = pPost;
+    float3 bestQ = pQuery;
     float3 bestNormal = float3(0.0, 1.0, 0.0);
     float3 bestBary = float3(1.0, 0.0, 0.0);
     BodyTriWorld bestTri = (BodyTriWorld)0;
     bool found = false;
 
-    int3 qMin = max(WorldToCell(pPost - maxQueryDist), centerCell - int3(2, 2, 2));
-    int3 qMax = min(WorldToCell(pPost + maxQueryDist), centerCell + int3(2, 2, 2));
+    int3 qMin = max(WorldToCell(pQuery - maxQueryDist), centerCell - int3(2, 2, 2));
+    int3 qMax = min(WorldToCell(pQuery + maxQueryDist), centerCell + int3(2, 2, 2));
 
     for (int dz = qMin.z; dz <= qMax.z; dz++)
     {
@@ -369,8 +362,8 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
                     BodyTriWorld tri = _BodyTriWorld[hn.triIndex];
 
                     float3 bary;
-                    float3 q = ClosestPointOnTriangleBary(pPost, tri.p0.xyz, tri.p1.xyz, tri.p2.xyz, bary);
-                    float3 diff = pPost - q;
+                    float3 q = ClosestPointOnTriangleBary(pQuery, tri.p0.xyz, tri.p1.xyz, tri.p2.xyz, bary);
+                    float3 diff = pQuery - q;
                     float dSq = dot(diff, diff);
                     if (dSq < bestDistSq)
                     {
@@ -399,7 +392,7 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
             bestNormal = bestTri.fn.xyz;
         if (!bestOnInterior)
         {
-            float3 diffWin = pPost - bestQ;
+            float3 diffWin = pQuery - bestQ;
             float3 fn = bestTri.fn.xyz;
             float dNrm = dot(diffWin, fn);
             float3 dTan = diffWin - fn * dNrm;
@@ -420,6 +413,51 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
 
     if (!found)
     {
+        outBestNormal = float3(0.0, 1.0, 0.0);
+        outDiffBest = float3(0.0, 0.0, 0.0);
+        outDist = maxQueryDist;
+        outSignedDist = maxQueryDist;
+        return false;
+    }
+
+    float dist = sqrt(bestDistSq);
+    float3 diffBest = pQuery - bestQ;
+    float3 signNormal = bestOnInterior ? bestTri.fn.xyz : bestNormal;
+    float signVal = dot(diffBest, signNormal) >= 0.0 ? 1.0 : -1.0;
+
+    outBestNormal = bestNormal;
+    outDiffBest = diffBest;
+    outDist = dist;
+    outSignedDist = signVal * dist;
+    return true;
+}
+
+[numthreads(64, 1, 1)]
+void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _ClothVertCount) return;
+
+    float4x4 mPost = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPostSkinMats, _ClothFallbackPost);
+    float3 pPost = mul(mPost, float4(_ClothRestVerts[i].xyz, 1.0)).xyz;
+    float dOrig = _ClothOrigClearance[i];
+
+    _RWClothWorldPos[i] = float4(pPost, dOrig);
+
+    if (dOrig <= 0.0)
+    {
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, -1.0);
+        _RWDispPong[i] = float4(0.0, 0.0, 0.0, -1.0);
+        _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
+        return;
+    }
+
+    float3 bestNormal;
+    float3 diffBest;
+    float dist;
+    float dNew;
+    if (!QueryBodySignedDistance(pPost, bestNormal, diffBest, dist, dNew))
+    {
         _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
         _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
         _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
@@ -428,11 +466,6 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
 
     float4x4 mPre = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPreSkinMats, _ClothFallbackPre);
     float nScale = ComputeShrinkScaleAlongNormal(mPre, mPost, bestNormal);
-    float dist = sqrt(bestDistSq);
-    float3 diffBest = pPost - bestQ;
-    float3 signNormal = bestOnInterior ? bestTri.fn.xyz : bestNormal;
-    float signVal = dot(diffBest, signNormal) >= 0.0 ? 1.0 : -1.0;
-    float dNew = signVal * dist;
     float effEps = _EpsilonMin * nScale;
     float effCap = _DCap * nScale;
     float dTarget = max(effEps, min(dOrig * nScale, effCap));
@@ -552,7 +585,7 @@ void K4_ApplyPreview(uint3 id : SV_DispatchThreadID)
     float3 vRest = _ClothRestVerts[i].xyz;
     float3 nRest = _ClothRestNormals[i].xyz;
 
-    float3 disp = _DispIn[i].xyz;
+    float3 disp = (_ApplyDisplacement != 0u) ? _DispIn[i].xyz : float3(0.0, 0.0, 0.0);
     float3 pFinalWorld = mul(mPost, float4(vRest, 1.0)).xyz + disp;
     float3 nFinalWorld = TransformNormalCofactor(mPost, nRest);
 
@@ -561,4 +594,53 @@ void K4_ApplyPreview(uint3 id : SV_DispatchThreadID)
 
     _RWOutVerts[i] = float4(vOut, 1.0);
     _RWOutNormals[i] = float4(nOut, 0.0);
+
+    if (_WriteHeatmap == 0u || i >= _HeatmapOutCount) return;
+
+    float maxQueryDist = max(_MaxQueryDist, _DCap + 0.045);
+    float signedClearance = maxQueryDist;
+    float3 hmNormal;
+    float3 hmDiff;
+    float hmDist;
+    float hmSignedDist;
+    if (QueryBodySignedDistance(pFinalWorld, hmNormal, hmDiff, hmDist, hmSignedDist))
+    {
+        float nScale = ComputeShrinkScaleAlongNormal(mPre, mPost, hmNormal);
+        float effCap = _DCap * nScale;
+        float dOrig = _ClothOrigClearance[i];
+        float maxFalseInsideDepth = max(effCap * 2.2, 0.055 * nScale);
+        float distantRestThresh = max(_DCap * 3.0, 0.075);
+        bool falseInside = (hmSignedDist < -maxFalseInsideDepth)
+            || (dOrig > distantRestThresh && hmSignedDist < -0.025 * nScale);
+        signedClearance = falseInside ? maxQueryDist : hmSignedDist;
+    }
+
+    float3 pPreSelf = mul(mPre, float4(vRest, 1.0)).xyz;
+    float maxEdgeStrain = 0.0;
+    if (i + 1u < _ClothAdjOffsetsCount && _ClothAdjNeighborsCount > 0u)
+    {
+        uint start = _ClothAdjOffsets[i];
+        uint end = min(_ClothAdjOffsets[i + 1u], _ClothAdjNeighborsCount);
+        uint cappedEnd = min(end, start + 256u);
+        for (uint e = start; e < cappedEnd; e++)
+        {
+            uint nbr = _ClothAdjNeighbors[e];
+            if (nbr >= _ClothVertCount || nbr == i) continue;
+
+            float4x4 mPreNbr = ComputeBlendedSkinMatrix(nbr, _ClothBoneIndices, _ClothBoneWeights, _ClothPreSkinMats, _ClothFallbackPre);
+            float4x4 mPostNbr = ComputeBlendedSkinMatrix(nbr, _ClothBoneIndices, _ClothBoneWeights, _ClothPostSkinMats, _ClothFallbackPost);
+            float3 vRestNbr = _ClothRestVerts[nbr].xyz;
+            float3 dispNbr = (_ApplyDisplacement != 0u) ? _DispIn[nbr].xyz : float3(0.0, 0.0, 0.0);
+
+            float3 pPreNbr = mul(mPreNbr, float4(vRestNbr, 1.0)).xyz;
+            float3 pDefNbr = mul(mPostNbr, float4(vRestNbr, 1.0)).xyz + dispNbr;
+
+            float lRest = length(pPreSelf - pPreNbr);
+            float lDef = length(pFinalWorld - pDefNbr);
+            float strain = abs(lDef - lRest) / max(lRest, 1e-5);
+            maxEdgeStrain = max(maxEdgeStrain, strain);
+        }
+    }
+
+    _RWHeatmapOut[i] = float2(signedClearance, maxEdgeStrain);
 }

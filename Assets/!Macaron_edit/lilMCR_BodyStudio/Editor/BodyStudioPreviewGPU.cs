@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -15,6 +16,32 @@ namespace lilMCR.BodyStudio
     {
         private const string ComputeShaderGuid = "669be40b23684bb5bc5c63fdcdd5cfda";
         private const string ComputeShaderName = "BodyStudioPreview";
+        private const string HeatmapShaderGuid = "a8d8adf1364241f7ac1df3bc8366c13c";
+        private const string HeatmapShaderAssetName = "BodyStudioHeatmapPreview";
+        public const string HeatmapShaderName = "Hidden/Macaron/BodyStudioHeatmapPreview";
+        public const string HeatmapEstimateLabel = "GPU Jacobi Preview Estimate";
+        internal const int HeatmapUvChannel = 7;
+
+        public enum HeatmapMode
+        {
+            Off = 0,
+            Clearance = 1,
+            Strain = 2,
+            Combined = 3,
+        }
+
+        public struct HeatmapStats
+        {
+            public int EvaluatedRendererCount;
+            public int EvaluatedVertexCount;
+            public int PenetrationVertexCount;
+            public int NearContactVertexCount;
+            public int HighStrainVertexCount;
+            public float MinSignedClearanceMeters;
+            public float MaxEdgeStrain;
+            public bool UsedCpuFallback;
+        }
+
         private const int HashTableSize = 131072; // 2^17
         private const uint HashMask = HashTableSize - 1u;
         private const int HashNodeStride = 8; // uint triIndex + uint nextNode
@@ -29,10 +56,391 @@ namespace lilMCR.BodyStudio
         private const double OverflowCheckIntervalSeconds = 0.5;
         private const int SmoothIterations = 4;
 
+        private const string HeatmapBufferKeyword = "_MCR_HEATMAP_BUFFER";
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
         public static event Action HashPoolExpanded;
+        public static event Action HeatmapStateChanged;
         private static readonly Dictionary<int, SkeletonDragCacheEntry> s_skelDragCache = new Dictionary<int, SkeletonDragCacheEntry>();
+        private static readonly Dictionary<int, RendererHeatmapCacheEntry> s_rendererHeatmapStats = new Dictionary<int, RendererHeatmapCacheEntry>();
         private static ComputeShader s_cachedShader;
+        private static Shader s_cachedHeatmapShader;
+
+        private sealed class RendererHeatmapCacheEntry
+        {
+            public Vector2[] Samples;
+            public int VertexCount;
+            public int PenetrationVertexCount;
+            public float MinSignedClearanceMeters;
+            public float MaxEdgeStrain;
+            public bool UsedCpuFallback;
+            public float CachedNearContactMeters = -1f;
+            public float CachedStrainCritThreshold = -1f;
+            public int CachedNearContactVertexCount;
+            public int CachedHighStrainVertexCount;
+        }
+
+        private static HeatmapMode s_heatmapMode = HeatmapMode.Off;
+        private static HeatmapMode s_lastNonOffHeatmapMode = HeatmapMode.Combined;
+        private static float s_heatmapNearContactMeters = 0.002f;
+        private static float s_heatmapSafeClearanceMeters = 0.006f;
+        private static float s_heatmapMaxPenetrationMeters = 0.005f;
+        private static float s_heatmapStrainWarnThreshold = 0.10f;
+        private static float s_heatmapStrainCritThreshold = 0.35f;
+        private static bool s_heatmapDepthBiasEnabled = true;
+
+        private static readonly int PropHeatmapMode = Shader.PropertyToID("_HeatmapMode");
+        private static readonly int PropNearContactMeters = Shader.PropertyToID("_NearContactMeters");
+        private static readonly int PropSafeClearanceMeters = Shader.PropertyToID("_SafeClearanceMeters");
+        private static readonly int PropMaxPenetrationMeters = Shader.PropertyToID("_MaxPenetrationMeters");
+        private static readonly int PropStrainWarn = Shader.PropertyToID("_StrainWarn");
+        private static readonly int PropStrainCrit = Shader.PropertyToID("_StrainCrit");
+        private static readonly int PropDepthBiasEnable = Shader.PropertyToID("_DepthBiasEnable");
+        private static readonly int PropUseHeatmapBuffer = Shader.PropertyToID("_UseHeatmapBuffer");
+        private static readonly int PropHeatmapBufferCount = Shader.PropertyToID("_HeatmapBufferCount");
+        private static readonly int PropHeatmapBuffer = Shader.PropertyToID("_HeatmapBuffer");
+
+        public static HeatmapMode CurrentHeatmapMode
+        {
+            get => s_heatmapMode;
+            set => SetHeatmapMode(value);
+        }
+
+        public static bool HeatmapEnabled => s_heatmapMode != HeatmapMode.Off;
+
+        public static float HeatmapNearContactMeters
+        {
+            get => s_heatmapNearContactMeters;
+            set
+            {
+                float clamped = Mathf.Clamp(value, 0.0002f, 0.05f);
+                if (Mathf.Abs(s_heatmapNearContactMeters - clamped) <= 1e-6f) return;
+                s_heatmapNearContactMeters = clamped;
+                if (s_heatmapSafeClearanceMeters < clamped + 0.0005f)
+                    s_heatmapSafeClearanceMeters = clamped + 0.0005f;
+                NotifyHeatmapStateChanged();
+            }
+        }
+
+        public static float HeatmapSafeClearanceMeters
+        {
+            get => s_heatmapSafeClearanceMeters;
+            set
+            {
+                float clamped = Mathf.Clamp(value, s_heatmapNearContactMeters + 0.0005f, 0.15f);
+                if (Mathf.Abs(s_heatmapSafeClearanceMeters - clamped) <= 1e-6f) return;
+                s_heatmapSafeClearanceMeters = clamped;
+                NotifyHeatmapStateChanged();
+            }
+        }
+
+        public static float HeatmapMaxPenetrationMeters
+        {
+            get => s_heatmapMaxPenetrationMeters;
+            set
+            {
+                float clamped = Mathf.Clamp(value, 0.0005f, 0.05f);
+                if (Mathf.Abs(s_heatmapMaxPenetrationMeters - clamped) <= 1e-6f) return;
+                s_heatmapMaxPenetrationMeters = clamped;
+                NotifyHeatmapStateChanged();
+            }
+        }
+
+        public static float HeatmapStrainWarnThreshold
+        {
+            get => s_heatmapStrainWarnThreshold;
+            set
+            {
+                float clamped = Mathf.Clamp(value, 0.01f, 2.0f);
+                if (Mathf.Abs(s_heatmapStrainWarnThreshold - clamped) <= 1e-6f) return;
+                s_heatmapStrainWarnThreshold = clamped;
+                if (s_heatmapStrainCritThreshold < clamped + 0.02f)
+                    s_heatmapStrainCritThreshold = clamped + 0.02f;
+                NotifyHeatmapStateChanged();
+            }
+        }
+
+        public static float HeatmapStrainCritThreshold
+        {
+            get => s_heatmapStrainCritThreshold;
+            set
+            {
+                float clamped = Mathf.Clamp(value, s_heatmapStrainWarnThreshold + 0.02f, 3.0f);
+                if (Mathf.Abs(s_heatmapStrainCritThreshold - clamped) <= 1e-6f) return;
+                s_heatmapStrainCritThreshold = clamped;
+                NotifyHeatmapStateChanged();
+            }
+        }
+
+        public static bool HeatmapDepthBiasEnabled
+        {
+            get => s_heatmapDepthBiasEnabled;
+            set
+            {
+                if (s_heatmapDepthBiasEnabled == value) return;
+                s_heatmapDepthBiasEnabled = value;
+                NotifyHeatmapStateChanged();
+            }
+        }
+
+        public static HeatmapStats LastHeatmapStats => ComputeCombinedHeatmapStats();
+
+        public static void SetHeatmapMode(HeatmapMode mode)
+        {
+            if (!Enum.IsDefined(typeof(HeatmapMode), mode))
+                mode = HeatmapMode.Off;
+            if (s_heatmapMode == mode) return;
+            s_heatmapMode = mode;
+            if (mode != HeatmapMode.Off)
+                s_lastNonOffHeatmapMode = mode;
+            else
+                s_rendererHeatmapStats.Clear();
+            NotifyHeatmapStateChanged();
+        }
+
+        public static void SetHeatmapEnabled(bool enabled)
+        {
+            if (enabled)
+            {
+                if (s_heatmapMode == HeatmapMode.Off)
+                    SetHeatmapMode(s_lastNonOffHeatmapMode != HeatmapMode.Off ? s_lastNonOffHeatmapMode : HeatmapMode.Combined);
+            }
+            else
+            {
+                SetHeatmapMode(HeatmapMode.Off);
+            }
+        }
+
+        public static void ResetHeatmapThresholds()
+        {
+            s_heatmapNearContactMeters = 0.002f;
+            s_heatmapSafeClearanceMeters = 0.006f;
+            s_heatmapMaxPenetrationMeters = 0.005f;
+            s_heatmapStrainWarnThreshold = 0.10f;
+            s_heatmapStrainCritThreshold = 0.35f;
+            s_heatmapDepthBiasEnabled = true;
+            NotifyHeatmapStateChanged();
+        }
+
+        public static void RequestHeatmapRefresh()
+        {
+            NotifyHeatmapStateChanged();
+        }
+
+        public static string GetHeatmapStatusSummary()
+        {
+            if (!HeatmapEnabled) return string.Empty;
+            HeatmapStats stats = ComputeCombinedHeatmapStats();
+            if (stats.EvaluatedRendererCount <= 0 || stats.EvaluatedVertexCount <= 0)
+                return HeatmapEstimateLabel;
+
+            string minClearMm = (stats.MinSignedClearanceMeters * 1000f).ToString("0.0", CultureInfo.InvariantCulture);
+            string maxStrainPct = (stats.MaxEdgeStrain * 100f).ToString("0.0", CultureInfo.InvariantCulture);
+            return string.Concat(
+                HeatmapEstimateLabel,
+                " | Pen: ",
+                stats.PenetrationVertexCount.ToString(CultureInfo.InvariantCulture),
+                ", Near: ",
+                stats.NearContactVertexCount.ToString(CultureInfo.InvariantCulture),
+                " (min ",
+                minClearMm,
+                " mm) | High Strain: ",
+                stats.HighStrainVertexCount.ToString(CultureInfo.InvariantCulture),
+                " (max ",
+                maxStrainPct,
+                "%)");
+        }
+
+        public static Shader LoadHeatmapShader()
+        {
+            if (s_cachedHeatmapShader != null) return s_cachedHeatmapShader;
+
+            s_cachedHeatmapShader = Shader.Find(HeatmapShaderName);
+            if (s_cachedHeatmapShader != null) return s_cachedHeatmapShader;
+
+            string path = AssetDatabase.GUIDToAssetPath(HeatmapShaderGuid);
+            if (!string.IsNullOrEmpty(path))
+                s_cachedHeatmapShader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+
+            if (s_cachedHeatmapShader == null)
+            {
+                string[] guids = AssetDatabase.FindAssets(HeatmapShaderAssetName + " t:Shader");
+                for (int i = 0; i < guids.Length; i++)
+                {
+                    string p = AssetDatabase.GUIDToAssetPath(guids[i]);
+                    if (p.EndsWith("/BodyStudioHeatmapPreview.shader", StringComparison.OrdinalIgnoreCase))
+                    {
+                        s_cachedHeatmapShader = AssetDatabase.LoadAssetAtPath<Shader>(p);
+                        if (s_cachedHeatmapShader != null) break;
+                    }
+                }
+            }
+            return s_cachedHeatmapShader;
+        }
+
+        internal static void SyncHeatmapMaterialProperties(Material mat, ComputeBuffer heatmapBuffer = null, int bufferCount = 0)
+        {
+            if (mat == null) return;
+            mat.SetInt(PropHeatmapMode, (int)s_heatmapMode);
+            mat.SetFloat(PropNearContactMeters, s_heatmapNearContactMeters);
+            mat.SetFloat(PropSafeClearanceMeters, s_heatmapSafeClearanceMeters);
+            mat.SetFloat(PropMaxPenetrationMeters, s_heatmapMaxPenetrationMeters);
+            mat.SetFloat(PropStrainWarn, s_heatmapStrainWarnThreshold);
+            mat.SetFloat(PropStrainCrit, s_heatmapStrainCritThreshold);
+            mat.SetFloat(PropDepthBiasEnable, s_heatmapDepthBiasEnabled ? 1f : 0f);
+
+            if (heatmapBuffer != null && heatmapBuffer.IsValid() && bufferCount > 0)
+            {
+                mat.EnableKeyword(HeatmapBufferKeyword);
+                mat.SetFloat(PropUseHeatmapBuffer, 1f);
+                mat.SetInt(PropHeatmapBufferCount, bufferCount);
+                mat.SetBuffer(PropHeatmapBuffer, heatmapBuffer);
+            }
+            else
+            {
+                mat.DisableKeyword(HeatmapBufferKeyword);
+                mat.SetFloat(PropUseHeatmapBuffer, 0f);
+                mat.SetInt(PropHeatmapBufferCount, 0);
+            }
+        }
+
+        internal static void ClearHeatmapStats()
+        {
+            s_rendererHeatmapStats.Clear();
+        }
+
+        internal static void RemoveRendererHeatmapStats(int rendererId)
+        {
+            if (rendererId != 0)
+                s_rendererHeatmapStats.Remove(rendererId);
+        }
+
+        internal static void PruneHeatmapStats(HashSet<int> validRendererIds)
+        {
+            if (s_rendererHeatmapStats.Count == 0) return;
+            if (validRendererIds == null || validRendererIds.Count == 0)
+            {
+                s_rendererHeatmapStats.Clear();
+                return;
+            }
+            var remove = new List<int>();
+            foreach (int k in s_rendererHeatmapStats.Keys)
+            {
+                if (!validRendererIds.Contains(k)) remove.Add(k);
+            }
+            for (int i = 0; i < remove.Count; i++)
+                s_rendererHeatmapStats.Remove(remove[i]);
+        }
+
+        private static void RecordRendererHeatmapStats(int rendererId, Vector2[] hmData, int count, bool usedCpuFallback)
+        {
+            if (rendererId == 0 || hmData == null || count <= 0) return;
+
+            if (s_rendererHeatmapStats.Count > 128 && !s_rendererHeatmapStats.ContainsKey(rendererId))
+                s_rendererHeatmapStats.Clear();
+
+            if (!s_rendererHeatmapStats.TryGetValue(rendererId, out RendererHeatmapCacheEntry entry) || entry == null)
+            {
+                entry = new RendererHeatmapCacheEntry();
+                s_rendererHeatmapStats[rendererId] = entry;
+            }
+
+            if (entry.Samples == null || entry.Samples.Length < count)
+                entry.Samples = new Vector2[count];
+            Array.Copy(hmData, 0, entry.Samples, 0, count);
+
+            int penCount = 0;
+            int nearCount = 0;
+            int highStrainCount = 0;
+            float minClear = float.MaxValue;
+            float maxStrain = 0f;
+            float nearM = s_heatmapNearContactMeters;
+            float critS = s_heatmapStrainCritThreshold;
+
+            for (int i = 0; i < count; i++)
+            {
+                float c = hmData[i].x;
+                float s = hmData[i].y;
+                if (c < minClear) minClear = c;
+                if (s > maxStrain) maxStrain = s;
+                if (c < 0f) penCount++;
+                else if (c <= nearM) nearCount++;
+                if (s >= critS) highStrainCount++;
+            }
+
+            entry.VertexCount = count;
+            entry.PenetrationVertexCount = penCount;
+            entry.MinSignedClearanceMeters = minClear < float.MaxValue ? minClear : 0f;
+            entry.MaxEdgeStrain = maxStrain;
+            entry.UsedCpuFallback = usedCpuFallback;
+            entry.CachedNearContactMeters = nearM;
+            entry.CachedStrainCritThreshold = critS;
+            entry.CachedNearContactVertexCount = nearCount;
+            entry.CachedHighStrainVertexCount = highStrainCount;
+        }
+
+        private static void EnsureEntryThresholdCounts(RendererHeatmapCacheEntry entry, float nearM, float critS)
+        {
+            if (entry == null || entry.Samples == null || entry.VertexCount <= 0) return;
+            if (Mathf.Abs(entry.CachedNearContactMeters - nearM) <= 1e-7f
+                && Mathf.Abs(entry.CachedStrainCritThreshold - critS) <= 1e-7f)
+            {
+                return;
+            }
+
+            int nearCount = 0;
+            int highStrainCount = 0;
+            Vector2[] samples = entry.Samples;
+            int n = Math.Min(entry.VertexCount, samples.Length);
+            for (int i = 0; i < n; i++)
+            {
+                float c = samples[i].x;
+                float s = samples[i].y;
+                if (c >= 0f && c <= nearM) nearCount++;
+                if (s >= critS) highStrainCount++;
+            }
+
+            entry.CachedNearContactMeters = nearM;
+            entry.CachedStrainCritThreshold = critS;
+            entry.CachedNearContactVertexCount = nearCount;
+            entry.CachedHighStrainVertexCount = highStrainCount;
+        }
+
+        private static HeatmapStats ComputeCombinedHeatmapStats()
+        {
+            if (!HeatmapEnabled || s_rendererHeatmapStats.Count == 0)
+                return default;
+
+            HeatmapStats total = default;
+            float minClear = float.MaxValue;
+            float nearM = s_heatmapNearContactMeters;
+            float critS = s_heatmapStrainCritThreshold;
+
+            foreach (var kv in s_rendererHeatmapStats)
+            {
+                RendererHeatmapCacheEntry r = kv.Value;
+                if (r == null || r.VertexCount <= 0) continue;
+                EnsureEntryThresholdCounts(r, nearM, critS);
+                total.EvaluatedRendererCount++;
+                total.EvaluatedVertexCount += r.VertexCount;
+                total.PenetrationVertexCount += r.PenetrationVertexCount;
+                total.NearContactVertexCount += r.CachedNearContactVertexCount;
+                total.HighStrainVertexCount += r.CachedHighStrainVertexCount;
+                if (r.MinSignedClearanceMeters < minClear)
+                    minClear = r.MinSignedClearanceMeters;
+                if (r.MaxEdgeStrain > total.MaxEdgeStrain)
+                    total.MaxEdgeStrain = r.MaxEdgeStrain;
+                if (r.UsedCpuFallback)
+                    total.UsedCpuFallback = true;
+            }
+            total.MinSignedClearanceMeters = minClear < float.MaxValue ? minClear : 0f;
+            return total;
+        }
+
+        private static void NotifyHeatmapStateChanged()
+        {
+            HeatmapStateChanged?.Invoke();
+            SceneView.RepaintAll();
+        }
 
         private sealed class SkeletonDragCacheEntry
         {
@@ -62,6 +470,7 @@ namespace lilMCR.BodyStudio
         private static void DisposeAllActive()
         {
             s_skelDragCache.Clear();
+            s_rendererHeatmapStats.Clear();
             if (ActiveInstances.Count == 0) return;
             var snapshot = new BodyStudioPreviewGPU[ActiveInstances.Count];
             ActiveInstances.CopyTo(snapshot);
@@ -131,10 +540,13 @@ namespace lilMCR.BodyStudio
         private ComputeBuffer _pushNormal;
         private ComputeBuffer _outVerts;
         private ComputeBuffer _outNormals;
+        private ComputeBuffer _heatmapOut;
+        private ComputeBuffer _dummyHeatmapOut;
 
         // Readback scratch arrays and async hash-overflow diagnostics
         private Vector4[] _readVertsScratch = Array.Empty<Vector4>();
         private Vector4[] _readNormalsScratch = Array.Empty<Vector4>();
+        private Vector2[] _readHeatmapScratch = Array.Empty<Vector2>();
         private readonly uint[] _hashCounterReadback = new uint[HashCounterLength];
         private readonly Dictionary<int, int> _overflowMinHashNodesByTris = new Dictionary<int, int>();
         private readonly HashSet<long> _warnedOverflowKeys = new HashSet<long>();
@@ -206,6 +618,7 @@ namespace lilMCR.BodyStudio
             _restCache.Clear();
             _bodyGeomCache.Clear();
             s_skelDragCache.Clear();
+            s_rendererHeatmapStats.Clear();
             _cachedRestBodyBvh = null;
             _cachedRestBodyBvhKey = 0;
             _uploadedBodyStaticSig = 0;
@@ -316,7 +729,8 @@ namespace lilMCR.BodyStudio
             BodyClothSettings settings,
             out string fallbackWarning,
             Renderer weightSourceRenderer = null,
-            Mesh reusePreviewMesh = null)
+            Mesh reusePreviewMesh = null,
+            bool applyClothDisplacement = true)
         {
             fallbackWarning = null;
             if (targetRenderer == null || sourceMesh == null || sourceMesh.vertexCount == 0)
@@ -362,7 +776,8 @@ namespace lilMCR.BodyStudio
                 settings,
                 out fallbackWarning,
                 weightSourceRenderer,
-                reusePreviewMesh);
+                reusePreviewMesh,
+                applyClothDisplacement);
         }
 
         /// <summary>
@@ -717,15 +1132,17 @@ namespace lilMCR.BodyStudio
             BodyClothSettings settings,
             out string fallbackWarning,
             Renderer weightSource = null,
-            Mesh reusePreviewMesh = null)
+            Mesh reusePreviewMesh = null,
+            bool applyClothDisplacement = true)
         {
             fallbackWarning = null;
             if (_disposed) throw new ObjectDisposedException(nameof(BodyStudioPreviewGPU));
 
-            if (targetRenderer != null)
+            int targetRendererId = targetRenderer != null ? targetRenderer.GetInstanceID() : 0;
+            if (targetRendererId != 0)
             {
                 // Invalidate skeleton-only in-place cache so turning ClothPreview OFF later restores clean skeleton vertices.
-                s_skelDragCache.Remove(targetRenderer.GetInstanceID());
+                s_skelDragCache.Remove(targetRendererId);
             }
 
             bool respectShapes = settings == null || settings.respectActiveBlendShapes;
@@ -733,20 +1150,16 @@ namespace lilMCR.BodyStudio
 
             if (bodyInputs.Count == 0)
             {
-                return CreateSkeletonDeltaPreviewMeshInternal(sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, reusePreviewMesh);
+                return CreateSkeletonDeltaPreviewMeshInternal(
+                    targetRendererId, sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, reusePreviewMesh);
             }
 
             ComputeShader shader = IsComputeSupported ? LoadComputeShader() : null;
             if (shader == null)
             {
                 fallbackWarning = "ComputeShader unavailable; using CPU preview fallback.";
-                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings, reusePreviewMesh);
-            }
-
-            try
-            {
-                return DispatchComputePipeline(
-                    shader,
+                return SolveCpuFallbackPreview(
+                    targetRendererId,
                     sourceMesh,
                     rest,
                     bodyInputs,
@@ -755,12 +1168,41 @@ namespace lilMCR.BodyStudio
                     clothFallbackPre,
                     clothFallbackPost,
                     settings,
-                    reusePreviewMesh);
+                    reusePreviewMesh,
+                    applyClothDisplacement);
+            }
+
+            try
+            {
+                return DispatchComputePipeline(
+                    shader,
+                    targetRendererId,
+                    sourceMesh,
+                    rest,
+                    bodyInputs,
+                    clothPreSkins,
+                    clothPostSkins,
+                    clothFallbackPre,
+                    clothFallbackPost,
+                    settings,
+                    reusePreviewMesh,
+                    applyClothDisplacement);
             }
             catch (Exception ex)
             {
                 fallbackWarning = "GPU compute preview failed (" + ex.Message + "); using CPU fallback.";
-                return SolveCpuFallbackPreview(sourceMesh, rest, bodyInputs, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, settings, reusePreviewMesh);
+                return SolveCpuFallbackPreview(
+                    targetRendererId,
+                    sourceMesh,
+                    rest,
+                    bodyInputs,
+                    clothPreSkins,
+                    clothPostSkins,
+                    clothFallbackPre,
+                    clothFallbackPost,
+                    settings,
+                    reusePreviewMesh,
+                    applyClothDisplacement);
             }
         }
 
@@ -1158,6 +1600,7 @@ namespace lilMCR.BodyStudio
 
         private Mesh DispatchComputePipeline(
             ComputeShader shader,
+            int targetRendererId,
             Mesh sourceMesh,
             RestMeshCacheEntry rest,
             List<BodyRefMeshData> bodyInputs,
@@ -1166,7 +1609,8 @@ namespace lilMCR.BodyStudio
             Matrix4x4 clothFallbackPre,
             Matrix4x4 clothFallbackPost,
             BodyClothSettings settings,
-            Mesh reusePreviewMesh = null)
+            Mesh reusePreviewMesh = null,
+            bool applyClothDisplacement = true)
         {
             int totalBodyTris;
             int effectiveMaxHashNodes;
@@ -1196,7 +1640,7 @@ namespace lilMCR.BodyStudio
                 out dCap))
             {
                 return CreateSkeletonDeltaPreviewMeshInternal(
-                    sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, reusePreviewMesh);
+                    targetRendererId, sourceMesh, rest, clothPreSkins, clothPostSkins, clothFallbackPre, clothFallbackPost, reusePreviewMesh);
             }
 
             int clothVc = rest.ClothVertCount;
@@ -1238,6 +1682,12 @@ namespace lilMCR.BodyStudio
             EnsureBuffer(ref _pushNormal, clothVc, 16);
             EnsureBuffer(ref _outVerts, clothVc, 16);
             EnsureBuffer(ref _outNormals, clothVc, 16);
+
+            bool writeHeatmap = HeatmapEnabled;
+            if (writeHeatmap)
+                EnsureBuffer(ref _heatmapOut, clothVc, 8);
+            else
+                EnsureBuffer(ref _dummyHeatmapOut, 1, 8);
 
             if (needClothStaticUpload)
             {
@@ -1286,44 +1736,53 @@ namespace lilMCR.BodyStudio
             shader.SetMatrix("_ClothFallbackPre", clothFallbackPre);
             shader.SetMatrix("_ClothFallbackPost", clothFallbackPost);
 
-            // K2_QueryClearance (4 UAVs)
-            int k2 = shader.FindKernel("K2_QueryClearance");
-            shader.SetBuffer(k2, "_ClothRestVerts", _clothRestVerts);
-            shader.SetBuffer(k2, "_ClothBoneIndices", _clothBoneIndices);
-            shader.SetBuffer(k2, "_ClothBoneWeights", _clothBoneWeights);
-            shader.SetBuffer(k2, "_ClothPreSkinMats", _clothPreSkinMats);
-            shader.SetBuffer(k2, "_ClothPostSkinMats", _clothPostSkinMats);
-            shader.SetBuffer(k2, "_ClothOrigClearance", _clothOrigClearance);
-            shader.SetBuffer(k2, "_BodyTriWorld", _bodyTriWorld);
-            shader.SetBuffer(k2, "_CellHead", _cellHead);
-            shader.SetBuffer(k2, "_HashNodes", _hashNodes);
-            shader.SetBuffer(k2, "_RWClothWorldPos", _clothWorldPos);
-            shader.SetBuffer(k2, "_RWDispPing", _dispPing);
-            shader.SetBuffer(k2, "_RWDispPong", _dispPong);
-            shader.SetBuffer(k2, "_RWPushNormal", _pushNormal);
-            shader.Dispatch(k2, (clothVc + 63) / 64, 1, 1);
-
-            // K3_SmoothField (1 UAV, ping-pong 4 iterations)
-            int k3 = shader.FindKernel("K3_SmoothField");
-            shader.SetBuffer(k3, "_ClothAdjOffsets", _clothAdjOffsets);
-            shader.SetBuffer(k3, "_ClothAdjNeighbors", _clothAdjNeighbors);
-            shader.SetBuffer(k3, "_ClothAdjWeights", _clothAdjWeights);
-            shader.SetBuffer(k3, "_ClothVertStiff", _clothVertStiff);
-            shader.SetBuffer(k3, "_PushNormal", _pushNormal);
-
             ComputeBuffer finalDisp = _dispPing;
-            for (int it = 0; it < SmoothIterations; it++)
+            if (applyClothDisplacement)
             {
-                bool even = (it & 1) == 0;
-                ComputeBuffer src = even ? _dispPing : _dispPong;
-                ComputeBuffer dst = even ? _dispPong : _dispPing;
-                shader.SetBuffer(k3, "_DispIn", src);
-                shader.SetBuffer(k3, "_RWDispOut", dst);
-                shader.Dispatch(k3, (clothVc + 63) / 64, 1, 1);
-                finalDisp = dst;
+                // K2_QueryClearance (4 UAVs)
+                int k2 = shader.FindKernel("K2_QueryClearance");
+                shader.SetBuffer(k2, "_ClothRestVerts", _clothRestVerts);
+                shader.SetBuffer(k2, "_ClothBoneIndices", _clothBoneIndices);
+                shader.SetBuffer(k2, "_ClothBoneWeights", _clothBoneWeights);
+                shader.SetBuffer(k2, "_ClothPreSkinMats", _clothPreSkinMats);
+                shader.SetBuffer(k2, "_ClothPostSkinMats", _clothPostSkinMats);
+                shader.SetBuffer(k2, "_ClothOrigClearance", _clothOrigClearance);
+                shader.SetBuffer(k2, "_BodyTriWorld", _bodyTriWorld);
+                shader.SetBuffer(k2, "_CellHead", _cellHead);
+                shader.SetBuffer(k2, "_HashNodes", _hashNodes);
+                shader.SetBuffer(k2, "_RWClothWorldPos", _clothWorldPos);
+                shader.SetBuffer(k2, "_RWDispPing", _dispPing);
+                shader.SetBuffer(k2, "_RWDispPong", _dispPong);
+                shader.SetBuffer(k2, "_RWPushNormal", _pushNormal);
+                shader.Dispatch(k2, (clothVc + 63) / 64, 1, 1);
+
+                // K3_SmoothField (1 UAV, ping-pong 4 iterations)
+                int k3 = shader.FindKernel("K3_SmoothField");
+                shader.SetBuffer(k3, "_ClothAdjOffsets", _clothAdjOffsets);
+                shader.SetBuffer(k3, "_ClothAdjNeighbors", _clothAdjNeighbors);
+                shader.SetBuffer(k3, "_ClothAdjWeights", _clothAdjWeights);
+                shader.SetBuffer(k3, "_ClothVertStiff", _clothVertStiff);
+                shader.SetBuffer(k3, "_PushNormal", _pushNormal);
+
+                for (int it = 0; it < SmoothIterations; it++)
+                {
+                    bool even = (it & 1) == 0;
+                    ComputeBuffer src = even ? _dispPing : _dispPong;
+                    ComputeBuffer dst = even ? _dispPong : _dispPing;
+                    shader.SetBuffer(k3, "_DispIn", src);
+                    shader.SetBuffer(k3, "_RWDispOut", dst);
+                    shader.Dispatch(k3, (clothVc + 63) / 64, 1, 1);
+                    finalDisp = dst;
+                }
             }
 
-            // K4_ApplyPreview (2 UAVs) - bind un-blended base geometry so Mesh BlendShapes remain live
+            // K4_ApplyPreview (3 UAVs <= 8 D3D11 SM5.0 limit) - always bind all SRVs/UAVs for D3D11/Vulkan safety
+            shader.SetInt("_ApplyDisplacement", applyClothDisplacement ? 1 : 0);
+            shader.SetInt("_WriteHeatmap", writeHeatmap ? 1 : 0);
+            shader.SetInt("_HeatmapOutCount", writeHeatmap ? clothVc : 0);
+            shader.SetInt("_ClothAdjOffsetsCount", rest.Graph.OrigAdjOffsets.Length);
+            shader.SetInt("_ClothAdjNeighborsCount", rest.Graph.OrigAdjNeighbors.Length);
+
             int k4 = shader.FindKernel("K4_ApplyPreview");
             shader.SetBuffer(k4, "_ClothRestVerts", _clothRawRestVerts);
             shader.SetBuffer(k4, "_ClothRestNormals", _clothRawRestNormals);
@@ -1332,8 +1791,15 @@ namespace lilMCR.BodyStudio
             shader.SetBuffer(k4, "_ClothPreSkinMats", _clothPreSkinMats);
             shader.SetBuffer(k4, "_ClothPostSkinMats", _clothPostSkinMats);
             shader.SetBuffer(k4, "_DispIn", finalDisp);
+            shader.SetBuffer(k4, "_BodyTriWorld", _bodyTriWorld);
+            shader.SetBuffer(k4, "_CellHead", _cellHead);
+            shader.SetBuffer(k4, "_HashNodes", _hashNodes);
+            shader.SetBuffer(k4, "_ClothOrigClearance", _clothOrigClearance);
+            shader.SetBuffer(k4, "_ClothAdjOffsets", _clothAdjOffsets);
+            shader.SetBuffer(k4, "_ClothAdjNeighbors", _clothAdjNeighbors);
             shader.SetBuffer(k4, "_RWOutVerts", _outVerts);
             shader.SetBuffer(k4, "_RWOutNormals", _outNormals);
+            shader.SetBuffer(k4, "_RWHeatmapOut", writeHeatmap ? _heatmapOut : _dummyHeatmapOut);
             shader.Dispatch(k4, (clothVc + 63) / 64, 1, 1);
 
             if (_readVertsScratch.Length < clothVc)
@@ -1343,6 +1809,22 @@ namespace lilMCR.BodyStudio
             }
             _outVerts.GetData(_readVertsScratch, 0, 0, clothVc);
             _outNormals.GetData(_readNormalsScratch, 0, 0, clothVc);
+
+            if (writeHeatmap)
+            {
+                if (_readHeatmapScratch.Length < clothVc)
+                    _readHeatmapScratch = new Vector2[clothVc];
+                _heatmapOut.GetData(_readHeatmapScratch, 0, 0, clothVc);
+                float safeFallbackClearance = maxQueryDist;
+                for (int i = 0; i < clothVc; i++)
+                {
+                    Vector2 hm = _readHeatmapScratch[i];
+                    float c = (!float.IsNaN(hm.x) && !float.IsInfinity(hm.x)) ? hm.x : safeFallbackClearance;
+                    float s = (!float.IsNaN(hm.y) && !float.IsInfinity(hm.y) && hm.y >= 0f) ? hm.y : 0f;
+                    _readHeatmapScratch[i] = new Vector2(c, s);
+                }
+                RecordRendererHeatmapStats(targetRendererId, _readHeatmapScratch, clothVc, usedCpuFallback: false);
+            }
 
             var outPos = new Vector3[clothVc];
             var outNrm = new Vector3[clothVc];
@@ -1369,6 +1851,8 @@ namespace lilMCR.BodyStudio
             {
                 reusePreviewMesh.SetVertices(outPos, 0, clothVc);
                 reusePreviewMesh.SetNormals(outNrm, 0, clothVc);
+                if (writeHeatmap)
+                    reusePreviewMesh.SetUVs(HeatmapUvChannel, _readHeatmapScratch, 0, clothVc);
                 reusePreviewMesh.RecalculateBounds();
                 return reusePreviewMesh;
             }
@@ -1379,11 +1863,14 @@ namespace lilMCR.BodyStudio
             previewMesh.MarkDynamic();
             previewMesh.SetVertices(outPos, 0, clothVc);
             previewMesh.SetNormals(outNrm, 0, clothVc);
+            if (writeHeatmap)
+                previewMesh.SetUVs(HeatmapUvChannel, _readHeatmapScratch, 0, clothVc);
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
 
         private static Mesh CreateSkeletonDeltaPreviewMeshInternal(
+            int targetRendererId,
             Mesh sourceMesh,
             RestMeshCacheEntry rest,
             Matrix4x4[] preSkins,
@@ -1397,12 +1884,21 @@ namespace lilMCR.BodyStudio
             var outNrm = new Vector3[vc];
             Vector3[] dPos = rest.ActiveDeltaPos;
             Vector3[] dNrm = rest.ActiveDeltaNrm;
+            bool writeHeatmap = HeatmapEnabled;
+            Vector3[] preWorldPos = writeHeatmap ? new Vector3[vc] : null;
+            Vector3[] postWorldPos = writeHeatmap ? new Vector3[vc] : null;
+            Vector2[] hmUv = writeHeatmap ? new Vector2[vc] : null;
 
             if (preSkins == null || postSkins == null)
             {
                 Matrix4x4 delta = ComputeSafeAffineDelta(in fbPre, in fbPost);
                 for (int i = 0; i < vc; i++)
                 {
+                    if (writeHeatmap)
+                    {
+                        preWorldPos[i] = fbPre.MultiplyPoint3x4(rest.LiveRestPos[i]);
+                        postWorldPos[i] = fbPost.MultiplyPoint3x4(rest.LiveRestPos[i]);
+                    }
                     Vector3 vObj = delta.MultiplyPoint3x4(rest.LiveRestPos[i]);
                     Vector3 nObj = BodyStudioMeshEval.TransformNormalSafe(in delta, rest.LiveRestNormals[i]);
                     if (dPos != null)
@@ -1421,6 +1917,11 @@ namespace lilMCR.BodyStudio
                     Matrix4x4 mPre = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], preSkins, fbPre);
                     Matrix4x4 mPost = BlendTop4(rest.BoneIndices[i], rest.BoneWeights[i], postSkins, fbPost);
                     Vector3 pW = mPost.MultiplyPoint3x4(rest.LiveRestPos[i]);
+                    if (writeHeatmap)
+                    {
+                        preWorldPos[i] = mPre.MultiplyPoint3x4(rest.LiveRestPos[i]);
+                        postWorldPos[i] = pW;
+                    }
                     Vector3 nW = BodyStudioMeshEval.TransformNormalSafe(in mPost, rest.LiveRestNormals[i]);
                     Vector3 vObj = InvertAffinePoint(in mPre, pW);
                     Vector3 nObj = TransformNormalByTranspose(in mPre, nW);
@@ -1434,10 +1935,39 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            if (writeHeatmap)
+            {
+                uint[] adjOffsets = rest.Graph.OrigAdjOffsets;
+                uint[] adjNeighbors = rest.Graph.OrigAdjNeighbors;
+                for (int i = 0; i < vc; i++)
+                {
+                    float maxStrain = 0f;
+                    if (i + 1 < adjOffsets.Length && adjNeighbors.Length > 0)
+                    {
+                        uint start = adjOffsets[i];
+                        uint end = (uint)Math.Min(adjOffsets[i + 1], (uint)adjNeighbors.Length);
+                        uint cappedEnd = Math.Min(end, start + 256u);
+                        for (uint e = start; e < cappedEnd; e++)
+                        {
+                            int nbr = (int)adjNeighbors[e];
+                            if ((uint)nbr >= (uint)vc || nbr == i) continue;
+                            float lRest = Vector3.Distance(preWorldPos[i], preWorldPos[nbr]);
+                            float lDef = Vector3.Distance(postWorldPos[i], postWorldPos[nbr]);
+                            float strain = Mathf.Abs(lDef - lRest) / Mathf.Max(lRest, 1e-5f);
+                            if (strain > maxStrain) maxStrain = strain;
+                        }
+                    }
+                    hmUv[i] = new Vector2(0.1f, maxStrain);
+                }
+                RecordRendererHeatmapStats(targetRendererId, hmUv, vc, usedCpuFallback: true);
+            }
+
             if (reusePreviewMesh != null && reusePreviewMesh.vertexCount == vc)
             {
                 reusePreviewMesh.SetVertices(outPos, 0, vc);
                 reusePreviewMesh.SetNormals(outNrm, 0, vc);
+                if (writeHeatmap)
+                    reusePreviewMesh.SetUVs(HeatmapUvChannel, hmUv, 0, vc);
                 reusePreviewMesh.RecalculateBounds();
                 return reusePreviewMesh;
             }
@@ -1448,11 +1978,14 @@ namespace lilMCR.BodyStudio
             previewMesh.MarkDynamic();
             previewMesh.SetVertices(outPos, 0, vc);
             previewMesh.SetNormals(outNrm, 0, vc);
+            if (writeHeatmap)
+                previewMesh.SetUVs(HeatmapUvChannel, hmUv, 0, vc);
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
 
         private static Mesh SolveCpuFallbackPreview(
+            int targetRendererId,
             Mesh sourceMesh,
             RestMeshCacheEntry rest,
             List<BodyRefMeshData> bodyInputs,
@@ -1461,7 +1994,8 @@ namespace lilMCR.BodyStudio
             Matrix4x4 clothFallbackPre,
             Matrix4x4 clothFallbackPost,
             BodyClothSettings settings,
-            Mesh reusePreviewMesh = null)
+            Mesh reusePreviewMesh = null,
+            bool applyClothDisplacement = true)
         {
             var bodySurfaces = new List<(Vector3[] verts, int[] tris)>(bodyInputs.Count);
             for (int i = 0; i < bodyInputs.Count; i++)
@@ -1484,6 +2018,7 @@ namespace lilMCR.BodyStudio
             float epsMin = settings != null ? settings.epsilonMin : 0.0015f;
             float dCap = settings != null ? settings.dCap : 0.025f;
             float lap = settings != null ? settings.laplacianStiffness : 0.35f;
+            float maxQueryDist = Mathf.Max(dCap * 2.2f, dCap + 0.045f);
             int[] stack = new int[64];
 
             for (int i = 0; i < vc; i++)
@@ -1496,6 +2031,9 @@ namespace lilMCR.BodyStudio
                     : clothFallbackPost;
                 preMats[i] = mPre;
                 postMats[i] = mPost;
+                if (!applyClothDisplacement)
+                    continue;
+
                 postPos[i] = mPost.MultiplyPoint3x4(rest.RestPos[i]);
 
                 float dOrig = rest.OrigClearance[i];
@@ -1505,7 +2043,6 @@ namespace lilMCR.BodyStudio
                     continue;
                 }
 
-                float maxQueryDist = Mathf.Max(dCap * 2.2f, dCap + 0.045f);
                 if (!postBvh.QueryClosest(postPos[i], maxQueryDist * maxQueryDist, out float dNew, out Vector3 nOut, out _, stack))
                     continue;
 
@@ -1526,39 +2063,47 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            var dispNext = new Vector3[vc];
-            for (int it = 0; it < SmoothIterations; it++)
+            if (applyClothDisplacement)
             {
-                for (int i = 0; i < vc; i++)
+                var dispNext = new Vector3[vc];
+                for (int it = 0; it < SmoothIterations; it++)
                 {
-                    if (deltaReq[i] < -0.5f) { dispNext[i] = Vector3.zero; continue; }
-                    uint start = rest.Graph.OrigAdjOffsets[i];
-                    uint end = rest.Graph.OrigAdjOffsets[i + 1];
-                    Vector3 sum = Vector3.zero;
-                    float wSum = 0f;
-                    for (uint e = start; e < end; e++)
+                    for (int i = 0; i < vc; i++)
                     {
-                        uint nb = rest.Graph.OrigAdjNeighbors[e];
-                        if (deltaReq[nb] < -0.5f) continue;
-                        float w = rest.Graph.OrigAdjSmoothWeights[e];
-                        sum += disp[nb] * w;
-                        wSum += w;
+                        if (deltaReq[i] < -0.5f) { dispNext[i] = Vector3.zero; continue; }
+                        uint start = rest.Graph.OrigAdjOffsets[i];
+                        uint end = rest.Graph.OrigAdjOffsets[i + 1];
+                        Vector3 sum = Vector3.zero;
+                        float wSum = 0f;
+                        for (uint e = start; e < end; e++)
+                        {
+                            uint nb = rest.Graph.OrigAdjNeighbors[e];
+                            if (deltaReq[nb] < -0.5f) continue;
+                            float w = rest.Graph.OrigAdjSmoothWeights[e];
+                            sum += disp[nb] * w;
+                            wSum += w;
+                        }
+                        Vector3 u = disp[i];
+                        if (wSum > 1e-8f)
+                        {
+                            float alpha = Mathf.Clamp(lap * rest.Graph.OrigVertStiffness[i], 0f, 0.85f);
+                            u = Vector3.Lerp(u, sum / wSum, alpha);
+                        }
+                        if (deltaReq[i] > 0f)
+                        {
+                            float proj = Vector3.Dot(u, pushN[i]);
+                            if (proj < deltaReq[i]) u += pushN[i] * (deltaReq[i] - proj);
+                        }
+                        dispNext[i] = u;
                     }
-                    Vector3 u = disp[i];
-                    if (wSum > 1e-8f)
-                    {
-                        float alpha = Mathf.Clamp(lap * rest.Graph.OrigVertStiffness[i], 0f, 0.85f);
-                        u = Vector3.Lerp(u, sum / wSum, alpha);
-                    }
-                    if (deltaReq[i] > 0f)
-                    {
-                        float proj = Vector3.Dot(u, pushN[i]);
-                        if (proj < deltaReq[i]) u += pushN[i] * (deltaReq[i] - proj);
-                    }
-                    dispNext[i] = u;
+                    var tmp = disp; disp = dispNext; dispNext = tmp;
                 }
-                var tmp = disp; disp = dispNext; dispNext = tmp;
             }
+
+            bool writeHeatmap = HeatmapEnabled;
+            Vector3[] finalWorldPos = writeHeatmap ? new Vector3[vc] : null;
+            Vector3[] preWorldPos = writeHeatmap ? new Vector3[vc] : null;
+            Vector2[] hmUv = writeHeatmap ? new Vector2[vc] : null;
 
             var outPos = new Vector3[vc];
             var outNrm = new Vector3[vc];
@@ -1567,6 +2112,11 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < vc; i++)
             {
                 Vector3 pFinal = postMats[i].MultiplyPoint3x4(rest.LiveRestPos[i]) + disp[i];
+                if (writeHeatmap)
+                {
+                    finalWorldPos[i] = pFinal;
+                    preWorldPos[i] = preMats[i].MultiplyPoint3x4(rest.LiveRestPos[i]);
+                }
                 Vector3 nFinal = BodyStudioMeshEval.TransformNormalSafe(in postMats[i], rest.LiveRestNormals[i]);
                 Vector3 vObj = InvertAffinePoint(in preMats[i], pFinal);
                 Vector3 nObj = TransformNormalByTranspose(in preMats[i], nFinal);
@@ -1579,10 +2129,53 @@ namespace lilMCR.BodyStudio
                 outNrm[i] = nObj;
             }
 
+            if (writeHeatmap)
+            {
+                float maxQuerySq = maxQueryDist * maxQueryDist;
+                float distantRestThresh = Mathf.Max(dCap * 3.0f, 0.075f);
+                uint[] adjOffsets = rest.Graph.OrigAdjOffsets;
+                uint[] adjNeighbors = rest.Graph.OrigAdjNeighbors;
+                for (int i = 0; i < vc; i++)
+                {
+                    float signedClearance = maxQueryDist;
+                    if (postBvh.QueryClosest(finalWorldPos[i], maxQuerySq, out float dHm, out Vector3 nHm, out _, stack))
+                    {
+                        float nScale = ComputeShrinkScaleAlongNormal(in preMats[i], in postMats[i], nHm);
+                        float effCap = dCap * nScale;
+                        float dOrig = rest.OrigClearance[i];
+                        float maxFalseInsideDepth = Mathf.Max(effCap * 2.2f, 0.055f * nScale);
+                        bool falseInside = (dHm < -maxFalseInsideDepth)
+                            || (dOrig > distantRestThresh && dHm < -0.025f * nScale);
+                        signedClearance = falseInside ? maxQueryDist : dHm;
+                    }
+
+                    float maxStrain = 0f;
+                    if (i + 1 < adjOffsets.Length && adjNeighbors.Length > 0)
+                    {
+                        uint start = adjOffsets[i];
+                        uint end = (uint)Math.Min(adjOffsets[i + 1], (uint)adjNeighbors.Length);
+                        uint cappedEnd = Math.Min(end, start + 256u);
+                        for (uint e = start; e < cappedEnd; e++)
+                        {
+                            int nbr = (int)adjNeighbors[e];
+                            if ((uint)nbr >= (uint)vc || nbr == i) continue;
+                            float lRest = Vector3.Distance(preWorldPos[i], preWorldPos[nbr]);
+                            float lDef = Vector3.Distance(finalWorldPos[i], finalWorldPos[nbr]);
+                            float strain = Mathf.Abs(lDef - lRest) / Mathf.Max(lRest, 1e-5f);
+                            if (strain > maxStrain) maxStrain = strain;
+                        }
+                    }
+                    hmUv[i] = new Vector2(signedClearance, maxStrain);
+                }
+                RecordRendererHeatmapStats(targetRendererId, hmUv, vc, usedCpuFallback: true);
+            }
+
             if (reusePreviewMesh != null && reusePreviewMesh.vertexCount == vc)
             {
                 reusePreviewMesh.SetVertices(outPos, 0, vc);
                 reusePreviewMesh.SetNormals(outNrm, 0, vc);
+                if (writeHeatmap)
+                    reusePreviewMesh.SetUVs(HeatmapUvChannel, hmUv, 0, vc);
                 reusePreviewMesh.RecalculateBounds();
                 return reusePreviewMesh;
             }
@@ -1593,6 +2186,8 @@ namespace lilMCR.BodyStudio
             previewMesh.MarkDynamic();
             previewMesh.SetVertices(outPos, 0, vc);
             previewMesh.SetNormals(outNrm, 0, vc);
+            if (writeHeatmap)
+                previewMesh.SetUVs(HeatmapUvChannel, hmUv, 0, vc);
             previewMesh.RecalculateBounds();
             return previewMesh;
         }
@@ -2011,14 +2606,21 @@ namespace lilMCR.BodyStudio
             ReleaseBuffer(ref _pushNormal);
             ReleaseBuffer(ref _outVerts);
             ReleaseBuffer(ref _outNormals);
+            ReleaseBuffer(ref _heatmapOut);
+            ReleaseBuffer(ref _dummyHeatmapOut);
 
             _restCache.Clear();
             _bodyGeomCache.Clear();
-            if (ActiveInstances.Count == 0) s_skelDragCache.Clear();
+            if (ActiveInstances.Count == 0)
+            {
+                s_skelDragCache.Clear();
+                s_rendererHeatmapStats.Clear();
+            }
             _overflowMinHashNodesByTris.Clear();
             _warnedOverflowKeys.Clear();
             _readVertsScratch = Array.Empty<Vector4>();
             _readNormalsScratch = Array.Empty<Vector4>();
+            _readHeatmapScratch = Array.Empty<Vector2>();
             _lastCheckedBodyTris = -1;
             _lastCheckedCapacity = -1;
             _lastCheckedCellBucket = -1;

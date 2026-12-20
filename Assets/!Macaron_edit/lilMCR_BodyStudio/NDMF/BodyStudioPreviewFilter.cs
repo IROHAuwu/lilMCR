@@ -26,6 +26,9 @@ namespace lilMCR.BodyStudio
         private static readonly PublishedValue<bool> PublishedLiveEnabled =
             new PublishedValue<bool>(true, "lilMCR Body Studio Live");
 
+        private static readonly PublishedValue<bool> PublishedHeatmapEnabled =
+            new PublishedValue<bool>(false, "lilMCR Body Studio Heatmap");
+
         private static readonly PublishedValue<string> PublishedTopologyKey =
             new PublishedValue<string>(BuildTopologyKey(), "lilMCR Body Studio Topology");
 
@@ -201,6 +204,8 @@ namespace lilMCR.BodyStudio
         {
             BodyStudioPreviewState.StateChanged -= OnPreviewStateChanged;
             BodyStudioPreviewState.StateChanged += OnPreviewStateChanged;
+            BodyStudioPreviewGPU.HeatmapStateChanged -= OnHeatmapStateChanged;
+            BodyStudioPreviewGPU.HeatmapStateChanged += OnHeatmapStateChanged;
             BodyStudioPreviewGPU.HashPoolExpanded -= QueueGpuPoolRefresh;
             BodyStudioPreviewGPU.HashPoolExpanded += QueueGpuPoolRefresh;
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
@@ -401,6 +406,10 @@ namespace lilMCR.BodyStudio
             if (PublishedLiveEnabled.Value != live)
                 PublishedLiveEnabled.Value = live;
 
+            bool hm = BodyStudioPreviewGPU.HeatmapEnabled;
+            if (PublishedHeatmapEnabled.Value != hm)
+                PublishedHeatmapEnabled.Value = hm;
+
             bool poseActive = BodyStudioPreviewState.IsPosePreviewActive;
             bool handledNodes = false;
             if (poseActive != s_lastPosePreviewActive)
@@ -440,11 +449,41 @@ namespace lilMCR.BodyStudio
             SceneView.RepaintAll();
         }
 
+        private static void OnHeatmapStateChanged()
+        {
+            bool hm = BodyStudioPreviewGPU.HeatmapEnabled;
+            if (PublishedHeatmapEnabled.Value != hm)
+                PublishedHeatmapEnabled.Value = hm;
+
+            if (BodyStudioPreviewState.LivePreviewEnabled && s_activeNodes.Count > 0)
+            {
+                var snapshot = new BodyStudioPreviewNode[s_activeNodes.Count];
+                s_activeNodes.CopyTo(snapshot);
+                for (int i = 0; i < snapshot.Length; i++)
+                {
+                    BodyStudioPreviewNode n = snapshot[i];
+                    if (n != null && !n.IsDisposed) n.OnFrameGroup();
+                }
+            }
+
+            SceneView.RepaintAll();
+        }
+
         private static void DisposeSharedGpu()
         {
             s_topoCheckPending = false;
             s_topoCheckDeadline = 0;
             StopTimerPump();
+            if (s_activeNodes.Count > 0)
+            {
+                var snapshot = new BodyStudioPreviewNode[s_activeNodes.Count];
+                s_activeNodes.CopyTo(snapshot);
+                for (int i = 0; i < snapshot.Length; i++)
+                {
+                    BodyStudioPreviewNode n = snapshot[i];
+                    if (n != null && !n.IsDisposed) n.ReleaseHeatmapState();
+                }
+            }
             if (s_gpuSolver != null)
             {
                 s_gpuSolver.Dispose();
@@ -504,7 +543,7 @@ namespace lilMCR.BodyStudio
 
                 // Keep active draft avatar in group even at default params so reset doesn't teardown proxies
                 bool isActiveDraft = draftRoot != null && avatarRoot == draftRoot && draftOverride != null;
-                if (!isActiveDraft)
+                if (!isActiveDraft && !context.Observe(PublishedHeatmapEnabled))
                 {
                     bool isDefault = context.Observe(studio, c =>
                         c.IsDefault() && (c.protection == null || Mathf.Abs(c.protection.floorOffsetY) <= 1e-4f),
@@ -777,6 +816,15 @@ namespace lilMCR.BodyStudio
         private readonly Dictionary<Mesh, int> _poseBindposeAppliedRev = new Dictionary<Mesh, int>();
         private readonly Dictionary<Renderer, Mesh> _poseStaticOutputs = new Dictionary<Renderer, Mesh>();
         private readonly Dictionary<Renderer, int> _poseStaticAppliedRev = new Dictionary<Renderer, int>();
+        private readonly Dictionary<Renderer, Material[]> _proxyUpstreamMaterials = new Dictionary<Renderer, Material[]>();
+        private readonly HashSet<Renderer> _activeHeatmapOrigSet = new HashSet<Renderer>();
+        private readonly HashSet<Mesh> _meshesWithHeatmapUv = new HashSet<Mesh>();
+        private readonly List<Material> _matScratch = new List<Material>(8);
+        private readonly List<Vector2> _uvRestoreScratch = new List<Vector2>();
+        private Material _heatmapMaterial;
+        private bool _lastHeatmapEnabled;
+        private bool _hadMaterialAspectChange;
+        private bool _reportMaterialAspectOnce;
         private Dictionary<Transform, Matrix4x4> _cachedPreWorld;
         private Dictionary<Transform, Matrix4x4> _cachedPostWorld;
         private Dictionary<Transform, Matrix4x4> _cachedDeformedRestWorld;
@@ -841,6 +889,8 @@ namespace lilMCR.BodyStudio
 
         internal void RestoreBaseMeshesImmediate()
         {
+            ReleaseHeatmapState();
+            ClearHeatmapUvsOnRetainedMeshes();
             bool changed = RestoreAllPoseBindposes();
             if (_pairs == null || _baseProxyMeshes == null)
             {
@@ -878,7 +928,10 @@ namespace lilMCR.BodyStudio
             _cachedClassificationValid = false;
         }
 
-        public RenderAspects WhatChanged => RenderAspects.Mesh;
+        public RenderAspects WhatChanged =>
+            (BodyStudioPreviewGPU.HeatmapEnabled || _lastHeatmapEnabled || _hadMaterialAspectChange || _reportMaterialAspectOnce)
+                ? (RenderAspects.Mesh | RenderAspects.Material)
+                : RenderAspects.Mesh;
 
         public Task<IRenderFilterNode> Refresh(
             IEnumerable<(Renderer, Renderer)> proxyPairs,
@@ -887,6 +940,17 @@ namespace lilMCR.BodyStudio
         {
             if ((updatedAspects & RenderAspects.Mesh) != 0 || _pairs == null || _baseProxyMeshes == null || proxyPairs == null)
                 return Task.FromResult<IRenderFilterNode>(null);
+
+            if (!BodyStudioPreviewGPU.HeatmapEnabled && !_lastHeatmapEnabled)
+            {
+                _reportMaterialAspectOnce = _hadMaterialAspectChange;
+                _hadMaterialAspectChange = false;
+            }
+
+            if ((updatedAspects & RenderAspects.Material) != 0 && _proxyUpstreamMaterials.Count > 0)
+            {
+                RestoreAllProxyHeatmapMaterialsOnly();
+            }
 
             var nextPairs = new List<(Renderer original, Renderer proxy)>();
             var nextProxies = new HashSet<Renderer>();
@@ -922,7 +986,11 @@ namespace lilMCR.BodyStudio
                 context?.Observe(original, r => BodyStudioClothingDetector.GetSharedMesh(r), (a, b) => a == b);
 
                 if (oldProxyByOrig.TryGetValue(original, out Renderer prevProxy) && prevProxy != proxy)
+                {
+                    RestoreSingleProxyHeatmapMaterial(prevProxy);
+                    if (prevProxy != null) BodyStudioPreviewGPU.RemoveRendererHeatmapStats(prevProxy.GetInstanceID());
                     _appliedRendererHash.Remove(original);
+                }
 
                 nextPairs.Add((original, proxy));
                 nextProxies.Add(proxy);
@@ -941,6 +1009,8 @@ namespace lilMCR.BodyStudio
                     Renderer oldOrig = _pairs[i].original;
                     Renderer oldProxy = _pairs[i].proxy;
                     if (oldOrig == null || oldProxy == null || nextProxies.Contains(oldProxy)) continue;
+                    RestoreSingleProxyHeatmapMaterial(oldProxy);
+                    BodyStudioPreviewGPU.RemoveRendererHeatmapStats(oldProxy.GetInstanceID());
                     Mesh cur = BodyStudioClothingDetector.GetSharedMesh(oldProxy);
                     bool owned = cur != null
                         && ((createdSet != null && createdSet.Contains(cur))
@@ -992,6 +1062,7 @@ namespace lilMCR.BodyStudio
                     {
                         _created.RemoveAt(i);
                         _poseBindposeAppliedRev.Remove(cm);
+                        _meshesWithHeatmapUv.Remove(cm);
                         BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(cm);
                         Object.DestroyImmediate(cm);
                     }
@@ -1006,6 +1077,7 @@ namespace lilMCR.BodyStudio
                 Renderer k = staleOrigs[i];
                 if (_poseStaticOutputs.TryGetValue(k, out Mesh sm) && sm != null)
                 {
+                    _meshesWithHeatmapUv.Remove(sm);
                     BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(sm);
                     Object.DestroyImmediate(sm);
                 }
@@ -1024,6 +1096,9 @@ namespace lilMCR.BodyStudio
             if (original == null || proxy == null) return;
             if (_origToPairIdx.TryGetValue(original, out int pIdx) && _pairs[pIdx].proxy != proxy)
             {
+                Renderer oldProxy = _pairs[pIdx].proxy;
+                RestoreSingleProxyHeatmapMaterial(oldProxy);
+                if (oldProxy != null) BodyStudioPreviewGPU.RemoveRendererHeatmapStats(oldProxy.GetInstanceID());
                 _pairs[pIdx] = (original, proxy);
             }
             if (BodyStudioPreviewState.IsPosePreviewActive
@@ -1034,16 +1109,22 @@ namespace lilMCR.BodyStudio
                 {
                     BodyStudioClothingDetector.SetSharedMesh(proxy, staticPoseMesh);
                 }
+                else if (_outputs.TryGetValue(original, out Mesh outPoseMesh) && outPoseMesh != null)
+                {
+                    BodyStudioClothingDetector.SetSharedMesh(proxy, outPoseMesh);
+                }
                 else if (_baseProxyMeshes != null && _baseProxyMeshes.TryGetValue(original, out Mesh baseMesh) && baseMesh != null)
                 {
                     BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
                 }
+                SyncProxyHeatmapMaterial(original, proxy);
                 return;
             }
             if (_outputs.TryGetValue(original, out Mesh mesh) && mesh != null)
             {
                 BodyStudioClothingDetector.SetSharedMesh(proxy, mesh);
             }
+            SyncProxyHeatmapMaterial(original, proxy);
         }
 
         private void SyncLivePrimaryProxies()
@@ -1058,6 +1139,8 @@ namespace lilMCR.BodyStudio
                 int count = MacaronCore.ResolvePreviewRenderers(orig, _proxyResolveScratch);
                 if (count == 1 && _proxyResolveScratch[0] != null && _proxyResolveScratch[0] != proxy)
                 {
+                    RestoreSingleProxyHeatmapMaterial(proxy);
+                    if (proxy != null) BodyStudioPreviewGPU.RemoveRendererHeatmapStats(proxy.GetInstanceID());
                     _pairs[i] = (orig, _proxyResolveScratch[0]);
                 }
                 _proxyResolveScratch.Clear();
@@ -1086,7 +1169,11 @@ namespace lilMCR.BodyStudio
             BodyProtectionSettings activeProtection = (draft != null ? draft.protection : studio.protection) ?? BodyProtectionSettings.Default();
             BodyClothSettings activeCloth = (draft != null ? draft.cloth : studio.cloth) ?? BodyClothSettings.Default();
             bool clothPreviewOn = BodyStudioPreviewState.ClothPreviewEnabled && activeCloth.enabled;
-            bool respectShapes = clothPreviewOn && activeCloth.respectActiveBlendShapes;
+            bool heatmapOn = BodyStudioPreviewGPU.HeatmapEnabled;
+            bool needClothEval = clothPreviewOn || heatmapOn;
+            bool respectShapes = clothPreviewOn
+                ? activeCloth.respectActiveBlendShapes
+                : (heatmapOn && activeCloth.respectActiveBlendShapes);
 
             int activeMaskHash = ComputeActivePairsMaskHash(_pairs);
             if (activeMaskHash != _lastActiveMaskHash)
@@ -1097,7 +1184,9 @@ namespace lilMCR.BodyStudio
 
             string skeletonParamHash = "B" + BodyStudioPreviewFilter.GetAvatarBindingRevision(_avatarRoot) + "|"
                 + ComputeSkeletonParamHash(in activeMain, in activeFine, activeProtection);
-            string clothConfigHash = clothPreviewOn ? ComputeClothConfigHash(activeCloth) : "OFF";
+            string clothConfigHash = clothPreviewOn
+                ? ComputeClothConfigHash(activeCloth)
+                : (heatmapOn ? "HM_ONLY|" + ComputeHeatmapClassificationHash(activeCloth) : "OFF");
 
             double now = EditorApplication.timeSinceStartup;
             bool isFastPass = _fastInitialPass;
@@ -1106,8 +1195,11 @@ namespace lilMCR.BodyStudio
             bool hasFloorOffset = Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f;
             bool isDefault = (draft != null ? draft.IsDefault() : studio.IsDefault()) && !hasFloorOffset;
 
-            if (isDefault)
+            if (isDefault && !heatmapOn)
             {
+                ReleaseHeatmapState();
+                ClearHeatmapUvsOnRetainedMeshes();
+                ClearNodeRendererHeatmapStats();
                 string defaultKey = skeletonParamHash + "|DEFAULT";
                 bool defaultChanged = !string.Equals(_lastSkeletonHash, defaultKey, StringComparison.Ordinal);
                 bool defaultRefineDue = _pendingRefinementAt > 0 && now >= _pendingRefinementAt;
@@ -1160,6 +1252,7 @@ namespace lilMCR.BodyStudio
                 {
                     if (oldMeshes[i] != null)
                     {
+                        _meshesWithHeatmapUv.Remove(oldMeshes[i]);
                         BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(oldMeshes[i]);
                         Object.DestroyImmediate(oldMeshes[i]);
                     }
@@ -1228,7 +1321,7 @@ namespace lilMCR.BodyStudio
             bool clothConfigChanged = !string.Equals(_lastClothConfigHash, clothConfigHash, StringComparison.Ordinal);
             bool refineDue = _pendingRefinementAt > 0 && now >= _pendingRefinementAt;
             if (refineDue) _pendingRefinementAt = 0;
-            if (isFastPass && clothPreviewOn)
+            if (isFastPass && needClothEval)
             {
                 _pendingRefinementAt = now + InitialRefineDelaySeconds;
                 BodyStudioPreviewFilter.EnsureTimerPump();
@@ -1244,11 +1337,11 @@ namespace lilMCR.BodyStudio
                 _cachedClothTargetSet.Clear();
                 _cachedClassificationValid = false;
             }
-            else if (clothPreviewOn && (!_cachedClassificationValid || clothConfigChanged))
+            else if (needClothEval && (!_cachedClassificationValid || clothConfigChanged))
             {
                 RefreshClothingClassification(activeCloth);
             }
-            else if (!clothPreviewOn)
+            else if (!needClothEval)
             {
                 _cachedBodyRenderers.Clear();
                 _cachedClothTargetSet.Clear();
@@ -1323,13 +1416,13 @@ namespace lilMCR.BodyStudio
                 if (!orig.gameObject.activeInHierarchy || !orig.enabled) continue;
                 if (!_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) || baseMesh == null) continue;
 
-                bool isClothTarget = !isFastPass && clothPreviewOn && hasBodyRefs && _cachedClothTargetSet.Contains(orig);
+                bool isClothTarget = !isFastPass && needClothEval && hasBodyRefs && _cachedClothTargetSet.Contains(orig);
                 string desiredHash;
                 if (isClothTarget)
                 {
                     int perClothBs = _appliedClothBsByOrig.TryGetValue(orig, out int cbs) ? cbs : 0;
                     int targetBs = respectShapes ? unchecked((_appliedBodyBsHash * 397) ^ perClothBs) : perClothBs;
-                    desiredHash = skeletonHash + "|C1|" + clothConfigHash + "|BS" + targetBs;
+                    desiredHash = skeletonHash + (clothPreviewOn ? "|C1|" : "|C0_HM|") + clothConfigHash + "|BS" + targetBs;
                 }
                 else
                 {
@@ -1350,7 +1443,8 @@ namespace lilMCR.BodyStudio
                 if (_appliedRendererHash.TryGetValue(orig, out string appliedHash)
                     && string.Equals(appliedHash, desiredHash, StringComparison.Ordinal)
                     && _outputs.TryGetValue(orig, out Mesh existingOut)
-                    && existingOut != null)
+                    && existingOut != null
+                    && (!heatmapOn || !isClothTarget || _meshesWithHeatmapUv.Contains(existingOut)))
                 {
                     continue;
                 }
@@ -1367,11 +1461,12 @@ namespace lilMCR.BodyStudio
                 {
                     poseChanged = true;
                 }
+                SyncAllProxiesHeatmapState(heatmapOn, isFastPass, hasBodyRefs);
                 if (poseChanged) MacaronCore.NotifyPreviewGeometryChanged();
                 return;
             }
 
-            var stagedUpdates = new List<(Renderer orig, Renderer proxy, Mesh mesh, string hash)>(needUpdate.Count);
+            var stagedUpdates = new List<(Renderer orig, Renderer proxy, Mesh mesh, string hash, bool hasHeatmapUv)>(needUpdate.Count);
             var stagedCreated = new List<Mesh>(needUpdate.Count);
             bool anyNonClothUpdated = false;
             Dictionary<Transform, Matrix4x4> preWorld = _cachedPreWorld;
@@ -1406,6 +1501,7 @@ namespace lilMCR.BodyStudio
                     }
 
                     Mesh previewMesh = null;
+                    bool wroteHeatmapUv = false;
                     if (gpu != null && item.isClothTarget)
                     {
                         previewMesh = gpu.SolvePreviewMesh(
@@ -1417,8 +1513,10 @@ namespace lilMCR.BodyStudio
                             activeCloth,
                             out string fallbackWarning,
                             weightSrc,
-                            reuseMesh);
+                            reuseMesh,
+                            applyClothDisplacement: clothPreviewOn);
 
+                        wroteHeatmapUv = heatmapOn && previewMesh != null;
                         if (!string.IsNullOrEmpty(fallbackWarning))
                             BodyStudioPreviewFilter.LogWarningOnce(fallbackWarning, studio);
                     }
@@ -1426,7 +1524,7 @@ namespace lilMCR.BodyStudio
                         && BodyStudioPreviewGPU.UpdateSkeletonDeltaPreviewMeshInPlace(
                             reuseMesh, proxy, baseMesh, preWorld, postWorld, weightSrc))
                     {
-                        stagedUpdates.Add((orig, proxy, reuseMesh, item.desiredHash));
+                        stagedUpdates.Add((orig, proxy, reuseMesh, item.desiredHash, false));
                         if (!item.isClothTarget) anyNonClothUpdated = true;
                         continue;
                     }
@@ -1438,7 +1536,7 @@ namespace lilMCR.BodyStudio
 
                     if (previewMesh != null)
                     {
-                        stagedUpdates.Add((orig, proxy, previewMesh, item.desiredHash));
+                        stagedUpdates.Add((orig, proxy, previewMesh, item.desiredHash, wroteHeatmapUv));
                         if (previewMesh != reuseMesh) stagedCreated.Add(previewMesh);
                         if (!item.isClothTarget) anyNonClothUpdated = true;
                     }
@@ -1476,6 +1574,14 @@ namespace lilMCR.BodyStudio
                     BodyStudioPreviewFilter.RegisterPreviewMeshOrigin(u.mesh, srcBase);
                 }
                 _poseBindposeAppliedRev.Remove(u.mesh);
+                if (u.hasHeatmapUv)
+                {
+                    _meshesWithHeatmapUv.Add(u.mesh);
+                }
+                else if (_meshesWithHeatmapUv.Remove(u.mesh) && _baseProxyMeshes.TryGetValue(u.orig, out Mesh restoreBase) && restoreBase != null)
+                {
+                    RestoreMeshHeatmapUvChannel(u.mesh, restoreBase);
+                }
                 _outputs[u.orig] = u.mesh;
                 _appliedRendererHash[u.orig] = u.hash;
             }
@@ -1495,6 +1601,8 @@ namespace lilMCR.BodyStudio
                 poseChanged = true;
             }
 
+            SyncAllProxiesHeatmapState(heatmapOn, isFastPass, hasBodyRefs);
+
             for (int i = 0; i < stagedUpdates.Count; i++)
             {
                 OnFrame(stagedUpdates[i].orig, stagedUpdates[i].proxy);
@@ -1509,6 +1617,7 @@ namespace lilMCR.BodyStudio
                 if (replacedMeshes[i] != null && !retained.Contains(replacedMeshes[i]))
                 {
                     _poseBindposeAppliedRev.Remove(replacedMeshes[i]);
+                    _meshesWithHeatmapUv.Remove(replacedMeshes[i]);
                     BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(replacedMeshes[i]);
                     Object.DestroyImmediate(replacedMeshes[i]);
                 }
@@ -1720,6 +1829,269 @@ namespace lilMCR.BodyStudio
                 }
             }
             return sb.ToString();
+        }
+
+        private static string ComputeHeatmapClassificationHash(BodyClothSettings cloth)
+        {
+            if (cloth == null) return "DEF";
+            var sb = new StringBuilder(64);
+            sb.Append(cloth.respectActiveBlendShapes ? '1' : '0').Append('|');
+            AppendFloat(sb, cloth.dCap);
+            AppendFloat(sb, cloth.creaseMinDeg);
+            AppendFloat(sb, cloth.creaseMaxDeg);
+            sb.Append(cloth.autoDetectRigidIslands ? '1' : '0').Append('|');
+            if (cloth.excludedRenderers != null)
+            {
+                for (int i = 0; i < cloth.excludedRenderers.Count; i++)
+                    sb.Append(cloth.excludedRenderers[i] ? cloth.excludedRenderers[i].GetInstanceID() : 0).Append(',');
+            }
+            sb.Append('|');
+            if (cloth.bodyReferenceRenderers != null)
+            {
+                for (int i = 0; i < cloth.bodyReferenceRenderers.Count; i++)
+                    sb.Append(cloth.bodyReferenceRenderers[i] ? cloth.bodyReferenceRenderers[i].GetInstanceID() : 0).Append(',');
+            }
+            return sb.ToString();
+        }
+
+        private Material EnsureHeatmapMaterial()
+        {
+            if (_heatmapMaterial == null)
+            {
+                Shader shader = BodyStudioPreviewGPU.LoadHeatmapShader();
+                if (shader == null) return null;
+                _heatmapMaterial = new Material(shader)
+                {
+                    name = "MCR_BodyStudioHeatmapPreview_Transient",
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+            }
+            BodyStudioPreviewGPU.SyncHeatmapMaterialProperties(_heatmapMaterial);
+            return _heatmapMaterial;
+        }
+
+        private bool ProxyUsesMaterial(Renderer proxy, Material target)
+        {
+            if (proxy == null || target == null) return false;
+            _matScratch.Clear();
+            proxy.GetSharedMaterials(_matScratch);
+            bool found = false;
+            for (int i = 0; i < _matScratch.Count; i++)
+            {
+                if (_matScratch[i] == target)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            _matScratch.Clear();
+            return found;
+        }
+
+        private void RestoreSingleProxyHeatmapMaterial(Renderer proxy)
+        {
+            if (proxy == null || _proxyUpstreamMaterials.Count == 0) return;
+            if (_proxyUpstreamMaterials.TryGetValue(proxy, out Material[] saved))
+            {
+                if (saved != null && !EditorUtility.IsPersistent(proxy) && (_heatmapMaterial == null || ProxyUsesMaterial(proxy, _heatmapMaterial)))
+                {
+                    proxy.sharedMaterials = saved;
+                }
+                _proxyUpstreamMaterials.Remove(proxy);
+            }
+        }
+
+        private void RestoreAllProxyHeatmapMaterialsOnly()
+        {
+            if (_proxyUpstreamMaterials.Count == 0) return;
+            foreach (var kv in _proxyUpstreamMaterials)
+            {
+                Renderer proxy = kv.Key;
+                Material[] saved = kv.Value;
+                if (proxy == null || saved == null || EditorUtility.IsPersistent(proxy)) continue;
+                if (_heatmapMaterial == null || ProxyUsesMaterial(proxy, _heatmapMaterial))
+                {
+                    proxy.sharedMaterials = saved;
+                }
+            }
+            _proxyUpstreamMaterials.Clear();
+        }
+
+        internal void ReleaseHeatmapState()
+        {
+            if (_lastHeatmapEnabled || _heatmapMaterial != null || _proxyUpstreamMaterials.Count > 0)
+                _hadMaterialAspectChange = true;
+            RestoreAllProxyHeatmapMaterialsOnly();
+            _activeHeatmapOrigSet.Clear();
+            if (_heatmapMaterial != null)
+            {
+                Object.DestroyImmediate(_heatmapMaterial);
+                _heatmapMaterial = null;
+            }
+            _lastHeatmapEnabled = false;
+        }
+
+        private void RestoreMeshHeatmapUvChannel(Mesh targetMesh, Mesh sourceBaseMesh)
+        {
+            if (targetMesh == null || sourceBaseMesh == null || targetMesh == sourceBaseMesh) return;
+            _uvRestoreScratch.Clear();
+            sourceBaseMesh.GetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, _uvRestoreScratch);
+            targetMesh.SetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, _uvRestoreScratch);
+            _uvRestoreScratch.Clear();
+        }
+
+        private void ClearHeatmapUvsOnRetainedMeshes()
+        {
+            if (_meshesWithHeatmapUv.Count == 0) return;
+            if (_baseProxyMeshes != null)
+            {
+                foreach (var kv in _outputs)
+                {
+                    Mesh outMesh = kv.Value;
+                    if (outMesh == null || !_meshesWithHeatmapUv.Contains(outMesh)) continue;
+                    if (_baseProxyMeshes.TryGetValue(kv.Key, out Mesh baseMesh) && baseMesh != null && outMesh != baseMesh)
+                    {
+                        RestoreMeshHeatmapUvChannel(outMesh, baseMesh);
+                    }
+                }
+                foreach (var kv in _poseStaticOutputs)
+                {
+                    Mesh staticMesh = kv.Value;
+                    if (staticMesh == null || !_meshesWithHeatmapUv.Contains(staticMesh)) continue;
+                    if (_baseProxyMeshes.TryGetValue(kv.Key, out Mesh baseMesh) && baseMesh != null && staticMesh != baseMesh)
+                    {
+                        RestoreMeshHeatmapUvChannel(staticMesh, baseMesh);
+                    }
+                }
+            }
+            _meshesWithHeatmapUv.Clear();
+        }
+
+        private void ClearNodeRendererHeatmapStats()
+        {
+            if (_pairs == null) return;
+            for (int i = 0; i < _pairs.Count; i++)
+            {
+                Renderer proxy = _pairs[i].proxy;
+                if (proxy != null) BodyStudioPreviewGPU.RemoveRendererHeatmapStats(proxy.GetInstanceID());
+            }
+        }
+
+        private void SyncAllProxiesHeatmapState(bool heatmapOn, bool isFastPass, bool hasBodyRefs)
+        {
+            if (!heatmapOn)
+            {
+                if (_lastHeatmapEnabled || _heatmapMaterial != null || _proxyUpstreamMaterials.Count > 0)
+                {
+                    ReleaseHeatmapState();
+                    ClearHeatmapUvsOnRetainedMeshes();
+                    ClearNodeRendererHeatmapStats();
+                }
+                else
+                {
+                    _reportMaterialAspectOnce = false;
+                }
+                return;
+            }
+
+            _lastHeatmapEnabled = true;
+            _hadMaterialAspectChange = true;
+            _reportMaterialAspectOnce = false;
+            Material hmMat = EnsureHeatmapMaterial();
+            _activeHeatmapOrigSet.Clear();
+
+            if (hmMat != null && !isFastPass && hasBodyRefs && _pairs != null)
+            {
+                for (int i = 0; i < _pairs.Count; i++)
+                {
+                    Renderer orig = _pairs[i].original;
+                    Renderer proxy = _pairs[i].proxy;
+                    if (orig == null || proxy == null) continue;
+                    if (orig.enabled && orig.gameObject.activeInHierarchy
+                        && _cachedClothTargetSet.Contains(orig)
+                        && _outputs.TryGetValue(orig, out Mesh outM)
+                        && outM != null
+                        && _meshesWithHeatmapUv.Contains(outM))
+                    {
+                        _activeHeatmapOrigSet.Add(orig);
+                    }
+                    else
+                    {
+                        BodyStudioPreviewGPU.RemoveRendererHeatmapStats(proxy.GetInstanceID());
+                    }
+                }
+            }
+
+            if (_pairs != null)
+            {
+                for (int i = 0; i < _pairs.Count; i++)
+                {
+                    SyncProxyHeatmapMaterial(_pairs[i].original, _pairs[i].proxy);
+                }
+            }
+        }
+
+        private void SyncProxyHeatmapMaterial(Renderer orig, Renderer proxy)
+        {
+            if (orig == null || proxy == null || orig == proxy) return;
+            if (EditorUtility.IsPersistent(proxy) || EditorUtility.IsPersistent(proxy.gameObject)) return;
+
+            bool wantHeatmap = BodyStudioPreviewGPU.HeatmapEnabled
+                && _heatmapMaterial != null
+                && _activeHeatmapOrigSet.Contains(orig);
+
+            if (!wantHeatmap)
+            {
+                RestoreSingleProxyHeatmapMaterial(proxy);
+                return;
+            }
+
+            _matScratch.Clear();
+            proxy.GetSharedMaterials(_matScratch);
+            int slotCount = _matScratch.Count;
+            if (slotCount == 0)
+            {
+                Mesh m = BodyStudioClothingDetector.GetSharedMesh(proxy);
+                slotCount = m != null ? Math.Max(1, m.subMeshCount) : 1;
+            }
+
+            bool allAlreadyHeatmap = _matScratch.Count == slotCount;
+            bool anyNonHeatmap = false;
+            for (int i = 0; i < _matScratch.Count; i++)
+            {
+                if (_matScratch[i] != _heatmapMaterial)
+                {
+                    allAlreadyHeatmap = false;
+                    anyNonHeatmap = true;
+                }
+            }
+
+            if (allAlreadyHeatmap && _proxyUpstreamMaterials.ContainsKey(proxy))
+            {
+                _matScratch.Clear();
+                return;
+            }
+
+            _proxyUpstreamMaterials.TryGetValue(proxy, out Material[] prevSaved);
+            if (anyNonHeatmap || prevSaved == null)
+            {
+                var upstream = new Material[_matScratch.Count];
+                for (int i = 0; i < _matScratch.Count; i++)
+                {
+                    Material cur = _matScratch[i];
+                    if (cur != _heatmapMaterial)
+                        upstream[i] = cur;
+                    else if (prevSaved != null && i < prevSaved.Length)
+                        upstream[i] = prevSaved[i];
+                }
+                _proxyUpstreamMaterials[proxy] = upstream;
+            }
+            _matScratch.Clear();
+
+            var overrideMats = new Material[slotCount];
+            for (int i = 0; i < slotCount; i++)
+                overrideMats[i] = _heatmapMaterial;
+            proxy.sharedMaterials = overrideMats;
         }
 
         private static void AppendFloat(StringBuilder sb, float v)
@@ -1936,13 +2308,15 @@ namespace lilMCR.BodyStudio
 
                     if (IsApproxIdentity(in localIso))
                     {
-                        if (BodyStudioClothingDetector.GetSharedMesh(proxy) != baseMesh)
+                        Mesh targetMesh = _outputs.TryGetValue(orig, out Mesh outIdent) && outIdent != null ? outIdent : baseMesh;
+                        if (BodyStudioClothingDetector.GetSharedMesh(proxy) != targetMesh)
                         {
-                            BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
+                            BodyStudioClothingDetector.SetSharedMesh(proxy, targetMesh);
                             anyChanged = true;
                         }
                         if (_poseStaticOutputs.TryGetValue(orig, out Mesh prevStatic) && prevStatic != null)
                         {
+                            _meshesWithHeatmapUv.Remove(prevStatic);
                             BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(prevStatic);
                             Object.DestroyImmediate(prevStatic);
                             anyChanged = true;
@@ -1952,6 +2326,8 @@ namespace lilMCR.BodyStudio
                     }
                     else
                     {
+                        Mesh srcPoseMesh = _outputs.TryGetValue(orig, out Mesh outPose) && outPose != null ? outPose : baseMesh;
+                        bool hasHmUv = _meshesWithHeatmapUv.Contains(srcPoseMesh);
                         if (!_poseStaticOutputs.TryGetValue(orig, out Mesh staticMesh) || staticMesh == null
                             || !_poseStaticAppliedRev.TryGetValue(orig, out int sRev) || sRev != poseRev)
                         {
@@ -1977,6 +2353,18 @@ namespace lilMCR.BodyStudio
                             staticMesh.RecalculateBounds();
                             _poseStaticAppliedRev[orig] = poseRev;
                             anyChanged = true;
+                        }
+                        if (hasHmUv && staticMesh != null && srcPoseMesh.vertexCount == staticMesh.vertexCount)
+                        {
+                            _uvRestoreScratch.Clear();
+                            srcPoseMesh.GetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, _uvRestoreScratch);
+                            staticMesh.SetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, _uvRestoreScratch);
+                            _uvRestoreScratch.Clear();
+                            _meshesWithHeatmapUv.Add(staticMesh);
+                        }
+                        else if (staticMesh != null && _meshesWithHeatmapUv.Remove(staticMesh))
+                        {
+                            RestoreMeshHeatmapUvChannel(staticMesh, baseMesh);
                         }
                         BodyStudioClothingDetector.SetSharedMesh(proxy, staticMesh);
                     }
@@ -2011,6 +2399,7 @@ namespace lilMCR.BodyStudio
                 {
                     if (kv.Value != null)
                     {
+                        _meshesWithHeatmapUv.Remove(kv.Value);
                         BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(kv.Value);
                         Object.DestroyImmediate(kv.Value);
                     }
@@ -2044,6 +2433,8 @@ namespace lilMCR.BodyStudio
             _pendingRefinementAt = 0;
             _pendingClothBsAt = 0;
             BodyStudioPreviewFilter.UnregisterActiveNode(this);
+            ReleaseHeatmapState();
+            ClearNodeRendererHeatmapStats();
             bool anyRestored = false;
             if ((_created.Count > 0 || _poseStaticOutputs.Count > 0) && _pairs != null)
             {
@@ -2076,6 +2467,7 @@ namespace lilMCR.BodyStudio
             {
                 if (kv.Value != null)
                 {
+                    _meshesWithHeatmapUv.Remove(kv.Value);
                     BodyStudioPreviewFilter.UnregisterPreviewMeshOrigin(kv.Value);
                     Object.DestroyImmediate(kv.Value);
                 }
@@ -2093,6 +2485,7 @@ namespace lilMCR.BodyStudio
                 }
             }
             _created.Clear();
+            _meshesWithHeatmapUv.Clear();
             _outputs.Clear();
             _appliedRendererHash.Clear();
             _appliedClothBsByOrig.Clear();
@@ -2108,6 +2501,8 @@ namespace lilMCR.BodyStudio
             _lastClothConfigHash = null;
             _appliedBodyBsHash = 0;
             _lastAppliedClothBsHash = 0;
+            _hadMaterialAspectChange = false;
+            _reportMaterialAspectOnce = false;
         }
     }
 }
