@@ -472,24 +472,29 @@ namespace Macaron.Hair
                     }
             }
             if (!hasBounds) return splits;
-            // Semi-transparent face materials drawn over the area (eye highlights, lash / eye shading overlays) read the
-            // same depth texture and print the same dots: their triangles over the area get the copy too.
+            // Edge Fade can put the sclera and a depth-writing translucent overlay in the same
+            // slot. Moving only the selected sclera to the end lets the overlay reject it on
+            // ZTest. Include nearby overlay triangles even in explicitly selected slots, then
+            // emit each area in original slot and triangle order. Only AddMask uses the exact pick.
             bounds.Expand(bounds.size.magnitude * 0.05f);
             for (int i = 0; i < originalSubMeshes; i++)
             {
-                if (picks.ContainsKey(i) || mesh.GetTopology(i) != MeshTopology.Triangles) continue;
+                if (mesh.GetTopology(i) != MeshTopology.Triangles) continue;
                 var src = face.materials[i];
                 if (src == null || !src.HasProperty("_MCR_Active") || !IsSemiTransparent(src)) continue;
                 var tris = mesh.GetTriangles(i);
-                var set = new HashSet<int>();
+                if (!picks.TryGetValue(i, out var set)) set = new HashSet<int>();
                 for (int t = 0; t < tris.Length / 3; t++)
                 {
-                    var c = (positions[tris[t * 3]] + positions[tris[t * 3 + 1]] + positions[tris[t * 3 + 2]]) / 3f;
-                    if (bounds.Contains(c)) set.Add(t);
+                    // A long lash can cross the selected region with its centroid outside.
+                    var triBounds = new Bounds(positions[tris[t * 3]], Vector3.zero);
+                    triBounds.Encapsulate(positions[tris[t * 3 + 1]]);
+                    triBounds.Encapsulate(positions[tris[t * 3 + 2]]);
+                    if (bounds.Intersects(triBounds)) set.Add(t);
                 }
                 if (set.Count > 0) picks[i] = set;
             }
-            foreach (var pair in picks)
+            foreach (var pair in picks.OrderBy(p => p.Key))
             {
                 int sub = pair.Key;
                 var picked = pair.Value;
