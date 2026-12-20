@@ -276,7 +276,9 @@ namespace liltoon_MCR.ColorChanger
         {
             tex.name = name;
             tex.hideFlags = HideFlags.None;
-            tex.wrapMode = rt.wrapMode;
+            tex.wrapModeU = rt.wrapModeU;
+            tex.wrapModeV = rt.wrapModeV;
+            tex.wrapModeW = rt.wrapModeW;
             tex.filterMode = FilterMode.Bilinear;
             tex.anisoLevel = 4;
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;

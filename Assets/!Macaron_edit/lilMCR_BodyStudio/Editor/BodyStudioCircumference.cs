@@ -88,7 +88,7 @@ namespace lilMCR.BodyStudio
         private const float ArmDominanceThreshold = 0.50f;
         private const float AuxExcludeDominanceThreshold = 0.50f;
         private const float OppositeLegDominanceThreshold = 0.50f;
-        private const int MaxSolverIterations = 7;
+        private const int MaxSolverIterations = 16;
         private const float SolverToleranceCm = 0.015f;
 
         private static readonly string[] TailWingHairTokens =
@@ -547,7 +547,7 @@ namespace lilMCR.BodyStudio
 
                 float candidate;
                 float denom = ilHi - ilLo;
-                float margin = 0.06f * span;
+                float margin = 1e-3f * span;
                 bool forceBisect = ((iter == 2 || iter == 4) && span > 0.5f * refSpan);
 
                 if (!forceBisect && denom > 1e-6f)
@@ -608,14 +608,18 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            ApplyScaleFactorForKind(measureKind, useBreastParams, bestK, ref draft.main, ref draft.fine);
-            draft.Clamp();
+            bool converged = bestAbsErr <= SolverToleranceCm;
+            if (converged)
+            {
+                ApplyScaleFactorForKind(measureKind, useBreastParams, bestK, ref draft.main, ref draft.fine);
+                draft.Clamp();
+            }
 
-            result.Succeeded = true;
+            result.Succeeded = converged;
             result.WasClamped = false;
             result.Iterations = evalCount;
-            result.AchievedCm = bestCm;
-            result.AppliedScaleMultiplier = bestK;
+            result.AchievedCm = converged ? bestCm : curCm;
+            result.AppliedScaleMultiplier = converged ? bestK : 1f;
             return result;
         }
 

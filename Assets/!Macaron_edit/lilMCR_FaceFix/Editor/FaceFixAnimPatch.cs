@@ -195,9 +195,72 @@ namespace lilMCR.FaceFix
             return copy;
         }
 
+        static double EvalCubicBezier(double p0, double p1, double p2, double p3, double s)
+        {
+            double u = 1.0 - s;
+            return u * u * u * p0 + 3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s * p3;
+        }
+
         static bool AllZero(AnimationCurve c)
         {
-            foreach (var k in c.keys) if (Mathf.Abs(k.value) > 0.01f) return false;
+            var keys = c.keys;
+            if (keys == null || keys.Length == 0) return true;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                if (Mathf.Abs(keys[i].value) > 0.01f) return false;
+                if (i + 1 < keys.Length)
+                {
+                    float dt = keys[i + 1].time - keys[i].time;
+                    if (dt > 1e-5f)
+                    {
+                        float outTan = keys[i].outTangent;
+                        float inTan = keys[i + 1].inTangent;
+                        if (float.IsInfinity(outTan) || float.IsInfinity(inTan)) continue;
+
+                        // Exact interior extrema for both unweighted Hermite (w=1/3) and Unity weighted cubic Bezier curves.
+                        // Because time x(s) is monotonic on s in [0,1], extrema of y(t) == extrema of y(s).
+                        bool useOutW = keys[i].weightedMode == WeightedMode.Out || keys[i].weightedMode == WeightedMode.Both;
+                        bool useInW = keys[i + 1].weightedMode == WeightedMode.In || keys[i + 1].weightedMode == WeightedMode.Both;
+                        double w0 = useOutW ? Math.Max(0.0, Math.Min(1.0, (double)keys[i].outWeight)) : (1.0 / 3.0);
+                        double w1 = useInW ? Math.Max(0.0, Math.Min(1.0, (double)keys[i + 1].inWeight)) : (1.0 / 3.0);
+
+                        double p0 = keys[i].value;
+                        double p3 = keys[i + 1].value;
+                        double p1 = p0 + (double)outTan * w0 * dt;
+                        double p2 = p3 - (double)inTan * w1 * dt;
+
+                        double d0 = p1 - p0;
+                        double d1 = p2 - p1;
+                        double d2 = p3 - p2;
+                        double a = d0 - 2.0 * d1 + d2;
+                        double b = d1 - d0;
+                        double c0 = d0;
+                        if (Math.Abs(a) < 1e-12)
+                        {
+                            if (Math.Abs(b) > 1e-12)
+                            {
+                                double s = -c0 / (2.0 * b);
+                                if (s > 0.0 && s < 1.0 && Math.Abs(EvalCubicBezier(p0, p1, p2, p3, s)) > 0.01)
+                                    return false;
+                            }
+                        }
+                        else
+                        {
+                            double disc = b * b - a * c0;
+                            if (disc >= 0.0)
+                            {
+                                double sqrtDisc = Math.Sqrt(disc);
+                                double s1 = (-b - sqrtDisc) / a;
+                                double s2 = (-b + sqrtDisc) / a;
+                                if (s1 > 0.0 && s1 < 1.0 && Math.Abs(EvalCubicBezier(p0, p1, p2, p3, s1)) > 0.01)
+                                    return false;
+                                if (s2 > 0.0 && s2 < 1.0 && Math.Abs(EvalCubicBezier(p0, p1, p2, p3, s2)) > 0.01)
+                                    return false;
+                            }
+                        }
+                    }
+                }
+            }
             return true;
         }
 

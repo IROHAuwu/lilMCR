@@ -171,7 +171,7 @@ namespace liltoon_MCR
 
         private static readonly string[] ThirdPartyCompressorLayerMarkers =
         {
-            "ParamCompressor", "ParameterCompressor", "CompressedParams", "d4rk", "UnlimitedParam", "ParamSync"
+            "ParamCompressor", "ParameterCompressor", "CompressedParams", "d4rk", "UnlimitedParam"
         };
 
         private static readonly string[] ThirdPartyCompressorParamPrefixes =
@@ -250,6 +250,10 @@ namespace liltoon_MCR
             if(obs == null) return false;
             if(!targetSigned && (obs.HasNegativeEvidence || obs.HasSpeedOrCycleOffsetBinding)) return false;
             if(obs.HasOverOneFloatEvidence) return false;
+            // Continuous radial/puppet sliders can take arbitrary values near an Animator condition
+            // threshold or stepped Motion Time keyframe (e.g. 0.5025 vs 0.501). Changing bit width or
+            // quantization parity (127 -> 126) shifts the decision boundary and can flip the result.
+            if(obs.HasContinuousRadialWriter && (obs.FloatConditions.Count > 0 || obs.SteppedMotionTimeKeys.Count > 0)) return false;
 
             double delta = FloatStepSize(targetBits, targetSigned);
             const double eps = 1e-4;
@@ -532,31 +536,34 @@ namespace liltoon_MCR
                 return plan;
             }
 
-            // Phase A-1: Near-lossless [0, 1] Float -> Unsigned 7-bit (stop as soon as <= limit)
-            var a1Candidates = new List<FloatCandidate>();
-            for(int i = 0; i < floatCandidates.Count; i++)
+            // Phase A-1: Near-lossless [0, 1] Float -> Unsigned 7-bit (stop as soon as <= limit; respect userMinFloat == 8)
+            if(userMinFloat <= 7)
             {
-                FloatCandidate fc = floatCandidates[i];
-                if(fc.Spec.OriginalSigned && !fc.Obs.HasNegativeEvidence && !fc.Obs.HasSpeedOrCycleOffsetBinding)
+                var a1Candidates = new List<FloatCandidate>();
+                for(int i = 0; i < floatCandidates.Count; i++)
                 {
-                    if(IsFloatTargetSafe(fc.Obs, fc.Spec.OriginalBitWidth, fc.Spec.OriginalSigned, 7, false))
+                    FloatCandidate fc = floatCandidates[i];
+                    if(fc.Spec.OriginalSigned && !fc.Obs.HasNegativeEvidence && !fc.Obs.HasSpeedOrCycleOffsetBinding)
                     {
-                        a1Candidates.Add(fc);
+                        if(IsFloatTargetSafe(fc.Obs, fc.Spec.OriginalBitWidth, fc.Spec.OriginalSigned, 7, false))
+                        {
+                            a1Candidates.Add(fc);
+                        }
                     }
                 }
-            }
-            a1Candidates.Sort(CompareFloatRiskAscending);
+                a1Candidates.Sort(CompareFloatRiskAscending);
 
-            for(int i = 0; i < a1Candidates.Count && currentCost > limit; i++)
-            {
-                FloatCandidate fc = a1Candidates[i];
-                int saved = (fc.Decision.TargetBitWidth - 7) * fc.Decision.DuplicateCount;
-                if(saved <= 0) continue;
-                fc.Decision.TargetBitWidth = 7;
-                fc.Decision.TargetSigned = false;
-                fc.Decision.Optimized = true;
-                fc.Decision.Reason = "Float [0..1] Unsigned 8->7b";
-                currentCost -= saved;
+                for(int i = 0; i < a1Candidates.Count && currentCost > limit; i++)
+                {
+                    FloatCandidate fc = a1Candidates[i];
+                    int saved = (fc.Decision.TargetBitWidth - 7) * fc.Decision.DuplicateCount;
+                    if(saved <= 0) continue;
+                    fc.Decision.TargetBitWidth = 7;
+                    fc.Decision.TargetSigned = false;
+                    fc.Decision.Optimized = true;
+                    fc.Decision.Reason = "Float [0..1] Unsigned 8->7b";
+                    currentCost -= saved;
+                }
             }
 
             // Phase A-2: Progressive 1-bit step-down until <= limit
@@ -758,7 +765,8 @@ namespace liltoon_MCR
                         if(layerName.StartsWith("lilMCR Param Sync", StringComparison.Ordinal)) continue;
                         for(int k = 0; k < ThirdPartyCompressorLayerMarkers.Length; k++)
                         {
-                            if(layerName.IndexOf(ThirdPartyCompressorLayerMarkers[k], StringComparison.OrdinalIgnoreCase) >= 0)
+                            if(layerName.IndexOf(ThirdPartyCompressorLayerMarkers[k], StringComparison.OrdinalIgnoreCase) >= 0
+                                && StateMachineHasParameterDriver(fx.layers[li].stateMachine, null))
                             {
                                 reason = "Third-party compressor FX layer (" + layerName + ")";
                                 return true;
@@ -768,6 +776,44 @@ namespace liltoon_MCR
                 }
             }
 
+            return false;
+        }
+
+        private static bool StateMachineHasParameterDriver(AnimatorStateMachine sm, HashSet<AnimatorStateMachine> visited)
+        {
+            if(sm == null) return false;
+            if(visited == null) visited = new HashSet<AnimatorStateMachine>();
+            if(!visited.Add(sm)) return false;
+
+            if(sm.behaviours != null)
+            {
+                for(int i = 0; i < sm.behaviours.Length; i++)
+                {
+                    if(sm.behaviours[i] is VRCAvatarParameterDriver drv && drv.parameters != null && drv.parameters.Count > 0)
+                        return true;
+                }
+            }
+            if(sm.states != null)
+            {
+                for(int i = 0; i < sm.states.Length; i++)
+                {
+                    AnimatorState st = sm.states[i].state;
+                    if(st == null || st.behaviours == null) continue;
+                    for(int b = 0; b < st.behaviours.Length; b++)
+                    {
+                        if(st.behaviours[b] is VRCAvatarParameterDriver drv && drv.parameters != null && drv.parameters.Count > 0)
+                            return true;
+                    }
+                }
+            }
+            if(sm.stateMachines != null)
+            {
+                for(int i = 0; i < sm.stateMachines.Length; i++)
+                {
+                    if(StateMachineHasParameterDriver(sm.stateMachines[i].stateMachine, visited))
+                        return true;
+                }
+            }
             return false;
         }
 
@@ -1072,6 +1118,7 @@ namespace liltoon_MCR
                 }
                 else if(vt == VRCExpressionParameters.ValueType.Float)
                 {
+                    obs.HasContinuousRadialWriter = true;
                     if(isSignedPuppet)
                     {
                         obs.HasNegativeEvidence = true;
@@ -1081,7 +1128,6 @@ namespace liltoon_MCR
                     }
                     else
                     {
-                        obs.HasContinuousRadialWriter = true;
                         ObserveFloatValue(0f, obs, true);
                         ObserveFloatValue(1f, obs, true);
                     }
@@ -1442,7 +1488,7 @@ namespace liltoon_MCR
                 EditorCurveBinding b = bindings[i];
                 bool isActiveToggle = b.type == typeof(GameObject) && b.propertyName == "m_IsActive";
                 AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
-                if(curve == null || curve.length < 3) continue;
+                if(curve == null || curve.length < 2) continue;
 
                 Keyframe[] keys = curve.keys;
                 bool hasStepped = isActiveToggle;
@@ -1950,7 +1996,7 @@ namespace liltoon_MCR
                             object kindObj = VrcParamApi.ReadMember(d, "kind");
                             if(kindObj == null || !string.Equals(kindObj.ToString(), "ObjectActive", StringComparison.Ordinal)) continue;
                             var keys = VrcParamApi.ReadMember(d, "keys") as IList;
-                            if(keys == null || keys.Count < 3) continue;
+                            if(keys == null || keys.Count < 2) continue;
                             for(int ki = 0; ki < keys.Count; ki++)
                             {
                                 object tObj = VrcParamApi.ReadMember(keys[ki], "time");
@@ -2011,7 +2057,11 @@ namespace liltoon_MCR
             ParamObservation obs = GetOrCreate(observations, pName);
             obs.HasStaticWriter = true;
             if(vt == VRCExpressionParameters.ValueType.Int) obs.HasPuppetIntBinding = true;
-            else if(vt == VRCExpressionParameters.ValueType.Float) obs.HasNegativeEvidence = true;
+            else if(vt == VRCExpressionParameters.ValueType.Float)
+            {
+                obs.HasNegativeEvidence = true;
+                obs.HasContinuousRadialWriter = true;
+            }
         }
     }
 }

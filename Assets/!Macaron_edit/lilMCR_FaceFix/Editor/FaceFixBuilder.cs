@@ -2608,6 +2608,7 @@ namespace lilMCR.FaceFix
         private sealed class Entry
         {
             public string path;
+            public string guid;
             public bool inUse;
             public bool undone;
         }
@@ -2660,13 +2661,32 @@ namespace lilMCR.FaceFix
         internal static void Register(string path)
         {
             if (!IsOwnedPath(path)) return;
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            if (string.IsNullOrEmpty(guid)) return;
             State s = Load();
             for (int i = 0; i < s.entries.Count; i++)
             {
-                if (string.Equals(s.entries[i].path, path, StringComparison.Ordinal)) return;
+                if (string.Equals(s.entries[i].path, path, StringComparison.Ordinal))
+                {
+                    if (!string.Equals(s.entries[i].guid, guid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        s.entries[i].guid = guid;
+                        s.entries[i].undone = false;
+                        Save(s);
+                    }
+                    return;
+                }
             }
-            s.entries.Add(new Entry { path = path });
+            s.entries.Add(new Entry { path = path, guid = guid });
             Save(s);
+        }
+
+        private static bool MatchesTrackedGuid(Entry e)
+        {
+            if (e == null || string.IsNullOrEmpty(e.path) || string.IsNullOrEmpty(e.guid)) return false;
+            string currentGuid = AssetDatabase.AssetPathToGUID(e.path);
+            return !string.IsNullOrEmpty(currentGuid)
+                && string.Equals(currentGuid, e.guid, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static void RegisterIfOwned(Mesh mesh)
@@ -2687,7 +2707,7 @@ namespace lilMCR.FaceFix
             for (int i = s.entries.Count - 1; i >= 0; i--)
             {
                 Entry e = s.entries[i];
-                if (e == null || !IsOwnedPath(e.path) || AssetDatabase.LoadAssetAtPath<Mesh>(e.path) == null)
+                if (e == null || !IsOwnedPath(e.path) || !MatchesTrackedGuid(e) || AssetDatabase.LoadAssetAtPath<Mesh>(e.path) == null)
                 {
                     s.entries.RemoveAt(i);
                     continue;
@@ -2723,10 +2743,14 @@ namespace lilMCR.FaceFix
             State s = Load();
             if (s.entries.Count == 0) return;
             HashSet<string> used = CollectUsedMeshPaths();
-            for (int i = 0; i < s.entries.Count; i++)
+            for (int i = s.entries.Count - 1; i >= 0; i--)
             {
                 Entry e = s.entries[i];
-                if (e == null) continue;
+                if (e == null || !MatchesTrackedGuid(e))
+                {
+                    s.entries.RemoveAt(i);
+                    continue;
+                }
                 bool inUse = used.Contains(e.path);
                 if (!info.isRedo && e.inUse && !inUse) e.undone = true;
                 else if (inUse) e.undone = false;

@@ -1064,41 +1064,34 @@ namespace lilMCR.BodyStudio
             NativeArray<byte> counts = mesh.GetBonesPerVertex();
             NativeArray<BoneWeight1> weights = mesh.GetAllBoneWeights();
 
-            try
+            // Mesh.GetBonesPerVertex() and GetAllBoneWeights() return borrowed Allocator.None views owned by Mesh.
+            bool hasVarWeights = counts.IsCreated && counts.Length == vc && weights.IsCreated;
+            if (hasVarWeights)
             {
-                bool hasVarWeights = counts.IsCreated && counts.Length == vc && weights.IsCreated;
-                if (hasVarWeights)
+                int cursor = 0;
+                for (int v = 0; v < vc; v++)
                 {
-                    int cursor = 0;
-                    for (int v = 0; v < vc; v++)
+                    byte c = counts[v];
+                    Matrix4x4 m = ZeroMatrix();
+                    float wSum = 0f;
+                    for (int k = 0; k < c && cursor + k < weights.Length; k++)
                     {
-                        byte c = counts[v];
-                        Matrix4x4 m = ZeroMatrix();
-                        float wSum = 0f;
-                        for (int k = 0; k < c && cursor + k < weights.Length; k++)
-                        {
-                            BoneWeight1 bw = weights[cursor + k];
-                            if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)skinMats.Length) continue;
-                            AccumulateScaledMatrix(ref m, in skinMats[bw.boneIndex], bw.weight);
-                            wSum += bw.weight;
-                        }
-                        cursor += c;
-
-                        if (wSum < 1e-4f) m = fallbackWorld;
-                        else if (Mathf.Abs(wSum - 1f) > 1e-4f) ScaleMatrix(ref m, 1f / wSum);
-
-                        if (outBlendedMatrices != null) outBlendedMatrices[v] = m;
-                        outWorldPos[v] = m.MultiplyPoint3x4(localPos[v]);
-                        if (outWorldNormals != null)
-                            outWorldNormals[v] = TransformNormalSafe(in m, localNrm[v]);
+                        BoneWeight1 bw = weights[cursor + k];
+                        if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)skinMats.Length) continue;
+                        AccumulateScaledMatrix(ref m, in skinMats[bw.boneIndex], bw.weight);
+                        wSum += bw.weight;
                     }
-                    return;
+                    cursor += c;
+
+                    if (wSum < 1e-4f) m = fallbackWorld;
+                    else if (Mathf.Abs(wSum - 1f) > 1e-4f) ScaleMatrix(ref m, 1f / wSum);
+
+                    if (outBlendedMatrices != null) outBlendedMatrices[v] = m;
+                    outWorldPos[v] = m.MultiplyPoint3x4(localPos[v]);
+                    if (outWorldNormals != null)
+                        outWorldNormals[v] = TransformNormalSafe(in m, localNrm[v]);
                 }
-            }
-            finally
-            {
-                if (counts.IsCreated) counts.Dispose();
-                if (weights.IsCreated) weights.Dispose();
+                return;
             }
 
             BoneWeight[] bw4 = mesh.boneWeights;
@@ -1164,54 +1157,47 @@ namespace lilMCR.BodyStudio
 
             NativeArray<byte> counts = mesh.GetBonesPerVertex();
             NativeArray<BoneWeight1> all = mesh.GetAllBoneWeights();
-            try
+            // Mesh.GetBonesPerVertex() and GetAllBoneWeights() return borrowed Allocator.None views owned by Mesh.
+            if (counts.IsCreated && counts.Length == vertCount && all.IsCreated)
             {
-                if (counts.IsCreated && counts.Length == vertCount && all.IsCreated)
+                int cursor = 0;
+                for (int v = 0; v < vertCount; v++)
                 {
-                    int cursor = 0;
-                    for (int v = 0; v < vertCount; v++)
+                    byte c = counts[v];
+                    int i0 = 0, i1 = 0, i2 = 0, i3 = 0;
+                    float w0 = 0f, w1 = 0f, w2 = 0f, w3 = 0f;
+                    for (int k = 0; k < c && cursor + k < all.Length; k++)
                     {
-                        byte c = counts[v];
-                        int i0 = 0, i1 = 0, i2 = 0, i3 = 0;
-                        float w0 = 0f, w1 = 0f, w2 = 0f, w3 = 0f;
-                        for (int k = 0; k < c && cursor + k < all.Length; k++)
+                        BoneWeight1 bw = all[cursor + k];
+                        if (bw.weight <= 0f) continue;
+                        if (bw.weight > w0)
                         {
-                            BoneWeight1 bw = all[cursor + k];
-                            if (bw.weight <= 0f) continue;
-                            if (bw.weight > w0)
-                            {
-                                w3 = w2; i3 = i2; w2 = w1; i2 = i1; w1 = w0; i1 = i0; w0 = bw.weight; i0 = bw.boneIndex;
-                            }
-                            else if (bw.weight > w1)
-                            {
-                                w3 = w2; i3 = i2; w2 = w1; i2 = i1; w1 = bw.weight; i1 = bw.boneIndex;
-                            }
-                            else if (bw.weight > w2)
-                            {
-                                w3 = w2; i3 = i2; w2 = bw.weight; i2 = bw.boneIndex;
-                            }
-                            else if (bw.weight > w3)
-                            {
-                                w3 = bw.weight; i3 = bw.boneIndex;
-                            }
+                            w3 = w2; i3 = i2; w2 = w1; i2 = i1; w1 = w0; i1 = i0; w0 = bw.weight; i0 = bw.boneIndex;
                         }
-                        cursor += c;
-                        float sum = w0 + w1 + w2 + w3;
-                        if (sum > 1e-6f)
+                        else if (bw.weight > w1)
                         {
-                            float inv = 1f / sum;
-                            w0 *= inv; w1 *= inv; w2 *= inv; w3 *= inv;
+                            w3 = w2; i3 = i2; w2 = w1; i2 = i1; w1 = bw.weight; i1 = bw.boneIndex;
                         }
-                        outIndices[v] = new Vector4(i0, i1, i2, i3);
-                        outWeights[v] = new Vector4(w0, w1, w2, w3);
+                        else if (bw.weight > w2)
+                        {
+                            w3 = w2; i3 = i2; w2 = bw.weight; i2 = bw.boneIndex;
+                        }
+                        else if (bw.weight > w3)
+                        {
+                            w3 = bw.weight; i3 = bw.boneIndex;
+                        }
                     }
-                    return;
+                    cursor += c;
+                    float sum = w0 + w1 + w2 + w3;
+                    if (sum > 1e-6f)
+                    {
+                        float inv = 1f / sum;
+                        w0 *= inv; w1 *= inv; w2 *= inv; w3 *= inv;
+                    }
+                    outIndices[v] = new Vector4(i0, i1, i2, i3);
+                    outWeights[v] = new Vector4(w0, w1, w2, w3);
                 }
-            }
-            finally
-            {
-                if (counts.IsCreated) counts.Dispose();
-                if (all.IsCreated) all.Dispose();
+                return;
             }
 
             BoneWeight[] bw4 = mesh.boneWeights;
@@ -1989,6 +1975,26 @@ namespace lilMCR.BodyStudio
                         float dSq = (p - q).sqrMagnitude;
                         if (dSq < bestDistSq)
                         {
+                            if (regionKind != 2)
+                            {
+                                Vector3 candDiff = p - q;
+                                Vector3 va = _verts[ia];
+                                Vector3 vb = _verts[ib];
+                                Vector3 vc = _verts[ic];
+                                Vector3 fn = _faceNormals[t];
+                                float dNrm = Vector3.Dot(candDiff, fn);
+                                Vector3 dTan = candDiff - fn * dNrm;
+                                float maxEdgeSq = Mathf.Max(
+                                    (vb - va).sqrMagnitude,
+                                    Mathf.Max((vc - vb).sqrMagnitude, (va - vc).sqrMagnitude));
+                                float minOverhang = Mathf.Clamp(0.25f * Mathf.Sqrt(maxEdgeSq), 0.0005f, 0.003f);
+                                bool triTouchesOpenRim = _triBoundaryFlags[t] != 0;
+                                float overhangThresh = triTouchesOpenRim
+                                    ? Mathf.Max(minOverhang, 0.45f * Mathf.Abs(dNrm))
+                                    : Mathf.Max(minOverhang * 1.5f, 1.15f * Mathf.Abs(dNrm));
+                                if (dTan.sqrMagnitude > overhangThresh * overhangThresh)
+                                    continue;
+                            }
                             bestDistSq = dSq;
                             bestTri = t;
                             bestRegionKind = regionKind;
@@ -2026,30 +2032,6 @@ namespace lilMCR.BodyStudio
             }
 
             Vector3 diff = p - bestQ;
-            if (bestRegionKind != 2)
-            {
-                Vector3 va = _verts[_tris[bestTri * 3]];
-                Vector3 vb = _verts[_tris[bestTri * 3 + 1]];
-                Vector3 vc = _verts[_tris[bestTri * 3 + 2]];
-                Vector3 fn = _faceNormals[bestTri];
-                float dNrm = Vector3.Dot(diff, fn);
-                Vector3 dTan = diff - fn * dNrm;
-                float maxEdgeSq = Mathf.Max(
-                    (vb - va).sqrMagnitude,
-                    Mathf.Max((vc - vb).sqrMagnitude, (va - vc).sqrMagnitude));
-                float minOverhang = Mathf.Clamp(0.25f * Mathf.Sqrt(maxEdgeSq), 0.0005f, 0.003f);
-                bool triTouchesOpenRim = _triBoundaryFlags[bestTri] != 0;
-                float overhangThresh = triTouchesOpenRim
-                    ? Mathf.Max(minOverhang, 0.45f * Mathf.Abs(dNrm))
-                    : Mathf.Max(minOverhang * 1.5f, 1.15f * Mathf.Abs(dNrm));
-                if (dTan.sqrMagnitude > overhangThresh * overhangThresh)
-                {
-                    signedDist = 1f;
-                    outwardNormal = Vector3.up;
-                    closestPoint = p;
-                    return false;
-                }
-            }
 
             float dist = Mathf.Sqrt(bestDistSq);
             float sign = Vector3.Dot(diff, bestPseudo) >= 0f ? 1f : -1f;

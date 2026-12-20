@@ -182,6 +182,7 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        // Global combined stats across all cached preview renderers (including NDMF proxies).
         public static HeatmapStats LastHeatmapStats => ComputeCombinedHeatmapStats();
 
         public static void SetHeatmapMode(HeatmapMode mode)
@@ -1259,7 +1260,8 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)unchecked((clothSig * 397 ^ bodySig) * 397 ^ graphSig);
+            int prePoseSig = unchecked(ComputeBodyPrePoseHash(bodyInputs) * 397 ^ ComputeClothPrePoseHash(clothPreSkins, clothFallbackPre));
+            long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)unchecked(((clothSig * 397 ^ bodySig) * 397 ^ graphSig) * 397 ^ prePoseSig);
             if (_restCache.TryGetValue(cacheKey, out RestMeshCacheEntry cached)
                 && cached.ClothVertCount == sourceMesh.vertexCount
                 && cached.ClothGraphHash == graphSig)
@@ -1396,6 +1398,41 @@ namespace lilMCR.BodyStudio
             return mats;
         }
 
+        private static int HashMatrix(int h, Matrix4x4 m)
+        {
+            unchecked
+            {
+                h = h * 31 + Mathf.RoundToInt(m.m00 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m01 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m02 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m03 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m10 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m11 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m12 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m13 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m20 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m21 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m22 * 1000f);
+                h = h * 31 + Mathf.RoundToInt(m.m23 * 1000f);
+                return h;
+            }
+        }
+
+        private static int ComputeClothPrePoseHash(Matrix4x4[] clothPreSkins, Matrix4x4 clothFallbackPre)
+        {
+            unchecked
+            {
+                int h = HashMatrix(17, clothFallbackPre);
+                if (clothPreSkins != null)
+                {
+                    h = h * 31 + clothPreSkins.Length;
+                    for (int i = 0; i < clothPreSkins.Length; i++)
+                        h = HashMatrix(h, clothPreSkins[i]);
+                }
+                return h;
+            }
+        }
+
         private static int ComputeBodyPrePoseHash(List<BodyRefMeshData> bodyInputs)
         {
             unchecked
@@ -1403,14 +1440,13 @@ namespace lilMCR.BodyStudio
                 int h = 17;
                 for (int i = 0; i < bodyInputs.Count; i++)
                 {
-                    Matrix4x4 fb = bodyInputs[i].FallbackPreWorld;
-                    h = h * 31 + Mathf.RoundToInt(fb.m03 * 1000f);
-                    h = h * 31 + Mathf.RoundToInt(fb.m13 * 1000f);
-                    h = h * 31 + Mathf.RoundToInt(fb.m23 * 1000f);
-                    if (bodyInputs[i].PreSkinMats != null && bodyInputs[i].PreSkinMats.Length > 0)
+                    h = HashMatrix(h, bodyInputs[i].FallbackPreWorld);
+                    Matrix4x4[] pre = bodyInputs[i].PreSkinMats;
+                    if (pre != null)
                     {
-                        Matrix4x4 m0 = bodyInputs[i].PreSkinMats[0];
-                        h = h * 31 + Mathf.RoundToInt(m0.m13 * 1000f);
+                        h = h * 31 + pre.Length;
+                        for (int b = 0; b < pre.Length; b++)
+                            h = HashMatrix(h, pre[b]);
                     }
                 }
                 return h;

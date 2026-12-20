@@ -111,10 +111,10 @@ namespace lilMCR.EyeAOCap
             }
             ctx.AssetSaver.SaveAsset(result.cap);
             var lid = new GameObject(LidObjectName);
-            lid.transform.SetParent(face.transform.parent, false);
-            lid.transform.localPosition = face.transform.localPosition;
-            lid.transform.localRotation = face.transform.localRotation;
-            lid.transform.localScale = face.transform.localScale;
+            lid.transform.SetParent(face.transform, false);
+            lid.transform.localPosition = Vector3.zero;
+            lid.transform.localRotation = Quaternion.identity;
+            lid.transform.localScale = Vector3.one;
             var smr = lid.AddComponent<SkinnedMeshRenderer>();
             smr.sharedMesh = result.cap;
             smr.bones = face.bones;
@@ -129,6 +129,7 @@ namespace lilMCR.EyeAOCap
             smr.reflectionProbeUsage = ReflectionProbeUsage.Off;
             smr.skinnedMotionVectors = false;
             smr.allowOcclusionWhenDynamic = face.allowOcclusionWhenDynamic;
+            smr.enabled = face.enabled;
             var faceMesh = face.sharedMesh;
             for (int i = 0; i < result.cap.blendShapeCount; i++)
             {
@@ -139,11 +140,57 @@ namespace lilMCR.EyeAOCap
             // Shape keys follow the face through Modular Avatar (its FX / MMD-free animations included).
             EyeCapMaBridge.AttachBlendshapeSync(lid, face.gameObject, result.shapeNames);
 
+            // Mirror any face Renderer m_Enabled animation curves onto the lid so hiding the face
+            // renderer without deactivating its GameObject also hides the depth-writing Eye AO Cap.
+            MirrorFaceRendererEnabledCurves(ctx, ctx.AvatarRootObject, face, lid);
+
             if (c.menuToggle && EyeCapMaBridge.CreateMenuToggle(ctx.AvatarRootObject, lid, EyeCapText.T("眼白 AO 防止"), MenuParameter, c.defaultOn))
             {
                 // Base state off; the toggle turns the lid on (default value = defaultOn).
                 lid.SetActive(false);
             }
+        }
+
+        static void MirrorFaceRendererEnabledCurves(BuildContext ctx, GameObject avatar, SkinnedMeshRenderer face, GameObject lid)
+        {
+            if (ctx == null || avatar == null || face == null || lid == null) return;
+
+            var session = new MacaronBuildClipUtility.BuildClipSession(
+                avatar,
+                o => ctx.IsTemporaryAsset(o),
+                o => ctx.AssetSaver.SaveAsset(o));
+            bool anyMirrored = false;
+            var processed = new HashSet<(AnimationClip, Transform)>();
+
+            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar))
+            {
+                AnimationClip rawClip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot != null ? scoped.PathRoot : avatar.transform;
+                if (rawClip == null || pathRoot == null || !processed.Add((rawClip, pathRoot))) continue;
+                if (!face.transform.IsChildOf(pathRoot) && face.transform != pathRoot) continue;
+                string facePath = AnimationUtility.CalculateTransformPath(face.transform, pathRoot);
+                string lidPath = AnimationUtility.CalculateTransformPath(lid.transform, pathRoot);
+                if (string.IsNullOrEmpty(lidPath)) continue;
+
+                EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(rawClip);
+                if (bindings == null || bindings.Length == 0) continue;
+                AnimationClip writable = null;
+                for (int i = 0; i < bindings.Length; i++)
+                {
+                    EditorCurveBinding b = bindings[i];
+                    if (b.path != facePath || b.propertyName != "m_Enabled") continue;
+                    if (!typeof(Renderer).IsAssignableFrom(b.type)) continue;
+                    AnimationCurve curve = AnimationUtility.GetEditorCurve(rawClip, b);
+                    if (curve == null || curve.length == 0) continue;
+                    if (writable == null) writable = session.GetWritableClip(rawClip, pathRoot);
+                    if (writable == null) break;
+                    var lidBinding = EditorCurveBinding.FloatCurve(lidPath, typeof(SkinnedMeshRenderer), "m_Enabled");
+                    AnimationUtility.SetEditorCurve(writable, lidBinding, new AnimationCurve(curve.keys));
+                    anyMirrored = true;
+                }
+            }
+
+            if (anyMirrored) session.CommitRebindings();
         }
 
         // Reflection bridge avoids a hard asmdef dependency on Modular Avatar when only NDMF is installed.

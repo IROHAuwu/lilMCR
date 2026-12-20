@@ -935,7 +935,7 @@ void LMP_IndentOS_Predecoded(
 
     float prod = 1.0;
     float3 gradW_WS = float3(0.0, 0.0, 0.0);
-    float bulgeSum = 0.0;
+    float bulgeProd = 1.0;
     float3 bulgeGradWS = float3(0.0, 0.0, 0.0);
     float3 sidePushWS = float3(0.0, 0.0, 0.0);
 
@@ -979,18 +979,17 @@ void LMP_IndentOS_Predecoded(
             float tB = saturate((tLat - 0.65) / 0.7);
             float omt = 1.0 - tB;
             float depthFrac = penSoft / max(maxDepth, MCR_TINY);
-            float b = 16.0 * tB * tB * omt * omt * depthFrac * frontGate * reach3D;
-            if(b > bulgeSum)
-            {
-                bulgeSum = b;
-                float dbdt = 32.0 * tB * omt * (1.0 - 2.0 * tB);
-                float dbdtLat = dbdt / 0.7;
-                float divF = max(funnelR * funnelR * max(tLat, MCR_EPS), 1e-10);
-                bulgeGradWS = latVec * ((dbdtLat * depthFrac * frontGate * reach3D) / divF);
-            }
+            float b = clamp(16.0 * tB * tB * omt * omt * depthFrac * frontGate * reach3D, 0.0, 0.9999);
+            float dbdt = 32.0 * tB * omt * (1.0 - 2.0 * tB);
+            float dbdtLat = dbdt / 0.7;
+            float divF = max(funnelR * funnelR * max(tLat, MCR_EPS), 1e-10);
+            float3 gB = latVec * ((dbdtLat * depthFrac * frontGate * reach3D) / divF);
+            bulgeGradWS = bulgeGradWS * (1.0 - b) + bulgeProd * gB;
+            bulgeProd *= (1.0 - b);
         }
     }
 
+    float bulgeSum = saturate(1.0 - bulgeProd);
     float W = saturate(1.0 - prod);
     float amt = saturate(_MCR_IndentAmount) * mask;
 
@@ -1023,7 +1022,7 @@ void LMP_IndentOS_Predecoded(
         if(useBulge && bulgeHeight > 0.0)
         {
             float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
-            gradD_WS -= (maxDepth * amt * bulgeCoeff * (1.0 - W)) * bulgeGradWS;
+            gradD_WS -= (maxDepth * amt * bulgeCoeff) * ((1.0 - W) * bulgeGradWS - bulgeSum * gradW_WS);
         }
         gradD_WS *= max(_MCR_IndentNormalStrength, 0.0);
 

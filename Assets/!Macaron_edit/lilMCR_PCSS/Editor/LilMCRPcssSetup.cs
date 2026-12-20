@@ -192,15 +192,17 @@ namespace lilMCR.PCSS
             // copy with every inherited value, like the Converter does.
             List<Material> targets = IsolateSharedMaterials(avatar, selected, "lilMCR PCSS Apply", m => m.isVariant && IsMacaron(m));
 
+            bool hadLight = FindLight(avatar) != null;
             Vector3 direction;
             // An existing light keeps its direction (set in Batch Settings); a new one starts from the default direction.
             if(!CurrentDirection(avatar, out direction)) direction = ConvertedDirection(avatar);
             int lightId;
             float reach = EnsureRig(avatar, direction, false, out lightId);
             res.LightId = lightId;
-            // Shadow map resolution of the quality tier the avatar was converted with (or set to in Batch Settings).
+            // Apply tier default shadow resolution only when creating a new light or when unset, preserving manual overrides.
             int avatarTier = liltoon_MCR.MacaronCore.AppliedTier(avatar);
-            if(avatarTier >= 0 && GetShadowResolution(avatar) != TierShadowResolution(avatarTier))
+            int currentShadowRes = GetShadowResolution(avatar);
+            if(avatarTier >= 0 && (!hadLight || currentShadowRes <= 0) && currentShadowRes != TierShadowResolution(avatarTier))
                 SetShadowResolution(avatar, TierShadowResolution(avatarTier));
             Vector4? signature = ProjectionSignature(FindLight(avatar), avatar);
 
@@ -591,6 +593,76 @@ namespace lilMCR.PCSS
             return Mathf.Max(s, 1e-4f);
         }
 
+        /// <summary>Computes a localScale for a child aligned with its parent so its world scale becomes uniform.</summary>
+        private static Vector3 UniformCompensatedLocalScale(Transform parent)
+        {
+            if(parent == null) return Vector3.one;
+            Matrix4x4 m = parent.localToWorldMatrix;
+            float sx = Mathf.Max(m.GetColumn(0).magnitude, 1e-4f);
+            float sy = Mathf.Max(m.GetColumn(1).magnitude, 1e-4f);
+            float sz = Mathf.Max(m.GetColumn(2).magnitude, 1e-4f);
+            float avg = (sx + sy + sz) / 3f;
+            if(Mathf.Abs(sx - avg) <= 1e-4f && Mathf.Abs(sy - avg) <= 1e-4f && Mathf.Abs(sz - avg) <= 1e-4f)
+                return Vector3.one;
+            return new Vector3(avg / sx, avg / sy, avg / sz);
+        }
+
+        private static bool HasLegacyLightAnimationCurves(GameObject avatar, Transform lightTf, out string oldPathFromAvatar, out int affectedClips, out int affectedCurves)
+        {
+            oldPathFromAvatar = avatar != null && lightTf != null ? AnimationUtility.CalculateTransformPath(lightTf, avatar.transform) : string.Empty;
+            affectedClips = 0;
+            affectedCurves = 0;
+            if(avatar == null || lightTf == null) return false;
+
+            List<liltoon_MCR.MacaronCore.ScopedAnimationClip> scopedClips = liltoon_MCR.MacaronCore.CollectAvatarScopedAnimationClips(avatar);
+            if(scopedClips == null || scopedClips.Count == 0) return false;
+
+            var visited = new HashSet<(AnimationClip, Transform)>();
+            for(int c = 0; c < scopedClips.Count; c++)
+            {
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform pathRoot = scopedClips[c].PathRoot;
+                if(clip == null || pathRoot == null) continue;
+                if(!lightTf.IsChildOf(pathRoot) && lightTf != pathRoot) continue;
+                // Deduplicate by (clip, pathRoot) so a clip seen on a child Animator never masks the avatar-root scope.
+                if(!visited.Add((clip, pathRoot))) continue;
+
+                string pathFromRoot = AnimationUtility.CalculateTransformPath(lightTf, pathRoot);
+                if(string.IsNullOrEmpty(pathFromRoot)) continue;
+
+                EditorCurveBinding[] floatBindings = AnimationUtility.GetCurveBindings(clip);
+                EditorCurveBinding[] objBindings = AnimationUtility.GetObjectReferenceCurveBindings(clip);
+                int clipMatches = 0;
+                if(floatBindings != null)
+                {
+                    for(int i = 0; i < floatBindings.Length; i++)
+                    {
+                        if(MatchesTransformPath(floatBindings[i].path, pathFromRoot)) clipMatches++;
+                    }
+                }
+                if(objBindings != null)
+                {
+                    for(int i = 0; i < objBindings.Length; i++)
+                    {
+                        if(MatchesTransformPath(objBindings[i].path, pathFromRoot)) clipMatches++;
+                    }
+                }
+                if(clipMatches > 0)
+                {
+                    affectedClips++;
+                    affectedCurves += clipMatches;
+                }
+            }
+            return affectedClips > 0;
+        }
+
+        private static bool MatchesTransformPath(string path, string prefix)
+        {
+            if(string.IsNullOrEmpty(path) || string.IsNullOrEmpty(prefix)) return false;
+            if(string.Equals(path, prefix, StringComparison.Ordinal)) return true;
+            return path.Length > prefix.Length && path.StartsWith(prefix, StringComparison.Ordinal) && path[prefix.Length] == '/';
+        }
+
         private static bool EnsurePivotChildren(Transform rig, Light light, string undoLabel, out Transform headingTf, out Transform dirTf, out bool hierarchyChanged)
         {
             headingTf = rig != null ? rig.Find(HeadingName) : null;
@@ -662,6 +734,13 @@ namespace lilMCR.PCSS
             Vector3 d = new Vector3(Vector3.Dot(dirWS, -root.right), Vector3.Dot(dirWS, root.up), Vector3.Dot(dirWS, root.forward));
             DirectionToYawPitch(d, out initialYawDeg, out initialPitchDeg);
 
+            if(HasLegacyLightAnimationCurves(avatar, light.transform, out string oldLightPath, out int legacyClips, out int legacyCurves))
+            {
+                Debug.LogWarning("[lilMCR PCSS] Kept legacy Key Light hierarchy at '" + oldLightPath
+                    + "' because " + legacyCurves + " animation curve(s) in " + legacyClips
+                    + " clip(s) reference this path. Migrate or duplicate those animations before upgrading to the spherical pivot.");
+                return false;
+            }
             bool hierarchyChanged;
             if(!EnsurePivotChildren(rig, light, "lilMCR PCSS Spherical Pivot", out headingTf, out dirTf, out hierarchyChanged))
                 return false;
@@ -675,7 +754,7 @@ namespace lilMCR.PCSS
 
             rig.localPosition = rig.parent != null ? rig.parent.InverseTransformPoint(centerWS) : centerWS;
             rig.rotation = root.rotation;
-            rig.localScale = Vector3.one;
+            rig.localScale = UniformCompensatedLocalScale(rig.parent);
 
             headingTf.gameObject.SetActive(true);
             headingTf.localPosition = Vector3.zero;
@@ -775,7 +854,26 @@ namespace lilMCR.PCSS
                 }
                 else
                 {
-                    usePivot = EnsurePivotChildren(rig, light, "lilMCR PCSS Update Light", out headingTf, out dirTf, out hierarchyChanged);
+                    headingTf = rig.Find(HeadingName);
+                    dirTf = headingTf != null ? headingTf.Find(DirectionName) : null;
+                    bool alreadyOnPivot = headingTf != null && dirTf != null && light.transform.parent == dirTf;
+                    if(alreadyOnPivot)
+                    {
+                        usePivot = true;
+                        hierarchyChanged = false;
+                    }
+                    else if(HasLegacyLightAnimationCurves(avatar, light.transform, out string oldLightPath, out int legacyClips, out int legacyCurves))
+                    {
+                        Debug.LogWarning("[lilMCR PCSS] Kept legacy Key Light hierarchy at '" + oldLightPath
+                            + "' because " + legacyCurves + " animation curve(s) in " + legacyClips
+                            + " clip(s) reference this path. Migrate or duplicate those animations before upgrading to the spherical pivot.");
+                        usePivot = false;
+                        hierarchyChanged = false;
+                    }
+                    else
+                    {
+                        usePivot = EnsurePivotChildren(rig, light, "lilMCR PCSS Update Light", out headingTf, out dirTf, out hierarchyChanged);
+                    }
                 }
                 Undo.RecordObject(rig.gameObject, "lilMCR PCSS Update Light");
                 Undo.RecordObject(rig, "lilMCR PCSS Update Light");
@@ -801,7 +899,7 @@ namespace lilMCR.PCSS
             {
                 rig.localPosition = rig.parent != null ? rig.parent.InverseTransformPoint(centerWS) : centerWS;
                 rig.rotation = root.rotation;
-                rig.localScale = Vector3.one;
+                rig.localScale = UniformCompensatedLocalScale(rig.parent);
 
                 headingTf.gameObject.SetActive(true);
                 headingTf.localPosition = Vector3.zero;

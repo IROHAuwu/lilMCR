@@ -625,14 +625,32 @@ namespace lilMCR.MenuStudio
         {
             var used = new HashSet<string>();
             if (root != null)
+            {
                 foreach (var it in root.GetComponentsInChildren<ModularAvatarMenuItem>(true))
                 {
                     if (it.Control == null) continue;
                     if (it.Control.parameter != null && !string.IsNullOrEmpty(it.Control.parameter.name)) used.Add(it.Control.parameter.name);
                     if (it.Control.subParameters != null) foreach (var p in it.Control.subParameters) if (p != null && !string.IsNullOrEmpty(p.name)) used.Add(p.name);
                 }
+                foreach (var r in root.GetComponentsInChildren<MacaronMenuRadial>(true))
+                    if (r != null && !string.IsNullOrEmpty(r.parameter)) used.Add(r.parameter);
+                foreach (var p in root.GetComponentsInChildren<MacaronMenuPuppet>(true))
+                {
+                    if (p == null) continue;
+                    if (!string.IsNullOrEmpty(p.parameterX)) used.Add(p.parameterX);
+                    if (!string.IsNullOrEmpty(p.parameterY)) used.Add(p.parameterY);
+                }
+                foreach (var cy in root.GetComponentsInChildren<MacaronMenuCycle>(true))
+                {
+                    if (cy == null || string.IsNullOrEmpty(cy.parameter)) continue;
+                    used.Add(cy.parameter);
+                    used.Add(cy.PressParameter);
+                }
+                foreach (var sn in root.GetComponentsInChildren<MacaronMenuSnapshot>(true))
+                    if (sn != null && !string.IsNullOrEmpty(sn.pressParameter)) used.Add(sn.pressParameter);
+            }
             string name = baseName;
-            for (int i = 2; used.Contains(name) || used.Contains(name + "_X"); i++) name = baseName + i;
+            for (int i = 2; used.Contains(name) || used.Contains(name + "_X") || used.Contains(name + "_Y") || used.Contains(name + "_Next") || used.Contains(name + "_Press"); i++) name = baseName + i;
             return name;
         }
 
@@ -917,11 +935,83 @@ namespace lilMCR.MenuStudio
                 clone.transform.SetSiblingIndex(slot.item.transform.GetSiblingIndex() + 1);
                 var item = clone.GetComponent<ModularAvatarMenuItem>();
                 if (item != null && !string.IsNullOrEmpty(item.label)) item.label = item.label + " (Copy)";
+                ReassignClonedControlParameters(clone, item);
                 Touch(clone.transform);
                 Undo.CollapseUndoOperations(group);
                 return true;
             }
             return false;
+        }
+
+        static void ReassignClonedControlParameters(GameObject clone, ModularAvatarMenuItem item)
+        {
+            if (clone == null) return;
+            Transform root = clone.transform.root;
+            // Recurse through the entire cloned subtree so duplicating a SubMenu also gives unique
+            // parameters to every child Radial, Puppet, Cycle, and Snapshot inside it (BUG-034).
+            foreach (var tr in clone.GetComponentsInChildren<Transform>(true))
+            {
+                if (tr == null) continue;
+                GameObject go = tr.gameObject;
+                var nodeItem = go == clone ? item : go.GetComponent<ModularAvatarMenuItem>();
+                ReassignSingleControlParameters(go, nodeItem, root);
+            }
+        }
+
+        static void ReassignSingleControlParameters(GameObject go, ModularAvatarMenuItem item, Transform root)
+        {
+            if (go == null) return;
+            string baseName = "MS/" + PlainName(go.name);
+            var radial = go.GetComponent<MacaronMenuRadial>();
+            if (radial != null)
+            {
+                string param = UniqueParameterUnder(root, baseName);
+                radial.parameter = param;
+                if (item != null && item.Control != null)
+                    item.Control.subParameters = new[] { new VRCExpressionsMenu.Control.Parameter { name = param } };
+                EditorUtility.SetDirty(radial);
+                if (item != null) EditorUtility.SetDirty(item);
+                return;
+            }
+            var puppet = go.GetComponent<MacaronMenuPuppet>();
+            if (puppet != null)
+            {
+                string param = UniqueParameterUnder(root, baseName);
+                puppet.parameterX = param + "_X";
+                puppet.parameterY = param + "_Y";
+                if (item != null && item.Control != null)
+                {
+                    item.Control.subParameters = new[]
+                    {
+                        new VRCExpressionsMenu.Control.Parameter { name = puppet.parameterX },
+                        new VRCExpressionsMenu.Control.Parameter { name = puppet.parameterY },
+                    };
+                }
+                EditorUtility.SetDirty(puppet);
+                if (item != null) EditorUtility.SetDirty(item);
+                return;
+            }
+            var cycle = go.GetComponent<MacaronMenuCycle>();
+            if (cycle != null)
+            {
+                string param = UniqueParameterUnder(root, baseName);
+                cycle.parameter = param;
+                if (item != null && item.Control != null)
+                    item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = cycle.PressParameter };
+                EditorUtility.SetDirty(cycle);
+                if (item != null) EditorUtility.SetDirty(item);
+                return;
+            }
+            var snap = go.GetComponent<MacaronMenuSnapshot>();
+            if (snap != null)
+            {
+                string param = UniqueParameterUnder(root, baseName);
+                snap.pressParameter = param + "_Press";
+                if (item != null && item.Control != null)
+                    item.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = snap.pressParameter };
+                EditorUtility.SetDirty(snap);
+                if (item != null) EditorUtility.SetDirty(item);
+            }
         }
 
         public static bool CanEditNameOrIcon(MSSlot slot)

@@ -23,6 +23,9 @@ namespace lilMCR.MenuStudio
         private static bool s_bwPropResolved;
         private static System.Reflection.PropertyInfo s_numericBitWidthProp;
         private static System.Reflection.PropertyInfo s_bitUsageProp;
+        private static bool s_vrcParamBwResolved;
+        private static System.Reflection.FieldInfo s_vrcParamBwField;
+        private static System.Reflection.PropertyInfo s_vrcParamBwProp;
         public int bitsUsed;
         public readonly List<MSIssue> issues = new List<MSIssue>();
         /// <summary>Synced parameters by name: bits and the component that declares them.</summary>
@@ -84,16 +87,18 @@ namespace lilMCR.MenuStudio
             var localOnlyPress = new HashSet<string>(StringComparer.Ordinal);
             foreach (var cy in avatar.GetComponentsInChildren<MacaronMenuCycle>(true))
             {
-                if (cy != null && cy.enabled && cy.gameObject.activeInHierarchy && !string.IsNullOrEmpty(cy.parameter))
+                if (cy != null && cy.enabled && cy.gameObject.activeInHierarchy && !string.IsNullOrEmpty(cy.parameter)
+                    && cy.stateNames != null && cy.stateNames.Count >= 2)
                 {
                     localOnlyPress.Add(cy.PressParameter);
-                    if (cy.stateNames != null && cy.stateNames.Count >= 2 && !seen.ContainsKey(cy.parameter))
+                    if (!seen.ContainsKey(cy.parameter))
                         seen[cy.parameter] = 8;
                 }
             }
             foreach (var sn in avatar.GetComponentsInChildren<MacaronMenuSnapshot>(true))
             {
-                if (sn != null && sn.enabled && sn.gameObject.activeInHierarchy && !string.IsNullOrEmpty(sn.pressParameter))
+                if (sn != null && sn.enabled && sn.gameObject.activeInHierarchy && !string.IsNullOrEmpty(sn.pressParameter)
+                    && sn.values != null && sn.values.Count > 0)
                     localOnlyPress.Add(sn.pressParameter);
             }
             try
@@ -146,11 +151,35 @@ namespace lilMCR.MenuStudio
                 foreach (var p in asset.parameters)
                 {
                     if (p == null || string.IsNullOrEmpty(p.name) || !p.networkSynced || localOnlyPress.Contains(p.name) || seen.ContainsKey(p.name)) continue;
-                    seen[p.name] = p.valueType == VRCExpressionParameters.ValueType.Bool ? 1 : 8;
+                    seen[p.name] = GetVrcParamBitWidth(p);
                 }
             }
             foreach (var kv in seen) { bitsUsed += kv.Value; parameters.Add(kv); }
             parameters.Sort((a, b) => b.Value != a.Value ? b.Value.CompareTo(a.Value) : string.CompareOrdinal(a.Key, b.Key));
+        }
+
+        private static int GetVrcParamBitWidth(VRCExpressionParameters.Parameter p)
+        {
+            if (p.valueType == VRCExpressionParameters.ValueType.Bool) return 1;
+            if (!s_vrcParamBwResolved)
+            {
+                s_vrcParamBwResolved = true;
+                var t = typeof(VRCExpressionParameters.Parameter);
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                s_vrcParamBwField = t.GetField("bitWidth", flags);
+                if (s_vrcParamBwField == null)
+                    s_vrcParamBwProp = t.GetProperty("bitWidth", flags) ?? t.GetProperty("BitWidth", flags);
+            }
+            object raw = s_vrcParamBwField != null ? s_vrcParamBwField.GetValue(p)
+                : (s_vrcParamBwProp != null ? s_vrcParamBwProp.GetValue(p, null) : null);
+            if (raw is byte bwByte && bwByte > 0) return Mathf.Clamp(bwByte, 1, 8);
+            if (raw is int bwInt && bwInt > 0) return Mathf.Clamp(bwInt, 1, 8);
+            if (raw is IConvertible conv)
+            {
+                int bw = conv.ToInt32(null);
+                if (bw > 0) return Mathf.Clamp(bw, 1, 8);
+            }
+            return 8;
         }
 
         void CheckItems(VRCAvatarDescriptor avatar, MSModel model)

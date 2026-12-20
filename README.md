@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.1.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
@@ -35,13 +35,12 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 > [!NOTE]
 > Try the **lilMCR** shader features directly in your browser without opening Unity in the [**WebGL2 Interactive Shader Lab**](https://irohauwu.github.io/lilMCR/#lab).
 
-## ✦ v2.1.0 Highlights
+## ✦ v2.2.0 Highlights
 
-- **Body Studio (`lilMCR_BodyStudio`)** — Non-destructive Humanoid proportion editor with Main/Fine tabs, 2D Front/Side/Both preview & clickable markers, 11 head-to-body ratio presets + 16 anime archetypes + JSON import/export, multi-layer cloth anti-clipping solver, `AnimationMode` pose preview, safety guards (Floor, ViewPosition, PhysBone, MA Scale & Bone Proxy), and optional in-game body toggle (**default OFF = 0 synced bits**, up to 8 presets).
-- **Shader & Inspector Performance** — Per-family shader caching, throttled Repaint/housekeeping, LayerTone/blue-noise caching, SHA-256 PCSS generation fingerprinting, and Avatar-isolated `MacaronShaderStripper`.
-- **AO & PCSS Quality** — New **Photo** quality tier for SSAO, Soft SSAO, GTAO, and Ray March; 65% bilateral quad AO filter with unified noise grid, 2D dual-stratified SSAO/SoftAO, golden-ratio GTAO slices, dark-albedo chroma protection, stereo midpoint LOD, and reverse `_MCR_NO_CASTER_MASK` keyword.
-- **Menu Studio & Skin Press** — Added VRCFury/SPS & lilycalInventory support, Fast Load, and cyclic submenu guards in **Menu Studio**; added AAO merge tracking and inactive-object scan safeguards in **Skin Press**.
-- **Cross-Module Stability** — Fixed `Face Fix` thin overlay clearance & mouth/jawline compensation, `Mesh Editor` ↔ `Sheer Hair` live sync, unified NDMF preview coordination, `Edge Fade` cull default, `Photo Craft` integration updates, `Color Changer` null/UV-less guards, and Play Mode NDMF skip fixes.
+- **Skin Press GPU Contact Tessellation & Analytical Normals** — Hardware GPU tessellation (`Hull`/`Domain`) with camera-distance LOD, localized contact-region refinement, analytical surface normals, and full `lilMCR PCSS` tessellation sync (`VRChat SDK 3.10.6+`).
+- **Body Studio Pro Solver & Diagnostics (`lilMCR_BodyStudio`)** — Active-Set PCG multi-layer cloth anti-clipping with Kabsch rigid-island preservation (buttons/buckles/straps), GPU clearance & edge-strain heatmap, 5-circumference measurement & inverse solver (cm), static Constraint/Contact/SPS radius protection, oblique bone scaling, and JSON diagnostic report export.
+- **Shadow, Tone Mapping & Parameter Compression** — Contact shadow direction & angle controls, World Shadow depth precision sync, simplified GT7 ICtCp tone mapping (`mcr_gt7_tone.hlsl`), and improved 256-bit subset packing & stepped-slider protection in `lilMCR Param Compressor`.
+- **Cross-Module Hardening** — Reliability fixes across `Menu Studio` (independent submenu duplication, live Radial/Cycle snapshots), `Mesh Editor` (cross-outfit mirror bone scoping, mixed-topology guards, GUID-checked Undo), `Face Fix` (weighted Bézier & expression clip guards), `Eye AO Guard` (SkinnedMeshRenderer toggle sync), `UV Mask` (live mesh topology reload), `Edge Fade` / `Color Changer` (per-axis wrap modes & external edit guards), `Sheer Hair` (scaled avatar picking), and `PCSS-Only` animation material sync.
 
 ## ✦ Contents
 
@@ -164,6 +163,10 @@ Every tool UI except Photo Craft (including **Body Studio**) supports **English,
 - **UzumoreShader** by sigmal00 (MIT). The Uzumore feature follows its concept; the implementation in lilMCR is its own
 - **ND Parameter Compressor** by sakuraimikoto33 (MIT), based on Laura's Param Compressor (MIT)
 - **PhotoCraft** v0.24.6 by ArtCraft Team and contributors (MIT option), and Lucide / Feather icons. See [Photo Craft third-party notices](Assets/!Macaron_edit/lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt).
+- **GT7 Tone Mapping** by Polyphony Digital Inc. (MIT) — adapted in [`mcr_gt7_tone.hlsl`](Assets/!Macaron_edit/lilMCR/mcr_gt7_tone.hlsl)
+- **UnityPCSS** by Lucas Norr / TheMasonX (MIT reference) — see [`lilMCR_PCSS/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_PCSS/THIRD_PARTY_NOTICES.txt)
+- **OKLab** by Björn Ottosson (MIT) — see [`lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt)
+- **Detail Textures** derived from Poly Haven & ambientCG (CC0 1.0) — see [`lilMCR/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR/THIRD_PARTY_NOTICES.txt)
 
 Full third-party notices are located in each module's `THIRD_PARTY_NOTICES.txt`.
 

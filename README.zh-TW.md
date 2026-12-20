@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.1.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
@@ -35,13 +35,12 @@
 > [!NOTE]
 > 不必開啟 Unity，也能直接在瀏覽器透過 [**WebGL2 即時體驗室**](https://irohauwu.github.io/lilMCR/#lab) 預覽 lilMCR 的各項著色器效果。
 
-## ✦ v2.1.0 重點更新
+## ✦ v2.2.0 重點更新
 
-- **Body Studio 體型調整（`lilMCR_BodyStudio`）** — 主部位／細小部位分頁、2D 正面／側面／正+側預覽與可點擊部位標記、11 種頭身比與 16 種動漫體型預設庫＋JSON 匯入／匯出、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale／Bone Proxy 安全保護，以及選配遊戲內體型切換（**預設關閉＝0 synced bits**，最多 8 組預設）。
-- **著色器與 Inspector 效能優化** — 依家族快取著色器、節流 Repaint／維護掛鉤、快取 LayerTone 烘焙與藍噪聲、PCSS 產生 SHA-256 指紋，並新增依角色隔離的 `MacaronShaderStripper`。
-- **AO 與 PCSS 畫質強化** — SSAO、柔和 SSAO、GTAO 與 Ray March 新增 **Photo** 品質層級；導入 65% 雙邊四像素 AO 濾波與統一噪聲網格、2D 雙層分層 SSAO／柔和 SSAO、黃金比例 GTAO 切片、暗色反照率彩度保護、立體中點 LOD 與反轉 `_MCR_NO_CASTER_MASK` 關鍵字。
-- **Menu Studio 與 Skin Press 強化** — **Menu Studio** 新增 VRCFury／SPS 與 lilycalInventory 支援、Fast Load 快速載入與循環子選單防護；**Skin Press** 新增 AAO 合併追蹤與非啟用 AAO 掃描防護。
-- **跨模組穩定性修復** — 修正 `Face Fix` 薄片覆蓋間距與嘴部／下顎補償、`Mesh Editor`↔`Sheer Hair` 編輯連動、統一 NDMF 預覽協調與 Proxy 追蹤、`Edge Fade` 預設剔除、`Photo Craft` 整合更新、`Color Changer` null／無 UV 防護與 Play Mode NDMF 略過問題。
+- **Skin Press GPU 接觸細分與解析法線** — 硬體 GPU 細分（`Hull`/`Domain`）支援鏡頭距離 LOD、接觸區域局部加密與解析表面法線，並與 `lilMCR PCSS` 細分管線完全同步（需 `VRChat SDK 3.10.6+`）。
+- **Body Studio 專業求解器與診斷報表（`lilMCR_BodyStudio`）** — Active-Set PCG 多層衣物防穿模求解搭配 Kabsch 剛體孤島保留（鈕扣／扣環／背帶）、GPU 間隙與邊應變熱力圖、5 項真實圍度量測與反求（cm）、靜態 Constraint／Contact／SPS 半徑保護、斜向骨骼縮放，以及 JSON 診斷報告匯出。
+- **陰影、色調映射與參數壓縮** — 新增接觸陰影方向與角度控制、World Shadow 深度精度同步、簡化 GT7 ICtCp 色調映射（`mcr_gt7_tone.hlsl`），並改善 `lilMCR Param Compressor` 的 256 bit 子集壓縮與階梯滑桿保護。
+- **跨模組穩定性強化** — 修復 `Menu Studio`（獨立複製子選單、即時 Radial／Cycle 快照）、`Mesh Editor`（跨衣裝鏡像骨骼範圍隔離、混合拓撲防護、GUID 核對 Undo）、`Face Fix`（加權 Bézier 與普通表情 Clip 防護）、`Eye AO Guard`（停用 `SkinnedMeshRenderer` 同步停用）、`UV Mask`（就地修改網格拓撲自動重載）、`Edge Fade`／`Color Changer`（逐軸 wrap mode 與外部修改防護）、`Sheer Hair`（縮放角色選取修正）以及 `PCSS-Only` 動畫材質同步。
 
 ## ✦ 目錄
 
@@ -164,6 +163,10 @@ Assets/!Macaron_edit/
 - **UzumoreShader** — sigmal00（MIT）。埋入功能參考其構想，實作為 lilMCR 自行撰寫
 - **ND Parameter Compressor** — sakuraimikoto33（MIT），其基礎為 Laura's Param Compressor（MIT）
 - **PhotoCraft** v0.24.6 由 ArtCraft Team 與貢獻者製作（採 MIT 授權），另包含 Lucide／Feather 圖示。詳見 [Photo Craft 第三方授權](Assets/!Macaron_edit/lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt)。
+- **GT7 Tone Mapping** — Polyphony Digital Inc.（MIT），改編應用於 [`mcr_gt7_tone.hlsl`](Assets/!Macaron_edit/lilMCR/mcr_gt7_tone.hlsl)
+- **UnityPCSS** — Lucas Norr / TheMasonX（MIT 參考），詳見 [`lilMCR_PCSS/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_PCSS/THIRD_PARTY_NOTICES.txt)
+- **OKLab** — Björn Ottosson（MIT），詳見 [`lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt)
+- **細節貼圖** 取自 Poly Haven 與 ambientCG（CC0 1.0），詳見 [`lilMCR/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR/THIRD_PARTY_NOTICES.txt)
 
 完整的第三方聲明見各資料夾內的 `THIRD_PARTY_NOTICES.txt`。
 

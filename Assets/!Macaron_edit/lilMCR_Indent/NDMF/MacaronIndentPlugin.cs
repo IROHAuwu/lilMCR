@@ -348,6 +348,12 @@ namespace liltoon_MCR.Indent
             return result;
         }
 
+        private static double EvalCubicBezier(double p0, double p1, double p2, double p3, double s)
+        {
+            double u = 1.0 - s;
+            return u * u * u * p0 + 3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s * p3;
+        }
+
         private static bool HasKeyframeAboveThreshold(AnimationCurve curve, float threshold)
         {
             Keyframe[] keys = curve.keys;
@@ -355,6 +361,58 @@ namespace liltoon_MCR.Indent
             for (int i = 0; i < keys.Length; i++)
             {
                 if (keys[i].value > threshold) return true;
+                if (i + 1 < keys.Length)
+                {
+                    float dt = keys[i + 1].time - keys[i].time;
+                    if (dt > 1e-5f)
+                    {
+                        float outTan = keys[i].outTangent;
+                        float inTan = keys[i + 1].inTangent;
+                        if (float.IsInfinity(outTan) || float.IsInfinity(inTan)) continue;
+
+                        // Exact interior extrema for both unweighted Hermite (w=1/3) and Unity weighted cubic Bezier curves.
+                        // Because time x(s) is monotonic on s in [0,1], max_t y(t) == max_s y(s).
+                        bool useOutW = keys[i].weightedMode == WeightedMode.Out || keys[i].weightedMode == WeightedMode.Both;
+                        bool useInW = keys[i + 1].weightedMode == WeightedMode.In || keys[i + 1].weightedMode == WeightedMode.Both;
+                        double w0 = useOutW ? Math.Max(0.0, Math.Min(1.0, (double)keys[i].outWeight)) : (1.0 / 3.0);
+                        double w1 = useInW ? Math.Max(0.0, Math.Min(1.0, (double)keys[i + 1].inWeight)) : (1.0 / 3.0);
+
+                        double p0 = keys[i].value;
+                        double p3 = keys[i + 1].value;
+                        double p1 = p0 + (double)outTan * w0 * dt;
+                        double p2 = p3 - (double)inTan * w1 * dt;
+
+                        double d0 = p1 - p0;
+                        double d1 = p2 - p1;
+                        double d2 = p3 - p2;
+                        double a = d0 - 2.0 * d1 + d2;
+                        double b = d1 - d0;
+                        double c = d0;
+                        if (Math.Abs(a) < 1e-12)
+                        {
+                            if (Math.Abs(b) > 1e-12)
+                            {
+                                double s = -c / (2.0 * b);
+                                if (s > 0.0 && s < 1.0 && EvalCubicBezier(p0, p1, p2, p3, s) > threshold)
+                                    return true;
+                            }
+                        }
+                        else
+                        {
+                            double disc = b * b - a * c;
+                            if (disc >= 0.0)
+                            {
+                                double sqrtDisc = Math.Sqrt(disc);
+                                double s1 = (-b - sqrtDisc) / a;
+                                double s2 = (-b + sqrtDisc) / a;
+                                if (s1 > 0.0 && s1 < 1.0 && EvalCubicBezier(p0, p1, p2, p3, s1) > threshold)
+                                    return true;
+                                if (s2 > 0.0 && s2 < 1.0 && EvalCubicBezier(p0, p1, p2, p3, s2) > threshold)
+                                    return true;
+                            }
+                        }
+                    }
+                }
             }
             return false;
         }
@@ -496,16 +554,18 @@ namespace liltoon_MCR.Indent
                 ctx.AvatarRootObject, o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
             Action<UnityEngine.Object> saveAsset = o => ctx.AssetSaver.SaveAsset(o);
 
-            foreach (AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
+            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(ctx.AvatarRootObject))
             {
-                if (rawClip == null) continue;
+                AnimationClip rawClip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot != null ? scoped.PathRoot : ctx.AvatarRootTransform;
+                if (rawClip == null || pathRoot == null) continue;
                 AnimationClip writableClip = null;
                 foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
                 {
                     if (!typeof(Renderer).IsAssignableFrom(binding.type) ||
                         !binding.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
                     Transform t = string.IsNullOrEmpty(binding.path)
-                        ? ctx.AvatarRootTransform : ctx.AvatarRootTransform.Find(binding.path);
+                        ? pathRoot : pathRoot.Find(binding.path);
                     Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
                     if (r == null || !allTargets.Contains(r)) continue;
 
@@ -530,7 +590,7 @@ namespace liltoon_MCR.Indent
                         animatedTess,
                         cloneCache))
                     {
-                        if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        if (writableClip == null) writableClip = session.GetWritableClip(rawClip, pathRoot);
                         AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
                     }
                 }
@@ -1046,6 +1106,89 @@ namespace liltoon_MCR.Indent
                     : ML.Current == ML.Language.Korean ? 3 : 0;
                 Debug.LogWarning("[lilMCR Skin Press] " + string.Format(ReportText(KeyMissingReceiver, col),
                     ctx.AvatarRootObject.name, joined));
+            }
+            WarnTessellationSeamMismatches(ctx);
+        }
+
+        private static bool IsTessellationShader(Shader shader)
+        {
+            if (shader == null || string.IsNullOrEmpty(shader.name)) return false;
+            if (MacaronIndentTessellation.TryResolveTessellationTarget(shader.name, out _, out bool alreadyTess) && alreadyTess)
+                return true;
+            return shader.name.IndexOf("Tessellation", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void WarnTessellationSeamMismatches(BuildContext ctx)
+        {
+            foreach(var renderer in ctx.AvatarRootObject.GetComponentsInChildren<Renderer>(false))
+            {
+                var materials = renderer.sharedMaterials;
+                if(materials == null || materials.Length < 2) continue;
+                bool hasTess = false;
+                bool hasNonTess = false;
+                bool hasFirst = false;
+                bool firstIndentOn = false;
+                float firstEdge = -1f;
+                float firstStrength = -1f;
+                float firstFactorMax = -1f;
+                int firstIndentTessEnable = -1;
+                int firstIndentTessMode = -1;
+                float firstIndentTessMax = -1f;
+                float firstIndentTessEdge = -1f;
+                bool paramMismatch = false;
+                for(int i = 0; i < materials.Length; i++)
+                {
+                    var m = materials[i];
+                    if(m == null || m.shader == null) continue;
+                    bool isTess = IsTessellationShader(m.shader);
+                    if(isTess)
+                    {
+                        hasTess = true;
+                        bool indentOn = m.IsKeywordEnabled("_MCR_INDENT_ON");
+                        bool hasIndentTess = m.HasProperty(MacaronIndent.PropTessEnable) && m.GetFloat(MacaronIndent.PropTessEnable) > 0.5f;
+                        float edge = m.HasProperty("_TessEdge") ? m.GetFloat("_TessEdge") : 0f;
+                        float strength = m.HasProperty("_TessStrength") ? m.GetFloat("_TessStrength") : 0f;
+                        float factorMax = m.HasProperty("_TessFactorMax") ? m.GetFloat("_TessFactorMax") : 0f;
+                        int indentTessEnable = hasIndentTess ? 1 : 0;
+                        int indentTessMode = m.HasProperty(MacaronIndent.PropTessMode) ? Mathf.RoundToInt(m.GetFloat(MacaronIndent.PropTessMode)) : 0;
+                        float indentTessMax = m.HasProperty(MacaronIndent.PropTessMaxFactor) ? m.GetFloat(MacaronIndent.PropTessMaxFactor) : 0f;
+                        float indentTessEdge = m.HasProperty(MacaronIndent.PropTessTargetEdge) ? m.GetFloat(MacaronIndent.PropTessTargetEdge) : 0f;
+                        if(!hasFirst)
+                        {
+                            hasFirst = true;
+                            firstIndentOn = indentOn;
+                            firstEdge = edge;
+                            firstStrength = strength;
+                            firstFactorMax = factorMax;
+                            firstIndentTessEnable = indentTessEnable;
+                            firstIndentTessMode = indentTessMode;
+                            firstIndentTessMax = indentTessMax;
+                            firstIndentTessEdge = indentTessEdge;
+                        }
+                        else if(indentOn != firstIndentOn
+                            || indentTessEnable != firstIndentTessEnable
+                            || indentTessMode != firstIndentTessMode
+                            || Mathf.Abs(indentTessMax - firstIndentTessMax) > 1e-3f
+                            || Mathf.Abs(indentTessEdge - firstIndentTessEdge) > 1e-3f
+                            || ((!indentOn || indentTessMode == 0)
+                                && (Mathf.Abs(edge - firstEdge) > 1e-3f
+                                    || Mathf.Abs(strength - firstStrength) > 1e-3f
+                                    || Mathf.Abs(factorMax - firstFactorMax) > 1e-3f)))
+                        {
+                            paramMismatch = true;
+                        }
+                    }
+                    else
+                    {
+                        hasNonTess = true;
+                    }
+                }
+                if(hasTess && (hasNonTess || paramMismatch))
+                {
+                    string path = AnimationUtility.CalculateTransformPath(renderer.transform, ctx.AvatarRootTransform);
+                    Debug.LogWarning("[lilMCR Skin Press] Renderer '" + path
+                        + "' mixes tessellated and non-tessellated materials (or differing tessellation parameters such as _TessEdge/_TessStrength/_TessFactorMax/_MCR_IndentTessMode/_MCR_INDENT_ON) across submeshes; shared seam boundaries may crack.", renderer);
+                }
             }
         }
 

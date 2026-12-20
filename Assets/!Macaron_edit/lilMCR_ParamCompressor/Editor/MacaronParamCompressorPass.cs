@@ -198,9 +198,12 @@ namespace liltoon_MCR
                 ctx.AvatarRootObject,
                 o => ctx.IsTemporaryAsset(o),
                 o => SaveAsset(ctx, o));
-            foreach(AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
+            var processedClips = new HashSet<(AnimationClip, Transform)>();
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(ctx.AvatarRootObject))
             {
-                if(rawClip == null) continue;
+                AnimationClip rawClip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot != null ? scoped.PathRoot : ctx.AvatarRootTransform;
+                if(rawClip == null || pathRoot == null || !processedClips.Add((rawClip, pathRoot))) continue;
                 EditorCurveBinding[] bindings = AnimationUtility.GetObjectReferenceCurveBindings(rawClip);
                 if(bindings == null || bindings.Length == 0) continue;
                 AnimationClip writableClip = null;
@@ -226,7 +229,7 @@ namespace liltoon_MCR
                     }
                     if(changed)
                     {
-                        if(writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        if(writableClip == null) writableClip = session.GetWritableClip(rawClip, pathRoot);
                         if(writableClip != null) AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
                     }
                 }
@@ -489,19 +492,65 @@ namespace liltoon_MCR
                 return cmp != 0 ? cmp : string.CompareOrdinal(a.name, b.name);
             });
 
+            var sortedBools = new List<VRCExpressionParameters.Parameter>(bools);
+            sortedBools.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+
             for(int steps = 2; steps <= maxSteps; steps++)
             {
                 var worthwhile = new List<VRCExpressionParameters.Parameter>();
+                var narrow = new List<VRCExpressionParameters.Parameter>();
                 for(int i = 0; i < sortedNumbers.Count; i++)
                 {
                     if(ParamBitCost(sortedNumbers[i]) * steps > 8) worthwhile.Add(sortedNumbers[i]);
+                    else narrow.Add(sortedNumbers[i]);
                 }
 
-                EvaluateCandidate(MakePlan(none, bools, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                // Collect feasible Bool subsets (full list when within capacity, plus max-capacity
+                // and per-bps prefix subsets so large Bool counts don't miss valid plans within maxSteps: BUG-007).
+                var boolCandidates = new List<List<VRCExpressionParameters.Parameter>>();
+                if(sortedBools.Count > 0)
+                {
+                    int maxBoolsAtSteps = MaxBoolsPerState * steps;
+                    if(sortedBools.Count <= maxBoolsAtSteps)
+                        boolCandidates.Add(sortedBools);
+                    else
+                        boolCandidates.Add(sortedBools.GetRange(0, maxBoolsAtSteps));
+
+                    for(int bps = 1; bps <= MaxBoolsPerState; bps++)
+                    {
+                        int bCap = bps * steps;
+                        if(bCap >= sortedBools.Count) break;
+                        if(bCap <= bps) continue;
+                        if(bCap == maxBoolsAtSteps) continue;
+                        boolCandidates.Add(sortedBools.GetRange(0, bCap));
+                    }
+                }
+
+                for(int bi = 0; bi < boolCandidates.Count; bi++)
+                    EvaluateCandidate(MakePlan(none, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+
                 if(worthwhile.Count > 0)
                 {
                     EvaluateCandidate(MakePlan(worthwhile, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
-                    EvaluateCandidate(MakePlan(worthwhile, bools, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                    for(int bi = 0; bi < boolCandidates.Count; bi++)
+                        EvaluateCandidate(MakePlan(worthwhile, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+
+                    // Fill any already-paid free slots in the last state with highest-cost narrow numbers (0 extra slot cost).
+                    if(narrow.Count > 0)
+                    {
+                        int npsAll = Mathf.Clamp(Mathf.CeilToInt((float)worthwhile.Count / steps), 1, MaxNumbersPerState);
+                        int freeSlots = npsAll * steps - worthwhile.Count;
+                        if(freeSlots > 0)
+                        {
+                            int take = Math.Min(freeSlots, narrow.Count);
+                            var filled = new List<VRCExpressionParameters.Parameter>(worthwhile.Count + take);
+                            filled.AddRange(worthwhile);
+                            for(int k = 0; k < take; k++) filled.Add(narrow[k]);
+                            EvaluateCandidate(MakePlan(filled, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                            for(int bi = 0; bi < boolCandidates.Count; bi++)
+                                EvaluateCandidate(MakePlan(filled, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                        }
+                    }
 
                     for(int nps = 1; nps <= MaxNumbersPerState; nps++)
                     {
@@ -510,7 +559,8 @@ namespace liltoon_MCR
                         if(cap <= nps) continue;
                         List<VRCExpressionParameters.Parameter> prefix = worthwhile.GetRange(0, cap);
                         EvaluateCandidate(MakePlan(prefix, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
-                        EvaluateCandidate(MakePlan(prefix, bools, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                        for(int bi = 0; bi < boolCandidates.Count; bi++)
+                            EvaluateCandidate(MakePlan(prefix, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                     }
                 }
             }

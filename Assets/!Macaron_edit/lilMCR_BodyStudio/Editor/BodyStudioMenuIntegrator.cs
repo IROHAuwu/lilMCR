@@ -525,8 +525,11 @@ namespace lilMCR.BodyStudio
 
                     object oldBwObj = GetMember(item, "bitWidth");
                     int oldBw = oldBwObj is int bwVal ? bwVal : 0;
-                    // Never preserve an explicit bitWidth that is too narrow to represent all presets (prevents truncation).
-                    if (oldBw > 0 && oldBw < minRequiredBits) return false;
+                    object oldRep = GetMember(item, "representation");
+                    bool oldIsSigned = oldRep != null && string.Equals(oldRep.ToString(), "Signed", StringComparison.OrdinalIgnoreCase);
+                    int requiredBitsForRep = oldIsSigned ? (minRequiredBits + 1) : minRequiredBits;
+                    // Never preserve an explicit bitWidth that is too narrow to represent all positive preset indices.
+                    if (oldBw > 0 && oldBw < requiredBitsForRep) return false;
 
                     Type t = targetBoxedConfig.GetType();
                     FieldInfo bwField = t.GetField("bitWidth", MemberFlags);
@@ -537,7 +540,6 @@ namespace lilMCR.BodyStudio
                     }
                     if (repField != null && repField.FieldType.IsEnum)
                     {
-                        object oldRep = GetMember(item, "representation");
                         if (oldRep != null && oldRep.GetType() == repField.FieldType) repField.SetValue(targetBoxedConfig, oldRep);
                     }
                     return true;

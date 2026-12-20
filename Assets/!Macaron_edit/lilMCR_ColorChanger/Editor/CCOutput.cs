@@ -154,7 +154,7 @@ namespace liltoon_MCR.ColorChanger
                     }
                     if(changed)
                     {
-                        if(writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        if(writableClip == null) writableClip = session.GetWritableClip(rawClip, pathRoot);
                         AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
                     }
                 }
@@ -227,7 +227,9 @@ namespace liltoon_MCR.ColorChanger
                 if(imp == null) continue;
                 imp.sRGBTexture = true;
                 imp.mipmapEnabled = true;
-                imp.wrapMode = kv.Key.wrapMode;
+                imp.wrapModeU = kv.Key.wrapModeU;
+                imp.wrapModeV = kv.Key.wrapModeV;
+                imp.wrapModeW = kv.Key.wrapModeW;
                 imp.alphaIsTransparency = true;
                 imp.maxTextureSize = Mathf.Max(kv.Key.width, kv.Key.height) > 2048 ? 4096 : 2048;
                 imp.textureCompression = TextureImporterCompression.CompressedHQ;

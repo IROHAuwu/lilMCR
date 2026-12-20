@@ -40,8 +40,6 @@ namespace lilMCR.FaceFix
                 new Dictionary<SkinnedMeshRenderer, HashSet<string>>();
             public readonly Dictionary<SkinnedMeshRenderer, HashSet<AnimationClip>> resetClips =
                 new Dictionary<SkinnedMeshRenderer, HashSet<AnimationClip>>();
-            public readonly Dictionary<SkinnedMeshRenderer, HashSet<string>> resetClipNames =
-                new Dictionary<SkinnedMeshRenderer, HashSet<string>>();
             public readonly Dictionary<SkinnedMeshRenderer, HashSet<RuntimeAnimatorController>> skipControllers =
                 new Dictionary<SkinnedMeshRenderer, HashSet<RuntimeAnimatorController>>();
         }
@@ -117,16 +115,9 @@ namespace lilMCR.FaceFix
                 FaceFixAnalyzer.CaptureTriturboState(avatar, c.faceRenderer, out var keys, out var resetClips);
                 state.keys.Add(c.faceRenderer, keys);
                 state.resetClips.Add(c.faceRenderer, resetClips);
-
-                HashSet<string> resetClipNames = null;
-                if (resetClips != null && resetClips.Count > 0)
-                {
-                    resetClipNames = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var clip in resetClips)
-                        if (clip != null && !string.IsNullOrEmpty(clip.name))
-                            resetClipNames.Add(clip.name);
-                }
-                state.resetClipNames[c.faceRenderer] = resetClipNames;
+                // Do not skip clips by name alone: ordinary expression clips sharing a name with a
+                // Triturbo reset clip must still be patched (MS-18). Exact clip references (resetClips)
+                // and Triturbo MergeAnimator controllers (skipControllers) already guard Triturbo assets.
 
                 HashSet<RuntimeAnimatorController> skipControllers = null;
                 if (keys != null || (resetClips != null && resetClips.Count > 0))
@@ -172,7 +163,6 @@ namespace lilMCR.FaceFix
                             var state = ctx.GetState<FtState>();
                             state.keys.TryGetValue(c.faceRenderer, out var keys);
                             state.resetClips.TryGetValue(c.faceRenderer, out var resetClips);
-                            state.resetClipNames.TryGetValue(c.faceRenderer, out var resetClipNames);
                             state.skipControllers.TryGetValue(c.faceRenderer, out var skipControllers);
                             HashSet<string> rememberedKeys = c.excludeTriturboManagedShapes ? keys : null;
 
@@ -199,7 +189,7 @@ namespace lilMCR.FaceFix
                                     var edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: bakeBase);
                                     if (edits.Count > 0)
                                         FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o),
-                                            analysis.cache.triturboResetClips, resetClipNames, skipControllers);
+                                            analysis.cache.triturboResetClips, null, skipControllers);
                                 }
                                 else
                                 {
@@ -216,7 +206,7 @@ namespace lilMCR.FaceFix
                                 var edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: bakeBase);
                                 if (edits.Count > 0)
                                     FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o),
-                                        analysis.cache.triturboResetClips, resetClipNames, skipControllers);
+                                        analysis.cache.triturboResetClips, null, skipControllers);
                             }
                         }
                     }

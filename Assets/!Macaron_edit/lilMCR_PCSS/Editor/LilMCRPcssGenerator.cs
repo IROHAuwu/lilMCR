@@ -210,12 +210,21 @@ namespace lilMCR.PCSS
                 string path = outDir + "/" + kv.Key;
                 string dir = Path.GetDirectoryName(path);
                 if(!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                if(File.Exists(path) && File.ReadAllText(path) == kv.Value) continue;
-                File.WriteAllText(path, kv.Value, utf8NoBom);
-                // A new file gets a .meta with a fixed GUID (Unity would give it a random one): deleting the add-on
-                // folder and importing it again then generates the same shaders with the same GUIDs, and the PCSS
-                // materials keep their shader. An existing .meta is never touched.
-                if(!File.Exists(path + ".meta"))
+                bool fileUpToDate = File.Exists(path) && File.ReadAllText(path) == kv.Value;
+                bool metaExists = File.Exists(path + ".meta");
+                if(fileUpToDate && metaExists)
+                {
+                    string expectedGuid = StableGuid(kv.Key);
+                    string metaText = File.ReadAllText(path + ".meta");
+                    if(metaText.IndexOf("guid: " + expectedGuid, StringComparison.OrdinalIgnoreCase) < 0)
+                        Debug.LogWarning("[lilMCR PCSS] Existing .meta GUID mismatch for '" + path + "' (expected " + expectedGuid + "). Existing .meta was left untouched.");
+                    continue;
+                }
+                if(!fileUpToDate) File.WriteAllText(path, kv.Value, utf8NoBom);
+                // A new file (or one missing its .meta) gets a .meta with a fixed GUID (Unity would give it a random one):
+                // deleting the add-on folder and importing it again then generates the same shaders with the same GUIDs,
+                // and the PCSS materials keep their shader. An existing .meta is never touched.
+                if(!metaExists)
                     File.WriteAllText(path + ".meta", "fileFormatVersion: 2\nguid: " + StableGuid(kv.Key) + "\n", utf8NoBom);
                 changedPaths.Add(path);
                 written++;

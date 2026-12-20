@@ -1629,6 +1629,7 @@ namespace liltoon_MCR
             if(light == null) return false;
 
             bool ready = false;
+            bool handledBySetup = false;
             Type pcssSetup = FindType("lilMCR.PCSS.LilMCRPcssSetup");
             if(pcssSetup != null)
             {
@@ -1637,6 +1638,7 @@ namespace liltoon_MCR
                     BindingFlags.Public | BindingFlags.Static);
                 if(ensureMethod != null)
                 {
+                    handledBySetup = true;
                     object[] args = { avatar, 0f, 0f };
                     try
                     {
@@ -1652,14 +1654,16 @@ namespace liltoon_MCR
                 }
             }
 
-            if(!ready)
+            // Never fall back to reparenting when LilMCRPcssSetup.EnsureSphericalPivotForAdjuster
+            // explicitly refused the upgrade (e.g. legacy Key Light animation curves or Prefab Instance).
+            if(!ready && !handledBySetup)
             {
                 ready = EnsurePcssSphericalPivotFallback(avatar, rig, light, out initialYawDeg, out initialPitchDeg);
             }
 
             if(!ready)
             {
-                Debug.LogWarning("[lilMCR Light Adjuster] lilMCR_PCSS_Light could not be upgraded to Heading/Direction pivot (Prefab Instance); contact shadow direction will still work, open Prefab Stage to enable PCSS light rotation.");
+                Debug.LogWarning("[lilMCR Light Adjuster] lilMCR_PCSS_Light could not be upgraded to Heading/Direction pivot (legacy animations or Prefab Instance); contact shadow direction will still work without reparenting the light.");
                 return false;
             }
 

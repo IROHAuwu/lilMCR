@@ -27,7 +27,6 @@ namespace lilMCR.BodyStudio
         [SerializeField] private bool showTogglePanel = false;
         [SerializeField] private bool showProtectionPanel = false;
         [SerializeField] private bool showCircumferencePanel = true;
-        [SerializeField] private bool showSliceGuides = true;
         [SerializeField] private bool showDoctorPanel = false;
         [SerializeField] private bool showDoctorTab = false;
         [SerializeField] private bool anonymizeDiagnostics = true;
@@ -76,7 +75,6 @@ namespace lilMCR.BodyStudio
         private BodyEstimatedMetrics cachedMetrics;
         private BodyEstimatedMetrics cachedBaseMetrics;
         private BodyBaselineProfile cachedBaselineProfile;
-        private BodyCircumferenceReport cachedBaseCircumferences;
         private BodyCircumferenceReport cachedCircumferences;
         private double nextCircumferenceDragEvalTime;
         private List<BodyDoctorWarning> cachedDoctorWarnings = new List<BodyDoctorWarning>();
@@ -225,12 +223,6 @@ namespace lilMCR.BodyStudio
                 && Mathf.Abs(a.MaxEdgeStrain - b.MaxEdgeStrain) <= 1e-6f;
         }
 
-        private void SyncPreviewSliceGuideFlag()
-        {
-            if (previewView?.Preview2D != null)
-                previewView.Preview2D.ShowSliceGuides = showSliceGuides;
-        }
-
         private void EndInteractiveDrag()
         {
             wasInteractiveDrag = false;
@@ -255,7 +247,6 @@ namespace lilMCR.BodyStudio
             wantsMouseMove = true;
             titleContent = new GUIContent("lilMCR · Body Studio");
             if (previewView == null) previewView = new BodyStudioSilhouetteView();
-            SyncPreviewSliceGuideFlag();
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             if (baselineDraft == null) baselineDraft = BodyStudioDraft.Default();
             if (circumferenceTargetInputs == null || circumferenceTargetInputs.Length != 5)
@@ -686,7 +677,6 @@ namespace lilMCR.BodyStudio
                 cachedMetrics = default;
                 cachedBaseMetrics = default;
                 cachedBaselineProfile = default;
-                cachedBaseCircumferences = default;
                 cachedCircumferences = default;
                 lastAvatarTransformCount = -1;
                 lastStudioInstanceId = 0;
@@ -756,7 +746,6 @@ namespace lilMCR.BodyStudio
             {
                 cachedMetrics = default;
                 cachedBaseMetrics = default;
-                cachedBaseCircumferences = default;
                 cachedCircumferences = default;
                 return;
             }
@@ -771,8 +760,6 @@ namespace lilMCR.BodyStudio
             if (cachedBaseMetricsAvatarId != avatarId || cachedBaseMetricsTopoRev != topoRev)
             {
                 cachedBaseMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in defMain, in defFine, in defProt);
-                cachedBaseCircumferences = BodyStudioCircumference.MeasureBaseline(
-                    avatar, cachedBoneMap, workingDraft != null ? workingDraft.cloth : null);
                 cachedBaseMetricsAvatarId = avatarId;
                 cachedBaseMetricsTopoRev = topoRev;
             }
@@ -798,7 +785,11 @@ namespace lilMCR.BodyStudio
             else
             {
                 cachedMetrics = cachedBaseMetrics;
-                cachedCircumferences = cachedBaseCircumferences;
+                if (evalCirc)
+                {
+                    cachedCircumferences = BodyStudioCircumference.MeasureBaseline(avatar, cachedBoneMap, null);
+                    nextCircumferenceDragEvalTime = now + 0.06;
+                }
                 cachedMetricsHash = "";
             }
         }
@@ -909,7 +900,6 @@ namespace lilMCR.BodyStudio
                     ? BodyStudioPreviewGPU.LastHeatmapStats
                     : default;
                 lastObservedHeatmapStats = layoutHeatmapStats;
-                SyncPreviewSliceGuideFlag();
                 layoutStateInitialized = true;
             }
 
@@ -2229,13 +2219,13 @@ namespace lilMCR.BodyStudio
                 using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
                     EditorGUILayout.LabelField(
-                        BodyStudioLocalization.T("即時預覽估算（GPU Jacobi）"),
+                        BodyStudioLocalization.T("即時預覽估算（GPU Jacobi · 全域預覽統計）"),
                         EditorStyles.miniBoldLabel);
                     if (layoutHeatmapStats.EvaluatedRendererCount > 0 && layoutHeatmapStats.EvaluatedVertexCount > 0)
                     {
                         EditorGUILayout.LabelField(
                             BodyStudioLocalization.F(
-                                "評估網格：{0} 件（{1} 頂點）· 穿模：{2} 頂點 · 貼近：{3} 頂點（最小間距 {4:0.1} mm）",
+                                "評估網格：{0} 件（{1} 頂點）· 穿模：{2} 頂點 · 貼近：{3} 頂點（最小間距 {4:0.0} mm）",
                                 layoutHeatmapStats.EvaluatedRendererCount,
                                 layoutHeatmapStats.EvaluatedVertexCount,
                                 layoutHeatmapStats.PenetrationVertexCount,
@@ -2247,7 +2237,7 @@ namespace lilMCR.BodyStudio
                             : string.Empty;
                         EditorGUILayout.LabelField(
                             BodyStudioLocalization.F(
-                                "高拉伸頂點：{0} · 最大邊長應變：{1:0.1}%{2}",
+                                "高拉伸頂點：{0} · 最大邊長應變：{1:0.0}%{2}",
                                 layoutHeatmapStats.HighStrainVertexCount,
                                 layoutHeatmapStats.MaxEdgeStrain * 100f,
                                 fallbackSuffix),
@@ -3030,18 +3020,7 @@ namespace lilMCR.BodyStudio
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUI.BeginChangeCheck();
-                    bool nextGuides = EditorGUILayout.ToggleLeft(
-                        BodyStudioLocalization.T("於 2D 預覽顯示圍度剖面線"),
-                        showSliceGuides);
-                    if (EditorGUI.EndChangeCheck())
-                    {
-                        showSliceGuides = nextGuides;
-                        SyncPreviewSliceGuideFlag();
-                        previewView?.InvalidateRender();
-                        Repaint();
-                    }
-
+                    GUILayout.FlexibleSpace();
                     if (GUILayout.Button(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, GUILayout.Width(96f)))
                     {
                         BodyStudioCircumference.InvalidateCache(avatar);
@@ -3084,34 +3063,25 @@ namespace lilMCR.BodyStudio
 
             int idx = (int)measureKind;
             BodyCircumferenceSlice curSlice = cachedCircumferences.Get(measureKind);
-            BodyCircumferenceSlice baseSlice = cachedBaseCircumferences.Get(measureKind);
             float curCm = curSlice.PerimeterCm;
-            float baseCm = baseSlice.IsValid ? baseSlice.PerimeterCm : curCm;
 
             if (circumferenceTargetInputs[idx] <= 0.1f && curCm > 0.1f)
                 circumferenceTargetInputs[idx] = (float)Math.Round(curCm, 1);
 
             string label = BodyStudioCircumference.GetDisplayLabel(measureKind);
-            string readout = Mathf.Abs(curCm - baseCm) > 0.05f
-                ? BodyStudioLocalization.F("{0:0.1} → {1:0.1} cm", baseCm, curCm)
-                : BodyStudioLocalization.F("{0:0.1} cm", curCm);
+            string readout = BodyStudioLocalization.F("{0:0.0} cm", curCm);
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField(label, EditorStyles.miniBoldLabel, GUILayout.MinWidth(compact ? 105f : 118f));
                 GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField(readout, EditorStyles.miniLabel, GUILayout.Width(104f));
+                EditorGUILayout.LabelField(readout, EditorStyles.miniLabel, GUILayout.Width(58f));
 
                 EditorGUI.BeginChangeCheck();
-                float nextTarget = EditorGUILayout.DelayedFloatField(circumferenceTargetInputs[idx], GUILayout.Width(52f));
+                float nextTarget = EditorGUILayout.DelayedFloatField(circumferenceTargetInputs[idx], GUILayout.Width(58f));
                 if (EditorGUI.EndChangeCheck())
                 {
                     circumferenceTargetInputs[idx] = Mathf.Clamp(nextTarget, 5f, 400f);
-                    ExecuteCircumferenceInverseSolve(measureKind, circumferenceTargetInputs[idx]);
-                }
-
-                if (GUILayout.Button(BodyStudioLocalization.T("反求套用"), EditorStyles.miniButton, GUILayout.Width(58f), GUILayout.Height(18f)))
-                {
                     ExecuteCircumferenceInverseSolve(measureKind, circumferenceTargetInputs[idx]);
                 }
             }
@@ -3146,7 +3116,7 @@ namespace lilMCR.BodyStudio
                 if (solveRes.WasClamped)
                 {
                     statusBanner = BodyStudioLocalization.F(
-                        "{0} 目標 {1:0.1} cm 超出參數安全範圍，已鉗制至極限（實測 {2:0.1} cm）。",
+                        "{0} 目標 {1:0.0} cm 超出參數安全範圍，已鉗制至極限（實測 {2:0.0} cm）。",
                         kindLabel,
                         solveRes.TargetCm,
                         solveRes.AchievedCm);
@@ -3155,12 +3125,24 @@ namespace lilMCR.BodyStudio
                 else
                 {
                     statusBanner = BodyStudioLocalization.F(
-                        "已反求 {0}：目標 {1:0.1} cm → 實測 {2:0.1} cm",
+                        "已反求 {0}：目標 {1:0.0} cm → 實測 {2:0.0} cm",
                         kindLabel,
                         solveRes.TargetCm,
                         solveRes.AchievedCm);
                     statusBannerType = MessageType.Info;
                 }
+                pendingClearBanner = false;
+                pendingClearInfoBanner = false;
+                Repaint();
+            }
+            else if (solveRes.AchievedCm > 0.1f)
+            {
+                statusBanner = BodyStudioLocalization.F(
+                    "{0} 目標 {1:0.0} cm 未能收斂至允許誤差內（維持 {2:0.0} cm）。",
+                    kindLabel,
+                    solveRes.TargetCm,
+                    solveRes.AchievedCm);
+                statusBannerType = MessageType.Warning;
                 pendingClearBanner = false;
                 pendingClearInfoBanner = false;
                 Repaint();

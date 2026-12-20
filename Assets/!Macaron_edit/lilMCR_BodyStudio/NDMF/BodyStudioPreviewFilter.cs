@@ -1934,6 +1934,22 @@ namespace lilMCR.BodyStudio
         private void RestoreMeshHeatmapUvChannel(Mesh targetMesh, Mesh sourceBaseMesh)
         {
             if (targetMesh == null || sourceBaseMesh == null || targetMesh == sourceBaseMesh) return;
+            var uvAttr = (UnityEngine.Rendering.VertexAttribute)((int)UnityEngine.Rendering.VertexAttribute.TexCoord0 + BodyStudioPreviewGPU.HeatmapUvChannel);
+            int dim = sourceBaseMesh.HasVertexAttribute(uvAttr) ? sourceBaseMesh.GetVertexAttributeDimension(uvAttr) : 0;
+            if (dim == 3)
+            {
+                var uv3 = new List<Vector3>(sourceBaseMesh.vertexCount);
+                sourceBaseMesh.GetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, uv3);
+                targetMesh.SetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, uv3);
+                return;
+            }
+            if (dim == 4)
+            {
+                var uv4 = new List<Vector4>(sourceBaseMesh.vertexCount);
+                sourceBaseMesh.GetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, uv4);
+                targetMesh.SetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, uv4);
+                return;
+            }
             _uvRestoreScratch.Clear();
             sourceBaseMesh.GetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, _uvRestoreScratch);
             targetMesh.SetUVs(BodyStudioPreviewGPU.HeatmapUvChannel, _uvRestoreScratch);

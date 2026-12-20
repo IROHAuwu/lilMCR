@@ -100,6 +100,8 @@ namespace Chromaloom
                         if(composite)pixelSource=composite;
                     }catch(IOException){
                         // For unsupported or unreadable PSD files Unity's imported preview is the fallback.
+                    }catch(InvalidDataException){
+                        // Valid flattened PSDs without layer records also fall back to Unity's imported texture.
                     }
                 }
                 bool placed=d!=null?InsertPsdPng(g,c,d,pixelSource,box,name,row,where):

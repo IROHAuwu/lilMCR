@@ -95,6 +95,8 @@ namespace lilMCR.MenuStudio
         static readonly Dictionary<ModularAvatarMenuItem, bool> s_saved = new Dictionary<ModularAvatarMenuItem, bool>();
         static VRCAvatarDescriptor s_fxAvatar;
         static readonly Dictionary<string, float> s_fxParams = new Dictionary<string, float>();
+        static VRCAvatarDescriptor s_driveParamAvatar;
+        static readonly Dictionary<string, float> s_driveParams = new Dictionary<string, float>();
         static readonly Dictionary<string, ValueRestore> s_originals = new Dictionary<string, ValueRestore>();
         static readonly HashSet<string> s_driveTouched = new HashSet<string>();
         static readonly HashSet<string> s_fxTouched = new HashSet<string>();
@@ -578,6 +580,32 @@ namespace lilMCR.MenuStudio
             s_fxAvatar = avatar;
             s_fxParams[parameter] = value;
             if (!s_suspended) ApplyFxPreview(avatar);
+        }
+
+        /// <summary>Records the live preview value of a Menu Studio Radial/Cycle drive parameter (MS-13).</summary>
+        public static void RecordDriveParam(VRCAvatarDescriptor avatar, string parameter, float value)
+        {
+            if (avatar == null || string.IsNullOrEmpty(parameter)) return;
+            if (s_driveParamAvatar != null && s_driveParamAvatar != avatar) s_driveParams.Clear();
+            s_driveParamAvatar = avatar;
+            s_driveParams[parameter] = value;
+        }
+
+        /// <summary>Clears cached live Radial/Cycle preview parameter values (MS-13).</summary>
+        public static void ClearDriveParams()
+        {
+            s_driveParams.Clear();
+            s_driveParamAvatar = null;
+        }
+
+        /// <summary>Reads the currently previewed value for a parameter (drive preview first, then FX preview).</summary>
+        public static bool TryGetLiveParam(VRCAvatarDescriptor avatar, string parameter, out float value)
+        {
+            value = 0f;
+            if (avatar == null || string.IsNullOrEmpty(parameter)) return false;
+            if (s_driveParamAvatar == avatar && s_driveParams.TryGetValue(parameter, out value)) return true;
+            if (s_fxAvatar == avatar && s_fxParams.TryGetValue(parameter, out value)) return true;
+            return false;
         }
 
         static float GetDefaultParam(VRCAvatarDescriptor avatar, AnimatorController ctrl, string parameter)
@@ -1365,6 +1393,8 @@ namespace lilMCR.MenuStudio
             RestoreFxOnly();
             s_fxParams.Clear();
             s_fxAvatar = null;
+            s_driveParams.Clear();
+            s_driveParamAvatar = null;
             foreach (var kv in s_saved)
             {
                 if (kv.Key == null) continue;

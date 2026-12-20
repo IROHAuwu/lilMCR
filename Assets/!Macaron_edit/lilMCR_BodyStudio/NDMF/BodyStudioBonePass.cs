@@ -1314,13 +1314,13 @@ namespace lilMCR.BodyStudio
                         float factor = appliedScales[targetBone][axis];
                         if (Mathf.Approximately(factor, 1f)) continue;
 
-                        string bindingKey = clip.GetInstanceID() + "|" + b.path + "|" + b.type.FullName + "|" + b.propertyName;
+                        string bindingKey = basis.GetInstanceID() + "|" + clip.GetInstanceID() + "|" + b.path + "|" + b.type.FullName + "|" + b.propertyName;
                         if (!scaledBindings.Add(bindingKey)) continue;
 
                         AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
                         if (curve == null || curve.length == 0) continue;
 
-                        if (writable == null) writable = session.GetWritableClip(clip);
+                        if (writable == null) writable = session.GetWritableClip(clip, basis);
                         if (writable == null) continue;
 
                         Keyframe[] keys = curve.keys;

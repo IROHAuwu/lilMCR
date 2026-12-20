@@ -318,6 +318,55 @@ namespace lilMCR.BodyStudio
         private static readonly List<BodyStudioClothLayerTelemetryDiag> s_recordedClothLayers =
             new List<BodyStudioClothLayerTelemetryDiag>();
 
+        private static bool s_ndmfRegResolved;
+        private static System.Reflection.MethodInfo s_ndmfGetRefMethod;
+        private static System.Reflection.PropertyInfo s_ndmfRefObjProp;
+        private static System.Reflection.FieldInfo s_ndmfRefObjField;
+
+        private static int ResolveCanonicalAvatarId(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return 0;
+            if (!s_ndmfRegResolved)
+            {
+                s_ndmfRegResolved = true;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type regType = asm.GetType("nadena.dev.ndmf.ObjectRegistry");
+                    if (regType == null) continue;
+                    s_ndmfGetRefMethod = regType.GetMethod(
+                        "GetReference",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
+                        null,
+                        new[] { typeof(UnityEngine.Object) },
+                        null);
+                    if (s_ndmfGetRefMethod != null)
+                    {
+                        Type refType = s_ndmfGetRefMethod.ReturnType;
+                        s_ndmfRefObjProp = refType.GetProperty("Object", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                        if (s_ndmfRefObjProp == null)
+                            s_ndmfRefObjField = refType.GetField("Object", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                        break;
+                    }
+                }
+            }
+            if (s_ndmfGetRefMethod != null)
+            {
+                try
+                {
+                    object objRef = s_ndmfGetRefMethod.Invoke(null, new object[] { avatarRoot });
+                    if (objRef != null)
+                    {
+                        UnityEngine.Object orig = (s_ndmfRefObjProp != null
+                            ? s_ndmfRefObjProp.GetValue(objRef, null)
+                            : (s_ndmfRefObjField != null ? s_ndmfRefObjField.GetValue(objRef) : null)) as UnityEngine.Object;
+                        if (orig != null) return orig.GetInstanceID();
+                    }
+                }
+                catch { }
+            }
+            return avatarRoot.GetInstanceID();
+        }
+
         public static void ClearRecordedTelemetry()
         {
             s_recordedAvatarInstanceId = 0;
@@ -328,13 +377,25 @@ namespace lilMCR.BodyStudio
             s_recordedClothLayers.Clear();
         }
 
+        private static bool MatchesRecordedAvatar(GameObject avatarRoot)
+        {
+            if (avatarRoot == null || s_recordedAvatarInstanceId == 0) return false;
+            return s_recordedAvatarInstanceId == ResolveCanonicalAvatarId(avatarRoot);
+        }
+
         public static void RecordPassTiming(GameObject avatarRoot, int passIndex, double elapsedMs)
         {
-            int id = avatarRoot != null ? avatarRoot.GetInstanceID() : 0;
+            int id = ResolveCanonicalAvatarId(avatarRoot);
             if (id != 0 && s_recordedAvatarInstanceId != id)
             {
                 ClearRecordedTelemetry();
                 s_recordedAvatarInstanceId = id;
+            }
+            else if (passIndex == 0)
+            {
+                s_recordedPass1Ms = 0.0;
+                s_recordedPass2Ms = 0.0;
+                s_recordedClothLayers.Clear();
             }
             s_hasRecordedBuildTimings = true;
             double clamped = Math.Max(0.0, elapsedMs);
@@ -346,7 +407,7 @@ namespace lilMCR.BodyStudio
         public static void RecordClothFitLayerTelemetry(GameObject avatarRoot, BodyStudioClothLayerTelemetryDiag layer)
         {
             if (layer == null) return;
-            int id = avatarRoot != null ? avatarRoot.GetInstanceID() : 0;
+            int id = ResolveCanonicalAvatarId(avatarRoot);
             if (id != 0 && s_recordedAvatarInstanceId != id)
             {
                 ClearRecordedTelemetry();
@@ -443,8 +504,9 @@ namespace lilMCR.BodyStudio
         {
             BodyStudioDiagnosticReport report = BuildReport(avatarRoot, studio, draft, anonymizeNames);
             SanitizeReportInPlace(report);
-            string raw = JsonUtility.ToJson(report, prettyPrint);
-            string clean = SanitizeText(raw);
+            // Only value fields are sanitized via SanitizeReportInPlace; do not scrub the serialized JSON
+            // string itself or short OS usernames (e.g. "li") will corrupt schema keys such as "pipeline".
+            string clean = JsonUtility.ToJson(report, prettyPrint);
             clean = clean.Replace("\r\n", "\n").Replace("\r", "\n");
             if (!clean.EndsWith("\n", StringComparison.Ordinal))
                 clean += "\n";
@@ -535,8 +597,7 @@ namespace lilMCR.BodyStudio
             PopulateRendererDiagnostics(report, avatarRoot, classification, anonymizer);
 
             bool useRecorded = s_hasRecordedBuildTimings
-                && s_recordedAvatarInstanceId == avatarRoot.GetInstanceID()
-                && s_recordedClothLayers.Count > 0;
+                && MatchesRecordedAvatar(avatarRoot);
 
             if (useRecorded)
             {

@@ -165,21 +165,55 @@ namespace liltoon_MCR.NeckSeam
         static int Rebase(Mesh copy, Mesh source, Skin before, Skin after, IEnumerable<int> vertices)
         {
             var fix = new Dictionary<int, Matrix4x4>();
+            int singularCount = 0;
             foreach (int v in vertices)
             {
-                var m = after.Matrix(v).inverse * before.Matrix(v);
+                var mAfter = after.Matrix(v);
+                float detAfter = mAfter.determinant;
+                if (float.IsNaN(detAfter) || float.IsInfinity(detAfter) || Mathf.Abs(detAfter) < 1e-6f)
+                {
+                    singularCount++;
+                    continue;
+                }
+                var m = mAfter.inverse * before.Matrix(v);
+                float detM = m.determinant;
+                if (float.IsNaN(detM) || float.IsInfinity(detM) || Mathf.Abs(detM) < 1e-6f)
+                {
+                    singularCount++;
+                    continue;
+                }
                 if (!Identity(m)) fix[v] = m;
             }
+            if (singularCount > 0)
+                Debug.LogWarning("[lilMCR Neck Seam] Skipped rebasing " + singularCount + " vertex/vertices with singular or near-singular skinning matrices.");
             if (fix.Count == 0) return 0;
             var positions = copy.vertices;
             var normals = copy.normals;
             var tangents = copy.tangents;
+            var normalMatrices = new Dictionary<int, Matrix4x4>(fix.Count);
+            var normalInvScale = new Dictionary<int, float>(fix.Count);
             foreach (var p in fix)
             {
                 int v = p.Key;
                 var m = p.Value;
+                Matrix4x4 nm = m.inverse.transpose;
+                normalMatrices[v] = nm;
                 positions[v] = m.MultiplyPoint3x4(positions[v]);
-                if (normals.Length == positions.Length) normals[v] = m.inverse.transpose.MultiplyVector(normals[v]).normalized;
+                if (normals.Length == positions.Length)
+                {
+                    Vector3 tn = nm.MultiplyVector(normals[v]);
+                    float len = tn.magnitude;
+                    if (len > 1e-6f)
+                    {
+                        float invLen = 1f / len;
+                        normalInvScale[v] = invLen;
+                        normals[v] = tn * invLen;
+                    }
+                    else
+                    {
+                        normalInvScale[v] = 1f;
+                    }
+                }
                 if (tangents.Length == positions.Length)
                 {
                     var t = tangents[v];
@@ -206,7 +240,9 @@ namespace liltoon_MCR.NeckSeam
                         foreach (var p in fix)
                         {
                             move[p.Key] = p.Value.MultiplyVector(move[p.Key]);
-                            turn[p.Key] = p.Value.MultiplyVector(turn[p.Key]);
+                            Vector3 dn = normalMatrices[p.Key].MultiplyVector(turn[p.Key]);
+                            if (normalInvScale.TryGetValue(p.Key, out float invScale)) dn *= invScale;
+                            turn[p.Key] = dn;
                             slide[p.Key] = p.Value.MultiplyVector(slide[p.Key]);
                         }
                         copy.AddBlendShapeFrame(label, source.GetBlendShapeFrameWeight(shape, frame), move, turn, slide);

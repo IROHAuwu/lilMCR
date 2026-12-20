@@ -54,7 +54,12 @@ namespace liltoon_MCR
                     Material source = MacaronCore.UnwrapPreviewMaterial(materials[i]); if(source == null) continue;
                     bool canMark = CanMark(source);
                     bool keyed = capture.HasValue && source.HasProperty("_MCR_WorldCapture");
-                    if(!canMark) skipped.Add(source.name);
+                    if(!canMark)
+                    {
+                        skipped.Add(source.name);
+                        if(ConflictsWithMarkBit(source))
+                            Debug.LogWarning("[lilMCR World Shadow] Material '" + source.name + "' uses a custom stencil test exclusively on bit 128; its stencil ReadMask will be left untouched.");
+                    }
                     bool own = IsOwnCopy(source) && !IsExternal(source, externalPaths);
                     // Nothing to change on this material.
                     if(canMark ? IsMarked(source) && !capture.HasValue : !keyed && !ReadsMarkBit(source))
@@ -328,26 +333,50 @@ namespace liltoon_MCR
             return comp != (int)CompareFunction.Always && comp != (int)CompareFunction.Disabled && (m.GetInt(g+"Ref") & Bit) == 0;
         }
 
-        // True when a stencil test of the material still sees bit 128 (or could clear it).
+        // True when unmasking bit 128 from ReadMask would zero the mask and break a custom stencil test
+        // that specifically relies on bit 128 (e.g. Equal Ref=0 ReadMask=128).
+        static bool GroupReadMaskDependsOnlyOnMarkBit(Material m, string g)
+        {
+            if(!GroupReads(m, g)) return false;
+            int readMask = m.GetInt(g + "ReadMask");
+            return (readMask & Bit) != 0 && (readMask & ~Bit & 255) == 0;
+        }
+
+        static bool ConflictsWithMarkBit(Material m)
+        {
+            foreach(string g in Groups)
+                if(GroupReadMaskDependsOnlyOnMarkBit(m, g)) return true;
+            return false;
+        }
+
+        // True when a stencil test of the material still sees bit 128 (or could clear it) and can be
+        // safely unmasked without collapsing its ReadMask to 0.
         static bool ReadsMarkBit(Material m)
         {
             foreach(string g in Groups)
             {
-                if(!GroupReads(m,g)) continue;
-                if((m.GetInt(g+"ReadMask") & Bit) != 0) return true;
-                if(m.HasProperty(g+"WriteMask") && (m.GetInt(g+"WriteMask") & Bit) != 0) return true;
+                if(!GroupReads(m, g)) continue;
+                if(GroupReadMaskDependsOnlyOnMarkBit(m, g)) continue;
+                if((m.GetInt(g + "ReadMask") & Bit) != 0) return true;
+                if(m.HasProperty(g + "WriteMask") && (m.GetInt(g + "WriteMask") & Bit) != 0) return true;
             }
             return false;
         }
 
-        // Stencil tests ignore bit 128 and leave it as the materials underneath wrote it.
+        // Stencil tests ignore bit 128 and leave it as the materials underneath wrote it,
+        // without altering any custom stencil group that exclusively tests bit 128.
         static void Unmask(Material m)
         {
             foreach(string g in Groups)
             {
-                if(!GroupReads(m,g)) continue;
-                m.SetInt(g+"ReadMask", m.GetInt(g+"ReadMask") & ~Bit & 255);
-                if(m.HasProperty(g+"WriteMask")) m.SetInt(g+"WriteMask", m.GetInt(g+"WriteMask") & ~Bit & 255);
+                if(!GroupReads(m, g)) continue;
+                if(GroupReadMaskDependsOnlyOnMarkBit(m, g))
+                {
+                    Debug.LogWarning("[lilMCR World Shadow] Skipped unmasking stencil bit 128 on material '" + m.name + "' (" + g + ") because its ReadMask exclusively tests bit 128; modifying it would break custom stencil visibility.");
+                    continue;
+                }
+                m.SetInt(g + "ReadMask", m.GetInt(g + "ReadMask") & ~Bit & 255);
+                if(m.HasProperty(g + "WriteMask")) m.SetInt(g + "WriteMask", m.GetInt(g + "WriteMask") & ~Bit & 255);
             }
         }
 

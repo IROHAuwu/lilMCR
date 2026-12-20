@@ -90,6 +90,8 @@ namespace liltoon_MCR.MeshEditor
             public Transform[] Bones;
             public Matrix4x4[] Bindposes;
             public List<int[]> Submeshes = new List<int[]>();
+            public List<MeshTopology> SubmeshTopologies = new List<MeshTopology>();
+            public Dictionary<int, int[]> NonTriangleSubmeshIndices;
             public List<Material> Materials = new List<Material>();
             public List<Material> ExtraMaterials = new List<Material>();
             public Matrix4x4 MirrorLocalMatrix = Matrix4x4.identity;
@@ -301,7 +303,7 @@ namespace liltoon_MCR.MeshEditor
 
         public static MeshOpResult DeleteSelected(Renderer source, int slot, bool[] selectedTris)
         {
-            if (!ValidateInputs(source, slot, selectedTris, out Mesh mesh, out int selCount, out string err))
+            if (!ValidateInputs(source, slot, selectedTris, out Mesh mesh, out int selCount, out string err, allowMixedTopology: true))
                 return Fail(err);
 
             int totalTrisAll = CountAllTriangles(mesh);
@@ -322,6 +324,18 @@ namespace liltoon_MCR.MeshEditor
 
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
+                MeshTopology topo = mesh.GetTopology(sm);
+                if (topo != MeshTopology.Triangles)
+                {
+                    int[] rawIdx = mesh.GetIndices(sm);
+                    var remapped = new int[rawIdx.Length];
+                    for (int k = 0; k < rawIdx.Length; k++)
+                        remapped[k] = MapVert(rawIdx[k], VertexTransformKind.Original, vertMap, outVerts);
+                    if (spec.NonTriangleSubmeshIndices == null)
+                        spec.NonTriangleSubmeshIndices = new Dictionary<int, int[]>();
+                    spec.NonTriangleSubmeshIndices[sm] = remapped;
+                    continue;
+                }
                 int[] tris = mesh.GetTriangles(sm);
                 int triCount = tris.Length / 3;
                 for (int t = 0; t < triCount; t++)
@@ -1160,13 +1174,25 @@ namespace liltoon_MCR.MeshEditor
         //------------------------------------------------------------------------------------------
         // Mesh Spec Reading & Compacted Output Builder
 
-        private static bool ValidateInputs(Renderer source, int slot, bool[] selectedTris, out Mesh mesh, out int selCount, out string error)
+        private static bool ValidateInputs(Renderer source, int slot, bool[] selectedTris, out Mesh mesh, out int selCount, out string error, bool allowMixedTopology = false)
         {
             mesh = GetSharedMesh(source);
             selCount = 0;
             error = null;
             if (source == null || mesh == null) { error = MT.T("找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"); return false; }
             if (slot < 0 || slot >= mesh.subMeshCount) { error = MT.T("材質槽沒有對應的 Submesh。"); return false; }
+            if (mesh.GetTopology(slot) != MeshTopology.Triangles) { error = MT.T("所選 Submesh 不是三角形拓撲，無法執行此操作。"); return false; }
+            if (!allowMixedTopology)
+            {
+                for (int sm = 0; sm < mesh.subMeshCount; sm++)
+                {
+                    if (mesh.GetTopology(sm) != MeshTopology.Triangles)
+                    {
+                        error = MT.T("此網格包含非三角形（Lines/Points/Quads）Submesh；為避免損壞未編輯拓撲，此操作不支援混合拓撲網格。");
+                        return false;
+                    }
+                }
+            }
             if (selectedTris == null || selectedTris.Length == 0) { error = MT.T("此槽沒有三角面或尚未載入。"); return false; }
             if (selectedTris.Length != (int)(mesh.GetIndexCount(slot) / 3)) { error = MT.T("選取資料與目前的網格不一致（網格可能已在視窗外被更換），請重新選取。"); return false; }
             for (int i = 0; i < selectedTris.Length; i++) if (selectedTris[i]) selCount++;
@@ -1184,6 +1210,7 @@ namespace liltoon_MCR.MeshEditor
             int total = 0;
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
+                if (mesh.GetTopology(sm) != MeshTopology.Triangles) continue;
                 int[] tris = mesh.GetTriangles(sm);
                 if (tris != null) total += tris.Length / 3;
             }
@@ -1287,7 +1314,9 @@ namespace liltoon_MCR.MeshEditor
             Material[] mats = source.sharedMaterials;
             for (int sm = 0; sm < mesh.subMeshCount; sm++)
             {
-                spec.Submeshes.Add(mesh.GetTriangles(sm));
+                MeshTopology topo = mesh.GetTopology(sm);
+                spec.SubmeshTopologies.Add(topo);
+                spec.Submeshes.Add(topo == MeshTopology.Triangles ? mesh.GetTriangles(sm) : mesh.GetIndices(sm));
                 spec.Materials.Add(mats != null && sm < mats.Length ? MacaronCore.UnwrapPreviewMaterial(mats[sm]) : null);
             }
             // Material slots past the last submesh (extra passes) are kept as they are.
@@ -1350,6 +1379,7 @@ namespace liltoon_MCR.MeshEditor
             // A reflection conjugated into a non-uniformly scaled mesh is not orthogonal.
             // Transform normals as covectors; positions and tangent vectors still use the original matrix.
             var mirrorNormals = spec.MirrorLocalMatrix.inverse.transpose;
+            var rotateNormals = spec.RotateLocalMatrix.inverse.transpose;
 
             for (int i = 0; i < vc; i++)
             {
@@ -1379,10 +1409,11 @@ namespace liltoon_MCR.MeshEditor
                 else if (ev.Kind == VertexTransformKind.Rotate)
                 {
                     // Proper rotation: handedness and winding stay as they are.
+                    // Use inverse-transpose for normals so non-uniform parent scale stays orthogonal to tangents.
                     p = spec.RotateLocalMatrix.MultiplyPoint3x4(p);
                     if (norms != null)
                     {
-                        Vector3 rn = spec.RotateLocalMatrix.MultiplyVector(n);
+                        Vector3 rn = rotateNormals.MultiplyVector(n);
                         float lenSq = rn.sqrMagnitude;
                         n = lenSq > 1e-12f ? rn * (1f / Mathf.Sqrt(lenSq)) : n;
                     }
@@ -1464,7 +1495,15 @@ namespace liltoon_MCR.MeshEditor
             dst.subMeshCount = perSm.Length;
             for (int sm = 0; sm < perSm.Length; sm++)
             {
-                dst.SetTriangles(perSm[sm].ToArray(), sm, false);
+                if (spec.NonTriangleSubmeshIndices != null && spec.NonTriangleSubmeshIndices.TryGetValue(sm, out int[] nonTriIdx))
+                {
+                    MeshTopology topo = sm < spec.SubmeshTopologies.Count ? spec.SubmeshTopologies[sm] : MeshTopology.Triangles;
+                    dst.SetIndices(nonTriIdx, topo, sm, false);
+                }
+                else
+                {
+                    dst.SetTriangles(perSm[sm].ToArray(), sm, false);
+                }
                 outMaterials.Add(sm < spec.Materials.Count ? spec.Materials[sm] : null);
             }
             outMaterials.AddRange(spec.ExtraMaterials);
@@ -1566,7 +1605,15 @@ namespace liltoon_MCR.MeshEditor
                             else if (ev.Kind == VertexTransformKind.Rotate)
                             {
                                 dv = spec.RotateLocalMatrix.MultiplyVector(dv);
-                                dn = spec.RotateLocalMatrix.MultiplyVector(dn);
+                                if (dn.sqrMagnitude > 0f)
+                                {
+                                    dn = rotateNormals.MultiplyVector(dn);
+                                    if (spec.HasNormals)
+                                    {
+                                        float sq = rotateNormals.MultiplyVector(spec.Normals[sv]).sqrMagnitude;
+                                        if (sq > 1e-12f) dn *= 1f / Mathf.Sqrt(sq);
+                                    }
+                                }
                                 dt = spec.RotateLocalMatrix.MultiplyVector(dt);
                             }
                             else if (ev.Kind == VertexTransformKind.FlipNormal)
@@ -1975,13 +2022,8 @@ namespace liltoon_MCR.MeshEditor
             Animator anim = avatarRoot.GetComponent<Animator>();
             if (anim == null) anim = avatarRoot.GetComponentInChildren<Animator>(true);
 
-            var allAvatarTransforms = avatarRoot.GetComponentsInChildren<Transform>(true);
-            var byName = new Dictionary<string, Transform>(StringComparer.Ordinal);
-            for (int i = 0; i < allAvatarTransforms.Length; i++)
-            {
-                Transform t = allAvatarTransforms[i];
-                if (t != null && !byName.ContainsKey(t.name)) byName.Add(t.name, t);
-            }
+            // Restrict mirror target resolution to the renderer's own skeleton (plus direct siblings and
+            // Humanoid pairs) so asymmetric outfit bones never bind to same-named bones on another outfit.
 
             if (anim != null && anim.isHuman)
             {
@@ -1998,9 +2040,14 @@ namespace liltoon_MCR.MeshEditor
             }
 
             var boneToIndex = new Dictionary<Transform, int>();
+            var rendererBonesByName = new Dictionary<string, Transform>(StringComparer.Ordinal);
             for (int i = 0; i < bones.Count; i++)
             {
-                if (bones[i] != null && !boneToIndex.ContainsKey(bones[i])) boneToIndex.Add(bones[i], i);
+                if (bones[i] != null)
+                {
+                    if (!boneToIndex.ContainsKey(bones[i])) boneToIndex.Add(bones[i], i);
+                    if (!rendererBonesByName.ContainsKey(bones[i].name)) rendererBonesByName.Add(bones[i].name, bones[i]);
+                }
             }
 
             // Local helper: resolve or clone mirror transform recursively along parent chain
@@ -2009,13 +2056,21 @@ namespace liltoon_MCR.MeshEditor
                 if (src == null) return null;
                 if (tfMap.TryGetValue(src, out Transform cached)) return cached;
 
-                // 1. Name symmetry check
+                // 1. Name symmetry check (renderer's own rig first, then direct sibling; never avatar-wide)
                 string mirrorName = SwapSideToken(src.name);
-                if (!string.IsNullOrEmpty(mirrorName) && byName.TryGetValue(mirrorName, out Transform namedTarget))
+                if (!string.IsNullOrEmpty(mirrorName))
                 {
-                    tfMap[src] = namedTarget;
-                    tfMap[namedTarget] = src;
-                    return namedTarget;
+                    Transform namedTarget = null;
+                    if (!rendererBonesByName.TryGetValue(mirrorName, out namedTarget))
+                    {
+                        if (src.parent != null) namedTarget = src.parent.Find(mirrorName);
+                    }
+                    if (namedTarget != null)
+                    {
+                        tfMap[src] = namedTarget;
+                        tfMap[namedTarget] = src;
+                        return namedTarget;
+                    }
                 }
 
                 // 2. Center bone check (near avatar X=0 without side token)
@@ -2026,13 +2081,13 @@ namespace liltoon_MCR.MeshEditor
                     return src;
                 }
 
-                // 3. Spatial mirror search inside avatar transforms
+                // 3. Spatial mirror search restricted to the renderer's own skeleton
                 Vector3 mirroredPosWS = avatarMirrorWS.MultiplyPoint3x4(src.position);
                 Transform spatialBest = null;
                 float bestDist = 0.015f;
-                for (int i = 0; i < allAvatarTransforms.Length; i++)
+                for (int i = 0; i < bones.Count; i++)
                 {
-                    Transform cand = allAvatarTransforms[i];
+                    Transform cand = bones[i];
                     if (cand == null || cand == src) continue;
                     float d = Vector3.Distance(cand.position, mirroredPosWS);
                     if (d < bestDist)
@@ -2086,7 +2141,7 @@ namespace liltoon_MCR.MeshEditor
 
                 tfMap[src] = clonedGo.transform;
                 tfMap[clonedGo.transform] = src;
-                byName[newName] = clonedGo.transform;
+                rendererBonesByName[newName] = clonedGo.transform;
                 clonedCounter++;
                 return clonedGo.transform;
             }
@@ -2369,6 +2424,7 @@ namespace liltoon_MCR.MeshEditor
         private sealed class Entry
         {
             public string path;
+            public string guid;
             public bool inUse;
             public bool undone;
         }
@@ -2401,10 +2457,32 @@ namespace liltoon_MCR.MeshEditor
         internal static void Register(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            if (string.IsNullOrEmpty(guid)) return;
             State s = Load();
-            foreach (Entry e in s.entries) if (e.path == path) return;
-            s.entries.Add(new Entry { path = path });
+            foreach (Entry e in s.entries)
+            {
+                if (e.path == path)
+                {
+                    if (!string.Equals(e.guid, guid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        e.guid = guid;
+                        e.undone = false;
+                        Save(s);
+                    }
+                    return;
+                }
+            }
+            s.entries.Add(new Entry { path = path, guid = guid });
             Save(s);
+        }
+
+        private static bool MatchesTrackedGuid(Entry e)
+        {
+            if (e == null || string.IsNullOrEmpty(e.path) || string.IsNullOrEmpty(e.guid)) return false;
+            string currentGuid = AssetDatabase.AssetPathToGUID(e.path);
+            return !string.IsNullOrEmpty(currentGuid)
+                && string.Equals(currentGuid, e.guid, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static void AfterOperation()
@@ -2416,7 +2494,11 @@ namespace liltoon_MCR.MeshEditor
             for (int i = s.entries.Count - 1; i >= 0; i--)
             {
                 Entry e = s.entries[i];
-                if (AssetDatabase.LoadAssetAtPath<Mesh>(e.path) == null) { s.entries.RemoveAt(i); continue; }
+                if (!MatchesTrackedGuid(e) || AssetDatabase.LoadAssetAtPath<Mesh>(e.path) == null)
+                {
+                    s.entries.RemoveAt(i);
+                    continue;
+                }
                 bool inUse = used.Contains(e.path);
                 if (e.undone && !inUse && e.path.StartsWith(MeshEditorOps.MeshOutputRoot + "/", StringComparison.Ordinal))
                 {
@@ -2446,8 +2528,14 @@ namespace liltoon_MCR.MeshEditor
             State s = Load();
             if (s.entries.Count == 0) return;
             HashSet<string> used = CollectUsedMeshPaths();
-            foreach (Entry e in s.entries)
+            for (int i = s.entries.Count - 1; i >= 0; i--)
             {
+                Entry e = s.entries[i];
+                if (!MatchesTrackedGuid(e))
+                {
+                    s.entries.RemoveAt(i);
+                    continue;
+                }
                 bool inUse = used.Contains(e.path);
                 if (!info.isRedo && e.inUse && !inUse) e.undone = true;
                 else if (info.isRedo && inUse) e.undone = false;

@@ -17,6 +17,11 @@ namespace LilMCR.MaskGenerator
         Texture background;
         int loadedSlot;
         Vector2 loadedScale, loadedOffset;
+        int loadedVertexCount = -1, loadedIndexCount = -1, loadedMeshHash;
+        double lastMeshHashCheckTime;
+        const double MeshHashCheckInterval = 0.5;
+        readonly List<int> fingerprintTrisScratch = new List<int>();
+        readonly List<Vector2> fingerprintUvScratch = new List<Vector2>();
         Vector2[] uv;
         int[] indices, islands;
         bool[] selected;
@@ -104,6 +109,7 @@ namespace LilMCR.MaskGenerator
         }
 
         void OnEnable() { Selection.selectionChanged += Repaint; wantsMouseMove = true; }
+        void OnFocus() { lastMeshHashCheckTime = 0; }
         void OnDisable() { Selection.selectionChanged -= Repaint; ReleaseOverlayMaterial(); }
 
         // The overlay material is shared by every window and recreated lazily by OverlayMaterial().
@@ -150,7 +156,7 @@ namespace LilMCR.MaskGenerator
                 if(source != null)
                 {
                     var mats = source.sharedMaterials;
-                    RefreshBinding(mats);
+                    RefreshBinding(mats, false);
                     string[] labels = new string[mats.Length];
                     for(int i = 0; i < mats.Length; i++) labels[i] = i + ": " + (mats[i] == null ? MaskText.T("無材質") : mats[i].name);
                     EditorGUI.BeginChangeCheck();
@@ -268,14 +274,106 @@ namespace LilMCR.MaskGenerator
         // External material changes do not trigger the slot popup's change check.
         // Preserve painting for a material-only swap, but never finish a pending write
         // against a different binding from the one the user saw.
-        bool RefreshBinding(Material[] slots = null)
+        static int HashMeshSubmeshData(int vCount, int[] tris, Vector2[] rawUv)
+        {
+            unchecked
+            {
+                int h = 17;
+                h = h * 31 + vCount;
+                h = h * 31 + (tris != null ? tris.Length : 0);
+                if(tris != null)
+                {
+                    for(int i = 0; i < tris.Length; i++)
+                        h = h * 31 + tris[i];
+                }
+                if(rawUv != null)
+                {
+                    h = h * 31 + rawUv.Length;
+                    for(int i = 0; i < rawUv.Length; i++)
+                    {
+                        h = h * 31 + rawUv[i].x.GetHashCode();
+                        h = h * 31 + rawUv[i].y.GetHashCode();
+                    }
+                }
+                return h;
+            }
+        }
+
+        static int HashMeshSubmeshData(int vCount, List<int> tris, List<Vector2> rawUv)
+        {
+            unchecked
+            {
+                int h = 17;
+                h = h * 31 + vCount;
+                h = h * 31 + (tris != null ? tris.Count : 0);
+                if(tris != null)
+                {
+                    for(int i = 0; i < tris.Count; i++)
+                        h = h * 31 + tris[i];
+                }
+                if(rawUv != null)
+                {
+                    h = h * 31 + rawUv.Count;
+                    for(int i = 0; i < rawUv.Count; i++)
+                    {
+                        h = h * 31 + rawUv[i].x.GetHashCode();
+                        h = h * 31 + rawUv[i].y.GetHashCode();
+                    }
+                }
+                return h;
+            }
+        }
+
+        static bool TryComputeMeshSubmeshFingerprint(Mesh m, int submesh, List<int> trisScratch, List<Vector2> uvScratch, out int vCount, out int iCount, out int hash)
+        {
+            vCount = -1; iCount = -1; hash = 0;
+            if(m == null || submesh < 0 || submesh >= m.subMeshCount) return false;
+            if(m.GetTopology(submesh) != UnityEngine.MeshTopology.Triangles) return false;
+            vCount = m.vertexCount;
+            trisScratch.Clear();
+            m.GetTriangles(trisScratch, submesh);
+            uvScratch.Clear();
+            m.GetUVs(0, uvScratch);
+            iCount = trisScratch.Count;
+            hash = HashMeshSubmeshData(vCount, trisScratch, uvScratch);
+            return true;
+        }
+
+        bool RefreshBinding(Material[] slots = null, bool forceMeshHash = false)
         {
             if(source == null) { Load(); return false; }
             Mesh current = SourceMesh();
             if(slots == null) slots = source.sharedMaterials;
             Material rawNext = current != null && slot >= 0 && slot < slots.Length && slot < current.subMeshCount ? slots[slot] : null;
             Material next = UnwrapPreviewMaterial(rawNext);
-            if(current != mesh || slot != loadedSlot || (next == null) != (material == null))
+            bool meshMutated = false;
+            if(current != null && current == mesh && slot == loadedSlot && loadedVertexCount >= 0)
+            {
+                if(slot < 0 || slot >= current.subMeshCount
+                   || current.GetTopology(slot) != UnityEngine.MeshTopology.Triangles
+                   || current.vertexCount != loadedVertexCount
+                   || (int)current.GetIndexCount(slot) != loadedIndexCount)
+                {
+                    meshMutated = true;
+                }
+                else
+                {
+                    double now = EditorApplication.timeSinceStartup;
+                    bool shouldHash = forceMeshHash
+                        || (!painting
+                            && (Event.current == null || Event.current.type == EventType.Repaint)
+                            && now - lastMeshHashCheckTime >= MeshHashCheckInterval);
+                    if(shouldHash)
+                    {
+                        lastMeshHashCheckTime = now;
+                        int curV, curI, curH;
+                        if(!TryComputeMeshSubmeshFingerprint(current, slot, fingerprintTrisScratch, fingerprintUvScratch, out curV, out curI, out curH)
+                           || curV != loadedVertexCount || curI != loadedIndexCount || curH != loadedMeshHash)
+                            meshMutated = true;
+                    }
+                }
+            }
+            if(current != mesh || slot != loadedSlot || meshMutated || (next == null) != (material == null))
             {
                 Load();
                 return false;
@@ -303,7 +401,7 @@ namespace LilMCR.MaskGenerator
 
         bool ConfirmBinding()
         {
-            if(RefreshBinding()) return true;
+            if(RefreshBinding(null, true)) return true;
             ShowNotification(new GUIContent(MaskText.T("目標已變更或無效。請確認材質槽和選取範圍後再試。")));
             Repaint();
             return false;
@@ -318,6 +416,7 @@ namespace LilMCR.MaskGenerator
             history.Clear(); error = null; pan = Vector2.zero; zoom = 1;
             painting = panning = false; hasLastPaint = false; visitStamp = null;
             loadedSlot = slot;
+            loadedVertexCount = -1; loadedIndexCount = -1; loadedMeshHash = 0;
             if(source == null) return;
             mesh = SourceMesh();
             if(mesh == null) { error = "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"; return; }
@@ -337,6 +436,10 @@ namespace LilMCR.MaskGenerator
                 var tris = mesh.GetTriangles(slot);
                 if(verts.Length != mesh.vertexCount || coords.Length != mesh.vertexCount || tris.Length == 0)
                     throw new InvalidOperationException("沒有有效的 UV0 或三角面。");
+                loadedVertexCount = mesh.vertexCount;
+                loadedIndexCount = tris.Length;
+                loadedMeshHash = HashMeshSubmeshData(loadedVertexCount, tris, coords);
+                lastMeshHashCheckTime = EditorApplication.timeSinceStartup;
                 for(int i = 0; i < coords.Length; i++) coords[i] = Vector2.Scale(coords[i], loadedScale) + loadedOffset;
                 foreach(int v in tris)
                 {
@@ -544,7 +647,7 @@ namespace LilMCR.MaskGenerator
         }
         void ChangeAll(int action)
         {
-            RefreshBinding();
+            RefreshBinding(null, true);
             if(selected == null) return;
             Remember();
             for(int i = 0; i < selected.Length; i++) SetSelected(i, action == 0 || (action == 2 && !selected[i]));
@@ -1100,6 +1203,8 @@ namespace LilMCR.MaskGenerator
                 });
             }
 
+            private GUIStyle entryStyle;
+
             public override Vector2 GetWindowSize()
             {
                 int rows = entries == null ? 0 : entries.Count;
@@ -1117,7 +1222,8 @@ namespace LilMCR.MaskGenerator
                 string meshName = owner.CurrentMeshName;
                 int tris = owner.CurrentTriangles;
                 scroll = EditorGUILayout.BeginScrollView(scroll);
-                var style = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, richText = false, wordWrap = false, fixedHeight = 34 };
+                if(entryStyle == null)
+                    entryStyle = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, richText = false, wordWrap = false, fixedHeight = 34 };
                 foreach(LibraryEntry e in entries)
                 {
                     bool sameMesh = meshName != null && e.Mesh == meshName;
@@ -1127,7 +1233,7 @@ namespace LilMCR.MaskGenerator
                     using(new EditorGUILayout.HorizontalScope())
                     {
                         var content = new GUIContent(e.Name + "\n" + info, MaskText.T("按一下直接套用到目前材質。"));
-                        if(GUILayout.Button(content, style)) { owner.ApplyLibraryEntry(e); editorWindow.Close(); GUIUtility.ExitGUI(); }
+                        if(GUILayout.Button(content, entryStyle)) { owner.ApplyLibraryEntry(e); editorWindow.Close(); GUIUtility.ExitGUI(); }
                         using(new EditorGUI.DisabledScope(!owner.CanEditSelection))
                             if(GUILayout.Button(new GUIContent(MaskText.T("編輯"), MaskText.T("把遮罩的黑色部分讀回成橘色選取，可以再修改後用同一個名稱重新生成。")), GUILayout.Width(52), GUILayout.Height(34)))
                             { owner.EditLibraryEntry(e); editorWindow.Close(); GUIUtility.ExitGUI(); }

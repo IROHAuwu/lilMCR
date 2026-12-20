@@ -2221,7 +2221,9 @@ namespace liltoon_MCR.ColorChanger
         {
             Vector2Int size = CCGpu.OutputSize(like);
             RenderTexture rt = CCGpu.NewColorRT(size.x, size.y);
-            rt.wrapMode = like.wrapMode;
+            rt.wrapModeU = like.wrapModeU;
+            rt.wrapModeV = like.wrapModeV;
+            rt.wrapModeW = like.wrapModeW;
             rt.name = like.name + " (lilMCR Color)";
             r.textures.Add(rt);
             return rt;

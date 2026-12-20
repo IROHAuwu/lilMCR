@@ -52,6 +52,7 @@ internal sealed partial class PsdIndex {
     internal readonly List<Row> rows=new List<Row>(),roots=new List<Row>();
     internal Row active;
     internal bool dirty;
+    readonly HashSet<Row> warnedVectorMasks=new HashSet<Row>();
     readonly string path;
     readonly DateTime stamp;
     internal readonly int width,height;
@@ -569,7 +570,10 @@ internal sealed partial class PsdIndex {
             foreach(int id in new[]{-1,0,1,2})a.planes.Add(new Plane{id=id});
         }
         if(parent!=null)parent.section=1;
-        list.Insert(active!=null&&list.Contains(active)?list.IndexOf(active):0,a);active=a;
+        int insertIndex=active!=null&&list.Contains(active)?list.IndexOf(active):0;
+        // Do not split an existing clipping stack, which would rebind clipped layers to the new empty layer.
+        while(insertIndex>0&&list[insertIndex-1].clip)insertIndex--;
+        list.Insert(insertIndex,a);active=a;
     }
 
     Material mix;
@@ -669,6 +673,7 @@ internal sealed partial class PsdIndex {
     }
 
     void Blend(Row a,ref RenderTexture dst,ref RenderTexture scratch,Texture src,bool full,bool clip,bool baseOnly,bool groupMix=false){
+        if(a.vectorMask&&warnedVectorMasks.Add(a))Debug.LogWarning("[lilMCR PhotoCraft] Layer '"+a.name+"' has a PSD vector mask (vmsk/vsms), which is not rasterized during preview/export.");
         int mode=Array.IndexOf(Modes,a.mode);if(mode<0)throw new Exception(L("不支援混合模式 ","未対応の描画モード ")+a.mode);
         mix.SetTexture("_Layer",src?src:Texture2D.whiteTexture);
         bool grade=!full&&(a.grade||src&&HasTone(a));

@@ -351,7 +351,7 @@ namespace lilMCR.EdgeFade
             public string guid;
             public byte[] bytes;
             public int size, aniso;
-            public TextureWrapMode wrap;
+            public TextureWrapMode wrap, wrapU, wrapV, wrapW;
             public FilterMode filter;
             public bool srgb;
 
@@ -362,7 +362,8 @@ namespace lilMCR.EdgeFade
                 if (!imp) throw new IOException("Cannot read Edge Fade texture settings: " + path);
                 return new Image {
                     guid = AssetDatabase.AssetPathToGUID(path), bytes = File.ReadAllBytes(path),
-                    size = imp.maxTextureSize, aniso = imp.anisoLevel, wrap = imp.wrapMode,
+                    size = imp.maxTextureSize, aniso = imp.anisoLevel,
+                    wrap = imp.wrapMode, wrapU = imp.wrapModeU, wrapV = imp.wrapModeV, wrapW = imp.wrapModeW,
                     filter = imp.filterMode, srgb = imp.sRGBTexture
                 };
             }
@@ -374,9 +375,17 @@ namespace lilMCR.EdgeFade
                 return copy;
             }
 
-            internal bool Matches(string path) =>
-                !string.IsNullOrEmpty(guid) && AssetDatabase.AssetPathToGUID(path) == guid &&
-                File.Exists(path) && System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(path), bytes);
+            internal bool Matches(string path)
+            {
+                if (string.IsNullOrEmpty(guid) || AssetDatabase.AssetPathToGUID(path) != guid || !File.Exists(path))
+                    return false;
+                var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (imp == null || imp.maxTextureSize != size || imp.anisoLevel != aniso ||
+                    imp.wrapMode != wrap || imp.wrapModeU != wrapU || imp.wrapModeV != wrapV || imp.wrapModeW != wrapW ||
+                    imp.filterMode != filter || imp.sRGBTexture != srgb)
+                    return false;
+                return System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(path), bytes);
+            }
 
             internal void Restore(string path)
             {
@@ -385,7 +394,8 @@ namespace lilMCR.EdgeFade
                 File.WriteAllBytes(path, bytes);
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
                 var imp = (TextureImporter)AssetImporter.GetAtPath(path);
-                imp.maxTextureSize = size; imp.anisoLevel = aniso; imp.wrapMode = wrap;
+                imp.maxTextureSize = size; imp.anisoLevel = aniso;
+                imp.wrapMode = wrap; imp.wrapModeU = wrapU; imp.wrapModeV = wrapV; imp.wrapModeW = wrapW;
                 imp.filterMode = filter; imp.sRGBTexture = srgb;
                 imp.SaveAndReimport();
             }
@@ -466,9 +476,12 @@ namespace lilMCR.EdgeFade
             foreach (var h in Resources.FindObjectsOfTypeAll<EdgeFadeFileUndo>())
             {
                 if (h.state == null || h.displayed == null || h.state.revision == h.displayed.revision) continue;
-                try { h.Restore(false); }
+                try
+                {
+                    h.Restore(false);
+                    h.displayed = h.state.Copy();
+                }
                 catch (Exception ex) { Debug.LogWarning("[lilMCR Edge Fade] " + ex.Message); }
-                finally { h.displayed = h.state.Copy(); }
             }
         }
 

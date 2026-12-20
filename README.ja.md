@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.1.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
@@ -35,13 +35,12 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 > [!NOTE]
 > Unity を開かずにブラウザ上でシェーダー機能を試せる [**WebGL2 リアルタイム体験ラボ**](https://irohauwu.github.io/lilMCR/#lab) も公開しています。
 
-## ✦ v2.1.0 の主な更新
+## ✦ v2.2.0 の主な更新
 
-- **Body Studio 体型調整（`lilMCR_BodyStudio`）** — メイン／詳細部位タブ、2D 正面・側面・正面+側面プレビュー＆部位マーカー、頭身 11 種・アニメ体型 16 種・JSON プリセット庫、多層衣装貫通防止ソルバー、`AnimationMode` ポーズ確認、接地／ViewPosition／PhysBone／MA Scale／Bone Proxy 保護、任意のゲーム内体型切替（**初期オフ＝0 synced bits**・最大 8 種）を搭載。
-- **シェーダー＆ Inspector 高速化** — ファミリ別キャッシュ、Repaint 間引き、LayerTone／ブルーノイズキャッシュ、PCSS 生成の SHA-256 フィンガープリント、アバター単位で隔離された `MacaronShaderStripper` を導入。
-- **AO・PCSS 画質強化** — SSAO・ソフト SSAO・GTAO・Ray March に **Photo** 品質プリセットを追加。65% バイラテラルクアッド AO フィルタ＋統合ノイズグリッド、2D 二重層別 SSAO／ソフト SSAO、黄金比 GTAO スライス、暗色アルベド彩度保護、ステレオ中点 LOD、反転 `_MCR_NO_CASTER_MASK` キーワードを実装。
-- **Menu Studio・Skin Press 強化** — **Menu Studio** に VRCFury／SPS・lilycalInventory 対応、Fast Load（高速読込）、循環サブメニュー保護を追加。**Skin Press** に AAO マージ追跡と非アクティブ AAO スキャン保護を追加。
-- **モジュール横断修正** — `Face Fix` の薄いオーバーレイ層クリアランス＆口元／顎補正、`Mesh Editor`↔`Sheer Hair` 編集連動、NDMF プレビュー調整統合、`Edge Fade` 既定カリング、`Photo Craft` 連携更新、`Color Changer` null／UV 無しガード、Play Mode の NDMF スキップ修正を実施。
+- **Skin Press GPU 接触テッセレーション＆解析法線** — ハードウェア GPU テッセレーション（`Hull`/`Domain`）によるカメラ距離 LOD・接触領域の局所細分化・解析表面法線に対応し、`lilMCR PCSS` のテッセレーションとも完全同期（`VRChat SDK 3.10.6+`）。
+- **Body Studio 上位ソルバー＆診断レポート（`lilMCR_BodyStudio`）** — Active-Set PCG 多層衣装貫通防止ソルバー＋Kabsch 剛体アイランド保持（ボタン・バックル・ストラップ）、GPU クリアランス＆辺ひずみヒートマップ、5 箇所の周径計測＆逆算（cm）、静的 Constraint／Contact／SPS 半径保護、斜交ボーンスケール、JSON 診断レポート出力に対応。
+- **影・トーンマッピング・パラメータ圧縮** — 接触影の方向・角度コントロール、World Shadow 深度精度同期、軽量化した GT7 ICtCp トーンマッピング（`mcr_gt7_tone.hlsl`）、`lilMCR Param Compressor` の 256 bit サブセット圧縮と階段状スライダー保護を改善。
+- **モジュール横断の堅牢化** — `Menu Studio`（サブメニュー独立複製、ライブ Radial／Cycle スナップショット）、`Mesh Editor`（衣装間のミラーボーン混線防止、混合トポロジ保護、GUID 検証 Undo）、`Face Fix`（重み付き Bézier と通常表情 Clip 保護）、`Eye AO Guard`（`SkinnedMeshRenderer` 無効化同期）、`UV Mask`（メッシュ変更時の自動再読込）、`Edge Fade`／`Color Changer`（軸別 wrap mode と外部編集保護）、`Sheer Hair`（スケール変更アバターの選択補正）、`PCSS-Only` アニメーションマテリアル同期を修正。
 
 ## ✦ 目次
 
@@ -164,6 +163,10 @@ Photo Craft を除くすべてのツール UI（**Body Studio** を含む）が 
 - **UzumoreShader** — sigmal00（MIT）。埋もれ機能はその考え方を参考にしており、実装は lilMCR 独自のものです
 - **ND Parameter Compressor** — sakuraimikoto33（MIT）。Laura's Param Compressor（MIT）がベースです
 - **PhotoCraft** v0.24.6（ArtCraft Team とコントリビューター、MIT を選択）、Lucide / Feather アイコン。詳細は [Photo Craft のサードパーティーライセンス](Assets/!Macaron_edit/lilMCR_PhotoCraft/Editor/ThirdPartyNotices.txt) を参照してください。
+- **GT7 Tone Mapping** — Polyphony Digital Inc.（MIT）。[`mcr_gt7_tone.hlsl`](Assets/!Macaron_edit/lilMCR/mcr_gt7_tone.hlsl) に組み込み
+- **UnityPCSS** — Lucas Norr / TheMasonX（MIT 参考）。詳細は [`lilMCR_PCSS/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_PCSS/THIRD_PARTY_NOTICES.txt) を参照
+- **OKLab** — Björn Ottosson（MIT）。詳細は [`lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt) を参照
+- **ディテールテクスチャ** — Poly Haven・ambientCG 由来（CC0 1.0）。詳細は [`lilMCR/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR/THIRD_PARTY_NOTICES.txt) を参照
 
 サードパーティの表記は各フォルダの `THIRD_PARTY_NOTICES.txt` にあります。
 

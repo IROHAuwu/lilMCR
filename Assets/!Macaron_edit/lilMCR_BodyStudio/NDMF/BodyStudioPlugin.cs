@@ -81,11 +81,14 @@ namespace lilMCR.BodyStudio
 
             if (active == null) return;
 
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var state = ctx.GetState<BodyStudioBuildState>();
             state.ActiveStudio = active;
             BodyBoneMap preMap = BodyStudioBoneResolver.Resolve(ctx.AvatarRootObject);
             state.PreMaBoneMap = BodyStudioBoneResolver.CapturePreMaSkinBoneMap(ctx.AvatarRootObject, preMap);
             BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null, state.PreMaBoneMap);
+            sw.Stop();
+            BodyStudioDiagnosticsExporter.RecordPassTiming(ctx.AvatarRootObject, 0, sw.Elapsed.TotalMilliseconds);
         }
 
         private static void RunPass1(BuildContext ctx)
@@ -95,8 +98,11 @@ namespace lilMCR.BodyStudio
             var state = ctx.GetState<BodyStudioBuildState>();
             if (state.ActiveStudio == null) return;
 
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             BodyStudioBoneResolver.InvalidateCache(ctx.AvatarRootObject);
             state.BoneResult = BodyStudioBonePass.Execute(ctx, state.ActiveStudio, state.PreMaBoneMap);
+            sw.Stop();
+            BodyStudioDiagnosticsExporter.RecordPassTiming(ctx.AvatarRootObject, 1, sw.Elapsed.TotalMilliseconds);
         }
 
         private static void RunPass2(BuildContext ctx)
@@ -106,6 +112,7 @@ namespace lilMCR.BodyStudio
             var state = ctx.GetState<BodyStudioBuildState>();
             if (state.ActiveStudio != null && state.BoneResult != null)
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 RefreshMatricesAfterFloor(ctx.AvatarRootObject, state.ActiveStudio, state.BoneResult);
 #if LILMCR_BODYSTUDIO_DIAG
                 Animator diagAnim = state.BoneResult.BoneMap != null && state.BoneResult.BoneMap.Animator != null
@@ -115,6 +122,8 @@ namespace lilMCR.BodyStudio
 #endif
                 List<ClothFitBlendShapeResult> clothShapes = BodyStudioClothFitPass.Execute(ctx, state.ActiveStudio, state.BoneResult);
                 BodyStudioToggleBaker.BakeToggleFX(ctx, state.ActiveStudio, state.BoneResult, clothShapes);
+                sw.Stop();
+                BodyStudioDiagnosticsExporter.RecordPassTiming(ctx.AvatarRootObject, 2, sw.Elapsed.TotalMilliseconds);
             }
 
             // Remove editor-only authoring components on build clone so AAO / VRCSDK see a clean hierarchy.

@@ -1411,6 +1411,7 @@ float3 MCR_LightDirView(float3 d, float spaceValue)
 float3 MCR_ShadowLightDirView()
 {
     float3 baseDirVS = MCR_LightDirView(_MCR_ShadowDirection.xyz, _MCR_ShadowSpace);
+    float3 result = baseDirVS;
     [branch]
     if(Macaron_LocalVisible())
     {
@@ -1423,11 +1424,41 @@ float3 MCR_ShadowLightDirView()
             float cp = cos(pitch);
             float3 d = float3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp);
             float3 targetDirVS = MCR_LightDirView(d, 0.0);
-            float3 mixed = lerp(baseDirVS, targetDirVS, s);
-            return dot(mixed, mixed) > MCR_EPS ? normalize(mixed) : targetDirVS;
+            if(s >= 0.9999)
+            {
+                result = targetDirVS;
+            }
+            else
+            {
+                float cosAng = clamp(dot(baseDirVS, targetDirVS), -1.0, 1.0);
+                // Continuous great-circle slerp for all non-trivial angles avoids any jump between
+                // nlerp and slerp (e.g. 177.43 deg vs 177.44 deg at s = 0.25 stay continuous).
+                if(cosAng > 0.9995)
+                {
+                    float3 mixed = lerp(baseDirVS, targetDirVS, s);
+                    result = dot(mixed, mixed) > MCR_EPS ? normalize(mixed) : targetDirVS;
+                }
+                else
+                {
+                    float ang = acos(cosAng) * s;
+                    float3 perp = targetDirVS - baseDirVS * cosAng;
+                    float perpLenSq = dot(perp, perp);
+                    float3 ortho;
+                    if(perpLenSq > 1e-8)
+                    {
+                        ortho = perp * rsqrt(perpLenSq);
+                    }
+                    else
+                    {
+                        float3 refAxis = abs(baseDirVS.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                        ortho = normalize(cross(baseDirVS, refAxis));
+                    }
+                    result = normalize(baseDirVS * cos(ang) + ortho * sin(ang));
+                }
+            }
         }
     }
-    return baseDirVS;
+    return result;
 }
 
 // -1 Lowest / 0 Low / 1 Medium / 2 High / 3 Ultra

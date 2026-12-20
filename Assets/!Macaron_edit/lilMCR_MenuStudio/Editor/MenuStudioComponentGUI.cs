@@ -560,9 +560,24 @@ namespace lilMCR.MenuStudio
                 if (IsOnNow(item, avatar, p)) map[p] = c.value;
             }
             foreach (var r in avatarRoot.GetComponentsInChildren<MacaronMenuRadial>(true))
-                if (!string.IsNullOrEmpty(r.parameter) && !map.ContainsKey(r.parameter)) { map[r.parameter] = r.defaultValue; order.Add(r.parameter); }
+            {
+                if (string.IsNullOrEmpty(r.parameter) || map.ContainsKey(r.parameter)) continue;
+                float val = MSPreview.TryGetLiveParam(avatar, r.parameter, out float live)
+                    ? Mathf.Clamp01(live)
+                    : r.defaultValue;
+                map[r.parameter] = val;
+                order.Add(r.parameter);
+            }
             foreach (var cy in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
-                if (!string.IsNullOrEmpty(cy.parameter) && !map.ContainsKey(cy.parameter)) { map[cy.parameter] = 0; order.Add(cy.parameter); }
+            {
+                if (string.IsNullOrEmpty(cy.parameter) || map.ContainsKey(cy.parameter)) continue;
+                int maxState = cy.stateNames != null && cy.stateNames.Count > 0 ? cy.stateNames.Count - 1 : 0;
+                float val = MSPreview.TryGetLiveParam(avatar, cy.parameter, out float live)
+                    ? Mathf.Clamp(Mathf.RoundToInt(live), 0, maxState)
+                    : 0f;
+                map[cy.parameter] = val;
+                order.Add(cy.parameter);
+            }
             var list = new List<MSParamValue>();
             foreach (var p in order) list.Add(new MSParamValue { parameter = p, value = map[p] });
             return list;

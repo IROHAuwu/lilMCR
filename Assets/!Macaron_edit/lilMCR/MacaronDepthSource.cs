@@ -177,6 +177,30 @@ namespace liltoon_MCR
                     if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
                 }
             }
+            // Also include lilMCR materials swapped in by avatar animation clips (MS-17).
+            foreach(AnimationClip clip in MacaronCore.CollectAvatarAnimationClips(avatar))
+            {
+                if(clip == null) continue;
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(b.type)) continue;
+                    var keys = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                    if(keys == null) continue;
+                    foreach(ObjectReferenceKeyframe k in keys)
+                    {
+                        Material m = k.value as Material;
+                        if(m == null || !seen.Add(m) || !MacaronCore.IsMacaronMaterial(m)) continue;
+                        if(exclude != null && exclude.Contains(m)) continue;
+                        bool needsChange = MacaronCore.UsesDepthFeatures(m)
+                            || (m.HasProperty("_MCR_Active") && m.GetFloat("_MCR_Active") <= 0.5f)
+                            || !m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx);
+                        if(!needsChange) continue;
+                        candidates.Add(m);
+                        string p = AssetDatabase.GetAssetPath(m);
+                        if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
+                    }
+                }
+            }
 
             HashSet<string> externalPaths = candidatePaths.Count > 0
                 ? MacaronCore.FindExternallyReferencedAssets(avatar, candidatePaths)

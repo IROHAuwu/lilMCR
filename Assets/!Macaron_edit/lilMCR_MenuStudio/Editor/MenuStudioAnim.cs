@@ -171,27 +171,61 @@ namespace lilMCR.MenuStudio
             if (d == null || d.keys == null || d.keys.Count == 0) return Vector4.zero;
             var keys = new List<MSKey>(d.keys);
             keys.Sort((a, b) => a.time.CompareTo(b.time));
+            if (Stepped(d))
+            {
+                Vector4 val = keys[0].value;
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    if (t + 1e-5f >= keys[i].time) val = keys[i].value;
+                    else break;
+                }
+                return val;
+            }
             if (t <= keys[0].time) return keys[0].value;
             for (int i = 1; i < keys.Count; i++)
             {
                 if (t > keys[i].time) continue;
-                if (Stepped(d)) return keys[i - 1].value;
                 float span = Mathf.Max(keys[i].time - keys[i - 1].time, 1e-5f);
                 return Vector4.Lerp(keys[i - 1].value, keys[i].value, (t - keys[i - 1].time) / span);
             }
             return keys[keys.Count - 1].value;
         }
 
-        /// <summary>2D stick value of a drive (an approximation of the blend tree, for the preview).</summary>
+        /// <summary>2D stick value of a drive (matches Unity FreeformCartesian2D gradient band weights for preview).</summary>
         public static Vector4 EvaluatePuppet(MSDrive d, Vector2 xy)
         {
-            Vector4 rest = KeyOr(d, MacaronMenuPuppet.Rest);
-            Vector4 v = rest;
-            if (xy.y > 0) v += (KeyOr(d, MacaronMenuPuppet.Up) - rest) * xy.y;
-            if (xy.y < 0) v += (KeyOr(d, MacaronMenuPuppet.Down) - rest) * -xy.y;
-            if (xy.x > 0) v += (KeyOr(d, MacaronMenuPuppet.Right) - rest) * xy.x;
-            if (xy.x < 0) v += (KeyOr(d, MacaronMenuPuppet.Left) - rest) * -xy.x;
-            return v;
+            Vector2[] pts = { Vector2.zero, Vector2.up, Vector2.right, Vector2.down, Vector2.left };
+            Vector4[] vals =
+            {
+                KeyOr(d, MacaronMenuPuppet.Rest),
+                KeyOr(d, MacaronMenuPuppet.Up),
+                KeyOr(d, MacaronMenuPuppet.Right),
+                KeyOr(d, MacaronMenuPuppet.Down),
+                KeyOr(d, MacaronMenuPuppet.Left),
+            };
+            float sum = 0f;
+            Vector4 acc = Vector4.zero;
+            for (int i = 0; i < 5; i++)
+            {
+                float w = 1f;
+                Vector2 pi = pts[i];
+                Vector2 pToPi = xy - pi;
+                for (int j = 0; j < 5; j++)
+                {
+                    if (j == i) continue;
+                    Vector2 edge = pts[j] - pi;
+                    float denom = Vector2.Dot(edge, edge);
+                    if (denom <= 1e-6f) continue;
+                    float cand = 1f - Vector2.Dot(pToPi, edge) / denom;
+                    if (cand < w) w = cand;
+                }
+                if (w > 0f)
+                {
+                    acc += vals[i] * w;
+                    sum += w;
+                }
+            }
+            return sum > 1e-6f ? acc / sum : vals[0];
         }
 
         // ---------------------------------------------------------------------------------------------------------------
@@ -293,18 +327,36 @@ namespace lilMCR.MenuStudio
 
                 // Pose: one state per value of the Int.
                 var pose = AddLayer(c, "MS Cycle " + cy.parameter, generated);
+                AnimatorState firstPoseState = null;
                 for (int i = 0; i < n; i++)
                 {
                     int k = i;
                     var clip = PoseClip(cy.drives, root, d => KeyOr(d, k), "MS Cycle " + cy.stateNames[i]);
                     generated.Add(clip);
                     var s = AddState(pose.stateMachine, cy.stateNames[i], clip, new Vector3(300, 60 + 60 * i));
-                    if (i == 0) pose.stateMachine.defaultState = s;
+                    if (i == 0)
+                    {
+                        pose.stateMachine.defaultState = s;
+                        firstPoseState = s;
+                    }
                     var t = pose.stateMachine.AddAnyStateTransition(s);
                     t.hasExitTime = false;
                     t.duration = 0;
                     t.canTransitionToSelf = false;
                     t.AddCondition(AnimatorConditionMode.Equals, i, cy.parameter);
+                }
+                if (firstPoseState != null)
+                {
+                    var tUnder = pose.stateMachine.AddAnyStateTransition(firstPoseState);
+                    tUnder.hasExitTime = false;
+                    tUnder.duration = 0;
+                    tUnder.canTransitionToSelf = false;
+                    tUnder.AddCondition(AnimatorConditionMode.Less, 0, cy.parameter);
+                    var tOver = pose.stateMachine.AddAnyStateTransition(firstPoseState);
+                    tOver.hasExitTime = false;
+                    tOver.duration = 0;
+                    tOver.canTransitionToSelf = false;
+                    tOver.AddCondition(AnimatorConditionMode.Greater, n - 1, cy.parameter);
                 }
 
                 // Step: each press moves the Int on by one (local; the Int is synced to everyone).
@@ -330,8 +382,39 @@ namespace lilMCR.MenuStudio
                     back.duration = 0;
                     back.AddCondition(AnimatorConditionMode.IfNot, 0, cy.PressParameter);
                 }
+                // Runtime recovery: if saved data or an outdated Snapshot sets an out-of-range Int (< 0 or >= n),
+                // pressing Next resets the cycle back to state 0 instead of stalling permanently in Idle.
+                var recover = AddState(step.stateMachine, "Recover", empty, new Vector3(550, 60 * n));
+                var recDriver = recover.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
+                recDriver.localOnly = true;
+                recDriver.parameters = new List<VRC_AvatarParameterDriver.Parameter>
+                {
+                    new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Set, name = cy.parameter, value = 0 }
+                };
+                var goUnder = idle.AddTransition(recover);
+                goUnder.hasExitTime = false;
+                goUnder.duration = 0;
+                goUnder.AddCondition(AnimatorConditionMode.If, 0, cy.PressParameter);
+                goUnder.AddCondition(AnimatorConditionMode.Less, 0, cy.parameter);
+                var goOver = idle.AddTransition(recover);
+                goOver.hasExitTime = false;
+                goOver.duration = 0;
+                goOver.AddCondition(AnimatorConditionMode.If, 0, cy.PressParameter);
+                goOver.AddCondition(AnimatorConditionMode.Greater, n - 1, cy.parameter);
+                var backRec = recover.AddTransition(idle);
+                backRec.hasExitTime = false;
+                backRec.duration = 0;
+                backRec.AddCondition(AnimatorConditionMode.IfNot, 0, cy.PressParameter);
+
                 parameters.Add(Config(cy.parameter, ParameterSyncType.Int, 0, cy.saved, false));
                 parameters.Add(Config(cy.PressParameter, ParameterSyncType.Bool, 0, false, true));
+            }
+
+            var cycleStateCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var cy in avatarRoot.GetComponentsInChildren<MacaronMenuCycle>(true))
+            {
+                if (cy != null && cy.enabled && cy.gameObject.activeInHierarchy && !string.IsNullOrEmpty(cy.parameter) && cy.stateNames != null && cy.stateNames.Count >= 2)
+                    cycleStateCounts[cy.parameter] = cy.stateNames.Count;
             }
 
             foreach (var sn in avatarRoot.GetComponentsInChildren<MacaronMenuSnapshot>(true))
@@ -347,8 +430,17 @@ namespace lilMCR.MenuStudio
                 driver.localOnly = true;
                 driver.parameters = new List<VRC_AvatarParameterDriver.Parameter>();
                 foreach (var v in sn.values)
-                    if (!string.IsNullOrEmpty(v.parameter))
-                        driver.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Set, name = v.parameter, value = v.value });
+                {
+                    if (string.IsNullOrEmpty(v.parameter)) continue;
+                    float val = v.value;
+                    if (cycleStateCounts.TryGetValue(v.parameter, out int maxStates) && (val < 0f || val >= maxStates))
+                    {
+                        int clamped = Mathf.Clamp(Mathf.RoundToInt(val), 0, maxStates - 1);
+                        Debug.LogWarning("[lilMCR Menu Studio] Snapshot '" + sn.name + "' referenced out-of-range Cycle value " + val + " for '" + v.parameter + "' (valid 0.." + (maxStates - 1) + "); clamped to " + clamped + ".");
+                        val = clamped;
+                    }
+                    driver.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Set, name = v.parameter, value = val });
+                }
                 var go = idle.AddTransition(apply);
                 go.hasExitTime = false;
                 go.duration = 0;

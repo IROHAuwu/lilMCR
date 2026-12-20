@@ -1609,7 +1609,9 @@ namespace liltoon_MCR
             private readonly GameObject avatar;
             private readonly Func<UnityEngine.Object, bool> isTemporary;
             private readonly Action<UnityEngine.Object> saveAsset;
-            private readonly Dictionary<AnimationClip, AnimationClip> clipMap = new Dictionary<AnimationClip, AnimationClip>();
+            private readonly Dictionary<AnimationClip, AnimationClip> globalClipMap = new Dictionary<AnimationClip, AnimationClip>();
+            private readonly Dictionary<AnimationClip, AnimationClip> rootClipMap = new Dictionary<AnimationClip, AnimationClip>();
+            private readonly Dictionary<(AnimationClip, Transform), AnimationClip> scopedClipMap = new Dictionary<(AnimationClip, Transform), AnimationClip>();
 
             public BuildClipSession(
                 GameObject avatar,
@@ -1625,20 +1627,115 @@ namespace liltoon_MCR
             {
                 if(clip == null) return null;
                 AnimationClip existing;
-                if(clipMap.TryGetValue(clip, out existing)) return existing;
-                if(isTemporary(clip) || !EditorUtility.IsPersistent(clip)) return clip;
+                if(globalClipMap.TryGetValue(clip, out existing)) return existing;
                 AnimationClip clone = UnityEngine.Object.Instantiate(clip);
                 clone.name = clip.name;
                 if(saveAsset != null) saveAsset(clone);
                 if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, clone);
-                clipMap[clip] = clone;
+                globalClipMap[clip] = clone;
                 return clone;
+            }
+
+            public AnimationClip GetWritableClip(AnimationClip clip, Transform pathRoot)
+            {
+                if(clip == null) return null;
+                bool isScoped = pathRoot != null && (avatar == null || pathRoot != avatar.transform);
+                AnimationClip existing;
+                if(!isScoped)
+                {
+                    if(rootClipMap.TryGetValue(clip, out existing)) return existing;
+                    // Always clone so sibling pathRoots sharing a temporary clip never observe mutated curves.
+                    AnimationClip clone = UnityEngine.Object.Instantiate(clip);
+                    clone.name = clip.name;
+                    if(saveAsset != null) saveAsset(clone);
+                    if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, clone);
+                    rootClipMap[clip] = clone;
+                    return clone;
+                }
+                else
+                {
+                    var key = (clip, pathRoot);
+                    if(scopedClipMap.TryGetValue(key, out existing)) return existing;
+                    AnimationClip clone = UnityEngine.Object.Instantiate(clip);
+                    clone.name = clip.name;
+                    if(saveAsset != null) saveAsset(clone);
+                    if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, clone);
+                    scopedClipMap[key] = clone;
+                    return clone;
+                }
             }
 
             public void CommitRebindings()
             {
-                if(clipMap.Count == 0 || avatar == null) return;
-                RebindAvatarClips(avatar, clipMap, isTemporary, saveAsset);
+                if(avatar == null) return;
+                // Scoped rebindings MUST run before rootClipMap/globalClipMap so child Animator / MA MergeAnimator
+                // controllers receive their own pathRoot-specific clone, rootClipMap only rebinds root-scoped
+                // Animators / MergeAnimators without touching unselected child Animators, and globalClipMap
+                // preserves avatar-wide rebinding for legacy 1-arg callers.
+                if(scopedClipMap.Count > 0)
+                    RebindScopedAvatarClips(avatar, scopedClipMap, isTemporary, saveAsset);
+                if(rootClipMap.Count > 0)
+                    RebindAvatarClips(avatar, rootClipMap, isTemporary, saveAsset, rootScopeOnly: true);
+                if(globalClipMap.Count > 0)
+                    RebindAvatarClips(avatar, globalClipMap, isTemporary, saveAsset, rootScopeOnly: false);
+            }
+        }
+
+        public static void RebindScopedAvatarClips(
+            GameObject avatar,
+            Dictionary<(AnimationClip, Transform), AnimationClip> scopedClipMap,
+            Func<UnityEngine.Object, bool> isTemporary,
+            Action<UnityEngine.Object> saveAsset)
+        {
+            if(avatar == null || scopedClipMap == null || scopedClipMap.Count == 0) return;
+            if(isTemporary == null) isTemporary = o => o == null || !EditorUtility.IsPersistent(o);
+
+            var byRoot = new Dictionary<Transform, Dictionary<AnimationClip, AnimationClip>>();
+            foreach(var kv in scopedClipMap)
+            {
+                if(kv.Key.Item1 == null || kv.Key.Item2 == null || kv.Value == null) continue;
+                if(!byRoot.TryGetValue(kv.Key.Item2, out var localMap))
+                {
+                    localMap = new Dictionary<AnimationClip, AnimationClip>();
+                    byRoot[kv.Key.Item2] = localMap;
+                }
+                localMap[kv.Key.Item1] = kv.Value;
+            }
+            if(byRoot.Count == 0) return;
+
+            foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
+            {
+                if(anim == null || anim.runtimeAnimatorController == null) continue;
+                if(!byRoot.TryGetValue(anim.transform, out var localMap)) continue;
+                var cMap = new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>();
+                var btMap = new Dictionary<BlendTree, BlendTree>();
+                RuntimeAnimatorController rebound = RebindController(avatar, anim.runtimeAnimatorController, localMap, cMap, btMap, isTemporary, saveAsset);
+                if(rebound != null && rebound != anim.runtimeAnimatorController)
+                    anim.runtimeAnimatorController = rebound;
+            }
+
+            Type mergeType = MacaronLightAdjuster.MAType("ModularAvatarMergeAnimator");
+            if(mergeType != null)
+            {
+                const BindingFlags mFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                FieldInfo fAnim = mergeType.GetField("animator", mFlags);
+                PropertyInfo pAnim = fAnim == null ? mergeType.GetProperty("animator", mFlags) : null;
+                foreach(Component merge in avatar.GetComponentsInChildren(mergeType, true))
+                {
+                    if(merge == null) continue;
+                    Transform pr = MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform);
+                    if(pr == null || !byRoot.TryGetValue(pr, out var localMap)) continue;
+                    var ctrl = (fAnim != null ? fAnim.GetValue(merge) : pAnim != null ? pAnim.GetValue(merge, null) : null) as RuntimeAnimatorController;
+                    if(ctrl == null) continue;
+                    var cMap = new Dictionary<RuntimeAnimatorController, RuntimeAnimatorController>();
+                    var btMap = new Dictionary<BlendTree, BlendTree>();
+                    RuntimeAnimatorController rebound = RebindController(avatar, ctrl, localMap, cMap, btMap, isTemporary, saveAsset);
+                    if(rebound != null && rebound != ctrl)
+                    {
+                        if(fAnim != null) fAnim.SetValue(merge, rebound);
+                        else if(pAnim != null) pAnim.SetValue(merge, rebound, null);
+                    }
+                }
             }
         }
 
@@ -1658,7 +1755,8 @@ namespace liltoon_MCR
             GameObject avatar,
             Dictionary<AnimationClip, AnimationClip> clipMap,
             Func<UnityEngine.Object, bool> isTemporary,
-            Action<UnityEngine.Object> saveAsset)
+            Action<UnityEngine.Object> saveAsset,
+            bool rootScopeOnly = false)
         {
             if(avatar == null || clipMap == null || clipMap.Count == 0) return;
             if(isTemporary == null) isTemporary = o => o == null || !EditorUtility.IsPersistent(o);
@@ -1669,6 +1767,7 @@ namespace liltoon_MCR
             foreach(Animator anim in avatar.GetComponentsInChildren<Animator>(true))
             {
                 if(anim == null || anim.runtimeAnimatorController == null) continue;
+                if(rootScopeOnly && anim.transform != avatar.transform) continue;
                 RuntimeAnimatorController rebound = RebindController(avatar, anim.runtimeAnimatorController, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
                 if(rebound != null && rebound != anim.runtimeAnimatorController)
                     anim.runtimeAnimatorController = rebound;
@@ -1698,6 +1797,7 @@ namespace liltoon_MCR
                 foreach(Component merge in avatar.GetComponentsInChildren(mergeType, true))
                 {
                     if(merge == null) continue;
+                    if(rootScopeOnly && MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform) != avatar.transform) continue;
                     var ctrl = (fAnim != null ? fAnim.GetValue(merge) : pAnim != null ? pAnim.GetValue(merge, null) : null) as RuntimeAnimatorController;
                     if(ctrl == null) continue;
                     RuntimeAnimatorController rebound = RebindController(avatar, ctrl, clipMap, controllerMap, blendTreeMap, isTemporary, saveAsset);
@@ -1823,9 +1923,8 @@ namespace liltoon_MCR
                     controllerMap[rc] = rc;
                     return rc;
                 }
-                AnimatorOverrideController dst = (!isTemporary(aoc) && EditorUtility.IsPersistent(aoc))
-                    ? CloneOverrideController(aoc, avatar, saveAsset)
-                    : aoc;
+                // Always clone so sibling pathRoots sharing a temporary override controller never mutate each other.
+                AnimatorOverrideController dst = CloneOverrideController(aoc, avatar, saveAsset);
                 for(int i = 0; i < overrides.Count; i++)
                 {
                     AnimationClip key = overrides[i].Key;
@@ -1859,13 +1958,7 @@ namespace liltoon_MCR
                 return rc;
             }
 
-            if(isTemporary(ac) || !EditorUtility.IsPersistent(ac))
-            {
-                ReplaceControllerClipsInPlace(ac, clipMap, blendTreeMap, isTemporary, saveAsset);
-                controllerMap[rc] = ac;
-                return ac;
-            }
-
+            // Always clone so sibling pathRoots sharing a temporary AnimatorController never mutate each other.
             AnimatorController cloned = CloneControllerForBuild(ac, clipMap, blendTreeMap, saveAsset);
             if(avatar != null && cloned != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, ac, cloned);
             controllerMap[rc] = cloned;
@@ -1879,73 +1972,6 @@ namespace liltoon_MCR
             if(saveAsset != null) saveAsset(dst);
             if(avatar != null) MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, src, dst);
             return dst;
-        }
-
-        private static void ReplaceControllerClipsInPlace(
-            AnimatorController ac,
-            Dictionary<AnimationClip, AnimationClip> clipMap,
-            Dictionary<BlendTree, BlendTree> blendTreeMap,
-            Func<UnityEngine.Object, bool> isTemporary,
-            Action<UnityEngine.Object> saveAsset)
-        {
-            AnimatorControllerLayer[] layers = ac.layers;
-            if(layers == null || layers.Length == 0) return;
-            var visitedSms = new HashSet<AnimatorStateMachine>();
-            var stateLists = new List<AnimatorState>[layers.Length];
-            for(int i = 0; i < layers.Length; i++)
-            {
-                AnimatorStateMachine sm = layers[i].stateMachine;
-                if(sm != null && visitedSms.Add(sm))
-                    ReplaceStateMachineClips(sm, clipMap, blendTreeMap, isTemporary, saveAsset, visitedSms);
-            }
-            bool overridesChanged = false;
-            for(int i = 0; i < layers.Length; i++)
-            {
-                int syncIdx = layers[i].syncedLayerIndex;
-                if(syncIdx < 0 || syncIdx >= layers.Length || layers[syncIdx].stateMachine == null) continue;
-                if(stateLists[syncIdx] == null)
-                {
-                    stateLists[syncIdx] = new List<AnimatorState>();
-                    CollectStates(layers[syncIdx].stateMachine, stateLists[syncIdx], new HashSet<AnimatorStateMachine>());
-                }
-                foreach(AnimatorState s in stateLists[syncIdx])
-                {
-                    Motion ovr = layers[i].GetOverrideMotion(s);
-                    if(ovr == null) continue;
-                    Motion rep = ReplaceMotionClips(ovr, clipMap, blendTreeMap, isTemporary, saveAsset, false);
-                    if(rep != ovr)
-                    {
-                        layers[i].SetOverrideMotion(s, rep);
-                        overridesChanged = true;
-                    }
-                }
-            }
-            if(overridesChanged) ac.layers = layers;
-        }
-
-        private static void ReplaceStateMachineClips(
-            AnimatorStateMachine sm,
-            Dictionary<AnimationClip, AnimationClip> clipMap,
-            Dictionary<BlendTree, BlendTree> blendTreeMap,
-            Func<UnityEngine.Object, bool> isTemporary,
-            Action<UnityEngine.Object> saveAsset,
-            HashSet<AnimatorStateMachine> visited)
-        {
-            ChildAnimatorState[] states = sm.states;
-            for(int i = 0; i < states.Length; i++)
-            {
-                AnimatorState st = states[i].state;
-                if(st == null || st.motion == null) continue;
-                Motion rep = ReplaceMotionClips(st.motion, clipMap, blendTreeMap, isTemporary, saveAsset, false);
-                if(rep != st.motion) st.motion = rep;
-            }
-            ChildAnimatorStateMachine[] subSms = sm.stateMachines;
-            for(int i = 0; i < subSms.Length; i++)
-            {
-                AnimatorStateMachine sub = subSms[i].stateMachine;
-                if(sub != null && visited.Add(sub))
-                    ReplaceStateMachineClips(sub, clipMap, blendTreeMap, isTemporary, saveAsset, visited);
-            }
         }
 
         private static void CollectStates(AnimatorStateMachine sm, List<AnimatorState> states, HashSet<AnimatorStateMachine> visited)
@@ -2058,6 +2084,20 @@ namespace liltoon_MCR
             dst.minThreshold = src.minThreshold;
             dst.maxThreshold = src.maxThreshold;
             dst.useAutomaticThresholds = src.useAutomaticThresholds;
+            if(src.blendType == BlendTreeType.Direct)
+            {
+                using(var srcSo = new SerializedObject(src))
+                using(var dstSo = new SerializedObject(dst))
+                {
+                    SerializedProperty srcNorm = srcSo.FindProperty("m_NormalizedBlendValues");
+                    SerializedProperty dstNorm = dstSo.FindProperty("m_NormalizedBlendValues");
+                    if(srcNorm != null && dstNorm != null)
+                    {
+                        dstNorm.boolValue = srcNorm.boolValue;
+                        dstSo.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                }
+            }
             return dst;
         }
 

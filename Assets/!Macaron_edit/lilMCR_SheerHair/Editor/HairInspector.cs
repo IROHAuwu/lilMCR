@@ -839,6 +839,7 @@ namespace Macaron.Hair
         {
             if (c.world == null || c.triangles == null || sub < 0 || sub >= c.triangles.Length) return;
             var idx = c.triangles[sub];
+            if (idx == null || idx.Length < 3) return;
             int end = idx.Length - idx.Length % 3;
             HairUvWindow.OverlayMaterial().SetPass(0);
             GL.PushMatrix();

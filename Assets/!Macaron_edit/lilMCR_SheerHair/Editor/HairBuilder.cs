@@ -578,7 +578,7 @@ namespace Macaron.Hair
                         }
                         if (changed)
                         {
-                            if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                            if (writableClip == null) writableClip = session.GetWritableClip(rawClip, pathRoot);
                             AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
                         }
                     }
@@ -595,7 +595,7 @@ namespace Macaron.Hair
                         }
                         EditorCurveBinding newBinding = binding;
                         newBinding.propertyName = "m_Materials.Array.data[" + split.newSub + "]";
-                        if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
+                        if (writableClip == null) writableClip = session.GetWritableClip(rawClip, pathRoot);
                         AnimationUtility.SetObjectReferenceCurve(writableClip, newBinding, newKeys);
                     }
                 }

@@ -77,7 +77,7 @@ namespace liltoon_MCR.ColorChanger
                                 if(p != null && p.original != null && p.material != null && p.material != p.original)
                                     MacaronBuildMaterialMap.RecordClone(avatar, p.original, p.material);
                             }
-                            RecordRemaps(state, map, perSlot);
+                            RecordRemaps(state, session.slots, map, perSlot);
                         }
                     }
                     catch(System.Exception e)
@@ -96,57 +96,53 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
-        static void RecordRemaps(ClipRemapState state, Dictionary<Material, Material> map, List<CCSession.SlotMaterial> perSlot)
+        static void RecordSlotRemap(ClipRemapState state, Renderer renderer, int slotIndex, Material original, Material recolored)
         {
-            if(map != null && map.Count > 0)
+            if(renderer == null || slotIndex < 0 || original == null || recolored == null || recolored == original) return;
+            bool updated = false;
+            for(int i = 0; i < state.SlotRemap.Count; i++)
             {
-                foreach(Material k in state.GlobalRemap.Keys.ToList())
+                CCOutput.SlotClipRemap prev = state.SlotRemap[i];
+                if(prev.renderer == renderer && prev.slotIndex == slotIndex && prev.recolored == original)
                 {
-                    Material cur = state.GlobalRemap[k];
-                    if(cur != null && map.TryGetValue(cur, out Material next))
-                        state.GlobalRemap[k] = next;
+                    prev.recolored = recolored;
+                    state.SlotRemap[i] = prev;
+                    updated = true;
                 }
-                for(int i = 0; i < state.SlotRemap.Count; i++)
+            }
+            if(!updated)
+            {
+                state.SlotRemap.Add(new CCOutput.SlotClipRemap
                 {
-                    CCOutput.SlotClipRemap prev = state.SlotRemap[i];
-                    if(prev.recolored != null && map.TryGetValue(prev.recolored, out Material next))
+                    renderer = renderer,
+                    slotIndex = slotIndex,
+                    original = original,
+                    recolored = recolored
+                });
+            }
+        }
+
+        static void RecordRemaps(ClipRemapState state, List<CCSlot> slots, Dictionary<Material, Material> map, List<CCSession.SlotMaterial> perSlot)
+        {
+            if(slots != null && map != null && map.Count > 0)
+            {
+                var seen = new HashSet<(Renderer, int)>();
+                foreach(var s in slots)
+                {
+                    if(s == null || s.renderer == null || s.submesh < 0 || !seen.Add((s.renderer, s.submesh))) continue;
+                    foreach(var kv in map)
                     {
-                        prev.recolored = next;
-                        state.SlotRemap[i] = prev;
+                        if(kv.Key != null && kv.Value != null && kv.Value != kv.Key)
+                            RecordSlotRemap(state, s.renderer, s.submesh, kv.Key, kv.Value);
                     }
-                }
-                foreach(var kv in map)
-                {
-                    if(kv.Key != null && kv.Value != null && kv.Value != kv.Key)
-                        state.GlobalRemap[kv.Key] = kv.Value;
                 }
             }
             if(perSlot != null)
             {
                 foreach(var p in perSlot)
                 {
-                    if(p == null || p.renderer == null || p.original == null || p.material == null || p.material == p.original) continue;
-                    bool updated = false;
-                    for(int i = 0; i < state.SlotRemap.Count; i++)
-                    {
-                        CCOutput.SlotClipRemap prev = state.SlotRemap[i];
-                        if(prev.renderer == p.renderer && prev.slotIndex == p.index && prev.recolored == p.original)
-                        {
-                            prev.recolored = p.material;
-                            state.SlotRemap[i] = prev;
-                            updated = true;
-                        }
-                    }
-                    if(!updated)
-                    {
-                        state.SlotRemap.Add(new CCOutput.SlotClipRemap
-                        {
-                            renderer = p.renderer,
-                            slotIndex = p.index,
-                            original = p.original,
-                            recolored = p.material
-                        });
-                    }
+                    if(p == null) continue;
+                    RecordSlotRemap(state, p.renderer, p.index, p.original, p.material);
                 }
             }
         }

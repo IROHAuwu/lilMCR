@@ -285,6 +285,7 @@ namespace lilMCR.MenuStudio
                 MSFx.ClearCache();
                 // the dial / pad preview belongs to the item too
                 if (MSPreview.Active) MSPreview.StopSampling();
+                if (!previewMode) MSPreview.ClearDriveParams();
                 radialT = -1f;
                 puppetXY = Vector2.zero;
                 cycleState = 0;
@@ -441,6 +442,7 @@ namespace lilMCR.MenuStudio
             selected = null;
             showExclusive = false;
             MSPreview.StopSampling();
+            if (!previewMode) MSPreview.ClearDriveParams();
         }
 
         // ---------------------------------------------------------------------------------------------------------------
@@ -1701,7 +1703,11 @@ namespace lilMCR.MenuStudio
             // Menu Studio's own controls
             var radial = item.GetComponent<MacaronMenuRadial>();
             if (radial != null)
-                MSComponentGUI.Radial(radial, ref radialT, t => MSPreview.ApplyDrives(radial.drives, d => MSAnim.Evaluate(d, t)));
+                MSComponentGUI.Radial(radial, ref radialT, t =>
+                {
+                    MSPreview.RecordDriveParam(avatar, radial.parameter, t);
+                    MSPreview.ApplyDrives(radial.drives, d => MSAnim.Evaluate(d, t));
+                });
             else
                 DrawFxRadialSlider(s);
             var puppet = item.GetComponent<MacaronMenuPuppet>();
@@ -1709,7 +1715,11 @@ namespace lilMCR.MenuStudio
                 MSComponentGUI.Puppet(puppet, ref puppetXY, xy => MSPreview.ApplyDrives(puppet.drives, d => MSAnim.EvaluatePuppet(d, xy)));
             var cycle = item.GetComponent<MacaronMenuCycle>();
             if (cycle != null)
-                MSComponentGUI.Cycle(cycle, ref cycleState, k => MSPreview.ApplyDrives(cycle.drives, d => MSAnim.KeyOr(d, k)));
+                MSComponentGUI.Cycle(cycle, ref cycleState, k =>
+                {
+                    MSPreview.RecordDriveParam(avatar, cycle.parameter, k);
+                    MSPreview.ApplyDrives(cycle.drives, d => MSAnim.KeyOr(d, k));
+                });
             var snap = item.GetComponent<MacaronMenuSnapshot>();
             if (snap != null) MSComponentGUI.Snapshot(snap, avatar.gameObject);
 
