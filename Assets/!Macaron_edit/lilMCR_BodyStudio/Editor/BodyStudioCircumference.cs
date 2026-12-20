@@ -1762,8 +1762,8 @@ namespace lilMCR.BodyStudio
                     float h = EvaluateSpineAnchorHeight(cache, in cache.BustAnchor, postWorld, rootPos, up);
                     if (map.HasBreastBones && cache.HasSkinnedBreastWeights)
                     {
-                        float rootScaleY = Mathf.Max(0.01f, cache.AvatarRoot.transform.lossyScale.magnitude / 1.7320508f);
-                        float bOffset = 0.5f * (main.breastHeight.EffectiveLeft + main.breastHeight.EffectiveRight) * rootScaleY;
+                        float hScale = SanitizePositive(main.overallHeight);
+                        float bOffset = 0.5f * (main.breastHeight.EffectiveLeft + main.breastHeight.EffectiveRight) * hScale;
                         h += bOffset;
                     }
                     Vector3 origin = GetSpinePointAtHeight(cache.TorsoChainBones, postWorld, rootPos, up, h);
@@ -1802,7 +1802,7 @@ namespace lilMCR.BodyStudio
                     }
                     else
                     {
-                        float scaleH = cache.RestAvatarHeight * main.overallHeight;
+                        float scaleH = cache.RestAvatarHeight * SanitizePositive(main.overallHeight);
                         hHip = hHips + cache.HipHipsOffsetRatio * scaleH;
                     }
                     Vector3 origin = GetPelvisPointAtHeight(map, postWorld, rootPos, up, hHip);
@@ -2160,52 +2160,51 @@ namespace lilMCR.BodyStudio
                 return null;
 
             var output = new List<Vector2>(n);
+            float touchDistSq = (0.010f * avatarScale) * (0.010f * avatarScale);
+
             if (primary != null)
             {
+                var accepted = new HashSet<ComponentInfo> { primary };
                 AddComponentPoints(primary, edgePoints2D, output);
 
                 // For torso (especially modular bodies with separate breast shell meshes), include only
-                // secondary components that physically touch/overlap the primary torso shell (within 8 mm),
+                // secondary components that physically touch/overlap the accepted torso shell,
                 // while rejecting any detached exterior loop (tail, hair strand, opposite limb).
                 if (!isThighSlice && comps.Count > 1)
-                {
-                    float touchDistSq = (0.008f * avatarScale) * (0.008f * avatarScale);
-                    for (int i = 0; i < comps.Count; i++)
-                    {
-                        ComponentInfo other = comps[i];
-                        if (other == primary || other.Nodes.Count < 3) continue;
-                        if (other.IsClosedLoop && Math.Abs(other.WindingSum) < 1.5)
-                        {
-                            if (!ComponentTouchesPrimary(other, primary, edgePoints2D, touchDistSq))
-                                continue;
-                        }
-                        if (ComponentTouchesPrimary(other, primary, edgePoints2D, touchDistSq))
-                            AddComponentPoints(other, edgePoints2D, output);
-                    }
-                }
+                    AppendTouchingSecondaryComponents(comps, accepted, edgePoints2D, output, touchDistSq);
+
                 return output;
             }
 
             // Fallback when armpit or UV-seam gaps split the enclosing loop into open arcs around (0, 0):
-            // reject any closed non-enclosing exterior loop and distant outliers, keeping arcs around (0, 0).
+            // 1. Collect valid open/enclosing torso arcs around (0, 0), rejecting closed non-enclosing
+            //    exterior tubes (tails, hair strands, opposite limbs) and distant outliers in pass 1.
             float maxRadius = (isThighSlice ? 0.22f : 0.36f) * avatarScale;
             float maxRadiusSq = maxRadius * maxRadius;
             double totalWinding = 0.0;
+            var acceptedFallback = new HashSet<ComponentInfo>();
 
             for (int i = 0; i < comps.Count; i++)
             {
                 ComponentInfo c = comps[i];
                 if (c.Nodes.Count < 3) continue;
                 if (c.MinDistSqToOrigin > maxRadiusSq) continue;
-                // A closed loop with ~0 winding around (0, 0) is an exterior tube (tail, strand, other leg).
+                // A closed loop with ~0 winding around (0, 0) is an exterior loop unless it touches the torso shell below.
                 if (c.IsClosedLoop && Math.Abs(c.WindingSum) < 1.5) continue;
 
+                acceptedFallback.Add(c);
                 AddComponentPoints(c, edgePoints2D, output);
                 totalWinding += c.WindingSum;
             }
 
             if (output.Count < 3 || (isThighSlice && Math.Abs(totalWinding) < 1.2))
                 return null;
+
+            // 2. For torso slices (Bust/Underbust/Waist/Hip), include secondary components
+            //    (such as closed modular breast shell loops anterior to the spine) that physically
+            //    touch/overlap the accepted open torso arcs within touchDistSq.
+            if (!isThighSlice && comps.Count > acceptedFallback.Count)
+                AppendTouchingSecondaryComponents(comps, acceptedFallback, edgePoints2D, output, touchDistSq);
 
             return output;
         }
@@ -2216,55 +2215,96 @@ namespace lilMCR.BodyStudio
                 dst.Add(src[comp.Nodes[i]]);
         }
 
-        private static bool ComponentTouchesPrimary(
-            ComponentInfo candidate,
-            ComponentInfo primary,
+        private static void AppendTouchingSecondaryComponents(
+            List<ComponentInfo> comps,
+            HashSet<ComponentInfo> accepted,
             List<Vector2> pts,
+            List<Vector2> output,
             float maxDistSq)
         {
-            float pad = Mathf.Max(1e-5f, Mathf.Sqrt(maxDistSq));
-            if (candidate.UMax < primary.UMin - pad || candidate.UMin > primary.UMax + pad
-                || candidate.VMax < primary.VMin - pad || candidate.VMin > primary.VMax + pad)
-            {
-                return false;
-            }
+            if (output.Count == 0) return;
 
+            float pad = Mathf.Max(1e-5f, Mathf.Sqrt(maxDistSq));
             float invCell = 1f / pad;
-            var grid = new Dictionary<PosKey2D, List<int>>(primary.Nodes.Count);
-            for (int j = 0; j < primary.Nodes.Count; j++)
+            var grid = new Dictionary<PosKey2D, List<Vector2>>(output.Count + 32);
+
+            float uMin = float.PositiveInfinity, uMax = float.NegativeInfinity;
+            float vMin = float.PositiveInfinity, vMax = float.NegativeInfinity;
+
+            void IndexPoint(Vector2 p)
             {
-                int pIdx = primary.Nodes[j];
-                Vector2 b = pts[pIdx];
-                var key = new PosKey2D(Mathf.FloorToInt(b.x * invCell), Mathf.FloorToInt(b.y * invCell));
-                if (!grid.TryGetValue(key, out List<int> bucket))
+                if (p.x < uMin) uMin = p.x;
+                if (p.x > uMax) uMax = p.x;
+                if (p.y < vMin) vMin = p.y;
+                if (p.y > vMax) vMax = p.y;
+
+                var key = new PosKey2D(Mathf.FloorToInt(p.x * invCell), Mathf.FloorToInt(p.y * invCell));
+                if (!grid.TryGetValue(key, out List<Vector2> bucket))
                 {
-                    bucket = new List<int>(4);
+                    bucket = new List<Vector2>(4);
                     grid.Add(key, bucket);
                 }
-                bucket.Add(pIdx);
+                bucket.Add(p);
             }
 
-            for (int i = 0; i < candidate.Nodes.Count; i++)
+            for (int i = 0; i < output.Count; i++)
+                IndexPoint(output[i]);
+
+            for (int pass = 0; pass < 3; pass++)
             {
-                Vector2 a = pts[candidate.Nodes[i]];
-                int cx = Mathf.FloorToInt(a.x * invCell);
-                int cy = Mathf.FloorToInt(a.y * invCell);
-                for (int dx = -1; dx <= 1; dx++)
+                bool addedAny = false;
+                for (int i = 0; i < comps.Count; i++)
                 {
-                    for (int dy = -1; dy <= 1; dy++)
+                    ComponentInfo other = comps[i];
+                    if (accepted.Contains(other) || other.Nodes.Count < 3)
+                        continue;
+
+                    if (other.UMax < uMin - pad || other.UMin > uMax + pad
+                        || other.VMax < vMin - pad || other.VMin > vMax + pad)
                     {
-                        if (grid.TryGetValue(new PosKey2D(cx + dx, cy + dy), out List<int> bucket))
+                        continue;
+                    }
+
+                    bool touches = false;
+                    for (int nIdx = 0; nIdx < other.Nodes.Count && !touches; nIdx++)
+                    {
+                        Vector2 a = pts[other.Nodes[nIdx]];
+                        int cx = Mathf.FloorToInt(a.x * invCell);
+                        int cy = Mathf.FloorToInt(a.y * invCell);
+                        for (int dx = -1; dx <= 1 && !touches; dx++)
                         {
-                            for (int k = 0; k < bucket.Count; k++)
+                            for (int dy = -1; dy <= 1; dy++)
                             {
-                                if ((a - pts[bucket[k]]).sqrMagnitude <= maxDistSq)
-                                    return true;
+                                if (grid.TryGetValue(new PosKey2D(cx + dx, cy + dy), out List<Vector2> bucket))
+                                {
+                                    for (int k = 0; k < bucket.Count; k++)
+                                    {
+                                        if ((a - bucket[k]).sqrMagnitude <= maxDistSq)
+                                        {
+                                            touches = true;
+                                            break;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
+
+                    if (touches)
+                    {
+                        accepted.Add(other);
+                        for (int nIdx = 0; nIdx < other.Nodes.Count; nIdx++)
+                        {
+                            Vector2 p = pts[other.Nodes[nIdx]];
+                            output.Add(p);
+                            IndexPoint(p);
+                        }
+                        addedAny = true;
+                    }
                 }
+
+                if (!addedAny) break;
             }
-            return false;
         }
 
         //------------------------------------------------------------------------------------------

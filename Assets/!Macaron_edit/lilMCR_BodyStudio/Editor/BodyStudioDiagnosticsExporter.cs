@@ -220,20 +220,45 @@ namespace lilMCR.BodyStudio
     {
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
-        private static readonly Regex WindowsDrivePathRegex = new Regex(
-            @"[A-Za-z]:(?:\\\\|[\\/])[^\s""'<>|\r\n\\]*(?:(?:\\\\|[\\/])[^\s""'<>|\r\n\\]+)*",
+        private const string PathTailWithSpacesPattern =
+            @"(?:[^""'<>|\r\n\\/]{1,120}(?:\\\\|[\\/]))*"
+            + @"(?:[^\s""'<>|\r\n\\/:]+(?:[ \t]+[^\s""'<>|\r\n\\/:]+){0,8}\.[A-Za-z0-9]{1,12}\b"
+            + @"|[^\s""'<>|\r\n\\/]*(?:[ \t]+[^\s""'<>|\r\n\\/:]+){0,8}(?=$|[\r\n""'<>|:]|\\+"")"
+            + @"|[^\s""'<>|\r\n\\]*)";
+
+        private const string QuotedPathPrefixPattern =
+            @"(?:<(?:Assets|ProjectRoot|AppData|TempCache|ConsoleLog|TempDir|UserDir|SystemData)>(?:\\\\|[\\/])?"
+            + @"|[A-Za-z]:(?:\\\\|[\\/])"
+            + @"|(?<![A-Za-z]:)(?:\\\\\\\\|\\\\)[A-Za-z0-9_.\-]+(?:\\\\|[\\/])"
+            + @"|/(?:Users|home|private/var|var/folders|tmp|mnt/[A-Za-z]|Volumes)(?:/|(?=['""\\])))";
+
+        private static readonly Regex JsonEscapedQuotedPathRegex = new Regex(
+            @"\\""" + QuotedPathPrefixPattern + @"(?:[^""\\\r\n]|\\[^""\r\n])*\\""",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        private static readonly Regex UncPathRegex = new Regex(
-            @"(?<![A-Za-z]:)(?:\\\\\\\\|\\\\)[A-Za-z0-9_.\-]+(?:\\\\|[\\/])[^\s""'<>|\r\n\\]*(?:(?:\\\\|[\\/])[^\s""'<>|\r\n\\]+)*",
+        private static readonly Regex SingleQuotedPathRegex = new Regex(
+            @"'" + QuotedPathPrefixPattern + @"[^'\r\n]*'",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        private static readonly Regex PosixUserPathRegex = new Regex(
-            @"/(?:Users|home|private/var|var/folders|tmp|mnt/[A-Za-z])(?:/[^\s""'<>|\r\n\\]*)*",
+        private static readonly Regex DoubleQuotedPathRegex = new Regex(
+            @"""" + QuotedPathPrefixPattern + @"(?:[^""\\\r\n]|\\[^""\r\n])*""",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex RedactedRootSubpathRegex = new Regex(
-            @"<(?:Assets|ProjectRoot|AppData|TempCache|ConsoleLog|TempDir|UserDir)>(?:(?:\\\\|[\\/])[^\s""'<>|\r\n\\]+)+",
+            @"<(?:Assets|ProjectRoot|AppData|TempCache|ConsoleLog|TempDir|UserDir|SystemData)>(?:\\\\|[\\/])"
+            + PathTailWithSpacesPattern,
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex WindowsDrivePathRegex = new Regex(
+            @"[A-Za-z]:(?:\\\\|[\\/])" + PathTailWithSpacesPattern,
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex UncPathRegex = new Regex(
+            @"(?<![A-Za-z]:)(?:\\\\\\\\|\\\\)[A-Za-z0-9_.\-]+(?:\\\\|[\\/])" + PathTailWithSpacesPattern,
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex PosixUserPathRegex = new Regex(
+            @"/(?:Users|home|private/var|var/folders|tmp|mnt/[A-Za-z]|Volumes)(?:/" + PathTailWithSpacesPattern + @")?",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex ReadmeBadgeVersionRegex = new Regex(
@@ -1768,40 +1793,25 @@ namespace lilMCR.BodyStudio
             if (string.IsNullOrEmpty(raw)) return raw ?? "";
             string s = raw;
 
-            // 1. Scrub full Windows drive paths, UNC paths, and POSIX user/temp paths first
-            //    so subdirectories and filenames are redacted in their entirety.
+            // 1. Scrub known Unity & OS directories first (ordered longest path first so <Assets>
+            //    matches before <ProjectRoot> and <UserDir>, preserving root markers on paths with spaces).
+            List<(string path, string token)> roots = CollectSensitiveRootsLongestFirst();
+            for (int i = 0; i < roots.Count; i++)
+                s = ReplacePathVariants(s, roots[i].path, roots[i].token);
+
+            // 2. Scrub quoted paths (\"...\", '...', "...") containing spaces, parentheses, or extensionless folders.
+            s = JsonEscapedQuotedPathRegex.Replace(s, "\\\"<RedactedPath>\\\"");
+            s = SingleQuotedPathRegex.Replace(s, "'<RedactedPath>'");
+            s = DoubleQuotedPathRegex.Replace(s, "\"<RedactedPath>\"");
+
+            // 3. Consume any remaining relative subpaths under redacted roots (including spaces)
+            //    and any unquoted Windows drive, UNC, or POSIX user/temp paths (including spaces).
+            s = RedactedRootSubpathRegex.Replace(s, "<RedactedPath>");
             s = WindowsDrivePathRegex.Replace(s, "<RedactedPath>");
             s = UncPathRegex.Replace(s, "<RedactedUncPath>");
             s = PosixUserPathRegex.Replace(s, "<RedactedPath>");
 
-            // 2. Scrub known Unity / OS directories on any non-standard mount points.
-            try
-            {
-                s = ReplacePathVariants(s, Application.dataPath, "<Assets>");
-                DirectoryInfo projParent = Directory.GetParent(Application.dataPath);
-                if (projParent != null)
-                    s = ReplacePathVariants(s, projParent.FullName, "<ProjectRoot>");
-
-                s = ReplacePathVariants(s, Application.persistentDataPath, "<AppData>");
-                s = ReplacePathVariants(s, Application.temporaryCachePath, "<TempCache>");
-                s = ReplacePathVariants(s, Application.consoleLogPath, "<ConsoleLog>");
-            }
-            catch { }
-
-            try
-            {
-                s = ReplacePathVariants(s, Path.GetTempPath(), "<TempDir>");
-                s = ReplacePathVariants(s, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "<UserDir>");
-                s = ReplacePathVariants(s, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "<UserDir>");
-                s = ReplacePathVariants(s, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "<UserDir>");
-                s = ReplacePathVariants(s, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "<UserDir>");
-                s = ReplacePathVariants(s, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "<UserDir>");
-            }
-            catch { }
-
-            s = RedactedRootSubpathRegex.Replace(s, "<RedactedPath>");
-
-            // 3. Scrub current OS UserName and MachineName anywhere they remain.
+            // 4. Scrub current OS UserName and MachineName anywhere they remain.
             try
             {
                 string user = Environment.UserName;
@@ -1821,6 +1831,66 @@ namespace lilMCR.BodyStudio
             catch { }
 
             return s;
+        }
+
+        private static List<(string path, string token)> CollectSensitiveRootsLongestFirst()
+        {
+            var list = new List<(string path, string token)>(16);
+
+            void AddCandidate(string rawPath, string token)
+            {
+                if (string.IsNullOrWhiteSpace(rawPath)) return;
+                string trimmed = rawPath.Trim().TrimEnd('\\', '/');
+                if (trimmed.Length < 3) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (string.Equals(list[i].path, trimmed, StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
+                list.Add((trimmed, token));
+            }
+
+            try
+            {
+                string dataPath = Application.dataPath;
+                AddCandidate(dataPath, "<Assets>");
+                if (!string.IsNullOrEmpty(dataPath))
+                {
+                    DirectoryInfo projParent = Directory.GetParent(dataPath);
+                    if (projParent != null)
+                        AddCandidate(projParent.FullName, "<ProjectRoot>");
+                }
+            }
+            catch { }
+
+            try { AddCandidate(Application.persistentDataPath, "<AppData>"); } catch { }
+            try { AddCandidate(Application.temporaryCachePath, "<TempCache>"); } catch { }
+            try { AddCandidate(Application.consoleLogPath, "<ConsoleLog>"); } catch { }
+            try { AddCandidate(Path.GetTempPath(), "<TempDir>"); } catch { }
+
+            try
+            {
+                AddCandidate(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "<UserDir>");
+                AddCandidate(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "<UserDir>");
+                AddCandidate(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "<UserDir>");
+                AddCandidate(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "<UserDir>");
+                AddCandidate(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "<UserDir>");
+                AddCandidate(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "<SystemData>");
+            }
+            catch { }
+
+            try
+            {
+                AddCandidate(Environment.GetEnvironmentVariable("OneDrive"), "<UserDir>");
+                AddCandidate(Environment.GetEnvironmentVariable("OneDriveConsumer"), "<UserDir>");
+                AddCandidate(Environment.GetEnvironmentVariable("OneDriveCommercial"), "<UserDir>");
+                AddCandidate(Environment.GetEnvironmentVariable("USERPROFILE"), "<UserDir>");
+                AddCandidate(Environment.GetEnvironmentVariable("HOME"), "<UserDir>");
+            }
+            catch { }
+
+            list.Sort((a, b) => b.path.Length.CompareTo(a.path.Length));
+            return list;
         }
 
         private static bool IsProtectedToken(string candidate)
