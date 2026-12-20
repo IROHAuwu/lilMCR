@@ -166,6 +166,11 @@ namespace lilMCR.BodyStudio
             }
 
             RefreshSubtreeMatrices(avatarRoot.transform, toggleMode, toggleFloorShiftY, floorPivot, boneResult);
+
+            if (!toggleMode && studio != null && studio.protection != null && studio.protection.syncConstraintsAndContacts)
+            {
+                BodyStudioBonePass.ApplyPostFloorConstraintSync(avatarRoot, boneResult);
+            }
         }
 
         private static void RefreshSubtreeMatrices(
@@ -188,7 +193,7 @@ namespace lilMCR.BodyStudio
                 if (parent != null && boneResult.PreWorldMatrices.TryGetValue(parent, out Matrix4x4 parentPre))
                 {
                     boneResult.PreWorldMatrices[current] = isVirtualScale
-                        ? parentPre
+                        ? parentPre * Matrix4x4.Rotate(current.localRotation)
                         : parentPre * Matrix4x4.TRS(current.localPosition, current.localRotation, current.localScale);
                 }
                 else
