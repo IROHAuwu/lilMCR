@@ -893,7 +893,164 @@ struct lmpV2F
     LIL_VERTEX_OUTPUT_STEREO
 };
 
-lmpV2F lmpVert(lmpAppdata input)
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && defined(MCR_INDENT_TESS_SUPPORTED)
+    #define LMP_INDENT_TESS_AVAILABLE 1
+#else
+    #define LMP_INDENT_TESS_AVAILABLE 0
+#endif
+
+#if defined(LIL_TESSELLATION) && defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+// Evaluates single-pass Skin Press displacement and analytical surface normal perturbation from predecoded (smoothOS, vertexHand)
+// so tessellated domain vertices never decode interpolated octahedral UV6 across wrist/tangent seams and never double-displace,
+// without coupling to any internal static symbol in mcr_indent.hlsl.
+void LMP_IndentOS_Predecoded(
+    inout float4 positionOS,
+    inout float3 normalOS,
+    float3 smoothOS,
+    int vertexHand,
+    float2 uvMain)
+{
+    [branch]
+    if(!MCR_IndentActive()) return;
+
+    int count = MCR_IndentTargetCount();
+    [branch]
+    if(count <= 0) return;
+
+    float3 origPosWS = lilTransformOStoWS(positionOS.xyz);
+    float3 smoothWS = lilTransformNormalOStoWS(smoothOS, true);
+
+    float mask = MCR_IndentSampleMask(uvMain);
+    [branch]
+    if(mask <= 0.0001) return;
+
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
+    bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
+    float sideSquish = saturate(_MCR_IndentSideSquish);
+    bool useBulge = _MCR_IndentBulge > 0.0001;
+
+    float prod = 1.0;
+    float3 gradW_WS = float3(0.0, 0.0, 0.0);
+    float bulgeSum = 0.0;
+    float3 bulgeGradWS = float3(0.0, 0.0, 0.0);
+    float3 sidePushWS = float3(0.0, 0.0, 0.0);
+
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
+
+        float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
+        float3 latVec;
+        bool inside = MCR_IndentContactTerms(
+            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
+
+        if(inside && u_i > 0.0)
+        {
+            float oneMinusU = 1.0 - clamp(u_i, 0.0, 0.9999);
+            float depthRatio = penSoft / max(maxDepth, MCR_TINY);
+            float3 g_i = latVec * (gLatScalar * depthRatio * frontGate * reach3D);
+            gradW_WS = gradW_WS * oneMinusU + prod * g_i;
+            prod *= oneMinusU;
+
+            if(sideSquish > 0.0001)
+            {
+                float rho2 = dot(latVec, latVec);
+                if(rho2 > 1e-10)
+                {
+                    float3 latDir = latVec * rsqrt(rho2);
+                    float uLat = 1.0 - tLat;
+                    float sideBell = 16.0 * tLat * tLat * uLat * uLat;
+                    sidePushWS += latDir * (penSoft * frontGate * reach3D * sideSquish * 0.45 * sideBell);
+                }
+            }
+        }
+
+        if(useBulge && penSoft > 0.0 && frontGate > 0.0001 && reach3D > 0.0001 && tLat > 0.65 && tLat < 1.35)
+        {
+            float tB = saturate((tLat - 0.65) / 0.7);
+            float omt = 1.0 - tB;
+            float depthFrac = penSoft / max(maxDepth, MCR_TINY);
+            float b = 16.0 * tB * tB * omt * omt * depthFrac * frontGate * reach3D;
+            if(b > bulgeSum)
+            {
+                bulgeSum = b;
+                float dbdt = 32.0 * tB * omt * (1.0 - 2.0 * tB);
+                float dbdtLat = dbdt / 0.7;
+                float divF = max(funnelR * funnelR * max(tLat, MCR_EPS), 1e-10);
+                bulgeGradWS = latVec * ((dbdtLat * depthFrac * frontGate * reach3D) / divF);
+            }
+        }
+    }
+
+    float W = saturate(1.0 - prod);
+    float amt = saturate(_MCR_IndentAmount) * mask;
+
+    float indentDepth = maxDepth * amt * W;
+    float bulgeHeight = 0.0;
+    if(useBulge && bulgeSum > 0.0)
+    {
+        float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+        bulgeHeight = maxDepth * amt * bulgeCoeff * bulgeSum * (1.0 - W);
+    }
+
+    sidePushWS *= amt;
+    float sideLen2 = dot(sidePushWS, sidePushWS);
+    float maxSide = maxDepth * amt * 0.55;
+    if(sideLen2 > maxSide * maxSide && sideLen2 > 1e-14)
+    {
+        sidePushWS *= maxSide * rsqrt(sideLen2);
+    }
+
+    float netDisp = indentDepth - bulgeHeight;
+    if(abs(netDisp) > 1e-7 || sideLen2 > 1e-14)
+    {
+        float3 displacedWS = origPosWS - smoothWS * netDisp + sidePushWS;
+        positionOS.xyz = lilTransformWStoOS(displacedWS);
+    }
+
+    if(W > 0.0001 || bulgeHeight > 0.0)
+    {
+        float3 gradD_WS = (maxDepth * amt) * gradW_WS;
+        if(useBulge && bulgeHeight > 0.0)
+        {
+            float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+            gradD_WS -= (maxDepth * amt * bulgeCoeff * (1.0 - W)) * bulgeGradWS;
+        }
+        gradD_WS *= max(_MCR_IndentNormalStrength, 0.0);
+
+        float3 gradTanWS = gradD_WS - smoothWS * dot(gradD_WS, smoothWS);
+        float g2 = dot(gradTanWS, gradTanWS);
+        if(g2 > 1e-12)
+        {
+            gradTanWS *= rsqrt(1.0 + g2 / 0.4225);
+        }
+
+        float3 perturbedWS = smoothWS + gradTanWS;
+        float pLen2 = dot(perturbedWS, perturbedWS);
+        if(pLen2 > 1e-12)
+        {
+            perturbedWS *= rsqrt(pLen2);
+            float3 newNormalOS = mul(perturbedWS, (float3x3)LIL_MATRIX_M);
+            float nnLen2 = dot(newNormalOS, newNormalOS);
+            if(nnLen2 > 1e-12)
+            {
+                normalOS = newNormalOS * rsqrt(nnLen2);
+            }
+        }
+    }
+}
+#endif
+
+lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int preHand)
 {
     lmpV2F o = (lmpV2F)0;
     LIL_SETUP_INSTANCE_ID(input);
@@ -901,10 +1058,15 @@ lmpV2F lmpVert(lmpAppdata input)
     o.positionCS = float4(0, 0, 0, 1);
 #if defined(LMP_ACTIVE)
     // Hidden by lilToon's Invisible switch or inside World Capture: collapsed.
-    bool activeDraw = !_Invisible && LMP_IsKeyLight();
-#if defined(LMP_WORLD_CAPTURE)
-    if(Macaron_IsWorldCapture()) activeDraw = false;
-#endif
+    // When invoked from lmpDomain, lmpHullConst has already verified activeDraw and culled inactive patches.
+    bool activeDraw = fromDomain;
+    if(!fromDomain)
+    {
+        activeDraw = !_Invisible && LMP_IsKeyLight();
+    #if defined(LMP_WORLD_CAPTURE)
+        if(Macaron_IsWorldCapture()) activeDraw = false;
+    #endif
+    }
     if(activeDraw)
     {
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
@@ -912,8 +1074,17 @@ lmpV2F lmpVert(lmpAppdata input)
         #if defined(LIL_FEATURE_ANIMATE_MAIN_UV)
             uvMain = lilCalcUV(input.uv0, _MainTex_ST, _MainTex_ScrollRotate);
         #endif
-        float unusedShadow = 0.0;
-        Macaron_IndentOS(input.positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, true, unusedShadow);
+    #if defined(LIL_TESSELLATION)
+        if(fromDomain)
+        {
+            LMP_IndentOS_Predecoded(input.positionOS, input.normalOS, preSmoothOS, preHand, uvMain);
+        }
+        else
+    #endif
+        {
+            float unusedShadow = 0.0;
+            Macaron_IndentOS(input.positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, true, unusedShadow);
+        }
 #endif
         lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);   // same transform as lilToon's passes
         o.positionCS = p.positionCS;
@@ -924,6 +1095,301 @@ lmpV2F lmpVert(lmpAppdata input)
 #endif
     return o;   // not this avatar's light: collapsed, nothing is drawn
 }
+
+lmpV2F lmpVert(lmpAppdata input)
+{
+    return lmpVertImpl(input, false, float3(0.0, 1.0, 0.0), 0);
+}
+
+#if defined(LIL_TESSELLATION)
+
+struct lmpTessellationFactors
+{
+    float edge[3] : SV_TessFactor;
+    float inside  : SV_InsideTessFactor;
+};
+
+#if LMP_INDENT_TESS_AVAILABLE && !defined(MCR_INDENT_HAS_PATCH_HELPER)
+float LMP_SegmentCapsuleAxisDist(float3 pA, float3 pB, float3 origin, float3 u1, float halfSeg)
+{
+    float3 u = pB - pA;
+    float3 w0 = pA - origin;
+    float a = dot(u, u);
+    float s = 0.0;
+    float t = 0.0;
+    if(a <= 1e-12)
+    {
+        t = clamp(dot(u1, w0), -halfSeg, halfSeg);
+    }
+    else if(halfSeg <= 1e-6)
+    {
+        s = saturate(-dot(u, w0) / a);
+    }
+    else
+    {
+        float b = dot(u, u1);
+        float d = dot(u, w0);
+        float e = dot(u1, w0);
+        float denom = a - b * b;
+        s = denom > 1e-12 * a ? saturate((b * e - d) / denom) : 0.0;
+        t = b * s + e;
+        if(t < -halfSeg)
+        {
+            t = -halfSeg;
+            s = saturate((-b * halfSeg - d) / a);
+        }
+        else if(t > halfSeg)
+        {
+            t = halfSeg;
+            s = saturate((b * halfSeg - d) / a);
+        }
+    }
+    float3 diff = w0 + u * s - u1 * t;
+    return sqrt(max(dot(diff, diff), 0.0));
+}
+
+void LMP_SortEdgeEndpointsWS(float3 w0, float3 w1, out float3 pA, out float3 pB)
+{
+    bool swapEnds = (w1.x < w0.x) || (w1.x == w0.x && (w1.y < w0.y || (w1.y == w0.y && w1.z < w0.z)));
+    pA = swapEnds ? w1 : w0;
+    pB = swapEnds ? w0 : w1;
+}
+
+float3 LMP_CalcPatchEdgeFactors(float3 posWS0, float3 posWS1, float3 posWS2, float2 uv6_0, float2 uv6_1, float2 uv6_2)
+{
+    if(_MCR_IndentTessEnable <= 0.5 || !MCR_IndentActive() || _MCR_IndentMaxDepth <= 0.0)
+        return float3(1.0, 1.0, 1.0);
+
+    int count = MCR_IndentTargetCount();
+    if(count <= 0)
+        return float3(1.0, 1.0, 1.0);
+
+    int hand0 = (_MCR_IndentUV6Ready >= 0.5) ? ((uv6_0.x > 2.0) ? 1 : ((uv6_0.x < -2.0) ? -1 : 0)) : 0;
+    int hand1 = (_MCR_IndentUV6Ready >= 0.5) ? ((uv6_1.x > 2.0) ? 1 : ((uv6_1.x < -2.0) ? -1 : 0)) : 0;
+    int hand2 = (_MCR_IndentUV6Ready >= 0.5) ? ((uv6_2.x > 2.0) ? 1 : ((uv6_2.x < -2.0) ? -1 : 0)) : 0;
+
+    float3 e0A, e0B, e1A, e1B, e2A, e2B;
+    LMP_SortEdgeEndpointsWS(posWS1, posWS2, e0A, e0B);
+    LMP_SortEdgeEndpointsWS(posWS2, posWS0, e1A, e1B);
+    LMP_SortEdgeEndpointsWS(posWS0, posWS1, e2A, e2B);
+
+    float len0 = length(e0B - e0A);
+    float len1 = length(e1B - e1A);
+    float len2 = length(e2B - e2A);
+
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float mSoft = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
+    bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
+
+    float3 pMax = float3(0.0, 0.0, 0.0);
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        bool skip0 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand0, excludeOwn);
+        bool skip1 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand1, excludeOwn);
+        bool skip2 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand2, excludeOwn);
+        if(skip0 && skip1 && skip2) continue;
+
+        float4x4 m = _VRChatContact_Transforms_MCR_Indent[i];
+        float3 c0 = m._m00_m10_m20;
+        float3 c1 = m._m01_m11_m21;
+        float3 c2 = m._m02_m12_m22;
+        float ax0 = sqrt(max(dot(c0, c0), MCR_EPS));
+        float ax1 = sqrt(max(dot(c1, c1), MCR_EPS));
+        float ax2 = sqrt(max(dot(c2, c2), MCR_EPS));
+        float maxScale = max(ax0, max(ax1, ax2));
+        if(maxScale <= 0.0001) continue;
+
+        float3 u1 = c1 / ax1;
+        float3 origin = m._m03_m13_m23;
+        float r_i = 0.0;
+        float halfSeg = 0.0;
+        MCR_IndentTargetShape(tags, maxScale, float3(ax0, ax1, ax2), r_i, halfSeg);
+
+        float rInner = r_i + 1.4 * mSoft;
+        if(!(skip1 && skip2))
+        {
+            float rOuter0 = rInner + max(0.8 * mSoft, 0.5 * len0);
+            float d0 = LMP_SegmentCapsuleAxisDist(e0A, e0B, origin, u1, halfSeg);
+            pMax.x = max(pMax.x, 1.0 - smoothstep(rInner, rOuter0, d0));
+        }
+        if(!(skip2 && skip0))
+        {
+            float rOuter1 = rInner + max(0.8 * mSoft, 0.5 * len1);
+            float d1 = LMP_SegmentCapsuleAxisDist(e1A, e1B, origin, u1, halfSeg);
+            pMax.y = max(pMax.y, 1.0 - smoothstep(rInner, rOuter1, d1));
+        }
+        if(!(skip0 && skip1))
+        {
+            float rOuter2 = rInner + max(0.8 * mSoft, 0.5 * len2);
+            float d2 = LMP_SegmentCapsuleAxisDist(e2A, e2B, origin, u1, halfSeg);
+            pMax.z = max(pMax.z, 1.0 - smoothstep(rInner, rOuter2, d2));
+        }
+    }
+
+    float maxFactor = clamp(_MCR_IndentTessMaxFactor, 1.0, 16.0);
+    float targetEdge = max(_MCR_IndentTessTargetEdge, 0.002);
+    float3 fullFactors = clamp(float3(len0, len1, len2) / targetEdge, 1.0, maxFactor);
+    return float3(
+        pMax.x < 1e-4 ? 1.0 : lerp(1.0, fullFactors.x, pMax.x),
+        pMax.y < 1e-4 ? 1.0 : lerp(1.0, fullFactors.y, pMax.y),
+        pMax.z < 1e-4 ? 1.0 : lerp(1.0, fullFactors.z, pMax.z));
+}
+#endif
+
+lmpAppdata lmpVertTess(lmpAppdata input)
+{
+    return input;
+}
+
+[domain("tri")]
+#if LMP_INDENT_TESS_AVAILABLE
+[partitioning("fractional_odd")]
+#else
+[partitioning("integer")]
+#endif
+[outputtopology("triangle_cw")]
+[patchconstantfunc("lmpHullConst")]
+[outputcontrolpoints(3)]
+lmpAppdata lmpHull(InputPatch<lmpAppdata, 3> input, uint id : SV_OutputControlPointID)
+{
+    return input[id];
+}
+
+lmpTessellationFactors lmpHullConst(InputPatch<lmpAppdata, 3> input)
+{
+    lmpTessellationFactors output = (lmpTessellationFactors)0;
+    LIL_SETUP_INSTANCE_ID(input[0]);
+
+#if defined(LMP_ACTIVE)
+    if(_Invisible) return output;
+    #if defined(LMP_WORLD_CAPTURE)
+        if(Macaron_IsWorldCapture()) return output;
+    #endif
+    if(!LMP_IsKeyLight()) return output;
+
+    LIL_VERTEX_POSITION_INPUTS(input[0].positionOS, vertexInput_0);
+    LIL_VERTEX_POSITION_INPUTS(input[1].positionOS, vertexInput_1);
+    LIL_VERTEX_POSITION_INPUTS(input[2].positionOS, vertexInput_2);
+
+    float4 tessFactor = float4(1.0, 1.0, 1.0, 1.0);
+    bool useRim = true;
+    #if LMP_INDENT_TESS_AVAILABLE
+        useRim = (_MCR_IndentTessMode <= 0.5);
+    #endif
+
+    if(useRim)
+    {
+        LIL_VERTEX_NORMAL_INPUTS(input[0].normalOS, vertexNormalInput_0);
+        LIL_VERTEX_NORMAL_INPUTS(input[1].normalOS, vertexNormalInput_1);
+        LIL_VERTEX_NORMAL_INPUTS(input[2].normalOS, vertexNormalInput_2);
+
+        tessFactor.x = lilCalcEdgeTessFactor(vertexInput_1.positionWS, vertexInput_2.positionWS, _TessEdge);
+        tessFactor.y = lilCalcEdgeTessFactor(vertexInput_2.positionWS, vertexInput_0.positionWS, _TessEdge);
+        tessFactor.z = lilCalcEdgeTessFactor(vertexInput_0.positionWS, vertexInput_1.positionWS, _TessEdge);
+        tessFactor.xyz = min(tessFactor.xyz, _TessFactorMax);
+
+        float3 nv = float3(
+            abs(dot(vertexNormalInput_0.normalWS, normalize(lilViewDirection(lilToAbsolutePositionWS(vertexInput_0.positionWS))))),
+            abs(dot(vertexNormalInput_1.normalWS, normalize(lilViewDirection(lilToAbsolutePositionWS(vertexInput_1.positionWS))))),
+            abs(dot(vertexNormalInput_2.normalWS, normalize(lilViewDirection(lilToAbsolutePositionWS(vertexInput_2.positionWS))))));
+        nv = saturate(1.0 - float3(nv.y + nv.z, nv.z + nv.x, nv.x + nv.y) * 0.5);
+        tessFactor.xyz = max(tessFactor.xyz * nv * nv, 1.0);
+    }
+
+    #if LMP_INDENT_TESS_AVAILABLE
+        #if defined(MCR_INDENT_HAS_PATCH_HELPER)
+            float3 indentFactors = MCR_IndentCalcPatchEdgeFactors(
+                vertexInput_0.positionWS, vertexInput_1.positionWS, vertexInput_2.positionWS,
+                input[0].uv6, input[1].uv6, input[2].uv6);
+        #else
+            float3 indentFactors = LMP_CalcPatchEdgeFactors(
+                vertexInput_0.positionWS, vertexInput_1.positionWS, vertexInput_2.positionWS,
+                input[0].uv6, input[1].uv6, input[2].uv6);
+        #endif
+        tessFactor.xyz = useRim ? max(tessFactor.xyz, indentFactors) : indentFactors;
+        tessFactor.w = (tessFactor.x <= 1.0 && tessFactor.y <= 1.0 && tessFactor.z <= 1.0)
+            ? 1.0
+            : (tessFactor.x + tessFactor.y + tessFactor.z) / 3.0;
+
+        if(vertexInput_0.positionCS.w > 0.0 && vertexInput_1.positionCS.w > 0.0 && vertexInput_2.positionCS.w > 0.0)
+        {
+            float2 ndc0 = vertexInput_0.positionCS.xy / vertexInput_0.positionCS.w;
+            float2 ndc1 = vertexInput_1.positionCS.xy / vertexInput_1.positionCS.w;
+            float2 ndc2 = vertexInput_2.positionCS.xy / vertexInput_2.positionCS.w;
+            if((ndc0.x >  1.25 && ndc1.x >  1.25 && ndc2.x >  1.25) ||
+               (ndc0.x < -1.25 && ndc1.x < -1.25 && ndc2.x < -1.25) ||
+               (ndc0.y >  1.25 && ndc1.y >  1.25 && ndc2.y >  1.25) ||
+               (ndc0.y < -1.25 && ndc1.y < -1.25 && ndc2.y < -1.25))
+            {
+                tessFactor = 0.0;
+            }
+        }
+    #else
+        tessFactor.w = (tessFactor.x + tessFactor.y + tessFactor.z) / 3.0;
+        float4 pos[3] = {vertexInput_0.positionCS, vertexInput_1.positionCS, vertexInput_2.positionCS};
+        pos[0].xy = pos[0].xy / abs(pos[0].w);
+        pos[1].xy = pos[1].xy / abs(pos[1].w);
+        pos[2].xy = pos[2].xy / abs(pos[2].w);
+        tessFactor = (pos[0].x >  1.01 && pos[1].x >  1.01 && pos[2].x >  1.01) ||
+                     (pos[0].x < -1.01 && pos[1].x < -1.01 && pos[2].x < -1.01) ||
+                     (pos[0].y >  1.01 && pos[1].y >  1.01 && pos[2].y >  1.01) ||
+                     (pos[0].y < -1.01 && pos[1].y < -1.01 && pos[2].y < -1.01) ? 0.0 : tessFactor;
+    #endif
+
+    output.edge[0] = tessFactor.x;
+    output.edge[1] = tessFactor.y;
+    output.edge[2] = tessFactor.z;
+    output.inside  = tessFactor.w;
+#endif
+    return output;
+}
+
+[domain("tri")]
+lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpAppdata, 3> input, float3 bary : SV_DomainLocation)
+{
+    lmpAppdata output = (lmpAppdata)0;
+    LIL_TRANSFER_INSTANCE_ID(input[0], output);
+
+    LIL_TRI_INTERPOLATION(input, output, bary, positionOS);
+    LIL_TRI_INTERPOLATION(input, output, bary, normalOS);
+    LIL_TRI_INTERPOLATION(input, output, bary, uv0);
+
+    float nLen2 = dot(output.normalOS, output.normalOS);
+    output.normalOS = nLen2 > 1e-12 ? output.normalOS * rsqrt(nLen2) : float3(0.0, 1.0, 0.0);
+
+#if LMP_INDENT_TESS_AVAILABLE
+    if(_MCR_IndentTessMode <= 0.5)
+#endif
+    {
+        float3 pt0 = input[0].normalOS * (dot(input[0].positionOS.xyz, input[0].normalOS) - dot(output.positionOS.xyz, input[0].normalOS) - _TessShrink * 0.01);
+        float3 pt1 = input[1].normalOS * (dot(input[1].positionOS.xyz, input[1].normalOS) - dot(output.positionOS.xyz, input[1].normalOS) - _TessShrink * 0.01);
+        float3 pt2 = input[2].normalOS * (dot(input[2].positionOS.xyz, input[2].normalOS) - dot(output.positionOS.xyz, input[2].normalOS) - _TessShrink * 0.01);
+        output.positionOS.xyz += (pt0 * bary.x + pt1 * bary.y + pt2 * bary.z) * _TessStrength;
+    }
+
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    int hand0 = 0, hand1 = 0, hand2 = 0;
+    float3 smooth0 = MCR_IndentDecodeUV6(input[0].uv6, input[0].normalOS, input[0].tangentOS, hand0);
+    float3 smooth1 = MCR_IndentDecodeUV6(input[1].uv6, input[1].normalOS, input[1].tangentOS, hand1);
+    float3 smooth2 = MCR_IndentDecodeUV6(input[2].uv6, input[2].normalOS, input[2].tangentOS, hand2);
+    float3 interpSmoothOS = smooth0 * bary.x + smooth1 * bary.y + smooth2 * bary.z;
+    float sLen2 = dot(interpSmoothOS, interpSmoothOS);
+    interpSmoothOS = sLen2 > 1e-12 ? interpSmoothOS * rsqrt(sLen2) : output.normalOS;
+    float interpHandF = (float)hand0 * bary.x + (float)hand1 * bary.y + (float)hand2 * bary.z;
+    int interpHand = (interpHandF > 0.5) ? 1 : ((interpHandF < -0.5) ? -1 : 0);
+    return lmpVertImpl(output, true, interpSmoothOS, interpHand);
+#else
+    return lmpVertImpl(output, true, float3(0.0, 1.0, 0.0), 0);
+#endif
+}
+
+#endif // LIL_TESSELLATION
 
 // Shadow factor (multiplied into what Macaron drew).
 //   Shadow Color  : brightness and tone of the shadow.
@@ -947,8 +1413,8 @@ float3 LMP_ShadowMultiplier(float3 albedo)
     return saturate(tint);
 }
 
-// Limits: only the main texture alpha, the alpha mask, Macaron's global mask and the PCSS mask are evaluated. lilToon's Dissolve,
-// Tessellation, Parallax and custom vertex displacement are not reproduced, so the shadow follows the plain mesh there.
+// Limits: only the main texture alpha, the alpha mask, Macaron's global mask, the PCSS mask, Tessellation (on ltspass_tess_*),
+// and Skin Press vertex displacement are evaluated. lilToon's Dissolve, Parallax and other custom vertex displacements are not reproduced.
 float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
 {
     LIL_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
