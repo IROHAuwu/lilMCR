@@ -54,6 +54,7 @@ function initApp() {
   const langDisplayText = document.getElementById('langDisplayText');
   const LANG_LABELS = { ja: '日本語', zh: '繁體中文', en: 'English', ko: '한국어' };
   const changelogNavBtn = document.getElementById('changelogNavBtn');
+  const changelogNavText = document.getElementById('changelogNavText');
   const licensesNavBtn = document.getElementById('licensesNavBtn');
   const dlBtn = document.getElementById('dlBtn');
 
@@ -618,7 +619,11 @@ function initApp() {
     if (skipLink) skipLink.textContent = ui.skipLink;
     if (openLabTopText) openLabTopText.textContent = lab.enterLabTop;
     if (exitLabText) exitLabText.textContent = lab.exitLab;
-    if (changelogNavBtn) changelogNavBtn.textContent = ui.changelogBtn;
+    if (changelogNavText) changelogNavText.textContent = ui.changelogBtn;
+    if (changelogNavBtn) {
+      changelogNavBtn.setAttribute('aria-label', ui.changelogBtn);
+      changelogNavBtn.title = ui.changelogBtn;
+    }
     if (licensesNavBtn) licensesNavBtn.textContent = ui.licensesBtn;
     if (dlBtn) dlBtn.textContent = ui.download;
 
