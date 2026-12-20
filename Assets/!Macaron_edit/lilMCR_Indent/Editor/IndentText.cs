@@ -603,6 +603,62 @@ namespace liltoon_MCR.Indent
                     "旧バージョンの Avatar Optimizer（AAO 1.9.0 未満）の Trace and Optimize で自動メッシュ統合が有効です。旧版 AAO では Skin Press の対象を追跡できない場合があるため、AAO 1.9.0 以上へ更新するか自動統合を無効にしてください。",
                     "구버전 Avatar Optimizer(AAO < 1.9.0)의 Trace and Optimize에서 자동 메시 병합이 켜져 있습니다. 구버전 AAO는 Skin Press 대상을 자동 추적하지 못할 수 있으므로 AAO 1.9.0 이상으로 업데이트하거나 자동 병합을 끄세요."
                 }
+            },
+            {
+                "PC 自動接觸細分（平滑輪廓）",
+                new[] {
+                    "PC Auto-Tessellation (Smooth Silhouette)",
+                    "PC 自動接触テッセレーション（輪郭を滑らかに）",
+                    "PC 자동 접촉 테셀레이션 (윤곽선 매끄럽게)"
+                }
+            },
+            {
+                "逐像素平滑法線已常駐啟用；開啟後僅於 PC 建置與預覽時自動細分接觸處外輪廓，不修改專案材質資產（Quest／Android 與特殊著色器自動維持平滑法線）。",
+                new[] {
+                    "Smooth per-pixel normals (Plan C) are always active. When enabled, subdivides contact silhouettes on PC builds and preview without modifying material assets on disk (Quest/Android and special shaders stay on smooth per-pixel normals).",
+                    "ピクセル単位のスムース法線（Plan C）は常時有効です。オンにすると PC ビルドとプレビュー時のみ接触部の輪郭を自動分割し、元のマテリアル資産は変更しません（Quest／Android や特殊シェーダーは自動でスムース法線を維持します）。",
+                    "픽셀 단위 스무스 노멀(Plan C)은 항상 활성화되어 있습니다. 켜면 PC 빌드 및 미리보기에서만 접촉 부위 윤곽선을 자동 분할하며 원본 머티리얼 에셋은 수정하지 않습니다(Quest/Android 및 특수 셰이더는 스무스 노멀을 유지합니다)."
+                }
+            },
+            {
+                "最大細分倍率",
+                new[] {
+                    "Max Factor",
+                    "最大分割倍率 (Max Factor)",
+                    "최대 분할 배율 (Max Factor)"
+                }
+            },
+            {
+                "接觸處三角形的最大細分上限（1～16，預設 6）。數值越高輪廓越圓潤，GPU 頂點負擔略增。",
+                new[] {
+                    "Maximum subdivision factor at contact points (1-16, default 6). Higher values produce smoother silhouettes with slightly higher GPU cost.",
+                    "接触部分の最大分割数（1～16、既定値 6）。高いほど輪郭が滑らかになりますが GPU 負荷がわずかに増えます。",
+                    "접촉 부위의 최대 분할 계수(1~16, 기본값 6). 값이 높을수록 윤곽선이 매끄러워지지만 GPU 부하가 약간 증가합니다."
+                }
+            },
+            {
+                "目標邊長 (mm)",
+                new[] {
+                    "Target Edge (mm)",
+                    "目標エッジ長 (mm)",
+                    "목표 엣지 길이 (mm)"
+                }
+            },
+            {
+                "細分後的目標三角形邊長（2～20 mm，預設 5 mm）。數值越小網格越細密；原本已夠細的網格不會多餘細分。",
+                new[] {
+                    "Target subdivided edge length in millimeters (2-20 mm, default 5 mm). Smaller values subdivide more finely; already-dense meshes are not over-subdivided.",
+                    "分割後の目標エッジ長（2～20 mm、既定値 5 mm）。小さいほど細かく分割され、十分に細かいメッシュは過剰に分割されません。",
+                    "분할 후 목표 삼각형 엣지 길이(2~20 mm, 기본값 5 mm). 작을수록 더 세밀하게 분할되며 이미 조밀한 메시는 불필요하게 분할되지 않습니다."
+                }
+            },
+            {
+                "目前建置目標非 PC 桌機平台，上傳時將自動略過硬體細分並維持逐像素平滑法線（切換回 Windows／Linux 即可自動生效）。",
+                new[] {
+                    "Current build target is not PC Standalone. Hardware tessellation will be skipped automatically on upload while keeping smooth per-pixel normals (switch back to Windows/Linux to activate).",
+                    "現在のビルドターゲットは PC デスクトップではないため、アップロード時はハードウェア分割を自動でスキップしスムース法線を維持します（Windows／Linux に戻すと有効になります）。",
+                    "현재 빌드 타깃이 PC 데스크톱이 아니므로 업로드 시 하드웨어 테셀레이션을 자동으로 건너뛰고 스무스 노멀을 유지합니다(Windows/Linux로 전환하면 자동 적용됩니다)."
+                }
             }
         };
     }
