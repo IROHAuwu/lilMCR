@@ -122,8 +122,8 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 #define BEFORE_DITHER Macaron_TransparentDepthDither(fd.col.a, input.positionCS.xy);
 #endif
 
-// Contact Indent fragment inputs (original world pos + hand tag, baked smooth normal): only on full forward color passes.
-#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) && !defined(LIL_GEM_PRE) && !defined(LIL_REFRACTION_BLUR2)
+// Contact Indent fragment inputs (original world pos + hand tag, baked smooth normal): only on color passes executing BEFORE_ANISOTROPY.
+#if defined(_MCR_INDENT_ON) && (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_LITE) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) && !defined(LIL_PASS_SCENESELECTION) && !defined(LIL_GEM_PRE) && !defined(LIL_REFRACTION_BLUR2) && !defined(LILMCR_PCSS_PASS) && !defined(MCR_WORLD_CAPTURE_PASS)
     #define MCR_INDENT_FS_COMPILED 1
     static float4 mcrIndentPosHandVS = float4(0.0, 0.0, 0.0, 0.0);
     static float3 mcrIndentSmoothWSVS = float3(0.0, 1.0, 0.0);
@@ -158,7 +158,7 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
     #define LIL_REQUIRE_APP_TEXCOORD6
     #define LIL_REQUIRE_APP_TANGENT
-    #if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY)
+    #if MCR_INDENT_FS_COMPILED || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_SCENESELECTION) || defined(LIL_GEM_PRE)
         #define MCR_INDENT_UPDATE_NORMALS false
     #else
         #define MCR_INDENT_UPDATE_NORMALS true
@@ -3568,6 +3568,17 @@ void Macaron_Adjust(inout lilFragData fd)
 }
 
 #if MCR_INDENT_FS_COMPILED
+void Macaron_IndentNormalFS(inout lilFragData fd, float4 indentPosHand, float3 indentSmoothWS)
+{
+    if(Macaron_IsWorldCapture())
+    {
+        mcrIndentCachedFS = float3(0.0, 0.0, 0.0);
+        mcrIndentHasCachedFS = true;
+        return;
+    }
+    MCR_IndentEvalFS_Full(fd, indentPosHand, indentSmoothWS);
+}
+
 float3 MCR_IndentHarmonizeColor(float3 tintRgb, float3 albedoChroma, float albedoTint)
 {
     if(albedoTint <= 0.0) return tintRgb;
@@ -3581,18 +3592,29 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
     [branch]
     if(!MCR_IndentActive()) return;
     if(Macaron_IsWorldCapture()) return;
-    int count = MCR_IndentTargetCount();
-    [branch]
-    if(count <= 0) return;
-
-    int vertexHand = (indentPosHand.w > 0.5) ? 1 : ((indentPosHand.w < -0.5) ? -1 : 0);
-    float sLen2 = dot(indentSmoothWS, indentSmoothWS);
-    float3 smoothWS = sLen2 > 1e-12 ? indentSmoothWS * rsqrt(sLen2) : normalize(fd.origN);
 
     float pressFactor = 0.0;
     float slopeFactor = 0.0;
     float shadowFactor = 0.0;
-    MCR_IndentEvalFS(indentPosHand.xyz, smoothWS, vertexHand, fd.uvMain, pressFactor, slopeFactor, shadowFactor);
+    if(mcrIndentHasCachedFS)
+    {
+        pressFactor = mcrIndentCachedFS.x;
+        slopeFactor = mcrIndentCachedFS.y;
+        shadowFactor = mcrIndentCachedFS.z;
+    }
+    else
+    {
+        int count = MCR_IndentTargetCount();
+        [branch]
+        if(count <= 0) return;
+
+        int vertexHand = (indentPosHand.w > 0.5) ? 1 : ((indentPosHand.w < -0.5) ? -1 : 0);
+        float sLen2 = dot(indentSmoothWS, indentSmoothWS);
+        float oLen2 = dot(fd.origN, fd.origN);
+        float3 fallbackN = oLen2 > 1e-12 ? fd.origN * rsqrt(oLen2) : float3(0.0, 1.0, 0.0);
+        float3 smoothWS = sLen2 > 1e-12 ? indentSmoothWS * rsqrt(sLen2) : fallbackN;
+        MCR_IndentEvalFS(indentPosHand.xyz, smoothWS, vertexHand, fd.uvMain, pressFactor, slopeFactor, shadowFactor);
+    }
 
     [branch]
     if(pressFactor <= 0.0001 && shadowFactor <= 0.0001) return;
@@ -3660,6 +3682,7 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
 #endif
 }
 #else
+#define Macaron_IndentNormalFS(fd, p, n)
 #define Macaron_IndentFS(fd, p, n)
 #endif
 
