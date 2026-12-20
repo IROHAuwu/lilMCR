@@ -522,6 +522,13 @@ namespace lilMCR.PCSS
                 data += "\nInsertUsePassPost \"!Overlay\" \"" + UsePassFile + "\"";
                 foreach(KeyValuePair<string, string> kv in passFiles) if(kv.Key.StartsWith(Path.GetFileNameWithoutExtension(UsePassFile), StringComparison.Ordinal)) plan[kv.Key] = kv.Value;
             }
+            string moduleSource = File.ReadAllText(templates + "/" + ModuleFile);
+            if(HasTessellationEntryPoint(moduleSource))
+            {
+                data += "\nReplace \"ltspass_tess_\" \"#pragma target 4.5\" \"#pragma target 5.0\""
+                      + "\nReplace \"ltspass_tess_\" \"#pragma target 3.5\" \"#pragma target 5.0\""
+                      + "\nReplace \"ltspass_tess_\" \"#pragma vertex lmpVert\" \"#pragma vertex lmpVertTess\\n            #pragma hull lmpHull\\n            #pragma domain lmpDomain\\n            #pragma require tesshw tessellation\"";
+            }
             plan[DataFile] = data;
 
             // 2. Properties
@@ -548,12 +555,20 @@ namespace lilMCR.PCSS
             foreach(string support in new[] { "lilmcr_pcss_depth.hlsl", "lilmcr_pcss_depth_math.hlsl", "lilmcr_pcss_caster.hlsl" })
                 plan[support] = File.ReadAllText(templates + "/" + support);
 
-            plan[ModuleFile] = File.ReadAllText(templates + "/" + ModuleFile);
+            plan[ModuleFile] = moduleSource;
             foreach(string key in new List<string>(plan.Keys))
             {
                 plan[key] = plan[key].Replace("\r\n", "\n").Replace("\r", "\n");
             }
             return true;
+        }
+
+        private static bool HasTessellationEntryPoint(string hlslSource)
+        {
+            if(string.IsNullOrEmpty(hlslSource)) return false;
+            string noBlockComments = Regex.Replace(hlslSource, @"/\*[\s\S]*?\*/", " ");
+            string noComments = Regex.Replace(noBlockComments, @"//[^\r\n]*", " ");
+            return Regex.IsMatch(noComments, @"\blmpVertTess\b");
         }
 
         private static bool HasProperty(Dictionary<string, string> plan, IEnumerable<string> blocks, string property)
