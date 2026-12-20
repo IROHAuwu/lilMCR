@@ -1,0 +1,3 @@
+#if defined(LIL_TESSELLATION) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
+    #include "mcr_tessellation.hlsl"
+#endif

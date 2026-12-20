@@ -177,6 +177,10 @@
         [Enum(Dedicated Mask,0,Global Mask G,1)] _MCR_IndentMaskSource ("Indent Mask Source", Float) = 0
         [HideInInspector] _MCR_IndentAdjActive ("Adjuster Contact Indent Active", Float) = 1
         [HideInInspector] _MCR_IndentUV6Ready ("Indent UV6 Ready", Float) = 0
+        [ToggleUI] _MCR_IndentTessEnable ("Indent Auto Tessellation", Float) = 0
+        _MCR_IndentTessMaxFactor ("Indent Tess Max Factor", Range(1, 16)) = 6
+        _MCR_IndentTessTargetEdge ("Indent Tess Target Edge (m)", Range(0.002, 0.02)) = 0.005
+        [HideInInspector] _MCR_IndentTessMode ("Indent Tess Mode (0 Compat / 1 ContactOnly)", Float) = 0
 
         // Optional finishing effects. With GT7 at zero, the original output is unchanged.
         _MCR_FinishGT7 ("GT7 SDR", Range(0, 1)) = 0

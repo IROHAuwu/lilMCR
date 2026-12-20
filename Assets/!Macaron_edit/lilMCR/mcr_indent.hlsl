@@ -276,6 +276,172 @@ bool MCR_IndentContactTerms(
 }
 
 #if defined(_MCR_INDENT_ON)
+#define MCR_INDENT_HAS_PATCH_HELPER 1
+
+// Thread-local predecoded UV6 state populated by Tessellation domain() before calling vert(output) once.
+static bool mcrTessHasPredecoded = false;
+static float3 mcrTessSmoothOS = float3(0.0, 1.0, 0.0);
+static float mcrTessHand = 0.0;
+
+int MCR_IndentDecodeHand(float2 uv6)
+{
+    if(_MCR_IndentUV6Ready < 0.5) return 0;
+    if(uv6.x > 2.0) return 1;
+    if(uv6.x < -2.0) return -1;
+    return 0;
+}
+
+// Exact shortest distance between 3D segments [p1, q1] and [p2, q2] (Ericson, RTCD 5.1.9, scale-invariant).
+float MCR_IndentSegmentDistance(float3 p1, float3 q1, float3 p2, float3 q2)
+{
+    float3 d1 = q1 - p1;
+    float3 d2 = q2 - p2;
+    float3 r  = p1 - p2;
+    float a = dot(d1, d1);
+    float e = dot(d2, d2);
+    float f = dot(d2, r);
+
+    float s = 0.0;
+    float t = 0.0;
+    if(a <= 1e-14 && e <= 1e-14)
+    {
+        return sqrt(max(dot(r, r), 0.0));
+    }
+    if(a <= 1e-14)
+    {
+        t = saturate(f / e);
+    }
+    else
+    {
+        float c = dot(d1, r);
+        if(e <= 1e-14)
+        {
+            s = saturate(-c / a);
+        }
+        else
+        {
+            float b = dot(d1, d2);
+            float denom = a * e - b * b;
+            if(denom > (a * e) * 1e-6)
+            {
+                s = saturate((b * f - c * e) / denom);
+            }
+            else
+            {
+                s = 0.0;
+            }
+            t = (b * s + f) / e;
+            if(t < 0.0)
+            {
+                t = 0.0;
+                s = saturate(-c / a);
+            }
+            else if(t > 1.0)
+            {
+                t = 1.0;
+                s = saturate((b - c) / a);
+            }
+        }
+    }
+    float3 diff = (p1 + d1 * s) - (p2 + d2 * t);
+    return sqrt(max(dot(diff, diff), 0.0));
+}
+
+float MCR_IndentCalcSingleEdgeFactor(
+    float3 w0,
+    float3 w1,
+    int hand0,
+    int hand1,
+    int count,
+    int selfPid,
+    bool excludeOwn,
+    float m_soft,
+    float maxFactor,
+    float targetEdge)
+{
+    // Deterministic lexicographical endpoint ordering guarantees bit-identical results across shared opposite-winding edges.
+    bool swapEnds = (w1.x < w0.x)
+        || (w1.x == w0.x && (w1.y < w0.y || (w1.y == w0.y && w1.z < w0.z)));
+    float3 pA = swapEnds ? w1 : w0;
+    float3 pB = swapEnds ? w0 : w1;
+
+    float3 edgeVec = pB - pA;
+    float L_edge = sqrt(max(dot(edgeVec, edgeVec), 0.0));
+    float fullFactor = clamp(L_edge / targetEdge, 1.0, maxFactor);
+    if(fullFactor <= 1.0) return 1.0;
+
+    float p = 0.0;
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand0, excludeOwn)
+            && MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand1, excludeOwn))
+            continue;
+
+        float4x4 m = _VRChatContact_Transforms_MCR_Indent[i];
+        float3 c0 = m._m00_m10_m20;
+        float3 c1 = m._m01_m11_m21;
+        float3 c2 = m._m02_m12_m22;
+        float len0 = sqrt(max(dot(c0, c0), MCR_EPS));
+        float len1 = sqrt(max(dot(c1, c1), MCR_EPS));
+        float len2 = sqrt(max(dot(c2, c2), MCR_EPS));
+        float maxScale = max(len0, max(len1, len2));
+        if(maxScale <= 0.0001) continue;
+
+        float3 u1 = c1 / len1;
+        float3 origin = m._m03_m13_m23;
+        float r_i = 0.0;
+        float halfSeg = 0.0;
+        MCR_IndentTargetShape(tags, maxScale, float3(len0, len1, len2), r_i, halfSeg);
+
+        float d_edge = MCR_IndentSegmentDistance(pA, pB, origin - u1 * halfSeg, origin + u1 * halfSeg);
+        float R_inner = r_i + 1.4 * m_soft;
+        float R_outer = R_inner + max(0.8 * m_soft, 0.5 * L_edge);
+        float p_i = 1.0 - smoothstep(R_inner, R_outer, d_edge);
+        p = max(p, p_i);
+    }
+
+    return (p < 1e-4) ? 1.0 : lerp(1.0, fullFactor, p);
+}
+
+// Watertight world-space contact tessellation edge factors (edge[0]=(1,2), edge[1]=(2,0), edge[2]=(0,1)).
+float3 MCR_IndentCalcPatchEdgeFactors(
+    float3 posWS0,
+    float3 posWS1,
+    float3 posWS2,
+    float2 uv6_0,
+    float2 uv6_1,
+    float2 uv6_2)
+{
+    if(_MCR_IndentTessEnable <= 0.5 || !MCR_IndentActive() || _MCR_IndentMaxDepth <= 0.0)
+        return float3(1.0, 1.0, 1.0);
+
+    int count = MCR_IndentTargetCount();
+    if(count <= 0)
+        return float3(1.0, 1.0, 1.0);
+
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float m_soft = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
+    bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
+    float maxFactor = clamp(_MCR_IndentTessMaxFactor, 1.0, 16.0);
+    float targetEdge = max(_MCR_IndentTessTargetEdge, 0.002);
+
+    int h0 = MCR_IndentDecodeHand(uv6_0);
+    int h1 = MCR_IndentDecodeHand(uv6_1);
+    int h2 = MCR_IndentDecodeHand(uv6_2);
+
+    float3 f;
+    f.x = MCR_IndentCalcSingleEdgeFactor(posWS1, posWS2, h1, h2, count, selfPid, excludeOwn, m_soft, maxFactor, targetEdge);
+    f.y = MCR_IndentCalcSingleEdgeFactor(posWS2, posWS0, h2, h0, count, selfPid, excludeOwn, m_soft, maxFactor, targetEdge);
+    f.z = MCR_IndentCalcSingleEdgeFactor(posWS0, posWS1, h0, h1, count, selfPid, excludeOwn, m_soft, maxFactor, targetEdge);
+    return f;
+}
+
 void Macaron_IndentOS_Ex(
     inout float4 positionOS,
     inout float3 normalOS,
@@ -298,10 +464,22 @@ void Macaron_IndentOS_Ex(
     if(count <= 0) return;
 
     int vertexHand = 0;
-    float3 smoothOS = MCR_IndentDecodeUV6(uv6, normalOS, tangentOS, vertexHand);
+    float3 smoothOS;
+    float outHandVal = 0.0;
+    if(mcrTessHasPredecoded)
+    {
+        smoothOS = mcrTessSmoothOS;
+        outHandVal = mcrTessHand;
+        vertexHand = (mcrTessHand > 0.5) ? 1 : ((mcrTessHand < -0.5) ? -1 : 0);
+    }
+    else
+    {
+        smoothOS = MCR_IndentDecodeUV6(uv6, normalOS, tangentOS, vertexHand);
+        outHandVal = (float)vertexHand;
+    }
     float3 origPosWS = lilTransformOStoWS(positionOS.xyz);
     float3 smoothWS = lilTransformNormalOStoWS(smoothOS, true);
-    outPosHand = float4(origPosWS, (float)vertexHand);
+    outPosHand = float4(origPosWS, outHandVal);
     outSmoothWS = smoothWS;
 
     float mask = MCR_IndentSampleMask(uvMain);

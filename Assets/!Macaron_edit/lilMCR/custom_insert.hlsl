@@ -25,6 +25,9 @@
 #endif
 
 #include "mcr_world_capture_match.hlsl"
+#if defined(LIL_TESSELLATION) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
+    #define LIL_TESSELLATION_INCLUDED
+#endif
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
     #include "mcr_indent.hlsl"
 #endif
@@ -197,7 +200,8 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 //     (Comp Always, ZFail Keep, Pass Keep/Zero/Replace, Base ZTest LEqual/Always — preserves World Shadow fast path),
 //   - a plain ForwardAdd pass: outline, one-pass outline, fur, tessellation, gem, refraction and fake shadow are left as
 //     they are. lilMCR PCSS's own multiply pass is a separate pass and is not affected.
-#if defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
+#if defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
+#define MCR_HAS_SKIP_BLACK_FORWARDADD 1
 bool Macaron_SkipBlackForwardAdd()
 {
     if(any(_LightColor0.rgb != 0.0)) return false;
@@ -239,7 +243,9 @@ bool Macaron_SkipBlackForwardAdd()
     if(comp == 8 && zfailOp == 0 && passOp <= 2 && (zTest == 4 || zTest == 8)) return true;
     return false;
 }
+#if !defined(LIL_TESSELLATION)
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
+#endif
 #elif defined(LIL_PASS_FORWARD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }
 #endif
@@ -261,7 +267,7 @@ static bool mcrFurShell = false;
 // so no forward/transparent/FakeShadow/Overlay pass can double-shade or pollute the capture RT.
 // Standard Forward/ForwardAdd passes already collapse vertices in LIL_CUSTOM_VERTEX_WS above; keeping clip(-1)
 // only for passes without vertex collapse avoids emitting a discard instruction that disables hardware Early-Z/Hi-Z.
-#if (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_CUSTOM_VERTEX_WS)
+#if (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_CUSTOM_VERTEX_WS) && !defined(LIL_TESSELLATION)
 #undef BEFORE_OUTPUT
 #define BEFORE_OUTPUT if(Macaron_IsWorldCapture()) { clip(-1); }
 #endif
@@ -3688,7 +3694,7 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
 
 
 // PC forward base only. No extra texture binding, framebuffer copy, or pass.
-#if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_COLORSPACE_GAMMA) && defined(LIL_PASS_FORWARD) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW) && !defined(LIL_LITE) && !defined(LIL_MULTI) && defined(LIL_RENDER) && LIL_RENDER <= 2
+#if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_COLORSPACE_GAMMA) && defined(LIL_PASS_FORWARD) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW) && !defined(LIL_LITE) && !defined(LIL_MULTI) && defined(LIL_RENDER) && LIL_RENDER <= 2
 #include "mcr_gt7_tone.hlsl"
 
 // Material SDR GT7; the transparent forward base output is already premultiplied.
