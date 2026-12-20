@@ -228,6 +228,10 @@
 // Uzumore first: it darkens what is close to the camera and fades Macaron_Apply's occlusion out there.
 #define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd); Macaron_IndentFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH); Macaron_FinishLook(fd);
 
+// Analytical per-pixel Skin Press normal perturbation and TBN rotation (Plan C):
+// Runs after alpha/cutout/dissolve/dither discard and normal maps, and before anisotropy, toon shadow, Skin Detail, reflection, MatCap, and rim.
+#define BEFORE_ANISOTROPY Macaron_IndentNormalFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH);
+
 // Occlusion on Reflections: remembers the color right before reflection / MatCap and right before emission, so the
 // part added in between (reflection, MatCap, rim light, glitter, the Skin highlight) can be occluded separately.
 #define BEFORE_REFLECTION Macaron_SkinBegin(fd); Macaron_MarkSpecStart(fd);

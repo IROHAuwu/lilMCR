@@ -569,6 +569,193 @@ void MCR_IndentEvalFS(
     outSlope = saturate(slopeMax * mask);
     outShadow = saturate((1.0 - shadowProd) * amt);
 }
+
+// Per-fragment thread-local cache populated at BEFORE_ANISOTROPY and read at BEFORE_FOG (zero duplicate contact loops).
+static float3 mcrIndentCachedFS = float3(0.0, 0.0, 0.0);
+static bool mcrIndentHasCachedFS = false;
+
+// Applies minimal-arc proper rotation R(s -> sPrime) in SO(3) (det = +1, cancellation-free incremental quaternion/Rodrigues form).
+// Guarded for near-identity (c > 0.999999) and antipodal 180-deg singularity (c < -0.9999 via unit antiAxis _|_ s).
+float3 MCR_IndentApplyRotation(float3 v, float c, float3 rotK, float invOnePlusC, float3 antiAxis)
+{
+    if(c > 0.999999) return v;
+    if(c < -0.9999) return antiAxis * (2.0 * dot(antiAxis, v)) - v;
+    float3 kv = cross(rotK, v);
+    return v + kv + cross(rotK, kv) * invOnePlusC;
+}
+
+#if defined(LIL_COMMON_INCLUDED)
+// Analytical per-pixel contact evaluation at BEFORE_ANISOTROPY (Plan C):
+// 1) Evaluates (press, slope, shadow) in a single O(N) contact loop on unpressed origPosWS and caches them for BEFORE_FOG,
+// 2) Computes exact O(N) smooth-union bowl gradient + C1-continuous bulge-ring gradient across tLat in (0.65, 1.35),
+// 3) Rotates fd.N, fd.origN, and fd.TBN[0..2] by minimal-arc SO(3) rotation R(s -> sPrime) and refreshes derived fd vectors.
+void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 indentSmoothWS)
+{
+    mcrIndentCachedFS = float3(0.0, 0.0, 0.0);
+    mcrIndentHasCachedFS = true;
+
+    [branch]
+    if(!MCR_IndentActive()) return;
+
+    int count = MCR_IndentTargetCount();
+    [branch]
+    if(count <= 0) return;
+
+    float mask = MCR_IndentSampleMask(fd.uvMain);
+    [branch]
+    if(mask <= 0.0001) return;
+
+    int vertexHand = (indentPosHand.w > 0.5) ? 1 : ((indentPosHand.w < -0.5) ? -1 : 0);
+    float sLen2 = dot(indentSmoothWS, indentSmoothWS);
+    float oLen2 = dot(fd.origN, fd.origN);
+    float3 fallbackN = oLen2 > 1e-12 ? fd.origN * rsqrt(oLen2) : float3(0.0, 1.0, 0.0);
+    float3 smoothWS = sLen2 > 1e-12 ? indentSmoothWS * rsqrt(sLen2) : fallbackN;
+    float3 origPosWS = indentPosHand.xyz;
+
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
+    int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
+    bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
+    float normalStr = max(_MCR_IndentNormalStrength, 0.0);
+    bool evalNormals = (normalStr > 0.0001) && (maxDepth > 1e-7);
+    bool useBulge = evalNormals && (_MCR_IndentBulge > 0.0001);
+    float invMaxDepth = 1.0 / max(maxDepth, MCR_TINY);
+
+    float pressProd = 1.0;
+    float slopeMax = 0.0;
+    float shadowProd = 1.0;
+    float3 gradW_WS = float3(0.0, 0.0, 0.0);
+    float bulgeProd = 1.0;
+    float3 bulgeGradWS = float3(0.0, 0.0, 0.0);
+
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
+
+        float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
+        float3 latVec;
+        bool inside = MCR_IndentContactTerms(
+            i, origPosWS, smoothWS, selfScale, softMargin, maxDepth,
+            radius, h, dAxis, latVec, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar);
+
+        if(dAxis < 1e5)
+        {
+            float shadowFront = smoothstep(-0.45 * radius, 0.20 * radius, h);
+            float rShadow = max((radius + softMargin) * shadowRangeScale, MCR_TINY);
+            float rs = saturate(dAxis / rShadow);
+            float us = 1.0 - rs;
+            float ws = us * us * (3.0 - 2.0 * us) * shadowFront;
+            shadowProd *= (1.0 - ws);
+        }
+
+        if(inside && u_i > 0.0)
+        {
+            float oneMinusU = 1.0 - clamp(u_i, 0.0, 0.9999);
+            if(evalNormals)
+            {
+                float3 g_i = latVec * (gLatScalar * (penSoft * invMaxDepth) * frontGate * reach3D);
+                // Exact O(N) smooth-union product-rule gradient (algebraically identical to prefix*suffix sum, zero indexable arrays).
+                gradW_WS = gradW_WS * oneMinusU + pressProd * g_i;
+            }
+            pressProd *= oneMinusU;
+            float slopeCue = saturate(3.2 * u_i * (1.0 - u_i) * (1.0 - tLat) + 0.55 * u_i);
+            slopeMax = max(slopeMax, slopeCue);
+        }
+
+        // Volume-preserving bulge-ring gradient across the full ring tLat in (0.65, 1.35), independent of inside (tLat < 1.0)
+        // so gradD_WS is strictly C1-continuous across tLat == 1.0 (zero ddx(fd.N) / GSAA / Skin geoVar ring artifacts).
+        if(useBulge && penSoft > 0.0 && frontGate > 0.0001 && reach3D > 0.0001 && tLat > 0.65 && tLat < 1.35)
+        {
+            float tB = saturate((tLat - 0.65) / 0.7);
+            float omt = 1.0 - tB;
+            float depthFrac = penSoft * invMaxDepth;
+            float b = clamp(16.0 * tB * tB * omt * omt * depthFrac * frontGate * reach3D, 0.0, 0.9999);
+            float dbdt = 32.0 * tB * omt * (1.0 - 2.0 * tB);
+            float dbdtLat = dbdt / 0.7;
+            float divF = max(funnelR * funnelR * max(tLat, MCR_EPS), 1e-10);
+            float3 gB = latVec * ((dbdtLat * depthFrac * frontGate * reach3D) / divF);
+            bulgeGradWS = bulgeGradWS * (1.0 - b) + bulgeProd * gB;
+            bulgeProd *= (1.0 - b);
+        }
+    }
+
+    float W = saturate(1.0 - pressProd);
+    float amt = saturate(_MCR_IndentAmount) * mask;
+    float outPress = saturate(W * amt);
+    float outSlope = saturate(slopeMax * mask);
+    float outShadow = saturate((1.0 - shadowProd) * amt);
+    mcrIndentCachedFS = float3(outPress, outSlope, outShadow);
+
+    if(!evalNormals || amt <= 1e-6) return;
+
+    float bulgeSum = saturate(1.0 - bulgeProd);
+    float3 gradD_WS = (maxDepth * amt) * gradW_WS;
+    if(useBulge && (bulgeSum > 0.0 || dot(bulgeGradWS, bulgeGradWS) > 0.0))
+    {
+        float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+        gradD_WS += (maxDepth * amt * bulgeCoeff) * (bulgeSum * gradW_WS - (1.0 - W) * bulgeGradWS);
+    }
+    gradD_WS *= normalStr;
+
+    // Project onto tangent plane of smooth geometric base normal s and soft-clamp slope (<= ~33 deg).
+    float3 gradTanWS = gradD_WS - smoothWS * dot(gradD_WS, smoothWS);
+    float g2 = dot(gradTanWS, gradTanWS);
+    if(g2 <= 1e-12) return;
+
+    gradTanWS *= rsqrt(1.0 + g2 / 0.4225);
+    float3 sPrime = normalize(smoothWS + gradTanWS);
+
+    float c = dot(smoothWS, sPrime);
+    if(c > 0.999999) return;
+
+    float3 rotK = float3(0.0, 0.0, 0.0);
+    float invOnePlusC = 0.0;
+    float3 antiAxis = float3(1.0, 0.0, 0.0);
+    if(c < -0.9999)
+    {
+        float3 refAxis = abs(smoothWS.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+        antiAxis = normalize(cross(smoothWS, refAxis));
+    }
+    else
+    {
+        rotK = cross(smoothWS, sPrime);
+        invOnePlusC = 1.0 / (1.0 + c);
+    }
+
+    float3 rotN = MCR_IndentApplyRotation(fd.N, c, rotK, invOnePlusC, antiAxis);
+    float nLen2 = dot(rotN, rotN);
+    if(nLen2 > 1e-12) fd.N = rotN * rsqrt(nLen2);
+
+    float3 rotOrigN = MCR_IndentApplyRotation(fd.origN, c, rotK, invOnePlusC, antiAxis);
+    float onLen2 = dot(rotOrigN, rotOrigN);
+    if(onLen2 > 1e-12) fd.origN = rotOrigN * rsqrt(onLen2);
+
+    float3 tbn0 = MCR_IndentApplyRotation(fd.TBN[0], c, rotK, invOnePlusC, antiAxis);
+    float3 tbn1 = MCR_IndentApplyRotation(fd.TBN[1], c, rotK, invOnePlusC, antiAxis);
+    float3 tbn2 = MCR_IndentApplyRotation(fd.TBN[2], c, rotK, invOnePlusC, antiAxis);
+    fd.TBN = float3x3(tbn0, tbn1, tbn2);
+
+    fd.ln = dot(fd.L, fd.N);
+    fd.nvabs = abs(dot(fd.N, fd.V));
+#if defined(LIL_GEM)
+    fd.nv = fd.nvabs;
+#else
+    fd.nv = saturate(dot(fd.N, fd.V));
+#endif
+    fd.uvRim = float2(fd.nvabs, fd.nvabs);
+    fd.uvMat = mul(fd.cameraMatrix, fd.N).xy * 0.5 + 0.5;
+    fd.reflectionN = fd.N;
+    fd.matcapN = fd.N;
+    fd.matcap2ndN = fd.N;
+}
+#endif // LIL_COMMON_INCLUDED
 #endif // _MCR_INDENT_ON
 
 #endif // MCR_INDENT_INCLUDED
