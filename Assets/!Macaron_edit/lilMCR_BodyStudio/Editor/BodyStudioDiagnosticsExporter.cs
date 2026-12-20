@@ -498,15 +498,31 @@ namespace lilMCR.BodyStudio
 
             // Stage 1 timing: bone deformation targets & pre/post world matrices
             var sw1 = Stopwatch.StartNew();
-            BodyProtectionSettings prot = effectiveDraft.protection ?? BodyProtectionSettings.Default();
+            BodyProtectionSettings rawProt = effectiveDraft.protection ?? BodyProtectionSettings.Default();
+            bool toggleSkipsStaticGuards = effectiveDraft.toggle != null
+                && effectiveDraft.toggle.enabled
+                && BodyStudioMenuIntegrator.IsModularAvatarAvailable;
+            var evalProt = new BodyProtectionSettings
+            {
+                floorProtection = rawProt.floorProtection,
+                floorOffsetY = rawProt.floorOffsetY,
+                syncViewPosition = rawProt.syncViewPosition,
+                viewPositionOffset = rawProt.viewPositionOffset,
+                syncPhysBones = rawProt.syncPhysBones,
+                compensateBoneProxies = rawProt.compensateBoneProxies,
+                handleDirectBoneParentedAccessories = rawProt.handleDirectBoneParentedAccessories,
+                syncConstraintsAndContacts = !toggleSkipsStaticGuards && rawProt.syncConstraintsAndContacts,
+                syncSpsContactRadius = !toggleSkipsStaticGuards && rawProt.syncSpsContactRadius,
+                enableObliqueBoneScale = !toggleSkipsStaticGuards && rawProt.enableObliqueBoneScale,
+            };
             BodyStudioBoneResolver.ComputeBoneTargets(
-                avatarRoot, boneMap, in effectiveDraft.main, in effectiveDraft.fine, in prot);
+                avatarRoot, boneMap, in effectiveDraft.main, in effectiveDraft.fine, in evalProt);
             BodyStudioBoneResolver.ComputePrePostBoneMatrices(
                 avatarRoot,
                 boneMap,
                 in effectiveDraft.main,
                 in effectiveDraft.fine,
-                in prot,
+                in evalProt,
                 out Dictionary<Transform, Matrix4x4> preWorld,
                 out Dictionary<Transform, Matrix4x4> postWorld);
             sw1.Stop();
@@ -1629,6 +1645,9 @@ namespace lilMCR.BodyStudio
                     syncPhysBones = prot.syncPhysBones,
                     compensateBoneProxies = prot.compensateBoneProxies,
                     handleDirectBoneParentedAccessories = prot.handleDirectBoneParentedAccessories,
+                    syncConstraintsAndContacts = prot.syncConstraintsAndContacts,
+                    syncSpsContactRadius = prot.syncSpsContactRadius,
+                    enableObliqueBoneScale = prot.enableObliqueBoneScale,
                 },
                 toggleEnabled = toggle.enabled,
                 toggleMode = toggle.mode.ToString(),

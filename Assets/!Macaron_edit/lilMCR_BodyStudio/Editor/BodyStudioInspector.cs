@@ -254,21 +254,13 @@ namespace lilMCR.BodyStudio
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(
-                    Tr(
-                        "靜態建置保護（選配）",
-                        "Static Build Guards (Opt-In)",
-                        "静的ビルド保護（任意）",
-                        "정적 빌드 보호 (선택)"),
+                    BodyStudioLocalization.T("靜態建置保護（選配）"),
                     EditorStyles.boldLabel);
 
                 if (toggleModeActive)
                 {
                     EditorGUILayout.LabelField(
-                        Tr(
-                            "遊戲內體型切換啟用時自動略過以下靜態專用項目。",
-                            "Automatically skipped while In-Game Toggle Mode is enabled.",
-                            "ゲーム内体型切替が有効な間は自動的にスキップされます。",
-                            "게임 내 체형 전환이 활성화된 동안 자동으로 건너뜁니다."),
+                        BodyStudioLocalization.T("遊戲內體型切換啟用時自動略過以下靜態專用項目。"),
                         EditorStyles.miniLabel);
                 }
 
@@ -277,16 +269,8 @@ namespace lilMCR.BodyStudio
                     EditorGUI.BeginChangeCheck();
                     bool nextSyncCC = EditorGUILayout.ToggleLeft(
                         new GUIContent(
-                            Tr(
-                                "同步靜態 Constraint 與 Contact 偏移",
-                                "Sync Static Constraints & Contacts",
-                                "静的 Constraint / Contact オフセットを同期",
-                                "정적 Constraint 및 Contact 오프셋 동기화"),
-                            Tr(
-                                "建置時同步已鎖定且未被動畫控制的 VRCConstraint / Unity Constraint 偏移，以及受獨立縮放影響的 VRCContact 位置與半徑。",
-                                "Updates locked, non-animated VRCConstraint / Unity Constraint offsets and isolated-scale VRCContact positions/radii during static builds.",
-                                "静的ビルド時にロック済み・非アニメーションの VRCConstraint / Unity Constraint オフセットと独立スケールの VRCContact 位置・半径を同期します。",
-                                "정적 빌드 시 잠금 상태의 비애니메이션 VRCConstraint / Unity Constraint 오프셋과 독립 스케일 VRCContact 위치/반경을 동기화합니다.")),
+                            BodyStudioLocalization.T("同步靜態 Constraint 與 Contact 偏移"),
+                            BodyStudioLocalization.T("建置時同步已鎖定且未被動畫控制的 VRCConstraint / Unity Constraint 偏移，以及受獨立縮放影響的 VRCContact 位置與半徑。")),
                         prot.syncConstraintsAndContacts);
 
                     bool nextSyncSps = prot.syncSpsContactRadius;
@@ -295,31 +279,15 @@ namespace lilMCR.BodyStudio
                     {
                         nextSyncSps = EditorGUILayout.ToggleLeft(
                             new GUIContent(
-                                Tr(
-                                    "同步 SPS Contact 半徑與高度（預設僅同步位置）",
-                                    "Sync SPS Contact Radius & Height (Position-Only When Off)",
-                                    "SPS Contact の半径・高さも同期（オフ時は位置のみ）",
-                                    "SPS Contact 반경 및 높이 동기화 (꺼짐 시 위치만)"),
-                                Tr(
-                                    "關閉時偵測到 SPS 標記的 Contact 僅更新位置偏移，保留原始半徑與靈敏度曲線。",
-                                    "When off, SPS-tagged contacts only sync position offsets and keep original radius/height sensitivity.",
-                                    "オフの場合、SPS タグ付き Contact は位置のみ補正し、半径・高さ感度を維持します。",
-                                    "꺼져 있으면 SPS 태그가 있는 Contact는 위치 오프셋만 보정하고 반경/높이 감도를 유지합니다.")),
+                                BodyStudioLocalization.T("同步 SPS Contact 半徑與高度（預設僅同步位置）"),
+                                BodyStudioLocalization.T("關閉時偵測到 SPS 標記的 Contact 僅更新位置偏移，保留原始半徑與靈敏度曲線。")),
                             prot.syncSpsContactRadius);
                     }
 
                     bool nextOblique = EditorGUILayout.ToggleLeft(
                         new GUIContent(
-                            Tr(
-                                "斜向骨骼對齊縮放保護（A-Pose 鎖骨／上臂防剪力）",
-                                "Oblique Bone Axis Scale Protection (A-Pose Anti-Shear)",
-                                "斜めボーン軸整列スケール保護（A-Pose せん断防止）",
-                                "사선 본 축 정렬 스케일 보호 (A-Pose 전단 방지)"),
-                            Tr(
-                                "靜態模式下對偏離主軸的骨骼（如 A-Pose 鎖骨或上臂）對齊子骨骼方向建立虛擬縮放節點並更新 Bindposes，消除斜向非等比縮放剪力。",
-                                "Aligns virtual scale child axes with oblique child bone directions and updates Mesh.bindposes in static mode to prevent non-uniform scale shear.",
-                                "静的モードで主軸から傾いたボーンの仮想スケール軸を子ボーン方向に整列し Bindposes を補正してせん断変形を防ぎます。",
-                                "정적 모드에서 주축에서 벗어난 본의 가상 스케일 축을 자식 본 방향에 정렬하고 Bindposes를 보정하여 전단 변형을 방지합니다.")),
+                            BodyStudioLocalization.T("斜向骨骼對齊縮放保護（A-Pose 鎖骨／上臂防剪力）"),
+                            BodyStudioLocalization.T("靜態模式下對偏離主軸的骨骼（如 A-Pose 鎖骨或上臂）對齊子骨骼方向建立虛擬縮放節點並更新 Bindposes，消除斜向非等比縮放剪力。")),
                         prot.enableObliqueBoneScale);
 
                     if (EditorGUI.EndChangeCheck())
@@ -346,23 +314,13 @@ namespace lilMCR.BodyStudio
                         if (obliqueChanged)
                         {
                             BodyStudioBoneResolver.InvalidateCache(avatarRoot);
+                            BodyStudioCircumference.InvalidateCache(avatarRoot);
                             BodyStudioPreviewState.NotifyTopologyChanged();
                         }
                         MarkCacheDirty();
                         BodyStudioPreviewState.RequestRefresh();
                     }
                 }
-            }
-        }
-
-        private static string Tr(string zh, string en, string ja, string ko)
-        {
-            switch (ML.Current)
-            {
-                case ML.Language.ChineseTraditional: return zh;
-                case ML.Language.Japanese: return ja;
-                case ML.Language.Korean: return ko;
-                default: return en;
             }
         }
 

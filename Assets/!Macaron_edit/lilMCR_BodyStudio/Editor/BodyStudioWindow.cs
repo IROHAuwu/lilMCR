@@ -23,6 +23,7 @@ namespace lilMCR.BodyStudio
         [SerializeField] private BodyStudioRegionId selectedRegion = BodyStudioRegionId.OverallHeight;
         [SerializeField] private bool showAllRegions = true;
         [SerializeField] private bool showClothPanel = false;
+        [SerializeField] private bool showHeatmapPanel = false;
         [SerializeField] private bool showTogglePanel = false;
         [SerializeField] private bool showProtectionPanel = false;
         [SerializeField] private bool showCircumferencePanel = true;
@@ -60,6 +61,11 @@ namespace lilMCR.BodyStudio
         private int layoutCircumferenceValidMask;
         private bool layoutPoseProgressVisible;
         private bool layoutFineHeadNonUniformWarning;
+        private bool layoutLivePreviewEnabled = true;
+        private bool layoutToggleEnabled;
+        private BodyStudioPreviewGPU.HeatmapMode layoutHeatmapMode;
+        private BodyStudioPreviewGPU.HeatmapStats layoutHeatmapStats;
+        private BodyStudioPreviewGPU.HeatmapStats lastObservedHeatmapStats;
         private string layoutAlertBanner;
         private MessageType layoutAlertType = MessageType.Info;
         private bool pendingClearBanner;
@@ -193,6 +199,30 @@ namespace lilMCR.BodyStudio
             {
                 Repaint();
             }
+
+            if (BodyStudioPreviewGPU.HeatmapEnabled)
+            {
+                BodyStudioPreviewGPU.HeatmapStats curHm = BodyStudioPreviewGPU.LastHeatmapStats;
+                if (!HeatmapStatsEqual(in curHm, in lastObservedHeatmapStats))
+                {
+                    lastObservedHeatmapStats = curHm;
+                    Repaint();
+                }
+            }
+        }
+
+        private static bool HeatmapStatsEqual(
+            in BodyStudioPreviewGPU.HeatmapStats a,
+            in BodyStudioPreviewGPU.HeatmapStats b)
+        {
+            return a.EvaluatedRendererCount == b.EvaluatedRendererCount
+                && a.EvaluatedVertexCount == b.EvaluatedVertexCount
+                && a.PenetrationVertexCount == b.PenetrationVertexCount
+                && a.NearContactVertexCount == b.NearContactVertexCount
+                && a.HighStrainVertexCount == b.HighStrainVertexCount
+                && a.UsedCpuFallback == b.UsedCpuFallback
+                && Mathf.Abs(a.MinSignedClearanceMeters - b.MinSignedClearanceMeters) <= 1e-6f
+                && Mathf.Abs(a.MaxEdgeStrain - b.MaxEdgeStrain) <= 1e-6f;
         }
 
         private void SyncPreviewSliceGuideFlag()
@@ -237,6 +267,8 @@ namespace lilMCR.BodyStudio
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
             Selection.selectionChanged += OnSelectionChanged;
             BodyStudioPreviewState.StateChanged += OnPreviewStateChanged;
+            BodyStudioPreviewGPU.HeatmapStateChanged -= OnHeatmapStateChanged;
+            BodyStudioPreviewGPU.HeatmapStateChanged += OnHeatmapStateChanged;
             SceneView.duringSceneGui -= OnSceneGUI;
             SceneView.duringSceneGui += OnSceneGUI;
 
@@ -254,6 +286,7 @@ namespace lilMCR.BodyStudio
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             Selection.selectionChanged -= OnSelectionChanged;
             BodyStudioPreviewState.StateChanged -= OnPreviewStateChanged;
+            BodyStudioPreviewGPU.HeatmapStateChanged -= OnHeatmapStateChanged;
             SceneView.duringSceneGui -= OnSceneGUI;
             BodyStudioPosePreview.Stop();
             BodyStudioPreviewState.SetInteractiveDrag(false);
@@ -271,6 +304,8 @@ namespace lilMCR.BodyStudio
 
         private void OnDestroy()
         {
+            BodyStudioPreviewGPU.HeatmapStateChanged -= OnHeatmapStateChanged;
+            BodyStudioPreviewGPU.SetHeatmapEnabled(false);
             SceneView.duringSceneGui -= OnSceneGUI;
             BodyStudioPosePreview.Stop();
             BodyStudioPreviewState.SetInteractiveDrag(false);
@@ -320,6 +355,7 @@ namespace lilMCR.BodyStudio
             BodyStudioCircumference.InvalidateCache(avatar);
             previewView?.InvalidateRender();
             PushDraftToPreviewState();
+            BodyStudioPreviewState.NotifyTopologyChanged();
             RecomputeMetricsNow(forceCircumferences: true);
             SyncTargetInputsFromMeasured();
             SyncUnsavedState();
@@ -445,6 +481,14 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void OnHeatmapStateChanged()
+        {
+            lastObservedHeatmapStats = BodyStudioPreviewGPU.HeatmapEnabled
+                ? BodyStudioPreviewGPU.LastHeatmapStats
+                : default;
+            Repaint();
+        }
+
         private void OnPreviewStateChanged()
         {
             int topoRev = BodyStudioPreviewState.TopologyRevision;
@@ -557,13 +601,23 @@ namespace lilMCR.BodyStudio
 
         private void RevertDraftToBaseline()
         {
+            bool prevOblique = workingDraft?.protection != null && workingDraft.protection.enableObliqueBoneScale;
+            bool prevToggle = workingDraft?.toggle != null && workingDraft.toggle.enabled;
             workingDraft = (baselineDraft ?? BodyStudioDraft.Default()).Clone();
+            bool nextOblique = workingDraft.protection != null && workingDraft.protection.enableObliqueBoneScale;
+            bool nextToggle = workingDraft.toggle != null && workingDraft.toggle.enabled;
             draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             previewView?.MarkDraftDirty();
             if (IsSceneObject(avatar))
             {
                 PushDraftToPreviewState();
+                if (prevOblique != nextOblique || ((prevOblique || nextOblique) && prevToggle != nextToggle))
+                {
+                    BodyStudioBoneResolver.InvalidateCache(avatar);
+                    BodyStudioCircumference.InvalidateCache(avatar);
+                    BodyStudioPreviewState.NotifyTopologyChanged();
+                }
                 RecomputeMetricsNow(forceCircumferences: true);
                 SyncTargetInputsFromMeasured();
             }
@@ -848,6 +902,13 @@ namespace lilMCR.BodyStudio
                 layoutShowAllRegions = showAllRegions;
                 layoutDoctorTab = showDoctorTab;
                 layoutCircumferenceValidMask = BuildCircumferenceValidMask(cachedCircumferences);
+                layoutLivePreviewEnabled = BodyStudioPreviewState.LivePreviewEnabled;
+                layoutToggleEnabled = workingDraft != null && workingDraft.toggle != null && workingDraft.toggle.enabled;
+                layoutHeatmapMode = BodyStudioPreviewGPU.CurrentHeatmapMode;
+                layoutHeatmapStats = layoutHeatmapMode != BodyStudioPreviewGPU.HeatmapMode.Off
+                    ? BodyStudioPreviewGPU.LastHeatmapStats
+                    : default;
+                lastObservedHeatmapStats = layoutHeatmapStats;
                 SyncPreviewSliceGuideFlag();
                 layoutStateInitialized = true;
             }
@@ -940,6 +1001,21 @@ namespace lilMCR.BodyStudio
                             if (GUILayout.Toggle(clothPrev, BodyStudioLocalization.T("衣服防穿模預覽"), "Button", GUILayout.Height(21f)) != clothPrev)
                             {
                                 BodyStudioPreviewState.SetClothPreviewEnabled(!clothPrev);
+                            }
+
+                            bool hmActive = BodyStudioPreviewGPU.HeatmapEnabled;
+                            GUI.backgroundColor = hmActive ? MacaronGUI.Accent : prevBg;
+                            if (GUILayout.Toggle(hmActive, BodyStudioLocalization.T("熱力圖"), "Button", GUILayout.Height(21f)) != hmActive)
+                            {
+                                bool nextHm = !hmActive;
+                                BodyStudioPreviewGPU.SetHeatmapEnabled(nextHm);
+                                if (nextHm)
+                                {
+                                    showDoctorTab = false;
+                                    if (activeTab == BodyStudioTab.Presets)
+                                        activeTab = BodyStudioTab.Main;
+                                    showHeatmapPanel = true;
+                                }
                             }
                         }
                         GUI.backgroundColor = prevBg;
@@ -1207,6 +1283,8 @@ namespace lilMCR.BodyStudio
             DrawCircumferenceSolverPanel();
             GUILayout.Space(4f);
             DrawClothAntiClippingPanel();
+            GUILayout.Space(4f);
+            DrawHeatmapPreviewPanel();
             GUILayout.Space(4f);
             DrawInGameTogglePanel();
             GUILayout.Space(4f);
@@ -2084,6 +2162,177 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void DrawHeatmapPreviewPanel()
+        {
+            bool wasOpen = showHeatmapPanel;
+            bool nextOpen = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("防穿模熱力圖預覽"), wasOpen);
+            if (nextOpen != wasOpen)
+            {
+                showHeatmapPanel = nextOpen;
+                Repaint();
+            }
+            if (!wasOpen) return;
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(
+                        "• " + BodyStudioLocalization.T("即時預覽估算（GPU Jacobi）"),
+                        EditorStyles.miniBoldLabel);
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button(BodyStudioLocalization.T("重設熱力圖門檻"), EditorStyles.miniButton, GUILayout.Width(124f)))
+                    {
+                        BodyStudioPreviewGPU.ResetHeatmapThresholds();
+                    }
+                }
+
+                EditorGUILayout.LabelField(
+                    BodyStudioLocalization.T("此熱力圖為 Scene View 即時預覽估算（GPU Jacobi 4 次平滑）；實際建置套用時將執行高精度 CPU Active-Set PCG 求解器。"),
+                    EditorStyles.wordWrappedMiniLabel);
+
+                GUILayout.Space(2f);
+
+                string[] modeLabels =
+                {
+                    BodyStudioLocalization.T("熱力圖：關閉"),
+                    BodyStudioLocalization.T("穿模間距 (Clearance)"),
+                    BodyStudioLocalization.T("邊長拉伸 (Strain)"),
+                    BodyStudioLocalization.T("綜合檢視 (Combined)"),
+                };
+                EditorGUI.BeginChangeCheck();
+                int nextModeIdx = EditorGUILayout.Popup(
+                    BodyStudioLocalization.T("熱力圖模式"),
+                    (int)BodyStudioPreviewGPU.CurrentHeatmapMode,
+                    modeLabels);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    BodyStudioPreviewGPU.SetHeatmapMode((BodyStudioPreviewGPU.HeatmapMode)nextModeIdx);
+                }
+
+                EditorGUILayout.LabelField(
+                    BodyStudioLocalization.T("紅／洋紅：穿模重疊 · 琥珀黃：貼近接觸 · 青／橘紅：網格拉伸"),
+                    EditorStyles.wordWrappedMiniLabel);
+
+                if (layoutHeatmapMode == BodyStudioPreviewGPU.HeatmapMode.Off)
+                    return;
+
+                GUILayout.Space(3f);
+
+                if (!layoutLivePreviewEnabled)
+                {
+                    EditorGUILayout.HelpBox(
+                        BodyStudioLocalization.T("請先開啟上方「即時預覽」以於 Scene View 檢視衣服熱力圖。"),
+                        MessageType.Info);
+                }
+
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField(
+                        BodyStudioLocalization.T("即時預覽估算（GPU Jacobi）"),
+                        EditorStyles.miniBoldLabel);
+                    if (layoutHeatmapStats.EvaluatedRendererCount > 0 && layoutHeatmapStats.EvaluatedVertexCount > 0)
+                    {
+                        EditorGUILayout.LabelField(
+                            BodyStudioLocalization.F(
+                                "評估網格：{0} 件（{1} 頂點）· 穿模：{2} 頂點 · 貼近：{3} 頂點（最小間距 {4:0.1} mm）",
+                                layoutHeatmapStats.EvaluatedRendererCount,
+                                layoutHeatmapStats.EvaluatedVertexCount,
+                                layoutHeatmapStats.PenetrationVertexCount,
+                                layoutHeatmapStats.NearContactVertexCount,
+                                layoutHeatmapStats.MinSignedClearanceMeters * 1000f),
+                            EditorStyles.wordWrappedMiniLabel);
+                        string fallbackSuffix = layoutHeatmapStats.UsedCpuFallback
+                            ? BodyStudioLocalization.T("（CPU 備援模式）")
+                            : string.Empty;
+                        EditorGUILayout.LabelField(
+                            BodyStudioLocalization.F(
+                                "高拉伸頂點：{0} · 最大邊長應變：{1:0.1}%{2}",
+                                layoutHeatmapStats.HighStrainVertexCount,
+                                layoutHeatmapStats.MaxEdgeStrain * 100f,
+                                fallbackSuffix),
+                            EditorStyles.wordWrappedMiniLabel);
+                    }
+                    else
+                    {
+                        EditorGUILayout.LabelField(
+                            BodyStudioLocalization.T("等待衣物網格預覽評估中（請確認場景中具有衣物網格且 Scene View 已更新）…"),
+                            EditorStyles.wordWrappedMiniLabel);
+                    }
+                }
+
+                GUILayout.Space(2f);
+
+                bool showClearanceControls = layoutHeatmapMode == BodyStudioPreviewGPU.HeatmapMode.Clearance
+                    || layoutHeatmapMode == BodyStudioPreviewGPU.HeatmapMode.Combined;
+                bool showStrainControls = layoutHeatmapMode == BodyStudioPreviewGPU.HeatmapMode.Strain
+                    || layoutHeatmapMode == BodyStudioPreviewGPU.HeatmapMode.Combined;
+
+                using (new EditorGUI.DisabledScope(!showClearanceControls))
+                {
+                    float nearMm = BodyStudioPreviewGPU.HeatmapNearContactMeters * 1000f;
+                    EditorGUI.BeginChangeCheck();
+                    float nextNearMm = EditorGUILayout.Slider(
+                        BodyStudioLocalization.T("貼近接觸門檻 (mm)"),
+                        nearMm,
+                        0.2f,
+                        20f);
+                    if (EditorGUI.EndChangeCheck())
+                        BodyStudioPreviewGPU.HeatmapNearContactMeters = nextNearMm * 0.001f;
+
+                    float safeMm = BodyStudioPreviewGPU.HeatmapSafeClearanceMeters * 1000f;
+                    EditorGUI.BeginChangeCheck();
+                    float nextSafeMm = EditorGUILayout.Slider(
+                        BodyStudioLocalization.T("間距顯示上限 (mm)"),
+                        safeMm,
+                        1.0f,
+                        50f);
+                    if (EditorGUI.EndChangeCheck())
+                        BodyStudioPreviewGPU.HeatmapSafeClearanceMeters = nextSafeMm * 0.001f;
+
+                    float maxPenMm = BodyStudioPreviewGPU.HeatmapMaxPenetrationMeters * 1000f;
+                    EditorGUI.BeginChangeCheck();
+                    float nextMaxPenMm = EditorGUILayout.Slider(
+                        BodyStudioLocalization.T("穿模深度飽和值 (mm)"),
+                        maxPenMm,
+                        0.5f,
+                        30f);
+                    if (EditorGUI.EndChangeCheck())
+                        BodyStudioPreviewGPU.HeatmapMaxPenetrationMeters = nextMaxPenMm * 0.001f;
+
+                    EditorGUI.BeginChangeCheck();
+                    bool nextBias = EditorGUILayout.ToggleLeft(
+                        BodyStudioLocalization.T("穿模區域透視浮出 (Depth Bias)"),
+                        BodyStudioPreviewGPU.HeatmapDepthBiasEnabled);
+                    if (EditorGUI.EndChangeCheck())
+                        BodyStudioPreviewGPU.HeatmapDepthBiasEnabled = nextBias;
+                }
+
+                using (new EditorGUI.DisabledScope(!showStrainControls))
+                {
+                    float warnPct = BodyStudioPreviewGPU.HeatmapStrainWarnThreshold * 100f;
+                    EditorGUI.BeginChangeCheck();
+                    float nextWarnPct = EditorGUILayout.Slider(
+                        BodyStudioLocalization.T("拉伸警戒門檻 (%)"),
+                        warnPct,
+                        1f,
+                        100f);
+                    if (EditorGUI.EndChangeCheck())
+                        BodyStudioPreviewGPU.HeatmapStrainWarnThreshold = nextWarnPct * 0.01f;
+
+                    float critPct = BodyStudioPreviewGPU.HeatmapStrainCritThreshold * 100f;
+                    EditorGUI.BeginChangeCheck();
+                    float nextCritPct = EditorGUILayout.Slider(
+                        BodyStudioLocalization.T("拉伸危險門檻 (%)"),
+                        critPct,
+                        5f,
+                        150f);
+                    if (EditorGUI.EndChangeCheck())
+                        BodyStudioPreviewGPU.HeatmapStrainCritThreshold = nextCritPct * 0.01f;
+                }
+            }
+        }
+
         private void DrawInGameTogglePanel()
         {
             bool wasOpen = showTogglePanel;
@@ -2108,6 +2357,13 @@ namespace lilMCR.BodyStudio
                 if (EditorGUI.EndChangeCheck())
                 {
                     MutateDraft("Toggle In-Game Body Switch", d => d.toggle.enabled = enabled);
+                    if (workingDraft.protection != null && workingDraft.protection.enableObliqueBoneScale)
+                    {
+                        BodyStudioBoneResolver.InvalidateCache(avatar);
+                        BodyStudioCircumference.InvalidateCache(avatar);
+                        BodyStudioPreviewState.NotifyTopologyChanged();
+                        RecomputeMetricsNow(forceCircumferences: true);
+                    }
                 }
 
                 EditorGUILayout.HelpBox(
@@ -2626,6 +2882,63 @@ namespace lilMCR.BodyStudio
                         d.protection.compensateBoneProxies = boneProxy;
                         d.protection.handleDirectBoneParentedAccessories = directChild;
                     });
+                }
+
+                EditorGUILayout.Space(4f);
+                EditorGUILayout.LabelField(
+                    BodyStudioLocalization.T("靜態建置保護（選配）"),
+                    EditorStyles.miniBoldLabel);
+
+                if (layoutToggleEnabled)
+                {
+                    EditorGUILayout.LabelField(
+                        BodyStudioLocalization.T("遊戲內體型切換啟用時自動略過以下靜態專用項目。"),
+                        EditorStyles.wordWrappedMiniLabel);
+                }
+
+                using (new EditorGUI.DisabledScope(layoutToggleEnabled))
+                {
+                    EditorGUI.BeginChangeCheck();
+                    bool nextSyncCC = EditorGUILayout.ToggleLeft(
+                        new GUIContent(
+                            BodyStudioLocalization.T("同步靜態 Constraint 與 Contact 偏移"),
+                            BodyStudioLocalization.T("建置時同步已鎖定且未被動畫控制的 VRCConstraint / Unity Constraint 偏移，以及受獨立縮放影響的 VRCContact 位置與半徑。")),
+                        p.syncConstraintsAndContacts);
+
+                    bool nextSyncSps = p.syncSpsContactRadius;
+                    using (new EditorGUI.DisabledScope(!nextSyncCC))
+                    using (new EditorGUI.IndentLevelScope())
+                    {
+                        nextSyncSps = EditorGUILayout.ToggleLeft(
+                            new GUIContent(
+                                BodyStudioLocalization.T("同步 SPS Contact 半徑與高度（預設僅同步位置）"),
+                                BodyStudioLocalization.T("關閉時偵測到 SPS 標記的 Contact 僅更新位置偏移，保留原始半徑與靈敏度曲線。")),
+                            p.syncSpsContactRadius);
+                    }
+
+                    bool nextOblique = EditorGUILayout.ToggleLeft(
+                        new GUIContent(
+                            BodyStudioLocalization.T("斜向骨骼對齊縮放保護（A-Pose 鎖骨／上臂防剪力）"),
+                            BodyStudioLocalization.T("靜態模式下對偏離主軸的骨骼（如 A-Pose 鎖骨或上臂）對齊子骨骼方向建立虛擬縮放節點並更新 Bindposes，消除斜向非等比縮放剪力。")),
+                        p.enableObliqueBoneScale);
+
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        bool obliqueChanged = nextOblique != p.enableObliqueBoneScale;
+                        MutateDraft("Edit Static Body Protection Guards", d =>
+                        {
+                            d.protection.syncConstraintsAndContacts = nextSyncCC;
+                            d.protection.syncSpsContactRadius = nextSyncSps;
+                            d.protection.enableObliqueBoneScale = nextOblique;
+                        });
+                        if (obliqueChanged)
+                        {
+                            BodyStudioBoneResolver.InvalidateCache(avatar);
+                            BodyStudioCircumference.InvalidateCache(avatar);
+                            BodyStudioPreviewState.NotifyTopologyChanged();
+                            RecomputeMetricsNow(forceCircumferences: true);
+                        }
+                    }
                 }
 
                 EditorGUILayout.Space(4f);

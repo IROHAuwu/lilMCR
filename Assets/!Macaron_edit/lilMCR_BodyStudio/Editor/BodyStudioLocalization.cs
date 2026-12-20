@@ -446,17 +446,40 @@ namespace lilMCR.BodyStudio
             { "{0} 目標 {1:0.1} cm 超出參數安全範圍，已鉗制至極限（實測 {2:0.1} cm）。", new[] { "{0} target {1:0.1} cm exceeds parameter bounds; clamped to limit ({2:0.1} cm).", "{0} の目標 {1:0.1} cm はパラメータ上限・下限を超えるため制限値にクランプしました（実測 {2:0.1} cm）。", "{0} 목표 {1:0.1} cm가 파라미터 범위를 초과하여 한계값으로 제한되었습니다 (실측 {2:0.1} cm)." } },
             { "註：下胸圍與腰圍共用軀幹寬度／厚度縮放參數。", new[] { "Note: Underbust and Waist share torso width/depth scale parameters.", "※ アンダーバストとウエストは胴体の幅・厚みパラメータを共有します。", "참고: 밑가슴둘레와 허리둘레는 몸통 너비/두께 파라미터를 공유합니다." } },
 
-            // GPU Heatmap Preview Controls (BS-B4, pre-added for Wave 1.5 integration)
+            // GPU Heatmap Preview Controls (BS-B4)
             { "即時預覽估算（GPU Jacobi）", new[] { "GPU Jacobi Preview Estimate", "リアルタイムプレビュー推定（GPU Jacobi）", "실시간 미리보기 추정 (GPU Jacobi)" } },
+            { "熱力圖", new[] { "Heatmap", "ヒートマップ", "히트맵" } },
             { "防穿模熱力圖預覽", new[] { "Cloth Heatmap Preview", "貫通・伸縮ヒートマップ", "의상 히트맵 미리보기" } },
             { "熱力圖模式", new[] { "Heatmap Mode", "ヒートマップ表示", "히트맵 모드" } },
             { "熱力圖：關閉", new[] { "Heatmap: Off", "ヒートマップ：オフ", "히트맵: 꺼짐" } },
             { "穿模間距 (Clearance)", new[] { "Clearance", "クリアランス（貫通距離）", "안전 간격 (Clearance)" } },
             { "邊長拉伸 (Strain)", new[] { "Edge Strain", "エッジ伸縮率 (Strain)", "엣지 신장률 (Strain)" } },
             { "綜合檢視 (Combined)", new[] { "Combined", "総合表示（貫通＋伸縮）", "통합 보기 (Combined)" } },
+            { "貼近接觸門檻 (mm)", new[] { "Near-Contact Threshold (mm)", "近接接触の閾値 (mm)", "근접 접촉 임계값 (mm)" } },
             { "間距顯示上限 (mm)", new[] { "Clearance Range (mm)", "クリアランス表示上限 (mm)", "간격 표시 범위 (mm)" } },
+            { "穿模深度飽和值 (mm)", new[] { "Max Penetration Depth (mm)", "最大貫通深度スケール (mm)", "최대 뚫림 깊이 범위 (mm)" } },
             { "拉伸警戒門檻", new[] { "Strain Warning Threshold", "伸縮率アラート閾値", "신장률 경고 임계값" } },
+            { "拉伸警戒門檻 (%)", new[] { "Strain Warning (%)", "伸縮率 警告閾値 (%)", "신장률 경고 임계값 (%)" } },
+            { "拉伸危險門檻 (%)", new[] { "Strain Critical (%)", "伸縮率 危険閾値 (%)", "신장률 위험 임계값 (%)" } },
+            { "穿模區域透視浮出 (Depth Bias)", new[] { "Surface Penetration Depth Bias", "貫通部の手前浮き出し表示 (Depth Bias)", "뚫림 부위 깊이 바이어스 표시 (Depth Bias)" } },
+            { "重設熱力圖門檻", new[] { "Reset Heatmap Thresholds", "ヒートマップ閾値をリセット", "히트맵 임계값 초기화" } },
             { "紅／洋紅：穿模重疊 · 琥珀黃：貼近接觸 · 青／橘紅：網格拉伸", new[] { "Red/Magenta: Penetration · Amber: Near Contact · Cyan/Orange: Edge Strain", "赤/マゼンタ：貫通 · 黄：近接接触 · シアン/橙：エッジ伸縮", "빨강/마젠타: 뚫림 · 황색: 근접 접촉 · 시안/주황: 엣지 신장" } },
+            { "此熱力圖為 Scene View 即時預覽估算（GPU Jacobi 4 次平滑）；實際建置套用時將執行高精度 CPU Active-Set PCG 求解器。", new[] { "Scene View heatmap shows a live GPU Jacobi preview estimate; final avatar builds run the high-precision CPU Active-Set PCG solver.", "このヒートマップは Scene View 用のリアルタイム推定（GPU Jacobi）です。実際のビルド時は高精度 CPU Active-Set PCG ソルバーが実行されます。", "이 히트맵은 Scene View용 실시간 추정치(GPU Jacobi)입니다. 실제 빌드 시에는 고정밀 CPU Active-Set PCG 솔버가 실행됩니다." } },
+            { "請先開啟上方「即時預覽」以於 Scene View 檢視衣服熱力圖。", new[] { "Enable 'Live Preview' above to view the clothing heatmap in Scene View.", "Scene View でヒートマップを表示するには上の「リアルタイムプレビュー」を有効にしてください。", "Scene View에서 의상 히트맵을 보려면 상단의 '실시간 미리보기'를 켜세요." } },
+            { "等待衣物網格預覽評估中（請確認場景中具有衣物網格且 Scene View 已更新）…", new[] { "Waiting for clothing preview evaluation in Scene View…", "衣装メッシュのプレビュー評価待機中（Scene View の更新を確認してください）…", "Scene View 의상 메시 미리보기 평가 대기 중…" } },
+            { "評估網格：{0} 件（{1} 頂點）· 穿模：{2} 頂點 · 貼近：{3} 頂點（最小間距 {4:0.1} mm）", new[] { "Evaluated: {0} mesh(es) ({1} verts) · Penetration: {2} · Near: {3} (min {4:0.1} mm)", "評価メッシュ：{0} 点（{1} 頂点）· 貫通：{2} 頂点 · 近接：{3} 頂点（最小 {4:0.1} mm）", "평가 메시: {0}개 ({1} 정점) · 뚫림: {2} · 근접: {3} (최소 {4:0.1} mm)" } },
+            { "高拉伸頂點：{0} · 最大邊長應變：{1:0.1}%{2}", new[] { "High-Strain Vertices: {0} · Max Edge Strain: {1:0.1}%{2}", "高伸縮頂点：{0} · 最大エッジ伸縮率：{1:0.1}%{2}", "고신장 정점: {0} · 최대 엣지 신장률: {1:0.1}%{2}" } },
+            { "（CPU 備援模式）", new[] { " (CPU Fallback)", "（CPU フォールバック）", " (CPU 폴백)" } },
+
+            // Static-Mode Protection Guards (BS-A1)
+            { "靜態建置保護（選配）", new[] { "Static Build Guards (Opt-In)", "静的ビルド保護（任意）", "정적 빌드 보호 (선택)" } },
+            { "遊戲內體型切換啟用時自動略過以下靜態專用項目。", new[] { "Automatically skipped while In-Game Toggle Mode is enabled.", "ゲーム内体型切替が有効な間は自動的にスキップされます。", "게임 내 체형 전환이 활성화된 동안 자동으로 건너뜁니다." } },
+            { "同步靜態 Constraint 與 Contact 偏移", new[] { "Sync Static Constraints & Contacts", "静的 Constraint / Contact オフセットを同期", "정적 Constraint 및 Contact 오프셋 동기화" } },
+            { "建置時同步已鎖定且未被動畫控制的 VRCConstraint / Unity Constraint 偏移，以及受獨立縮放影響的 VRCContact 位置與半徑。", new[] { "Updates locked, non-animated VRCConstraint / Unity Constraint offsets and isolated-scale VRCContact positions/radii during static builds.", "静的ビルド時にロック済み・非アニメーションの VRCConstraint / Unity Constraint オフセットと独立スケールの VRCContact 位置・半径を同期します。", "정적 빌드 시 잠금 상태의 비애니메이션 VRCConstraint / Unity Constraint 오프셋과 독립 스케일 VRCContact 위치/반경을 동기화합니다." } },
+            { "同步 SPS Contact 半徑與高度（預設僅同步位置）", new[] { "Sync SPS Contact Radius & Height (Position-Only When Off)", "SPS Contact の半径・高さも同期（オフ時は位置のみ）", "SPS Contact 반경 및 높이 동기화 (꺼짐 시 위치만)" } },
+            { "關閉時偵測到 SPS 標記的 Contact 僅更新位置偏移，保留原始半徑與靈敏度曲線。", new[] { "When off, SPS-tagged contacts only sync position offsets and keep original radius/height sensitivity.", "オフの場合、SPS タグ付き Contact は位置のみ補正し、半径・高さ感度を維持します。", "꺼져 있으면 SPS 태그가 있는 Contact는 위치 오프셋만 보정하고 반경/높이 감도를 유지합니다." } },
+            { "斜向骨骼對齊縮放保護（A-Pose 鎖骨／上臂防剪力）", new[] { "Oblique Bone Axis Scale Protection (A-Pose Anti-Shear)", "斜めボーン軸整列スケール保護（A-Pose せん断防止）", "사선 본 축 정렬 스케일 보호 (A-Pose 전단 방지)" } },
+            { "靜態模式下對偏離主軸的骨骼（如 A-Pose 鎖骨或上臂）對齊子骨骼方向建立虛擬縮放節點並更新 Bindposes，消除斜向非等比縮放剪力。", new[] { "Aligns virtual scale child axes with oblique child bone directions and updates Mesh.bindposes in static mode to prevent non-uniform scale shear.", "静的モードで主軸から傾いたボーンの仮想スケール軸を子ボーン方向に整列し Bindposes を補正してせん断変形を防ぎます。", "정적 모드에서 주축에서 벗어난 본의 가상 스케일 축을 자식 본 방향에 정렬하고 Bindposes를 보정하여 전단 변형을 방지합니다." } },
         };
     }
 }
