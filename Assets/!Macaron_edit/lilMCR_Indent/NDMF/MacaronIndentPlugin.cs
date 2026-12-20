@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using nadena.dev.ndmf.preview;
 using liltoon_MCR;
@@ -185,6 +186,179 @@ namespace liltoon_MCR.Indent
             }
         }
 
+        internal struct RendererTessBuildConfig
+        {
+            public bool AutoTess;
+            public float MaxFactor;
+            public float TargetEdge;
+        }
+
+        internal readonly struct BuildMaterialCloneKey : IEquatable<BuildMaterialCloneKey>
+        {
+            public readonly Material Source;
+            public readonly bool WantTess;
+            public readonly bool ForceTessEnable;
+            public readonly bool OverrideTessParams;
+            public readonly int MaxFactorBits;
+            public readonly int TargetEdgeBits;
+            public readonly bool SyncKeywords;
+            public readonly bool AllowIndent;
+            public readonly bool AllowDepth;
+            public readonly bool AllowOcc;
+            public readonly bool AllowSkin;
+            public readonly bool SetUV6Ready;
+
+            public BuildMaterialCloneKey(
+                Material source,
+                bool wantTess,
+                bool forceTessEnable,
+                bool overrideTessParams,
+                int maxFactorBits,
+                int targetEdgeBits,
+                bool syncKeywords,
+                bool allowIndent,
+                bool allowDepth,
+                bool allowOcc,
+                bool allowSkin,
+                bool setUV6Ready)
+            {
+                Source = source;
+                WantTess = wantTess;
+                ForceTessEnable = forceTessEnable;
+                OverrideTessParams = overrideTessParams;
+                MaxFactorBits = maxFactorBits;
+                TargetEdgeBits = targetEdgeBits;
+                SyncKeywords = syncKeywords;
+                AllowIndent = allowIndent;
+                AllowDepth = allowDepth;
+                AllowOcc = allowOcc;
+                AllowSkin = allowSkin;
+                SetUV6Ready = setUV6Ready;
+            }
+
+            public bool Equals(BuildMaterialCloneKey other)
+            {
+                return ReferenceEquals(Source, other.Source)
+                    && WantTess == other.WantTess
+                    && ForceTessEnable == other.ForceTessEnable
+                    && OverrideTessParams == other.OverrideTessParams
+                    && MaxFactorBits == other.MaxFactorBits
+                    && TargetEdgeBits == other.TargetEdgeBits
+                    && SyncKeywords == other.SyncKeywords
+                    && AllowIndent == other.AllowIndent
+                    && AllowDepth == other.AllowDepth
+                    && AllowOcc == other.AllowOcc
+                    && AllowSkin == other.AllowSkin
+                    && SetUV6Ready == other.SetUV6Ready;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is BuildMaterialCloneKey other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = Source != null ? RuntimeHelpers.GetHashCode(Source) : 0;
+                    h = (h * 397) ^ (WantTess ? 1 : 0);
+                    h = (h * 397) ^ (ForceTessEnable ? 1 : 0);
+                    h = (h * 397) ^ (OverrideTessParams ? 1 : 0);
+                    h = (h * 397) ^ MaxFactorBits;
+                    h = (h * 397) ^ TargetEdgeBits;
+                    h = (h * 397) ^ (SyncKeywords ? 1 : 0);
+                    h = (h * 397) ^ (AllowIndent ? 1 : 0);
+                    h = (h * 397) ^ (AllowDepth ? 1 : 0);
+                    h = (h * 397) ^ (AllowOcc ? 1 : 0);
+                    h = (h * 397) ^ (AllowSkin ? 1 : 0);
+                    h = (h * 397) ^ (SetUV6Ready ? 1 : 0);
+                    return h;
+                }
+            }
+        }
+
+        private static HashSet<Material> CollectAnimatedTessMaterials(GameObject avatar)
+        {
+            var result = new HashSet<Material>();
+            if (avatar == null) return result;
+
+            var animatedTransforms = new HashSet<Transform>();
+            bool unresolvedBinding = false;
+            const string tessAnimProp = "material." + MacaronIndent.PropTessEnable;
+
+            List<MacaronCore.ScopedAnimationClip> scopedClips = MacaronCore.CollectAvatarScopedAnimationClips(avatar);
+            for (int c = 0; c < scopedClips.Count; c++)
+            {
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform pathRoot = scopedClips[c].PathRoot;
+                if (clip == null || pathRoot == null) continue;
+                EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
+                if (bindings == null) continue;
+                for (int i = 0; i < bindings.Length; i++)
+                {
+                    if (!string.Equals(bindings[i].propertyName, tessAnimProp, StringComparison.Ordinal)) continue;
+                    AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, bindings[i]);
+                    if (curve == null || !HasKeyframeAboveThreshold(curve, 0.5f)) continue;
+                    string path = bindings[i].path ?? string.Empty;
+                    Transform t = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
+                    if (t == null)
+                    {
+                        unresolvedBinding = true;
+                        continue;
+                    }
+                    animatedTransforms.Add(t);
+                    foreach (Renderer r in t.GetComponents<Renderer>())
+                    {
+                        if (r == null) continue;
+                        foreach (Material m in r.sharedMaterials)
+                            if (m != null) result.Add(m);
+                    }
+                }
+            }
+
+            if (unresolvedBinding)
+            {
+                foreach (Material m in MacaronCore.CollectAvatarMaterials(avatar))
+                    if (m != null) result.Add(m);
+                return result;
+            }
+
+            if (animatedTransforms.Count > 0)
+            {
+                for (int c = 0; c < scopedClips.Count; c++)
+                {
+                    AnimationClip clip = scopedClips[c].Clip;
+                    Transform pathRoot = scopedClips[c].PathRoot;
+                    if (clip == null || pathRoot == null) continue;
+                    foreach (EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                    {
+                        string path = b.path ?? string.Empty;
+                        Transform targetTf = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
+                        if (targetTf == null || !animatedTransforms.Contains(targetTf)) continue;
+                        foreach (ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                        {
+                            Material km = k.value as Material;
+                            if (km != null) result.Add(km);
+                        }
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static bool HasKeyframeAboveThreshold(AnimationCurve curve, float threshold)
+        {
+            Keyframe[] keys = curve.keys;
+            if (keys == null) return false;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                if (keys[i].value > threshold) return true;
+            }
+            return false;
+        }
+
         private static void Apply(BuildContext ctx)
         {
             MacaronIndent[] components = ctx.AvatarRootObject.GetComponentsInChildren<MacaronIndent>(true);
@@ -198,11 +372,14 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedDepthMats = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedOccMats = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedSkinMats = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
+            HashSet<Material> animatedTessMats = CollectAnimatedTessMaterials(ctx.AvatarRootObject);
             SnapshotState snapshots = ctx.GetState<SnapshotState>();
-            var clonedMaterials = new Dictionary<Material, Material>();
-            var uv6ClonedMaterials = new Dictionary<Material, Material>();
+
+            var allTargetRenderers = new List<Renderer>();
+            var allTargetSet = new HashSet<Renderer>();
             var bakedRenderers = new HashSet<Renderer>();
             var syncedRenderers = new HashSet<Renderer>();
+            var tessConfigs = new Dictionary<Renderer, RendererTessBuildConfig>();
 
             for (int c = 0; c < components.Length; c++)
             {
@@ -219,26 +396,39 @@ namespace liltoon_MCR.Indent
                         snapshots);
                     ReportMergedTargets(ctx.AvatarRootObject, comp, snapshots, targets);
 
-                    if (comp.syncShaderKeywords && targets.Count > 0)
-                    {
-                        syncedRenderers.UnionWith(targets);
-                        SyncTargetKeywords(
-                            ctx,
-                            targets,
-                            animatedIndentMats,
-                            animatedDepthMats,
-                            animatedOccMats,
-                            animatedSkinMats,
-                            clonedMaterials);
-                    }
-
-                    if (comp.bakeSmoothNormals && targets.Count > 0)
-                    {
-                        BakeRenderersUV6(ctx, targets, avatarAnimator, bakedRenderers, uv6ClonedMaterials);
-                    }
-
                     if (targets.Count > 0)
                     {
+                        for (int tIdx = 0; tIdx < targets.Count; tIdx++)
+                        {
+                            Renderer r = targets[tIdx];
+                            if (r == null) continue;
+                            if (allTargetSet.Add(r))
+                                allTargetRenderers.Add(r);
+
+                            if (comp.autoTessellation)
+                            {
+                                if (!tessConfigs.TryGetValue(r, out RendererTessBuildConfig existingCfg) || !existingCfg.AutoTess)
+                                {
+                                    tessConfigs[r] = new RendererTessBuildConfig
+                                    {
+                                        AutoTess = true,
+                                        MaxFactor = comp.GetEffectiveTessMaxFactor(),
+                                        TargetEdge = comp.GetEffectiveTessTargetEdge(),
+                                    };
+                                }
+                            }
+                        }
+
+                        if (comp.syncShaderKeywords)
+                        {
+                            syncedRenderers.UnionWith(targets);
+                        }
+
+                        if (comp.bakeSmoothNormals)
+                        {
+                            BakeRenderersUV6Meshes(ctx, targets, avatarAnimator, bakedRenderers);
+                        }
+
                         CreateContactReceivers(ctx, comp, go, targets);
                     }
                 }
@@ -247,21 +437,65 @@ namespace liltoon_MCR.Indent
                 UnityEngine.Object.DestroyImmediate(comp);
             }
 
-            SyncMaterialSwapKeys(ctx, syncedRenderers, bakedRenderers, animatedIndentMats, animatedDepthMats, animatedOccMats, animatedSkinMats);
+            if (allTargetRenderers.Count == 0) return;
+
+            BuildTarget buildTarget = EditorUserBuildSettings.activeBuildTarget;
+            var cloneCache = new Dictionary<BuildMaterialCloneKey, Material>();
+            ProcessBuildTargetMaterials(
+                ctx.AvatarRootObject,
+                o => ctx.AssetSaver.SaveAsset(o),
+                buildTarget,
+                null,
+                allTargetRenderers,
+                syncedRenderers,
+                bakedRenderers,
+                tessConfigs,
+                animatedIndentMats,
+                animatedDepthMats,
+                animatedOccMats,
+                animatedSkinMats,
+                animatedTessMats,
+                cloneCache);
+
+            SyncMaterialSwapKeys(
+                ctx,
+                buildTarget,
+                null,
+                allTargetSet,
+                syncedRenderers,
+                bakedRenderers,
+                tessConfigs,
+                animatedIndentMats,
+                animatedDepthMats,
+                animatedOccMats,
+                animatedSkinMats,
+                animatedTessMats,
+                cloneCache);
         }
 
-        // A material object key replaces the entire slot, including the build-only keyword/UV6 fixes.
+        // A material object key replaces the entire slot, including the build-only keyword/UV6/Tessellation fixes.
         // Handle final MA/AAO paths on avatar clips; persistent disk clips are cloned lazily before editing
         // so source .anim/.controller assets are never mutated while shared materials on another renderer stay untouched.
         private static void SyncMaterialSwapKeys(
-            BuildContext ctx, HashSet<Renderer> synced, HashSet<Renderer> baked,
-            HashSet<Material> animatedIndent, HashSet<Material> animatedDepth, HashSet<Material> animatedOcc,
-            HashSet<Material> animatedSkin)
+            BuildContext ctx,
+            BuildTarget buildTarget,
+            Func<string, Shader> shaderResolver,
+            HashSet<Renderer> allTargets,
+            HashSet<Renderer> synced,
+            HashSet<Renderer> baked,
+            Dictionary<Renderer, RendererTessBuildConfig> tessConfigs,
+            HashSet<Material> animatedIndent,
+            HashSet<Material> animatedDepth,
+            HashSet<Material> animatedOcc,
+            HashSet<Material> animatedSkin,
+            HashSet<Material> animatedTess,
+            Dictionary<BuildMaterialCloneKey, Material> cloneCache)
         {
-            if (synced.Count == 0 && baked.Count == 0) return;
-            var copies = new Dictionary<(Material, bool, bool), Material>();
+            if (allTargets.Count == 0) return;
             var session = new MacaronBuildClipUtility.BuildClipSession(
                 ctx.AvatarRootObject, o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
+            Action<UnityEngine.Object> saveAsset = o => ctx.AssetSaver.SaveAsset(o);
+
             foreach (AnimationClip rawClip in MacaronCore.CollectAvatarAnimationClips(ctx.AvatarRootObject))
             {
                 if (rawClip == null) continue;
@@ -273,41 +507,28 @@ namespace liltoon_MCR.Indent
                     Transform t = string.IsNullOrEmpty(binding.path)
                         ? ctx.AvatarRootTransform : ctx.AvatarRootTransform.Find(binding.path);
                     Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
-                    if (r == null) continue;
+                    if (r == null || !allTargets.Contains(r)) continue;
+
                     bool sync = synced.Contains(r);
                     bool ready = baked.Contains(r);
-                    if (!sync && !ready) continue;
+                    tessConfigs.TryGetValue(r, out RendererTessBuildConfig tessCfg);
 
                     ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);
-                    bool changed = false;
-                    for (int i = 0; i < keys.Length; i++)
-                    {
-                        Material src = keys[i].value as Material;
-                        if (src == null || !MacaronCore.IsMacaronMaterial(src)) continue;
-                        bool indent = animatedIndent.Contains(src) ||
-                            (src.HasProperty("_MCR_IndentEnable") && src.GetFloat("_MCR_IndentEnable") > 0.5f);
-                        bool depth = animatedDepth.Contains(src);
-                        bool occ = animatedOcc.Contains(src);
-                        bool skin = animatedSkin.Contains(src);
-                        bool setReady = ready && src.HasProperty("_MCR_IndentUV6Ready") &&
-                            src.GetFloat("_MCR_IndentUV6Ready") < 0.5f;
-                        if (!setReady && !(sync && NeedsKeywordSync(src, indent, depth, occ, skin))) continue;
-
-                        var key = (src, sync, ready);
-                        if (!copies.TryGetValue(key, out Material copy))
-                        {
-                            copy = new Material(src) { name = src.name + "_MCR_Indent" };
-                            if (copy.isVariant) copy.parent = null;
-                            if (sync) MacaronCore.SyncShaderKeywordsForBuild(copy, depth, indent, occ, skin);
-                            if (setReady) copy.SetFloat("_MCR_IndentUV6Ready", 1f);
-                            ctx.AssetSaver.SaveAsset(copy);
-                            MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, src, copy);
-                            copies.Add(key, copy);
-                        }
-                        keys[i].value = copy;
-                        changed = true;
-                    }
-                    if (changed)
+                    if (RewriteMaterialSwapKeyframes(
+                        ctx.AvatarRootObject,
+                        saveAsset,
+                        buildTarget,
+                        shaderResolver,
+                        keys,
+                        sync,
+                        ready,
+                        tessCfg,
+                        animatedIndent,
+                        animatedDepth,
+                        animatedOcc,
+                        animatedSkin,
+                        animatedTess,
+                        cloneCache))
                     {
                         if (writableClip == null) writableClip = session.GetWritableClip(rawClip);
                         AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
@@ -315,6 +536,53 @@ namespace liltoon_MCR.Indent
                 }
             }
             session.CommitRebindings();
+        }
+
+        internal static bool RewriteMaterialSwapKeyframes(
+            GameObject avatarRoot,
+            Action<UnityEngine.Object> saveAsset,
+            BuildTarget buildTarget,
+            Func<string, Shader> shaderResolver,
+            ObjectReferenceKeyframe[] keys,
+            bool syncKeywords,
+            bool bakedUV6,
+            RendererTessBuildConfig tessCfg,
+            HashSet<Material> animatedIndent,
+            HashSet<Material> animatedDepth,
+            HashSet<Material> animatedOcc,
+            HashSet<Material> animatedSkin,
+            HashSet<Material> animatedTess,
+            Dictionary<BuildMaterialCloneKey, Material> cloneCache)
+        {
+            if (keys == null || keys.Length == 0) return false;
+            if (cloneCache == null) cloneCache = new Dictionary<BuildMaterialCloneKey, Material>();
+            bool changed = false;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                Material src = keys[i].value as Material;
+                if (src == null || !MacaronCore.IsMacaronMaterial(src)) continue;
+                Material copy = ResolveOrCreateBuildMaterialClone(
+                    avatarRoot,
+                    saveAsset,
+                    buildTarget,
+                    shaderResolver,
+                    src,
+                    syncKeywords,
+                    bakedUV6,
+                    tessCfg,
+                    animatedIndent,
+                    animatedDepth,
+                    animatedOcc,
+                    animatedSkin,
+                    animatedTess,
+                    cloneCache);
+                if (copy != null && !ReferenceEquals(copy, src))
+                {
+                    keys[i].value = copy;
+                    changed = true;
+                }
+            }
+            return changed;
         }
 
         private static List<Renderer> ResolveSurvivingRenderers(
@@ -461,20 +729,36 @@ namespace liltoon_MCR.Indent
                 || (animatedIndentMats != null && animatedIndentMats.Contains(m));
         }
 
-        private static void SyncTargetKeywords(
-            BuildContext ctx,
-            List<Renderer> targets,
+        internal static void ProcessBuildTargetMaterials(
+            GameObject avatarRoot,
+            Action<UnityEngine.Object> saveAsset,
+            BuildTarget buildTarget,
+            Func<string, Shader> shaderResolver,
+            IReadOnlyList<Renderer> targets,
+            HashSet<Renderer> syncedRenderers,
+            HashSet<Renderer> bakedRenderers,
+            Dictionary<Renderer, RendererTessBuildConfig> tessConfigs,
             HashSet<Material> animatedIndentMats,
             HashSet<Material> animatedDepthMats,
             HashSet<Material> animatedOccMats,
             HashSet<Material> animatedSkinMats,
-            Dictionary<Material, Material> clonedMaterials)
+            HashSet<Material> animatedTessMats,
+            Dictionary<BuildMaterialCloneKey, Material> cloneCache)
         {
+            if (targets == null || targets.Count == 0) return;
+            if (cloneCache == null) cloneCache = new Dictionary<BuildMaterialCloneKey, Material>();
+
             for (int i = 0; i < targets.Count; i++)
             {
                 Renderer r = targets[i];
+                if (r == null) continue;
                 Material[] mats = r.sharedMaterials;
                 if (mats == null || mats.Length == 0) continue;
+
+                bool sync = syncedRenderers != null && syncedRenderers.Contains(r);
+                bool ready = bakedRenderers != null && bakedRenderers.Contains(r);
+                RendererTessBuildConfig tessCfg = default;
+                if (tessConfigs != null) tessConfigs.TryGetValue(r, out tessCfg);
 
                 bool replacedAny = false;
                 for (int slot = 0; slot < mats.Length; slot++)
@@ -482,45 +766,172 @@ namespace liltoon_MCR.Indent
                     Material src = mats[slot];
                     if (src == null || !MacaronCore.IsMacaronMaterial(src)) continue;
 
-                    bool allowIndent = (src.HasProperty("_MCR_IndentEnable") && src.GetFloat("_MCR_IndentEnable") > 0.5f)
-                        || animatedIndentMats.Contains(src);
-                    bool allowDepth = animatedDepthMats.Contains(src);
-                    bool allowOcc = animatedOccMats.Contains(src);
-                    bool allowSkin = animatedSkinMats.Contains(src);
-                    if (!NeedsKeywordSync(src, allowIndent, allowDepth, allowOcc, allowSkin)) continue;
+                    Material targetMat = ResolveOrCreateBuildMaterialClone(
+                        avatarRoot,
+                        saveAsset,
+                        buildTarget,
+                        shaderResolver,
+                        src,
+                        sync,
+                        ready,
+                        tessCfg,
+                        animatedIndentMats,
+                        animatedDepthMats,
+                        animatedOccMats,
+                        animatedSkinMats,
+                        animatedTessMats,
+                        cloneCache);
 
-                    Material targetMat;
-                    if (EditorUtility.IsPersistent(src))
+                    if (targetMat != null && !ReferenceEquals(targetMat, src))
                     {
-                        if (!clonedMaterials.TryGetValue(src, out targetMat))
-                        {
-                            targetMat = UnityEngine.Object.Instantiate(src);
-                            if (targetMat.isVariant) targetMat.parent = null;
-                            targetMat.name = src.name + "_MCR_Indent";
-                            ctx.AssetSaver.SaveAsset(targetMat);
-                            MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, src, targetMat);
-                            clonedMaterials[src] = targetMat;
-                            clonedMaterials[targetMat] = targetMat;
-                        }
-                        if (targetMat != src)
-                        {
-                            mats[slot] = targetMat;
-                            replacedAny = true;
-                        }
+                        mats[slot] = targetMat;
+                        replacedAny = true;
                     }
-                    else
-                    {
-                        targetMat = src;
-                    }
-
-                    // Same wantIndent as NeedsKeywordSync: an animated _MCR_IndentEnable keeps the dedicated mask in _MCR_MASKS_ON.
-                    MacaronCore.SyncShaderKeywordsForBuild(targetMat, allowDepth, allowIndent, allowOcc, allowSkin);
-                    if (allowIndent) targetMat.EnableKeyword(MacaronCore.KeywordIndent);
-                    else targetMat.DisableKeyword(MacaronCore.KeywordIndent);
                 }
 
                 if (replacedAny) r.sharedMaterials = mats;
             }
+        }
+
+        internal static Material ResolveOrCreateBuildMaterialClone(
+            GameObject avatarRoot,
+            Action<UnityEngine.Object> saveAsset,
+            BuildTarget buildTarget,
+            Func<string, Shader> shaderResolver,
+            Material src,
+            bool syncKeywords,
+            bool bakedUV6,
+            RendererTessBuildConfig tessConfig,
+            HashSet<Material> animatedIndentMats,
+            HashSet<Material> animatedDepthMats,
+            HashSet<Material> animatedOccMats,
+            HashSet<Material> animatedSkinMats,
+            HashSet<Material> animatedTessMats,
+            Dictionary<BuildMaterialCloneKey, Material> cloneCache)
+        {
+            if (src == null || !MacaronCore.IsMacaronMaterial(src)) return src;
+
+            Material origin = MacaronBuildMaterialMap.ResolveOriginal(avatarRoot, src);
+            bool allowIndent = (src.HasProperty("_MCR_IndentEnable") && src.GetFloat("_MCR_IndentEnable") > 0.5f)
+                || ContainsAnimated(animatedIndentMats, src, null, origin);
+            bool allowDepth = ContainsAnimated(animatedDepthMats, src, null, origin);
+            bool allowOcc = ContainsAnimated(animatedOccMats, src, null, origin);
+            bool allowSkin = ContainsAnimated(animatedSkinMats, src, null, origin);
+
+            bool matTessRestOn = MacaronIndentTessellation.GetMaterialTessEnabled(src);
+            bool matTessAnimated = ContainsAnimated(animatedTessMats, src, null, origin);
+            bool effectiveTessRequest = allowIndent && (tessConfig.AutoTess || matTessRestOn || matTessAnimated);
+            bool forceTessEnable = tessConfig.AutoTess || matTessRestOn;
+            bool overrideTessParams = tessConfig.AutoTess;
+            float maxFactor = tessConfig.AutoTess
+                ? tessConfig.MaxFactor
+                : MacaronIndentTessellation.GetMaterialTessMaxFactor(src);
+            float targetEdge = tessConfig.AutoTess
+                ? tessConfig.TargetEdge
+                : MacaronIndentTessellation.GetMaterialTessTargetEdge(src);
+
+            bool canTess = MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
+                buildTarget,
+                allowIndent,
+                effectiveTessRequest,
+                src.shader,
+                shaderResolver,
+                out Shader targetShader,
+                out bool alreadyTess);
+
+            bool needsTessApply = canTess
+                && (!alreadyTess
+                    || overrideTessParams
+                    || (forceTessEnable && !matTessRestOn)
+                    || Mathf.Abs(MacaronIndentTessellation.GetMaterialTessMode(src)) > 1e-4f);
+
+            bool setUV6Ready = bakedUV6
+                && src.HasProperty("_MCR_IndentUV6Ready")
+                && src.GetFloat("_MCR_IndentUV6Ready") < 0.5f;
+
+            bool doKeywordSync = syncKeywords && NeedsKeywordSync(src, allowIndent, allowDepth, allowOcc, allowSkin);
+
+            if (!needsTessApply && !setUV6Ready && !doKeywordSync)
+                return src;
+
+            // Strict shared-material isolation (All-Pass Invariant #5):
+            // Never mutate src in place, even when EditorUtility.IsPersistent(src) is false, because another
+            // renderer/slot may share a non-persistent Resolving-stage clone without Tessellation or Skin Press.
+            var key = new BuildMaterialCloneKey(
+                src,
+                canTess,
+                forceTessEnable,
+                overrideTessParams,
+                canTess ? MacaronIndentPreview.FloatToIntBits(maxFactor) : 0,
+                canTess ? MacaronIndentPreview.FloatToIntBits(targetEdge) : 0,
+                syncKeywords || canTess,
+                allowIndent,
+                allowDepth,
+                allowOcc,
+                allowSkin,
+                setUV6Ready);
+
+            if (!cloneCache.TryGetValue(key, out Material copy) || copy == null)
+            {
+                copy = UnityEngine.Object.Instantiate(src);
+                int rq = copy.renderQueue;
+                if (copy.isVariant) copy.parent = null;
+
+                string suffix = (canTess && !alreadyTess) ? "_MCR_IndentTess" : "_MCR_Indent";
+                if (setUV6Ready) suffix += "_UV6";
+                copy.name = src.name + suffix;
+
+                if (canTess)
+                {
+                    if (!alreadyTess)
+                    {
+                        copy.shader = targetShader;
+                    }
+                    copy.renderQueue = rq;
+
+                    if (!alreadyTess)
+                    {
+                        copy.SetFloat(MacaronIndent.PropTessMode, 1f);
+                        if (forceTessEnable) copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
+                        copy.SetFloat(MacaronIndent.PropTessMaxFactor, maxFactor);
+                        copy.SetFloat(MacaronIndent.PropTessTargetEdge, targetEdge);
+                    }
+                    else
+                    {
+                        copy.SetFloat(MacaronIndent.PropTessMode, 0f);
+                        if (forceTessEnable) copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
+                        if (overrideTessParams)
+                        {
+                            copy.SetFloat(MacaronIndent.PropTessMaxFactor, maxFactor);
+                            copy.SetFloat(MacaronIndent.PropTessTargetEdge, targetEdge);
+                        }
+                    }
+
+                    if (setUV6Ready) copy.SetFloat("_MCR_IndentUV6Ready", 1f);
+                    MacaronCore.SyncCapturePass(copy);
+                    MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, allowIndent, allowOcc, allowSkin);
+                    if (allowIndent) copy.EnableKeyword(MacaronCore.KeywordIndent);
+                    else copy.DisableKeyword(MacaronCore.KeywordIndent);
+                }
+                else
+                {
+                    copy.renderQueue = rq;
+                    if (setUV6Ready) copy.SetFloat("_MCR_IndentUV6Ready", 1f);
+                    if (syncKeywords)
+                    {
+                        MacaronCore.SyncCapturePass(copy);
+                        MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, allowIndent, allowOcc, allowSkin);
+                        if (allowIndent) copy.EnableKeyword(MacaronCore.KeywordIndent);
+                        else copy.DisableKeyword(MacaronCore.KeywordIndent);
+                    }
+                }
+
+                saveAsset?.Invoke(copy);
+                MacaronBuildMaterialMap.RecordClone(avatarRoot, src, copy);
+                cloneCache[key] = copy;
+            }
+
+            return copy;
         }
 
         private static readonly string[] OccMethodKeywords =
@@ -569,12 +980,11 @@ namespace liltoon_MCR.Indent
         // _MCR_OccMethod 0 SSAO, 1 Ray March, 2 GTAO, 3 Soft SSAO -> index in OccMethodKeywords (same order).
         private static int OccIndexOfMethod(int method) => method >= 0 && method <= 3 ? method : -1;
 
-        private static void BakeRenderersUV6(
+        private static void BakeRenderersUV6Meshes(
             BuildContext ctx,
             List<Renderer> targets,
             Animator avatarAnimator,
-            HashSet<Renderer> bakedRenderers,
-            Dictionary<Material, Material> uv6ClonedMaterials)
+            HashSet<Renderer> bakedRenderers)
         {
             for (int i = 0; i < targets.Count; i++)
             {
@@ -595,48 +1005,7 @@ namespace liltoon_MCR.Indent
                 MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, src, baked);
                 AssignMesh(r, baked);
                 bakedRenderers.Add(r);
-                MarkMaterialsUV6Ready(ctx, r, uv6ClonedMaterials);
             }
-        }
-
-        private static void MarkMaterialsUV6Ready(
-            BuildContext ctx,
-            Renderer r,
-            Dictionary<Material, Material> uv6ClonedMaterials)
-        {
-            Material[] mats = r.sharedMaterials;
-            if (mats == null || mats.Length == 0) return;
-
-            bool replacedAny = false;
-            for (int slot = 0; slot < mats.Length; slot++)
-            {
-                Material src = mats[slot];
-                if (src == null || !MacaronCore.IsMacaronMaterial(src)) continue;
-                if (!src.HasProperty("_MCR_IndentUV6Ready")) continue;
-                if (src.GetFloat("_MCR_IndentUV6Ready") > 0.5f) continue;
-
-                Material targetMat;
-                if (!uv6ClonedMaterials.TryGetValue(src, out targetMat))
-                {
-                    targetMat = UnityEngine.Object.Instantiate(src);
-                    if (targetMat.isVariant) targetMat.parent = null;
-                    targetMat.name = src.name.EndsWith("_MCR_Indent", StringComparison.Ordinal)
-                        ? src.name + "_UV6"
-                        : src.name + "_MCR_Indent_UV6";
-                    targetMat.SetFloat("_MCR_IndentUV6Ready", 1f);
-                    ctx.AssetSaver.SaveAsset(targetMat);
-                    MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, src, targetMat);
-                    uv6ClonedMaterials[src] = targetMat;
-                    uv6ClonedMaterials[targetMat] = targetMat;
-                }
-                if (targetMat != src)
-                {
-                    mats[slot] = targetMat;
-                    replacedAny = true;
-                }
-            }
-
-            if (replacedAny) r.sharedMaterials = mats;
         }
 
 

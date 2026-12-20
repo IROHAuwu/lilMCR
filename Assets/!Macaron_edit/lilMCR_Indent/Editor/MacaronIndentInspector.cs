@@ -12,6 +12,8 @@ namespace liltoon_MCR.Indent
     internal sealed class MacaronIndentInspector : Editor
     {
         private static bool sharedShowAdvanced;
+        private static bool latchedShowTessControls;
+        private static bool latchedNonPcPlatform;
         private static string sharedTagDraft = string.Empty;
         private static (int avatarId, int indentId) cachedAaoKey;
         private static double cachedAaoUntil = -1.0;
@@ -247,18 +249,135 @@ namespace liltoon_MCR.Indent
 
             GUILayout.Space(4f);
 
-            // 3. Test Hand (3 buttons only: Create / Delete / Reset Position)
+            // 3. Auto-Tessellation (PC silhouette subdivision; default OFF, non-destructive)
+            DrawAutoTessellationSection(avatar, indent, onMaterialsChanged);
+
+            GUILayout.Space(4f);
+
+            // 4. Test Hand (3 buttons only: Create / Delete / Reset Position)
             DrawTestHandButtons(avatar);
 
             GUILayout.Space(2f);
 
-            // 4. Collapsed advanced technical settings
+            // 5. Collapsed advanced technical settings
             sharedShowAdvanced = MacaronGUI.InsetFoldout(sharedShowAdvanced, IT.T("元件進階設定"));
             if (sharedShowAdvanced)
             {
                 EditorGUI.indentLevel++;
                 DrawAdvancedComponentSettings(indent, ref sharedTagDraft);
                 EditorGUI.indentLevel--;
+            }
+        }
+
+        private static void DrawAutoTessellationSection(GameObject avatar, MacaronIndent indent, Action onMaterialsChanged)
+        {
+            if (Event.current == null || Event.current.type == EventType.Layout)
+            {
+                latchedShowTessControls = indent.autoTessellation;
+                latchedNonPcPlatform = !MacaronIndentTessellation.IsPcDesktopBuildTarget(EditorUserBuildSettings.activeBuildTarget);
+            }
+
+            float currentMaxFactor = indent.GetEffectiveTessMaxFactor();
+            float currentTargetEdgeMm = indent.GetEffectiveTessTargetEdge() * 1000f;
+            bool isModifiedFromDefault = !Mathf.Approximately(currentMaxFactor, MacaronIndent.DefaultTessMaxFactor)
+                || !Mathf.Approximately(currentTargetEdgeMm, MacaronIndent.DefaultTessTargetEdge * 1000f);
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                bool resetClicked = false;
+                EditorGUI.BeginChangeCheck();
+                bool nextAutoTess;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    nextAutoTess = EditorGUILayout.ToggleLeft(
+                        IT.T("PC 自動接觸細分（平滑輪廓）"),
+                        indent.autoTessellation,
+                        EditorStyles.boldLabel);
+                    if (latchedShowTessControls)
+                    {
+                        using (new EditorGUI.DisabledScope(!isModifiedFromDefault))
+                        {
+                            if (GUILayout.Button(IT.T("重設"), EditorStyles.miniButton, GUILayout.Height(18f), GUILayout.Width(48f)))
+                            {
+                                resetClicked = true;
+                            }
+                        }
+                    }
+                }
+
+                EditorGUILayout.LabelField(
+                    IT.T("逐像素平滑法線已常駐啟用；開啟後僅於 PC 建置與預覽時自動細分接觸處外輪廓，不修改專案材質資產（Quest／Android 與特殊著色器自動維持平滑法線）。"),
+                    EditorStyles.wordWrappedMiniLabel);
+
+                float nextMaxFactor = currentMaxFactor;
+                float nextTargetEdgeMm = currentTargetEdgeMm;
+                if (latchedShowTessControls)
+                {
+                    GUILayout.Space(2f);
+                    if (latchedNonPcPlatform)
+                    {
+                        EditorGUILayout.HelpBox(
+                            IT.T("目前建置目標非 PC 桌機平台，上傳時將自動略過硬體細分並維持逐像素平滑法線（切換回 Windows／Linux 即可自動生效）。"),
+                            MessageType.Info);
+                    }
+
+                    var maxFactorLabel = new GUIContent(
+                        IT.T("最大細分倍率"),
+                        IT.T("接觸處三角形的最大細分上限（1～16，預設 6）。數值越高輪廓越圓潤，GPU 頂點負擔略增。"));
+                    var targetEdgeLabel = new GUIContent(
+                        IT.T("目標邊長 (mm)"),
+                        IT.T("細分後的目標三角形邊長（2～20 mm，預設 5 mm）。數值越小網格越細密；原本已夠細的網格不會多餘細分。"));
+
+                    nextMaxFactor = EditorGUILayout.Slider(
+                        maxFactorLabel,
+                        currentMaxFactor,
+                        MacaronIndent.MinTessMaxFactor,
+                        MacaronIndent.MaxTessMaxFactor);
+                    nextTargetEdgeMm = EditorGUILayout.Slider(
+                        targetEdgeLabel,
+                        currentTargetEdgeMm,
+                        MacaronIndent.MinTessTargetEdge * 1000f,
+                        MacaronIndent.MaxTessTargetEdge * 1000f);
+                }
+
+                bool changed = EditorGUI.EndChangeCheck();
+                if (resetClicked)
+                {
+                    GUI.FocusControl(null);
+                    Undo.RecordObject(indent, "Reset lilMCR Skin Press Tessellation");
+                    indent.tessellationMaxFactor = MacaronIndent.DefaultTessMaxFactor;
+                    indent.tessellationTargetEdge = MacaronIndent.DefaultTessTargetEdge;
+                    if (PrefabUtility.IsPartOfPrefabInstance(indent))
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(indent);
+                    EditorUtility.SetDirty(indent);
+                    if (avatar.scene.IsValid())
+                        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(avatar.scene);
+                    MacaronIndentPreview.RefreshActivePreview();
+                    onMaterialsChanged?.Invoke();
+                }
+                else if (changed)
+                {
+                    Undo.RecordObject(indent, "Edit lilMCR Skin Press Tessellation");
+                    indent.autoTessellation = nextAutoTess;
+                    if (latchedShowTessControls)
+                    {
+                        indent.tessellationMaxFactor = Mathf.Clamp(
+                            nextMaxFactor,
+                            MacaronIndent.MinTessMaxFactor,
+                            MacaronIndent.MaxTessMaxFactor);
+                        indent.tessellationTargetEdge = Mathf.Clamp(
+                            nextTargetEdgeMm * 0.001f,
+                            MacaronIndent.MinTessTargetEdge,
+                            MacaronIndent.MaxTessTargetEdge);
+                    }
+                    if (PrefabUtility.IsPartOfPrefabInstance(indent))
+                        PrefabUtility.RecordPrefabInstancePropertyModifications(indent);
+                    EditorUtility.SetDirty(indent);
+                    if (avatar.scene.IsValid())
+                        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(avatar.scene);
+                    MacaronIndentPreview.RefreshActivePreview();
+                    onMaterialsChanged?.Invoke();
+                }
             }
         }
 

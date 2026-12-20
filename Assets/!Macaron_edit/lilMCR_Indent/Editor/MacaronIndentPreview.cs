@@ -93,12 +93,25 @@ namespace liltoon_MCR.Indent
         {
             public Material Source;
             public Material Temporary;
+            public Shader OriginalShader;
+            public int OriginalRenderQueue;
+            public float OriginalTessMode;
+            public float OriginalTessEnable;
+            public float OriginalTessMaxFactor;
+            public float OriginalTessTargetEdge;
             public bool Enabled;
+            public bool WantTessRequest;
+            public bool WantTess;
+            public bool OverrideTessParams;
+            public float TessMaxFactor;
+            public float TessTargetEdge;
             public int SourceRevision;
             public int Version;
         }
         private static readonly Dictionary<(Renderer, int), SlotPreview> SlotPreviews =
             new Dictionary<(Renderer, int), SlotPreview>();
+        private static BuildTarget? activePreviewBuildTargetOverride;
+        private static Func<string, Shader> activePreviewShaderResolver;
 
         // Preview materials are never assigned to a saved renderer: Unity's Undo snapshots
         // otherwise retain the temporary object ID when an avatar is deleted.
@@ -153,6 +166,12 @@ namespace liltoon_MCR.Indent
                 public Renderer Original;
                 public Material SourceTemp;
                 public Material UpstreamBase;
+                public Shader UpstreamShader;
+                public int UpstreamRenderQueue;
+                public float UpstreamTessMode;
+                public float UpstreamTessEnable;
+                public float UpstreamTessMaxFactor;
+                public float UpstreamTessTargetEdge;
                 public Material Applied;
                 public bool OwnsApplied;
                 public int AppliedVersion;
@@ -160,11 +179,66 @@ namespace liltoon_MCR.Indent
 
             private readonly Dictionary<Renderer, Dictionary<int, SlotOverride>> overridesByProxy =
                 new Dictionary<Renderer, Dictionary<int, SlotOverride>>();
+            private readonly BuildTarget? buildTargetOverride;
+            private readonly Func<string, Shader> shaderResolver;
             private bool disposed;
 
             public ScopedProxySession()
             {
                 ActiveProxySessions.Add(this);
+            }
+
+            internal ScopedProxySession(BuildTarget buildTarget, Func<string, Shader> customShaderResolver)
+            {
+                buildTargetOverride = buildTarget;
+                shaderResolver = customShaderResolver;
+                ActiveProxySessions.Add(this);
+            }
+
+            private void ApplySlotPreviewToOverride(SlotOverride ov, SlotPreview p)
+            {
+                if (ov == null || ov.Applied == null || p == null || p.Temporary == null) return;
+                Material dst = ov.Applied;
+                BuildTarget target = buildTargetOverride ?? activePreviewBuildTargetOverride ?? EditorUserBuildSettings.activeBuildTarget;
+                Func<string, Shader> resolver = shaderResolver ?? activePreviewShaderResolver;
+
+                if (MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
+                    target,
+                    p.Enabled,
+                    p.WantTessRequest,
+                    ov.UpstreamShader,
+                    resolver,
+                    out Shader targetShader,
+                    out bool alreadyTess))
+                {
+                    MacaronIndentTessellation.ApplyTessellationToClone(
+                        dst,
+                        targetShader,
+                        alreadyTess,
+                        true,
+                        p.OverrideTessParams,
+                        p.OverrideTessParams ? p.TessMaxFactor : ov.UpstreamTessMaxFactor,
+                        p.OverrideTessParams ? p.TessTargetEdge : ov.UpstreamTessTargetEdge,
+                        ov.UpstreamRenderQueue);
+                    CopyNonTessIndentProperties(p.Temporary, dst);
+                    dst.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
+                }
+                else
+                {
+                    MacaronIndentTessellation.RestoreTessellationOnClone(
+                        dst,
+                        ov.UpstreamShader,
+                        ov.UpstreamRenderQueue,
+                        ov.UpstreamTessMode,
+                        ov.UpstreamTessEnable,
+                        ov.UpstreamTessMaxFactor,
+                        ov.UpstreamTessTargetEdge);
+                    CopyNonTessIndentProperties(p.Temporary, dst);
+                    dst.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
+                }
+
+                MacaronCore.SyncCapturePass(dst);
+                MacaronCore.SyncShaderKeywords(dst);
             }
 
             public void Apply(Renderer original, Renderer proxy)
@@ -205,9 +279,11 @@ namespace liltoon_MCR.Indent
                         {
                             if (existing.OwnsApplied && existing.AppliedVersion != p.Version && existing.Applied != null)
                             {
-                                CopyIndentProperties(p.Temporary, existing.Applied);
-                                existing.Applied.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
-                                MacaronCore.SyncShaderKeywords(existing.Applied);
+                                ApplySlotPreviewToOverride(existing, p);
+                                existing.AppliedVersion = p.Version;
+                            }
+                            else if (!existing.OwnsApplied)
+                            {
                                 existing.AppliedVersion = p.Version;
                             }
                             continue;
@@ -229,26 +305,59 @@ namespace liltoon_MCR.Indent
 
                     if (currentMat == null) continue;
 
-                    Material applied;
-                    bool ownsApplied;
+                    SlotOverride createdOverride;
                     if (currentMat == p.Source)
                     {
-                        applied = p.Temporary;
-                        ownsApplied = false;
+                        createdOverride = new SlotOverride
+                        {
+                            Original = original,
+                            SourceTemp = p.Temporary,
+                            UpstreamBase = currentMat,
+                            UpstreamShader = currentMat.shader,
+                            UpstreamRenderQueue = currentMat.renderQueue,
+                            UpstreamTessMode = MacaronIndentTessellation.GetMaterialTessMode(currentMat),
+                            UpstreamTessEnable = MacaronIndentTessellation.GetMaterialTessEnabledFloat(currentMat),
+                            UpstreamTessMaxFactor = MacaronIndentTessellation.GetMaterialTessMaxFactor(currentMat),
+                            UpstreamTessTargetEdge = MacaronIndentTessellation.GetMaterialTessTargetEdge(currentMat),
+                            Applied = p.Temporary,
+                            OwnsApplied = false,
+                            AppliedVersion = p.Version,
+                        };
                     }
                     else
                     {
                         if (!currentMat.HasProperty("_MCR_IndentEnable")) continue;
-                        applied = new Material(currentMat)
+                        Shader origShader = currentMat.shader;
+                        int origRq = currentMat.renderQueue;
+                        float origTessMode = MacaronIndentTessellation.GetMaterialTessMode(currentMat);
+                        float origTessEnable = MacaronIndentTessellation.GetMaterialTessEnabledFloat(currentMat);
+                        float origTessMaxFactor = MacaronIndentTessellation.GetMaterialTessMaxFactor(currentMat);
+                        float origTessTargetEdge = MacaronIndentTessellation.GetMaterialTessTargetEdge(currentMat);
+
+                        Material applied = new Material(currentMat)
                         {
                             name = currentMat.name + MacaronIndent.PreviewMaterialSuffix,
                             hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave,
                         };
-                        CopyIndentProperties(p.Temporary, applied);
-                        applied.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
-                        MacaronCore.SyncShaderKeywords(applied);
+                        if (applied.isVariant) applied.parent = null;
+
+                        createdOverride = new SlotOverride
+                        {
+                            Original = original,
+                            SourceTemp = p.Temporary,
+                            UpstreamBase = currentMat,
+                            UpstreamShader = origShader,
+                            UpstreamRenderQueue = origRq,
+                            UpstreamTessMode = origTessMode,
+                            UpstreamTessEnable = origTessEnable,
+                            UpstreamTessMaxFactor = origTessMaxFactor,
+                            UpstreamTessTargetEdge = origTessTargetEdge,
+                            Applied = applied,
+                            OwnsApplied = true,
+                            AppliedVersion = p.Version,
+                        };
+                        ApplySlotPreviewToOverride(createdOverride, p);
                         OwnedCloneUpstream[applied] = currentMat;
-                        ownsApplied = true;
                     }
 
                     if (proxyOverrides == null)
@@ -256,18 +365,10 @@ namespace liltoon_MCR.Indent
                         proxyOverrides = new Dictionary<int, SlotOverride>();
                         overridesByProxy.Add(proxy, proxyOverrides);
                     }
-                    proxyOverrides[slot] = new SlotOverride
-                    {
-                        Original = original,
-                        SourceTemp = p.Temporary,
-                        UpstreamBase = currentMat,
-                        Applied = applied,
-                        OwnsApplied = ownsApplied,
-                        AppliedVersion = p.Version,
-                    };
+                    proxyOverrides[slot] = createdOverride;
 
                     if (writableMats == null) writableMats = proxy.sharedMaterials;
-                    if (slot < writableMats.Length) writableMats[slot] = applied;
+                    if (slot < writableMats.Length) writableMats[slot] = createdOverride.Applied;
                 }
 
                 // Release any recorded slot index beyond the proxy's current material count.
@@ -403,7 +504,7 @@ namespace liltoon_MCR.Indent
             }
         }
 
-        private static void CopyIndentProperties(Material src, Material dst)
+        private static void CopyNonTessIndentProperties(Material src, Material dst)
         {
             if (src == null || dst == null || src.shader == null || dst.shader == null) return;
             Shader shader = src.shader;
@@ -412,6 +513,7 @@ namespace liltoon_MCR.Indent
             {
                 string name = shader.GetPropertyName(i);
                 if (!name.StartsWith("_MCR_Indent", StringComparison.Ordinal)) continue;
+                if (name.StartsWith("_MCR_IndentTess", StringComparison.Ordinal)) continue;
                 if (!dst.HasProperty(name)) continue;
                 var type = shader.GetPropertyType(i);
                 switch (type)
@@ -523,8 +625,65 @@ namespace liltoon_MCR.Indent
             return UnwrapMaterial(material);
         }
 
+        private static void CaptureSourceBaseline(SlotPreview preview)
+        {
+            Material src = preview.Source;
+            preview.OriginalShader = src.shader;
+            preview.OriginalRenderQueue = src.renderQueue;
+            preview.OriginalTessMode = MacaronIndentTessellation.GetMaterialTessMode(src);
+            preview.OriginalTessEnable = MacaronIndentTessellation.GetMaterialTessEnabledFloat(src);
+            preview.OriginalTessMaxFactor = MacaronIndentTessellation.GetMaterialTessMaxFactor(src);
+            preview.OriginalTessTargetEdge = MacaronIndentTessellation.GetMaterialTessTargetEdge(src);
+        }
+
+        private static void ApplySlotPreviewMaterialState(
+            SlotPreview preview,
+            BuildTarget buildTarget,
+            Func<string, Shader> shaderResolver)
+        {
+            Material copy = preview.Temporary;
+            if (copy == null || preview.Source == null) return;
+
+            if (MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
+                buildTarget,
+                preview.Enabled,
+                preview.WantTessRequest,
+                preview.OriginalShader,
+                shaderResolver,
+                out Shader targetShader,
+                out bool alreadyTess))
+            {
+                MacaronIndentTessellation.ApplyTessellationToClone(
+                    copy,
+                    targetShader,
+                    alreadyTess,
+                    true,
+                    preview.OverrideTessParams,
+                    preview.TessMaxFactor,
+                    preview.TessTargetEdge,
+                    preview.OriginalRenderQueue);
+                copy.SetFloat("_MCR_IndentEnable", preview.Enabled ? 1f : 0f);
+            }
+            else
+            {
+                MacaronIndentTessellation.RestoreTessellationOnClone(
+                    copy,
+                    preview.OriginalShader,
+                    preview.OriginalRenderQueue,
+                    preview.OriginalTessMode,
+                    preview.OriginalTessEnable,
+                    preview.OriginalTessMaxFactor,
+                    preview.OriginalTessTargetEdge);
+                copy.SetFloat("_MCR_IndentEnable", preview.Enabled ? 1f : 0f);
+            }
+
+            MacaronCore.SyncCapturePass(copy);
+            MacaronCore.SyncShaderKeywords(copy);
+        }
+
         internal static void SyncEditablePreviewSources()
         {
+            BuildTarget buildTarget = activePreviewBuildTargetOverride ?? EditorUserBuildSettings.activeBuildTarget;
             bool changed = false;
             foreach (var preview in SlotPreviews.Values)
             {
@@ -532,20 +691,37 @@ namespace liltoon_MCR.Indent
                 int revision = EditorUtility.GetDirtyCount(preview.Source);
                 if (revision == preview.SourceRevision) continue;
                 preview.SourceRevision = revision;
-                if (preview.Temporary.shader != preview.Source.shader)
-                    preview.Temporary.shader = preview.Source.shader;
+                CaptureSourceBaseline(preview);
+                if (preview.Temporary.shader != preview.OriginalShader)
+                    preview.Temporary.shader = preview.OriginalShader;
                 preview.Temporary.CopyPropertiesFromMaterial(preview.Source);
-                if (preview.Temporary.HasProperty("_MCR_IndentEnable"))
+                preview.Temporary.renderQueue = preview.OriginalRenderQueue;
+                if (!preview.OverrideTessParams)
                 {
-                    preview.Temporary.SetFloat("_MCR_IndentEnable", preview.Enabled ? 1f : 0f);
-                    MacaronCore.SyncShaderKeywords(preview.Temporary);
+                    bool matTessOn = preview.Enabled && MacaronIndentTessellation.GetMaterialTessEnabled(preview.Source);
+                    preview.WantTessRequest = matTessOn;
+                    preview.WantTess = MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
+                        buildTarget,
+                        preview.Enabled,
+                        matTessOn,
+                        preview.OriginalShader,
+                        activePreviewShaderResolver,
+                        out _,
+                        out _);
+                    preview.TessMaxFactor = preview.OriginalTessMaxFactor;
+                    preview.TessTargetEdge = preview.OriginalTessTargetEdge;
                 }
+                ApplySlotPreviewMaterialState(preview, buildTarget, activePreviewShaderResolver);
                 preview.Version++;
                 if (EditorUtility.IsPersistent(preview.Source) && EditorUtility.IsDirty(preview.Source))
                     EditedPreviewSources.Add(preview.Source);
                 changed = true;
             }
-            if (changed) SceneView.RepaintAll();
+            if (changed)
+            {
+                NotifyScopedPreviewStateChanged();
+                SceneView.RepaintAll();
+            }
         }
 
         private static void SaveEditedPreviewSources()
@@ -591,63 +767,205 @@ namespace liltoon_MCR.Indent
             return remove.Count > 0;
         }
 
-        private static void UpdateSlotPreviews(GameObject avatar)
+        internal static void UpdateSlotPreviews(
+            GameObject avatar,
+            BuildTarget? buildTargetOverride = null,
+            Func<string, Shader> shaderResolver = null)
         {
+            activePreviewBuildTargetOverride = buildTargetOverride;
+            activePreviewShaderResolver = shaderResolver;
+
+            if (avatar == null)
+            {
+                if (RestoreSlotPreviews()) NotifyScopedPreviewStateChanged();
+                return;
+            }
+
+            BuildTarget buildTarget = buildTargetOverride ?? EditorUserBuildSettings.activeBuildTarget;
             var keep = new HashSet<(Renderer, int)>();
             bool stateChanged = false;
-            foreach (var c in avatar.GetComponentsInChildren<MacaronIndent>(true))
-            {
-                if (!c.enabled || !c.gameObject.activeInHierarchy || c.materialSlots == null) continue;
-                foreach (var entry in c.materialSlots)
-                {
-                    if (entry == null || entry.renderer == null || entry.source == null || entry.slot < 0 ||
-                        !entry.source.HasProperty("_MCR_IndentEnable") ||
-                        MacaronIndentMaterialSync.IsOn(entry.source) == entry.enabled) continue;
-                    var renderer = entry.renderer;
-                    var slots = renderer.sharedMaterials;
-                    if (entry.slot >= slots.Length || MacaronCore.UnwrapPreviewMaterial(slots[entry.slot]) != entry.source)
-                        continue;
 
-                    var key = (renderer, entry.slot);
-                    if (SlotPreviews.TryGetValue(key, out SlotPreview existing) && existing.Source == entry.source)
-                    {
-                        if (existing.Enabled != entry.enabled)
-                        {
-                            existing.Enabled = entry.enabled;
-                            existing.Temporary.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
-                            MacaronCore.SyncShaderKeywords(existing.Temporary);
-                            existing.Version++;
-                            stateChanged = true;
-                        }
-                    }
-                    else
-                    {
-                        if (existing != null && existing.Temporary != null)
-                        {
-                            RestoreProxyMaterial(existing.Temporary);
-                            UnityEngine.Object.DestroyImmediate(existing.Temporary);
-                        }
-                        var copy = new Material(entry.source)
-                        {
-                            name = entry.source.name + MacaronIndent.PreviewMaterialSuffix,
-                            hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave,
-                        };
-                        copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
-                        MacaronCore.SyncShaderKeywords(copy);
-                        SlotPreviews[key] = new SlotPreview
-                        {
-                            Source = entry.source,
-                            Temporary = copy,
-                            Enabled = entry.enabled,
-                            SourceRevision = EditorUtility.GetDirtyCount(entry.source),
-                            Version = 1,
-                        };
-                        stateChanged = true;
-                    }
-                    keep.Add(key);
+            MacaronIndent[] allComps = avatar.GetComponentsInChildren<MacaronIndent>(true);
+            var activeComps = new List<MacaronIndent>(allComps != null ? allComps.Length : 0);
+            if (allComps != null)
+            {
+                for (int i = 0; i < allComps.Length; i++)
+                {
+                    MacaronIndent c = allComps[i];
+                    if (c != null && c.enabled && c.gameObject.activeInHierarchy)
+                        activeComps.Add(c);
                 }
             }
+
+            if (activeComps.Count > 0)
+            {
+                var candidateRenderers = new List<Renderer>();
+                var seenRenderers = new HashSet<Renderer>();
+                List<Renderer> allAvatarRenderers = null;
+
+                for (int i = 0; i < activeComps.Count; i++)
+                {
+                    MacaronIndent c = activeComps[i];
+                    if (c.materialSlots != null)
+                    {
+                        for (int s = 0; s < c.materialSlots.Count; s++)
+                        {
+                            var entry = c.materialSlots[s];
+                            if (entry != null && entry.renderer != null && entry.renderer.transform.IsChildOf(avatar.transform) && seenRenderers.Add(entry.renderer))
+                                candidateRenderers.Add(entry.renderer);
+                        }
+                    }
+
+                    if (c.autoDetectRenderers)
+                    {
+                        if (allAvatarRenderers == null) allAvatarRenderers = MacaronCore.AvatarRenderers(avatar);
+                        for (int rIdx = 0; rIdx < allAvatarRenderers.Count; rIdx++)
+                        {
+                            Renderer r = allAvatarRenderers[rIdx];
+                            if (r != null && r.transform.IsChildOf(avatar.transform) && seenRenderers.Add(r))
+                                candidateRenderers.Add(r);
+                        }
+                    }
+                    else if (c.targetRenderers != null)
+                    {
+                        for (int rIdx = 0; rIdx < c.targetRenderers.Count; rIdx++)
+                        {
+                            Renderer r = c.targetRenderers[rIdx];
+                            if (r != null && r.transform.IsChildOf(avatar.transform) && seenRenderers.Add(r))
+                                candidateRenderers.Add(r);
+                        }
+                    }
+                }
+
+                for (int rIdx = 0; rIdx < candidateRenderers.Count; rIdx++)
+                {
+                    Renderer renderer = candidateRenderers[rIdx];
+                    if (renderer == null) continue;
+                    Material[] slots = renderer.sharedMaterials;
+                    if (slots == null || slots.Length == 0) continue;
+
+                    bool isTargetOfAny = false;
+                    bool compAutoTess = false;
+                    float compMaxFactor = MacaronIndent.DefaultTessMaxFactor;
+                    float compTargetEdge = MacaronIndent.DefaultTessTargetEdge;
+                    for (int cIdx = 0; cIdx < activeComps.Count; cIdx++)
+                    {
+                        MacaronIndent c = activeComps[cIdx];
+                        bool targetsRenderer = c.autoDetectRenderers || (c.targetRenderers != null && c.targetRenderers.Contains(renderer));
+                        if (!targetsRenderer) continue;
+                        isTargetOfAny = true;
+                        if (c.autoTessellation && !compAutoTess)
+                        {
+                            compAutoTess = true;
+                            compMaxFactor = c.GetEffectiveTessMaxFactor();
+                            compTargetEdge = c.GetEffectiveTessTargetEdge();
+                        }
+                    }
+
+                    for (int slot = 0; slot < slots.Length; slot++)
+                    {
+                        Material source = SourceMaterial(renderer, slot, slots[slot]);
+                        source = MacaronCore.UnwrapPreviewMaterial(source);
+                        if (source == null || !MacaronCore.IsMacaronMaterial(source) || !source.HasProperty("_MCR_IndentEnable"))
+                            continue;
+
+                        bool hasSlotEntry = false;
+                        bool slotEnabled = false;
+                        for (int cIdx = 0; cIdx < activeComps.Count; cIdx++)
+                        {
+                            if (activeComps[cIdx].TryGetMaterialSlot(renderer, slot, source, out bool ovEnabled))
+                            {
+                                hasSlotEntry = true;
+                                slotEnabled = ovEnabled;
+                                break;
+                            }
+                        }
+
+                        bool sourceIndentOn = MacaronIndentMaterialSync.IsOn(source);
+                        bool effectiveEnabled = hasSlotEntry ? slotEnabled : sourceIndentOn;
+                        bool effectiveActiveOnTarget = effectiveEnabled && (isTargetOfAny || hasSlotEntry);
+
+                        bool wantTessRequest = effectiveActiveOnTarget
+                            && (compAutoTess || MacaronIndentTessellation.GetMaterialTessEnabled(source));
+                        bool overrideTessParams = compAutoTess;
+                        float tessMaxFactor = compAutoTess ? compMaxFactor : MacaronIndentTessellation.GetMaterialTessMaxFactor(source);
+                        float tessTargetEdge = compAutoTess ? compTargetEdge : MacaronIndentTessellation.GetMaterialTessTargetEdge(source);
+
+                        bool canTess = MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
+                            buildTarget,
+                            effectiveActiveOnTarget,
+                            wantTessRequest,
+                            source.shader,
+                            shaderResolver,
+                            out _,
+                            out bool alreadyTess);
+
+                        bool needsIndentOverride = effectiveEnabled != sourceIndentOn;
+                        bool needsTessOverride = canTess
+                            && (!alreadyTess || overrideTessParams || !MacaronIndentTessellation.GetMaterialTessEnabled(source));
+
+                        if (!needsIndentOverride && !needsTessOverride) continue;
+
+                        var key = (renderer, slot);
+                        if (SlotPreviews.TryGetValue(key, out SlotPreview existing) && existing.Source == source && existing.Temporary != null)
+                        {
+                            bool diff = existing.Enabled != effectiveEnabled
+                                || existing.WantTessRequest != wantTessRequest
+                                || existing.WantTess != canTess
+                                || existing.OverrideTessParams != overrideTessParams
+                                || !Mathf.Approximately(existing.TessMaxFactor, tessMaxFactor)
+                                || !Mathf.Approximately(existing.TessTargetEdge, tessTargetEdge);
+                            if (diff)
+                            {
+                                existing.Enabled = effectiveEnabled;
+                                existing.WantTessRequest = wantTessRequest;
+                                existing.WantTess = canTess;
+                                existing.OverrideTessParams = overrideTessParams;
+                                existing.TessMaxFactor = tessMaxFactor;
+                                existing.TessTargetEdge = tessTargetEdge;
+                                ApplySlotPreviewMaterialState(existing, buildTarget, shaderResolver);
+                                existing.Version++;
+                                stateChanged = true;
+                            }
+                        }
+                        else
+                        {
+                            if (existing != null && existing.Temporary != null)
+                            {
+                                RestoreProxyMaterial(existing.Temporary);
+                                UnityEngine.Object.DestroyImmediate(existing.Temporary);
+                            }
+                            var copy = new Material(source)
+                            {
+                                name = source.name + MacaronIndent.PreviewMaterialSuffix,
+                                hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave,
+                            };
+                            if (copy.isVariant) copy.parent = null;
+                            var created = new SlotPreview
+                            {
+                                Source = source,
+                                Temporary = copy,
+                                Enabled = effectiveEnabled,
+                                WantTessRequest = wantTessRequest,
+                                WantTess = canTess,
+                                OverrideTessParams = overrideTessParams,
+                                TessMaxFactor = tessMaxFactor,
+                                TessTargetEdge = tessTargetEdge,
+                                SourceRevision = EditorUtility.GetDirtyCount(source),
+                                Version = 1,
+                            };
+                            CaptureSourceBaseline(created);
+                            ApplySlotPreviewMaterialState(created, buildTarget, shaderResolver);
+                            SlotPreviews[key] = created;
+                            stateChanged = true;
+                        }
+                        keep.Add(key);
+                    }
+                }
+            }
+
             bool removedAny = RestoreSlotPreviews(keep);
+            PublishPreviewTargets();
             if (stateChanged || removedAny) NotifyScopedPreviewStateChanged();
         }
 
@@ -928,6 +1246,13 @@ namespace liltoon_MCR.Indent
             return bits.FloatValue;
         }
 
+        public static int FloatToIntBits(float value)
+        {
+            BitCast32 bits = default;
+            bits.FloatValue = value;
+            return bits.IntValue;
+        }
+
         public static float UIntToFloatBits(uint value)
         {
             BitCast32 bits = default;
@@ -1146,7 +1471,7 @@ namespace liltoon_MCR.Indent
             GameObject testHand = FindSceneTestHand();
             if (testHand == null || !testHand.activeInHierarchy)
             {
-                if (hasCachedTestHandState || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0)
+                if (!previewEnabled && (hasCachedTestHandState || TrackedRenderers.Count > 0 || SlotPreviews.Count > 0))
                 {
                     SyncEditablePreviewSources();
                     ClearAllTrackedPreviewMPB();
@@ -1281,6 +1606,7 @@ namespace liltoon_MCR.Indent
 
             if (!previewEnabled || activeAvatar == null) return;
 
+            UpdateSlotPreviews(activeAvatar);
             List<Renderer> renderers = CollectTargetRenderers(activeAvatar);
             if (renderers.Count == 0)
             {
@@ -1986,6 +2312,238 @@ namespace liltoon_MCR.Indent
         public static void DestroyPlayModeTestHand()
         {
             DestroySceneTestHand();
+        }
+    }
+
+    internal static class MacaronIndentTessellation
+    {
+        public static bool IsPcDesktopBuildTarget(BuildTarget target)
+        {
+            return target == BuildTarget.StandaloneWindows
+                || target == BuildTarget.StandaloneWindows64
+                || target == BuildTarget.StandaloneLinux64;
+        }
+
+        public static bool TryResolveTessellationTarget(
+            string shaderName,
+            out string targetTessShaderName,
+            out bool alreadyTessellation)
+        {
+            targetTessShaderName = null;
+            alreadyTessellation = false;
+            if (string.IsNullOrEmpty(shaderName)) return false;
+
+            switch (shaderName)
+            {
+                // 10 Standard Macaron -> Tessellation mappings
+                case "Macaron/lilToon":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/Opaque";
+                    return true;
+                case "Hidden/Macaron/Cutout":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/Cutout";
+                    return true;
+                case "Hidden/Macaron/Transparent":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/Transparent";
+                    return true;
+                case "Hidden/Macaron/OnePassTransparent":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/OnePassTransparent";
+                    return true;
+                case "Hidden/Macaron/TwoPassTransparent":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/TwoPassTransparent";
+                    return true;
+                case "Hidden/Macaron/OpaqueOutline":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/OpaqueOutline";
+                    return true;
+                case "Hidden/Macaron/CutoutOutline":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/CutoutOutline";
+                    return true;
+                case "Hidden/Macaron/TransparentOutline":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/TransparentOutline";
+                    return true;
+                case "Hidden/Macaron/OnePassTransparentOutline":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/OnePassTransparentOutline";
+                    return true;
+                case "Hidden/Macaron/TwoPassTransparentOutline":
+                    targetTessShaderName = "Hidden/Macaron/Tessellation/TwoPassTransparentOutline";
+                    return true;
+
+                // 10 PCSS Macaron -> PCSS Tessellation mappings
+                case "Macaron/PCSS/lilToon":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/Opaque";
+                    return true;
+                case "Hidden/Macaron/PCSS/Cutout":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/Cutout";
+                    return true;
+                case "Hidden/Macaron/PCSS/Transparent":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/Transparent";
+                    return true;
+                case "Hidden/Macaron/PCSS/OnePassTransparent":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/OnePassTransparent";
+                    return true;
+                case "Hidden/Macaron/PCSS/TwoPassTransparent":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/TwoPassTransparent";
+                    return true;
+                case "Hidden/Macaron/PCSS/OpaqueOutline":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/OpaqueOutline";
+                    return true;
+                case "Hidden/Macaron/PCSS/CutoutOutline":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/CutoutOutline";
+                    return true;
+                case "Hidden/Macaron/PCSS/TransparentOutline":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/TransparentOutline";
+                    return true;
+                case "Hidden/Macaron/PCSS/OnePassTransparentOutline":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/OnePassTransparentOutline";
+                    return true;
+                case "Hidden/Macaron/PCSS/TwoPassTransparentOutline":
+                    targetTessShaderName = "Hidden/Macaron/PCSS/Tessellation/TwoPassTransparentOutline";
+                    return true;
+
+                // 20 Already-Tessellation variants (keep shader and Compat mode = 0)
+                case "Hidden/Macaron/Tessellation/Opaque":
+                case "Hidden/Macaron/Tessellation/Cutout":
+                case "Hidden/Macaron/Tessellation/Transparent":
+                case "Hidden/Macaron/Tessellation/OnePassTransparent":
+                case "Hidden/Macaron/Tessellation/TwoPassTransparent":
+                case "Hidden/Macaron/Tessellation/OpaqueOutline":
+                case "Hidden/Macaron/Tessellation/CutoutOutline":
+                case "Hidden/Macaron/Tessellation/TransparentOutline":
+                case "Hidden/Macaron/Tessellation/OnePassTransparentOutline":
+                case "Hidden/Macaron/Tessellation/TwoPassTransparentOutline":
+                case "Hidden/Macaron/PCSS/Tessellation/Opaque":
+                case "Hidden/Macaron/PCSS/Tessellation/Cutout":
+                case "Hidden/Macaron/PCSS/Tessellation/Transparent":
+                case "Hidden/Macaron/PCSS/Tessellation/OnePassTransparent":
+                case "Hidden/Macaron/PCSS/Tessellation/TwoPassTransparent":
+                case "Hidden/Macaron/PCSS/Tessellation/OpaqueOutline":
+                case "Hidden/Macaron/PCSS/Tessellation/CutoutOutline":
+                case "Hidden/Macaron/PCSS/Tessellation/TransparentOutline":
+                case "Hidden/Macaron/PCSS/Tessellation/OnePassTransparentOutline":
+                case "Hidden/Macaron/PCSS/Tessellation/TwoPassTransparentOutline":
+                    targetTessShaderName = shaderName;
+                    alreadyTessellation = true;
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        public static bool CanUpgradeOrConfigureTessellation(
+            BuildTarget buildTarget,
+            bool hasSkinPress,
+            bool wantTess,
+            Shader sourceShader,
+            Func<string, Shader> shaderResolver,
+            out Shader targetShader,
+            out bool alreadyTessellation)
+        {
+            targetShader = null;
+            alreadyTessellation = false;
+            if (!IsPcDesktopBuildTarget(buildTarget)) return false;
+            if (!hasSkinPress || !wantTess || sourceShader == null) return false;
+            if (!TryResolveTessellationTarget(sourceShader.name, out string mappedName, out alreadyTessellation))
+                return false;
+
+            targetShader = alreadyTessellation
+                ? sourceShader
+                : (shaderResolver != null ? shaderResolver(mappedName) : Shader.Find(mappedName));
+            return targetShader != null
+                && targetShader.isSupported
+                && targetShader.name != "Hidden/InternalErrorShader";
+        }
+
+        public static bool GetMaterialTessEnabled(Material m)
+        {
+            return m != null && m.HasProperty(MacaronIndent.PropTessEnable) && m.GetFloat(MacaronIndent.PropTessEnable) > 0.5f;
+        }
+
+        public static float GetMaterialTessEnabledFloat(Material m)
+        {
+            return m != null && m.HasProperty(MacaronIndent.PropTessEnable) ? m.GetFloat(MacaronIndent.PropTessEnable) : 0f;
+        }
+
+        public static float GetMaterialTessMaxFactor(Material m)
+        {
+            if (m == null || !m.HasProperty(MacaronIndent.PropTessMaxFactor))
+                return MacaronIndent.DefaultTessMaxFactor;
+            float val = m.GetFloat(MacaronIndent.PropTessMaxFactor);
+            return val <= 0f
+                ? MacaronIndent.DefaultTessMaxFactor
+                : Mathf.Clamp(val, MacaronIndent.MinTessMaxFactor, MacaronIndent.MaxTessMaxFactor);
+        }
+
+        public static float GetMaterialTessTargetEdge(Material m)
+        {
+            if (m == null || !m.HasProperty(MacaronIndent.PropTessTargetEdge))
+                return MacaronIndent.DefaultTessTargetEdge;
+            float val = m.GetFloat(MacaronIndent.PropTessTargetEdge);
+            return val <= 0f
+                ? MacaronIndent.DefaultTessTargetEdge
+                : Mathf.Clamp(val, MacaronIndent.MinTessTargetEdge, MacaronIndent.MaxTessTargetEdge);
+        }
+
+        public static float GetMaterialTessMode(Material m)
+        {
+            return m != null && m.HasProperty(MacaronIndent.PropTessMode) ? m.GetFloat(MacaronIndent.PropTessMode) : 0f;
+        }
+
+        public static void ApplyTessellationToClone(
+            Material copy,
+            Shader targetShader,
+            bool alreadyTessellation,
+            bool forceTessEnable,
+            bool overrideTessParams,
+            float maxFactor,
+            float targetEdge,
+            int? explicitRenderQueue = null)
+        {
+            if (copy == null || targetShader == null) return;
+            int rq = explicitRenderQueue ?? copy.renderQueue;
+            if (!alreadyTessellation && copy.shader != targetShader)
+            {
+                copy.shader = targetShader;
+            }
+            copy.renderQueue = rq;
+
+            if (!alreadyTessellation)
+            {
+                copy.SetFloat(MacaronIndent.PropTessMode, 1f);
+                if (forceTessEnable) copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
+                copy.SetFloat(MacaronIndent.PropTessMaxFactor, maxFactor);
+                copy.SetFloat(MacaronIndent.PropTessTargetEdge, targetEdge);
+            }
+            else
+            {
+                copy.SetFloat(MacaronIndent.PropTessMode, 0f);
+                if (forceTessEnable) copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
+                if (overrideTessParams)
+                {
+                    copy.SetFloat(MacaronIndent.PropTessMaxFactor, maxFactor);
+                    copy.SetFloat(MacaronIndent.PropTessTargetEdge, targetEdge);
+                }
+            }
+        }
+
+        public static void RestoreTessellationOnClone(
+            Material copy,
+            Shader origShader,
+            int origRenderQueue,
+            float origTessMode,
+            float origTessEnable,
+            float origTessMaxFactor,
+            float origTessTargetEdge)
+        {
+            if (copy == null) return;
+            if (origShader != null && copy.shader != origShader)
+            {
+                copy.shader = origShader;
+            }
+            copy.renderQueue = origRenderQueue;
+            copy.SetFloat(MacaronIndent.PropTessMode, origTessMode);
+            copy.SetFloat(MacaronIndent.PropTessEnable, origTessEnable);
+            copy.SetFloat(MacaronIndent.PropTessMaxFactor, origTessMaxFactor);
+            copy.SetFloat(MacaronIndent.PropTessTargetEdge, origTessTargetEdge);
         }
     }
 

@@ -22,6 +22,19 @@ namespace liltoon_MCR.Indent
         public const string MenuParameter = "Macaron/Active";
         public const int MaxCollisionTags = 16;
 
+        public const string PropTessEnable = "_MCR_IndentTessEnable";
+        public const string PropTessMaxFactor = "_MCR_IndentTessMaxFactor";
+        public const string PropTessTargetEdge = "_MCR_IndentTessTargetEdge";
+        public const string PropTessMode = "_MCR_IndentTessMode";
+
+        public const float DefaultTessMaxFactor = 6f;
+        public const float MinTessMaxFactor = 1f;
+        public const float MaxTessMaxFactor = 16f;
+
+        public const float DefaultTessTargetEdge = 0.005f;
+        public const float MinTessTargetEdge = 0.002f;
+        public const float MaxTessTargetEdge = 0.02f;
+
         /// <summary>
         /// Fixed bit order matching mcr_indent.hlsl tag decoding:
         /// bit 0 = Finger, bit 1 = Hand, bit 2 = FingerLittle, bit 3 = MCR_Indent,
@@ -50,10 +63,31 @@ namespace liltoon_MCR.Indent
         public bool installMenu = true;
         public bool syncShaderKeywords = true;
 
+        [Header("Auto-Tessellation (PC)")]
+        public bool autoTessellation = false;
+        [Range(MinTessMaxFactor, MaxTessMaxFactor)]
+        public float tessellationMaxFactor = DefaultTessMaxFactor;
+        [Range(MinTessTargetEdge, MaxTessTargetEdge)]
+        public float tessellationTargetEdge = DefaultTessTargetEdge;
+
         [Header("Target Renderers")]
         public bool autoDetectRenderers = false;
         public List<Renderer> targetRenderers = new List<Renderer>();
         public List<string> extraTags = new List<string>();
+
+        public float GetEffectiveTessMaxFactor()
+        {
+            return tessellationMaxFactor <= 0f
+                ? DefaultTessMaxFactor
+                : Mathf.Clamp(tessellationMaxFactor, MinTessMaxFactor, MaxTessMaxFactor);
+        }
+
+        public float GetEffectiveTessTargetEdge()
+        {
+            return tessellationTargetEdge <= 0f
+                ? DefaultTessTargetEdge
+                : Mathf.Clamp(tessellationTargetEdge, MinTessTargetEdge, MaxTessTargetEdge);
+        }
 
         [Serializable]
         public sealed class MaterialSlotSetting

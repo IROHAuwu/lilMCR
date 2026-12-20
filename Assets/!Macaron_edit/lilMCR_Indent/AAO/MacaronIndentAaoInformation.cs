@@ -25,16 +25,32 @@ namespace liltoon_MCR.Indent
     [ComponentInformation(typeof(MacaronIndent))]
     internal sealed class MacaronIndentAaoInformation : ComponentInformation<MacaronIndent>
     {
+        // Note on _MCR_IndentTessEnable / _MCR_IndentTessMaxFactor / _MCR_IndentTessTargetEdge / _MCR_IndentTessMode:
+        // All four uniforms are declared in lilCustomShaderProperties.lilblock across both standard and Tessellation
+        // Macaron shaders, so AAO RemoveUnusedMaterialProperties retains them on temporary clones automatically.
+        // Auto-Tessellation shader switching runs in BuildPhase.Optimizing AfterPlugin("com.anatawa12.avatar-optimizer"),
+        // and CollectMutations intentionally avoids ModifyProperties on renderers so AAO MergeSkinnedMesh stays unblocked.
         protected override void CollectDependency(MacaronIndent component, ComponentDependencyCollector collector)
         {
             var root = RuntimeUtil.FindAvatarInParents(component.transform);
             if (root != null) collector.AddDependency(root, component).EvenIfDependantDisabled();
             else collector.MarkEntrypoint();
 
-            if (component.targetRenderers == null) return;
-            foreach (var renderer in component.targetRenderers)
+            if (component.targetRenderers != null)
             {
-                if (renderer != null) collector.AddDependency(renderer).EvenIfDependantDisabled();
+                foreach (var renderer in component.targetRenderers)
+                {
+                    if (renderer != null) collector.AddDependency(renderer).EvenIfDependantDisabled();
+                }
+            }
+
+            if (component.materialSlots != null)
+            {
+                foreach (var slot in component.materialSlots)
+                {
+                    if (slot != null && slot.renderer != null)
+                        collector.AddDependency(slot.renderer).EvenIfDependantDisabled();
+                }
             }
         }
     }
