@@ -56,13 +56,28 @@ namespace lilMCR.BodyStudio
         private const double OverflowCheckIntervalSeconds = 0.5;
         private const int SmoothIterations = 4;
 
+        private const string HeatmapBufferKeyword = "_MCR_HEATMAP_BUFFER";
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
         public static event Action HashPoolExpanded;
         public static event Action HeatmapStateChanged;
         private static readonly Dictionary<int, SkeletonDragCacheEntry> s_skelDragCache = new Dictionary<int, SkeletonDragCacheEntry>();
-        private static readonly Dictionary<int, HeatmapStats> s_rendererHeatmapStats = new Dictionary<int, HeatmapStats>();
+        private static readonly Dictionary<int, RendererHeatmapCacheEntry> s_rendererHeatmapStats = new Dictionary<int, RendererHeatmapCacheEntry>();
         private static ComputeShader s_cachedShader;
         private static Shader s_cachedHeatmapShader;
+
+        private sealed class RendererHeatmapCacheEntry
+        {
+            public Vector2[] Samples;
+            public int VertexCount;
+            public int PenetrationVertexCount;
+            public float MinSignedClearanceMeters;
+            public float MaxEdgeStrain;
+            public bool UsedCpuFallback;
+            public float CachedNearContactMeters = -1f;
+            public float CachedStrainCritThreshold = -1f;
+            public int CachedNearContactVertexCount;
+            public int CachedHighStrainVertexCount;
+        }
 
         private static HeatmapMode s_heatmapMode = HeatmapMode.Off;
         private static HeatmapMode s_lastNonOffHeatmapMode = HeatmapMode.Combined;
@@ -82,6 +97,7 @@ namespace lilMCR.BodyStudio
         private static readonly int PropDepthBiasEnable = Shader.PropertyToID("_DepthBiasEnable");
         private static readonly int PropUseHeatmapBuffer = Shader.PropertyToID("_UseHeatmapBuffer");
         private static readonly int PropHeatmapBufferCount = Shader.PropertyToID("_HeatmapBufferCount");
+        private static readonly int PropHeatmapBuffer = Shader.PropertyToID("_HeatmapBuffer");
 
         public static HeatmapMode CurrentHeatmapMode
         {
@@ -223,11 +239,15 @@ namespace lilMCR.BodyStudio
                 HeatmapEstimateLabel,
                 " | Pen: ",
                 stats.PenetrationVertexCount.ToString(CultureInfo.InvariantCulture),
+                ", Near: ",
+                stats.NearContactVertexCount.ToString(CultureInfo.InvariantCulture),
                 " (min ",
                 minClearMm,
-                " mm) | Max Strain: ",
+                " mm) | High Strain: ",
+                stats.HighStrainVertexCount.ToString(CultureInfo.InvariantCulture),
+                " (max ",
                 maxStrainPct,
-                "%");
+                "%)");
         }
 
         public static Shader LoadHeatmapShader()
@@ -257,7 +277,7 @@ namespace lilMCR.BodyStudio
             return s_cachedHeatmapShader;
         }
 
-        internal static void SyncHeatmapMaterialProperties(Material mat)
+        internal static void SyncHeatmapMaterialProperties(Material mat, ComputeBuffer heatmapBuffer = null, int bufferCount = 0)
         {
             if (mat == null) return;
             mat.SetInt(PropHeatmapMode, (int)s_heatmapMode);
@@ -267,8 +287,20 @@ namespace lilMCR.BodyStudio
             mat.SetFloat(PropStrainWarn, s_heatmapStrainWarnThreshold);
             mat.SetFloat(PropStrainCrit, s_heatmapStrainCritThreshold);
             mat.SetFloat(PropDepthBiasEnable, s_heatmapDepthBiasEnabled ? 1f : 0f);
-            mat.SetFloat(PropUseHeatmapBuffer, 0f);
-            mat.SetInt(PropHeatmapBufferCount, 0);
+
+            if (heatmapBuffer != null && heatmapBuffer.IsValid() && bufferCount > 0)
+            {
+                mat.EnableKeyword(HeatmapBufferKeyword);
+                mat.SetFloat(PropUseHeatmapBuffer, 1f);
+                mat.SetInt(PropHeatmapBufferCount, bufferCount);
+                mat.SetBuffer(PropHeatmapBuffer, heatmapBuffer);
+            }
+            else
+            {
+                mat.DisableKeyword(HeatmapBufferKeyword);
+                mat.SetFloat(PropUseHeatmapBuffer, 0f);
+                mat.SetInt(PropHeatmapBufferCount, 0);
+            }
         }
 
         internal static void ClearHeatmapStats()
@@ -303,6 +335,19 @@ namespace lilMCR.BodyStudio
         {
             if (rendererId == 0 || hmData == null || count <= 0) return;
 
+            if (s_rendererHeatmapStats.Count > 128 && !s_rendererHeatmapStats.ContainsKey(rendererId))
+                s_rendererHeatmapStats.Clear();
+
+            if (!s_rendererHeatmapStats.TryGetValue(rendererId, out RendererHeatmapCacheEntry entry) || entry == null)
+            {
+                entry = new RendererHeatmapCacheEntry();
+                s_rendererHeatmapStats[rendererId] = entry;
+            }
+
+            if (entry.Samples == null || entry.Samples.Length < count)
+                entry.Samples = new Vector2[count];
+            Array.Copy(hmData, 0, entry.Samples, 0, count);
+
             int penCount = 0;
             int nearCount = 0;
             int highStrainCount = 0;
@@ -322,20 +367,42 @@ namespace lilMCR.BodyStudio
                 if (s >= critS) highStrainCount++;
             }
 
-            if (s_rendererHeatmapStats.Count > 128)
-                s_rendererHeatmapStats.Clear();
+            entry.VertexCount = count;
+            entry.PenetrationVertexCount = penCount;
+            entry.MinSignedClearanceMeters = minClear < float.MaxValue ? minClear : 0f;
+            entry.MaxEdgeStrain = maxStrain;
+            entry.UsedCpuFallback = usedCpuFallback;
+            entry.CachedNearContactMeters = nearM;
+            entry.CachedStrainCritThreshold = critS;
+            entry.CachedNearContactVertexCount = nearCount;
+            entry.CachedHighStrainVertexCount = highStrainCount;
+        }
 
-            s_rendererHeatmapStats[rendererId] = new HeatmapStats
+        private static void EnsureEntryThresholdCounts(RendererHeatmapCacheEntry entry, float nearM, float critS)
+        {
+            if (entry == null || entry.Samples == null || entry.VertexCount <= 0) return;
+            if (Mathf.Abs(entry.CachedNearContactMeters - nearM) <= 1e-7f
+                && Mathf.Abs(entry.CachedStrainCritThreshold - critS) <= 1e-7f)
             {
-                EvaluatedRendererCount = 1,
-                EvaluatedVertexCount = count,
-                PenetrationVertexCount = penCount,
-                NearContactVertexCount = nearCount,
-                HighStrainVertexCount = highStrainCount,
-                MinSignedClearanceMeters = minClear < float.MaxValue ? minClear : 0f,
-                MaxEdgeStrain = maxStrain,
-                UsedCpuFallback = usedCpuFallback,
-            };
+                return;
+            }
+
+            int nearCount = 0;
+            int highStrainCount = 0;
+            Vector2[] samples = entry.Samples;
+            int n = Math.Min(entry.VertexCount, samples.Length);
+            for (int i = 0; i < n; i++)
+            {
+                float c = samples[i].x;
+                float s = samples[i].y;
+                if (c >= 0f && c <= nearM) nearCount++;
+                if (s >= critS) highStrainCount++;
+            }
+
+            entry.CachedNearContactMeters = nearM;
+            entry.CachedStrainCritThreshold = critS;
+            entry.CachedNearContactVertexCount = nearCount;
+            entry.CachedHighStrainVertexCount = highStrainCount;
         }
 
         private static HeatmapStats ComputeCombinedHeatmapStats()
@@ -345,15 +412,19 @@ namespace lilMCR.BodyStudio
 
             HeatmapStats total = default;
             float minClear = float.MaxValue;
+            float nearM = s_heatmapNearContactMeters;
+            float critS = s_heatmapStrainCritThreshold;
+
             foreach (var kv in s_rendererHeatmapStats)
             {
-                HeatmapStats r = kv.Value;
-                if (r.EvaluatedVertexCount <= 0) continue;
+                RendererHeatmapCacheEntry r = kv.Value;
+                if (r == null || r.VertexCount <= 0) continue;
+                EnsureEntryThresholdCounts(r, nearM, critS);
                 total.EvaluatedRendererCount++;
-                total.EvaluatedVertexCount += r.EvaluatedVertexCount;
+                total.EvaluatedVertexCount += r.VertexCount;
                 total.PenetrationVertexCount += r.PenetrationVertexCount;
-                total.NearContactVertexCount += r.NearContactVertexCount;
-                total.HighStrainVertexCount += r.HighStrainVertexCount;
+                total.NearContactVertexCount += r.CachedNearContactVertexCount;
+                total.HighStrainVertexCount += r.CachedHighStrainVertexCount;
                 if (r.MinSignedClearanceMeters < minClear)
                     minClear = r.MinSignedClearanceMeters;
                 if (r.MaxEdgeStrain > total.MaxEdgeStrain)

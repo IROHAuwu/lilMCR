@@ -242,10 +242,13 @@ Shader "Hidden/Macaron/BodyStudioHeatmapPreview"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma shader_feature_local _ _MCR_HEATMAP_BUFFER
 
+            #if defined(_MCR_HEATMAP_BUFFER)
             StructuredBuffer<float2> _HeatmapBuffer;
             int _HeatmapBufferCount;
             float _UseHeatmapBuffer;
+            #endif
 
             struct appdata
             {
@@ -264,7 +267,11 @@ Shader "Hidden/Macaron/BodyStudioHeatmapPreview"
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
+            #if defined(_MCR_HEATMAP_BUFFER)
             v2f vert(appdata v, uint vid : SV_VertexID)
+            #else
+            v2f vert(appdata v)
+            #endif
             {
                 v2f o;
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -272,11 +279,13 @@ Shader "Hidden/Macaron/BodyStudioHeatmapPreview"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
 
                 float2 hm = v.heatmap;
+                #if defined(_MCR_HEATMAP_BUFFER)
                 if (_UseHeatmapBuffer > 0.5 && _HeatmapBufferCount > 0)
                 {
                     uint safeIdx = min(vid, (uint)(_HeatmapBufferCount - 1));
                     hm = _HeatmapBuffer[safeIdx];
                 }
+                #endif
 
                 o.pos = McrComputeHeatmapClipPos(v.vertex.xyz, hm.x);
                 o.worldPos = mul(unity_ObjectToWorld, v.vertex).xyz;
