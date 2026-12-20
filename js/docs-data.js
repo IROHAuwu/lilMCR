@@ -4498,6 +4498,86 @@ export const TOOLS = [
 ];
 export const CHANGELOG = [
   {
+    "ver": "v2.2.0",
+    "date": "2026/12/21",
+    "major": true,
+    "tags": [
+      "new",
+      "perf",
+      "fix"
+    ],
+    "ja": [
+      {
+        "k": "new",
+        "t": "Skin Press：ハードウェア GPU 接触テッセレーション（Hull／Domain・カメラ距離 LOD・接触領域の局所細分化・ShadowCaster 同期）とピクセル単位の解析法線（TBN 回転）を追加し、lilMCR PCSS のテッセレーションとも完全同期（PC 専用・既定オフ、VRChat SDK 3.10.6+）"
+      },
+      {
+        "k": "new",
+        "t": "Body Studio：GPU クリアランス＆辺ひずみヒートマップ表示、5 箇所の実測周径＆逆算（cm）、静的 Constraint／Contact／SPS 半径保護、斜交ボーンスケール、匿名化 JSON 診断レポート出力を追加"
+      },
+      {
+        "k": "new",
+        "t": "Light Adjuster／lilMCR PCSS：接触影のライト方向・角度コントロール（_MCR_AdjShadow*）を追加し、ゲーム内から影の落ち方を直感的に調整可能に"
+      },
+      {
+        "k": "new",
+        "t": "Param Compressor：VRChat SDK 3.10.6+ パラメータ API 連携と範囲アナライザーを導入し、Bool 超過時の 256 bit 最適サブセット圧縮と階段状連続スライダー保護を実装"
+      },
+      {
+        "k": "perf",
+        "t": "シェーダー＆エディター最適化：GT7 ICtCp トーンマッピング（mcr_gt7_tone.hlsl）の行列対消による命令数削減（FXC 89→80）、Skin Press の法線行列事前計算と非接触時 1.00× トライアングル維持、接触影の合成式改善（1 - prod）と World Shadow 256 tick 深度同期を実施"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio：Active-Set PCG 多層衣装貫通防止ソルバーに Kabsch 剛体アイランド保持を導入し、体型変更時のボタン飛び出し・ストラップ裂け・衣装歪みを解消。あわせて周径 UI の簡素化（余剰ボタン・2D 剖面線削除）とビルド診断レポート出力を修正"
+      },
+      {
+        "k": "fix",
+        "t": "Menu Studio／Mesh Editor／Eye AO Guard／PCSS-Only：サブメニュー複製時のパラメータ独立化とライブ Radial／Cycle スナップショット対応、衣装間のミラーボーン誤結合防止＆混合トポロジ保護＆GUID 検証 Undo、SkinnedMeshRenderer 無効時の眼蓋カバー同期、PCSS のみモード時のアニメーション差し替えマテリアル同期を修正"
+      },
+      {
+        "k": "fix",
+        "t": "クロスモジュール修正：Face Fix の重み付き Bézier 曲線と通常表情クリップ誤判定、Skin Press のマルチマテリアル細分化不一致警告、UV Mask の同一メッシュ編集時の自動再読込、Edge Fade／Color Changer の軸別 wrap mode 保持と外部編集時 Undo 保護、Sheer Hair のスケール変更アバター選択ズレ（BakeMesh scale）を修正"
+      }
+    ],
+    "zh": [
+      {
+        "k": "new",
+        "t": "Skin Press：新增硬體 GPU 接觸細分（Hull／Domain、鏡頭距離 LOD、接觸區域局部加密、ShadowCaster 同步）與逐像素解析法線（TBN 旋轉），並與 lilMCR PCSS 細分完全同步（限 PC、預設關閉，需 VRChat SDK 3.10.6+）"
+      },
+      {
+        "k": "new",
+        "t": "Body Studio：新增 GPU 間隙與邊應變熱力圖預覽、5 項真實圍度量測與反求（cm）、靜態 Constraint／Contact／SPS 半徑保護、斜向骨骼縮放，以及匿名化 JSON 診斷報告匯出"
+      },
+      {
+        "k": "new",
+        "t": "Light Adjuster／lilMCR PCSS：新增接觸陰影方向與角度控制（_MCR_AdjShadow*），可於遊戲內直接調整陰影落點方向"
+      },
+      {
+        "k": "new",
+        "t": "Param Compressor：整合 VRChat SDK 3.10.6+ 參數 API 與數值範圍分析器，支援 Bool 超量時自動找出可壓入 256 bit 的最佳子集，並保護階梯動畫連續滑桿不被誤降位元"
+      },
+      {
+        "k": "perf",
+        "t": "著色器與編輯器最佳化：化簡 GT7 ICtCp 色調映射矩陣運算（mcr_gt7_tone.hlsl，FXC 指令數 89→80）、Skin Press 法線矩陣預先計算與未接觸時維持 1.00× 三角面開銷、改進接觸陰影混合公式（1 - prod）並將 World Shadow 深度統一為 256 tick"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio：於 Active-Set PCG 多層衣物防穿模求解器導入 Kabsch 剛體孤島保持，解決調大體型時鈕扣飛出、背帶拉裂與衣物扭曲；同步精簡圍度介面（移除多餘按鈕與 2D 剖面線）並修正建置診斷報表數據"
+      },
+      {
+        "k": "fix",
+        "t": "Menu Studio／Mesh Editor／Eye AO Guard／僅 PCSS：修正複製子選單後參數獨立與即時 Radial／Cycle 快照紀錄、Mesh Editor 跨衣裝鏡像骨骼誤綁／混合拓撲防護／GUID 核對 Undo、停用臉部 SkinnedMeshRenderer 時同步關閉眼蓋深度、以及僅 PCSS 模式同步動畫換入材質"
+      },
+      {
+        "k": "fix",
+        "t": "跨模組穩定性修正：修正 Face Fix 加權 Bézier 曲線與同名普通表情 Clip 誤判、Skin Press 多材質細分設定不一致警告、UV Mask 就地修改網格自動重載、Edge Fade／Color Changer 逐軸 wrap mode 保留與外部改圖 Undo 保護，以及 Sheer Hair 縮放角色選取偏移（BakeMesh scale）"
+      }
+    ],
+    "note_ja": "各モジュール（Skin Press GPU テッセレーション・Body Studio・Param Compressor）の新機能は互換性重視の既定設定を維持しており、既存アバターを壊さずそのままアップグレードできます。",
+    "note_zh": "本次新功能（Skin Press GPU 細分、Body Studio 進階保護與診斷、Param Compressor 範圍分析）皆維持相容性優先的預設值，既有角色可直接升級而不破壞原設定。"
+  },
+  {
     "ver": "v2.1.0",
     "date": "2026/12/19",
     "major": true,
