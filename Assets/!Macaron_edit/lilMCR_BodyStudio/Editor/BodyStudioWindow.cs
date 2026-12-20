@@ -25,6 +25,12 @@ namespace lilMCR.BodyStudio
         [SerializeField] private bool showClothPanel = false;
         [SerializeField] private bool showTogglePanel = false;
         [SerializeField] private bool showProtectionPanel = false;
+        [SerializeField] private bool showCircumferencePanel = true;
+        [SerializeField] private bool showSliceGuides = true;
+        [SerializeField] private bool showDoctorPanel = false;
+        [SerializeField] private bool showDoctorTab = false;
+        [SerializeField] private bool anonymizeDiagnostics = true;
+        [SerializeField] private float[] circumferenceTargetInputs = new float[5];
         [SerializeField] private bool showPlacementGizmos = true;
         [SerializeField] private AnimationClip customPoseClip;
         [SerializeField] private bool expandBodyLengths = false;
@@ -50,6 +56,8 @@ namespace lilMCR.BodyStudio
         private BodyStudioTab layoutActiveTab = BodyStudioTab.Main;
         private BodyStudioRegionId layoutSelectedRegion = BodyStudioRegionId.OverallHeight;
         private bool layoutShowAllRegions = true;
+        private bool layoutDoctorTab;
+        private int layoutCircumferenceValidMask;
         private bool layoutPoseProgressVisible;
         private bool layoutFineHeadNonUniformWarning;
         private string layoutAlertBanner;
@@ -62,6 +70,9 @@ namespace lilMCR.BodyStudio
         private BodyEstimatedMetrics cachedMetrics;
         private BodyEstimatedMetrics cachedBaseMetrics;
         private BodyBaselineProfile cachedBaselineProfile;
+        private BodyCircumferenceReport cachedBaseCircumferences;
+        private BodyCircumferenceReport cachedCircumferences;
+        private double nextCircumferenceDragEvalTime;
         private List<BodyDoctorWarning> cachedDoctorWarnings = new List<BodyDoctorWarning>();
         private BodyClothingClassification cachedClothing;
 
@@ -184,6 +195,12 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void SyncPreviewSliceGuideFlag()
+        {
+            if (previewView?.Preview2D != null)
+                previewView.Preview2D.ShowSliceGuides = showSliceGuides;
+        }
+
         private void EndInteractiveDrag()
         {
             wasInteractiveDrag = false;
@@ -197,6 +214,7 @@ namespace lilMCR.BodyStudio
             {
                 BodyStudioPreviewState.SetInteractiveDrag(false, notify: true);
             }
+            RecomputeMetricsNow(forceCircumferences: true);
             UpdateHairPreviewPause();
             SceneView.RepaintAll();
             Repaint();
@@ -207,8 +225,11 @@ namespace lilMCR.BodyStudio
             wantsMouseMove = true;
             titleContent = new GUIContent("lilMCR · Body Studio");
             if (previewView == null) previewView = new BodyStudioSilhouetteView();
+            SyncPreviewSliceGuideFlag();
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             if (baselineDraft == null) baselineDraft = BodyStudioDraft.Default();
+            if (circumferenceTargetInputs == null || circumferenceTargetInputs.Length != 5)
+                circumferenceTargetInputs = new float[5];
 
             TryResolveFromSelection();
             cachesDirty = true;
@@ -296,8 +317,11 @@ namespace lilMCR.BodyStudio
             draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             BodyStudioBoneResolver.InvalidateCache(avatar);
+            BodyStudioCircumference.InvalidateCache(avatar);
             previewView?.InvalidateRender();
             PushDraftToPreviewState();
+            RecomputeMetricsNow(forceCircumferences: true);
+            SyncTargetInputsFromMeasured();
             SyncUnsavedState();
             Repaint();
         }
@@ -368,6 +392,7 @@ namespace lilMCR.BodyStudio
             InvalidatePlacementCache();
             lastAvatarTransformCount = -1;
             BodyStudioBoneResolver.InvalidateCache(avatar);
+            BodyStudioCircumference.InvalidateCache(avatar);
             previewView?.Preview2D?.ClearAvatarCache();
             previewView?.InvalidateRender();
 
@@ -404,6 +429,7 @@ namespace lilMCR.BodyStudio
             draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             BodyStudioBoneResolver.InvalidateCache(avatar);
+            BodyStudioCircumference.InvalidateCache(avatar);
             previewView?.Preview2D?.ClearAvatarCache();
             previewView?.MarkDraftDirty();
             // Let BodyStudioPreviewFilter's single debounced delayCall trigger NotifyTopologyChanged() once
@@ -432,6 +458,7 @@ namespace lilMCR.BodyStudio
                     cachesDirty = true;
                     InvalidatePlacementCache();
                     BodyStudioBoneResolver.InvalidateCache(avatar);
+                    BodyStudioCircumference.InvalidateCache(avatar);
                     previewView?.Preview2D?.ClearAvatarCache();
                     previewView?.MarkDraftDirty();
                 }
@@ -484,14 +511,20 @@ namespace lilMCR.BodyStudio
             pendingClearInfoBanner = false;
             layoutAlertBanner = null;
             ClearRegionExpandedState();
+            if (circumferenceTargetInputs == null || circumferenceTargetInputs.Length != 5)
+                circumferenceTargetInputs = new float[5];
+            else
+                Array.Clear(circumferenceTargetInputs, 0, circumferenceTargetInputs.Length);
             cachesDirty = true;
             draftDirtyCacheValid = false;
             InvalidatePlacementCache();
             draftInitialized = false;
             BodyStudioBoneResolver.InvalidateCache(avatar);
+            BodyStudioCircumference.InvalidateCache(avatar);
             previewView?.InvalidateRender();
             RefreshCachesNow();
             LoadDraftFromScene();
+            SyncTargetInputsFromMeasured();
             UpdatePreviewBinding();
         }
 
@@ -512,7 +545,8 @@ namespace lilMCR.BodyStudio
             if (IsSceneObject(avatar))
             {
                 PushDraftToPreviewState();
-                RecomputeMetricsNow();
+                RecomputeMetricsNow(forceCircumferences: true);
+                SyncTargetInputsFromMeasured();
             }
             else
             {
@@ -530,7 +564,8 @@ namespace lilMCR.BodyStudio
             if (IsSceneObject(avatar))
             {
                 PushDraftToPreviewState();
-                RecomputeMetricsNow();
+                RecomputeMetricsNow(forceCircumferences: true);
+                SyncTargetInputsFromMeasured();
             }
             SyncUnsavedState();
             SceneView.RepaintAll();
@@ -597,6 +632,8 @@ namespace lilMCR.BodyStudio
                 cachedMetrics = default;
                 cachedBaseMetrics = default;
                 cachedBaselineProfile = default;
+                cachedBaseCircumferences = default;
+                cachedCircumferences = default;
                 lastAvatarTransformCount = -1;
                 lastStudioInstanceId = 0;
                 cachedHeavyAvatarId = 0;
@@ -659,12 +696,14 @@ namespace lilMCR.BodyStudio
             SyncUnsavedState();
         }
 
-        private void RecomputeMetricsNow()
+        private void RecomputeMetricsNow(bool forceCircumferences = false)
         {
             if (!IsSceneObject(avatar))
             {
                 cachedMetrics = default;
                 cachedBaseMetrics = default;
+                cachedBaseCircumferences = default;
+                cachedCircumferences = default;
                 return;
             }
             if (cachedBoneMap == null || cachedBoneMap.AvatarRoot != avatar)
@@ -678,20 +717,50 @@ namespace lilMCR.BodyStudio
             if (cachedBaseMetricsAvatarId != avatarId || cachedBaseMetricsTopoRev != topoRev)
             {
                 cachedBaseMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in defMain, in defFine, in defProt);
+                cachedBaseCircumferences = BodyStudioCircumference.MeasureBaseline(
+                    avatar, cachedBoneMap, workingDraft != null ? workingDraft.cloth : null);
                 cachedBaseMetricsAvatarId = avatarId;
                 cachedBaseMetricsTopoRev = topoRev;
             }
+
+            double now = EditorApplication.timeSinceStartup;
+            bool evalCirc = forceCircumferences
+                || !cachedCircumferences.IsValid
+                || !BodyStudioPreviewState.IsInteractiveDrag
+                || now >= nextCircumferenceDragEvalTime;
 
             if (workingDraft != null)
             {
                 BodyProtectionSettings p = workingDraft.protection ?? defProt;
                 cachedMetrics = BodyStudioBoneResolver.EstimateMetrics(avatar, cachedBoneMap, in workingDraft.main, in workingDraft.fine, in p);
+                if (evalCirc)
+                {
+                    cachedCircumferences = BodyStudioCircumference.Measure(avatar, cachedBoneMap, workingDraft);
+                    nextCircumferenceDragEvalTime = now + 0.06;
+                    SyncTargetInputsFromMeasured();
+                }
                 cachedMetricsHash = workingDraft.ComputePreviewHash();
             }
             else
             {
                 cachedMetrics = cachedBaseMetrics;
+                cachedCircumferences = cachedBaseCircumferences;
                 cachedMetricsHash = "";
+            }
+        }
+
+        private void SyncTargetInputsFromMeasured()
+        {
+            if (circumferenceTargetInputs == null || circumferenceTargetInputs.Length != 5)
+                circumferenceTargetInputs = new float[5];
+            if (!cachedCircumferences.IsValid || EditorGUIUtility.editingTextField)
+                return;
+
+            for (int k = 0; k < 5; k++)
+            {
+                BodyCircumferenceSlice s = cachedCircumferences.Get((BodyCircumferenceKind)k);
+                if (s.IsValid)
+                    circumferenceTargetInputs[k] = (float)Math.Round(s.PerimeterCm, 1);
             }
         }
 
@@ -777,6 +846,9 @@ namespace lilMCR.BodyStudio
                 layoutActiveTab = activeTab;
                 layoutSelectedRegion = selectedRegion;
                 layoutShowAllRegions = showAllRegions;
+                layoutDoctorTab = showDoctorTab;
+                layoutCircumferenceValidMask = BuildCircumferenceValidMask(cachedCircumferences);
+                SyncPreviewSliceGuideFlag();
                 layoutStateInitialized = true;
             }
 
@@ -876,8 +948,21 @@ namespace lilMCR.BodyStudio
 
                         if (GUILayout.Button(BodyStudioLocalization.T("預設庫"), EditorStyles.miniButton, GUILayout.Width(74f), GUILayout.Height(21f)))
                         {
+                            showDoctorTab = false;
                             activeTab = BodyStudioTab.Presets;
                         }
+
+                        GUI.backgroundColor = showDoctorTab ? MacaronGUI.Accent : prevBg;
+                        if (GUILayout.Toggle(showDoctorTab, BodyStudioLocalization.T("相容性檢查"), EditorStyles.miniButton, GUILayout.Width(narrow ? 74f : 86f), GUILayout.Height(21f)) != showDoctorTab)
+                        {
+                            showDoctorTab = !showDoctorTab;
+                            if (showDoctorTab && IsSceneObject(avatar))
+                            {
+                                cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
+                            }
+                            Repaint();
+                        }
+                        GUI.backgroundColor = prevBg;
 
                         if (GUILayout.Button(BodyStudioLocalization.T("全部重設"), EditorStyles.miniButton, GUILayout.Width(78f), GUILayout.Height(21f)))
                         {
@@ -920,7 +1005,7 @@ namespace lilMCR.BodyStudio
                 BodyStudioLocalization.T("此角色尚未安裝 NDMF，即時預覽與建置套用需要 NDMF。"),
                 MessageType.Warning);
 #endif
-            if (cachedDoctorWarnings == null || cachedDoctorWarnings.Count == 0) return;
+            if (layoutDoctorTab || cachedDoctorWarnings == null || cachedDoctorWarnings.Count == 0) return;
 
             for (int i = 0; i < cachedDoctorWarnings.Count; i++)
             {
@@ -969,6 +1054,7 @@ namespace lilMCR.BodyStudio
 
                     if (regionClicked)
                     {
+                        showDoctorTab = false;
                         if (activeTab == BodyStudioTab.Presets)
                             activeTab = BodyStudioTab.Main;
                         SetRegionExpanded(selectedRegion, true);
@@ -977,6 +1063,7 @@ namespace lilMCR.BodyStudio
                     }
                     else if (tabChanged)
                     {
+                        showDoctorTab = false;
                         Repaint();
                     }
                     DrawPosePreviewBar();
@@ -1020,6 +1107,7 @@ namespace lilMCR.BodyStudio
 
                 if (regionClicked)
                 {
+                    showDoctorTab = false;
                     if (activeTab == BodyStudioTab.Presets)
                         activeTab = BodyStudioTab.Main;
                     SetRegionExpanded(selectedRegion, true);
@@ -1027,6 +1115,7 @@ namespace lilMCR.BodyStudio
                 }
                 else if (tabChanged)
                 {
+                    showDoctorTab = false;
                     Repaint();
                 }
                 DrawPosePreviewBar();
@@ -1054,6 +1143,13 @@ namespace lilMCR.BodyStudio
 
         private void DrawRightPaneContents(float availableWidth)
         {
+            if (layoutDoctorTab)
+            {
+                DrawDoctorTabView();
+                GUILayout.Space(8f);
+                return;
+            }
+
             if (layoutActiveTab == BodyStudioTab.Presets)
             {
                 presetView.Draw(
@@ -1108,11 +1204,15 @@ namespace lilMCR.BodyStudio
                 DrawFineTabRegions();
 
             GUILayout.Space(8f);
+            DrawCircumferenceSolverPanel();
+            GUILayout.Space(4f);
             DrawClothAntiClippingPanel();
             GUILayout.Space(4f);
             DrawInGameTogglePanel();
             GUILayout.Space(4f);
             DrawProtectionPanel();
+            GUILayout.Space(4f);
+            DrawDoctorFoldoutPanel();
             GUILayout.Space(8f);
         }
 
@@ -1374,6 +1474,8 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Breast Height", d => d.main.breastHeight = v));
                     DrawSymmetricCmSlider(BodyStudioLocalization.T("胸部間距 (cm)"), workingDraft.main.breastSpacing, -6f, 6f, 0f,
                         v => MutateDraft("Breast Spacing", d => d.main.breastSpacing = v));
+                    DrawInlineCircumferenceTargetRow(BodyCircumferenceKind.Bust);
+                    DrawInlineCircumferenceTargetRow(BodyCircumferenceKind.Underbust);
                     break;
 
                 case BodyStudioRegionId.TorsoWaist:
@@ -1381,6 +1483,7 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Waist Width", d => d.main.torsoWaistWidth = v));
                     DrawScaleSlider(BodyStudioLocalization.T("腰部厚度"), workingDraft.main.torsoWaistDepth, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Waist Depth", d => d.main.torsoWaistDepth = v));
+                    DrawInlineCircumferenceTargetRow(BodyCircumferenceKind.Waist);
                     DrawUnifiedBodyLengthGroup();
                     break;
 
@@ -1389,6 +1492,7 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Hip Width", d => d.main.hipWidth = v));
                     DrawScaleSlider(BodyStudioLocalization.T("臀部厚度"), workingDraft.main.hipDepth, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Hip Depth", d => d.main.hipDepth = v));
+                    DrawInlineCircumferenceTargetRow(BodyCircumferenceKind.Hip);
                     break;
 
                 case BodyStudioRegionId.UpperArm:
@@ -1409,6 +1513,7 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Thigh Width", d => d.fine.thighWidth = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿前後厚度"), workingDraft.fine.thighDepth, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Thigh Depth", d => d.fine.thighDepth = v));
+                    DrawInlineCircumferenceTargetRow(BodyCircumferenceKind.Thigh);
                     break;
 
                 case BodyStudioRegionId.LowerLeg:
@@ -1598,6 +1703,7 @@ namespace lilMCR.BodyStudio
                         v => MutateDraft("Thigh Width", d => d.fine.thighWidth = v));
                     DrawSymmetricScaleSlider(BodyStudioLocalization.T("大腿前後厚度"), workingDraft.fine.thighDepth, 0.5f, 1.8f, 1f,
                         v => MutateDraft("Thigh Depth", d => d.fine.thighDepth = v));
+                    DrawInlineCircumferenceTargetRow(BodyCircumferenceKind.Thigh);
                     break;
 
                 case BodyStudioRegionId.LowerLeg:
@@ -2561,6 +2667,308 @@ namespace lilMCR.BodyStudio
                         BodyStudioLocalization.F("預估結果：視角球 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 腳底離地 {3:+0.0;-0.0;0.0} cm",
                             previewVp.x * 100f, previewVp.y * 100f, previewVp.z * 100f, relFootCm),
                         EditorStyles.miniLabel);
+                }
+            }
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Real Circumference Measurement & 1-DOF Solver (BS-A4.1)
+
+        private static int BuildCircumferenceValidMask(in BodyCircumferenceReport report)
+        {
+            if (!report.IsValid) return 0;
+            int mask = 0;
+            for (int k = 0; k < 5; k++)
+            {
+                if (report.Get((BodyCircumferenceKind)k).IsValid)
+                    mask |= (1 << k);
+            }
+            return mask;
+        }
+
+        private bool IsCircumferenceKindValidInLayout(BodyCircumferenceKind measureKind)
+        {
+            return (layoutCircumferenceValidMask & (1 << (int)measureKind)) != 0;
+        }
+
+        private void DrawInlineCircumferenceTargetRow(BodyCircumferenceKind measureKind)
+        {
+            if (!IsCircumferenceKindValidInLayout(measureKind)) return;
+            GUILayout.Space(2f);
+            DrawCircumferenceRow(measureKind, compact: true);
+        }
+
+        private void DrawCircumferenceSolverPanel()
+        {
+            bool wasOpen = showCircumferencePanel;
+            bool nextOpen = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("真實圍度量測與反求 (cm)"), wasOpen);
+            if (nextOpen != wasOpen)
+            {
+                showCircumferencePanel = nextOpen;
+                Repaint();
+            }
+            if (!wasOpen) return;
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(
+                    BodyStudioLocalization.T("僅量測素體網格（自動排除衣物與手臂權重），輸入目標 cm 將鎖定目前寬厚比自動反求。"),
+                    EditorStyles.wordWrappedMiniLabel);
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUI.BeginChangeCheck();
+                    bool nextGuides = EditorGUILayout.ToggleLeft(
+                        BodyStudioLocalization.T("於 2D 預覽顯示圍度剖面線"),
+                        showSliceGuides);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        showSliceGuides = nextGuides;
+                        SyncPreviewSliceGuideFlag();
+                        previewView?.InvalidateRender();
+                        Repaint();
+                    }
+
+                    if (GUILayout.Button(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, GUILayout.Width(96f)))
+                    {
+                        BodyStudioCircumference.InvalidateCache(avatar);
+                        cachedBaseMetricsAvatarId = 0;
+                        RecomputeMetricsNow(forceCircumferences: true);
+                        previewView?.MarkDraftDirty();
+                        Repaint();
+                    }
+                }
+
+                if (layoutCircumferenceValidMask == 0)
+                {
+                    EditorGUILayout.HelpBox(
+                        BodyStudioLocalization.T("尚未偵測到可量測的素體網格。"),
+                        MessageType.Info);
+                    return;
+                }
+
+                GUILayout.Space(2f);
+                DrawCircumferenceRow(BodyCircumferenceKind.Bust, compact: false);
+                DrawCircumferenceRow(BodyCircumferenceKind.Underbust, compact: false);
+                DrawCircumferenceRow(BodyCircumferenceKind.Waist, compact: false);
+                DrawCircumferenceRow(BodyCircumferenceKind.Hip, compact: false);
+                DrawCircumferenceRow(BodyCircumferenceKind.Thigh, compact: false);
+
+                if (IsCircumferenceKindValidInLayout(BodyCircumferenceKind.Underbust))
+                {
+                    EditorGUILayout.LabelField(
+                        BodyStudioLocalization.T("註：下胸圍與腰圍共用軀幹寬度／厚度縮放參數。"),
+                        EditorStyles.wordWrappedMiniLabel);
+                }
+            }
+        }
+
+        private void DrawCircumferenceRow(BodyCircumferenceKind measureKind, bool compact)
+        {
+            if (!IsCircumferenceKindValidInLayout(measureKind)) return;
+            if (circumferenceTargetInputs == null || circumferenceTargetInputs.Length != 5)
+                circumferenceTargetInputs = new float[5];
+
+            int idx = (int)measureKind;
+            BodyCircumferenceSlice curSlice = cachedCircumferences.Get(measureKind);
+            BodyCircumferenceSlice baseSlice = cachedBaseCircumferences.Get(measureKind);
+            float curCm = curSlice.PerimeterCm;
+            float baseCm = baseSlice.IsValid ? baseSlice.PerimeterCm : curCm;
+
+            if (circumferenceTargetInputs[idx] <= 0.1f && curCm > 0.1f)
+                circumferenceTargetInputs[idx] = (float)Math.Round(curCm, 1);
+
+            string label = BodyStudioCircumference.GetDisplayLabel(measureKind);
+            string readout = Mathf.Abs(curCm - baseCm) > 0.05f
+                ? BodyStudioLocalization.F("{0:0.1} → {1:0.1} cm", baseCm, curCm)
+                : BodyStudioLocalization.F("{0:0.1} cm", curCm);
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(label, EditorStyles.miniBoldLabel, GUILayout.MinWidth(compact ? 105f : 118f));
+                GUILayout.FlexibleSpace();
+                EditorGUILayout.LabelField(readout, EditorStyles.miniLabel, GUILayout.Width(104f));
+
+                EditorGUI.BeginChangeCheck();
+                float nextTarget = EditorGUILayout.DelayedFloatField(circumferenceTargetInputs[idx], GUILayout.Width(52f));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    circumferenceTargetInputs[idx] = Mathf.Clamp(nextTarget, 5f, 400f);
+                    ExecuteCircumferenceInverseSolve(measureKind, circumferenceTargetInputs[idx]);
+                }
+
+                if (GUILayout.Button(BodyStudioLocalization.T("反求套用"), EditorStyles.miniButton, GUILayout.Width(58f), GUILayout.Height(18f)))
+                {
+                    ExecuteCircumferenceInverseSolve(measureKind, circumferenceTargetInputs[idx]);
+                }
+            }
+        }
+
+        private void ExecuteCircumferenceInverseSolve(BodyCircumferenceKind measureKind, float requestedCm)
+        {
+            if (!IsSceneObject(avatar) || workingDraft == null) return;
+            if (float.IsNaN(requestedCm) || float.IsInfinity(requestedCm) || requestedCm <= 2f) return;
+
+            GUIUtility.keyboardControl = 0;
+            EditorGUIUtility.editingTextField = false;
+            BodyStudioPosePreview.Stop();
+
+            BodyCircumferenceSolveResult solveRes = default;
+            MutateDraft("lilMCR Body Studio Solve " + measureKind, d =>
+            {
+                solveRes = BodyStudioCircumference.SolveTargetCircumference(
+                    avatar,
+                    cachedBoneMap,
+                    d,
+                    measureKind,
+                    requestedCm);
+            });
+
+            RecomputeMetricsNow(forceCircumferences: true);
+            SyncTargetInputsFromMeasured();
+
+            string kindLabel = BodyStudioCircumference.GetDisplayLabel(measureKind);
+            if (solveRes.Succeeded)
+            {
+                if (solveRes.WasClamped)
+                {
+                    statusBanner = BodyStudioLocalization.F(
+                        "{0} 目標 {1:0.1} cm 超出參數安全範圍，已鉗制至極限（實測 {2:0.1} cm）。",
+                        kindLabel,
+                        solveRes.TargetCm,
+                        solveRes.AchievedCm);
+                    statusBannerType = MessageType.Warning;
+                }
+                else
+                {
+                    statusBanner = BodyStudioLocalization.F(
+                        "已反求 {0}：目標 {1:0.1} cm → 實測 {2:0.1} cm",
+                        kindLabel,
+                        solveRes.TargetCm,
+                        solveRes.AchievedCm);
+                    statusBannerType = MessageType.Info;
+                }
+                pendingClearBanner = false;
+                pendingClearInfoBanner = false;
+                Repaint();
+            }
+        }
+
+        //------------------------------------------------------------------------------------------
+        // Doctor Tab & Anonymized Diagnostics Exporter (BS-A5)
+
+        private void DrawDoctorTabView()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(BodyStudioLocalization.T("相容性與診斷"), EditorStyles.boldLabel);
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(BodyStudioLocalization.T("重新執行相容性檢查"), EditorStyles.miniButton, GUILayout.Width(126f)))
+                {
+                    cachesDirty = true;
+                    RefreshCachesNow();
+                    Repaint();
+                }
+            }
+
+            GUILayout.Space(4f);
+            DrawDoctorPanelBody(includeIssueList: true);
+        }
+
+        private void DrawDoctorFoldoutPanel()
+        {
+            bool wasOpen = showDoctorPanel;
+            bool nextOpen = MacaronGUI.ParentFoldout(BodyStudioLocalization.T("相容性與診斷"), wasOpen);
+            if (nextOpen != wasOpen)
+            {
+                showDoctorPanel = nextOpen;
+                Repaint();
+            }
+            if (!wasOpen) return;
+
+            DrawDoctorPanelBody(includeIssueList: false);
+        }
+
+        private void DrawDoctorPanelBody(bool includeIssueList)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                if (includeIssueList)
+                {
+                    if (cachedDoctorWarnings == null || cachedDoctorWarnings.Count == 0)
+                    {
+                        EditorGUILayout.HelpBox(
+                            BodyStudioLocalization.T("目前未偵測到相容性警告或錯誤。"),
+                            MessageType.Info);
+                    }
+                    else
+                    {
+                        for (int i = 0; i < cachedDoctorWarnings.Count; i++)
+                        {
+                            BodyDoctorWarning w = cachedDoctorWarnings[i];
+                            MessageType mt = w.Level == BodyDoctorSeverity.Error
+                                ? MessageType.Error
+                                : (w.Level == BodyDoctorSeverity.Warning ? MessageType.Warning : MessageType.Info);
+                            using (new EditorGUILayout.HorizontalScope())
+                            {
+                                EditorGUILayout.HelpBox(BodyStudioLocalization.T(w.MessageKey), mt);
+                                if (w.Context != null && GUILayout.Button(BodyStudioLocalization.T("選取"), GUILayout.Width(52f), GUILayout.Height(36f)))
+                                {
+                                    Selection.activeObject = w.Context;
+                                    EditorGUIUtility.PingObject(w.Context);
+                                }
+                            }
+                        }
+                    }
+                    GUILayout.Space(4f);
+                }
+
+                EditorGUILayout.LabelField(BodyStudioLocalization.T("診斷紀錄匯出（問題回報用）"), EditorStyles.miniBoldLabel);
+                EditorGUILayout.LabelField(
+                    BodyStudioLocalization.T("匯出問題排解所需的 JSON 診斷報告（不含網格、貼圖、FBX 二進位資料或本機路徑）。"),
+                    EditorStyles.wordWrappedMiniLabel);
+
+                GUILayout.Space(2f);
+                anonymizeDiagnostics = EditorGUILayout.ToggleLeft(
+                    BodyStudioLocalization.T("匿名化自訂名稱"),
+                    anonymizeDiagnostics);
+
+                GUILayout.Space(2f);
+                if (GUILayout.Button(BodyStudioLocalization.T("匯出診斷報告 (.json)"), GUILayout.Height(24f)))
+                {
+                    GameObject targetAvatar = avatar;
+                    MacaronBodyStudio targetStudio = cachedStudio;
+                    BodyStudioDraft draftSnap = workingDraft != null ? workingDraft.Clone() : BodyStudioDraft.Default();
+                    bool anon = anonymizeDiagnostics;
+
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (BodyStudioDiagnosticsExporter.PromptAndExport(
+                            targetAvatar,
+                            targetStudio,
+                            draftSnap,
+                            anon,
+                            out string savedFile,
+                            out string err))
+                        {
+                            if (this != null)
+                            {
+                                statusBanner = BodyStudioLocalization.F("已匯出診斷報告：{0}", savedFile);
+                                statusBannerType = MessageType.Info;
+                                pendingClearBanner = false;
+                                pendingClearInfoBanner = false;
+                                Repaint();
+                            }
+                        }
+                        else if (!string.IsNullOrEmpty(err) && this != null)
+                        {
+                            statusBanner = BodyStudioLocalization.F("匯出診斷報告失敗：{0}", err);
+                            statusBannerType = MessageType.Warning;
+                            pendingClearBanner = false;
+                            pendingClearInfoBanner = false;
+                            Repaint();
+                        }
+                    };
                 }
             }
         }

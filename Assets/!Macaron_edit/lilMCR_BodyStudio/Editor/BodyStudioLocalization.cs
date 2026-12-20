@@ -414,6 +414,49 @@ namespace lilMCR.BodyStudio
             { "預估結果：視角球 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 腳底離地 {3:+0.0;-0.0;0.0} cm", new[] { "Result: View ({0:0.0}, {1:0.0}, {2:0.0}) cm · Foot Y {3:+0.0;-0.0;0.0} cm", "結果：視点 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 足裏 Y {3:+0.0;-0.0;0.0} cm", "결과: 시점 ({0:0.0}, {1:0.0}, {2:0.0}) cm · 발바닥 Y {3:+0.0;-0.0;0.0} cm" } },
             { "重要提醒：遊戲內切換模式不支援動態更改非 Hips 骨骼長度（腿長／手長／軀幹長），VRChat 會以原始骨長覆寫 m_LocalPosition 並可能造成膝蓋／手肘折疊破圖。建議改用靜態模式，或僅切換粗細／胸／臀／整體身高。", new[] { "Warning: Toggle mode does not support animating non-Hips bone lengths (leg/arm/torso length). VRChat Humanoid IK overrides m_LocalPosition and may fold knees/elbows. Use static mode, or toggle only thickness/bust/hips/overall height.", "注意：ゲーム内切替モードは Hips 以外のボーン長（脚／腕／胴体長）の動的変更に非対応です。VRChat 側で m_LocalPosition が上書きされ膝や肘が破綻する場合があります。静的モードを使うか、太さ・胸・ヒップ・全体身長のみ切替えてください。", "주의: 게임 내 전환 모드는 Hips 외 본 길이(다리/팔/몸통 길이)의 동적 변경을 지원하지 않습니다. VRChat Humanoid IK가 m_LocalPosition을 덮어써 무릎/팔꿈치가 꺾일 수 있습니다. 정적 모드를 사용하거나 굵기/가슴/힙/전체 키만 전환하세요." } },
             { "儲存失敗，請確認檔案權限或路徑是否唯讀。", new[] { "Failed to save preset. Check file permissions or whether the path is read-only.", "保存に失敗しました。ファイル権限や読み取り専用属性を確認してください。", "저장에 실패했습니다. 파일 권한이나 읽기 전용 여부를 확인하세요." } },
+
+            // Diagnostics Flight Recorder (BS-A5)
+            { "相容性與診斷", new[] { "Doctor & Diagnostics", "互換性・診断", "호환성 및 진단" } },
+            { "診斷紀錄匯出（問題回報用）", new[] { "Diagnostic Flight Recorder (Bug Reports)", "診断レポート出力（不具合報告用）", "진단 기록 내보내기 (문제 보고용)" } },
+            { "匯出問題排解所需的 JSON 診斷報告（不含網格、貼圖、FBX 二進位資料或本機路徑）。", new[] { "Export a lightweight JSON diagnostic report for troubleshooting (contains zero mesh/texture/FBX binary data or local OS paths).", "トラブルシューティング用の軽量 JSON 診断レポートを出力します（メッシュ・テクスチャ・FBX バイナリやローカルパスは一切含まれません）。", "문제 해결을 위한 경량 JSON 진단 보고서를 내보냅니다 (메시/텍스처/FBX 바이너리 및 로컬 경로 미포함)." } },
+            { "匿名化自訂名稱", new[] { "Anonymize Names", "カスタム名を匿名化", "사용자 지정 이름 익명화" } },
+            { "匯出診斷報告 (.json)", new[] { "Export Diagnostics (.json)", "診断レポートを出力 (.json)", "진단 보고서 내보내기 (.json)" } },
+            { "重新執行相容性檢查", new[] { "Re-run Doctor Checks", "互換性チェックを再実行", "호환성 검사 다시 실행" } },
+            { "目前未偵測到相容性警告或錯誤。", new[] { "No compatibility warnings or errors detected.", "互換性の警告・エラーは検出されませんでした。", "감지된 호환성 경고나 오류가 없습니다." } },
+            { "已匯出診斷報告：{0}", new[] { "Exported diagnostic report: {0}", "診断レポートを出力しました：{0}", "진단 보고서 내보냄: {0}" } },
+            { "匯出診斷報告失敗：{0}", new[] { "Failed to export diagnostic report: {0}", "診断レポートの出力に失敗：{0}", "진단 보고서 내보내기 실패: {0}" } },
+            { "為避免產生多餘的 Unity 資產，請將診斷報告儲存於 Assets 資料夾以外的位置。", new[] { "Please save the diagnostic report outside the Assets folder to avoid creating Unity project assets.", "不要な Unity アセット生成を防ぐため、Assets フォルダ以外に保存してください。", "불필요한 Unity 에셋 생성을 방지하려면 Assets 폴더 외부에 저장하세요." } },
+
+            // Real Circumference Measurement & 1-DOF Solver (BS-A4.1)
+            { "真實圍度量測與反求 (cm)", new[] { "Body Circumferences & Target Solver (cm)", "実測サイズ・目標逆算 (cm)", "실측 둘레 및 목표 역산 (cm)" } },
+            { "僅量測素體網格（自動排除衣物與手臂權重），輸入目標 cm 將鎖定目前寬厚比自動反求。", new[] { "Measures body meshes only (excluding clothes & arm weights). Enter a target cm to solve while locking the current width/depth ratio.", "素体メッシュのみを実測（衣装・腕ウェイト除外）。目標 cm の入力で現在の幅・厚み比を維持して逆算します。", "소체 메시만 실측합니다 (의상 및 팔 웨이트 제외). 목표 cm 입력 시 현재 너비/두께 비율을 유지하며 자동 역산합니다." } },
+            { "胸圍 (Bust)", new[] { "Bust", "トップバスト (Bust)", "가슴둘레 (Bust)" } },
+            { "下胸圍 (Underbust)", new[] { "Underbust", "アンダーバスト (Underbust)", "밑가슴둘레 (Underbust)" } },
+            { "腰圍 (Waist)", new[] { "Waist", "ウエスト (Waist)", "허리둘레 (Waist)" } },
+            { "臀圍 (Hip)", new[] { "Hip", "ヒップ (Hip)", "엉덩이둘레 (Hip)" } },
+            { "大腿圍 (Thigh)", new[] { "Thigh", "太もも周り (Thigh)", "허벅지둘레 (Thigh)" } },
+            { "目標 cm", new[] { "Target cm", "目標 cm", "목표 cm" } },
+            { "反求套用", new[] { "Solve", "逆算", "역산" } },
+            { "重新量測圍度", new[] { "Re-measure", "再計測", "다시 측정" } },
+            { "於 2D 預覽顯示圍度剖面線", new[] { "Show Circumference Slice Guides in 2D Preview", "2D プレビューに計測断面ガイドを表示", "2D 미리보기에 둘레 단면 가이드 표시" } },
+            { "尚未偵測到可量測的素體網格。", new[] { "No measurable body reference mesh detected.", "計測可能な素体メッシュが検出されていません。", "측정 가능한 소체 참조 메시가 감지되지 않았습니다." } },
+            { "{0:0.1} cm", new[] { "{0:0.1} cm", "{0:0.1} cm", "{0:0.1} cm" } },
+            { "{0:0.1} → {1:0.1} cm", new[] { "{0:0.1} → {1:0.1} cm", "{0:0.1} → {1:0.1} cm", "{0:0.1} → {1:0.1} cm" } },
+            { "已反求 {0}：目標 {1:0.1} cm → 實測 {2:0.1} cm", new[] { "Solved {0}: target {1:0.1} cm → measured {2:0.1} cm", "{0} を逆算：目標 {1:0.1} cm → 実測 {2:0.1} cm", "{0} 역산 완료: 목표 {1:0.1} cm → 실측 {2:0.1} cm" } },
+            { "{0} 目標 {1:0.1} cm 超出參數安全範圍，已鉗制至極限（實測 {2:0.1} cm）。", new[] { "{0} target {1:0.1} cm exceeds parameter bounds; clamped to limit ({2:0.1} cm).", "{0} の目標 {1:0.1} cm はパラメータ上限・下限を超えるため制限値にクランプしました（実測 {2:0.1} cm）。", "{0} 목표 {1:0.1} cm가 파라미터 범위를 초과하여 한계값으로 제한되었습니다 (실측 {2:0.1} cm)." } },
+            { "註：下胸圍與腰圍共用軀幹寬度／厚度縮放參數。", new[] { "Note: Underbust and Waist share torso width/depth scale parameters.", "※ アンダーバストとウエストは胴体の幅・厚みパラメータを共有します。", "참고: 밑가슴둘레와 허리둘레는 몸통 너비/두께 파라미터를 공유합니다." } },
+
+            // GPU Heatmap Preview Controls (BS-B4, pre-added for Wave 1.5 integration)
+            { "即時預覽估算（GPU Jacobi）", new[] { "GPU Jacobi Preview Estimate", "リアルタイムプレビュー推定（GPU Jacobi）", "실시간 미리보기 추정 (GPU Jacobi)" } },
+            { "防穿模熱力圖預覽", new[] { "Cloth Heatmap Preview", "貫通・伸縮ヒートマップ", "의상 히트맵 미리보기" } },
+            { "熱力圖模式", new[] { "Heatmap Mode", "ヒートマップ表示", "히트맵 모드" } },
+            { "熱力圖：關閉", new[] { "Heatmap: Off", "ヒートマップ：オフ", "히트맵: 꺼짐" } },
+            { "穿模間距 (Clearance)", new[] { "Clearance", "クリアランス（貫通距離）", "안전 간격 (Clearance)" } },
+            { "邊長拉伸 (Strain)", new[] { "Edge Strain", "エッジ伸縮率 (Strain)", "엣지 신장률 (Strain)" } },
+            { "綜合檢視 (Combined)", new[] { "Combined", "総合表示（貫通＋伸縮）", "통합 보기 (Combined)" } },
+            { "間距顯示上限 (mm)", new[] { "Clearance Range (mm)", "クリアランス表示上限 (mm)", "간격 표시 범위 (mm)" } },
+            { "拉伸警戒門檻", new[] { "Strain Warning Threshold", "伸縮率アラート閾値", "신장률 경고 임계값" } },
+            { "紅／洋紅：穿模重疊 · 琥珀黃：貼近接觸 · 青／橘紅：網格拉伸", new[] { "Red/Magenta: Penetration · Amber: Near Contact · Cyan/Orange: Edge Strain", "赤/マゼンタ：貫通 · 黄：近接接触 · シアン/橙：エッジ伸縮", "빨강/마젠타: 뚫림 · 황색: 근접 접촉 · 시안/주황: 엣지 신장" } },
         };
     }
 }

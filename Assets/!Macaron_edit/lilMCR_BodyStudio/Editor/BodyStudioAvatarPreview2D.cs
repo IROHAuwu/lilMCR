@@ -75,6 +75,9 @@ namespace lilMCR.BodyStudio
         private GameObject _camParent;
         private RenderTexture _frontRT;
         private RenderTexture _sideRT;
+        private Material _sliceLineMaterial;
+        private bool _showSliceGuides;
+        private BodyCircumferenceReport _lastCircumferenceReport;
         private bool _disposed;
 
         private GameObject _cachedAvatar;
@@ -144,6 +147,18 @@ namespace lilMCR.BodyStudio
         public float BaselineBottomV(bool isFront) => isFront ? _frontBaselineBottomV : _sideBaselineBottomV;
         public bool HasValidPreview => (_frontRenderedValid || _sideRenderedValid) && _renderers.Count > 0;
 
+        public bool ShowSliceGuides
+        {
+            get => _showSliceGuides;
+            set
+            {
+                if (_showSliceGuides == value) return;
+                _showSliceGuides = value;
+                _lastCheckedPreviewRev = -1;
+                MarkDraftDirty();
+            }
+        }
+
         public BodyStudioAvatarPreview2D()
         {
             ActiveInstances.Add(this);
@@ -164,6 +179,9 @@ namespace lilMCR.BodyStudio
 
         public void ClearAvatarCache()
         {
+            if (_cachedAvatar != null)
+                BodyStudioCircumference.InvalidateCache(_cachedAvatar);
+            _lastCircumferenceReport = default;
             for (int i = 0; i < _renderers.Count; i++)
             {
                 if (_renderers[i].DynamicMesh != null)
@@ -756,6 +774,15 @@ namespace lilMCR.BodyStudio
             }
 
             _deformedBounds = hasDef ? defBounds : _baselineBounds;
+
+            if (_showSliceGuides && !(BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveAvatar == avatarRoot))
+            {
+                _lastCircumferenceReport = BodyStudioCircumference.Measure(avatarRoot, boneMap, draft);
+            }
+            else
+            {
+                _lastCircumferenceReport = default;
+            }
         }
 
         private static void SkinEntry(CachedRendererEntry e, IReadOnlyDictionary<Transform, Matrix4x4> postWorld)
@@ -1101,11 +1128,135 @@ namespace lilMCR.BodyStudio
                 if (rendered != null && targetRT != null)
                 {
                     Graphics.Blit(rendered, targetRT);
+                    if (_showSliceGuides && _lastCircumferenceReport.IsValid)
+                    {
+                        DrawSliceGuidesOntoRenderTexture(
+                            targetRT,
+                            camCenter,
+                            camDir,
+                            aspect,
+                            orthoHalfH);
+                    }
                 }
             }
             finally
             {
                 RenderTexture.active = prevActive;
+            }
+        }
+
+        private Material EnsureSliceLineMaterial()
+        {
+            if (_sliceLineMaterial != null) return _sliceLineMaterial;
+            Shader sh = Shader.Find("Hidden/Internal-Colored");
+            if (sh == null) return null;
+            _sliceLineMaterial = new Material(sh)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            _sliceLineMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            _sliceLineMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            _sliceLineMaterial.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            _sliceLineMaterial.SetInt("_ZWrite", 0);
+            _sliceLineMaterial.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
+            return _sliceLineMaterial;
+        }
+
+        private void DrawSliceGuidesOntoRenderTexture(
+            RenderTexture targetRT,
+            Vector3 camCenter,
+            Vector3 camDir,
+            float aspect,
+            float orthoHalfH)
+        {
+            Material mat = EnsureSliceLineMaterial();
+            if (mat == null || targetRT == null) return;
+
+            float orthoHalfW = Mathf.Max(1e-4f, orthoHalfH * aspect);
+            Vector3 lookDir = -camDir;
+            Vector3 camRight = Vector3.Cross(Vector3.up, lookDir).normalized;
+            Vector3 camUp = Vector3.up;
+            float tickDu = 3.5f / Mathf.Max(64f, targetRT.width);
+            float tickDv = 3.5f / Mathf.Max(64f, targetRT.height);
+
+            RenderTexture prevActive = RenderTexture.active;
+            RenderTexture.active = targetRT;
+            GL.PushMatrix();
+            try
+            {
+                mat.SetPass(0);
+                GL.LoadOrtho();
+                GL.Begin(GL.LINES);
+
+                DrawSingleSliceGuide(in _lastCircumferenceReport.Bust, new Color(1.00f, 0.48f, 0.66f, 0.85f), camCenter, camRight, camUp, orthoHalfW, orthoHalfH, tickDu, tickDv);
+                DrawSingleSliceGuide(in _lastCircumferenceReport.Underbust, new Color(1.00f, 0.78f, 0.36f, 0.80f), camCenter, camRight, camUp, orthoHalfW, orthoHalfH, tickDu, tickDv);
+                DrawSingleSliceGuide(in _lastCircumferenceReport.Waist, new Color(0.28f, 0.96f, 0.76f, 0.88f), camCenter, camRight, camUp, orthoHalfW, orthoHalfH, tickDu, tickDv);
+                DrawSingleSliceGuide(in _lastCircumferenceReport.Hip, new Color(0.66f, 0.62f, 1.00f, 0.85f), camCenter, camRight, camUp, orthoHalfW, orthoHalfH, tickDu, tickDv);
+                DrawSingleSliceGuide(in _lastCircumferenceReport.Thigh, new Color(0.38f, 0.84f, 1.00f, 0.85f), camCenter, camRight, camUp, orthoHalfW, orthoHalfH, tickDu, tickDv);
+
+                GL.End();
+            }
+            finally
+            {
+                GL.PopMatrix();
+                RenderTexture.active = prevActive;
+            }
+        }
+
+        private static void DrawSingleSliceGuide(
+            in BodyCircumferenceSlice slice,
+            Color color,
+            Vector3 camCenter,
+            Vector3 camRight,
+            Vector3 camUp,
+            float orthoHalfW,
+            float orthoHalfH,
+            float tickDu,
+            float tickDv)
+        {
+            if (!slice.IsValid || slice.HullWorldPoints == null || slice.HullWorldPoints.Length < 3)
+                return;
+
+            Vector3[] pts = slice.HullWorldPoints;
+            int n = pts.Length;
+            Vector2 minPt = Vector2.zero;
+            Vector2 maxPt = Vector2.zero;
+            float minX = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity;
+
+            GL.Color(color);
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 a3 = pts[i] - camCenter;
+                Vector3 b3 = pts[(i + 1) % n] - camCenter;
+                var a2 = new Vector2(
+                    0.5f + 0.5f * (Vector3.Dot(a3, camRight) / orthoHalfW),
+                    0.5f + 0.5f * (Vector3.Dot(a3, camUp) / orthoHalfH));
+                var b2 = new Vector2(
+                    0.5f + 0.5f * (Vector3.Dot(b3, camRight) / orthoHalfW),
+                    0.5f + 0.5f * (Vector3.Dot(b3, camUp) / orthoHalfH));
+
+                GL.Vertex3(a2.x, a2.y, 0f);
+                GL.Vertex3(b2.x, b2.y, 0f);
+
+                if (a2.x < minX) { minX = a2.x; minPt = a2; }
+                if (a2.x > maxX) { maxX = a2.x; maxPt = a2; }
+            }
+
+            // Crisp caliper end-ticks at projected lateral extremes
+            if (maxX > minX + 1e-4f)
+            {
+                Vector2 dir = maxPt - minPt;
+                Vector2 perp = new Vector2(-dir.y, dir.x);
+                float len = perp.magnitude;
+                Vector2 tick = len > 1e-5f
+                    ? new Vector2((perp.x / len) * tickDu, (perp.y / len) * tickDv)
+                    : new Vector2(0f, tickDv);
+
+                GL.Vertex3(minPt.x - tick.x, minPt.y - tick.y, 0f);
+                GL.Vertex3(minPt.x + tick.x, minPt.y + tick.y, 0f);
+                GL.Vertex3(maxPt.x - tick.x, maxPt.y - tick.y, 0f);
+                GL.Vertex3(maxPt.x + tick.x, maxPt.y + tick.y, 0f);
             }
         }
 
@@ -1288,6 +1439,11 @@ namespace lilMCR.BodyStudio
             {
                 Object.DestroyImmediate(_camParent);
                 _camParent = null;
+            }
+            if (_sliceLineMaterial != null)
+            {
+                Object.DestroyImmediate(_sliceLineMaterial);
+                _sliceLineMaterial = null;
             }
         }
     }
