@@ -24,7 +24,6 @@ namespace lilMCR.BodyStudio
         {
             public bool IsValid;
             public Vector3 ChinLocalToHead;
-            public Vector3 SkullTopLocalToHead;
             public Vector3 VisualTopLocalToHead;
         }
 
@@ -233,15 +232,6 @@ namespace lilMCR.BodyStudio
                 if (a != null && a.isHuman) return a;
             }
             return anim;
-        }
-
-        private static int CountTransforms(Transform root)
-        {
-            if (root == null) return 0;
-            int count = 1;
-            for (int i = 0; i < root.childCount; i++)
-                count += CountTransforms(root.GetChild(i));
-            return count;
         }
 
         private static BodyBoneMap BuildBoneMap(GameObject avatarRoot, Animator anim)
@@ -3624,7 +3614,6 @@ namespace lilMCR.BodyStudio
             Matrix4x4 invHead = head.worldToLocalMatrix;
             result.IsValid = true;
             result.ChinLocalToHead = invHead.MultiplyPoint3x4(new Vector3(headPos.x, chinY, headPos.z));
-            result.SkullTopLocalToHead = invHead.MultiplyPoint3x4(new Vector3(headPos.x, skullTopY, headPos.z));
             result.VisualTopLocalToHead = invHead.MultiplyPoint3x4(new Vector3(headPos.x, visualTopY, headPos.z));
 
             s_headBoundsCache[id] = (sig, result);

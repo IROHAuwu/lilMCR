@@ -218,8 +218,6 @@ namespace lilMCR.FaceFix
         public int conflictModifierCount;
         public int animUsedModifierCount;      // of those: also used (non-zero) by expression animations
         public int overdrivenModifierCount;    // of those: weight outside 0-100
-        public int triturboSkippedModifierCount;
-        public int ftProtectedShapeCount;
         public int mmdConflictModifierCount;
         public bool anyBakeConflict;
         public bool hasTriturboBakeConflict;
@@ -704,7 +702,6 @@ namespace lilMCR.FaceFix
                     bool autoHit = info.autoEyeModifier || info.autoMouthModifier;
                     info.effectiveModifier = autoHit;
                     info.triturboNonFtOnly = autoHit;
-                    if (autoHit) a.triturboSkippedModifierCount++;
                 }
                 else
                 {
@@ -727,7 +724,6 @@ namespace lilMCR.FaceFix
                     }
                 }
 
-                if (st.isFtProtectedFromAutoTarget) a.ftProtectedShapeCount++;
                 bool eyeAuto = !st.isFtProtectedFromAutoTarget && fixEyes && (info.eyeConfidence == TargetConfidence.High || (includeLow && info.eyeConfidence == TargetConfidence.Borderline));
                 bool mouthAuto = !st.isFtProtectedFromAutoTarget && fixMouth && (info.mouthConfidence == TargetConfidence.High || (includeLow && info.mouthConfidence == TargetConfidence.Borderline));
                 info.autoTarget = eyeAuto || mouthAuto;
@@ -2433,12 +2429,13 @@ namespace lilMCR.FaceFix
         {
             if (avatarRoot == null || smr == null) return;
             var pathByRoot = new Dictionary<Transform, string>();
+            var seen = new HashSet<(AnimationClip clip, Transform root)>();
             List<MacaronCore.ScopedAnimationClip> scopedClips = MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot);
             for (int c = 0; c < scopedClips.Count; c++)
             {
                 AnimationClip clip = scopedClips[c].Clip;
                 Transform basis = scopedClips[c].PathRoot != null ? scopedClips[c].PathRoot : avatarRoot.transform;
-                if (clip == null) continue;
+                if (clip == null || !seen.Add((clip, basis))) continue;
                 if (smr.transform != basis && !smr.transform.IsChildOf(basis)) continue;
                 if (!pathByRoot.TryGetValue(basis, out string smrPath))
                 {
@@ -2454,10 +2451,10 @@ namespace lilMCR.FaceFix
                     string shape = b.propertyName.Substring(prefix.Length);
                     AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
                     if (curve == null || curve.length == 0) continue;
-                    Keyframe[] keys = curve.keys;
-                    for (int k = 0; k < keys.Length; k++)
+                    for (int k = 0; k < curve.length; k++)
                     {
-                        float v = keys[k].value;
+                        if (animZero.Contains(shape) && animActive.Contains(shape)) break;
+                        float v = curve[k].value;
                         if (Mathf.Abs(v) <= 0.01f) animZero.Add(shape);
                         if (Mathf.Abs(v) > 0.01f) animActive.Add(shape);
                     }

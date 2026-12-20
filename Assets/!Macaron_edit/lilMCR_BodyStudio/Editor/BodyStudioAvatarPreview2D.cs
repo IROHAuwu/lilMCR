@@ -108,7 +108,6 @@ namespace lilMCR.BodyStudio
         private Vector3 _frontCamCenter;
         private Vector3 _sideCamCenter;
         private float _orthoHalfH = 0.85f;
-        private float _spanY = 1.5f;
         private float _frontSpan = 0.8f;
         private float _sideSpan = 0.5f;
         private float _frontBaselineTopV = 0.08f;
@@ -987,7 +986,6 @@ namespace lilMCR.BodyStudio
                 if (pf > maxFwd) maxFwd = pf;
             }
 
-            _spanY = spanY;
             _frontSpan = Mathf.Max(0.30f, maxRight - minRight);
             _sideSpan = Mathf.Max(0.24f, maxFwd - minFwd);
             _orthoHalfH = Mathf.Max(0.32f, spanY * 0.54f);

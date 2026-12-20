@@ -67,10 +67,7 @@ namespace liltoon_MCR.ColorChanger
                     Texture2D t;
                     if(!baked.TryGetValue(rt, out t))
                     {
-                        Texture2D probe = CCGpu.ReadBack(rt, false);
-                        bool alpha = CCGpu.HasAlpha(probe);
-                        UnityEngine.Object.DestroyImmediate(probe);
-                        t = CCGpu.Bake(rt, rt.name, alpha);
+                        t = CCGpu.BakeAutoAlpha(rt, rt.name);
                         baked[rt] = t;
                         save(t);
                     }

@@ -60,10 +60,20 @@ namespace liltoon_MCR.NeckSeam
             }
         }
 
+        private static readonly float[] GammaToLinearBytes = BuildGammaTable();
+
+        private static float[] BuildGammaTable()
+        {
+            var values = new float[256];
+            for (int i = 0; i < values.Length; i++)
+                values[i] = Mathf.GammaToLinearSpace(((Color)new Color32((byte)i, 0, 0, 0)).r);
+            return values;
+        }
+
         internal static Color Decode(Color32 stored)
         {
             Color c = stored;
-            return Linear ? new Color(Mathf.GammaToLinearSpace(c.r), Mathf.GammaToLinearSpace(c.g), Mathf.GammaToLinearSpace(c.b), c.a) : c;
+            return Linear ? new Color(GammaToLinearBytes[stored.r], GammaToLinearBytes[stored.g], GammaToLinearBytes[stored.b], c.a) : c;
         }
 
         internal static Color32 Encode(Color shader, byte alpha)

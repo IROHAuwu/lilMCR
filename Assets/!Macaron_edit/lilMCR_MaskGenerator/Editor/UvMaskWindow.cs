@@ -1117,6 +1117,7 @@ namespace LilMCR.MaskGenerator
                 string meshName = owner.CurrentMeshName;
                 int tris = owner.CurrentTriangles;
                 scroll = EditorGUILayout.BeginScrollView(scroll);
+                var style = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, richText = false, wordWrap = false, fixedHeight = 34 };
                 foreach(LibraryEntry e in entries)
                 {
                     bool sameMesh = meshName != null && e.Mesh == meshName;
@@ -1126,7 +1127,6 @@ namespace LilMCR.MaskGenerator
                     using(new EditorGUILayout.HorizontalScope())
                     {
                         var content = new GUIContent(e.Name + "\n" + info, MaskText.T("按一下直接套用到目前材質。"));
-                        var style = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, richText = false, wordWrap = false, fixedHeight = 34 };
                         if(GUILayout.Button(content, style)) { owner.ApplyLibraryEntry(e); editorWindow.Close(); GUIUtility.ExitGUI(); }
                         using(new EditorGUI.DisabledScope(!owner.CanEditSelection))
                             if(GUILayout.Button(new GUIContent(MaskText.T("編輯"), MaskText.T("把遮罩的黑色部分讀回成橘色選取，可以再修改後用同一個名稱重新生成。")), GUILayout.Width(52), GUILayout.Height(34)))

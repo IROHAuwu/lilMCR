@@ -14,7 +14,6 @@ namespace liltoon_MCR.MeshEditor
     {
         private Renderer cachedRenderer;
         private Mesh cachedMesh;
-        private int cachedSlot = -1;
         private Vector3[] worldVerts;
         private int[] slotIndices;
         private Bounds worldBounds;
@@ -37,7 +36,6 @@ namespace liltoon_MCR.MeshEditor
         {
             cachedRenderer = renderer;
             cachedMesh = mesh;
-            cachedSlot = slot;
             slotIndices = submeshTris;
             lastBakeTarget = null;
             lastBakeMesh = null;
@@ -52,7 +50,6 @@ namespace liltoon_MCR.MeshEditor
         {
             cachedRenderer = null;
             cachedMesh = null;
-            cachedSlot = -1;
             worldVerts = null;
             slotIndices = null;
             lastBakeTarget = null;

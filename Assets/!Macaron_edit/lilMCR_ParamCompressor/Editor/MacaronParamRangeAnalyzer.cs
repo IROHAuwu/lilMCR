@@ -117,14 +117,10 @@ namespace liltoon_MCR
             public bool Skipped;
             public string Reason;
 
-            public int SavedBits { get { return Math.Max(0, OriginalBitWidth - TargetBitWidth) * Math.Max(1, DuplicateCount); } }
         }
 
         public sealed class NativePlan
         {
-            public int OriginalBits;
-            public int AfterA0Bits;
-            public int AfterA1Bits;
             public int AfterNativeBits;
             public int OptimizedIntCount;
             public int OptimizedFloatCount;
@@ -279,37 +275,47 @@ namespace liltoon_MCR
                 }
             }
 
-            // 2. Distinct transition threshold separation (> 2 * delta)
-            for(int i = 0; i < obs.FloatConditions.Count; i++)
-            {
-                for(int j = i + 1; j < obs.FloatConditions.Count; j++)
-                {
-                    double gap = Math.Abs((double)obs.FloatConditions[i].Threshold - (double)obs.FloatConditions[j].Threshold);
-                    if(gap > eps && gap <= 2.0 * delta + eps) return false;
-                }
-            }
-
-            // 3. Dense Simple1D BlendTree threshold separation (> 2 * delta)
-            for(int i = 0; i < obs.BlendTree1DThresholds.Count; i++)
-            {
-                for(int j = i + 1; j < obs.BlendTree1DThresholds.Count; j++)
-                {
-                    double gap = Math.Abs((double)obs.BlendTree1DThresholds[i] - (double)obs.BlendTree1DThresholds[j]);
-                    if(gap > eps && gap <= 2.0 * delta + eps) return false;
-                }
-            }
-
-            // 4. Stepped Motion Time (timeParameter) clip keyframe separation (> 2 * delta)
-            for(int i = 0; i < obs.SteppedMotionTimeKeys.Count; i++)
-            {
-                for(int j = i + 1; j < obs.SteppedMotionTimeKeys.Count; j++)
-                {
-                    double gap = Math.Abs((double)obs.SteppedMotionTimeKeys[i] - (double)obs.SteppedMotionTimeKeys[j]);
-                    if(gap > eps && gap <= 2.0 * delta + eps) return false;
-                }
-            }
-
+            // Distinct transition thresholds, dense BlendTrees, and stepped time keys
+            // all use the same exact distance test.
+            double unsafeLimit = 2.0 * delta + eps;
+            if (HasUnsafeGap(obs.FloatConditions, c => c.Threshold, eps, unsafeLimit)) return false;
+            if (HasUnsafeGap(obs.BlendTree1DThresholds, v => v, eps, unsafeLimit)) return false;
+            if (HasUnsafeGap(obs.SteppedMotionTimeKeys, v => v, eps, unsafeLimit)) return false;
             return true;
+        }
+
+        private static bool HasUnsafeGap<T>(List<T> values, Func<T, float> read, double eps, double upper)
+        {
+            // For small sets the original pair scan avoids allocations. Preserve the original
+            // comparison semantics if a caller ever supplies a non-finite upper bound.
+            if (values.Count <= 32 || double.IsNaN(upper) || double.IsInfinity(upper))
+            {
+                for (int i = 0; i < values.Count; i++)
+                    for (int j = i + 1; j < values.Count; j++)
+                    {
+                        double gap = Math.Abs((double)read(values[i]) - read(values[j]));
+                        if (gap > eps && gap <= upper) return true;
+                    }
+                return false;
+            }
+
+            // With a finite upper bound, a pair containing NaN or infinity never passes.
+            var sorted = new double[values.Count];
+            int count = 0;
+            foreach (T item in values)
+            {
+                float value = read(item);
+                if (!float.IsNaN(value) && !float.IsInfinity(value)) sorted[count++] = value;
+            }
+            Array.Sort(sorted, 0, count);
+            int next = 1;
+            for (int i = 0; i < count; i++)
+            {
+                next = Math.Max(next, i + 1);
+                while (next < count && sorted[next] - sorted[i] <= eps) next++;
+                if (next < count && sorted[next] - sorted[i] <= upper) return true;
+            }
+            return false;
         }
 
         public static bool HasTrackASkipPrefix(string name)
@@ -337,9 +343,6 @@ namespace liltoon_MCR
         {
             var plan = new NativePlan
             {
-                OriginalBits = totalOriginalBits,
-                AfterA0Bits = totalOriginalBits,
-                AfterA1Bits = totalOriginalBits,
                 AfterNativeBits = totalOriginalBits
             };
             if(specs == null || specs.Count == 0 || options == null) return plan;
@@ -517,8 +520,6 @@ namespace liltoon_MCR
                 }
             }
 
-            plan.AfterA0Bits = currentCost;
-
             // Phase A-0 stop: lossless Int reduction alone already fits <= 256 -> DO NOT touch any Float!
             if(currentCost <= limit)
             {
@@ -527,7 +528,6 @@ namespace liltoon_MCR
                     floatCandidates[i].Decision.Skipped = true;
                     floatCandidates[i].Decision.Reason = "Within budget after lossless Int reduction";
                 }
-                plan.AfterA1Bits = currentCost;
                 plan.AfterNativeBits = currentCost;
                 return plan;
             }
@@ -558,8 +558,6 @@ namespace liltoon_MCR
                 fc.Decision.Reason = "Float [0..1] Unsigned 8->7b";
                 currentCost -= saved;
             }
-
-            plan.AfterA1Bits = currentCost;
 
             // Phase A-2: Progressive 1-bit step-down until <= limit
             if(currentCost > limit)

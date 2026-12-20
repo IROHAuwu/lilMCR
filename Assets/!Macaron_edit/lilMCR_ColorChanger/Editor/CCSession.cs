@@ -155,10 +155,6 @@ namespace liltoon_MCR.ColorChanger
         public const int PaletteSize = 16;
         const float BlendWidth = 0.47f;
         const float IrisBlendWidth = 0.2f;
-        const float FittingTiny = 0.007f;
-        const float FittingSmall = 0.02f;
-        const float FittingExtent = 0.09f;
-        const float FittingCap = 0.15f;
         float outfitSize = -1f;
 
         readonly Dictionary<string, CCCategory> categoryByKey = new Dictionary<string, CCCategory>();
@@ -1707,11 +1703,6 @@ namespace liltoon_MCR.ColorChanger
                 {
                     bool ear = Category(s.material) == CCCategory.EarTail;
                     CCSlot slot = s;
-                    if(j.category == CCCategory.Lash || j.category == CCCategory.Brow)
-                    {
-                        CCMesh.AppendUv(uvm, s, vi => new Vector4(0, 0.5f, 0, 1), vi => new Vector4(0, 0, 0, 1));
-                        continue;
-                    }
                     CCMesh.AppendUv(uvm, s,
                         vi =>
                         {
@@ -2434,7 +2425,6 @@ namespace liltoon_MCR.ColorChanger
         void GenerateHair(CCTexJob j, MacaronColorChanger s, Result r)
         {
             CCHairSettings h = s.hair;
-            CCEyeSettings e = s.eyes;
             Material pass = CCGpu.Mat;
             bool baseOn;
             Vector3 baseTarget;
@@ -2445,47 +2435,34 @@ namespace liltoon_MCR.ColorChanger
             float shading = h.shading;
 
             if(j.category == CCCategory.Lash || j.category == CCCategory.Brow) return;
-            if(j.category == CCCategory.Lash || j.category == CCCategory.Brow)
+            if(!h.enabled) return;
+            baseOn = h.recolor;
+            baseTarget = CCMath.SrgbToLab(h.color);
+            inner = h.inner;
+            foreach(var g in h.gradients)
             {
-                int mode = j.category == CCCategory.Lash ? e.lashMode : e.browMode;
-                if(mode == 0) return;
-                if(mode == 1 && !(h.enabled && h.recolor)) return;
-                Color c = mode == 1 ? h.color : (j.category == CCCategory.Lash ? e.lashColor : e.browColor);
-                Vector3 hl = CCMath.SrgbToLab(c);
-                if(mode == 1) hl.x = Mathf.Min(hl.x, j.reference.x + 0.15f);
-                baseOn = true; baseTarget = hl; shading = 1f; earMode = 0;
+                if(g == null || !g.enabled || gcount >= 8) continue;
+                gk[gcount] = new Vector4((int)g.kind, g.includeEarTail ? 1f : 0f, g.perMesh ? 1f : 0f, 0f);
+                ga[gcount] = Lab4(CCMath.SrgbToLab(g.colorA), g.keepA ? 1f : 0f);
+                gb[gcount] = Lab4(CCMath.SrgbToLab(g.colorB), g.keepB ? 1f : 0f);
+                gr[gcount] = new Vector4(g.start, g.end, g.strength, 0f);
+                gcount++;
             }
-            else
+            bool onlyEarJob = j.slots.All(x => Category(x.material) == CCCategory.EarTail);
+            bool earGrad = h.gradients.Any(g => g != null && g.enabled && g.includeEarTail);
+            if(onlyEarJob)
             {
-                if(!h.enabled) return;
-                baseOn = h.recolor;
-                baseTarget = CCMath.SrgbToLab(h.color);
-                inner = h.inner;
-                foreach(var g in h.gradients)
-                {
-                    if(g == null || !g.enabled || gcount >= 8) continue;
-                    gk[gcount] = new Vector4((int)g.kind, g.includeEarTail ? 1f : 0f, g.perMesh ? 1f : 0f, 0f);
-                    ga[gcount] = Lab4(CCMath.SrgbToLab(g.colorA), g.keepA ? 1f : 0f);
-                    gb[gcount] = Lab4(CCMath.SrgbToLab(g.colorB), g.keepB ? 1f : 0f);
-                    gr[gcount] = new Vector4(g.start, g.end, g.strength, 0f);
-                    gcount++;
-                }
-                bool onlyEarJob = j.slots.All(x => Category(x.material) == CCCategory.EarTail);
-                bool earGrad = h.gradients.Any(g => g != null && g.enabled && g.includeEarTail);
-                if(onlyEarJob)
-                {
-                    if(earMode == 2 && !earGrad) return;
-                    if(earMode == 0 && !baseOn && !earGrad) return;
-                }
-                else if(!baseOn && !inner && gcount == 0 && !(HasEarTail && earMode == 1)) return;
+                if(earMode == 2 && !earGrad) return;
+                if(earMode == 0 && !baseOn && !earGrad) return;
             }
+            else if(!baseOn && !inner && gcount == 0 && !(HasEarTail && earMode == 1)) return;
 
             pass.SetTexture("_AttrA", j.attrA);
             pass.SetTexture("_AttrB", j.attrB);
             pass.SetTexture("_AttrC", j.attrC != null ? (Texture)j.attrC : j.attrA);
             pass.SetVector("_Ref", Lab4(j.reference));
             pass.SetFloat("_Shading", shading);
-            pass.SetFloat("_HairLightness", (j.category == CCCategory.Lash || j.category == CCCategory.Brow) ? 1f : h.lightness);
+            pass.SetFloat("_HairLightness", h.lightness);
             pass.SetFloat("_BaseOn", baseOn ? 1f : 0f);
             pass.SetVector("_BaseTarget", Lab4(baseTarget));
             pass.SetFloat("_EarMode", earMode);
@@ -2500,10 +2477,9 @@ namespace liltoon_MCR.ColorChanger
             pass.SetVectorArray("_GB", gb);
             pass.SetVectorArray("_GRange", gr);
             pass.SetVector("_Tint", LinearTint(j.tint));
-            bool lashBrow = j.category == CCCategory.Lash || j.category == CCCategory.Brow;
-            pass.SetFloat("_Brightness", lashBrow ? 0f : h.brightness);
-            pass.SetFloat("_Contrast", lashBrow ? 1f : h.contrast);
-            pass.SetFloat("_Saturation", lashBrow ? 1f : h.saturation);
+            pass.SetFloat("_Brightness", h.brightness);
+            pass.SetFloat("_Contrast", h.contrast);
+            pass.SetFloat("_Saturation", h.saturation);
             pass.SetFloat("_Pivot", baseOn ? baseTarget.x : j.reference.x);
 
             RenderTexture main = NewOutput(j.source, r);

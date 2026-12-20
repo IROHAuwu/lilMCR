@@ -12,7 +12,7 @@ internal sealed partial class PsdIndex {
     internal sealed class Row {
         public string name,original,mode;
         public int x,y,w,h,mx,my,mw,mh,section,flags,opacity,maskFill,modeOffset=-1,sectionOffset=-1,hueOffset=-1,fill=255;
-        public bool hidden,clip,noMask,edited,special;
+        public bool hidden,clip,edited,special;
         public bool hasUserMask,maskEdited,vectorMask,transparencyShapes=true;
         public int maskHeaderSize,pixelRevision,outlineRevision;
         public byte maskFlags;
@@ -57,7 +57,18 @@ internal sealed partial class PsdIndex {
     internal readonly int width,height;
     long prefix,tail,sectionEnd;
     internal static readonly string[] Modes={"norm","dark","mul ","idiv","lbrn","lite","scrn","div ","lddg","over","sLit","hLit","vLit","lLit","pLit","hMix","diff","smud","fsub","fdiv","hue ","sat ","colr","lum ","pass","diss","dkCl","lgCl"};
-    internal static string[] Labels=>new[]{L("正常","通常"),L("變暗","比較（暗）"),L("色彩增值","乗算"),L("加深顏色","焼き込みカラー"),L("線性加深","焼き込み（リニア）"),L("變亮","比較（明）"),L("濾色","スクリーン"),L("加亮顏色","覆い焼きカラー"),L("線性加亮","覆い焼き（リニア）"),L("覆蓋","オーバーレイ"),L("柔光","ソフトライト"),L("實光","ハードライト"),L("強烈光源","ビビッドライト"),L("線性光源","リニアライト"),L("小光源","ピンライト"),L("實色疊印","ハードミックス"),L("差異化","差の絶対値"),L("排除","除外"),L("減去","減算"),L("除以","除算"),L("色相","色相"),L("飽和度","彩度"),L("顏色","カラー"),L("明度","明度"),L("穿透","通過"),L("溶解","ディザ合成"),L("較暗顏色","カラー比較（暗）"),L("較亮顏色","カラー比較（明）")};
+    private static liltoon_MCR.ML.Language labelsLanguage;
+    private static string[] labels, layerLabels;
+    private static void RefreshLabels()
+    {
+        var language=liltoon_MCR.ML.Current;
+        if(labels!=null&&labelsLanguage==language)return;
+        labels=new[]{L("正常","通常"),L("變暗","比較（暗）"),L("色彩增值","乗算"),L("加深顏色","焼き込みカラー"),L("線性加深","焼き込み（リニア）"),L("變亮","比較（明）"),L("濾色","スクリーン"),L("加亮顏色","覆い焼きカラー"),L("線性加亮","覆い焼き（リニア）"),L("覆蓋","オーバーレイ"),L("柔光","ソフトライト"),L("實光","ハードライト"),L("強烈光源","ビビッドライト"),L("線性光源","リニアライト"),L("小光源","ピンライト"),L("實色疊印","ハードミックス"),L("差異化","差の絶対値"),L("排除","除外"),L("減去","減算"),L("除以","除算"),L("色相","色相"),L("飽和度","彩度"),L("顏色","カラー"),L("明度","明度"),L("穿透","通過"),L("溶解","ディザ合成"),L("較暗顏色","カラー比較（暗）"),L("較亮顏色","カラー比較（明）")};
+        layerLabels=labels.Where((_,j)=>j!=24).ToArray();
+        labelsLanguage=language;
+    }
+    internal static string[] Labels { get { RefreshLabels(); return labels; } }
+    internal static string[] LayerLabels { get { RefreshLabels(); return layerLabels; } }
     static int U(BinaryReader r)=>r.ReadByte()*256+r.ReadByte();
     static int I(BinaryReader r)=>(U(r)<<16)|U(r);
     static string Key(BinaryReader r)=>Encoding.ASCII.GetString(r.ReadBytes(4));
@@ -112,7 +123,7 @@ internal sealed partial class PsdIndex {
             a.maskHeaderSize=ml;a.hasUserMask=ml>=18;
             if(a.hasUserMask){
                 a.my=I(r);a.mx=I(r);a.mh=I(r)-a.my;a.mw=I(r)-a.mx;a.maskFill=r.ReadByte();
-                int f=r.ReadByte();a.maskFlags=(byte)f;a.noMask=(f&2)!=0;
+                int f=r.ReadByte();a.maskFlags=(byte)f;
                 if((f&1)!=0){a.mx+=a.x;a.my+=a.y;}
             }
             s.Position=4+ml;Skip(r,I(r));a.beforeName=(int)s.Position;
@@ -175,14 +186,14 @@ internal sealed partial class PsdIndex {
         Valid(w,h);Check();
         using(var r=new BinaryReader(File.OpenRead(path)))return Decode(r,plane,w,h);
     }
-    static byte[] Decode(BinaryReader r,Plane plane,int w,int h){
+    static byte[] Decode(BinaryReader r,Plane plane,int w,int h,byte[] reuse=null){
         var s=r.BaseStream;s.Position=plane.pos;
         long channelEnd=checked(plane.pos+plane.len);
         if(plane.len<2||channelEnd>s.Length)throw new InvalidDataException("PSD channel size");
         int zip=U(r);
-        if(zip==2||zip==3)return DecodeZip8(r,channelEnd,w,h,zip==3);
+        if(zip==2||zip==3)return DecodeZip8(r,channelEnd,w,h,zip==3,reuse);
         if(zip>1)throw new InvalidDataException("PSD compression");
-        var data=new byte[checked(w*h)];
+        var data=reuse??new byte[checked(w*h)];
         if((zip==0&&(long)w*h>channelEnd-s.Position)||(zip==1&&2L*h>channelEnd-s.Position))
             throw new InvalidDataException("PSD channel data size");
         var lengths=new int[h];if(zip==1)for(int y=0;y<h;y++)lengths[y]=U(r);
@@ -227,10 +238,12 @@ internal sealed partial class PsdIndex {
     internal void Load(Row a){
         if(a.Image||!a.raster&&!HasCachedPixels(a))return;
         Valid(a.w,a.h);Check();var bytes=new byte[a.w*a.h*4];
+        byte[] planeBuffer=null;
         using(var r=new BinaryReader(File.OpenRead(path))){
             for(int k=0;k<4;k++){
                 var p=a.planes.FirstOrDefault(x=>x.id==(k==3?-1:k));
-                var data=p==null?null:Decode(r,p,a.w,a.h);
+                var data=p==null?null:Decode(r,p,a.w,a.h,planeBuffer);
+                if(data!=null)planeBuffer=data;
                 for(int i=0;i<a.w*a.h;i++)bytes[4*i+k]=data==null?(byte)(k==3?255:0):data[i];
             }
         }

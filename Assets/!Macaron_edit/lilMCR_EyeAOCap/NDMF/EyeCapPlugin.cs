@@ -444,10 +444,10 @@ namespace lilMCR.EyeAOCap
         {
             var smr = proxy as SkinnedMeshRenderer;
             if (mesh == null || mat == null || smr == null) return;
-            int sub = mesh.subMeshCount;
-            var mats = smr.sharedMaterials;
             if (smr.sharedMesh != mesh)
             {
+                int sub = mesh.subMeshCount;
+                var mats = smr.sharedMaterials;
                 // Other preview nodes may change the proxy after this node is constructed.
                 // Preserve the current mesh and extra passes when a combined lid is unsafe.
                 if (mats.Length > sub - 1) return;

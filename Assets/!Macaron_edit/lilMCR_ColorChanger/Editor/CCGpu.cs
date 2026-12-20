@@ -151,18 +151,29 @@ namespace liltoon_MCR.ColorChanger
         {
             if(iterations <= 0) return;
             RenderTexture tmp = RenderTexture.GetTemporary(rt.descriptor);
-            tmp.filterMode = FilterMode.Point;
             FilterMode keep = rt.filterMode;
-            rt.filterMode = FilterMode.Point;
-            Material m = Mat;
-            m.SetFloat("_Average", average ? 1f : 0f);
-            for(int i = 0; i < iterations; i++)
+            try
             {
-                Graphics.Blit(rt, tmp, m, PassDilate);
-                Graphics.Blit(tmp, rt);
+                tmp.filterMode = FilterMode.Point;
+                tmp.wrapMode = rt.wrapMode;
+                rt.filterMode = FilterMode.Point;
+                Material m = Mat;
+                m.SetFloat("_Average", average ? 1f : 0f);
+                RenderTexture source = rt, destination = tmp;
+                for(int i = 0; i < iterations; i++)
+                {
+                    Graphics.Blit(source, destination, m, PassDilate);
+                    RenderTexture swap = source;
+                    source = destination;
+                    destination = swap;
+                }
+                if(source != rt) Graphics.Blit(source, rt);
             }
-            rt.filterMode = keep;
-            RenderTexture.ReleaseTemporary(tmp);
+            finally
+            {
+                rt.filterMode = keep;
+                RenderTexture.ReleaseTemporary(tmp);
+            }
         }
 
         public static Texture2D ReadBack(RenderTexture rt, bool linear, bool mips = false)
@@ -228,7 +239,41 @@ namespace liltoon_MCR.ColorChanger
 
         public static Texture2D Bake(RenderTexture rt, string name, bool hasAlpha)
         {
+            return FinishBake(ReadBack(rt, false, true), rt, name, hasAlpha);
+        }
+
+        public static Texture2D BakeAutoAlpha(RenderTexture rt, string name)
+        {
             Texture2D tex = ReadBack(rt, false, true);
+            try
+            {
+                return FinishBake(tex, rt, name, HasBaseMipAlpha(tex));
+            }
+            catch
+            {
+                UnityEngine.Object.DestroyImmediate(tex);
+                throw;
+            }
+        }
+
+        private static bool HasBaseMipAlpha(Texture2D tex)
+        {
+            // Scan the uncompressed base mip, matching the original non-mipmapped probe.
+            if(tex.format == TextureFormat.RGBA32)
+            {
+                var pixels = tex.GetPixelData<Color32>(0);
+                for(int i = 0; i < pixels.Length; i++) if(pixels[i].a < 253) return true;
+            }
+            else
+            {
+                var pixels = tex.GetPixels(0);
+                for(int i = 0; i < pixels.Length; i++) if(pixels[i].a < 0.99f) return true;
+            }
+            return false;
+        }
+
+        private static Texture2D FinishBake(Texture2D tex, RenderTexture rt, string name, bool hasAlpha)
+        {
             tex.name = name;
             tex.hideFlags = HideFlags.None;
             tex.wrapMode = rt.wrapMode;

@@ -228,7 +228,7 @@ Shader "Hidden/lilMCR/ColorChanger"
         return float3(_Space.z * log(L + 0.05), lab.yz * k);
     }
 
-    float PaletteWeights(float3 keyLab, out float w[PALETTE_SIZE])
+    float PaletteWeights(float3 keyLab, bool allowEarlyExit, out float w[PALETTE_SIZE])
     {
         int count = (int)_Count;
         float3 key = EmbedLab(keyLab);
@@ -251,6 +251,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 float3 gap = _Entries[a].xyz - _Entries[b].xyz;
                 float t = (d2[a] - d2[b]) / (2.0 * max(dot(gap, gap), 1e-8));
                 wa *= 1.0 - smoothstep(0.0, width, t);
+                if(allowEarlyExit && wa == 0.0) break;
             }
             w[a] = wa;
             sum += wa;
@@ -344,7 +345,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 if(_Count > 0.5 && kept < 0.5)
                 {
                     float w[PALETTE_SIZE];
-                    float sum = PaletteWeights(key, w);
+                    float sum = PaletteWeights(key, true, w);
                     float3 acc = 0;
                     int count = (int)_Count;
                     float anchor = an.r >= 0 ? floor(an.r * PALETTE_SIZE) : -1;
@@ -515,7 +516,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                 if(_UseSrc > 0.5 && !outside) { float4 srcColor = tex2Dlod(_SrcTex, float4(i.uv, 0, 0)); lab = LinToLab(max(ReadLinear(srcColor.rgb) * _SrcTint.rgb, 0)); }
                 if(outside && _Outside < 0.5) return OutLab(lab, alpha);
                 float w[PALETTE_SIZE];
-                float sum = PaletteWeights(lab, w);
+                float sum = PaletteWeights(lab, false, w);
                 float iris = 0;
                 int count = (int)_Count;
                 [unroll] for(int j = 0; j < PALETTE_SIZE; j++) if(j < count) iris += w[j] * _Entries[j].w;
@@ -581,7 +582,7 @@ Shader "Hidden/lilMCR/ColorChanger"
             {
                 float3 key = ReadKeyLab(_MainTex, i.uv, _MainTex_TexelSize.xy * 1.5, _Tint.rgb);
                 float w[PALETTE_SIZE];
-                float sum = PaletteWeights(key, w);
+                float sum = PaletteWeights(key, true, w);
                 float m = 0;
                 int count = (int)_Count;
                 [unroll] for(int k = 0; k < PALETTE_SIZE; k++) if(k < count) m += w[k] * _Entries[k].w;

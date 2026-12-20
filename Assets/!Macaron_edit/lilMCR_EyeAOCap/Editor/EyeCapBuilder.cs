@@ -876,7 +876,11 @@ namespace lilMCR.EyeAOCap
             for (int s = 0; s < src.blendShapeCount; s++)
             {
                 int frames = src.GetBlendShapeFrameCount(s);
-                var fv = new Vector3[frames][]; var fn = new Vector3[frames][]; var ft = new Vector3[frames][];
+                // Single-frame shapes can use the reusable buffers directly; multiple frames must
+                // be retained until we know whether any of them moves the lid.
+                var fv = frames > 1 ? new Vector3[frames][] : null;
+                var fn = frames > 1 ? new Vector3[frames][] : null;
+                var ft = frames > 1 ? new Vector3[frames][] : null;
                 bool any = false;
                 for (int f = 0; f < frames; f++)
                 {
@@ -893,11 +897,16 @@ namespace lilMCR.EyeAOCap
                         }
                         if (!any && cv[k].sqrMagnitude > 0f) any = true;
                     }
-                    fv[f] = (Vector3[])cv.Clone(); fn[f] = (Vector3[])cnn.Clone(); ft[f] = (Vector3[])ct.Clone();
+                    if (frames > 1)
+                    {
+                        fv[f] = (Vector3[])cv.Clone(); fn[f] = (Vector3[])cnn.Clone(); ft[f] = (Vector3[])ct.Clone();
+                    }
                 }
                 if (!any) continue;       // the lid does not move with this key: not copied, not synced
                 string name = src.GetBlendShapeName(s);
-                for (int f = 0; f < frames; f++) cap.AddBlendShapeFrame(name, src.GetBlendShapeFrameWeight(s, f), fv[f], fn[f], ft[f]);
+                if (frames == 1) cap.AddBlendShapeFrame(name, src.GetBlendShapeFrameWeight(s, 0), cv, cnn, ct);
+                else
+                    for (int f = 0; f < frames; f++) cap.AddBlendShapeFrame(name, src.GetBlendShapeFrameWeight(s, f), fv[f], fn[f], ft[f]);
                 kept.Add(name);
             }
         }

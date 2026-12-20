@@ -253,7 +253,7 @@ namespace lilMCR.MenuStudio
                     if (remove) { Undo.RecordObject(r, UndoName); r.drives.RemoveAt(i); EditorUtility.SetDirty(r); GUIUtility.ExitGUI(); }
                 }
             }
-            AddDriveButtons(r.drives, 2, (d, i) => new MSKey(i, i == 0 ? MSAnim.CurrentValue(d) : MSAnim.CurrentValue(d)), r);
+            AddDriveButtons(r.drives, 2, (d, i) => new MSKey(i, MSAnim.CurrentValue(d)), r);
         }
 
         /// <summary>The radial menu item drives the component's parameter.</summary>

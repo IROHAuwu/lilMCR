@@ -71,15 +71,6 @@ namespace liltoon_MCR.MeshEditor
             public VertexTransformKind Kind;
         }
 
-        private sealed class BlendShapeFrameBuffer
-        {
-            public string Name;
-            public List<float> Weights = new List<float>();
-            public List<Vector3[]> DeltaVerts = new List<Vector3[]>();
-            public List<Vector3[]> DeltaNormals = new List<Vector3[]>();
-            public List<Vector3[]> DeltaTangents = new List<Vector3[]>();
-        }
-
         private sealed class MeshSpec
         {
             public Mesh SourceMesh;
@@ -1264,39 +1255,32 @@ namespace liltoon_MCR.MeshEditor
 
                 NativeArray<byte> counts = mesh.GetBonesPerVertex();
                 NativeArray<BoneWeight1> weights = mesh.GetAllBoneWeights();
-                try
+                // Mesh owns these views; copy the data before editing the mesh.
+                if (counts.IsCreated && counts.Length == spec.Vertices.Count && weights.IsCreated)
                 {
-                    if (counts.IsCreated && counts.Length == spec.Vertices.Count && weights.IsCreated)
-                    {
-                        spec.BonesPerVertex = counts.ToArray();
-                        spec.BoneWeights = weights.ToArray();
-                    }
-                    else
-                    {
-                        BoneWeight[] bw4 = mesh.boneWeights;
-                        if (bw4 != null && bw4.Length == spec.Vertices.Count)
-                        {
-                            spec.BonesPerVertex = new byte[bw4.Length];
-                            var wList = new List<BoneWeight1>(bw4.Length * 4);
-                            for (int i = 0; i < bw4.Length; i++)
-                            {
-                                byte cnt = 0;
-                                BoneWeight b = bw4[i];
-                                if (b.weight0 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex0, weight = b.weight0 }); cnt++; }
-                                if (b.weight1 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex1, weight = b.weight1 }); cnt++; }
-                                if (b.weight2 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex2, weight = b.weight2 }); cnt++; }
-                                if (b.weight3 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex3, weight = b.weight3 }); cnt++; }
-                                if (cnt == 0) { wList.Add(new BoneWeight1 { boneIndex = 0, weight = 0f }); cnt = 1; }
-                                spec.BonesPerVertex[i] = cnt;
-                            }
-                            spec.BoneWeights = wList.ToArray();
-                        }
-                    }
+                    spec.BonesPerVertex = counts.ToArray();
+                    spec.BoneWeights = weights.ToArray();
                 }
-                finally
+                else
                 {
-                    if (counts.IsCreated) counts.Dispose();
-                    if (weights.IsCreated) weights.Dispose();
+                    BoneWeight[] bw4 = mesh.boneWeights;
+                    if (bw4 != null && bw4.Length == spec.Vertices.Count)
+                    {
+                        spec.BonesPerVertex = new byte[bw4.Length];
+                        var wList = new List<BoneWeight1>(bw4.Length * 4);
+                        for (int i = 0; i < bw4.Length; i++)
+                        {
+                            byte cnt = 0;
+                            BoneWeight b = bw4[i];
+                            if (b.weight0 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex0, weight = b.weight0 }); cnt++; }
+                            if (b.weight1 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex1, weight = b.weight1 }); cnt++; }
+                            if (b.weight2 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex2, weight = b.weight2 }); cnt++; }
+                            if (b.weight3 > 0f) { wList.Add(new BoneWeight1 { boneIndex = b.boneIndex3, weight = b.weight3 }); cnt++; }
+                            if (cnt == 0) { wList.Add(new BoneWeight1 { boneIndex = 0, weight = 0f }); cnt = 1; }
+                            spec.BonesPerVertex[i] = cnt;
+                        }
+                        spec.BoneWeights = wList.ToArray();
+                    }
                 }
             }
 
@@ -1865,62 +1849,59 @@ namespace liltoon_MCR.MeshEditor
         //------------------------------------------------------------------------------------------
         // Bone & VRCPhysBone Analysis and L↔R Mirroring
 
-        private static HashSet<int> CollectWeightedBoneIndices(Mesh mesh, HashSet<int> vertexIndices)
+        private static HashSet<int> CollectWeightedBoneIndices(Mesh mesh, HashSet<int> vertexIndices, bool allVertices = false)
         {
             var used = new HashSet<int>();
-            if (mesh == null || vertexIndices == null || vertexIndices.Count == 0) return used;
+            if (mesh == null || (!allVertices && (vertexIndices == null || vertexIndices.Count == 0))) return used;
 
+            // Both arrays borrow mesh-owned memory. Finish using them before modifying the mesh.
             NativeArray<byte> counts = mesh.GetBonesPerVertex();
             NativeArray<BoneWeight1> weights = mesh.GetAllBoneWeights();
-            try
+            if (counts.IsCreated && counts.Length == mesh.vertexCount && weights.IsCreated)
             {
-                if (counts.IsCreated && counts.Length == mesh.vertexCount && weights.IsCreated)
+                int cursor = 0;
+                for (int v = 0; v < counts.Length; v++)
                 {
-                    int cursor = 0;
-                    for (int v = 0; v < counts.Length; v++)
+                    byte c = counts[v];
+                    if (allVertices || vertexIndices.Contains(v))
                     {
-                        byte c = counts[v];
-                        if (vertexIndices.Contains(v))
+                        for (int k = 0; k < c && cursor + k < weights.Length; k++)
                         {
-                            for (int k = 0; k < c && cursor + k < weights.Length; k++)
-                            {
-                                BoneWeight1 bw = weights[cursor + k];
-                                if (bw.weight > 0.001f) used.Add(bw.boneIndex);
-                            }
+                            BoneWeight1 bw = weights[cursor + k];
+                            if (bw.weight > 0.001f) used.Add(bw.boneIndex);
                         }
-                        cursor += c;
                     }
-                    return used;
+                    cursor += c;
                 }
-            }
-            finally
-            {
-                if (counts.IsCreated) counts.Dispose();
-                if (weights.IsCreated) weights.Dispose();
+                return used;
             }
 
             BoneWeight[] bw4 = mesh.boneWeights;
             if (bw4 != null && bw4.Length == mesh.vertexCount)
             {
-                foreach (int v in vertexIndices)
+                if (allVertices)
                 {
-                    BoneWeight b = bw4[v];
-                    if (b.weight0 > 0.001f) used.Add(b.boneIndex0);
-                    if (b.weight1 > 0.001f) used.Add(b.boneIndex1);
-                    if (b.weight2 > 0.001f) used.Add(b.boneIndex2);
-                    if (b.weight3 > 0.001f) used.Add(b.boneIndex3);
+                    foreach (BoneWeight b in bw4) AddBoneWeight(used, b);
+                }
+                else
+                {
+                    foreach (int v in vertexIndices) AddBoneWeight(used, bw4[v]);
                 }
             }
             return used;
         }
 
+        private static void AddBoneWeight(HashSet<int> used, BoneWeight b)
+        {
+            if (b.weight0 > 0.001f) used.Add(b.boneIndex0);
+            if (b.weight1 > 0.001f) used.Add(b.boneIndex1);
+            if (b.weight2 > 0.001f) used.Add(b.boneIndex2);
+            if (b.weight3 > 0.001f) used.Add(b.boneIndex3);
+        }
+
         private static HashSet<int> CollectAllWeightedBones(Mesh mesh)
         {
-            var all = new HashSet<int>();
-            if (mesh == null) return all;
-            var verts = new HashSet<int>();
-            for (int i = 0; i < mesh.vertexCount; i++) verts.Add(i);
-            return CollectWeightedBoneIndices(mesh, verts);
+            return CollectWeightedBoneIndices(mesh, null, allVertices: true);
         }
 
         public static int CountLinkedPhysBones(Renderer source, Transform[] bones, HashSet<int> usedBoneIndices)

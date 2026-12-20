@@ -384,24 +384,24 @@ float LMP_DenseFilter(float2 uv, float2 centerPx, float radius, float zCompare, 
     int2 base = (int2)floor(coord);
     float2 f = frac(coord);
     int reach = (int)ceil(radius);
-    float sum = 0.0, weightSum = 0.0;
+    float sum = 0.0;
+    // Radius is clamped to at least one by the caller. The full tent footprint integrates to 4 * radius^2.
     // The footprint has 2*reach+2 texels per axis, so every tile is a full 2x2.
     [loop] for(int y = -reach; y <= reach + 1; y += 2)
     {
-        float wy0 = LMP_TentIntegral(y-f.y+radius)-LMP_TentIntegral(y-f.y-radius);
-        float wy1 = LMP_TentIntegral(y+1-f.y+radius)-LMP_TentIntegral(y+1-f.y-radius);
+        float wy0 = LMP_TentIntegral(radius-abs(y-f.y));
+        float wy1 = LMP_TentIntegral(radius-abs(y+1-f.y));
         [loop] for(int x = -reach; x <= reach + 1; x += 2)
         {
-            float wx0 = LMP_TentIntegral(x-f.x+radius)-LMP_TentIntegral(x-f.x-radius);
-            float wx1 = LMP_TentIntegral(x+1-f.x+radius)-LMP_TentIntegral(x+1-f.x-radius);
+            float wx0 = LMP_TentIntegral(radius-abs(x-f.x));
+            float wx1 = LMP_TentIntegral(radius-abs(x+1-f.x));
             float4 weight = float4(wx0*wy0,wx1*wy0,wx0*wy1,wx1*wy1);
             if(all(weight <= 0.0)) continue;
             float4 lit = LMP_Compare4(base+int2(x,y),centerPx,zCompare,gradientPx,size,zDir,depthWidth,maxZDelta);
             sum += dot(weight,lit);
-            weightSum += dot(weight,float4(1,1,1,1));
         }
     }
-    return sum / max(weightSum, LMP_EPS);
+    return sum * (0.25 / (radius * radius));
 }
 //------------------------------------------------------------------------------------------------------------------------------
 // Hardware comparison filter (where Gather is available): one SampleCmp = 4 depth compares + bilinear, instead of
@@ -442,17 +442,18 @@ float LMP_DenseFilterHW(float2 uv, float2 centerPx, float radius, float zCompare
     int2 base = (int2)floor(coord);
     float2 f = frac(coord);
     int reach = (int)ceil(radius);
-    float sum = 0.0, weightSum = 0.0;
+    float sum = 0.0;
+    // The same full tent footprint is used at map borders; outside texels remain lit.
     bool inside = all(base - reach >= 0) && all(float2(base + reach + 2) < size);
     [loop] for(int y = -reach; y <= reach + 1; y += 2)
     {
-        float wy0 = LMP_TentIntegral(y-f.y+radius)-LMP_TentIntegral(y-f.y-radius);
-        float wy1 = LMP_TentIntegral(y+1-f.y+radius)-LMP_TentIntegral(y+1-f.y-radius);
+        float wy0 = LMP_TentIntegral(radius-abs(y-f.y));
+        float wy1 = LMP_TentIntegral(radius-abs(y+1-f.y));
         float wyS = wy0 + wy1;
         [loop] for(int x = -reach; x <= reach + 1; x += 2)
         {
-            float wx0 = LMP_TentIntegral(x-f.x+radius)-LMP_TentIntegral(x-f.x-radius);
-            float wx1 = LMP_TentIntegral(x+1-f.x+radius)-LMP_TentIntegral(x+1-f.x-radius);
+            float wx0 = LMP_TentIntegral(radius-abs(x-f.x));
+            float wx1 = LMP_TentIntegral(radius-abs(x+1-f.x));
             float wxS = wx0 + wx1;
             float w = wxS * wyS;
             if(w <= 0.0) continue;
@@ -472,10 +473,9 @@ float LMP_DenseFilterHW(float2 uv, float2 centerPx, float radius, float zCompare
                 lit = dot(weight, LMP_Compare4(tile, centerPx, zCompare, gradientPx, size, zDir, depthWidth, maxZDelta)) / w;
             }
             sum += lit * w;
-            weightSum += w;
         }
     }
-    return sum / max(weightSum, LMP_EPS);
+    return sum * (0.25 / (radius * radius));
 }
 #endif
 
@@ -1545,7 +1545,7 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     //   darker than the full shadow.
     float penumbraTint = saturate(_lilMCRPCSS_PenumbraTint);
     [branch]
-    if(penumbraTint > 0.0)
+    if(penumbraTint > 0.0 && cast != 1.0)
     {
         float3 albedo = saturate(baseRgb);
         float3 chosen = lerp(saturate(_lilMCRPCSS_PenumbraColor.rgb), saturate(_lilMCRPCSS_PenumbraColor2.rgb), smoothstep(0.25, 0.75, cast));

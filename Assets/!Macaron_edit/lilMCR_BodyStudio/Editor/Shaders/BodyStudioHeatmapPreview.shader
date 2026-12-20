@@ -17,7 +17,7 @@ Shader "Hidden/Macaron/BodyStudioHeatmapPreview"
         _Cull ("Cull Mode", Int) = 0
     }
 
-    HLSLINCLUDE
+    CGINCLUDE
     #include "UnityCG.cginc"
 
     int _HeatmapMode;
@@ -217,7 +217,7 @@ Shader "Hidden/Macaron/BodyStudioHeatmapPreview"
         float3 linearOrGamma = McrHeatmapSrgbToTarget(srgbCol) * effectiveShade;
         return float4(linearOrGamma, 1.0);
     }
-    ENDHLSL
+    ENDCG
 
     SubShader
     {

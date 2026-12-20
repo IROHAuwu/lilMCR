@@ -1276,14 +1276,26 @@ namespace liltoon_MCR
             return null;
         }
 
+        private static readonly Dictionary<(Type type, string name), MemberInfo> objectMembers =
+            new Dictionary<(Type type, string name), MemberInfo>();
+
         private static UnityEngine.Object ReadObjectMember(object obj, string name)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            Type t = obj.GetType();
-            PropertyInfo p = t.GetProperty(name, flags);
-            if(p != null) return p.GetValue(obj, null) as UnityEngine.Object;
-            FieldInfo f = t.GetField(name, flags);
-            return f != null ? f.GetValue(obj) as UnityEngine.Object : null;
+            Type type = obj.GetType();
+            var key = (type, name);
+            MemberInfo member;
+            lock (objectMembers)
+            {
+                if (!objectMembers.TryGetValue(key, out member))
+                {
+                    member = (MemberInfo)type.GetProperty(name, flags) ?? type.GetField(name, flags);
+                    objectMembers.Add(key, member);
+                }
+            }
+            if (member is PropertyInfo property) return property.GetValue(obj, null) as UnityEngine.Object;
+            if (member is FieldInfo field) return field.GetValue(obj) as UnityEngine.Object;
+            return null;
         }
     }
 }

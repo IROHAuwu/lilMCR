@@ -288,15 +288,14 @@ namespace liltoon_MCR.ColorChanger
             for(int i = 0; i < nt; i++) parent[i] = i;
             Func<int, int> find = null;
             find = x => { while(parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
-            var owner = new Dictionary<string, int>();
+            var owner = new Dictionary<CCMeshEditSync.VertexIslandKey, int>();
             for(int t = 0; t < nt; t++)
                 for(int k = 0; k < 3; k++)
                 {
                     int vi = s.triangles[t * 3 + k];
                     Vector2 uv = s.uvs[vi];
                     Vector3 p = s.positions[vi];
-                    string key = Mathf.RoundToInt(uv.x * 65536f) + "," + Mathf.RoundToInt(uv.y * 65536f) + "," +
-                                 Mathf.RoundToInt(p.x * 20000f) + "," + Mathf.RoundToInt(p.y * 20000f) + "," + Mathf.RoundToInt(p.z * 20000f);
+                    var key = new CCMeshEditSync.VertexIslandKey(uv, p);
                     int o;
                     if(owner.TryGetValue(key, out o)) { int a = find(o), b = find(t); if(a != b) { if(a < b) parent[b] = a; else parent[a] = b; } }
                     else owner[key] = t;

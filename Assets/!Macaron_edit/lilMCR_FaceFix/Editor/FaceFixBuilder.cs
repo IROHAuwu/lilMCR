@@ -11,7 +11,6 @@ namespace lilMCR.FaceFix
     {
         public Mesh mesh;
         public readonly List<int> weightsToZero = new List<int>();
-        public int repairedTargetCount;
         public int appliedModifierCount;
         public readonly List<string> warnings = new List<string>();
 
@@ -541,7 +540,6 @@ namespace lilMCR.FaceFix
                     Mathf.Clamp(1f + totScaleDeltaR.z, 0.50f, 1.65f));
                 bool hasTargetScale = useEye && analysis.hasEyeCenters
                     && ((targetScaleL - Vector3.one).sqrMagnitude > 1e-6f || (targetScaleR - Vector3.one).sqrMagnitude > 1e-6f);
-                result.repairedTargetCount++;
 
                 for (int f = 0; f < fc; f++)
                 {

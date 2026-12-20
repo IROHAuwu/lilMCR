@@ -287,40 +287,7 @@ namespace Macaron.Hair
             return dist > 0;
         }
 
-        public Vector3 Centroid(int sub, int t)
-        {
-            var tris = triangles[sub];
-            return (world[tris[t * 3]] + world[tris[t * 3 + 1]] + world[tris[t * 3 + 2]]) / 3f;
-        }
 
-        public Vector2 UvCentroid(int sub, int t)
-        {
-            var tris = triangles[sub];
-            return (uv[tris[t * 3]] + uv[tris[t * 3 + 1]] + uv[tris[t * 3 + 2]]) / 3f;
-        }
-
-        public IEnumerable<int> Island(int sub, int t)
-        {
-            var ids = islands[sub];
-            int id = ids[t];
-            for (int i = 0; i < ids.Length; i++) if (ids[i] == id) yield return i;
-        }
-
-        /// <summary>Triangle in the sub mesh whose UV contains p (first found), or -1.</summary>
-        public int TriangleAtUv(int sub, Vector2 p)
-        {
-            var tris = triangles[sub];
-            for (int t = 0; t < tris.Length / 3; t++)
-            {
-                Vector2 a = uv[tris[t * 3]], b = uv[tris[t * 3 + 1]], c = uv[tris[t * 3 + 2]];
-                float d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
-                if (Mathf.Abs(d) < 1e-12f) continue;
-                float l1 = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / d;
-                float l2 = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / d;
-                if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) return t;
-            }
-            return -1;
-        }
     }
 
     internal static class SelectionUtil

@@ -192,15 +192,16 @@ namespace liltoon_MCR.NeckSeam
             if (tangents.Length == positions.Length) copy.tangents = tangents;
             if (source.blendShapeCount > 0)
             {
-                var frames = new List<(string shape, float at, Vector3[] move, Vector3[] turn, Vector3[] slide)>();
+                // The source mesh is independent of the instantiated copy. Unity copies each frame on AddBlendShapeFrame.
+                var move = new Vector3[source.vertexCount];
+                var turn = new Vector3[source.vertexCount];
+                var slide = new Vector3[source.vertexCount];
+                copy.ClearBlendShapes();
                 for (int shape = 0; shape < source.blendShapeCount; shape++)
                 {
                     string label = source.GetBlendShapeName(shape);
                     for (int frame = 0; frame < source.GetBlendShapeFrameCount(shape); frame++)
                     {
-                        var move = new Vector3[source.vertexCount];
-                        var turn = new Vector3[source.vertexCount];
-                        var slide = new Vector3[source.vertexCount];
                         source.GetBlendShapeFrameVertices(shape, frame, move, turn, slide);
                         foreach (var p in fix)
                         {
@@ -208,11 +209,9 @@ namespace liltoon_MCR.NeckSeam
                             turn[p.Key] = p.Value.MultiplyVector(turn[p.Key]);
                             slide[p.Key] = p.Value.MultiplyVector(slide[p.Key]);
                         }
-                        frames.Add((label, source.GetBlendShapeFrameWeight(shape, frame), move, turn, slide));
+                        copy.AddBlendShapeFrame(label, source.GetBlendShapeFrameWeight(shape, frame), move, turn, slide);
                     }
                 }
-                copy.ClearBlendShapes();
-                foreach (var f in frames) copy.AddBlendShapeFrame(f.shape, f.at, f.move, f.turn, f.slide);
             }
             copy.RecalculateBounds();
             return fix.Count;

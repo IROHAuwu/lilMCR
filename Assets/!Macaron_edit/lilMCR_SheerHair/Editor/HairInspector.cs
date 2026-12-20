@@ -832,14 +832,14 @@ namespace Macaron.Hair
 
         static void DrawCached(FaceMeshCache c, Color color)
         {
-            for (int sub = 0; sub < c.triangles.Length; sub++) DrawTriangles(c, sub, Enumerable.Range(0, c.triangles[sub].Length / 3), color);
+            for (int sub = 0; sub < c.triangles.Length; sub++) DrawTriangles(c, sub, color);
         }
 
-        static void DrawTriangles(FaceMeshCache c, int sub, IEnumerable<int> tris, Color color)
+        static void DrawTriangles(FaceMeshCache c, int sub, Color color)
         {
             if (c.world == null || c.triangles == null || sub < 0 || sub >= c.triangles.Length) return;
             var idx = c.triangles[sub];
-            int n = idx.Length / 3;
+            int end = idx.Length - idx.Length % 3;
             HairUvWindow.OverlayMaterial().SetPass(0);
             GL.PushMatrix();
             if (drawCamera != null)
@@ -849,12 +849,11 @@ namespace Macaron.Hair
             }
             GL.Begin(GL.TRIANGLES);
             GL.Color(color);
-            foreach (int t in tris)
+            for (int i = 0; i < end; i += 3)
             {
-                if (t < 0 || t >= n) continue;
-                GL.Vertex(c.world[idx[t * 3]]);
-                GL.Vertex(c.world[idx[t * 3 + 1]]);
-                GL.Vertex(c.world[idx[t * 3 + 2]]);
+                GL.Vertex(c.world[idx[i]]);
+                GL.Vertex(c.world[idx[i + 1]]);
+                GL.Vertex(c.world[idx[i + 2]]);
             }
             GL.End();
             GL.PopMatrix();
@@ -874,7 +873,7 @@ namespace Macaron.Hair
             }
             hoverCache.RefreshIfNeeded(r);
             if (hoverCache.world == null) return;
-            for (int sub = 0; sub < hoverCache.triangles.Length; sub++) DrawTriangles(hoverCache, sub, Enumerable.Range(0, hoverCache.triangles[sub].Length / 3), color);
+            for (int sub = 0; sub < hoverCache.triangles.Length; sub++) DrawTriangles(hoverCache, sub, color);
         }
     }
 }

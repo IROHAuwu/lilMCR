@@ -183,7 +183,6 @@ namespace lilMCR.BodyStudio
             public bool UseLeftThigh;
             public bool HasSkinnedBreastWeights;
             public float AvatarScale = 1f;
-            public float RestTorsoSpan = 0.45f;
             public float RestAvatarHeight = 1.5f;
 
             public SpineChainAnchor BustAnchor;
@@ -1163,50 +1162,43 @@ namespace lilMCR.BodyStudio
 
                 NativeArray<byte> counts = mesh.GetBonesPerVertex();
                 NativeArray<BoneWeight1> weights = mesh.GetAllBoneWeights();
-                try
+                // Mesh owns these views; retained data is copied into managed arrays.
+                if (counts.IsCreated && counts.Length == vc && weights.IsCreated && weights.Length > 0)
                 {
-                    if (counts.IsCreated && counts.Length == vc && weights.IsCreated && weights.Length > 0)
+                    hasVarWeights = true;
+                    boneCounts = counts.ToArray();
+                    allWeights = weights.ToArray();
+                    weightOffsets = new int[vc];
+                    int cursor = 0;
+                    for (int v = 0; v < vc; v++)
                     {
-                        hasVarWeights = true;
-                        boneCounts = counts.ToArray();
-                        allWeights = weights.ToArray();
-                        weightOffsets = new int[vc];
-                        int cursor = 0;
-                        for (int v = 0; v < vc; v++)
+                        weightOffsets[v] = cursor;
+                        int c = boneCounts[v];
+                        float wTotal = 0f, wArm = 0f, wHT = 0f, wOpp = 0f, wLow = 0f, wBr = 0f;
+                        for (int k = 0; k < c && cursor + k < allWeights.Length; k++)
                         {
-                            weightOffsets[v] = cursor;
-                            int c = boneCounts[v];
-                            float wTotal = 0f, wArm = 0f, wHT = 0f, wOpp = 0f, wLow = 0f, wBr = 0f;
-                            for (int k = 0; k < c && cursor + k < allWeights.Length; k++)
-                            {
-                                BoneWeight1 bw = allWeights[cursor + k];
-                                if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)boneLen) continue;
-                                wTotal += bw.weight;
-                                if (isArmBone[bw.boneIndex]) wArm += bw.weight;
-                                if (isHeadTailBone[bw.boneIndex]) wHT += bw.weight;
-                                if (isOppLegBone[bw.boneIndex]) wOpp += bw.weight;
-                                if (isLowerLegBone[bw.boneIndex]) wLow += bw.weight;
-                                if (isBreastBone[bw.boneIndex]) wBr += bw.weight;
-                            }
-                            cursor += c;
-                            if (wTotal > 1e-5f)
-                            {
-                                float inv = 1f / wTotal;
-                                armRatios[v] = wArm * inv;
-                                headTailRatios[v] = wHT * inv;
-                                oppLegRatios[v] = wOpp * inv;
-                                lowerLegRatios[v] = wLow * inv;
-                                breastRatios[v] = wBr * inv;
-                                if (breastRatios[v] >= 0.12f && armRatios[v] < ArmDominanceThreshold)
-                                    totalBreastWeightedVerts++;
-                            }
+                            BoneWeight1 bw = allWeights[cursor + k];
+                            if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)boneLen) continue;
+                            wTotal += bw.weight;
+                            if (isArmBone[bw.boneIndex]) wArm += bw.weight;
+                            if (isHeadTailBone[bw.boneIndex]) wHT += bw.weight;
+                            if (isOppLegBone[bw.boneIndex]) wOpp += bw.weight;
+                            if (isLowerLegBone[bw.boneIndex]) wLow += bw.weight;
+                            if (isBreastBone[bw.boneIndex]) wBr += bw.weight;
+                        }
+                        cursor += c;
+                        if (wTotal > 1e-5f)
+                        {
+                            float inv = 1f / wTotal;
+                            armRatios[v] = wArm * inv;
+                            headTailRatios[v] = wHT * inv;
+                            oppLegRatios[v] = wOpp * inv;
+                            lowerLegRatios[v] = wLow * inv;
+                            breastRatios[v] = wBr * inv;
+                            if (breastRatios[v] >= 0.12f && armRatios[v] < ArmDominanceThreshold)
+                                totalBreastWeightedVerts++;
                         }
                     }
-                }
-                finally
-                {
-                    if (counts.IsCreated) counts.Dispose();
-                    if (weights.IsCreated) weights.Dispose();
                 }
 
                 if (!hasVarWeights)
@@ -1402,7 +1394,6 @@ namespace lilMCR.BodyStudio
             float torsoSpan = Mathf.Max(0.12f, hNeck - hHips);
 
             cache.RestAvatarHeight = avatarHeight;
-            cache.RestTorsoSpan = torsoSpan;
             cache.AvatarScale = Mathf.Clamp(avatarHeight / 1.55f, 0.25f, 4.0f);
 
             // 1. Calibrate Bust & Underbust heights from breast-weighted vertices (when present) or chest landmarks.

@@ -774,19 +774,33 @@ namespace liltoon_MCR
             }
         }
 
+        private static readonly Dictionary<(Type type, string name), MemberInfo> readableMembers =
+            new Dictionary<(Type type, string name), MemberInfo>();
+
         public static object ReadMember(object obj, string name)
         {
             if(obj == null || string.IsNullOrEmpty(name)) return null;
-            Type t = obj.GetType();
-            PropertyInfo pi = t.GetProperty(name, AnyInstance);
-            if(pi != null && pi.CanRead && pi.GetIndexParameters().Length == 0)
+            Type type = obj.GetType();
+            var key = (type, name);
+            MemberInfo member;
+            lock (readableMembers)
             {
-                try { return pi.GetValue(obj, null); } catch(Exception) { return null; }
+                if (!readableMembers.TryGetValue(key, out member))
+                {
+                    PropertyInfo pi = type.GetProperty(name, AnyInstance);
+                    member = pi != null && pi.CanRead && pi.GetIndexParameters().Length == 0
+                        ? (MemberInfo)pi
+                        : type.GetField(name, AnyInstance);
+                    readableMembers.Add(key, member);
+                }
             }
-            FieldInfo fi = t.GetField(name, AnyInstance);
-            if(fi != null)
+            if (member is PropertyInfo property)
             {
-                try { return fi.GetValue(obj); } catch(Exception) { return null; }
+                try { return property.GetValue(obj, null); } catch(Exception) { return null; }
+            }
+            if (member is FieldInfo field)
+            {
+                try { return field.GetValue(obj); } catch(Exception) { return null; }
             }
             return null;
         }

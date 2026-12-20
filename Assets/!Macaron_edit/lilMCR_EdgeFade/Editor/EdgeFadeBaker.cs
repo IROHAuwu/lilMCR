@@ -131,19 +131,50 @@ namespace lilMCR.EdgeFade
             {
                 mainPixels = ReadTexture(main, out mw, out mh);
                 // Each island has its own background (the color around its own outline).
-                var label = Label(texCovered, R, out int islands);
+                var label = Label(texCovered, R, R, out int islands);
                 var keyAlpha = new float[R * R];
                 for (int i = 0; i < keyAlpha.Length; i++) keyAlpha[i] = 1f;
                 var keys = new Color[islands];
                 var infos = new List<string>();
                 bool noInk = false;
-                var part = new bool[R * R];
+                // Bounds are collected once. All thresholding and flood fills stay local to an island.
+                var bounds = new RectInt[islands];
+                for (int i = 0; i < label.Length; i++)
+                {
+                    int k = label[i];
+                    if (k < 0) continue;
+                    int x = i % R, y = i / R;
+                    var rect = bounds[k];
+                    if (rect.width == 0) bounds[k] = new RectInt(x, y, 1, 1);
+                    else bounds[k] = new RectInt(
+                        Mathf.Min(rect.xMin, x), Mathf.Min(rect.yMin, y),
+                        Mathf.Max(rect.xMax, x + 1) - Mathf.Min(rect.xMin, x),
+                        Mathf.Max(rect.yMax, y + 1) - Mathf.Min(rect.yMin, y));
+                }
+                int capacity = 0;
+                foreach (RectInt rect in bounds) capacity = Mathf.Max(capacity, rect.width * rect.height);
+                var part = new bool[capacity];
+                var scratch = new BackgroundScratch(capacity, c.connectedOnly);
                 for (int k = 0; k < islands; k++)
                 {
                     int count = 0, inkCount = 0;
-                    for (int i = 0; i < part.Length; i++) { part[i] = label[i] == k; if (part[i]) count++; }
-                    var a = Background(c, mainPixels, mw, mh, part, R, out keys[k], out string partInfo, r.warnings, mat.name);
-                    for (int i = 0; i < part.Length; i++) if (part[i]) { keyAlpha[i] = a[i]; if (a[i] >= 0.5f) inkCount++; }
+                    RectInt rect = bounds[k];
+                    for (int y = 0; y < rect.height; y++)
+                        for (int x = 0; x < rect.width; x++)
+                        {
+                            int i = y * rect.width + x;
+                            part[i] = label[(rect.y + y) * R + rect.x + x] == k;
+                            if (part[i]) count++;
+                        }
+                    var a = Background(c, mainPixels, mw, mh, part, R, rect, scratch, out keys[k], out string partInfo, r.warnings, mat.name);
+                    for (int y = 0; y < rect.height; y++)
+                        for (int x = 0; x < rect.width; x++)
+                        {
+                            int i = y * rect.width + x;
+                            if (!part[i]) continue;
+                            keyAlpha[(rect.y + y) * R + rect.x + x] = a[i];
+                            if (a[i] >= 0.5f) inkCount++;
+                        }
                     if (count < 64) continue;
                     if (infos.Count < 3) infos.Add(partInfo);
                     if (inkCount == 0) noInk = true;
@@ -321,7 +352,7 @@ namespace lilMCR.EdgeFade
             var source = new bool[R * R];
             for (int i = 0; i < source.Length; i++) source[i] = edges != null ? edges[i] : !inside[i];
             var dist = Edt(source, R);
-            var label = Label(inside, R, out int count);
+            var label = Label(inside, R, R, out int count);
             var maxD = new float[count];
             var hasEdge = new bool[count];
             for (int y = 0; y < R; y++)
@@ -386,23 +417,25 @@ namespace lilMCR.EdgeFade
             return o;
         }
 
-        static int[] Label(bool[] on, int R, out int count)
+        static int[] Label(bool[] on, int width, int height, out int count, int[] reuse = null, Stack<int> reuseStack = null)
         {
-            var label = new int[R * R];
-            for (int i = 0; i < label.Length; i++) label[i] = -1;
+            int length = width * height;
+            var label = reuse ?? new int[length];
+            for (int i = 0; i < length; i++) label[i] = -1;
             count = 0;
-            var stack = new Stack<int>();
-            for (int s = 0; s < label.Length; s++)
+            var stack = reuseStack ?? new Stack<int>();
+            stack.Clear();
+            for (int s = 0; s < length; s++)
             {
                 if (!on[s] || label[s] >= 0) continue;
                 label[s] = count; stack.Push(s);
                 while (stack.Count > 0)
                 {
-                    int i = stack.Pop(); int x = i % R, y = i / R;
+                    int i = stack.Pop(); int x = i % width, y = i / width;
                     if (x > 0 && on[i - 1] && label[i - 1] < 0) { label[i - 1] = count; stack.Push(i - 1); }
-                    if (x < R - 1 && on[i + 1] && label[i + 1] < 0) { label[i + 1] = count; stack.Push(i + 1); }
-                    if (y > 0 && on[i - R] && label[i - R] < 0) { label[i - R] = count; stack.Push(i - R); }
-                    if (y < R - 1 && on[i + R] && label[i + R] < 0) { label[i + R] = count; stack.Push(i + R); }
+                    if (x < width - 1 && on[i + 1] && label[i + 1] < 0) { label[i + 1] = count; stack.Push(i + 1); }
+                    if (y > 0 && on[i - width] && label[i - width] < 0) { label[i - width] = count; stack.Push(i - width); }
+                    if (y < height - 1 && on[i + width] && label[i + width] < 0) { label[i + width] = count; stack.Push(i + width); }
                 }
                 count++;
             }
@@ -434,18 +467,44 @@ namespace lilMCR.EdgeFade
         /// (or the color set by hand); the alpha grows with the Oklab distance to it between a noise floor (taken from the
         /// outline) and the distance of the strongest colors of the drawing.
         /// </summary>
-        static float[] Background(EdgeFadeSettings c, Color32[] px, int w, int h, bool[] covered, int R, out Color key, out string info, List<string> warnings, string matName)
+        private sealed class BackgroundScratch
         {
-            var lab = new Vector3[R * R];
-            var lin = new Color[R * R];
-            int bx = Mathf.Max(1, Mathf.Min(4, w / R)), by = Mathf.Max(1, Mathf.Min(4, h / R));
-            for (int y = 0; y < R; y++)
-                for (int x = 0; x < R; x++)
+            internal readonly Vector3[] lab;
+            internal readonly Color[] lin;
+            internal readonly float[] distances, alpha;
+            internal readonly bool[] filled, enclosed;
+            internal readonly int[] spots;
+            internal readonly Queue<int> queue = new Queue<int>();
+            internal readonly Stack<int> stack = new Stack<int>();
+            internal BackgroundScratch(int count, bool connected)
+            {
+                lab = new Vector3[count];
+                lin = new Color[count];
+                distances = new float[count];
+                alpha = new float[count];
+                if (connected)
                 {
-                    int i = y * R + x;
+                    filled = new bool[count];
+                    enclosed = new bool[count];
+                    spots = new int[count];
+                }
+            }
+        }
+
+        static float[] Background(EdgeFadeSettings c, Color32[] px, int w, int h, bool[] covered, int R, RectInt rect, BackgroundScratch scratch, out Color key, out string info, List<string> warnings, string matName)
+        {
+            int width = rect.width, height = rect.height;
+            int length = width * height;
+            var lab = scratch.lab;
+            var lin = scratch.lin;
+            int bx = Mathf.Max(1, Mathf.Min(4, w / R)), by = Mathf.Max(1, Mathf.Min(4, h / R));
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int i = y * width + x;
                     if (!covered[i]) continue;
                     // Box filter over the texels under this mask pixel (up to 4 x 4).
-                    int sx = Mathf.Min(w - 1, x * w / R), sy = Mathf.Min(h - 1, y * h / R);
+                    int sx = Mathf.Min(w - 1, (rect.x + x) * w / R), sy = Mathf.Min(h - 1, (rect.y + y) * h / R);
                     float rr = 0f, gg = 0f, bb = 0f; int n = 0;
                     for (int oy = 0; oy < by; oy++)
                         for (int ox = 0; ox < bx; ox++)
@@ -456,28 +515,28 @@ namespace lilMCR.EdgeFade
                     lin[i] = new Color(rr / n, gg / n, bb / n, 1f);
                     lab[i] = Oklab(lin[i]);
                 }
-            bool Rim(int x, int y) { int i = y * R + x; return covered[i] && (x == 0 || y == 0 || x == R - 1 || y == R - 1 || !covered[i - 1] || !covered[i + 1] || !covered[i - R] || !covered[i + R]); }
+            bool Rim(int x, int y) { int i = y * width + x; return covered[i] && (x == 0 || y == 0 || x == width - 1 || y == height - 1 || !covered[i - 1] || !covered[i + 1] || !covered[i - width] || !covered[i + width]); }
 
             key = c.keyColor.linear;
             if (c.autoKey)
             {
                 var rs = new List<float>(); var gs = new List<float>(); var bs = new List<float>();
-                for (int y = 0; y < R; y++)
-                    for (int x = 0; x < R; x++)
-                        if (Rim(x, y)) { int i = y * R + x; rs.Add(lin[i].r); gs.Add(lin[i].g); bs.Add(lin[i].b); }
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                        if (Rim(x, y)) { int i = y * width + x; rs.Add(lin[i].r); gs.Add(lin[i].g); bs.Add(lin[i].b); }
                 key = rs.Count > 0 ? new Color(Median(rs), Median(gs), Median(bs), 1f) : Color.white;
             }
             var keyLab = Oklab(key);
-            var de = new float[R * R];
-            for (int i = 0; i < de.Length; i++) if (covered[i]) de[i] = (lab[i] - keyLab).magnitude;
+            var de = scratch.distances;
+            for (int i = 0; i < length; i++) if (covered[i]) de[i] = (lab[i] - keyLab).magnitude;
 
             // Color to alpha: at or below t0 the pixel is background (alpha 0), at t1 and beyond it is drawing (alpha 1),
             // in between the alpha follows the distance, so faint strokes (brow tips) stay as faint, not cut off.
             var rimDe = new List<float>();
-            for (int y = 0; y < R; y++)
-                for (int x = 0; x < R; x++)
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
                 {
-                    int i = y * R + x;
+                    int i = y * width + x;
                     if (!covered[i]) continue;
                     if (Rim(x, y)) rimDe.Add(de[i]);
                 }
@@ -490,8 +549,8 @@ namespace lilMCR.EdgeFade
             if (c.autoKey && rimDe.Count > 0 && rimBg < rimDe.Count * 0.6f)
                 warnings.Add(EFText.F("{0}：選取範圍外圍的顏色不一致，自動判斷的底色可能不準。", matName));
 
-            var alpha = new float[R * R];
-            for (int i = 0; i < alpha.Length; i++)
+            var alpha = scratch.alpha;
+            for (int i = 0; i < length; i++)
             {
                 if (!covered[i]) { alpha[i] = 1f; continue; }
                 float a = Mathf.Clamp01((de[i] - t0) / (t1 - t0));
@@ -503,29 +562,31 @@ namespace lilMCR.EdgeFade
                 // what the outline reaches through background-like pixels may become transparent. Every pixel that
                 // would be even partly transparent must be reached, so a highlight keeps no see-through fringe.
                 float reach = t1;
-                var filled = new bool[R * R];
-                var queue = new Queue<int>();
-                for (int y = 0; y < R; y++)
-                    for (int x = 0; x < R; x++)
+                var filled = scratch.filled;
+                Array.Clear(filled, 0, length);
+                var queue = scratch.queue;
+                queue.Clear();
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
                     {
-                        int i = y * R + x;
+                        int i = y * width + x;
                         if (Rim(x, y) && de[i] < reach) { filled[i] = true; queue.Enqueue(i); }
                     }
                 while (queue.Count > 0)
                 {
-                    int i = queue.Dequeue(); int x = i % R, y = i / R;
+                    int i = queue.Dequeue(); int x = i % width, y = i / width;
                     void Try(int j) { if (!filled[j] && covered[j] && de[j] < reach) { filled[j] = true; queue.Enqueue(j); } }
-                    if (x > 0) Try(i - 1); if (x < R - 1) Try(i + 1); if (y > 0) Try(i - R); if (y < R - 1) Try(i + R);
+                    if (x > 0) Try(i - 1); if (x < width - 1) Try(i + 1); if (y > 0) Try(i - width); if (y < height - 1) Try(i + width);
                 }
                 // Small enclosed spots are highlights; a large enclosed area is background the outline did not reach
                 // (an island whose border runs through the drawing).
-                var enclosed = new bool[R * R];
+                var enclosed = scratch.enclosed;
                 int coveredCount = 0;
-                for (int i = 0; i < alpha.Length; i++) { if (covered[i]) coveredCount++; enclosed[i] = covered[i] && !filled[i] && de[i] < reach; }
-                var spots = Label(enclosed, R, out int spotCount);
+                for (int i = 0; i < length; i++) { if (covered[i]) coveredCount++; enclosed[i] = covered[i] && !filled[i] && de[i] < reach; }
+                var spots = Label(enclosed, width, height, out int spotCount, scratch.spots, scratch.stack);
                 var spotSize = new int[spotCount];
-                for (int i = 0; i < spots.Length; i++) if (spots[i] >= 0) spotSize[spots[i]]++;
-                for (int i = 0; i < alpha.Length; i++)
+                for (int i = 0; i < length; i++) if (spots[i] >= 0) spotSize[spots[i]]++;
+                for (int i = 0; i < length; i++)
                     if (spots[i] >= 0 && spotSize[spots[i]] < coveredCount * 0.25f) alpha[i] = 1f;
             }
             return alpha;
@@ -665,7 +726,17 @@ namespace lilMCR.EdgeFade
         }
 
         static float Median(List<float> v) { v.Sort(); return v[v.Count / 2]; }
-        static float ToLinear(byte b) { return Mathf.GammaToLinearSpace(b / 255f); }
+        private static readonly float[] GammaToLinearBytes = BuildGammaTable();
+
+        private static float[] BuildGammaTable()
+        {
+            var values = new float[256];
+            for (int i = 0; i < values.Length; i++)
+                values[i] = Mathf.GammaToLinearSpace(i / 255f);
+            return values;
+        }
+
+        static float ToLinear(byte b) { return GammaToLinearBytes[b]; }
         static byte ToGamma(float v) { return (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.LinearToGammaSpace(Mathf.Clamp01(v)) * 255f), 0, 255); }
 
         static Vector3 Oklab(Color c)

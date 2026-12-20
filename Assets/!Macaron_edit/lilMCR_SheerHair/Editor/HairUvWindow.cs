@@ -16,7 +16,6 @@ namespace Macaron.Hair
     internal sealed class HairUvWindow : EditorWindow
     {
         static HairUvWindow current;
-        public static bool IsOpen => current != null;
         public static void RepaintIfOpen() { if (current) { current.Reload(false); current.Repaint(); } }
 
         // Shared with the Scene view selection of the inspector.
@@ -274,7 +273,6 @@ namespace Macaron.Hair
         {
             public string Path, Name, Mesh = "";
             public int Triangles = -1;
-            public bool FromMaskGenerator;
             public DateTime Time;
         }
 
@@ -285,7 +283,7 @@ namespace Macaron.Hair
             foreach (string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { folder }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                var e = new AreaEntry { Path = path, Name = System.IO.Path.GetFileNameWithoutExtension(path), FromMaskGenerator = fromMasks };
+                var e = new AreaEntry { Path = path, Name = System.IO.Path.GetFileNameWithoutExtension(path) };
                 var importer = AssetImporter.GetAtPath(path);
                 string[] meta = importer != null && importer.userData != null ? importer.userData.Split('|') : new string[0];
                 if (!fromMasks && meta.Length >= 3 && meta[0] == AreaMetaTag) { int.TryParse(meta[1], out e.Triangles); e.Mesh = meta[2]; }

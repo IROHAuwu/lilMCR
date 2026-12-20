@@ -281,12 +281,10 @@ Shader "Hidden/Macaron/LayerToneBaker"
                 #elif defined(_LUT3D_TO_2D)
                     float4 col;
                     float3 res = float3(_ResX, _ResY, _ResX * _ResY);
-                    float3 resInv = rcp(float3(res.x, -res.y, res.z));
                     float resMin = res.z - 1;
                     col.r =       ((uint)input.positionCS.x % (uint)res.z) / resMin;
                     col.g = 1.0 - ((uint)input.positionCS.y % (uint)res.z) / resMin;
                     col.b = ((uint)input.positionCS.x / (uint)res.z) / resMin + ((_ResY - 1 - (uint)input.positionCS.y / (uint)res.z) / resMin * _ResX);
-                    //col.rgb = (col.rgb - col.rgb * resInv.z) + 0.5 * resInv.z;
                     uint w,h,d,l;
                     _MainTex3D.GetDimensions(0,w,h,d,l);
                     col.rgb = (col.rgb - col.rgb / (float)w) + 0.5 / (float)w;

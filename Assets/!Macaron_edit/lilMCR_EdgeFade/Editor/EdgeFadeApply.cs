@@ -151,8 +151,8 @@ namespace lilMCR.EdgeFade
                 }
                 finally { AssetDatabase.StopAssetEditing(); }
 
-                if (o.mask != null) o.material.SetTexture("_AlphaMask", Import(basePath + "_Mask.png", source.GetTexture("_MainTex"), true));
-                if (o.main != null) o.material.SetTexture("_MainTex", Import(basePath + "_Main.png", source.GetTexture("_MainTex"), false));
+                if (o.mask != null) o.material.SetTexture("_AlphaMask", Import(basePath + "_Mask.png", source.GetTexture("_MainTex"), true, o.mask.width, o.mask.height));
+                if (o.main != null) o.material.SetTexture("_MainTex", Import(basePath + "_Main.png", source.GetTexture("_MainTex"), false, o.main.width, o.main.height));
                 var mat = SaveMaterial(o.material, basePath + ".mat");
                 var info = new AppliedInfo
                 {
@@ -278,16 +278,15 @@ namespace lilMCR.EdgeFade
                 var px = new Color32[w * h];
                 for (int i = 0; i < px.Length; i++) { byte v = src[i]; px[i] = new Color32(v, v, v, 255); }
                 var tmp = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
-                tmp.SetPixels32(px); tmp.Apply();
+                tmp.SetPixels32(px);
                 png = tmp.EncodeToPNG();
                 Object.DestroyImmediate(tmp);
             }
             else png = tex.EncodeToPNG();
             File.WriteAllBytes(path, png);
-            AssetDatabase.ImportAsset(path);
         }
 
-        static Texture2D Import(string path, Texture like, bool mask)
+        static Texture2D Import(string path, Texture like, bool mask, int width, int height)
         {
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
@@ -314,8 +313,7 @@ namespace lilMCR.EdgeFade
                     if (src != null) { importer.wrapMode = src.wrapMode; importer.filterMode = src.filterMode; importer.anisoLevel = src.anisoLevel; }
                 }
                 // Never smaller than the file: a texture that is not a power of two (1500 px) keeps its size (2048 cap).
-                var size = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                importer.maxTextureSize = size != null ? Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.Max(size.width, size.height)), 32, 8192) : 2048;
+                importer.maxTextureSize = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.Max(width, height)), 32, 8192);
                 importer.SaveAndReimport();
             }
             var imported = AssetDatabase.LoadAssetAtPath<Texture2D>(path);

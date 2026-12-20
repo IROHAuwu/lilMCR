@@ -2536,10 +2536,10 @@ void Macaron_UzumoreOS(float3 normalOS, float2 uvMain, inout float4 positionOS)
     // and uses Cull Front (back-facing triangles seen from inside). Drop every vertex close enough to intrude on the
     // band regardless of normal direction so no outline band or polygon floats in front of the pushed surface.
     #if (!defined(LIL_MULTI) || defined(LIL_MULTI_INPUTS_OUTLINE)) && !defined(LIL_FUR) && !defined(LIL_REFRACTION) && !defined(LIL_GEM)
-        float sx = length(LIL_MATRIX_M._m00_m10_m20);
-        float sy = length(LIL_MATRIX_M._m01_m11_m21);
-        float sz = length(LIL_MATRIX_M._m02_m12_m22);
-        float objScale = max(max(sx, sy), sz);
+        float sx2 = dot(LIL_MATRIX_M._m00_m10_m20, LIL_MATRIX_M._m00_m10_m20);
+        float sy2 = dot(LIL_MATRIX_M._m01_m11_m21, LIL_MATRIX_M._m01_m11_m21);
+        float sz2 = dot(LIL_MATRIX_M._m02_m12_m22, LIL_MATRIX_M._m02_m12_m22);
+        float objScale = sqrt(max(max(sx2, sy2), sz2));
         float outlineMargin = (max(_OutlineWidth, 0.0) * 0.01 + max(_OutlineZBias, 0.0)) * objScale + 0.002;
     #else
         float outlineMargin = 0.01;

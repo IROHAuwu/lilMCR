@@ -421,7 +421,7 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
-        private readonly struct VertexIslandKey : IEquatable<VertexIslandKey>
+        internal readonly struct VertexIslandKey : IEquatable<VertexIslandKey>
         {
             private readonly int _ux, _uy, _px, _py, _pz;
 

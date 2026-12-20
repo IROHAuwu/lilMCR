@@ -328,7 +328,6 @@ namespace Chromaloom
         // preview proxy renderers, so Photo Craft previews live on Body Studio / MA deformed avatars without
         // excluding the avatar from NDMF preview.
         bool previewVisible,hasDirectPreviewExclusion,suspendedByCoordinator;
-        GameObject previewTarget;
 
         [InitializeOnLoadMethod]
         static void RegisterPreviewCoordinator()
@@ -403,7 +402,6 @@ namespace Chromaloom
         void ReleaseDirectPreview()
         {
             hasDirectPreviewExclusion=false;
-            previewTarget=null;
             MacaronPreviewCoordinator.ReleaseNdmfAvatarExclusion(this);
         }
         void SyncDirectPreview()
@@ -413,7 +411,6 @@ namespace Chromaloom
                 ReleaseDirectPreview();
                 return;
             }
-            previewTarget=mesh.gameObject;
         }
 
         bool hairWarning;

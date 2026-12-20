@@ -68,16 +68,16 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                 o.screen = ComputeNonStereoScreenPos(o.pos);
                 return o;
             }
-            float sampleShadow(float2 uv, float receiver)
+            float sampleShadow(float2 uv, float receiver, float nowTick)
             {
                 if(!(all(uv > 0) && all(uv < 1))) return 0;
                 float4 data = tex2D(_ShadowMap, uv);
                 // Ordinary avatar/world colors cannot become depth samples (capture key in G). R holds the depth plus
                 // 2 x a quarter-second tick: a stale map (VRChat removed or disabled the capture camera) stops casting.
-                if(_CaptureKey < 1 || abs(data.g + _CaptureKey) > 0.25) return 0;
+                if(abs(data.g + _CaptureKey) > 0.25) return 0;
                 float tick = floor(data.r * 0.5);
                 float depth01 = data.r - 2.0 * tick;
-                float age = fmod(fmod(floor(_Time.y * 4.0), 256.0) - tick + 256.0, 256.0);
+                float age = fmod(nowTick - tick + 256.0, 256.0);
                 if(tick < 0 || age > 1.5) return 0;
                 float caster = lerp(_Near, _Far, depth01);
                 return depth01 >= 0 && depth01 < 0.99999 && receiver > caster + _Bias;
@@ -126,9 +126,11 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                 suv.y = lerp(suv.y, 1-suv.y, _FlipY);
                 float2 texelStep = abs(_ShadowMap_TexelSize.xy);
                 float shadow = 0;
-                if(_Softness <= 0.0)
+                float nowTick = fmod(floor(_Time.y * 4.0), 256.0);
+                if(_CaptureKey < 1.0) shadow = 0.0;
+                else if(_Softness <= 0.0)
                 {
-                    shadow = sampleShadow(suv, p.z);
+                    shadow = sampleShadow(suv, p.z, nowTick);
                 }
                 else if(_Softness <= 1.0)
                 {
@@ -137,10 +139,10 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                     float2 coord = suv * mapSize - 0.5;
                     float2 baseUV = (floor(coord) + 0.5) * texelStep;
                     float2 f = frac(coord);
-                    float s00 = sampleShadow(baseUV, p.z);
-                    float s10 = sampleShadow(baseUV + float2(texelStep.x, 0), p.z);
-                    float s01 = sampleShadow(baseUV + float2(0, texelStep.y), p.z);
-                    float s11 = sampleShadow(baseUV + texelStep, p.z);
+                    float s00 = sampleShadow(baseUV, p.z, nowTick);
+                    float s10 = sampleShadow(baseUV + float2(texelStep.x, 0), p.z, nowTick);
+                    float s01 = sampleShadow(baseUV + float2(0, texelStep.y), p.z, nowTick);
+                    float s11 = sampleShadow(baseUV + texelStep, p.z, nowTick);
                     float bilerp = lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
                     float nearest = f.x < 0.5 ? (f.y < 0.5 ? s00 : s01) : (f.y < 0.5 ? s10 : s11);
                     shadow = lerp(nearest, bilerp, saturate(_Softness));
@@ -162,12 +164,12 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                     float2 rot;
                     sincos(angle, rot.y, rot.x);
                     float2 radius = texelStep * _Softness;
-                    shadow = sampleShadow(suv, p.z);
+                    shadow = sampleShadow(suv, p.z, nowTick);
                     [unroll] for(int k = 0; k < 8; k++)
                     {
                         float2 o = vogel8[k];
                         float2 r = float2(o.x * rot.x - o.y * rot.y, o.x * rot.y + o.y * rot.x);
-                        shadow += sampleShadow(suv + r * radius, p.z);
+                        shadow += sampleShadow(suv + r * radius, p.z, nowTick);
                     }
                     shadow *= (1.0 / 9.0);
                 }

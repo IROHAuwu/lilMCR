@@ -319,7 +319,7 @@ public sealed partial class PhotoCraft {
         int mode=Array.IndexOf(PsdIndex.Modes,a.mode);
         int shownMode=!a.folder&&mode>24?mode-1:mode;
         EditorGUI.BeginChangeCheck();
-        int next=EditorGUI.Popup(R(x,y,w*.43f,19),shownMode,a.folder?PsdIndex.Labels:PsdIndex.Labels.Where((_,j)=>j!=24).ToArray());
+        int next=EditorGUI.Popup(R(x,y,w*.43f,19),shownMode,a.folder?PsdIndex.Labels:PsdIndex.LayerLabels);
         if(next>=0&&next!=shownMode)a.mode=PsdIndex.Modes[!a.folder&&next>=24?next+1:next];
         Label(R(x+w*.46f,y,45,19),L("不透明度","不透明度"),dim,9);
         int percent=Mathf.RoundToInt(a.opacity*100f/255);

@@ -67,13 +67,27 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
+        private static readonly List<Material> watchMaterials = new List<Material>();
+
         static void Watch()
         {
             if(entries.Count == 0 || suspended) return;
             foreach(var e in entries)
             {
                 if(e.renderer == null) continue;
-                if(!SameMaterials(e.renderer.sharedMaterials, e.preview)) { Drop(); return; }
+                bool same;
+                try
+                {
+                    e.renderer.GetSharedMaterials(watchMaterials);
+                    same = watchMaterials.Count == e.preview.Length;
+                    for (int i = 0; same && i < watchMaterials.Count; i++)
+                        same = watchMaterials[i] == e.preview[i];
+                }
+                finally
+                {
+                    watchMaterials.Clear();
+                }
+                if(!same) { Drop(); return; }
             }
         }
 

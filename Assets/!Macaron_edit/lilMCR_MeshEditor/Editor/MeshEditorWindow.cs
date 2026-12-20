@@ -35,6 +35,7 @@ namespace liltoon_MCR.MeshEditor
         private Mesh originalMesh;
         private string originalMeshPath;
         private Material material;
+        private readonly List<Material> materialScratch = new List<Material>();
         private Texture background;
         private Vector2[] uv;
         private int[] indices;
@@ -180,10 +181,11 @@ namespace liltoon_MCR.MeshEditor
                 }
                 if (source != null)
                 {
-                    Material[] mats = source.sharedMaterials;
-                    var labels = new string[mats.Length];
-                    for (int i = 0; i < mats.Length; i++)
-                        labels[i] = i + ": " + (mats[i] == null ? MT.T("無材質") : mats[i].name);
+                    source.GetSharedMaterials(materialScratch);
+                    var labels = new string[materialScratch.Count];
+                    for (int i = 0; i < materialScratch.Count; i++)
+                        labels[i] = i + ": " + (materialScratch[i] == null ? MT.T("無材質") : materialScratch[i].name);
+                    materialScratch.Clear();
                     EditorGUI.BeginChangeCheck();
                     slot = EditorGUILayout.Popup(MT.T("材質槽 / Submesh"), slot, labels);
                     if (EditorGUI.EndChangeCheck()) Load();
@@ -398,9 +400,10 @@ namespace liltoon_MCR.MeshEditor
             mesh = MeshEditorOps.GetSharedMesh(source);
             if (mesh == null) { error = MT.T("找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"); return; }
 
-            Material[] mats = source.sharedMaterials;
             if (slot < 0 || slot >= mesh.subMeshCount) { error = MT.T("材質槽沒有對應的 Submesh。"); return; }
-            material = mats != null && slot < mats.Length ? mats[slot] : null;
+            source.GetSharedMaterials(materialScratch);
+            material = slot < materialScratch.Count ? materialScratch[slot] : null;
+            materialScratch.Clear();
 
             if (mesh.GetTopology(slot) != MeshTopology.Triangles) { error = MT.T("只支援三角形拓撲。"); return; }
 

@@ -8,7 +8,7 @@ namespace Chromaloom
     {
         // PSD compression IDs 2/3: one RFC 1950 stream per channel. Keep
         // decode bounded by the channel record (never the following layer).
-        static byte[] DecodeZip8(BinaryReader reader,long end,int width,int height,bool prediction)
+        static byte[] DecodeZip8(BinaryReader reader,long end,int width,int height,bool prediction,byte[] reuse)
         {
             var stream=reader.BaseStream;
             long payload=end-stream.Position;
@@ -19,7 +19,7 @@ namespace Chromaloom
             var compressed=reader.ReadBytes((int)payload-6);
             if(compressed.Length!=payload-6)throw new EndOfStreamException();
             uint expect=unchecked((uint)I(reader));
-            var data=new byte[checked(width*height)];
+            var data=reuse??new byte[checked(width*height)];
             using(var input=new MemoryStream(compressed,false))
             using(var z=new DeflateStream(input,CompressionMode.Decompress)){
                 ReadExact(z,data,0,data.Length);
