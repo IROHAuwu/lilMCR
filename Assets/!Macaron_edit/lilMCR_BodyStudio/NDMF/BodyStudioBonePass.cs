@@ -94,7 +94,7 @@ namespace lilMCR.BodyStudio
                 ? CaptureBoneProxies(avatarRoot, tBoneProxy)
                 : null;
 
-            HashSet<Transform> skeletonSet = prot.handleDirectBoneParentedAccessories
+            HashSet<Transform> skeletonSet = (prot.handleDirectBoneParentedAccessories || prot.syncConstraintsAndContacts)
                 ? CollectSkeletonTransformSet(avatarRoot.transform, map)
                 : null;
 
@@ -121,8 +121,11 @@ namespace lilMCR.BodyStudio
             var rebindDupToIsoBone = new Dictionary<Transform, Transform>();
             var rebindDupToPropBone = new Dictionary<Transform, Transform>();
             var isolatedDeltas = new Dictionary<Transform, Vector3>();
+            var obliqueRotations = new Dictionary<Transform, Quaternion>();
+            var skipAnimatedScaleAdjusterBones = new HashSet<Transform>();
             var processedPosDups = new HashSet<Transform>();
             var compensatedDupChildren = new HashSet<Transform>();
+            var adjustedAccessoryRoots = new HashSet<Transform>();
 
             for (int i = 0; i < targets.Count; i++)
             {
@@ -131,6 +134,11 @@ namespace lilMCR.BodyStudio
 
                 bool hasPosDelta = t.LocalPositionDelta.sqrMagnitude > 1e-12f;
                 bool hasIsoScale = t.IsIsolatedScale && (t.ScaleMultiplier - Vector3.one).sqrMagnitude > 1e-8f;
+                bool hasOblique = hasIsoScale
+                    && prot.enableObliqueBoneScale
+                    && t.HasObliqueScaleRotation
+                    && Quaternion.Angle(t.ObliqueScaleRotation, Quaternion.identity) > 1e-3f;
+                Quaternion targetObliqueRot = hasOblique ? t.ObliqueScaleRotation : Quaternion.identity;
                 Vector3 propScale = t.IsIsolatedScale
                     ? (t.HasPropagatedScale ? t.PropagatedScaleMultiplier : Vector3.one)
                     : t.ScaleMultiplier;
@@ -151,15 +159,34 @@ namespace lilMCR.BodyStudio
                 {
                     result.AppliedScaleMultipliers[t.Bone] = t.ScaleMultiplier;
                     isolatedDeltas[t.Bone] = t.ScaleMultiplier;
+                    if (hasOblique)
+                    {
+                        obliqueRotations[t.Bone] = targetObliqueRot;
+                        result.ObliqueScaleRotations[t.Bone] = targetObliqueRot;
+                    }
+
                     Transform scaleProxy = FindDirectScaleProxy(t.Bone);
                     if (scaleProxy != null)
                     {
-                        // Pre-existing MA Scale Adjuster already ran ScaleAdjusterPass: stack multiplicatively on ScaleProxy,
-                        // and also rebind any remaining direct bone refs (e.g. MA MergeArmature clothes) onto _BodyStudioScale.
-                        Vector3 stacked = Vector3.Scale(scaleProxy.localScale, t.ScaleMultiplier);
-                        scaleProxy.localScale = stacked;
-                        result.IsolatedBoneScales[t.Bone] = stacked;
-                        directRebindTargets[t.Bone] = t.ScaleMultiplier;
+                        if (hasOblique)
+                        {
+                            // Keep pre-existing MA ScaleProxy in t.Bone's unrotated axes (preserving its curves)
+                            // and insert an oblique _BodyStudioScale child beneath ScaleProxy and t.Bone.
+                            directRebindTargets[scaleProxy] = t.ScaleMultiplier;
+                            obliqueRotations[scaleProxy] = targetObliqueRot;
+                            directRebindTargets[t.Bone] = t.ScaleMultiplier;
+                            result.IsolatedBoneScales[t.Bone] = t.ScaleMultiplier;
+                            skipAnimatedScaleAdjusterBones.Add(t.Bone);
+                        }
+                        else
+                        {
+                            // Pre-existing MA Scale Adjuster already ran ScaleAdjusterPass: stack multiplicatively on ScaleProxy,
+                            // and also rebind any remaining direct bone refs (e.g. MA MergeArmature clothes) onto _BodyStudioScale.
+                            Vector3 stacked = Vector3.Scale(scaleProxy.localScale, t.ScaleMultiplier);
+                            scaleProxy.localScale = stacked;
+                            result.IsolatedBoneScales[t.Bone] = stacked;
+                            directRebindTargets[t.Bone] = t.ScaleMultiplier;
+                        }
                     }
                     else
                     {
@@ -210,9 +237,9 @@ namespace lilMCR.BodyStudio
                                 }
                                 if (skeletonSet != null) skeletonSet.Add(dup);
                                 CompensateDirectChildrenOfIsolatedDup(
-                                    dup, t.Bone, t.ScaleMultiplier, rawPreWorld,
+                                    dup, t.Bone, t.ScaleMultiplier, targetObliqueRot, rawPreWorld,
                                     targetBoneSet, targetByDup, skeletonSet,
-                                    prot.handleDirectBoneParentedAccessories, compensatedDupChildren);
+                                    prot.handleDirectBoneParentedAccessories, compensatedDupChildren, adjustedAccessoryRoots);
                             }
                             else if (!isolatedDeltas.ContainsKey(dup))
                             {
@@ -222,14 +249,25 @@ namespace lilMCR.BodyStudio
                                     if ((propDupDelta - Vector3.one).sqrMagnitude > 1e-8f)
                                         dup.localScale = Vector3.Scale(dup.localScale, propDupDelta);
                                 }
-                                Vector3 dupDelta = MapDeltaScaleToChildWithoutShear(relativeRot, t.ScaleMultiplier);
+                                Transform dupScaleProxy = FindDirectScaleProxy(dup);
+                                Quaternion isoWorldRot = t.Bone.rotation * targetObliqueRot;
+                                Quaternion isoRelRot = Quaternion.Inverse(isoWorldRot) * dup.rotation;
+                                bool useDupOblique = hasOblique && dupScaleProxy == null;
+                                Vector3 dupDelta = useDupOblique
+                                    ? t.ScaleMultiplier
+                                    : MapDeltaScaleToChildWithoutShear(isoRelRot, t.ScaleMultiplier);
                                 if ((dupDelta - Vector3.one).sqrMagnitude > 1e-8f)
                                 {
                                     isolatedDeltas[dup] = dupDelta;
                                     result.AppliedScaleMultipliers[dup] = dupDelta;
+                                    if (useDupOblique)
+                                    {
+                                        Quaternion dupObRot = Quaternion.Inverse(dup.rotation) * isoWorldRot;
+                                        obliqueRotations[dup] = dupObRot;
+                                        result.ObliqueScaleRotations[dup] = dupObRot;
+                                    }
                                     if (skeletonSet != null) skeletonSet.Add(dup);
 
-                                    Transform dupScaleProxy = FindDirectScaleProxy(dup);
                                     if (dupScaleProxy != null)
                                     {
                                         Vector3 stacked = Vector3.Scale(dupScaleProxy.localScale, dupDelta);
@@ -244,9 +282,9 @@ namespace lilMCR.BodyStudio
                                     }
 
                                     CompensateDirectChildrenOfIsolatedDup(
-                                        dup, t.Bone, t.ScaleMultiplier, rawPreWorld,
+                                        dup, t.Bone, t.ScaleMultiplier, targetObliqueRot, rawPreWorld,
                                         targetBoneSet, targetByDup, skeletonSet,
-                                        prot.handleDirectBoneParentedAccessories, compensatedDupChildren);
+                                        prot.handleDirectBoneParentedAccessories, compensatedDupChildren, adjustedAccessoryRoots);
                                 }
                             }
                         }
@@ -272,25 +310,39 @@ namespace lilMCR.BodyStudio
             if (directRebindTargets.Count > 0 || rebindDupToIsoBone.Count > 0 || rebindDupToPropBone.Count > 0)
             {
                 RebindDirectBoneRefsToVirtualScale(
-                    ctx, avatarRoot, directRebindTargets, rebindDupToIsoBone, rebindDupToPropBone, rawPreWorld);
+                    ctx, avatarRoot, directRebindTargets, obliqueRotations,
+                    rebindDupToIsoBone, rebindDupToPropBone, rawPreWorld, result.PreWorldMatrices);
             }
 
             // 3. Stack multiplicatively onto any existing animated ScaleProxy / MA Scale Adjuster curves (V11)
             if (result.AppliedScaleMultipliers.Count > 0)
             {
-                ScaleExistingAnimatedScaleAdjusters(ctx, avatarRoot, tScaleAdj, result.AppliedScaleMultipliers);
+                ScaleExistingAnimatedScaleAdjusters(
+                    ctx, avatarRoot, tScaleAdj, result.AppliedScaleMultipliers, skipAnimatedScaleAdjusterBones);
             }
 
             // 4. Direct bone-parented non-bone accessories under isolated-scale bones (V13)
             if (prot.handleDirectBoneParentedAccessories && skeletonSet != null)
             {
-                AdjustDirectBoneParentedAccessories(result.AppliedScaleMultipliers, result.IsolatedBoneScales, skeletonSet, compensatedDupChildren, targetByDup);
+                AdjustDirectBoneParentedAccessories(
+                    result.AppliedScaleMultipliers, result.IsolatedBoneScales, obliqueRotations,
+                    skeletonSet, compensatedDupChildren, targetByDup, adjustedAccessoryRoots);
             }
 
             // 5. Evaluate post-deform matrices before floor shift & apply mandatory floor protection (V12)
             var propWorldNoFloor = new Dictionary<Transform, Matrix4x4>(128);
             var postWorldNoFloor = new Dictionary<Transform, Matrix4x4>(128);
-            CapturePostMatrices(avatarRoot.transform, isolatedDeltas, propWorldNoFloor, postWorldNoFloor);
+            CapturePostMatrices(avatarRoot.transform, isolatedDeltas, obliqueRotations, propWorldNoFloor, postWorldNoFloor);
+            foreach (var kv in propWorldNoFloor)
+                result.PropWorldNoFloor[kv.Key] = kv.Value;
+
+            // Sync Static Mode VRCConstraint / Unity IConstraint & VRCContact before floor shift while live == propWorldNoFloor
+            if (prot.syncConstraintsAndContacts)
+            {
+                SyncConstraintsAndContacts(
+                    avatarRoot, prot, rawPreWorld, propWorldNoFloor, postWorldNoFloor,
+                    isolatedDeltas, skeletonSet, adjustedAccessoryRoots, result);
+            }
 
             float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, postWorldNoFloor);
             float deltaYFoot = yAfter - yBefore;
@@ -317,6 +369,13 @@ namespace lilMCR.BodyStudio
                         pivot.position += new Vector3(0f, -effectiveDeltaY, 0f);
                     }
                 }
+            }
+
+            // When MA FloorAdjuster is absent, pivot already shifted above; apply cross-hierarchy floor Y delta now.
+            // When MA FloorAdjuster is present, BodyStudioPlugin.RefreshMatricesAfterFloor applies it in Pass 2 after MA runs.
+            if (prot.syncConstraintsAndContacts && !hasMAFloor && result.FloorAdjusted)
+            {
+                ApplyPostFloorConstraintSync(avatarRoot, result);
             }
 
             // Populate PostWorldMatrices from live transforms (RefreshMatricesAfterFloor in Pass 2 will refresh after FloorAdjusterPass)
@@ -354,7 +413,9 @@ namespace lilMCR.BodyStudio
             // 8. VRCPhysBone & VRCPhysBoneCollider sync (no double-scaling, V3)
             if (prot.syncPhysBones)
             {
-                SyncPhysBonesAndColliders(avatarRoot, rawPreWorld, propWorldNoFloor, postWorldNoFloor, result.AppliedScaleMultipliers, result.IsolatedBoneScales);
+                SyncPhysBonesAndColliders(
+                    avatarRoot, rawPreWorld, propWorldNoFloor, postWorldNoFloor,
+                    result.AppliedScaleMultipliers, result.IsolatedBoneScales, obliqueRotations);
             }
 
             return result;
@@ -398,6 +459,9 @@ namespace lilMCR.BodyStudio
                 syncPhysBones = prot.syncPhysBones,
                 compensateBoneProxies = prot.compensateBoneProxies,
                 handleDirectBoneParentedAccessories = prot.handleDirectBoneParentedAccessories,
+                syncConstraintsAndContacts = false,
+                syncSpsContactRadius = false,
+                enableObliqueBoneScale = false,
             };
             BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                 avatarRoot,
@@ -442,8 +506,21 @@ namespace lilMCR.BodyStudio
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
             if ((hasNonDefaultStart && (prot.floorProtection || prot.syncViewPosition)) || Mathf.Abs(prot.floorOffsetY) > 1e-4f || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
             {
+                var toggleDefaultProt = new BodyProtectionSettings
+                {
+                    floorProtection = prot.floorProtection,
+                    floorOffsetY = prot.floorOffsetY,
+                    syncViewPosition = prot.syncViewPosition,
+                    viewPositionOffset = prot.viewPositionOffset,
+                    syncPhysBones = prot.syncPhysBones,
+                    compensateBoneProxies = prot.compensateBoneProxies,
+                    handleDirectBoneParentedAccessories = prot.handleDirectBoneParentedAccessories,
+                    syncConstraintsAndContacts = false,
+                    syncSpsContactRadius = false,
+                    enableObliqueBoneScale = false,
+                };
                 BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
-                    avatarRoot, map, in defaultMain, in defaultFine, in prot,
+                    avatarRoot, map, in defaultMain, in defaultFine, in toggleDefaultProt,
                     out _, out Dictionary<Transform, Matrix4x4> defPost, out _, out float defYAfter);
                 PropagateCustomIsolatedScalesToScaleProxies(
                     avatarRoot.transform, defPost, result.PreWorldMatrices, toggleTargetByDup);
@@ -667,10 +744,13 @@ namespace lilMCR.BodyStudio
 
                     MarkSubtreeNonStatic(root, ignored, nonStatic);
                 }
-                else if (comp is UnityEngine.Animations.IConstraint
+                else if (IsUnityIConstraint(comp)
                     || tn.IndexOf("Constraint", StringComparison.Ordinal) >= 0)
                 {
                     nonStatic.Add(comp.transform);
+                    var ttField = ct.GetField("TargetTransform", bf);
+                    if (ttField != null && ttField.GetValue(comp) is Transform tt && tt != null)
+                        nonStatic.Add(tt);
                 }
             }
 
@@ -727,16 +807,20 @@ namespace lilMCR.BodyStudio
             Transform dup,
             Transform targetBone,
             Vector3 targetDeltaScale,
+            Quaternion targetObliqueRot,
             Dictionary<Transform, Matrix4x4> rawPreWorld,
             HashSet<Transform> targetBoneSet,
             Dictionary<Transform, Transform> targetByDup,
             HashSet<Transform> skeletonSet,
             bool handleAccessories,
-            HashSet<Transform> compensatedChildren)
+            HashSet<Transform> compensatedChildren,
+            HashSet<Transform> adjustedAccessoryRoots)
         {
             if (dup == null || targetBone == null || dup.childCount == 0) return;
             if (!rawPreWorld.TryGetValue(targetBone, out Matrix4x4 bonePre)) return;
             Matrix4x4 bonePreInv = bonePre.inverse;
+            Matrix4x4 isoLocal = BuildLocalScaleOperator(targetDeltaScale, targetObliqueRot);
+            Quaternion isoWorldRot = targetBone.rotation * targetObliqueRot;
 
             for (int i = 0; i < dup.childCount; i++)
             {
@@ -753,10 +837,11 @@ namespace lilMCR.BodyStudio
                 if (!isSkeletonChild && !isRigidAccessory) continue;
 
                 compensatedChildren.Add(c);
+                adjustedAccessoryRoots?.Add(c);
 
                 Vector3 cWorldPre = rawPreWorld.TryGetValue(c, out Matrix4x4 cPre) ? (Vector3)cPre.GetColumn(3) : c.position;
                 Vector3 relInBone = bonePreInv.MultiplyPoint3x4(cWorldPre);
-                Vector3 deltaInBone = Vector3.Scale(relInBone, targetDeltaScale - Vector3.one);
+                Vector3 deltaInBone = isoLocal.MultiplyPoint3x4(relInBone) - relInBone;
                 if (deltaInBone.sqrMagnitude > 1e-12f)
                 {
                     Vector3 worldShift = targetBone.TransformVector(deltaInBone);
@@ -765,7 +850,7 @@ namespace lilMCR.BodyStudio
 
                 if (isRigidAccessory)
                 {
-                    Quaternion relRot = Quaternion.Inverse(targetBone.rotation) * c.rotation;
+                    Quaternion relRot = Quaternion.Inverse(isoWorldRot) * c.rotation;
                     Vector3 compScale = MapDeltaScaleToChildWithoutShear(relRot, targetDeltaScale);
                     c.localScale = Vector3.Scale(c.localScale, compScale);
                 }
@@ -884,7 +969,20 @@ namespace lilMCR.BodyStudio
         {
             var iso = new HashSet<Transform>();
             var prop = new HashSet<Transform>();
-            var prot = studio.protection ?? BodyProtectionSettings.Default();
+            var srcProt = studio.protection ?? BodyProtectionSettings.Default();
+            var prot = new BodyProtectionSettings
+            {
+                floorProtection = srcProt.floorProtection,
+                floorOffsetY = srcProt.floorOffsetY,
+                syncViewPosition = srcProt.syncViewPosition,
+                viewPositionOffset = srcProt.viewPositionOffset,
+                syncPhysBones = srcProt.syncPhysBones,
+                compensateBoneProxies = srcProt.compensateBoneProxies,
+                handleDirectBoneParentedAccessories = srcProt.handleDirectBoneParentedAccessories,
+                syncConstraintsAndContacts = false,
+                syncSpsContactRadius = false,
+                enableObliqueBoneScale = false,
+            };
 
             Action<BodyMainParams, BodyFineParams> collectFrom = (m, f) =>
             {
@@ -949,9 +1047,17 @@ namespace lilMCR.BodyStudio
                 CaptureAllMatrices(current.GetChild(i), output);
         }
 
+        private static Matrix4x4 BuildLocalScaleOperator(Vector3 scale, Quaternion obliqueRot)
+        {
+            if (obliqueRot == Quaternion.identity || Quaternion.Angle(obliqueRot, Quaternion.identity) <= 1e-3f)
+                return Matrix4x4.Scale(scale);
+            return Matrix4x4.Rotate(obliqueRot) * Matrix4x4.Scale(scale) * Matrix4x4.Rotate(Quaternion.Inverse(obliqueRot));
+        }
+
         private static void CapturePostMatrices(
             Transform current,
             Dictionary<Transform, Vector3> isolatedDeltas,
+            Dictionary<Transform, Quaternion> obliqueRotations,
             Dictionary<Transform, Matrix4x4> propWorld,
             Dictionary<Transform, Matrix4x4> postWorld)
         {
@@ -959,24 +1065,33 @@ namespace lilMCR.BodyStudio
             Matrix4x4 w = current.localToWorldMatrix;
             propWorld[current] = w;
 
-            // For isolated-scale bones, reflect deltaScale in postWorld[bone] for PhysBone/BoneProxy compensation;
+            // For isolated-scale bones, reflect deltaScale in postWorld[bone] for PhysBone/BoneProxy/Constraint/Contact compensation;
             // cloth skinning uses live hierarchy matrices (RefreshMatricesAfterFloor in Pass 2).
             if (isolatedDeltas.TryGetValue(current, out Vector3 delta))
-                postWorld[current] = w * Matrix4x4.Scale(delta);
+            {
+                Quaternion obRot = obliqueRotations != null && obliqueRotations.TryGetValue(current, out Quaternion q)
+                    ? q
+                    : Quaternion.identity;
+                postWorld[current] = w * BuildLocalScaleOperator(delta, obRot);
+            }
             else
+            {
                 postWorld[current] = w;
+            }
 
             for (int i = 0; i < current.childCount; i++)
-                CapturePostMatrices(current.GetChild(i), isolatedDeltas, propWorld, postWorld);
+                CapturePostMatrices(current.GetChild(i), isolatedDeltas, obliqueRotations, propWorld, postWorld);
         }
 
         private static void RebindDirectBoneRefsToVirtualScale(
             BuildContext ctx,
             GameObject avatarRoot,
             Dictionary<Transform, Vector3> isoTargets,
+            Dictionary<Transform, Quaternion> obliqueRotations,
             Dictionary<Transform, Transform> rebindDupToIsoBone,
             Dictionary<Transform, Transform> rebindDupToPropBone,
-            Dictionary<Transform, Matrix4x4> preWorld)
+            Dictionary<Transform, Matrix4x4> preWorld,
+            Dictionary<Transform, Matrix4x4> resultPreWorld)
         {
             // Collect isolated bones that are referenced either directly or via an eligible $GUID merged duplicate
             var neededIsoBones = new HashSet<Transform>();
@@ -1003,6 +1118,10 @@ namespace lilMCR.BodyStudio
             foreach (Transform bone in neededIsoBones)
             {
                 Vector3 delta = isoTargets[bone];
+                Quaternion obRot = obliqueRotations != null && obliqueRotations.TryGetValue(bone, out Quaternion q)
+                    ? q
+                    : Quaternion.identity;
+                bool hasObRot = Quaternion.Angle(obRot, Quaternion.identity) > 1e-3f;
                 string vName = bone.name + "_BodyStudioScale";
                 Transform existing = bone.Find(vName);
                 Transform vt;
@@ -1017,7 +1136,7 @@ namespace lilMCR.BodyStudio
                     vt = vGo.transform;
                     vt.SetParent(bone, false);
                     vt.localPosition = Vector3.zero;
-                    vt.localRotation = Quaternion.identity;
+                    vt.localRotation = hasObRot ? obRot : Quaternion.identity;
                     vt.localScale = delta;
                     Type pbBlocker = BodyStudioMenuIntegrator.MAType("ModularAvatarPBBlocker");
                     if (pbBlocker != null) vGo.AddComponent(pbBlocker);
@@ -1025,7 +1144,9 @@ namespace lilMCR.BodyStudio
                 boneRemap[bone] = vt;
                 if (preWorld != null && !preWorld.ContainsKey(vt) && preWorld.TryGetValue(bone, out Matrix4x4 bonePre))
                 {
-                    preWorld[vt] = bonePre;
+                    Matrix4x4 vtPre = hasObRot ? (bonePre * Matrix4x4.Rotate(obRot)) : bonePre;
+                    preWorld[vt] = vtPre;
+                    if (resultPreWorld != null) resultPreWorld[vt] = vtPre;
                 }
             }
 
@@ -1086,7 +1207,18 @@ namespace lilMCR.BodyStudio
                         && preWorld.TryGetValue(srcB, out Matrix4x4 srcPre)
                         && preWorld.TryGetValue(dstB, out Matrix4x4 dstPre))
                     {
-                        Matrix4x4 corr = dstPre.inverse * srcPre;
+                        Matrix4x4 corr;
+                        if (dstB.parent == srcB && dstB.localPosition.sqrMagnitude <= 1e-12f)
+                        {
+                            // Exact orthogonal inverse of pure localRotation (det = +1, zero 100x-scale inversion loss).
+                            corr = (dstB.localRotation == Quaternion.identity)
+                                ? Matrix4x4.identity
+                                : Matrix4x4.Rotate(Quaternion.Inverse(dstB.localRotation));
+                        }
+                        else
+                        {
+                            corr = dstPre.inverse * srcPre;
+                        }
                         if (!IsIdentityMatrix(in corr, 1e-6f))
                         {
                             if (newBindposes == null)
@@ -1123,7 +1255,8 @@ namespace lilMCR.BodyStudio
             BuildContext ctx,
             GameObject avatarRoot,
             Type tScaleAdj,
-            Dictionary<Transform, Vector3> appliedScales)
+            Dictionary<Transform, Vector3> appliedScales,
+            HashSet<Transform> skippedBones = null)
         {
             var session = new MacaronBuildClipUtility.BuildClipSession(
                 avatarRoot,
@@ -1157,7 +1290,8 @@ namespace lilMCR.BodyStudio
                             if (axis >= 0)
                             {
                                 Transform t = string.IsNullOrEmpty(b.path) ? basis : basis.Find(b.path);
-                                if (t != null && appliedScales.ContainsKey(t)) targetBone = t;
+                                if (t != null && appliedScales.ContainsKey(t) && (skippedBones == null || !skippedBones.Contains(t)))
+                                    targetBone = t;
                             }
                         }
                         else if (b.type == typeof(Transform))
@@ -1168,7 +1302,8 @@ namespace lilMCR.BodyStudio
                                 Transform t = string.IsNullOrEmpty(b.path) ? basis : basis.Find(b.path);
                                 if (t != null && BodyStudioPlugin.IsVirtualScaleBone(t)
                                     && !t.name.EndsWith("_BodyStudioScale", StringComparison.Ordinal)
-                                    && t.parent != null && appliedScales.ContainsKey(t.parent))
+                                    && t.parent != null && appliedScales.ContainsKey(t.parent)
+                                    && (skippedBones == null || !skippedBones.Contains(t.parent)))
                                 {
                                     targetBone = t.parent;
                                 }
@@ -1291,9 +1426,11 @@ namespace lilMCR.BodyStudio
         private static void AdjustDirectBoneParentedAccessories(
             Dictionary<Transform, Vector3> appliedScales,
             Dictionary<Transform, Vector3> isolatedScales,
+            Dictionary<Transform, Quaternion> obliqueRotations,
             HashSet<Transform> skeletonSet,
             HashSet<Transform> compensatedDupChildren,
-            Dictionary<Transform, Transform> targetByDup)
+            Dictionary<Transform, Transform> targetByDup,
+            HashSet<Transform> adjustedAccessoryRoots)
         {
             foreach (var kv in isolatedScales)
             {
@@ -1301,6 +1438,11 @@ namespace lilMCR.BodyStudio
                 if (bone == null) continue;
                 if (!appliedScales.TryGetValue(bone, out Vector3 deltaScale)) continue;
                 if ((deltaScale - Vector3.one).sqrMagnitude <= 1e-8f) continue;
+
+                Quaternion obRot = obliqueRotations != null && obliqueRotations.TryGetValue(bone, out Quaternion q)
+                    ? q
+                    : Quaternion.identity;
+                Matrix4x4 isoLocal = BuildLocalScaleOperator(deltaScale, obRot);
 
                 for (int i = 0; i < bone.childCount; i++)
                 {
@@ -1317,9 +1459,11 @@ namespace lilMCR.BodyStudio
                     if (!HasRigidOrNonBoneDrivenRenderer(child, bone)) continue;
 
                     // Preserve exact Transform path (never reparent) so m_IsActive / material animations stay valid.
-                    child.localPosition = Vector3.Scale(child.localPosition, deltaScale);
-                    Vector3 compScale = MapDeltaScaleToChildWithoutShear(child.localRotation, deltaScale);
+                    child.localPosition = isoLocal.MultiplyPoint3x4(child.localPosition);
+                    Quaternion relRot = Quaternion.Inverse(obRot) * child.localRotation;
+                    Vector3 compScale = MapDeltaScaleToChildWithoutShear(relRot, deltaScale);
                     child.localScale = Vector3.Scale(child.localScale, compScale);
+                    adjustedAccessoryRoots?.Add(child);
                 }
             }
         }
@@ -1500,11 +1644,12 @@ namespace lilMCR.BodyStudio
             Dictionary<Transform, Matrix4x4> propWorldNoFloor,
             Dictionary<Transform, Matrix4x4> postWorldNoFloor,
             Dictionary<Transform, Vector3> appliedScales,
-            Dictionary<Transform, Vector3> isolatedScales)
+            Dictionary<Transform, Vector3> isolatedScales,
+            Dictionary<Transform, Quaternion> obliqueRotations = null)
         {
             foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
             {
-                if (comp == null) continue;
+                if (comp == null || EditorUtility.IsPersistent(comp)) continue;
                 string tn = comp.GetType().Name;
                 if (tn == "VRCPhysBone")
                 {
@@ -1563,6 +1708,10 @@ namespace lilMCR.BodyStudio
                         if (hasIso)
                         {
                             Vector3 delta = appliedScales[effectiveTarget];
+                            Quaternion obRot = obliqueRotations != null && obliqueRotations.TryGetValue(effectiveTarget, out Quaternion q)
+                                ? q
+                                : Quaternion.identity;
+                            Matrix4x4 isoOp = BuildLocalScaleOperator(delta, obRot);
                             SerializedProperty shapeProp = so.FindProperty("shapeType");
                             SerializedProperty rotProp = so.FindProperty("rotation");
                             int shapeType = shapeProp != null ? shapeProp.intValue : (heightProp != null && heightProp.floatValue > 0f ? 1 : 0);
@@ -1573,9 +1722,9 @@ namespace lilMCR.BodyStudio
                                 Vector3 axisX = colRot * Vector3.right;
                                 Vector3 axisY = colRot * Vector3.up;
                                 Vector3 axisZ = colRot * Vector3.forward;
-                                float rx = Vector3.Scale(delta, axisX).magnitude;
-                                float hy = Vector3.Scale(delta, axisY).magnitude;
-                                float rz = Vector3.Scale(delta, axisZ).magnitude;
+                                float rx = isoOp.MultiplyVector(axisX).magnitude;
+                                float hy = isoOp.MultiplyVector(axisY).magnitude;
+                                float rz = isoOp.MultiplyVector(axisZ).magnitude;
                                 float radScale = Mathf.Sqrt(Mathf.Max(1e-8f, rx * rz));
                                 radProp.floatValue *= radScale;
                                 if (heightProp != null) heightProp.floatValue *= hy;
@@ -1588,7 +1737,7 @@ namespace lilMCR.BodyStudio
 
                             if (posProp != null)
                             {
-                                posProp.vector3Value = Vector3.Scale(posProp.vector3Value, delta);
+                                posProp.vector3Value = isoOp.MultiplyPoint3x4(posProp.vector3Value);
                             }
                             so.ApplyModifiedPropertiesWithoutUndo();
                         }
@@ -2008,6 +2157,1445 @@ namespace lilMCR.BodyStudio
         {
             if (!BodyStudioMenuIntegrator.SetMember(scaleAdj, "Scale", scale, false))
                 BodyStudioMenuIntegrator.SetMember(scaleAdj, "m_Scale", scale, true);
+        }
+
+        // =====================================================================
+        // BS-A1: Static Mode VRCConstraint / Unity IConstraint & VRCContact Sync
+        // =====================================================================
+
+        private enum ConstraintKind
+        {
+            None = 0,
+            VrcParent = 1,
+            VrcPosition = 2,
+            VrcOther = 3,
+            UnityParent = 4,
+            UnityPosition = 5,
+            UnityOther = 6,
+        }
+
+        private enum PositionOffsetSpace
+        {
+            ParentLocal = 0,
+            World = 1,
+            SelfRotation = 2,
+        }
+
+        [Flags]
+        private enum ContactAnimFlags
+        {
+            None = 0,
+            Root = 1 << 0,
+            Position = 1 << 1,
+            Size = 1 << 2,
+        }
+
+        private sealed class SyncedConstraintRecord
+        {
+            public Component Component;
+            public bool IsVrc;
+            public bool IsParentConstraint;
+            public bool SolveInLocalSpace;
+            public Transform TargetTransform;
+            public bool AffectsX;
+            public bool AffectsY;
+            public bool AffectsZ;
+            public PositionOffsetSpace PosOffsetSpace;
+            public readonly List<(int sourceIndex, Transform sourceTf, float weight)> Sources =
+                new List<(int sourceIndex, Transform sourceTf, float weight)>(2);
+        }
+
+        private struct SourceEntry
+        {
+            public int Index;
+            public Transform Transform;
+            public float Weight;
+            public Vector3 OffsetPre;
+        }
+
+        private static bool s_constraintReflectionInitialized;
+        private static Type s_tIConstraint;
+        private static System.Reflection.PropertyInfo s_propIConstraintActive;
+        private static System.Reflection.PropertyInfo s_propIConstraintLocked;
+        private static bool s_vrcReflectionInitialized;
+        private static Type s_tVrcConstraintBase;
+        private static Type s_tVrcContactBase;
+        private static System.Reflection.MethodInfo s_vrcApplyConfigChanges;
+
+        private static void EnsureConstraintReflection()
+        {
+            if (!s_constraintReflectionInitialized)
+            {
+                s_constraintReflectionInitialized = true;
+                s_tIConstraint = Type.GetType("UnityEngine.Animations.IConstraint, UnityEngine.AnimationModule", false);
+                if (s_tIConstraint != null)
+                {
+                    const System.Reflection.BindingFlags pubInst =
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public;
+                    s_propIConstraintActive = s_tIConstraint.GetProperty("constraintActive", pubInst);
+                    s_propIConstraintLocked = s_tIConstraint.GetProperty("locked", pubInst);
+                }
+            }
+
+            if (!s_vrcReflectionInitialized)
+            {
+                s_vrcReflectionInitialized = true;
+                System.Reflection.Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                for (int a = 0; a < assemblies.Length; a++)
+                {
+                    System.Reflection.Assembly asm = assemblies[a];
+                    if (asm == null) continue;
+                    if (s_tVrcConstraintBase == null)
+                    {
+                        Type tc = asm.GetType("VRC.Dynamics.VRCConstraintBase", false);
+                        if (tc != null)
+                        {
+                            s_tVrcConstraintBase = tc;
+                            s_vrcApplyConfigChanges = tc.GetMethod(
+                                "ApplyConfigurationChanges",
+                                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public,
+                                null,
+                                Type.EmptyTypes,
+                                null);
+                        }
+                    }
+                    if (s_tVrcContactBase == null)
+                    {
+                        Type tContact = asm.GetType("VRC.Dynamics.ContactBase", false);
+                        if (tContact != null) s_tVrcContactBase = tContact;
+                    }
+                    if (s_tVrcConstraintBase != null && s_tVrcContactBase != null)
+                        break;
+                }
+            }
+        }
+
+        private static bool IsUnityIConstraint(Component comp)
+        {
+            if (comp == null) return false;
+            EnsureConstraintReflection();
+            Type ct = comp.GetType();
+            if (s_tIConstraint != null)
+                return s_tIConstraint.IsAssignableFrom(ct);
+            string fn = ct.FullName;
+            return fn != null && fn.StartsWith("UnityEngine.Animations.", StringComparison.Ordinal)
+                && fn.EndsWith("Constraint", StringComparison.Ordinal);
+        }
+
+        private static ConstraintKind ClassifyConstraint(Type ct)
+        {
+            if (ct == null) return ConstraintKind.None;
+            EnsureConstraintReflection();
+
+            string tn = ct.Name;
+            bool isVrc = (s_tVrcConstraintBase != null && s_tVrcConstraintBase.IsAssignableFrom(ct))
+                || tn == "VRCParentConstraint"
+                || tn == "VRCPositionConstraint"
+                || tn == "VRCRotationConstraint"
+                || tn == "VRCAimConstraint"
+                || tn == "VRCLookAtConstraint"
+                || tn == "VRCScaleConstraint";
+            if (isVrc)
+            {
+                if (tn == "VRCParentConstraint") return ConstraintKind.VrcParent;
+                if (tn == "VRCPositionConstraint") return ConstraintKind.VrcPosition;
+                return ConstraintKind.VrcOther;
+            }
+
+            bool isUnity = (s_tIConstraint != null && s_tIConstraint.IsAssignableFrom(ct))
+                || (ct.Namespace == "UnityEngine.Animations" && tn.EndsWith("Constraint", StringComparison.Ordinal));
+            if (isUnity)
+            {
+                if (tn == "ParentConstraint") return ConstraintKind.UnityParent;
+                if (tn == "PositionConstraint") return ConstraintKind.UnityPosition;
+                return ConstraintKind.UnityOther;
+            }
+
+            return ConstraintKind.None;
+        }
+
+        private static bool IsVrcContactType(Type ct)
+        {
+            if (ct == null) return false;
+            EnsureConstraintReflection();
+            string tn = ct.Name;
+            if (tn == "VRCContactSender" || tn == "VRCContactReceiver") return true;
+            return s_tVrcContactBase != null && s_tVrcContactBase.IsAssignableFrom(ct)
+                && (tn.IndexOf("ContactSender", StringComparison.Ordinal) >= 0
+                    || tn.IndexOf("ContactReceiver", StringComparison.Ordinal) >= 0);
+        }
+
+        private static bool IsDisqualifyingConstraintProperty(string prop)
+        {
+            if (string.IsNullOrEmpty(prop)) return false;
+            return prop == "m_Enabled"
+                || prop == "IsActive" || prop == "m_Active" || prop == "constraintActive"
+                || prop == "Locked" || prop == "m_Locked" || prop == "m_IsLocked" || prop == "m_Lock"
+                || prop == "FreezeToWorld"
+                || prop == "SolveInLocalSpace"
+                || prop == "TargetTransform"
+                || prop.StartsWith("Sources.", StringComparison.Ordinal)
+                || prop.StartsWith("m_Sources.", StringComparison.Ordinal)
+                || prop.StartsWith("PositionAtRest", StringComparison.Ordinal)
+                || prop.StartsWith("m_TranslationAtRest", StringComparison.Ordinal)
+                || prop.IndexOf("ParentPositionOffset", StringComparison.Ordinal) >= 0
+                || prop.StartsWith("m_TranslationOffsets", StringComparison.Ordinal)
+                || prop.StartsWith("PositionOffset", StringComparison.Ordinal)
+                || prop.StartsWith("m_TranslationOffset", StringComparison.Ordinal);
+        }
+
+        private static ContactAnimFlags ClassifyContactAnimatedProperty(string prop)
+        {
+            if (string.IsNullOrEmpty(prop)) return ContactAnimFlags.None;
+            if (prop == "rootTransform") return ContactAnimFlags.Root;
+            if (prop == "position" || prop.StartsWith("position.", StringComparison.Ordinal))
+                return ContactAnimFlags.Position;
+            if (prop == "radius" || prop == "height" || prop == "shapeType")
+                return ContactAnimFlags.Size;
+            return ContactAnimFlags.None;
+        }
+
+        private static void CollectAnimationMasksForConstraintsAndContacts(
+            GameObject avatarRoot,
+            out Dictionary<Transform, List<Type>> animatedConstraintTypesByTf,
+            out Dictionary<Transform, List<(Type bindType, ContactAnimFlags flags)>> animatedContactFlagsByTf)
+        {
+            animatedConstraintTypesByTf = new Dictionary<Transform, List<Type>>();
+            animatedContactFlagsByTf = new Dictionary<Transform, List<(Type, ContactAnimFlags)>>();
+            if (avatarRoot == null) return;
+
+            var seenClipBasis = new HashSet<(int clipId, int basisId)>();
+            var scopedList = new List<(AnimationClip clip, Transform basis)>(64);
+
+            List<MacaronCore.ScopedAnimationClip> coreClips = MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot);
+            if (coreClips != null)
+            {
+                for (int i = 0; i < coreClips.Count; i++)
+                {
+                    AnimationClip clip = coreClips[i].Clip;
+                    Transform basis = coreClips[i].PathRoot;
+                    if (clip == null || basis == null) continue;
+                    if (seenClipBasis.Add((clip.GetInstanceID(), basis.GetInstanceID())))
+                        scopedList.Add((clip, basis));
+                }
+            }
+
+            void AddControllerClips(RuntimeAnimatorController rc, Transform basis)
+            {
+                if (rc == null || basis == null) return;
+                foreach (AnimationClip clip in MacaronCore.CollectControllerClips(rc))
+                {
+                    if (clip == null) continue;
+                    if (seenClipBasis.Add((clip.GetInstanceID(), basis.GetInstanceID())))
+                        scopedList.Add((clip, basis));
+                }
+            }
+
+            foreach (Animator anim in avatarRoot.GetComponentsInChildren<Animator>(true))
+            {
+                if (anim != null && anim.runtimeAnimatorController != null)
+                    AddControllerClips(anim.runtimeAnimatorController, anim.transform);
+            }
+
+            Component vrcDesc = FindVrcAvatarDescriptor(avatarRoot);
+            if (vrcDesc != null)
+            {
+                using (var so = new SerializedObject(vrcDesc))
+                {
+                    foreach (string field in new[] { "baseAnimationLayers", "specialAnimationLayers" })
+                    {
+                        SerializedProperty layers = so.FindProperty(field);
+                        if (layers == null || !layers.isArray) continue;
+                        for (int i = 0; i < layers.arraySize; i++)
+                        {
+                            SerializedProperty elem = layers.GetArrayElementAtIndex(i);
+                            SerializedProperty isDef = elem.FindPropertyRelative("isDefault");
+                            if (isDef != null && isDef.boolValue) continue;
+                            var rc = elem.FindPropertyRelative("animatorController")?.objectReferenceValue as RuntimeAnimatorController;
+                            if (rc != null) AddControllerClips(rc, avatarRoot.transform);
+                        }
+                    }
+                }
+            }
+
+            Type tMerge = BodyStudioMenuIntegrator.MAType("ModularAvatarMergeAnimator");
+            if (tMerge != null)
+            {
+                foreach (Component merge in avatarRoot.GetComponentsInChildren(tMerge, true))
+                {
+                    if (merge == null) continue;
+                    if (merge is Behaviour mBeh && !mBeh.enabled) continue;
+                    var rc = BodyStudioMenuIntegrator.GetMember(merge, "animator") as RuntimeAnimatorController;
+                    if (rc == null) continue;
+                    Transform basis = avatarRoot.transform;
+                    object mode = BodyStudioMenuIntegrator.GetMember(merge, "pathMode");
+                    if (mode != null && Convert.ToInt32(mode) == 0)
+                    {
+                        basis = merge.transform;
+                        object refObj = BodyStudioMenuIntegrator.GetMember(merge, "relativePathRoot");
+                        var getMethod = refObj != null ? refObj.GetType().GetMethod("Get", new[] { typeof(Component) }) : null;
+                        var go = getMethod != null ? getMethod.Invoke(refObj, new object[] { merge }) as GameObject : null;
+                        if (go != null) basis = go.transform;
+                    }
+                    AddControllerClips(rc, basis);
+                }
+            }
+
+            if (scopedList.Count == 0) return;
+
+            var constraintTypesTmp = animatedConstraintTypesByTf;
+            var contactFlagsTmp = animatedContactFlagsByTf;
+
+            void RecordBinding(Transform basis, EditorCurveBinding b)
+            {
+                Type bt = b.type;
+                if (bt == null || bt == typeof(Transform) || bt == typeof(GameObject) || bt == typeof(SkinnedMeshRenderer))
+                    return;
+
+                bool isConstraintBind = ClassifyConstraint(bt) != ConstraintKind.None
+                    || bt == s_tVrcConstraintBase
+                    || bt == s_tIConstraint;
+                bool isContactBind = !isConstraintBind
+                    && (IsVrcContactType(bt) || bt == s_tVrcContactBase || bt.Name == "ContactBase");
+                if (!isConstraintBind && !isContactBind)
+                    return;
+
+                if (isConstraintBind)
+                {
+                    if (!IsDisqualifyingConstraintProperty(b.propertyName)) return;
+                    Transform tf = string.IsNullOrEmpty(b.path) ? basis : basis.Find(b.path);
+                    if (tf == null) return;
+                    if (!constraintTypesTmp.TryGetValue(tf, out List<Type> list))
+                    {
+                        list = new List<Type>(1);
+                        constraintTypesTmp[tf] = list;
+                    }
+                    if (!list.Contains(bt)) list.Add(bt);
+                }
+                else
+                {
+                    ContactAnimFlags flag = ClassifyContactAnimatedProperty(b.propertyName);
+                    if (flag == ContactAnimFlags.None) return;
+                    Transform tf = string.IsNullOrEmpty(b.path) ? basis : basis.Find(b.path);
+                    if (tf == null) return;
+                    if (!contactFlagsTmp.TryGetValue(tf, out List<(Type bindType, ContactAnimFlags flags)> list))
+                    {
+                        list = new List<(Type, ContactAnimFlags)>(1);
+                        contactFlagsTmp[tf] = list;
+                    }
+                    for (int k = 0; k < list.Count; k++)
+                    {
+                        if (list[k].bindType == bt)
+                        {
+                            list[k] = (bt, list[k].flags | flag);
+                            return;
+                        }
+                    }
+                    list.Add((bt, flag));
+                }
+            }
+
+            for (int c = 0; c < scopedList.Count; c++)
+            {
+                AnimationClip clip = scopedList[c].clip;
+                Transform basis = scopedList[c].basis;
+                EditorCurveBinding[] floatBindings = AnimationUtility.GetCurveBindings(clip);
+                if (floatBindings != null)
+                {
+                    for (int i = 0; i < floatBindings.Length; i++)
+                        RecordBinding(basis, floatBindings[i]);
+                }
+                EditorCurveBinding[] objBindings = AnimationUtility.GetObjectReferenceCurveBindings(clip);
+                if (objBindings != null)
+                {
+                    for (int i = 0; i < objBindings.Length; i++)
+                        RecordBinding(basis, objBindings[i]);
+                }
+            }
+        }
+
+        private static bool IsConstraintDisqualifiedByAnimation(
+            Component comp,
+            Dictionary<Transform, List<Type>> animatedConstraintTypesByTf)
+        {
+            if (comp == null || animatedConstraintTypesByTf == null || animatedConstraintTypesByTf.Count == 0)
+                return false;
+            if (!animatedConstraintTypesByTf.TryGetValue(comp.transform, out List<Type> types) || types == null)
+                return false;
+            Type ct = comp.GetType();
+            for (int i = 0; i < types.Count; i++)
+            {
+                Type bt = types[i];
+                if (bt != null && (bt == ct || bt.IsAssignableFrom(ct) || ct.IsAssignableFrom(bt)))
+                    return true;
+            }
+            return false;
+        }
+
+        private static ContactAnimFlags GetContactAnimationFlags(
+            Component comp,
+            Dictionary<Transform, List<(Type bindType, ContactAnimFlags flags)>> animatedContactFlagsByTf)
+        {
+            if (comp == null || animatedContactFlagsByTf == null || animatedContactFlagsByTf.Count == 0)
+                return ContactAnimFlags.None;
+            if (!animatedContactFlagsByTf.TryGetValue(comp.transform, out var list) || list == null)
+                return ContactAnimFlags.None;
+            Type ct = comp.GetType();
+            ContactAnimFlags combined = ContactAnimFlags.None;
+            for (int i = 0; i < list.Count; i++)
+            {
+                Type bt = list[i].bindType;
+                if (bt != null && (bt == ct || bt.IsAssignableFrom(ct) || ct.IsAssignableFrom(bt)))
+                    combined |= list[i].flags;
+            }
+            return combined;
+        }
+
+        private static Matrix4x4 ResolveDeformedSurfaceMatrix(
+            Transform tf,
+            Transform avatarRoot,
+            Dictionary<Transform, Matrix4x4> rawPreWorld,
+            Dictionary<Transform, Matrix4x4> propWorldNoFloor,
+            Dictionary<Transform, Matrix4x4> postWorldNoFloor,
+            Dictionary<Transform, Vector3> isolatedDeltas,
+            HashSet<Transform> skeletonSet,
+            HashSet<Transform> adjustedAccessoryRoots)
+        {
+            if (tf == null) return Matrix4x4.identity;
+            if (isolatedDeltas != null && isolatedDeltas.ContainsKey(tf)
+                && postWorldNoFloor.TryGetValue(tf, out Matrix4x4 directIsoPost))
+            {
+                return directIsoPost;
+            }
+
+            // Walk upward through pure non-skeleton, non-virtual, non-already-adjusted helper containers
+            // (e.g. Chest/HolsterAnchor or Hips/SPS/Socket) to inherit an ancestor isolated bone's surface deform.
+            Transform cur = tf;
+            while (cur != null && cur != avatarRoot)
+            {
+                if (isolatedDeltas != null && isolatedDeltas.ContainsKey(cur))
+                {
+                    if (rawPreWorld.TryGetValue(cur, out Matrix4x4 ancPre)
+                        && postWorldNoFloor.TryGetValue(cur, out Matrix4x4 ancPost)
+                        && rawPreWorld.TryGetValue(tf, out Matrix4x4 tfPre))
+                    {
+                        return (ancPost * ancPre.inverse) * tfPre;
+                    }
+                    break;
+                }
+
+                if ((skeletonSet != null && skeletonSet.Contains(cur))
+                    || BodyStudioPlugin.IsVirtualScaleBone(cur)
+                    || (adjustedAccessoryRoots != null && adjustedAccessoryRoots.Contains(cur)))
+                {
+                    break;
+                }
+
+                cur = cur.parent;
+            }
+
+            if (postWorldNoFloor.TryGetValue(tf, out Matrix4x4 post))
+                return post;
+            if (propWorldNoFloor.TryGetValue(tf, out Matrix4x4 prop))
+                return prop;
+            return tf.localToWorldMatrix;
+        }
+
+        private static SerializedProperty GetVrcSourceElement(SerializedProperty sourcesProp, int index)
+        {
+            if (sourcesProp == null || index < 0) return null;
+            if (index < 16)
+                return sourcesProp.FindPropertyRelative("source" + index);
+            SerializedProperty overflow = sourcesProp.FindPropertyRelative("m_OverflowList")
+                ?? sourcesProp.FindPropertyRelative("overflowList");
+            int ovIdx = index - 16;
+            if (overflow != null && overflow.isArray && ovIdx >= 0 && ovIdx < overflow.arraySize)
+                return overflow.GetArrayElementAtIndex(ovIdx);
+            return null;
+        }
+
+        private static bool ReadBoolProp(SerializedObject so, string name, bool fallback)
+        {
+            SerializedProperty p = so.FindProperty(name);
+            return p != null && p.propertyType == SerializedPropertyType.Boolean ? p.boolValue : fallback;
+        }
+
+        private static void SyncConstraintsAndContacts(
+            GameObject avatarRoot,
+            BodyProtectionSettings prot,
+            Dictionary<Transform, Matrix4x4> rawPreWorld,
+            Dictionary<Transform, Matrix4x4> propWorldNoFloor,
+            Dictionary<Transform, Matrix4x4> postWorldNoFloor,
+            Dictionary<Transform, Vector3> isolatedDeltas,
+            HashSet<Transform> skeletonSet,
+            HashSet<Transform> adjustedAccessoryRoots,
+            BodyBonePassResult result)
+        {
+            if (avatarRoot == null || prot == null || !prot.syncConstraintsAndContacts)
+                return;
+            if (EditorUtility.IsPersistent(avatarRoot))
+                return;
+
+            EnsureConstraintReflection();
+            CollectAnimationMasksForConstraintsAndContacts(
+                avatarRoot,
+                out Dictionary<Transform, List<Type>> animatedConstraintTypesByTf,
+                out Dictionary<Transform, List<(Type bindType, ContactAnimFlags flags)>> animatedContactFlagsByTf);
+
+            var syncedRecords = new List<SyncedConstraintRecord>();
+            Transform rootTf = avatarRoot.transform;
+            Component[] allComponents = avatarRoot.GetComponentsInChildren<Component>(true);
+
+            for (int c = 0; c < allComponents.Length; c++)
+            {
+                Component comp = allComponents[c];
+                if (comp == null || EditorUtility.IsPersistent(comp) || EditorUtility.IsPersistent(comp.gameObject))
+                    continue;
+                if (comp is Behaviour beh && !beh.enabled)
+                    continue;
+
+                Type ct = comp.GetType();
+                ConstraintKind cKind = ClassifyConstraint(ct);
+                if (cKind != ConstraintKind.None)
+                {
+                    if (cKind == ConstraintKind.VrcOther || cKind == ConstraintKind.UnityOther)
+                        continue;
+                    if (IsConstraintDisqualifiedByAnimation(comp, animatedConstraintTypesByTf))
+                        continue;
+
+                    SyncSingleTranslationConstraint(
+                        comp,
+                        cKind,
+                        rootTf,
+                        rawPreWorld,
+                        propWorldNoFloor,
+                        postWorldNoFloor,
+                        isolatedDeltas,
+                        skeletonSet,
+                        adjustedAccessoryRoots,
+                        syncedRecords);
+                }
+                else if (IsVrcContactType(ct))
+                {
+                    ContactAnimFlags animFlags = GetContactAnimationFlags(comp, animatedContactFlagsByTf);
+                    if ((animFlags & ContactAnimFlags.Root) != 0)
+                        continue;
+
+                    SyncSingleVrcContact(
+                        comp,
+                        rootTf,
+                        prot.syncSpsContactRadius,
+                        animFlags,
+                        rawPreWorld,
+                        propWorldNoFloor,
+                        postWorldNoFloor,
+                        isolatedDeltas,
+                        skeletonSet,
+                        adjustedAccessoryRoots);
+                }
+            }
+
+            result.SyncedConstraintState = syncedRecords;
+        }
+
+        private static void SyncSingleTranslationConstraint(
+            Component comp,
+            ConstraintKind kind,
+            Transform avatarRootTf,
+            Dictionary<Transform, Matrix4x4> rawPreWorld,
+            Dictionary<Transform, Matrix4x4> propWorldNoFloor,
+            Dictionary<Transform, Matrix4x4> postWorldNoFloor,
+            Dictionary<Transform, Vector3> isolatedDeltas,
+            HashSet<Transform> skeletonSet,
+            HashSet<Transform> adjustedAccessoryRoots,
+            List<SyncedConstraintRecord> syncedRecords)
+        {
+            bool isVrc = kind == ConstraintKind.VrcParent || kind == ConstraintKind.VrcPosition;
+            bool isParent = kind == ConstraintKind.VrcParent || kind == ConstraintKind.UnityParent;
+
+            using (var so = new SerializedObject(comp))
+            {
+                Transform targetTf = comp.transform;
+                bool solveLocal = false;
+                bool affectsX = true;
+                bool affectsY = true;
+                bool affectsZ = true;
+
+                if (isVrc)
+                {
+                    if (ReadBoolProp(so, "FreezeToWorld", false)) return;
+                    if (!ReadBoolProp(so, "IsActive", false)) return;
+                    if (!ReadBoolProp(so, "Locked", false)) return;
+
+                    SerializedProperty ttProp = so.FindProperty("TargetTransform");
+                    if (ttProp != null && ttProp.objectReferenceValue is Transform customTt)
+                        targetTf = customTt;
+
+                    solveLocal = ReadBoolProp(so, "SolveInLocalSpace", false);
+                    affectsX = ReadBoolProp(so, "AffectsPositionX", true);
+                    affectsY = ReadBoolProp(so, "AffectsPositionY", true);
+                    affectsZ = ReadBoolProp(so, "AffectsPositionZ", true);
+                }
+                else
+                {
+                    bool isActive = s_propIConstraintActive != null
+                        ? (bool)s_propIConstraintActive.GetValue(comp, null)
+                        : ReadBoolProp(so, "m_Active", false);
+                    if (!isActive) return;
+
+                    bool isLocked = s_propIConstraintLocked != null
+                        ? (bool)s_propIConstraintLocked.GetValue(comp, null)
+                        : ReadBoolProp(so, "m_IsLocked", ReadBoolProp(so, "m_Locked", ReadBoolProp(so, "m_Lock", false)));
+                    if (!isLocked) return;
+
+                    affectsX = ReadBoolProp(so, "m_AffectTranslationX", true);
+                    affectsY = ReadBoolProp(so, "m_AffectTranslationY", true);
+                    affectsZ = ReadBoolProp(so, "m_AffectTranslationZ", true);
+                }
+
+                if (targetTf == null || EditorUtility.IsPersistent(targetTf) || !targetTf.IsChildOf(avatarRootTf))
+                    return;
+                if (!rawPreWorld.TryGetValue(targetTf, out Matrix4x4 preT)
+                    || !propWorldNoFloor.TryGetValue(targetTf, out Matrix4x4 liveT))
+                    return;
+
+                var sources = new List<SourceEntry>(2);
+                SerializedProperty vrcSourcesProp = null;
+                SerializedProperty unityOffsetsProp = null;
+
+                if (isVrc)
+                {
+                    vrcSourcesProp = so.FindProperty("Sources");
+                    if (vrcSourcesProp == null) return;
+                    SerializedProperty lenProp = vrcSourcesProp.FindPropertyRelative("totalLength")
+                        ?? vrcSourcesProp.FindPropertyRelative("m_TotalLength");
+                    int count = lenProp != null ? lenProp.intValue : 0;
+                    if (count <= 0) return;
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        SerializedProperty elem = GetVrcSourceElement(vrcSourcesProp, i);
+                        if (elem == null) return;
+                        Transform srcTf = elem.FindPropertyRelative("SourceTransform")?.objectReferenceValue as Transform;
+                        float w = elem.FindPropertyRelative("Weight")?.floatValue ?? 0f;
+                        if (srcTf == null)
+                        {
+                            if (Mathf.Abs(w) > 1e-6f) return;
+                            continue;
+                        }
+                        if (EditorUtility.IsPersistent(srcTf) || !srcTf.IsChildOf(avatarRootTf))
+                            return;
+                        if (!rawPreWorld.ContainsKey(srcTf) || !propWorldNoFloor.ContainsKey(srcTf))
+                            return;
+                        if (solveLocal && (targetTf.parent == null || srcTf.parent != targetTf.parent))
+                            return;
+
+                        Vector3 offPre = isParent
+                            ? (elem.FindPropertyRelative("ParentPositionOffset")?.vector3Value ?? Vector3.zero)
+                            : Vector3.zero;
+                        sources.Add(new SourceEntry
+                        {
+                            Index = i,
+                            Transform = srcTf,
+                            Weight = w,
+                            OffsetPre = offPre,
+                        });
+                    }
+                }
+                else
+                {
+                    SerializedProperty mSources = so.FindProperty("m_Sources");
+                    if (mSources == null || !mSources.isArray || mSources.arraySize == 0)
+                        return;
+                    if (isParent)
+                    {
+                        unityOffsetsProp = so.FindProperty("m_TranslationOffsets");
+                        if (unityOffsetsProp == null || !unityOffsetsProp.isArray || unityOffsetsProp.arraySize < mSources.arraySize)
+                            return;
+                    }
+
+                    for (int i = 0; i < mSources.arraySize; i++)
+                    {
+                        SerializedProperty elem = mSources.GetArrayElementAtIndex(i);
+                        Transform srcTf = elem.FindPropertyRelative("sourceTransform")?.objectReferenceValue as Transform;
+                        float w = elem.FindPropertyRelative("weight")?.floatValue ?? 0f;
+                        if (srcTf == null)
+                        {
+                            if (Mathf.Abs(w) > 1e-6f) return;
+                            continue;
+                        }
+                        if (EditorUtility.IsPersistent(srcTf) || !srcTf.IsChildOf(avatarRootTf))
+                            return;
+                        if (!rawPreWorld.ContainsKey(srcTf) || !propWorldNoFloor.ContainsKey(srcTf))
+                            return;
+
+                        Vector3 offPre = isParent
+                            ? unityOffsetsProp.GetArrayElementAtIndex(i).vector3Value
+                            : Vector3.zero;
+                        sources.Add(new SourceEntry
+                        {
+                            Index = i,
+                            Transform = srcTf,
+                            Weight = w,
+                            OffsetPre = offPre,
+                        });
+                    }
+                }
+
+                if (sources.Count == 0) return;
+
+                SerializedProperty restProp = so.FindProperty(isVrc ? "PositionAtRest" : "m_TranslationAtRest");
+                Transform parentTf = targetTf.parent;
+                bool hasParentPre = parentTf != null && rawPreWorld.TryGetValue(parentTf, out _);
+                Matrix4x4 preParent = hasParentPre ? rawPreWorld[parentTf] : Matrix4x4.identity;
+                Matrix4x4 liveParent = (parentTf != null && propWorldNoFloor.TryGetValue(parentTf, out Matrix4x4 lp))
+                    ? lp
+                    : (parentTf != null ? parentTf.localToWorldMatrix : Matrix4x4.identity);
+                Matrix4x4 preParentInv = parentTf != null ? preParent.inverse : Matrix4x4.identity;
+                Matrix4x4 liveParentInv = parentTf != null ? liveParent.inverse : Matrix4x4.identity;
+                Vector3 localPosPre = parentTf != null
+                    ? preParentInv.MultiplyPoint3x4((Vector3)preT.GetColumn(3))
+                    : (Vector3)preT.GetColumn(3);
+
+                bool modified = false;
+                PositionOffsetSpace resolvedPosSpace = PositionOffsetSpace.ParentLocal;
+
+                if (isParent)
+                {
+                    float wSum = 0f;
+                    Vector3 weightedPreWorld = Vector3.zero;
+                    Vector3 weightedPostWorld = Vector3.zero;
+
+                    for (int s = 0; s < sources.Count; s++)
+                    {
+                        SourceEntry se = sources[s];
+                        Transform srcTf = se.Transform;
+                        Matrix4x4 srcPre = rawPreWorld[srcTf];
+                        Matrix4x4 srcLive = propWorldNoFloor[srcTf];
+                        Matrix4x4 srcDef = ResolveDeformedSurfaceMatrix(
+                            srcTf, avatarRootTf, rawPreWorld, propWorldNoFloor, postWorldNoFloor,
+                            isolatedDeltas, skeletonSet, adjustedAccessoryRoots);
+
+                        Vector3 aPreWorld;
+                        Vector3 aPostWorld;
+                        Vector3 newOffset;
+
+                        if (solveLocal)
+                        {
+                            // Sibling SolveInLocalSpace: source & target live in common parentTf local space.
+                            Vector3 srcLocalPre = preParentInv.MultiplyPoint3x4((Vector3)srcPre.GetColumn(3));
+                            Vector3 srcLocalLive = liveParentInv.MultiplyPoint3x4((Vector3)srcLive.GetColumn(3));
+                            Quaternion srcLocalRot = srcTf.localRotation;
+                            Vector3 aPreLocal = srcLocalPre + srcLocalRot * se.OffsetPre;
+                            aPreWorld = preParent.MultiplyPoint3x4(aPreLocal);
+                            Vector3 inSrcPre = srcPre.inverse.MultiplyPoint3x4(aPreWorld);
+                            aPostWorld = srcDef.MultiplyPoint3x4(inSrcPre);
+                            Vector3 aPostLocal = liveParentInv.MultiplyPoint3x4(aPostWorld);
+                            newOffset = Quaternion.Inverse(srcLocalRot) * (aPostLocal - srcLocalLive);
+                        }
+                        else
+                        {
+                            Vector3 srcPosPre = (Vector3)srcPre.GetColumn(3);
+                            Vector3 srcPosLive = (Vector3)srcLive.GetColumn(3);
+                            Quaternion srcWorldRot = srcTf.rotation;
+                            aPreWorld = srcPosPre + srcWorldRot * se.OffsetPre;
+                            Vector3 inSrcPre = srcPre.inverse.MultiplyPoint3x4(aPreWorld);
+                            aPostWorld = srcDef.MultiplyPoint3x4(inSrcPre);
+                            newOffset = Quaternion.Inverse(srcWorldRot) * (aPostWorld - srcPosLive);
+                        }
+
+                        if ((newOffset - se.OffsetPre).sqrMagnitude > 1e-12f)
+                        {
+                            if (isVrc)
+                            {
+                                SerializedProperty offProp = GetVrcSourceElement(vrcSourcesProp, se.Index)?.FindPropertyRelative("ParentPositionOffset");
+                                if (offProp != null)
+                                {
+                                    offProp.vector3Value = newOffset;
+                                    modified = true;
+                                }
+                            }
+                            else
+                            {
+                                unityOffsetsProp.GetArrayElementAtIndex(se.Index).vector3Value = newOffset;
+                                modified = true;
+                            }
+                        }
+
+                        if (se.Weight > 0f)
+                        {
+                            wSum += se.Weight;
+                            weightedPreWorld += aPreWorld * se.Weight;
+                            weightedPostWorld += aPostWorld * se.Weight;
+                        }
+                    }
+
+                    if (restProp != null)
+                    {
+                        Vector3 restPre = restProp.vector3Value;
+                        Vector3 newRest = ComputeUpdatedPositionAtRest(
+                            restPre,
+                            localPosPre,
+                            targetTf.localPosition,
+                            wSum > 1e-6f,
+                            wSum > 1e-6f ? (weightedPreWorld / wSum) : Vector3.zero,
+                            wSum > 1e-6f ? (weightedPostWorld / wSum) : Vector3.zero,
+                            parentTf != null,
+                            in preParentInv,
+                            in liveParentInv,
+                            affectsX,
+                            affectsY,
+                            affectsZ);
+                        if ((newRest - restPre).sqrMagnitude > 1e-12f)
+                        {
+                            restProp.vector3Value = newRest;
+                            modified = true;
+                        }
+                    }
+                }
+                else
+                {
+                    SerializedProperty posOffProp = so.FindProperty(isVrc ? "PositionOffset" : "m_TranslationOffset");
+                    if (posOffProp == null) return;
+
+                    float wSum = 0f;
+                    Vector3 srcAvgPreWorld = Vector3.zero;
+                    Vector3 srcAvgLiveWorld = Vector3.zero;
+                    for (int s = 0; s < sources.Count; s++)
+                    {
+                        SourceEntry se = sources[s];
+                        if (se.Weight <= 0f) continue;
+                        wSum += se.Weight;
+                        srcAvgPreWorld += (Vector3)rawPreWorld[se.Transform].GetColumn(3) * se.Weight;
+                        srcAvgLiveWorld += (Vector3)propWorldNoFloor[se.Transform].GetColumn(3) * se.Weight;
+                    }
+
+                    Vector3 offsetPre = posOffProp.vector3Value;
+                    Vector3 targetPosPreWorld = (Vector3)preT.GetColumn(3);
+                    Vector3 aPreWorld = targetPosPreWorld;
+                    Vector3 aPostWorld = targetPosPreWorld;
+
+                    if (wSum > 1e-6f)
+                    {
+                        srcAvgPreWorld /= wSum;
+                        srcAvgLiveWorld /= wSum;
+
+                        resolvedPosSpace = DetectPositionOffsetSpace(
+                            offsetPre,
+                            targetPosPreWorld,
+                            srcAvgPreWorld,
+                            parentTf != null,
+                            in preParent,
+                            in preParentInv,
+                            targetTf.rotation,
+                            solveLocal,
+                            affectsX,
+                            affectsY,
+                            affectsZ);
+
+                        Vector3 worldOffsetPre = ConvertOffsetToWorldDelta(
+                            offsetPre, resolvedPosSpace, parentTf != null, in preParent, targetTf.rotation);
+                        aPreWorld = srcAvgPreWorld + worldOffsetPre;
+
+                        Vector3 accumPost = Vector3.zero;
+                        for (int s = 0; s < sources.Count; s++)
+                        {
+                            SourceEntry se = sources[s];
+                            if (se.Weight <= 0f) continue;
+                            Transform srcTf = se.Transform;
+                            Matrix4x4 srcPre = rawPreWorld[srcTf];
+                            Matrix4x4 srcDef = ResolveDeformedSurfaceMatrix(
+                                srcTf, avatarRootTf, rawPreWorld, propWorldNoFloor, postWorldNoFloor,
+                                isolatedDeltas, skeletonSet, adjustedAccessoryRoots);
+                            Vector3 inSrcPre = srcPre.inverse.MultiplyPoint3x4(aPreWorld);
+                            accumPost += srcDef.MultiplyPoint3x4(inSrcPre) * se.Weight;
+                        }
+                        aPostWorld = accumPost / wSum;
+
+                        Vector3 newRawOffset = ConvertWorldDeltaToOffset(
+                            aPostWorld - srcAvgLiveWorld,
+                            resolvedPosSpace,
+                            parentTf != null,
+                            in liveParentInv,
+                            targetTf.rotation);
+
+                        Vector3 newOffset = new Vector3(
+                            affectsX ? newRawOffset.x : offsetPre.x,
+                            affectsY ? newRawOffset.y : offsetPre.y,
+                            affectsZ ? newRawOffset.z : offsetPre.z);
+                        if ((newOffset - offsetPre).sqrMagnitude > 1e-12f)
+                        {
+                            posOffProp.vector3Value = newOffset;
+                            modified = true;
+                        }
+                    }
+
+                    if (restProp != null)
+                    {
+                        Vector3 restPre = restProp.vector3Value;
+                        Vector3 newRest = ComputeUpdatedPositionAtRest(
+                            restPre,
+                            localPosPre,
+                            targetTf.localPosition,
+                            wSum > 1e-6f,
+                            aPreWorld,
+                            aPostWorld,
+                            parentTf != null,
+                            in preParentInv,
+                            in liveParentInv,
+                            affectsX,
+                            affectsY,
+                            affectsZ);
+                        if ((newRest - restPre).sqrMagnitude > 1e-12f)
+                        {
+                            restProp.vector3Value = newRest;
+                            modified = true;
+                        }
+                    }
+                }
+
+                if (modified)
+                {
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    if (isVrc && Application.isPlaying && s_vrcApplyConfigChanges != null)
+                    {
+                        try { s_vrcApplyConfigChanges.Invoke(comp, null); }
+                        catch { /* Ignore runtime Burst job refresh errors in headless/editor builds */ }
+                    }
+                }
+
+                var rec = new SyncedConstraintRecord
+                {
+                    Component = comp,
+                    IsVrc = isVrc,
+                    IsParentConstraint = isParent,
+                    SolveInLocalSpace = solveLocal,
+                    TargetTransform = targetTf,
+                    AffectsX = affectsX,
+                    AffectsY = affectsY,
+                    AffectsZ = affectsZ,
+                    PosOffsetSpace = resolvedPosSpace,
+                };
+                for (int s = 0; s < sources.Count; s++)
+                    rec.Sources.Add((sources[s].Index, sources[s].Transform, sources[s].Weight));
+                syncedRecords.Add(rec);
+            }
+        }
+
+        private static Vector3 ComputeUpdatedPositionAtRest(
+            Vector3 restPre,
+            Vector3 localPosPre,
+            Vector3 localPosLive,
+            bool hasConstrainedTarget,
+            Vector3 constrainedPreWorld,
+            Vector3 constrainedPostWorld,
+            bool hasParent,
+            in Matrix4x4 preParentInv,
+            in Matrix4x4 liveParentInv,
+            bool affectsX,
+            bool affectsY,
+            bool affectsZ)
+        {
+            Vector3 lTargetPre = hasParent ? preParentInv.MultiplyPoint3x4(constrainedPreWorld) : constrainedPreWorld;
+            Vector3 lTargetPost = hasParent ? liveParentInv.MultiplyPoint3x4(constrainedPostWorld) : constrainedPostWorld;
+
+            Vector3 newRest = restPre;
+            newRest.x = (affectsX && hasConstrainedTarget)
+                ? restPre.x + (lTargetPost.x - lTargetPre.x)
+                : restPre.x + (localPosLive.x - localPosPre.x);
+            newRest.y = (affectsY && hasConstrainedTarget)
+                ? restPre.y + (lTargetPost.y - lTargetPre.y)
+                : restPre.y + (localPosLive.y - localPosPre.y);
+            newRest.z = (affectsZ && hasConstrainedTarget)
+                ? restPre.z + (lTargetPost.z - lTargetPre.z)
+                : restPre.z + (localPosLive.z - localPosPre.z);
+            return newRest;
+        }
+
+        private static PositionOffsetSpace DetectPositionOffsetSpace(
+            Vector3 offsetPre,
+            Vector3 targetPreWorld,
+            Vector3 srcAvgPreWorld,
+            bool hasParent,
+            in Matrix4x4 preParent,
+            in Matrix4x4 preParentInv,
+            Quaternion targetRot,
+            bool solveLocal,
+            bool affectsX,
+            bool affectsY,
+            bool affectsZ)
+        {
+            if (solveLocal || !hasParent)
+                return hasParent ? PositionOffsetSpace.ParentLocal : PositionOffsetSpace.World;
+            if (offsetPre.sqrMagnitude <= 1e-10f)
+                return PositionOffsetSpace.ParentLocal;
+
+            Vector3 expParent = preParentInv.MultiplyPoint3x4(targetPreWorld) - preParentInv.MultiplyPoint3x4(srcAvgPreWorld);
+            Vector3 expWorld = targetPreWorld - srcAvgPreWorld;
+            Vector3 expSelfRot = Quaternion.Inverse(targetRot) * expWorld;
+
+            float errParent = MaskedSqrError(offsetPre, expParent, affectsX, affectsY, affectsZ);
+            float errWorld = MaskedSqrError(offsetPre, expWorld, affectsX, affectsY, affectsZ);
+            float errSelfRot = MaskedSqrError(offsetPre, expSelfRot, affectsX, affectsY, affectsZ);
+
+            if (errParent <= errWorld && errParent <= errSelfRot)
+                return PositionOffsetSpace.ParentLocal;
+            if (errWorld <= errSelfRot)
+                return PositionOffsetSpace.World;
+            return PositionOffsetSpace.SelfRotation;
+        }
+
+        private static float MaskedSqrError(Vector3 a, Vector3 b, bool ax, bool ay, bool az)
+        {
+            float dx = ax ? (a.x - b.x) : 0f;
+            float dy = ay ? (a.y - b.y) : 0f;
+            float dz = az ? (a.z - b.z) : 0f;
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        private static Vector3 ConvertOffsetToWorldDelta(
+            Vector3 offset,
+            PositionOffsetSpace space,
+            bool hasParent,
+            in Matrix4x4 parentWorld,
+            Quaternion targetRot)
+        {
+            switch (space)
+            {
+                case PositionOffsetSpace.ParentLocal:
+                    return hasParent ? parentWorld.MultiplyVector(offset) : offset;
+                case PositionOffsetSpace.SelfRotation:
+                    return targetRot * offset;
+                default:
+                    return offset;
+            }
+        }
+
+        private static Vector3 ConvertWorldDeltaToOffset(
+            Vector3 worldDelta,
+            PositionOffsetSpace space,
+            bool hasParent,
+            in Matrix4x4 parentWorldInv,
+            Quaternion targetRot)
+        {
+            switch (space)
+            {
+                case PositionOffsetSpace.ParentLocal:
+                    return hasParent ? parentWorldInv.MultiplyVector(worldDelta) : worldDelta;
+                case PositionOffsetSpace.SelfRotation:
+                    return Quaternion.Inverse(targetRot) * worldDelta;
+                default:
+                    return worldDelta;
+            }
+        }
+
+        internal static void ApplyPostFloorConstraintSync(GameObject avatarRoot, BodyBonePassResult boneResult)
+        {
+            if (avatarRoot == null || boneResult == null || boneResult.PostFloorConstraintsSynced)
+                return;
+            boneResult.PostFloorConstraintsSynced = true;
+
+            if (EditorUtility.IsPersistent(avatarRoot))
+                return;
+            if (!boneResult.FloorAdjusted || Mathf.Abs(boneResult.FloorDeltaY) <= 1e-5f)
+                return;
+            if (!(boneResult.SyncedConstraintState is List<SyncedConstraintRecord> records) || records.Count == 0)
+                return;
+
+            Transform refBone = boneResult.BoneMap?.Hips ?? BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, boneResult.BoneMap);
+            if (refBone == null || !boneResult.PropWorldNoFloor.TryGetValue(refBone, out Matrix4x4 refPreFloor))
+                return;
+
+            float actualFloorShiftY = refBone.position.y - refPreFloor.GetColumn(3).y;
+            if (Mathf.Abs(actualFloorShiftY) <= 1e-5f)
+                return;
+
+            float bsFloorShiftY = -boneResult.FloorDeltaY;
+            Vector3 bsShiftWorld = new Vector3(0f, bsFloorShiftY, 0f);
+            float shiftTol = Mathf.Max(1e-4f, Mathf.Abs(actualFloorShiftY) * 0.25f);
+
+            bool IsFloorShifted(Transform tf)
+            {
+                if (tf == null || !boneResult.PropWorldNoFloor.TryGetValue(tf, out Matrix4x4 preF))
+                    return false;
+                float dy = tf.position.y - preF.GetColumn(3).y;
+                return Mathf.Abs(dy - actualFloorShiftY) <= shiftTol;
+            }
+
+            EnsureConstraintReflection();
+
+            for (int r = 0; r < records.Count; r++)
+            {
+                SyncedConstraintRecord rec = records[r];
+                if (rec == null || rec.Component == null || rec.TargetTransform == null || rec.SolveInLocalSpace)
+                    continue;
+                if (EditorUtility.IsPersistent(rec.Component) || EditorUtility.IsPersistent(rec.TargetTransform))
+                    continue;
+
+                bool tShifted = IsFloorShifted(rec.TargetTransform);
+                Transform parentTf = rec.TargetTransform.parent;
+                bool pShifted = parentTf != null && IsFloorShifted(parentTf);
+
+                float wSum = 0f;
+                float shiftedWSum = 0f;
+                float unshiftedWSum = 0f;
+                bool anyMismatch = pShifted != tShifted;
+
+                for (int s = 0; s < rec.Sources.Count; s++)
+                {
+                    var src = rec.Sources[s];
+                    if (src.sourceTf == null) continue;
+                    bool sShifted = IsFloorShifted(src.sourceTf);
+                    if (sShifted != tShifted) anyMismatch = true;
+                    if (src.weight > 0f)
+                    {
+                        wSum += src.weight;
+                        if (sShifted) shiftedWSum += src.weight;
+                        else unshiftedWSum += src.weight;
+                    }
+                }
+
+                if (!anyMismatch) continue;
+
+                using (var so = new SerializedObject(rec.Component))
+                {
+                    bool modified = false;
+                    SerializedProperty restProp = so.FindProperty(rec.IsVrc ? "PositionAtRest" : "m_TranslationAtRest");
+                    Matrix4x4 parentWorldInv = parentTf != null ? parentTf.worldToLocalMatrix : Matrix4x4.identity;
+
+                    if (rec.IsParentConstraint)
+                    {
+                        if (tShifted)
+                        {
+                            SerializedProperty vrcSources = rec.IsVrc ? so.FindProperty("Sources") : null;
+                            SerializedProperty unityOffsets = !rec.IsVrc ? so.FindProperty("m_TranslationOffsets") : null;
+
+                            for (int s = 0; s < rec.Sources.Count; s++)
+                            {
+                                var src = rec.Sources[s];
+                                if (src.sourceTf == null || IsFloorShifted(src.sourceTf)) continue;
+
+                                Vector3 addLocal = Quaternion.Inverse(src.sourceTf.rotation) * bsShiftWorld;
+                                if (rec.IsVrc)
+                                {
+                                    SerializedProperty offProp = GetVrcSourceElement(vrcSources, src.sourceIndex)?.FindPropertyRelative("ParentPositionOffset");
+                                    if (offProp != null)
+                                    {
+                                        offProp.vector3Value += addLocal;
+                                        modified = true;
+                                    }
+                                }
+                                else if (unityOffsets != null && src.sourceIndex < unityOffsets.arraySize)
+                                {
+                                    SerializedProperty offProp = unityOffsets.GetArrayElementAtIndex(src.sourceIndex);
+                                    offProp.vector3Value += addLocal;
+                                    modified = true;
+                                }
+                            }
+
+                            if (!pShifted && restProp != null)
+                            {
+                                Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(bsShiftWorld) : bsShiftWorld;
+                                modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
+                            }
+                        }
+                        else if (shiftedWSum > 1e-6f && wSum > 1e-6f && restProp != null)
+                        {
+                            // Target is outside floor-shifted Armature while source(s) moved with FloorAdjuster:
+                            // source ParentPositionOffset already carries the world anchor; update PositionAtRest on active axes only.
+                            Vector3 worldDelta = bsShiftWorld * (shiftedWSum / wSum);
+                            Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(worldDelta) : worldDelta;
+                            modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
+                        }
+                    }
+                    else
+                    {
+                        SerializedProperty posOffProp = so.FindProperty(rec.IsVrc ? "PositionOffset" : "m_TranslationOffset");
+                        if (tShifted && unshiftedWSum > 1e-6f && wSum > 1e-6f && posOffProp != null)
+                        {
+                            Vector3 worldDelta = bsShiftWorld * (unshiftedWSum / wSum);
+                            Vector3 rawAdd = ConvertWorldDeltaToOffset(
+                                worldDelta,
+                                rec.PosOffsetSpace,
+                                parentTf != null,
+                                in parentWorldInv,
+                                rec.TargetTransform.rotation);
+                            Vector3 cur = posOffProp.vector3Value;
+                            Vector3 next = new Vector3(
+                                rec.AffectsX ? cur.x + rawAdd.x : cur.x,
+                                rec.AffectsY ? cur.y + rawAdd.y : cur.y,
+                                rec.AffectsZ ? cur.z + rawAdd.z : cur.z);
+                            if ((next - cur).sqrMagnitude > 1e-12f)
+                            {
+                                posOffProp.vector3Value = next;
+                                modified = true;
+                            }
+
+                            if (!pShifted && restProp != null)
+                            {
+                                Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(bsShiftWorld) : bsShiftWorld;
+                                modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
+                            }
+                        }
+                        else if (!tShifted && shiftedWSum > 1e-6f && wSum > 1e-6f && restProp != null)
+                        {
+                            Vector3 worldDelta = bsShiftWorld * (shiftedWSum / wSum);
+                            Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(worldDelta) : worldDelta;
+                            modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
+                        }
+                    }
+
+                    if (modified)
+                    {
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                        if (rec.IsVrc && Application.isPlaying && s_vrcApplyConfigChanges != null)
+                        {
+                            try { s_vrcApplyConfigChanges.Invoke(rec.Component, null); }
+                            catch { }
+                        }
+                    }
+                }
+            }
+        }
+
+        private static bool ApplyMaskedRestDelta(SerializedProperty restProp, Vector3 delta, bool ax, bool ay, bool az)
+        {
+            Vector3 cur = restProp.vector3Value;
+            Vector3 next = new Vector3(
+                ax ? cur.x + delta.x : cur.x,
+                ay ? cur.y + delta.y : cur.y,
+                az ? cur.z + delta.z : cur.z);
+            if ((next - cur).sqrMagnitude <= 1e-12f)
+                return false;
+            restProp.vector3Value = next;
+            return true;
+        }
+
+        private static void SyncSingleVrcContact(
+            Component comp,
+            Transform avatarRootTf,
+            bool syncSpsContactRadius,
+            ContactAnimFlags animFlags,
+            Dictionary<Transform, Matrix4x4> rawPreWorld,
+            Dictionary<Transform, Matrix4x4> propWorldNoFloor,
+            Dictionary<Transform, Matrix4x4> postWorldNoFloor,
+            Dictionary<Transform, Vector3> isolatedDeltas,
+            HashSet<Transform> skeletonSet,
+            HashSet<Transform> adjustedAccessoryRoots)
+        {
+            using (var so = new SerializedObject(comp))
+            {
+                SerializedProperty rootProp = so.FindProperty("rootTransform");
+                SerializedProperty posProp = so.FindProperty("position");
+                SerializedProperty radProp = so.FindProperty("radius");
+                SerializedProperty heightProp = so.FindProperty("height");
+                if (posProp == null && radProp == null) return;
+
+                Transform effectiveTarget = (rootProp != null && rootProp.objectReferenceValue is Transform rt)
+                    ? rt
+                    : comp.transform;
+                if (effectiveTarget == null || EditorUtility.IsPersistent(effectiveTarget) || !effectiveTarget.IsChildOf(avatarRootTf))
+                    return;
+                if (!propWorldNoFloor.TryGetValue(effectiveTarget, out Matrix4x4 propT))
+                    return;
+
+                Matrix4x4 defT = ResolveDeformedSurfaceMatrix(
+                    effectiveTarget, avatarRootTf, rawPreWorld, propWorldNoFloor, postWorldNoFloor,
+                    isolatedDeltas, skeletonSet, adjustedAccessoryRoots);
+
+                // VRChat Contacts already scale position, radius, and height by rootTransform.lossyScale (propT).
+                // localIso = propT^-1 * defT cancels ALL propagating scale and extracts strictly the isolated deform.
+                Matrix4x4 localIso = propT.inverse * defT;
+                if (IsIdentityMatrix(in localIso, 1e-5f))
+                    return;
+
+                bool isSps = IsSpsContact(comp, so, effectiveTarget, avatarRootTf);
+                bool modified = false;
+
+                if (posProp != null && (animFlags & ContactAnimFlags.Position) == 0)
+                {
+                    Vector3 oldPos = posProp.vector3Value;
+                    Vector3 newPos = localIso.MultiplyPoint3x4(oldPos);
+                    if ((newPos - oldPos).sqrMagnitude > 1e-12f)
+                    {
+                        posProp.vector3Value = newPos;
+                        modified = true;
+                    }
+                }
+
+                if ((!isSps || syncSpsContactRadius) && radProp != null && (animFlags & ContactAnimFlags.Size) == 0)
+                {
+                    SerializedProperty shapeProp = so.FindProperty("shapeType");
+                    SerializedProperty rotProp = so.FindProperty("rotation");
+                    int shapeType = shapeProp != null ? shapeProp.intValue : (heightProp != null && heightProp.floatValue > 0f ? 1 : 0);
+                    Quaternion colRot = rotProp != null ? rotProp.quaternionValue : Quaternion.identity;
+
+                    if (shapeType == 1) // Capsule (local +Y axis rotated by colRot)
+                    {
+                        Vector3 axisX = colRot * Vector3.right;
+                        Vector3 axisY = colRot * Vector3.up;
+                        Vector3 axisZ = colRot * Vector3.forward;
+                        float rx = localIso.MultiplyVector(axisX).magnitude;
+                        float hy = localIso.MultiplyVector(axisY).magnitude;
+                        float rz = localIso.MultiplyVector(axisZ).magnitude;
+                        float radScale = Mathf.Sqrt(Mathf.Max(1e-8f, rx * rz));
+                        if (Mathf.Abs(radScale - 1f) > 1e-4f)
+                        {
+                            radProp.floatValue *= radScale;
+                            modified = true;
+                        }
+                        if (heightProp != null && Mathf.Abs(hy - 1f) > 1e-4f)
+                        {
+                            heightProp.floatValue *= hy;
+                            modified = true;
+                        }
+                    }
+                    else
+                    {
+                        float radScale = GeomMeanScale(localIso);
+                        if (Mathf.Abs(radScale - 1f) > 1e-4f)
+                        {
+                            radProp.floatValue *= radScale;
+                            if (heightProp != null) heightProp.floatValue *= radScale;
+                            modified = true;
+                        }
+                    }
+                }
+
+                if (modified)
+                {
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+        }
+
+        private static bool IsSpsContact(Component comp, SerializedObject so, Transform effectiveTarget, Transform avatarRootTf)
+        {
+            if (HasSpsHierarchyOrComponentMarker(comp.transform, avatarRootTf))
+                return true;
+            if (effectiveTarget != comp.transform && HasSpsHierarchyOrComponentMarker(effectiveTarget, avatarRootTf))
+                return true;
+
+            SerializedProperty paramProp = so.FindProperty("parameter");
+            if (paramProp != null && paramProp.propertyType == SerializedPropertyType.String)
+            {
+                string param = paramProp.stringValue;
+                if (!string.IsNullOrEmpty(param) && ContainsSpsMarkerToken(param, includeTagTokens: true))
+                    return true;
+            }
+
+            SerializedProperty tagsProp = so.FindProperty("collisionTags");
+            if (tagsProp != null && tagsProp.isArray)
+            {
+                for (int i = 0; i < tagsProp.arraySize; i++)
+                {
+                    SerializedProperty elem = tagsProp.GetArrayElementAtIndex(i);
+                    if (elem != null && elem.propertyType == SerializedPropertyType.String)
+                    {
+                        string tag = elem.stringValue;
+                        if (!string.IsNullOrEmpty(tag) && ContainsSpsMarkerToken(tag, includeTagTokens: true))
+                            return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool HasSpsHierarchyOrComponentMarker(Transform leaf, Transform avatarRootTf)
+        {
+            Transform cur = leaf;
+            while (cur != null && cur != avatarRootTf)
+            {
+                string n = cur.name;
+                if (!string.IsNullOrEmpty(n) && ContainsSpsMarkerToken(n, includeTagTokens: false))
+                    return true;
+
+                Component[] comps = cur.GetComponents<Component>();
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    Component c = comps[i];
+                    if (c == null) continue;
+                    string tn = c.GetType().Name;
+                    if (ContainsAcronymToken(tn, "SPS")
+                        || tn.IndexOf("SuperPlug", StringComparison.OrdinalIgnoreCase) >= 0
+                        || tn.IndexOf("Wholesome", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+
+                cur = cur.parent;
+            }
+            return false;
+        }
+
+        private static bool ContainsSpsMarkerToken(string text, bool includeTagTokens)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            if (ContainsAcronymToken(text, "SPS")) return true;
+            if (text.IndexOf("SuperPlug", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("Super_Plug", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("Super Plug", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("Wholesome", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            if (includeTagTokens)
+            {
+                if (ContainsAcronymToken(text, "PCS")
+                    || ContainsAcronymToken(text, "DPS")
+                    || text.IndexOf("Orifice", StringComparison.OrdinalIgnoreCase) >= 0
+                    || text.IndexOf("Penetrator", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool ContainsAcronymToken(string text, string acronymUpper)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(acronymUpper)) return false;
+            int len = acronymUpper.Length;
+            int idx = 0;
+            while ((idx = text.IndexOf(acronymUpper, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                bool prevLetter = idx > 0 && IsAsciiLetter(text[idx - 1]);
+                int endIdx = idx + len;
+                bool nextLetter = endIdx < text.Length && IsAsciiLetter(text[endIdx]);
+
+                if (!prevLetter && !nextLetter)
+                    return true;
+
+                // Allow CamelCase boundaries such as "MySPS" or "SPSSocket" while rejecting words like "clasps"/"wasps".
+                bool matchAllUpper = true;
+                for (int k = 0; k < len; k++)
+                {
+                    char ch = text[idx + k];
+                    if (ch < 'A' || ch > 'Z') { matchAllUpper = false; break; }
+                }
+                if (matchAllUpper)
+                {
+                    bool prevOk = !prevLetter || (text[idx - 1] >= 'a' && text[idx - 1] <= 'z');
+                    bool nextOk = !nextLetter
+                        || (text[endIdx] >= 'a' && text[endIdx] <= 'z')
+                        || (endIdx + 1 < text.Length && text[endIdx] >= 'A' && text[endIdx] <= 'Z'
+                            && text[endIdx + 1] >= 'a' && text[endIdx + 1] <= 'z');
+                    if (prevOk && nextOk)
+                        return true;
+                }
+
+                idx++;
+            }
+            return false;
+        }
+
+        private static bool IsAsciiLetter(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
         }
     }
 }

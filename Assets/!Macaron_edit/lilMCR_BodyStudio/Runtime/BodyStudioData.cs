@@ -605,6 +605,9 @@ namespace lilMCR.BodyStudio
         public bool syncPhysBones = true;
         public bool compensateBoneProxies = true;
         public bool handleDirectBoneParentedAccessories = true;
+        public bool syncConstraintsAndContacts = false;
+        public bool syncSpsContactRadius = false;
+        public bool enableObliqueBoneScale = false;
 
         public void Clamp()
         {
@@ -739,6 +742,8 @@ namespace lilMCR.BodyStudio
         public int FingerLengthAxis;
         public bool HasPropagatedScale;
         public Vector3 PropagatedScaleMultiplier;
+        public bool HasObliqueScaleRotation;
+        public Quaternion ObliqueScaleRotation;
     }
 
     /// <summary>
@@ -819,7 +824,11 @@ namespace lilMCR.BodyStudio
         public readonly Dictionary<Transform, Matrix4x4> PostWorldMatrices = new Dictionary<Transform, Matrix4x4>();
         public readonly Dictionary<Transform, Vector3> AppliedScaleMultipliers = new Dictionary<Transform, Vector3>();
         public readonly Dictionary<Transform, Vector3> IsolatedBoneScales = new Dictionary<Transform, Vector3>();
+        public readonly Dictionary<Transform, Quaternion> ObliqueScaleRotations = new Dictionary<Transform, Quaternion>();
+        public readonly Dictionary<Transform, Matrix4x4> PropWorldNoFloor = new Dictionary<Transform, Matrix4x4>();
         public readonly Dictionary<Transform, Transform> MergedTargetByDup = new Dictionary<Transform, Transform>();
+        public object SyncedConstraintState;
+        public bool PostFloorConstraintsSynced;
         public float FloorDeltaY;
         public float DeformedFootY;
         public bool FloorAdjusted;
@@ -1281,6 +1290,9 @@ namespace lilMCR.BodyStudio
                   .Append(protection.syncPhysBones ? 1 : 0)
                   .Append(protection.compensateBoneProxies ? 1 : 0)
                   .Append(protection.handleDirectBoneParentedAccessories ? 1 : 0)
+                  .Append(protection.syncConstraintsAndContacts ? 1 : 0)
+                  .Append(protection.syncSpsContactRadius ? 1 : 0)
+                  .Append(protection.enableObliqueBoneScale ? 1 : 0)
                   .Append('|');
             }
 
@@ -1370,6 +1382,9 @@ namespace lilMCR.BodyStudio
                 syncPhysBones = src.syncPhysBones,
                 compensateBoneProxies = src.compensateBoneProxies,
                 handleDirectBoneParentedAccessories = src.handleDirectBoneParentedAccessories,
+                syncConstraintsAndContacts = src.syncConstraintsAndContacts,
+                syncSpsContactRadius = src.syncSpsContactRadius,
+                enableObliqueBoneScale = src.enableObliqueBoneScale,
             };
             p.Clamp();
             return p;
