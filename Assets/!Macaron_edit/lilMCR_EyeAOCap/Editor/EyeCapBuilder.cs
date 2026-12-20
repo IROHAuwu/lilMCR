@@ -83,8 +83,8 @@ namespace lilMCR.EyeAOCap
             var perLevel = new List<CapLoop>[3];
             for (int level = 0; level < 3 && s.rimMode == MacaronEyeAOCap.RimMode.Auto; level++)
             {
-                var ids = CornerIds(mesh, weld, level, out int idCount);
-                perLevel[level] = BoundaryLoops(mesh, ids, idCount, a.world, level);
+                var ids = CornerIds(mesh, weld, level, out int idCount, out var origTris);
+                perLevel[level] = BoundaryLoops(mesh, ids, origTris, idCount, a.world, level);
                 var trial = new CapAnalysis { mesh = mesh, world = a.world, span = a.span, center = a.center, loops = perLevel[level] };
                 PickEyes(trial, mesh, ids, idCount, leftEye, rightEye, head, face);
                 if (trial.left != null && trial.right != null || level == 2 && (trial.left != null || trial.right != null))
@@ -242,7 +242,7 @@ namespace lilMCR.EyeAOCap
                         if (!rep.TryGetValue(pos[v], out int r)) rep[pos[v]] = r = v;
                         ids[k++] = r;
                     }
-                var loops = BoundaryLoops(mesh, new[] { ids }, n, pos, 2);
+                var loops = BoundaryLoops(mesh, new[] { ids }, null, n, pos, 2);
                 if (loops.Count < 2) continue;
                 CapLoop outer = null; float outerArea = -1f;
                 var areas = new float[loops.Count];
@@ -311,16 +311,18 @@ namespace lilMCR.EyeAOCap
         /// Vertex id per triangle corner (per sub mesh) for a split of the mesh. Ids below the vertex count are vertex
         /// indices; at level 1 the sub mesh number is added in steps of the vertex count (id % vertexCount = vertex).
         /// </summary>
-        static int[][] CornerIds(Mesh mesh, int[] weld, int level, out int idCount)
+        static int[][] CornerIds(Mesh mesh, int[] weld, int level, out int idCount, out int[][] origTris)
         {
             int n = mesh.vertexCount;
             idCount = level == 1 ? n * Mathf.Max(1, mesh.subMeshCount) : n;
             var ids = new int[mesh.subMeshCount][];
+            origTris = new int[mesh.subMeshCount][];
             var pos = level == 2 ? mesh.vertices : null;
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
-                if (mesh.GetTopology(s) != MeshTopology.Triangles) { ids[s] = Array.Empty<int>(); continue; }
+                if (mesh.GetTopology(s) != MeshTopology.Triangles) { ids[s] = Array.Empty<int>(); origTris[s] = Array.Empty<int>(); continue; }
                 var t = mesh.GetTriangles(s);
+                origTris[s] = t;
                 var c = new int[t.Length];
                 if (level == 2)
                 {
@@ -342,65 +344,101 @@ namespace lilMCR.EyeAOCap
             return ids;
         }
 
-        static List<CapLoop> BoundaryLoops(Mesh mesh, int[][] ids, int idCount, Vector3[] world, int level)
+        private struct BoundaryHalfEdge { public int a, b, origA, origB, sub; }
+
+        static List<CapLoop> BoundaryLoops(Mesh mesh, int[][] ids, int[][] origTris, int idCount, Vector3[] world, int level)
         {
             int n = mesh.vertexCount;
             var count = new Dictionary<long, int>();
-            var directed = new List<(int, int)>();
-            foreach (var t in ids)
+            var directed = new List<BoundaryHalfEdge>();
+            for (int s = 0; s < ids.Length; s++)
             {
+                var t = ids[s];
+                var orig = (origTris != null && s < origTris.Length) ? origTris[s] : null;
                 for (int i = 0; i + 2 < t.Length; i += 3)
                 {
                     int a = t[i], b = t[i + 1], c = t[i + 2];
                     if (a == b || b == c || c == a) continue;
+                    int oa = orig != null ? orig[i] : (a % n);
+                    int ob = orig != null ? orig[i + 1] : (b % n);
+                    int oc = orig != null ? orig[i + 2] : (c % n);
                     Count(count, a, b); Count(count, b, c); Count(count, c, a);
-                    directed.Add((a, b)); directed.Add((b, c)); directed.Add((c, a));
+                    directed.Add(new BoundaryHalfEdge { a = a, b = b, origA = oa, origB = ob, sub = s });
+                    directed.Add(new BoundaryHalfEdge { a = b, b = c, origA = ob, origB = oc, sub = s });
+                    directed.Add(new BoundaryHalfEdge { a = c, b = a, origA = oc, origB = oa, sub = s });
                 }
             }
-            // Boundary edges keep the direction of their only triangle.
+            // Boundary edges keep the direction and originating triangle vertices of their only triangle.
+            var boundary = new List<BoundaryHalfEdge>();
             var next = new Dictionary<int, List<int>>();
-            foreach (var (a, b) in directed)
+            for (int i = 0; i < directed.Count; i++)
             {
-                if (count[Key(a, b)] != 1) continue;
-                if (!next.TryGetValue(a, out var l)) next[a] = l = new List<int>(1);
-                l.Add(b);
+                var e = directed[i];
+                if (count[Key(e.a, e.b)] != 1) continue;
+                int bi = boundary.Count;
+                boundary.Add(e);
+                if (!next.TryGetValue(e.a, out var l)) next[e.a] = l = new List<int>(1);
+                l.Add(bi);
             }
-            var used = new HashSet<long>();
+            var used = new bool[boundary.Count];
             var loops = new List<CapLoop>();
-            foreach (var pair in next)
+            for (int firstIdx = 0; firstIdx < boundary.Count; firstIdx++)
             {
-                foreach (int first in pair.Value)
+                if (used[firstIdx]) continue;
+                var firstEdge = boundary[firstIdx];
+                var loopEdges = new List<BoundaryHalfEdge> { firstEdge };
+                used[firstIdx] = true;
+                BoundaryHalfEdge cur = firstEdge;
+                int guard = 0;
+                while (cur.b != firstEdge.a && guard++ < 100000)
                 {
-                    if (used.Contains(Key2(pair.Key, first))) continue;
-                    var loop = new List<int> { pair.Key };
-                    int cur = pair.Key, nxt = first;
-                    used.Add(Key2(cur, nxt));
-                    int guard = 0;
-                    while (nxt != pair.Key && guard++ < 100000)
+                    if (!next.TryGetValue(cur.b, out var outs)) { loopEdges = null; break; }
+                    int pick = -1;
+                    // Prefer continuing along the same original vertex, then the same submesh, to avoid jumping across overlapping shells.
+                    foreach (int oi in outs)
                     {
-                        loop.Add(nxt);
-                        if (!next.TryGetValue(nxt, out var outs)) { loop = null; break; }
-                        int pick = -1;
-                        foreach (int o in outs) if (!used.Contains(Key2(nxt, o))) { pick = o; break; }
-                        if (pick < 0) { loop = null; break; }
-                        used.Add(Key2(nxt, pick));
-                        cur = nxt; nxt = pick;
+                        if (used[oi]) continue;
+                        if (boundary[oi].origA == cur.origB) { pick = oi; break; }
                     }
-                    if (loop == null || loop.Count < 3) continue;
-                    var cl = new CapLoop { level = level, vertices = loop.ToArray(), world = new Vector3[loop.Count] };
-                    Vector3 c = Vector3.zero;
-                    cl.component = loop[0];      // id; turned into a component by PickEyes
-                    for (int i = 0; i < loop.Count; i++) { cl.vertices[i] = loop[i] % n; cl.world[i] = world[cl.vertices[i]]; c += cl.world[i]; }
-                    cl.centroid = c / loop.Count;
-                    cl.area = NewellNormal(cl.world).magnitude * 0.5f;
-                    loops.Add(cl);
+                    if (pick < 0)
+                    {
+                        foreach (int oi in outs)
+                        {
+                            if (used[oi]) continue;
+                            if (boundary[oi].sub == cur.sub) { pick = oi; break; }
+                        }
+                    }
+                    if (pick < 0)
+                    {
+                        foreach (int oi in outs)
+                        {
+                            if (!used[oi]) { pick = oi; break; }
+                        }
+                    }
+                    if (pick < 0) { loopEdges = null; break; }
+                    used[pick] = true;
+                    cur = boundary[pick];
+                    loopEdges.Add(cur);
                 }
+                if (loopEdges == null || loopEdges.Count < 3) continue;
+                var cl = new CapLoop { level = level, vertices = new int[loopEdges.Count], world = new Vector3[loopEdges.Count] };
+                Vector3 c = Vector3.zero;
+                cl.component = firstEdge.a;      // welded id; turned into a component by PickEyes
+                for (int i = 0; i < loopEdges.Count; i++)
+                {
+                    int v = loopEdges[i].origA;
+                    cl.vertices[i] = v;
+                    cl.world[i] = world[v];
+                    c += cl.world[i];
+                }
+                cl.centroid = c / loopEdges.Count;
+                cl.area = NewellNormal(cl.world).magnitude * 0.5f;
+                loops.Add(cl);
             }
             return loops;
         }
 
         static long Key(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
-        static long Key2(int a, int b) { return ((long)a << 32) | (uint)b; }
         static void Count(Dictionary<long, int> d, int a, int b) { long k = Key(a, b); d.TryGetValue(k, out int n); d[k] = n + 1; }
 
         /// <summary>
