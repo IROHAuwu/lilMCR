@@ -1024,6 +1024,7 @@ namespace liltoon_MCR.Indent
         private static bool testHandPreviewDirty;
         private static bool sceneHandLookupDirty = true;
         private static GameObject lastVisualCheckedHand;
+        private static MacaronIndent lastTestHandIndent;
 
         public static GameObject ActiveAvatar { get { return activeAvatar; } }
         public static bool Enabled { get { return previewEnabled || FindSceneTestHand() != null; } }
@@ -1085,6 +1086,7 @@ namespace liltoon_MCR.Indent
         private static void OnHierarchyChanged()
         {
             if (sceneTestHandGo == null) sceneHandLookupDirty = true;
+            else if (activeAvatar == null || lastTestHandIndent == null) testHandPreviewDirty = true;
         }
 
         private static void OnSceneOpened(UnityEngine.SceneManagement.Scene scene, UnityEditor.SceneManagement.OpenSceneMode mode)
@@ -1355,6 +1357,7 @@ namespace liltoon_MCR.Indent
             if (activeAvatar == avatar) return;
             ClearAllTrackedPreviewMPB();
             activeAvatar = avatar;
+            lastTestHandIndent = null;
             hasInitializedPose = false;
             if (activeAvatar != null) ResetPose(activeAvatar);
             else RefreshActivePreview();
@@ -1514,6 +1517,23 @@ namespace liltoon_MCR.Indent
                 CachedContactMatrices[0] = m;
             }
 
+            // Unity's destroyed component compares equal to null. A hand that started
+            // without an Indent component may still use material-only preview.
+            bool lostIndent = !ReferenceEquals(lastTestHandIndent, null) && lastTestHandIndent == null;
+            bool differentScene = activeAvatar != null && testHand.scene != activeAvatar.scene;
+            if (activeAvatar == null || differentScene || lostIndent)
+            {
+                if (TrackedRenderers.Count > 0 || SlotPreviews.Count > 0)
+                {
+                    ClearAllTrackedPreviewMPB();
+                    SceneView.RepaintAll();
+                }
+                if (differentScene)
+                {
+                    hasCachedTestHandState = false;
+                    return false;
+                }
+            }
             if (!moved) return false;
 
             MacaronIndent indent = activeAvatar != null && !EditorUtility.IsPersistent(activeAvatar) && activeAvatar.scene.IsValid()
@@ -1528,12 +1548,15 @@ namespace liltoon_MCR.Indent
                     indent = activeAvatar.GetComponentInChildren<MacaronIndent>(true);
                 }
             }
-            if (activeAvatar == null || testHand.scene != activeAvatar.scene)
+            if (activeAvatar == null || testHand.scene != activeAvatar.scene || (lostIndent && indent == null))
             {
                 ClearAllTrackedPreviewMPB();
+                testHandPreviewDirty = false;
+                hasCachedTestHandState = true;
                 return false;
             }
 
+            lastTestHandIndent = indent;
             UpdateSlotPreviews(activeAvatar);
             testHandPreviewDirty = false;
             hasCachedTestHandState = true;
