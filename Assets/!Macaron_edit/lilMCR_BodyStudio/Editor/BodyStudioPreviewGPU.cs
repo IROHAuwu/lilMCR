@@ -548,10 +548,12 @@ namespace lilMCR.BodyStudio
 
         // Entry identity matters: rebuilding a pose can produce a new entry with the same numeric key.
         // RestMeshCacheEntry is a sealed reference type with default reference equality.
-        private const int MaxClothSets = 8;
+        private const int MaxClothSets = 32;
         private readonly Dictionary<RestMeshCacheEntry, ClothStaticGpuSet> _clothSets =
             new Dictionary<RestMeshCacheEntry, ClothStaticGpuSet>(MaxClothSets);
-        private long _clothUseSequence;
+        private ClothStaticGpuSet _overflowClothSet;
+        private long _clothBatch;
+        private int _lastClothFrame = -1;
 
         private sealed class ClothStaticGpuSet
         {
@@ -568,7 +570,6 @@ namespace lilMCR.BodyStudio
             public ComputeBuffer VertStiff;
             public Vector4[] ClampedIndices;
             public int MaxMat = -1;
-            public long LastUse;
 
             private static bool HasCapacity(ComputeBuffer buffer, int count) =>
                 buffer != null && buffer.IsValid() && buffer.count >= count;
@@ -609,7 +610,9 @@ namespace lilMCR.BodyStudio
         private static void UploadClothIndices(ClothStaticGpuSet buffers, RestMeshCacheEntry rest, int maxClothMat)
         {
             int clothVc = rest.ClothVertCount;
-            var clothBi = buffers.ClampedIndices ?? (buffers.ClampedIndices = new Vector4[clothVc]);
+            if (buffers.ClampedIndices == null || buffers.ClampedIndices.Length < clothVc)
+                buffers.ClampedIndices = new Vector4[clothVc];
+            var clothBi = buffers.ClampedIndices;
             for (int i = 0; i < clothVc; i++)
             {
                 Vector4 bi = rest.BoneIndices[i];
@@ -619,7 +622,7 @@ namespace lilMCR.BodyStudio
                     Mathf.Clamp((int)bi.z, 0, maxClothMat),
                     Mathf.Clamp((int)bi.w, 0, maxClothMat));
             }
-            buffers.BoneIndices.SetData(clothBi);
+            buffers.BoneIndices.SetData(clothBi, 0, 0, clothVc);
             buffers.MaxMat = maxClothMat;
         }
 
@@ -630,26 +633,15 @@ namespace lilMCR.BodyStudio
                 if (buffers.Valid(rest))
                 {
                     if (buffers.MaxMat != maxClothMat) UploadClothIndices(buffers, rest, maxClothMat);
-                    buffers.LastUse = ++_clothUseSequence;
                     return buffers;
                 }
                 ReleaseClothSet(rest);
             }
 
-            if (_clothSets.Count >= MaxClothSets)
-            {
-                RestMeshCacheEntry oldest = null;
-                long lastUse = long.MaxValue;
-                foreach (var pair in _clothSets)
-                {
-                    if (pair.Value.LastUse >= lastUse) continue;
-                    oldest = pair.Key;
-                    lastUse = pair.Value.LastUse;
-                }
-                ReleaseClothSet(oldest);
-            }
-
-            buffers = new ClothStaticGpuSet { LastUse = ++_clothUseSequence };
+            // Never evict the next garment in a cyclic scan. Refill one grow-only set
+            // for nonresident entries, even when the previous garment had the same size.
+            bool overflow = rest.IsOverflow || _clothSets.Count >= MaxClothSets;
+            buffers = overflow ? (_overflowClothSet ??= new ClothStaticGpuSet()) : new ClothStaticGpuSet();
             try
             {
                 int clothVc = rest.ClothVertCount;
@@ -679,7 +671,7 @@ namespace lilMCR.BodyStudio
                 }
                 buffers.VertStiff.SetData(rest.Graph.OrigVertStiffness);
                 UploadClothIndices(buffers, rest, maxClothMat);
-                _clothSets.Add(rest, buffers);
+                if (!overflow) _clothSets.Add(rest, buffers);
                 return buffers;
             }
             catch
@@ -700,6 +692,8 @@ namespace lilMCR.BodyStudio
         {
             foreach (var buffers in _clothSets.Values) buffers.Release();
             _clothSets.Clear();
+            _overflowClothSet?.Release();
+            _overflowClothSet = null;
         }
 
         private sealed class StaticBodyGeomEntry
@@ -714,6 +708,8 @@ namespace lilMCR.BodyStudio
 
         private sealed class RestMeshCacheEntry
         {
+            public long LastBatch;
+            public bool IsOverflow;
             public int ClothVertCount;
             public int ClothGraphHash;
             public Vector3[] LiveRestPos;
@@ -771,6 +767,8 @@ namespace lilMCR.BodyStudio
             }
             if (inputs.Count == 0) return;
 
+            _clothBatch++;
+            _lastClothFrame = Time.frameCount;
             _inFrameBatch = true;
             _batchBodyInputs = inputs;
             ComputeShader shader = IsComputeSupported ? LoadComputeShader() : null;
@@ -1329,6 +1327,31 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        // CPU entries own the GPU cache keys. Only evict garments absent from both
+        // this batch and the previous one, so an oversized batch cannot flush the working set.
+        private bool TryReserveRestSlot(long key)
+        {
+            if (_restCache.TryGetValue(key, out var previous))
+            {
+                ReleaseClothSet(previous);
+                return true;
+            }
+            if (_restCache.Count < MaxClothSets) return true;
+
+            long oldestKey = 0;
+            long oldestBatch = _clothBatch - 1;
+            foreach (var pair in _restCache)
+            {
+                if (pair.Value.LastBatch >= oldestBatch) continue;
+                oldestBatch = pair.Value.LastBatch;
+                oldestKey = pair.Key;
+            }
+            if (oldestBatch == _clothBatch - 1) return false;
+            ReleaseClothSet(_restCache[oldestKey]);
+            _restCache.Remove(oldestKey);
+            return true;
+        }
+
         private RestMeshCacheEntry GetOrBuildRestCache(
             Renderer targetRenderer,
             Mesh sourceMesh,
@@ -1384,10 +1407,17 @@ namespace lilMCR.BodyStudio
 
             int prePoseSig = unchecked(ComputeBodyPrePoseHash(bodyInputs) * 397 ^ ComputeClothPrePoseHash(clothPreSkins, clothFallbackPre));
             long cacheKey = ((long)(uint)targetRenderer.GetInstanceID() << 32) | (uint)unchecked(((clothSig * 397 ^ bodySig) * 397 ^ graphSig) * 397 ^ prePoseSig);
+            // Standalone SolvePreviewMesh calls do not have an explicit batch boundary.
+            if (!_inFrameBatch && _lastClothFrame != Time.frameCount)
+            {
+                _lastClothFrame = Time.frameCount;
+                _clothBatch++;
+            }
             if (_restCache.TryGetValue(cacheKey, out RestMeshCacheEntry cached)
                 && cached.ClothVertCount == sourceMesh.vertexCount
                 && cached.ClothGraphHash == graphSig)
             {
+                cached.LastBatch = _clothBatch;
                 return cached;
             }
 
@@ -1501,16 +1531,9 @@ namespace lilMCR.BodyStudio
                 Graph = graph,
                 OrigClearance = origClearance,
             };
-            if (_restCache.Count > 32)
-            {
-                ReleaseAllClothSets();
-                _restCache.Clear();
-            }
-            else if (_restCache.TryGetValue(cacheKey, out var previous))
-            {
-                ReleaseClothSet(previous);
-            }
-            _restCache[cacheKey] = entry;
+            entry.LastBatch = _clothBatch;
+            entry.IsOverflow = !TryReserveRestSlot(cacheKey);
+            if (!entry.IsOverflow) _restCache[cacheKey] = entry;
             return entry;
         }
 
