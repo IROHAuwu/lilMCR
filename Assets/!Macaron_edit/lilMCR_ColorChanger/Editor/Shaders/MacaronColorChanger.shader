@@ -353,7 +353,7 @@ Shader "Hidden/lilMCR/ColorChanger"
                     float variant = _HasAnchors > 0.5 && an.a > 0.5 ? round(tex2Dlod(_PieceTex, float4(an.b, 0.5, 0, 0)).r * 4) : 0;
                     [unroll] for(int k = 0; k < PALETTE_SIZE; k++)
                     {
-                        if(k < count)
+                        [branch] if(k < count && w[k] > 0.0)
                         {
                             // Inside a piece, a color that is a lighter / darker version of the piece's anchor
                             // takes the anchor's transfer.

@@ -11,6 +11,7 @@ namespace liltoon_MCR.NeckSeam
         internal readonly Color32[] Pixels;
         readonly TextureWrapMode wrapU, wrapV;
         readonly bool point;
+        readonly bool linear = Linear;
         internal static bool Linear => QualitySettings.activeColorSpace == ColorSpace.Linear;
 
         NeckImage(int width, int height, Color32[] pixels, TextureWrapMode u, TextureWrapMode v, bool point)
@@ -70,15 +71,19 @@ namespace liltoon_MCR.NeckSeam
             return values;
         }
 
-        internal static Color Decode(Color32 stored)
+        internal static Color Decode(Color32 stored) => Decode(stored, Linear);
+
+        internal static Color Decode(Color32 stored, bool linear)
         {
             Color c = stored;
-            return Linear ? new Color(GammaToLinearBytes[stored.r], GammaToLinearBytes[stored.g], GammaToLinearBytes[stored.b], c.a) : c;
+            return linear ? new Color(GammaToLinearBytes[stored.r], GammaToLinearBytes[stored.g], GammaToLinearBytes[stored.b], c.a) : c;
         }
 
-        internal static Color32 Encode(Color shader, byte alpha)
+        internal static Color32 Encode(Color shader, byte alpha) => Encode(shader, alpha, Linear);
+
+        internal static Color32 Encode(Color shader, byte alpha, bool linear)
         {
-            if (Linear) shader = new Color(Mathf.LinearToGammaSpace(Mathf.Max(0, shader.r)),
+            if (linear) shader = new Color(Mathf.LinearToGammaSpace(Mathf.Max(0, shader.r)),
                 Mathf.LinearToGammaSpace(Mathf.Max(0, shader.g)), Mathf.LinearToGammaSpace(Mathf.Max(0, shader.b)), shader.a);
             return new Color32(Byte(shader.r), Byte(shader.g), Byte(shader.b), alpha);
         }
@@ -103,8 +108,8 @@ namespace liltoon_MCR.NeckSeam
             return Color.LerpUnclamped(Raw(Mathf.Clamp(i, 0, Width - 1), row), Raw(Mathf.Clamp(i + 1, 0, Width - 1), row), p - i);
         }
 
-        Color Raw(int x, int y) => Decode(Pixels[y * Width + x]);
-        Color At(int x, int y) => Decode(Pixels[Wrap(y, Height, wrapV) * Width + Wrap(x, Width, wrapU)]);
+        Color Raw(int x, int y) => Decode(Pixels[y * Width + x], linear);
+        Color At(int x, int y) => Decode(Pixels[Wrap(y, Height, wrapV) * Width + Wrap(x, Width, wrapU)], linear);
 
         static int Wrap(int i, int n, TextureWrapMode mode)
         {
@@ -122,6 +127,8 @@ namespace liltoon_MCR.NeckSeam
         internal const string Main = "_MainTex";
         static readonly Vector4 NoTone = new Vector4(0, 1, 1, 1);
         readonly NeckImage main, mask, gradation;
+        internal NeckImage MainImage => main;
+        readonly bool linear = NeckImage.Linear;
         readonly Vector2 scale, offset;
         readonly Vector4 hsvg;
         readonly float gradationStrength;
@@ -137,7 +144,7 @@ namespace liltoon_MCR.NeckSeam
             offset = material.GetTextureOffset(Main);
             main = NeckImage.Read(material.GetTexture(Main), limit);
             tint = material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
-            if (NeckImage.Linear) tint = tint.linear;
+            if (linear) tint = tint.linear;
             hsvg = material.HasProperty("_MainTexHSVG") ? material.GetVector("_MainTexHSVG") : NoTone;
             gradationStrength = material.HasProperty("_MainGradationStrength") ? material.GetFloat("_MainGradationStrength") : 0;
             var ramp = material.HasProperty("_MainGradationTex") ? material.GetTexture("_MainGradationTex") : null;
@@ -201,9 +208,9 @@ namespace liltoon_MCR.NeckSeam
         Color Gradation(Color c)
         {
             float x = c.r, y = c.g, z = c.b;
-            if (NeckImage.Linear) { x = Mathf.LinearToGammaSpace(Mathf.Max(0, x)); y = Mathf.LinearToGammaSpace(Mathf.Max(0, y)); z = Mathf.LinearToGammaSpace(Mathf.Max(0, z)); }
+            if (linear) { x = Mathf.LinearToGammaSpace(Mathf.Max(0, x)); y = Mathf.LinearToGammaSpace(Mathf.Max(0, y)); z = Mathf.LinearToGammaSpace(Mathf.Max(0, z)); }
             float r = gradation.Ramp(x).r, g = gradation.Ramp(y).g, b = gradation.Ramp(z).b;
-            if (NeckImage.Linear) { r = Mathf.GammaToLinearSpace(r); g = Mathf.GammaToLinearSpace(g); b = Mathf.GammaToLinearSpace(b); }
+            if (linear) { r = Mathf.GammaToLinearSpace(r); g = Mathf.GammaToLinearSpace(g); b = Mathf.GammaToLinearSpace(b); }
             return Color.LerpUnclamped(c, new Color(r, g, b, c.a), gradationStrength);
         }
 

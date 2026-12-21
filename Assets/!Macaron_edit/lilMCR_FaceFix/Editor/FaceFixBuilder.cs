@@ -1062,12 +1062,6 @@ namespace lilMCR.FaceFix
             return sum2 > 1e-12f ? mouth2 / sum2 : 0f;
         }
 
-        static bool IsMouthRegionForCombo(int v, FaceFixAnalysis analysis,
-            Vector3[] modEyeV, Vector3[] modTritEyeV, Vector3[] modMouthV, Vector3[] modTritMouthV)
-        {
-            return EvalMouthComboWeight(v, analysis, modEyeV, modTritEyeV, modMouthV, modTritMouthV) >= 0.5f;
-        }
-
         static Vector3 EvalEffectiveModifierV(int v, bool useEye, bool useMouth, FaceFixAnalysis analysis,
             Vector3[] modEyeV, Vector3[] modTritEyeV, Vector3[] modMouthV, Vector3[] modTritMouthV)
         {
@@ -1126,6 +1120,7 @@ namespace lilMCR.FaceFix
                     if (sceneFrozenVert[v] || (useEye && analysis.isEyeball[v])) continue;
                     float mag = targetDelta[v].magnitude;
                     float m;
+                    float mw = -1f;
                     if (pureEye)
                     {
                         m = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(eps0, eps1, mag));
@@ -1136,12 +1131,12 @@ namespace lilMCR.FaceFix
                     }
                     else
                     {
-                        float mw = EvalMouthComboWeight(v, analysis, modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV);
+                        mw = EvalMouthComboWeight(v, analysis, modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV);
                         float vEps0 = Mathf.Lerp(eps0, mouthEps0, mw);
                         float vEps1 = Mathf.Lerp(eps1, mouthEps1, mw);
                         m = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(vEps0, vEps1, mag));
                     }
-                    if (useEye && (!useMouth || !IsMouthRegionForCombo(v, analysis, modEyeV, modTriturboEyeV, modMouthV, modTriturboMouthV)))
+                    if (useEye && (!useMouth || !(mw >= 0.5f)))
                     {
                         float fwdProj = Vector3.Dot(targetDelta[v], analysis.headForward);
                         if (fwdProj < -retractThresh && -fwdProj > 0.60f * mag)

@@ -267,15 +267,13 @@ namespace lilMCR.FaceFix
             if (mesh == null) return new FaceFixAnalysis { cache = new FaceFixMeshCache() };
 
             string anchorOverride = comp != null ? (comp.blinkAnchorOverride ?? "") : "";
-            bool fixMouth = comp != null && comp.fixMouth;
             string key = string.Concat(
                 mesh.GetInstanceID(), "|",
                 mesh.vertexCount, "|",
                 mesh.blendShapeCount, "|",
                 smr.GetInstanceID(), "|",
                 avatarRoot ? avatarRoot.GetInstanceID() : 0, "|",
-                anchorOverride, "|",
-                fixMouth ? "1" : "0");
+                anchorOverride);
 
             if (rememberedKeys != null || rememberedResetClips != null) bypassCache = true; // Build state must never enter the preview cache.
             FaceFixMeshCache cache = bypassCache ? null : TryGetCache(key);
@@ -309,6 +307,7 @@ namespace lilMCR.FaceFix
             s_cacheLru.Add(cache);
         }
 
+        // Keep the key in sync with every component input read here (currently only blinkAnchorOverride).
         static FaceFixMeshCache BuildMeshCache(string key, GameObject avatarRoot, SkinnedMeshRenderer smr, Mesh mesh, string anchorOverride,
             HashSet<string> rememberedKeys, HashSet<AnimationClip> rememberedResetClips)
         {
@@ -2443,6 +2442,7 @@ namespace lilMCR.FaceFix
                     const string prefix = "blendShape.";
                     if (b.propertyName == null || !b.propertyName.StartsWith(prefix, StringComparison.Ordinal)) continue;
                     string shape = b.propertyName.Substring(prefix.Length);
+                    if (animZero.Contains(shape) && animActive.Contains(shape)) continue;
                     AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
                     if (curve == null || curve.length == 0) continue;
                     for (int k = 0; k < curve.length; k++)

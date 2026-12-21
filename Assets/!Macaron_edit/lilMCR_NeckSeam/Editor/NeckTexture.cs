@@ -161,7 +161,10 @@ namespace liltoon_MCR.NeckSeam
         {
             int width = cov.Width, height = cov.Height, count = width * height;
             bool bake = NeckLook.Adjusted(material);
-            var source = NeckImage.Read(material.GetTexture(NeckLook.Main), new Vector2Int(width, height));
+            bool linear = NeckImage.Linear;
+            var source = look.MainImage;
+            if (source == null || source.Width != width || source.Height != height)
+                source = NeckImage.Read(material.GetTexture(NeckLook.Main), new Vector2Int(width, height));
             var output = new Color32[count];
             if (source != null) Array.Copy(source.Pixels, output, count);
             else for (int i = 0; i < count; i++) output[i] = new Color32(255, 255, 255, 255);
@@ -170,16 +173,16 @@ namespace liltoon_MCR.NeckSeam
                 for (int i = 0; i < count; i++)
                 {
                     var stored = output[i];
-                    output[i] = NeckImage.Encode(look.Apply(NeckImage.Decode(stored), cov.TexelUV(i)), stored.a);
+                    output[i] = NeckImage.Encode(look.Apply(NeckImage.Decode(stored, linear), cov.TexelUV(i)), stored.a, linear);
                 }
             }
             foreach (var h in cov.Hits)
             {
                 cov.Mix(gains, h, out var g);
                 var stored = output[h.Pixel];
-                Color c = NeckImage.Decode(stored);
+                Color c = NeckImage.Decode(stored, linear);
                 c.r *= Mathf.Exp(g.x); c.g *= Mathf.Exp(g.y); c.b *= Mathf.Exp(g.z);
-                output[h.Pixel] = NeckImage.Encode(c, stored.a);
+                output[h.Pixel] = NeckImage.Encode(c, stored.a, linear);
             }
             cov.Pad(output);
             var amount = (float[])cov.Amount.Clone();

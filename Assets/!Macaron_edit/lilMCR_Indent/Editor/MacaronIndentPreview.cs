@@ -1482,24 +1482,6 @@ namespace liltoon_MCR.Indent
                 return false;
             }
 
-            MacaronIndent indent = activeAvatar != null && !EditorUtility.IsPersistent(activeAvatar) && activeAvatar.scene.IsValid()
-                ? activeAvatar.GetComponentInChildren<MacaronIndent>(true)
-                : null;
-            if (indent == null)
-            {
-                GameObject resolved = FindFirstAvatarWithIndentInScene();
-                if (resolved != null)
-                {
-                    activeAvatar = resolved;
-                    indent = activeAvatar.GetComponentInChildren<MacaronIndent>(true);
-                }
-            }
-            if (activeAvatar == null || testHand.scene != activeAvatar.scene)
-            {
-                ClearAllTrackedPreviewMPB();
-                return false;
-            }
-
             if (testHand != lastVisualCheckedHand)
             {
                 EnsureTestHandVisualMaterial(testHand);
@@ -1533,6 +1515,24 @@ namespace liltoon_MCR.Indent
             }
 
             if (!moved) return false;
+
+            MacaronIndent indent = activeAvatar != null && !EditorUtility.IsPersistent(activeAvatar) && activeAvatar.scene.IsValid()
+                ? activeAvatar.GetComponentInChildren<MacaronIndent>(true)
+                : null;
+            if (indent == null)
+            {
+                GameObject resolved = FindFirstAvatarWithIndentInScene();
+                if (resolved != null)
+                {
+                    activeAvatar = resolved;
+                    indent = activeAvatar.GetComponentInChildren<MacaronIndent>(true);
+                }
+            }
+            if (activeAvatar == null || testHand.scene != activeAvatar.scene)
+            {
+                ClearAllTrackedPreviewMPB();
+                return false;
+            }
 
             UpdateSlotPreviews(activeAvatar);
             testHandPreviewDirty = false;

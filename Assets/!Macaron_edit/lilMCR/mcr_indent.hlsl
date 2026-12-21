@@ -241,6 +241,10 @@ bool MCR_IndentContactTerms(
 
     // Decompose along smooth surface normal: h > 0 means contact center is in front of the surface.
     h = -dot(vFromAxis, smoothWS);
+    // Keep h and dAxis available to the shadow path even on a miss.
+    float dSurf = max(0.0, dAxis - radius);
+    float reachOuter = softMargin * 1.15;
+    [branch] if(dSurf >= reachOuter) return false;
     latVec = vFromAxis + smoothWS * h;
     float rho = sqrt(max(dot(latVec, latVec), 0.0));
 
@@ -266,8 +270,7 @@ bool MCR_IndentContactTerms(
     tLat = rho / funnelR;
 
     // Tight 3D surface-gap envelope prevents deep side-approaches from pulling nearby disconnected geometry.
-    float dSurf = max(0.0, dAxis - radius);
-    reach3D = 1.0 - smoothstep(softMargin * 0.45, softMargin * 1.15, dSurf);
+    reach3D = 1.0 - smoothstep(softMargin * 0.45, reachOuter, dSurf);
     if(tLat >= 1.0 || reach3D <= 0.0001) return false;
 
     float wLat = MCR_IndentProfileWeight(tLat, funnelR, gLatScalar);

@@ -65,6 +65,8 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                         o.pos = float4(0,0,0,1);
                 }
                 // Keep this eye-local; apply the stereo texture rectangle exactly once in frag.
+                // The fragment output is neutral for these draws (Blend DstColor Zero).
+                if(_CaptureKey < 1.0 || _Strength <= 0.0) o.pos = float4(0,0,0,1);
                 o.screen = ComputeNonStereoScreenPos(o.pos);
                 return o;
             }
