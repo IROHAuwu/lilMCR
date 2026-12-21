@@ -237,12 +237,6 @@ namespace liltoon_MCR.MeshEditor
         public void DrawSceneOverlay(Camera cam, bool[] selected, HashSet<int> hoveredGroup)
         {
             if (cam == null || !HasValidGeometry) return;
-            RefreshWorldCache();
-            if (worldVerts == null) return;
-
-            Material mat = GetOverlayMaterial();
-            if (mat == null) return;
-
             int triCount = slotIndices.Length / 3;
             bool anySelected = false;
             if (selected != null)
@@ -252,6 +246,12 @@ namespace liltoon_MCR.MeshEditor
             }
             bool anyHover = hoveredGroup != null && hoveredGroup.Count > 0;
             if (!anySelected && !anyHover) return;
+
+            RefreshWorldCache();
+            if (worldVerts == null) return;
+
+            Material mat = GetOverlayMaterial();
+            if (mat == null) return;
 
             // Pull the overlay slightly toward the camera so it doesn't z-fight with the mesh it lies on.
             overlayCamPos = cam.transform.position;

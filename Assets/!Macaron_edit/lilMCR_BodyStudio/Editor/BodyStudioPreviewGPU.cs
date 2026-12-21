@@ -524,6 +524,8 @@ namespace lilMCR.BodyStudio
         private ComputeBuffer _dummyHeatmapOut;
 
         // Readback scratch arrays and async hash-overflow diagnostics
+        private Vector3[] _outPosScratch = Array.Empty<Vector3>();
+        private Vector3[] _outNrmScratch = Array.Empty<Vector3>();
         private Vector4[] _readVertsScratch = Array.Empty<Vector4>();
         private Vector4[] _readNormalsScratch = Array.Empty<Vector4>();
         private Vector2[] _readHeatmapScratch = Array.Empty<Vector2>();
@@ -1841,8 +1843,13 @@ namespace lilMCR.BodyStudio
                 RecordRendererHeatmapStats(targetRendererId, _readHeatmapScratch, clothVc, usedCpuFallback: false);
             }
 
-            var outPos = new Vector3[clothVc];
-            var outNrm = new Vector3[clothVc];
+            if (_outPosScratch.Length < clothVc)
+            {
+                _outPosScratch = new Vector3[clothVc];
+                _outNrmScratch = new Vector3[clothVc];
+            }
+            var outPos = _outPosScratch;
+            var outNrm = _outNrmScratch;
             Vector3[] dPos = rest.ActiveDeltaPos;
             Vector3[] dNrm = rest.ActiveDeltaNrm;
             for (int i = 0; i < clothVc; i++)
@@ -2634,6 +2641,7 @@ namespace lilMCR.BodyStudio
             _overflowMinHashNodesByTris.Clear();
             _warnedOverflowKeys.Clear();
             _readVertsScratch = Array.Empty<Vector4>();
+            _outPosScratch = _outNrmScratch = Array.Empty<Vector3>();
             _readNormalsScratch = Array.Empty<Vector4>();
             _readHeatmapScratch = Array.Empty<Vector2>();
             _lastCheckedBodyTris = -1;

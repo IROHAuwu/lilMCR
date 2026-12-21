@@ -799,11 +799,15 @@ namespace liltoon_MCR.ColorChanger
             return g;
         }
 
-        static void AddAllParts(CCPartGroup g, CCSlot s)
+        static HashSet<int> PartIds(CCPartGroup g, CCSlot s) =>
+            new HashSet<int>(g.parts.Where(p => p.path == s.partPath && p.submesh == s.submesh).Select(p => p.part));
+
+        static void AddAllParts(CCPartGroup g, CCSlot s, HashSet<int> have = null)
         {
             if(CCMesh.IslandCount(s) == 0) return;
+            if(have == null) have = PartIds(g, s);
             foreach(int id in s.islandIds)
-                if(!g.parts.Any(p => p.path == s.partPath && p.submesh == s.submesh && p.part == id))
+                if(have.Add(id))
                     g.parts.Add(new CCPartRef { path = s.partPath, submesh = s.submesh, part = id });
         }
 
@@ -928,9 +932,10 @@ namespace liltoon_MCR.ColorChanger
             if(e.shift)
             {
                 CCMesh.IslandCount(hit);
-                bool all = hit.islandIds.All(id => pickGroup.parts.Any(p => p.path == hit.partPath && p.submesh == hit.submesh && p.part == id));
+                var have = PartIds(pickGroup, hit);
+                bool all = hit.islandIds.All(have.Contains);
                 if(all) pickGroup.parts.RemoveAll(p => p.path == hit.partPath && p.submesh == hit.submesh);
-                else AddAllParts(pickGroup, hit);
+                else AddAllParts(pickGroup, hit, have);
             }
             else
             {

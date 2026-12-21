@@ -1011,23 +1011,24 @@ namespace lilMCR.BodyStudio
             return true;
         }
 
+        private static readonly List<Matrix4x4> bindScratch = new List<Matrix4x4>(256);
+
         public static Matrix4x4[] BuildSkinningMatrices(
             Renderer renderer,
             Mesh mesh,
             IReadOnlyDictionary<Transform, Matrix4x4> boneWorldMatrices)
         {
-            if (!(renderer is SkinnedMeshRenderer smr) || smr.bones == null || smr.bones.Length == 0)
-                return null;
-
+            if (!(renderer is SkinnedMeshRenderer smr)) return null;
             Transform[] bones = smr.bones;
-            Matrix4x4[] bindposes = mesh.bindposes;
+            if (bones == null || bones.Length == 0) return null;
+            mesh.GetBindposes(bindScratch);
             int count = bones.Length;
             var mats = new Matrix4x4[count];
 
             for (int b = 0; b < count; b++)
             {
                 Transform bone = bones[b];
-                Matrix4x4 bind = bindposes != null && b < bindposes.Length ? bindposes[b] : Matrix4x4.identity;
+                Matrix4x4 bind = b < bindScratch.Count ? bindScratch[b] : Matrix4x4.identity;
                 if (bone != null && ResolveBoneWorldMatrix(bone, boneWorldMatrices, out Matrix4x4 world))
                     mats[b] = world * bind;
                 else

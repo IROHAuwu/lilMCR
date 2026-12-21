@@ -168,7 +168,8 @@ namespace lilMCR.MenuStudio
         {
             if (model != null) model.boneAncestors = null;
             if (avatar == null) return;
-            // Fast Load: ignore unrelated scene hierarchy churn when the target avatar's subtree hash has not changed.
+            if (needsRebuild || forceNextRebuild) { Repaint(); return; }
+
             int fp = MSModel.ComputeHierarchyFingerprint(avatar);
             if (!forceNextRebuild && fp == lastFingerprint) return;
             needsRebuild = true;

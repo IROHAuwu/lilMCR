@@ -16,7 +16,7 @@ namespace Macaron.Hair
     internal sealed class HairUvWindow : EditorWindow
     {
         static HairUvWindow current;
-        public static void RepaintIfOpen() { if (current) { current.Reload(false); current.Repaint(); } }
+        public static void RepaintIfOpen() { if (current) { current.needsReload = true; current.Repaint(); } }
 
         // Shared with the Scene view selection of the inspector.
         internal static int Mode { get => EditorPrefs.GetInt("Macaron.Hair.Mode", 1); set => EditorPrefs.SetInt("Macaron.Hair.Mode", value); }
@@ -89,7 +89,8 @@ namespace Macaron.Hair
         void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndo; if (on) Undo.undoRedoPerformed += OnUndo; }
 #endif
 
-        void OnUndo() { Reload(false); Repaint(); }
+        bool needsReload;
+        void OnUndo() { needsReload = true; Repaint(); }
 
         void OnGUI()
         {
@@ -97,6 +98,7 @@ namespace Macaron.Hair
             ML.LanguagePopup();
             EditorGUILayout.LabelField(HT.T("選中的 UV 面 → 眼睛／眉毛透過瀏海"), EditorStyles.boldLabel);
             if (s == null) { EditorGUILayout.HelpBox(HT.T("請從 lilMCR Sheer Hair 元件的「UV 選取…」按鈕開啟。"), MessageType.Info); return; }
+            if (needsReload) { needsReload = false; Reload(false); }
 
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {

@@ -1895,7 +1895,8 @@ namespace lilMCR.BodyStudio
             out Dictionary<Transform, Matrix4x4> postWorld,
             out float yBefore,
             out float yAfter,
-            FloorPreview previewFloor = default)
+            FloorPreview previewFloor = default,
+            List<BodyBoneTransformTarget> precomputedTargets = null)
         {
             preWorld = new Dictionary<Transform, Matrix4x4>(128);
             postWorld = new Dictionary<Transform, Matrix4x4>(128);
@@ -1904,7 +1905,7 @@ namespace lilMCR.BodyStudio
             if (avatarRoot == null) return;
 
             if (map == null || map.AvatarRoot != avatarRoot) map = Resolve(avatarRoot);
-            List<BodyBoneTransformTarget> targets = ComputeBoneTargets(avatarRoot, map, in main, in fine, in protection);
+            var targets = precomputedTargets ?? ComputeBoneTargets(avatarRoot, map, in main, in fine, in protection);
             var targetByBone = new Dictionary<Transform, BodyBoneTransformTarget>(targets.Count);
             for (int i = 0; i < targets.Count; i++)
                 targetByBone[targets[i].Bone] = targets[i];

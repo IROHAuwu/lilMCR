@@ -577,8 +577,6 @@ namespace lilMCR.BodyStudio
                 syncSpsContactRadius = !toggleSkipsStaticGuards && rawProt.syncSpsContactRadius,
                 enableObliqueBoneScale = !toggleSkipsStaticGuards && rawProt.enableObliqueBoneScale,
             };
-            BodyStudioBoneResolver.ComputeBoneTargets(
-                avatarRoot, boneMap, in effectiveDraft.main, in effectiveDraft.fine, in evalProt);
             BodyStudioBoneResolver.ComputePrePostBoneMatrices(
                 avatarRoot,
                 boneMap,

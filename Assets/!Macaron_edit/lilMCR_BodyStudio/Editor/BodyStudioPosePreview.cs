@@ -339,7 +339,7 @@ namespace lilMCR.BodyStudio
             var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
             BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                 avatarRoot, map, in main, in fine, in prot,
-                out _, out Dictionary<Transform, Matrix4x4> computedPostRest, out float yBefore, out float yAfter, floor);
+                out _, out Dictionary<Transform, Matrix4x4> computedPostRest, out float yBefore, out float yAfter, floor, s_cachedBoneTargets);
             if (computedPostRest != null)
             {
                 foreach (var kv in computedPostRest)

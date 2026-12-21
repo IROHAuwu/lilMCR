@@ -180,21 +180,23 @@ namespace liltoon_MCR.ColorChanger
             };
         }
 
-        public void Dispose()
+        public void Dispose() => Dispose(true);
+
+        void Dispose(bool flushMeshCache)
         {
             analyzeVersion++;
             rolesKey = null;
-            if(hairColors != null) { hairColors.Dispose(); hairColors = null; }
+            if(hairColors != null) { hairColors.Dispose(false); hairColors = null; }
             foreach(var j in outfitJobs) j.Release();
             foreach(var j in hairJobs) j.Release();
             foreach(var j in eyeJobs) j.Release();
             outfitJobs.Clear(); hairJobs.Clear(); eyeJobs.Clear();
-            CCMesh.FlushCache();
+            if(flushMeshCache) CCMesh.FlushCache();
         }
 
         public void Analyze(GameObject target, MacaronColorChanger settings, bool outfitAnalysis = true)
         {
-            Dispose();
+            Dispose(!hairAsOutfit);
             outfitSize = -1f;
             root = target;
             avatarTarget = CCMaterials.IsAvatarRoot(target);
@@ -316,7 +318,7 @@ namespace liltoon_MCR.ColorChanger
             {
                 hairColors = new CCSession { hairAsOutfit = true };
                 hairColors.Analyze(target, settings, true);
-                if(!hairColors.HasOutfit) { hairColors.Dispose(); hairColors = null; }
+                if(!hairColors.HasOutfit) { hairColors.Dispose(false); hairColors = null; }
             }
         }
 
@@ -741,6 +743,7 @@ namespace liltoon_MCR.ColorChanger
                     if(!any) { b = s.renderer.bounds; any = true; } else b.Encapsulate(s.renderer.bounds);
                 }
             if(!any) return;
+            var embedded = jobs.Select(j => j.groups.Select(q => j.space.Embed(q.lab)).ToList()).ToList();
             foreach(var j in jobs)
             {
                 j.visible = new float[j.groups.Count];
@@ -798,7 +801,7 @@ namespace liltoon_MCR.ColorChanger
                         if(!caches[ji].TryGetValue(idx, out g))
                         {
                             Color c = j.analysisPx[idx];
-                            g = c.a < 0.05f ? -1 : NearestEmbedded(j.groups.Select(q => j.space.Embed(q.lab)).ToList(),
+                            g = c.a < 0.05f ? -1 : NearestEmbedded(embedded[ji],
                                 j.space.Embed(CCMath.LinearToLab(CCMath.ToLinear(c.r), CCMath.ToLinear(c.g), CCMath.ToLinear(c.b))));
                             caches[ji][idx] = g;
                         }
