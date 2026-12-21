@@ -616,10 +616,11 @@ namespace lilMCR.EdgeFade
                 if (sm != null && cm != null)
                 {
                     bool resetWeights = !hasLastSyncState;
-                    if (sm != cachedPreviewMesh)
+                    int smCount = sm.blendShapeCount;
+                    if (sm != cachedPreviewMesh || smCount != cachedBlendShapeCount)
                     {
                         cachedPreviewMesh = sm;
-                        cachedBlendShapeCount = sm.blendShapeCount;
+                        cachedBlendShapeCount = smCount;
                         if (cachedBlendWeights == null || cachedBlendWeights.Length < cachedBlendShapeCount)
                             cachedBlendWeights = new float[cachedBlendShapeCount];
                         resetWeights = true;
