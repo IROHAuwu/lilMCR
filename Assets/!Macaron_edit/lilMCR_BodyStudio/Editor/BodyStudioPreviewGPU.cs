@@ -500,19 +500,8 @@ namespace lilMCR.BodyStudio
         private ComputeBuffer _hashNodes;
         private ComputeBuffer _hashCounter;
 
-        private ComputeBuffer _clothRestVerts;
-        private ComputeBuffer _clothRestNormals;
-        private ComputeBuffer _clothRawRestVerts;
-        private ComputeBuffer _clothRawRestNormals;
-        private ComputeBuffer _clothBoneIndices;
-        private ComputeBuffer _clothBoneWeights;
         private ComputeBuffer _clothPreSkinMats;
         private ComputeBuffer _clothPostSkinMats;
-        private ComputeBuffer _clothOrigClearance;
-        private ComputeBuffer _clothAdjOffsets;
-        private ComputeBuffer _clothAdjNeighbors;
-        private ComputeBuffer _clothAdjWeights;
-        private ComputeBuffer _clothVertStiff;
 
         private ComputeBuffer _clothWorldPos;
         private ComputeBuffer _dispPing;
@@ -556,8 +545,162 @@ namespace lilMCR.BodyStudio
         private float _batchMaxQueryDist;
         private float _batchDCap;
         private int _uploadedBodyStaticSig;
-        private long _uploadedClothStaticKey;
-        private int _uploadedClothMaxMat = -1;
+
+        // Entry identity matters: rebuilding a pose can produce a new entry with the same numeric key.
+        // RestMeshCacheEntry is a sealed reference type with default reference equality.
+        private const int MaxClothSets = 8;
+        private readonly Dictionary<RestMeshCacheEntry, ClothStaticGpuSet> _clothSets =
+            new Dictionary<RestMeshCacheEntry, ClothStaticGpuSet>(MaxClothSets);
+        private long _clothUseSequence;
+
+        private sealed class ClothStaticGpuSet
+        {
+            public ComputeBuffer RestVerts;
+            public ComputeBuffer RestNormals;
+            public ComputeBuffer RawRestVerts;
+            public ComputeBuffer RawRestNormals;
+            public ComputeBuffer BoneIndices;
+            public ComputeBuffer BoneWeights;
+            public ComputeBuffer OrigClearance;
+            public ComputeBuffer AdjOffsets;
+            public ComputeBuffer AdjNeighbors;
+            public ComputeBuffer AdjWeights;
+            public ComputeBuffer VertStiff;
+            public Vector4[] ClampedIndices;
+            public int MaxMat = -1;
+            public long LastUse;
+
+            private static bool HasCapacity(ComputeBuffer buffer, int count) =>
+                buffer != null && buffer.IsValid() && buffer.count >= count;
+
+            public bool Valid(RestMeshCacheEntry rest)
+            {
+                int clothVc = rest.ClothVertCount;
+                return HasCapacity(RestVerts, clothVc)
+                    && HasCapacity(RestNormals, clothVc)
+                    && HasCapacity(RawRestVerts, clothVc)
+                    && HasCapacity(RawRestNormals, clothVc)
+                    && HasCapacity(BoneIndices, clothVc)
+                    && HasCapacity(BoneWeights, clothVc)
+                    && HasCapacity(OrigClearance, clothVc)
+                    && HasCapacity(AdjOffsets, rest.Graph.OrigAdjOffsets.Length)
+                    && HasCapacity(AdjNeighbors, Math.Max(1, rest.Graph.OrigAdjNeighbors.Length))
+                    && HasCapacity(AdjWeights, Math.Max(1, rest.Graph.OrigAdjSmoothWeights.Length))
+                    && HasCapacity(VertStiff, clothVc);
+            }
+
+            public void Release()
+            {
+                ReleaseBuffer(ref RestVerts);
+                ReleaseBuffer(ref RestNormals);
+                ReleaseBuffer(ref RawRestVerts);
+                ReleaseBuffer(ref RawRestNormals);
+                ReleaseBuffer(ref BoneIndices);
+                ReleaseBuffer(ref BoneWeights);
+                ReleaseBuffer(ref OrigClearance);
+                ReleaseBuffer(ref AdjOffsets);
+                ReleaseBuffer(ref AdjNeighbors);
+                ReleaseBuffer(ref AdjWeights);
+                ReleaseBuffer(ref VertStiff);
+                ClampedIndices = null;
+            }
+        }
+
+        private static void UploadClothIndices(ClothStaticGpuSet buffers, RestMeshCacheEntry rest, int maxClothMat)
+        {
+            int clothVc = rest.ClothVertCount;
+            var clothBi = buffers.ClampedIndices ?? (buffers.ClampedIndices = new Vector4[clothVc]);
+            for (int i = 0; i < clothVc; i++)
+            {
+                Vector4 bi = rest.BoneIndices[i];
+                clothBi[i] = new Vector4(
+                    Mathf.Clamp((int)bi.x, 0, maxClothMat),
+                    Mathf.Clamp((int)bi.y, 0, maxClothMat),
+                    Mathf.Clamp((int)bi.z, 0, maxClothMat),
+                    Mathf.Clamp((int)bi.w, 0, maxClothMat));
+            }
+            buffers.BoneIndices.SetData(clothBi);
+            buffers.MaxMat = maxClothMat;
+        }
+
+        private ClothStaticGpuSet GetClothSet(RestMeshCacheEntry rest, int maxClothMat)
+        {
+            if (_clothSets.TryGetValue(rest, out var buffers))
+            {
+                if (buffers.Valid(rest))
+                {
+                    if (buffers.MaxMat != maxClothMat) UploadClothIndices(buffers, rest, maxClothMat);
+                    buffers.LastUse = ++_clothUseSequence;
+                    return buffers;
+                }
+                ReleaseClothSet(rest);
+            }
+
+            if (_clothSets.Count >= MaxClothSets)
+            {
+                RestMeshCacheEntry oldest = null;
+                long lastUse = long.MaxValue;
+                foreach (var pair in _clothSets)
+                {
+                    if (pair.Value.LastUse >= lastUse) continue;
+                    oldest = pair.Key;
+                    lastUse = pair.Value.LastUse;
+                }
+                ReleaseClothSet(oldest);
+            }
+
+            buffers = new ClothStaticGpuSet { LastUse = ++_clothUseSequence };
+            try
+            {
+                int clothVc = rest.ClothVertCount;
+                EnsureBuffer(ref buffers.RestVerts, clothVc, 16);
+                EnsureBuffer(ref buffers.RestNormals, clothVc, 16);
+                EnsureBuffer(ref buffers.RawRestVerts, clothVc, 16);
+                EnsureBuffer(ref buffers.RawRestNormals, clothVc, 16);
+                EnsureBuffer(ref buffers.BoneIndices, clothVc, 16);
+                EnsureBuffer(ref buffers.BoneWeights, clothVc, 16);
+                EnsureBuffer(ref buffers.OrigClearance, clothVc, 4);
+                EnsureBuffer(ref buffers.AdjOffsets, rest.Graph.OrigAdjOffsets.Length, 4);
+                EnsureBuffer(ref buffers.AdjNeighbors, Math.Max(1, rest.Graph.OrigAdjNeighbors.Length), 4);
+                EnsureBuffer(ref buffers.AdjWeights, Math.Max(1, rest.Graph.OrigAdjSmoothWeights.Length), 4);
+                EnsureBuffer(ref buffers.VertStiff, clothVc, 4);
+
+                buffers.RestVerts.SetData(rest.ClothVerts4);
+                buffers.RestNormals.SetData(rest.ClothNorms4);
+                buffers.RawRestVerts.SetData(rest.ClothLiveVerts4);
+                buffers.RawRestNormals.SetData(rest.ClothLiveNorms4);
+                buffers.BoneWeights.SetData(rest.BoneWeights);
+                buffers.OrigClearance.SetData(rest.OrigClearance);
+                buffers.AdjOffsets.SetData(rest.Graph.OrigAdjOffsets);
+                if (rest.Graph.OrigAdjNeighbors.Length > 0)
+                {
+                    buffers.AdjNeighbors.SetData(rest.Graph.OrigAdjNeighbors);
+                    buffers.AdjWeights.SetData(rest.Graph.OrigAdjSmoothWeights);
+                }
+                buffers.VertStiff.SetData(rest.Graph.OrigVertStiffness);
+                UploadClothIndices(buffers, rest, maxClothMat);
+                _clothSets.Add(rest, buffers);
+                return buffers;
+            }
+            catch
+            {
+                buffers.Release();
+                throw;
+            }
+        }
+
+        private void ReleaseClothSet(RestMeshCacheEntry entry)
+        {
+            if (!_clothSets.TryGetValue(entry, out var buffers)) return;
+            _clothSets.Remove(entry);
+            buffers.Release();
+        }
+
+        private void ReleaseAllClothSets()
+        {
+            foreach (var buffers in _clothSets.Values) buffers.Release();
+            _clothSets.Clear();
+        }
 
         private sealed class StaticBodyGeomEntry
         {
@@ -571,7 +714,6 @@ namespace lilMCR.BodyStudio
 
         private sealed class RestMeshCacheEntry
         {
-            public long CacheKey;
             public int ClothVertCount;
             public int ClothGraphHash;
             public Vector3[] LiveRestPos;
@@ -597,6 +739,7 @@ namespace lilMCR.BodyStudio
 
         public void ClearRestCache()
         {
+            ReleaseAllClothSets();
             _restCache.Clear();
             _bodyGeomCache.Clear();
             s_skelDragCache.Clear();
@@ -604,8 +747,6 @@ namespace lilMCR.BodyStudio
             _cachedRestBodyBvh = null;
             _cachedRestBodyBvhKey = 0;
             _uploadedBodyStaticSig = 0;
-            _uploadedClothStaticKey = 0;
-            _uploadedClothMaxMat = -1;
             _overflowMinHashNodesByTris.Clear();
         }
 
@@ -1343,7 +1484,6 @@ namespace lilMCR.BodyStudio
 
             var entry = new RestMeshCacheEntry
             {
-                CacheKey = cacheKey == 0 ? 1L : cacheKey,
                 ClothVertCount = vc,
                 ClothGraphHash = graphSig,
                 LiveRestPos = liveRestPos,
@@ -1361,7 +1501,15 @@ namespace lilMCR.BodyStudio
                 Graph = graph,
                 OrigClearance = origClearance,
             };
-            if (_restCache.Count > 32) _restCache.Clear();
+            if (_restCache.Count > 32)
+            {
+                ReleaseAllClothSets();
+                _restCache.Clear();
+            }
+            else if (_restCache.TryGetValue(cacheKey, out var previous))
+            {
+                ReleaseClothSet(previous);
+            }
             _restCache[cacheKey] = entry;
             return entry;
         }
@@ -1665,33 +1813,9 @@ namespace lilMCR.BodyStudio
             Matrix4x4[] cPost = clothPostSkins != null && clothPostSkins.Length > 0 ? clothPostSkins : new[] { clothFallbackPost };
             int maxClothMat = Math.Min(cPre.Length, cPost.Length) - 1;
 
-            bool needClothStaticUpload = _uploadedClothStaticKey != rest.CacheKey
-                || _uploadedClothMaxMat != maxClothMat
-                || _clothRestVerts == null || !_clothRestVerts.IsValid() || _clothRestVerts.count < clothVc
-                || _clothRestNormals == null || !_clothRestNormals.IsValid() || _clothRestNormals.count < clothVc
-                || _clothRawRestVerts == null || !_clothRawRestVerts.IsValid() || _clothRawRestVerts.count < clothVc
-                || _clothRawRestNormals == null || !_clothRawRestNormals.IsValid() || _clothRawRestNormals.count < clothVc
-                || _clothBoneIndices == null || !_clothBoneIndices.IsValid() || _clothBoneIndices.count < clothVc
-                || _clothBoneWeights == null || !_clothBoneWeights.IsValid() || _clothBoneWeights.count < clothVc
-                || _clothOrigClearance == null || !_clothOrigClearance.IsValid() || _clothOrigClearance.count < clothVc
-                || _clothAdjOffsets == null || !_clothAdjOffsets.IsValid() || _clothAdjOffsets.count < rest.Graph.OrigAdjOffsets.Length
-                || _clothAdjNeighbors == null || !_clothAdjNeighbors.IsValid() || _clothAdjNeighbors.count < Math.Max(1, rest.Graph.OrigAdjNeighbors.Length)
-                || _clothAdjWeights == null || !_clothAdjWeights.IsValid() || _clothAdjWeights.count < Math.Max(1, rest.Graph.OrigAdjSmoothWeights.Length)
-                || _clothVertStiff == null || !_clothVertStiff.IsValid() || _clothVertStiff.count < clothVc;
-
-            EnsureBuffer(ref _clothRestVerts, clothVc, 16);
-            EnsureBuffer(ref _clothRestNormals, clothVc, 16);
-            EnsureBuffer(ref _clothRawRestVerts, clothVc, 16);
-            EnsureBuffer(ref _clothRawRestNormals, clothVc, 16);
-            EnsureBuffer(ref _clothBoneIndices, clothVc, 16);
-            EnsureBuffer(ref _clothBoneWeights, clothVc, 16);
+            var buffers = GetClothSet(rest, maxClothMat);
             EnsureBuffer(ref _clothPreSkinMats, cPre.Length, 64);
             EnsureBuffer(ref _clothPostSkinMats, cPost.Length, 64);
-            EnsureBuffer(ref _clothOrigClearance, clothVc, 4);
-            EnsureBuffer(ref _clothAdjOffsets, rest.Graph.OrigAdjOffsets.Length, 4);
-            EnsureBuffer(ref _clothAdjNeighbors, Math.Max(1, rest.Graph.OrigAdjNeighbors.Length), 4);
-            EnsureBuffer(ref _clothAdjWeights, Math.Max(1, rest.Graph.OrigAdjSmoothWeights.Length), 4);
-            EnsureBuffer(ref _clothVertStiff, clothVc, 4);
 
             EnsureBuffer(ref _clothWorldPos, clothVc, 16);
             EnsureBuffer(ref _dispPing, clothVc, 16);
@@ -1706,35 +1830,6 @@ namespace lilMCR.BodyStudio
             else
                 EnsureBuffer(ref _dummyHeatmapOut, 1, 8);
 
-            if (needClothStaticUpload)
-            {
-                var clothBi = new Vector4[clothVc];
-                for (int i = 0; i < clothVc; i++)
-                {
-                    Vector4 bi = rest.BoneIndices[i];
-                    clothBi[i] = new Vector4(
-                        Mathf.Clamp((int)bi.x, 0, maxClothMat),
-                        Mathf.Clamp((int)bi.y, 0, maxClothMat),
-                        Mathf.Clamp((int)bi.z, 0, maxClothMat),
-                        Mathf.Clamp((int)bi.w, 0, maxClothMat));
-                }
-                _clothRestVerts.SetData(rest.ClothVerts4);
-                _clothRestNormals.SetData(rest.ClothNorms4);
-                _clothRawRestVerts.SetData(rest.ClothLiveVerts4);
-                _clothRawRestNormals.SetData(rest.ClothLiveNorms4);
-                _clothBoneIndices.SetData(clothBi);
-                _clothBoneWeights.SetData(rest.BoneWeights);
-                _clothOrigClearance.SetData(rest.OrigClearance);
-                _clothAdjOffsets.SetData(rest.Graph.OrigAdjOffsets);
-                if (rest.Graph.OrigAdjNeighbors.Length > 0)
-                {
-                    _clothAdjNeighbors.SetData(rest.Graph.OrigAdjNeighbors);
-                    _clothAdjWeights.SetData(rest.Graph.OrigAdjSmoothWeights);
-                }
-                _clothVertStiff.SetData(rest.Graph.OrigVertStiffness);
-                _uploadedClothStaticKey = rest.CacheKey;
-                _uploadedClothMaxMat = maxClothMat;
-            }
             _clothPreSkinMats.SetData(cPre);
             _clothPostSkinMats.SetData(cPost);
 
@@ -1758,12 +1853,12 @@ namespace lilMCR.BodyStudio
             {
                 // K2_QueryClearance (4 UAVs)
                 int k2 = shader.FindKernel("K2_QueryClearance");
-                shader.SetBuffer(k2, "_ClothRestVerts", _clothRestVerts);
-                shader.SetBuffer(k2, "_ClothBoneIndices", _clothBoneIndices);
-                shader.SetBuffer(k2, "_ClothBoneWeights", _clothBoneWeights);
+                shader.SetBuffer(k2, "_ClothRestVerts", buffers.RestVerts);
+                shader.SetBuffer(k2, "_ClothBoneIndices", buffers.BoneIndices);
+                shader.SetBuffer(k2, "_ClothBoneWeights", buffers.BoneWeights);
                 shader.SetBuffer(k2, "_ClothPreSkinMats", _clothPreSkinMats);
                 shader.SetBuffer(k2, "_ClothPostSkinMats", _clothPostSkinMats);
-                shader.SetBuffer(k2, "_ClothOrigClearance", _clothOrigClearance);
+                shader.SetBuffer(k2, "_ClothOrigClearance", buffers.OrigClearance);
                 shader.SetBuffer(k2, "_BodyTriWorld", _bodyTriWorld);
                 shader.SetBuffer(k2, "_CellHead", _cellHead);
                 shader.SetBuffer(k2, "_HashNodes", _hashNodes);
@@ -1775,10 +1870,10 @@ namespace lilMCR.BodyStudio
 
                 // K3_SmoothField (1 UAV, ping-pong 4 iterations)
                 int k3 = shader.FindKernel("K3_SmoothField");
-                shader.SetBuffer(k3, "_ClothAdjOffsets", _clothAdjOffsets);
-                shader.SetBuffer(k3, "_ClothAdjNeighbors", _clothAdjNeighbors);
-                shader.SetBuffer(k3, "_ClothAdjWeights", _clothAdjWeights);
-                shader.SetBuffer(k3, "_ClothVertStiff", _clothVertStiff);
+                shader.SetBuffer(k3, "_ClothAdjOffsets", buffers.AdjOffsets);
+                shader.SetBuffer(k3, "_ClothAdjNeighbors", buffers.AdjNeighbors);
+                shader.SetBuffer(k3, "_ClothAdjWeights", buffers.AdjWeights);
+                shader.SetBuffer(k3, "_ClothVertStiff", buffers.VertStiff);
                 shader.SetBuffer(k3, "_PushNormal", _pushNormal);
 
                 for (int it = 0; it < SmoothIterations; it++)
@@ -1801,19 +1896,19 @@ namespace lilMCR.BodyStudio
             shader.SetInt("_ClothAdjNeighborsCount", rest.Graph.OrigAdjNeighbors.Length);
 
             int k4 = shader.FindKernel("K4_ApplyPreview");
-            shader.SetBuffer(k4, "_ClothRestVerts", _clothRawRestVerts);
-            shader.SetBuffer(k4, "_ClothRestNormals", _clothRawRestNormals);
-            shader.SetBuffer(k4, "_ClothBoneIndices", _clothBoneIndices);
-            shader.SetBuffer(k4, "_ClothBoneWeights", _clothBoneWeights);
+            shader.SetBuffer(k4, "_ClothRestVerts", buffers.RawRestVerts);
+            shader.SetBuffer(k4, "_ClothRestNormals", buffers.RawRestNormals);
+            shader.SetBuffer(k4, "_ClothBoneIndices", buffers.BoneIndices);
+            shader.SetBuffer(k4, "_ClothBoneWeights", buffers.BoneWeights);
             shader.SetBuffer(k4, "_ClothPreSkinMats", _clothPreSkinMats);
             shader.SetBuffer(k4, "_ClothPostSkinMats", _clothPostSkinMats);
             shader.SetBuffer(k4, "_DispIn", finalDisp);
             shader.SetBuffer(k4, "_BodyTriWorld", _bodyTriWorld);
             shader.SetBuffer(k4, "_CellHead", _cellHead);
             shader.SetBuffer(k4, "_HashNodes", _hashNodes);
-            shader.SetBuffer(k4, "_ClothOrigClearance", _clothOrigClearance);
-            shader.SetBuffer(k4, "_ClothAdjOffsets", _clothAdjOffsets);
-            shader.SetBuffer(k4, "_ClothAdjNeighbors", _clothAdjNeighbors);
+            shader.SetBuffer(k4, "_ClothOrigClearance", buffers.OrigClearance);
+            shader.SetBuffer(k4, "_ClothAdjOffsets", buffers.AdjOffsets);
+            shader.SetBuffer(k4, "_ClothAdjNeighbors", buffers.AdjNeighbors);
             shader.SetBuffer(k4, "_RWOutVerts", _outVerts);
             shader.SetBuffer(k4, "_RWOutNormals", _outNormals);
             shader.SetBuffer(k4, "_RWHeatmapOut", writeHeatmap ? _heatmapOut : _dummyHeatmapOut);
@@ -2608,19 +2703,9 @@ namespace lilMCR.BodyStudio
             ReleaseBuffer(ref _hashNodes);
             ReleaseBuffer(ref _hashCounter);
 
-            ReleaseBuffer(ref _clothRestVerts);
-            ReleaseBuffer(ref _clothRestNormals);
-            ReleaseBuffer(ref _clothRawRestVerts);
-            ReleaseBuffer(ref _clothRawRestNormals);
-            ReleaseBuffer(ref _clothBoneIndices);
-            ReleaseBuffer(ref _clothBoneWeights);
+            ReleaseAllClothSets();
             ReleaseBuffer(ref _clothPreSkinMats);
             ReleaseBuffer(ref _clothPostSkinMats);
-            ReleaseBuffer(ref _clothOrigClearance);
-            ReleaseBuffer(ref _clothAdjOffsets);
-            ReleaseBuffer(ref _clothAdjNeighbors);
-            ReleaseBuffer(ref _clothAdjWeights);
-            ReleaseBuffer(ref _clothVertStiff);
 
             ReleaseBuffer(ref _clothWorldPos);
             ReleaseBuffer(ref _dispPing);
