@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Animations;
 using lilMCR.BodyStudio;
 using nadena.dev.ndmf;
 using nadena.dev.modular_avatar.core;
@@ -104,6 +105,51 @@ public static class FloorChecks
             UnityEngine.Object.DestroyImmediate(window);
             UnityEngine.Object.DestroyImmediate(root);
         }
+    }
+
+    // Compare a live ParentConstraint anchor to the final hips, independently of MA's projection math.
+    static void CheckConstraint(Vector3 rootScale, Vector3 armatureScale, float manual = .04f,
+        float markerY = 0, bool internalSource = false, bool sync = true, bool expectShift = true)
+    {
+        var root = new GameObject("FloorConstraint");
+        try
+        {
+            Rig(root);
+            root.AddComponent<VRCAvatarDescriptor>().ViewPosition = new Vector3(0, 1.67f, .08f);
+            var studio = Child(root.transform, "Studio", 0, 0).gameObject.AddComponent<MacaronBodyStudio>();
+            studio.protection.floorOffsetY = manual;
+            studio.protection.syncConstraintsAndContacts = sync;
+            root.transform.rotation = Quaternion.Euler(30, 0, 0);
+            root.transform.localScale = rootScale;
+            var hips = root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Hips);
+            hips.parent.localScale = armatureScale;
+            var marker = Child(root.transform, "Marker", 0, 0);
+            marker.position = root.transform.position + new Vector3(0, markerY, .2f);
+            marker.gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+            var target = Child(hips, "Constrained", .12f, .15f);
+            target.gameObject.AddComponent<AudioSource>().playOnAwake = false;
+            var source = Child(internalSource ? hips : root.transform, "Source", .1f, .2f);
+            source.localRotation = Quaternion.Euler(12, 25, 10);
+            var constraint = target.gameObject.AddComponent<ParentConstraint>();
+            constraint.AddSource(new ConstraintSource { sourceTransform = source, weight = 1f });
+            constraint.SetTranslationOffset(0, Quaternion.Inverse(source.rotation) * (target.position - source.position));
+            constraint.locked = true;
+            constraint.constraintActive = true;
+            Vector3 Anchor() => source.position + source.rotation * constraint.GetTranslationOffset(0);
+            Vector3 initialAnchor = Anchor(), initialHips = hips.position;
+            AvatarProcessor.ProcessAvatar(root);
+            if (studio != null || constraint == null || root.GetComponentsInChildren<ModularAvatarFloorAdjuster>(true).Length != 0)
+                throw new Exception("Incomplete constraint build");
+            Vector3 shift = hips.position - initialHips;
+            Vector3 delta = Anchor() - initialAnchor;
+            Vector3 expected = sync || internalSource ? shift : Vector3.zero;
+            Debug.Log($"ANCHOR hips={shift.y:F6} anchor={delta.y:F6} expected={expected.y:F6}");
+            if ((Mathf.Abs(shift.y) > .00001f) != expectShift)
+                throw new Exception($"Unexpected MA shift {shift.y:F6}");
+            if (!(Vector3.Distance(delta, expected) < .00001f))
+                throw new Exception($"Constraint anchor moved {delta:F6}, expected {expected:F6}");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(root); }
     }
 
     public static void Run()
@@ -319,6 +365,20 @@ public static class FloorChecks
         CompareBuild("at body threshold", Vector3.zero, Vector3.zero, manual:.0001f);
         CompareBuild("above body threshold", Vector3.zero, Vector3.zero, manual:.00011f);
         CompareBuild("tiny MA only", Vector3.zero, Vector3.up * .00005f, manual:0f);
+        void Constraint(string name, Action run)
+        {
+            try { run(); Debug.Log("FLOOR PASS constraint " + name); passed++; }
+            catch (Exception e) { Debug.LogError("FLOOR FAIL constraint " + name + " " + e.GetBaseException()); failed++; }
+        }
+        Constraint("uniform", () => CheckConstraint(Vector3.one, Vector3.one));
+        Constraint("root scale", () => CheckConstraint(stretch, Vector3.one));
+        Constraint("armature scale", () => CheckConstraint(Vector3.one, stretch));
+        Constraint("nominal cancellation", () => CheckConstraint(stretch, Vector3.one, markerY:-.04f));
+        Constraint("MA only", () => CheckConstraint(stretch, Vector3.one, manual:0));
+        Constraint("tiny MA shift", () => CheckConstraint(Vector3.one, Vector3.one, manual:0, markerY:.00005f));
+        Constraint("no vertical shift", () => CheckConstraint(Vector3.one, Vector3.one, markerY:-.04f, expectShift:false));
+        Constraint("same subtree", () => CheckConstraint(stretch, Vector3.one, internalSource:true));
+        Constraint("sync off", () => CheckConstraint(stretch, Vector3.one, sync:false));
         Debug.Log($"FLOOR RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed > 0 ? 1 : 0);
     }

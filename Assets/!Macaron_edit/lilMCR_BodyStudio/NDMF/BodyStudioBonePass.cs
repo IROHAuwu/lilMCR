@@ -62,6 +62,18 @@ namespace lilMCR.BodyStudio
                 CaptureAllMatrices(avatarRoot.transform, result.PreWorldMatrices);
                 foreach (var kv in result.PreWorldMatrices)
                     result.PostWorldMatrices[kv.Key] = kv.Value;
+
+                // A user MA marker can move Hips even when Body Studio has no deformation.
+                // Record eligible constraints without rewriting offsets, contacts or the rig.
+                if (prot.syncConstraintsAndContacts && BodyStudioBoneResolver.SingleActiveFloor(
+                        BodyStudioBoneResolver.FloorMarkers(avatarRoot), out _) != null)
+                {
+                    foreach (var kv in result.PreWorldMatrices)
+                        result.PropWorldNoFloor[kv.Key] = kv.Value;
+                    SyncConstraintsAndContacts(
+                        avatarRoot, prot, result.PreWorldMatrices, result.PropWorldNoFloor, result.PostWorldMatrices,
+                        null, null, null, result, floorOnly: true);
+                }
                 return result;
             }
 
@@ -347,9 +359,10 @@ namespace lilMCR.BodyStudio
             float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, postWorldNoFloor);
             float effectiveDeltaY = BodyStudioBoneResolver.BodyFloorDelta(prot, yBefore, yAfter);
             bool hasMAFloor = tFloorAdj != null;
+            bool hasFloorShift;
             if (hasMAFloor)
             {
-                PrepareMAFloor(avatarRoot, tFloorAdj, rawPreWorld, effectiveDeltaY, result);
+                hasFloorShift = PrepareMAFloor(avatarRoot, tFloorAdj, rawPreWorld, effectiveDeltaY, result);
             }
             else
             {
@@ -361,11 +374,14 @@ namespace lilMCR.BodyStudio
                     result.FloorAdjusted = true;
                     pivot.position -= Vector3.up * effectiveDeltaY;
                 }
+                hasFloorShift = result.FloorAdjusted;
             }
 
-            // When MA FloorAdjuster is absent, pivot already shifted above; apply cross-hierarchy floor Y delta now.
-            // When MA FloorAdjuster is present, BodyStudioPlugin.RefreshMatricesAfterFloor applies it in Pass 2 after MA runs.
-            if (prot.syncConstraintsAndContacts && !hasMAFloor && result.FloorAdjusted)
+            // Ignore unrelated changes in later passes if there is no floor adjustment.
+            // MA runs before Pass 2; the fallback pivot has already moved and can sync now.
+            if (!hasFloorShift)
+                result.SyncedConstraintState = null;
+            else if (prot.syncConstraintsAndContacts && !hasMAFloor)
             {
                 ApplyPostFloorConstraintSync(avatarRoot, result);
             }
@@ -1542,13 +1558,13 @@ namespace lilMCR.BodyStudio
 
         // Pass 1 runs on the NDMF build copy. Never move a user's marker: it may be
         // the avatar root, a bone, or a parent of the shoes. MA reads its world position.
-        private static void PrepareMAFloor(
+        private static bool PrepareMAFloor(
             GameObject avatarRoot, Type floorType, Dictionary<Transform, Matrix4x4> before,
             float bodyDeltaY, BodyBonePassResult result)
         {
             Component[] markers = avatarRoot.GetComponentsInChildren(floorType, true);
             Component active = BodyStudioBoneResolver.SingleActiveFloor(markers, out bool conflict);
-            if (conflict) return; // Keep MA's own multiple-active diagnostic. Never guess which shoe wins.
+            if (conflict) return false; // Keep MA's own multiple-active diagnostic. Never guess which shoe wins.
 
             Transform root = avatarRoot.transform;
             Vector3 target = root.position;
@@ -1565,8 +1581,8 @@ namespace lilMCR.BodyStudio
             result.FloorDeltaY = target.y - root.position.y;
             result.FloorAdjusted = Mathf.Abs(result.FloorDeltaY) > BodyStudioBoneResolver.FloorShiftEpsilon;
 
-            if (active == null && !result.FloorAdjusted) return;
-            if (active != null && (active.transform.position - target).sqrMagnitude < 1e-12f) return;
+            if (active == null && !result.FloorAdjusted) return false;
+            if (active != null && (active.transform.position - target).sqrMagnitude < 1e-12f) return true;
 
             // MA 1.20 uses only the transform. Supply a single stable target outside
             // the deformed hierarchy; MA will shift Hips and ViewPosition exactly once.
@@ -1586,6 +1602,7 @@ namespace lilMCR.BodyStudio
                 foreach (Component marker in markers)
                     UnityEngine.Object.DestroyImmediate(marker);
             }
+            return true;
         }
 
         private static List<ProxySnapshot> CaptureBoneProxies(GameObject avatarRoot, Type tBoneProxy)
@@ -2638,7 +2655,8 @@ namespace lilMCR.BodyStudio
             Dictionary<Transform, Vector3> isolatedDeltas,
             HashSet<Transform> skeletonSet,
             HashSet<Transform> adjustedAccessoryRoots,
-            BodyBonePassResult result)
+            BodyBonePassResult result,
+            bool floorOnly = false)
         {
             if (avatarRoot == null || prot == null || !prot.syncConstraintsAndContacts)
                 return;
@@ -2682,9 +2700,9 @@ namespace lilMCR.BodyStudio
                         isolatedDeltas,
                         skeletonSet,
                         adjustedAccessoryRoots,
-                        syncedRecords);
+                        syncedRecords, floorOnly);
                 }
-                else if (IsVrcContactType(ct))
+                else if (!floorOnly && IsVrcContactType(ct))
                 {
                     ContactAnimFlags animFlags = GetContactAnimationFlags(comp, animatedContactFlagsByTf);
                     if ((animFlags & ContactAnimFlags.Root) != 0)
@@ -2717,7 +2735,8 @@ namespace lilMCR.BodyStudio
             Dictionary<Transform, Vector3> isolatedDeltas,
             HashSet<Transform> skeletonSet,
             HashSet<Transform> adjustedAccessoryRoots,
-            List<SyncedConstraintRecord> syncedRecords)
+            List<SyncedConstraintRecord> syncedRecords,
+            bool floorOnly)
         {
             bool isVrc = kind == ConstraintKind.VrcParent || kind == ConstraintKind.VrcPosition;
             bool isParent = kind == ConstraintKind.VrcParent || kind == ConstraintKind.UnityParent;
@@ -3063,7 +3082,7 @@ namespace lilMCR.BodyStudio
                     }
                 }
 
-                if (modified)
+                if (modified && !floorOnly)
                 {
                     so.ApplyModifiedPropertiesWithoutUndo();
                     if (isVrc && Application.isPlaying && s_vrcApplyConfigChanges != null)
@@ -3206,8 +3225,6 @@ namespace lilMCR.BodyStudio
 
             if (EditorUtility.IsPersistent(avatarRoot))
                 return;
-            if (!boneResult.FloorAdjusted || Mathf.Abs(boneResult.FloorDeltaY) <= 1e-5f)
-                return;
             if (!(boneResult.SyncedConstraintState is List<SyncedConstraintRecord> records) || records.Count == 0)
                 return;
 
@@ -3215,13 +3232,14 @@ namespace lilMCR.BodyStudio
             if (refBone == null || !boneResult.PropWorldNoFloor.TryGetValue(refBone, out Matrix4x4 refPreFloor))
                 return;
 
+            // MA projects the marker in the hips parent's space. On tilted, stretched rigs
+            // even a marker with zero world Y offset can produce a vertical shift.
             float actualFloorShiftY = refBone.position.y - refPreFloor.GetColumn(3).y;
-            if (Mathf.Abs(actualFloorShiftY) <= 1e-5f)
+            if (float.IsNaN(actualFloorShiftY) || float.IsInfinity(actualFloorShiftY) || Mathf.Abs(actualFloorShiftY) <= 1e-5f)
                 return;
 
-            float bsFloorShiftY = -boneResult.FloorDeltaY;
-            Vector3 bsShiftWorld = new Vector3(0f, bsFloorShiftY, 0f);
-            float shiftTol = Mathf.Max(1e-4f, Mathf.Abs(actualFloorShiftY) * 0.25f);
+            Vector3 floorShiftWorld = Vector3.up * actualFloorShiftY;
+            float shiftTol = Mathf.Abs(actualFloorShiftY) * 0.25f;
 
             bool IsFloorShifted(Transform tf)
             {
@@ -3284,7 +3302,7 @@ namespace lilMCR.BodyStudio
                                 var src = rec.Sources[s];
                                 if (src.sourceTf == null || IsFloorShifted(src.sourceTf)) continue;
 
-                                Vector3 addLocal = Quaternion.Inverse(src.sourceTf.rotation) * bsShiftWorld;
+                                Vector3 addLocal = Quaternion.Inverse(src.sourceTf.rotation) * floorShiftWorld;
                                 if (rec.IsVrc)
                                 {
                                     SerializedProperty offProp = GetVrcSourceElement(vrcSources, src.sourceIndex)?.FindPropertyRelative("ParentPositionOffset");
@@ -3304,7 +3322,7 @@ namespace lilMCR.BodyStudio
 
                             if (!pShifted && restProp != null)
                             {
-                                Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(bsShiftWorld) : bsShiftWorld;
+                                Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(floorShiftWorld) : floorShiftWorld;
                                 modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
                             }
                         }
@@ -3312,7 +3330,7 @@ namespace lilMCR.BodyStudio
                         {
                             // Target is outside floor-shifted Armature while source(s) moved with FloorAdjuster:
                             // source ParentPositionOffset already carries the world anchor; update PositionAtRest on active axes only.
-                            Vector3 worldDelta = bsShiftWorld * (shiftedWSum / wSum);
+                            Vector3 worldDelta = floorShiftWorld * (shiftedWSum / wSum);
                             Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(worldDelta) : worldDelta;
                             modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
                         }
@@ -3322,7 +3340,7 @@ namespace lilMCR.BodyStudio
                         SerializedProperty posOffProp = so.FindProperty(rec.IsVrc ? "PositionOffset" : "m_TranslationOffset");
                         if (tShifted && unshiftedWSum > 1e-6f && wSum > 1e-6f && posOffProp != null)
                         {
-                            Vector3 worldDelta = bsShiftWorld * (unshiftedWSum / wSum);
+                            Vector3 worldDelta = floorShiftWorld * (unshiftedWSum / wSum);
                             Vector3 rawAdd = ConvertWorldDeltaToOffset(
                                 worldDelta,
                                 rec.PosOffsetSpace,
@@ -3342,13 +3360,13 @@ namespace lilMCR.BodyStudio
 
                             if (!pShifted && restProp != null)
                             {
-                                Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(bsShiftWorld) : bsShiftWorld;
+                                Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(floorShiftWorld) : floorShiftWorld;
                                 modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
                             }
                         }
                         else if (!tShifted && shiftedWSum > 1e-6f && wSum > 1e-6f && restProp != null)
                         {
-                            Vector3 worldDelta = bsShiftWorld * (shiftedWSum / wSum);
+                            Vector3 worldDelta = floorShiftWorld * (shiftedWSum / wSum);
                             Vector3 addRest = parentTf != null ? parentWorldInv.MultiplyVector(worldDelta) : worldDelta;
                             modified |= ApplyMaskedRestDelta(restProp, addRest, rec.AffectsX, rec.AffectsY, rec.AffectsZ);
                         }
