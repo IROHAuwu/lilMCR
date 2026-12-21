@@ -408,6 +408,8 @@ namespace lilMCR.BodyStudio
             { "預覽", new[] { "Play", "確認", "확인" } },
             { "動作進度", new[] { "Clip Time", "再生位置", "재생 위치" } },
             { "於 SceneView 顯示視角球與地板參考線", new[] { "Show ViewPosition & Floor Gizmos in SceneView", "SceneView に視点球と床ガイドを表示", "SceneView에 시점 구와 바닥 가이드 표시" } },
+            { "在 Scene 視窗拖曳視角球", new[] { "Drag the viewpoint in the Scene view", "シーンビューで視点球をドラッグ", "씬 뷰에서 시점 구 드래그" } },
+            { "拖曳視角球可微調位置，每軸最多 ±30 cm。開啟同步後，視角球會跟著體型移動並保留偏移量。按「套用」儲存。", new[] { "Drag the viewpoint up to ±30 cm per axis. With sync enabled, it follows body changes and keeps your offset. Click Apply to save.", "視点球を各軸 ±30 cm までドラッグできます。同期を有効にすると、オフセットを保ったまま体型に追従します。「適用」で保存します。", "시점 구를 각 축으로 ±30 cm까지 드래그할 수 있습니다. 동기화를 켜면 오프셋을 유지하며 체형을 따라갑니다. 적용을 눌러 저장하세요." } },
             { "視角球微調 (cm)", new[] { "ViewPosition Offset (cm)", "視点球オフセット (cm)", "시점 구 오프셋 (cm)" } },
             { "地板位置微調 (cm)", new[] { "Floor Position Offset (cm)", "床位置オフセット (cm)", "바닥 위치 오프셋 (cm)" } },
             { "重設視角球微調", new[] { "Reset ViewPosition Offset", "視点球オフセットをリセット", "시점 구 오프셋 초기화" } },

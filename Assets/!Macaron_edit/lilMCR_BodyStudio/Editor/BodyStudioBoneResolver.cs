@@ -1794,15 +1794,45 @@ namespace lilMCR.BodyStudio
             return active;
         }
 
-        internal static float PreviewFloorY(GameObject avatarRoot, Component[] markers)
+        internal readonly struct FloorPreview
         {
-            Component marker = SingleActiveFloor(markers, out _);
-            if (marker == null) return 0f;
+            // World-space offset from the root, before Body Studio changes the bones.
+            internal readonly Vector3 MarkerOffset;
+            internal readonly bool Conflict;
+            internal string HeightKey => Conflict ? "conflict" : MarkerOffset.y.ToString("R");
+
+            internal FloorPreview(Vector3 offset, bool conflict)
+            {
+                MarkerOffset = offset;
+                Conflict = conflict;
+            }
+
+            internal Vector3 TargetOffset(BodyProtectionSettings protection, float before, float after)
+            {
+                // Both PrepareMAFloor and MA skip the entire correction with multiple active markers.
+                if (Conflict) return Vector3.zero;
+                if (protection == null) return MarkerOffset;
+                float bodyY = (protection.floorProtection ? after - before : 0f) + protection.floorOffsetY;
+                return MarkerOffset + Vector3.up * bodyY;
+            }
+
+            internal static Vector3 EyeAdjustment(Transform root, Vector3 targetOffset)
+            {
+                // MA keeps only root-local Y. NDMF's VRChat provider converts it back
+                // to a vector in world units, which can include X and Z on a tilted root.
+                return root.TransformVector(Vector3.up * root.InverseTransformVector(targetOffset).y);
+            }
+        }
+
+        internal static FloorPreview PreviewFloor(GameObject avatarRoot, Component[] markers)
+        {
+            Component marker = SingleActiveFloor(markers, out bool conflict);
+            if (marker == null) return new FloorPreview(Vector3.zero, conflict);
             if (BodyStudioPosePreview.ActiveAvatar == avatarRoot
                 && BodyStudioPosePreview.RestWorldMatrices.TryGetValue(marker.transform, out Matrix4x4 rest)
                 && BodyStudioPosePreview.RestWorldMatrices.TryGetValue(avatarRoot.transform, out Matrix4x4 root))
-                return rest.m13 - root.m13;
-            return marker.transform.position.y - avatarRoot.transform.position.y;
+                return new FloorPreview(rest.GetColumn(3) - root.GetColumn(3), false);
+            return new FloorPreview(marker.transform.position - avatarRoot.transform.position, false);
         }
 
         internal static void ComputePrePostBoneMatricesInternal(
@@ -1815,7 +1845,7 @@ namespace lilMCR.BodyStudio
             out Dictionary<Transform, Matrix4x4> postWorld,
             out float yBefore,
             out float yAfter,
-            float previewFloorY = 0f)
+            FloorPreview previewFloor = default)
         {
             preWorld = new Dictionary<Transform, Matrix4x4>(128);
             postWorld = new Dictionary<Transform, Matrix4x4>(128);
@@ -1837,12 +1867,7 @@ namespace lilMCR.BodyStudio
             yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld);
 
             // Combine automatic floor protection and manual Y offset once so deltaY is never subtracted twice.
-            float effectiveDeltaY = previewFloorY;
-            if (protection != null)
-            {
-                if (protection.floorProtection) effectiveDeltaY += (yAfter - yBefore);
-                effectiveDeltaY += protection.floorOffsetY;
-            }
+            float effectiveDeltaY = previewFloor.TargetOffset(protection, yBefore, yAfter).y;
             if (Mathf.Abs(effectiveDeltaY) > 1e-6f)
             {
                 Transform floorPivot = FindFloorShiftPivot(avatarRoot, map);

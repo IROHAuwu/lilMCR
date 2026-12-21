@@ -1206,8 +1206,9 @@ namespace lilMCR.BodyStudio
                 _floorMarkers = BodyStudioBoneResolver.FloorMarkers(_avatarRoot);
                 _floorTopology = BodyStudioPreviewState.TopologyRevision;
             }
-            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(_avatarRoot, _floorMarkers);
-            bool hasFloorOffset = Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f || Mathf.Abs(maFloorY) > 1e-6f;
+            var floor = BodyStudioBoneResolver.PreviewFloor(_avatarRoot, _floorMarkers);
+            bool hasFloorOffset = !floor.Conflict &&
+                (Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f || Mathf.Abs(floor.MarkerOffset.y) > 1e-6f);
             bool isDefault = (draft != null ? draft.IsDefault() : studio.IsDefault()) && !hasFloorOffset;
 
             if (isDefault && !heatmapOn)
@@ -1310,7 +1311,7 @@ namespace lilMCR.BodyStudio
                 int footBsHash = activeProtection.floorProtection
                     ? ComputeFootRenderersBlendShapeHash(_pairs, _baseProxyMeshes, boneMap)
                     : 0;
-                string matrixInputKey = skeletonParamHash + "|A" + activeMaskHash + "|FB" + footBsHash + "|MA" + maFloorY.ToString("R");
+                string matrixInputKey = skeletonParamHash + "|A" + activeMaskHash + "|FB" + footBsHash + "|MA" + floor.HeightKey;
                 if (_cachedPreWorld == null || _cachedPostWorld == null
                     || !string.Equals(_cachedMatrixInputKey, matrixInputKey, StringComparison.Ordinal))
                 {
@@ -1323,9 +1324,9 @@ namespace lilMCR.BodyStudio
                         out _cachedPreWorld,
                         out _cachedPostWorld,
                         out float yBefore,
-                        out float yAfter, maFloorY);
+                        out float yAfter, floor);
                     BodyStudioPreviewFilter.AugmentProxyBoneMappings(_pairs, _cachedPreWorld, _cachedPostWorld);
-                    float effectiveFloorDelta = (activeProtection.floorProtection ? (yAfter - yBefore) : 0f) + activeProtection.floorOffsetY + maFloorY;
+                    float effectiveFloorDelta = floor.TargetOffset(activeProtection, yBefore, yAfter).y;
                     _cachedFloorKey = Mathf.RoundToInt(effectiveFloorDelta * 10000f);
                     _cachedMatrixInputKey = matrixInputKey;
                 }

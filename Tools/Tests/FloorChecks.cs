@@ -110,6 +110,84 @@ public static class FloorChecks
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0, passed = 0;
+        // Cross-check the actual editor placement against MA and the VRChat NDMF provider.
+        void CompareBuild(string name, Vector3 angles, Vector3 markerOffset, bool sync = true,
+            bool conflict = false, float legs = 1f, float scale = 1f, bool drag = false)
+        {
+            var root = new GameObject("FloorParity");
+            var type = typeof(BodyStudioBoneResolver).Assembly.GetType("lilMCR.BodyStudio.BodyStudioWindow", true);
+            var window = ScriptableObject.CreateInstance(type);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            try
+            {
+                Rig(root);
+                var desc = root.AddComponent<VRCAvatarDescriptor>();
+                desc.ViewPosition = new Vector3(.01f, 1.67f, .08f);
+                var studio = Child(root.transform, "Studio", 0, 0).gameObject.AddComponent<MacaronBodyStudio>();
+                studio.main.legLength = SymmetricFloat.Create(legs);
+                studio.protection.floorOffsetY = .04f;
+                studio.protection.syncViewPosition = sync;
+                root.transform.position = new Vector3(.3f, .42f, -.7f);
+                root.transform.rotation = Quaternion.Euler(angles);
+                root.transform.localScale = Vector3.one * scale;
+                var toes = root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.LeftToes);
+                var otherToes = root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.RightToes);
+                var marker = Child(root.transform, "Marker", 0, 0);
+                marker.gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+                var second = Child(root.transform, "Second", 0, 0);
+                if (conflict) second.gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+                second.gameObject.SetActive(false);
+                type.GetField("avatar", flags).SetValue(window, root);
+                type.GetField("workingDraft", flags).SetValue(window, BodyStudioDraft.FromComponent(studio));
+                var placement = type.GetMethod("TryComputePreviewPlacement", flags);
+                object[] args = { null, null };
+                // Warm the cache first, then change only horizontal coordinates or the active count.
+                if (!(bool)placement.Invoke(window, args)) throw new Exception("Missing initial placement");
+                marker.position = root.transform.position + markerOffset;
+                second.gameObject.SetActive(conflict);
+                if (!(bool)placement.Invoke(window, args)) throw new Exception("Missing placement");
+                if (drag)
+                {
+                    var draft = (BodyStudioDraft)type.GetField("workingDraft", flags).GetValue(window);
+                    var move = type.GetMethod("MoveViewHandle", flags);
+                    Vector3 before = (Vector3)args[0];
+                    Vector3 eye = desc.ViewPosition;
+                    Vector3 offset = new Vector3(.012f, .034f, -.025f);
+                    void Drag(Vector3 targetOffset)
+                    {
+                        move.Invoke(window, new object[] { args[0], root.transform.position + before + targetOffset });
+                        placement.Invoke(window, args);
+                    }
+                    Drag(Vector3.up * .5f);
+                    Near("drag clamp", draft.protection.viewPositionOffset.y, .3f);
+                    Drag(Vector3.zero);
+                    Near("return to auto", Vector3.Distance(before, (Vector3)args[0]), 0);
+                    Drag(offset);
+                    Drag(offset);
+                    Near("drag offset", Vector3.Distance(before + offset, (Vector3)args[0]), 0);
+                    Near("unapplied descriptor", Vector3.Distance(eye, desc.ViewPosition), 0);
+                    Near("unapplied studio", studio.protection.viewPositionOffset.magnitude, 0);
+                    draft.main.legLength = SymmetricFloat.Create(1.12f);
+                    type.GetMethod("InvalidatePlacementCache", flags).Invoke(window, null);
+                    placement.Invoke(window, args);
+                    if (Vector3.Distance(before + offset, (Vector3)args[0]) < .01f)
+                        throw new Exception("View did not follow the new leg length");
+                    draft.CopyTo(studio);
+                    Near("saved offset", Vector3.Distance(BodyStudioDraft.FromComponent(studio).protection.viewPositionOffset, offset), 0);
+                }
+                AvatarProcessor.ProcessAvatar(root);
+                if (studio != null) throw new Exception("Incomplete NDMF processing");
+                var delta = (Vector3)args[0] - desc.ViewPosition;
+                float footDelta = (float)args[1] - Mathf.Min(toes.position.y, otherToes.position.y);
+                Debug.Log($"PARITY {name} eyes={delta:F6} feet={footDelta:F6}");
+                Near("eye XYZ", delta.magnitude, 0);
+                Near("foot height", footDelta, 0);
+                Debug.Log("FLOOR PASS " + name);
+                passed++;
+            }
+            catch (Exception e) { Debug.LogError("FLOOR FAIL " + name + " " + e.GetBaseException()); failed++; }
+            finally { UnityEngine.Object.DestroyImmediate(window); UnityEngine.Object.DestroyImmediate(root); }
+        }
         void Check(string name, string mount, float y, float manual=.015f, bool toggle=false,
             bool sync=true, float scale=1f, bool protect=true, float legs=1.12f)
         {
@@ -189,6 +267,13 @@ public static class FloorChecks
         Check("toggle cancellation", "sibling", -.015f, toggle:true, legs:1);
         Check("MA only", "sibling", -.05f, manual:0, legs:1);
         Check("shorter legs", "foot", .035f, legs:.88f);
+        CompareBuild("pitch", Vector3.right * 30, Vector3.forward * .2f);
+        CompareBuild("pitch sync off", Vector3.right * 30, Vector3.forward * .2f, sync:false);
+        CompareBuild("roll scaled", Vector3.forward * 25, Vector3.right * .18f, legs:1.12f, scale:1.25f);
+        CompareBuild("conflict", Vector3.zero, Vector3.zero, conflict:true);
+        CompareBuild("conflict legs", Vector3.zero, Vector3.zero, conflict:true, legs:1.12f);
+        CompareBuild("drag then resize", Vector3.zero, Vector3.down * .05f, drag:true);
+        CompareBuild("tilted drag then resize", Vector3.right * 30, Vector3.forward * .2f, scale:1.25f, drag:true);
         Debug.Log($"FLOOR RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed > 0 ? 1 : 0);
     }

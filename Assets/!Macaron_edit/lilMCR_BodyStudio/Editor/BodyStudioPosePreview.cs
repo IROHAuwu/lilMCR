@@ -336,17 +336,17 @@ namespace lilMCR.BodyStudio
                 s_maSourceBones.Sort((a, b) => GetDepth(a, rootTf).CompareTo(GetDepth(b, rootTf)));
             }
 
-            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
+            var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
             BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                 avatarRoot, map, in main, in fine, in prot,
-                out _, out Dictionary<Transform, Matrix4x4> computedPostRest, out float yBefore, out float yAfter, maFloorY);
+                out _, out Dictionary<Transform, Matrix4x4> computedPostRest, out float yBefore, out float yAfter, floor);
             if (computedPostRest != null)
             {
                 foreach (var kv in computedPostRest)
                     s_postRestWorldByTf[kv.Key] = kv.Value;
             }
 
-            s_floorDeltaY = (prot.floorProtection ? (yAfter - yBefore) : 0f) + prot.floorOffsetY + maFloorY;
+            s_floorDeltaY = floor.TargetOffset(prot, yBefore, yAfter).y;
             s_floorPivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
             s_floorPivotRestWorldPos = s_floorPivot != null
                 ? (s_restWorldByTf.TryGetValue(s_floorPivot, out Matrix4x4 fpW) ? (Vector3)fpW.GetColumn(3) : s_floorPivot.position)

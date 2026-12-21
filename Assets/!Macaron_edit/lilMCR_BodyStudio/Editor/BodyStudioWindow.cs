@@ -32,6 +32,7 @@ namespace lilMCR.BodyStudio
         [SerializeField] private bool anonymizeDiagnostics = true;
         [SerializeField] private float[] circumferenceTargetInputs = new float[5];
         [SerializeField] private bool showPlacementGizmos = true;
+        private bool editViewPosition;
         [SerializeField] private AnimationClip customPoseClip;
         [SerializeField] private bool expandBodyLengths = false;
         [SerializeField] private bool expandArmLengths = false;
@@ -115,7 +116,7 @@ namespace lilMCR.BodyStudio
         private bool placementCacheHasBaseViewPos;
         private Vector3 placementCacheBaseViewPos;
         private bool placementCacheHasMAFloor;
-        private float placementCacheMAFloorY;
+        private BodyStudioBoneResolver.FloorPreview placementCacheFloor;
         private string placementCacheDraftHash;
 
         private bool wasInteractiveDrag;
@@ -541,6 +542,7 @@ namespace lilMCR.BodyStudio
             }
 
             avatar = resolved;
+            editViewPosition = false;
             statusBanner = null;
             pendingClearBanner = false;
             pendingClearInfoBanner = false;
@@ -2613,19 +2615,37 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void MoveViewHandle(Vector3 previewPosition, Vector3 nextWorld)
+        {
+            // Store only the delta from the automatic result. Subsequent body/floor edits
+            // can move the anchor without accumulating the previous drag a second time.
+            Vector3 currentOffset = workingDraft.protection?.viewPositionOffset ?? Vector3.zero;
+            Vector3 anchor = avatar.transform.position + (previewPosition - currentOffset);
+            Vector3 nextOffset = nextWorld - anchor;
+            MutateDraft("Adjust ViewPosition Offset", d => d.protection.viewPositionOffset = nextOffset);
+            SceneView.RepaintAll();
+        }
+
         private void OnSceneGUI(SceneView sv)
         {
             if (!showPlacementGizmos || !IsSceneObject(avatar) || workingDraft == null) return;
-            if (Event.current.type != EventType.Repaint) return;
+            if (!editViewPosition && Event.current.type != EventType.Repaint) return;
             if (BodyStudioPosePreview.IsActive) return;
 
             Transform rootTf = avatar.transform;
-            BodyProtectionSettings p = workingDraft.protection ?? BodyProtectionSettings.Default();
 
             // Compute estimated ViewPosition and deformed foot Y strictly from current draft & rest pose.
             if (TryComputePreviewPlacement(out Vector3 viewLocal, out float footWorldY))
             {
-                Vector3 viewWorld = rootTf.TransformPoint(viewLocal);
+                // The VRChat descriptor already expresses ViewPosition in world units from the root.
+                Vector3 viewWorld = rootTf.position + viewLocal;
+                if (editViewPosition && placementCacheHasBaseViewPos)
+                {
+                    EditorGUI.BeginChangeCheck();
+                    Vector3 moved = Handles.PositionHandle(viewWorld, Quaternion.identity);
+                    if (EditorGUI.EndChangeCheck()) MoveViewHandle(viewLocal, moved);
+                }
+                if (Event.current.type != EventType.Repaint) return;
                 using (new Handles.DrawingScope(new Color(0.15f, 0.90f, 1.0f, 0.95f)))
                 {
                     Handles.SphereHandleCap(0, viewWorld, Quaternion.identity, 0.032f, EventType.Repaint);
@@ -2747,7 +2767,7 @@ namespace lilMCR.BodyStudio
 
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
             bool hasMAFloor = tFloorAdj != null;
-            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(avatar, cachedFloorMarkers);
+            var floor = BodyStudioBoneResolver.PreviewFloor(avatar, cachedFloorMarkers);
             int vrcDescId = cachedVrcDesc != null ? cachedVrcDesc.GetInstanceID() : 0;
             bool hasBaseViewPos = TryReadBaseViewPosition(cachedVrcDesc, out Vector3 rawBaseViewPos);
 
@@ -2758,7 +2778,8 @@ namespace lilMCR.BodyStudio
                 && placementCacheHasBaseViewPos == hasBaseViewPos
                 && (!hasBaseViewPos || placementCacheBaseViewPos == rawBaseViewPos)
                 && placementCacheHasMAFloor == hasMAFloor
-                && placementCacheMAFloorY == maFloorY;
+                && placementCacheFloor.Conflict == floor.Conflict
+                && placementCacheFloor.MarkerOffset.Equals(floor.MarkerOffset);
 
             if (geomMatch && placementCacheTopoRev == topoRev && placementCachePreviewRev == previewRev)
             {
@@ -2786,14 +2807,14 @@ namespace lilMCR.BodyStudio
                 out Dictionary<Transform, Matrix4x4> preWorld,
                 out Dictionary<Transform, Matrix4x4> postWorld,
                 out float yBefore,
-                out float yAfter, maFloorY);
+                out float yAfter, floor);
 
             footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld);
 
             if (hasBaseViewPos)
             {
                 Vector3 baseLocal = rawBaseViewPos;
-                float floorY = (p.floorProtection ? yAfter - yBefore : 0f) + p.floorOffsetY + maFloorY;
+                Vector3 floorTarget = floor.TargetOffset(p, yBefore, yAfter);
                 if (p.syncViewPosition && map.Head != null
                     && preWorld.TryGetValue(map.Head, out Matrix4x4 hPre)
                     && postWorld.TryGetValue(map.Head, out Matrix4x4 hPost))
@@ -2802,10 +2823,10 @@ namespace lilMCR.BodyStudio
                     Vector3 headWorld = hPost.MultiplyPoint3x4(inHead);
                     // Undo the matrix shift before converting back to local coordinates.
                     // VRChat's NDMF provider writes the MA adjustment in world units.
-                    if (hasMAFloor) headWorld.y += floorY;
+                    if (hasMAFloor) headWorld.y += floorTarget.y;
                     baseLocal = rootTf.InverseTransformPoint(headWorld);
                 }
-                if (hasMAFloor) baseLocal.y -= floorY;
+                if (hasMAFloor) baseLocal -= BodyStudioBoneResolver.FloorPreview.EyeAdjustment(rootTf, floorTarget);
                 viewLocal = baseLocal + p.viewPositionOffset;
             }
 
@@ -2821,7 +2842,7 @@ namespace lilMCR.BodyStudio
             placementCacheHasBaseViewPos = hasBaseViewPos;
             placementCacheBaseViewPos = rawBaseViewPos;
             placementCacheHasMAFloor = hasMAFloor;
-            placementCacheMAFloorY = maFloorY;
+            placementCacheFloor = floor;
             placementCacheDraftHash = draftHash;
             return true;
         }
@@ -2833,7 +2854,9 @@ namespace lilMCR.BodyStudio
             if (nextOpen != wasOpen)
             {
                 showProtectionPanel = nextOpen;
+                if (!nextOpen) editViewPosition = false;
                 Repaint();
+                SceneView.RepaintAll();
             }
             if (!wasOpen) return;
 
@@ -2916,7 +2939,28 @@ namespace lilMCR.BodyStudio
                 }
 
                 EditorGUILayout.Space(4f);
+                EditorGUI.BeginChangeCheck();
                 showPlacementGizmos = EditorGUILayout.ToggleLeft(BodyStudioLocalization.T("於 SceneView 顯示視角球與地板參考線"), showPlacementGizmos);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    if (!showPlacementGizmos) editViewPosition = false;
+                    SceneView.RepaintAll();
+                }
+
+                using (new EditorGUI.DisabledScope(BodyStudioPosePreview.IsActive || cachedVrcDesc == null))
+                {
+                    EditorGUI.BeginChangeCheck();
+                    editViewPosition = EditorGUILayout.ToggleLeft(BodyStudioLocalization.T("在 Scene 視窗拖曳視角球"), editViewPosition);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        if (editViewPosition) showPlacementGizmos = true;
+                        SceneView.RepaintAll();
+                    }
+                }
+                if (editViewPosition)
+                {
+                    EditorGUILayout.HelpBox(BodyStudioLocalization.T("拖曳視角球可微調位置，每軸最多 ±30 cm。開啟同步後，視角球會跟著體型移動並保留偏移量。按「套用」儲存。"), MessageType.Info);
+                }
 
                 Vector3 vpCm = p.viewPositionOffset * 100f;
                 EditorGUI.BeginChangeCheck();
