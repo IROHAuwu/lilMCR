@@ -190,14 +190,15 @@ namespace liltoon_MCR.NeckSeam
             var positions = copy.vertices;
             var normals = copy.normals;
             var tangents = copy.tangents;
-            var normalMatrices = new Dictionary<int, Matrix4x4>(fix.Count);
-            var normalInvScale = new Dictionary<int, float>(fix.Count);
+            var frameTransforms = source.blendShapeCount > 0
+                ? new Dictionary<int, (Matrix4x4 normalMatrix, float normalInvLen, float tangentInvLen)>(fix.Count)
+                : null;
             foreach (var p in fix)
             {
                 int v = p.Key;
                 var m = p.Value;
                 Matrix4x4 nm = m.inverse.transpose;
-                normalMatrices[v] = nm;
+                float normalInvLen = 1f, tangentInvLen = 1f;
                 positions[v] = m.MultiplyPoint3x4(positions[v]);
                 if (normals.Length == positions.Length)
                 {
@@ -205,26 +206,29 @@ namespace liltoon_MCR.NeckSeam
                     float len = tn.magnitude;
                     if (len > 1e-6f)
                     {
-                        float invLen = 1f / len;
-                        normalInvScale[v] = invLen;
-                        normals[v] = tn * invLen;
-                    }
-                    else
-                    {
-                        normalInvScale[v] = 1f;
+                        normalInvLen = 1f / len;
+                        normals[v] = tn * normalInvLen;
                     }
                 }
                 if (tangents.Length == positions.Length)
                 {
                     var t = tangents[v];
-                    var d = m.MultiplyVector(new Vector3(t.x, t.y, t.z)).normalized;
+                    var d = m.MultiplyVector(new Vector3(t.x, t.y, t.z));
+                    float len = d.magnitude;
+                    if (len > Vector3.kEpsilon)
+                    {
+                        tangentInvLen = 1f / len;
+                        d /= len;
+                    }
+                    else d = Vector3.zero;
                     tangents[v] = new Vector4(d.x, d.y, d.z, t.w);
                 }
+                if (frameTransforms != null) frameTransforms[v] = (nm, normalInvLen, tangentInvLen);
             }
             copy.vertices = positions;
             if (normals.Length == positions.Length) copy.normals = normals;
             if (tangents.Length == positions.Length) copy.tangents = tangents;
-            if (source.blendShapeCount > 0)
+            if (frameTransforms != null)
             {
                 // The source mesh is independent of the instantiated copy. Unity copies each frame on AddBlendShapeFrame.
                 var move = new Vector3[source.vertexCount];
@@ -240,10 +244,11 @@ namespace liltoon_MCR.NeckSeam
                         foreach (var p in fix)
                         {
                             move[p.Key] = p.Value.MultiplyVector(move[p.Key]);
-                            Vector3 dn = normalMatrices[p.Key].MultiplyVector(turn[p.Key]);
-                            if (normalInvScale.TryGetValue(p.Key, out float invScale)) dn *= invScale;
-                            turn[p.Key] = dn;
-                            slide[p.Key] = p.Value.MultiplyVector(slide[p.Key]);
+                            // Unity adds weighted deltas to the normalized base. Use the same
+                            // divisor for both terms so T' + w*dT' stays parallel to M(T + w*dT).
+                            var frameTransform = frameTransforms[p.Key];
+                            turn[p.Key] = frameTransform.normalMatrix.MultiplyVector(turn[p.Key]) * frameTransform.normalInvLen;
+                            slide[p.Key] = p.Value.MultiplyVector(slide[p.Key]) * frameTransform.tangentInvLen;
                         }
                         copy.AddBlendShapeFrame(label, source.GetBlendShapeFrameWeight(shape, frame), move, turn, slide);
                     }
