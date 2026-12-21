@@ -4524,12 +4524,16 @@ export const CHANGELOG = [
         "t": "Neck Seam／Sheer Hair／Eye AO Guard：拡大縮小・回転されたアバターで表情を動かした際の首の陰影ずれ、透け前髪の描画順の乱れ、反転メッシュの法線不具合、閉じていない目元境界の判定を修正"
       },
       {
-        "k": "perf",
-        "t": "シェーダー処理の軽量化（見た目変化なし）：Skin Press と PCSS で画面外パーツの細分化・へこみ計算を省略し、複数箇所が同時に触れた際の重複計算を大幅削減。コンタクトシャドウや GTAO の負荷も軽減"
+        "k": "fix",
+        "t": "Skin Press／Edge Fade／UV Mask／各ツールの安定性修正：Skin Press でテスト対象が外れた際にへこみプレビューが残る問題、メッシュの表情数変更時に Edge Fade の数値が更新されない問題、マテリアル変更後の UV マスクのスロット名ズレ、古いポーズ・アバター情報の残留や処理失敗時のメモリ・一時ファイル後始末を修正"
       },
       {
         "k": "perf",
-        "t": "エディター操作とアップロードの高速化：Body Studio・Photo Craft・Color Changer・Sheer Hair・Face Fix・Edge Fade・UV Mask・Param Compressor・Skin Press のキャッシュとメモリ再利用を強化し、操作時の引っかかり軽減・衣装フィットやビルド時間を短縮"
+        "t": "シェーダー＆プレビューの軽量化（見た目変化なし）：Skin Press・PCSS・World Shadow で画面外や範囲外の計算を省略し、複数箇所が同時に触れた際の重複計算やコンタクトシャドウ・GTAO の負荷を削減。Body Studio の多衣装プレビューもビデオメモリを再利用して軽快に動作"
+      },
+      {
+        "k": "perf",
+        "t": "全ツールの操作とアップロードを高速化：Body Studio・Menu Studio・Photo Craft・Color Changer・Mesh Editor・Neck Seam・Sheer Hair・Face Fix・Edge Fade・UV Mask・Param Compressor・Skin Press・PCSS Setup のキャッシュと重複読み込みを見直し、操作の引っかかり軽減とビルド時間短縮を実現"
       }
     ],
     "zh": [
@@ -4550,12 +4554,16 @@ export const CHANGELOG = [
         "t": "Neck Seam／Sheer Hair／Eye AO Guard：修正縮放或旋轉後的模型在套用表情時脖子光影跑掉、前髮半透明覆蓋順序錯亂、鏡像模型法線異常，以及眼眶未閉合時的偵測問題"
       },
       {
-        "k": "perf",
-        "t": "著色器效能最佳化（畫質完全不變）：Skin Press 與 PCSS 在畫面外會提前跳過細分與按壓運算，並大幅減少主著色器與 PCSS 在多接觸點下的重複計算，同時減輕接觸陰影與 GTAO 的負擔"
+        "k": "fix",
+        "t": "Skin Press／Edge Fade／UV Mask 與各工具穩定性修正：修正 Skin Press 目標移開後凹陷預覽殘留、模型表情數量變動時 Edge Fade 未即時更新、專案材質異動後 UV 遮罩槽名稱未刷新，以及過期動作／角色資料殘留與處理失敗時的暫存資源清理問題"
       },
       {
         "k": "perf",
-        "t": "編輯器與建置全面加速：重用預覽緩衝並為 Body Studio、Photo Craft、Color Changer、Sheer Hair、Face Fix、Edge Fade、UV Mask、Param Compressor、Skin Press 加入快取，大幅減少操作卡頓與記憶體占用，並加快衣物貼合與打包上傳速度"
+        "t": "著色器與即時預覽減負（畫質完全不變）：Skin Press、PCSS 與 World Shadow 在畫面外或作用範圍外提前跳過計算，大幅減少多接觸點重複運算並減輕接觸陰影與 GTAO 負擔；Body Studio 多衣裝即時預覽改為重複利用顯示記憶體並自動釋放，調整更順不佔顯存"
+      },
+      {
+        "k": "perf",
+        "t": "全套編輯器與打包上傳全面加速：為 Body Studio、Menu Studio、Photo Craft、Color Changer、Mesh Editor、Neck Seam、Sheer Hair、Face Fix、Edge Fade、UV Mask、Param Compressor、Skin Press、PCSS Setup 加入快取並減少重複讀取與記憶體配置，大幅改善操作流暢度並縮短衣物貼合與建置耗時"
       }
     ],
     "note_ja": "シェーダーの軽量化はいずれも見た目を一切変えずに負荷のみを下げており、既存アバターのまま安心してアップデートできます。",
