@@ -179,6 +179,12 @@ namespace LilMCR.MaskGenerator
 
         void OnEnable() { Selection.selectionChanged += Repaint; wantsMouseMove = true; }
         void OnFocus() { lastMeshHashCheckTime = 0; cachedSlotLabels = null; }
+
+        void OnProjectChange()
+        {
+            cachedSlotLabels = null;
+            Repaint();
+        }
         void OnDisable() { Selection.selectionChanged -= Repaint; ReleaseOverlayMaterial(); }
 
         // The overlay material is shared by every window and recreated lazily by OverlayMaterial().
