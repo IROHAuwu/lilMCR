@@ -128,21 +128,23 @@ namespace liltoon_MCR.ColorChanger
             Clear(rt, new Color(0, 0, 0, 0));
             if(src == null || src.Empty) return;
             Mesh mesh = src.ToMesh();
+            RenderTexture prev = RenderTexture.active;
+            bool pushed = false;
             try
             {
                 Material m = Mat;
                 m.SetFloat("_FlipY", FlipY ? 1f : 0f);
-                RenderTexture prev = RenderTexture.active;
                 RenderTexture.active = rt;
                 GL.PushMatrix();
+                pushed = true;
                 GL.LoadIdentity();
                 m.SetPass(attributesB ? PassRasterB : PassRasterA);
                 Graphics.DrawMeshNow(mesh, Matrix4x4.identity);
-                GL.PopMatrix();
-                RenderTexture.active = prev;
             }
             finally
             {
+                if(pushed) GL.PopMatrix();
+                RenderTexture.active = prev;
                 UnityEngine.Object.DestroyImmediate(mesh);
             }
         }
@@ -225,9 +227,8 @@ namespace liltoon_MCR.ColorChanger
         public static Color[] ReadData(RenderTexture rt)
         {
             Texture2D t = ReadBack(rt, true);
-            Color[] px = t.GetPixels();
-            UnityEngine.Object.DestroyImmediate(t);
-            return px;
+            try { return t.GetPixels(); }
+            finally { UnityEngine.Object.DestroyImmediate(t); }
         }
 
         public static bool FlipY

@@ -37,6 +37,7 @@ namespace liltoon_MCR
         public static string Apply(GameObject avatar, string folder, Vector4? capture = null)
         {
             var copies = new Dictionary<Material, Material>();
+            var failed = new HashSet<Material>();
             var skipped = new HashSet<string>();
             Transform module = MacaronContainer.FindWorldShadow(avatar);
             Dictionary<string, Material> stored = null;     // copies already in the folder, by their source
@@ -52,6 +53,7 @@ namespace liltoon_MCR
                 for(int i=0;i<materials.Length;i++)
                 {
                     Material source = MacaronCore.UnwrapPreviewMaterial(materials[i]); if(source == null) continue;
+                    if(failed.Contains(source)) continue;
                     bool canMark = CanMark(source);
                     bool keyed = capture.HasValue && source.HasProperty("_MCR_WorldCapture");
                     if(!canMark)
@@ -136,7 +138,15 @@ namespace liltoon_MCR
                         else
                         {
                             string path=AssetDatabase.GenerateUniqueAssetPath(folder+"/"+MacaronCore.SafeFileName(copy.name)+".mat");
-                            AssetDatabase.CreateAsset(copy,path);
+                            try { if(!string.IsNullOrEmpty(path)) AssetDatabase.CreateAsset(copy, path); }
+                            catch(System.Exception e) { Debug.LogException(e); }
+                            if(string.IsNullOrEmpty(AssetDatabase.GetAssetPath(copy)))
+                            {
+                                UnityEngine.Object.DestroyImmediate(copy);
+                                skipped.Add(source.name);
+                                failed.Add(source);
+                                continue;
+                            }
                         }
                         RecordOrigin(copy, source);
                         copies.Add(source,copy);

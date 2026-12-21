@@ -27,7 +27,7 @@ namespace lilMCR.MenuStudio
         public static List<Target> TargetsOf(VRCAvatarDescriptor avatar, string parameter, float value, bool isInt)
         {
             if (avatar == null || string.IsNullOrEmpty(parameter)) return new List<Target>();
-            if (s_cacheFor != avatar) { s_cache.Clear(); s_cacheFor = avatar; }
+            if (s_cacheFor != avatar) { ClearCache(); s_cacheFor = avatar; }
             string key = parameter + "|" + (isInt ? Mathf.RoundToInt(value).ToString() : "");
             List<Target> list;
             if (s_cache.TryGetValue(key, out list)) return list;

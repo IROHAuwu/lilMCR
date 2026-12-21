@@ -1496,7 +1496,7 @@ namespace lilMCR.MenuStudio
 
         static Component CreateRootFeatureComponent(VRCAvatarDescriptor avatar, Type featureType)
         {
-            // All [FeatureRootOnly] rules belong directly on avatar.gameObject.
+            if (s_contentField == null || featureType == null || s_vrcFuryType == null) return null;
             var comp = Undo.AddComponent(avatar.gameObject, s_vrcFuryType);
             if (comp == null) return null;
             var feat = Activator.CreateInstance(featureType);

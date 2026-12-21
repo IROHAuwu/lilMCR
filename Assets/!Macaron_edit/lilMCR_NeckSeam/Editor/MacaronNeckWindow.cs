@@ -58,10 +58,12 @@ namespace liltoon_MCR.NeckSeam
             public Mesh Mesh;
             public Vector3 Position;
             public Quaternion Rotation;
+            public int PoseSig;
             public Vector3[] Points;
         }
 
         readonly Dictionary<SkinnedMeshRenderer, CachedAnchorOffset> anchorOffsetCache = new Dictionary<SkinnedMeshRenderer, CachedAnchorOffset>();
+        readonly List<Vector3[]> drawDots = new List<Vector3[]>();
         readonly Dictionary<NeckPart, CachedDots> dotCache = new Dictionary<NeckPart, CachedDots>();
 
         void OnEnable()
@@ -303,6 +305,29 @@ namespace liltoon_MCR.NeckSeam
             return true;
         }
 
+        static int PoseSignature(SkinnedMeshRenderer smr)
+        {
+            unchecked
+            {
+                int h = smr.transform.lossyScale.GetHashCode();
+                var bones = smr.bones;
+                if (bones != null)
+                {
+                    for (int i = 0; i < bones.Length; i++)
+                    {
+                        var bone = bones[i];
+                        if (!bone) continue;
+                        h = h * 31 + bone.position.GetHashCode();
+                        h = h * 31 + bone.rotation.GetHashCode();
+                    }
+                }
+                var mesh = smr.sharedMesh;
+                int count = mesh ? mesh.blendShapeCount : 0;
+                for (int i = 0; i < count; i++) h = h * 31 + smr.GetBlendShapeWeight(i).GetHashCode();
+                return h;
+            }
+        }
+
         Vector3[] ResolveDisplayDots(NeckPart part)
         {
             if (part == null || part.Dots == null) return null;
@@ -318,7 +343,9 @@ namespace liltoon_MCR.NeckSeam
 
             Vector3 pos = targetSmr.transform.position;
             Quaternion rot = targetSmr.transform.rotation;
+            int signature = PoseSignature(targetSmr);
             if (dotCache.TryGetValue(part, out var cached)
+                && cached.PoseSig == signature
                 && cached.Renderer == targetR && cached.Mesh == targetMesh
                 && (cached.Position - pos).sqrMagnitude < 1e-10f
                 && Quaternion.Angle(cached.Rotation, rot) < 1e-3f)
@@ -338,7 +365,7 @@ namespace liltoon_MCR.NeckSeam
                     int vIdx = part.DotVertices[i];
                     pts[i] = (uint)vIdx < (uint)verts.Length ? matrix.MultiplyPoint3x4(verts[vIdx]) : part.Dots[i];
                 }
-                dotCache[part] = new CachedDots { Renderer = targetR, Mesh = targetMesh, Position = pos, Rotation = rot, Points = pts };
+                dotCache[part] = new CachedDots { Renderer = targetR, Mesh = targetMesh, Position = pos, Rotation = rot, PoseSig = signature, Points = pts };
                 return pts;
             }
             finally { DestroyImmediate(baked); }
@@ -491,9 +518,12 @@ namespace liltoon_MCR.NeckSeam
                 bool begun = false;
                 try
                 {
+                    // Bake any stale meshes before starting the GL batch.
+                    foreach (var part in plan.Parts) drawDots.Add(ResolveDisplayDots(part));
+                    int partIndex = 0;
                     foreach (var part in plan.Parts)
                     {
-                        var dots = ResolveDisplayDots(part);
+                        var dots = drawDots[partIndex++];
                         if (dots == null || part.DotAmounts == null) continue;
                         if (ApplyWire == null || cam == null)
                         {
@@ -517,6 +547,7 @@ namespace liltoon_MCR.NeckSeam
                 finally
                 {
                     if (begun) GL.End();
+                    drawDots.Clear();
                     Handles.color = savedColor;
                 }
             }

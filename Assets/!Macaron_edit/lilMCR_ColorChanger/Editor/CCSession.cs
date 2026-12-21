@@ -1992,29 +1992,37 @@ namespace liltoon_MCR.ColorChanger
         public Result Generate(MacaronColorChanger s)
         {
             var r = new Result();
-            if(s.outfit.enabled && s.outfit.customized && HasOutfit)
+            try
             {
-                AssignRoles(s.outfit);
-                foreach(var j in outfitJobs) GenerateOutfit(j, s.outfit, r);
-            }
-            bool hairByColor = s.hair.enabled && (s.hair.mode == 1 || s.hair.autoStreaks) && hairColors != null;
-            if(hairByColor)
-            {
-                CCOutfitSettings ho = HairAsOutfit(s.hair);
-                hairColors.AssignRoles(ho);
-                foreach(var j in hairColors.outfitJobs) hairColors.GenerateOutfit(j, ho, r);
-            }
-            if(FoundHair)
-                foreach(var j in hairJobs)
+                if(s.outfit.enabled && s.outfit.customized && HasOutfit)
                 {
-                    if(hairByColor && j.category == CCCategory.Hair && !j.slots.All(x => Category(x.material) == CCCategory.EarTail)) continue;
-                    GenerateHair(j, s, r);
+                    AssignRoles(s.outfit);
+                    foreach(var j in outfitJobs) GenerateOutfit(j, s.outfit, r);
                 }
-            if(s.eyes.recolor)
-                foreach(var j in eyeJobs) GenerateEye(j, s.eyes, r);
-            if(s.partGroups != null)
-                foreach(var g in s.partGroups.Where(x => x != null && x.enabled).OrderBy(x => x.hair ? 1 : 0)) GeneratePartGroup(g, r);
-            return r;
+                bool hairByColor = s.hair.enabled && (s.hair.mode == 1 || s.hair.autoStreaks) && hairColors != null;
+                if(hairByColor)
+                {
+                    CCOutfitSettings ho = HairAsOutfit(s.hair);
+                    hairColors.AssignRoles(ho);
+                    foreach(var j in hairColors.outfitJobs) hairColors.GenerateOutfit(j, ho, r);
+                }
+                if(FoundHair)
+                    foreach(var j in hairJobs)
+                    {
+                        if(hairByColor && j.category == CCCategory.Hair && !j.slots.All(x => Category(x.material) == CCCategory.EarTail)) continue;
+                        GenerateHair(j, s, r);
+                    }
+                if(s.eyes.recolor)
+                    foreach(var j in eyeJobs) GenerateEye(j, s.eyes, r);
+                if(s.partGroups != null)
+                    foreach(var g in s.partGroups.Where(x => x != null && x.enabled).OrderBy(x => x.hair ? 1 : 0)) GeneratePartGroup(g, r);
+                return r;
+            }
+            catch
+            {
+                r.Dispose();
+                throw;
+            }
         }
 
         public List<KeyValuePair<CCSlot, Func<int, bool>>> PartsOf(CCPartGroup g)
@@ -2140,47 +2148,55 @@ namespace liltoon_MCR.ColorChanger
                 vi => new Vector4(0f, Mathf.Clamp01(heightOf(vi)) * 2f - 1f, 0f, 1f),
                 vi => new Vector4(0f, 0f, 0f, 1f), null, filter);
             Vector2Int size = CCGpu.OutputSize(input);
-            RenderTexture attrA = CCGpu.NewDataRT(size.x, size.y), attrB = CCGpu.NewDataRT(size.x, size.y);
-            CCGpu.Raster(uvm, attrA, false);
-            CCGpu.Raster(uvm, attrB, true);
-            CCGpu.Dilate(attrA, filter == null ? 8 : 3, true);
-            CCGpu.Dilate(attrB, filter == null ? 8 : 3, true);
-
-            Vector3 reference = fromOriginal ? MeanLab(srcTex, attrB, srcTint) : MeanLab(input, attrB, tint);
             Material pass = CCGpu.Mat;
-            pass.SetFloat("_UseSrc", fromOriginal ? 1f : 0f);
-            if(fromOriginal) { pass.SetTexture("_SrcTex", srcTex); pass.SetVector("_SrcTint", LinearTint(srcTint)); }
-            pass.SetFloat("_Count", 0f);
-            pass.SetVector("_Space", CCSpace.Plain.ShaderParams);
-            pass.SetTexture("_AttrA", attrA);
-            pass.SetTexture("_AttrB", attrB);
-            pass.SetFloat("_UseAttr", 1f);
-            pass.SetFloat("_AllIris", 1f);
-            pass.SetFloat("_Outside", 0f);
-            pass.SetFloat("_ProtectWhite", mc.keepWhite ? 1f : 0f);
-            pass.SetVector("_Ref", Lab4(reference));
-            Vector3 a = CCMath.SrgbToLab(mc.color), b = CCMath.SrgbToLab(mc.gradient ? mc.colorB : mc.color);
-            pass.SetVector("_TopL", Lab4(a)); pass.SetVector("_BotL", Lab4(b));
-            pass.SetVector("_TopR", Lab4(a)); pass.SetVector("_BotR", Lab4(b));
-            pass.SetFloat("_TwoTone", mc.gradient ? 1f : 0f);
-            float g0 = Mathf.Min(mc.start, mc.end), g1 = Mathf.Max(Mathf.Max(mc.start, mc.end), g0 + 0.01f);
-            pass.SetFloat("_GradLo", g0); pass.SetFloat("_GradHi", g1);
-            pass.SetFloat("_Odd", 0f);
-            pass.SetFloat("_Lightness", mc.lightness);
-            pass.SetFloat("_EyeShading", mc.shading);
-            pass.SetFloat("_Brightness", 0f);
-            pass.SetFloat("_Contrast", 1f);
-            pass.SetFloat("_Saturation", 1f);
-            pass.SetFloat("_Pivot", 0.5f);
-            pass.SetVector("_Tint", LinearTint(tint));
-            RenderTexture outRt = NewOutput(input, r);
-            outRt.name = slot.material.name + " (lilMCR Mesh)";
-            Graphics.Blit(input, outRt, pass, CCGpu.PassIris);
-            pass.SetFloat("_AllIris", 0f);
-            pass.SetFloat("_UseSrc", 0f);
-            pass.SetFloat("_ProtectWhite", 1f);
-            pass.SetFloat("_GradLo", 0.2f); pass.SetFloat("_GradHi", 0.8f);
-            CCGpu.Release(attrA); CCGpu.Release(attrB);
+            RenderTexture attrA = null, attrB = null, outRt;
+            try
+            {
+                attrA = CCGpu.NewDataRT(size.x, size.y);
+                attrB = CCGpu.NewDataRT(size.x, size.y);
+                CCGpu.Raster(uvm, attrA, false);
+                CCGpu.Raster(uvm, attrB, true);
+                CCGpu.Dilate(attrA, filter == null ? 8 : 3, true);
+                CCGpu.Dilate(attrB, filter == null ? 8 : 3, true);
+
+                Vector3 reference = fromOriginal ? MeanLab(srcTex, attrB, srcTint) : MeanLab(input, attrB, tint);
+                pass.SetFloat("_UseSrc", fromOriginal ? 1f : 0f);
+                if(fromOriginal) { pass.SetTexture("_SrcTex", srcTex); pass.SetVector("_SrcTint", LinearTint(srcTint)); }
+                pass.SetFloat("_Count", 0f);
+                pass.SetVector("_Space", CCSpace.Plain.ShaderParams);
+                pass.SetTexture("_AttrA", attrA);
+                pass.SetTexture("_AttrB", attrB);
+                pass.SetFloat("_UseAttr", 1f);
+                pass.SetFloat("_AllIris", 1f);
+                pass.SetFloat("_Outside", 0f);
+                pass.SetFloat("_ProtectWhite", mc.keepWhite ? 1f : 0f);
+                pass.SetVector("_Ref", Lab4(reference));
+                Vector3 a = CCMath.SrgbToLab(mc.color), b = CCMath.SrgbToLab(mc.gradient ? mc.colorB : mc.color);
+                pass.SetVector("_TopL", Lab4(a)); pass.SetVector("_BotL", Lab4(b));
+                pass.SetVector("_TopR", Lab4(a)); pass.SetVector("_BotR", Lab4(b));
+                pass.SetFloat("_TwoTone", mc.gradient ? 1f : 0f);
+                float g0 = Mathf.Min(mc.start, mc.end), g1 = Mathf.Max(Mathf.Max(mc.start, mc.end), g0 + 0.01f);
+                pass.SetFloat("_GradLo", g0); pass.SetFloat("_GradHi", g1);
+                pass.SetFloat("_Odd", 0f);
+                pass.SetFloat("_Lightness", mc.lightness);
+                pass.SetFloat("_EyeShading", mc.shading);
+                pass.SetFloat("_Brightness", 0f);
+                pass.SetFloat("_Contrast", 1f);
+                pass.SetFloat("_Saturation", 1f);
+                pass.SetFloat("_Pivot", 0.5f);
+                pass.SetVector("_Tint", LinearTint(tint));
+                outRt = NewOutput(input, r);
+                outRt.name = slot.material.name + " (lilMCR Mesh)";
+                Graphics.Blit(input, outRt, pass, CCGpu.PassIris);
+            }
+            finally
+            {
+                pass.SetFloat("_AllIris", 0f);
+                pass.SetFloat("_UseSrc", 0f);
+                pass.SetFloat("_ProtectWhite", 1f);
+                pass.SetFloat("_GradLo", 0.2f); pass.SetFloat("_GradHi", 0.8f);
+                CCGpu.Release(attrA); CCGpu.Release(attrB);
+            }
             ResetMain(m, outRt);
         }
 

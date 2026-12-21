@@ -761,19 +761,19 @@ namespace lilMCR.EdgeFade
             bool linear = src is Texture2D t2 && !GraphicsFormatUtility.IsSRGBFormat(t2.graphicsFormat);
             var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
             var prev = RenderTexture.active;
+            Texture2D tex = null;
             try
             {
                 Graphics.Blit(src, rt);
                 RenderTexture.active = rt;
-                var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, linear);
+                tex = new Texture2D(w, h, TextureFormat.RGBA32, false, linear);
                 tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 tex.Apply();
-                var px = tex.GetPixels32();
-                Object.DestroyImmediate(tex);
-                return px;
+                return tex.GetPixels32();
             }
             finally
             {
+                if (tex) Object.DestroyImmediate(tex);
                 if (RenderTexture.active == rt) RenderTexture.active = prev;
                 RenderTexture.ReleaseTemporary(rt);
             }

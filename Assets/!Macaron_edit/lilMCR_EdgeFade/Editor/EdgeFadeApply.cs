@@ -278,9 +278,12 @@ namespace lilMCR.EdgeFade
                 var px = new Color32[w * h];
                 for (int i = 0; i < px.Length; i++) { byte v = src[i]; px[i] = new Color32(v, v, v, 255); }
                 var tmp = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
-                tmp.SetPixels32(px);
-                png = tmp.EncodeToPNG();
-                Object.DestroyImmediate(tmp);
+                try
+                {
+                    tmp.SetPixels32(px);
+                    png = tmp.EncodeToPNG();
+                }
+                finally { Object.DestroyImmediate(tmp); }
             }
             else png = tex.EncodeToPNG();
             File.WriteAllBytes(path, png);

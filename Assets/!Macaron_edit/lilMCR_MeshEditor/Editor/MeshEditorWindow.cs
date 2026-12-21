@@ -136,14 +136,23 @@ namespace liltoon_MCR.MeshEditor
         void UndoHook(bool on) { Undo.undoRedoPerformed -= OnUndoRedo; if (on) Undo.undoRedoPerformed += OnUndoRedo; }
 #endif
 
+        private int loadedMeshDirty = -1;
         private void OnUndoRedo()
         {
-            if (source != null)
+            if (source == null) return;
+            Mesh now = MeshEditorOps.GetSharedMesh(source);
+            source.GetSharedMaterials(materialScratch);
+            Material nowMat = slot >= 0 && slot < materialScratch.Count ? materialScratch[slot] : null;
+            materialScratch.Clear();
+            if (now != null && now == mesh && nowMat == material && loadedMeshDirty >= 0
+                && EditorUtility.GetDirtyCount(now) == loadedMeshDirty)
             {
-                Load();
                 Repaint();
-                SceneView.RepaintAll();
+                return;
             }
+            Load();
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         private void OnGUI()
@@ -363,6 +372,7 @@ namespace liltoon_MCR.MeshEditor
 
         private void Load()
         {
+            loadedMeshDirty = -1;
             uv = null;
             indices = null;
             selected = null;
@@ -436,6 +446,7 @@ namespace liltoon_MCR.MeshEditor
             screenUV = new Vector3[displayUv.Length];
             BuildPickGridAndGroups();
             if (sceneBridge != null) sceneBridge.Bind(source, mesh, slot, tris);
+            loadedMeshDirty = EditorUtility.GetDirtyCount(mesh);
             error = MT.T("提示：UV 圖可超出 0–1 顯示；點擊 Scene 可直接挑選任何面片。");
             SceneView.RepaintAll();
         }

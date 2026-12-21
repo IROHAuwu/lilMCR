@@ -1882,7 +1882,6 @@ namespace liltoon_MCR
             Func<GameObject, string, bool, string> remap)
         {
             Transform root = avatarRoot.transform;
-            var seenClips = new HashSet<AnimationClip>();
             bool hasCandidateFloat = false;
             foreach(VRCExpressionParameters.ValueType vt in valueTypes.Values)
             {
@@ -1901,7 +1900,8 @@ namespace liltoon_MCR
                     var anim = VrcParamApi.ReadMember(c, "animator") as RuntimeAnimatorController;
                     if(anim != null)
                     {
-                        ScanRuntimeController(anim, valueTypes, observations, null, null, seenClips, hasCandidateFloat, c.gameObject, remap);
+                        ScanRuntimeController(anim, valueTypes, observations, null, null,
+                        new HashSet<AnimationClip>(), hasCandidateFloat, c.gameObject, remap);
                     }
                 }
             }
