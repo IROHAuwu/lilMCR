@@ -487,7 +487,16 @@ namespace liltoon_MCR.MeshEditor
         {
             int n = tris.Length / 3;
             var parents = new int[n];
-            var points = new Dictionary<PosUvKey, int>(n * 2);
+            var points = new Dictionary<PosUvKey, int>(Math.Min(verts.Length, n * 3));
+            var pointIds = new int[verts.Length];
+            for (int i = 0; i < pointIds.Length; i++) pointIds[i] = -1;
+            int PointId(int vertex)
+            {
+                if (pointIds[vertex] >= 0) return pointIds[vertex];
+                var key = new PosUvKey(verts[vertex], coords[vertex], matchUv);
+                if (!points.TryGetValue(key, out int id)) { id = points.Count; points.Add(key, id); }
+                return pointIds[vertex] = id;
+            }
             var edges = new Dictionary<ulong, int>(n * 2);
             for (int i = 0; i < n; i++) parents[i] = i;
 
@@ -497,10 +506,8 @@ namespace liltoon_MCR.MeshEditor
                 {
                     int va = tris[t * 3 + e];
                     int vb = tris[t * 3 + (e + 1) % 3];
-                    var a = new PosUvKey(verts[va], coords[va], matchUv);
-                    var b = new PosUvKey(verts[vb], coords[vb], matchUv);
-                    if (!points.TryGetValue(a, out int ia)) { ia = points.Count; points.Add(a, ia); }
-                    if (!points.TryGetValue(b, out int ib)) { ib = points.Count; points.Add(b, ib); }
+                    int ia = PointId(va);
+                    int ib = PointId(vb);
                     if (ia == ib) continue;
                     ulong key = ((ulong)(uint)Math.Min(ia, ib) << 32) | (uint)Math.Max(ia, ib);
                     if (edges.TryGetValue(key, out int other))

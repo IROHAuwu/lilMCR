@@ -25,6 +25,7 @@ namespace lilMCR.BodyStudio
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         private static readonly Dictionary<string, string> s_idToFilePath = new Dictionary<string, string>(StringComparer.Ordinal);
+        private static double nextFsCheck;
         private static List<BodyStudioPresetData> s_cache;
         private static string s_fingerprint;
         private static string s_overrideDirectory;
@@ -102,6 +103,7 @@ namespace lilMCR.BodyStudio
 
         public static void InvalidateCache()
         {
+            nextFsCheck = 0;
             s_cache = null;
             s_fingerprint = null;
             s_idToFilePath.Clear();
@@ -109,6 +111,11 @@ namespace lilMCR.BodyStudio
 
         public static IReadOnlyList<BodyStudioPresetData> LoadAll(bool forceReload = false)
         {
+            double now = EditorApplication.timeSinceStartup;
+            if (!forceReload && s_cache != null &&
+                (Event.current == null || Event.current.type != EventType.Layout || now < nextFsCheck))
+                return s_cache;
+            nextFsCheck = now + 1.0;
             string dir = GetStorageDirectory();
             if (!Directory.Exists(dir))
             {

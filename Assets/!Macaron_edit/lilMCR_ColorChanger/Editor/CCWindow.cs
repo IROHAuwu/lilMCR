@@ -239,8 +239,11 @@ namespace liltoon_MCR.ColorChanger
             };
         }
 
+        string lastWorkingJson;
+
         void OnUndo()
         {
+            lastWorkingJson = null;
             string rules = RulesKey();
             string meshes = MeshKey();
             bool rulesChanged = analyzed && lastRules != null && rules != lastRules;
@@ -326,6 +329,7 @@ namespace liltoon_MCR.ColorChanger
 
         void SetTarget(GameObject go)
         {
+            lastWorkingJson = null;
             parkedDrafts.RemoveAll(d => d == null || d.owner == null || d.owner == target);
             if(target != null && IsDraft)
                 parkedDrafts.Add(new TargetDraft { owner = target, json = JsonUtility.ToJson(working), initialized = draftInitialized });
@@ -415,6 +419,7 @@ namespace liltoon_MCR.ColorChanger
             {
                 EditorUtility.ClearProgressBar();
             }
+            lastWorkingJson = null;
             regen = true;
         }
 
@@ -443,6 +448,8 @@ namespace liltoon_MCR.ColorChanger
             bool mayEdit = evType != EventType.Layout && evType != EventType.Repaint
                 && evType != EventType.MouseMove && evType != EventType.MouseEnterWindow
                 && evType != EventType.MouseLeaveWindow && evType != EventType.Ignore;
+            if(working != null && lastWorkingJson == null && analyzed)
+                lastWorkingJson = EditorJsonUtility.ToJson(working);
             if(working != null && mayEdit) Undo.RecordObject(working, "lilMCR Color Changer");
             EditorGUI.BeginChangeCheck();
 
@@ -478,9 +485,14 @@ namespace liltoon_MCR.ColorChanger
 
             if(EditorGUI.EndChangeCheck() && working != null)
             {
-                EditorUtility.SetDirty(working);
-                if(!IsDraft) PrefabUtility.RecordPrefabInstancePropertyModifications(working);
-                regen = true;
+                string json = EditorJsonUtility.ToJson(working);
+                if(json != lastWorkingJson)
+                {
+                    lastWorkingJson = json;
+                    EditorUtility.SetDirty(working);
+                    if(!IsDraft) PrefabUtility.RecordPrefabInstancePropertyModifications(working);
+                    regen = true;
+                }
             }
             DrawFinish();
         }

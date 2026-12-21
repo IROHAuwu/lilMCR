@@ -163,9 +163,10 @@ namespace lilToon
             isShowRenderMode = !material.shader.name.Contains("Optional");
 
             props.Clear();
-            foreach(MaterialProperty p in properties.Where(x => x != null && x.name.StartsWith(MacaronCore.PropPrefix)))
+            for(int i = 0; i < properties.Length; i++)
             {
-                props[p.name] = p;
+                MaterialProperty p = properties[i];
+                if(p != null && p.name.StartsWith(MacaronCore.PropPrefix, StringComparison.Ordinal)) props[p.name] = p;
             }
         }
 

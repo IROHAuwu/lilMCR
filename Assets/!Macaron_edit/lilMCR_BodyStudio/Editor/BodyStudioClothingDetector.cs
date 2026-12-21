@@ -566,12 +566,13 @@ namespace lilMCR.BodyStudio
                 else if (hasSkinMat) score += 10;
             }
 
-            if (torsoBones.Count > 0 && smr.bones != null)
+            var bones = torsoBones.Count > 0 ? smr.bones : null;
+            if (bones != null)
             {
                 int hits = 0;
-                for (int i = 0; i < smr.bones.Length; i++)
+                for (int i = 0; i < bones.Length; i++)
                 {
-                    Transform b = BodyStudioBoneResolver.UnwrapVirtualScaleBone(smr.bones[i]);
+                    Transform b = BodyStudioBoneResolver.UnwrapVirtualScaleBone(bones[i]);
                     if (b != null && torsoBones.Contains(b))
                         hits++;
                 }

@@ -1915,20 +1915,14 @@ namespace lilMCR.MenuStudio
         /// A toggle that works through the avatar's own animator (its parameter is listened to there). Joining an
         /// exclusive group renames the parameter, which would cut it off, so such toggles are not offered.
         /// </summary>
-        bool DrivenByAnimator(ModularAvatarMenuItem it)
+        bool DrivenByAnimator(ModularAvatarMenuItem it, HashSet<string> mergeParams)
         {
             if (it == null || it.Control == null || it.GetComponentsInChildren<ReactiveComponent>(true).Length > 0) return false;
             string p = it.Control.parameter != null ? it.Control.parameter.name : "";
             if (string.IsNullOrEmpty(p) || avatar == null) return false;
             if (MSFx.TargetsOf(avatar, p, it.Control.value, IsIntParameter(p)).Count > 0) return true;
             // an accessory's own animator merged by MA listens to it too
-            foreach (var merge in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
-            {
-                var ctrl = merge.animator as UnityEditor.Animations.AnimatorController;
-                if (ctrl == null) continue;
-                foreach (var cp in ctrl.parameters) if (cp.name == p) return true;
-            }
-            return false;
+            return mergeParams.Contains(p);
         }
 
         /// <summary>"Folder / Sub folder" of a menu item, for grouping the exclusive list.</summary>
@@ -2061,7 +2055,11 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 if (avatar == null) return;
-                if (DrivenByAnimator(item))
+                var mergeParams = new HashSet<string>();
+                foreach (var merge in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
+                    if (merge.animator is UnityEditor.Animations.AnimatorController ctrl && ctrl != null)
+                        foreach (var cp in ctrl.parameters) mergeParams.Add(cp.name);
+                if (DrivenByAnimator(item, mergeParams))
                 {
                     EditorGUILayout.LabelField(MSText.T("這個開關由角色原本的動畫控制，不能設互斥。"), EditorStyles.wordWrappedMiniLabel);
                     return;
@@ -2082,7 +2080,7 @@ namespace lilMCR.MenuStudio
                 {
                     if (row.Key != folder) { folder = row.Key; GUILayout.Space(2); EditorGUILayout.LabelField(folder, EditorStyles.miniBoldLabel); }
                     var it = row.Value;
-                    bool locked = DrivenByAnimator(it);
+                    bool locked = DrivenByAnimator(it, mergeParams);
                     bool on = !string.IsNullOrEmpty(group) && MSEdit.ParamOf(it) == group;
                     using (new EditorGUI.DisabledScope(locked))
                     {

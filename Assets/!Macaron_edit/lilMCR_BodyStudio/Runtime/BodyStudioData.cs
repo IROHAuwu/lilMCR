@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using UnityEngine;
 
 namespace lilMCR.BodyStudio
@@ -1208,6 +1207,31 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct FloatBits
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public float Number;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int Bits;
+        }
+
+        // FNV-1a over fixed-width values. List counts preserve boundaries between renderer sets.
+        private struct PreviewHash
+        {
+            public ulong Value;
+            public void Add(float number) => Add(number == 0f ? 0 : new FloatBits { Number = number }.Bits);
+            public void Add(int value)
+            {
+                unchecked
+                {
+                    for (int i = 0; i < 32; i += 8)
+                    {
+                        Value ^= (byte)(value >> i);
+                        Value *= 1099511628211UL;
+                    }
+                }
+            }
+        }
+
         internal static string ComputePreviewHashValues(
             in BodyMainParams main,
             in BodyFineParams fine,
@@ -1215,128 +1239,134 @@ namespace lilMCR.BodyStudio
             BodyProtectionSettings protection,
             bool includeViewOffset = true)
         {
-            var sb = new StringBuilder(512);
-            sb.Append(main.overallHeight.ToString("R")).Append('|')
-              .Append(main.headSize.ToString("R")).Append('|')
-              .Append(main.neckLength.ToString("R")).Append('|')
-              .Append(main.neckThickness.ToString("R")).Append('|')
-              .Append(main.neckWidth.ToString("R")).Append('|')
-              .Append(main.neckDepth.ToString("R")).Append('|');
-            AppendSym(sb, main.shoulderWidth);
-            AppendSym(sb, main.breastSize);
-            AppendSym(sb, main.breastWidthScale);
-            AppendSym(sb, main.breastHeightScale);
-            AppendSym(sb, main.breastProjection);
-            AppendSym(sb, main.breastHeight);
-            AppendSym(sb, main.breastSpacing);
-            sb.Append(main.torsoWaistWidth.ToString("R")).Append('|')
-              .Append(main.torsoWaistDepth.ToString("R")).Append('|')
-              .Append(main.torsoLength.ToString("R")).Append('|')
-              .Append(main.hipWidth.ToString("R")).Append('|')
-              .Append(main.hipDepth.ToString("R")).Append('|');
-            AppendSym(sb, main.armLength);
-            AppendSym(sb, main.armThickness);
-            AppendSym(sb, main.armThicknessY);
-            AppendSym(sb, main.armThicknessZ);
-            AppendSym(sb, main.legLength);
-            AppendSym(sb, main.thighThickness);
-            AppendSym(sb, main.calfThickness);
-            AppendSym(sb, main.calfWidth);
-            AppendSym(sb, main.calfDepth);
+            var hash = new PreviewHash { Value = 14695981039346656037UL };
+            hash.Add(main.overallHeight);
+            hash.Add(main.headSize);
+            hash.Add(main.neckLength);
+            hash.Add(main.neckThickness);
+            hash.Add(main.neckWidth);
+            hash.Add(main.neckDepth);
+            AppendSym(ref hash, main.shoulderWidth);
+            AppendSym(ref hash, main.breastSize);
+            AppendSym(ref hash, main.breastWidthScale);
+            AppendSym(ref hash, main.breastHeightScale);
+            AppendSym(ref hash, main.breastProjection);
+            AppendSym(ref hash, main.breastHeight);
+            AppendSym(ref hash, main.breastSpacing);
+            hash.Add(main.torsoWaistWidth);
+            hash.Add(main.torsoWaistDepth);
+            hash.Add(main.torsoLength);
+            hash.Add(main.hipWidth);
+            hash.Add(main.hipDepth);
+            AppendSym(ref hash, main.armLength);
+            AppendSym(ref hash, main.armThickness);
+            AppendSym(ref hash, main.armThicknessY);
+            AppendSym(ref hash, main.armThicknessZ);
+            AppendSym(ref hash, main.legLength);
+            AppendSym(ref hash, main.thighThickness);
+            AppendSym(ref hash, main.calfThickness);
+            AppendSym(ref hash, main.calfWidth);
+            AppendSym(ref hash, main.calfDepth);
 
-            sb.Append(fine.headScaleXYZ.x.ToString("R")).Append(',')
-              .Append(fine.headScaleXYZ.y.ToString("R")).Append(',')
-              .Append(fine.headScaleXYZ.z.ToString("R")).Append('|');
-            AppendSym(sb, fine.collarboneLength);
-            AppendSym(sb, fine.shoulderHeight);
-            AppendSym(sb, fine.shoulderPosture);
-            sb.Append(fine.neckOffsetY.ToString("R")).Append('|')
-              .Append(fine.neckOffsetZ.ToString("R")).Append('|')
-              .Append(fine.torsoPostureZ.ToString("R")).Append('|')
-              .Append(fine.spineLength.ToString("R")).Append('|')
-              .Append(fine.chestLength.ToString("R")).Append('|');
-            AppendSym(sb, fine.upperArmLength);
-            AppendSym(sb, fine.upperArmThickness);
-            AppendSym(sb, fine.upperArmThicknessY);
-            AppendSym(sb, fine.upperArmThicknessZ);
-            AppendSym(sb, fine.lowerArmLength);
-            AppendSym(sb, fine.lowerArmThickness);
-            AppendSym(sb, fine.lowerArmThicknessY);
-            AppendSym(sb, fine.lowerArmThicknessZ);
-            AppendSym(sb, fine.handSize);
-            AppendSym(sb, fine.fingerLength);
-            AppendSym(sb, fine.fingerThickness);
-            AppendSym(sb, fine.fingerThicknessY);
-            AppendSym(sb, fine.fingerThicknessZ);
-            AppendSym(sb, fine.hipMeatSize);
-            AppendSym(sb, fine.hipMeatWidth);
-            AppendSym(sb, fine.hipMeatDepth);
-            AppendSym(sb, fine.hipMeatHeight);
-            AppendSym(sb, fine.upperLegLength);
-            AppendSym(sb, fine.lowerLegLength);
-            AppendSym(sb, fine.thighGap);
-            AppendSym(sb, fine.thighWidth);
-            AppendSym(sb, fine.thighDepth);
-            AppendSym(sb, fine.calfLengthRatio);
-            AppendSym(sb, fine.ankleThickness);
-            AppendSym(sb, fine.ankleWidth);
-            AppendSym(sb, fine.ankleDepth);
-            AppendSym(sb, fine.footSize);
-            AppendSym(sb, fine.footWidth);
-            AppendSym(sb, fine.footHeight);
-            AppendSym(sb, fine.footLength);
+            hash.Add(fine.headScaleXYZ.x);
+            hash.Add(fine.headScaleXYZ.y);
+            hash.Add(fine.headScaleXYZ.z);
+            AppendSym(ref hash, fine.collarboneLength);
+            AppendSym(ref hash, fine.shoulderHeight);
+            AppendSym(ref hash, fine.shoulderPosture);
+            hash.Add(fine.neckOffsetY);
+            hash.Add(fine.neckOffsetZ);
+            hash.Add(fine.torsoPostureZ);
+            hash.Add(fine.spineLength);
+            hash.Add(fine.chestLength);
+            AppendSym(ref hash, fine.upperArmLength);
+            AppendSym(ref hash, fine.upperArmThickness);
+            AppendSym(ref hash, fine.upperArmThicknessY);
+            AppendSym(ref hash, fine.upperArmThicknessZ);
+            AppendSym(ref hash, fine.lowerArmLength);
+            AppendSym(ref hash, fine.lowerArmThickness);
+            AppendSym(ref hash, fine.lowerArmThicknessY);
+            AppendSym(ref hash, fine.lowerArmThicknessZ);
+            AppendSym(ref hash, fine.handSize);
+            AppendSym(ref hash, fine.fingerLength);
+            AppendSym(ref hash, fine.fingerThickness);
+            AppendSym(ref hash, fine.fingerThicknessY);
+            AppendSym(ref hash, fine.fingerThicknessZ);
+            AppendSym(ref hash, fine.hipMeatSize);
+            AppendSym(ref hash, fine.hipMeatWidth);
+            AppendSym(ref hash, fine.hipMeatDepth);
+            AppendSym(ref hash, fine.hipMeatHeight);
+            AppendSym(ref hash, fine.upperLegLength);
+            AppendSym(ref hash, fine.lowerLegLength);
+            AppendSym(ref hash, fine.thighGap);
+            AppendSym(ref hash, fine.thighWidth);
+            AppendSym(ref hash, fine.thighDepth);
+            AppendSym(ref hash, fine.calfLengthRatio);
+            AppendSym(ref hash, fine.ankleThickness);
+            AppendSym(ref hash, fine.ankleWidth);
+            AppendSym(ref hash, fine.ankleDepth);
+            AppendSym(ref hash, fine.footSize);
+            AppendSym(ref hash, fine.footWidth);
+            AppendSym(ref hash, fine.footHeight);
+            AppendSym(ref hash, fine.footLength);
 
+            hash.Add(protection != null ? 1 : 0);
             if (protection != null)
             {
-                sb.Append(protection.floorProtection ? 1 : 0)
-                  .Append(protection.floorOffsetY.ToString("R")).Append('|')
-                  .Append(protection.syncViewPosition ? 1 : 0);
+                hash.Add(protection.floorProtection ? 1 : 0);
+                hash.Add(protection.floorOffsetY);
+                hash.Add(protection.syncViewPosition ? 1 : 0);
                 if (includeViewOffset)
-                    sb.Append(protection.viewPositionOffset.x.ToString("R")).Append(',')
-                      .Append(protection.viewPositionOffset.y.ToString("R")).Append(',')
-                      .Append(protection.viewPositionOffset.z.ToString("R")).Append('|');
-                sb.Append(protection.syncPhysBones ? 1 : 0)
-                  .Append(protection.compensateBoneProxies ? 1 : 0)
-                  .Append(protection.handleDirectBoneParentedAccessories ? 1 : 0)
-                  .Append(protection.syncConstraintsAndContacts ? 1 : 0)
-                  .Append(protection.syncSpsContactRadius ? 1 : 0)
-                  .Append(protection.enableObliqueBoneScale ? 1 : 0)
-                  .Append('|');
+                {
+                    hash.Add(protection.viewPositionOffset.x);
+                    hash.Add(protection.viewPositionOffset.y);
+                    hash.Add(protection.viewPositionOffset.z);
+                }
+                hash.Add(protection.syncPhysBones ? 1 : 0);
+                hash.Add(protection.compensateBoneProxies ? 1 : 0);
+                hash.Add(protection.handleDirectBoneParentedAccessories ? 1 : 0);
+                hash.Add(protection.syncConstraintsAndContacts ? 1 : 0);
+                hash.Add(protection.syncSpsContactRadius ? 1 : 0);
+                hash.Add(protection.enableObliqueBoneScale ? 1 : 0);
             }
 
+            hash.Add(cloth != null ? 1 : 0);
             if (cloth != null)
             {
-                sb.Append(cloth.enabled ? 1 : 0).Append('|')
-                  .Append(cloth.epsilonMin.ToString("R")).Append('|')
-                  .Append(cloth.dCap.ToString("R")).Append('|')
-                  .Append(cloth.laplacianStiffness.ToString("R")).Append('|')
-                  .Append(cloth.contactWeight.ToString("R")).Append('|')
-                  .Append(cloth.creaseMinDeg.ToString("R")).Append('|')
-                  .Append(cloth.creaseMaxDeg.ToString("R")).Append('|')
-                  .Append(cloth.maxEdgeStrain.ToString("R")).Append('|')
-                  .Append(cloth.multiLayerOrdering ? 1 : 0)
-                  .Append(cloth.autoDetectRigidIslands ? 1 : 0)
-                  .Append(cloth.respectActiveBlendShapes ? 1 : 0).Append('|');
+                hash.Add(cloth.enabled ? 1 : 0);
+                hash.Add(cloth.epsilonMin);
+                hash.Add(cloth.dCap);
+                hash.Add(cloth.laplacianStiffness);
+                hash.Add(cloth.contactWeight);
+                hash.Add(cloth.creaseMinDeg);
+                hash.Add(cloth.creaseMaxDeg);
+                hash.Add(cloth.maxEdgeStrain);
+                hash.Add(cloth.multiLayerOrdering ? 1 : 0);
+                hash.Add(cloth.autoDetectRigidIslands ? 1 : 0);
+                hash.Add(cloth.respectActiveBlendShapes ? 1 : 0);
+                hash.Add(cloth.excludedRenderers?.Count ?? 0);
                 if (cloth.excludedRenderers != null)
-                    foreach (var r in cloth.excludedRenderers) sb.Append(r ? r.GetInstanceID() : 0).Append(',');
-                sb.Append('|');
+                    foreach (var r in cloth.excludedRenderers) hash.Add(r ? r.GetInstanceID() : 0);
+                hash.Add(cloth.bodyReferenceRenderers?.Count ?? 0);
                 if (cloth.bodyReferenceRenderers != null)
-                    foreach (var r in cloth.bodyReferenceRenderers) sb.Append(r ? r.GetInstanceID() : 0).Append(',');
-                sb.Append('|');
+                    foreach (var r in cloth.bodyReferenceRenderers) hash.Add(r ? r.GetInstanceID() : 0);
+                hash.Add(cloth.rigidSubMeshLocks?.Count ?? 0);
                 if (cloth.rigidSubMeshLocks != null)
                     foreach (var l in cloth.rigidSubMeshLocks)
-                        sb.Append(l?.renderer ? l.renderer.GetInstanceID() : 0).Append(':')
-                          .Append(l?.subMeshIndex ?? -1).Append(':')
-                          .Append(l?.material ? l.material.GetInstanceID() : 0).Append(':')
-                          .Append(l != null && l.isRigid ? 1 : 0).Append(',');
+                    {
+                        hash.Add(l?.renderer ? l.renderer.GetInstanceID() : 0);
+                        hash.Add(l?.subMeshIndex ?? -1);
+                        hash.Add(l?.material ? l.material.GetInstanceID() : 0);
+                        hash.Add(l != null && l.isRigid ? 1 : 0);
+                    }
             }
-            return sb.ToString();
+            return hash.Value.ToString("x16");
         }
 
-        private static void AppendSym(StringBuilder sb, SymmetricFloat s)
+        private static void AppendSym(ref PreviewHash hash, SymmetricFloat s)
         {
-            sb.Append(s.EffectiveLeft.ToString("R")).Append(',')
-              .Append(s.EffectiveRight.ToString("R")).Append('|');
+            hash.Add(s.EffectiveLeft);
+            hash.Add(s.EffectiveRight);
         }
 
         private static BodyClothSettings CloneCloth(BodyClothSettings src)

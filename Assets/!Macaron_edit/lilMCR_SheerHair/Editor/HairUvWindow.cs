@@ -111,10 +111,15 @@ namespace Macaron.Hair
                 {
                     var mats = s.face.sharedMaterials;
                     int count = mesh != null ? mesh.subMeshCount : mats.Length;
+                    if (slotCounts == null || slotCounts.Length != count)
+                    {
+                        slotCounts = new int[count];
+                        for (int i = 0; i < count; i++) slotCounts[i] = SelectionUtil.Set(s, i).Count;
+                    }
                     var labels = new string[count];
                     for (int i = 0; i < count; i++)
                     {
-                        int n = SelectionUtil.Set(s, i).Count;
+                        int n = slotCounts[i];
                         labels[i] = i + ": " + (i < mats.Length && mats[i] != null ? mats[i].name : HT.T("無材質")) + (n > 0 ? "  [" + n + "]" : "");
                     }
                     EditorGUI.BeginChangeCheck();
@@ -126,7 +131,8 @@ namespace Macaron.Hair
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                Mode = GUILayout.Toolbar(Mode, new[] { HT.T("三角面"), HT.T("UV 島") });
+                int newMode = GUILayout.Toolbar(Mode, new[] { HT.T("三角面"), HT.T("UV 島") });
+                if (newMode != Mode) Mode = newMode;
                 showWire = GUILayout.Toggle(showWire, HT.T("網格"), GUILayout.Width(100));
                 using (new EditorGUI.DisabledScope(selected == null))
                 {
@@ -138,7 +144,8 @@ namespace Macaron.Hair
                     if (GUILayout.Button(HT.T("復原"))) UndoStep();
             }
             var brushLabel = new GUIContent(HT.T("筆刷大小"), HT.T("左鍵拖曳以圓形筆刷選取；Shift＋左鍵取消；[ / ] 調整筆刷大小；中鍵移動；滾輪縮放。"));
-            BrushSize = EditorGUILayout.Slider(brushLabel, BrushSize, MinBrush, MaxBrush);
+            float brush = EditorGUILayout.Slider(brushLabel, BrushSize, MinBrush, MaxBrush);
+            if (brush != BrushSize) BrushSize = brush;
             var canvas = GUILayoutUtility.GetRect(100, 100, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             DrawCanvas(canvas);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -170,8 +177,10 @@ namespace Macaron.Hair
         //------------------------------------------------------------------------------------------
         // Data
 
+        int[] slotCounts;
         void Reload(bool resetView)
         {
+            slotCounts = null;
             uv = null; indices = null; selected = null; islands = null; lines = null; screenUV = null;
             cells = null; broadTriangles.Clear(); islandMembers.Clear(); hitIslands.Clear();
             mesh = null; material = null; background = null; error = null; pickedCount = 0;
@@ -455,6 +464,7 @@ namespace Macaron.Hair
             var set = new HashSet<int>();
             for (int t = 0; t < selected.Length; t++) if (selected[t]) set.Add(t);
             SelectionUtil.Store(s, slot, selected.Length, set);
+            slotCounts = null;
             EditorUtility.SetDirty(s);
             SceneView.RepaintAll();
         }
@@ -517,12 +527,12 @@ namespace Macaron.Hair
             }
         }
 
-        void PickTriangle(int t, Vector2 p, float r)
+        void PickTriangle(int t, Vector2 p, float r, int mode)
         {
             if (visitStamp[t] == stamp) return;
             visitStamp[t] = stamp;
             if (!TouchesCircle(p, r, uv[indices[3 * t]], uv[indices[3 * t + 1]], uv[indices[3 * t + 2]])) return;
-            if (Mode == 0) SetSelected(t, !erase); else hitIslands.Add(islands[t]);
+            if (mode == 0) SetSelected(t, !erase); else hitIslands.Add(islands[t]);
         }
 
         internal static bool TouchesCircle(Vector2 p, float r, Vector2 a, Vector2 b, Vector2 c)
@@ -534,6 +544,7 @@ namespace Macaron.Hair
 
         void PaintAt(Vector2 p, float r)
         {
+            int mode = Mode;
             hitIslands.Clear();
             if (++stamp == int.MaxValue) { stamp = 1; Array.Clear(visitStamp, 0, visitStamp.Length); }
             if (p.x + r >= 0 && p.x - r <= 1 && p.y + r >= 0 && p.y - r <= 1)
@@ -543,11 +554,11 @@ namespace Macaron.Hair
                 for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
                 {
                     var list = cells[y * GridSize + x];
-                    if (list != null) foreach (int t in list) PickTriangle(t, p, r);
+                    if (list != null) foreach (int t in list) PickTriangle(t, p, r, mode);
                 }
             }
-            foreach (int t in broadTriangles) PickTriangle(t, p, r);
-            if (Mode == 1) foreach (int island in hitIslands) foreach (int t in islandMembers[island]) SetSelected(t, !erase);
+            foreach (int t in broadTriangles) PickTriangle(t, p, r, mode);
+            if (mode == 1) foreach (int island in hitIslands) foreach (int t in islandMembers[island]) SetSelected(t, !erase);
         }
 
         void PaintStroke(Vector2 p, float r)

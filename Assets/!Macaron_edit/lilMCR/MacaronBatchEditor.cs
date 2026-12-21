@@ -155,8 +155,6 @@ namespace liltoon_MCR
             }
 
             if(targetsDirty) CollectTargets();
-            activeCache = ActiveTargets();
-            lilCache = LilScopeTargets();
             if(Event.current.type == EventType.Layout) mixedCache.Clear();
 
             currentDepthStatus = (source == Source.Avatar && avatar != null && !EditorUtility.IsPersistent(avatar))
@@ -786,7 +784,8 @@ namespace liltoon_MCR
         {
             targetsDirty = false;
             CollectTargetsCore();
-            // The rows always show the current targets' values.
+            activeCache = ActiveTargets();
+            lilCache = LilScopeTargets();
             LoadFromFirstTarget();
         }
 
