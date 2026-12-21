@@ -99,7 +99,7 @@ namespace lilMCR.BodyStudio
 
         private Component cachedVrcDesc;
         private int cachedVrcDescAvatarId;
-        private bool cachedHasExistingFloorAdj;
+        private Component[] cachedFloorMarkers;
         private int cachedFloorAdjAvatarId;
         private int cachedFloorAdjTopoRev = -1;
 
@@ -115,7 +115,7 @@ namespace lilMCR.BodyStudio
         private bool placementCacheHasBaseViewPos;
         private Vector3 placementCacheBaseViewPos;
         private bool placementCacheHasMAFloor;
-        private bool placementCacheHasExistingFloorAdj;
+        private float placementCacheMAFloorY;
         private string placementCacheDraftHash;
 
         private bool wasInteractiveDrag;
@@ -687,7 +687,7 @@ namespace lilMCR.BodyStudio
                 cachedClothing = null;
                 cachedVrcDesc = null;
                 cachedVrcDescAvatarId = 0;
-                cachedHasExistingFloorAdj = false;
+                cachedFloorMarkers = null;
                 cachedFloorAdjAvatarId = 0;
                 cachedFloorAdjTopoRev = -1;
                 InvalidatePlacementCache();
@@ -2664,7 +2664,7 @@ namespace lilMCR.BodyStudio
             {
                 cachedVrcDesc = null;
                 cachedVrcDescAvatarId = 0;
-                cachedHasExistingFloorAdj = false;
+                cachedFloorMarkers = null;
                 cachedFloorAdjAvatarId = 0;
                 cachedFloorAdjTopoRev = -1;
                 return;
@@ -2677,10 +2677,9 @@ namespace lilMCR.BodyStudio
                 cachedVrcDesc = FindVrcAvatarDescriptor(targetAvatar);
             }
 
-            Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
             cachedFloorAdjAvatarId = avatarId;
             cachedFloorAdjTopoRev = topoRev;
-            cachedHasExistingFloorAdj = tFloorAdj != null && targetAvatar.GetComponentInChildren(tFloorAdj, true) != null;
+            cachedFloorMarkers = BodyStudioBoneResolver.FloorMarkers(targetAvatar);
         }
 
         private static Component FindVrcAvatarDescriptor(GameObject avatarRoot)
@@ -2748,7 +2747,7 @@ namespace lilMCR.BodyStudio
 
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
             bool hasMAFloor = tFloorAdj != null;
-            bool hasExistingFloorAdj = cachedHasExistingFloorAdj;
+            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(avatar, cachedFloorMarkers);
             int vrcDescId = cachedVrcDesc != null ? cachedVrcDesc.GetInstanceID() : 0;
             bool hasBaseViewPos = TryReadBaseViewPosition(cachedVrcDesc, out Vector3 rawBaseViewPos);
 
@@ -2759,7 +2758,7 @@ namespace lilMCR.BodyStudio
                 && placementCacheHasBaseViewPos == hasBaseViewPos
                 && (!hasBaseViewPos || placementCacheBaseViewPos == rawBaseViewPos)
                 && placementCacheHasMAFloor == hasMAFloor
-                && placementCacheHasExistingFloorAdj == hasExistingFloorAdj;
+                && placementCacheMAFloorY == maFloorY;
 
             if (geomMatch && placementCacheTopoRev == topoRev && placementCachePreviewRev == previewRev)
             {
@@ -2787,41 +2786,26 @@ namespace lilMCR.BodyStudio
                 out Dictionary<Transform, Matrix4x4> preWorld,
                 out Dictionary<Transform, Matrix4x4> postWorld,
                 out float yBefore,
-                out float yAfter);
+                out float yAfter, maFloorY);
 
             footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld);
 
             if (hasBaseViewPos)
             {
                 Vector3 baseLocal = rawBaseViewPos;
+                float floorY = (p.floorProtection ? yAfter - yBefore : 0f) + p.floorOffsetY + maFloorY;
                 if (p.syncViewPosition && map.Head != null
                     && preWorld.TryGetValue(map.Head, out Matrix4x4 hPre)
                     && postWorld.TryGetValue(map.Head, out Matrix4x4 hPost))
                 {
                     Vector3 inHead = hPre.inverse.MultiplyPoint3x4(rootTf.TransformPoint(baseLocal));
-                    baseLocal = rootTf.InverseTransformPoint(hPost.MultiplyPoint3x4(inHead));
+                    Vector3 headWorld = hPost.MultiplyPoint3x4(inHead);
+                    // Undo the matrix shift before converting back to local coordinates.
+                    // VRChat's NDMF provider writes the MA adjustment in world units.
+                    if (hasMAFloor) headWorld.y += floorY;
+                    baseLocal = rootTf.InverseTransformPoint(headWorld);
                 }
-                else if (hasMAFloor)
-                {
-                    // Match MA FloorAdjusterPass shifting ViewPosition.y during late-transform-stages
-                    // even when syncViewPosition is disabled.
-                    float effectiveDeltaY = (p.floorProtection ? (yAfter - yBefore) : 0f) + p.floorOffsetY;
-                    if (Mathf.Abs(effectiveDeltaY) > 1e-4f)
-                    {
-                        float eyeAdjY;
-                        if (hasExistingFloorAdj)
-                        {
-                            eyeAdjY = rootTf.worldToLocalMatrix.MultiplyVector(new Vector3(0f, effectiveDeltaY, 0f)).y;
-                        }
-                        else
-                        {
-                            float targetFloorY = (p.floorProtection ? yAfter : rootTf.position.y) + p.floorOffsetY;
-                            eyeAdjY = rootTf.worldToLocalMatrix.MultiplyPoint(
-                                new Vector3(rootTf.position.x, targetFloorY, rootTf.position.z)).y;
-                        }
-                        baseLocal.y -= eyeAdjY;
-                    }
-                }
+                if (hasMAFloor) baseLocal.y -= floorY;
                 viewLocal = baseLocal + p.viewPositionOffset;
             }
 
@@ -2837,7 +2821,7 @@ namespace lilMCR.BodyStudio
             placementCacheHasBaseViewPos = hasBaseViewPos;
             placementCacheBaseViewPos = rawBaseViewPos;
             placementCacheHasMAFloor = hasMAFloor;
-            placementCacheHasExistingFloorAdj = hasExistingFloorAdj;
+            placementCacheMAFloorY = maFloorY;
             placementCacheDraftHash = draftHash;
             return true;
         }

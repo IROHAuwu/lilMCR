@@ -349,25 +349,20 @@ namespace lilMCR.BodyStudio
             float manualFloorOffset = prot.floorOffsetY;
             // Combine automatic floorProtection and manual floorOffsetY once so deltaYFoot is never applied twice.
             float effectiveDeltaY = (prot.floorProtection ? deltaYFoot : 0f) + manualFloorOffset;
-            float targetFloorY = avatarRoot.transform.position.y + effectiveDeltaY;
-            result.FloorDeltaY = effectiveDeltaY;
-            result.DeformedFootY = targetFloorY;
-
             bool hasMAFloor = tFloorAdj != null;
-            if (Mathf.Abs(effectiveDeltaY) > 1e-4f)
+            if (hasMAFloor)
             {
-                result.FloorAdjusted = true;
-                if (hasMAFloor)
+                PrepareMAFloor(avatarRoot, tFloorAdj, rawPreWorld, effectiveDeltaY, result);
+            }
+            else
+            {
+                result.FloorDeltaY = effectiveDeltaY;
+                result.DeformedFootY = avatarRoot.transform.position.y + effectiveDeltaY;
+                Transform pivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
+                if (pivot != null && Mathf.Abs(effectiveDeltaY) > 1e-4f)
                 {
-                    ApplyMAFloorProtection(avatarRoot, studio, tFloorAdj, effectiveDeltaY, targetFloorY);
-                }
-                else
-                {
-                    Transform pivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
-                    if (pivot != null)
-                    {
-                        pivot.position += new Vector3(0f, -effectiveDeltaY, 0f);
-                    }
+                    result.FloorAdjusted = true;
+                    pivot.position -= Vector3.up * effectiveDeltaY;
                 }
             }
 
@@ -389,7 +384,7 @@ namespace lilMCR.BodyStudio
             // 6. ViewPosition sync (+ optional manual user offset)
             if (hasViewPos && map.Head != null)
             {
-                // With MA Floor Adjuster, late-transform-stages shifts both Armature and ViewPosition by -effectiveDeltaY.
+                // With MA Floor Adjuster, late-transform-stages shifts Hips and ViewPosition by the combined floor offset.
                 // Without MA, pivot was already shifted by -effectiveDeltaY so result.PostWorldMatrices[Head] already includes it.
                 var headMatMap = (hasMAFloor && result.FloorAdjusted) ? propWorldNoFloor : result.PostWorldMatrices;
                 if (headMatMap.TryGetValue(map.Head, out Matrix4x4 headPost))
@@ -527,13 +522,12 @@ namespace lilMCR.BodyStudio
 
                 // Use the unshifted defYAfter returned by ComputePrePostBoneMatricesInternal (defPost is already floor-shifted).
                 float defDeltaY = (prot.floorProtection ? (defYAfter - yBefore) : 0f) + prot.floorOffsetY;
-                float defTargetFloorY = avatarRoot.transform.position.y + defDeltaY;
-                result.FloorDeltaY = defDeltaY;
-                result.DeformedFootY = defTargetFloorY;
-                if (tFloorAdj != null && Mathf.Abs(defDeltaY) > 1e-4f)
+                if (tFloorAdj != null)
+                    PrepareMAFloor(avatarRoot, tFloorAdj, result.PreWorldMatrices, defDeltaY, result);
+                else
                 {
-                    result.FloorAdjusted = true;
-                    ApplyMAFloorProtection(avatarRoot, studio, tFloorAdj, defDeltaY, defTargetFloorY);
+                    result.FloorDeltaY = defDeltaY;
+                    result.DeformedFootY = avatarRoot.transform.position.y + defDeltaY;
                 }
 
                 Component vrcDesc = FindVrcAvatarDescriptor(avatarRoot);
@@ -543,7 +537,8 @@ namespace lilMCR.BodyStudio
                     && TryReadViewPosition(vrcDesc, out Vector3 viewLocal))
                 {
                     Vector3 viewInHead = hPre.inverse.MultiplyPoint3x4(avatarRoot.transform.TransformPoint(viewLocal));
-                    Matrix4x4 hPostBeforeMA = result.FloorAdjusted
+                    // defPost contains only the Body Studio shift. MA will later apply both offsets.
+                    Matrix4x4 hPostBeforeMA = tFloorAdj != null
                         ? Matrix4x4.Translate(new Vector3(0f, defDeltaY, 0f)) * hPost
                         : hPost;
                     Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(hPostBeforeMA.MultiplyPoint3x4(viewInHead)) + prot.viewPositionOffset;
@@ -1547,36 +1542,52 @@ namespace lilMCR.BodyStudio
             return set;
         }
 
-        private static void ApplyMAFloorProtection(
-            GameObject avatarRoot,
-            MacaronBodyStudio studio,
-            Type tFloorAdj,
-            float deltaYFoot,
-            float deformedFootY)
+        // Pass 1 runs on the NDMF build copy. Never move a user's marker: it may be
+        // the avatar root, a bone, or a parent of the shoes. MA reads its world position.
+        private static void PrepareMAFloor(
+            GameObject avatarRoot, Type floorType, Dictionary<Transform, Matrix4x4> before,
+            float bodyDeltaY, BodyBonePassResult result)
         {
-            Component[] existing = avatarRoot.GetComponentsInChildren(tFloorAdj, true);
-            bool foundActive = false;
-            if (existing != null && existing.Length > 0)
-            {
-                // IRON RULE: Preserve existing active ModularAvatarFloorAdjuster (high heels, custom floor); shift additively.
-                for (int i = 0; i < existing.Length; i++)
-                {
-                    Component fa = existing[i];
-                    if (fa == null || !fa.gameObject.activeInHierarchy) continue;
-                    if (fa is Behaviour beh && !beh.enabled) continue;
-                    foundActive = true;
-                    Vector3 p = fa.transform.position;
-                    p.y += deltaYFoot;
-                    fa.transform.position = p;
-                }
-            }
-            if (foundActive) return;
+            Component[] markers = avatarRoot.GetComponentsInChildren(floorType, true);
+            Component active = BodyStudioBoneResolver.SingleActiveFloor(markers, out bool conflict);
+            if (conflict) return; // Keep MA's own multiple-active diagnostic. Never guess which shoe wins.
 
-            // Never mutate <AvatarRoot>/lilMCR Transform; create child under lilMCR_BodyStudio.
-            var floorGo = new GameObject("lilMCR_BodyStudio_Floor");
-            floorGo.transform.SetParent(studio.transform, false);
-            floorGo.transform.position = new Vector3(avatarRoot.transform.position.x, deformedFootY, avatarRoot.transform.position.z);
-            floorGo.AddComponent(tFloorAdj);
+            Transform root = avatarRoot.transform;
+            Vector3 target = root.position;
+            if (active != null)
+            {
+                // Preserve the original root-relative offset even when leg deformation
+                // already moved this marker. Re-reading its new Y double-counts the legs.
+                target = before.TryGetValue(active.transform, out Matrix4x4 original)
+                    ? root.position + ((Vector3)original.GetColumn(3) - (Vector3)before[root].GetColumn(3))
+                    : active.transform.position;
+            }
+            if (Mathf.Abs(bodyDeltaY) > 1e-4f) target.y += bodyDeltaY;
+            result.DeformedFootY = target.y;
+            result.FloorDeltaY = target.y - root.position.y;
+            result.FloorAdjusted = Mathf.Abs(result.FloorDeltaY) > 1e-6f;
+
+            if (active == null && !result.FloorAdjusted) return;
+            if (active != null && (active.transform.position - target).sqrMagnitude < 1e-12f) return;
+
+            // MA 1.20 uses only the transform. Supply a single stable target outside
+            // the deformed hierarchy; MA will shift Hips and ViewPosition exactly once.
+            var floor = new GameObject("lilMCR_BodyStudio_Floor");
+            floor.transform.SetParent(root, false);
+            floor.transform.position = target;
+            var combined = floor.AddComponent(floorType);
+            if (active != null)
+            {
+                EditorUtility.CopySerialized(active, combined);
+                UnityEngine.Object.DestroyImmediate(active);
+            }
+            else
+            {
+                // The only markers were on inactive objects. Avoid introducing MA-0020
+                // by leaving them beside our generated component on the build copy.
+                foreach (Component marker in markers)
+                    UnityEngine.Object.DestroyImmediate(marker);
+            }
         }
 
         private static List<ProxySnapshot> CaptureBoneProxies(GameObject avatarRoot, Type tBoneProxy)

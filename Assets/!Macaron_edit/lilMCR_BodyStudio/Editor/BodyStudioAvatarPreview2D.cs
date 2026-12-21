@@ -249,7 +249,8 @@ namespace lilMCR.BodyStudio
             _lastCheckedSideRect = sideGuiRect;
 
             BodyStudioDraft snap = draft != null ? draft.Clone() : BodyStudioDraft.Default();
-            string draftHash = snap.ComputePreviewHash();
+            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
+            string draftHash = snap.ComputePreviewHash() + "|MA" + maFloorY.ToString("R");
             float ppp = Mathf.Max(1f, EditorGUIUtility.pixelsPerPoint);
             _lastGuiPixelsPerPoint = ppp;
             int targetFrontW = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _frontTexW);
@@ -361,7 +362,8 @@ namespace lilMCR.BodyStudio
             int targetSideW = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _sideTexW);
             int targetSideH = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _sideTexH);
 
-            string draftHash = draft.ComputePreviewHash();
+            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
+            string draftHash = draft.ComputePreviewHash() + "|MA" + maFloorY.ToString("R");
             int poseKey = ComputeCurrentPoseKey();
             bool pro = EditorGUIUtility.isProSkin;
             bool frontSizeChanged = renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null);
@@ -385,7 +387,7 @@ namespace lilMCR.BodyStudio
                 return false;
             }
 
-            UpdateDeformedMeshes(avatarRoot, boneMap, draft);
+            UpdateDeformedMeshes(avatarRoot, boneMap, draft, maFloorY);
             ComputeFraming(avatarRoot);
 
             if (frontNeedDraw && frontGuiRect.width > 8f && frontGuiRect.height > 8f)
@@ -655,7 +657,7 @@ namespace lilMCR.BodyStudio
             _baselineBounds = hasBaseBounds ? baseBounds : new Bounds(avatarRoot.transform.position + Vector3.up * 0.75f, new Vector3(0.7f, 1.5f, 0.7f));
         }
 
-        private void UpdateDeformedMeshes(GameObject avatarRoot, BodyBoneMap boneMap, BodyStudioDraft draft)
+        private void UpdateDeformedMeshes(GameObject avatarRoot, BodyBoneMap boneMap, BodyStudioDraft draft, float maFloorY)
         {
             BodyProtectionSettings prot = draft.protection ?? BodyProtectionSettings.Default();
             Dictionary<Transform, Matrix4x4> postWorld;
@@ -713,14 +715,14 @@ namespace lilMCR.BodyStudio
             }
             else
             {
-                BodyStudioBoneResolver.ComputePrePostBoneMatrices(
+                BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                     avatarRoot,
                     boneMap,
                     in draft.main,
                     in draft.fine,
                     in prot,
                     out _,
-                    out postWorld);
+                    out postWorld, out _, out _, maFloorY);
             }
 
             _lastPostWorld = postWorld;

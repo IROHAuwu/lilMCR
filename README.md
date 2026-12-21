@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.2.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.1-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
@@ -34,6 +34,11 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 
 > [!NOTE]
 > Try the **lilMCR** shader features directly in your browser without opening Unity in the [**WebGL2 Interactive Shader Lab**](https://irohauwu.github.io/lilMCR/#lab).
+
+## ✦ v2.2.1 · Body Studio and MA Floor Adjuster
+
+- Body Studio now adds your original **MA Floor Adjuster** offset to its automatic and manual floor corrections. A marker under a foot bone no longer counts the change in leg length twice. The avatar root and the marker's local position stay unchanged.
+- The preview follows the marker height. If several floor objects are active, Body Studio warns you because MA skips the adjustment. Keep only one floor object active.
 
 ## ✦ v2.2.0 Highlights
 

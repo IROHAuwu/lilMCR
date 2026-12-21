@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.2.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.1-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
@@ -34,6 +34,11 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 
 > [!NOTE]
 > Unity を開かずにブラウザ上でシェーダー機能を試せる [**WebGL2 リアルタイム体験ラボ**](https://irohauwu.github.io/lilMCR/#lab) も公開しています。
+
+## ✦ v2.2.1 · Body Studio と MA Floor Adjuster の互換性を修正
+
+- Body Studio の自動接地補正と手動の高さ調整に、**MA Floor Adjuster** で設定した元のオフセットを加算します。足のボーンの下に配置しても脚の長さの変化を二重に反映せず、アバターのルートと調整用オブジェクトのローカル位置を維持します。
+- プレビューにも調整用オブジェクトの高さを反映します。複数のオブジェクトが同時に有効だと MA が床の調整をスキップするため、Body Studio に警告を表示します。調整用オブジェクトは 1 つだけ有効にしてください。
 
 ## ✦ v2.2.0 の主な更新
 

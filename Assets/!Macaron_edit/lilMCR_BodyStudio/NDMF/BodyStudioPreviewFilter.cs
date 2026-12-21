@@ -332,6 +332,12 @@ namespace lilMCR.BodyStudio
                 }
             }
 
+            foreach (Component floor in BodyStudioBoneResolver.FloorMarkers(avatarRoot))
+            {
+                hash = unchecked(hash * 31 + floor.GetInstanceID());
+                hash = unchecked(hash * 31 + (floor.gameObject.activeInHierarchy ? 1 : 0));
+            }
+
             if (tMerge != null)
             {
                 foreach (Component ma in avatarRoot.GetComponentsInChildren(tMerge, true))
@@ -548,7 +554,8 @@ namespace lilMCR.BodyStudio
                     bool isDefault = context.Observe(studio, c =>
                         c.IsDefault() && (c.protection == null || Mathf.Abs(c.protection.floorOffsetY) <= 1e-4f),
                         (a, b) => a == b);
-                    if (isDefault) continue;
+                    if (isDefault && BodyStudioBoneResolver.SingleActiveFloor(
+                        BodyStudioBoneResolver.FloorMarkers(avatarRoot), out _) == null) continue;
                 }
 
                 AddAvatarGroup(avatarRoot, taken, groups);
@@ -830,6 +837,8 @@ namespace lilMCR.BodyStudio
         private Dictionary<Transform, Matrix4x4> _cachedDeformedRestWorld;
         private string _cachedMatrixInputKey;
         private int _cachedFloorKey;
+        private Component[] _floorMarkers;
+        private int _floorTopology = -1;
         private int _lastActiveMaskHash;
         private string _lastSkeletonHash;
         private string _lastClothConfigHash;
@@ -1192,7 +1201,13 @@ namespace lilMCR.BodyStudio
             bool isFastPass = _fastInitialPass;
             if (isFastPass) _fastInitialPass = false;
 
-            bool hasFloorOffset = Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f;
+            if (_floorMarkers == null || _floorTopology != BodyStudioPreviewState.TopologyRevision)
+            {
+                _floorMarkers = BodyStudioBoneResolver.FloorMarkers(_avatarRoot);
+                _floorTopology = BodyStudioPreviewState.TopologyRevision;
+            }
+            float maFloorY = BodyStudioBoneResolver.PreviewFloorY(_avatarRoot, _floorMarkers);
+            bool hasFloorOffset = Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f || Mathf.Abs(maFloorY) > 1e-6f;
             bool isDefault = (draft != null ? draft.IsDefault() : studio.IsDefault()) && !hasFloorOffset;
 
             if (isDefault && !heatmapOn)
@@ -1295,7 +1310,7 @@ namespace lilMCR.BodyStudio
                 int footBsHash = activeProtection.floorProtection
                     ? ComputeFootRenderersBlendShapeHash(_pairs, _baseProxyMeshes, boneMap)
                     : 0;
-                string matrixInputKey = skeletonParamHash + "|A" + activeMaskHash + "|FB" + footBsHash;
+                string matrixInputKey = skeletonParamHash + "|A" + activeMaskHash + "|FB" + footBsHash + "|MA" + maFloorY.ToString("R");
                 if (_cachedPreWorld == null || _cachedPostWorld == null
                     || !string.Equals(_cachedMatrixInputKey, matrixInputKey, StringComparison.Ordinal))
                 {
@@ -1308,9 +1323,9 @@ namespace lilMCR.BodyStudio
                         out _cachedPreWorld,
                         out _cachedPostWorld,
                         out float yBefore,
-                        out float yAfter);
+                        out float yAfter, maFloorY);
                     BodyStudioPreviewFilter.AugmentProxyBoneMappings(_pairs, _cachedPreWorld, _cachedPostWorld);
-                    float effectiveFloorDelta = (activeProtection.floorProtection ? (yAfter - yBefore) : 0f) + activeProtection.floorOffsetY;
+                    float effectiveFloorDelta = (activeProtection.floorProtection ? (yAfter - yBefore) : 0f) + activeProtection.floorOffsetY + maFloorY;
                     _cachedFloorKey = Mathf.RoundToInt(effectiveFloorDelta * 10000f);
                     _cachedMatrixInputKey = matrixInputKey;
                 }

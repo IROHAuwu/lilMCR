@@ -1768,6 +1768,43 @@ namespace lilMCR.BodyStudio
                 out _);
         }
 
+        internal static Component[] FloorMarkers(GameObject avatarRoot)
+        {
+            Type type = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
+            return type == null ? Array.Empty<Component>() : avatarRoot.GetComponentsInChildren(type, true);
+        }
+
+        // Match MA's GetComponentsInChildren(false): it checks the GameObject,
+        // not Behaviour.enabled. Two active markers cause MA to skip the pass.
+        internal static Component SingleActiveFloor(Component[] markers, out bool conflict)
+        {
+            conflict = false;
+            Component active = null;
+            if (markers == null) return null;
+            foreach (Component marker in markers)
+            {
+                if (marker == null || !marker.gameObject.activeInHierarchy) continue;
+                if (active != null)
+                {
+                    conflict = true;
+                    return null;
+                }
+                active = marker;
+            }
+            return active;
+        }
+
+        internal static float PreviewFloorY(GameObject avatarRoot, Component[] markers)
+        {
+            Component marker = SingleActiveFloor(markers, out _);
+            if (marker == null) return 0f;
+            if (BodyStudioPosePreview.ActiveAvatar == avatarRoot
+                && BodyStudioPosePreview.RestWorldMatrices.TryGetValue(marker.transform, out Matrix4x4 rest)
+                && BodyStudioPosePreview.RestWorldMatrices.TryGetValue(avatarRoot.transform, out Matrix4x4 root))
+                return rest.m13 - root.m13;
+            return marker.transform.position.y - avatarRoot.transform.position.y;
+        }
+
         internal static void ComputePrePostBoneMatricesInternal(
             GameObject avatarRoot,
             BodyBoneMap map,
@@ -1777,7 +1814,8 @@ namespace lilMCR.BodyStudio
             out Dictionary<Transform, Matrix4x4> preWorld,
             out Dictionary<Transform, Matrix4x4> postWorld,
             out float yBefore,
-            out float yAfter)
+            out float yAfter,
+            float previewFloorY = 0f)
         {
             preWorld = new Dictionary<Transform, Matrix4x4>(128);
             postWorld = new Dictionary<Transform, Matrix4x4>(128);
@@ -1799,7 +1837,7 @@ namespace lilMCR.BodyStudio
             yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld);
 
             // Combine automatic floor protection and manual Y offset once so deltaY is never subtracted twice.
-            float effectiveDeltaY = 0f;
+            float effectiveDeltaY = previewFloorY;
             if (protection != null)
             {
                 if (protection.floorProtection) effectiveDeltaY += (yAfter - yBefore);
@@ -2285,11 +2323,16 @@ namespace lilMCR.BodyStudio
             if (map.LeftToes != null) CollectFootSubBones(map.LeftToes, footBones);
             if (map.RightToes != null) CollectFootSubBones(map.RightToes, footBones);
 
+            // A floor marker below a foot is a user setting, not the sole of a shoe.
+            // Keep actual foot/toe bones and all skinned geometry in the measurement.
+            Type floorType = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
             float minY = float.PositiveInfinity;
             foreach (Transform fb in footBones)
             {
                 if (fb != null && boneWorldMatrices.TryGetValue(fb, out Matrix4x4 m))
                 {
+                    if (floorType != null && fb != map.LeftFoot && fb != map.RightFoot
+                        && fb != map.LeftToes && fb != map.RightToes && fb.GetComponent(floorType) != null) continue;
                     float y = m.GetColumn(3).y;
                     if (y < minY) minY = y;
                 }
@@ -3694,20 +3737,19 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            Type tFloorAdj = FindType("nadena.dev.modular_avatar.core.ModularAvatarFloorAdjuster");
-            if (tFloorAdj != null)
+            Component[] floorAdjs = FloorMarkers(avatarRoot);
+            Component floor = SingleActiveFloor(floorAdjs, out bool conflict);
+            if (floor != null || conflict)
             {
-                Component[] floorAdjs = avatarRoot.GetComponentsInChildren(tFloorAdj, true);
-                if (floorAdjs != null && floorAdjs.Length > 0)
+                list.Add(new BodyDoctorWarning
                 {
-                    list.Add(new BodyDoctorWarning
-                    {
-                        Level = BodyDoctorSeverity.Info,
-                        Code = "BS_MA_FLOOR_STACK",
-                        MessageKey = "偵測到現有的 Modular Avatar Floor Adjuster，地面保護將累加腳底高度差以保留高跟鞋設定。",
-                        Context = floorAdjs[0],
-                    });
-                }
+                    Level = conflict ? BodyDoctorSeverity.Warning : BodyDoctorSeverity.Info,
+                    Code = conflict ? "BS_MA_FLOOR_CONFLICT" : "BS_MA_FLOOR_STACK",
+                    MessageKey = conflict
+                        ? "多個 MA Floor Adjuster 同時啟用，MA 會略過地板調整。請只保留一個啟用中的地板物件。"
+                        : "偵測到現有的 Modular Avatar Floor Adjuster，地面保護將累加腳底高度差以保留高跟鞋設定。",
+                    Context = floor != null ? floor : avatarRoot.transform,
+                });
             }
 
             if (studio != null && studio.toggle != null && studio.toggle.enabled)

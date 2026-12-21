@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.2.0-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.1-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
@@ -34,6 +34,11 @@
 
 > [!NOTE]
 > 不必開啟 Unity，也能直接在瀏覽器透過 [**WebGL2 即時體驗室**](https://irohauwu.github.io/lilMCR/#lab) 預覽 lilMCR 的各項著色器效果。
+
+## ✦ v2.2.1 · Body Studio 與 MA Floor Adjuster 相容性修正
+
+- Body Studio 完成自動貼地與手動高度調整後，會再加上 **MA Floor Adjuster** 原本的高度偏移。即使將調整器掛在腳骨下，也不會重複計算腿長變化，角色根物件與調整器的本地位置都會保留。
+- 預覽會跟著調整器的高度更新。若同時啟用多個地板物件，MA 會略過調整，Body Studio 也會顯示警告。請只啟用一個地板物件。
 
 ## ✦ v2.2.0 重點更新
 
