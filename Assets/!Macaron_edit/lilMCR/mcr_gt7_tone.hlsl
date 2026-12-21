@@ -43,11 +43,6 @@ float3 MCR_GT7_UnPQ_Unit(float3 n)
     return pow(r, 1.0 / 0.1593017578125);
 }
 
-float3 MCR_GT7_UnPQ(float3 n)
-{
-    return 100.0 * MCR_GT7_UnPQ_Unit(n);
-}
-
 float3 MCR_GT7_LmsPQ(float3 rgb2020)
 {
     const float3x3 rgbToLms = float3x3(

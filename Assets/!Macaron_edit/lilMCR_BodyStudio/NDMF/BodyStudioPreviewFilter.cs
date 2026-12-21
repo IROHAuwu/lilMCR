@@ -896,47 +896,6 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        internal void RestoreBaseMeshesImmediate()
-        {
-            ReleaseHeatmapState();
-            ClearHeatmapUvsOnRetainedMeshes();
-            bool changed = RestoreAllPoseBindposes();
-            if (_pairs == null || _baseProxyMeshes == null)
-            {
-                if (changed) MacaronCore.NotifyPreviewGeometryChanged();
-                return;
-            }
-            for (int i = 0; i < _pairs.Count; i++)
-            {
-                Renderer orig = _pairs[i].original;
-                Renderer proxy = _pairs[i].proxy;
-                if (orig == null || proxy == null) continue;
-                if (_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) && baseMesh != null)
-                {
-                    if (BodyStudioClothingDetector.GetSharedMesh(proxy) != baseMesh)
-                    {
-                        BodyStudioClothingDetector.SetSharedMesh(proxy, baseMesh);
-                        changed = true;
-                    }
-                }
-            }
-            if (changed) MacaronCore.NotifyPreviewGeometryChanged();
-            _appliedRendererHash.Clear();
-            _appliedClothBsByOrig.Clear();
-            _appliedNonClothBsByOrig.Clear();
-            _cachedPreWorld = null;
-            _cachedPostWorld = null;
-            _cachedDeformedRestWorld = null;
-            _cachedMatrixInputKey = null;
-            _lastSkeletonHash = null;
-            _lastClothConfigHash = null;
-            _appliedBodyBsHash = 0;
-            _lastAppliedClothBsHash = 0;
-            _pendingClothBsAt = 0;
-            _pendingRefinementAt = 0;
-            _cachedClassificationValid = false;
-        }
-
         public RenderAspects WhatChanged =>
             (BodyStudioPreviewGPU.HeatmapEnabled || _lastHeatmapEnabled || _hadMaterialAspectChange || _reportMaterialAspectOnce)
                 ? (RenderAspects.Mesh | RenderAspects.Material)

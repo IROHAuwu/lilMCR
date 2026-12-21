@@ -13,6 +13,11 @@ namespace lilMCR.EyeAOCap
 
         CapAnalysis analysis;
         string analysisKey;
+        // Cache indices only. NDMF or a pose change can move vertices on every repaint.
+        HashSet<int[]> previewOutlines;
+        readonly List<int> lidBoundary = new List<int>();
+        Vector3[] loopPoints = Array.Empty<Vector3>();
+        readonly Vector3[] edgePoints = new Vector3[2];
         Mesh previewBakeMesh;
         readonly List<Vector3> previewWorld = new List<Vector3>();
 
@@ -130,6 +135,10 @@ namespace lilMCR.EyeAOCap
             EyeBones(c, out var l, out var r, out var h);
             try { analysis = EyeCapBuilder.Analyze(c.sourceRenderer, c, l, r, h); }
             catch (Exception e) { analysis = new CapAnalysis(); analysis.warnings.Add(e.Message); }
+            previewOutlines = new HashSet<int[]>(EyeCapBuilder.ChosenOutlines(analysis, c));
+            lidBoundary.Clear();
+            if (EyeCapBuilder.UsesLidPatch(analysis, c) && analysis.lidTriangles.Count > 0)
+                CollectLidBoundary(analysis.lidTriangles, lidBoundary);
             analysisKey = key;
             SceneView.RepaintAll();
             return analysis;
@@ -367,35 +376,43 @@ namespace lilMCR.EyeAOCap
             // while keeping analysis/manualHoles indices anchored to c.sourceRenderer.sharedMesh's prefix vertices.
             IReadOnlyList<Vector3> world = ResolveDrawWorld(c.sourceRenderer, a);
             if (world == null) return;
-            var chosen = new HashSet<int[]>(EyeCapBuilder.ChosenOutlines(a, c));
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
             Handles.color = Color.green;
-            foreach (var o in chosen) DrawLoop(world, o, 4f);
-            if (EyeCapBuilder.UsesLidPatch(a, c) && a.lidTriangles.Count > 0)
+            foreach (var o in previewOutlines) DrawLoop(world, o, 4f);
+            for (int i = 0; i < lidBoundary.Count; i += 2)
             {
-                // Outline of the eyelid patch (its open edges).
-                var count = new Dictionary<long, int>();
-                for (int i = 0; i + 2 < a.lidTriangles.Count; i += 3)
-                    for (int k = 0; k < 3; k++)
-                    {
-                        int p = a.lidTriangles[i + k], q = a.lidTriangles[i + (k + 1) % 3];
-                        long key = p < q ? ((long)p << 32) | (uint)q : ((long)q << 32) | (uint)p;
-                        count.TryGetValue(key, out int m); count[key] = m + 1;
-                    }
-                foreach (var pair in count)
-                {
-                    if (pair.Value != 1) continue;
-                    int p = (int)(pair.Key >> 32), q = (int)(pair.Key & 0xffffffff);
-                    if ((uint)p < (uint)world.Count && (uint)q < (uint)world.Count)
-                        Handles.DrawAAPolyLine(3f, world[p], world[q]);
-                }
+                int p = lidBoundary[i], q = lidBoundary[i + 1];
+                if ((uint)p >= (uint)world.Count || (uint)q >= (uint)world.Count) continue;
+                edgePoints[0] = world[p];
+                edgePoints[1] = world[q];
+                Handles.DrawAAPolyLine(3f, edgePoints);
             }
         }
 
-        static void DrawLoop(IReadOnlyList<Vector3> world, int[] loop, float width)
+        static void CollectLidBoundary(List<int> triangles, List<int> edges)
+        {
+            var count = new Dictionary<long, int>();
+            for (int i = 0; i + 2 < triangles.Count; i += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    int p = triangles[i + k], q = triangles[i + (k + 1) % 3];
+                    long key = p < q ? ((long)p << 32) | (uint)q : ((long)q << 32) | (uint)p;
+                    count.TryGetValue(key, out int m);
+                    count[key] = m + 1;
+                }
+            foreach (var pair in count)
+            {
+                if (pair.Value != 1) continue;
+                edges.Add((int)(pair.Key >> 32));
+                edges.Add((int)(pair.Key & 0xffffffff));
+            }
+        }
+
+        void DrawLoop(IReadOnlyList<Vector3> world, int[] loop, float width)
         {
             if (loop == null || loop.Length < 2) return;
-            var pts = new Vector3[loop.Length + 1];
+            if (loopPoints.Length < loop.Length + 1) loopPoints = new Vector3[loop.Length + 1];
+            var pts = loopPoints;
             for (int i = 0; i < loop.Length; i++)
             {
                 int idx = loop[i];
@@ -403,7 +420,7 @@ namespace lilMCR.EyeAOCap
                 pts[i] = world[idx];
             }
             pts[loop.Length] = pts[0];
-            Handles.DrawAAPolyLine(width, pts);
+            Handles.DrawAAPolyLine(width, loop.Length + 1, pts);
         }
     }
 }

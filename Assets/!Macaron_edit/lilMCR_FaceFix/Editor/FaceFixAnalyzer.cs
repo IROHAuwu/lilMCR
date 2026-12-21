@@ -2001,12 +2001,6 @@ namespace lilMCR.FaceFix
             }
         }
 
-        internal static HashSet<string> CaptureTriturboKeys(GameObject avatar, SkinnedMeshRenderer smr)
-        {
-            CaptureTriturboState(avatar, smr, out var keys, out _);
-            return keys;
-        }
-
         static readonly string[] ResetClipFields =
         {
             "m_ResetClipBoth", "m_ResetClipLeft", "m_ResetClipRight",

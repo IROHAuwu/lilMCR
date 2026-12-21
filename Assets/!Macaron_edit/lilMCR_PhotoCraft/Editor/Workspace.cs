@@ -537,12 +537,6 @@ namespace Chromaloom
         PsdIndex.Row PsdLayerTarget(Channel c)
             => IsPsdWorkspace(c)&&!showPsdChannelGrade?c.psd.active:null;
 
-        PsdIndex.Row PsdGradeTarget(Channel c)
-        {
-            var row=PsdLayerTarget(c);
-            return row!=null&&row.gradeEditable?row:null;
-        }
-
         void ApplyPsdRasterGrade(Group g,Channel c,PsdIndex.Row row,Vector4 tone,PhotoLevels levels)
         {
             if(row==null||!row.gradeEditable||row.tone==tone&&row.layerLevels.Same(levels))return;

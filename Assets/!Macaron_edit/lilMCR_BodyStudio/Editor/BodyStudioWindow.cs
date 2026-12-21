@@ -436,13 +436,26 @@ namespace lilMCR.BodyStudio
             return previewNotified;
         }
 
+        // Reuse storage only. Always count live components, including inactive children,
+        // and release references immediately so closing a scene cannot pin its hierarchy.
+        private readonly List<Transform> hierarchyTransforms = new List<Transform>();
+        private readonly List<Renderer> hierarchyRenderers = new List<Renderer>();
+
+        private static int CountChildren<T>(GameObject root, List<T> scratch) where T : Component
+        {
+            root.GetComponentsInChildren(true, scratch);
+            int count = scratch.Count;
+            scratch.Clear();
+            return count;
+        }
+
         private void OnHierarchyChanged()
         {
             if (!IsSceneObject(avatar)) return;
             // Ignore hierarchy churn while AnimationMode pose preview is active.
             if (BodyStudioPosePreview.IsActive) return;
-            int tfCount = avatar.GetComponentsInChildren<Transform>(true).Length;
-            int rendCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
+            int tfCount = CountChildren(avatar, hierarchyTransforms);
+            int rendCount = CountChildren(avatar, hierarchyRenderers);
             MacaronBodyStudio st = FindStudioOnAvatar(avatar);
             int stId = st != null ? st.GetInstanceID() : 0;
             if (tfCount == lastAvatarTransformCount && rendCount == lastAvatarRendererCount && stId == lastStudioInstanceId)
@@ -489,8 +502,8 @@ namespace lilMCR.BodyStudio
                 lastObservedTopoRev = topoRev;
                 if (IsSceneObject(avatar))
                 {
-                    lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
-                    lastAvatarRendererCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
+                    lastAvatarTransformCount = CountChildren(avatar, hierarchyTransforms);
+                    lastAvatarRendererCount = CountChildren(avatar, hierarchyRenderers);
                     cachesDirty = true;
                     InvalidatePlacementCache();
                     BodyStudioBoneResolver.InvalidateCache(avatar);
@@ -725,8 +738,8 @@ namespace lilMCR.BodyStudio
 
             if (needHeavyRefresh)
             {
-                lastAvatarTransformCount = avatar.GetComponentsInChildren<Transform>(true).Length;
-                lastAvatarRendererCount = avatar.GetComponentsInChildren<Renderer>(true).Length;
+                lastAvatarTransformCount = CountChildren(avatar, hierarchyTransforms);
+                lastAvatarRendererCount = CountChildren(avatar, hierarchyRenderers);
                 cachedBaselineProfile = BodyStudioBoneResolver.MeasureBaselineProfile(avatar, cachedBoneMap);
                 cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
                 cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);

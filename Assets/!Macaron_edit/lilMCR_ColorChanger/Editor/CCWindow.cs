@@ -62,7 +62,7 @@ namespace liltoon_MCR.ColorChanger
         double lastRegen;
         string error;
 
-        bool materialListOpen, showFamilies, partSwitchesOpen, showSources;
+        bool materialListOpen, showFamilies, partSwitchesOpen;
         readonly HashSet<CCGradient> openGradients = new HashSet<CCGradient>();
         List<CCPalette> photoPalettes, avatarPalettes, savedPalettes;
         List<CCCluster> photoColors;
@@ -579,23 +579,24 @@ namespace liltoon_MCR.ColorChanger
         void DrawFlash()
         {
             if(flashSlots.Count == 0 || Event.current.type != EventType.Repaint) return;
-            var lines = new List<Vector3>();
+            slotLines.Clear();
             foreach(var s in flashSlots)
             {
                 Bounds _;
                 Vector3[] pos = CCMesh.LivePositions(s, out _);
                 if(pos == null) continue;
-                for(int t = 0; t + 2 < s.triangles.Length && lines.Count < 150000; t += 3)
+                for(int t = 0; t + 2 < s.triangles.Length && !slotLines.Full; t += 3)
                 {
                     Vector3 a = pos[s.triangles[t]], b = pos[s.triangles[t + 1]], c = pos[s.triangles[t + 2]];
-                    lines.Add(a); lines.Add(b); lines.Add(b); lines.Add(c); lines.Add(c); lines.Add(a);
+                    slotLines.AddTriangle(a, b, c);
                 }
             }
             float k = Mathf.Clamp01((float)((flashUntil - EditorApplication.timeSinceStartup) / FlashTime));
             var z = Handles.zTest;
             Handles.zTest = UnityEngine.Rendering.CompareFunction.LessEqual;
             Handles.color = new Color(0.35f, 0.9f, 1f, 0.2f + 0.7f * k);
-            if(lines.Count > 0) Handles.DrawLines(lines.ToArray());
+            var lines = slotLines.Segments();
+            if(lines.Length > 0) Handles.DrawLines(lines);
             Handles.zTest = z;
         }
 
@@ -893,13 +894,48 @@ namespace liltoon_MCR.ColorChanger
             SceneView.RepaintAll();
         }
 
+        // Handles.DrawLines draws the entire array. Reuse it while the count is stable
+        // and trim on selection changes so previous triangles never leak into the overlay.
+        sealed class OverlayLines
+        {
+            readonly int limit;
+            Vector3[] points = Array.Empty<Vector3>();
+            int count;
+
+            public OverlayLines(int limit) => this.limit = limit;
+            public bool Full => count >= limit;
+            public void Clear() => count = 0;
+
+            public void AddTriangle(Vector3 a, Vector3 b, Vector3 c)
+            {
+                if (count + 6 > points.Length)
+                    Array.Resize(ref points, Math.Min(limit, Math.Max(count + 6, points.Length * 2)));
+                points[count++] = a; points[count++] = b;
+                points[count++] = b; points[count++] = c;
+                points[count++] = c; points[count++] = a;
+            }
+
+            public Vector3[] Segments()
+            {
+                if (count == 0) return Array.Empty<Vector3>();
+                if (points.Length != count) Array.Resize(ref points, count);
+                return points;
+            }
+        }
+
+        // The original part overlay accepted one final triangle at exactly 90000 vertices.
+        readonly OverlayLines partLines = new OverlayLines(90006);
+        readonly OverlayLines flashLines = new OverlayLines(90006);
+        readonly OverlayLines slotLines = new OverlayLines(150000);
+        readonly HashSet<int> overlayPartIds = new HashSet<int>();
+
         void OnPartOverlay(SceneView sv)
         {
             if(session == null) return;
             DrawFlash();
             if(openGroup == null || Event.current.type != EventType.Repaint) return;
-            var lines = new List<Vector3>();
-            var flash = new List<Vector3>();
+            partLines.Clear();
+            flashLines.Clear();
             foreach(var grp in openGroup.parts.GroupBy(x => x.path + "\n" + x.submesh))
             {
                 var f = grp.First();
@@ -908,24 +944,27 @@ namespace liltoon_MCR.ColorChanger
                 Bounds _;
                 Vector3[] pos = CCMesh.LivePositions(s, out _);
                 if(pos == null) continue;
-                var ids = new HashSet<int>(grp.Select(x => x.part));
+                overlayPartIds.Clear();
+                foreach(var part in grp) overlayPartIds.Add(part.part);
                 for(int t = 0; t < s.triIsland.Length; t++)
                 {
                     int id = s.islandIds[s.triIsland[t]];
-                    if(!ids.Contains(id)) continue;
+                    if(!overlayPartIds.Contains(id)) continue;
                     bool fl = s == flashSlot && id == flashPart;
-                    var list = fl ? flash : lines;
-                    if(list.Count > 90000) continue;
+                    var list = fl ? flashLines : partLines;
+                    if(list.Full) continue;
                     Vector3 a = pos[s.triangles[t * 3]], b = pos[s.triangles[t * 3 + 1]], c = pos[s.triangles[t * 3 + 2]];
-                    list.Add(a); list.Add(b); list.Add(b); list.Add(c); list.Add(c); list.Add(a);
+                    list.AddTriangle(a, b, c);
                 }
             }
             var z = Handles.zTest;
             Handles.zTest = UnityEngine.Rendering.CompareFunction.LessEqual;
             Handles.color = new Color(1f, 0.45f, 0.75f, 0.9f);
-            if(lines.Count > 0) Handles.DrawLines(lines.ToArray());
+            var lines = partLines.Segments();
+            if(lines.Length > 0) Handles.DrawLines(lines);
             Handles.color = new Color(1f, 0.95f, 0.3f, 1f);
-            if(flash.Count > 0) Handles.DrawLines(flash.ToArray());
+            var flash = flashLines.Segments();
+            if(flash.Length > 0) Handles.DrawLines(flash);
             Handles.zTest = z;
         }
 
@@ -1705,33 +1744,6 @@ namespace liltoon_MCR.ColorChanger
             if(fams.Count == 0) return null;
             while(fams.Count < 4) fams.Add(fams[fams.Count - 1]);
             return fams.ToArray();
-        }
-
-        void SwatchRow(List<Color> colors, Action<Color> set)
-        {
-            Rect r = GUILayoutUtility.GetRect(10f, 18f, GUILayout.ExpandWidth(true));
-            int n = colors.Count;
-            if(n == 0) return;
-            float w = Mathf.Min(r.width / n, 36f);
-            for(int i = 0; i < n; i++)
-            {
-                Rect c = new Rect(r.x + w * i + 1f, r.y, w - 2f, r.height);
-                EditorGUI.DrawRect(c, colors[i]);
-                if(GUI.Button(c, new GUIContent("", CCMath.Hex(colors[i])), GUIStyle.none)) { set(colors[i]); GUI.changed = true; }
-            }
-        }
-
-        void DrawHairSwatches(Action<Color> set)
-        {
-            Rect r = GUILayoutUtility.GetRect(10f, 18f, GUILayout.ExpandWidth(true));
-            int n = CCPalettes.HairPresetHex.Length;
-            float w = r.width / n;
-            for(int i = 0; i < n; i++)
-            {
-                Rect c = new Rect(r.x + w * i + 1f, r.y, w - 2f, r.height);
-                EditorGUI.DrawRect(c, CCPalettes.HairPreset(i));
-                if(GUI.Button(c, new GUIContent("", T(CCPalettes.HairPresetNames[i])), GUIStyle.none)) { set(CCPalettes.HairPreset(i)); GUI.changed = true; }
-            }
         }
 
         static readonly string[] GradientKinds = { "髮梢染", "下半段", "左右分色", "前後分色" };

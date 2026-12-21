@@ -1402,7 +1402,7 @@ namespace lilMCR.BodyStudio
 
             BodyStudioMeshEval.ReadRestMeshWithBlendShapes(
                 renderer, mesh, true, out Vector3[] blendedVerts, out _, weightSource);
-            return FilterNonCollapsedTriangles(renderer, mesh, blendedVerts, true, minAreaRatio, weightSource);
+            return FilterByTriangleArea(mesh, blendedVerts, minAreaRatio, compareOrigArea: true);
         }
 
         internal static int[] FilterNonCollapsedTriangles(
@@ -1414,18 +1414,22 @@ namespace lilMCR.BodyStudio
             Renderer weightSource = null)
         {
             if (mesh == null) return Array.Empty<int>();
+            Renderer effectiveRenderer = weightSource ?? renderer;
+            bool compareOrigArea = respectShapes
+                && blendedVerts != null
+                && effectiveRenderer is SkinnedMeshRenderer smr
+                && HasAnyActiveBlendShapeWeight(smr, mesh);
+            return FilterByTriangleArea(mesh, blendedVerts, minAreaRatio, compareOrigArea);
+        }
+
+        private static int[] FilterByTriangleArea(Mesh mesh, Vector3[] blendedVerts, float minAreaRatio, bool compareOrigArea)
+        {
             int[] allTris = BodyStudioMeshEval.CollectAllTriangles(mesh);
             Vector3[] checkVerts = blendedVerts ?? mesh.vertices;
             if (checkVerts == null || checkVerts.Length == 0 || allTris.Length < 3)
                 return Array.Empty<int>();
 
             float objMinCrossSq = ComputeObjectDegenerateCrossSq(checkVerts, mesh);
-            Renderer effectiveRenderer = weightSource ?? renderer;
-            bool compareOrigArea = respectShapes
-                && blendedVerts != null
-                && effectiveRenderer is SkinnedMeshRenderer smr
-                && HasAnyActiveBlendShapeWeight(smr, mesh);
-
             if (!compareOrigArea)
                 return FilterDegenerateTriangles(checkVerts, allTris, objMinCrossSq);
 

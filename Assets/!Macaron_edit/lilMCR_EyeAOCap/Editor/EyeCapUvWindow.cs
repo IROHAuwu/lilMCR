@@ -286,74 +286,9 @@ namespace lilMCR.EyeAOCap
         }
 
         void EmitTriangle(Vector2 a, Vector2 b, Vector2 c, float w, float h)
-        {
-            float minX = Mathf.Min(a.x, Mathf.Min(b.x, c.x)), maxX = Mathf.Max(a.x, Mathf.Max(b.x, c.x));
-            float minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y)), maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
-            if (maxX < 0f || minX > w || maxY < 0f || minY > h) return;
-            if (minX >= 0f && maxX <= w && minY >= 0f && maxY <= h)
-            {
-                GL.Vertex3(a.x, a.y, 0); GL.Vertex3(b.x, b.y, 0); GL.Vertex3(c.x, c.y, 0);
-                return;
-            }
-            // Sutherland-Hodgman against the four canvas sides.
-            clipA[0] = a; clipA[1] = b; clipA[2] = c;
-            int n = 3;
-            for (int side = 0; side < 4 && n > 0; side++)
-            {
-                var src = (side & 1) == 0 ? clipA : clipB;
-                var dst = (side & 1) == 0 ? clipB : clipA;
-                int m = 0;
-                var prev = src[n - 1];
-                bool prevIn = Inside(prev, side, w, h);
-                for (int i = 0; i < n; i++)
-                {
-                    var cur = src[i];
-                    bool curIn = Inside(cur, side, w, h);
-                    if (curIn != prevIn) dst[m++] = Cross(prev, cur, side, w, h);
-                    if (curIn) dst[m++] = cur;
-                    prev = cur; prevIn = curIn;
-                }
-                n = m;
-            }
-            for (int i = 1; i + 1 < n; i++)
-            {
-                GL.Vertex3(clipA[0].x, clipA[0].y, 0); GL.Vertex3(clipA[i].x, clipA[i].y, 0); GL.Vertex3(clipA[i + 1].x, clipA[i + 1].y, 0);
-            }
-        }
-
-        static bool Inside(Vector2 p, int side, float w, float h)
-        {
-            switch (side) { case 0: return p.x >= 0f; case 1: return p.x <= w; case 2: return p.y >= 0f; default: return p.y <= h; }
-        }
-
-        static Vector2 Cross(Vector2 a, Vector2 b, int side, float w, float h)
-        {
-            float t;
-            switch (side)
-            {
-                case 0: t = -a.x / (b.x - a.x); return new Vector2(0f, a.y + t * (b.y - a.y));
-                case 1: t = (w - a.x) / (b.x - a.x); return new Vector2(w, a.y + t * (b.y - a.y));
-                case 2: t = -a.y / (b.y - a.y); return new Vector2(a.x + t * (b.x - a.x), 0f);
-                default: t = (h - a.y) / (b.y - a.y); return new Vector2(a.x + t * (b.x - a.x), h);
-            }
-        }
+            => MacaronUv.EmitClippedTriangle(a, b, c, w, h, clipA, clipB);
 
         static bool ClipLine(ref Vector2 a, ref Vector2 b, float w, float h)
-        {
-            float dx = b.x - a.x, dy = b.y - a.y, t0 = 0f, t1 = 1f;
-            bool Test(float p, float q)
-            {
-                if (Mathf.Abs(p) < 1e-8f) return q >= 0f;
-                float r = q / p;
-                if (p < 0f) { if (r > t1) return false; if (r > t0) t0 = r; }
-                else { if (r < t0) return false; if (r < t1) t1 = r; }
-                return true;
-            }
-            if (!Test(-dx, a.x) || !Test(dx, w - a.x) || !Test(-dy, a.y) || !Test(dy, h - a.y)) return false;
-            var na = new Vector2(a.x + t0 * dx, a.y + t0 * dy);
-            b = new Vector2(a.x + t1 * dx, a.y + t1 * dy);
-            a = na;
-            return true;
-        }
+            => MacaronUv.ClipLineRect(ref a, ref b, w, h, reconstructEndpoints: true);
     }
 }

@@ -7,7 +7,7 @@ namespace liltoon_MCR.ColorChanger
 {
     public static class CCUI
     {
-        static GUIStyle cardTitle, cardSub, chip, chipOn, seg, segOn, dropTitle, dropSub, statusStyle, swatchLabel;
+        static GUIStyle cardTitle, cardSub, chip, chipOn, seg, dropTitle, dropSub, statusStyle, swatchLabel;
         static bool skinPro;
 
         static bool Pro { get { return EditorGUIUtility.isProSkin; } }
@@ -25,7 +25,6 @@ namespace liltoon_MCR.ColorChanger
             chip = new GUIStyle(EditorStyles.miniButton) { fixedHeight = 20f, padding = new RectOffset(8, 8, 2, 2), margin = new RectOffset(2, 2, 2, 2) };
             chipOn = new GUIStyle(chip) { fontStyle = FontStyle.Bold };
             seg = new GUIStyle(EditorStyles.miniButtonMid) { fixedHeight = 24f, fontSize = 11 };
-            segOn = new GUIStyle(seg) { fontStyle = FontStyle.Bold };
             dropTitle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 14, alignment = TextAnchor.MiddleCenter, wordWrap = true };
             dropSub = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
             dropSub.normal.textColor = Muted;

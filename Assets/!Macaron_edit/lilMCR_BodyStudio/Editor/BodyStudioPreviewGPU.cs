@@ -304,33 +304,12 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        internal static void ClearHeatmapStats()
-        {
-            s_rendererHeatmapStats.Clear();
-        }
-
         internal static void RemoveRendererHeatmapStats(int rendererId)
         {
             if (rendererId != 0)
                 s_rendererHeatmapStats.Remove(rendererId);
         }
 
-        internal static void PruneHeatmapStats(HashSet<int> validRendererIds)
-        {
-            if (s_rendererHeatmapStats.Count == 0) return;
-            if (validRendererIds == null || validRendererIds.Count == 0)
-            {
-                s_rendererHeatmapStats.Clear();
-                return;
-            }
-            var remove = new List<int>();
-            foreach (int k in s_rendererHeatmapStats.Keys)
-            {
-                if (!validRendererIds.Contains(k)) remove.Add(k);
-            }
-            for (int i = 0; i < remove.Count; i++)
-                s_rendererHeatmapStats.Remove(remove[i]);
-        }
 
         private static void RecordRendererHeatmapStats(int rendererId, Vector2[] hmData, int count, bool usedCpuFallback)
         {

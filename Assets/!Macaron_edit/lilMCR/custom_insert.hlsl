@@ -653,16 +653,7 @@ float MCR_ProjectPx(float px, float viewDepth, MCRDepthInfo di)
     return worldSize * di.focalPx / max(viewDepth, 0.05);
 }
 
-// Eye-local pixel <-> NDC xy (y follows the platform's SV_Position orientation).
-float2 MCR_PixelToNDC(float2 eyePx, MCRDepthInfo di)
-{
-    float2 ndc = eyePx * di.invScreenSize * 2.0 - 1.0;
-    #if UNITY_UV_STARTS_AT_TOP
-        ndc.y = -ndc.y;
-    #endif
-    return ndc;
-}
-
+// NDC xy to eye-local pixel (y follows the platform's SV_Position orientation).
 float2 MCR_NDCToPixel(float2 ndc, MCRDepthInfo di)
 {
     #if UNITY_UV_STARTS_AT_TOP

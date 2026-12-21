@@ -70,7 +70,6 @@ namespace lilMCR.MenuStudio
         Vector2 trashCenter;
         const float TrashRadius = 22f;
         int hoverSector = -1;
-        float hoverFrac;
         double hoverSince;
         int hoverZone;                 // -1 before, 1 after, 0 middle
         bool groupReady;
@@ -158,14 +157,6 @@ namespace lilMCR.MenuStudio
         }
 
         void ForceDirty()
-        {
-            forceNextRebuild = true;
-            doctorDirty = true;
-            needsRebuild = true;
-            Repaint();
-        }
-
-        void MarkDirty()
         {
             forceNextRebuild = true;
             doctorDirty = true;
@@ -598,14 +589,6 @@ namespace lilMCR.MenuStudio
         {
             float r = degrees * Mathf.Deg2Rad;
             return new Vector2(Mathf.Sin(r), -Mathf.Cos(r));
-        }
-
-        Color SlotColor(MSSlot s)
-        {
-            if (s.kind == MSSlotKind.More) return MacaronGUI.Lemon;
-            if (s.Foreign) return MacaronGUI.Mint;
-            if (s.PropertiesEditable) return MacaronGUI.Accent;
-            return MacaronGUI.Neutral;
         }
 
         static readonly Color PreviewAmber = new Color(1f, 0.72f, 0.3f);
@@ -1143,7 +1126,7 @@ namespace lilMCR.MenuStudio
                 if (label.Length == 0) label = MSEdit.PlainName(s.name);
             }
             if (ts.Count > 0 && !MSEdit.EnsureRestructurable(ts, avatar != null ? avatar.gameObject : null, label)) return;
-            if (action()) MarkDirty();
+            if (action()) ForceDirty();
             Undo.CollapseUndoOperations(group);
         }
 
@@ -1660,7 +1643,7 @@ namespace lilMCR.MenuStudio
                 GUI.SetNextControlName("MS_Rename");
                 string next = EditorGUILayout.DelayedTextField(MSText.T("名稱"), renameBuffer);
                 if (focusRename) { EditorGUI.FocusTextInControl("MS_Rename"); focusRename = false; }
-                if (next != renameBuffer) { renameBuffer = next; MSEdit.Rename(item, next); MarkDirty(); }
+                if (next != renameBuffer) { renameBuffer = next; MSEdit.Rename(item, next); ForceDirty(); }
                 DrawStyler(item);
                 DrawIcon(item, s);
             }
@@ -1694,7 +1677,7 @@ namespace lilMCR.MenuStudio
                         item.isSaved = saved;
                         item.isSynced = synced;
                         EditorUtility.SetDirty(item);
-                        MarkDirty();
+                        ForceDirty();
                     }
                     DrawReactiveSummary(item);
                 }
@@ -1726,7 +1709,7 @@ namespace lilMCR.MenuStudio
             if (s.IsSubMenu && item.MenuSource == SubmenuSource.MenuAsset && !MSEdit.IsFaceEmoMenuAsset(item.Control.subMenu) && GUILayout.Button(MSText.T("把這個子選單轉成 MA 物件（才能整理裡面）")))
             {
                 MSEdit.ConvertSubmenuToObjects(item);
-                MarkDirty();
+                ForceDirty();
                 GUIUtility.ExitGUI();
             }
 
@@ -1751,7 +1734,7 @@ namespace lilMCR.MenuStudio
                 if (GUILayout.Toggle(italic, "<i>I</i>", new GUIStyle(EditorStyles.miniButtonMid) { richText = true }, GUILayout.Width(26)) != italic) SetTag(item, "i", italic ? null : "<i>");
                 if (GUILayout.Button(MSText.T("上色"), EditorStyles.miniButtonMid, GUILayout.Width(40))) SetTag(item, "color", "<color=#" + ColorUtility.ToHtmlStringRGB(iconTint) + ">");
                 if (GUILayout.Button(MSText.T("螢光"), EditorStyles.miniButtonMid, GUILayout.Width(40))) SetTag(item, "mark", "<mark=#" + ColorUtility.ToHtmlStringRGB(iconTint) + "60>");
-                if (GUILayout.Button(MSText.T("清除"), EditorStyles.miniButtonRight, GUILayout.Width(40))) { MSEdit.Rename(item, MSEdit.PlainName(Label(item))); renameFor = null; MarkDirty(); }
+                if (GUILayout.Button(MSText.T("清除"), EditorStyles.miniButtonRight, GUILayout.Width(40))) { MSEdit.Rename(item, MSEdit.PlainName(Label(item))); renameFor = null; ForceDirty(); }
                 iconTint = EditorGUILayout.ColorField(GUIContent.none, iconTint, false, false, false, GUILayout.Width(40));
             }
         }
@@ -1773,7 +1756,7 @@ namespace lilMCR.MenuStudio
             if (open != null) label = open + label + "</" + tag + ">";
             MSEdit.Rename(item, label);
             renameFor = null;
-            MarkDirty();
+            ForceDirty();
         }
 
         void DrawIcon(ModularAvatarMenuItem item, MSSlot s)
@@ -1781,7 +1764,7 @@ namespace lilMCR.MenuStudio
             using (new EditorGUILayout.HorizontalScope())
             {
                 var tex = (Texture2D)EditorGUILayout.ObjectField(MSText.T("圖示"), item.Control.icon, typeof(Texture2D), false);
-                if (tex != item.Control.icon) { MSEdit.SetIcon(item, tex); MarkDirty(); }
+                if (tex != item.Control.icon) { MSEdit.SetIcon(item, tex); ForceDirty(); }
                 if (GUILayout.Button(MSText.T("圖示庫"), EditorStyles.miniButtonLeft, GUILayout.Width(56))) showIconLibrary = !showIconLibrary;
                 if (GUILayout.Button(MSText.T("拍攝"), EditorStyles.miniButtonRight, GUILayout.Width(44))) { showIconStudio = !showIconStudio; if (captureTarget == null) captureTarget = GuessTarget(item); }
             }
@@ -1813,7 +1796,7 @@ namespace lilMCR.MenuStudio
                         if (GUILayout.Button(MSText.T("拍攝 128×128 去背縮圖並套用")))
                         {
                             var icon = MSIcons.Capture(captureTarget, captureYaw, capturePitch, captureZoom, captureTarget.name);
-                            if (icon != null) { MSEdit.SetIcon(item, icon); MarkDirty(); }
+                            if (icon != null) { MSEdit.SetIcon(item, icon); ForceDirty(); }
                             else ShowNotification(new GUIContent(MSText.T("這個物件沒有可以拍的 Renderer。")));
                             GUIUtility.ExitGUI();
                         }
@@ -1848,7 +1831,7 @@ namespace lilMCR.MenuStudio
                         {
                             var tex = MSIcons.Tinted(icons[j], iconTint);
                             MSEdit.SetIcon(item, tex);
-                            MarkDirty();
+                            ForceDirty();
                             GUIUtility.ExitGUI();
                         }
                     }
@@ -1973,7 +1956,7 @@ namespace lilMCR.MenuStudio
                             ot.Objects = list;
                             EditorUtility.SetDirty(ot);
                             PrefabUtility.RecordPrefabInstancePropertyModifications(ot);
-                            MarkDirty();
+                            ForceDirty();
                             GUIUtility.ExitGUI();
                         }
                     }
@@ -2000,7 +1983,7 @@ namespace lilMCR.MenuStudio
                             sc.Shapes = list;
                             EditorUtility.SetDirty(sc);
                             PrefabUtility.RecordPrefabInstancePropertyModifications(sc);
-                            MarkDirty();
+                            ForceDirty();
                             GUIUtility.ExitGUI();
                         }
                     }
@@ -2026,7 +2009,7 @@ namespace lilMCR.MenuStudio
                             ms.Objects = list;
                             EditorUtility.SetDirty(ms);
                             PrefabUtility.RecordPrefabInstancePropertyModifications(ms);
-                            MarkDirty();
+                            ForceDirty();
                             GUIUtility.ExitGUI();
                         }
                     }
@@ -2092,7 +2075,7 @@ namespace lilMCR.MenuStudio
                         if (next != on && !locked)
                         {
                             MSEdit.SetExclusiveWith(item, it, next, avatar.gameObject);
-                            MarkDirty();
+                            ForceDirty();
                             GUIUtility.ExitGUI();
                         }
                     }
@@ -2124,62 +2107,6 @@ namespace lilMCR.MenuStudio
         {
             for (var x = p; x != null; x = x.parent) if (x == ancestor) return true;
             return false;
-        }
-
-        void DrawPageTitle()
-        {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-            {
-                EditorGUILayout.LabelField(MSText.T("這一頁的中央標題"), EditorStyles.boldLabel);
-                var title = MSModel.TitleFor(page, avatar);
-                if (title != null) { MSComponentGUI.Title(title); return; }
-                GameObject host = page.IsRoot ? MSModel.FindAvatarMenuRoot(avatar) : (page.owner != null ? page.owner.gameObject : null);
-                bool can = host != null && MSModel.CanRestructure(host.transform, true);
-                using (new EditorGUI.DisabledScope(!can))
-                    if (GUILayout.Button(MSText.T("加入中央標題")))
-                    {
-                        var t = Undo.AddComponent<MacaronMenuTitle>(host);
-                        t.text = page.IsRoot ? avatar.name : MSEdit.PlainName(page.title);
-                        GUIUtility.ExitGUI();
-                    }
-                if (!can) EditorGUILayout.LabelField(MSText.T("先把選單轉成 MA 物件才能加標題。"), EditorStyles.miniLabel);
-            }
-        }
-
-        // ---------------------------------------------------------------------------------------------------------------
-
-        void DrawTree()
-        {
-            var seen = new HashSet<MSPage>();
-            DrawTreePage(model.root, 0, seen);
-        }
-
-        void DrawTreePage(MSPage p, int depth, HashSet<MSPage> seen)
-        {
-            if (p == null || !seen.Add(p) || depth > 12) return;
-            foreach (var s in p.slots)
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Space(depth * 14);
-                    var c = GUI.color;
-                    GUI.color = Color.Lerp(SlotColor(s), Color.white, 0.4f);
-                    GUILayout.Label(s.IsSubMenu ? "▸" : "•", GUILayout.Width(12));
-                    GUI.color = c;
-                    string name = MSEdit.PlainName(s.name);
-                    if (string.IsNullOrEmpty(name)) name = MSText.T("（留白）");
-                    if (GUILayout.Button(name, s == selected ? EditorStyles.boldLabel : EditorStyles.label))
-                    {
-                        page = p;
-                        int idx = p.slots.IndexOf(s);
-                        int pageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
-                        split = idx / pageCap;
-                        if (p.slots.Count <= (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS)) split = 0;
-                        selected = s;
-                    }
-                }
-                if (s.submenu != null) DrawTreePage(s.submenu, depth + 1, seen);
-            }
         }
 
         void DrawDoctor()

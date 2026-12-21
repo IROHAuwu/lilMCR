@@ -44,25 +44,4 @@ namespace lilMCR.MenuStudio
                 new MSSearchPopup(title, items, pick).Show(rect);
         }
     }
-
-    /// <summary>The small "?" sheet: every gesture of the wheel in a few lines.</summary>
-    internal sealed class MSHelpPopup : PopupWindowContent
-    {
-        static readonly string[] Lines =
-        {
-            "從 Hierarchy 拖物件到圓盤 → 新開關",
-            "拖一格到格子左右邊緣 → 插入",
-            "拖一格到另一格中間停一下 → 合成資料夾",
-            "拖到「返回」→ 移到上一層",
-            "雙擊資料夾 → 進入",
-        };
-
-        public override Vector2 GetWindowSize() { return new Vector2(300, 22 + Lines.Length * 20); }
-
-        public override void OnGUI(Rect rect)
-        {
-            GUILayout.Space(4);
-            foreach (var l in Lines) GUILayout.Label(MSText.T(l));
-        }
-    }
 }

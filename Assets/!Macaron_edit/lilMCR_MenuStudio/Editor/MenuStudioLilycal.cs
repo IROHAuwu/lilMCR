@@ -43,8 +43,6 @@ namespace lilMCR.MenuStudio
         static FieldInfo s_costumeParentOverrideField;
         static FieldInfo s_costumeParentOverrideMAField;
         static FieldInfo s_costumeAutoDresserField;
-        static FieldInfo s_costumeIsLocalOnlyField;
-        static FieldInfo s_dresserSettingsParamField;
 
         public static bool Available
         {
@@ -83,7 +81,6 @@ namespace lilMCR.MenuStudio
                 if (s_costumeChangerType != null)
                 {
                     s_costumesField = s_costumeChangerType.GetField("costumes", Flags);
-                    s_costumeIsLocalOnlyField = s_costumeChangerType.GetField("isLocalOnly", Flags);
                     if (s_costumesField != null && s_costumesField.FieldType.IsArray)
                     {
                         var ct = s_costumesField.FieldType.GetElementType();
@@ -97,8 +94,6 @@ namespace lilMCR.MenuStudio
                         }
                     }
                 }
-                if (s_autoDresserSettingsType != null)
-                    s_dresserSettingsParamField = s_autoDresserSettingsType.GetField("isLocalOnly", Flags);
             }
             catch
             {

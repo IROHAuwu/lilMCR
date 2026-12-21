@@ -42,7 +42,7 @@ namespace lilMCR.MenuStudio
         static FieldInfo s_guidLegacyField;
 
         // Cached Toggle fields
-        static FieldInfo s_togName, s_togEnableIcon, s_togIcon, s_togSlider, s_togHoldButton, s_togDefaultOn, s_togDefaultSlider, s_togSaved, s_togUseGlobalParam, s_togGlobalParam, s_togAddMenuItem;
+        static FieldInfo s_togName, s_togEnableIcon, s_togIcon, s_togSlider, s_togHoldButton, s_togDefaultOn, s_togSaved, s_togUseGlobalParam, s_togGlobalParam, s_togAddMenuItem;
         // Cached FullController fields
         static FieldInfo s_fcMenus, s_fcLegacyMenu, s_fcLegacySubmenu, s_fcEntryMenu, s_fcEntryPrefix;
         // Cached SpsOptions / Plug / Socket fields
@@ -105,7 +105,6 @@ namespace lilMCR.MenuStudio
                     s_togSlider = s_toggleType.GetField("slider", Flags);
                     s_togHoldButton = s_toggleType.GetField("holdButton", Flags);
                     s_togDefaultOn = s_toggleType.GetField("defaultOn", Flags);
-                    s_togDefaultSlider = s_toggleType.GetField("defaultSliderValue", Flags);
                     s_togSaved = s_toggleType.GetField("saved", Flags);
                     s_togUseGlobalParam = s_toggleType.GetField("useGlobalParam", Flags);
                     s_togGlobalParam = s_toggleType.GetField("globalParam", Flags);
