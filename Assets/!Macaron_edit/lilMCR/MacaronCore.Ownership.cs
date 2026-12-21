@@ -1255,7 +1255,17 @@ namespace liltoon_MCR
         }
 #endif
 
+        private static readonly Dictionary<(string, string), Type> reflectionTypes = new Dictionary<(string, string), Type>();
+
         private static Type FindReflectionType(string fullName, string shortName)
+        {
+            var key = (fullName, shortName);
+            if(!reflectionTypes.TryGetValue(key, out Type type))
+                reflectionTypes[key] = type = ResolveReflectionType(fullName, shortName);
+            return type;
+        }
+
+        private static Type ResolveReflectionType(string fullName, string shortName)
         {
             foreach(Assembly a in AppDomain.CurrentDomain.GetAssemblies())
             {

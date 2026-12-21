@@ -681,14 +681,18 @@ namespace liltoon_MCR
             return null;
         }
 
+        private static readonly List<MonoBehaviour> typeNameScratch = new List<MonoBehaviour>();
         private static Transform FindByComponentTypeName(GameObject avatar, string typeName)
         {
             if(avatar == null) return null;
-            foreach(Component c in avatar.GetComponentsInChildren<Component>(true))
+            try
             {
-                if(c != null && c.GetType().Name == typeName) return c.transform;
+                avatar.GetComponentsInChildren(true, typeNameScratch);
+                foreach(var c in typeNameScratch)
+                    if(c != null && c.GetType().Name == typeName) return c.transform;
+                return null;
             }
-            return null;
+            finally { typeNameScratch.Clear(); }
         }
 
         private static bool HasComponentTypeName(GameObject go, string typeName)

@@ -715,21 +715,37 @@ namespace lilMCR.BodyStudio
             return set;
         }
 
+        private static bool physBoneResolved;
+        private static Type physBoneType;
+        private static System.Reflection.FieldInfo physBoneRoot, physBoneIgnore;
+
         private static HashSet<Transform> CollectPhysBoneSubtrees(Transform avatarRoot)
         {
             var set = new HashSet<Transform>();
             if (avatarRoot == null) return set;
-            foreach (Component comp in avatarRoot.GetComponentsInChildren<Component>(true))
+            const System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            if (!physBoneResolved)
             {
-                if (comp == null || comp.GetType().Name != "VRCPhysBone") continue;
+                physBoneType = FindType("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone");
+                physBoneRoot = physBoneType?.GetField("rootTransform", bf);
+                physBoneIgnore = physBoneType?.GetField("ignoreTransforms", bf);
+                physBoneResolved = true;
+            }
+            var components = physBoneType != null
+                ? avatarRoot.GetComponentsInChildren(physBoneType, true)
+                : avatarRoot.GetComponentsInChildren<MonoBehaviour>(true);
+            foreach (Component comp in components)
+            {
+                if (comp == null) continue;
+                var type = comp.GetType();
+                if (type != physBoneType && type.Name != "VRCPhysBone") continue;
                 Transform root = comp.transform;
-                const System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-                var rtField = comp.GetType().GetField("rootTransform", bf);
+                var rtField = type == physBoneType ? physBoneRoot : type.GetField("rootTransform", bf);
                 if (rtField != null && rtField.GetValue(comp) is Transform rt && rt != null)
                     root = rt;
 
                 HashSet<Transform> ignored = null;
-                var igField = comp.GetType().GetField("ignoreTransforms", bf);
+                var igField = type == physBoneType ? physBoneIgnore : type.GetField("ignoreTransforms", bf);
                 if (igField != null && igField.GetValue(comp) is List<Transform> igList && igList.Count > 0)
                     ignored = new HashSet<Transform>(igList);
 

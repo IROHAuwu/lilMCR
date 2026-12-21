@@ -52,6 +52,8 @@ namespace liltoon_MCR.NeckSeam
     internal sealed class NeckSpread
     {
         readonly int spots;
+        readonly int[] freeList;
+        readonly float[] b, r, z, p, q;
         readonly int[] seedOf;          // per spot: seed index when held at a seam value, -1 otherwise
         readonly bool[] free;
         readonly int[] start, nbr;      // CSR adjacency of free spots
@@ -79,6 +81,15 @@ namespace liltoon_MCR.NeckSeam
             }
             free = new bool[spots];
             for (int s = 0; s < spots; s++) free[s] = inside[s] && !zero[s] && seedOf[s] < 0;
+            int freeCount = 0;
+            for (int s = 0; s < spots; s++) if (free[s]) freeCount++;
+            freeList = new int[freeCount];
+            for (int s = 0, i = 0; s < spots; s++) if (free[s]) freeList[i++] = s;
+            b = new float[spots];
+            r = new float[spots];
+            z = new float[spots];
+            p = new float[spots];
+            q = new float[spots];
             var lists = new List<KeyValuePair<int, float>>[spots];
             diag = new float[spots];
             foreach (var e in edges)
@@ -123,7 +134,7 @@ namespace liltoon_MCR.NeckSeam
                 var x = new float[spots];
                 for (int s = 0; s < spots; s++) x[s] = seedOf[s] >= 0 ? seedValues[seedOf[s]][c] : 0f;
                 Conjugate(x);
-                for (int s = 0; s < spots; s++) if (free[s]) result[s][c] = x[s];
+                foreach (int s in freeList) result[s][c] = x[s];
             }
             return result;
         }
@@ -131,15 +142,9 @@ namespace liltoon_MCR.NeckSeam
         // Jacobi-preconditioned conjugate gradients on the free spots; held spots stay at their values in x.
         void Conjugate(float[] x)
         {
-            var b = new float[spots];
-            var r = new float[spots];
-            var z = new float[spots];
-            var p = new float[spots];
-            var q = new float[spots];
             double rz = 0, bb = 0;
-            for (int s = 0; s < spots; s++)
+            foreach (int s in freeList)
             {
-                if (!free[s]) continue;
                 float held = 0f;
                 for (int i = start[s]; i < start[s + 1]; i++) if (!free[nbr[i]]) held += wgt[i] * x[nbr[i]];
                 b[s] = held;
@@ -154,9 +159,8 @@ namespace liltoon_MCR.NeckSeam
             for (int it = 0; it < 600; it++)
             {
                 double pq = 0;
-                for (int s = 0; s < spots; s++)
+                foreach (int s in freeList)
                 {
-                    if (!free[s]) continue;
                     float v = diag[s] * p[s];
                     for (int i = start[s]; i < start[s + 1]; i++) if (free[nbr[i]]) v -= wgt[i] * p[nbr[i]];
                     q[s] = v;
@@ -165,9 +169,8 @@ namespace liltoon_MCR.NeckSeam
                 if (pq <= 0) break;
                 float alpha = (float)(rz / pq);
                 double rr = 0, rzNext = 0;
-                for (int s = 0; s < spots; s++)
+                foreach (int s in freeList)
                 {
-                    if (!free[s]) continue;
                     x[s] += alpha * p[s];
                     r[s] -= alpha * q[s];
                     z[s] = r[s] / diag[s];
@@ -177,7 +180,7 @@ namespace liltoon_MCR.NeckSeam
                 if (rr <= 1e-12 * bb) break;
                 float beta = (float)(rzNext / rz);
                 rz = rzNext;
-                for (int s = 0; s < spots; s++) if (free[s]) p[s] = z[s] + beta * p[s];
+                foreach (int s in freeList) p[s] = z[s] + beta * p[s];
             }
         }
     }

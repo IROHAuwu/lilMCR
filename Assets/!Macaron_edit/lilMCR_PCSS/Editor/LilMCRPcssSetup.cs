@@ -607,6 +607,39 @@ namespace lilMCR.PCSS
             return new Vector3(avg / sx, avg / sy, avg / sz);
         }
 
+        static LilMCRPcssSetup()
+        {
+            liltoon_MCR.MacaronUndoHelper.Subscribe(EndDirectionDrag);
+        }
+
+        private static int legacyAvatarId, legacyLightId;
+        private static string legacyPath;
+        private static bool legacyValid, legacyResult;
+
+        internal static void EndDirectionDrag() => legacyValid = false;
+
+        private static bool LegacyCurvesCached(GameObject avatar, Light light, bool reuse, out bool fresh,
+            out string path, out int clips, out int curves)
+        {
+            string currentPath = AnimationUtility.CalculateTransformPath(light.transform, avatar.transform);
+            if(reuse && legacyValid && legacyAvatarId == avatar.GetInstanceID()
+                && legacyLightId == light.GetInstanceID() && legacyPath == currentPath)
+            {
+                fresh = false;
+                path = currentPath;
+                clips = curves = 0;
+                return legacyResult;
+            }
+            fresh = true;
+            legacyValid = false;
+            legacyResult = HasLegacyLightAnimationCurves(avatar, light.transform, out path, out clips, out curves);
+            legacyAvatarId = avatar.GetInstanceID();
+            legacyLightId = light.GetInstanceID();
+            legacyPath = currentPath;
+            legacyValid = true;
+            return legacyResult;
+        }
+
         private static bool HasLegacyLightAnimationCurves(GameObject avatar, Transform lightTf, out string oldPathFromAvatar, out int affectedClips, out int affectedCurves)
         {
             oldPathFromAvatar = avatar != null && lightTf != null ? AnimationUtility.CalculateTransformPath(lightTf, avatar.transform) : string.Empty;
@@ -796,7 +829,7 @@ namespace lilMCR.PCSS
             return EnsureRig(avatar, direction, keepPreview, out lightId, out hierarchyChanged);
         }
 
-        private static float EnsureRig(GameObject avatar, Vector3 direction, bool keepPreview, out int lightId, out bool hierarchyChanged)
+        private static float EnsureRig(GameObject avatar, Vector3 direction, bool keepPreview, out int lightId, out bool hierarchyChanged, bool reuseLegacy = false)
         {
             hierarchyChanged = false;
             Transform root = avatar.transform;
@@ -862,9 +895,9 @@ namespace lilMCR.PCSS
                         usePivot = true;
                         hierarchyChanged = false;
                     }
-                    else if(HasLegacyLightAnimationCurves(avatar, light.transform, out string oldLightPath, out int legacyClips, out int legacyCurves))
+                    else if(LegacyCurvesCached(avatar, light, reuseLegacy, out bool fresh, out string oldLightPath, out int legacyClips, out int legacyCurves))
                     {
-                        Debug.LogWarning("[lilMCR PCSS] Kept legacy Key Light hierarchy at '" + oldLightPath
+                    if(fresh) Debug.LogWarning("[lilMCR PCSS] Kept legacy Key Light hierarchy at '" + oldLightPath
                             + "' because " + legacyCurves + " animation curve(s) in " + legacyClips
                             + " clip(s) reference this path. Migrate or duplicate those animations before upgrading to the spherical pivot.");
                         usePivot = false;
@@ -1107,7 +1140,7 @@ namespace lilMCR.PCSS
             List<Material> targets = isolate ? IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Direction") : pcssTargets;
             int id;
             bool hierarchyChanged;
-            float reach = EnsureRig(avatar, direction, true, out id, out hierarchyChanged);
+            float reach = EnsureRig(avatar, direction, true, out id, out hierarchyChanged, !isolate);
             Vector4? signature = ProjectionSignature(FindLight(avatar), avatar);
             foreach(Material m in targets)
             {

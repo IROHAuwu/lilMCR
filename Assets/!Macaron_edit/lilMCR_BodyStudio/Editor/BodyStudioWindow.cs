@@ -120,6 +120,8 @@ namespace lilMCR.BodyStudio
         private string placementCacheDraftHash;
 
         private bool wasInteractiveDrag;
+        private bool pendingMetrics;
+        private double nextMetricsTime;
         private bool pendingPreviewPush;
         private double nextPreviewPushTime;
         private double lastDragEventTime;
@@ -174,6 +176,12 @@ namespace lilMCR.BodyStudio
             if (wasInteractiveDrag)
             {
                 double now = EditorApplication.timeSinceStartup;
+                if (pendingMetrics && now >= nextMetricsTime)
+                {
+                    nextMetricsTime = now + 0.05;
+                    RecomputeMetricsNow();
+                    Repaint();
+                }
                 if (pendingPreviewPush && now >= nextPreviewPushTime)
                 {
                     pendingPreviewPush = false;
@@ -227,6 +235,8 @@ namespace lilMCR.BodyStudio
         private void EndInteractiveDrag()
         {
             wasInteractiveDrag = false;
+            pendingMetrics = false;
+            nextMetricsTime = 0;
             if (pendingPreviewPush)
             {
                 pendingPreviewPush = false;
@@ -284,6 +294,8 @@ namespace lilMCR.BodyStudio
             BodyStudioPreviewState.SetInteractiveDrag(false);
             pendingPreviewPush = false;
             wasInteractiveDrag = false;
+            pendingMetrics = false;
+            nextMetricsTime = 0;
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
@@ -303,6 +315,8 @@ namespace lilMCR.BodyStudio
             BodyStudioPreviewState.SetInteractiveDrag(false);
             pendingPreviewPush = false;
             wasInteractiveDrag = false;
+            pendingMetrics = false;
+            nextMetricsTime = 0;
             ReleaseHairPreviewPause();
             BodyStudioPreviewState.ClearDraftOverride();
             BodyStudioPreviewState.SetActiveStudio(null);
@@ -757,6 +771,7 @@ namespace lilMCR.BodyStudio
 
         private void RecomputeMetricsNow(bool forceCircumferences = false)
         {
+            pendingMetrics = false;
             if (!IsSceneObject(avatar))
             {
                 cachedMetrics = default;
@@ -3511,6 +3526,8 @@ namespace lilMCR.BodyStudio
             cachedDraftDirty = false;
             draftDirtyCacheValid = true;
             wasInteractiveDrag = false;
+            pendingMetrics = false;
+            nextMetricsTime = 0;
             pendingPreviewPush = false;
             BodyStudioPreviewState.SetInteractiveDrag(false);
 
@@ -3582,13 +3599,20 @@ namespace lilMCR.BodyStudio
                 if (wasInteractiveDrag)
                 {
                     wasInteractiveDrag = false;
+                    pendingMetrics = false;
+                    nextMetricsTime = 0;
                     BodyStudioPreviewState.SetInteractiveDrag(false, notify: false);
                 }
                 pendingPreviewPush = false;
                 nextPreviewPushTime = now + 0.02;
                 PushDraftToPreviewState();
             }
-            RecomputeMetricsNow();
+            if (!isContinuousDrag || now >= nextMetricsTime)
+            {
+                nextMetricsTime = isContinuousDrag ? now + 0.05 : 0;
+                RecomputeMetricsNow();
+            }
+            else pendingMetrics = true;
             SyncUnsavedState();
             Repaint();
         }

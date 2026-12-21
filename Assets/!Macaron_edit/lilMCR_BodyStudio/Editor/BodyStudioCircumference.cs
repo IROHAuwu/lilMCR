@@ -1650,7 +1650,7 @@ namespace lilMCR.BodyStudio
                 }
 
                 int boneCount = pm.Bones.Length;
-                var skinMats = new Matrix4x4[boneCount];
+                if (skinMats.Length < boneCount) skinMats = new Matrix4x4[boneCount];
                 Matrix4x4[] binds = pm.Bindposes;
                 for (int b = 0; b < boneCount; b++)
                 {
@@ -1831,6 +1831,14 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        // Main-thread scratch. Weld keys span all meshes in one slice, vertex indices do not.
+        private static readonly Dictionary<PosKey3D, int> weldKeys = new Dictionary<PosKey3D, int>(512);
+        private static readonly List<Vector3> weldPositions = new List<Vector3>(512);
+        private static readonly List<float> weldDistances = new List<float>(512);
+        private static int[] weldStamp = Array.Empty<int>(), weldIds = Array.Empty<int>();
+        private static int weldGeneration;
+        private static Matrix4x4[] skinMats = Array.Empty<Matrix4x4>();
+
         private static BodyCircumferenceSlice SliceBodyMeshes(
             AvatarCircumferenceCache cache,
             BodyCircumferenceKind measureKind,
@@ -1852,9 +1860,12 @@ namespace lilMCR.BodyStudio
             };
 
             float weldScale = 10000f / Mathf.Max(0.20f, cache.AvatarScale);
-            var posToWeld = new Dictionary<PosKey3D, int>(4096);
-            var weldWorldPos = new List<Vector3>(4096);
-            var weldDist = new List<float>(4096);
+            var posToWeld = weldKeys;
+            posToWeld.Clear();
+            var weldWorldPos = weldPositions;
+            weldWorldPos.Clear();
+            var weldDist = weldDistances;
+            weldDist.Clear();
 
             var edgeLookup = new Dictionary<ulong, int>(256);
             var edgePoints2D = new List<Vector2>(256);
@@ -1868,13 +1879,21 @@ namespace lilMCR.BodyStudio
 
                 Vector3[] worldPos = pm.SkinnedWorldPos;
                 int vc = worldPos.Length;
-                var localWeldId = new int[vc];
-                for (int i = 0; i < vc; i++) localWeldId[i] = -1;
-
+                if (weldStamp.Length < vc)
+                {
+                    weldStamp = new int[vc];
+                    weldIds = new int[vc];
+                }
+                if (++weldGeneration == int.MaxValue)
+                {
+                    Array.Clear(weldStamp, 0, weldStamp.Length);
+                    weldGeneration = 1;
+                }
+                int generation = weldGeneration;
                 int GetWeld(int vIdx)
                 {
-                    int w = localWeldId[vIdx];
-                    if (w >= 0) return w;
+                    if (weldStamp[vIdx] == generation) return weldIds[vIdx];
+                    int w;
                     Vector3 wp = worldPos[vIdx];
                     var key = new PosKey3D(wp, weldScale);
                     if (!posToWeld.TryGetValue(key, out w))
@@ -1886,7 +1905,8 @@ namespace lilMCR.BodyStudio
                         if (Mathf.Abs(d) < 1e-7f) d = 1e-7f;
                         weldDist.Add(d);
                     }
-                    localWeldId[vIdx] = w;
+                    weldStamp[vIdx] = generation;
+                    weldIds[vIdx] = w;
                     return w;
                 }
 

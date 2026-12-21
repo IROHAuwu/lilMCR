@@ -1147,7 +1147,7 @@ namespace lilMCR.BodyStudio
             }
 
             BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(_avatarRoot);
-            MacaronBodyStudio studio = BodyStudioPreviewFilter.FindStudioOnAvatar(_avatarRoot);
+            MacaronBodyStudio studio = draft == null ? BodyStudioPreviewFilter.FindStudioOnAvatar(_avatarRoot) : null;
             if (draft == null && studio == null) return;
 
             BodyMainParams activeMain = draft != null ? draft.main : studio.main;
@@ -1512,7 +1512,7 @@ namespace lilMCR.BodyStudio
 
                         wroteHeatmapUv = heatmapOn && previewMesh != null;
                         if (!string.IsNullOrEmpty(fallbackWarning))
-                            BodyStudioPreviewFilter.LogWarningOnce(fallbackWarning, studio);
+                            BodyStudioPreviewFilter.LogWarningOnce(fallbackWarning, studio != null ? studio : (UnityEngine.Object)_avatarRoot);
                     }
                     else if (reuseMesh != null
                         && BodyStudioPreviewGPU.UpdateSkeletonDeltaPreviewMeshInPlace(

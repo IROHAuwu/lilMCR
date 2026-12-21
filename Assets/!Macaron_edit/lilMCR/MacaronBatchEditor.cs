@@ -95,9 +95,8 @@ namespace liltoon_MCR
         {
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
-            CollectTargets();
-            activeCache = ActiveTargets();
-            lilCache = LilScopeTargets();
+            targetsDirty = true;
+            mixedCache.Clear();
             Repaint();
         }
         private bool shadowDirSyncPending;

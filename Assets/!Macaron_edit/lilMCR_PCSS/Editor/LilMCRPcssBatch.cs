@@ -112,6 +112,7 @@ namespace lilMCR.PCSS
 
         private void FlushPendingDirectionSync()
         {
+            LilMCRPcssSetup.EndDirectionDrag();
             if(!directionSyncPending) return;
             directionSyncPending = false;
             if(avatar != null) MacaronLightAdjuster.SyncManagedLights(avatar);
@@ -562,6 +563,7 @@ namespace lilMCR.PCSS
             // down of the drag did it; repeating it froze the drag every few seconds).
             EventType evType = Event.current.type;
             bool dragging = evType == EventType.MouseDrag;
+            if(dragging && !directionSyncPending) LilMCRPcssSetup.EndDirectionDrag();
             if(evType == EventType.MouseUp && directionSyncPending)
             {
                 FlushPendingDirectionSync();
