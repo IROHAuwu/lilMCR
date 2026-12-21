@@ -38,6 +38,9 @@ namespace liltoon_MCR
         private static long s_elapsedTicks;
         private static bool s_hasStats;
         private static bool s_avatarModeForStats;
+        private static bool s_hasCachedDisabled;
+        private static bool s_cachedDisabled;
+        private static readonly Dictionary<Shader, bool> s_isMacaronShaderCache = new Dictionary<Shader, bool>();
 
         // Pure-reflection handles for optional secondary build-error cleanup on IVRCSdkAvatarBuilderApi.
         private static bool s_disposed;
@@ -89,6 +92,7 @@ namespace liltoon_MCR
         {
             bool disabled = !EditorPrefs.GetBool(PrefDisableKey, false);
             EditorPrefs.SetBool(PrefDisableKey, disabled);
+            if(s_hasCachedDisabled) s_cachedDisabled = disabled;
             Menu.SetChecked(MenuPath, disabled);
             Debug.Log("[lilMCR Stripper] Shader stripper " + (disabled ? "DISABLED" : "ENABLED") + " (" + PrefDisableKey + ").");
         }
@@ -102,16 +106,12 @@ namespace liltoon_MCR
 
         public void OnProcessShader(Shader shader, ShaderSnippetData snippet, IList<ShaderCompilerData> data)
         {
-            if(EditorPrefs.GetBool(PrefDisableKey, false)) return;
+            bool disabled = s_hasCachedDisabled
+                ? s_cachedDisabled
+                : EditorPrefs.GetBool(PrefDisableKey, false);
+            if(disabled) return;
             if(shader == null || data == null) return;
-
-            string shaderName = shader.name;
-            if(string.IsNullOrEmpty(shaderName)) return;
-            if(!shaderName.StartsWith("Macaron/", StringComparison.Ordinal)
-                && !shaderName.StartsWith("Hidden/Macaron/", StringComparison.Ordinal))
-            {
-                return;
-            }
+            if(!IsMacaronShader(shader)) return;
 
             int inCount = data.Count;
             if(inCount == 0) return;
@@ -206,6 +206,29 @@ namespace liltoon_MCR
                 || kws.IsEnabled(Keywords.EditorVisualization);
         }
 
+        private static bool IsMacaronShader(Shader shader)
+        {
+            bool isMacaron;
+            if(s_hasCachedDisabled && s_isMacaronShaderCache.TryGetValue(shader, out isMacaron))
+                return isMacaron;
+
+            string shaderName = shader.name;
+            isMacaron = !string.IsNullOrEmpty(shaderName)
+                && (shaderName.StartsWith("Macaron/", StringComparison.Ordinal)
+                    || shaderName.StartsWith("Hidden/Macaron/", StringComparison.Ordinal));
+
+            if(s_hasCachedDisabled)
+                s_isMacaronShaderCache[shader] = isMacaron;
+            return isMacaron;
+        }
+
+        private static void CacheBuildStartPrefs()
+        {
+            s_cachedDisabled = EditorPrefs.GetBool(PrefDisableKey, false);
+            s_hasCachedDisabled = true;
+            s_isMacaronShaderCache.Clear();
+        }
+
         internal static void ResetState()
         {
             s_isVrcAvatarBuild = false;
@@ -218,6 +241,9 @@ namespace liltoon_MCR
             s_elapsedTicks = 0;
             s_hasStats = false;
             s_avatarModeForStats = false;
+            s_hasCachedDisabled = false;
+            s_cachedDisabled = false;
+            s_isMacaronShaderCache.Clear();
         }
 
         internal static void ResetStats(bool avatarMode)
@@ -238,12 +264,14 @@ namespace liltoon_MCR
             TryBindAvatarBuilder();
             s_isVrcAvatarBuild = true;
             ResetStats(true);
+            CacheBuildStartPrefs();
         }
 
         internal static void BeginNonAvatarBuild()
         {
             ResetState();
             ResetStats(false);
+            CacheBuildStartPrefs();
         }
 
         internal static void OnAvatarPreprocess()
@@ -254,6 +282,8 @@ namespace liltoon_MCR
                 ResetStats(true);
             else
                 s_avatarModeForStats = true;
+            if(!s_hasCachedDisabled)
+                CacheBuildStartPrefs();
         }
 
         internal static void FlushAndReset(bool allowZeroPassLog)
@@ -264,7 +294,7 @@ namespace liltoon_MCR
 
         private static void FlushSummary(bool allowZeroPassLog)
         {
-            bool enabled = !EditorPrefs.GetBool(PrefDisableKey, false);
+            bool enabled = !(s_hasCachedDisabled ? s_cachedDisabled : EditorPrefs.GetBool(PrefDisableKey, false));
             bool shouldLog = s_passes > 0 || (s_hasStats && (!enabled || allowZeroPassLog));
             if(!shouldLog) return;
 

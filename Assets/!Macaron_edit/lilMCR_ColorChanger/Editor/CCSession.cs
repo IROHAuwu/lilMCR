@@ -704,11 +704,19 @@ namespace liltoon_MCR.ColorChanger
 
             j.analysisPx = px;
             j.analysisDims = ad;
+            RenderTexture prev = RenderTexture.active;
             RenderTexture small = RenderTexture.GetTemporary(ad.x, ad.y, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-            small.filterMode = FilterMode.Point;
-            Graphics.Blit(j.anchorRT, small);
-            j.analysisAnchor = CCGpu.ReadData(small);
-            ReleaseTemp(small);
+            try
+            {
+                small.filterMode = FilterMode.Point;
+                Graphics.Blit(j.anchorRT, small);
+                j.analysisAnchor = CCGpu.ReadData(small);
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                ReleaseTemp(small);
+            }
         }
 
         // How much of each color the avatar actually shows. The outfit is drawn from six directions (front
@@ -1745,11 +1753,20 @@ namespace liltoon_MCR.ColorChanger
         static Vector3 MeanLab(CCTexJob j, RenderTexture coverage, bool irisOnly)
         {
             Vector2Int ad = AnalysisDims(j.Src);
+            Color[] cov;
+            RenderTexture prev = RenderTexture.active;
             RenderTexture small = RenderTexture.GetTemporary(ad.x, ad.y, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-            small.filterMode = FilterMode.Point;
-            Graphics.Blit(coverage, small);
-            Color[] cov = CCGpu.ReadData(small);
-            ReleaseTemp(small);
+            try
+            {
+                small.filterMode = FilterMode.Point;
+                Graphics.Blit(coverage, small);
+                cov = CCGpu.ReadData(small);
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                ReleaseTemp(small);
+            }
             Color[] px = CCGpu.ReadColors(j.Src, ad.x, ad.y);
             var hair = new List<Vector3>();
             var ear = new List<Vector3>();
@@ -1873,11 +1890,20 @@ namespace liltoon_MCR.ColorChanger
             else j.oddSupported = false;
 
             Vector2Int ad = AnalysisDims(j.Src);
+            Color[] cov;
+            RenderTexture prev = RenderTexture.active;
             RenderTexture small = RenderTexture.GetTemporary(ad.x, ad.y, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-            small.filterMode = FilterMode.Point;
-            Graphics.Blit(j.attrB, small);
-            Color[] cov = CCGpu.ReadData(small);
-            ReleaseTemp(small);
+            try
+            {
+                small.filterMode = FilterMode.Point;
+                Graphics.Blit(j.attrB, small);
+                cov = CCGpu.ReadData(small);
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                ReleaseTemp(small);
+            }
             Color[] px = CCGpu.ReadColors(j.Src, ad.x, ad.y);
             var samples = new List<Vector3>();
             var weights = new List<float>();
@@ -2154,11 +2180,19 @@ namespace liltoon_MCR.ColorChanger
             Color[] cov = null;
             if(coverage != null)
             {
+                RenderTexture prev = RenderTexture.active;
                 RenderTexture small = RenderTexture.GetTemporary(N, N, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-                small.filterMode = FilterMode.Point;
-                Graphics.Blit(coverage, small);
-                cov = CCGpu.ReadData(small);
-                ReleaseTemp(small);
+                try
+                {
+                    small.filterMode = FilterMode.Point;
+                    Graphics.Blit(coverage, small);
+                    cov = CCGpu.ReadData(small);
+                }
+                finally
+                {
+                    RenderTexture.active = prev;
+                    ReleaseTemp(small);
+                }
             }
             var ls = new List<float>();
             Vector2 ab = Vector2.zero; float w = 0f;

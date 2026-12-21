@@ -34,8 +34,35 @@ namespace liltoon_MCR.Indent
         static readonly HashSet<Material> TurnedOff = new HashSet<Material>();
         // Meshes each component has already seen on its avatar. A mesh not in here is new to the avatar.
         static readonly Dictionary<MacaronIndent, HashSet<Renderer>> SeenRenderers = new Dictionary<MacaronIndent, HashSet<Renderer>>();
+        sealed class AvatarCacheEntry
+        {
+            public MacaronIndent indent;
+            public GameObject avatarRoot;
+            public Renderer[] renderers;
+            public ulong lastMaterialSig;
+            public bool hasMaterialSig;
+        }
+
+        struct MatRange
+        {
+            public int start;
+            public int count;
+            public MatRange(int start, int count) { this.start = start; this.count = count; }
+        }
+
         // Components in the open scenes, searched again only after the hierarchy changed (no idle scene scan).
         static readonly List<MacaronIndent> Components = new List<MacaronIndent>();
+        static readonly Dictionary<MacaronIndent, AvatarCacheEntry> AvatarCache = new Dictionary<MacaronIndent, AvatarCacheEntry>();
+        static readonly List<AvatarCacheEntry> s_work = new List<AvatarCacheEntry>();
+        static readonly List<ulong> s_roundSigs = new List<ulong>();
+        static readonly List<Material> s_matScratch = new List<Material>();
+        static readonly List<Material> s_roundMats = new List<Material>();
+        static readonly Dictionary<Renderer, MatRange> s_roundMatMap = new Dictionary<Renderer, MatRange>();
+        static readonly Dictionary<Material, bool> s_roundOn = new Dictionary<Material, bool>();
+        static readonly List<Renderer> s_add = new List<Renderer>();
+        static readonly List<Renderer> s_remove = new List<Renderer>();
+        static readonly List<MacaronIndent> s_gone = new List<MacaronIndent>();
+        static readonly List<Material> s_dead = new List<Material>();
         static bool componentsDirty = true;
 
         static MacaronIndentMaterialSync()
@@ -96,6 +123,7 @@ namespace liltoon_MCR.Indent
         {
             componentsDirty = false;
             Components.Clear();
+            AvatarCache.Clear();
             foreach (Object o in Object.FindObjectsOfType(typeof(MacaronIndent), true))
             {
                 var indent = o as MacaronIndent;
@@ -174,6 +202,38 @@ namespace liltoon_MCR.Indent
             return dialogShown;
         }
 
+        static ulong HashStep(ulong hash, int value)
+        {
+            unchecked
+            {
+                hash ^= (uint)value;
+                return hash * 1099511628211UL;
+            }
+        }
+
+        static AvatarCacheEntry GetOrBuildCache(MacaronIndent indent)
+        {
+            AvatarCacheEntry entry;
+            if (AvatarCache.TryGetValue(indent, out entry) && entry.avatarRoot != null)
+                return entry;
+
+            Transform root = MacaronCore.FindAvatarRoot(indent.transform);
+            if (root == null)
+            {
+                AvatarCache.Remove(indent);
+                return null;
+            }
+
+            if (entry == null) entry = new AvatarCacheEntry();
+            entry.indent = indent;
+            entry.avatarRoot = root.gameObject;
+            entry.renderers = MacaronCore.AvatarRenderers(entry.avatarRoot).ToArray();
+            entry.lastMaterialSig = 0;
+            entry.hasMaterialSig = false;
+            AvatarCache[indent] = entry;
+            return entry;
+        }
+
         static void Poll()
         {
             if (EditorApplication.timeSinceStartup < nextCheck) return;
@@ -189,36 +249,70 @@ namespace liltoon_MCR.Indent
 
             // Gather every avatar first, then read the checkboxes once: a material shared by two avatars must count as
             // "turned on" for both, not only for the one looked at first.
-            var work = new List<KeyValuePair<MacaronIndent, GameObject>>();
-            var renderersOf = new List<List<Renderer>>();
-            foreach (MacaronIndent indent in Components)
+            s_work.Clear();
+            for (int i = 0; i < Components.Count; i++)
             {
-                if (indent == null || indent.autoDetectRenderers) continue;
-                Transform root = MacaronCore.FindAvatarRoot(indent.transform);
-                if (root == null) continue;
-                work.Add(new KeyValuePair<MacaronIndent, GameObject>(indent, root.gameObject));
-                renderersOf.Add(MacaronCore.AvatarRenderers(root.gameObject));
+                MacaronIndent indent = Components[i];
+                if (indent == null) continue;
+                if (indent.autoDetectRenderers)
+                {
+                    AvatarCacheEntry cached;
+                    if (AvatarCache.TryGetValue(indent, out cached)) cached.hasMaterialSig = false;
+                    continue;
+                }
+                AvatarCacheEntry entry = GetOrBuildCache(indent);
+                if (entry == null) continue;
+                s_work.Add(entry);
             }
-            ReadCheckboxes(renderersOf);
+            if (s_work.Count == 0) return;
 
             bool changed = false;
-            for (int i = 0; i < work.Count; i++)
+            try
             {
-                if (SyncAvatar(work[i].Key, work[i].Value, renderersOf[i])) changed = true;
+                ReadCheckboxes(s_work);
+
+                bool anyCheckboxChanged = TurnedOn.Count > 0 || TurnedOff.Count > 0;
+                for (int i = 0; i < s_work.Count; i++)
+                {
+                    AvatarCacheEntry entry = s_work[i];
+                    ulong sig = s_roundSigs[i];
+                    bool sigChanged = !entry.hasMaterialSig || entry.lastMaterialSig != sig;
+                    bool needsSync = sigChanged || anyCheckboxChanged || !SeenRenderers.ContainsKey(entry.indent);
+                    entry.lastMaterialSig = sig;
+                    entry.hasMaterialSig = true;
+                    if (needsSync && SyncAvatar(entry.indent, entry.avatarRoot, entry.renderers)) changed = true;
+                }
+                // Forget components that were destroyed.
+                if (SeenRenderers.Count > 0)
+                {
+                    s_gone.Clear();
+                    foreach (MacaronIndent k in SeenRenderers.Keys) if (k == null) s_gone.Add(k);
+                    for (int i = 0; i < s_gone.Count; i++)
+                    {
+                        SeenRenderers.Remove(s_gone[i]);
+                        AvatarCache.Remove(s_gone[i]);
+                    }
+                    s_gone.Clear();
+                }
+                // Forget materials that were destroyed.
+                if (Known.Count > 0)
+                {
+                    s_dead.Clear();
+                    foreach (Material m in Known.Keys) if (m == null) s_dead.Add(m);
+                    for (int i = 0; i < s_dead.Count; i++) Known.Remove(s_dead[i]);
+                    s_dead.Clear();
+                }
             }
-            // Forget components that were destroyed.
-            if (SeenRenderers.Count > 0)
+            finally
             {
-                var gone = new List<MacaronIndent>();
-                foreach (MacaronIndent k in SeenRenderers.Keys) if (k == null) gone.Add(k);
-                foreach (MacaronIndent k in gone) SeenRenderers.Remove(k);
-            }
-            // Forget materials that were destroyed.
-            if (Known.Count > 0)
-            {
-                var dead = new List<Material>();
-                foreach (Material m in Known.Keys) if (m == null) dead.Add(m);
-                foreach (Material m in dead) Known.Remove(m);
+                s_work.Clear();
+                s_roundSigs.Clear();
+                s_matScratch.Clear();
+                s_roundMats.Clear();
+                s_roundMatMap.Clear();
+                s_roundOn.Clear();
+                s_add.Clear();
+                s_remove.Clear();
             }
             if (changed)
             {
@@ -228,33 +322,85 @@ namespace liltoon_MCR.Indent
         }
 
         // Checkbox changes since the last look, over all avatars at once.
-        static void ReadCheckboxes(List<List<Renderer>> renderersOf)
+        static void ReadCheckboxes(List<AvatarCacheEntry> work)
         {
             TurnedOn.Clear();
             TurnedOff.Clear();
-            var seen = new HashSet<Material>();
-            foreach (List<Renderer> renderers in renderersOf)
+            s_roundSigs.Clear();
+            s_roundMats.Clear();
+            s_roundMatMap.Clear();
+            s_roundOn.Clear();
+
+            for (int w = 0; w < work.Count; w++)
             {
-                foreach (Renderer r in renderers)
+                Renderer[] renderers = work[w].renderers;
+                ulong sig = 14695981039346656037UL;
+                for (int ri = 0; ri < renderers.Length; ri++)
                 {
+                    Renderer r = renderers[ri];
                     if (r == null) continue;
-                    foreach (Material m in r.sharedMaterials)
+                    sig = HashStep(sig, r.GetInstanceID());
+
+                    MatRange range;
+                    if (!s_roundMatMap.TryGetValue(r, out range))
                     {
-                        if (m == null || !seen.Add(m) || !m.HasProperty(EnableProperty)) continue;
-                        bool on = IsOn(m);
-                        bool before;
-                        if (Known.TryGetValue(m, out before))
+                        s_matScratch.Clear();
+                        r.GetSharedMaterials(s_matScratch);
+                        int start = s_roundMats.Count;
+                        int count = s_matScratch.Count;
+                        for (int mi = 0; mi < count; mi++) s_roundMats.Add(s_matScratch[mi]);
+                        range = new MatRange(start, count);
+                        s_roundMatMap[r] = range;
+                    }
+
+                    sig = HashStep(sig, range.count);
+                    int end = range.start + range.count;
+                    for (int mi = range.start; mi < end; mi++)
+                    {
+                        Material m = s_roundMats[mi];
+                        if (m == null)
                         {
-                            if (before && !on) TurnedOff.Add(m);
-                            else if (!before && on) TurnedOn.Add(m);
+                            sig = HashStep(sig, 0);
+                            continue;
                         }
-                        Known[m] = on;
+                        sig = HashStep(sig, m.GetInstanceID());
+
+                        bool on;
+                        if (!s_roundOn.TryGetValue(m, out on))
+                        {
+                            if (m.HasProperty(EnableProperty))
+                            {
+                                on = m.GetFloat(EnableProperty) > 0.5f;
+                                bool before;
+                                if (Known.TryGetValue(m, out before))
+                                {
+                                    if (before && !on) TurnedOff.Add(m);
+                                    else if (!before && on) TurnedOn.Add(m);
+                                }
+                                Known[m] = on;
+                            }
+                            else
+                            {
+                                on = false;
+                            }
+                            s_roundOn[m] = on;
+                        }
+                        sig = HashStep(sig, on ? 1 : 0);
                     }
                 }
+                s_roundSigs.Add(sig);
             }
         }
 
-        static bool SyncAvatar(MacaronIndent indent, GameObject avatar, List<Renderer> renderers)
+        static bool IsOnCached(Material m)
+        {
+            if (m == null) return false;
+            bool on;
+            if (s_roundOn.TryGetValue(m, out on)) return on;
+            return IsOn(m);
+        }
+
+        static bool SyncAvatar(MacaronIndent indent, GameObject avatar, Renderer[] renderers)
         {
             if (indent.targetRenderers == null) indent.targetRenderers = new List<Renderer>();
 
@@ -263,42 +409,71 @@ namespace liltoon_MCR.Indent
             bool firstLook = !SeenRenderers.TryGetValue(indent, out seenBefore);
             if (firstLook) { seenBefore = new HashSet<Renderer>(); SeenRenderers[indent] = seenBefore; }
 
-            var add = new List<Renderer>();
-            var remove = new List<Renderer>();
+            s_add.Clear();
+            s_remove.Clear();
             // A mesh joins when one of its materials was just checked, or when it is new to the avatar and already has a
             // checked material. A mesh the user took out of the list is neither, so it is not taken back.
-            foreach (Renderer r in renderers)
+            for (int ri = 0; ri < renderers.Length; ri++)
             {
+                Renderer r = renderers[ri];
                 if (r == null) continue;
                 bool isNew = seenBefore.Add(r) && !firstLook;
                 if (indent.targetRenderers.Contains(r) || !r.transform.IsChildOf(avatar.transform)) continue;
-                if (!MacaronIndentPreview.HasMacaronMaterial(r)) continue;
-                foreach (Material m in r.sharedMaterials)
+
+                MatRange range;
+                if (!s_roundMatMap.TryGetValue(r, out range) || range.count == 0) continue;
+                int end = range.start + range.count;
+                bool hasMacaron = false;
+                bool shouldAdd = false;
+                for (int mi = range.start; mi < end; mi++)
                 {
-                    if (m == null || !IsOn(m)) continue;
-                    if (isNew || TurnedOn.Contains(m)) { add.Add(r); break; }
+                    Material m = s_roundMats[mi];
+                    if (m == null) continue;
+                    if (!hasMacaron && MacaronCore.IsMacaronMaterial(m)) hasMacaron = true;
+                    if (!shouldAdd && IsOnCached(m) && (isNew || TurnedOn.Contains(m))) shouldAdd = true;
+                    if (hasMacaron && shouldAdd) break;
                 }
+                if (hasMacaron && shouldAdd) s_add.Add(r);
             }
             // A target mesh whose material was just unchecked leaves when none of its materials is checked any more.
             if (TurnedOff.Count > 0)
             {
-                foreach (Renderer r in indent.targetRenderers)
+                for (int ti = 0; ti < indent.targetRenderers.Count; ti++)
                 {
+                    Renderer r = indent.targetRenderers[ti];
                     if (r == null) continue;
                     bool touched = false, anyOn = false;
-                    foreach (Material m in r.sharedMaterials)
+                    MatRange range;
+                    if (s_roundMatMap.TryGetValue(r, out range))
                     {
-                        if (m == null) continue;
-                        if (TurnedOff.Contains(m)) touched = true;
-                        if (IsOn(m)) anyOn = true;
+                        int end = range.start + range.count;
+                        for (int mi = range.start; mi < end; mi++)
+                        {
+                            Material m = s_roundMats[mi];
+                            if (m == null) continue;
+                            if (TurnedOff.Contains(m)) touched = true;
+                            if (IsOnCached(m)) anyOn = true;
+                        }
                     }
-                    if (touched && !anyOn) remove.Add(r);
+                    else
+                    {
+                        s_matScratch.Clear();
+                        r.GetSharedMaterials(s_matScratch);
+                        for (int mi = 0; mi < s_matScratch.Count; mi++)
+                        {
+                            Material m = s_matScratch[mi];
+                            if (m == null) continue;
+                            if (TurnedOff.Contains(m)) touched = true;
+                            if (IsOnCached(m)) anyOn = true;
+                        }
+                    }
+                    if (touched && !anyOn) s_remove.Add(r);
                 }
             }
-            if (add.Count == 0 && remove.Count == 0) return false;
+            if (s_add.Count == 0 && s_remove.Count == 0) return false;
 
-            foreach (Renderer r in remove) indent.targetRenderers.Remove(r);
-            foreach (Renderer r in add) indent.targetRenderers.Add(r);
+            for (int i = 0; i < s_remove.Count; i++) indent.targetRenderers.Remove(s_remove[i]);
+            for (int i = 0; i < s_add.Count; i++) indent.targetRenderers.Add(s_add[i]);
             EditorUtility.SetDirty(indent);
             if (indent.gameObject.scene.IsValid()) UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(indent.gameObject.scene);
             return true;

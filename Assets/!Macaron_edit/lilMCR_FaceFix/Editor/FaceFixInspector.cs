@@ -17,6 +17,9 @@ namespace lilMCR.FaceFix
         string searchQuery = "";
         Vector2 modScroll;
         Vector2 tgtScroll;
+        GameObject cachedSiblingRoot;
+        MacaronFaceFix[] cachedSiblingFixes;
+        bool siblingFixesDirty = true;
 
         [MenuItem(MacaronCore.MenuRoot + "Face Fix 顔のシェイプ修正", false, 52)]
         static void AddToSelectedAvatar()
@@ -81,18 +84,46 @@ namespace lilMCR.FaceFix
             FaceFixPreviewState.RequestRefresh();
             FaceFixPreviewState.InspectorShown(target as MacaronFaceFix);
             MacaronUndoHelper.Subscribe(OnUndo);
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
+            RefreshSiblingFixes(target as MacaronFaceFix);
         }
 
         void OnDisable()
         {
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MacaronUndoHelper.Unsubscribe(OnUndo);
             var c = target as MacaronFaceFix;
             if (c != null) FaceFixPreviewState.ClearTestFor(c);
             FaceFixPreviewState.InspectorHidden(c);
+            cachedSiblingRoot = null;
+            cachedSiblingFixes = null;
+            siblingFixesDirty = true;
+        }
+
+        void OnHierarchyChanged()
+        {
+            siblingFixesDirty = true;
+        }
+
+        void RefreshSiblingFixes(MacaronFaceFix c)
+        {
+            siblingFixesDirty = false;
+            if (c == null)
+            {
+                cachedSiblingRoot = null;
+                cachedSiblingFixes = null;
+                return;
+            }
+            cachedSiblingRoot = FindAvatarRoot(c.gameObject);
+            cachedSiblingFixes = cachedSiblingRoot != null
+                ? cachedSiblingRoot.GetComponentsInChildren<MacaronFaceFix>(true)
+                : null;
         }
 
         void OnUndo()
         {
+            siblingFixesDirty = true;
             FaceFixAnalyzer.InvalidateCache();
             FaceFixPreviewState.RequestRefresh();
             Repaint();
@@ -141,11 +172,14 @@ namespace lilMCR.FaceFix
                 }
                 if (c.faceRenderer != null)
                 {
-                    GameObject root = FindAvatarRoot(c.gameObject);
-                    if (root != null)
+                    if (siblingFixesDirty || cachedSiblingRoot == null)
+                        RefreshSiblingFixes(c);
+                    if (cachedSiblingFixes != null)
                     {
-                        foreach (MacaronFaceFix other in root.GetComponentsInChildren<MacaronFaceFix>(true))
+                        for (int i = 0; i < cachedSiblingFixes.Length; i++)
                         {
+                            MacaronFaceFix other = cachedSiblingFixes[i];
+                            if (other == null) continue;
                             if (other == c) break;
                             if (other.faceRenderer == c.faceRenderer && other.enabled && other.gameObject.activeInHierarchy)
                             {

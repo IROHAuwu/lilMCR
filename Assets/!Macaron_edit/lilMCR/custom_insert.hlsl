@@ -1518,9 +1518,6 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bo
     float diff = clip.z - sceneDepth - _MCR_ShadowOffset.x;
     [branch]
     if(diff <= r.thickness * 0.5 || diff >= r.rejectDist) return 0.0;
-    float h = smoothstep(r.thickness * 0.5, r.thickness * 0.5 + r.edge, diff);
-    // Far in front = other player / object between camera and avatar -> not an occluder.
-    h *= 1.0 - smoothstep(r.rejectDist * 0.7, r.rejectDist, diff);
 
     // Self-shadow tests in 3D, on the point the depth texture holds (rebuilt at the depth texel center, where the
     // depth was stored, see MCR_DepthTexelCenter).
@@ -1533,6 +1530,10 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bo
     float occHeight = dot(toOccluder, s.nView);
     [branch]
     if(occHeight <= r.thickness) return 0.0;
+
+    float h = smoothstep(r.thickness * 0.5, r.thickness * 0.5 + r.edge, diff);
+    // Far in front = other player / object between camera and avatar -> not an occluder.
+    h *= 1.0 - smoothstep(r.rejectDist * 0.7, r.rejectDist, diff);
 
     float occLen = length(toOccluder);
     float surfaceTol = r.thickness + occLen * 0.08;
@@ -2034,10 +2035,11 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
     float distSum = 0.0;
     float distWeight = 0.0;
 
+    float sliceStep = MCR_PI / (float)slices;
     [loop]
     for(int slice = 0; slice < min(MCR_GTAO_MAX_SLICES, slices); slice++)
     {
-        float phi = ((float)slice + sliceRotate) * (MCR_PI / (float)slices);
+        float phi = ((float)slice + sliceRotate) * sliceStep;
         float3 dir;
         sincos(phi, dir.y, dir.x);
         dir.z = 0.0;
@@ -2086,11 +2088,11 @@ float2 MCR_GTAOKernel(int bandMode, bool regular, MCRSurface s, MCRDepthInfo di,
         float cos1 = lowCos1;
         float d0 = 0.0;
         float d1 = 0.0;
+        float sideJitter = (frac(rawNoiseY + (float)slice * MCR_GOLDEN_RATIO) - 0.5) * (0.55 * occNoise);
         [loop]
         for(int side = 0; side < 2; side++)
         {
             float d;
-            float sideJitter = (frac(rawNoiseY + (float)slice * MCR_GOLDEN_RATIO) - 0.5) * (0.55 * saturate(_MCR_OccNoise));
             float h = MCR_GTAOHorizon(bandMode, regular, s, di, origin, side == 0 ? stepPx : -stepPx, viewDir, reach,
                 side == 0 ? lowCos0 : lowCos1, reachLenPx, steps, wideSteps, wideReach,
                 side == 0 ? sideJitter : -sideJitter, focus, decay, edgeSoft, d);

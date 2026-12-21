@@ -55,6 +55,28 @@ lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
         LIL_VERTEX_POSITION_INPUTS(input[2].positionOS, vertexInput_2);
 
         #if defined(_MCR_INDENT_ON) && defined(MCR_INDENT_INCLUDED)
+            #if !defined(LIL_PASS_SHADOWCASTER)
+                if(vertexInput_0.positionCS.w > 0.0 && vertexInput_1.positionCS.w > 0.0 && vertexInput_2.positionCS.w > 0.0)
+                {
+                    float lim0 = vertexInput_0.positionCS.w * 1.25;
+                    float lim1 = vertexInput_1.positionCS.w * 1.25;
+                    float lim2 = vertexInput_2.positionCS.w * 1.25;
+                    bool outOfScreen =
+                        (vertexInput_0.positionCS.x >  lim0 && vertexInput_1.positionCS.x >  lim1 && vertexInput_2.positionCS.x >  lim2) ||
+                        (vertexInput_0.positionCS.x < -lim0 && vertexInput_1.positionCS.x < -lim1 && vertexInput_2.positionCS.x < -lim2) ||
+                        (vertexInput_0.positionCS.y >  lim0 && vertexInput_1.positionCS.y >  lim1 && vertexInput_2.positionCS.y >  lim2) ||
+                        (vertexInput_0.positionCS.y < -lim0 && vertexInput_1.positionCS.y < -lim1 && vertexInput_2.positionCS.y < -lim2);
+                    if(outOfScreen)
+                    {
+                        output.edge[0] = 0.0;
+                        output.edge[1] = 0.0;
+                        output.edge[2] = 0.0;
+                        output.inside  = 0.0;
+                        return output;
+                    }
+                }
+            #endif
+
             float3 indentEdge = MCR_IndentCalcPatchEdgeFactors(
                 vertexInput_0.positionWS,
                 vertexInput_1.positionWS,
@@ -90,21 +112,6 @@ lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
             tessFactor.w = (edgeFactors.x <= 1.0 && edgeFactors.y <= 1.0 && edgeFactors.z <= 1.0)
                 ? 1.0
                 : (edgeFactors.x + edgeFactors.y + edgeFactors.z) / 3.0;
-
-            #if !defined(LIL_PASS_SHADOWCASTER)
-                if(vertexInput_0.positionCS.w > 0.0 && vertexInput_1.positionCS.w > 0.0 && vertexInput_2.positionCS.w > 0.0)
-                {
-                    float2 ndc0 = vertexInput_0.positionCS.xy / vertexInput_0.positionCS.w;
-                    float2 ndc1 = vertexInput_1.positionCS.xy / vertexInput_1.positionCS.w;
-                    float2 ndc2 = vertexInput_2.positionCS.xy / vertexInput_2.positionCS.w;
-                    bool outOfScreen =
-                        (ndc0.x >  1.25 && ndc1.x >  1.25 && ndc2.x >  1.25) ||
-                        (ndc0.x < -1.25 && ndc1.x < -1.25 && ndc2.x < -1.25) ||
-                        (ndc0.y >  1.25 && ndc1.y >  1.25 && ndc2.y >  1.25) ||
-                        (ndc0.y < -1.25 && ndc1.y < -1.25 && ndc2.y < -1.25);
-                    if(outOfScreen) tessFactor = 0.0;
-                }
-            #endif
 
             output.edge[0] = tessFactor.x;
             output.edge[1] = tessFactor.y;

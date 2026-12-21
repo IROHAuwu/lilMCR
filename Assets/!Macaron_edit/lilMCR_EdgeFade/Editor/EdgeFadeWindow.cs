@@ -56,6 +56,7 @@ namespace lilMCR.EdgeFade
 
         // Scene preview
         const string PreviewCoordinatorId = "lilMCR.EdgeFade";
+        const double BackgroundSyncInterval = 0.15;
         static readonly HashSet<EdgeFadeWindow> s_instances = new HashSet<EdgeFadeWindow>();
         static bool s_coordinatorRegistered;
 
@@ -65,6 +66,15 @@ namespace lilMCR.EdgeFade
         bool originalForceRenderingOff;
         bool suspendedByCoordinator;
         Material suspendedSlotMaterial;
+        double nextSceneSyncAt;
+        Mesh cachedPreviewMesh;
+        int cachedBlendShapeCount;
+        float[] cachedBlendWeights;
+        Vector3 lastSyncPos;
+        Quaternion lastSyncRot;
+        Vector3 lastSyncScale;
+        bool lastSyncActive;
+        bool hasLastSyncState;
 
         [InitializeOnLoadMethod]
         static void RegisterPreviewCoordinator()
@@ -209,6 +219,8 @@ namespace lilMCR.EdgeFade
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged += OnPlayMode;
             MacaronUndoHelper.Subscribe(OnUndoRedo);
+            Undo.postprocessModifications -= OnPostprocessModifications;
+            Undo.postprocessModifications += OnPostprocessModifications;
             LoadTarget(false);
         }
 
@@ -219,11 +231,30 @@ namespace lilMCR.EdgeFade
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             EditorApplication.playModeStateChanged -= OnPlayMode;
             MacaronUndoHelper.Unsubscribe(OnUndoRedo);
+            Undo.postprocessModifications -= OnPostprocessModifications;
             suspendedByCoordinator = false;
             suspendedSlotMaterial = null;
             EndScenePreview();
             ClearPreview();
             if (s_instances.Count == 0) DestroyLineMat();
+        }
+
+        UndoPropertyModification[] OnPostprocessModifications(UndoPropertyModification[] modifications)
+        {
+            if (previewObject != null && hiddenRenderer != null && modifications != null)
+            {
+                Transform hiddenTf = hiddenRenderer.transform;
+                for (int i = 0; i < modifications.Length; i++)
+                {
+                    Object targetObj = modifications[i].currentValue != null ? modifications[i].currentValue.target : null;
+                    if (targetObj == hiddenRenderer || targetObj == hiddenTf)
+                    {
+                        nextSceneSyncAt = 0;
+                        break;
+                    }
+                }
+            }
+            return modifications;
         }
 
         void OnBeforeAssemblyReload()
@@ -261,7 +292,11 @@ namespace lilMCR.EdgeFade
             bool matChanged = currentMat != loadedSlotMaterial;
             bool triCountChanged = currentMesh != null && (tris == null || Math.Max(0, currentSubTriCount) * 3 != tris.Length);
             bool selChanged = !MatchesSet(selected, savedTriangles) || !MatchesSet(edgeSelected, savedEdge);
-            if (!meshChanged && !slotChanged && !matChanged && !triCountChanged && !selChanged) return;
+            if (!meshChanged && !slotChanged && !matChanged && !triCountChanged && !selChanged)
+            {
+                if (previewObject != null) SyncScenePreviewImmediate();
+                return;
+            }
 
             if (meshChanged && savedTriangles != null && savedTriangles.Length > 0 &&
                 savedTriangleCount > 0 && currentSubTriCount >= 0 && savedTriangleCount != currentSubTriCount)
@@ -462,8 +497,13 @@ namespace lilMCR.EdgeFade
 
         void Tick()
         {
-            SyncScenePreview();
-            if (previewAt < 0 || EditorApplication.timeSinceStartup < previewAt) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (previewObject != null && now >= nextSceneSyncAt)
+            {
+                nextSceneSyncAt = now + BackgroundSyncInterval;
+                SyncScenePreview();
+            }
+            if (previewAt < 0 || now < previewAt) return;
             previewAt = -1;
             ClearPreview();
             if (targetRenderer == null || mesh == null) { EndScenePreview(); Repaint(); return; }
@@ -528,24 +568,85 @@ namespace lilMCR.EdgeFade
             if (slot < mats.Length) mats[slot] = m;
             previewRenderer.sharedMaterials = mats;
             hiddenRenderer.forceRenderingOff = true;    // not serialized: the scene is not modified
-            SyncScenePreview();
+            SyncScenePreviewImmediate();
             SceneView.RepaintAll();
+        }
+
+        void SyncScenePreviewImmediate()
+        {
+            nextSceneSyncAt = EditorApplication.timeSinceStartup + BackgroundSyncInterval;
+            SyncScenePreview();
         }
 
         void SyncScenePreview()
         {
             if (previewObject == null) return;
             if (hiddenRenderer == null) { EndScenePreview(); return; }
-            var t = hiddenRenderer.transform;
-            previewObject.transform.SetPositionAndRotation(t.position, t.rotation);
-            previewObject.transform.localScale = t.lossyScale;
-            previewObject.SetActive(hiddenRenderer.gameObject.activeInHierarchy && hiddenRenderer.enabled);
-            if (hiddenRenderer is SkinnedMeshRenderer s && previewRenderer is SkinnedMeshRenderer c && s.sharedMesh != null)
-                for (int i = 0; i < s.sharedMesh.blendShapeCount; i++)
+
+            Transform t = hiddenRenderer.transform;
+            Vector3 pos = t.position;
+            Quaternion rot = t.rotation;
+            Vector3 scale = t.lossyScale;
+            bool active = hiddenRenderer.gameObject.activeInHierarchy && hiddenRenderer.enabled;
+
+            Transform pt = previewObject.transform;
+            bool posChanged = !hasLastSyncState || pos.x != lastSyncPos.x || pos.y != lastSyncPos.y || pos.z != lastSyncPos.z;
+            bool rotChanged = !hasLastSyncState || rot.x != lastSyncRot.x || rot.y != lastSyncRot.y || rot.z != lastSyncRot.z || rot.w != lastSyncRot.w;
+            if (posChanged || rotChanged)
+            {
+                pt.SetPositionAndRotation(pos, rot);
+                lastSyncPos = pos;
+                lastSyncRot = rot;
+            }
+            if (!hasLastSyncState || scale.x != lastSyncScale.x || scale.y != lastSyncScale.y || scale.z != lastSyncScale.z)
+            {
+                pt.localScale = scale;
+                lastSyncScale = scale;
+            }
+            if (!hasLastSyncState || active != lastSyncActive || previewObject.activeSelf != active)
+            {
+                previewObject.SetActive(active);
+                lastSyncActive = active;
+            }
+
+            if (hiddenRenderer is SkinnedMeshRenderer s && previewRenderer is SkinnedMeshRenderer c)
+            {
+                Mesh sm = s.sharedMesh;
+                Mesh cm = c.sharedMesh;
+                if (sm != null && cm != null)
                 {
-                    float w = s.GetBlendShapeWeight(i);
-                    if (c.GetBlendShapeWeight(i) != w) c.SetBlendShapeWeight(i, w);
+                    bool resetWeights = !hasLastSyncState;
+                    if (sm != cachedPreviewMesh)
+                    {
+                        cachedPreviewMesh = sm;
+                        cachedBlendShapeCount = sm.blendShapeCount;
+                        if (cachedBlendWeights == null || cachedBlendWeights.Length < cachedBlendShapeCount)
+                            cachedBlendWeights = new float[cachedBlendShapeCount];
+                        resetWeights = true;
+                    }
+                    int count = sm == cm ? cachedBlendShapeCount : Mathf.Min(cachedBlendShapeCount, cm.blendShapeCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        float w = s.GetBlendShapeWeight(i);
+                        if (resetWeights)
+                        {
+                            cachedBlendWeights[i] = w;
+                            if (c.GetBlendShapeWeight(i) != w) c.SetBlendShapeWeight(i, w);
+                        }
+                        else if (cachedBlendWeights[i] != w)
+                        {
+                            cachedBlendWeights[i] = w;
+                            c.SetBlendShapeWeight(i, w);
+                        }
+                    }
                 }
+                else
+                {
+                    cachedPreviewMesh = null;
+                    cachedBlendShapeCount = 0;
+                }
+            }
+            hasLastSyncState = true;
         }
 
         Material CurrentUnwrappedSlotMaterial()
@@ -610,6 +711,10 @@ namespace lilMCR.EdgeFade
             hiddenRenderer = null;
             if (previewObject != null) DestroyImmediate(previewObject);
             previewObject = null; previewRenderer = null;
+            cachedPreviewMesh = null;
+            cachedBlendShapeCount = 0;
+            hasLastSyncState = false;
+            nextSceneSyncAt = 0;
             SceneView.RepaintAll();
         }
 
@@ -655,7 +760,7 @@ namespace lilMCR.EdgeFade
                     scroll = EditorGUILayout.BeginScrollView(scroll);
                     EditorGUI.BeginChangeCheck();
                     DrawSettings();
-                    if (EditorGUI.EndChangeCheck()) RequestPreview();
+                    if (EditorGUI.EndChangeCheck()) { nextSceneSyncAt = 0; RequestPreview(); }
                     DrawResult();
                     EditorGUILayout.EndScrollView();
                     DrawApply();

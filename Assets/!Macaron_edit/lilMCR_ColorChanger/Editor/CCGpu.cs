@@ -150,6 +150,7 @@ namespace liltoon_MCR.ColorChanger
         public static void Dilate(RenderTexture rt, int iterations, bool average)
         {
             if(iterations <= 0) return;
+            RenderTexture prev = RenderTexture.active;
             RenderTexture tmp = RenderTexture.GetTemporary(rt.descriptor);
             FilterMode keep = rt.filterMode;
             try
@@ -172,6 +173,7 @@ namespace liltoon_MCR.ColorChanger
             finally
             {
                 rt.filterMode = keep;
+                RenderTexture.active = prev;
                 RenderTexture.ReleaseTemporary(tmp);
             }
         }
@@ -183,22 +185,41 @@ namespace liltoon_MCR.ColorChanger
                 hideFlags = HideFlags.HideAndDontSave
             };
             RenderTexture prev = RenderTexture.active;
-            RenderTexture.active = rt;
-            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, mips);
-            tex.Apply(mips);
-            RenderTexture.active = prev;
-            return tex;
+            try
+            {
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, mips);
+                tex.Apply(mips);
+                return tex;
+            }
+            catch
+            {
+                UnityEngine.Object.DestroyImmediate(tex);
+                throw;
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+            }
         }
 
         public static Color[] ReadColors(Texture src, int w, int h)
         {
+            RenderTexture prev = RenderTexture.active;
             RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-            Graphics.Blit(src, rt);
-            Texture2D t = ReadBack(rt, false);
-            Color[] px = t.GetPixels();
-            UnityEngine.Object.DestroyImmediate(t);
-            RenderTexture.ReleaseTemporary(rt);
-            return px;
+            Texture2D t = null;
+            try
+            {
+                Graphics.Blit(src, rt);
+                t = ReadBack(rt, false);
+                return t.GetPixels();
+            }
+            finally
+            {
+                if(t != null) UnityEngine.Object.DestroyImmediate(t);
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+            }
         }
 
         public static Color[] ReadData(RenderTexture rt)

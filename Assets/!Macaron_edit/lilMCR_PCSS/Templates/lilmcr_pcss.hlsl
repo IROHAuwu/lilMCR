@@ -1241,9 +1241,39 @@ float3 LMP_CalcPatchEdgeFactors(float3 posWS0, float3 posWS1, float3 posWS2, flo
 }
 #endif
 
-lmpAppdata lmpVertTess(lmpAppdata input)
+struct lmpTessAppdata
 {
-    return input;
+    float4 positionOS   : POSITION;
+    float3 normalOS     : NORMAL;
+    float2 uv0          : TEXCOORD0;
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    float2 uv6          : TEXCOORD1;
+    float4 smoothHand   : TEXCOORD2;
+#endif
+    LIL_VERTEX_INPUT_INSTANCE_ID
+};
+
+lmpTessAppdata lmpVertTess(lmpAppdata input)
+{
+    lmpTessAppdata o = (lmpTessAppdata)0;
+    LIL_SETUP_INSTANCE_ID(input);
+    LIL_TRANSFER_INSTANCE_ID(input, o);
+    o.positionOS = input.positionOS;
+    o.normalOS   = input.normalOS;
+    o.uv0        = input.uv0;
+#if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    o.uv6        = input.uv6;
+    #if defined(LMP_ACTIVE)
+        [branch]
+        if(MCR_IndentActive())
+        {
+            int hand = 0;
+            float3 smoothOS = MCR_IndentDecodeUV6(input.uv6, input.normalOS, input.tangentOS, hand);
+            o.smoothHand = float4(smoothOS, (float)hand);
+        }
+    #endif
+#endif
+    return o;
 }
 
 [domain("tri")]
@@ -1255,12 +1285,12 @@ lmpAppdata lmpVertTess(lmpAppdata input)
 [outputtopology("triangle_cw")]
 [patchconstantfunc("lmpHullConst")]
 [outputcontrolpoints(3)]
-lmpAppdata lmpHull(InputPatch<lmpAppdata, 3> input, uint id : SV_OutputControlPointID)
+lmpTessAppdata lmpHull(InputPatch<lmpTessAppdata, 3> input, uint id : SV_OutputControlPointID)
 {
     return input[id];
 }
 
-lmpTessellationFactors lmpHullConst(InputPatch<lmpAppdata, 3> input)
+lmpTessellationFactors lmpHullConst(InputPatch<lmpTessAppdata, 3> input)
 {
     lmpTessellationFactors output = (lmpTessellationFactors)0;
     LIL_SETUP_INSTANCE_ID(input[0]);
@@ -1275,6 +1305,28 @@ lmpTessellationFactors lmpHullConst(InputPatch<lmpAppdata, 3> input)
     LIL_VERTEX_POSITION_INPUTS(input[0].positionOS, vertexInput_0);
     LIL_VERTEX_POSITION_INPUTS(input[1].positionOS, vertexInput_1);
     LIL_VERTEX_POSITION_INPUTS(input[2].positionOS, vertexInput_2);
+
+    #if LMP_INDENT_TESS_AVAILABLE
+        if(vertexInput_0.positionCS.w > 0.0 && vertexInput_1.positionCS.w > 0.0 && vertexInput_2.positionCS.w > 0.0)
+        {
+            float lim0 = vertexInput_0.positionCS.w * 1.25;
+            float lim1 = vertexInput_1.positionCS.w * 1.25;
+            float lim2 = vertexInput_2.positionCS.w * 1.25;
+            bool outOfScreen =
+                (vertexInput_0.positionCS.x >  lim0 && vertexInput_1.positionCS.x >  lim1 && vertexInput_2.positionCS.x >  lim2) ||
+                (vertexInput_0.positionCS.x < -lim0 && vertexInput_1.positionCS.x < -lim1 && vertexInput_2.positionCS.x < -lim2) ||
+                (vertexInput_0.positionCS.y >  lim0 && vertexInput_1.positionCS.y >  lim1 && vertexInput_2.positionCS.y >  lim2) ||
+                (vertexInput_0.positionCS.y < -lim0 && vertexInput_1.positionCS.y < -lim1 && vertexInput_2.positionCS.y < -lim2);
+            if(outOfScreen)
+            {
+                output.edge[0] = 0.0;
+                output.edge[1] = 0.0;
+                output.edge[2] = 0.0;
+                output.inside  = 0.0;
+                return output;
+            }
+        }
+    #endif
 
     float4 tessFactor = float4(1.0, 1.0, 1.0, 1.0);
     bool useRim = true;
@@ -1315,20 +1367,6 @@ lmpTessellationFactors lmpHullConst(InputPatch<lmpAppdata, 3> input)
         tessFactor.w = (tessFactor.x <= 1.0 && tessFactor.y <= 1.0 && tessFactor.z <= 1.0)
             ? 1.0
             : (tessFactor.x + tessFactor.y + tessFactor.z) / 3.0;
-
-        if(vertexInput_0.positionCS.w > 0.0 && vertexInput_1.positionCS.w > 0.0 && vertexInput_2.positionCS.w > 0.0)
-        {
-            float2 ndc0 = vertexInput_0.positionCS.xy / vertexInput_0.positionCS.w;
-            float2 ndc1 = vertexInput_1.positionCS.xy / vertexInput_1.positionCS.w;
-            float2 ndc2 = vertexInput_2.positionCS.xy / vertexInput_2.positionCS.w;
-            if((ndc0.x >  1.25 && ndc1.x >  1.25 && ndc2.x >  1.25) ||
-               (ndc0.x < -1.25 && ndc1.x < -1.25 && ndc2.x < -1.25) ||
-               (ndc0.y >  1.25 && ndc1.y >  1.25 && ndc2.y >  1.25) ||
-               (ndc0.y < -1.25 && ndc1.y < -1.25 && ndc2.y < -1.25))
-            {
-                tessFactor = 0.0;
-            }
-        }
     #else
         tessFactor.w = (tessFactor.x + tessFactor.y + tessFactor.z) / 3.0;
         float4 pos[3] = {vertexInput_0.positionCS, vertexInput_1.positionCS, vertexInput_2.positionCS};
@@ -1350,7 +1388,7 @@ lmpTessellationFactors lmpHullConst(InputPatch<lmpAppdata, 3> input)
 }
 
 [domain("tri")]
-lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpAppdata, 3> input, float3 bary : SV_DomainLocation)
+lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpTessAppdata, 3> input, float3 bary : SV_DomainLocation)
 {
     lmpAppdata output = (lmpAppdata)0;
     LIL_TRANSFER_INSTANCE_ID(input[0], output);
@@ -1373,14 +1411,10 @@ lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpAppdata, 3
     }
 
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
-    int hand0 = 0, hand1 = 0, hand2 = 0;
-    float3 smooth0 = MCR_IndentDecodeUV6(input[0].uv6, input[0].normalOS, input[0].tangentOS, hand0);
-    float3 smooth1 = MCR_IndentDecodeUV6(input[1].uv6, input[1].normalOS, input[1].tangentOS, hand1);
-    float3 smooth2 = MCR_IndentDecodeUV6(input[2].uv6, input[2].normalOS, input[2].tangentOS, hand2);
-    float3 interpSmoothOS = smooth0 * bary.x + smooth1 * bary.y + smooth2 * bary.z;
+    float3 interpSmoothOS = input[0].smoothHand.xyz * bary.x + input[1].smoothHand.xyz * bary.y + input[2].smoothHand.xyz * bary.z;
     float sLen2 = dot(interpSmoothOS, interpSmoothOS);
     interpSmoothOS = sLen2 > 1e-12 ? interpSmoothOS * rsqrt(sLen2) : output.normalOS;
-    float interpHandF = (float)hand0 * bary.x + (float)hand1 * bary.y + (float)hand2 * bary.z;
+    float interpHandF = input[0].smoothHand.w * bary.x + input[1].smoothHand.w * bary.y + input[2].smoothHand.w * bary.z;
     int interpHand = (interpHandF > 0.5) ? 1 : ((interpHandF < -0.5) ? -1 : 0);
     return lmpVertImpl(output, true, interpSmoothOS, interpHand);
 #else

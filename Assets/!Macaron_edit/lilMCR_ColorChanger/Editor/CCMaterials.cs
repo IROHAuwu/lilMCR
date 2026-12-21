@@ -45,18 +45,25 @@ namespace liltoon_MCR.ColorChanger
             bool n;
             if(neutralCache.TryGetValue(tex, out n)) return n;
             const int S = 32;
-            var rt = RenderTexture.GetTemporary(S, S, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var prev = RenderTexture.active;
-            Graphics.Blit(tex, rt);
-            RenderTexture.active = rt;
-            var t = new Texture2D(S, S, TextureFormat.RGBA32, false, false);
-            t.ReadPixels(new Rect(0, 0, S, S), 0, 0);
-            t.Apply();
-            RenderTexture.active = prev;
-            RenderTexture.ReleaseTemporary(rt);
+            var rt = RenderTexture.GetTemporary(S, S, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            Texture2D t = null;
             int colored = 0;
-            foreach(var c in t.GetPixels()) if(CCMath.ToLch(CCMath.SrgbToLab(c)).y >= 0.03f) colored++;
-            UnityEngine.Object.DestroyImmediate(t);
+            try
+            {
+                Graphics.Blit(tex, rt);
+                RenderTexture.active = rt;
+                t = new Texture2D(S, S, TextureFormat.RGBA32, false, false);
+                t.ReadPixels(new Rect(0, 0, S, S), 0, 0);
+                t.Apply();
+                foreach(var c in t.GetPixels()) if(CCMath.ToLch(CCMath.SrgbToLab(c)).y >= 0.03f) colored++;
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                if(t != null) UnityEngine.Object.DestroyImmediate(t);
+            }
             n = colored <= S * S / 50;
             neutralCache[tex] = n;
             return n;

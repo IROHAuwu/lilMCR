@@ -347,64 +347,13 @@ float MCR_IndentSegmentDistance(float3 p1, float3 q1, float3 p2, float3 q2)
     return sqrt(max(dot(diff, diff), 0.0));
 }
 
-float MCR_IndentCalcSingleEdgeFactor(
-    float3 w0,
-    float3 w1,
-    int hand0,
-    int hand1,
-    int count,
-    int selfPid,
-    bool excludeOwn,
-    float m_soft,
-    float maxFactor,
-    float targetEdge)
+// Deterministic lexicographical endpoint ordering guarantees bit-identical results across shared opposite-winding edges.
+void MCR_IndentSortEdgeEndpointsWS(float3 w0, float3 w1, out float3 pA, out float3 pB)
 {
-    // Deterministic lexicographical endpoint ordering guarantees bit-identical results across shared opposite-winding edges.
     bool swapEnds = (w1.x < w0.x)
         || (w1.x == w0.x && (w1.y < w0.y || (w1.y == w0.y && w1.z < w0.z)));
-    float3 pA = swapEnds ? w1 : w0;
-    float3 pB = swapEnds ? w0 : w1;
-
-    float3 edgeVec = pB - pA;
-    float L_edge = sqrt(max(dot(edgeVec, edgeVec), 0.0));
-    float fullFactor = clamp(L_edge / targetEdge, 1.0, maxFactor);
-    if(fullFactor <= 1.0) return 1.0;
-
-    float p = 0.0;
-    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
-    {
-        if(i >= count) break;
-
-        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
-        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
-        if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand0, excludeOwn)
-            && MCR_IndentShouldSkipSelf(tags, pid, selfPid, hand1, excludeOwn))
-            continue;
-
-        float4x4 m = _VRChatContact_Transforms_MCR_Indent[i];
-        float3 c0 = m._m00_m10_m20;
-        float3 c1 = m._m01_m11_m21;
-        float3 c2 = m._m02_m12_m22;
-        float len0 = sqrt(max(dot(c0, c0), MCR_EPS));
-        float len1 = sqrt(max(dot(c1, c1), MCR_EPS));
-        float len2 = sqrt(max(dot(c2, c2), MCR_EPS));
-        float maxScale = max(len0, max(len1, len2));
-        if(maxScale <= 0.0001) continue;
-
-        float3 u1 = c1 / len1;
-        float3 origin = m._m03_m13_m23;
-        float r_i = 0.0;
-        float halfSeg = 0.0;
-        MCR_IndentTargetShape(tags, maxScale, float3(len0, len1, len2), r_i, halfSeg);
-
-        float d_edge = MCR_IndentSegmentDistance(pA, pB, origin - u1 * halfSeg, origin + u1 * halfSeg);
-        float R_inner = r_i + 1.4 * m_soft;
-        float R_outer = R_inner + max(0.8 * m_soft, 0.5 * L_edge);
-        float p_i = 1.0 - smoothstep(R_inner, R_outer, d_edge);
-        p = max(p, p_i);
-    }
-
-    return (p < 1e-4) ? 1.0 : lerp(1.0, fullFactor, p);
+    pA = swapEnds ? w1 : w0;
+    pB = swapEnds ? w0 : w1;
 }
 
 // Watertight world-space contact tessellation edge factors (edge[0]=(1,2), edge[1]=(2,0), edge[2]=(0,1)).
@@ -423,23 +372,106 @@ float3 MCR_IndentCalcPatchEdgeFactors(
     if(count <= 0)
         return float3(1.0, 1.0, 1.0);
 
+    float maxFactor = clamp(_MCR_IndentTessMaxFactor, 1.0, 16.0);
+    float targetEdge = max(_MCR_IndentTessTargetEdge, 0.002);
+
+    float3 e0A, e0B, e1A, e1B, e2A, e2B;
+    MCR_IndentSortEdgeEndpointsWS(posWS1, posWS2, e0A, e0B);
+    MCR_IndentSortEdgeEndpointsWS(posWS2, posWS0, e1A, e1B);
+    MCR_IndentSortEdgeEndpointsWS(posWS0, posWS1, e2A, e2B);
+
+    float3 edgeVec0 = e0B - e0A;
+    float3 edgeVec1 = e1B - e1A;
+    float3 edgeVec2 = e2B - e2A;
+    float L0 = sqrt(max(dot(edgeVec0, edgeVec0), 0.0));
+    float L1 = sqrt(max(dot(edgeVec1, edgeVec1), 0.0));
+    float L2 = sqrt(max(dot(edgeVec2, edgeVec2), 0.0));
+
+    float full0 = clamp(L0 / targetEdge, 1.0, maxFactor);
+    float full1 = clamp(L1 / targetEdge, 1.0, maxFactor);
+    float full2 = clamp(L2 / targetEdge, 1.0, maxFactor);
+    bool need0 = full0 > 1.0;
+    bool need1 = full1 > 1.0;
+    bool need2 = full2 > 1.0;
+    if(!(need0 || need1 || need2))
+        return float3(1.0, 1.0, 1.0);
+
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     float m_soft = max(_MCR_IndentSoftness, 0.001) * selfScale;
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
-    float maxFactor = clamp(_MCR_IndentTessMaxFactor, 1.0, 16.0);
-    float targetEdge = max(_MCR_IndentTessTargetEdge, 0.002);
 
     int h0 = MCR_IndentDecodeHand(uv6_0);
     int h1 = MCR_IndentDecodeHand(uv6_1);
     int h2 = MCR_IndentDecodeHand(uv6_2);
 
-    float3 f;
-    f.x = MCR_IndentCalcSingleEdgeFactor(posWS1, posWS2, h1, h2, count, selfPid, excludeOwn, m_soft, maxFactor, targetEdge);
-    f.y = MCR_IndentCalcSingleEdgeFactor(posWS2, posWS0, h2, h0, count, selfPid, excludeOwn, m_soft, maxFactor, targetEdge);
-    f.z = MCR_IndentCalcSingleEdgeFactor(posWS0, posWS1, h0, h1, count, selfPid, excludeOwn, m_soft, maxFactor, targetEdge);
-    return f;
+    float outerPad0 = max(0.8 * m_soft, 0.5 * L0);
+    float outerPad1 = max(0.8 * m_soft, 0.5 * L1);
+    float outerPad2 = max(0.8 * m_soft, 0.5 * L2);
+
+    float p0 = 0.0;
+    float p1 = 0.0;
+    float p2 = 0.0;
+    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    {
+        if(i >= count) break;
+
+        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
+        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        bool skip0 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, h0, excludeOwn);
+        bool skip1 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, h1, excludeOwn);
+        bool skip2 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, h2, excludeOwn);
+        bool eval0 = need0 && !(skip1 && skip2);
+        bool eval1 = need1 && !(skip2 && skip0);
+        bool eval2 = need2 && !(skip0 && skip1);
+        if(!(eval0 || eval1 || eval2)) continue;
+
+        float4x4 m = _VRChatContact_Transforms_MCR_Indent[i];
+        float3 c0 = m._m00_m10_m20;
+        float3 c1 = m._m01_m11_m21;
+        float3 c2 = m._m02_m12_m22;
+        float len0 = sqrt(max(dot(c0, c0), MCR_EPS));
+        float len1 = sqrt(max(dot(c1, c1), MCR_EPS));
+        float len2 = sqrt(max(dot(c2, c2), MCR_EPS));
+        float maxScale = max(len0, max(len1, len2));
+        if(maxScale <= 0.0001) continue;
+
+        float3 u1 = c1 / len1;
+        float3 origin = m._m03_m13_m23;
+        float r_i = 0.0;
+        float halfSeg = 0.0;
+        MCR_IndentTargetShape(tags, maxScale, float3(len0, len1, len2), r_i, halfSeg);
+
+        float3 capHalf = u1 * halfSeg;
+        float3 capA = origin - capHalf;
+        float3 capB = origin + capHalf;
+        float R_inner = r_i + 1.4 * m_soft;
+
+        if(eval0)
+        {
+            float d_edge = MCR_IndentSegmentDistance(e0A, e0B, capA, capB);
+            float p_i = 1.0 - smoothstep(R_inner, R_inner + outerPad0, d_edge);
+            p0 = max(p0, p_i);
+        }
+        if(eval1)
+        {
+            float d_edge = MCR_IndentSegmentDistance(e1A, e1B, capA, capB);
+            float p_i = 1.0 - smoothstep(R_inner, R_inner + outerPad1, d_edge);
+            p1 = max(p1, p_i);
+        }
+        if(eval2)
+        {
+            float d_edge = MCR_IndentSegmentDistance(e2A, e2B, capA, capB);
+            float p_i = 1.0 - smoothstep(R_inner, R_inner + outerPad2, d_edge);
+            p2 = max(p2, p_i);
+        }
+    }
+
+    return float3(
+        (p0 < 1e-4) ? 1.0 : lerp(1.0, full0, p0),
+        (p1 < 1e-4) ? 1.0 : lerp(1.0, full1, p1),
+        (p2 < 1e-4) ? 1.0 : lerp(1.0, full2, p2));
 }
 
 void Macaron_IndentOS_Ex(
@@ -496,20 +528,12 @@ void Macaron_IndentOS_Ex(
     float sideSquish = saturate(_MCR_IndentSideSquish);
     bool useBulge = _MCR_IndentBulge > 0.0001;
 
-    float wArr[MCR_INDENT_MAX_TARGETS];
-    float3 gArr[MCR_INDENT_MAX_TARGETS];
     float prod = 1.0;
+    float3 gradW_WS = float3(0.0, 0.0, 0.0);
     float bulgeProd = 1.0;
     float3 bulgeGradWS = float3(0.0, 0.0, 0.0);
     float3 sidePushWS = float3(0.0, 0.0, 0.0);
     float shadowProd = 1.0;
-
-    [unroll]
-    for(int k = 0; k < MCR_INDENT_MAX_TARGETS; k++)
-    {
-        wArr[k] = 0.0;
-        gArr[k] = float3(0.0, 0.0, 0.0);
-    }
 
     for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
     {
@@ -537,14 +561,15 @@ void Macaron_IndentOS_Ex(
 
         if(inside && u_i > 0.0)
         {
-            wArr[i] = u_i;
-            prod *= (1.0 - clamp(u_i, 0.0, 0.9999));
-
+            float oneMinusU = 1.0 - clamp(u_i, 0.0, 0.9999);
             if(updateNormals)
             {
                 float depthRatio = penSoft / max(maxDepth, MCR_TINY);
-                gArr[i] = latVec * (gLatScalar * depthRatio * frontGate * reach3D);
+                float3 g_i = latVec * (gLatScalar * depthRatio * frontGate * reach3D);
+                // Exact O(N) smooth-union product-rule gradient without indexable temp arrays.
+                gradW_WS = gradW_WS * oneMinusU + prod * g_i;
             }
+            prod *= oneMinusU;
 
             if(sideSquish > 0.0001)
             {
@@ -609,23 +634,6 @@ void Macaron_IndentOS_Ex(
 
     if(updateNormals && (W > 0.0001 || bulgeHeight > 0.0))
     {
-        float3 gradW_WS = float3(0.0, 0.0, 0.0);
-        // Exact O(N) product-rule gradient without division by (1 - w_i): prefix/suffix products.
-        float pref[MCR_INDENT_MAX_TARGETS];
-        float pRun = 1.0;
-        for(int p = 0; p < MCR_INDENT_MAX_TARGETS; p++)
-        {
-            pref[p] = pRun;
-            if(p < count) pRun *= (1.0 - clamp(wArr[p], 0.0, 0.9999));
-        }
-        float suffix = 1.0;
-        for(int j = MCR_INDENT_MAX_TARGETS - 1; j >= 0; j--)
-        {
-            if(j >= count) continue;
-            gradW_WS += (pref[j] * suffix) * gArr[j];
-            suffix *= (1.0 - clamp(wArr[j], 0.0, 0.9999));
-        }
-
         float3 gradD_WS = (maxDepth * amt) * gradW_WS;
         if(useBulge && (bulgeSum > 0.0 || dot(bulgeGradWS, bulgeGradWS) > 0.0))
         {
