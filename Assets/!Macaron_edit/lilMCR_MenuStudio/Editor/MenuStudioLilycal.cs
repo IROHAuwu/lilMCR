@@ -117,7 +117,7 @@ namespace lilMCR.MenuStudio
         /// True when moving this Transform via SetParent could break an outfit, mesh, or bone hierarchy
         /// (or sits alongside an active lilycalInventory component on a non-menu object).
         /// </summary>
-        public static bool IsProtectedTransform(Transform t)
+        public static bool IsProtectedTransform(Transform t, MSModel model = null)
         {
             if (t == null) return false;
             EnsureInit();
@@ -128,13 +128,13 @@ namespace lilMCR.MenuStudio
                 {
                     if (comps[i] == null) continue;
                     // Even MenuFolder cannot safely move if its GO also owns renderers or animator/bones.
-                    if (!IsMenuFolder(comps[i]) || IsClothingOrStructuralObject(t.gameObject)) return true;
+                    if (!IsMenuFolder(comps[i])) return true;
                 }
             }
-            return IsClothingOrStructuralObject(t.gameObject);
+            return IsClothingOrStructuralObject(t.gameObject, model);
         }
 
-        public static bool IsClothingOrStructuralObject(GameObject go)
+        public static bool IsClothingOrStructuralObject(GameObject go, MSModel model = null)
         {
             if (go == null) return true;
             if (go.GetComponent<VRCAvatarDescriptor>() != null) return true;
@@ -146,6 +146,7 @@ namespace lilMCR.MenuStudio
             if (avatar != null)
             {
                 var t = go.transform;
+                if (model != null && model.avatar == avatar) return model.IsBoneAncestor(t);
                 foreach (var smr in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     if (smr == null) continue;

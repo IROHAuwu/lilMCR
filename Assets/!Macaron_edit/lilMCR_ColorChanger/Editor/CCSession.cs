@@ -182,6 +182,8 @@ namespace liltoon_MCR.ColorChanger
 
         public void Dispose()
         {
+            analyzeVersion++;
+            rolesKey = null;
             if(hairColors != null) { hairColors.Dispose(); hairColors = null; }
             foreach(var j in outfitJobs) j.Release();
             foreach(var j in hairJobs) j.Release();
@@ -198,6 +200,7 @@ namespace liltoon_MCR.ColorChanger
             avatarTarget = CCMaterials.IsAvatarRoot(target);
             frame = CCAvatarFrame.Find(target);
             slots = CCMesh.CollectSlots(target);
+            analyzeVersion++;
             materials.Clear(); families.Clear(); outfitParts.Clear(); warnings.Clear(); categoryByKey.Clear();
 
             eyeBoneMaterials = 0;
@@ -1069,7 +1072,22 @@ namespace liltoon_MCR.ColorChanger
             return adj;
         }
 
+        int analyzeVersion, rolesVersion = -1;
+        string rolesKey;
+        static readonly Unity.Profiling.ProfilerMarker RoleMarker = new Unity.Profiling.ProfilerMarker("CC.AssignRoles.Core");
+
         public void AssignRoles(CCOutfitSettings o)
+        {
+            // streaks is nonserialized. Hair and outfit each have their own session.
+            string key = JsonUtility.ToJson(o) + (o.streaks ? "|S1" : "|S0");
+            if(rolesVersion == analyzeVersion && rolesKey == key) return;
+            rolesKey = null;
+            using(RoleMarker.Auto()) AssignRolesCore(o);
+            rolesVersion = analyzeVersion;
+            rolesKey = key;
+        }
+
+        void AssignRolesCore(CCOutfitSettings o)
         {
             var ov = new Dictionary<string, CCFamilyOverride>();
             if(o.overrides != null) foreach(var x in o.overrides) if(x != null && !string.IsNullOrEmpty(x.key)) ov[x.key] = x;

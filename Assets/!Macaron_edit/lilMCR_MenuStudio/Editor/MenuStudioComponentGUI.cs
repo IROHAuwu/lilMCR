@@ -14,11 +14,33 @@ namespace lilMCR.MenuStudio
         const string UndoName = "lilMCR Menu Studio";
         static readonly string[] KindNames = { "物件開關", "形態鍵", "材質數值", "材質顏色", "位置", "旋轉", "縮放" };
 
+        static readonly Dictionary<Mesh, List<KeyValuePair<string, string>>> Shapes = new Dictionary<Mesh, List<KeyValuePair<string, string>>>();
+        static readonly Dictionary<(Shader, MSDriveKind), (List<KeyValuePair<string,string>> items, Dictionary<string,string> labels)> Properties
+            = new Dictionary<(Shader, MSDriveKind), (List<KeyValuePair<string,string>>, Dictionary<string,string>)>();
+        static readonly Dictionary<(Shader, string), Vector2?> Ranges = new Dictionary<(Shader, string), Vector2?>();
+        static string[] kindLabels;
+        static ML.Language kindLanguage;
+
+        static MSComponentGUI()
+        {
+            EditorApplication.projectChanged += ClearPropertyCaches;
+            Undo.undoRedoPerformed += ClearPropertyCaches;
+        }
+
+        static void ClearPropertyCaches()
+        {
+            Properties.Clear();
+            Ranges.Clear();
+            Shapes.Clear();
+        }
+
         static string[] Kinds()
         {
+            if (kindLabels != null && kindLanguage == ML.Current) return kindLabels;
+            kindLanguage = ML.Current;
             var a = new string[KindNames.Length];
             for (int i = 0; i < a.Length; i++) a[i] = MSText.T(KindNames[i]);
-            return a;
+            return kindLabels = a;
         }
 
         /// <summary>A choice made in a search popup, applied on the next GUI pass of that drive.</summary>
@@ -49,11 +71,16 @@ namespace lilMCR.MenuStudio
                 var smr = d.target.GetComponent<SkinnedMeshRenderer>();
                 if (smr != null && smr.sharedMesh != null && smr.sharedMesh.blendShapeCount > 0)
                 {
-                    var items = new List<KeyValuePair<string, string>>();
-                    for (int i = 0; i < smr.sharedMesh.blendShapeCount; i++)
+                    var mesh = smr.sharedMesh;
+                    if (!Shapes.TryGetValue(mesh, out var items) || items.Count != mesh.blendShapeCount)
                     {
-                        string n = smr.sharedMesh.GetBlendShapeName(i);
-                        items.Add(new KeyValuePair<string, string>(n, n));
+                        items = new List<KeyValuePair<string, string>>(mesh.blendShapeCount);
+                        for (int i = 0; i < mesh.blendShapeCount; i++)
+                        {
+                            string n = mesh.GetBlendShapeName(i);
+                            items.Add(new KeyValuePair<string, string>(n, n));
+                        }
+                        Shapes[mesh] = items;
                     }
                     MSSearchPopup.Field(MSText.T("形態鍵"), d.property, MSText.T("形態鍵"), items, v => s_picked[d] = v);
                 }
@@ -74,23 +101,29 @@ namespace lilMCR.MenuStudio
                 }
                 if (m != null && m.shader != null)
                 {
-                    var items = new List<KeyValuePair<string, string>>();
-                    string shown = d.property;
-                    int count = ShaderUtil.GetPropertyCount(m.shader);
-                    for (int i = 0; i < count; i++)
+                    var key = (m.shader, d.kind);
+                    if (!Properties.TryGetValue(key, out var props))
                     {
-                        if (ShaderUtil.IsShaderPropertyHidden(m.shader, i)) continue;
-                        var type = ShaderUtil.GetPropertyType(m.shader, i);
-                        bool color = type == ShaderUtil.ShaderPropertyType.Color;
-                        bool number = type == ShaderUtil.ShaderPropertyType.Float || type == ShaderUtil.ShaderPropertyType.Range;
-                        if (!(d.kind == MSDriveKind.MaterialColor ? color : number)) continue;
-                        string name = ShaderUtil.GetPropertyName(m.shader, i);
-                        string desc = ShaderUtil.GetPropertyDescription(m.shader, i);
-                        string text = string.IsNullOrEmpty(desc) || desc == name ? name : desc + "  (" + name + ")";
-                        items.Add(new KeyValuePair<string, string>(text, name));
-                        if (name == d.property) shown = text;
+                        var labels = new Dictionary<string, string>();
+                        var items = new List<KeyValuePair<string, string>>();
+                        int count = ShaderUtil.GetPropertyCount(m.shader);
+                        for (int i = 0; i < count; i++)
+                        {
+                            if (ShaderUtil.IsShaderPropertyHidden(m.shader, i)) continue;
+                            var type = ShaderUtil.GetPropertyType(m.shader, i);
+                            bool color = type == ShaderUtil.ShaderPropertyType.Color;
+                            bool number = type == ShaderUtil.ShaderPropertyType.Float || type == ShaderUtil.ShaderPropertyType.Range;
+                            if (!(d.kind == MSDriveKind.MaterialColor ? color : number)) continue;
+                            string name = ShaderUtil.GetPropertyName(m.shader, i);
+                            string desc = ShaderUtil.GetPropertyDescription(m.shader, i);
+                            string text = string.IsNullOrEmpty(desc) || desc == name ? name : desc + "  (" + name + ")";
+                            items.Add(new KeyValuePair<string, string>(text, name));
+                            labels[name] = text;
+                        }
+                        Properties[key] = props = (items, labels);
                     }
-                    MSSearchPopup.Field(MSText.T("材質屬性"), shown, m.shader.name, items, v => s_picked[d] = v);
+                    string shown = d.property != null && props.labels.TryGetValue(d.property, out var label) ? label : d.property;
+                    MSSearchPopup.Field(MSText.T("材質屬性"), shown, m.shader.name, props.items, v => s_picked[d] = v);
                 }
                 else EditorGUILayout.LabelField(MSText.T("這個物件沒有材質"), EditorStyles.miniLabel);
             }
@@ -133,16 +166,18 @@ namespace lilMCR.MenuStudio
             var r = d.target != null ? d.target.GetComponent<Renderer>() : null;
             var m = FirstMaterialWithProperty(r, d.property);
             if (m == null || m.shader == null || string.IsNullOrEmpty(d.property)) return false;
-            int count = ShaderUtil.GetPropertyCount(m.shader);
-            for (int i = 0; i < count; i++)
+            var key = (m.shader, d.property);
+            if (!Ranges.TryGetValue(key, out var range))
             {
-                if (ShaderUtil.GetPropertyName(m.shader, i) != d.property) continue;
-                if (ShaderUtil.GetPropertyType(m.shader, i) != ShaderUtil.ShaderPropertyType.Range) return false;
-                min = ShaderUtil.GetRangeLimits(m.shader, i, 1);
-                max = ShaderUtil.GetRangeLimits(m.shader, i, 2);
-                return true;
+                int index = m.shader.FindPropertyIndex(d.property);
+                if (index >= 0 && ShaderUtil.GetPropertyType(m.shader, index) == ShaderUtil.ShaderPropertyType.Range)
+                    range = new Vector2(ShaderUtil.GetRangeLimits(m.shader, index, 1), ShaderUtil.GetRangeLimits(m.shader, index, 2));
+                Ranges[key] = range;
             }
-            return false;
+            if (!range.HasValue) return false;
+            min = range.Value.x;
+            max = range.Value.y;
+            return true;
         }
 
         static Vector4 ValueField(MSDrive d, string label, Vector4 v)

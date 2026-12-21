@@ -541,7 +541,7 @@ namespace lilMCR.MenuStudio
                 if (s_fxAvatar == avatar && s_fxParams.TryGetValue(s.parameter, out cur))
                     return Mathf.Approximately(cur, s.value);
                 if (s.item != null && s.item.isDefault) return true;
-                return Mathf.Approximately(GetDefaultParam(avatar, null, s.parameter), s.value);
+                return Mathf.Approximately(GetDefaultParam(avatar, s.parameter), s.value);
             }
             return IsOn(s.item);
         }
@@ -554,7 +554,7 @@ namespace lilMCR.MenuStudio
             if (s.item != null) SetToggle(s.item, nextOn, avatar);
             if (!string.IsNullOrEmpty(s.parameter) && avatar != null)
             {
-                float defVal = GetDefaultParam(avatar, null, s.parameter);
+                float defVal = GetDefaultParam(avatar, s.parameter);
                 float offVal = !Mathf.Approximately(defVal, s.value) ? defVal : (Mathf.Approximately(s.value, 0f) ? 1f : 0f);
                 float nextVal = nextOn ? s.value : offVal;
                 SetFxParam(avatar, s.parameter, nextVal);
@@ -566,7 +566,7 @@ namespace lilMCR.MenuStudio
             if (string.IsNullOrEmpty(parameter)) return 0f;
             float v;
             if (s_fxAvatar == avatar && s_fxParams.TryGetValue(parameter, out v)) return v;
-            return GetDefaultParam(avatar, null, parameter);
+            return GetDefaultParam(avatar, parameter);
         }
 
         public static void SetFxParam(VRCAvatarDescriptor avatar, string parameter, float value)
@@ -608,34 +608,58 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
-        static float GetDefaultParam(VRCAvatarDescriptor avatar, AnimatorController ctrl, string parameter)
+        static float GetDefaultParam(VRCAvatarDescriptor avatar, string parameter)
         {
             if (string.IsNullOrEmpty(parameter)) return 0f;
-            if (avatar != null && avatar.expressionParameters != null && avatar.expressionParameters.parameters != null)
-            {
-                foreach (var p in avatar.expressionParameters.parameters)
-                {
+            var parameters = avatar != null && avatar.expressionParameters != null ? avatar.expressionParameters.parameters : null;
+            if (parameters != null)
+                foreach (var p in parameters)
                     if (p != null && p.name == parameter) return p.defaultValue;
-                }
-            }
-            if (ctrl != null && ctrl.parameters != null)
-            {
-                foreach (var cp in ctrl.parameters)
-                {
-                    if (cp.name != parameter) continue;
-                    if (cp.type == AnimatorControllerParameterType.Bool) return cp.defaultBool ? 1f : 0f;
-                    if (cp.type == AnimatorControllerParameterType.Int) return cp.defaultInt;
-                    if (cp.type == AnimatorControllerParameterType.Float) return cp.defaultFloat;
-                }
-            }
             return 0f;
         }
 
-        static float GetFxParamOrDefault(VRCAvatarDescriptor avatar, AnimatorController ctrl, string parameter)
+        // Scoped to one preview evaluation: edits to controllers and expressions are visible next time.
+        sealed class FxDefaults
         {
-            float v;
-            if (s_fxAvatar == avatar && s_fxParams.TryGetValue(parameter, out v)) return v;
-            return GetDefaultParam(avatar, ctrl, parameter);
+            readonly VRCAvatarDescriptor avatar;
+            readonly Dictionary<string, float> expressions = new Dictionary<string, float>();
+            readonly Dictionary<AnimatorController, Dictionary<string, float>> controllers
+                = new Dictionary<AnimatorController, Dictionary<string, float>>();
+
+            public FxDefaults(VRCAvatarDescriptor avatar)
+            {
+                this.avatar = avatar;
+                var ps = avatar.expressionParameters != null ? avatar.expressionParameters.parameters : null;
+                if (ps != null)
+                    foreach (var p in ps)
+                        if (p != null && !string.IsNullOrEmpty(p.name) && !expressions.ContainsKey(p.name))
+                            expressions.Add(p.name, p.defaultValue);
+            }
+
+            public float Get(AnimatorController ctrl, string parameter)
+            {
+                if (string.IsNullOrEmpty(parameter)) return 0f;
+                if (s_fxAvatar == avatar && s_fxParams.TryGetValue(parameter, out float live)) return live;
+                if (expressions.TryGetValue(parameter, out float value)) return value;
+                if (ctrl == null) return 0f;
+                if (!controllers.TryGetValue(ctrl, out var values))
+                {
+                    controllers.Add(ctrl, values = new Dictionary<string, float>());
+                    var ps = ctrl.parameters;
+                    if (ps != null)
+                        foreach (var p in ps)
+                        {
+                            if (p == null || string.IsNullOrEmpty(p.name) || values.ContainsKey(p.name)) continue;
+                            switch (p.type)
+                            {
+                                case AnimatorControllerParameterType.Bool: values.Add(p.name, p.defaultBool ? 1f : 0f); break;
+                                case AnimatorControllerParameterType.Int: values.Add(p.name, p.defaultInt); break;
+                                case AnimatorControllerParameterType.Float: values.Add(p.name, p.defaultFloat); break;
+                            }
+                        }
+                }
+                return values.TryGetValue(parameter, out value) ? value : 0f;
+            }
         }
 
         static void KeepFx(string key, Transform target, Action<Transform> restoreOn)
@@ -697,20 +721,22 @@ namespace lilMCR.MenuStudio
             if (avatar == null || s_fxParams.Count == 0) { SceneView.RepaintAll(); return; }
 
             var sources = GatherLayerSources(avatar);
+            var defaults = new FxDefaults(avatar);
             foreach (var src in sources)
             {
                 var ctrl = src.controller;
-                if (ctrl == null || ctrl.layers == null) continue;
-                for (int i = 0; i < ctrl.layers.Length; i++)
+                var layers = ctrl != null ? ctrl.layers : null;
+                if (layers == null) continue;
+                for (int i = 0; i < layers.Length; i++)
                 {
-                    var layer = ctrl.layers[i];
+                    var layer = layers[i];
                     if (layer == null || layer.stateMachine == null) continue;
                     if (i > 0 && layer.defaultWeight <= 0f) continue;
                     if (!StateMachineMentionsAny(layer.stateMachine, s_fxParams)) continue;
 
-                    AnimatorState activeState = EvaluateStateMachine(layer.stateMachine, avatar, ctrl);
+                    AnimatorState activeState = EvaluateStateMachine(layer.stateMachine, defaults, ctrl);
                     if (activeState != null && activeState.motion != null)
-                        ApplyMotion(src.pathRoot, activeState.motion, activeState, avatar, ctrl);
+                        ApplyMotion(src.pathRoot, activeState.motion, activeState, defaults, ctrl);
                 }
             }
             SceneView.RepaintAll();
@@ -807,16 +833,16 @@ namespace lilMCR.MenuStudio
             return false;
         }
 
-        static AnimatorState EvaluateStateMachine(AnimatorStateMachine sm, VRCAvatarDescriptor avatar, AnimatorController ctrl)
+        static AnimatorState EvaluateStateMachine(AnimatorStateMachine sm, FxDefaults defaults, AnimatorController ctrl)
         {
             AnimatorState cur = null;
             if (sm.entryTransitions != null)
             {
                 foreach (var t in sm.entryTransitions)
                 {
-                    if (t != null && !t.isExit && t.conditions != null && t.conditions.Length > 0 && HoldsAll(t.conditions, avatar, ctrl))
+                    if (t != null && !t.isExit && t.conditions != null && t.conditions.Length > 0 && HoldsAll(t.conditions, defaults, ctrl))
                     {
-                        cur = ResolveDestination(t, avatar, ctrl);
+                        cur = ResolveDestination(t, defaults, ctrl);
                         if (cur != null) break;
                     }
                 }
@@ -828,8 +854,8 @@ namespace lilMCR.MenuStudio
                 foreach (var t in sm.anyStateTransitions)
                 {
                     if (t == null || t.isExit || t.conditions == null || t.conditions.Length == 0) continue;
-                    if (!HoldsAll(t.conditions, avatar, ctrl)) continue;
-                    var dst = ResolveDestination(t, avatar, ctrl);
+                    if (!HoldsAll(t.conditions, defaults, ctrl)) continue;
+                    var dst = ResolveDestination(t, defaults, ctrl);
                     if (dst != null && (dst != cur || t.canTransitionToSelf)) { cur = dst; break; }
                 }
             }
@@ -844,8 +870,8 @@ namespace lilMCR.MenuStudio
                     foreach (var t in cur.transitions)
                     {
                         if (t == null || t.isExit || t.conditions == null || t.conditions.Length == 0) continue;
-                        if (!HoldsAll(t.conditions, avatar, ctrl)) continue;
-                        next = ResolveDestination(t, avatar, ctrl);
+                        if (!HoldsAll(t.conditions, defaults, ctrl)) continue;
+                        next = ResolveDestination(t, defaults, ctrl);
                         if (next != null) break;
                     }
                 }
@@ -855,20 +881,20 @@ namespace lilMCR.MenuStudio
             return cur;
         }
 
-        static AnimatorState ResolveDestination(AnimatorTransitionBase t, VRCAvatarDescriptor avatar, AnimatorController ctrl)
+        static AnimatorState ResolveDestination(AnimatorTransitionBase t, FxDefaults defaults, AnimatorController ctrl)
         {
             if (t.destinationState != null) return t.destinationState;
-            if (t.destinationStateMachine != null) return EvaluateStateMachine(t.destinationStateMachine, avatar, ctrl);
+            if (t.destinationStateMachine != null) return EvaluateStateMachine(t.destinationStateMachine, defaults, ctrl);
             return null;
         }
 
-        static bool HoldsAll(AnimatorCondition[] conditions, VRCAvatarDescriptor avatar, AnimatorController ctrl)
+        static bool HoldsAll(AnimatorCondition[] conditions, FxDefaults defaults, AnimatorController ctrl)
         {
             if (conditions == null || conditions.Length == 0) return false;
             foreach (var c in conditions)
             {
                 if (string.IsNullOrEmpty(c.parameter)) continue;
-                float v = GetFxParamOrDefault(avatar, ctrl, c.parameter);
+                float v = defaults.Get(ctrl, c.parameter);
                 bool ok;
                 switch (c.mode)
                 {
@@ -885,13 +911,13 @@ namespace lilMCR.MenuStudio
             return true;
         }
 
-        static void ApplyMotion(Transform pathRoot, Motion motion, AnimatorState state, VRCAvatarDescriptor avatar, AnimatorController ctrl)
+        static void ApplyMotion(Transform pathRoot, Motion motion, AnimatorState state, FxDefaults defaults, AnimatorController ctrl)
         {
             var clip = motion as AnimationClip;
             if (clip != null)
             {
                 float t = state.timeParameterActive && !string.IsNullOrEmpty(state.timeParameter)
-                    ? Mathf.Clamp01(GetFxParamOrDefault(avatar, ctrl, state.timeParameter)) * clip.length
+                    ? Mathf.Clamp01(defaults.Get(ctrl, state.timeParameter)) * clip.length
                     : clip.length;
                 ApplyClip(pathRoot, clip, t);
                 return;
@@ -902,18 +928,18 @@ namespace lilMCR.MenuStudio
             var children = tree.children;
             if (tree.blendType == BlendTreeType.Simple1D)
             {
-                float p = GetFxParamOrDefault(avatar, ctrl, tree.blendParameter);
+                float p = defaults.Get(ctrl, tree.blendParameter);
                 var sorted = new List<ChildMotion>(children);
                 sorted.Sort((a, b) => a.threshold.CompareTo(b.threshold));
                 if (sorted.Count == 1 || p <= sorted[0].threshold)
                 {
-                    if (sorted[0].motion != null) ApplyMotion(pathRoot, sorted[0].motion, state, avatar, ctrl);
+                    if (sorted[0].motion != null) ApplyMotion(pathRoot, sorted[0].motion, state, defaults, ctrl);
                     return;
                 }
                 int last = sorted.Count - 1;
                 if (p >= sorted[last].threshold)
                 {
-                    if (sorted[last].motion != null) ApplyMotion(pathRoot, sorted[last].motion, state, avatar, ctrl);
+                    if (sorted[last].motion != null) ApplyMotion(pathRoot, sorted[last].motion, state, defaults, ctrl);
                     return;
                 }
                 for (int i = 0; i < last; i++)
@@ -922,7 +948,7 @@ namespace lilMCR.MenuStudio
                     {
                         float span = sorted[i + 1].threshold - sorted[i].threshold;
                         float wB = span > 1e-5f ? Mathf.Clamp01((p - sorted[i].threshold) / span) : 1f;
-                        ApplyBlendedPair(pathRoot, sorted[i].motion, 1f - wB, sorted[i + 1].motion, wB, state, avatar, ctrl);
+                        ApplyBlendedPair(pathRoot, sorted[i].motion, 1f - wB, sorted[i + 1].motion, wB, state, defaults, ctrl);
                         return;
                     }
                 }
@@ -933,19 +959,19 @@ namespace lilMCR.MenuStudio
                 foreach (var ch in children)
                 {
                     if (ch.motion == null) continue;
-                    float w = !string.IsNullOrEmpty(ch.directBlendParameter) ? GetFxParamOrDefault(avatar, ctrl, ch.directBlendParameter) : 1f;
+                    float w = !string.IsNullOrEmpty(ch.directBlendParameter) ? defaults.Get(ctrl, ch.directBlendParameter) : 1f;
                     if (w > 0.001f)
                     {
                         var dc = ch.motion as AnimationClip;
                         if (dc != null && w < 0.999f) ApplyClipWeighted(pathRoot, dc, dc.length, Mathf.Clamp01(w));
-                        else ApplyMotion(pathRoot, ch.motion, state, avatar, ctrl);
+                        else ApplyMotion(pathRoot, ch.motion, state, defaults, ctrl);
                     }
                 }
                 return;
             }
             // 2D blend tree: nearest child by Euclidean distance
-            float px = GetFxParamOrDefault(avatar, ctrl, tree.blendParameter);
-            float py = GetFxParamOrDefault(avatar, ctrl, tree.blendParameterY);
+            float px = defaults.Get(ctrl, tree.blendParameter);
+            float py = defaults.Get(ctrl, tree.blendParameterY);
             Vector2 targetPos = new Vector2(px, py);
             int bestIdx = -1;
             float bestDist = float.MaxValue;
@@ -955,17 +981,17 @@ namespace lilMCR.MenuStudio
                 float d = (children[i].position - targetPos).sqrMagnitude;
                 if (d < bestDist) { bestDist = d; bestIdx = i; }
             }
-            if (bestIdx >= 0) ApplyMotion(pathRoot, children[bestIdx].motion, state, avatar, ctrl);
+            if (bestIdx >= 0) ApplyMotion(pathRoot, children[bestIdx].motion, state, defaults, ctrl);
         }
 
-        static void ApplyBlendedPair(Transform pathRoot, Motion mA, float wA, Motion mB, float wB, AnimatorState state, VRCAvatarDescriptor avatar, AnimatorController ctrl)
+        static void ApplyBlendedPair(Transform pathRoot, Motion mA, float wA, Motion mB, float wB, AnimatorState state, FxDefaults defaults, AnimatorController ctrl)
         {
             var cA = mA as AnimationClip;
             var cB = mB as AnimationClip;
             if (cA == null && cB == null)
             {
                 Motion pick = wB >= wA ? mB : mA;
-                if (pick != null) ApplyMotion(pathRoot, pick, state, avatar, ctrl);
+                if (pick != null) ApplyMotion(pathRoot, pick, state, defaults, ctrl);
                 return;
             }
             if (cA == null) { ApplyClipWeighted(pathRoot, cB, cB.length, wB); return; }

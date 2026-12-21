@@ -166,6 +166,7 @@ namespace lilMCR.MenuStudio
 
         void OnHierarchyChanged()
         {
+            if (model != null) model.boneAncestors = null;
             if (avatar == null) return;
             // Fast Load: ignore unrelated scene hierarchy churn when the target avatar's subtree hash has not changed.
             int fp = MSModel.ComputeHierarchyFingerprint(avatar);
@@ -174,17 +175,32 @@ namespace lilMCR.MenuStudio
             Repaint();
         }
 
+        static bool IrrelevantToMenu(UndoPropertyModification mod)
+        {
+            var pm = mod.currentValue;
+            if (pm == null) return false;
+            var target = pm.target;
+            if (target is Material || target is Texture || target is AnimationClip) return true;
+            string path = pm.propertyPath ?? "";
+            if (target is Transform)
+                return path.StartsWith("m_Local", StringComparison.Ordinal) ||
+                       path.StartsWith("m_ConstrainProportionsScale", StringComparison.Ordinal);
+            return target is SkinnedMeshRenderer && path.StartsWith("m_BlendShapeWeights", StringComparison.Ordinal);
+        }
+
         UndoPropertyModification[] OnPostprocessModifications(UndoPropertyModification[] mods)
         {
             if (avatar == null || mods == null) return mods;
             for (int i = 0; i < mods.Length; i++)
             {
+                if (IrrelevantToMenu(mods[i])) continue;
                 var target = mods[i].currentValue != null ? mods[i].currentValue.target : null;
                 var comp = target as Component;
                 var go = target as GameObject;
                 Transform tr = comp != null ? comp.transform : (go != null ? go.transform : null);
                 if (tr == null || tr.IsChildOf(avatar.transform))
                 {
+                    if (model != null) model.boneAncestors = null;
                     forceNextRebuild = true;
                     doctorDirty = true;
                     needsRebuild = true;

@@ -27,6 +27,7 @@ namespace lilMCR.MenuStudio
     /// <summary>One control of the final menu, with where it came from.</summary>
     internal sealed class MSSlot
     {
+        internal MSModel ownerModel;
         public MSSlotKind kind;
         public string name = "";
         public Texture2D icon;
@@ -92,7 +93,7 @@ namespace lilMCR.MenuStudio
             get
             {
                 return kind == MSSlotKind.MenuItem && item != null && MSModel.CanRestructure(item.transform)
-                    && !MSLilycal.IsProtectedTransform(item.transform);
+                    && !MSLilycal.IsProtectedTransform(item.transform, ownerModel);
             }
         }
 
@@ -180,6 +181,26 @@ namespace lilMCR.MenuStudio
     internal sealed class MSModel
     {
         public readonly VRCAvatarDescriptor avatar;
+        internal HashSet<Transform> boneAncestors;
+
+        internal bool IsBoneAncestor(Transform target)
+        {
+            if (boneAncestors != null) return boneAncestors.Contains(target);
+            var ancestors = new HashSet<Transform>();
+            void AddChain(Transform bone)
+            {
+                for (var t = bone; t != null && ancestors.Add(t); t = t.parent) { }
+            }
+            foreach (var smr in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr == null) continue;
+                AddChain(smr.rootBone);
+                var bones = smr.bones;
+                if (bones != null) foreach (var bone in bones) AddChain(bone);
+            }
+            boneAncestors = ancestors;
+            return ancestors.Contains(target);
+        }
         public MSPage root;
         public readonly Dictionary<object, MSPage> pages = new Dictionary<object, MSPage>();
         public readonly List<string> warnings = new List<string>();
@@ -611,7 +632,7 @@ namespace lilMCR.MenuStudio
 
             MSSlot NewSlot()
             {
-                return new MSSlot { installer = currentInstaller, installTarget = currentTarget };
+                return new MSSlot { ownerModel = model, installer = currentInstaller, installTarget = currentTarget };
             }
 
             static void Fill(MSSlot slot, VRCExpressionsMenu.Control c)

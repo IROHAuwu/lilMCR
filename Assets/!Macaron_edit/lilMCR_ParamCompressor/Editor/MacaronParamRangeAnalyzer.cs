@@ -757,16 +757,17 @@ namespace liltoon_MCR
                     VRCAvatarDescriptor.CustomAnimLayer layer = descriptor.baseAnimationLayers[i];
                     if(layer.type != VRCAvatarDescriptor.AnimLayerType.FX || layer.isDefault) continue;
                     AnimatorController fx = UnwrapController(layer.animatorController, null);
-                    if(fx == null || fx.layers == null) continue;
-                    for(int li = 0; li < fx.layers.Length; li++)
+                    var fxLayers = fx != null ? fx.layers : null;
+                    if(fxLayers == null) continue;
+                    for(int li = 0; li < fxLayers.Length; li++)
                     {
-                        string layerName = fx.layers[li].name;
+                        string layerName = fxLayers[li].name;
                         if(string.IsNullOrEmpty(layerName)) continue;
                         if(layerName.StartsWith("lilMCR Param Sync", StringComparison.Ordinal)) continue;
                         for(int k = 0; k < ThirdPartyCompressorLayerMarkers.Length; k++)
                         {
                             if(layerName.IndexOf(ThirdPartyCompressorLayerMarkers[k], StringComparison.OrdinalIgnoreCase) >= 0
-                                && StateMachineHasParameterDriver(fx.layers[li].stateMachine, null))
+                                && StateMachineHasParameterDriver(fxLayers[li].stateMachine, null))
                             {
                                 reason = "Third-party compressor FX layer (" + layerName + ")";
                                 return true;
@@ -785,32 +786,36 @@ namespace liltoon_MCR
             if(visited == null) visited = new HashSet<AnimatorStateMachine>();
             if(!visited.Add(sm)) return false;
 
-            if(sm.behaviours != null)
+            var smBeh = sm.behaviours;
+            if(smBeh != null)
             {
-                for(int i = 0; i < sm.behaviours.Length; i++)
+                for(int i = 0; i < smBeh.Length; i++)
                 {
-                    if(sm.behaviours[i] is VRCAvatarParameterDriver drv && drv.parameters != null && drv.parameters.Count > 0)
+                    if(smBeh[i] is VRCAvatarParameterDriver drv && drv.parameters != null && drv.parameters.Count > 0)
                         return true;
                 }
             }
-            if(sm.states != null)
+            var smStates = sm.states;
+            if(smStates != null)
             {
-                for(int i = 0; i < sm.states.Length; i++)
+                for(int i = 0; i < smStates.Length; i++)
                 {
-                    AnimatorState st = sm.states[i].state;
-                    if(st == null || st.behaviours == null) continue;
-                    for(int b = 0; b < st.behaviours.Length; b++)
+                    AnimatorState st = smStates[i].state;
+                    var stBeh = st != null ? st.behaviours : null;
+                    if(stBeh == null) continue;
+                    for(int b = 0; b < stBeh.Length; b++)
                     {
-                        if(st.behaviours[b] is VRCAvatarParameterDriver drv && drv.parameters != null && drv.parameters.Count > 0)
+                        if(stBeh[b] is VRCAvatarParameterDriver drv && drv.parameters != null && drv.parameters.Count > 0)
                             return true;
                     }
                 }
             }
-            if(sm.stateMachines != null)
+            var subs = sm.stateMachines;
+            if(subs != null)
             {
-                for(int i = 0; i < sm.stateMachines.Length; i++)
+                for(int i = 0; i < subs.Length; i++)
                 {
-                    if(StateMachineHasParameterDriver(sm.stateMachines[i].stateMachine, visited))
+                    if(StateMachineHasParameterDriver(subs[i].stateMachine, visited))
                         return true;
                 }
             }
@@ -1215,11 +1220,12 @@ namespace liltoon_MCR
             if(ac == null) return;
 
             var localAnimTypes = new Dictionary<string, AnimatorControllerParameterType>(StringComparer.Ordinal);
-            if(ac.parameters != null)
+            var acParams = ac.parameters;
+            if(acParams != null)
             {
-                for(int i = 0; i < ac.parameters.Length; i++)
+                for(int i = 0; i < acParams.Length; i++)
                 {
-                    AnimatorControllerParameter ap = ac.parameters[i];
+                    AnimatorControllerParameter ap = acParams[i];
                     if(ap == null || string.IsNullOrEmpty(ap.name)) continue;
                     string pName = remap != null ? remap(remapContext, ap.name, false) : ap.name;
                     localAnimTypes[pName] = ap.type;
@@ -1264,12 +1270,13 @@ namespace liltoon_MCR
                 }
             }
 
-            if(ac.layers == null) return;
+            var acLayers = ac.layers;
+            if(acLayers == null) return;
             var visitedSm = new HashSet<AnimatorStateMachine>();
             var visitedTrees = new HashSet<BlendTree>();
-            for(int li = 0; li < ac.layers.Length; li++)
+            for(int li = 0; li < acLayers.Length; li++)
             {
-                AnimatorStateMachine sm = ac.layers[li].stateMachine;
+                AnimatorStateMachine sm = acLayers[li].stateMachine;
                 if(sm != null)
                 {
                     ScanStateMachine(sm, localAnimTypes, valueTypes, observations, preAaoSnapshot, clipOverrides, visitedSm, visitedTrees, seenClips, scanClipCurves, remapContext, remap);
@@ -1339,10 +1346,11 @@ namespace liltoon_MCR
             for(int i = 0; i < transitions.Length; i++)
             {
                 AnimatorTransitionBase tr = transitions[i];
-                if(tr == null || tr.conditions == null) continue;
-                for(int ci = 0; ci < tr.conditions.Length; ci++)
+                var conds = tr != null ? tr.conditions : null;
+                if(conds == null) continue;
+                for(int ci = 0; ci < conds.Length; ci++)
                 {
-                    AnimatorCondition cond = tr.conditions[ci];
+                    AnimatorCondition cond = conds[ci];
                     if(string.IsNullOrEmpty(cond.parameter)) continue;
                     string pName = remap != null ? remap(remapContext, cond.parameter, false) : cond.parameter;
                     VRCExpressionParameters.ValueType vt;

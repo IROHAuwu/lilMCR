@@ -549,7 +549,10 @@ namespace liltoon_MCR
         public static Result Cached(GameObject avatar, MacaronParamCompressor settings, bool refresh)
         {
             int fp = ComputeSettingsFingerprint(settings);
-            if(refresh || cached == null || cachedAvatar != avatar || cachedFingerprint != fp)
+            bool stale = cached == null || cachedAvatar != avatar || cachedFingerprint != fp;
+            if(!refresh && stale && cached != null && cachedAvatar == avatar && EditorGUIUtility.editingTextField)
+                return cached;
+            if(refresh || stale)
             {
                 cachedAvatar = avatar;
                 cachedFingerprint = fp;

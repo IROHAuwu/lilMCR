@@ -448,23 +448,76 @@ namespace liltoon_MCR.NeckSeam
             SceneView.RepaintAll();
         }
 
+        // Unity 2022 exposes this overload only internally. Resolve once and keep
+        // DotHandleCap as the fallback for editors with a different wire material API.
+        static readonly Action<UnityEngine.Rendering.CompareFunction> ApplyWire = BindWireMaterial();
+        static Action<UnityEngine.Rendering.CompareFunction> BindWireMaterial()
+        {
+            var method = typeof(HandleUtility).GetMethod("ApplyWireMaterial",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                null, new[] { typeof(UnityEngine.Rendering.CompareFunction) }, null);
+            return method == null ? null : Delegate.CreateDelegate(typeof(Action<UnityEngine.Rendering.CompareFunction>), method, false)
+                as Action<UnityEngine.Rendering.CompareFunction>;
+        }
+
+        static void EmitDots(Vector3[] dots, float[] amounts, Color dim, Color full, Vector3 right, Vector3 up)
+        {
+            int count = Mathf.Min(dots.Length, amounts.Length);
+            var matrix = Handles.matrix;
+            for (int i = 0; i < count; i++)
+            {
+                float size = HandleUtility.GetHandleSize(dots[i]) * .008f;
+                var p = matrix.MultiplyPoint(dots[i]);
+                var x = right * size;
+                var y = up * size;
+                var color = Color.Lerp(dim, full, amounts[i]);
+                color.a *= .99f;
+                GL.Color(color);
+                GL.Vertex(p + x + y);
+                GL.Vertex(p + x - y);
+                GL.Vertex(p - x - y);
+                GL.Vertex(p - x + y);
+            }
+        }
+
         void DrawScene(SceneView scene)
         {
             if (showDots && plan != null && Event.current.type == EventType.Repaint)
             {
                 var dim = new Color(MacaronGUI.Accent.r, MacaronGUI.Accent.g, MacaronGUI.Accent.b, .25f);
                 var full = new Color(1f, .55f, .75f, 1f);
-                foreach (var part in plan.Parts)
+                var cam = Camera.current;
+                var savedColor = Handles.color;
+                bool begun = false;
+                try
                 {
-                    var dots = ResolveDisplayDots(part);
-                    if (dots == null || part.DotAmounts == null) continue;
-                    int count = Mathf.Min(dots.Length, part.DotAmounts.Length);
-                    for (int i = 0; i < count; i++)
+                    foreach (var part in plan.Parts)
                     {
-                        var p = dots[i];
-                        Handles.color = Color.Lerp(dim, full, part.DotAmounts[i]);
-                        Handles.DotHandleCap(0, p, Quaternion.identity, HandleUtility.GetHandleSize(p) * .008f, EventType.Repaint);
+                        var dots = ResolveDisplayDots(part);
+                        if (dots == null || part.DotAmounts == null) continue;
+                        if (ApplyWire == null || cam == null)
+                        {
+                            int count = Mathf.Min(dots.Length, part.DotAmounts.Length);
+                            for (int i = 0; i < count; i++)
+                            {
+                                Handles.color = Color.Lerp(dim, full, part.DotAmounts[i]);
+                                Handles.DotHandleCap(0, dots[i], Quaternion.identity, HandleUtility.GetHandleSize(dots[i]) * .008f, EventType.Repaint);
+                            }
+                            continue;
+                        }
+                        if (!begun)
+                        {
+                            ApplyWire(Handles.zTest);
+                            GL.Begin(GL.QUADS);
+                            begun = true;
+                        }
+                        EmitDots(dots, part.DotAmounts, dim, full, cam.transform.right, cam.transform.up);
                     }
+                }
+                finally
+                {
+                    if (begun) GL.End();
+                    Handles.color = savedColor;
                 }
             }
             if (!moveCenter || !Owned(anchor)) return;

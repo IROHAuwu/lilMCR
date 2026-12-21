@@ -280,7 +280,8 @@ namespace liltoon_MCR.MeshEditor
             Rect canvas = GUILayoutUtility.GetRect(100f, 180f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             DrawCanvas(canvas);
 
-            if (rigInfoDirty)
+            bool strokeActive = (painting || scenePainting) && Event.current.type != EventType.MouseMove;
+            if (rigInfoDirty && !strokeActive)
             {
                 MeshEditorOps.InspectSelectionRig(source, slot, selected, out weightedBoneCount, out linkedPhysBoneCount);
                 rigInfoDirty = false;
@@ -720,6 +721,7 @@ namespace liltoon_MCR.MeshEditor
             else if (ev.rawType == EventType.MouseUp && scenePainting)
             {
                 scenePainting = false;
+                Repaint();
                 ev.Use();
             }
         }

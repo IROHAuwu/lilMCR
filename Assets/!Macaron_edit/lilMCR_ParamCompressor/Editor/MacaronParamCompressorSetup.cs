@@ -229,7 +229,7 @@ namespace liltoon_MCR
             MacaronParamEstimate.Result r = null;
             if(root != null && !EditorUtility.IsPersistent(compressor))
             {
-                r = MacaronParamEstimate.Cached(root.gameObject, compressor, changed);
+                r = MacaronParamEstimate.Cached(root.gameObject, compressor, changed && !EditorGUIUtility.editingTextField);
             }
 
             bool showTdmWarning = !nativeSupported || (propAllowTdm.boolValue && (r == null || r.Compresses));
