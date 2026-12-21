@@ -4498,6 +4498,70 @@ export const TOOLS = [
 ];
 export const CHANGELOG = [
   {
+    "ver": "v2.2.1",
+    "date": "2026/12/22",
+    "major": true,
+    "tags": [
+      "new",
+      "perf",
+      "fix"
+    ],
+    "ja": [
+      {
+        "k": "new",
+        "t": "Body Studio：Scene 画面上で視点（ViewPosition）を直接ドラッグして微調整できるようになり、その後に体型や高さを変更しても手動の調整分が自動で追従するように改善"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio：Modular Avatar の「Floor Adjuster（床位置調整）」と併用した際に元の高さオフセットが上書き・二重適用される問題を修正し、プレビューや Constraint 位置も同期。床調整オブジェクトが複数有効な場合は警告を表示"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio：アバター本体にスケールや回転がある状態で胴体・頭部の比率を変えた際に視点位置がずれる問題を修正し、傾いたアバターの接地プレビューもビルド結果と一致するよう改善"
+      },
+      {
+        "k": "fix",
+        "t": "Neck Seam／Sheer Hair／Eye AO Guard：拡大縮小・回転されたアバターで表情を動かした際の首の陰影ずれ、透け前髪の描画順の乱れ、反転メッシュの法線不具合、閉じていない目元境界の判定を修正"
+      },
+      {
+        "k": "perf",
+        "t": "シェーダー処理の軽量化（見た目変化なし）：Skin Press と PCSS で画面外パーツの細分化・へこみ計算を省略し、複数箇所が同時に触れた際の重複計算を大幅削減。コンタクトシャドウや GTAO の負荷も軽減"
+      },
+      {
+        "k": "perf",
+        "t": "エディター操作とアップロードの高速化：Body Studio・Photo Craft・Color Changer・Sheer Hair・Face Fix・Edge Fade・UV Mask・Param Compressor・Skin Press のキャッシュとメモリ再利用を強化し、操作時の引っかかり軽減・衣装フィットやビルド時間を短縮"
+      }
+    ],
+    "zh": [
+      {
+        "k": "new",
+        "t": "Body Studio：支援直接在 Unity 場景中拖曳調整角色視角（ViewPosition），之後再修改體型或高度時也會自動跟著移動，不必重新微調"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio：修正與 Modular Avatar「Floor Adjuster（地板調整）」並用時高度會被蓋掉或重複計算的問題，完整保留原本的地板偏移並同步到預覽與約束物件；若同時啟用多個地板標記會顯示提醒"
+      },
+      {
+        "k": "fix",
+        "t": "Body Studio：修正角色本身有縮放或旋轉時，調整軀幹與頭部比例會讓視角位置偏移的問題，並讓傾斜角色的接地預覽更貼近實際上傳結果"
+      },
+      {
+        "k": "fix",
+        "t": "Neck Seam／Sheer Hair／Eye AO Guard：修正縮放或旋轉後的模型在套用表情時脖子光影跑掉、前髮半透明覆蓋順序錯亂、鏡像模型法線異常，以及眼眶未閉合時的偵測問題"
+      },
+      {
+        "k": "perf",
+        "t": "著色器效能最佳化（畫質完全不變）：Skin Press 與 PCSS 在畫面外會提前跳過細分與按壓運算，並大幅減少主著色器與 PCSS 在多接觸點下的重複計算，同時減輕接觸陰影與 GTAO 的負擔"
+      },
+      {
+        "k": "perf",
+        "t": "編輯器與建置全面加速：重用預覽緩衝並為 Body Studio、Photo Craft、Color Changer、Sheer Hair、Face Fix、Edge Fade、UV Mask、Param Compressor、Skin Press 加入快取，大幅減少操作卡頓與記憶體占用，並加快衣物貼合與打包上傳速度"
+      }
+    ],
+    "note_ja": "シェーダーの軽量化はいずれも見た目を一切変えずに負荷のみを下げており、既存アバターのまま安心してアップデートできます。",
+    "note_zh": "所有著色器最佳化皆維持與前版完全一致的畫面表現，既有角色可直接更新使用。"
+  },
+  {
     "ver": "v2.2.0",
     "date": "2026/12/21",
     "major": true,
@@ -4509,73 +4573,73 @@ export const CHANGELOG = [
     "ja": [
       {
         "k": "new",
-        "t": "Skin Press：ハードウェア GPU 接触テッセレーション（Hull／Domain・カメラ距離 LOD・接触領域の局所細分化・ShadowCaster 同期）とピクセル単位の解析法線（TBN 回転）を追加し、lilMCR PCSS のテッセレーションとも完全同期（PC 専用・既定オフ、VRChat SDK 3.10.6+）"
+        "t": "Skin Press：GPU による自動細分化とより立体的なへこみ陰影を追加。触れた箇所や近距離だけを自動で滑らかにし、影や lilMCR PCSS とも完全同期（PC 専用・既定オフ、VRChat SDK 3.10.6+）"
       },
       {
         "k": "new",
-        "t": "Body Studio：GPU クリアランス＆辺ひずみヒートマップ表示、5 箇所の実測周径＆逆算（cm）、静的 Constraint／Contact／SPS 半径保護、斜交ボーンスケール、匿名化 JSON 診断レポート出力を追加"
+        "t": "Body Studio：衣装の隙間や引きつれを色で確認できるヒートマップ表示、5 箇所の実寸サイズ計測＆数値入力（cm）、アクセサリーの Constraint や接触判定の保護、より自然なボーン調整、匿名化診断レポート出力を追加"
       },
       {
         "k": "new",
-        "t": "Light Adjuster／lilMCR PCSS：接触影のライト方向・角度コントロール（_MCR_AdjShadow*）を追加し、ゲーム内から影の落ち方を直感的に調整可能に"
+        "t": "Light Adjuster／lilMCR PCSS：コンタクトシャドウの向き・角度コントロールを追加し、VRChat 内から影の落ち方を直感的に調整可能に"
       },
       {
         "k": "new",
-        "t": "Param Compressor：VRChat SDK 3.10.6+ パラメータ API 連携と範囲アナライザーを導入し、Bool 超過時の 256 bit 最適サブセット圧縮と階段状連続スライダー保護を実装"
+        "t": "Param Compressor：VRChat SDK 3.10.6+ の新しいパラメータ圧縮に対応。オン／オフ項目が多すぎる場合も自動で最適な圧縮を選び、段階的なスライダーが崩れないよう保護"
       },
       {
         "k": "perf",
-        "t": "シェーダー＆エディター最適化：GT7 ICtCp トーンマッピング（mcr_gt7_tone.hlsl）の行列対消による命令数削減（FXC 89→80）、Skin Press の法線行列事前計算と非接触時 1.00× トライアングル維持、接触影の合成式改善（1 - prod）と World Shadow 256 tick 深度同期を実施"
+        "t": "シェーダー軽量化：GT7 トーンマッピングと Skin Press の負荷を軽減（触れていない時は余計な負担が増えない設計）し、コンタクトシャドウの重なりや World Shadow の見え方をより自然に改善"
       },
       {
         "k": "fix",
-        "t": "Body Studio：Active-Set PCG 多層衣装貫通防止ソルバーに Kabsch 剛体アイランド保持を導入し、体型変更時のボタン飛び出し・ストラップ裂け・衣装歪みを解消。あわせて周径 UI の簡素化（余剰ボタン・2D 剖面線削除）とビルド診断レポート出力を修正"
+        "t": "Body Studio：多層衣装の貫通防止を強化し、体型を大きく変えた際のボタン飛び出し・ストラップ裂け・衣装の歪みを大幅に改善。あわせてサイズ計測まわりの UI もシンプルに整理"
       },
       {
         "k": "fix",
-        "t": "Menu Studio／Mesh Editor／Eye AO Guard／PCSS-Only：サブメニュー複製時のパラメータ独立化とライブ Radial／Cycle スナップショット対応、衣装間のミラーボーン誤結合防止＆混合トポロジ保護＆GUID 検証 Undo、SkinnedMeshRenderer 無効時の眼蓋カバー同期＆境界ループ追跡時のサブメッシュ跨ぎ頂点ズレ解消、PCSS のみモード時のアニメーション差し替えマテリアル同期を修正"
+        "t": "Menu Studio／Mesh Editor／Eye AO Guard／PCSS のみモード：サブメニュー複製時のパラメータ独立、ライブ操作の記録、Mesh Editor の衣装間誤結合や元に戻す操作の保護、顔パーツ非表示時のまぶたカバー同期と目尻の破綻、PCSS のみモード時の着替えアニメーション追従を修正"
       },
       {
         "k": "fix",
-        "t": "クロスモジュール修正：Face Fix の重み付き Bézier 曲線と通常表情クリップ誤判定、Skin Press のマルチマテリアル細分化不一致警告、UV Mask の同一メッシュ編集時の自動再読込、Edge Fade／Color Changer の軸別 wrap mode 保持と外部編集時 Undo 保護、Sheer Hair のスケール変更アバター選択ズレ（BakeMesh scale）および Edge Fade 併用時の半透明描画順・バウンディング交差判定（白目透過防止）を修正"
+        "t": "各ツールの不具合修正：Face Fix の表情カーブと通常表情の誤判定、Skin Press の設定不一致警告、UV Mask のメッシュ更新時の自動再読み込み、Edge Fade／Color Changer のテクスチャ設定保持と元に戻す保護、Sheer Hair のスケール変更アバターでの選択ずれ・Edge Fade 併用時に瞳が白目を透ける問題を修正"
       }
     ],
     "zh": [
       {
         "k": "new",
-        "t": "Skin Press：新增硬體 GPU 接觸細分（Hull／Domain、鏡頭距離 LOD、接觸區域局部加密、ShadowCaster 同步）與逐像素解析法線（TBN 旋轉），並與 lilMCR PCSS 細分完全同步（限 PC、預設關閉，需 VRChat SDK 3.10.6+）"
+        "t": "Skin Press：新增 GPU 自動細分與更立體的按壓光影，只會在被碰觸的位置與近距離自動細化表面，讓凹陷更圓滑，並與陰影及 lilMCR PCSS 完全同步（限 PC、預設關閉，需 VRChat SDK 3.10.6+）"
       },
       {
         "k": "new",
-        "t": "Body Studio：新增 GPU 間隙與邊應變熱力圖預覽、5 項真實圍度量測與反求（cm）、靜態 Constraint／Contact／SPS 半徑保護、斜向骨骼縮放，以及匿名化 JSON 診斷報告匯出"
+        "t": "Body Studio：新增衣物間隙與拉扯程度熱力圖預覽、5 處真實圍度量測與輸入反算（cm）、飾品約束與互動半徑自動保護、更自然的骨骼縮放，以及去識別化的診斷資訊匯出"
       },
       {
         "k": "new",
-        "t": "Light Adjuster／lilMCR PCSS：新增接觸陰影方向與角度控制（_MCR_AdjShadow*），可於遊戲內直接調整陰影落點方向"
+        "t": "Light Adjuster／lilMCR PCSS：新增接觸陰影的方向與角度調整功能，可在遊戲內即時微調影子的落點方向"
       },
       {
         "k": "new",
-        "t": "Param Compressor：整合 VRChat SDK 3.10.6+ 參數 API 與數值範圍分析器，支援 Bool 超量時自動找出可壓入 256 bit 的最佳子集，並保護階梯動畫連續滑桿不被誤降位元"
+        "t": "Param Compressor：支援 VRChat SDK 3.10.6+ 新版參數壓縮，開關數量超標時會自動挑選最省空間的壓縮組合，並保護多段滑桿不會被誤壓縮而失真"
       },
       {
         "k": "perf",
-        "t": "著色器與編輯器最佳化：化簡 GT7 ICtCp 色調映射矩陣運算（mcr_gt7_tone.hlsl，FXC 指令數 89→80）、Skin Press 法線矩陣預先計算與未接觸時維持 1.00× 三角面開銷、改進接觸陰影混合公式（1 - prod）並將 World Shadow 深度統一為 256 tick"
+        "t": "著色器效能最佳化：減輕 GT7 色調映射與 Skin Press 的運算負擔（沒被碰觸時不會增加額外負擔），並讓接觸陰影疊加與世界陰影表現更自然穩定"
       },
       {
         "k": "fix",
-        "t": "Body Studio：於 Active-Set PCG 多層衣物防穿模求解器導入 Kabsch 剛體孤島保持，解決調大體型時鈕扣飛出、背帶拉裂與衣物扭曲；同步精簡圍度介面（移除多餘按鈕與 2D 剖面線）並修正建置診斷報表數據"
+        "t": "Body Studio：強化多層衣物防穿模計算，大幅改善調大體型時鈕扣或硬質配件飛出、肩帶拉裂與衣物扭曲的問題，並精簡圍度量測介面"
       },
       {
         "k": "fix",
-        "t": "Menu Studio／Mesh Editor／Eye AO Guard／僅 PCSS：修正複製子選單後參數獨立與即時 Radial／Cycle 快照紀錄、Mesh Editor 跨衣裝鏡像骨骼誤綁／混合拓撲防護／GUID 核對 Undo、停用臉部 SkinnedMeshRenderer 同步關閉眼蓋深度與邊界迴圈跨子網格頂點偏移（修復下眼尾破圖）、以及僅 PCSS 模式同步動畫換入材質"
+        "t": "Menu Studio／Mesh Editor／Eye AO Guard／僅 PCSS：修正複製子選單後參數連動、即時數值預覽記錄、Mesh Editor 跨服裝誤綁與復原保護、隱藏臉部時眼蓋深度殘留與下眼尾破圖，以及僅 PCSS 模式換裝動畫材質未同步的問題"
       },
       {
         "k": "fix",
-        "t": "跨模組穩定性修正：修正 Face Fix 加權 Bézier 曲線與同名普通表情 Clip 誤判、Skin Press 多材質細分設定不一致警告、UV Mask 就地修改網格自動重載、Edge Fade／Color Changer 逐軸 wrap mode 保留與外部改圖 Undo 保護，以及 Sheer Hair 縮放角色選取偏移（BakeMesh scale）與搭配 Edge Fade 時眼部半透明繪製順序／包圍盒判定（修復瞳孔穿透眼白）"
+        "t": "各工具穩定性修正：改善 Face Fix 表情曲線與表情動畫判定、Skin Press 材質設定不一致提醒、UV Mask 修改模型後自動重載、Edge Fade 與 Color Changer 貼圖重複設定與復原保護，以及 Sheer Hair 在縮放角色上選取偏移與搭配 Edge Fade 時瞳孔穿透眼白的問題"
       }
     ],
-    "note_ja": "各モジュール（Skin Press GPU テッセレーション・Body Studio・Param Compressor）の新機能は互換性重視の既定設定を維持しており、既存アバターを壊さずそのままアップグレードできます。",
-    "note_zh": "本次新功能（Skin Press GPU 細分、Body Studio 進階保護與診斷、Param Compressor 範圍分析）皆維持相容性優先的預設值，既有角色可直接升級而不破壞原設定。"
+    "note_ja": "各新機能は互換性重視の既定設定になっているため、既存アバターを壊さずそのままアップデートできます。",
+    "note_zh": "各項新功能皆維持相容性優先的預設值，既有角色可直接升級而不影響原本設定。"
   },
   {
     "ver": "v2.1.0",
@@ -4589,97 +4653,97 @@ export const CHANGELOG = [
     "ja": [
       {
         "k": "new",
-        "t": "新ツール Body Studio 体型調整（lilMCR_BodyStudio）を追加：非破壊 Humanoid 骨格比率調整、2D 正面／側面プレビュー＆部位マーカー、頭身 11 種・アニメ体型 16 種・JSON プリセット庫、多層衣装貫通防止ソルバー、AnimationMode ポーズ確認、接地・ViewPosition・PhysBone・MA Scale 保護、任意のゲーム内体型切替（初期オフ＝0 synced bits）"
+        "t": "新ツール「Body Studio（体型調整）」を追加：元データを壊さず頭身や各部位のバランスを調整可能。2D 正面／側面プレビュー、11 種の頭身・16 種のアニメ体型プリセット、多層衣装の貫通防止、ポーズ確認、床・視点・PhysBone・Modular Avatar 保護、任意のゲーム内体型切替（初期オフ・パラメータ消費ゼロ）に対応"
       },
       {
         "k": "new",
-        "t": "オクルージョン（SSAO／ソフト SSAO／GTAO／Ray March）に Photo 品質プリセットを追加"
+        "t": "環境光遮蔽（SSAO／ソフト SSAO／GTAO／Ray March）に撮影向けの「Photo」品質プリセットを追加"
       },
       {
         "k": "new",
-        "t": "Menu Studio：VRCFury／SPS・lilycalInventory 対応と Fast Load（高速読込）を追加"
+        "t": "Menu Studio：VRCFury／SPS・lilycalInventory に対応し、高速読み込みモードを追加"
       },
       {
         "k": "new",
-        "t": "Skin Press：AAO マージ追跡とビルド／エディター保護機構を追加"
+        "t": "Skin Press：Avatar Optimizer（AAO）のメッシュ結合と併用できるようになり、編集・ビルド時の保護を強化"
       },
       {
         "k": "perf",
-        "t": "シェーダー＆ Inspector 全面高速化：ファミリ別キャッシュ、Repaint 間引き、LayerTone／ブルーノイズキャッシュ、PCSS 生成の SHA-256 フィンガープリント、アバター単位で隔離された MacaronShaderStripper を導入"
+        "t": "エディター＆ビルド全面高速化：マテリアル操作のレスポンス改善、PCSS の重複生成削減に加え、アップロード時に不要なシェーダーを自動で軽量化"
       },
       {
         "k": "perf",
-        "t": "AO／PCSS HLSL 最適化：65% バイラテラルクアッド AO フィルタと統合ノイズグリッド、2D 二重層別 SSAO／ソフト SSAO、黄金比 GTAO スライス、暗色アルベド彩度保護、ステレオ中点 LOD、反転 _MCR_NO_CASTER_MASK キーワード、SampleGrad／resinfo 遅延評価と VGPR 削減"
+        "t": "影と AO の画質・軽さを両立：SSAO・ソフト SSAO・GTAO・PCSS の処理を全面見直し、ノイズを抑えてより滑らかに。暗い色の肌や服がくすみにくくなり、VR 両目での見え方も統一"
       },
       {
         "k": "perf",
-        "t": "Body Studio：永続インプレースメッシュ再利用によりスライダー離脱時の引っかかりを解消し、デバウンス・遅延 Renderer 更新・トポロジキャッシュを実装"
+        "t": "Body Studio：プレビュー更新を最適化し、スライダーを離した瞬間の引っかかりを解消"
       },
       {
         "k": "fix",
-        "t": "Body Studio：Face Fix／Photo Craft プレビュー共存、ポーズ bindposes、Hips／RootT カーブ無しクリップの累積沈み補正、衣装プレビュー法線・開口穴破綻、結合ボーン拡縮、アップロード骨格同期、頭身アゴ判定、Play Mode ガードを修正"
+        "t": "Body Studio：Face Fix／Photo Craft とのプレビュー共存、ポーズ再生中に足元が少しずつ沈む現象、衣装プレビューの破綻や陰影崩れ、結合ボーンの縮尺ずれ、アップロード時の骨格同期、Play Mode 時の保護を修正"
       },
       {
         "k": "fix",
-        "t": "Face Fix：薄いオーバーレイ層のクリアランス保持と口元／顎ライン補正を修正"
+        "t": "Face Fix：目元の薄い飾りパーツの隙間を保てるようにし、口元やあごラインの補正精度を改善"
       },
       {
         "k": "fix",
-        "t": "Menu Studio／Skin Press：循環サブメニュー無限ループ防止、lilycalInventory 仮想フォルダ保護、DuplicateToggle Undo、非アクティブ AAO スキャンを修正"
+        "t": "Menu Studio／Skin Press：循環するサブメニューでのフリーズ防止、lilycalInventory 仮想フォルダの保護、トグル複製時の元に戻す動作、非表示オブジェクトの AAO 検出を修正"
       },
       {
         "k": "fix",
-        "t": "モジュール横断修正：SHADOWS_SHADOWMASK 定義修正、Mesh Editor↔Sheer Hair メッシュ編集同期、NDMF プレビュー調整＆プロキシ統合、Edge Fade 既定カリング、Photo Craft 連携更新、Color Changer の null／UV 無しガード、isActiveAndEnabled 起因の Play Mode NDMF スキップを修正"
+        "t": "各ツール横断の不具合修正：Mesh Editor と Sheer Hair の編集連携、ツール間のプレビュー切替整理、Edge Fade の初期設定見直し、Color Changer で空マテリアルや UV 無しモデルを扱った際のエラー防止、Play Mode 時に一部処理が抜ける問題を修正"
       }
     ],
     "zh": [
       {
         "k": "new",
-        "t": "新增 Body Studio 體型調整（lilMCR_BodyStudio）：非破壞 Humanoid 骨架比例調整、2D 正面／側面預覽與部位標記、11 種頭身比／16 種動漫體型與 JSON 預設庫、多層衣物防穿模求解器、AnimationMode 動作預覽、接地／ViewPosition／PhysBone／MA Scale 安全保護、選配遊戲內體型切換（預設關閉＝0 synced bits）"
+        "t": "新增工具「Body Studio（體型調整）」：不修改原模型即可調整角色頭身與全身比例，提供 2D 正側面預覽、11 種頭身比與 16 種動漫體型預設、多層衣物防穿模、動作預覽、貼地／視角／PhysBone／Modular Avatar 保護，並可選配遊戲內體型切換（預設關閉、不佔同步參數）"
       },
       {
         "k": "new",
-        "t": "遮蔽（SSAO／柔和 SSAO／GTAO／Ray March）新增 Photo 品質層級"
+        "t": "環境光遮蔽（SSAO／柔和 SSAO／GTAO／Ray March）新增「Photo」攝影高畫質選項"
       },
       {
         "k": "new",
-        "t": "Menu Studio：新增 VRCFury／SPS 與 lilycalInventory 支援、Fast Load 快速載入"
+        "t": "Menu Studio：新增 VRCFury／SPS 與 lilycalInventory 支援，並加入快速載入模式"
       },
       {
         "k": "new",
-        "t": "Skin Press：新增 AAO 合併追蹤與編輯器／建置防護"
+        "t": "Skin Press：支援與 Avatar Optimizer（AAO）網格合併搭配使用，並加強編輯與建置保護"
       },
       {
         "k": "perf",
-        "t": "著色器與 Inspector 全面加速：依家族快取著色器、節流 Repaint、快取 LayerTone 烘焙與藍噪聲、PCSS 產生 SHA-256 指紋、新增依角色隔離的 MacaronShaderStripper"
+        "t": "編輯器與打包全面提速：操作材質介面更流暢不延遲、減少 PCSS 重複建置耗時，並於上傳時自動精簡未使用的著色器變體"
       },
       {
         "k": "perf",
-        "t": "AO／PCSS HLSL 深度最佳化：65% 雙邊四像素 AO 濾波與統一噪聲網格、2D 雙層分層 SSAO／柔和 SSAO、黃金比例 GTAO 切片、暗色反照率彩度保護、立體中點 LOD、反轉 _MCR_NO_CASTER_MASK 關鍵字、延遲深度 resinfo／SampleGrad 與 VGPR 壓縮"
+        "t": "陰影與遮蔽畫質兼顧輕量化：全面最佳化 SSAO、柔和 SSAO、GTAO 與 PCSS 的運算與濾波，畫面更乾淨平滑、深色肌膚與布料不易發灰變髒，VR 雙眼觀感也更一致"
       },
       {
         "k": "perf",
-        "t": "Body Studio：持久化原地網格重用消除放開滑桿頓挫，加入預覽防抖、延遲 Renderer 更新與拓樸快取"
+        "t": "Body Studio：大幅最佳化預覽更新流程，放開調整滑桿時不再卡頓"
       },
       {
         "k": "fix",
-        "t": "Body Studio：修復與 Face Fix／Photo Craft 預覽共存、動作 bindposes、無 Hips／RootT 曲線動作的累積下沉偏移、衣物法線與開口破面、合併骨骼縮放、上傳骨架同步、頭身下巴偵測與 Play Mode 防護"
+        "t": "Body Studio：修正與 Face Fix／Photo Craft 同時預覽衝突、動作預覽時角色慢慢下沉、衣物破面與光影異常、合併骨骼縮放異常、上傳後骨架未同步，以及進入播放模式時的保護問題"
       },
       {
         "k": "fix",
-        "t": "Face Fix：保留薄片覆蓋層間距並修正嘴部與下顎線補償"
+        "t": "Face Fix：避免調整後眼周薄片裝飾貼死或穿模，並改善嘴部與下顎線條修正效果"
       },
       {
         "k": "fix",
-        "t": "Menu Studio／Skin Press：防護循環子選單、唯讀 lilycalInventory 虛擬資料夾、DuplicateToggle Undo 與非啟用 AAO 掃描"
+        "t": "Menu Studio／Skin Press：防止巢狀選單互相參照造成卡死、保護 lilycalInventory 虛擬資料夾、修正複製開關的復原操作，以及停用物件的 AAO 偵測問題"
       },
       {
         "k": "fix",
-        "t": "跨模組修復：修正 SHADOWS_SHADOWMASK skip_variants、Mesh Editor↔Sheer Hair 網格編輯連動、統一 NDMF 預覽協調與 Proxy 追蹤、Edge Fade 預設剔除、Photo Craft 整合更新、Color Changer null／無 UV 防護與 Play Mode NDMF 略過問題（isActiveAndEnabled）"
+        "t": "跨模組穩定性修正：改善 Mesh Editor 與 Sheer Hair 的修改連動、統一各工具的預覽切換協調、調整 Edge Fade 預設設定、修正 Color Changer 遇到空材質或無 UV 模型時的異常，以及進入播放模式時部分設定未生效的問題"
       }
     ],
-    "note_ja": "本リリースで Assets/!Macaron_edit/ 配下は 15 モジュール構成（Web ドキュメント全 16 ページ）になりました。",
-    "note_zh": "本版本起 Assets/!Macaron_edit/ 為 15 個獨立模組（Web 文件共 16 頁）。"
+    "note_ja": "本バージョンより 15 モジュール構成（Web ドキュメント全 16 ページ）になりました。",
+    "note_zh": "本版本起整合為 15 個獨立模組（線上說明文件共 16 頁）。"
   },
   {
     "ver": "v2.0.4",
