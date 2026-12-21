@@ -106,7 +106,7 @@ namespace lilMCR.BodyStudio
 
         private bool placementCacheValid;
         private bool placementCacheResult;
-        private Vector3 placementCacheViewLocal;
+        private Vector3 placementCacheViewAnchor;
         private float placementCacheFootWorldY;
         private int placementCacheAvatarId;
         private int placementCacheTopoRev = -1;
@@ -717,7 +717,7 @@ namespace lilMCR.BodyStudio
                 || cachedHeavyStudioId != lastStudioInstanceId;
 
             cachedBoneMap = BodyStudioBoneResolver.Resolve(avatar);
-            string curHash = workingDraft != null ? workingDraft.ComputePreviewHash() : "";
+            string curHash = workingDraft != null ? workingDraft.ComputeGeometryHash() : "";
             if (wasDirty || !string.Equals(curHash, cachedMetricsHash, StringComparison.Ordinal))
             {
                 RecomputeMetricsNow();
@@ -782,7 +782,7 @@ namespace lilMCR.BodyStudio
                     nextCircumferenceDragEvalTime = now + 0.06;
                     SyncTargetInputsFromMeasured();
                 }
-                cachedMetricsHash = workingDraft.ComputePreviewHash();
+                cachedMetricsHash = workingDraft.ComputeGeometryHash();
             }
             else
             {
@@ -2621,8 +2621,20 @@ namespace lilMCR.BodyStudio
             // can move the anchor without accumulating the previous drag a second time.
             Vector3 currentOffset = workingDraft.protection?.viewPositionOffset ?? Vector3.zero;
             Vector3 anchor = avatar.transform.position + (previewPosition - currentOffset);
-            Vector3 nextOffset = nextWorld - anchor;
-            MutateDraft("Adjust ViewPosition Offset", d => d.protection.viewPositionOffset = nextOffset);
+            SetViewOffset(nextWorld - anchor);
+        }
+
+        private void SetViewOffset(Vector3 offset, string undoLabel = "Adjust ViewPosition Offset")
+        {
+            Undo.RecordObject(this, undoLabel);
+            if (workingDraft.protection == null) workingDraft.protection = BodyProtectionSettings.Default();
+            workingDraft.protection.viewPositionOffset = offset;
+            workingDraft.protection.Clamp();
+            draftDirtyCacheValid = false;
+            if (statusBannerType == MessageType.Info && !string.IsNullOrEmpty(statusBanner))
+                pendingClearInfoBanner = true;
+            SyncUnsavedState();
+            Repaint();
             SceneView.RepaintAll();
         }
 
@@ -2770,6 +2782,9 @@ namespace lilMCR.BodyStudio
             var floor = BodyStudioBoneResolver.PreviewFloor(avatar, cachedFloorMarkers);
             int vrcDescId = cachedVrcDesc != null ? cachedVrcDesc.GetInstanceID() : 0;
             bool hasBaseViewPos = TryReadBaseViewPosition(cachedVrcDesc, out Vector3 rawBaseViewPos);
+            // Cache only the automatically calculated anchor. A drag can reuse all bone matrices.
+            Vector3 offset = hasBaseViewPos && workingDraft.protection != null
+                ? workingDraft.protection.viewPositionOffset : Vector3.zero;
 
             bool geomMatch = placementCacheValid
                 && placementCacheAvatarId == avatarId
@@ -2779,21 +2794,22 @@ namespace lilMCR.BodyStudio
                 && (!hasBaseViewPos || placementCacheBaseViewPos == rawBaseViewPos)
                 && placementCacheHasMAFloor == hasMAFloor
                 && placementCacheFloor.Conflict == floor.Conflict
+                && placementCacheFloor.MarkerHeight == floor.MarkerHeight
                 && placementCacheFloor.MarkerOffset.Equals(floor.MarkerOffset);
 
             if (geomMatch && placementCacheTopoRev == topoRev && placementCachePreviewRev == previewRev)
             {
-                viewLocal = placementCacheViewLocal;
+                viewLocal = placementCacheViewAnchor + offset;
                 footWorldY = placementCacheFootWorldY;
                 return placementCacheResult;
             }
 
-            string draftHash = workingDraft.ComputePreviewHash();
+            string draftHash = workingDraft.ComputeGeometryHash();
             if (geomMatch && placementCacheTopoRev == topoRev
                 && string.Equals(draftHash, placementCacheDraftHash, StringComparison.Ordinal))
             {
                 placementCachePreviewRev = previewRev;
-                viewLocal = placementCacheViewLocal;
+                viewLocal = placementCacheViewAnchor + offset;
                 footWorldY = placementCacheFootWorldY;
                 return placementCacheResult;
             }
@@ -2823,16 +2839,17 @@ namespace lilMCR.BodyStudio
                     Vector3 headWorld = hPost.MultiplyPoint3x4(inHead);
                     // Undo the matrix shift before converting back to local coordinates.
                     // VRChat's NDMF provider writes the MA adjustment in world units.
-                    if (hasMAFloor) headWorld.y += floorTarget.y;
+                    if (hasMAFloor) headWorld.y += floor.FloorDeltaY(p, yBefore, yAfter);
                     baseLocal = rootTf.InverseTransformPoint(headWorld);
                 }
                 if (hasMAFloor) baseLocal -= BodyStudioBoneResolver.FloorPreview.EyeAdjustment(rootTf, floorTarget);
-                viewLocal = baseLocal + p.viewPositionOffset;
+                viewLocal = baseLocal;
             }
 
             placementCacheValid = true;
             placementCacheResult = true;
-            placementCacheViewLocal = viewLocal;
+            placementCacheViewAnchor = viewLocal;
+            viewLocal += offset;
             placementCacheFootWorldY = footWorldY;
             placementCacheAvatarId = avatarId;
             placementCacheTopoRev = topoRev;
@@ -2971,7 +2988,7 @@ namespace lilMCR.BodyStudio
                         Mathf.Clamp(vpCm.x, -30f, 30f) * 0.01f,
                         Mathf.Clamp(vpCm.y, -30f, 30f) * 0.01f,
                         Mathf.Clamp(vpCm.z, -30f, 30f) * 0.01f);
-                    MutateDraft("Adjust ViewPosition Offset", d => d.protection.viewPositionOffset = nextM);
+                    SetViewOffset(nextM);
                 }
 
                 float floorCm = p.floorOffsetY * 100f;
@@ -2986,7 +3003,7 @@ namespace lilMCR.BodyStudio
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (GUILayout.Button(BodyStudioLocalization.T("重設視角球微調"), EditorStyles.miniButton))
-                        MutateDraft("Reset ViewPosition Offset", d => d.protection.viewPositionOffset = Vector3.zero);
+                        SetViewOffset(Vector3.zero, "Reset ViewPosition Offset");
                     if (GUILayout.Button(BodyStudioLocalization.T("重設地板微調"), EditorStyles.miniButton))
                         MutateDraft("Reset Floor Offset", d => d.protection.floorOffsetY = 0f);
                 }

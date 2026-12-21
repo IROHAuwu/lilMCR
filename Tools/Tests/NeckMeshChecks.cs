@@ -98,7 +98,14 @@ public static class NeckMeshChecks
                         Near(rn[v], Normal(n[v]).normalized, "normal");
                         Near(dn1[v], Normal(dn0[v]) / Normal(n[v]).magnitude, "normal delta");
                         if (!hasTangents) continue;
-                        Require(t[v].w == rt[v].w, "handedness");
+                        bool mirror = changed && scale.x * scale.y * scale.z < 0f;
+                        Require(rt[v].w == (mirror ? -t[v].w : t[v].w), "handedness");
+                        if (((Vector3)t[v]).sqrMagnitude > 0)
+                        {
+                            Vector3 bitangent = Direction(Vector3.Cross(n[v], t[v]) * t[v].w);
+                            Vector3 reconstructed = Vector3.Cross(rn[v], rt[v]) * rt[v].w;
+                            Require(Vector3.Dot(bitangent, reconstructed) > 0f, "bitangent orientation");
+                        }
                         Near(rt[v], Direction(t[v]).normalized, "tangent");
                         foreach (float weight in new[] { .35f, 1f })
                         {
@@ -142,6 +149,9 @@ public static class NeckMeshChecks
         var r = Quaternion.Euler(19, -37, 22);
         Case("nonuniform", s, Quaternion.identity);
         Case("rotation and scale", s, r);
+        Case("mirror X", new Vector3(-2, 3, 4), Quaternion.identity);
+        Case("mirror Z and rotation", new Vector3(2, 3, -4), r);
+        Case("two negative axes", new Vector3(-2, -3, 4), r);
         Case("uniform", Vector3.one * 2, Quaternion.identity);
         Case("rigid", Vector3.one, r);
         Case("missing tangents", s, r, tangents:false);

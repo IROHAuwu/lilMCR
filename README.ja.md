@@ -14,7 +14,7 @@
 
 <br>
 
-[**ドキュメント**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 体験ラボ**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**更新履歴**](https://irohauwu.github.io/lilMCR/#changelog) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
+[**ドキュメント**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 体験ラボ**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
 
 </div>
 
@@ -26,7 +26,7 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 <table>
 <tr>
 <td align="center" width="25%"><b>影と深度</b><br><sub>接触影・オクルージョン<br>Photo 品質・深度リム</sub></td>
-<td align="center" width="25%"><b>Body Studio</b> <sup>NEW</sup><br><sub>非破壊の骨格体型調整<br>貫通防止・0 bit 切替</sub></td>
+<td align="center" width="25%"><b>Body Studio</b><br><sub>非破壊の骨格体型調整<br>貫通防止・0 bit 切替</sub></td>
 <td align="center" width="25%"><b>Skin Press・PCSS</b><br><sub>VRChat Contacts 凹み<br>PCSS のみ（1 ライト）</sub></td>
 <td align="center" width="25%"><b>アバターツール</b><br><sub>Menu Studio・Face Fix<br>Photo Craft・Mesh Editor…</sub></td>
 </tr>
@@ -34,18 +34,6 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 
 > [!NOTE]
 > Unity を開かずにブラウザ上でシェーダー機能を試せる [**WebGL2 リアルタイム体験ラボ**](https://irohauwu.github.io/lilMCR/#lab) も公開しています。
-
-## ✦ v2.2.1 · Body Studio と MA Floor Adjuster の互換性を修正
-
-- Body Studio の自動接地補正と手動の高さ調整に、**MA Floor Adjuster** で設定した元のオフセットを加算します。足のボーンの下に配置しても脚の長さの変化を二重に反映せず、アバターのルートと調整用オブジェクトのローカル位置を維持します。
-- プレビューにも調整用オブジェクトの高さを反映します。複数のオブジェクトが同時に有効だと MA が床の調整をスキップするため、Body Studio に警告を表示します。調整用オブジェクトは 1 つだけ有効にしてください。
-
-## ✦ v2.2.0 の主な更新
-
-- **Skin Press GPU 接触テッセレーション＆解析法線** — ハードウェア GPU テッセレーション（`Hull`/`Domain`）によるカメラ距離 LOD・接触領域の局所細分化・解析表面法線に対応し、`lilMCR PCSS` のテッセレーションとも完全同期（`VRChat SDK 3.10.6+`）。
-- **Body Studio 上位ソルバー＆診断レポート（`lilMCR_BodyStudio`）** — Active-Set PCG 多層衣装貫通防止ソルバー＋Kabsch 剛体アイランド保持（ボタン・バックル・ストラップ）、GPU クリアランス＆辺ひずみヒートマップ、5 箇所の周径計測＆逆算（cm）、静的 Constraint／Contact／SPS 半径保護、斜交ボーンスケール、JSON 診断レポート出力に対応。
-- **影・トーンマッピング・パラメータ圧縮** — 接触影の方向・角度コントロール、World Shadow 深度精度同期、軽量化した GT7 ICtCp トーンマッピング（`mcr_gt7_tone.hlsl`）、`lilMCR Param Compressor` の 256 bit サブセット圧縮と階段状スライダー保護を改善。
-- **モジュール横断の堅牢化** — `Menu Studio`（サブメニュー独立複製、ライブ Radial／Cycle スナップショット）、`Mesh Editor`（衣装間のミラーボーン混線防止、混合トポロジ保護、GUID 検証 Undo）、`Face Fix`（重み付き Bézier と通常表情 Clip 保護）、`Eye AO Guard`（`SkinnedMeshRenderer` 無効化同期）、`UV Mask`（メッシュ変更時の自動再読込）、`Edge Fade`／`Color Changer`（軸別 wrap mode と外部編集保護）、`Sheer Hair`（スケール変更アバターの選択補正）、`PCSS-Only` アニメーションマテリアル同期を修正。
 
 ## ✦ 目次
 
@@ -87,7 +75,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 | **World Shadow** | `Macaron/World Shadow ワールド影` | 統合 VRChat メニュー **`lilMCR`** に PC ローカル／リモートのワールド影をセットアップ |
 | **Mask Generator** | `Macaron/Mask Generator マスク生成` | メッシュや元テクスチャに触れず UV 上に直接マスク（Skin Press 用含む）を描画。名前付きライブラリ保存に対応 |
 | **Skin Press（肌のへこみ）** | `Macaron/Skin Press 肌のへこみ` | VRChat Contacts 肌のへこみ（`lilMCR/lilMCR_SkinPress`）設定。メッシュ別選択、Edit／Play 両対応の統合テストハンド、AAO マージ追跡、NDMF（AAO 後）Receiver 自動生成、`UV6` スムース法線ベイクに対応 |
-| **Body Studio（体型調整）** <sup>NEW</sup> | `Macaron/Body Studio 体型調整` | 非破壊 Humanoid 骨格比率エディター。メイン／詳細部位、2D 正面・側面プレビュー＆部位マーカー、頭身 11 種・アニメ 16 種・JSON プリセット庫、多層衣装貫通防止ソルバー、`AnimationMode` ポーズ確認、接地・ViewPosition・PhysBone・MA Scale 保護、任意のゲーム内切替（初期オフ＝0 bit／最大 8 種）に対応 |
+| **Body Studio（体型調整）** | `Macaron/Body Studio 体型調整` | 非破壊 Humanoid 骨格比率エディター。メイン／詳細部位、2D 正面・側面プレビュー＆部位マーカー、頭身 11 種・アニメ 16 種・JSON プリセット庫、多層衣装貫通防止ソルバー、`AnimationMode` ポーズ確認、接地・ViewPosition・PhysBone・MA Scale 保護、任意のゲーム内切替（初期オフ＝0 bit／最大 8 種）に対応 |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壊のまぶた・口元 BlendShape 修復。表情やフェイストラッキング時のズレを防止 |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | ビジュアル 8 枠 VRChat Expression Menu エディター。Scene ライブプレビュー、Fast Load、VRCFury／SPS・lilycalInventory に対応（トグル・FX・Radial・2D・サイクル・スナップ・中央タイトル） |
 | **Mesh Editor（メッシュ編集）** | `Macaron/Mesh Editor メッシュ編集` | UV キャンバス／Scene ビューで三角形を選択（双方向ハイライト）し、削除・分離・法線反転・左右ミラーを実行。ボーン・BlendShape・VRCPhysBone を維持し、ワンクリック復元に対応 |
@@ -104,7 +92,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 |---|---|
 | **lilMCR PCSS** | 専用スポットライトによる PCSS ソフトシャドウ。PCF（軽量）モード、半影色付け、標準 lilToon へのワンクリック PCSS のみ適用、ハードウェア比較フィルタ（約 1.4～1.9 倍高速）、反転 `_MCR_NO_CASTER_MASK` に対応。メニュー：`Macaron/lilMCR PCSS` |
 | **lilMCR Param Compressor** | 同期パラメータが VRChat の 256 bit 上限を超えたときだけ NDMF で圧縮。メニュー：`Macaron/Param Compressor パラメータ圧縮` |
-| **Body Studio** <sup>NEW</sup> | 独立した非破壊骨格体型調整＆衣装貫通防止モジュール（`lilMCR_BodyStudio`）。メニュー：`Macaron/Body Studio 体型調整` |
+| **Body Studio** | 独立した非破壊骨格体型調整＆衣装貫通防止モジュール（`lilMCR_BodyStudio`）。メニュー：`Macaron/Body Studio 体型調整` |
 | **Skin Press／Mesh Editor** | 独立した Contacts 凹み変形（`lilMCR_Indent`）・UV／Scene メッシュ編集（`lilMCR_MeshEditor`）モジュール |
 | **Color Changer／Sheer Hair／Neck Seam** | 独立モジュール。個別に削除しても本体シェーダーに影響しません |
 

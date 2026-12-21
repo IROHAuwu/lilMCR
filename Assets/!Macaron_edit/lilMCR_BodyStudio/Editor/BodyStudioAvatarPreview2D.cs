@@ -250,7 +250,7 @@ namespace lilMCR.BodyStudio
 
             BodyStudioDraft snap = draft != null ? draft.Clone() : BodyStudioDraft.Default();
             var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
-            string draftHash = snap.ComputePreviewHash() + "|MA" + floor.HeightKey;
+            string draftHash = snap.ComputeGeometryHash() + "|MA" + floor.HeightKey;
             float ppp = Mathf.Max(1f, EditorGUIUtility.pixelsPerPoint);
             _lastGuiPixelsPerPoint = ppp;
             int targetFrontW = renderFront ? Mathf.Clamp(Mathf.RoundToInt(frontGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _frontTexW);
@@ -363,7 +363,7 @@ namespace lilMCR.BodyStudio
             int targetSideH = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _sideTexH);
 
             var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
-            string draftHash = draft.ComputePreviewHash() + "|MA" + floor.HeightKey;
+            string draftHash = draft.ComputeGeometryHash() + "|MA" + floor.HeightKey;
             int poseKey = ComputeCurrentPoseKey();
             bool pro = EditorGUIUtility.isProSkin;
             bool frontSizeChanged = renderFront && (Mathf.Abs(targetFrontW - _frontTexW) > 4 || Mathf.Abs(targetFrontH - _frontTexH) > 4 || _frontRT == null);

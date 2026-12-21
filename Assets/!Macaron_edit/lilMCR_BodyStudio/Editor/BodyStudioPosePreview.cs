@@ -346,7 +346,7 @@ namespace lilMCR.BodyStudio
                     s_postRestWorldByTf[kv.Key] = kv.Value;
             }
 
-            s_floorDeltaY = floor.TargetOffset(prot, yBefore, yAfter).y;
+            s_floorDeltaY = floor.FloorDeltaY(prot, yBefore, yAfter);
             s_floorPivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
             s_floorPivotRestWorldPos = s_floorPivot != null
                 ? (s_restWorldByTf.TryGetValue(s_floorPivot, out Matrix4x4 fpW) ? (Vector3)fpW.GetColumn(3) : s_floorPivot.position)
@@ -449,7 +449,7 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            if (s_floorPivot != null && Mathf.Abs(s_floorDeltaY) > 1e-4f)
+            if (s_floorPivot != null && Mathf.Abs(s_floorDeltaY) > BodyStudioBoneResolver.FloorShiftEpsilon)
             {
                 if (s_floorPivot == s_hipsBone)
                     s_floorPivot.position -= new Vector3(0f, s_floorDeltaY, 0f);

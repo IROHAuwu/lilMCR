@@ -552,7 +552,7 @@ namespace lilMCR.BodyStudio
                 if (!isActiveDraft && !context.Observe(PublishedHeatmapEnabled))
                 {
                     bool isDefault = context.Observe(studio, c =>
-                        c.IsDefault() && (c.protection == null || Mathf.Abs(c.protection.floorOffsetY) <= 1e-4f),
+                        c.IsDefault() && (c.protection == null || Mathf.Abs(c.protection.floorOffsetY) <= BodyStudioBoneResolver.BodyFloorEpsilon),
                         (a, b) => a == b);
                     if (isDefault && BodyStudioBoneResolver.SingleActiveFloor(
                         BodyStudioBoneResolver.FloorMarkers(avatarRoot), out _) == null) continue;
@@ -1208,7 +1208,8 @@ namespace lilMCR.BodyStudio
             }
             var floor = BodyStudioBoneResolver.PreviewFloor(_avatarRoot, _floorMarkers);
             bool hasFloorOffset = !floor.Conflict &&
-                (Mathf.Abs(activeProtection.floorOffsetY) > 1e-4f || Mathf.Abs(floor.MarkerOffset.y) > 1e-6f);
+                (Mathf.Abs(activeProtection.floorOffsetY) > BodyStudioBoneResolver.BodyFloorEpsilon ||
+                 Mathf.Abs(floor.MarkerHeight) > BodyStudioBoneResolver.FloorShiftEpsilon);
             bool isDefault = (draft != null ? draft.IsDefault() : studio.IsDefault()) && !hasFloorOffset;
 
             if (isDefault && !heatmapOn)
@@ -1326,7 +1327,7 @@ namespace lilMCR.BodyStudio
                         out float yBefore,
                         out float yAfter, floor);
                     BodyStudioPreviewFilter.AugmentProxyBoneMappings(_pairs, _cachedPreWorld, _cachedPostWorld);
-                    float effectiveFloorDelta = floor.TargetOffset(activeProtection, yBefore, yAfter).y;
+                    float effectiveFloorDelta = floor.FloorDeltaY(activeProtection, yBefore, yAfter);
                     _cachedFloorKey = Mathf.RoundToInt(effectiveFloorDelta * 10000f);
                     _cachedMatrixInputKey = matrixInputKey;
                 }

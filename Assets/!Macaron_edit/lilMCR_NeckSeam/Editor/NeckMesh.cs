@@ -164,7 +164,7 @@ namespace liltoon_MCR.NeckSeam
 
         static int Rebase(Mesh copy, Mesh source, Skin before, Skin after, IEnumerable<int> vertices)
         {
-            var fix = new Dictionary<int, Matrix4x4>();
+            var fix = new Dictionary<int, (Matrix4x4 matrix, bool mirrored)>();
             int singularCount = 0;
             foreach (int v in vertices)
             {
@@ -182,7 +182,7 @@ namespace liltoon_MCR.NeckSeam
                     singularCount++;
                     continue;
                 }
-                if (!Identity(m)) fix[v] = m;
+                if (!Identity(m)) fix[v] = (m, detM < 0f);
             }
             if (singularCount > 0)
                 Debug.LogWarning("[lilMCR Neck Seam] Skipped rebasing " + singularCount + " vertex/vertices with singular or near-singular skinning matrices.");
@@ -196,7 +196,7 @@ namespace liltoon_MCR.NeckSeam
             foreach (var p in fix)
             {
                 int v = p.Key;
-                var m = p.Value;
+                var m = p.Value.matrix;
                 Matrix4x4 nm = m.inverse.transpose;
                 float normalInvLen = 1f, tangentInvLen = 1f;
                 positions[v] = m.MultiplyPoint3x4(positions[v]);
@@ -221,7 +221,8 @@ namespace liltoon_MCR.NeckSeam
                         d /= len;
                     }
                     else d = Vector3.zero;
-                    tangents[v] = new Vector4(d.x, d.y, d.z, t.w);
+                    // A reflection reverses the orientation of cross(normal, tangent).
+                    tangents[v] = new Vector4(d.x, d.y, d.z, p.Value.mirrored ? -t.w : t.w);
                 }
                 if (frameTransforms != null) frameTransforms[v] = (nm, normalInvLen, tangentInvLen);
             }
@@ -243,12 +244,12 @@ namespace liltoon_MCR.NeckSeam
                         source.GetBlendShapeFrameVertices(shape, frame, move, turn, slide);
                         foreach (var p in fix)
                         {
-                            move[p.Key] = p.Value.MultiplyVector(move[p.Key]);
+                            move[p.Key] = p.Value.matrix.MultiplyVector(move[p.Key]);
                             // Unity adds weighted deltas to the normalized base. Use the same
                             // divisor for both terms so T' + w*dT' stays parallel to M(T + w*dT).
                             var frameTransform = frameTransforms[p.Key];
                             turn[p.Key] = frameTransform.normalMatrix.MultiplyVector(turn[p.Key]) * frameTransform.normalInvLen;
-                            slide[p.Key] = p.Value.MultiplyVector(slide[p.Key]) * frameTransform.tangentInvLen;
+                            slide[p.Key] = p.Value.matrix.MultiplyVector(slide[p.Key]) * frameTransform.tangentInvLen;
                         }
                         copy.AddBlendShapeFrame(label, source.GetBlendShapeFrameWeight(shape, frame), move, turn, slide);
                     }

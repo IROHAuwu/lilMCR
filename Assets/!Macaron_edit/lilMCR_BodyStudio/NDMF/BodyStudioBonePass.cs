@@ -55,7 +55,7 @@ namespace lilMCR.BodyStudio
 
             BodyProtectionSettings prot = studio.protection ?? BodyProtectionSettings.Default();
             prot.Clamp();
-            bool hasManualPlacement = Mathf.Abs(prot.floorOffsetY) > 1e-4f
+            bool hasManualPlacement = Mathf.Abs(prot.floorOffsetY) > BodyStudioBoneResolver.BodyFloorEpsilon
                 || prot.viewPositionOffset.sqrMagnitude > 1e-10f;
             if (studio.IsDefault() && !hasManualPlacement)
             {
@@ -345,10 +345,7 @@ namespace lilMCR.BodyStudio
             }
 
             float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, postWorldNoFloor);
-            float deltaYFoot = yAfter - yBefore;
-            float manualFloorOffset = prot.floorOffsetY;
-            // Combine automatic floorProtection and manual floorOffsetY once so deltaYFoot is never applied twice.
-            float effectiveDeltaY = (prot.floorProtection ? deltaYFoot : 0f) + manualFloorOffset;
+            float effectiveDeltaY = BodyStudioBoneResolver.BodyFloorDelta(prot, yBefore, yAfter);
             bool hasMAFloor = tFloorAdj != null;
             if (hasMAFloor)
             {
@@ -359,7 +356,7 @@ namespace lilMCR.BodyStudio
                 result.FloorDeltaY = effectiveDeltaY;
                 result.DeformedFootY = avatarRoot.transform.position.y + effectiveDeltaY;
                 Transform pivot = BodyStudioBoneResolver.FindFloorShiftPivot(avatarRoot, map);
-                if (pivot != null && Mathf.Abs(effectiveDeltaY) > 1e-4f)
+                if (pivot != null && effectiveDeltaY != 0f)
                 {
                     result.FloorAdjusted = true;
                     pivot.position -= Vector3.up * effectiveDeltaY;
@@ -499,7 +496,8 @@ namespace lilMCR.BodyStudio
             }
 
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
-            if ((hasNonDefaultStart && (prot.floorProtection || prot.syncViewPosition)) || Mathf.Abs(prot.floorOffsetY) > 1e-4f || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
+            if ((hasNonDefaultStart && (prot.floorProtection || prot.syncViewPosition)) ||
+                Mathf.Abs(prot.floorOffsetY) > BodyStudioBoneResolver.BodyFloorEpsilon || prot.viewPositionOffset.sqrMagnitude > 1e-10f)
             {
                 var toggleDefaultProt = new BodyProtectionSettings
                 {
@@ -521,7 +519,7 @@ namespace lilMCR.BodyStudio
                     avatarRoot.transform, defPost, result.PreWorldMatrices, toggleTargetByDup);
 
                 // Use the unshifted defYAfter returned by ComputePrePostBoneMatricesInternal (defPost is already floor-shifted).
-                float defDeltaY = (prot.floorProtection ? (defYAfter - yBefore) : 0f) + prot.floorOffsetY;
+                float defDeltaY = BodyStudioBoneResolver.BodyFloorDelta(prot, yBefore, defYAfter);
                 if (tFloorAdj != null)
                     PrepareMAFloor(avatarRoot, tFloorAdj, result.PreWorldMatrices, defDeltaY, result);
                 else
@@ -1562,10 +1560,10 @@ namespace lilMCR.BodyStudio
                     ? root.position + ((Vector3)original.GetColumn(3) - (Vector3)before[root].GetColumn(3))
                     : active.transform.position;
             }
-            if (Mathf.Abs(bodyDeltaY) > 1e-4f) target.y += bodyDeltaY;
+            target.y += bodyDeltaY;
             result.DeformedFootY = target.y;
             result.FloorDeltaY = target.y - root.position.y;
-            result.FloorAdjusted = Mathf.Abs(result.FloorDeltaY) > 1e-6f;
+            result.FloorAdjusted = Mathf.Abs(result.FloorDeltaY) > BodyStudioBoneResolver.FloorShiftEpsilon;
 
             if (active == null && !result.FloorAdjusted) return;
             if (active != null && (active.transform.position - target).sqrMagnitude < 1e-12f) return;

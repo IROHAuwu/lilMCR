@@ -494,6 +494,7 @@ namespace Macaron.Hair
                 }
                 if (set.Count > 0) picks[i] = set;
             }
+            bool appendedArea = false;
             foreach (var pair in picks.OrderBy(p => p.Key))
             {
                 int sub = pair.Key;
@@ -503,7 +504,9 @@ namespace Macaron.Hair
                 var tris = mesh.GetTriangles(sub);
                 int count = tris.Length / 3;
                 var mat = areaMaterial(src);
-                if (picked.Count == count) { face.materials[sub] = mat; splits.Add((sub, sub, true)); continue; }
+                // After the first split, even a fully selected overlay must follow the
+                // appended area. Animated materials can share a render queue later.
+                if (picked.Count == count && !appendedArea) { face.materials[sub] = mat; splits.Add((sub, sub, true)); continue; }
                 var keep = new List<int>((count - picked.Count) * 3);
                 var moved = new List<int>(picked.Count * 3);
                 for (int t = 0; t < count; t++)
@@ -514,6 +517,8 @@ namespace Macaron.Hair
                 mesh.SetTriangles(keep, sub, false);
                 int newSub = face.mesh.subMeshCount;
                 AddSubMesh(face, moved.ToArray(), mat);
+                appendedArea = true;
+                // Keep the original slot (possibly empty) and copy its animated keys to newSub.
                 splits.Add((sub, newSub, false));
             }
             return splits;

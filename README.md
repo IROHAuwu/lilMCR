@@ -14,7 +14,7 @@
 
 <br>
 
-[**Interactive Docs**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 Shader Lab**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**Changelog**](https://irohauwu.github.io/lilMCR/#changelog) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
+[**Interactive Docs**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 Shader Lab**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
 
 </div>
 
@@ -26,7 +26,7 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 <table>
 <tr>
 <td align="center" width="25%"><b>Shadows &amp; Depth</b><br><sub>Contact Shadow · Occlusion<br>Photo Tier · Depth Rim</sub></td>
-<td align="center" width="25%"><b>Body Studio</b> <sup>NEW</sup><br><sub>Humanoid Proportions<br>Cloth Anti-Clip · 0-bit Toggle</sub></td>
+<td align="center" width="25%"><b>Body Studio</b><br><sub>Humanoid Proportions<br>Cloth Anti-Clip · 0-bit Toggle</sub></td>
 <td align="center" width="25%"><b>Skin Press &amp; PCSS</b><br><sub>VRChat Contacts Indent<br>PCSS-Only (1 Light)</sub></td>
 <td align="center" width="25%"><b>Avatar Tools</b><br><sub>Menu Studio · Face Fix<br>Photo Craft · Mesh Editor…</sub></td>
 </tr>
@@ -34,18 +34,6 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 
 > [!NOTE]
 > Try the **lilMCR** shader features directly in your browser without opening Unity in the [**WebGL2 Interactive Shader Lab**](https://irohauwu.github.io/lilMCR/#lab).
-
-## ✦ v2.2.1 · Body Studio and MA Floor Adjuster
-
-- Body Studio now adds your original **MA Floor Adjuster** offset to its automatic and manual floor corrections. A marker under a foot bone no longer counts the change in leg length twice. The avatar root and the marker's local position stay unchanged.
-- The preview follows the marker height. If several floor objects are active, Body Studio warns you because MA skips the adjustment. Keep only one floor object active.
-
-## ✦ v2.2.0 Highlights
-
-- **Skin Press GPU Contact Tessellation & Analytical Normals** — Hardware GPU tessellation (`Hull`/`Domain`) with camera-distance LOD, localized contact-region refinement, analytical surface normals, and full `lilMCR PCSS` tessellation sync (`VRChat SDK 3.10.6+`).
-- **Body Studio Pro Solver & Diagnostics (`lilMCR_BodyStudio`)** — Active-Set PCG multi-layer cloth anti-clipping with Kabsch rigid-island preservation (buttons/buckles/straps), GPU clearance & edge-strain heatmap, 5-circumference measurement & inverse solver (cm), static Constraint/Contact/SPS radius protection, oblique bone scaling, and JSON diagnostic report export.
-- **Shadow, Tone Mapping & Parameter Compression** — Contact shadow direction & angle controls, World Shadow depth precision sync, simplified GT7 ICtCp tone mapping (`mcr_gt7_tone.hlsl`), and improved 256-bit subset packing & stepped-slider protection in `lilMCR Param Compressor`.
-- **Cross-Module Hardening** — Reliability fixes across `Menu Studio` (independent submenu duplication, live Radial/Cycle snapshots), `Mesh Editor` (cross-outfit mirror bone scoping, mixed-topology guards, GUID-checked Undo), `Face Fix` (weighted Bézier & expression clip guards), `Eye AO Guard` (SkinnedMeshRenderer toggle sync), `UV Mask` (live mesh topology reload), `Edge Fade` / `Color Changer` (per-axis wrap modes & external edit guards), `Sheer Hair` (scaled avatar picking), and `PCSS-Only` animation material sync.
 
 ## ✦ Contents
 
@@ -87,7 +75,7 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 | **World Shadow** | `Macaron/World Shadow` | Sets up local and remote PC world silhouette shadows inside the unified **`lilMCR`** VRChat menu |
 | **Mask Generator** | `Macaron/Mask Generator` | Paint mask textures (including Skin Press masks) directly on the UV layout without touching meshes or source textures, with a named preset library |
 | **Skin Press** | `Macaron/Skin Press 肌のへこみ` | VRChat Contact skin indentation (`lilMCR/lilMCR_SkinPress`) with per-mesh material picking, articulated Test Hand (Edit & Play Mode), AAO merge tracking, NDMF post-AAO receiver generation, and `UV6` smooth-normal baking |
-| **Body Studio** <sup>NEW</sup> | `Macaron/Body Studio 体型調整` | Non-destructive Humanoid skeleton proportion editor with Main/Fine tabs, 2D Front/Side/Both preview & clickable markers, 11 head ratios + 16 anime archetypes + custom JSON presets, cloth anti-clipping solver, `AnimationMode` pose preview, safety guards (Floor/ViewPosition/PhysBone/MA Scale), and optional 0-bit-default in-game toggle (up to 8 presets) |
+| **Body Studio** | `Macaron/Body Studio 体型調整` | Non-destructive Humanoid skeleton proportion editor with Main/Fine tabs, 2D Front/Side/Both preview & clickable markers, 11 head ratios + 16 anime archetypes + custom JSON presets, cloth anti-clipping solver, `AnimationMode` pose preview, safety guards (Floor/ViewPosition/PhysBone/MA Scale), and optional 0-bit-default in-game toggle (up to 8 presets) |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | Non-destructive NDMF eyelid and mouth BlendShape repair so face edits stay aligned across expressions and eye tracking |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | Visual 8-slot VRChat expression menu editor with live Scene preview, Fast Load, VRCFury/SPS & lilycalInventory support (toggles, FX layers, Radial, 2D stick, Cycle, Snapshot, and center titles) |
 | **Mesh Editor** | `Macaron/Mesh Editor メッシュ編集` | Select mesh triangles on the UV canvas or Scene View (bidirectional highlight) to Delete, Detach, Flip Normals, or Mirror L↔R while preserving bones, BlendShapes, and VRCPhysBones, with one-click restore |
@@ -104,7 +92,7 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 |---|---|
 | **lilMCR PCSS** | Dedicated spot-light PCSS soft shadows with optional PCF (light) mode, base-color penumbra tint, one-click PCSS-Only setup for standard lilToon, hardware comparison filtering (about 1.4–1.9× faster), and a reverse no-caster mask (`_MCR_NO_CASTER_MASK`). Menu: `Macaron/lilMCR PCSS` |
 | **lilMCR Param Compressor** | Compresses synced parameters via NDMF only when an avatar exceeds VRChat's 256-bit limit. Menu: `Macaron/Param Compressor` |
-| **Body Studio** <sup>NEW</sup> | Independent non-destructive proportion editor and cloth anti-clipping solver (`lilMCR_BodyStudio`). Menu: `Macaron/Body Studio 体型調整` |
+| **Body Studio** | Independent non-destructive proportion editor and cloth anti-clipping solver (`lilMCR_BodyStudio`). Menu: `Macaron/Body Studio 体型調整` |
 | **Skin Press / Mesh Editor** | Independent VRChat Contact deformation (`lilMCR_Indent`) and UV/Scene mesh editing (`lilMCR_MeshEditor`) modules |
 | **Color Changer / Sheer Hair / Neck Seam** | Independent modules — keep or delete each one without affecting the core shader |
 

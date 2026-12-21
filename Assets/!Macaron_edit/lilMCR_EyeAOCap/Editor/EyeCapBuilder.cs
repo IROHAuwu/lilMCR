@@ -420,7 +420,8 @@ namespace lilMCR.EyeAOCap
                     cur = boundary[pick];
                     loopEdges.Add(cur);
                 }
-                if (loopEdges == null || loopEdges.Count < 3) continue;
+                // The traversal limit can stop a valid-looking chain before it closes.
+                if (loopEdges == null || loopEdges.Count < 3 || cur.b != firstEdge.a) continue;
                 var cl = new CapLoop { level = level, vertices = new int[loopEdges.Count], world = new Vector3[loopEdges.Count] };
                 Vector3 c = Vector3.zero;
                 cl.component = firstEdge.a;      // welded id; turned into a component by PickEyes

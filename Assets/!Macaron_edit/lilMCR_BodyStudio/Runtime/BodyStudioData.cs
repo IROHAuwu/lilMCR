@@ -973,6 +973,12 @@ namespace lilMCR.BodyStudio
             return ComputePreviewHashValues(in main, in fine, cloth, protection);
         }
 
+        // Viewpoint nudges affect placement and saved settings, not the skinned mesh.
+        public string ComputeGeometryHash()
+        {
+            return ComputePreviewHashValues(in main, in fine, cloth, protection, includeViewOffset: false);
+        }
+
         public bool ContentEquals(BodyStudioDraft other)
         {
             if (other == null) return false;
@@ -1206,7 +1212,8 @@ namespace lilMCR.BodyStudio
             in BodyMainParams main,
             in BodyFineParams fine,
             BodyClothSettings cloth,
-            BodyProtectionSettings protection)
+            BodyProtectionSettings protection,
+            bool includeViewOffset = true)
         {
             var sb = new StringBuilder(512);
             sb.Append(main.overallHeight.ToString("R")).Append('|')
@@ -1283,11 +1290,12 @@ namespace lilMCR.BodyStudio
             {
                 sb.Append(protection.floorProtection ? 1 : 0)
                   .Append(protection.floorOffsetY.ToString("R")).Append('|')
-                  .Append(protection.syncViewPosition ? 1 : 0)
-                  .Append(protection.viewPositionOffset.x.ToString("R")).Append(',')
-                  .Append(protection.viewPositionOffset.y.ToString("R")).Append(',')
-                  .Append(protection.viewPositionOffset.z.ToString("R")).Append('|')
-                  .Append(protection.syncPhysBones ? 1 : 0)
+                  .Append(protection.syncViewPosition ? 1 : 0);
+                if (includeViewOffset)
+                    sb.Append(protection.viewPositionOffset.x.ToString("R")).Append(',')
+                      .Append(protection.viewPositionOffset.y.ToString("R")).Append(',')
+                      .Append(protection.viewPositionOffset.z.ToString("R")).Append('|');
+                sb.Append(protection.syncPhysBones ? 1 : 0)
                   .Append(protection.compensateBoneProxies ? 1 : 0)
                   .Append(protection.handleDirectBoneParentedAccessories ? 1 : 0)
                   .Append(protection.syncConstraintsAndContacts ? 1 : 0)

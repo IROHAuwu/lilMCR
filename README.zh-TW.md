@@ -14,7 +14,7 @@
 
 <br>
 
-[**互動式文件**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 體驗室**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**更新履歷**](https://irohauwu.github.io/lilMCR/#changelog) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
+[**互動式文件**](https://irohauwu.github.io/lilMCR/) &nbsp;·&nbsp; [**3D WebGL2 體驗室**](https://irohauwu.github.io/lilMCR/#lab) &nbsp;·&nbsp; [**Releases**](https://github.com/IROHAuwu/lilMCR/releases)
 
 </div>
 
@@ -26,7 +26,7 @@
 <table>
 <tr>
 <td align="center" width="25%"><b>陰影與深度</b><br><sub>接觸陰影・遮蔽<br>Photo 品質・深度輪廓光</sub></td>
-<td align="center" width="25%"><b>Body Studio</b> <sup>NEW</sup><br><sub>非破壞骨架體型調整<br>防穿模・0 bit 切換</sub></td>
+<td align="center" width="25%"><b>Body Studio</b><br><sub>非破壞骨架體型調整<br>防穿模・0 bit 切換</sub></td>
 <td align="center" width="25%"><b>Skin Press・PCSS</b><br><sub>VRChat Contacts 凹陷<br>僅 PCSS（1 盞燈）</sub></td>
 <td align="center" width="25%"><b>角色工具</b><br><sub>Menu Studio・Face Fix<br>Photo Craft・Mesh Editor…</sub></td>
 </tr>
@@ -34,18 +34,6 @@
 
 > [!NOTE]
 > 不必開啟 Unity，也能直接在瀏覽器透過 [**WebGL2 即時體驗室**](https://irohauwu.github.io/lilMCR/#lab) 預覽 lilMCR 的各項著色器效果。
-
-## ✦ v2.2.1 · Body Studio 與 MA Floor Adjuster 相容性修正
-
-- Body Studio 完成自動貼地與手動高度調整後，會再加上 **MA Floor Adjuster** 原本的高度偏移。即使將調整器掛在腳骨下，也不會重複計算腿長變化，角色根物件與調整器的本地位置都會保留。
-- 預覽會跟著調整器的高度更新。若同時啟用多個地板物件，MA 會略過調整，Body Studio 也會顯示警告。請只啟用一個地板物件。
-
-## ✦ v2.2.0 重點更新
-
-- **Skin Press GPU 接觸細分與解析法線** — 硬體 GPU 細分（`Hull`/`Domain`）支援鏡頭距離 LOD、接觸區域局部加密與解析表面法線，並與 `lilMCR PCSS` 細分管線完全同步（需 `VRChat SDK 3.10.6+`）。
-- **Body Studio 專業求解器與診斷報表（`lilMCR_BodyStudio`）** — Active-Set PCG 多層衣物防穿模求解搭配 Kabsch 剛體孤島保留（鈕扣／扣環／背帶）、GPU 間隙與邊應變熱力圖、5 項真實圍度量測與反求（cm）、靜態 Constraint／Contact／SPS 半徑保護、斜向骨骼縮放，以及 JSON 診斷報告匯出。
-- **陰影、色調映射與參數壓縮** — 新增接觸陰影方向與角度控制、World Shadow 深度精度同步、簡化 GT7 ICtCp 色調映射（`mcr_gt7_tone.hlsl`），並改善 `lilMCR Param Compressor` 的 256 bit 子集壓縮與階梯滑桿保護。
-- **跨模組穩定性強化** — 修復 `Menu Studio`（獨立複製子選單、即時 Radial／Cycle 快照）、`Mesh Editor`（跨衣裝鏡像骨骼範圍隔離、混合拓撲防護、GUID 核對 Undo）、`Face Fix`（加權 Bézier 與普通表情 Clip 防護）、`Eye AO Guard`（停用 `SkinnedMeshRenderer` 同步停用）、`UV Mask`（就地修改網格拓撲自動重載）、`Edge Fade`／`Color Changer`（逐軸 wrap mode 與外部修改防護）、`Sheer Hair`（縮放角色選取修正）以及 `PCSS-Only` 動畫材質同步。
 
 ## ✦ 目錄
 
@@ -87,7 +75,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 | **World Shadow** | `Macaron/World Shadow ワールド影` | 在統一的 **`lilMCR`** VRChat 選單建立 PC 本地與遠端世界落影 |
 | **Mask Generator** | `Macaron/Mask Generator マスク生成` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖，支援命名收藏庫 |
 | **Skin Press（肌膚按壓凹陷）** | `Macaron/Skin Press 肌のへこみ` | 設定 VRChat Contacts 按壓凹陷（`lilMCR/lilMCR_SkinPress`），支援自選網格／材質球、Edit／Play 一體化測試手、AAO 合併追蹤、NDMF（AAO 後）Receiver 自動建立與 `UV6` 平滑法線烘焙 |
-| **Body Studio（體型調整）** <sup>NEW</sup> | `Macaron/Body Studio 体型調整` | 非破壞 Humanoid 骨架比例調整器：主／細小部位、2D 正面／側面預覽與部位標記、11 種頭身比／16 種動漫體型／JSON 預設庫、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale 保護與選配 0 bit 遊戲內切換（最多 8 組） |
+| **Body Studio（體型調整）** | `Macaron/Body Studio 体型調整` | 非破壞 Humanoid 骨架比例調整器：主／細小部位、2D 正面／側面預覽與部位標記、11 種頭身比／16 種動漫體型／JSON 預設庫、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale 保護與選配 0 bit 遊戲內切換（最多 8 組） |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壞性眼瞼與嘴部 BlendShape 修復，讓改臉設定在表情切換與面捕時維持對齊 |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | 視覺化 8 格 VRChat 表情選單編輯器，支援 Scene 即時預覽、Fast Load、VRCFury／SPS 與 lilycalInventory（開關、FX 層、圓盤、2D 搖桿、循環鈕、快照、置中標題） |
 | **Mesh Editor（網格編輯器）** | `Macaron/Mesh Editor メッシュ編集` | 在 UV 畫布或 Scene 視窗選取三角面（雙向高亮），執行刪除、分離、反轉法線或左右鏡像，完整保留骨骼、BlendShape 與動態骨骼，並支援一鍵還原 |
@@ -104,7 +92,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 |---|---|
 | **lilMCR PCSS** | 專用聚光燈的 PCSS 軟陰影，支援 PCF（輕量）、半影著色、對原版 lilToon 一鍵套用僅 PCSS、硬體比較濾波（約快 1.4～1.9 倍）與反轉不投影遮罩（`_MCR_NO_CASTER_MASK`）。選單：`Macaron/lilMCR PCSS` |
 | **lilMCR Param Compressor** | 只有在同步參數超過 VRChat 256 bit 上限時才用 NDMF 壓縮。選單：`Macaron/Param Compressor パラメータ圧縮` |
-| **Body Studio** <sup>NEW</sup> | 獨立的非破壞骨架比例調整與衣物防穿模模組（`lilMCR_BodyStudio`）。選單：`Macaron/Body Studio 体型調整` |
+| **Body Studio** | 獨立的非破壞骨架比例調整與衣物防穿模模組（`lilMCR_BodyStudio`）。選單：`Macaron/Body Studio 体型調整` |
 | **Skin Press／Mesh Editor** | 獨立的 Contacts 按壓凹陷（`lilMCR_Indent`）與 UV／Scene 網格編輯（`lilMCR_MeshEditor`）模組 |
 | **Color Changer／Sheer Hair／Neck Seam** | 獨立模組，可個別保留或刪除，不影響主著色器 |
 
