@@ -768,7 +768,6 @@ namespace lilMCR.EdgeFade
                 RenderTexture.active = rt;
                 tex = new Texture2D(w, h, TextureFormat.RGBA32, false, linear);
                 tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tex.Apply();
                 return tex.GetPixels32();
             }
             finally

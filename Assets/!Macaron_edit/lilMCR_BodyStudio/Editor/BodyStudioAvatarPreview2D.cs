@@ -255,7 +255,11 @@ namespace lilMCR.BodyStudio
             {
                 return;
             }
-            if (pollDue) _nextExternalPollTime = now + 0.15;
+            if (pollDue)
+            {
+                _nextExternalPollTime = now + 0.15;
+                _cachedFloorMarkersTopoRev = -1;
+            }
 
             _lastCheckedAvatar = avatarRoot;
             _lastCheckedPreviewRev = previewRev;

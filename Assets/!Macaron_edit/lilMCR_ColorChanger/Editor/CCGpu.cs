@@ -190,7 +190,7 @@ namespace liltoon_MCR.ColorChanger
             try
             {
                 RenderTexture.active = rt;
-                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, mips);
+                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
                 tex.Apply(mips);
                 return tex;
             }

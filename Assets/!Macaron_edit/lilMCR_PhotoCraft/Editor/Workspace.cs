@@ -243,7 +243,7 @@ namespace Chromaloom
                 int index=EditorGUI.Popup(R(right+10,y,panel-20,20),current,names);
                 if(index>=0&&index!=current){current=index;Switch(false);}
                 var g=groups[current];
-                if(!g.source||g.slots.Any(i=>!Matches(g,i))){Label(R(right+10,y+25,panel-20,30),L("目標已變更，請重讀","対象が変わりました。再読み込みしてください。"),dim);return;}
+                if(!g.source||!Matches(g)){Label(R(right+10,y+25,panel-20,30),L("目標已變更，請重讀","対象が変わりました。再読み込みしてください。"),dim);return;}
                 y+=24;
                 y+=DrawMainTextureTiles(g,right,y,panel,wide,ev);
                 var c=g.channels[g.tab];if(!compare)CommandBar(g,c,wide,languageLeft+34,ev);

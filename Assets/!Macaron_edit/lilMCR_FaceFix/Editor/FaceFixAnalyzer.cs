@@ -331,8 +331,6 @@ namespace lilMCR.FaceFix
             if (shapeCount == 0) return c;
 
             var deltaV = new Vector3[vCount];
-            var deltaN = new Vector3[vCount];
-            var deltaT = new Vector3[vCount];
 
             int descriptorBlinkIdx;
             HashSet<int> descriptorVisemes = CollectDescriptorBindings(avatarRoot, smr, c, out descriptorBlinkIdx);
@@ -353,7 +351,7 @@ namespace lilMCR.FaceFix
             int fallbackRightBlink = ftLeftBlink >= 0 && ftRightBlink >= 0 ? ftRightBlink : vrcMmdRightBlink;
 
             c.blinkAnchorIndex = ResolveBlinkAnchor(anchorOverride, mesh, c.restVerts, descriptorBlinkIdx,
-                fallbackLeftBlink, fallbackRightBlink, descriptorVisemes, ftRoles, vrcMmdRoles, c, deltaV, deltaN, deltaT);
+                fallbackLeftBlink, fallbackRightBlink, descriptorVisemes, ftRoles, vrcMmdRoles, c, deltaV);
             if (c.blinkAnchorIndex < 0 && fallbackLeftBlink >= 0 && fallbackRightBlink >= 0)
             {
                 c.blinkAnchorIndex = fallbackLeftBlink;
@@ -377,10 +375,10 @@ namespace lilMCR.FaceFix
 
             if (c.blinkAnchorIndex >= 0)
             {
-                ReadLastFrameDelta(mesh, c.blinkAnchorIndex, blinkDelta, deltaN, deltaT);
+                ReadLastFrameDelta(mesh, c.blinkAnchorIndex, blinkDelta);
                 if (c.secondaryBlinkAnchorIndex >= 0)
                 {
-                    ReadLastFrameDelta(mesh, c.secondaryBlinkAnchorIndex, deltaV, deltaN, deltaT);
+                    ReadLastFrameDelta(mesh, c.secondaryBlinkAnchorIndex, deltaV);
                     for (int i = 0; i < vCount; i++) blinkDelta[i] += deltaV[i];
                 }
                 float maxMag = 0f;
@@ -467,7 +465,7 @@ namespace lilMCR.FaceFix
                 {
                     string ln = mesh.GetBlendShapeName(vi).ToLowerInvariant();
                     if (ln == "vrc.v_sil" || ln == "sil") continue;
-                    ReadLastFrameDelta(mesh, vi, deltaV, deltaN, deltaT);
+                    ReadLastFrameDelta(mesh, vi, deltaV);
                     for (int i = 0; i < vCount; i++)
                     {
                         if (c.isEyeball[i]) continue;
@@ -502,7 +500,7 @@ namespace lilMCR.FaceFix
                 string name = mesh.GetBlendShapeName(i);
                 int fc = mesh.GetBlendShapeFrameCount(i);
                 float lastFrameW = fc > 0 ? mesh.GetBlendShapeFrameWeight(i, fc - 1) : 100f;
-                ReadLastFrameDelta(mesh, i, deltaV, deltaN, deltaT);
+                ReadLastFrameDelta(mesh, i, deltaV);
                 FtStandardRole role = ftRoles != null && i < ftRoles.Length ? ftRoles[i] : FtStandardRole.None;
                 VrcMmdRole vmRole = vrcMmdRoles != null && i < vrcMmdRoles.Length ? vrcMmdRoles[i] : VrcMmdRole.None;
                 bool isStandardFt = hasFtSystem && role != FtStandardRole.None;
@@ -2205,10 +2203,10 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static bool HasNonZeroBlinkDelta(Mesh mesh, int shapeIdx, FaceFixMeshCache c, Vector3[] deltaV, Vector3[] deltaN, Vector3[] deltaT)
+        static bool HasNonZeroBlinkDelta(Mesh mesh, int shapeIdx, FaceFixMeshCache c, Vector3[] deltaV)
         {
             if (shapeIdx < 0 || mesh.GetBlendShapeFrameCount(shapeIdx) <= 0) return false;
-            ReadLastFrameDelta(mesh, shapeIdx, deltaV, deltaN, deltaT);
+            ReadLastFrameDelta(mesh, shapeIdx, deltaV);
             float minThresh = 1e-4f * c.localUnitsPerMeter;
             float minThresh2 = minThresh * minThresh;
             for (int v = 0; v < deltaV.Length; v++)
@@ -2222,14 +2220,14 @@ namespace lilMCR.FaceFix
         static int ResolveBlinkAnchor(string anchorOverride, Mesh mesh, Vector3[] verts, int descriptorBlinkIdx,
             int fallbackLeftBlink, int fallbackRightBlink, HashSet<int> descriptorVisemes,
             FtStandardRole[] ftRoles, VrcMmdRole[] vrcMmdRoles,
-            FaceFixMeshCache c, Vector3[] deltaV, Vector3[] deltaN, Vector3[] deltaT)
+            FaceFixMeshCache c, Vector3[] deltaV)
         {
             if (!string.IsNullOrEmpty(anchorOverride))
             {
                 int ov = mesh.GetBlendShapeIndex(anchorOverride);
                 if (ov >= 0) return ov;
             }
-            if (descriptorBlinkIdx >= 0 && HasNonZeroBlinkDelta(mesh, descriptorBlinkIdx, c, deltaV, deltaN, deltaT))
+            if (descriptorBlinkIdx >= 0 && HasNonZeroBlinkDelta(mesh, descriptorBlinkIdx, c, deltaV))
                 return descriptorBlinkIdx;
 
             string[] preferred = { "vrc.blink", "まばたき", "blink", "eye_blink", "eye_blink_1", "eye_close", "eyeclosed" };
@@ -2239,7 +2237,7 @@ namespace lilMCR.FaceFix
                 for (int i = 0; i < count; i++)
                 {
                     if (string.Equals(mesh.GetBlendShapeName(i), preferred[p], StringComparison.OrdinalIgnoreCase)
-                        && HasNonZeroBlinkDelta(mesh, i, c, deltaV, deltaN, deltaT))
+                        && HasNonZeroBlinkDelta(mesh, i, c, deltaV))
                         return i;
                 }
             }
@@ -2266,7 +2264,7 @@ namespace lilMCR.FaceFix
                     || ftR == FtStandardRole.MouthClosureCorrectiveFt || ftR == FtStandardRole.MarkerOrBase) continue;
                 if (FaceFixStandardFt.IsMmdNonClosureEffectOrBrow(mesh.GetBlendShapeName(i))) continue;
 
-                ReadLastFrameDelta(mesh, i, deltaV, deltaN, deltaT);
+                ReadLastFrameDelta(mesh, i, deltaV);
                 float scoreL = 0f, scoreR = 0f;
                 for (int v = 0; v < verts.Length; v++)
                 {
@@ -2456,14 +2454,14 @@ namespace lilMCR.FaceFix
             }
         }
 
-        public static void ReadLastFrameDelta(Mesh mesh, int shapeIndex, Vector3[] dv, Vector3[] dn, Vector3[] dt)
+        public static void ReadLastFrameDelta(Mesh mesh, int shapeIndex, Vector3[] dv, Vector3[] dn = null, Vector3[] dt = null)
         {
             int fc = mesh.GetBlendShapeFrameCount(shapeIndex);
             if (fc <= 0)
             {
                 Array.Clear(dv, 0, dv.Length);
-                Array.Clear(dn, 0, dn.Length);
-                Array.Clear(dt, 0, dt.Length);
+                if (dn != null) Array.Clear(dn, 0, dn.Length);
+                if (dt != null) Array.Clear(dt, 0, dt.Length);
                 return;
             }
             mesh.GetBlendShapeFrameVertices(shapeIndex, fc - 1, dv, dn, dt);

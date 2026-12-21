@@ -111,8 +111,18 @@ namespace Chromaloom
             CleanupResources();
         }
         void OnHierarchyChanged(){InvalidateMeshCache();}
-        void Sync(){InvalidateMeshCache();if(mesh && groups.Any(g=>g.slots.Any(i=>!Matches(g,i))))Scan();Repaint();}
-        bool Matches(Group g,int i)=>mesh&&i<mesh.sharedMaterials.Length&&liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(mesh.sharedMaterials[i])==g.original;
+        void Sync(){
+            InvalidateMeshCache();
+            var materials=mesh?mesh.sharedMaterials:null;
+            if(materials!=null&&groups.Any(g=>!Matches(g,materials)))Scan();
+            Repaint();
+        }
+        static bool Matches(Group g,int i,Material[] materials)=>materials!=null&&i>=0&&i<materials.Length&&liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(materials[i])==g.original;
+        static bool Matches(Group g,Material[] materials){
+            foreach(int i in g.slots)if(!Matches(g,i,materials))return false;
+            return true;
+        }
+        bool Matches(Group g)=>mesh&&Matches(g,mesh.sharedMaterials);
         void Bind(GameObject go){
             Clear();model=go;mesh=null;InvalidateMeshCache();
             if(go){var rs=Meshes();mesh=rs.Length>0?rs[0]:null;Scan();}
@@ -124,7 +134,12 @@ namespace Chromaloom
         void InvalidateMeshCache(){cachedMeshesModel=null;cachedMeshes=null;cachedMeshLabels=null;cachedGroupLabels=null;}
         Renderer[] Meshes(){
             if(!model){InvalidateMeshCache();return Array.Empty<Renderer>();}
-            if(cachedMeshes!=null&&cachedMeshesModel==model)return cachedMeshes;
+            if(cachedMeshes!=null&&cachedMeshesModel==model){
+                bool valid=true;
+                foreach(var renderer in cachedMeshes)if(!renderer){valid=false;break;}
+                if(valid)return cachedMeshes;
+                InvalidateMeshCache();
+            }
             meshScanScratch.Clear();
             model.GetComponentsInChildren(true,meshScanScratch);
             int count=0;
@@ -191,8 +206,9 @@ namespace Chromaloom
         }
         void Preview(Group g){
             if(compare||suspendedByCoordinator){Restore(g);return;}
+            var materials=mesh?mesh.sharedMaterials:null;
             foreach(int i in g.slots){
-                if(!Matches(g,i))throw new Exception(L("材質已變更，請重新讀取。","マテリアルが変更されました。再読み込みしてください。"));
+                if(!Matches(g,i,materials))throw new Exception(L("材質已變更，請重新讀取。","マテリアルが変更されました。再読み込みしてください。"));
                 var sourceMat=g.source;
                 var groupRef=g;
                 bool copyGradation=g.original!=g.source&&sourceMat&&sourceMat.HasProperty("_MainGradationStrength");
@@ -315,7 +331,7 @@ namespace Chromaloom
         }
         [Serializable] class RecipeSnapshot {public Channel[] channels;}
         void Save(Group g,bool merge,bool allowExitingEditMode=false){
-            if(!mesh||g.slots.Any(i=>!Matches(g,i)))throw new Exception(L("模型已改變","モデルが変更されました。"));
+            if(!Matches(g))throw new Exception(L("模型已改變","モデルが変更されました。"));
             if((!allowExitingEditMode&&EditorApplication.isPlayingOrWillChangePlaymode)||EditorApplication.isPlaying||AnimationMode.InAnimationMode())throw new Exception(L("請先退出播放或動畫預覽","再生またはアニメーションのプレビューを終了してください。"));
             if(!AssetDatabase.Contains(g.source)||g.channels.Any(c=>c.input&&!AssetDatabase.Contains(c.input)))throw new Exception(L("請使用專案內的材質和貼圖。","プロジェクト内のマテリアルとテクスチャを使用してください。"));
             foreach(var c in g.channels)c.Render(Fx,g.source.HasProperty(c.hsvg));
@@ -379,7 +395,7 @@ namespace Chromaloom
                 string path=dir+"/Color.mat";
                 AssetDatabase.CreateAsset(copy,path);
                 if(!AssetDatabase.Contains(copy)||!AssetDatabase.Contains(recipe))throw new IOException(L("資產建立失敗","アセットの作成に失敗しました。"));
-                if(g.slots.Any(i=>!Matches(g,i)))throw new Exception(L("目標已變更，未套用","対象が変わったため適用できませんでした。"));
+                if(!Matches(g))throw new Exception(L("目標已變更，未套用","対象が変わったため適用できませんでした。"));
                 committed=true;
                 Restore(g);
                 var mats=mesh.sharedMaterials;

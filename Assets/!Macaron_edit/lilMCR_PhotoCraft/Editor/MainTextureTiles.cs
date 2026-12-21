@@ -25,7 +25,7 @@ namespace Chromaloom
             var chosen=ev.commandName=="ObjectSelectorClosed"?EditorGUIUtility.GetObjectPickerObject() as Texture2D:null;
             bool accepted=ev.commandName=="ObjectSelectorClosed";ev.Use();
             if(accepted&&(chosen||texturePickerPicked)&&!compare&&group==currentGroup&&group.channels.Contains(channel)&&
-                group.source&&group.source.HasProperty(channel.tex)&&group.slots.All(i=>Matches(group,i)))
+                group.source&&group.source.HasProperty(channel.tex)&&Matches(group))
                 Run(()=>Replace(group,channel,chosen));
         }
 

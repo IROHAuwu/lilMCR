@@ -659,7 +659,7 @@ namespace lilMCR.EyeAOCap
 
             // Shape keys: each key's movement minus its eye-closing part (per eye), so the lid stays closed. The blink
             // key itself becomes empty and is dropped.
-            var dv = new Vector3[n]; var dn = new Vector3[n]; var dt = new Vector3[n];
+            var dv = new Vector3[n]; var dn = new Vector3[n];
             for (int sIdx = 0; sIdx < src.blendShapeCount; sIdx++)
             {
                 if (sIdx == a.blinkShape) continue;
@@ -668,7 +668,7 @@ namespace lilMCR.EyeAOCap
                 bool any = false;
                 for (int f = 0; f < frames; f++)
                 {
-                    src.GetBlendShapeFrameVertices(sIdx, f, dv, dn, dt);
+                    src.GetBlendShapeFrameVertices(sIdx, f, dv, dn, null);
                     var kk = new float[2]; var den = new float[2];
                     for (int k = 0; k < cn; k++)
                     {

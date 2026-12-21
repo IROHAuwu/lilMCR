@@ -788,8 +788,8 @@ namespace lilMCR.BodyStudio
             if (weightSmr.sharedMesh != null)
                 bsCount = Math.Min(bsCount, weightSmr.sharedMesh.blendShapeCount);
 
-            Vector3[] dv0 = null, dn0 = null, dt0 = null;
-            Vector3[] dv1 = null, dn1 = null, dt1 = null;
+            Vector3[] dv0 = null, dn0 = null;
+            Vector3[] dv1 = null, dn1 = null;
 
             for (int s = 0; s < bsCount; s++)
             {
@@ -803,7 +803,6 @@ namespace lilMCR.BodyStudio
                 {
                     dv0 = new Vector3[vc];
                     dn0 = new Vector3[vc];
-                    dt0 = new Vector3[vc];
                     activeDeltaPos = new Vector3[vc];
                     activeDeltaNrm = new Vector3[vc];
                 }
@@ -813,7 +812,7 @@ namespace lilMCR.BodyStudio
                     float fw = mesh.GetBlendShapeFrameWeight(s, 0);
                     if (Mathf.Abs(fw) < 1e-6f) continue;
                     float factor = weight / fw;
-                    mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, dt0);
+                    mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, null);
                     for (int i = 0; i < vc; i++)
                     {
                         activeDeltaPos[i] += dv0[i] * factor;
@@ -831,7 +830,7 @@ namespace lilMCR.BodyStudio
                     float fw = mesh.GetBlendShapeFrameWeight(s, 0);
                     if (Mathf.Abs(fw) < 1e-6f) continue;
                     float factor = weight / fw;
-                    mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, dt0);
+                    mesh.GetBlendShapeFrameVertices(s, 0, dv0, dn0, null);
                     for (int i = 0; i < vc; i++)
                     {
                         activeDeltaPos[i] += dv0[i] * factor;
@@ -842,7 +841,7 @@ namespace lilMCR.BodyStudio
                 {
                     float fw = mesh.GetBlendShapeFrameWeight(s, frameCount - 1);
                     float factor = Mathf.Abs(fw) > 1e-6f ? weight / fw : 1f;
-                    mesh.GetBlendShapeFrameVertices(s, frameCount - 1, dv0, dn0, dt0);
+                    mesh.GetBlendShapeFrameVertices(s, frameCount - 1, dv0, dn0, null);
                     for (int i = 0; i < vc; i++)
                     {
                         activeDeltaPos[i] += dv0[i] * factor;
@@ -855,14 +854,13 @@ namespace lilMCR.BodyStudio
                     {
                         dv1 = new Vector3[vc];
                         dn1 = new Vector3[vc];
-                        dt1 = new Vector3[vc];
                     }
                     float w0 = mesh.GetBlendShapeFrameWeight(s, upper - 1);
                     float w1 = mesh.GetBlendShapeFrameWeight(s, upper);
                     float span = w1 - w0;
                     float t = Mathf.Abs(span) > 1e-6f ? (weight - w0) / span : 1f;
-                    mesh.GetBlendShapeFrameVertices(s, upper - 1, dv0, dn0, dt0);
-                    mesh.GetBlendShapeFrameVertices(s, upper, dv1, dn1, dt1);
+                    mesh.GetBlendShapeFrameVertices(s, upper - 1, dv0, dn0, null);
+                    mesh.GetBlendShapeFrameVertices(s, upper, dv1, dn1, null);
                     for (int i = 0; i < vc; i++)
                     {
                         activeDeltaPos[i] += Vector3.LerpUnclamped(dv0[i], dv1[i], t);
