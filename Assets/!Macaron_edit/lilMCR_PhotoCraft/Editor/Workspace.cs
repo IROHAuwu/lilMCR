@@ -12,7 +12,50 @@ namespace Chromaloom
         static Color C(int r,int g,int b)=>new Color32((byte)r,(byte)g,(byte)b,255);
         static readonly Color chrome=C(20,20,21),dock=C(17,17,18),card=C(26,26,28),field=C(35,35,38),
             border=C(52,52,57),hover=C(44,44,48),text=C(236,236,240),dim=C(158,158,168),marked=C(51,47,76);
-        static string[] tools=>new[]{L("平移  H","手のひら  H"),L("縮放  Z","ズーム  Z"),L("矩形選區  M","長方形選択  M"),L("吸管  I","スポイト  I"),L("筆刷  B","ブラシ  B"),L("橡皮擦  E","消しゴム  E"),L("色階  L","レベル補正  L"),L("色調校正  T","色調補正  T"),L("移動／變形  V","移動・変形  V"),L("液化  U","ゆがみ  U")};
+        static liltoon_MCR.ML.Language cachedToolsLang=(liltoon_MCR.ML.Language)(-1);
+        static string[] cachedTools;
+        static string[] tools{
+            get{
+                var lang=liltoon_MCR.ML.Current;
+                if(cachedTools==null||cachedToolsLang!=lang){
+                    cachedToolsLang=lang;
+                    cachedTools=new[]{L("平移  H","手のひら  H"),L("縮放  Z","ズーム  Z"),L("矩形選區  M","長方形選択  M"),L("吸管  I","スポイト  I"),L("筆刷  B","ブラシ  B"),L("橡皮擦  E","消しゴム  E"),L("色階  L","レベル補正  L"),L("色調校正  T","色調補正  T"),L("移動／變形  V","移動・変形  V"),L("液化  U","ゆがみ  U")};
+                }
+                return cachedTools;
+            }
+        }
+        static readonly KeyCode[] ShortcutKeys={KeyCode.H,KeyCode.Z,KeyCode.M,KeyCode.I,KeyCode.B,KeyCode.E,KeyCode.L,KeyCode.T,KeyCode.V,KeyCode.U};
+        string[] cachedGroupLabels;
+        int cachedGroupLabelsSig;
+        string[] GroupLabels(){
+            int sig=ComputeGroupLabelsSignature();
+            if(cachedGroupLabels!=null&&cachedGroupLabels.Length==groups.Count&&cachedGroupLabelsSig==sig)return cachedGroupLabels;
+            cachedGroupLabels=new string[groups.Count];
+            for(int i=0;i<groups.Count;i++){
+                var x=groups[i];
+                cachedGroupLabels[i]=(x.dirty?"●  ":"")+string.Join(",",x.slots)+"    "+(x.original?x.original.name:"—");
+            }
+            cachedGroupLabelsSig=sig;
+            return cachedGroupLabels;
+        }
+        int ComputeGroupLabelsSignature(){
+            unchecked{
+                int h=groups.Count*397;
+                for(int i=0;i<groups.Count;i++){
+                    var x=groups[i];
+                    h=h*31+(x.dirty?1:0);
+                    h=h*31+(x.original?x.original.GetInstanceID():0);
+                    int sc=x.slots.Count;
+                    h=h*31+sc;
+                    for(int s=0;s<sc;s++)h=h*31+x.slots[s];
+                }
+                return h;
+            }
+        }
+        bool HasAnyDirtyGroup(){
+            for(int i=0;i<groups.Count;i++)if(groups[i].dirty)return true;
+            return false;
+        }
         // PhotoCraft v0.24.6 ToolCommand::Move uses the "move" glyph, already in the atlas.
                 // PhotoCraft's Filter menu has no Liquify glyph; use the original
         // default Forward Warp pointer from the pinned craft-libs SVG.
@@ -178,7 +221,7 @@ namespace Chromaloom
                 float y=70;
                 var rs=Meshes();
                 if(rs.Length>1){
-                    int j=EditorGUI.Popup(R(right+10,y,panel-20,20),Math.Max(0,Array.IndexOf(rs,mesh)),rs.Select((r,i)=>i+"    "+r.name).ToArray());
+                    int j=EditorGUI.Popup(R(right+10,y,panel-20,20),Math.Max(0,Array.IndexOf(rs,mesh)),MeshLabels(rs));
                     if(j>=0&&rs[j]!=mesh&&Discard()){Clear();mesh=rs[j];Scan();Switch();}
                     y+=24;
                 }
@@ -196,7 +239,7 @@ namespace Chromaloom
                     }
                     return;
                 }
-                var names=groups.Select(x=>(x.dirty?"●  ":"")+string.Join(",",x.slots)+"    "+(x.original?x.original.name:"—")).ToArray();
+                var names=GroupLabels();
                 int index=EditorGUI.Popup(R(right+10,y,panel-20,20),current,names);
                 if(index>=0&&index!=current){current=index;Switch(false);}
                 var g=groups[current];
@@ -206,7 +249,7 @@ namespace Chromaloom
                 var c=g.channels[g.tab];if(!compare)CommandBar(g,c,wide,languageLeft+34,ev);
                 if(selected!=c){frameMode=0;showPsdMainColor=false;showOriginalLayerTone=false;showPsdChannelGrade=false;Run(()=>DisplayGroupChannel(g,c));}
                 if(moveDrag==null&&!HandleCanvasHistory(g,c,ev)&&!HandleClipboard(g,c,ev)&&ev.type==EventType.KeyDown&&!EditorGUIUtility.editingTextField&&!compare){
-                    int key=Array.IndexOf(new[]{KeyCode.H,KeyCode.Z,KeyCode.M,KeyCode.I,KeyCode.B,KeyCode.E,KeyCode.L,KeyCode.T,KeyCode.V,KeyCode.U},ev.keyCode);
+                    int key=Array.IndexOf(ShortcutKeys,ev.keyCode);
                     if(ev.control&&ev.keyCode==KeyCode.S&&IsPsdWorkspace(c)){Run(()=>ExportPSD(c));ev.Use();}
                     else if(canvasGestureControl==0&&!ev.control&&!ev.command&&!ev.alt&&ev.keyCode==KeyCode.W){SelectMagicWand();Run(()=>ChangeTool(g,c,2));ev.Use();}
                     else if(canvasGestureControl==0&&!ev.control&&!ev.command&&!ev.alt&&key>=0){if(key==3)ToggleBrushEyedropper();else if(key==2){SelectionShortcut(false,ev.shift);Run(()=>ChangeTool(g,c,2));}else if(key==6){SelectionShortcut(true,ev.shift&&tool==2);Run(()=>ChangeTool(g,c,2));}else if(key!=7)Run(()=>ChangeTool(g,c,key));ev.Use();}
@@ -274,7 +317,7 @@ namespace Chromaloom
             }finally{
                 EndPropertyHistoryEvent();
                 EditorGUIUtility.labelWidth=oldWidth;
-                hasUnsavedChanges=groups.Any(g=>g.dirty);
+                hasUnsavedChanges=HasAnyDirtyGroup();
                 saveChangesMessage=L("還有尚未儲存的主色編輯。儲存會分別輸出目前編輯的材質組。","未保存の変更があります。保存すると編集中のマテリアルごとに画像を出力します。");
             }
         }

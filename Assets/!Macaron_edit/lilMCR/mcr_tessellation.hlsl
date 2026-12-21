@@ -10,9 +10,42 @@ struct lilTessellationFactors
     float inside : SV_InsideTessFactor;
 };
 
-appdataCopy vertTess(appdata input)
+#if defined(_MCR_INDENT_ON) && defined(MCR_INDENT_INCLUDED)
+struct mcrTessControlPoint
 {
+    appdataCopy app;
+    float4 mcrSmoothHand : TEXCOORD9;
+};
+#define MCR_TESS_CP mcrTessControlPoint
+#define MCR_TESS_APP(cp) (cp).app
+#define MCR_TRI_INTERP_CP(input, output, bary, field) output.field = MCR_TESS_APP(input[0]).field * bary.x + MCR_TESS_APP(input[1]).field * bary.y + MCR_TESS_APP(input[2]).field * bary.z
+#else
+#define MCR_TESS_CP appdataCopy
+#define MCR_TESS_APP(cp) (cp)
+#define MCR_TRI_INTERP_CP(input, output, bary, field) LIL_TRI_INTERPOLATION(input, output, bary, field)
+#endif
+
+MCR_TESS_CP vertTess(appdata input)
+{
+#if defined(_MCR_INDENT_ON) && defined(MCR_INDENT_INCLUDED)
+    LIL_SETUP_INSTANCE_ID(input);
+    mcrTessControlPoint o;
+    LIL_INITIALIZE_STRUCT(mcrTessControlPoint, o);
+    o.app = appdataOriginalToCopy(input);
+    if(MCR_IndentActive())
+    {
+        int h = 0;
+        float3 s = MCR_IndentDecodeUV6(input.uv6, input.normalOS, input.tangentOS, h);
+        o.mcrSmoothHand = float4(s, (float)h);
+    }
+    else
+    {
+        o.mcrSmoothHand = float4(input.normalOS, 0.0);
+    }
+    return o;
+#else
     return input;
+#endif
 }
 
 [domain("tri")]
@@ -24,16 +57,16 @@ appdataCopy vertTess(appdata input)
 [outputtopology("triangle_cw")]
 [patchconstantfunc("hullConst")]
 [outputcontrolpoints(3)]
-appdataCopy hull(InputPatch<appdataCopy, 3> input, uint id : SV_OutputControlPointID)
+MCR_TESS_CP hull(InputPatch<MCR_TESS_CP, 3> input, uint id : SV_OutputControlPointID)
 {
     return input[id];
 }
 
-lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
+lilTessellationFactors hullConst(InputPatch<MCR_TESS_CP, 3> input)
 {
     lilTessellationFactors output;
     LIL_INITIALIZE_STRUCT(lilTessellationFactors, output);
-    LIL_SETUP_INSTANCE_ID(input[0]);
+    LIL_SETUP_INSTANCE_ID(MCR_TESS_APP(input[0]));
 
     bool cullPatch = (_Invisible != 0);
     if(Macaron_IsWorldCapture()) cullPatch = true;
@@ -50,9 +83,9 @@ lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
 
     if(!cullPatch)
     {
-        LIL_VERTEX_POSITION_INPUTS(input[0].positionOS, vertexInput_0);
-        LIL_VERTEX_POSITION_INPUTS(input[1].positionOS, vertexInput_1);
-        LIL_VERTEX_POSITION_INPUTS(input[2].positionOS, vertexInput_2);
+        LIL_VERTEX_POSITION_INPUTS(MCR_TESS_APP(input[0]).positionOS, vertexInput_0);
+        LIL_VERTEX_POSITION_INPUTS(MCR_TESS_APP(input[1]).positionOS, vertexInput_1);
+        LIL_VERTEX_POSITION_INPUTS(MCR_TESS_APP(input[2]).positionOS, vertexInput_2);
 
         #if defined(_MCR_INDENT_ON) && defined(MCR_INDENT_INCLUDED)
             #if !defined(LIL_PASS_SHADOWCASTER)
@@ -81,16 +114,16 @@ lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
                 vertexInput_0.positionWS,
                 vertexInput_1.positionWS,
                 vertexInput_2.positionWS,
-                input[0].uv6,
-                input[1].uv6,
-                input[2].uv6);
+                MCR_TESS_APP(input[0]).uv6,
+                MCR_TESS_APP(input[1]).uv6,
+                MCR_TESS_APP(input[2]).uv6);
 
             float3 edgeFactors = indentEdge;
             if(_MCR_IndentTessMode <= 0.5)
             {
-                LIL_VERTEX_NORMAL_INPUTS(input[0].normalOS, vertexNormalInput_0);
-                LIL_VERTEX_NORMAL_INPUTS(input[1].normalOS, vertexNormalInput_1);
-                LIL_VERTEX_NORMAL_INPUTS(input[2].normalOS, vertexNormalInput_2);
+                LIL_VERTEX_NORMAL_INPUTS(MCR_TESS_APP(input[0]).normalOS, vertexNormalInput_0);
+                LIL_VERTEX_NORMAL_INPUTS(MCR_TESS_APP(input[1]).normalOS, vertexNormalInput_1);
+                LIL_VERTEX_NORMAL_INPUTS(MCR_TESS_APP(input[2]).normalOS, vertexNormalInput_2);
 
                 float3 rimFactor;
                 rimFactor.x = lilCalcEdgeTessFactor(vertexInput_1.positionWS, vertexInput_2.positionWS, _TessEdge);
@@ -118,9 +151,9 @@ lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
             output.edge[2] = tessFactor.z;
             output.inside  = tessFactor.w;
         #else
-            LIL_VERTEX_NORMAL_INPUTS(input[0].normalOS, vertexNormalInput_0);
-            LIL_VERTEX_NORMAL_INPUTS(input[1].normalOS, vertexNormalInput_1);
-            LIL_VERTEX_NORMAL_INPUTS(input[2].normalOS, vertexNormalInput_2);
+            LIL_VERTEX_NORMAL_INPUTS(MCR_TESS_APP(input[0]).normalOS, vertexNormalInput_0);
+            LIL_VERTEX_NORMAL_INPUTS(MCR_TESS_APP(input[1]).normalOS, vertexNormalInput_1);
+            LIL_VERTEX_NORMAL_INPUTS(MCR_TESS_APP(input[2]).normalOS, vertexNormalInput_2);
 
             float4 tessFactor;
             tessFactor.x = lilCalcEdgeTessFactor(vertexInput_1.positionWS, vertexInput_2.positionWS, _TessEdge);
@@ -161,59 +194,59 @@ lilTessellationFactors hullConst(InputPatch<appdataCopy, 3> input)
 
 [domain("tri")]
 #if defined(LIL_ONEPASS_OUTLINE)
-v2g domain(lilTessellationFactors hsConst, const OutputPatch<appdataCopy, 3> input, float3 bary : SV_DomainLocation)
+v2g domain(lilTessellationFactors hsConst, const OutputPatch<MCR_TESS_CP, 3> input, float3 bary : SV_DomainLocation)
 #else
-v2f domain(lilTessellationFactors hsConst, const OutputPatch<appdataCopy, 3> input, float3 bary : SV_DomainLocation)
+v2f domain(lilTessellationFactors hsConst, const OutputPatch<MCR_TESS_CP, 3> input, float3 bary : SV_DomainLocation)
 #endif
 {
     appdata output;
     LIL_INITIALIZE_STRUCT(appdata, output);
-    LIL_TRANSFER_INSTANCE_ID(input[0], output);
+    LIL_TRANSFER_INSTANCE_ID(MCR_TESS_APP(input[0]), output);
 
     #if defined(LIL_APP_POSITION)
-        LIL_TRI_INTERPOLATION(input,output,bary,positionOS);
+        MCR_TRI_INTERP_CP(input,output,bary,positionOS);
     #endif
     #if defined(LIL_APP_TEXCOORD0)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv0);
+        MCR_TRI_INTERP_CP(input,output,bary,uv0);
     #endif
     #if defined(LIL_APP_TEXCOORD1)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv1);
+        MCR_TRI_INTERP_CP(input,output,bary,uv1);
     #endif
     #if defined(LIL_APP_TEXCOORD2)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv2);
+        MCR_TRI_INTERP_CP(input,output,bary,uv2);
     #endif
     #if defined(LIL_APP_TEXCOORD3)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv3);
+        MCR_TRI_INTERP_CP(input,output,bary,uv3);
     #endif
     #if defined(LIL_APP_TEXCOORD4)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv4);
+        MCR_TRI_INTERP_CP(input,output,bary,uv4);
     #endif
     #if defined(LIL_APP_TEXCOORD5)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv5);
+        MCR_TRI_INTERP_CP(input,output,bary,uv5);
     #endif
     #if defined(LIL_APP_TEXCOORD6)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv6);
+        MCR_TRI_INTERP_CP(input,output,bary,uv6);
     #endif
     #if defined(LIL_APP_TEXCOORD7)
-        LIL_TRI_INTERPOLATION(input,output,bary,uv7);
+        MCR_TRI_INTERP_CP(input,output,bary,uv7);
     #endif
     #if defined(LIL_APP_COLOR)
-        LIL_TRI_INTERPOLATION(input,output,bary,color);
+        MCR_TRI_INTERP_CP(input,output,bary,color);
     #endif
     #if defined(LIL_APP_NORMAL)
-        LIL_TRI_INTERPOLATION(input,output,bary,normalOS);
+        MCR_TRI_INTERP_CP(input,output,bary,normalOS);
     #endif
     #if defined(LIL_APP_TANGENT)
-        LIL_TRI_INTERPOLATION(input,output,bary,tangentOS);
+        MCR_TRI_INTERP_CP(input,output,bary,tangentOS);
     #endif
     #if defined(LIL_APP_VERTEXID)
-        output.vertexID = input[0].vertexID;
+        output.vertexID = MCR_TESS_APP(input[0]).vertexID;
     #endif
     #if defined(LIL_APP_PREVPOS)
-        LIL_TRI_INTERPOLATION(input,output,bary,previousPositionOS);
+        MCR_TRI_INTERP_CP(input,output,bary,previousPositionOS);
     #endif
     #if defined(LIL_APP_PREVEL)
-        LIL_TRI_INTERPOLATION(input,output,bary,precomputedVelocity);
+        MCR_TRI_INTERP_CP(input,output,bary,precomputedVelocity);
     #endif
 
     #if defined(_MCR_INDENT_ON) && defined(MCR_INDENT_INCLUDED)
@@ -226,20 +259,19 @@ v2f domain(lilTessellationFactors hsConst, const OutputPatch<appdataCopy, 3> inp
         {
             float3 pt[3];
             for(int i = 0; i < 3; i++)
-                pt[i] = input[i].normalOS * (dot(input[i].positionOS.xyz, input[i].normalOS) - dot(output.positionOS.xyz, input[i].normalOS) - _TessShrink * 0.01);
+                pt[i] = MCR_TESS_APP(input[i]).normalOS * (dot(MCR_TESS_APP(input[i]).positionOS.xyz, MCR_TESS_APP(input[i]).normalOS) - dot(output.positionOS.xyz, MCR_TESS_APP(input[i]).normalOS) - _TessShrink * 0.01);
             output.positionOS.xyz += (pt[0] * bary.x + pt[1] * bary.y + pt[2] * bary.z) * _TessStrength;
         }
         mcrTessHasPredecoded = false;
         if(MCR_IndentActive())
         {
-            int h0 = 0, h1 = 0, h2 = 0;
-            float3 s0 = MCR_IndentDecodeUV6(input[0].uv6, input[0].normalOS, input[0].tangentOS, h0);
-            float3 s1 = MCR_IndentDecodeUV6(input[1].uv6, input[1].normalOS, input[1].tangentOS, h1);
-            float3 s2 = MCR_IndentDecodeUV6(input[2].uv6, input[2].normalOS, input[2].tangentOS, h2);
+            float3 s0 = input[0].mcrSmoothHand.xyz;
+            float3 s1 = input[1].mcrSmoothHand.xyz;
+            float3 s2 = input[2].mcrSmoothHand.xyz;
             float3 sInterp = bary.x * s0 + bary.y * s1 + bary.z * s2;
             float sLen2 = dot(sInterp, sInterp);
             mcrTessSmoothOS = sLen2 > 1e-12 ? sInterp * rsqrt(sLen2) : s0;
-            mcrTessHand = bary.x * (float)h0 + bary.y * (float)h1 + bary.z * (float)h2;
+            mcrTessHand = bary.x * input[0].mcrSmoothHand.w + bary.y * input[1].mcrSmoothHand.w + bary.z * input[2].mcrSmoothHand.w;
             mcrTessHasPredecoded = true;
         }
         #if defined(LIL_ONEPASS_OUTLINE)
@@ -253,7 +285,7 @@ v2f domain(lilTessellationFactors hsConst, const OutputPatch<appdataCopy, 3> inp
         output.normalOS = normalize(output.normalOS);
         float3 pt[3];
         for(int i = 0; i < 3; i++)
-            pt[i] = input[i].normalOS * (dot(input[i].positionOS.xyz, input[i].normalOS) - dot(output.positionOS.xyz, input[i].normalOS) - _TessShrink*0.01);
+            pt[i] = MCR_TESS_APP(input[i]).normalOS * (dot(MCR_TESS_APP(input[i]).positionOS.xyz, MCR_TESS_APP(input[i]).normalOS) - dot(output.positionOS.xyz, MCR_TESS_APP(input[i]).normalOS) - _TessShrink*0.01);
         output.positionOS.xyz += (pt[0] * bary.x + pt[1] * bary.y + pt[2] * bary.z) * _TessStrength;
         return vert(output);
     #endif

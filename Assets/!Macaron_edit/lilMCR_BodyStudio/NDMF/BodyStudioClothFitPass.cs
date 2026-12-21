@@ -269,6 +269,7 @@ namespace lilMCR.BodyStudio
 
                 ComputeAabb(postWorldPos, out Vector3 postMin, out Vector3 postMax);
 
+                int[] allTris = BodyStudioMeshEval.CollectAllTriangles(srcMesh);
                 prepared.Add(new PreparedTarget
                 {
                     Target = target,
@@ -276,8 +277,8 @@ namespace lilMCR.BodyStudio
                     RestPos = restPos,
                     RestNormals = restNrm,
                     RestWorldPos = restWorldPos,
-                    AllTris = BodyStudioMeshEval.CollectAllTriangles(srcMesh),
-                    NonCollapsedTris = BodySurfaceBvh.FilterNonCollapsedTriangles(target.Renderer, srcMesh, restPos, respectShapes),
+                    AllTris = allTris,
+                    NonCollapsedTris = BodySurfaceBvh.FilterNonCollapsedTriangles(target.Renderer, srcMesh, restPos, respectShapes, precollectedTris: allTris),
                     OrigClearance = origClearance,
                     MeanPositiveClearance = meanPos,
                     Graph = graph,

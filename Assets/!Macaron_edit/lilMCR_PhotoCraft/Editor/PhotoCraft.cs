@@ -56,6 +56,8 @@ namespace Chromaloom
             minSize=new Vector2(268,595);
             if(mesh)Scan();
             EditorApplication.playModeStateChanged+=Play;
+            EditorApplication.hierarchyChanged-=OnHierarchyChanged;
+            EditorApplication.hierarchyChanged+=OnHierarchyChanged;
             AssemblyReloadEvents.beforeAssemblyReload-=OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload+=OnBeforeAssemblyReload;
             liltoon_MCR.MacaronUndoHelper.Subscribe(Sync);
@@ -103,17 +105,49 @@ namespace Chromaloom
         void OnDisable(){
             s_instances.Remove(this);
             EditorApplication.playModeStateChanged-=Play;
+            EditorApplication.hierarchyChanged-=OnHierarchyChanged;
             AssemblyReloadEvents.beforeAssemblyReload-=OnBeforeAssemblyReload;
             liltoon_MCR.MacaronUndoHelper.Unsubscribe(Sync);
             CleanupResources();
         }
-        void Sync(){if(mesh && groups.Any(g=>g.slots.Any(i=>!Matches(g,i))))Scan();Repaint();}
+        void OnHierarchyChanged(){InvalidateMeshCache();}
+        void Sync(){InvalidateMeshCache();if(mesh && groups.Any(g=>g.slots.Any(i=>!Matches(g,i))))Scan();Repaint();}
         bool Matches(Group g,int i)=>mesh&&i<mesh.sharedMaterials.Length&&liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(mesh.sharedMaterials[i])==g.original;
         void Bind(GameObject go){
-            Clear();model=go;mesh=null;
-            if(go){mesh=Meshes().FirstOrDefault();Scan();}
+            Clear();model=go;mesh=null;InvalidateMeshCache();
+            if(go){var rs=Meshes();mesh=rs.Length>0?rs[0]:null;Scan();}
         }
-        Renderer[] Meshes()=>model?model.GetComponentsInChildren<Renderer>(true).Where(r=>r is SkinnedMeshRenderer || r is MeshRenderer).ToArray():Array.Empty<Renderer>();
+        GameObject cachedMeshesModel;
+        Renderer[] cachedMeshes;
+        string[] cachedMeshLabels;
+        readonly List<Renderer> meshScanScratch=new List<Renderer>(16);
+        void InvalidateMeshCache(){cachedMeshesModel=null;cachedMeshes=null;cachedMeshLabels=null;cachedGroupLabels=null;}
+        Renderer[] Meshes(){
+            if(!model){InvalidateMeshCache();return Array.Empty<Renderer>();}
+            if(cachedMeshes!=null&&cachedMeshesModel==model)return cachedMeshes;
+            meshScanScratch.Clear();
+            model.GetComponentsInChildren(true,meshScanScratch);
+            int count=0;
+            for(int i=0;i<meshScanScratch.Count;i++){
+                var r=meshScanScratch[i];
+                if(r is SkinnedMeshRenderer||r is MeshRenderer)meshScanScratch[count++]=r;
+            }
+            cachedMeshes=count==0?Array.Empty<Renderer>():meshScanScratch.GetRange(0,count).ToArray();
+            meshScanScratch.Clear();
+            cachedMeshesModel=model;
+            cachedMeshLabels=null;
+            return cachedMeshes;
+        }
+        string[] MeshLabels(Renderer[] rs){
+            if(cachedMeshLabels!=null&&ReferenceEquals(rs,cachedMeshes)&&cachedMeshLabels.Length==rs.Length){
+                bool match=true;
+                for(int i=0;i<rs.Length;i++){if(rs[i]==null){match=false;break;}}
+                if(match)return cachedMeshLabels;
+            }
+            cachedMeshLabels=new string[rs.Length];
+            for(int i=0;i<rs.Length;i++)cachedMeshLabels[i]=i+"    "+(rs[i]?rs[i].name:"—");
+            return cachedMeshLabels;
+        }
         void Scan(){
             Clear();
             if(!mesh||EditorUtility.IsPersistent(mesh)||!mesh.gameObject.scene.IsValid())return;

@@ -97,9 +97,73 @@ namespace liltoon_MCR
     [CustomEditor(typeof(MacaronParamCompressor))]
     public class MacaronParamCompressorEditor : Editor
     {
+        SerializedProperty propUseNative;
+        SerializedProperty propOptFloat;
+        SerializedProperty propMinFloat;
+        SerializedProperty propAllowTdm;
+        SerializedProperty propMaxSteps;
+        SerializedProperty propExBools;
+        SerializedProperty propExInts;
+        SerializedProperty propExFloats;
+        SerializedProperty propExNames;
+        SerializedProperty propExPrefixes;
+        SerializedProperty propExSuffixes;
+
+        static ML.Language s_cachedLang = (ML.Language)(-1);
+        static GUIContent s_lblUseNative;
+        static GUIContent s_lblOptFloat;
+        static GUIContent s_lblMinFloat;
+        static GUIContent s_lblAllowTdm;
+        static GUIContent s_lblMaxSteps;
+        static GUIContent s_lblExBools;
+        static GUIContent s_lblExInts;
+        static GUIContent s_lblExFloats;
+        static GUIContent s_lblExNames;
+        static GUIContent s_lblExPrefixes;
+        static GUIContent s_lblExSuffixes;
+
+        void OnEnable()
+        {
+            BindProperties();
+        }
+
+        void BindProperties()
+        {
+            propUseNative = serializedObject.FindProperty("useNativeVariableWidth");
+            propOptFloat = serializedObject.FindProperty("optimizeFloatBitWidth");
+            propMinFloat = serializedObject.FindProperty("minFloatBitWidth");
+            propAllowTdm = serializedObject.FindProperty("allowTimeDivisionFallback");
+            propMaxSteps = serializedObject.FindProperty("maxSyncSteps");
+            propExBools = serializedObject.FindProperty("excludeBools");
+            propExInts = serializedObject.FindProperty("excludeInts");
+            propExFloats = serializedObject.FindProperty("excludeFloats");
+            propExNames = serializedObject.FindProperty("excludedNames");
+            propExPrefixes = serializedObject.FindProperty("excludedPrefixes");
+            propExSuffixes = serializedObject.FindProperty("excludedSuffixes");
+        }
+
+        static void EnsureLabels()
+        {
+            ML.Language lang = ML.Current;
+            if(s_cachedLang == lang && s_lblUseNative != null) return;
+            s_cachedLang = lang;
+            s_lblUseNative = new GUIContent(ML.T("優先使用官方原生可變位元（SDK 3.10.6+，0 延遲）"));
+            s_lblOptFloat = new GUIContent(ML.T("允許最佳化 Float 位元與符號（[0, 1] 轉無符號）"));
+            s_lblMinFloat = new GUIContent(ML.T("Float 最低位元下限"));
+            s_lblAllowTdm = new GUIContent(ML.T("超標時允許退回時分壓縮（非官方，含延遲風險）"));
+            s_lblMaxSteps = new GUIContent(ML.T("最多輪流次數"), ML.T("會使用能低於上限的最少次數；次數越多，其他玩家看到的延遲越長。"));
+            s_lblExBools = new GUIContent(ML.T("不壓縮 Bool"));
+            s_lblExInts = new GUIContent(ML.T("不壓縮 Int"));
+            s_lblExFloats = new GUIContent(ML.T("不壓縮 Float"));
+            s_lblExNames = new GUIContent(ML.T("不壓縮的完整名稱"));
+            s_lblExPrefixes = new GUIContent(ML.T("不壓縮的名稱開頭"));
+            s_lblExSuffixes = new GUIContent(ML.T("不壓縮的名稱結尾"));
+        }
+
         public override void OnInspectorGUI()
         {
             ML.LanguagePopup();
+            EnsureLabels();
             bool nativeSupported = VrcParamApi.SupportsNativeVariableWidth;
 
             EditorGUILayout.HelpBox(ML.T("上傳時，只有同步參數超過 VRChat 上限（256 bit）才會壓縮；沒有超過時不做任何改變。不會修改原本的動畫或參數檔案，刪除這個物件即可還原。"), MessageType.Info);
@@ -110,61 +174,50 @@ namespace liltoon_MCR
             }
 
             serializedObject.Update();
+            if(propUseNative == null) BindProperties();
             EditorGUI.BeginChangeCheck();
-
-            SerializedProperty propUseNative = serializedObject.FindProperty("useNativeVariableWidth");
-            SerializedProperty propOptFloat = serializedObject.FindProperty("optimizeFloatBitWidth");
-            SerializedProperty propMinFloat = serializedObject.FindProperty("minFloatBitWidth");
-            SerializedProperty propAllowTdm = serializedObject.FindProperty("allowTimeDivisionFallback");
-            SerializedProperty propMaxSteps = serializedObject.FindProperty("maxSyncSteps");
-            SerializedProperty propExBools = serializedObject.FindProperty("excludeBools");
-            SerializedProperty propExInts = serializedObject.FindProperty("excludeInts");
-            SerializedProperty propExFloats = serializedObject.FindProperty("excludeFloats");
-            SerializedProperty propExNames = serializedObject.FindProperty("excludedNames");
-            SerializedProperty propExPrefixes = serializedObject.FindProperty("excludedPrefixes");
-            SerializedProperty propExSuffixes = serializedObject.FindProperty("excludedSuffixes");
 
             if(nativeSupported)
             {
-                EditorGUILayout.PropertyField(propUseNative, new GUIContent(ML.T("優先使用官方原生可變位元（SDK 3.10.6+，0 延遲）")));
+                EditorGUILayout.PropertyField(propUseNative, s_lblUseNative);
                 using(new EditorGUI.DisabledScope(!propUseNative.boolValue))
                 {
                     EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(propOptFloat, new GUIContent(ML.T("允許最佳化 Float 位元與符號（[0, 1] 轉無符號）")));
+                    EditorGUILayout.PropertyField(propOptFloat, s_lblOptFloat);
                     using(new EditorGUI.DisabledScope(!propOptFloat.boolValue || propExFloats.boolValue))
                     {
-                        EditorGUILayout.PropertyField(propMinFloat, new GUIContent(ML.T("Float 最低位元下限")));
+                        EditorGUILayout.PropertyField(propMinFloat, s_lblMinFloat);
                     }
                     EditorGUI.indentLevel--;
                 }
 
                 GUILayout.Space(4f);
-                EditorGUILayout.PropertyField(propAllowTdm, new GUIContent(ML.T("超標時允許退回時分壓縮（非官方，含延遲風險）")));
+                EditorGUILayout.PropertyField(propAllowTdm, s_lblAllowTdm);
 
                 using(new EditorGUI.DisabledScope(!propAllowTdm.boolValue))
                 {
                     EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(propMaxSteps, new GUIContent(ML.T("最多輪流次數"), ML.T("會使用能低於上限的最少次數；次數越多，其他玩家看到的延遲越長。")));
-                    EditorGUILayout.PropertyField(propExBools, new GUIContent(ML.T("不壓縮 Bool")));
+                    EditorGUILayout.PropertyField(propMaxSteps, s_lblMaxSteps);
+                    EditorGUILayout.PropertyField(propExBools, s_lblExBools);
                     EditorGUI.indentLevel--;
                 }
 
                 GUILayout.Space(4f);
-                EditorGUILayout.PropertyField(propExInts, new GUIContent(ML.T("不壓縮 Int")));
-                EditorGUILayout.PropertyField(propExFloats, new GUIContent(ML.T("不壓縮 Float")));
-                EditorGUILayout.PropertyField(propExNames, new GUIContent(ML.T("不壓縮的完整名稱")), true);
-                EditorGUILayout.PropertyField(propExPrefixes, new GUIContent(ML.T("不壓縮的名稱開頭")), true);
-                EditorGUILayout.PropertyField(propExSuffixes, new GUIContent(ML.T("不壓縮的名稱結尾")), true);
+                EditorGUILayout.PropertyField(propExInts, s_lblExInts);
+                EditorGUILayout.PropertyField(propExFloats, s_lblExFloats);
+                EditorGUILayout.PropertyField(propExNames, s_lblExNames, true);
+                EditorGUILayout.PropertyField(propExPrefixes, s_lblExPrefixes, true);
+                EditorGUILayout.PropertyField(propExSuffixes, s_lblExSuffixes, true);
             }
             else
             {
-                EditorGUILayout.PropertyField(propMaxSteps, new GUIContent(ML.T("最多輪流次數"), ML.T("會使用能低於上限的最少次數；次數越多，其他玩家看到的延遲越長。")));
-                EditorGUILayout.PropertyField(propExBools, new GUIContent(ML.T("不壓縮 Bool")));
-                EditorGUILayout.PropertyField(propExInts, new GUIContent(ML.T("不壓縮 Int")));
-                EditorGUILayout.PropertyField(propExFloats, new GUIContent(ML.T("不壓縮 Float")));
-                EditorGUILayout.PropertyField(propExNames, new GUIContent(ML.T("不壓縮的完整名稱")), true);
-                EditorGUILayout.PropertyField(propExPrefixes, new GUIContent(ML.T("不壓縮的名稱開頭")), true);
-                EditorGUILayout.PropertyField(propExSuffixes, new GUIContent(ML.T("不壓縮的名稱結尾")), true);
+                EditorGUILayout.PropertyField(propMaxSteps, s_lblMaxSteps);
+                EditorGUILayout.PropertyField(propExBools, s_lblExBools);
+                EditorGUILayout.PropertyField(propExInts, s_lblExInts);
+                EditorGUILayout.PropertyField(propExFloats, s_lblExFloats);
+                EditorGUILayout.PropertyField(propExNames, s_lblExNames, true);
+                EditorGUILayout.PropertyField(propExPrefixes, s_lblExPrefixes, true);
+                EditorGUILayout.PropertyField(propExSuffixes, s_lblExSuffixes, true);
             }
 
             bool changed = EditorGUI.EndChangeCheck();

@@ -2746,7 +2746,7 @@ namespace lilMCR.BodyStudio
         {
             int bsHash = ComputeActiveBlendShapeHash(smr, mesh);
             int footHash = 17;
-            int boneLen = Mathf.Min(bones.Length, mesh.bindposes.Length);
+            int boneLen = Mathf.Min(bones.Length, mesh.bindposeCount);
             unchecked
             {
                 for (int i = 0; i < boneLen; i++)

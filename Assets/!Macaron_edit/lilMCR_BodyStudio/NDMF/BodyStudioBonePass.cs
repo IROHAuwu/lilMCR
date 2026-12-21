@@ -96,7 +96,9 @@ namespace lilMCR.BodyStudio
             {
                 if (TryReadViewPosition(vrcDesc, out Vector3 viewLocal))
                 {
-                    Vector3 viewWorld = avatarRoot.transform.TransformPoint(viewLocal);
+                    // VRCAvatarDescriptor.ViewPosition is a world-unit offset from the avatar root
+                    // (matching VRC_AvatarDescriptor.OnDrawGizmosSelected and NDMF VRChatPlatform).
+                    Vector3 viewWorld = avatarRoot.transform.position + viewLocal;
                     viewInHead = headPre.inverse.MultiplyPoint3x4(viewWorld);
                     hasViewPos = true;
                 }
@@ -358,9 +360,9 @@ namespace lilMCR.BodyStudio
 
             float yAfter = BodyStudioBoneResolver.MeasureFootReferenceY(avatarRoot, map, postWorldNoFloor);
             float effectiveDeltaY = BodyStudioBoneResolver.BodyFloorDelta(prot, yBefore, yAfter);
-            bool hasMAFloor = tFloorAdj != null;
+            bool hasMAFloorType = tFloorAdj != null;
             bool hasFloorShift;
-            if (hasMAFloor)
+            if (hasMAFloorType)
             {
                 hasFloorShift = PrepareMAFloor(avatarRoot, tFloorAdj, rawPreWorld, effectiveDeltaY, result);
             }
@@ -381,7 +383,7 @@ namespace lilMCR.BodyStudio
             // MA runs before Pass 2; the fallback pivot has already moved and can sync now.
             if (!hasFloorShift)
                 result.SyncedConstraintState = null;
-            else if (prot.syncConstraintsAndContacts && !hasMAFloor)
+            else if (prot.syncConstraintsAndContacts && !hasMAFloorType)
             {
                 ApplyPostFloorConstraintSync(avatarRoot, result);
             }
@@ -399,11 +401,11 @@ namespace lilMCR.BodyStudio
             {
                 // With MA Floor Adjuster, late-transform-stages shifts Hips and ViewPosition by the combined floor offset.
                 // Without MA, pivot was already shifted by -effectiveDeltaY so result.PostWorldMatrices[Head] already includes it.
-                var headMatMap = (hasMAFloor && result.FloorAdjusted) ? propWorldNoFloor : result.PostWorldMatrices;
+                var headMatMap = (hasMAFloorType && result.FloorAdjusted) ? propWorldNoFloor : result.PostWorldMatrices;
                 if (headMatMap.TryGetValue(map.Head, out Matrix4x4 headPost))
                 {
                     Vector3 newViewWorld = headPost.MultiplyPoint3x4(viewInHead);
-                    Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(newViewWorld) + prot.viewPositionOffset;
+                    Vector3 newViewLocal = (newViewWorld - avatarRoot.transform.position) + prot.viewPositionOffset;
                     WriteViewPosition(vrcDesc, newViewLocal);
                 }
             }
@@ -550,12 +552,13 @@ namespace lilMCR.BodyStudio
                     && defPost.TryGetValue(map.Head, out Matrix4x4 hPost)
                     && TryReadViewPosition(vrcDesc, out Vector3 viewLocal))
                 {
-                    Vector3 viewInHead = hPre.inverse.MultiplyPoint3x4(avatarRoot.transform.TransformPoint(viewLocal));
-                    // defPost contains only the Body Studio shift. MA will later apply both offsets.
+                    Vector3 viewInHead = hPre.inverse.MultiplyPoint3x4(avatarRoot.transform.position + viewLocal);
+                    // defPost contains only the Body Studio shift. Undo it whenever MA is installed
+                    // (MA will apply the combined offset, or skip floor adjustment on conflict).
                     Matrix4x4 hPostBeforeMA = tFloorAdj != null
                         ? Matrix4x4.Translate(new Vector3(0f, defDeltaY, 0f)) * hPost
                         : hPost;
-                    Vector3 newViewLocal = avatarRoot.transform.InverseTransformPoint(hPostBeforeMA.MultiplyPoint3x4(viewInHead)) + prot.viewPositionOffset;
+                    Vector3 newViewLocal = (hPostBeforeMA.MultiplyPoint3x4(viewInHead) - avatarRoot.transform.position) + prot.viewPositionOffset;
                     WriteViewPosition(vrcDesc, newViewLocal);
                 }
                 else if (vrcDesc != null && prot.viewPositionOffset.sqrMagnitude > 1e-10f && TryReadViewPosition(vrcDesc, out Vector3 curView))

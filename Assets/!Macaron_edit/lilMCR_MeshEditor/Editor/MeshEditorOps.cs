@@ -209,7 +209,7 @@ namespace liltoon_MCR.MeshEditor
             if (source is SkinnedMeshRenderer smr)
             {
                 smr.sharedMesh = origMesh;
-                int origBoneCount = origMesh.bindposes != null ? origMesh.bindposes.Length : 0;
+                int origBoneCount = origMesh.bindposeCount;
                 if (origBoneCount > 0 && smr.bones != null && smr.bones.Length > origBoneCount)
                 {
                     var trimmed = new Transform[origBoneCount];

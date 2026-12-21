@@ -13,7 +13,7 @@ namespace LilMCR.MaskGenerator
         static readonly Type LanguageType = Type.GetType("liltoon_MCR.ML, liltoon_MCR.Editor");
         static readonly PropertyInfo CurrentProperty = LanguageType == null ? null : LanguageType.GetProperty("Current");
         static readonly MethodInfo PopupMethod = LanguageType == null ? null : LanguageType.GetMethod("LanguagePopup");
-        static int Current
+        internal static int Current
         {
             get
             {

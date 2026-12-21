@@ -901,24 +901,35 @@ namespace lilMCR.BodyStudio
                 weightSourceRenderer);
         }
 
+        private static readonly List<int> s_triScratch = new List<int>(4096);
+
         public static Vector3[] ComputeAreaWeightedNormals(Vector3[] positions, Mesh mesh)
         {
             int vc = positions.Length;
             var normals = new Vector3[vc];
             int subCount = mesh.subMeshCount;
-            for (int s = 0; s < subCount; s++)
+            try
             {
-                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                int[] tris = mesh.GetTriangles(s);
-                for (int t = 0; t + 2 < tris.Length; t += 3)
+                for (int s = 0; s < subCount; s++)
                 {
-                    int a = tris[t], b = tris[t + 1], c = tris[t + 2];
-                    if ((uint)a >= (uint)vc || (uint)b >= (uint)vc || (uint)c >= (uint)vc) continue;
-                    Vector3 fn = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
-                    normals[a] += fn;
-                    normals[b] += fn;
-                    normals[c] += fn;
+                    if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                    s_triScratch.Clear();
+                    mesh.GetTriangles(s_triScratch, s);
+                    int count = s_triScratch.Count;
+                    for (int t = 0; t + 2 < count; t += 3)
+                    {
+                        int a = s_triScratch[t], b = s_triScratch[t + 1], c = s_triScratch[t + 2];
+                        if ((uint)a >= (uint)vc || (uint)b >= (uint)vc || (uint)c >= (uint)vc) continue;
+                        Vector3 fn = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+                        normals[a] += fn;
+                        normals[b] += fn;
+                        normals[c] += fn;
+                    }
                 }
+            }
+            finally
+            {
+                s_triScratch.Clear();
             }
             for (int i = 0; i < vc; i++)
             {
@@ -931,20 +942,36 @@ namespace lilMCR.BodyStudio
         public static int[] CollectAllTriangles(Mesh mesh)
         {
             int subCount = mesh.subMeshCount;
+            if (subCount == 1)
+            {
+                return mesh.GetTopology(0) == MeshTopology.Triangles
+                    ? mesh.GetTriangles(0)
+                    : Array.Empty<int>();
+            }
             int total = 0;
             for (int s = 0; s < subCount; s++)
             {
                 if (mesh.GetTopology(s) == MeshTopology.Triangles)
                     total += (int)mesh.GetIndexCount(s);
             }
+            if (total == 0) return Array.Empty<int>();
             var result = new int[total];
             int offset = 0;
-            for (int s = 0; s < subCount; s++)
+            try
             {
-                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                int[] tris = mesh.GetTriangles(s);
-                Array.Copy(tris, 0, result, offset, tris.Length);
-                offset += tris.Length;
+                for (int s = 0; s < subCount; s++)
+                {
+                    if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                    s_triScratch.Clear();
+                    mesh.GetTriangles(s_triScratch, s);
+                    int count = s_triScratch.Count;
+                    s_triScratch.CopyTo(0, result, offset, count);
+                    offset += count;
+                }
+            }
+            finally
+            {
+                s_triScratch.Clear();
             }
             return result;
         }
@@ -1411,7 +1438,8 @@ namespace lilMCR.BodyStudio
             Vector3[] blendedVerts,
             bool respectShapes,
             float minAreaRatio = 0.05f,
-            Renderer weightSource = null)
+            Renderer weightSource = null,
+            int[] precollectedTris = null)
         {
             if (mesh == null) return Array.Empty<int>();
             Renderer effectiveRenderer = weightSource ?? renderer;
@@ -1419,12 +1447,17 @@ namespace lilMCR.BodyStudio
                 && blendedVerts != null
                 && effectiveRenderer is SkinnedMeshRenderer smr
                 && HasAnyActiveBlendShapeWeight(smr, mesh);
-            return FilterByTriangleArea(mesh, blendedVerts, minAreaRatio, compareOrigArea);
+            return FilterByTriangleArea(mesh, blendedVerts, minAreaRatio, compareOrigArea, precollectedTris);
         }
 
-        private static int[] FilterByTriangleArea(Mesh mesh, Vector3[] blendedVerts, float minAreaRatio, bool compareOrigArea)
+        private static int[] FilterByTriangleArea(
+            Mesh mesh,
+            Vector3[] blendedVerts,
+            float minAreaRatio,
+            bool compareOrigArea,
+            int[] precollectedTris = null)
         {
-            int[] allTris = BodyStudioMeshEval.CollectAllTriangles(mesh);
+            int[] allTris = precollectedTris ?? BodyStudioMeshEval.CollectAllTriangles(mesh);
             Vector3[] checkVerts = blendedVerts ?? mesh.vertices;
             if (checkVerts == null || checkVerts.Length == 0 || allTris.Length < 3)
                 return Array.Empty<int>();

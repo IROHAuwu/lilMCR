@@ -414,7 +414,7 @@ namespace Chromaloom
         }
 
         bool hairWarning;
-        void OnFocus(){PauseHair();}
+        void OnFocus(){cachedGroupLabels=null;PauseHair();}
         void OnBecameVisible(){PauseHair();}
         void OnBecameInvisible(){ResumeHair();}
         void PauseHair(){previewVisible=true;PauseHairPlugin();SyncDirectPreview();}

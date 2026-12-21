@@ -109,6 +109,8 @@ namespace lilMCR.BodyStudio
         }
 
         private static bool s_gpuPoolRefreshQueued;
+        private static readonly List<BodyStudioPreviewNode> s_poolRefreshSnapshot = new List<BodyStudioPreviewNode>(8);
+        private static readonly List<BodyStudioPreviewNode> s_pumpSnapshot = new List<BodyStudioPreviewNode>(8);
 
         internal static void QueueGpuPoolRefresh()
         {
@@ -119,13 +121,21 @@ namespace lilMCR.BodyStudio
                 s_gpuPoolRefreshQueued = false;
                 if (EditorApplication.isPlayingOrWillChangePlaymode) return;
                 if (s_activeNodes.Count == 0) return;
-                var snapshot = new BodyStudioPreviewNode[s_activeNodes.Count];
-                s_activeNodes.CopyTo(snapshot);
-                for (int i = 0; i < snapshot.Length; i++)
+                s_poolRefreshSnapshot.Clear();
+                foreach (BodyStudioPreviewNode n in s_activeNodes)
+                    s_poolRefreshSnapshot.Add(n);
+                try
                 {
-                    BodyStudioPreviewNode n = snapshot[i];
-                    if (n == null || n.IsDisposed) continue;
-                    n.InvalidateAppliedHashes();
+                    for (int i = 0; i < s_poolRefreshSnapshot.Count; i++)
+                    {
+                        BodyStudioPreviewNode n = s_poolRefreshSnapshot[i];
+                        if (n == null || n.IsDisposed) continue;
+                        n.InvalidateAppliedHashes();
+                    }
+                }
+                finally
+                {
+                    s_poolRefreshSnapshot.Clear();
                 }
                 BodyStudioPreviewState.RequestRefresh();
             };
@@ -175,22 +185,30 @@ namespace lilMCR.BodyStudio
 
             if (s_activeNodes.Count > 0)
             {
-                var snapshot = new BodyStudioPreviewNode[s_activeNodes.Count];
-                s_activeNodes.CopyTo(snapshot);
-                for (int i = 0; i < snapshot.Length; i++)
+                s_pumpSnapshot.Clear();
+                foreach (BodyStudioPreviewNode n in s_activeNodes)
+                    s_pumpSnapshot.Add(n);
+                try
                 {
-                    BodyStudioPreviewNode node = snapshot[i];
-                    if (node == null || node.IsDisposed) continue;
-                    double nextAt = node.NextPendingTimerAt;
-                    if (nextAt <= 0) continue;
-                    if (now >= nextAt)
+                    for (int i = 0; i < s_pumpSnapshot.Count; i++)
                     {
-                        node.OnFrameGroup();
+                        BodyStudioPreviewNode node = s_pumpSnapshot[i];
+                        if (node == null || node.IsDisposed) continue;
+                        double nextAt = node.NextPendingTimerAt;
+                        if (nextAt <= 0) continue;
+                        if (now >= nextAt)
+                        {
+                            node.OnFrameGroup();
+                        }
+                        if (!node.IsDisposed && node.NextPendingTimerAt > 0)
+                        {
+                            anyPending = true;
+                        }
                     }
-                    if (!node.IsDisposed && node.NextPendingTimerAt > 0)
-                    {
-                        anyPending = true;
-                    }
+                }
+                finally
+                {
+                    s_pumpSnapshot.Clear();
                 }
             }
 

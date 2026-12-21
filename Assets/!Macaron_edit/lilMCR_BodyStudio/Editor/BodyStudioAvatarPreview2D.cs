@@ -80,6 +80,9 @@ namespace lilMCR.BodyStudio
         private GameObject _cachedAvatar;
         private int _cachedRendererSignature;
         private int _cachedBlendShapeSignature;
+        private int _cachedFloorMarkersAvatarId;
+        private int _cachedFloorMarkersTopoRev = -1;
+        private Component[] _cachedFloorMarkers = Array.Empty<Component>();
         private double _nextExternalPollTime;
         private string _cachedFrontDraftHash;
         private int _cachedFrontPoseKey;
@@ -161,6 +164,19 @@ namespace lilMCR.BodyStudio
             _hasPendingRequest = false;
         }
 
+        private Component[] GetCachedFloorMarkers(GameObject avatarRoot, int topoRev)
+        {
+            if (avatarRoot == null) return Array.Empty<Component>();
+            int id = avatarRoot.GetInstanceID();
+            if (_cachedFloorMarkersAvatarId != id || _cachedFloorMarkersTopoRev != topoRev || _cachedFloorMarkers == null)
+            {
+                _cachedFloorMarkersAvatarId = id;
+                _cachedFloorMarkersTopoRev = topoRev;
+                _cachedFloorMarkers = BodyStudioBoneResolver.FloorMarkers(avatarRoot);
+            }
+            return _cachedFloorMarkers;
+        }
+
         public void ClearAvatarCache()
         {
             if (_cachedAvatar != null)
@@ -174,6 +190,9 @@ namespace lilMCR.BodyStudio
             _cachedAvatar = null;
             _cachedRendererSignature = 0;
             _cachedBlendShapeSignature = 0;
+            _cachedFloorMarkersAvatarId = 0;
+            _cachedFloorMarkersTopoRev = -1;
+            _cachedFloorMarkers = Array.Empty<Component>();
             _cachedFrontDraftHash = null;
             _cachedFrontPoseKey = 0;
             _cachedFrontBlendShapeSignature = 0;
@@ -249,7 +268,7 @@ namespace lilMCR.BodyStudio
             _lastCheckedSideRect = sideGuiRect;
 
             BodyStudioDraft snap = draft != null ? draft.Clone() : BodyStudioDraft.Default();
-            var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
+            var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, GetCachedFloorMarkers(avatarRoot, topoRev));
             string draftHash = snap.ComputeGeometryHash() + "|MA" + floor.HeightKey;
             float ppp = Mathf.Max(1f, EditorGUIUtility.pixelsPerPoint);
             _lastGuiPixelsPerPoint = ppp;
@@ -362,7 +381,7 @@ namespace lilMCR.BodyStudio
             int targetSideW = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.width * ppp), 96, 1200) : Mathf.Max(96, _sideTexW);
             int targetSideH = renderSide ? Mathf.Clamp(Mathf.RoundToInt(sideGuiRect.height * ppp), 128, 1400) : Mathf.Max(128, _sideTexH);
 
-            var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, BodyStudioBoneResolver.FloorMarkers(avatarRoot));
+            var floor = BodyStudioBoneResolver.PreviewFloor(avatarRoot, GetCachedFloorMarkers(avatarRoot, BodyStudioPreviewState.TopologyRevision));
             string draftHash = draft.ComputeGeometryHash() + "|MA" + floor.HeightKey;
             int poseKey = ComputeCurrentPoseKey();
             bool pro = EditorGUIUtility.isProSkin;

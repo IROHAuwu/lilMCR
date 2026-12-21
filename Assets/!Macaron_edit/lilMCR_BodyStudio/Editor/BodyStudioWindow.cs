@@ -115,7 +115,7 @@ namespace lilMCR.BodyStudio
         private int placementCacheVrcDescId;
         private bool placementCacheHasBaseViewPos;
         private Vector3 placementCacheBaseViewPos;
-        private bool placementCacheHasMAFloor;
+        private bool placementCacheHasMAFloorType;
         private BodyStudioBoneResolver.FloorPreview placementCacheFloor;
         private string placementCacheDraftHash;
 
@@ -2791,7 +2791,7 @@ namespace lilMCR.BodyStudio
             }
 
             Type tFloorAdj = BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster");
-            bool hasMAFloor = tFloorAdj != null;
+            bool hasMAFloorType = tFloorAdj != null;
             var floor = BodyStudioBoneResolver.PreviewFloor(avatar, cachedFloorMarkers);
             int vrcDescId = cachedVrcDesc != null ? cachedVrcDesc.GetInstanceID() : 0;
             bool hasBaseViewPos = TryReadBaseViewPosition(cachedVrcDesc, out Vector3 rawBaseViewPos);
@@ -2805,7 +2805,7 @@ namespace lilMCR.BodyStudio
                 && placementCacheVrcDescId == vrcDescId
                 && placementCacheHasBaseViewPos == hasBaseViewPos
                 && (!hasBaseViewPos || placementCacheBaseViewPos == rawBaseViewPos)
-                && placementCacheHasMAFloor == hasMAFloor
+                && placementCacheHasMAFloorType == hasMAFloorType
                 && placementCacheFloor.Conflict == floor.Conflict
                 && placementCacheFloor.MarkerHeight == floor.MarkerHeight
                 && placementCacheFloor.MarkerOffset.Equals(floor.MarkerOffset);
@@ -2848,14 +2848,14 @@ namespace lilMCR.BodyStudio
                     && preWorld.TryGetValue(map.Head, out Matrix4x4 hPre)
                     && postWorld.TryGetValue(map.Head, out Matrix4x4 hPost))
                 {
-                    Vector3 inHead = hPre.inverse.MultiplyPoint3x4(rootTf.TransformPoint(baseLocal));
+                    // VRCAvatarDescriptor.ViewPosition is a world-unit offset from the avatar root.
+                    Vector3 inHead = hPre.inverse.MultiplyPoint3x4(rootTf.position + baseLocal);
                     Vector3 headWorld = hPost.MultiplyPoint3x4(inHead);
-                    // Undo the matrix shift before converting back to local coordinates.
-                    // VRChat's NDMF provider writes the MA adjustment in world units.
-                    if (hasMAFloor) headWorld.y += floor.FloorDeltaY(p, yBefore, yAfter);
-                    baseLocal = rootTf.InverseTransformPoint(headWorld);
+                    // Undo the matrix shift before applying MA's EyeAdjustment in world units.
+                    if (hasMAFloorType) headWorld.y += floor.FloorDeltaY(p, yBefore, yAfter);
+                    baseLocal = headWorld - rootTf.position;
                 }
-                if (hasMAFloor) baseLocal -= BodyStudioBoneResolver.FloorPreview.EyeAdjustment(rootTf, floorTarget);
+                if (hasMAFloorType) baseLocal -= BodyStudioBoneResolver.FloorPreview.EyeAdjustment(rootTf, floorTarget);
                 viewLocal = baseLocal;
             }
 
@@ -2871,7 +2871,7 @@ namespace lilMCR.BodyStudio
             placementCacheVrcDescId = vrcDescId;
             placementCacheHasBaseViewPos = hasBaseViewPos;
             placementCacheBaseViewPos = rawBaseViewPos;
-            placementCacheHasMAFloor = hasMAFloor;
+            placementCacheHasMAFloorType = hasMAFloorType;
             placementCacheFloor = floor;
             placementCacheDraftHash = draftHash;
             return true;

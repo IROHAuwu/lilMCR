@@ -366,11 +366,33 @@ namespace Macaron.Hair
                     DrawContactShadowButton();
                 }
                 if (s.castShadow) DrawFakeShadow();
-                else if (s.sheerBangs && s.SelectedTriangleCount() > 0 && s.hair.Any(h => h?.renderer != null && h.renderer.sharedMaterials.Any(HairBuilder.IsFakeShadowMaterial)))
+                else if (s.sheerBangs && s.SelectedTriangleCount() > 0 && HasExistingFakeShadowMaterial())
                     EditorGUILayout.HelpBox(HT.T("頭髮上原本的 FakeShadow 會沿用它的顏色與方向，改用不會畫到頭髮上的方式繪製（瀏海不再覆寫它的 Stencil 值）。"), MessageType.Info);
             }
 
             serializedObject.ApplyModifiedProperties();
+        }
+
+        bool HasExistingFakeShadowMaterial()
+        {
+            if (s == null || s.hair == null) return false;
+            for (int i = 0; i < s.hair.Count; i++)
+            {
+                var h = s.hair[i];
+                if (h == null || h.renderer == null) continue;
+                matScratch.Clear();
+                h.renderer.GetSharedMaterials(matScratch);
+                for (int m = 0; m < matScratch.Count; m++)
+                {
+                    if (HairBuilder.IsFakeShadowMaterial(matScratch[m]))
+                    {
+                        matScratch.Clear();
+                        return true;
+                    }
+                }
+            }
+            matScratch.Clear();
+            return false;
         }
 
         void Toggle(ref bool value, string label, params GUILayoutOption[] options)

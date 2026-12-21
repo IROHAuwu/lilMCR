@@ -58,6 +58,44 @@ namespace liltoon_MCR.ColorChanger
         GameObject draftHolder;
         bool analyzed;
         bool draftInitialized;
+
+        static bool s_stylesProSkin;
+        static bool s_stylesReady;
+        static GUIStyle s_sceneHintStyle;
+        static GUIStyle s_matRowStyle;
+        static GUIStyle s_matRowBoldStyle;
+        static GUIStyle s_effectHeaderStyle;
+        static GUIStyle s_effectHeaderMutedStyle;
+        static GUIStyle s_removeLinkStyle;
+        static GUIStyle s_stripEndLeftStyle;
+        static GUIStyle s_stripEndRightStyle;
+        static GUIStyle s_chipAccentStyle;
+        static GUIStyle s_chipMutedStyle;
+
+        static void EnsureStyles()
+        {
+            if(s_stylesReady && s_stylesProSkin == EditorGUIUtility.isProSkin && s_sceneHintStyle != null) return;
+            s_stylesReady = false;
+            s_stylesProSkin = EditorGUIUtility.isProSkin;
+            s_sceneHintStyle = new GUIStyle(EditorStyles.boldLabel);
+            s_sceneHintStyle.normal.textColor = Color.white;
+            s_matRowStyle = new GUIStyle(EditorStyles.label) { fontStyle = FontStyle.Normal, clipping = TextClipping.Clip };
+            s_matRowBoldStyle = new GUIStyle(EditorStyles.label) { fontStyle = FontStyle.Bold, clipping = TextClipping.Clip };
+            s_matRowBoldStyle.normal.textColor = new Color(1f, 0.6f, 0.75f);
+            s_effectHeaderStyle = new GUIStyle(EditorStyles.boldLabel);
+            s_effectHeaderMutedStyle = new GUIStyle(EditorStyles.boldLabel);
+            s_effectHeaderMutedStyle.normal.textColor = CCUI.Muted;
+            s_removeLinkStyle = new GUIStyle(EditorStyles.miniLabel);
+            s_removeLinkStyle.normal.textColor = new Color(0.9f, 0.45f, 0.45f);
+            s_stripEndLeftStyle = new GUIStyle(EditorStyles.miniLabel) { fontSize = 9 };
+            s_stripEndLeftStyle.normal.textColor = CCUI.Muted;
+            s_stripEndRightStyle = new GUIStyle(s_stripEndLeftStyle) { alignment = TextAnchor.UpperRight };
+            s_chipAccentStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.UpperCenter, fontSize = 9 };
+            s_chipAccentStyle.normal.textColor = MacaronGUI.Accent;
+            s_chipMutedStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.UpperCenter, fontSize = 9 };
+            s_chipMutedStyle.normal.textColor = CCUI.Muted;
+            s_stylesReady = true;
+        }
         bool regen;
         double lastRegen;
         string error;
@@ -510,9 +548,9 @@ namespace liltoon_MCR.ColorChanger
             {
                 using(new EditorGUILayout.HorizontalScope())
                 {
+                    EnsureStyles();
                     bool hl = highlighted == m.material;
-                    var style = new GUIStyle(EditorStyles.label) { fontStyle = hl ? FontStyle.Bold : FontStyle.Normal, clipping = TextClipping.Clip };
-                    if(hl) style.normal.textColor = new Color(1f, 0.6f, 0.75f);
+                    var style = hl ? s_matRowBoldStyle : s_matRowStyle;
                     if(GUILayout.Button(new GUIContent(m.material != null ? m.material.name : "-", T("點一下在場景中標示")), style, GUILayout.MinWidth(120f)))
                         Highlight(m.material);
                     GUILayout.Label(!m.supported ? T("不支援") : m.lilMCR ? "lilMCR" : "lilToon", EditorStyles.miniLabel, GUILayout.Width(52f));
@@ -661,7 +699,8 @@ namespace liltoon_MCR.ColorChanger
             string hint = quickPick == CCCategory.Hair ? T("Color Changer：點網格設為「頭髮」（Esc 結束）")
                         : quickPick == CCCategory.Outfit ? T("Color Changer：點網格設為「衣裝」（Esc 結束）")
                         : T("Color Changer：點網格來選擇（Esc 結束）");
-            GUI.Label(new Rect(box.x + 8f, box.y + 4f, box.width, 18f), hint, new GUIStyle(EditorStyles.boldLabel) { normal = { textColor = Color.white } });
+            EnsureStyles();
+            GUI.Label(new Rect(box.x + 8f, box.y + 4f, box.width, 18f), hint, s_sceneHintStyle);
             Handles.EndGUI();
             if(e.type == EventType.Layout) HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
             if(e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { SetPicking(false); e.Use(); Repaint(); return; }
@@ -854,7 +893,8 @@ namespace liltoon_MCR.ColorChanger
             Handles.BeginGUI();
             var box = new Rect(10f, 10f, 420f, 24f);
             EditorGUI.DrawRect(box, new Color(0f, 0f, 0f, 0.6f));
-            GUI.Label(new Rect(box.x + 8f, box.y + 4f, box.width, 18f), F("Color Changer：點部分加入／移出「{0}」（Shift＋點：整個網格，Esc 結束）", pickGroup.label), new GUIStyle(EditorStyles.boldLabel) { normal = { textColor = Color.white } });
+            EnsureStyles();
+            GUI.Label(new Rect(box.x + 8f, box.y + 4f, box.width, 18f), F("Color Changer：點部分加入／移出「{0}」（Shift＋點：整個網格，Esc 結束）", pickGroup.label), s_sceneHintStyle);
             Handles.EndGUI();
             if(e.type == EventType.Layout) HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
             if(e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { SetPartPick(null); e.Use(); return; }
@@ -1795,8 +1835,8 @@ namespace liltoon_MCR.ColorChanger
                 Rect pr = GUILayoutUtility.GetRect(44f, 18f, GUILayout.Width(44f));
                 if(Event.current.type == EventType.Repaint) preview(new Rect(pr.x, pr.y + 3f, pr.width, 12f));
                 GUILayout.Space(4f);
-                var st = new GUIStyle(EditorStyles.boldLabel);
-                if(!enabled) st.normal.textColor = CCUI.Muted;
+                EnsureStyles();
+                var st = enabled ? s_effectHeaderStyle : s_effectHeaderMutedStyle;
                 Rect nameRect = GUILayoutUtility.GetRect(new GUIContent(name), st, GUILayout.ExpandWidth(true));
                 Event e = Event.current;
                 if(e.type == EventType.ContextClick && nameRect.Contains(e.mousePosition))
@@ -1816,8 +1856,8 @@ namespace liltoon_MCR.ColorChanger
             using(new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
-                var st = new GUIStyle(EditorStyles.miniLabel);
-                st.normal.textColor = new Color(0.9f, 0.45f, 0.45f);
+                EnsureStyles();
+                var st = s_removeLinkStyle;
                 Rect r = GUILayoutUtility.GetRect(new GUIContent(T("移除這個效果")), st);
                 EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
                 return GUI.Button(r, T("移除這個效果"), st);
@@ -1942,10 +1982,9 @@ namespace liltoon_MCR.ColorChanger
             {
                 DrawGradientBar(bar, g, h);
                 CCUI.RoundRect(bar, CCUI.CardBorder, 9f, 1f);
-                var l = new GUIStyle(EditorStyles.miniLabel) { fontSize = 9 };
-                l.normal.textColor = CCUI.Muted;
-                GUI.Label(new Rect(bar.x, area.yMax - 12f, 80f, 12f), T(ends[0]), l);
-                GUI.Label(new Rect(bar.xMax - 80f, area.yMax - 12f, 80f, 12f), T(ends[1]), new GUIStyle(l) { alignment = TextAnchor.UpperRight });
+                EnsureStyles();
+                GUI.Label(new Rect(bar.x, area.yMax - 12f, 80f, 12f), T(ends[0]), s_stripEndLeftStyle);
+                GUI.Label(new Rect(bar.xMax - 80f, area.yMax - 12f, 80f, 12f), T(ends[1]), s_stripEndRightStyle);
             }
             float s = g.start, en = g.end;
             StripStop(bar, ref s, 0f, en - 0.02f, ref g.keepA, ref g.colorA, h.color, 0);
@@ -1987,8 +2026,8 @@ namespace liltoon_MCR.ColorChanger
             Color shown = keep ? hair : color;
             Color picked = EditorGUI.ColorField(swatch, GUIContent.none, shown, false, false, false);
             if(picked != shown) { color = picked; keep = false; GUI.changed = true; }
-            var cs = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.UpperCenter, fontSize = 9 };
-            cs.normal.textColor = keep ? MacaronGUI.Accent : CCUI.Muted;
+            EnsureStyles();
+            var cs = keep ? s_chipAccentStyle : s_chipMutedStyle;
             if(GUI.Button(chip, new GUIContent(keep ? "● " + T("髮色") : "○ " + T("髮色"), T("這一端用頭髮本來的顏色")), cs)) { keep = !keep; GUI.changed = true; }
             GUI.Label(new Rect(x - 6f, bar.y - 2f, 12f, bar.height + 6f), new GUIContent("", which == 0 ? T("拖曳：從這裡開始變色") : T("拖曳：到這裡變完")));
         }
