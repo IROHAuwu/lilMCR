@@ -68,6 +68,16 @@ namespace lilMCR.BodyStudio
             if (tInstaller == null || tItem == null || tParams == null || tConfig == null)
                 return;
 
+            // The controls below are rebuilt on every sync, also at build: keep the icons the user gave them.
+            Texture2D rootIcon = GetIcon(go.GetComponent(tItem));
+            var presetIcons = new List<KeyValuePair<string, Texture2D>>();
+            foreach (GameObject child in CollectGeneratedPresetChildren(studio.transform, tItem))
+            {
+                Component item = child.activeSelf ? child.GetComponent(tItem) : null;
+                if (item != null)
+                    presetIcons.Add(new KeyValuePair<string, Texture2D>(GetMember(GetMember(item, "Control"), "name") as string, GetIcon(item)));
+            }
+
             // Remove previous generated preset children before rebuilding
             RemovePresetChildren(studio.transform, tItem, recordUndo);
 
@@ -123,7 +133,7 @@ namespace lilMCR.BodyStudio
 
                 if (isBinary)
                 {
-                    object ctrl = CreateVrcMenuControl(displayName, "Toggle", paramName, 1f);
+                    object ctrl = CreateVrcMenuControl(displayName, "Toggle", paramName, 1f, rootIcon);
                     if (ctrl != null) SetMember(rootItem, "Control", ctrl, false);
                     SetMember(rootItem, "label", displayName, false);
                     SetMember(rootItem, "isSynced", false, false);
@@ -133,7 +143,7 @@ namespace lilMCR.BodyStudio
                 }
                 else
                 {
-                    object ctrl = CreateVrcMenuControl(displayName, "SubMenu", "", 1f);
+                    object ctrl = CreateVrcMenuControl(displayName, "SubMenu", "", 1f, rootIcon);
                     if (ctrl != null) SetMember(rootItem, "Control", ctrl, false);
                     SetEnum(rootItem, "MenuSource", "Children", false);
                     SetMember(rootItem, "label", displayName, false);
@@ -199,7 +209,11 @@ namespace lilMCR.BodyStudio
 
                         Component childItem = GetOrAddComponent(childGo, tItem, recordUndo);
                         if (recordUndo) Undo.RecordObject(childItem, "Body Studio Preset Menu Item");
-                        object childCtrl = CreateVrcMenuControl(presetName, "Toggle", paramName, i);
+                        // By name, or by position when the preset was only renamed.
+                        int iconIndex = presetIcons.FindIndex(p => p.Key == presetName);
+                        if (iconIndex < 0 && presetIcons.Count == presetCount) iconIndex = i;
+                        Texture2D presetIcon = iconIndex >= 0 ? presetIcons[iconIndex].Value : null;
+                        object childCtrl = CreateVrcMenuControl(presetName, "Toggle", paramName, i, presetIcon);
                         if (childCtrl != null) SetMember(childItem, "Control", childCtrl, false);
                         SetMember(childItem, "label", presetName, false);
                         SetMember(childItem, "isSynced", false, false);
@@ -547,6 +561,11 @@ namespace lilMCR.BodyStudio
             }
             catch { }
             return false;
+        }
+
+        private static Texture2D GetIcon(Component menuItem)
+        {
+            return menuItem != null ? GetMember(GetMember(menuItem, "Control"), "icon") as Texture2D : null;
         }
 
         internal static object CreateVrcMenuControl(string name, string controlTypeName, string paramName, float value, Texture2D icon = null)

@@ -79,7 +79,12 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            if (active == null) return;
+            if (active == null)
+            {
+                // Switched off: do not leave a menu toggle and a synced parameter that drive nothing.
+                BodyStudioMenuIntegrator.CleanupInGameToggleSetupInternal(ctx.AvatarRootObject, recordUndo: false);
+                return;
+            }
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var state = ctx.GetState<BodyStudioBuildState>();

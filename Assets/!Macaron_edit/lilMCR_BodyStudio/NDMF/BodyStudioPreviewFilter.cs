@@ -331,6 +331,7 @@ namespace lilMCR.BodyStudio
         private static int ComputeAvatarTopologySignature(GameObject avatarRoot, Type tMerge, Type tProxy)
         {
             Transform mcrContainer = MacaronContainer.FindRoot(avatarRoot);
+            var seenBones = new HashSet<Transform>();
             int hash = 17;
 
             foreach (Renderer r in MacaronCore.AvatarRenderers(avatarRoot))
@@ -347,6 +348,15 @@ namespace lilMCR.BodyStudio
                     Transform[] bones = smr.bones;
                     hash = unchecked(hash * 31 + (bones != null ? bones.Length : 0));
                     hash = unchecked(hash * 31 + (smr.rootBone != null ? smr.rootBone.GetInstanceID() : 0));
+                    // Outfit merging and breast / hip detection go by bone name and parent.
+                    for (int i = 0; bones != null && i < bones.Length; i++)
+                    {
+                        Transform bone = bones[i];
+                        if (bone == null || !seenBones.Add(bone)) continue;
+                        hash = unchecked(hash * 31 + bone.GetInstanceID());
+                        hash = unchecked(hash * 31 + (bone.parent != null ? bone.parent.GetInstanceID() : 0));
+                        hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(bone.name));
+                    }
                 }
             }
 

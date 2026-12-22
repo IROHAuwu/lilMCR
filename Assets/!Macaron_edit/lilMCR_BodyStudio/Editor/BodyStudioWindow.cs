@@ -354,6 +354,7 @@ namespace lilMCR.BodyStudio
             regionExpanded.Clear();
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             workingDraft.Clamp();
+            SyncDraftWithComponent();
             cachesDirty = true;
             draftDirtyCacheValid = false;
             InvalidatePlacementCache();
@@ -662,6 +663,21 @@ namespace lilMCR.BodyStudio
             return cachedDraftDirty;
         }
 
+        // The component also changes outside this window: Undo of an Apply from an earlier window, the Inspector,
+        // a prefab revert, deletion. Follow it, but keep edits that are not applied yet. True if the draft changed.
+        private bool SyncDraftWithComponent()
+        {
+            if (!draftInitialized || !IsSceneObject(avatar) || workingDraft == null || baselineDraft == null) return false;
+            BodyStudioDraft current = BodyStudioDraft.FromComponent(FindStudioOnAvatar(avatar));
+            if (current.ContentEquals(baselineDraft)) return false;
+            bool edited = !workingDraft.ContentEquals(baselineDraft);
+            baselineDraft = current;
+            draftDirtyCacheValid = false;
+            if (edited) return false;
+            workingDraft = current.Clone();
+            return true;
+        }
+
         private void SyncUnsavedState()
         {
             bool dirty = IsDraftDirty();
@@ -736,6 +752,14 @@ namespace lilMCR.BodyStudio
                 draftDirtyCacheValid = false;
                 draftInitialized = true;
                 PushDraftToPreviewState();
+            }
+            else if (SyncDraftWithComponent())
+            {
+                cachedClothing = null;
+                InvalidatePlacementCache();
+                previewView?.MarkDraftDirty();
+                PushDraftToPreviewState();
+                BodyStudioPreviewState.NotifyTopologyChanged();
             }
 
             bool needHeavyRefresh = wasDirty
@@ -2533,7 +2557,11 @@ namespace lilMCR.BodyStudio
                     if (GUILayout.Button(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, GUILayout.Width(48f)))
                     {
                         int idx = i;
-                        MutateDraft("Delete Toggle Preset", d => d.toggle.presets.RemoveAt(idx));
+                        MutateDraft("Delete Toggle Preset", d =>
+                        {
+                            d.toggle.presets.RemoveAt(idx);
+                            if (idx < d.toggle.defaultPresetIndex) d.toggle.defaultPresetIndex--;
+                        });
                         break;
                     }
                 }
