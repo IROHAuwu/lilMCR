@@ -110,6 +110,28 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedDepth = null;
             HashSet<Material> animatedOcc = null;
             HashSet<Material> animatedSkin = null;
+            var copiedSlots = new Dictionary<(Renderer, int), MacaronIndent.MaterialSlotSetting>();
+            var copies = new Dictionary<(Material, bool), Material>();
+            Material CloneForSlot(Material baseMat, MacaronIndent.MaterialSlotSetting entry)
+            {
+                if(copies.TryGetValue((baseMat, entry.enabled), out Material copy)) return copy;
+                copy = new Material(baseMat) { name = baseMat.name + "_MCR_IndentSlot" };
+                if(copy.isVariant) copy.parent = null;
+                copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
+                if(animatedDepth == null) animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
+                if(animatedOcc == null) animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
+                if(animatedSkin == null) animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
+                Material origin = MacaronBuildMaterialMap.ResolveOriginal(ctx.AvatarRootObject, baseMat);
+                bool allowDepth = ContainsAnimated(animatedDepth, baseMat, entry.source, origin);
+                bool allowOcc = ContainsAnimated(animatedOcc, baseMat, entry.source, origin);
+                bool allowSkin = ContainsAnimated(animatedSkin, baseMat, entry.source, origin);
+                MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, false, allowOcc, allowSkin);
+                if(allowOcc) ClearOccMethodKeywords(copy);
+                ctx.AssetSaver.SaveAsset(copy);
+                MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, baseMat, copy);
+                copies[(baseMat, entry.enabled)] = copy;
+                return copy;
+            }
             foreach(var comp in ctx.AvatarRootObject.GetComponentsInChildren<MacaronIndent>(true))
             {
                 if(!comp.enabled || !comp.gameObject.activeInHierarchy || comp.materialSlots == null) continue;
@@ -135,24 +157,47 @@ namespace liltoon_MCR.Indent
                     Material baseMat = current;
                     if(baseMat == null || !baseMat.HasProperty("_MCR_IndentEnable")) continue;
                     if((baseMat.GetFloat("_MCR_IndentEnable") > 0.5f) == entry.enabled) continue;
-                    var copy = new Material(baseMat) { name = baseMat.name + "_MCR_IndentSlot" };
-                    if(copy.isVariant) copy.parent = null;
-                    copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
-                    if(animatedDepth == null) animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
-                    if(animatedOcc == null) animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
-                    if(animatedSkin == null) animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
-                    Material origin = MacaronBuildMaterialMap.ResolveOriginal(ctx.AvatarRootObject, baseMat);
-                    bool allowDepth = ContainsAnimated(animatedDepth, baseMat, entry.source, origin);
-                    bool allowOcc = ContainsAnimated(animatedOcc, baseMat, entry.source, origin);
-                    bool allowSkin = ContainsAnimated(animatedSkin, baseMat, entry.source, origin);
-                    MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, false, allowOcc, allowSkin);
-                    if(allowOcc) ClearOccMethodKeywords(copy);
-                    ctx.AssetSaver.SaveAsset(copy);
-                    MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, baseMat, copy);
-                    slots[entry.slot] = copy;
+                    slots[entry.slot] = CloneForSlot(baseMat, entry);
                     r.sharedMaterials = slots;
+                    copiedSlots[(r, entry.slot)] = entry;
                 }
             }
+            if(copiedSlots.Count == 0) return;
+
+            // A material key replaces the whole slot: a clip (the avatar's own, or a Material Setter's default state)
+            // that writes the slot's original material back would undo the setting made on the Skin Press panel.
+            var session = new MacaronBuildClipUtility.BuildClipSession(
+                ctx.AvatarRootObject, o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(ctx.AvatarRootObject))
+            {
+                AnimationClip rawClip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot != null ? scoped.PathRoot : ctx.AvatarRootTransform;
+                if(rawClip == null || pathRoot == null) continue;
+                AnimationClip writableClip = null;
+                foreach(EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(rawClip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(binding.type) ||
+                        !MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out int slot)) continue;
+                    Transform t = string.IsNullOrEmpty(binding.path) ? pathRoot : pathRoot.Find(binding.path);
+                    Renderer r = t != null ? t.GetComponent(binding.type) as Renderer : null;
+                    if(r == null || !copiedSlots.TryGetValue((r, slot), out var entry)) continue;
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(rawClip, binding);
+                    bool changed = false;
+                    for(int i = 0; i < keys.Length; i++)
+                    {
+                        Material key = keys[i].value as Material;
+                        if(key == null || !key.HasProperty("_MCR_IndentEnable") ||
+                            (key.GetFloat("_MCR_IndentEnable") > 0.5f) == entry.enabled) continue;
+                        if(key != entry.source && !MacaronBuildMaterialMap.IsDerivedFrom(ctx.AvatarRootObject, key, entry.source)) continue;
+                        keys[i].value = CloneForSlot(key, entry);
+                        changed = true;
+                    }
+                    if(!changed) continue;
+                    if(writableClip == null) writableClip = session.GetWritableClip(rawClip, pathRoot);
+                    AnimationUtility.SetObjectReferenceCurve(writableClip, binding, keys);
+                }
+            }
+            session.CommitRebindings();
         }
 
         private static void Snapshot(BuildContext ctx)
@@ -1192,6 +1237,34 @@ namespace liltoon_MCR.Indent
             }
         }
 
+        // Unity does not keep Renderer.bounds up to date while a renderer is off (an outfit that starts hidden), so its
+        // bounds are taken from the serialized ones; the receiver would otherwise miss the mesh once it is shown.
+        internal static Bounds RestBounds(Renderer r)
+        {
+            if (r.enabled && r.gameObject.activeInHierarchy) return r.bounds;
+            Transform space = r.transform;
+            Bounds local;
+            if (r is SkinnedMeshRenderer smr)
+            {
+                if (smr.rootBone != null) space = smr.rootBone;
+                local = smr.localBounds;
+            }
+            else
+            {
+                MeshFilter mf = r.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null) return r.bounds;
+                local = mf.sharedMesh.bounds;
+            }
+            Matrix4x4 m = space.localToWorldMatrix;
+            var world = new Bounds(m.MultiplyPoint3x4(local.center), Vector3.zero);
+            for (int i = 0; i < 8; i++)
+            {
+                world.Encapsulate(m.MultiplyPoint3x4(local.center + Vector3.Scale(local.extents,
+                    new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f))));
+            }
+            return world;
+        }
+
         private static void CreateContactReceivers(
             BuildContext ctx,
             MacaronIndent comp,
@@ -1223,12 +1296,12 @@ namespace liltoon_MCR.Indent
                     chunk[i] = r;
                     if (!hasBounds)
                     {
-                        bounds = r.bounds;
+                        bounds = RestBounds(r);
                         hasBounds = true;
                     }
                     else
                     {
-                        bounds.Encapsulate(r.bounds);
+                        bounds.Encapsulate(RestBounds(r));
                     }
                 }
 

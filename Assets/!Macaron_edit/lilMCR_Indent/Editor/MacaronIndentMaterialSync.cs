@@ -152,6 +152,10 @@ namespace liltoon_MCR.Indent
         internal static bool ReleaseRenderer(MacaronIndent indent, Renderer removed)
         {
             if (indent == null || removed == null) return false;
+            // A slot turned on for this mesh alone would keep _MCR_INDENT_ON in the build without a receiver. Slots
+            // turned off stay off: their material can still be on for other meshes.
+            if (indent.materialSlots != null)
+                indent.materialSlots.RemoveAll(e => e != null && e.enabled && e.renderer == removed);
             var stillUsed = new HashSet<Material>();
             if (indent.targetRenderers != null)
             {
@@ -400,6 +404,13 @@ namespace liltoon_MCR.Indent
             return IsOn(m);
         }
 
+        // Turned on for this mesh alone on the component panel: the build enables it whatever the material's checkbox says.
+        static bool IsSlotOn(MacaronIndent indent, Renderer r, int slot, Material m)
+        {
+            bool on;
+            return indent.TryGetMaterialSlot(r, slot, m, out on) && on;
+        }
+
         static bool SyncAvatar(MacaronIndent indent, GameObject avatar, Renderer[] renderers)
         {
             if (indent.targetRenderers == null) indent.targetRenderers = new List<Renderer>();
@@ -452,7 +463,7 @@ namespace liltoon_MCR.Indent
                             Material m = s_roundMats[mi];
                             if (m == null) continue;
                             if (TurnedOff.Contains(m)) touched = true;
-                            if (IsOnCached(m)) anyOn = true;
+                            if (IsOnCached(m) || IsSlotOn(indent, r, mi - range.start, m)) anyOn = true;
                         }
                     }
                     else
@@ -464,7 +475,7 @@ namespace liltoon_MCR.Indent
                             Material m = s_matScratch[mi];
                             if (m == null) continue;
                             if (TurnedOff.Contains(m)) touched = true;
-                            if (IsOnCached(m)) anyOn = true;
+                            if (IsOnCached(m) || IsSlotOn(indent, r, mi, m)) anyOn = true;
                         }
                     }
                     if (touched && !anyOn) s_remove.Add(r);
@@ -475,6 +486,8 @@ namespace liltoon_MCR.Indent
             for (int i = 0; i < s_remove.Count; i++) indent.targetRenderers.Remove(s_remove[i]);
             for (int i = 0; i < s_add.Count; i++) indent.targetRenderers.Add(s_add[i]);
             EditorUtility.SetDirty(indent);
+            // Without an Undo record a prefab instance does not store the change as an override and loses it on reload.
+            if (PrefabUtility.IsPartOfPrefabInstance(indent)) PrefabUtility.RecordPrefabInstancePropertyModifications(indent);
             if (indent.gameObject.scene.IsValid()) UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(indent.gameObject.scene);
             return true;
         }
