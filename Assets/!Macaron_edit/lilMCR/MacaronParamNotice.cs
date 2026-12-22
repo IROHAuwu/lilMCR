@@ -49,6 +49,8 @@ namespace liltoon_MCR
         public static Func<GameObject, bool> HasCompressor;
         /// <summary>Draws the before / after parameter chart of an avatar (set by lilMCR_ParamCompressor).</summary>
         public static Action<GameObject> DrawEstimate;
+        /// <summary>Makes the chart calculate again, because the avatar may have changed (set by lilMCR_ParamCompressor).</summary>
+        public static Action ResetEstimate;
         /// <summary>True when VRChat SDK 3.10.6+ native variable bit width is supported (set by lilMCR_ParamCompressor).</summary>
         public static Func<bool> SupportsNativeVariableWidth;
 
@@ -149,6 +151,7 @@ namespace liltoon_MCR
 
         public static void Open(List<GameObject> found)
         {
+            MacaronParamNotice.ResetEstimate?.Invoke();
             MacaronParamNoticeWindow w = GetWindow<MacaronParamNoticeWindow>(true, "lilMCR", true);
             w.avatars.Clear();
             w.avatars.AddRange(found);

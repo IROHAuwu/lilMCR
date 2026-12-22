@@ -25,6 +25,7 @@ namespace liltoon_MCR
             MacaronParamNotice.AddCompressor = Add;
             MacaronParamNotice.HasCompressor = Has;
             MacaronParamNotice.DrawEstimate = DrawEstimate;
+            MacaronParamNotice.ResetEstimate = MacaronParamEstimate.Invalidate;
             MacaronParamNotice.SupportsNativeVariableWidth = () => VrcParamApi.SupportsNativeVariableWidth;
         }
 
@@ -124,6 +125,7 @@ namespace liltoon_MCR
 
         void OnEnable()
         {
+            MacaronParamEstimate.Invalidate();
             BindProperties();
         }
 

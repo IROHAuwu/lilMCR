@@ -85,6 +85,9 @@ namespace liltoon_MCR
             var synced = new Dictionary<string, SyncedEntry>(StringComparer.Ordinal);
             VRCAvatarDescriptor descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
             VRCExpressionParameters own = descriptor != null ? descriptor.expressionParameters : null;
+            // Modular Avatar starts from the SDK's default asset when the avatar has none; its parameters count too.
+            if(own == null && VrcParamApi.MaMergeAnimatorType != null)
+                own = AssetDatabase.LoadAssetAtPath<VRCExpressionParameters>(AssetDatabase.GUIDToAssetPath("03a6d797deb62f0429471c4e17ea99a7"));
             if(own != null && own.parameters != null)
             {
                 for(int i = 0; i < own.parameters.Length; i++)
@@ -544,6 +547,12 @@ namespace liltoon_MCR
                 }
                 return h;
             }
+        }
+
+        /// <summary>The avatar may have changed since the last estimate: the next Cached call calculates it again.</summary>
+        internal static void Invalidate()
+        {
+            cached = null;
         }
 
         public static Result Cached(GameObject avatar, MacaronParamCompressor settings, bool refresh)
