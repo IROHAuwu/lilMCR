@@ -25,6 +25,10 @@ namespace LilMCR.MaskGenerator
         Vector2[] uv;
         int[] indices, islands;
         bool[] selected;
+        // uv / indices as they land on the 0-1 texture (see MapToTexture). The preview, picking and the export use these.
+        Vector2[] texUv;
+        int[] texTris, texOwner, texWire;
+        bool uvOutside;
         readonly LinkedList<bool[]> history = new LinkedList<bool[]>();   // newest last, at most 32
         Vector2 pan;
         float zoom = 1;
@@ -189,7 +193,7 @@ namespace LilMCR.MaskGenerator
         {
             Selection.selectionChanged += Repaint; wantsMouseMove = true;
             // A script reload or Play Mode keeps the plain arrays (and so the selection) but not the pick grid.
-            if(selected != null && islands != null && uv != null && indices != null && cells == null) BuildPickGrid();
+            if(selected != null && islands != null && uv != null && indices != null && cells == null) { MapUv(); BuildPickGrid(); }
         }
         void OnFocus() { lastMeshHashCheckTime = 0; cachedSlotLabels = null; }
 
@@ -300,6 +304,8 @@ namespace LilMCR.MaskGenerator
                     : "目前材質不支援此遮罩目標，請選擇 lilMCR 或 lilMCR PCSS 材質。"), MessageType.Warning);
             if(material != null && Exceeds64TextureBudget(material))
                 EditorGUILayout.HelpBox(BudgetWarningText(material), MessageType.Warning);
+            if(uvOutside && selected != null)
+                EditorGUILayout.HelpBox(MaskText.T(OutsideHint), MessageType.Info);
         }
 
         Mesh SourceMesh()
@@ -488,6 +494,7 @@ namespace LilMCR.MaskGenerator
             uv = null; indices = null; selected = null; islands = null; lines = null;
             cells = null; screenUV = null; screenDirty = true; selectedCount = 0;
             broadTriangles.Clear(); islandMembers.Clear(); hitIslands.Clear();
+            texUv = null; texTris = texOwner = texWire = null; uvOutside = false;
             material = null; mesh = null; background = null; exported = null;
             history.Clear(); error = null; pan = Vector2.zero; zoom = 1;
             painting = panning = false; hasLastPaint = false; visitStamp = null;
@@ -520,14 +527,12 @@ namespace LilMCR.MaskGenerator
                 foreach(int v in tris)
                 {
                     var p = coords[v];
-                    if(float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsInfinity(p.x) || float.IsInfinity(p.y)
-                       || p.x < -1e-4f || p.x > 1.0001f || p.y < -1e-4f || p.y > 1.0001f)
-                        throw new InvalidOperationException("目前支援 0–1 範圍 UV。此材質經 MainTex Tiling/Offset 後超出範圍；不會自動裁切或錯誤輸出。請使用一般 0–1 UV 材質。");
+                    if(float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsInfinity(p.x) || float.IsInfinity(p.y))
+                        throw new InvalidOperationException("UV 含有無效數值（NaN 或無限大），無法使用。請檢查模型的 UV0。");
                 }
                 uv = coords; indices = tris; selected = new bool[tris.Length / 3];
-                visitStamp = new int[selected.Length]; stamp = 0;
-                islands = BuildIslands(verts, coords, tris); lines = new Vector3[tris.Length * 2];
-                screenUV = new Vector3[coords.Length];
+                islands = BuildIslands(verts, coords, tris);
+                MapUv();
                 BuildPickGrid();
                 error = "使用 UV0 與 MainTex Tiling/Offset。UV 動畫、旋轉、Parallax 或其他動態 UV 變形不在本工具預覽範圍內。";
             }
@@ -608,6 +613,126 @@ namespace LilMCR.MaskGenerator
             return parents;
         }
 
+        const string OutsideHint = "這個材質有超出 0–1 的 UV 格（例如 UDIM Discard），已依貼圖的 Repeat 模式環繞對應到 0–1 貼圖上。對應後重疊的部位會共用同一塊遮罩。";
+        const float UvTolerance = 1e-4f;
+        // Tiles looked at on each side of a triangle's own tile. Only broken UVs reach further.
+        const int MaxTiles = 64;
+
+        void MapUv()
+        {
+            uvOutside = MapToTexture(uv, indices, out texUv, out texTris, out texOwner, out texWire);
+            visitStamp = new int[texOwner.Length]; stamp = 0;
+            lines = new Vector3[texWire.Length > 0 ? texWire.Length : texTris.Length * 2];
+            screenUV = new Vector3[texUv.Length]; screenDirty = true;
+        }
+
+        static bool InTile(Vector2 p)
+        {
+            return p.x >= -UvTolerance && p.x <= 1f + UvTolerance && p.y >= -UvTolerance && p.y <= 1f + UvTolerance;
+        }
+
+        // The shaders sample masks with a repeat sampler, so UVs outside 0-1 (UDIM Discard tiles, seams slightly over the
+        // border) read the same 0-1 texture. A triangle moves as a whole into the tile of its centroid: wrapping single
+        // vertices would tear a triangle that ends exactly at 1.0. One that still crosses the border is cut there, and
+        // every part moves to where the sampler reads it. Islands keep the original UVs, so tiles stay separate.
+        // owner = source triangle of each output triangle; wire = point pairs of the source edges, empty when every output
+        // triangle is a whole source triangle at its original place. Returns whether any UV is outside 0-1.
+        internal static bool MapToTexture(Vector2[] coords, int[] tris, out Vector2[] points, out int[] parts, out int[] owner, out int[] wire)
+        {
+            int n = tris.Length / 3;
+            bool outside = false;
+            foreach(int v in tris) if(!InTile(coords[v])) { outside = true; break; }
+            if(!outside)
+            {
+                points = coords; parts = tris; wire = new int[0];
+                owner = new int[n];
+                for(int t = 0; t < n; t++) owner[t] = t;
+                return false;
+            }
+            var pointList = new List<Vector2>(coords);
+            var partList = new List<int>(tris.Length);
+            var ownerList = new List<int>(n);
+            var wireList = new List<int>(tris.Length * 2);
+            var bufA = new Vector2[12]; var bufB = new Vector2[12];
+            for(int t = 0; t < n; t++)
+            {
+                int ia = tris[t * 3], ib = tris[t * 3 + 1], ic = tris[t * 3 + 2];
+                Vector2 a = coords[ia], b = coords[ib], c = coords[ic];
+                Vector2 center = (a + b + c) / 3f;
+                var tile = new Vector2(Mathf.Floor(center.x), Mathf.Floor(center.y));
+                if(tile != Vector2.zero)
+                {
+                    a -= tile; b -= tile; c -= tile;
+                    ia = pointList.Count; ib = ia + 1; ic = ia + 2;
+                    pointList.Add(a); pointList.Add(b); pointList.Add(c);
+                }
+                if((InTile(a) && InTile(b) && InTile(c)) || !AddWrapped(t, a, b, c, pointList, partList, ownerList, wireList, bufA, bufB))
+                {
+                    partList.Add(ia); partList.Add(ib); partList.Add(ic); ownerList.Add(t);
+                    wireList.Add(ia); wireList.Add(ib); wireList.Add(ib); wireList.Add(ic); wireList.Add(ic); wireList.Add(ia);
+                }
+            }
+            points = pointList.ToArray(); parts = partList.ToArray(); owner = ownerList.ToArray(); wire = wireList.ToArray();
+            return true;
+        }
+
+        // Cuts one triangle at the tile borders. False when no part has an area (the triangle has none either).
+        static bool AddWrapped(int t, Vector2 a, Vector2 b, Vector2 c, List<Vector2> points, List<int> parts, List<int> owner, List<int> wire, Vector2[] bufA, Vector2[] bufB)
+        {
+            int x0 = FirstTile(a.x, b.x, c.x), x1 = LastTile(a.x, b.x, c.x);
+            int y0 = FirstTile(a.y, b.y, c.y), y1 = LastTile(a.y, b.y, c.y);
+            // An inscribed circle with a radius of a tile diagonal contains a whole tile: the texture is covered.
+            float perimeter = (b - a).magnitude + (c - b).magnitude + (a - c).magnitude;
+            bool full = Mathf.Abs(Cross(b - a, c - a)) >= 1.4143f * perimeter;
+            if(full)
+            {
+                bufA[0] = Vector2.zero; bufA[1] = Vector2.right; bufA[2] = Vector2.one; bufA[3] = Vector2.up;
+                AddPart(t, bufA, 4, points, parts, owner);
+            }
+            bool any = full;
+            for(int y = y0; y <= y1; y++) for(int x = x0; x <= x1; x++)
+            {
+                var tile = new Vector2(x, y);
+                Vector2 p = a - tile, q = b - tile, r = c - tile;
+                if(!full)
+                {
+                    if(!AddPart(t, bufA, ClipPolygonRect(p, q, r, 1f, 1f, bufA, bufB), points, parts, owner)) continue;
+                    any = true;
+                }
+                AddWire(p, q, points, wire); AddWire(q, r, points, wire); AddWire(r, p, points, wire);
+            }
+            return any;
+        }
+
+        // A triangle that only touches a border does not reach the next tile. Its own tile (0) is always included.
+        static int FirstTile(float a, float b, float c)
+        {
+            return Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(a, Mathf.Min(b, c)) + UvTolerance), -MaxTiles, 0);
+        }
+
+        static int LastTile(float a, float b, float c)
+        {
+            return Mathf.Clamp(Mathf.FloorToInt(Mathf.Max(a, Mathf.Max(b, c)) - UvTolerance), 0, MaxTiles);
+        }
+
+        static bool AddPart(int t, Vector2[] poly, int count, List<Vector2> points, List<int> parts, List<int> owner)
+        {
+            float area = 0f;
+            for(int i = 1; i + 1 < count; i++) area += Cross(poly[i] - poly[0], poly[i + 1] - poly[0]);
+            if(!(Mathf.Abs(area) > 1e-12f)) return false;
+            int first = points.Count;
+            for(int i = 0; i < count; i++) points.Add(poly[i]);
+            for(int i = 1; i + 1 < count; i++) { parts.Add(first); parts.Add(first + i); parts.Add(first + i + 1); owner.Add(t); }
+            return true;
+        }
+
+        static void AddWire(Vector2 a, Vector2 b, List<Vector2> points, List<int> wire)
+        {
+            if(!ClipLineRect(ref a, ref b, 1f, 1f)) return;
+            wire.Add(points.Count); points.Add(a);
+            wire.Add(points.Count); points.Add(b);
+        }
+
         void SetSelected(int t, bool value)
         {
             if(selected[t] == value) return;
@@ -623,7 +748,10 @@ namespace LilMCR.MaskGenerator
                 if(!islandMembers.TryGetValue(islands[t], out members))
                     islandMembers.Add(islands[t], members = new List<int>());
                 members.Add(t);
-                Vector2 a = uv[indices[3*t]], b = uv[indices[3*t+1]], c = uv[indices[3*t+2]];
+            }
+            for(int t = 0; t < texOwner.Length; t++)
+            {
+                Vector2 a = texUv[texTris[3*t]], b = texUv[texTris[3*t+1]], c = texUv[texTris[3*t+2]];
                 double area = Math.Abs((double)(b.x-a.x)*(c.y-a.y) - (double)(b.y-a.y)*(c.x-a.x));
                 // The same cross-product tolerance as Inside expands tiny triangles.
                 // Put these in a bounded fallback list instead of missing edge hits.
@@ -648,12 +776,13 @@ namespace LilMCR.MaskGenerator
             }
         }
 
+        // t = index into texOwner: a whole triangle, or one part of a triangle that crosses the texture border.
         void PickTriangle(int t, Vector2 p, float r)
         {
             if(visitStamp[t] == stamp) return;
             visitStamp[t] = stamp;
-            if(!TouchesCircle(p, r, uv[indices[3*t]], uv[indices[3*t+1]], uv[indices[3*t+2]])) return;
-            if(mode == 0) SetSelected(t,!erase); else hitIslands.Add(islands[t]);
+            if(!TouchesCircle(p, r, texUv[texTris[3*t]], texUv[texTris[3*t+1]], texUv[texTris[3*t+2]])) return;
+            if(mode == 0) SetSelected(texOwner[t],!erase); else hitIslands.Add(islands[texOwner[t]]);
         }
 
         // Triangle and circle overlap: center inside the triangle, or an edge within the radius.
@@ -679,7 +808,7 @@ namespace LilMCR.MaskGenerator
             if(++stamp == int.MaxValue) { stamp = 1; Array.Clear(visitStamp, 0, visitStamp.Length); }
             if(cells == null)
             {
-                for(int t=0;t<selected.Length;t++) PickTriangle(t,p,r);
+                for(int t=0;t<texOwner.Length;t++) PickTriangle(t,p,r);
             }
             else if(p.x+r >= 0 && p.x-r <= 1 && p.y+r >= 0 && p.y-r <= 1)
             {
@@ -715,10 +844,11 @@ namespace LilMCR.MaskGenerator
         void UpdateScreenCache(Rect image)
         {
             if(!screenDirty && cachedImage == image) return;
-            for(int i=0;i<uv.Length;i++) screenUV[i] = ToScreen(uv[i],image);
-            for(int t=0;t<selected.Length;t++)
+            for(int i=0;i<texUv.Length;i++) screenUV[i] = ToScreen(texUv[i],image);
+            if(texWire.Length > 0) for(int i=0;i<texWire.Length;i++) lines[i] = screenUV[texWire[i]];
+            else for(int t=0;t<texOwner.Length;t++)
             {
-                Vector3 a=screenUV[indices[t*3]],b=screenUV[indices[t*3+1]],c=screenUV[indices[t*3+2]];
+                Vector3 a=screenUV[texTris[t*3]],b=screenUV[texTris[t*3+1]],c=screenUV[texTris[t*3+2]];
                 int k=t*6; lines[k]=a;lines[k+1]=b;lines[k+2]=b;lines[k+3]=c;lines[k+4]=c;lines[k+5]=a;
             }
             cachedImage=image;screenDirty=false;
@@ -925,11 +1055,11 @@ namespace LilMCR.MaskGenerator
                             {
                                 GL.Begin(GL.TRIANGLES);
                                 GL.Color(new Color(1, 0.55f, 0, 0.45f));
-                                for(int t = 0; t < selected.Length; t++) if(selected[t])
+                                for(int t = 0; t < texOwner.Length; t++) if(selected[texOwner[t]])
                                 {
-                                    Vector2 v0 = screenUV[indices[t * 3]];
-                                    Vector2 v1 = screenUV[indices[t * 3 + 1]];
-                                    Vector2 v2 = screenUV[indices[t * 3 + 2]];
+                                    Vector2 v0 = screenUV[texTris[t * 3]];
+                                    Vector2 v1 = screenUV[texTris[t * 3 + 1]];
+                                    Vector2 v2 = screenUV[texTris[t * 3 + 2]];
                                     EmitClippedTriangle(v0, v1, v2, cw, ch, clipPolyA, clipPolyB);
                                 }
                                 GL.End();
@@ -987,7 +1117,28 @@ namespace LilMCR.MaskGenerator
             finally { GUI.EndGroup(); }
         }
 
-        internal static Color32[] Rasterize(Vector2[] coords, int[] tris, bool[] selection, int size, int expand)
+        // The mask of the current selection, from the same geometry as the preview and picking.
+        Color32[] RasterizeSelection(int size, int expand)
+        {
+            var picked = new bool[texOwner.Length];
+            for(int t = 0; t < picked.Length; t++) picked[t] = selected[texOwner[t]];
+            return Rasterize(texUv, texTris, picked, size, expand, uvOutside);
+        }
+
+        static int Wrap(int i, int size) { return i < 0 ? i + size : i >= size ? i - size : i; }
+
+        // Extends lo..hi by the x range of the edge inside pixel row y.
+        static void RowSpan(Vector2 a, Vector2 b, int y, ref float lo, ref float hi)
+        {
+            if(Mathf.Max(a.y, b.y) < y || Mathf.Min(a.y, b.y) > y + 1) return;
+            float dy = b.y - a.y, t0 = 0f, t1 = 1f;
+            if(dy != 0f) { t0 = Mathf.Clamp01((y - a.y) / dy); t1 = Mathf.Clamp01((y + 1 - a.y) / dy); }
+            float p = a.x + (b.x - a.x) * t0, q = a.x + (b.x - a.x) * t1;
+            lo = Mathf.Min(lo, Mathf.Min(p, q)); hi = Mathf.Max(hi, Mathf.Max(p, q));
+        }
+
+        // wrap: the expansion continues at the opposite border, as the repeat sampler reads it.
+        internal static Color32[] Rasterize(Vector2[] coords, int[] tris, bool[] selection, int size, int expand, bool wrap)
         {
             var black = new bool[size * size];
             Vector2[] offsets = { new Vector2(.25f, .25f), new Vector2(.75f, .25f), new Vector2(.25f, .75f), new Vector2(.75f, .75f) };
@@ -998,35 +1149,49 @@ namespace LilMCR.MaskGenerator
                 int x1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x))), 0, size - 1);
                 int y0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(a.y, Mathf.Min(b.y, c.y))), 0, size - 1);
                 int y1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(a.y, Mathf.Max(b.y, c.y))), 0, size - 1);
-                for(int y = y0; y <= y1; y++) for(int x = x0; x <= x1; x++)
+                // Wide triangles are narrowed row by row: a thin one across the texture covers few of its bounding pixels.
+                bool narrow = x1 - x0 > 8;
+                for(int y = y0; y <= y1; y++)
                 {
-                    if(black[y * size + x]) continue;
-                    foreach(var offset in offsets) if(Inside(new Vector2(x, y) + offset, a, b, c)) { black[y * size + x] = true; break; }
+                    int from = x0, to = x1;
+                    if(narrow)
+                    {
+                        float lo = float.PositiveInfinity, hi = float.NegativeInfinity;
+                        RowSpan(a, b, y, ref lo, ref hi); RowSpan(b, c, y, ref lo, ref hi); RowSpan(c, a, y, ref lo, ref hi);
+                        if(lo > hi) continue;
+                        from = Mathf.Max(x0, Mathf.FloorToInt(lo) - 1); to = Mathf.Min(x1, Mathf.CeilToInt(hi) + 1);
+                    }
+                    for(int x = from; x <= to; x++)
+                    {
+                        if(black[y * size + x]) continue;
+                        foreach(var offset in offsets) if(Inside(new Vector2(x, y) + offset, a, b, c)) { black[y * size + x] = true; break; }
+                    }
                 }
             }
             if(expand > 0)
             {
                 var temp = new bool[black.Length];
+                int first = wrap ? -expand : 0;
                 // Sliding windows: O(pixel count), independent of padding radius.
                 for(int y = 0; y < size; y++)
                 {
                     int sum = 0;
-                    for(int x = 0; x < size + expand; x++)
+                    for(int x = first; x < size + expand; x++)
                     {
-                        if(x < size && black[y * size + x]) sum++;
+                        if((wrap || x < size) && black[y * size + Wrap(x, size)]) sum++;
                         int remove = x - 2 * expand - 1;
-                        if(remove >= 0 && black[y * size + remove]) sum--;
+                        if(remove >= first && black[y * size + Wrap(remove, size)]) sum--;
                         if(x >= expand) temp[y * size + x - expand] = sum > 0;
                     }
                 }
                 for(int x = 0; x < size; x++)
                 {
                     int sum = 0;
-                    for(int y = 0; y < size + expand; y++)
+                    for(int y = first; y < size + expand; y++)
                     {
-                        if(y < size && temp[y * size + x]) sum++;
+                        if((wrap || y < size) && temp[Wrap(y, size) * size + x]) sum++;
                         int remove = y - 2 * expand - 1;
-                        if(remove >= 0 && temp[remove * size + x]) sum--;
+                        if(remove >= first && temp[Wrap(remove, size) * size + x]) sum--;
                         if(y >= expand) black[(y - expand) * size + x] = sum > 0;
                     }
                 }
@@ -1074,7 +1239,7 @@ namespace LilMCR.MaskGenerator
                 EditorUtility.DisplayProgressBar(MaskText.T("輸出遮罩"), MaskText.T("填入 UV 三角面與擴張邊界…"), .3f);
                 int size = Sizes[sizeIndex];
                 tex = new Texture2D(size, size, TextureFormat.RGBA32, false, true);
-                tex.SetPixels32(Rasterize(uv, indices, selected, size, padding)); tex.Apply();
+                tex.SetPixels32(RasterizeSelection(size, padding)); tex.Apply();
                 File.WriteAllBytes(path, tex.EncodeToPNG());
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
                 var importer = (TextureImporter)AssetImporter.GetAtPath(path);
