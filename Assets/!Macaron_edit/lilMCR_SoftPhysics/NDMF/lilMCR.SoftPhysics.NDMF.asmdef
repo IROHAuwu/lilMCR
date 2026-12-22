@@ -1,0 +1,44 @@
+{
+    "name": "lilMCR.SoftPhysics.NDMF",
+    "rootNamespace": "lilMCR.SoftPhysics",
+    "references": [
+        "lilMCR.SoftPhysics.Runtime",
+        "lilMCR.SoftPhysics.Editor",
+        "liltoon_MCR.Editor",
+        "nadena.dev.ndmf",
+        "nadena.dev.ndmf.runtime",
+        "VRC.SDK3A",
+        "VRC.SDKBase"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "LILMCR_NDMF",
+        "LILMCR_NDMF_ANIMATOR",
+        "LILMCR_VRCSDK_AVATARS"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.0.0",
+            "define": "LILMCR_NDMF"
+        },
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.8.0",
+            "define": "LILMCR_NDMF_ANIMATOR"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "3.7.0",
+            "define": "LILMCR_VRCSDK_AVATARS"
+        }
+    ],
+    "noEngineReferences": false
+}

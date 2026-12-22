@@ -1,0 +1,30 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace lilMCR.SoftPhysics
+{
+    /// <summary>
+    /// lilMCR Soft Physics settings, attached under &lt;AvatarRoot&gt;/lilMCR/lilMCR_SoftPhysics.
+    /// NDMF applies everything to the build copy; the scene avatar, its meshes and its FX controller are never modified.
+    /// </summary>
+    [DisallowMultipleComponent]
+    [AddComponentMenu("lilMCR/lilMCR Soft Physics")]
+    public sealed class MacaronSoftPhysics : MonoBehaviour
+#if LILMCR_VRCSDK_AVATARS
+        , VRC.SDKBase.IEditorOnly
+#endif
+    {
+        public const string ObjectName = "lilMCR_SoftPhysics";
+
+        public SoftQuality quality = SoftQuality.Ultra;
+        public SoftFeel feel = SoftFeel.Natural;
+        public SoftSliders sliders = SoftSliders.Default();
+
+        [Tooltip("Empty = detect automatically.")]
+        public Transform leftBone;
+        public Transform rightBone;
+        public SkinnedMeshRenderer bodyRenderer;
+        public List<Renderer> excludedRenderers = new List<Renderer>();
+    }
+}

@@ -1,0 +1,211 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace lilMCR.SoftPhysics
+{
+    /// <summary>The chest frame: origin and axes in world space.</summary>
+    internal struct SoftFrame
+    {
+        public Vector3 origin;
+        public Quaternion rotation;
+
+        public Vector3 ToLocal(Vector3 world) { return Quaternion.Inverse(rotation) * (world - origin); }
+        public Vector3 ToWorld(Vector3 local) { return origin + rotation * local; }
+    }
+
+    /// <summary>Skinned vertices of one renderer in its current pose, with the matrix that took each vertex there.</summary>
+    internal sealed class SoftSkin
+    {
+        public Vector3[] world;
+        public Matrix4x4[] matrix;
+        public float[] torso;       // share of the weight on torso bones
+        public float[] leftWeight, rightWeight;
+
+        public static SoftSkin Read(SkinnedMeshRenderer r, HashSet<Transform> torsoBones, HashSet<Transform> leftBones, HashSet<Transform> rightBones)
+        {
+            Mesh mesh = r != null ? r.sharedMesh : null;
+            if (mesh == null || !mesh.isReadable) return null;
+            Transform[] bones = r.bones;
+            Matrix4x4[] bind = mesh.bindposes;
+            if (bones.Length == 0 || bind.Length == 0) return null;
+
+            int n = mesh.vertexCount;
+            var skin = new Matrix4x4[Mathf.Min(bones.Length, bind.Length)];
+            var kind = new int[skin.Length];
+            bool any = false;
+            for (int i = 0; i < skin.Length; i++)
+            {
+                if (bones[i] == null) { skin[i] = Matrix4x4.zero; continue; }
+                skin[i] = bones[i].localToWorldMatrix * bind[i];
+                if (torsoBones.Contains(bones[i])) { kind[i] |= 1; any = true; }
+                if (leftBones.Contains(bones[i])) kind[i] |= 2;
+                if (rightBones.Contains(bones[i])) kind[i] |= 4;
+            }
+            if (!any) return null;
+
+            var s = new SoftSkin
+            {
+                world = ShapedVertices(r, mesh), matrix = new Matrix4x4[n], torso = new float[n], leftWeight = new float[n], rightWeight = new float[n],
+            };
+            var counts = mesh.GetBonesPerVertex();
+            var weights = mesh.GetAllBoneWeights();
+            if (counts.Length != n) return null;
+            int at = 0;
+            for (int v = 0; v < n; v++)
+            {
+                Matrix4x4 m = Matrix4x4.zero;
+                float total = 0f;
+                for (int c = counts[v]; c > 0; c--, at++)
+                {
+                    BoneWeight1 w = weights[at];
+                    if (w.boneIndex < 0 || w.boneIndex >= skin.Length || w.weight <= 0f || bones[w.boneIndex] == null) continue;
+                    Matrix4x4 b = skin[w.boneIndex];
+                    for (int e = 0; e < 16; e++) m[e] += b[e] * w.weight;
+                    total += w.weight;
+                    if ((kind[w.boneIndex] & 1) != 0) s.torso[v] += w.weight;
+                    if ((kind[w.boneIndex] & 2) != 0) s.leftWeight[v] += w.weight;
+                    if ((kind[w.boneIndex] & 4) != 0) s.rightWeight[v] += w.weight;
+                }
+                if (total <= 1e-6f) { s.matrix[v] = Matrix4x4.zero; continue; }
+                if (Mathf.Abs(total - 1f) > 1e-5f)
+                {
+                    float k = 1f / total;
+                    for (int e = 0; e < 16; e++) m[e] *= k;
+                    s.torso[v] *= k; s.leftWeight[v] *= k; s.rightWeight[v] *= k;
+                }
+                s.matrix[v] = m;
+                s.world[v] = m.MultiplyPoint3x4(s.world[v]);
+            }
+            return s;
+        }
+
+        // Mesh vertices with the renderer's current shape keys applied (a body slider set in the scene moves the skin).
+        static Vector3[] ShapedVertices(SkinnedMeshRenderer r, Mesh mesh)
+        {
+            Vector3[] p = mesh.vertices;
+            Vector3[] a = null, b = null;
+            for (int i = 0; i < mesh.blendShapeCount; i++)
+            {
+                float w = r.GetBlendShapeWeight(i);
+                if (Mathf.Abs(w) < 1e-4f) continue;
+                if (a == null) { a = new Vector3[p.Length]; b = new Vector3[p.Length]; }
+                int frames = mesh.GetBlendShapeFrameCount(i), hi = 0;
+                while (hi < frames - 1 && mesh.GetBlendShapeFrameWeight(i, hi) < w) hi++;
+                float wh = mesh.GetBlendShapeFrameWeight(i, hi);
+                mesh.GetBlendShapeFrameVertices(i, hi, b, null, null);
+                if (hi == 0)
+                {
+                    if (Mathf.Abs(wh) < 1e-6f) continue;
+                    float k = w / wh;
+                    for (int v = 0; v < p.Length; v++) p[v] += b[v] * k;
+                }
+                else
+                {
+                    float wl = mesh.GetBlendShapeFrameWeight(i, hi - 1);
+                    float k = Mathf.Abs(wh - wl) < 1e-6f ? 1f : (w - wl) / (wh - wl);
+                    mesh.GetBlendShapeFrameVertices(i, hi - 1, a, null, null);
+                    for (int v = 0; v < p.Length; v++) p[v] += Vector3.LerpUnclamped(a[v], b[v], k);
+                }
+            }
+            return p;
+        }
+    }
+
+    internal static class SoftShapeBuilder
+    {
+        const float MinimumMove = 2e-5f;    // metres; smaller shapes are not worth a slot
+
+        // Vertices that mostly follow an arm or the head keep their place. Full strength from half torso weight on.
+        internal static float Follow(float torso)
+        {
+            float t = Mathf.Clamp01(torso * 2f);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>Returns a copy of the mesh with the soft shapes added, or null when none of them reaches this renderer.</summary>
+        public static Mesh Build(SkinnedMeshRenderer r, SoftSkin skin, SoftFrame frame, SoftField field, IReadOnlyList<SoftShape> shapes, List<SoftShape> added)
+        {
+            added.Clear();
+            Mesh source = r.sharedMesh;
+            int n = source.vertexCount;
+            var hit = new List<int>();
+            var local = new Vector3[n];
+            for (int v = 0; v < n; v++)
+            {
+                if (skin.torso[v] <= 0f) continue;
+                local[v] = frame.ToLocal(skin.world[v]);
+                if (field.Touches(local[v])) hit.Add(v);
+            }
+            if (hit.Count == 0) return null;
+
+            Vector3[] normals = source.normals;
+            Vector4[] tangents = source.tangents;
+            bool hasN = normals.Length == n, hasT = tangents.Length == n;
+            // World vector -> mesh vector: positions and tangents use M^-1, normals M^T.
+            var inverse = new Matrix4x4[hit.Count];
+            for (int i = 0; i < hit.Count; i++) inverse[i] = Linear(skin.matrix[hit[i]]).inverse;
+
+            Mesh result = null;
+            var dv = new Vector3[n];
+            var dn = new Vector3[n];
+            var dt = new Vector3[n];
+            foreach (SoftShape shape in shapes)
+            {
+                float largest = 0f;
+                for (int i = 0; i < hit.Count; i++)
+                {
+                    int v = hit[i];
+                    float w = Follow(skin.torso[v]);
+                    Vector3 d = field.Eval(shape, local[v]) * w;
+                    largest = Mathf.Max(largest, d.sqrMagnitude);
+                    dv[v] = inverse[i].MultiplyVector(frame.rotation * d);
+                    if (!hasN && !hasT) continue;
+                    field.Jacobian(shape, local[v], out Vector3 jx, out Vector3 jy, out Vector3 jz);
+                    jx *= w; jy *= w; jz *= w;
+                    Matrix4x4 m = skin.matrix[v];
+                    if (hasN) dn[v] = NormalDelta(normals[v], m, inverse[i], frame.rotation, jx, jy, jz);
+                    if (hasT) dt[v] = TangentDelta(tangents[v], m, inverse[i], frame.rotation, jx, jy, jz);
+                }
+                if (largest < MinimumMove * MinimumMove) continue;
+                if (result == null)
+                {
+                    result = Object.Instantiate(source);
+                    result.name = source.name + "_MCR_Soft";
+                }
+                string name = SoftField.Name(shape);
+                if (result.GetBlendShapeIndex(name) >= 0) continue;
+                result.AddBlendShapeFrame(name, 100f, dv, hasN ? dn : null, hasT ? dt : null);
+                added.Add(shape);
+            }
+            return result;
+        }
+
+        static Matrix4x4 Linear(Matrix4x4 m)
+        {
+            m.m03 = m.m13 = m.m23 = 0f;
+            m.m30 = m.m31 = m.m32 = 0f;
+            m.m33 = 1f;
+            return m;
+        }
+
+        static Vector3 NormalDelta(Vector3 normal, Matrix4x4 m, Matrix4x4 inverse, Quaternion frame, Vector3 jx, Vector3 jy, Vector3 jz)
+        {
+            Vector3 nw = Quaternion.Inverse(frame) * inverse.transpose.MultiplyVector(normal);
+            // Cofactors of I + J give the direction of its inverse transpose without a division.
+            Vector3 a = new Vector3(1f + jx.x, jx.y, jx.z), b = new Vector3(jy.x, 1f + jy.y, jy.z), c = new Vector3(jz.x, jz.y, 1f + jz.z);
+            Vector3 bent = Vector3.Cross(b, c) * nw.x + Vector3.Cross(c, a) * nw.y + Vector3.Cross(a, b) * nw.z;
+            Vector3 back = Linear(m).transpose.MultiplyVector(frame * bent);
+            float len = back.magnitude;
+            return len > 1e-12f ? back / len * normal.magnitude - normal : Vector3.zero;
+        }
+
+        static Vector3 TangentDelta(Vector4 tangent, Matrix4x4 m, Matrix4x4 inverse, Quaternion frame, Vector3 jx, Vector3 jy, Vector3 jz)
+        {
+            var t = new Vector3(tangent.x, tangent.y, tangent.z);
+            Vector3 tw = Quaternion.Inverse(frame) * m.MultiplyVector(t);
+            Vector3 back = inverse.MultiplyVector(frame * (tw + jx * tw.x + jy * tw.y + jz * tw.z));
+            float len = back.magnitude;
+            return len > 1e-12f ? back / len * t.magnitude - t : Vector3.zero;
+        }
+    }
+}

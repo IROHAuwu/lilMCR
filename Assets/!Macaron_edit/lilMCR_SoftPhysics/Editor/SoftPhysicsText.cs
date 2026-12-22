@@ -1,0 +1,144 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using liltoon_MCR;
+
+[assembly: InternalsVisibleTo("lilMCR.SoftPhysics.NDMF")]
+
+namespace lilMCR.SoftPhysics
+{
+    /// <summary>UI text, written in Traditional Chinese and shown in the language lilMCR uses (ML.Current).</summary>
+    internal static class SoftText
+    {
+        public static string T(string zh)
+        {
+            switch (ML.Current)
+            {
+                case ML.Language.ChineseTraditional: return zh;
+                case ML.Language.Japanese: return Column(zh, 2);
+                case ML.Language.Korean: return Column(zh, 3);
+                default: return Column(zh, 1);
+            }
+        }
+
+        public static string F(string zh, params object[] args) { return string.Format(T(zh), args); }
+
+        /// <summary>0 = zh, 1 = en, 2 = ja, 3 = ko.</summary>
+        public static string Column(string zh, int column)
+        {
+            if (zh == null || column == 0 || !Table.TryGetValue(zh, out string[] row)) return zh;
+            return row[column - 1];
+        }
+
+        public static string[] Qualities()
+        {
+            return new[] { T("輕量"), T("中"), T("高"), T("最高"), T("自動") };
+        }
+
+        public static string QualityHelp(SoftQuality q)
+        {
+            switch (q)
+            {
+                case SoftQuality.Low: return T("只調整主骨的手感與角度限制。");
+                case SoftQuality.Medium: return T("主骨手感，加上壓扁與拉伸。");
+                case SoftQuality.High: return T("再加上順著重力流動的形狀，衣服一起變形。");
+                case SoftQuality.Ultra: return T("再加上自己的手臂會推到胸部。");
+                default: return T("依角色現有的 PhysBone、碰撞體與 Contact 數量，選擇不超過 VRChat「Medium」上限的最高品質。");
+            }
+        }
+
+        public static string[] Feels()
+        {
+            return new[] { T("寫實自然"), T("緊實運動"), T("集中內衣"), T("重質感寫實"), T("雲朵蓬軟"), T("活力果凍"), T("動漫劇彈"), T("極致Ｑ彈") };
+        }
+
+#if LILMCR_VRCSDK_AVATARS
+        public static string Issue(SoftPlan plan)
+        {
+            switch (plan.issue)
+            {
+                case SoftIssue.NoHumanoid: return T("角色不是 Humanoid，或缺少手臂、頸部骨骼。");
+                case SoftIssue.NoBones: return T("找不到左右胸部骨骼，請在「骨骼與網格」手動指定。");
+                case SoftIssue.SameSide: return F("左右骨骼不是各自獨立的（{0}）。", plan.detail);
+                case SoftIssue.NoSkin: return T("找不到跟著胸部骨骼移動的身體網格。");
+                case SoftIssue.BadScale: return F("骨骼「{0}」的縮放不是等比例。", plan.detail);
+                case SoftIssue.SharedChain: return F("PhysBone「{0}」同時控制胸部與其他部位，為了不影響其他部位而停止套用。", plan.detail);
+                default: return "";
+            }
+        }
+#endif
+
+        // zh -> { en, ja, ko }
+        static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
+        {
+            { "Soft Physics 柔體物理", new[] { "Soft Physics", "Soft Physics 揺れと柔らかさ", "Soft Physics 소프트 물리" } },
+            { "上傳時才套用到複本，場景中的角色不會被修改。", new[] { "Applied to a copy at upload. The avatar in your scene is not changed.", "アップロード時にコピーへ適用します。シーン内のアバターは変更されません。", "업로드할 때 복사본에만 적용됩니다. 씬의 아바타는 변경되지 않습니다." } },
+            { "請先在 Hierarchy 選擇角色。", new[] { "Select an avatar in the Hierarchy first.", "先に Hierarchy でアバターを選択してください。", "먼저 Hierarchy에서 아바타를 선택하세요." } },
+            { "品質", new[] { "Quality", "品質", "품질" } },
+            { "手感", new[] { "Feel", "揺れ方", "느낌" } },
+            { "輕量", new[] { "Low", "軽量", "가벼움" } },
+            { "中", new[] { "Medium", "中", "중간" } },
+            { "高", new[] { "High", "高", "높음" } },
+            { "最高", new[] { "Ultra", "最高", "최고" } },
+            { "自動", new[] { "Auto", "自動", "자동" } },
+            { "只調整主骨的手感與角度限制。", new[] { "Only tunes the feel and the angle limit of the main bones.", "メインボーンの揺れ方と角度制限だけを調整します。", "메인 본의 느낌과 각도 제한만 조정합니다." } },
+            { "主骨手感，加上壓扁與拉伸。", new[] { "Main bone feel, plus squash and stretch.", "メインボーンの揺れ方に、つぶれと伸びを加えます。", "메인 본의 느낌에 눌림과 늘어남을 더합니다." } },
+            { "再加上順著重力流動的形狀，衣服一起變形。", new[] { "Also lets the shape follow gravity, together with the clothes.", "さらに、重力に合わせて形が流れます。服も一緒に変形します。", "여기에 중력을 따라 흐르는 형태를 더하며, 옷도 함께 변형됩니다." } },
+            { "再加上自己的手臂會推到胸部。", new[] { "Also lets your own arms push the chest.", "さらに、自分の腕で胸が押されるようになります。", "여기에 자신의 팔이 가슴을 밀 수 있게 됩니다." } },
+            { "依角色現有的 PhysBone、碰撞體與 Contact 數量，選擇不超過 VRChat「Medium」上限的最高品質。", new[] { "Picks the highest quality that keeps PhysBones, colliders and contacts within VRChat's \"Medium\" limits.", "PhysBone・コライダー・Contact の数が VRChat の「Medium」上限を超えない、最も高い品質を選びます。", "PhysBone, 콜라이더, Contact 수가 VRChat 'Medium' 한도를 넘지 않는 가장 높은 품질을 선택합니다." } },
+            { "寫實自然", new[] { "Natural", "自然", "자연스러움" } },
+            { "緊實運動", new[] { "Firm", "引き締まった", "탄탄함" } },
+            { "集中內衣", new[] { "Supported", "ブラ着用", "브라 착용" } },
+            { "重質感寫實", new[] { "Heavy", "重め", "묵직함" } },
+            { "雲朵蓬軟", new[] { "Cloud", "ふわふわ", "폭신함" } },
+            { "活力果凍", new[] { "Jelly", "ぷるぷる", "젤리" } },
+            { "動漫劇彈", new[] { "Anime", "アニメ風", "애니메이션풍" } },
+            { "極致Ｑ彈", new[] { "Extreme", "最大の弾み", "최대 탄력" } },
+            { "彈跳", new[] { "Bounce", "弾み", "튕김" } },
+            { "越高晃動越慢、越大。", new[] { "Higher values swing slower and wider.", "高いほどゆっくり大きく揺れます。", "높을수록 느리고 크게 흔들립니다." } },
+            { "擺動範圍", new[] { "Swing range", "揺れ幅", "흔들림 범위" } },
+            { "可以偏離原位的最大角度。", new[] { "The largest angle away from the original position.", "元の位置から離れられる最大の角度です。", "원래 위치에서 벗어날 수 있는 최대 각도입니다." } },
+            { "左右晃動", new[] { "Sideways", "左右の揺れ", "좌우 흔들림" } },
+            { "往左右偏的角度。往內側會自動停在胸口中線之前。", new[] { "The sideways angle. Inward movement stops before the middle of the chest.", "左右に傾く角度です。内側へは胸の中央の手前で自動的に止まります。", "좌우로 기우는 각도입니다. 안쪽으로는 가슴 중앙 앞에서 자동으로 멈춥니다." } },
+            { "餘震", new[] { "Aftershock", "余韻", "여진" } },
+            { "停下後繼續晃動的時間。", new[] { "How long it keeps moving after you stop.", "止まった後に揺れ続ける長さです。", "멈춘 뒤 계속 흔들리는 시간입니다." } },
+            { "托高", new[] { "Support", "支え", "받쳐줌" } },
+            { "像穿著內衣一樣支撐，越高越穩。", new[] { "Support like a bra. Higher is steadier.", "ブラのように支えます。高いほど安定します。", "브라처럼 받쳐 줍니다. 높을수록 안정적입니다." } },
+            { "壓扁與拉伸", new[] { "Squash and stretch", "つぶれと伸び", "눌림과 늘어남" } },
+            { "晃動或被推擠時的變形量。需要「中」以上。", new[] { "How much it deforms when moving or pushed. Needs Medium or higher.", "揺れたり押されたりした時の変形量です。「中」以上が必要です。", "흔들리거나 밀릴 때의 변형량입니다. '중간' 이상이 필요합니다." } },
+            { "重力流向", new[] { "Gravity flow", "重力の流れ", "중력 흐름" } },
+            { "躺下、側身、前傾時順著重力流動的量。需要「高」以上。", new[] { "How much it flows with gravity when you lie down, turn on your side or lean forward. Needs High or higher.", "寝転ぶ・横を向く・前かがみになった時に、重力に沿って流れる量です。「高」以上が必要です。", "눕거나 옆으로 돌거나 앞으로 숙일 때 중력을 따라 흐르는 양입니다. '높음' 이상이 필요합니다." } },
+            { "骨骼與網格", new[] { "Bones and meshes", "ボーンとメッシュ", "본과 메시" } },
+            { "左側骨骼（空白 = 自動）", new[] { "Left bone (empty = auto)", "左のボーン（空欄 = 自動）", "왼쪽 본 (비움 = 자동)" } },
+            { "右側骨骼（空白 = 自動）", new[] { "Right bone (empty = auto)", "右のボーン（空欄 = 自動）", "오른쪽 본 (비움 = 자동)" } },
+            { "身體網格（空白 = 自動）", new[] { "Body mesh (empty = auto)", "体のメッシュ（空欄 = 自動）", "몸 메시 (비움 = 자동)" } },
+            { "不要變形的網格", new[] { "Meshes to leave alone", "変形させないメッシュ", "변형하지 않을 메시" } },
+            { "排除的衣服不會跟著身體變形，可能穿模。", new[] { "Excluded clothes do not deform with the body and may clip.", "除外した服は体と一緒に変形しないため、貫通することがあります。", "제외한 옷은 몸과 함께 변형되지 않아 뚫릴 수 있습니다." } },
+            { "需要 VRChat Avatars SDK 3.7.0 以上。", new[] { "Requires VRChat Avatars SDK 3.7.0 or newer.", "VRChat Avatars SDK 3.7.0 以上が必要です。", "VRChat Avatars SDK 3.7.0 이상이 필요합니다." } },
+            { "需要 NDMF 1.8.0 以上才會套用（更新 Modular Avatar 時會一起更新）。", new[] { "Requires NDMF 1.8.0 or newer to apply (updated together with Modular Avatar).", "適用には NDMF 1.8.0 以上が必要です（Modular Avatar の更新時に一緒に更新されます）。", "적용하려면 NDMF 1.8.0 이상이 필요합니다 (Modular Avatar를 업데이트하면 함께 업데이트됩니다)." } },
+            { "請把這個元件放在角色底下。", new[] { "Place this component under an avatar.", "このコンポーネントをアバターの下に置いてください。", "이 컴포넌트를 아바타 아래에 두세요." } },
+            { "這個角色有多個 Soft Physics，只會套用第一個啟用的。", new[] { "This avatar has several Soft Physics components. Only the first enabled one is applied.", "このアバターには Soft Physics が複数あります。有効な最初の 1 つだけが適用されます。", "이 아바타에는 Soft Physics가 여러 개 있습니다. 활성화된 첫 번째 것만 적용됩니다." } },
+            { "無法套用，上傳時角色會維持原樣：{0}", new[] { "Cannot apply; the avatar will upload unchanged: {0}", "適用できません。アバターは元のままアップロードされます：{0}", "적용할 수 없습니다. 아바타는 원래대로 업로드됩니다: {0}" } },
+            { "上傳時的結果", new[] { "Result at upload", "アップロード時の結果", "업로드 시 결과" } },
+            { "品質：{0}", new[] { "Quality: {0}", "品質：{0}", "품질: {0}" } },
+            { "骨骼：{0}、{1}", new[] { "Bones: {0}, {1}", "ボーン：{0}、{1}", "본: {0}, {1}" } },
+            { "身體網格：{0}", new[] { "Body mesh: {0}", "体のメッシュ：{0}", "몸 메시: {0}" } },
+            { "沿用角色原本的 PhysBone，只在複本上改數值。", new[] { "Uses the avatar's own PhysBones and changes the values on the copy only.", "アバター元の PhysBone を使い、コピー上の数値だけを変更します。", "아바타의 기존 PhysBone을 사용하고 복사본의 값만 변경합니다." } },
+            { "角色原本的胸部 PhysBone 是關閉的，會在複本上打開；由選單或動畫開關的則維持原樣。", new[] { "The avatar's chest PhysBones are switched off; they are switched on in the copy. Ones toggled by a menu or animation keep their state.", "アバター元の胸の PhysBone がオフのため、コピー上でオンにします。メニューやアニメーションで切り替えるものは元の状態のままです。", "아바타의 가슴 PhysBone이 꺼져 있어 복사본에서 켭니다. 메뉴나 애니메이션으로 전환하는 것은 원래 상태를 유지합니다." } },
+            { "角色沒有胸部 PhysBone，會在複本上新增。", new[] { "The avatar has no chest PhysBones; they are added on the copy.", "アバターに胸の PhysBone がないため、コピーに追加します。", "아바타에 가슴 PhysBone이 없어 복사본에 추가합니다." } },
+            { "新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 0", new[] { "Added: {0} PhysBones, {1} colliders, {2} contacts, 0 synced parameters", "追加：PhysBone {0}、コライダー {1}、Contact {2}、同期パラメーター 0", "추가: PhysBone {0}, 콜라이더 {1}, Contact {2}, 동기화 파라미터 0" } },
+            { "變形量已自動降到 {0:0}%，避免衣服與身體互相穿過。", new[] { "Deformation was reduced to {0:0}% so clothes and body do not pass through each other.", "服と体が互いに突き抜けないよう、変形量を自動で {0:0}% に下げました。", "옷과 몸이 서로 뚫고 지나가지 않도록 변형량을 {0:0}%로 자동으로 낮췄습니다." } },
+            { "複製設定碼", new[] { "Copy settings code", "設定コードをコピー", "설정 코드 복사" } },
+            { "貼上設定碼", new[] { "Paste settings code", "設定コードを貼り付け", "설정 코드 붙여넣기" } },
+            { "剪貼簿裡沒有 Soft Physics 設定碼。", new[] { "The clipboard has no Soft Physics settings code.", "クリップボードに Soft Physics の設定コードがありません。", "클립보드에 Soft Physics 설정 코드가 없습니다." } },
+            { "滑桿重設", new[] { "Reset sliders", "スライダーをリセット", "슬라이더 초기화" } },
+            { "角色不是 Humanoid，或缺少手臂、頸部骨骼。", new[] { "The avatar is not Humanoid, or has no arm or neck bones.", "アバターが Humanoid ではないか、腕または首のボーンがありません。", "아바타가 Humanoid가 아니거나 팔 또는 목 본이 없습니다." } },
+            { "找不到左右胸部骨骼，請在「骨骼與網格」手動指定。", new[] { "No left and right breast bones were found. Set them under \"Bones and meshes\".", "左右の胸ボーンが見つかりません。「ボーンとメッシュ」で指定してください。", "좌우 가슴 본을 찾을 수 없습니다. '본과 메시'에서 지정하세요." } },
+            { "左右骨骼不是各自獨立的（{0}）。", new[] { "The left and right bones are not separate ({0}).", "左右のボーンが独立していません（{0}）。", "좌우 본이 서로 분리되어 있지 않습니다 ({0})." } },
+            { "找不到跟著胸部骨骼移動的身體網格。", new[] { "No body mesh follows the breast bones.", "胸ボーンに追従する体のメッシュが見つかりません。", "가슴 본을 따라 움직이는 몸 메시를 찾을 수 없습니다." } },
+            { "骨骼「{0}」的縮放不是等比例。", new[] { "The scale of bone \"{0}\" is not uniform.", "ボーン「{0}」のスケールが均一ではありません。", "본 '{0}'의 스케일이 균일하지 않습니다." } },
+            { "PhysBone「{0}」同時控制胸部與其他部位，為了不影響其他部位而停止套用。", new[] { "PhysBone \"{0}\" drives the chest and other parts together. Nothing was applied, to leave the other parts as they are.", "PhysBone「{0}」が胸と他の部位を同時に動かしています。他の部位に影響しないよう、適用しません。", "PhysBone '{0}'이(가) 가슴과 다른 부위를 함께 움직입니다. 다른 부위에 영향을 주지 않도록 적용하지 않습니다." } },
+            { "Soft Physics 沒有套用，角色維持原樣：{0}", new[] { "Soft Physics was not applied and the avatar stays as it was: {0}", "Soft Physics は適用されず、アバターは元のままです：{0}", "Soft Physics가 적용되지 않았으며 아바타는 그대로입니다: {0}" } },
+            { "「{0}」的 PhysBone 數值由動畫控制，播放該動畫時會蓋過 Soft Physics 的手感。", new[] { "The PhysBone values of \"{0}\" are animated; while that animation plays it overrides the Soft Physics feel.", "「{0}」の PhysBone の数値はアニメーションで制御されています。再生中は Soft Physics の揺れ方が上書きされます。", "'{0}'의 PhysBone 값은 애니메이션으로 제어됩니다. 재생 중에는 Soft Physics의 느낌을 덮어씁니다." } },
+        };
+    }
+}
