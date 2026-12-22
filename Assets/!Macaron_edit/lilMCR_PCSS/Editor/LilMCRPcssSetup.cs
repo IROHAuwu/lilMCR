@@ -1254,7 +1254,7 @@ namespace lilMCR.PCSS
             LilMCRPcssCoverageStore store = LilMCRPcssCoverageStore.Instance;
             float current = GetCoverage(avatar);
             store.Set(key, current);
-            Undo.RecordObject(store, "lilMCR PCSS Coverage");
+            Undo.RecordObject(store.Holder, "lilMCR PCSS Coverage");
             k = Mathf.Clamp(k, 0.5f, 2f);
             store.Set(key, k);
             EditorPrefs.SetFloat(key, k);

@@ -85,7 +85,7 @@ namespace lilMCR.EdgeFade
             try
             {
                 history = EdgeFadeFileUndo.Begin(stem);
-                if (!history) return false;
+                if (history == null) return false;
                 importer.userData = metadata;
                 importer.SaveAndReimport();
                 history.Commit(stem);
@@ -93,9 +93,9 @@ namespace lilMCR.EdgeFade
             }
             catch (Exception ex)
             {
-                if (history)
+                if (history != null)
                 {
-                    try { history.Restore(true); }
+                    try { history.Rollback(); }
                     catch (Exception rollbackEx) { Debug.LogWarning("[lilMCR Edge Fade] " + rollbackEx.Message); }
                 }
                 Debug.LogWarning("[lilMCR Edge Fade] Failed to update applied metadata for '" + path + "': " + ex.Message);
@@ -142,7 +142,7 @@ namespace lilMCR.EdgeFade
             {
                 MacaronCore.EnsureFolder(folder);
                 string basePath = BasePath(folder, o, sourceMats[t.slot]);
-                history = EdgeFadeFileUndo.Begin(basePath);
+                history = EdgeFadeFileUndo.Begin(basePath, t.renderer.gameObject.scene);
                 AssetDatabase.StartAssetEditing();
                 try
                 {
@@ -180,15 +180,15 @@ namespace lilMCR.EdgeFade
                 EditorUtility.SetDirty(t.renderer);
                 t.originalMaterial = source;
                 AssetDatabase.SaveAssets();
-                if (history) history.Commit(basePath);
+                if (history != null) history.Commit(basePath);
                 messages.Insert(0, EFText.F("已套用。檔案儲存在 {0}", folder));
                 return true;
             }
             catch
             {
-                if (history)
+                if (history != null)
                 {
-                    try { history.Restore(true); }
+                    try { history.Rollback(); }
                     catch (Exception e) { Debug.LogWarning("[lilMCR Edge Fade] " + e.Message); }
                 }
                 throw;
@@ -344,15 +344,16 @@ namespace lilMCR.EdgeFade
     }
 
     // Unity's renderer Undo stores references, not the contents of an overwritten PNG.
-    // Only privately-owned, generated outputs use this transient history. One hidden target
-    // per material lets Unity own the undo/redo stack, including multi-step and grouped Undo.
-    internal sealed class EdgeFadeFileUndo : ScriptableObject
+    // Only privately-owned, generated outputs use this transient history. Every revision of the files is kept under
+    // Temp/; one undo marker per material holds the revision number, so Unity owns the undo/redo stack, including
+    // multi-step and grouped Undo.
+    internal sealed class EdgeFadeFileUndo
     {
         [Serializable]
         sealed class Image
         {
             public string guid;
-            public byte[] bytes;
+            [NonSerialized] public byte[] bytes;
             public int size, aniso;
             public TextureWrapMode wrap, wrapU, wrapV, wrapW;
             public FilterMode filter;
@@ -369,13 +370,6 @@ namespace lilMCR.EdgeFade
                     wrap = imp.wrapMode, wrapU = imp.wrapModeU, wrapV = imp.wrapModeV, wrapW = imp.wrapModeW,
                     filter = imp.filterMode, srgb = imp.sRGBTexture
                 };
-            }
-
-            internal Image Copy()
-            {
-                var copy = (Image)MemberwiseClone();
-                copy.bytes = bytes == null ? null : (byte[])bytes.Clone();
-                return copy;
             }
 
             internal bool Matches(string path)
@@ -409,86 +403,140 @@ namespace lilMCR.EdgeFade
         {
             public string guid, material, metadata;
             public Image mask, main;
-            public int revision;
 
-            // Undo may deserialize inline Image fields and byte buffers in place.
-            // The guard must compare on-disk files against the pre-Undo bytes.
-            internal Snapshot Copy()
-            {
-                var copy = (Snapshot)MemberwiseClone();
-                copy.mask = mask?.Copy();
-                copy.main = main?.Copy();
-                return copy;
-            }
-
-            internal static Snapshot Read(string stem, int revision)
+            internal static Snapshot Read(string stem)
             {
                 string path = stem + ".mat";
                 return new Snapshot {
                     guid = AssetDatabase.AssetPathToGUID(path),
                     material = EditorJsonUtility.ToJson(AssetDatabase.LoadAssetAtPath<Material>(path)),
-                    metadata = AssetImporter.GetAtPath(path).userData, revision = revision,
+                    metadata = AssetImporter.GetAtPath(path).userData,
                     mask = Image.Read(stem + "_Mask.png"), main = Image.Read(stem + "_Main.png")
                 };
             }
+
+            internal void Save(string file)
+            {
+                Directory.CreateDirectory(SnapshotDir);
+                if (mask != null) File.WriteAllBytes(file + ".mask", mask.bytes);
+                if (main != null) File.WriteAllBytes(file + ".main", main.bytes);
+                File.WriteAllText(file + ".json", JsonUtility.ToJson(this));
+            }
+
+            internal static Snapshot Load(string file)
+            {
+                if (!File.Exists(file + ".json")) throw new IOException("Edge Fade could not follow Undo / Redo (too many steps back).");
+                var s = JsonUtility.FromJson<Snapshot>(File.ReadAllText(file + ".json"));
+                // JsonUtility writes a missing inline class as an empty instance.
+                if (string.IsNullOrEmpty(s.mask?.guid)) s.mask = null; else s.mask.bytes = File.ReadAllBytes(file + ".mask");
+                if (string.IsNullOrEmpty(s.main?.guid)) s.main = null; else s.main.bytes = File.ReadAllBytes(file + ".main");
+                return s;
+            }
         }
 
-        [SerializeField] Snapshot state;
-        [NonSerialized] Snapshot displayed;
-        void OnEnable() { displayed = state?.Copy(); }
+        const string StateKey = "lilMCR.EdgeFade.FileHistory";
+        const string SnapshotDir = "Temp/lilMCR/EdgeFadeHistory";
+        const string MarkerName = "lilMCR Edge Fade Revision ";
+        const int MaxSnapshots = 20;   // per material
 
-        internal static EdgeFadeFileUndo Begin(string stem)
+        [Serializable]
+        sealed class Entry
+        {
+            public string guid;
+            public int revision;   // the revision the files have now
+            public int marker;     // instance ID of the object registered with Undo
+        }
+
+        // SessionState survives script reloads, like the undo history it follows.
+        [Serializable]
+        sealed class History
+        {
+            public int lastRevision;
+            public List<Entry> entries = new List<Entry>();
+
+            internal static History Load()
+            {
+                string json = SessionState.GetString(StateKey, "");
+                return json.Length == 0 ? new History() : JsonUtility.FromJson<History>(json);
+            }
+            internal void Save() { SessionState.SetString(StateKey, JsonUtility.ToJson(this)); }
+        }
+
+        Snapshot before;
+        UnityEngine.SceneManagement.Scene scene;
+
+        static string SnapshotFile(string guid, int revision) => SnapshotDir + "/" + guid + "_" + revision;
+
+        internal static EdgeFadeFileUndo Begin(string stem, UnityEngine.SceneManagement.Scene scene = default)
         {
             string path = stem + ".mat";
             if (!File.Exists(path)) return null;
-            string guid = AssetDatabase.AssetPathToGUID(path);
-            EdgeFadeFileUndo history = null;
-            foreach (var h in Resources.FindObjectsOfTypeAll<EdgeFadeFileUndo>())
-                if (h.state != null && h.state.guid == guid) { history = h; break; }
-            if (!history)
-            {
-                history = CreateInstance<EdgeFadeFileUndo>();
-                history.hideFlags = HideFlags.HideAndDontSave;
-            }
-            history.state = Snapshot.Read(stem, history.state?.revision ?? 0);
-            history.displayed = history.state.Copy();
-            Undo.RegisterCompleteObjectUndo(history, "lilMCR Edge Fade Reapply");
-            return history;
+            return new EdgeFadeFileUndo { before = Snapshot.Read(stem), scene = scene };
         }
 
         internal void Commit(string stem)
         {
-            state = Snapshot.Read(stem, state.revision + 1);
-            displayed = state.Copy();
-            EditorUtility.SetDirty(this);
+            var history = History.Load();
+            var entry = history.entries.Find(e => e.guid == before.guid);
+            if (entry == null) history.entries.Add(entry = new Entry { guid = before.guid });
+            int next = ++history.lastRevision;
+            before.Save(SnapshotFile(entry.guid, entry.revision));
+            Snapshot.Read(stem).Save(SnapshotFile(entry.guid, next));
+
+            var marker = MacaronUndoHelper.GetOrCreateMarker(ref entry.marker, MarkerName + entry.revision, scene);
+            marker.name = MarkerName + entry.revision;
+            Undo.RegisterCompleteObjectUndo(marker, "lilMCR Edge Fade Reapply");
+            marker.name = MarkerName + next;
+            Prune(entry.guid, entry.revision, next);
+            entry.revision = next;
+            history.Save();
+        }
+
+        // A new step clears Unity's redo history, so revisions between the previous and the new one are unreachable.
+        static void Prune(string guid, int previous, int next)
+        {
+            var kept = new List<int>();
+            foreach (string file in Directory.GetFiles(SnapshotDir, guid + "_*.json"))
+            {
+                if (!int.TryParse(Path.GetFileNameWithoutExtension(file).Substring(guid.Length + 1), out int r)) continue;
+                if (r > previous && r != next) Delete(guid, r);
+                else kept.Add(r);
+            }
+            kept.Sort();
+            for (int i = 0; i < kept.Count - MaxSnapshots; i++) Delete(guid, kept[i]);
+        }
+        static void Delete(string guid, int revision)
+        {
+            foreach (string ext in new[] { ".json", ".mask", ".main" }) File.Delete(SnapshotFile(guid, revision) + ext);
         }
 
         [InitializeOnLoadMethod]
-        static void Register()
-        {
-            MacaronUndoHelper.Subscribe(Replay);
-            AssemblyReloadEvents.beforeAssemblyReload -= Unregister;
-            AssemblyReloadEvents.beforeAssemblyReload += Unregister;
-        }
-        static void Unregister()
-        {
-            MacaronUndoHelper.Unsubscribe(Replay);
-        }
+        static void Register() { MacaronUndoHelper.Subscribe(Replay); }
+
         static void Replay()
         {
-            foreach (var h in Resources.FindObjectsOfTypeAll<EdgeFadeFileUndo>())
+            if (SessionState.GetString(StateKey, "").Length == 0) return;
+            var history = History.Load();
+            bool changed = false;
+            foreach (var e in history.entries)
             {
-                if (h.state == null || h.displayed == null || h.state.revision == h.displayed.revision) continue;
+                if (!MacaronUndoHelper.TryGetRevision(e.marker, MarkerName, out int wanted) || wanted == e.revision) continue;
                 try
                 {
-                    h.Restore(false);
-                    h.displayed = h.state.Copy();
+                    Restore(Snapshot.Load(SnapshotFile(e.guid, wanted)), Snapshot.Load(SnapshotFile(e.guid, e.revision)));
+                    e.revision = wanted;
+                    changed = true;
                 }
                 catch (Exception ex) { Debug.LogWarning("[lilMCR Edge Fade] " + ex.Message); }
             }
+            if (changed) history.Save();
         }
 
-        internal void Restore(bool rollback)
+        /// <summary>Puts the files back to how they were at Begin, after a failure.</summary>
+        internal void Rollback() { Restore(before, null); }
+
+        // displayed: what the files should hold now. Anything else was changed outside this history and is left alone.
+        static void Restore(Snapshot state, Snapshot displayed)
         {
             string path = AssetDatabase.GUIDToAssetPath(state.guid);
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
@@ -498,18 +546,17 @@ namespace lilMCR.EdgeFade
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (!mat || !EdgeFadeApply.IsOutput(path))
                 throw new IOException("Missing or unowned Edge Fade material: " + path);
-            if (!rollback)
+            if (displayed != null)
             {
                 if (AssetImporter.GetAtPath(path).userData != displayed.metadata)
                     throw new IOException("Edge Fade metadata changed outside this operation: " + path);
-                if (!string.IsNullOrEmpty(displayed.mask?.guid) && !displayed.mask.Matches(mask))
+                if (displayed.mask != null && !displayed.mask.Matches(mask))
                     throw new IOException("Edge Fade mask changed outside this operation: " + mask);
-                if (!string.IsNullOrEmpty(displayed.main?.guid) && !displayed.main.Matches(main))
+                if (displayed.main != null && !displayed.main.Matches(main))
                     throw new IOException("Edge Fade main texture changed outside this operation: " + main);
             }
-            // Unity can deserialize a missing inline class as an empty instance.
-            if (!string.IsNullOrEmpty(state.mask?.guid)) state.mask.Restore(mask);
-            if (!string.IsNullOrEmpty(state.main?.guid)) state.main.Restore(main);
+            if (state.mask != null) state.mask.Restore(mask);
+            if (state.main != null) state.main.Restore(main);
             EditorJsonUtility.FromJsonOverwrite(state.material, mat);
             EditorUtility.SetDirty(mat);
             AssetDatabase.SaveAssetIfDirty(mat);

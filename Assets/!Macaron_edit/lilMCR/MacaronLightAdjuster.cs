@@ -860,6 +860,7 @@ namespace liltoon_MCR
             GameObject masterGo = rootT.Find(MacaronContainer.MasterSwitchName).gameObject;
 
             MacaronCore.EnsureFolder(folder);
+            MacaronControllerHistory.ApplyPending();
             Component oldMerge = masterGo.GetComponent(tMerge);
             AnimatorController reuse = oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null;
             string reusePath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : "";
@@ -868,7 +869,10 @@ namespace liltoon_MCR
             if(reuse != null && MacaronCore.IsAssetReferencedOutsideAvatar(reusePath, avatar)) reuse = null;
 
             string controllerPath = reuse != null ? reusePath : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ActiveOnlyControllerName);
+            if(reuse != null) MacaronControllerHistory.BeforeRebuild(reuse);
             AnimatorController controller = BuildMasterActiveController(avatar.transform, TargetRenderers(avatar), controllerPath, reuse);
+            if(reuse != null) MacaronControllerHistory.AfterRebuild(controllerPath, oldMerge, "lilMCR Master Switch");
+            else MacaronControllerHistory.ForgetObjectUndo(controllerPath);
             MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
 
             Component merge = GetOrAdd(masterGo, tMerge);
@@ -2500,18 +2504,17 @@ namespace liltoon_MCR
                 ctrlPath = copyPath;
             }
 
+            MacaronControllerHistory.BeforeRebuild(ctrl);
+            string layersBefore = ManagedLayerSignature(ctrl);
             Undo.ClearUndo(ctrl);
             AnimatorControllerLayer[] ls = ctrl.layers;
             for(int i = ls.Length - 1; i >= 0; i--)
             {
-                string layerName = ls[i].name;
-                if(layerName != DepthLightLayerName
-                   && layerName != PcssLightLayerName
-                   && layerName != PcssShadowYawLayerName
-                   && layerName != PcssShadowPitchLayerName) continue;
+                if(!IsManagedLayer(ls[i].name)) continue;
                 var sm = ls[i].stateMachine;
                 List<UnityEngine.Object> ownedSubAssets = CollectOwnedLayerSubAssets(sm, ctrlPath);
-                ctrl.RemoveLayer(i);
+                ArrayUtility.RemoveAt(ref ls, i);   // RemoveLayer would leave an undo step that changes nothing
+                ctrl.layers = ls;
                 foreach(UnityEngine.Object sub in ownedSubAssets)
                 {
                     if(sub != null && sub != ctrl) RemoveSubAsset(sub, ctrl);
@@ -2546,9 +2549,38 @@ namespace liltoon_MCR
             AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
             EditorUtility.SetDirty(ctrl);
             AssetDatabase.SaveAssets();
-            MacaronControllerHistory.AfterEdit(ctrlPath);
+            // A light that was added or removed takes its layers with it on Undo / Redo. The same lights again (a new
+            // direction: the build writes its angles) are no step of their own.
+            if(ManagedLayerSignature(ctrl) != layersBefore) MacaronControllerHistory.AfterRebuild(ctrlPath, merge, "Macaron Light Adjuster Sync");
+            else MacaronControllerHistory.AfterEdit(ctrlPath);
             MacaronCore.MarkAssetExclusiveForAvatar(ctrlPath, avatar);
 #endif
+        }
+
+        private static bool IsManagedLayer(string name)
+        {
+            return name == DepthLightLayerName || name == PcssLightLayerName
+                || name == PcssShadowYawLayerName || name == PcssShadowPitchLayerName;
+        }
+
+        // Which lights the managed layers drive and how many transitions they have, without the animated values.
+        private static string ManagedLayerSignature(AnimatorController controller)
+        {
+            var s = new System.Text.StringBuilder();
+            foreach(AnimatorControllerLayer l in controller.layers)
+            {
+                if(!IsManagedLayer(l.name) || l.stateMachine == null) continue;
+                s.Append('\n').Append(l.name);
+                foreach(ChildAnimatorState cs in l.stateMachine.states)
+                {
+                    if(cs.state == null) continue;
+                    s.Append('|').Append(cs.state.transitions.Length);
+                    AnimationClip clip = cs.state.motion as AnimationClip;
+                    if(clip == null) continue;
+                    foreach(EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip)) s.Append(';').Append(b.path);
+                }
+            }
+            return s.ToString();
         }
 
         // True when every layer and parameter of the controller is one the Light Adjuster writes (BuildController,

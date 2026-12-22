@@ -2,6 +2,9 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace liltoon_MCR
 {
@@ -94,6 +97,35 @@ namespace liltoon_MCR
                 s_legacyWrappers.Remove(callback);
             }
 #endif
+        }
+
+        /// <summary>
+        /// A hidden, unsaved GameObject whose name holds a value that Undo / Redo should follow. Register it with Undo
+        /// before changing the name. <paramref name="instanceId"/> finds it again; keep it in SessionState.
+        /// Not a ScriptableObject, and always in a loaded scene: otherwise a script reload or Play Mode drops its undo
+        /// steps and every later step, also those of the user. DontSaveInBuild has the same effect.
+        /// </summary>
+        public static GameObject GetOrCreateMarker(ref int instanceId, string initialName, Scene scene)
+        {
+            var marker = EditorUtility.InstanceIDToObject(instanceId) as GameObject;
+            if(marker == null)
+            {
+                marker = EditorUtility.CreateGameObjectWithHideFlags(initialName, HideFlags.HideInHierarchy | HideFlags.DontSaveInEditor);
+                instanceId = marker.GetInstanceID();
+            }
+            // Unsaved objects outlive their scene, but then belong to none.
+            if(!scene.IsValid() || !scene.isLoaded || EditorSceneManager.IsPreviewScene(scene)) scene = SceneManager.GetActiveScene();
+            if(marker.scene != scene) SceneManager.MoveGameObjectToScene(marker, scene);
+            return marker;
+        }
+
+        /// <summary>Reads the number at the end of the name of a marker that starts with <paramref name="prefix"/>.</summary>
+        public static bool TryGetRevision(int instanceId, string prefix, out int revision)
+        {
+            revision = 0;
+            var marker = EditorUtility.InstanceIDToObject(instanceId) as GameObject;
+            return marker != null && marker.name.StartsWith(prefix, StringComparison.Ordinal)
+                && int.TryParse(marker.name.Substring(prefix.Length), out revision);
         }
 
         /// <summary>Subscribes when <paramref name="subscribed"/> is true, or unsubscribes when false.</summary>

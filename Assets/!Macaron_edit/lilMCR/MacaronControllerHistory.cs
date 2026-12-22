@@ -12,17 +12,15 @@ namespace liltoon_MCR
     /// Undo / Redo for a generated AnimatorController that is rebuilt in place (the file keeps its GUID).
     /// Unity cannot undo such a rebuild: it destroys and recreates the states and clips inside the file.
     ///
-    /// Every rebuild saves the file before and after it under Temp/. An instance of this hidden object holds the
-    /// revision number and is the only thing registered with Undo, in the same step as the menu objects. When Undo or
-    /// Redo changes the number, the matching file is put back. Like the undo history, this lasts for one Editor session.
+    /// Every rebuild saves the file before and after it under Temp/. The name of an undo marker holds the revision
+    /// number and is the only thing registered with Undo, in the same step as the menu objects. When Undo or Redo
+    /// changes the number, the matching file is put back. Like the undo history, this lasts for one Editor session.
     /// </summary>
-    internal sealed class MacaronControllerHistory : ScriptableObject
+    internal static class MacaronControllerHistory
     {
         private const string StateKey = "lilMCR.ControllerHistory";
         private const string SnapshotDir = "Temp/lilMCR/ControllerHistory";
         private const int MaxSnapshots = 20;   // per controller
-
-        [SerializeField] private int revision;
 
         [Serializable]
         private sealed class Entry
@@ -30,7 +28,7 @@ namespace liltoon_MCR
             public string guid;
             public int revision;   // the revision the file has now
             public int marker;     // instance ID of the object registered with Undo
-            public int owner;      // instance ID of the MA Merge Animator that uses the controller
+            public List<int> owners = new List<int>();   // instance IDs of the MA Merge Animators whose updates rebuilt the controller
         }
 
         // SessionState survives script reloads, like the undo history it follows.
@@ -44,6 +42,8 @@ namespace liltoon_MCR
         }
 
         private static bool scheduled;
+
+        private const string MarkerName = "lilMCR Controller Revision ";
 
         [InitializeOnLoadMethod]
         private static void Hook() { MacaronUndoHelper.Subscribe(OnUndoRedo); }
@@ -78,16 +78,14 @@ namespace liltoon_MCR
             bool changed = false;
             foreach(Entry e in s.entries)
             {
-                var marker = EditorUtility.InstanceIDToObject(e.marker) as MacaronControllerHistory;
-                if(marker == null || marker.revision == e.revision) continue;
+                int wanted;
+                if(!MacaronUndoHelper.TryGetRevision(e.marker, MarkerName, out wanted) || wanted == e.revision) continue;
                 // Closing a scene does not undo what was saved in it: only a controller still in use is changed.
-                var owner = EditorUtility.InstanceIDToObject(e.owner) as Component;
                 string path = AssetDatabase.GUIDToAssetPath(e.guid);
-                if(owner == null || string.IsNullOrEmpty(path)) continue;
-                var used = MacaronLightAdjuster.GetMember(owner, "animator") as AnimatorController;
-                if(used == null || AssetDatabase.GetAssetPath(used) != path) continue;
+                Component owner = string.IsNullOrEmpty(path) ? null : FindUser(e, path);
+                if(owner == null) continue;
 
-                string snapshot = SnapshotPath(e.guid, marker.revision);
+                string snapshot = SnapshotPath(e.guid, wanted);
                 if(!File.Exists(snapshot))
                 {
                     Debug.LogWarning("[lilMCR] " + path + " could not follow Undo / Redo (too many steps back). Update the Light Adjuster menu once to rebuild it.", owner);
@@ -97,12 +95,24 @@ namespace liltoon_MCR
                 {
                     File.Copy(snapshot, path, true);
                     AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                    e.revision = marker.revision;
+                    e.revision = wanted;
                     changed = true;
                 }
                 catch(Exception ex) when(ex is IOException || ex is UnauthorizedAccessException) { Debug.LogException(ex, owner); }
             }
             if(changed) Save(s);
+        }
+
+        // A duplicated avatar takes the file over when the original moves on to its own. After its undo the first owner uses it again.
+        private static Component FindUser(Entry e, string path)
+        {
+            foreach(int id in e.owners)
+            {
+                var owner = EditorUtility.InstanceIDToObject(id) as Component;
+                var used = owner != null ? MacaronLightAdjuster.GetMember(owner, "animator") as AnimatorController : null;
+                if(used != null && AssetDatabase.GetAssetPath(used) == path) return owner;
+            }
+            return null;
         }
 
         /// <summary>Call before a controller is rebuilt in place: keeps the file as it is now.</summary>
@@ -124,20 +134,14 @@ namespace liltoon_MCR
             Entry e = s.Find(guid);
             if(e == null) s.entries.Add(e = new Entry { guid = guid });
 
-            var marker = EditorUtility.InstanceIDToObject(e.marker) as MacaronControllerHistory;
-            if(marker == null)
-            {
-                marker = CreateInstance<MacaronControllerHistory>();
-                marker.hideFlags = HideFlags.HideAndDontSave;
-                e.marker = marker.GetInstanceID();
-            }
-            marker.revision = e.revision;
-            e.owner = owner.GetInstanceID();
+            GameObject marker = MacaronUndoHelper.GetOrCreateMarker(ref e.marker, MarkerName + e.revision, owner.gameObject.scene);
+            marker.name = MarkerName + e.revision;
+            if(!e.owners.Contains(owner.GetInstanceID())) e.owners.Add(owner.GetInstanceID());
             int next = ++s.lastRevision;
             if(TrySnapshot(path, guid, next))
             {
                 Undo.RegisterCompleteObjectUndo(marker, undoName);
-                marker.revision = next;
+                marker.name = MarkerName + next;
                 Prune(guid, e.revision, next);
                 e.revision = next;
             }

@@ -48,7 +48,7 @@ public static class RedoChecks
                 s[path + " [" + i++ + " " + (c == null ? "missing" : c.GetType().Name) + "]"] = c == null ? "" : Json(c);
             foreach (Transform child in t) Visit(child, path);
         }
-        foreach (var go in EditorSceneManager.GetActiveScene().GetRootGameObjects().OrderBy(g => g.name)) Visit(go.transform, "");
+        foreach (var go in EditorSceneManager.GetActiveScene().GetRootGameObjects().Where(g => (g.hideFlags & HideFlags.HideInHierarchy) == 0).OrderBy(g => g.name)) Visit(go.transform, "");
         foreach (var m in Object.FindObjectsOfType<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null).Distinct())
             s["material " + AssetDatabase.GetAssetPath(m)] = EditorJsonUtility.ToJson(m, true);
         return s;
@@ -361,6 +361,155 @@ public static class RedoChecks
         Call("lilMCR.BodyStudio.BodyStudioMenuIntegrator", "SyncInGameToggleSetup", avatar, studio);
     }
 
+    // Contents of the generated controllers: Unity cannot undo an in-place rebuild, MacaronControllerHistory puts the files back.
+    static Component Comp(Transform t, string n) => t == null ? null : t.GetComponents<Component>().FirstOrDefault(c => c != null && c.GetType().Name == n);
+    static object Member(object o, string n) => typeof(MacaronLightAdjuster).GetMethod("GetMember", All).Invoke(null, new[] { o, n });
+    static UnityEditor.Animations.AnimatorController Ctrl(Transform t) { var m = Comp(t, "ModularAvatarMergeAnimator"); return m == null ? null : Member(m, "animator") as UnityEditor.Animations.AnimatorController; }
+    static string Desc(UnityEditor.Animations.AnimatorController c)
+    {
+        if (c == null) return "NULL";
+        var s = new System.Text.StringBuilder();
+        foreach (var p in c.parameters) s.AppendLine($"{p.name} {p.type} {p.defaultFloat:F3} {p.defaultBool}");
+        foreach (var l in c.layers)
+        {
+            s.AppendLine("layer " + l.name);
+            if (l.stateMachine == null) { s.AppendLine("  NO SM"); continue; }
+            foreach (var ch in l.stateMachine.states)
+            {
+                var clip = ch.state == null ? null : ch.state.motion as AnimationClip;
+                s.AppendLine("  " + (ch.state == null ? "null" : ch.state.name + " t" + ch.state.transitions.Length + " " + (ch.state.motion == null ? "NOMOTION" : ch.state.motion.name)) + " " + (clip == null ? "" : string.Join(",", AnimationUtility.GetCurveBindings(clip).Select(b => b.path + "/" + b.propertyName))));
+            }
+        }
+        return s.ToString();
+    }
+    static string Adj(GameObject a) => Desc(Ctrl(MacaronLightAdjuster.FindAdjuster(a)));
+    static string AdjPath(GameObject a) => AssetDatabase.GetAssetPath(Ctrl(MacaronLightAdjuster.FindAdjuster(a)));
+    static string Diff(string a, string b)
+    {
+        var x = a.Split('\n'); var y = b.Split('\n');
+        return "missing{" + string.Join(" | ", x.Except(y).Select(v => v.Trim()).Take(8)) + "} extra{" + string.Join(" | ", y.Except(x).Select(v => v.Trim()).Take(8)) + "}";
+    }
+    static void Eq(string want, string got, string step) { Require(want == got, step + ": " + Diff(want, got)); }
+    static void U(int n = 1) { for (int i = 0; i < n; i++) Undo.PerformUndo(); Pending(); }
+    static void R(int n = 1) { for (int i = 0; i < n; i++) Undo.PerformRedo(); Pending(); }
+    static void Gen(GameObject a, int skipped)
+    {
+        int items = MacaronLightAdjuster.ItemCount;
+        var sel = Enumerable.Range(0, items).Select(MacaronLightAdjuster.ItemEnabled).ToArray();
+        try { for (int i = 0; i < items; i++) MacaronLightAdjuster.SetItemEnabled(i, i != skipped); Step(() => MacaronLightAdjuster.Generate(a, Folder)); }
+        finally { for (int i = 0; i < items; i++) MacaronLightAdjuster.SetItemEnabled(i, sel[i]); }
+    }
+    static void Step(Action a) { Undo.IncrementCurrentGroup(); int g = Undo.GetCurrentGroup(); a(); Undo.CollapseUndoOperations(g); Undo.IncrementCurrentGroup(); }
+    static void Trip(Action a, Func<string> state, string name)
+    {
+        string before = state(); Step(a); string after = state();
+        U(); Eq(before, state(), name + " undo"); R(); Eq(after, state(), name + " redo");
+        AssetDatabase.SaveAssets(); Eq(after, state(), name + " redo+save");
+        U(); Eq(before, state(), name + " undo2");
+    }
+    static void PcssOff() => Find("lilMCR.PCSS.LilMCRPcssSetup").GetMethod("Remove", All, null, new[] { typeof(GameObject) }, null).Invoke(null, new object[] { avatar });
+
+    static void PcssRemoveCtrl() { NewAvatar(); ToPcss(); Gen(avatar, -1); Trip(PcssOff, () => Adj(avatar), "pcss remove"); }
+    static void PcssApplyCtrl() { NewAvatar(); Gen(avatar, -1); Trip(ToPcss, () => Adj(avatar), "pcss apply"); }
+    static void PcssBetween()
+    {
+        NewAvatar(); Gen(avatar, -1); string a = Adj(avatar); Gen(avatar, 2); string b = Adj(avatar);
+        Step(ToPcss); string c = Adj(avatar); Gen(avatar, 3); string d = Adj(avatar);
+        U(); Eq(c, Adj(avatar), "back to pcss"); U(); Eq(b, Adj(avatar), "back to before pcss"); U(); Eq(a, Adj(avatar), "back to first");
+        R(); Eq(b, Adj(avatar), "redo 1"); R(); Eq(c, Adj(avatar), "redo pcss"); R(); Eq(d, Adj(avatar), "redo last");
+        U(3); Eq(a, Adj(avatar), "3 undos at once"); R(3); Eq(d, Adj(avatar), "3 redos at once");
+    }
+    static void DepthOffCtrl() { NewAvatar(); ToPcss(); MacaronDepthSource.InstallAndSync(avatar); Gen(avatar, -1); Trip(() => MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar), () => Adj(avatar), "pcss only"); }
+    static void DepthOnCtrl() { NewAvatar(); Gen(avatar, -1); Trip(() => MacaronDepthSource.InstallAndSync(avatar), () => Adj(avatar), "depth install"); }
+    static void Duplicate()
+    {
+        NewAvatar(); Gen(avatar, -1); string a0 = Adj(avatar); Gen(avatar, 2); string a1 = Adj(avatar);
+        GameObject b = null; Step(() => { b = Object.Instantiate(avatar); b.name = "Copy"; Undo.RegisterCreatedObjectUndo(b, "dup"); });
+        Gen(avatar, 3); string a2 = Adj(avatar); Eq(a1, Adj(b), "copy changed by original");
+        Gen(b, 4); Eq(a2, Adj(avatar), "original changed by copy");
+        Require(AdjPath(avatar) != AdjPath(b), "shared file");
+        U(); Eq(a1, Adj(b), "copy undo"); Eq(a2, Adj(avatar), "original 2");
+        U(); Eq(a1, Adj(avatar), "original undo"); Eq(a1, Adj(b), "copy 2");
+        U(); Eq(a1, Adj(avatar), "after dup undo");
+        U(); Eq(a0, Adj(avatar), "first update undo");
+        R(); Eq(a1, Adj(avatar), "redo 1");
+    }
+    static void SharedController()
+    {
+        NewAvatar(); Gen(avatar, -1); string a0 = Adj(avatar);
+        var b = Object.Instantiate(avatar); b.name = "Other"; Undo.ClearAll();
+        Gen(b, 2); string b1 = Adj(b); Eq(a0, Adj(avatar), "A touched"); Gen(avatar, 3); string a1 = Adj(avatar); Gen(b, 4); string b2 = Adj(b);
+        U(); Eq(b1, Adj(b), "b undo"); U(); Eq(a0, Adj(avatar), "a undo"); U(); Eq(a0, Adj(b), "b undo to shared"); Eq(a0, Adj(avatar), "a stays");
+        R(3); Eq(b2, Adj(b), "b redo"); Eq(a1, Adj(avatar), "a redo");
+    }
+    static void PrefabInstance()
+    {
+        NewAvatar(); Gen(avatar, -1);
+        string p = Folder + "/Av.prefab"; PrefabUtility.SaveAsPrefabAssetAndConnect(avatar, p, InteractionMode.AutomatedAction); Undo.ClearAll();
+        string a0 = Adj(avatar), file = AdjPath(avatar); Gen(avatar, 2); string a1 = Adj(avatar); Debug.Log("REDO INFO prefab same file " + (file == AdjPath(avatar)));
+        Gen(avatar, 3); string a2 = Adj(avatar);
+        U(); Eq(a1, Adj(avatar), "u1"); U(); Eq(a0, Adj(avatar), "u2"); R(2); Eq(a2, Adj(avatar), "r2");
+    }
+    static void Many()
+    {
+        NewAvatar(); var l = new List<string>(); int n = MacaronLightAdjuster.ItemCount;
+        Gen(avatar, -1); l.Add(Adj(avatar)); for (int i = 0; i < 25; i++) { Gen(avatar, i % n); l.Add(Adj(avatar)); }
+        int back = 25, done = 0; for (int i = 24; i >= 0; i--) { U(); done++; if (l[i] != Adj(avatar)) break; back = i; }
+        Debug.Log("REDO INFO 25 updates, undo followed down to index " + back);
+        while (done < 25) { U(); done++; }
+        for (int i = 0; i < 25; i++) R();
+        Eq(l[25], Adj(avatar), "all redone");
+    }
+    static void Deleted()
+    {
+        NewAvatar(); Gen(avatar, -1); Gen(avatar, 2); string a = AdjPath(avatar); AssetDatabase.DeleteAsset(a);
+        U(); R(); Gen(avatar, 3); Require(Ctrl(MacaronLightAdjuster.FindAdjuster(avatar)) != null, "no new controller"); string d = Adj(avatar); Gen(avatar, 4); U(); Eq(d, Adj(avatar), "undo after delete"); U(2); R(2);
+    }
+    static void SceneSwitch()
+    {
+        NewAvatar(); Gen(avatar, -1); string sp = Folder + "/S.unity"; EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene(), sp); Undo.ClearAll();
+        Gen(avatar, 2); string a1 = Adj(avatar); EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene(), sp);
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); U();
+        EditorSceneManager.OpenScene(sp); var a = GameObject.Find("RedoCheck"); Eq(a1, Adj(a), "after reopen"); U(); Eq(a1, Adj(a), "undo after reopen");
+        Gen(a, 3); string a2 = Adj(a); U(); Eq(a1, Adj(a), "undo in reopened"); R(); Eq(a2, Adj(a), "redo in reopened");
+    }
+    static string Skin() { var r = MacaronContainer.FindRoot(avatar); return r == null ? "none" : Desc(Ctrl(r.Find("lilMCR_MasterSwitch"))); }
+    static void SkinCtrl() { NewAvatar(); Step(AddSkinPress); string a = Skin(); U(); R(); Eq(a, Skin(), "skin press redo"); }
+    static void SkinTwiceCtrl() { NewAvatar(); Step(AddSkinPress); Trip(AddSkinPress, Skin, "skin press update"); }
+    static string World() => Desc(Ctrl(MacaronContainer.FindWorldShadow(avatar)));
+    static void WorldCtrl()
+    {
+        NewAvatar(); ToPcss(); Step(() => MacaronWorldShadow.Generate(avatar, Folder, 0, new Vector3(.3f, .8f, .5f))); string a = World();
+        U(); R(); Eq(a, World(), "world shadow redo"); Step(() => MacaronWorldShadow.Generate(avatar, Folder, 0, new Vector3(.1f, .8f, .5f))); U(); Eq(a, World(), "world shadow update undo");
+    }
+    static void Migrate()
+    {
+        NewAvatar(); ToPcss(); MacaronWorldShadow.Generate(avatar, Folder, 0, new Vector3(.3f, .8f, .5f)); MacaronDepthSource.InstallAndSync(avatar); Gen(avatar, -1);
+        void Out(Transform t, string legacy) { t.SetParent(avatar.transform, false); t.name = legacy; }
+        Out(MacaronContainer.FindWorldShadow(avatar), "Macaron World Shadow"); Out(MacaronContainer.FindDepthSource(avatar), "MCR_DepthSource"); Out(MacaronContainer.FindPcssRig(avatar), "lilMCR_PCSS_Light");
+        Call("liltoon_MCR.MacaronContainer", "RewriteWorldShadowControllerPaths", avatar, MacaronContainer.FindWorldShadow(avatar).gameObject, "lilMCR/lilMCR_WorldShadow", "Macaron World Shadow");
+        MacaronLightAdjuster.SyncManagedLights(avatar); Undo.ClearAll();
+        Trip(() => MacaronContainer.MigrateLegacyObjects(avatar, false), () => Adj(avatar) + World(), "migrate");
+    }
+    static string Recs()
+    {
+        var m = typeof(Undo).GetMethods(All).First(x => x.Name == "GetRecords" && x.GetParameters().Length == 2 && x.GetParameters()[1].ParameterType == typeof(List<string>));
+        var u = new List<string>(); m.Invoke(null, new object[] { u, new List<string>() }); return u.Count.ToString();
+    }
+    static void DirectionSteps()
+    {
+        NewAvatar(); ToPcss(); Gen(avatar, -1); string a = Adj(avatar);
+        var set = Find("lilMCR.PCSS.LilMCRPcssSetup").GetMethods(All).First(m => m.Name == "SetDirection" && m.GetParameters().Length == 2);
+        Step(() => { set.Invoke(null, new object[] { avatar, new Vector3(.9f, .2f, .1f) }); });
+        Step(() => MacaronLightAdjuster.SyncManagedLights(avatar)); string r1 = Recs();
+        Step(() => MacaronLightAdjuster.SyncManagedLights(avatar)); Require(r1 == Recs(), "a repeated sync added an undo step: " + r1 + " -> " + Recs());
+        Require(Diff(a, Adj(avatar)).IndexOf("layer") < 0, "layers changed: " + Diff(a, Adj(avatar)));
+    }
+    static void MenuOnlyNewWithPcss() { NewAvatar(); ToPcss(); MenuOnly(-1); string a = Adj(avatar); MenuOnly(1); string b = Adj(avatar); MenuOnly(2); U(); Eq(b, Adj(avatar), "u1"); U(); Eq(a, Adj(avatar), "u2"); R(); Eq(b, Adj(avatar), "r1"); }
+    static void SkinThenAdjuster()
+    {
+        NewAvatar(); Step(AddSkinPress); string s0 = Skin(); Step(AddSkinPress); Gen(avatar, -1); string a = Adj(avatar); U(); Eq(s0, Skin(), "undo adjuster"); U(); Eq(s0, Skin(), "undo update"); R(); R(); Eq(a, Adj(avatar), "redo adjuster"); U(3); R(3); Eq(a, Adj(avatar), "all");
+    }
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
@@ -370,7 +519,8 @@ public static class RedoChecks
         foreach (var test in new Action[] { Detach, DetachStatic, DetachIndependent, Mirror, MirrorDetach, Delete, LightAdjuster, LightAdjusterItem, DepthSource, SkinPress,
             TestHand, Compressor, EyeCap, FaceFix, SheerHair, PcssLight, PcssApply, LightAdjusterWithPcss, MenuRoot, MenuItems, MenuMove, MenuGroup,
             MenuDelete, MenuDuplicate, MenuToggle, SkinPressWithMenu, LightAdjusterAfterSkinPress, RemoveSkinPress, RemoveDepthSource, RemoveLightAdjuster,
-            WorldShadow, Converter, PcssRemove, DisableDepthFeatures, MenuOnlyButton, MenuOnlyManyMaterials, BodyStudioToggle, RemoveBodyStudioToggle })
+            WorldShadow, Converter, PcssRemove, DisableDepthFeatures, MenuOnlyButton, MenuOnlyManyMaterials, BodyStudioToggle, RemoveBodyStudioToggle,
+            PcssRemoveCtrl, PcssApplyCtrl, PcssBetween, DepthOffCtrl, DepthOnCtrl, Duplicate, SharedController, PrefabInstance, Many, Deleted, SceneSwitch, SkinCtrl, SkinTwiceCtrl, WorldCtrl, Migrate, DirectionSteps, MenuOnlyNewWithPcss, SkinThenAdjuster })
         {
             try { test(); Debug.Log("REDO PASS " + test.Method.Name); passed++; }
             catch (Exception e) { Debug.LogError("REDO FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }

@@ -1,55 +1,70 @@
 #if UNITY_EDITOR
+using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace lilMCR.PCSS
 {
-    // In-memory copy of the per-avatar coverage (EditorPrefs), so Undo / Redo can restore it.
-    internal sealed class LilMCRPcssCoverageStore : ScriptableObject
+    // In-memory copy of the per-avatar coverage (EditorPrefs), so Undo / Redo can restore it. The name of an undo
+    // marker (MacaronUndoHelper) holds it.
+    internal sealed class LilMCRPcssCoverageStore
     {
-        public List<string> Keys = new List<string>();
-        public List<float> Values = new List<float>();
+        [Serializable]
+        private sealed class Data
+        {
+            public List<string> Keys = new List<string>();
+            public List<float> Values = new List<float>();
+        }
 
+        private const string HolderKey = "lilMCR.PCSS.CoverageStore";   // SessionState: instance ID of the holder
         private static LilMCRPcssCoverageStore instance;
-        public static LilMCRPcssCoverageStore Instance
+
+        public static LilMCRPcssCoverageStore Instance { get { return instance ?? (instance = new LilMCRPcssCoverageStore()); } }
+
+        /// <summary>The object to register with Undo before Set.</summary>
+        public GameObject Holder
         {
             get
             {
-                if(instance == null)
-                {
-                    // A HideAndDontSave store survives a domain reload (the static reference does not), and the Undo
-                    // history keeps pointing at it: adopt the existing one instead of creating an orphan.
-                    LilMCRPcssCoverageStore[] existing = Resources.FindObjectsOfTypeAll<LilMCRPcssCoverageStore>();
-                    for(int i = 0; i < existing.Length; i++)
-                    {
-                        if(existing[i] == null) continue;
-                        if(instance == null) instance = existing[i];
-                        else DestroyImmediate(existing[i]);
-                    }
-                    if(instance == null) instance = CreateInstance<LilMCRPcssCoverageStore>();
-                    instance.hideFlags = HideFlags.HideAndDontSave;
-                }
-                return instance;
+                int id = SessionState.GetInt(HolderKey, 0), before = id;
+                GameObject holder = liltoon_MCR.MacaronUndoHelper.GetOrCreateMarker(ref id, JsonUtility.ToJson(new Data()), SceneManager.GetActiveScene());
+                if(id != before) SessionState.SetInt(HolderKey, id);
+                return holder;
             }
         }
 
+        private Data Read() { return JsonUtility.FromJson<Data>(Holder.name); }
+        private void Write(Data d) { Holder.name = JsonUtility.ToJson(d); }
+
+        public List<string> Keys { get { return Read().Keys; } }
+        public List<float> Values { get { return Read().Values; } }
+
         public bool TryGet(string key, out float value)
         {
-            int i = Keys.IndexOf(key);
-            value = i >= 0 ? Values[i] : 0f;
+            Data d = Read();
+            int i = d.Keys.IndexOf(key);
+            value = i >= 0 ? d.Values[i] : 0f;
             return i >= 0;
         }
 
         public void Set(string key, float value)
         {
-            int i = Keys.IndexOf(key);
-            if(i >= 0) Values[i] = value; else { Keys.Add(key); Values.Add(value); }
+            Data d = Read();
+            int i = d.Keys.IndexOf(key);
+            if(i >= 0) d.Values[i] = value; else { d.Keys.Add(key); d.Values.Add(value); }
+            Write(d);
         }
 
         public void Remove(string key)
         {
-            int i = Keys.IndexOf(key);
-            if(i >= 0) { Keys.RemoveAt(i); Values.RemoveAt(i); }
+            Data d = Read();
+            int i = d.Keys.IndexOf(key);
+            if(i < 0) return;
+            d.Keys.RemoveAt(i);
+            d.Values.RemoveAt(i);
+            Write(d);
         }
     }
 }
