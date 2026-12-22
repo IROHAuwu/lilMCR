@@ -1498,7 +1498,7 @@ struct MCRShadowRay
 #define MCR_FACET_BEND 0.12
 #define MCR_FACET_RAMP 2.0
 
-float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bool fastMode, out bool valid)
+float MCR_ShadowBlock(bool regular, MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bool fastMode, out bool valid)
 {
     float3 clip = r.clip.origin + r.clip.dir * t;
     float2 samplePx = MCR_ClipXYWToEyePixel(clip, di) + r.pxCorrection;
@@ -1508,6 +1508,24 @@ float MCR_ShadowBlock(MCRShadowRay r, MCRSurface s, MCRDepthInfo di, float t, bo
     // Moved back by this pixel's own depth texture offset, so the receiver's own surface reads where it really is.
 #if defined(LIL_HDRP)
     float sceneDepth = MCR_ReadDepth(samplePx, di) + r.depthBias;
+#elif defined(SHADER_API_D3D11) && defined(LIL_BRP) && !defined(UNITY_SINGLE_PASS_STEREO)
+    float2 sampleTexel;
+    float sceneDepth;
+    if(regular)
+    {
+        // Same address and depth as below, without the flip and the oblique projection terms.
+        float2 uv = samplePx * di.invScreenSize;
+        uint2 address = min((uint2)(uv * di.depthSize), (uint2)di.tHi);
+        float raw = LIL_SAMPLE_SCREEN_CS(_CameraDepthTexture, address).r;
+        sceneDepth = any(uv >= 1.0) || abs(raw - MCR_EmptyRawDepth()) < 0.000001 ? 1e6 : lilLinearEyeDepth(raw);
+        sampleTexel = (float2)address;
+    }
+    else
+    {
+        sampleTexel = MCR_WalkTexel(samplePx * di.invScreenSize, di);
+        sceneDepth = MCR_ReadDepthTexelChecked(sampleTexel, samplePx, di, true);
+    }
+    sceneDepth += r.depthBias;
 #else
     // Share the texel address between the direct read and the center rebuild below.
     float2 sampleTexel = MCR_WalkTexel(samplePx * di.invScreenSize, di);
@@ -2141,7 +2159,7 @@ float2 MCR_CalcGTAO(MCRSurface s, MCRDepthInfo di, float reach, float weight, in
 }
 
 // Returns the cast shadow (0..1). backShade: side facing away from the fixed light (0..1).
-float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, out float backShade)
+float MCR_ContactShadowKernel(bool regular, MCRSurface s, MCRDepthInfo di, float centerScene, out float backShade)
 {
     float3 lightVS = MCR_ShadowLightDirView();
     float ndl = dot(s.nLight, lightVS);
@@ -2270,7 +2288,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
         {
             float t = saturate(((float)i + 0.5 + rayShift) / (float)stepCount);
             bool valid;
-            float h = MCR_ShadowBlock(r, s, di, t, fastShadow, valid);
+            float h = MCR_ShadowBlock(regular, r, s, di, t, fastShadow, valid);
             if(!valid) break;
 
             [branch]
@@ -2291,7 +2309,7 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
                     {
                         float mid = (lo + hi) * 0.5;
                         bool midValid;
-                        if(MCR_ShadowBlock(r, s, di, mid, false, midValid) > 0.5) hi = mid;
+                        if(MCR_ShadowBlock(regular, r, s, di, mid, false, midValid) > 0.5) hi = mid;
                         else lo = mid;
                     }
                 }
@@ -2311,6 +2329,22 @@ float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, ou
     shadow *= normalWeight * grazingWeight;
     // Shadow shorter than ~1px only flickers.
     return saturate(shadow) * pixelWeight;
+}
+
+float MCR_CalcContactShadow(MCRSurface s, MCRDepthInfo di, float centerScene, out float backShade)
+{
+    // Select once per projection. Mirrors and flipped targets keep the full depth conversion.
+    float result;
+#if defined(SHADER_API_D3D11) && defined(LIL_BRP) && !defined(UNITY_SINGLE_PASS_STEREO)
+    [branch] if(!di.depthFlipY && LIL_MATRIX_P._m20 == 0.0 && LIL_MATRIX_P._m21 == 0.0)
+    {
+        di.depthFlipY = false;      // known here: the texel center rebuild drops its flip too
+        result = MCR_ContactShadowKernel(true, s, di, centerScene, backShade);
+    }
+    else
+#endif
+        result = MCR_ContactShadowKernel(false, s, di, centerScene, backShade);
+    return result;
 }
 
 //------------------------------------------------------------------------------------------------------------------------------
