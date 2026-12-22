@@ -353,6 +353,25 @@ namespace liltoon_MCR
                 }
             }
 
+            // Another avatar's MA Material Setter / Swap may be the only user of a material.
+            if(!allControllers)
+            {
+                foreach(string name in MaterialSwitchTypes)
+                {
+                    Type type = FindReflectionType("nadena.dev.modular_avatar.core." + name, name);
+                    if(type == null) continue;
+                    foreach(UnityEngine.Object obj in UnityEngine.Object.FindObjectsOfType(type, true))
+                    {
+                        Component c = obj as Component;
+                        if(c == null || EditorUtility.IsPersistent(c)) continue;
+                        if(avatar != null && c.transform.IsChildOf(avatar.transform)) continue;
+                        if(MacaronCore.IsNdmfPreviewObject(c.gameObject)) continue;
+                        foreach(SerializedProperty p in SwitchMaterialProperties(new SerializedObject(c)))
+                            if(p.objectReferenceValue != null) hit(AssetDatabase.GetAssetPath(p.objectReferenceValue));
+                    }
+                }
+            }
+
             string selfPrefabPath = null;
             if(avatar != null)
             {
@@ -994,20 +1013,29 @@ namespace liltoon_MCR
             foreach(Component c in MaterialSwitches(avatar))
             {
                 var so = new SerializedObject(c);
-                SerializedProperty entries = so.FindProperty("m_objects") ?? so.FindProperty("m_swaps");
-                if(entries == null || !entries.isArray) continue;
-                for(int i = 0; i < entries.arraySize; i++)
+                foreach(SerializedProperty p in SwitchMaterialProperties(so))
                 {
-                    SerializedProperty entry = entries.GetArrayElementAtIndex(i);
-                    foreach(string field in new[] { "Material", "From", "To" })
-                    {
-                        SerializedProperty p = entry.FindPropertyRelative(field);
-                        var current = p != null ? p.objectReferenceValue as Material : null;
-                        Material replacement;
-                        if(current != null && remap.TryGetValue(current, out replacement) && replacement != current) p.objectReferenceValue = replacement;
-                    }
+                    var current = p.objectReferenceValue as Material;
+                    Material replacement;
+                    if(current != null && remap.TryGetValue(current, out replacement) && replacement != current) p.objectReferenceValue = replacement;
                 }
                 so.ApplyModifiedProperties();
+            }
+        }
+
+        // Every material field of an MA Material Setter / Swap.
+        private static IEnumerable<SerializedProperty> SwitchMaterialProperties(SerializedObject component)
+        {
+            SerializedProperty entries = component.FindProperty("m_objects") ?? component.FindProperty("m_swaps");
+            if(entries == null || !entries.isArray) yield break;
+            for(int i = 0; i < entries.arraySize; i++)
+            {
+                SerializedProperty entry = entries.GetArrayElementAtIndex(i);
+                foreach(string field in new[] { "Material", "From", "To" })
+                {
+                    SerializedProperty p = entry.FindPropertyRelative(field);
+                    if(p != null) yield return p;
+                }
             }
         }
 

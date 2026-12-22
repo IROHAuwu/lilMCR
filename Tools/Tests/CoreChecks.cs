@@ -81,13 +81,59 @@ public static class CoreChecks
         }
     }
 
+    // World Shadow skips pixels with stencil bit 128: the materials an MA toggle switches to need it as well.
+    static void CheckWorldShadowSwitches()
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        MacaronCore.EnsureFolder(Folder);
+        var avatar = new GameObject("WorldShadowSwitchCheck");
+        GameObject other = null;
+        try
+        {
+            avatar.AddComponent<VRCAvatarDescriptor>();
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.transform.SetParent(avatar.transform, false);
+            Material red = LilMaterial("Red"), blue = LilMaterial("Blue"), green = LilMaterial("Green");
+            body.GetComponent<Renderer>().sharedMaterial = red;
+            var swap = body.AddComponent<ModularAvatarMaterialSwap>();
+            swap.Swaps = new List<MatSwap> { new MatSwap { From = red, To = blue } };
+            var setter = body.AddComponent<ModularAvatarMaterialSetter>();
+            setter.Objects = new List<MaterialSwitchObject> { new MaterialSwitchObject { Object = new AvatarObjectReference(body), Material = green, MaterialIndex = 0 } };
+
+            bool Marked(Material m) => ((int)m.GetFloat("_StencilRef") & 128) != 0;
+            MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(Folder));
+            Material worn = body.GetComponent<Renderer>().sharedMaterial, to = swap.Swaps[0].To, set = setter.Objects[0].Material;
+            Require(Marked(worn) && swap.Swaps[0].From == worn, "renderer or Swap source");
+            Require(to != blue && Marked(to), "Material Swap target still receives the shadow");
+            Require(set != green && Marked(set), "Material Setter target still receives the shadow");
+            Require(!Marked(red) && !Marked(blue) && !Marked(green), "an original material was changed");
+
+            MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(Folder));
+            Require(swap.Swaps[0].To == to && setter.Objects[0].Material == set, "a second run made new copies");
+
+            // A copy that only the toggle of another avatar in the scene uses belongs to both.
+            other = Object.Instantiate(avatar);
+            string path = AssetDatabase.GetAssetPath(to);
+            Require(MacaronCore.FindExternallyReferencedAssets(avatar, new[] { path }).Contains(path), "the other avatar's toggle was not seen");
+        }
+        finally
+        {
+            Object.DestroyImmediate(avatar);
+            if (other) Object.DestroyImmediate(other);
+            AssetDatabase.DeleteAsset(Folder);
+        }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
-        int failed = 0;
-        try { CheckMaterialSwitches(); Debug.Log("CORE PASS"); }
-        catch (Exception e) { Debug.LogError("CORE FAIL " + e.GetBaseException()); failed = 1; }
-        Debug.Log($"CORE RESULT passed={1 - failed} failed={failed}");
+        int passed = 0, failed = 0;
+        foreach (Action check in new Action[] { CheckMaterialSwitches, CheckWorldShadowSwitches })
+        {
+            try { check(); passed++; Debug.Log("CORE PASS " + check.Method.Name); }
+            catch (Exception e) { failed++; Debug.LogError("CORE FAIL " + check.Method.Name + " | " + e.GetBaseException()); }
+        }
+        Debug.Log($"CORE RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed);
     }
 }

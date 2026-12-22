@@ -46,6 +46,114 @@ namespace liltoon_MCR
             // An avatar that already has its receiver folder keeps it (a renamed avatar, Create / Update and Repair
             // would otherwise point at different folders and move the copies back and forth).
             folder = HomeFolder(avatar, module, folder, externalPaths);
+            // The receiver copy of a material, or null when it stays as it is.
+            Material Receiver(Material source)
+            {
+                if(failed.Contains(source)) return null;
+                bool canMark = CanMark(source);
+                bool keyed = capture.HasValue && source.HasProperty("_MCR_WorldCapture");
+                if(!canMark)
+                {
+                    skipped.Add(source.name);
+                    if(ConflictsWithMarkBit(source))
+                        Debug.LogWarning("[lilMCR World Shadow] Material '" + source.name + "' uses a custom stencil test exclusively on bit 128; its stencil ReadMask will be left untouched.");
+                }
+                bool own = IsOwnCopy(source) && !IsExternal(source, externalPaths);
+                // Nothing to change on this material.
+                if(canMark ? IsMarked(source) && !capture.HasValue : !keyed && !ReadsMarkBit(source))
+                {
+                    if(own) Relocate(source, folder);
+                    return null;
+                }
+                Material copy;
+                if(!copies.TryGetValue(source,out copy))
+                {
+                    string sourceKey = own ? null : SourceKey(source);
+                    bool refresh = false;
+                    if(own) copy = source;
+                    else if(sourceKey != null)
+                    {
+                        // The copy an earlier run made of this material is still in the folder: it is used
+                        // again, not doubled as "X_WSR 1".
+                        if(stored == null) stored = StoredCopies(folder);
+                        Material found;
+                        if(stored.TryGetValue(sourceKey, out found) && found != null)
+                        {
+                            if(!IsExternal(found, externalPaths))
+                            {
+                                copy = found;
+                                // Still worn by the avatar (a part added later was given the source instead of
+                                // the copy): the copy is the one in use and holds every adjustment made since
+                                // (Batch Settings, quality tier, masks, the capture key), so it is taken as it
+                                // is. Not worn (the renderers went back to the source: Undo after an earlier
+                                // Create): it is brought up to date from the source.
+                                if(worn == null) worn = Worn(avatar, module);
+                                refresh = !worn.Contains(found);
+                            }
+                        }
+                    }
+                    bool inPlace = copy != null;
+                    if(inPlace) Undo.RecordObject(copy, "Macaron World Shadow Receiver");
+                    else
+                    {
+                        bool orphan = source.isVariant && source.parent == null;
+                        if(!orphan)
+                        {
+                            copy = new Material(source) { name = CopyName(source.name) };
+                            if(copy.isVariant) copy.parent = null;
+                        }
+                        if((copy == null || copy.isVariant) && source.shader != null)
+                        {
+                            if(copy != null) UnityEngine.Object.DestroyImmediate(copy);
+                            copy = new Material(source.shader) { name = CopyName(source.name) };
+                            copy.CopyPropertiesFromMaterial(source);
+                        }
+                        if(copy == null) return null;
+                    }
+                    if(refresh)
+                    {
+                        if(copy.isVariant) copy.parent = null;
+                        if(copy.shader != source.shader) copy.shader = source.shader;
+                        copy.CopyPropertiesFromMaterial(source);
+                    }
+                    // Marks the material as a receiver copy (its name may end in " 1" when the file name was
+                    // taken) and remembers which material it was made from.
+                    copy.SetOverrideTag(CopyTag, "1");
+                    if(sourceKey != null) copy.SetOverrideTag(SourceTag, sourceKey);
+                    if(canMark) Mark(copy);
+                    else Unmask(copy);
+                    if(keyed) copy.SetVector("_MCR_WorldCapture", capture.Value);
+                    // Capture key set -> capture pass on; copies without a key keep it off.
+                    MacaronCore.SyncCapturePass(copy);
+                    MacaronCore.SyncShaderKeywords(copy);
+                    if(inPlace)
+                    {
+                        EditorUtility.SetDirty(copy);
+                        Relocate(copy, folder);
+                    }
+                    else
+                    {
+                        string path=AssetDatabase.GenerateUniqueAssetPath(folder+"/"+MacaronCore.SafeFileName(copy.name)+".mat");
+                        try { if(!string.IsNullOrEmpty(path)) AssetDatabase.CreateAsset(copy, path); }
+                        catch(System.Exception e) { Debug.LogException(e); }
+                        if(string.IsNullOrEmpty(AssetDatabase.GetAssetPath(copy)))
+                        {
+                            UnityEngine.Object.DestroyImmediate(copy);
+                            skipped.Add(source.name);
+                            failed.Add(source);
+                            return null;
+                        }
+                    }
+                    RecordOrigin(copy, source);
+                    copies.Add(source,copy);
+                }
+                return copy;
+            }
+
+            // MA Material Setter / Swap put these on a renderer in game: collected while "From" still matches the renderers.
+            var switched = new List<Material>();
+            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(avatar))
+                if(module == null || !kv.Value.transform.IsChildOf(module)) switched.Add(MacaronCore.UnwrapPreviewMaterial(kv.Key));
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(module != null && r.transform.IsChildOf(module)) continue;
@@ -53,105 +161,8 @@ namespace liltoon_MCR
                 for(int i=0;i<materials.Length;i++)
                 {
                     Material source = MacaronCore.UnwrapPreviewMaterial(materials[i]); if(source == null) continue;
-                    if(failed.Contains(source)) continue;
-                    bool canMark = CanMark(source);
-                    bool keyed = capture.HasValue && source.HasProperty("_MCR_WorldCapture");
-                    if(!canMark)
-                    {
-                        skipped.Add(source.name);
-                        if(ConflictsWithMarkBit(source))
-                            Debug.LogWarning("[lilMCR World Shadow] Material '" + source.name + "' uses a custom stencil test exclusively on bit 128; its stencil ReadMask will be left untouched.");
-                    }
-                    bool own = IsOwnCopy(source) && !IsExternal(source, externalPaths);
-                    // Nothing to change on this material.
-                    if(canMark ? IsMarked(source) && !capture.HasValue : !keyed && !ReadsMarkBit(source))
-                    {
-                        if(own) Relocate(source, folder);
-                        continue;
-                    }
-                    Material copy;
-                    if(!copies.TryGetValue(source,out copy))
-                    {
-                        string sourceKey = own ? null : SourceKey(source);
-                        bool refresh = false;
-                        if(own) copy = source;
-                        else if(sourceKey != null)
-                        {
-                            // The copy an earlier run made of this material is still in the folder: it is used
-                            // again, not doubled as "X_WSR 1".
-                            if(stored == null) stored = StoredCopies(folder);
-                            Material found;
-                            if(stored.TryGetValue(sourceKey, out found) && found != null)
-                            {
-                                if(!IsExternal(found, externalPaths))
-                                {
-                                    copy = found;
-                                    // Still worn by the avatar (a part added later was given the source instead of
-                                    // the copy): the copy is the one in use and holds every adjustment made since
-                                    // (Batch Settings, quality tier, masks, the capture key), so it is taken as it
-                                    // is. Not worn (the renderers went back to the source: Undo after an earlier
-                                    // Create): it is brought up to date from the source.
-                                    if(worn == null) worn = Worn(avatar, module);
-                                    refresh = !worn.Contains(found);
-                                }
-                            }
-                        }
-                        bool inPlace = copy != null;
-                        if(inPlace) Undo.RecordObject(copy, "Macaron World Shadow Receiver");
-                        else
-                        {
-                            bool orphan = source.isVariant && source.parent == null;
-                            if(!orphan)
-                            {
-                                copy = new Material(source) { name = CopyName(source.name) };
-                                if(copy.isVariant) copy.parent = null;
-                            }
-                            if((copy == null || copy.isVariant) && source.shader != null)
-                            {
-                                if(copy != null) UnityEngine.Object.DestroyImmediate(copy);
-                                copy = new Material(source.shader) { name = CopyName(source.name) };
-                                copy.CopyPropertiesFromMaterial(source);
-                            }
-                            if(copy == null) continue;
-                        }
-                        if(refresh)
-                        {
-                            if(copy.isVariant) copy.parent = null;
-                            if(copy.shader != source.shader) copy.shader = source.shader;
-                            copy.CopyPropertiesFromMaterial(source);
-                        }
-                        // Marks the material as a receiver copy (its name may end in " 1" when the file name was
-                        // taken) and remembers which material it was made from.
-                        copy.SetOverrideTag(CopyTag, "1");
-                        if(sourceKey != null) copy.SetOverrideTag(SourceTag, sourceKey);
-                        if(canMark) Mark(copy);
-                        else Unmask(copy);
-                        if(keyed) copy.SetVector("_MCR_WorldCapture", capture.Value);
-                        // Capture key set -> capture pass on; copies without a key keep it off.
-                        MacaronCore.SyncCapturePass(copy);
-                        MacaronCore.SyncShaderKeywords(copy);
-                        if(inPlace)
-                        {
-                            EditorUtility.SetDirty(copy);
-                            Relocate(copy, folder);
-                        }
-                        else
-                        {
-                            string path=AssetDatabase.GenerateUniqueAssetPath(folder+"/"+MacaronCore.SafeFileName(copy.name)+".mat");
-                            try { if(!string.IsNullOrEmpty(path)) AssetDatabase.CreateAsset(copy, path); }
-                            catch(System.Exception e) { Debug.LogException(e); }
-                            if(string.IsNullOrEmpty(AssetDatabase.GetAssetPath(copy)))
-                            {
-                                UnityEngine.Object.DestroyImmediate(copy);
-                                skipped.Add(source.name);
-                                failed.Add(source);
-                                continue;
-                            }
-                        }
-                        RecordOrigin(copy, source);
-                        copies.Add(source,copy);
-                    }
-                    if(materials[i] != copy) { materials[i]=copy; changed=true; }
+                    Material copy = Receiver(source);
+                    if(copy != null && materials[i] != copy) { materials[i]=copy; changed=true; }
                 }
                 if(changed)
                 {
@@ -160,6 +171,7 @@ namespace liltoon_MCR
                     if(PrefabUtility.IsPartOfPrefabInstance(r)) PrefabUtility.RecordPrefabInstancePropertyModifications(r);
                 }
             }
+            foreach(Material m in switched) if(m != null) Receiver(m);
             MacaronCore.RemapMaterialSwitches(avatar, copies);
             if(copies.Count > 0) MacaronCore.InvalidateOwnershipCache();
             return skipped.Count == 0 ? ML.T(" 已排除角色接收世界落影。") :
@@ -212,19 +224,15 @@ namespace liltoon_MCR
             var candidateFolders = new HashSet<string>(System.StringComparer.Ordinal);
             if(!string.IsNullOrEmpty(defaultFolder)) candidateFolders.Add(defaultFolder);
             var candidatePaths = new HashSet<string>(System.StringComparer.Ordinal);
-            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
+            foreach(Material m in Worn(avatar, module))
             {
-                if(module != null && r.transform.IsChildOf(module)) continue;
-                foreach(Material m in r.sharedMaterials)
+                if(!IsOwnCopy(m)) continue;
+                string mp = AssetDatabase.GetAssetPath(m);
+                if(!string.IsNullOrEmpty(mp))
                 {
-                    if(m == null || !IsOwnCopy(m)) continue;
-                    string mp = AssetDatabase.GetAssetPath(m);
-                    if(!string.IsNullOrEmpty(mp))
-                    {
-                        candidatePaths.Add(mp);
-                        string dir = System.IO.Path.GetDirectoryName(mp).Replace('\\', '/');
-                        if(System.IO.Path.GetFileName(dir) == MaterialFolderName) candidateFolders.Add(dir);
-                    }
+                    candidatePaths.Add(mp);
+                    string dir = System.IO.Path.GetDirectoryName(mp).Replace('\\', '/');
+                    if(System.IO.Path.GetFileName(dir) == MaterialFolderName) candidateFolders.Add(dir);
                 }
             }
             foreach(string dir in candidateFolders)
@@ -310,7 +318,7 @@ namespace liltoon_MCR
             return m.GetTag(CopyTag, false, "") == "1" || CopySuffixPattern.IsMatch(m.name);
         }
 
-        // Materials on the avatar's own renderers (not the World Shadow module's).
+        // Materials on the avatar's own renderers (not the World Shadow module's) and those its MA toggles switch to.
         static HashSet<Material> Worn(GameObject avatar, Transform module)
         {
             var worn = new HashSet<Material>();
@@ -319,6 +327,7 @@ namespace liltoon_MCR
                 if(module != null && r.transform.IsChildOf(module)) continue;
                 foreach(Material m in r.sharedMaterials) if(m != null) worn.Add(m);
             }
+            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(avatar)) worn.Add(kv.Key);
             return worn;
         }
 
