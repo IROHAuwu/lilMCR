@@ -139,7 +139,7 @@ public static class BodyStudioChecks
         Require(Icons() == "A=Icon0,B2=Icon1,C=Icon2", "rename: " + Icons());
         studio.toggle.presets.RemoveAt(0); Sync();
         Require(Icons() == "B2=Icon1,C=Icon2", "delete: " + Icons());
-        Undo.PerformUndo(); 
+        Undo.PerformUndo();
         Debug.Log("BODY INFO icons after undo: " + Icons());
     }
 
