@@ -1,0 +1,140 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using nadena.dev.ndmf.animator;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+
+namespace lilMCR.SoftPhysics
+{
+    /// <summary>
+    /// One FX layer with one Direct blend tree. Every branch is a lookup from a contact or PhysBone value to shape keys,
+    /// so nothing is synced: each client computes it from its own simulation.
+    /// </summary>
+    internal static class SoftFx
+    {
+        const string LayerName = "lilMCR Soft Physics";
+        static readonly float[] Steps = { -1f, -0.5f, 0f, 0.5f, 1f };
+
+        public static void Build(AnimatorServicesContext services, SoftRigResult rig, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets)
+        {
+            if (targets.Count == 0) return;
+            VirtualAnimatorController fx = Controller(services);
+            AddFloat(fx, SoftSensor.ParamOne, 1f);
+
+            var root = VirtualBlendTree.Create(LayerName);
+            root.BlendType = BlendTreeType.Direct;
+            root.NormalizedBlendValues = false;
+            VirtualClip rest = Clip(services, targets, "Rest", _ => 0f);
+
+            if (rig.sensor)
+            {
+                AddFloat(fx, SoftSensor.ParamX, SoftSensor.Proximity(0f));
+                AddFloat(fx, SoftSensor.ParamY, SoftSensor.Proximity(-1f));
+                AddFloat(fx, SoftSensor.ParamZ, SoftSensor.Proximity(0f));
+                Add(root, Axis(services, targets, SoftSensor.ParamX, SoftShape.FlowLeft, SoftShape.FlowRight, rest));
+                Add(root, Axis(services, targets, SoftSensor.ParamY, null, SoftShape.FlowUp, rest));
+                Add(root, Axis(services, targets, SoftSensor.ParamZ, SoftShape.FlowBack, SoftShape.FlowFront, rest));
+            }
+            Length(services, fx, root, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rest);
+            Length(services, fx, root, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rest);
+            if (root.Children.Count == 0) return;
+
+            VirtualLayer layer = fx.AddLayer(LayerPriority.Default, LayerName);
+            layer.DefaultWeight = 1f;
+            VirtualState state = layer.StateMachine.AddState("Soft", root);
+            // A Direct tree adds its branches on top of the default value, which only works with Write Defaults on.
+            state.WriteDefaultValues = true;
+            layer.StateMachine.DefaultState = state;
+        }
+
+        static VirtualAnimatorController Controller(AnimatorServicesContext services)
+        {
+            object key = VRCAvatarDescriptor.AnimLayerType.FX;
+            IDictionary<object, VirtualAnimatorController> all = services.ControllerContext.Controllers;
+            if (all.TryGetValue(key, out VirtualAnimatorController fx) && fx != null) return fx;
+            fx = VirtualAnimatorController.Create(services.ControllerContext.CloneContext, "FX");
+            all[key] = fx;
+            return fx;
+        }
+
+        static void AddFloat(VirtualAnimatorController fx, string name, float value)
+        {
+            if (fx.Parameters.TryGetValue(name, out AnimatorControllerParameter p) && p.type == AnimatorControllerParameterType.Float) return;
+            fx.Parameters = fx.Parameters.SetItem(name, new AnimatorControllerParameter
+            {
+                name = name, type = AnimatorControllerParameterType.Float, defaultFloat = value,
+            });
+        }
+
+        static void Add(VirtualBlendTree root, VirtualMotion motion)
+        {
+            if (motion == null) return;
+            root.Children = root.Children.Add(new VirtualBlendTree.VirtualChildMotion { Motion = motion, DirectBlendParameter = SoftSensor.ParamOne, TimeScale = 1f });
+        }
+
+        // Receiver value -> shape strength. Zero means the sensor has no reading yet and gives the standing shape.
+        static VirtualMotion Axis(AnimatorServicesContext services, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets,
+            string parameter, SoftShape? negative, SoftShape positive, VirtualClip rest)
+        {
+            if (!targets.ContainsKey(positive) && (negative == null || !targets.ContainsKey(negative.Value))) return null;
+            VirtualBlendTree tree = Tree(parameter);
+            float low = SoftSensor.Proximity(-1f);
+            var children = new List<VirtualBlendTree.VirtualChildMotion> { Child(rest, 0f), Child(rest, 0.6f * low) };
+            foreach (float u in Steps)
+            {
+                VirtualClip clip = Mathf.Approximately(u, 0f) || (u < 0f && negative == null) ? rest
+                    : Clip(services, targets, parameter + u.ToString("+0.0;-0.0", System.Globalization.CultureInfo.InvariantCulture),
+                        s => s == positive ? Mathf.Max(0f, u) : negative.HasValue && s == negative.Value ? Mathf.Max(0f, -u) : 0f);
+                children.Add(Child(clip, SoftSensor.Proximity(u)));
+            }
+            tree.Children = children.ToImmutableList();
+            return tree;
+        }
+
+        static void Length(AnimatorServicesContext services, VirtualAnimatorController fx, VirtualBlendTree root,
+            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, string parameter, SoftShape squash, SoftShape stretch, VirtualClip rest)
+        {
+            if (string.IsNullOrEmpty(parameter)) return;
+            foreach ((string suffix, SoftShape shape) in new[] { ("_Squish", squash), ("_Stretch", stretch) })
+            {
+                if (!targets.ContainsKey(shape)) continue;
+                AddFloat(fx, parameter + suffix, 0f);
+                VirtualBlendTree tree = Tree(parameter + suffix);
+                tree.Children = ImmutableList.Create(Child(rest, 0f), Child(Clip(services, targets, shape.ToString(), s => s == shape ? 1f : 0f), 1f));
+                Add(root, tree);
+            }
+        }
+
+        static VirtualBlendTree Tree(string parameter)
+        {
+            VirtualBlendTree tree = VirtualBlendTree.Create(parameter);
+            tree.BlendType = BlendTreeType.Simple1D;
+            tree.BlendParameter = parameter;
+            tree.UseAutomaticThresholds = false;
+            return tree;
+        }
+
+        static VirtualBlendTree.VirtualChildMotion Child(VirtualMotion motion, float threshold)
+        {
+            return new VirtualBlendTree.VirtualChildMotion { Motion = motion, Threshold = threshold, TimeScale = 1f };
+        }
+
+        // Only the shapes with a value are written: a Direct tree would otherwise count the zeros of its other branches.
+        static VirtualClip Clip(AnimatorServicesContext services, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, string name, Func<SoftShape, float> value)
+        {
+            VirtualClip clip = VirtualClip.Create("MCR_Soft " + name);
+            foreach (KeyValuePair<SoftShape, List<SkinnedMeshRenderer>> e in targets)
+            {
+                float v = value(e.Key);
+                if (v <= 0f) continue;
+                foreach (SkinnedMeshRenderer r in e.Value)
+                    clip.SetFloatCurve(services.ObjectPathRemapper.GetVirtualPathForObject(r.transform), typeof(SkinnedMeshRenderer),
+                        "blendShape." + SoftField.Name(e.Key), AnimationCurve.Constant(0f, 1f / 60f, 100f * v));
+            }
+            return clip;
+        }
+    }
+}

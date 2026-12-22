@@ -1,0 +1,489 @@
+#if LILMCR_VRCSDK_AVATARS
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using UnityEngine;
+using VRC.Dynamics;
+
+namespace lilMCR.SoftPhysics
+{
+    internal enum SoftIssue
+    {
+        None,
+        NoHumanoid,
+        NoBones,
+        SameSide,
+        NoSkin,
+        BadScale,
+        SharedChain,
+    }
+
+    /// <summary>One side of the rig as it will be built.</summary>
+    internal sealed class SoftSidePlan
+    {
+        public bool right;
+        public Transform top;               // highest bone that belongs to this side only
+        public Transform main;              // PhysBone root
+        public Transform tip;               // next joint, null when the main bone is the last one
+        public Vector3 axis;                // main bone direction in its local space
+        public int joints;
+        public SoftSide shape;
+        public float innerGap;              // skin to the middle of the chest, metres
+        public float reach;                 // main bone to the front of the skin, metres
+        public readonly List<VRCPhysBoneBase> own = new List<VRCPhysBoneBase>();
+        public HashSet<Transform> bones;
+    }
+
+    /// <summary>
+    /// Read-only analysis shared by the Inspector and the build, so the Inspector shows exactly what the build does.
+    /// </summary>
+    internal sealed class SoftPlan
+    {
+        public SoftIssue issue;
+        public string detail = "";
+        public Animator animator;
+        public Transform chest;
+        public SoftFrame frame;
+        public SkinnedMeshRenderer body;
+        public SoftSidePlan left, right;
+        public readonly List<VRCPhysBoneBase> both = new List<VRCPhysBoneBase>();      // one PhysBone drives both sides
+        public HashSet<Transform> torso;
+        public HashSet<Transform> center;
+        public SoftQuality quality;
+        public SoftTuning tuning;
+        public SoftField field;
+        public int physBones, colliders, contacts;          // on the avatar now
+        public int addPhysBones, addColliders, addContacts;  // what the build adds
+
+        public bool Ok { get { return issue == SoftIssue.None; } }
+
+        /// <summary>The avatar has PhysBones here, but none of them is on.</summary>
+        public static bool Asleep(List<VRCPhysBoneBase> list)
+        {
+            foreach (VRCPhysBoneBase pb in list)
+                if (IsOn(pb)) return false;
+            return list.Count > 0;
+        }
+
+        static bool IsOn(VRCPhysBoneBase pb) { return pb.enabled && pb.gameObject.activeInHierarchy; }
+
+        SoftPlan Fail(SoftIssue i, string d = "")
+        {
+            issue = i;
+            detail = d ?? "";
+            return this;
+        }
+
+        public static SoftPlan Create(GameObject avatar, MacaronSoftPhysics settings)
+        {
+            var plan = new SoftPlan();
+            Animator anim = avatar != null ? avatar.GetComponent<Animator>() : null;
+            if (anim == null || !anim.isHuman) return plan.Fail(SoftIssue.NoHumanoid);
+            plan.animator = anim;
+            Transform spine = anim.GetBoneTransform(HumanBodyBones.Spine);
+            Transform chest = anim.GetBoneTransform(HumanBodyBones.UpperChest);
+            if (chest == null) chest = anim.GetBoneTransform(HumanBodyBones.Chest);
+            if (chest == null) chest = spine;
+            Transform armL = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm), armR = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            Transform hips = anim.GetBoneTransform(HumanBodyBones.Hips);
+            Transform neck = anim.GetBoneTransform(HumanBodyBones.Neck);
+            if (neck == null) neck = anim.GetBoneTransform(HumanBodyBones.Head);
+            if (chest == null || armL == null || armR == null || hips == null || neck == null) return plan.Fail(SoftIssue.NoHumanoid);
+            plan.chest = chest;
+
+            Vector3 rightAxis = armR.position - armL.position;
+            Vector3 upAxis = neck.position - hips.position;
+            Vector3 forward = Vector3.Cross(rightAxis, upAxis);
+            if (!(rightAxis.magnitude > 1e-4f) || !(forward.magnitude > 1e-6f)) return plan.Fail(SoftIssue.BadScale, chest.name);
+            plan.frame = new SoftFrame
+            {
+                origin = 0.5f * (armL.position + armR.position),
+                rotation = Quaternion.LookRotation(forward, Vector3.Cross(forward, rightAxis)),
+            };
+
+            Transform torsoRoot = anim.GetBoneTransform(HumanBodyBones.Chest);
+            if (torsoRoot == null) torsoRoot = spine != null ? spine : chest;
+            Transform topL = settings.leftBone, topR = settings.rightBone;
+            if (topL == null || topR == null)
+            {
+                FindSides(anim, torsoRoot, plan.frame, out Transform autoL, out Transform autoR);
+                if (topL == null) topL = autoL;
+                if (topR == null) topR = autoR;
+            }
+            if (topL == null || topR == null || !topL.IsChildOf(hips) || !topR.IsChildOf(hips)) return plan.Fail(SoftIssue.NoBones);
+            if (topL == topR || topL.IsChildOf(topR) || topR.IsChildOf(topL)) return plan.Fail(SoftIssue.SameSide, topL.name);
+            if (HoldsHumanoid(anim, topL) || HoldsHumanoid(anim, topR)) return plan.Fail(SoftIssue.NoBones);
+
+            plan.left = new SoftSidePlan { top = topL, bones = Subtree(topL) };
+            plan.right = new SoftSidePlan { right = true, top = topR, bones = Subtree(topR) };
+            plan.torso = TorsoBones(anim, hips);
+            plan.center = new HashSet<Transform>();
+            for (Transform t = topL.parent; t != null && t != chest.parent; t = t.parent)
+                if (topR.IsChildOf(t) && !HoldsHumanoid(anim, t)) plan.center.Add(t);
+
+            SoftSkin skin = plan.PickBody(avatar, settings.bodyRenderer);
+            if (skin == null) return plan.Fail(SoftIssue.NoSkin);
+            if (!Uniform(chest)) return plan.Fail(SoftIssue.BadScale, chest.name);
+
+            foreach (VRCPhysBoneBase pb in avatar.GetComponentsInChildren<VRCPhysBoneBase>(true))
+            {
+                HashSet<Transform> moved = Affected(pb);
+                bool l = moved.Overlaps(plan.left.bones), r = moved.Overlaps(plan.right.bones);
+                if (!l && !r) continue;
+                foreach (Transform t in moved)
+                    if (!plan.left.bones.Contains(t) && !plan.right.bones.Contains(t) && !plan.center.Contains(t))
+                        return plan.Fail(SoftIssue.SharedChain, pb.name);
+                // A chain that starts below the first moving joint is an accessory (a ribbon on the chest), not the main bone.
+                Transform root = pb.GetRootTransform();
+                if (l && r) plan.both.Add(pb);
+                else if (l && plan.CarriesSkin(plan.left, root, skin)) plan.left.own.Add(pb);
+                else if (r && plan.CarriesSkin(plan.right, root, skin)) plan.right.own.Add(pb);
+            }
+
+            if (!plan.Measure(plan.left, skin) || !plan.Measure(plan.right, skin)) return plan.Fail(SoftIssue.NoSkin);
+            if (!Uniform(plan.left.main) || !Uniform(plan.right.main)) return plan.Fail(SoftIssue.BadScale, plan.left.main.name);
+
+            plan.tuning = SoftTuning.Resolve(settings.feel, settings.sliders);
+            plan.Count(avatar, settings.quality);
+            if (plan.quality >= SoftQuality.Medium)
+            {
+                float flow = plan.quality >= SoftQuality.High ? plan.tuning.flow : 0f;
+                plan.field = new SoftField(plan.left.shape, plan.right.shape, flow, plan.tuning.squash);
+            }
+            return plan;
+        }
+
+        // ---------------------------------------------------------------- bones
+
+        static readonly string[] Words = { "breast", "bust", "boob", "oppai", "mune", "chichi", "乳", "胸", "おっぱい", "가슴" };
+
+        static bool Named(string name)
+        {
+            string n = name.ToLowerInvariant();
+            foreach (string w in Words)
+            {
+                int at = n.IndexOf(w, StringComparison.Ordinal);
+                if (at < 0) continue;
+                // "robust", "immune": a Latin word only counts at the start of a name part.
+                if (w[0] < 128 && at > 0 && char.IsLetter(name[at - 1]) && !char.IsUpper(name[at])) continue;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The highest breast bone on each side of the chest. Position decides the side, not the name.</summary>
+        internal static void FindSides(Animator anim, Transform root, SoftFrame frame, out Transform left, out Transform right)
+        {
+            left = right = null;
+            float bestL = 0f, bestR = 0f;
+            Transform foundL = null, foundR = null;
+            void Visit(Transform t)
+            {
+                if (t != root && IsHumanoid(anim, t) && t != anim.GetBoneTransform(HumanBodyBones.UpperChest)) return;
+                if (t != root && Named(t.name) && !HoldsHumanoid(anim, t))
+                {
+                    float min = float.MaxValue, max = float.MinValue;
+                    foreach (Transform c in t.GetComponentsInChildren<Transform>(true))
+                    {
+                        float x = frame.ToLocal(c.position).x;
+                        min = Mathf.Min(min, x);
+                        max = Mathf.Max(max, x);
+                    }
+                    int size = t.GetComponentsInChildren<Transform>(true).Length;
+                    const float eps = 1e-4f;
+                    if (max < -eps) { if (size > bestL) { bestL = size; foundL = t; } return; }
+                    if (min > eps) { if (size > bestR) { bestR = size; foundR = t; } return; }
+                }
+                for (int i = 0; i < t.childCount; i++) Visit(t.GetChild(i));
+            }
+            if (root != null) Visit(root);
+            left = foundL;
+            right = foundR;
+        }
+
+        static bool IsHumanoid(Animator anim, Transform t)
+        {
+            for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
+                if (anim.GetBoneTransform((HumanBodyBones)i) == t) return true;
+            return false;
+        }
+
+        static bool HoldsHumanoid(Animator anim, Transform t)
+        {
+            for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
+            {
+                Transform b = anim.GetBoneTransform((HumanBodyBones)i);
+                if (b != null && b.IsChildOf(t)) return true;
+            }
+            return false;
+        }
+
+        static HashSet<Transform> Subtree(Transform t)
+        {
+            return new HashSet<Transform>(t.GetComponentsInChildren<Transform>(true));
+        }
+
+        static HashSet<Transform> TorsoBones(Animator anim, Transform hips)
+        {
+            var stop = new HashSet<Transform>();
+            for (int i = 0; i < (int)HumanBodyBones.LastBone; i++)
+            {
+                var b = (HumanBodyBones)i;
+                if (b == HumanBodyBones.Hips || b == HumanBodyBones.Spine || b == HumanBodyBones.Chest || b == HumanBodyBones.UpperChest) continue;
+                Transform t = anim.GetBoneTransform(b);
+                if (t != null) stop.Add(t);
+            }
+            var set = new HashSet<Transform>();
+            void Visit(Transform t)
+            {
+                if (stop.Contains(t)) return;
+                set.Add(t);
+                for (int i = 0; i < t.childCount; i++) Visit(t.GetChild(i));
+            }
+            Visit(hips);
+            return set;
+        }
+
+        // Newer SDKs only; older ones behave as if it were off.
+        static readonly FieldInfo IgnoreOthers = typeof(VRCPhysBoneBase).GetField("ignoreOtherPhysBones");
+
+        static HashSet<Transform> Affected(VRCPhysBoneBase pb)
+        {
+            Transform root = pb.GetRootTransform();
+            var skip = new HashSet<Transform>();
+            if (pb.ignoreTransforms != null)
+                foreach (Transform t in pb.ignoreTransforms)
+                    if (t != null) skip.Add(t);
+            bool others = IgnoreOthers != null && IgnoreOthers.FieldType == typeof(bool) && (bool)IgnoreOthers.GetValue(pb);
+            if (others)
+            {
+                Transform avatar = root.root;
+                foreach (VRCPhysBoneBase o in avatar.GetComponentsInChildren<VRCPhysBoneBase>(true))
+                    if (o != pb && o.GetRootTransform() != root) skip.Add(o.GetRootTransform());
+            }
+            var set = new HashSet<Transform>();
+            void Visit(Transform t)
+            {
+                if (skip.Contains(t)) return;
+                set.Add(t);
+                for (int i = 0; i < t.childCount; i++) Visit(t.GetChild(i));
+            }
+            Visit(root);
+            return set;
+        }
+
+        internal static bool Uniform(Transform t)
+        {
+            Matrix4x4 m = t.localToWorldMatrix;
+            float x = m.GetColumn(0).magnitude, y = m.GetColumn(1).magnitude, z = m.GetColumn(2).magnitude;
+            float s = Mathf.Max(x, Mathf.Max(y, z));
+            return s > 1e-5f && m.determinant > 0f && Mathf.Min(x, Mathf.Min(y, z)) > s * 0.98f;
+        }
+
+        // ---------------------------------------------------------------- skin
+
+        SoftSkin PickBody(GameObject avatar, SkinnedMeshRenderer chosen)
+        {
+            SkinnedMeshRenderer best = null;
+            SoftSkin bestSkin = null;
+            float bestScore = 0f;
+            foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (chosen != null && r != chosen) continue;
+                if (!UsesSides(r)) continue;
+                SoftSkin s = SoftSkin.Read(r, torso, left.bones, right.bones);
+                if (s == null) continue;
+                int count = 0;
+                for (int v = 0; v < s.world.Length; v++)
+                    if (s.leftWeight[v] + s.rightWeight[v] > 0.1f) count++;
+                if (count == 0) continue;
+                // The skin usually has the most chest vertices. Prefer it by name too, and prefer what is worn in the scene.
+                string n = r.name.ToLowerInvariant();
+                float score = count * (n.Contains("body") || n.Contains("skin") || n.Contains("素体") ? 4f : 1f) * (r.gameObject.activeInHierarchy ? 2f : 1f);
+                if (score <= bestScore) continue;
+                bestScore = score;
+                best = r;
+                bestSkin = s;
+            }
+            body = best;
+            return bestSkin;
+        }
+
+        bool UsesSides(SkinnedMeshRenderer r)
+        {
+            foreach (Transform b in r.bones)
+                if (b != null && (left.bones.Contains(b) || right.bones.Contains(b))) return true;
+            return false;
+        }
+
+        /// <summary>True when at least a third of this side's skin hangs on the given bone or its children.</summary>
+        bool CarriesSkin(SoftSidePlan side, Transform root, SoftSkin skin)
+        {
+            if (root == null || !side.bones.Contains(root)) return false;
+            Dictionary<Transform, float> load = Load(skin);
+            float all = 0f, under = 0f;
+            foreach (KeyValuePair<Transform, float> e in load)
+            {
+                if (!side.bones.Contains(e.Key)) continue;
+                all += e.Value;
+                if (e.Key.IsChildOf(root)) under += e.Value;
+            }
+            return all > 0f && under >= all / 3f;
+        }
+
+        Dictionary<Transform, float> loadCache;
+
+        Dictionary<Transform, float> Load(SoftSkin skin)
+        {
+            if (loadCache != null) return loadCache;
+            loadCache = new Dictionary<Transform, float>();
+            Transform[] bones = body.bones;
+            foreach (BoneWeight1 w in body.sharedMesh.GetAllBoneWeights())
+            {
+                if (w.boneIndex < 0 || w.boneIndex >= bones.Length || bones[w.boneIndex] == null) continue;
+                Transform b = bones[w.boneIndex];
+                loadCache.TryGetValue(b, out float sum);
+                loadCache[b] = sum + w.weight;
+            }
+            return loadCache;
+        }
+
+        bool Measure(SoftSidePlan side, SoftSkin skin)
+        {
+            Dictionary<Transform, float> load = Load(skin);
+            side.main = null;
+            foreach (VRCPhysBoneBase pb in side.own)
+            {
+                bool on = IsOn(pb);
+                if (side.main == null || on) side.main = pb.GetRootTransform();
+                if (on) break;
+            }
+            if (side.main == null)
+            {
+                // First bone from the top that carries skin itself.
+                Transform t = side.top;
+                while (t != null && !(load.TryGetValue(t, out float own) && own > 0f))
+                {
+                    Transform next = null;
+                    float most = 0f;
+                    for (int i = 0; i < t.childCount; i++)
+                    {
+                        float sum = 0f;
+                        foreach (KeyValuePair<Transform, float> e in load)
+                            if (e.Key.IsChildOf(t.GetChild(i))) sum += e.Value;
+                        if (sum > most) { most = sum; next = t.GetChild(i); }
+                    }
+                    t = next;
+                }
+                side.main = t;
+            }
+            if (side.main == null) return false;
+
+            float[] weight = side.right ? skin.rightWeight : skin.leftWeight;
+            var xs = new List<float>();
+            var zs = new List<float>();
+            var points = new List<Vector3>();
+            Vector2 middle = Vector2.zero;
+            float total = 0f;
+            for (int v = 0; v < weight.Length; v++)
+            {
+                if (weight[v] < 0.05f) continue;
+                Vector3 p = frame.ToLocal(skin.world[v]);
+                points.Add(p);
+                middle += new Vector2(p.x, p.y) * weight[v];
+                total += weight[v];
+            }
+            if (points.Count < 8 || total <= 0f) return false;
+            middle /= total;
+            foreach (Vector3 p in points)
+            {
+                xs.Add((new Vector2(p.x, p.y) - middle).magnitude);
+                zs.Add(p.z);
+            }
+            xs.Sort();
+            zs.Sort();
+            float radius = At(xs, 0.90f), wall = At(zs, 0.05f), front = At(zs, 0.98f);
+            if (!(radius > 1e-4f)) return false;
+            side.shape = new SoftSide
+            {
+                center = new Vector3(middle.x, middle.y, 0.5f * (wall + front)),
+                radius = radius,
+                wall = wall,
+                depth = Mathf.Max(front - wall, 0.5f * radius),
+                sign = side.right ? 1f : -1f,
+            };
+
+            // Distance of the front half to the middle of the chest.
+            var inner = new List<float>();
+            foreach (Vector3 p in points)
+                if (p.z > 0.5f * (wall + front)) inner.Add(p.x * side.shape.sign);
+            inner.Sort();
+            side.innerGap = inner.Count > 0 ? At(inner, 0.02f) : 0f;
+
+            Vector3 pivot = frame.ToLocal(side.main.position);
+            side.reach = Mathf.Max(front - pivot.z, 0.25f * radius);
+
+            // The joint with the most skin below it continues the chain.
+            side.tip = null;
+            float heavy = -1f;
+            for (int i = 0; i < side.main.childCount; i++)
+            {
+                Transform c = side.main.GetChild(i);
+                if (c.localPosition.sqrMagnitude < 1e-12f) continue;
+                float sum = 0f;
+                foreach (KeyValuePair<Transform, float> e in load)
+                    if (e.Key.IsChildOf(c)) sum += e.Value;
+                if (sum > heavy) { heavy = sum; side.tip = c; }
+            }
+            side.axis = side.tip != null
+                ? side.tip.localPosition.normalized
+                : side.main.InverseTransformDirection(frame.rotation * (new Vector3(middle.x, middle.y, front) - pivot)).normalized;
+            side.joints = 0;
+            for (Transform t = side.main; t != null; )
+            {
+                Transform next = t == side.main ? side.tip : t.childCount > 0 ? t.GetChild(0) : null;
+                bool carries = load.TryGetValue(t, out float own) && own > 0f;
+                if (carries && (next != null || t == side.main)) side.joints++;
+                t = next;
+            }
+            side.joints = Mathf.Max(1, side.joints);
+            return true;
+        }
+
+        static float At(List<float> sorted, float q)
+        {
+            return sorted[Mathf.Clamp(Mathf.RoundToInt(q * (sorted.Count - 1)), 0, sorted.Count - 1)];
+        }
+
+        // ---------------------------------------------------------------- cost
+
+        void Count(GameObject avatar, SoftQuality wanted)
+        {
+            physBones = avatar.GetComponentsInChildren<VRCPhysBoneBase>(true).Length;
+            colliders = avatar.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length;
+            contacts = avatar.GetComponentsInChildren<ContactBase>(true).Length;
+            if (wanted != SoftQuality.Auto) { quality = wanted; Cost(quality); return; }
+            // VRChat PC "Medium": 16 PhysBones, 16 colliders, 24 contacts.
+            for (quality = SoftQuality.Ultra; quality > SoftQuality.Low; quality--)
+            {
+                Cost(quality);
+                if (physBones + addPhysBones <= 16 && colliders + addColliders <= 16 && contacts + addContacts <= 24) return;
+            }
+            Cost(quality);
+        }
+
+        void Cost(SoftQuality q)
+        {
+            int own = 0;
+            if (left.own.Count == 0) own++;
+            if (right.own.Count == 0) own++;
+            // One PhysBone for both sides is split in two.
+            addPhysBones = both.Count > 0 && left.own.Count == 0 && right.own.Count == 0 ? 2 - both.Count : own;
+            addColliders = 0;
+            addContacts = 0;
+            if (q >= SoftQuality.High && tuning.flow > 0f) { addPhysBones++; addContacts = 4; }
+            if (q >= SoftQuality.Ultra) addColliders = 4;
+        }
+    }
+}
+#endif
