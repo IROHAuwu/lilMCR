@@ -1237,13 +1237,6 @@ namespace liltoon_MCR
             return go;
         }
 
-        internal static void Dirty(Component c)
-        {
-            if(c == null) return;
-            EditorUtility.SetDirty(c);
-            if(PrefabUtility.IsPartOfPrefabInstance(c)) PrefabUtility.RecordPrefabInstancePropertyModifications(c);
-        }
-
         private static void SetSubMenu(Component mi, string label, Texture2D icon = null)
         {
             SetMember(mi, "Control", new VRCExpressionsMenu.Control
@@ -1821,6 +1814,13 @@ namespace liltoon_MCR
                 DirectionToYawPitch(anyAvatarSum / anyAvatarCount, out yawDeg, out pitchDeg);
                 YawPitchToNormalizedParams(yawDeg, pitchDeg, out yawNorm, out pitchNorm);
             }
+        }
+
+        internal static void Dirty(Component c)
+        {
+            if(c == null) return;
+            EditorUtility.SetDirty(c);
+            if(PrefabUtility.IsPartOfPrefabInstance(c)) PrefabUtility.RecordPrefabInstancePropertyModifications(c);
         }
 
         private static bool UpdateMaShadowDirectionDefaults(Component parameters, float yawNorm, float pitchNorm, bool recordUndo)
