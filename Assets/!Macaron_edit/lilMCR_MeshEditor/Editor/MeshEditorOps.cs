@@ -5,8 +5,10 @@ using System.Text.RegularExpressions;
 using liltoon_MCR;
 using Unity.Collections;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 #if LILMCR_VRCSDK_AVATARS
 using VRC.Dynamics;
 using VRC.SDK3.Dynamics.PhysBone.Components;
@@ -2410,10 +2412,11 @@ namespace liltoon_MCR.MeshEditor
     }
 
     /// <summary>
-    /// Deletes mesh assets this tool created once Ctrl+Z has taken them out of use and they can no longer be redone.
-    /// An undo that drops an asset from every renderer marks it; the next Mesh Editor operation (which clears Unity's
-    /// redo stack) deletes it, unless a Prefab or a scene that is not open still references it. An asset that a later
-    /// edit replaced is never marked: undoing that edit brings it back.
+    /// Moves mesh assets this tool created to the OS trash once Ctrl+Z has undone the edit that created them and they
+    /// can no longer be redone. Only an undo of that edit marks an asset, and only if it leaves every renderer without
+    /// it; the next Mesh Editor operation (which clears Unity's redo stack) removes it, unless a Prefab or a scene that
+    /// is not open still references it. A mesh that is merely out of use (its scene was closed, its object deleted, a
+    /// later edit replaced it) is never marked.
     /// </summary>
     [InitializeOnLoad]
     internal static class MeshAssetJanitor
@@ -2425,6 +2428,7 @@ namespace liltoon_MCR.MeshEditor
         {
             public string path;
             public string guid;
+            public int undoGroup;   // undo group of the edit that created the asset
             public bool inUse;
             public bool undone;
         }
@@ -2439,7 +2443,17 @@ namespace liltoon_MCR.MeshEditor
         {
             Undo.undoRedoEvent -= OnUndoRedo;
             Undo.undoRedoEvent += OnUndoRedo;
+            EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.sceneClosed += OnSceneClosed;
+            EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.sceneOpened += OnSceneOpened;
+            EditorSceneManager.newSceneCreated -= OnNewSceneCreated;
+            EditorSceneManager.newSceneCreated += OnNewSceneCreated;
         }
+
+        private static void OnSceneClosed(Scene scene) { RefreshUsage(); }
+        private static void OnSceneOpened(Scene scene, OpenSceneMode mode) { RefreshUsage(); }
+        private static void OnNewSceneCreated(Scene scene, NewSceneSetup setup, NewSceneMode mode) { RefreshUsage(); }
 
         // SessionState survives script reloads, like the undo history it follows.
         private static State Load()
@@ -2454,6 +2468,7 @@ namespace liltoon_MCR.MeshEditor
             SessionState.SetString(StateKey, JsonUtility.ToJson(s));
         }
 
+        // Call inside the undo group of the edit that creates the asset.
         internal static void Register(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
@@ -2467,13 +2482,15 @@ namespace liltoon_MCR.MeshEditor
                     if (!string.Equals(e.guid, guid, StringComparison.OrdinalIgnoreCase))
                     {
                         e.guid = guid;
+                        e.undoGroup = Undo.GetCurrentGroup();
+                        e.inUse = false;
                         e.undone = false;
                         Save(s);
                     }
                     return;
                 }
             }
-            s.entries.Add(new Entry { path = path, guid = guid });
+            s.entries.Add(new Entry { path = path, guid = guid, undoGroup = Undo.GetCurrentGroup() });
             Save(s);
         }
 
@@ -2517,7 +2534,7 @@ namespace liltoon_MCR.MeshEditor
                 foreach (string path in deletable)
                 {
                     if (external.Contains(path)) continue;
-                    AssetDatabase.DeleteAsset(path);
+                    AssetDatabase.MoveAssetToTrash(path);
                 }
             }
             Save(s);
@@ -2537,9 +2554,23 @@ namespace liltoon_MCR.MeshEditor
                     continue;
                 }
                 bool inUse = used.Contains(e.path);
-                if (!info.isRedo && e.inUse && !inUse) e.undone = true;
-                else if (info.isRedo && inUse) e.undone = false;
+                if (inUse || (info.isRedo && info.undoGroup == e.undoGroup)) e.undone = false;
+                else if (!info.isRedo && e.inUse && info.undoGroup == e.undoGroup) e.undone = true;
                 e.inUse = inUse;
+            }
+            Save(s);
+        }
+
+        // Meshes leave and enter use with their scene. The next undo must not take that change for its own.
+        private static void RefreshUsage()
+        {
+            State s = Load();
+            if (s.entries.Count == 0) return;
+            HashSet<string> used = CollectUsedMeshPaths();
+            foreach (Entry e in s.entries)
+            {
+                e.inUse = used.Contains(e.path);
+                if (e.inUse) e.undone = false;
             }
             Save(s);
         }

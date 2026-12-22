@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using liltoon_MCR;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace lilMCR.FaceFix
@@ -2486,13 +2488,8 @@ namespace lilMCR.FaceFix
             string path = AssetDatabase.GenerateUniqueAssetPath($"{PermanentBakeFolder}/{avName}_{mName}_FaceFix.asset");
 
             AssetDatabase.CreateAsset(built.mesh, path);
-            FaceFixMeshAssetJanitor.Register(path);
             AssetDatabase.SaveAssets();
             Mesh persistedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(path) ?? built.mesh;
-
-            Mesh previousBaked = wasBakedActive ? comp.permanentBakedMesh : null;
-            if (previousBaked != null && previousBaked != persistedMesh)
-                FaceFixMeshAssetJanitor.RegisterIfOwned(previousBaked);
 
             List<MacaronFaceFix.SavedWeight> prevSavedWeights = restorePrevWeights
                 ? new List<MacaronFaceFix.SavedWeight>(comp.originalBakedWeights)
@@ -2501,6 +2498,7 @@ namespace lilMCR.FaceFix
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("lilMCR Face Fix Permanent Bake");
+            FaceFixMeshAssetJanitor.Register(path, undoGroup);
             Undo.RecordObject(comp, "lilMCR Face Fix Permanent Bake");
             Undo.RecordObject(smr, "lilMCR Face Fix Permanent Bake");
 
@@ -2552,8 +2550,6 @@ namespace lilMCR.FaceFix
         {
             if (comp == null || comp.faceRenderer == null) return;
             var smr = comp.faceRenderer;
-            if (comp.permanentBakedMesh != null)
-                FaceFixMeshAssetJanitor.RegisterIfOwned(comp.permanentBakedMesh);
 
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
@@ -2588,11 +2584,11 @@ namespace lilMCR.FaceFix
     }
 
     /// <summary>
-    /// Deletes permanent Face Fix mesh assets once Ctrl+Z has taken them out of use and they can no longer be redone.
-    /// An undo that drops an asset from every loaded renderer and MacaronFaceFix component marks it; the next
-    /// permanent bake or restore operation (which clears Unity's redo stack) deletes it, unless a Prefab or an
-    /// unloaded scene still references it. An asset replaced by a later bake is never marked while Undo can still
-    /// restore it.
+    /// Moves permanent Face Fix mesh assets to the OS trash once Ctrl+Z has undone the bake that created them and they
+    /// can no longer be redone. Only an undo of that bake marks an asset, and only if it leaves every loaded renderer
+    /// and MacaronFaceFix component without it; the next permanent bake or restore operation (which clears Unity's redo
+    /// stack) removes it, unless a Prefab or an unloaded scene still references it. A mesh that is merely out of use
+    /// (its scene was closed, its object deleted, a later bake replaced it) is never marked.
     /// </summary>
     [InitializeOnLoad]
     internal static class FaceFixMeshAssetJanitor
@@ -2604,6 +2600,7 @@ namespace lilMCR.FaceFix
         {
             public string path;
             public string guid;
+            public int undoGroup;   // undo group of the bake that created the asset
             public bool inUse;
             public bool undone;
         }
@@ -2619,6 +2616,12 @@ namespace lilMCR.FaceFix
 #if UNITY_2022_2_OR_NEWER
             Undo.undoRedoEvent -= OnUndoRedo;
             Undo.undoRedoEvent += OnUndoRedo;
+            EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.sceneClosed += OnSceneClosed;
+            EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.sceneOpened += OnSceneOpened;
+            EditorSceneManager.newSceneCreated -= OnNewSceneCreated;
+            EditorSceneManager.newSceneCreated += OnNewSceneCreated;
             AssemblyReloadEvents.beforeAssemblyReload -= Unsubscribe;
             AssemblyReloadEvents.beforeAssemblyReload += Unsubscribe;
 #endif
@@ -2628,7 +2631,14 @@ namespace lilMCR.FaceFix
         private static void Unsubscribe()
         {
             Undo.undoRedoEvent -= OnUndoRedo;
+            EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.newSceneCreated -= OnNewSceneCreated;
         }
+
+        private static void OnSceneClosed(Scene scene) { RefreshUsage(); }
+        private static void OnSceneOpened(Scene scene, OpenSceneMode mode) { RefreshUsage(); }
+        private static void OnNewSceneCreated(Scene scene, NewSceneSetup setup, NewSceneMode mode) { RefreshUsage(); }
 #endif
 
         // SessionState survives script reloads, matching the Unity Undo history it tracks.
@@ -2653,7 +2663,7 @@ namespace lilMCR.FaceFix
                 && path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static void Register(string path)
+        internal static void Register(string path, int undoGroup)
         {
             if (!IsOwnedPath(path)) return;
             string guid = AssetDatabase.AssetPathToGUID(path);
@@ -2666,13 +2676,15 @@ namespace lilMCR.FaceFix
                     if (!string.Equals(s.entries[i].guid, guid, StringComparison.OrdinalIgnoreCase))
                     {
                         s.entries[i].guid = guid;
+                        s.entries[i].undoGroup = undoGroup;
+                        s.entries[i].inUse = false;
                         s.entries[i].undone = false;
                         Save(s);
                     }
                     return;
                 }
             }
-            s.entries.Add(new Entry { path = path, guid = guid });
+            s.entries.Add(new Entry { path = path, guid = guid, undoGroup = undoGroup });
             Save(s);
         }
 
@@ -2682,15 +2694,6 @@ namespace lilMCR.FaceFix
             string currentGuid = AssetDatabase.AssetPathToGUID(e.path);
             return !string.IsNullOrEmpty(currentGuid)
                 && string.Equals(currentGuid, e.guid, StringComparison.OrdinalIgnoreCase);
-        }
-
-        internal static void RegisterIfOwned(Mesh mesh)
-        {
-            if (mesh == null) return;
-            string path = AssetDatabase.GetAssetPath(mesh);
-            if (!IsOwnedPath(path)) return;
-            if (AssetDatabase.LoadMainAssetAtPath(path) != mesh) return;
-            Register(path);
         }
 
         internal static void AfterOperation()
@@ -2726,7 +2729,7 @@ namespace lilMCR.FaceFix
                 {
                     string path = deletable[i];
                     if (external.Contains(path)) continue;
-                    AssetDatabase.DeleteAsset(path);
+                    AssetDatabase.MoveAssetToTrash(path);
                 }
             }
             Save(s);
@@ -2747,9 +2750,24 @@ namespace lilMCR.FaceFix
                     continue;
                 }
                 bool inUse = used.Contains(e.path);
-                if (!info.isRedo && e.inUse && !inUse) e.undone = true;
-                else if (inUse) e.undone = false;
+                if (inUse || (info.isRedo && info.undoGroup == e.undoGroup)) e.undone = false;
+                else if (!info.isRedo && e.inUse && info.undoGroup == e.undoGroup) e.undone = true;
                 e.inUse = inUse;
+            }
+            Save(s);
+        }
+
+        // Meshes leave and enter use with their scene. The next undo must not take that change for its own.
+        private static void RefreshUsage()
+        {
+            State s = Load();
+            if (s.entries.Count == 0) return;
+            HashSet<string> used = CollectUsedMeshPaths();
+            foreach (Entry e in s.entries)
+            {
+                if (e == null) continue;
+                e.inUse = used.Contains(e.path);
+                if (e.inUse) e.undone = false;
             }
             Save(s);
         }
