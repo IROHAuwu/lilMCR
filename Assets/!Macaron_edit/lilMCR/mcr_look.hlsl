@@ -53,34 +53,36 @@ float MCR_ToneOctave(int kind, float2 p, float sh, float aa, float oct, float be
 {
     float m = 0.0;
     float2 g = frac(p + 0.5) - 0.5;
+    // Real branches: without them every style is computed for every pixel.
+    [branch]
     if(kind == 0)
     {
         m = 1.0 - smoothstep(-aa, aa, length(g) - sqrt(sh) * 0.62);
     }
-    else if(kind == 1)
+    else [branch] if(kind == 1)
     {
         m = MCR_ToneLine(p.x, sh * 0.85, aa);
     }
-    else if(kind == 2)
+    else [branch] if(kind == 2)
     {
         m = max(MCR_ToneLine(p.x, min(sh * 1.1, 0.55), aa), MCR_ToneLine(p.y, saturate(sh - 0.35), aa) * saturate(sh * 8.0 - 2.8));
     }
-    else if(kind == 3)
+    else [branch] if(kind == 3)
     {
         m = 1.0 - smoothstep(-aa, aa, abs(g.x) + abs(g.y) - sqrt(sh) * 0.74);
     }
-    else if(kind == 4)
+    else [branch] if(kind == 4)
     {
         m = MCR_ToneLine(p.y + bend, sh * 0.85, aa);
     }
-    else if(kind == 5)
+    else [branch] if(kind == 5)
     {
         float j = MCR_LookHash(float2(floor(p.y + 0.5) * oct * 7.3, 3.0));
         float gap = abs(frac(p.x * 0.16 + j * 7.0) - 0.5) * 2.0 - (1.0 - sh) * 0.30;
         float brush = smoothstep(0.0, 0.20, gap);
         m = MCR_ToneLine(p.y, sh * (0.65 + 0.5 * j) * brush, aa) * step(0.02, brush);
     }
-    else if(kind == 6)
+    else [branch] if(kind == 6)
     {
         float2 q = p * 1.6;
         float2 r = MCR_LookHash2(floor(q) + oct * 17.0);
@@ -133,8 +135,16 @@ float MCR_Halftone(int kind, float2 uv, float angle, float meter, float size, fl
     else if(kind == 1 || kind == 2 || kind == 4) coarse = sh * (1.0 - 0.5 * f);
     else coarse = sh * (1.0 - 0.75 * f);
 
-    float m = MCR_ToneOctave(kind, p, coarse, aa, 1.0 / scale, bend);
-    if(f > 0.0) m = max(m, MCR_ToneOctave(kind, p * 2.0, fine, aa * 2.0, 0.5 / scale, bend * 2.0));
+    // A loop keeps one copy of the code. Away from the change of tiling one round is enough: at f = 1 the fine tiling
+    // already contains the coarse one (except for cross lines, and for stars, whose tips reach into the next cell).
+    float m = 0.0;
+    int last = f > 0.0 ? 1 : 0;
+    [loop]
+    for(int i = f < 1.0 || kind == 2 || kind == 7 ? 0 : 1; i <= last; i++)
+    {
+        float k = i + 1.0;
+        m = max(m, MCR_ToneOctave(kind, p * k, i == 0 ? coarse : fine, aa * k, 1.0 / (k * scale), bend * k));
+    }
     return lerp(m, sh, flatten);
 }
 

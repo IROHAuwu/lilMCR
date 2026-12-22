@@ -3192,8 +3192,8 @@ float MCR_FilterAO(float2 pixel, MCRSurface s, float centerDepth, bool eligible,
 
 // Entry point (called from BEFORE_FOG, see custom.hlsl)
 
-#if defined(_MCR_DROPLET_ON)
-static bool mcrHidden = false;      // something closer will be drawn over this pixel (Droplets skip it)
+#if defined(_MCR_HALFTONE_ON) || defined(_MCR_DROPLET_ON)
+static bool mcrHidden = false;      // something closer will be drawn over this pixel (Macaron_LookFS skips it)
 #endif
 
 void Macaron_Apply(inout lilFragData fd)
@@ -3373,7 +3373,7 @@ void Macaron_Apply(inout lilFragData fd)
                 float opaqueScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, selfTol, di, centerScene);
                 bool selfVisible = s.depth - opaqueScene < selfTol;
                 covered = covered || !selfVisible;
-                #if defined(_MCR_DROPLET_ON)
+                #if defined(_MCR_HALFTONE_ON) || defined(_MCR_DROPLET_ON)
                 mcrHidden = covered;
                 #endif
             #endif
@@ -3886,7 +3886,7 @@ void Macaron_LookFS(inout lilFragData fd)
     #endif
 #endif
     [branch]
-    if(amount * alpha <= 0.0) return;
+    if(amount * alpha <= 0.0 || mcrHidden) return;
     float meter = MCR_LookMeter(dpx, dpy, dux, duy);
 
 #if defined(_MCR_HALFTONE_ON)
@@ -3916,7 +3916,7 @@ void Macaron_LookFS(inout lilFragData fd)
     float size = max(_MCR_DropletSize, 0.05) * 0.01;
     float wet = dropMask * amount * smoothstep(1.0, 3.0, size / max(max(length(dpx), length(dpy)), 1e-6));
     [branch]
-    if(_MCR_DropletEnable > 0.5 && wet > 0.0 && !mcrHidden)
+    if(_MCR_DropletEnable > 0.5 && wet > 0.0)
     {
         float3 N = MCR_SafeNormalize(fd.facing < 0.0 ? -fd.origN : fd.origN, fd.N);
         float4 drop = float4(0.0, 0.0, 0.0, 0.0);
