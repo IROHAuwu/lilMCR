@@ -501,13 +501,15 @@ namespace liltoon_MCR
             Type tConfig = MAType("ParameterConfig");
 
             MacaronCore.EnsureFolder(folder);
+            MacaronControllerHistory.ApplyPending();
             Transform existing = FindAdjuster(avatar);
             // Update the controller this avatar already uses (keeps its GUID); new adjusters get their own file
             // so avatars with the same name never overwrite each other.
             AnimatorController reuse = null;
+            Component oldMerge = null;
             if(existing != null)
             {
-                Component oldMerge = existing.GetComponent(tMerge);
+                oldMerge = existing.GetComponent(tMerge);
                 reuse = oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null;
                 string reusePath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : "";
                 if(string.IsNullOrEmpty(reusePath) || !System.IO.Path.GetFileName(reusePath).StartsWith("MacaronLightAdjuster")) reuse = null;
@@ -520,7 +522,11 @@ namespace liltoon_MCR
             string controllerPath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
             float shadowYawDefault, shadowPitchDefault;
             ResolveShadowDirectionParamDefaults(avatar, renderers, out shadowYawDefault, out shadowPitchDefault);
+            // The rebuild is one undo step with the menu objects below.
+            if(reuse != null) MacaronControllerHistory.BeforeRebuild(reuse);
             AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore, shadowYawDefault, shadowPitchDefault);
+            if(reuse != null) MacaronControllerHistory.AfterRebuild(controllerPath, oldMerge, "Macaron Light Adjuster");
+            else MacaronControllerHistory.ForgetObjectUndo(controllerPath);
             MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
 
             bool added = existing == null;
@@ -1203,7 +1209,7 @@ namespace liltoon_MCR
             Transform parent, string label, Type itemType)
         {
             Component item;
-            if(!rows.TryGetValue(key, out item)) return CreateChild(parent, label).AddComponent(itemType);
+            if(!rows.TryGetValue(key, out item)) item = Undo.AddComponent(CreateChild(parent, label), itemType);
             Undo.RecordObject(item, "Macaron Light Adjuster");
             if(item.name != label)
             {
@@ -1223,7 +1229,7 @@ namespace liltoon_MCR
         {
             GameObject go = new GameObject(name);
             Undo.RegisterCreatedObjectUndo(go, "Macaron Light Adjuster");
-            go.transform.SetParent(parent, false);
+            Undo.SetTransformParent(go.transform, parent, false, "Macaron Light Adjuster");
             return go;
         }
 
@@ -2471,6 +2477,7 @@ namespace liltoon_MCR
             if(!Available || avatar == null) return;
             Transform existing = FindAdjuster(avatar);
             if(existing == null) return;
+            MacaronControllerHistory.ApplyPending();
             Type tMerge = MAType("ModularAvatarMergeAnimator");
             Component merge = tMerge != null ? existing.GetComponent(tMerge) : null;
             AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
@@ -2539,6 +2546,7 @@ namespace liltoon_MCR
             AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
             EditorUtility.SetDirty(ctrl);
             AssetDatabase.SaveAssets();
+            MacaronControllerHistory.AfterEdit(ctrlPath);
             MacaronCore.MarkAssetExclusiveForAvatar(ctrlPath, avatar);
 #endif
         }
