@@ -2093,6 +2093,9 @@ namespace lilMCR.FaceFix
             int touchedSkinCount;
             int curStamp;
             int curDirtyCellStamp;
+            // Cross products are areas in mesh units: scale the limits and never use Vector3.Normalize on them
+            // (it returns zero below 1e-5, i.e. for lids with ~1 mm edges and for x100-armature meshes).
+            readonly float minCrossMag, minCrossSq, minNormalMag;
             float cellSize, minR, minU;
             int gridW, gridH;
 
@@ -2108,6 +2111,9 @@ namespace lilMCR.FaceFix
                 this.headU = headU;
                 this.headF = headF;
                 this.lpm = lpm;
+                minCrossMag = 1e-7f * lpm * lpm;
+                minCrossSq = 1e-16f * lpm * lpm * lpm * lpm;
+                minNormalMag = 1e-6f * lpm * lpm;
 
                 smoothNormals = new Vector3[vertCount];
                 vertTouched = new bool[vertCount];
@@ -2174,7 +2180,7 @@ namespace lilMCR.FaceFix
 
                     Vector3 cross = Vector3.Cross(v1 - v0, v2 - v0);
                     float sq = cross.sqrMagnitude;
-                    if (sq <= 1e-16f)
+                    if (sq <= minCrossSq)
                     {
                         triMinR[t] = float.MaxValue;
                         continue;
@@ -2195,7 +2201,8 @@ namespace lilMCR.FaceFix
                 for (int i = 0; i < touchedSkinCount; i++)
                 {
                     int v = touchedSkinVerts[i];
-                    if (smoothNormals[v].sqrMagnitude > 1e-12f) smoothNormals[v].Normalize();
+                    float mag = smoothNormals[v].magnitude;
+                    if (mag > minNormalMag) smoothNormals[v] /= mag;
                     else smoothNormals[v] = headF;
                 }
 
@@ -2217,7 +2224,7 @@ namespace lilMCR.FaceFix
                     Vector3 v0 = verts[skinTris[b]], v1 = verts[skinTris[b + 1]], v2 = verts[skinTris[b + 2]];
                     Vector3 cross = Vector3.Cross(v1 - v0, v2 - v0);
                     float sq = cross.sqrMagnitude;
-                    if (sq <= 1e-16f) { triMinR[t] = float.MaxValue; continue; }
+                    if (sq <= minCrossSq) { triMinR[t] = float.MaxValue; continue; }
                     if (skinFlip != null && t < skinFlip.Length && skinFlip[t]) cross = -cross;
                     if (Vector3.Dot(cross, headF) < -0.25f * Mathf.Sqrt(sq)) { triMinR[t] = float.MaxValue; continue; }
 
@@ -2347,7 +2354,8 @@ namespace lilMCR.FaceFix
                             {
                                 Vector3 cross = Vector3.Cross(vb - va, vc - va);
                                 if (skinFlip != null && t < skinFlip.Length && skinFlip[t]) cross = -cross;
-                                nOut = cross.sqrMagnitude > 1e-14f ? cross.normalized : headF;
+                                float mag = cross.magnitude;
+                                nOut = mag > minCrossMag ? cross / mag : headF;
                             }
 
                             float nDist = Vector3.Dot(diff, nOut);

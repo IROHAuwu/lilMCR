@@ -133,6 +133,8 @@ namespace lilMCR.FaceFix
             "cheekraiserleft", "cheekraiserright",
             "nosesneer", "nosesneerleft", "nosesneerright",
             "nosewrinkle", "nosewrinkleleft", "nosewrinkleright",
+            "nasaldilation", "nasaldilationleft", "nasaldilationright",
+            "nasalconstrict", "nasalconstrictleft", "nasalconstrictright",
             // Tongue (UE + ARKit + SRanipal + Meta)
             "tongueout", "tongueup", "tonguedown", "tongueleft", "tongueright",
             "tongueroll", "tonguebenddown", "tonguecurlup", "tonguesquish", "tongueflat",
@@ -147,7 +149,7 @@ namespace lilMCR.FaceFix
         {
             // Jaw (non-JawOpen)
             "jawleft", "jawright", "jawforward", "jawbackward", "jawclench",
-            "jawsidewaysleft", "jawsidewaysright", "jawthrust",
+            "jawsidewaysleft", "jawsidewaysright", "jawthrust", "jawmandibleraise",
             // Mouth & lip directional / additive (UE + ARKit + SRanipal + Meta)
             "mouthupperup", "mouthupperupleft", "mouthupperupright",
             "mouthlowerdown", "mouthlowerdownleft", "mouthlowerdownright",
@@ -170,10 +172,14 @@ namespace lilMCR.FaceFix
             "mouthfunnel", "mouthpucker", "mouthpout", "mouthoshape",
             "mouthleft", "mouthright", "mouthx",
             "lipsuck", "lipsuckupper", "lipsucklower",
+            "lipsuckupperleft", "lipsuckupperright", "lipsucklowerleft", "lipsucklowerright",
+            "lipsuckcornerleft", "lipsuckcornerright",
             "lipsucklt", "lipsuckrt", "lipsucklb", "lipsuckrb",
             "lipfunnel", "lipfunnelupper", "lipfunnellower",
+            "lipfunnelupperleft", "lipfunnelupperright", "lipfunnellowerleft", "lipfunnellowerright",
             "lipfunnelerlt", "lipfunnelerrt", "lipfunnelerlb", "lipfunnelerrb",
             "lippucker", "lippuckerupper", "lippuckerlower", "lippuckerl", "lippuckerr",
+            "lippuckerupperleft", "lippuckerupperright", "lippuckerlowerleft", "lippuckerlowerright",
             "liprollupper", "liprolllower",
             "lipcornerdepressorl", "lipcornerdepressorr",
             "lipcornerpullerl", "lipcornerpullerr",
@@ -484,6 +490,16 @@ namespace lilMCR.FaceFix
         }
 
         static FtStandardRole ClassifyNormalizedSingleKey(string norm)
+        {
+            FtStandardRole role = ClassifyListedKey(norm);
+            if (role != FtStandardRole.None) return role;
+            // ARKit exports often abbreviate the side: "mouthSmile_L" is mouthSmileLeft.
+            if (norm.EndsWith("l", StringComparison.Ordinal)) return ClassifyListedKey(norm + "eft");
+            if (norm.EndsWith("r", StringComparison.Ordinal)) return ClassifyListedKey(norm + "ight");
+            return FtStandardRole.None;
+        }
+
+        static FtStandardRole ClassifyListedKey(string norm)
         {
             if (EyeClosureKeys.Contains(norm)) return FtStandardRole.EyeClosureTarget;
             if (JawOpenKeys.Contains(norm)) return FtStandardRole.JawOpenFt;

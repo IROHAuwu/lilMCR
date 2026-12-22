@@ -881,8 +881,8 @@ namespace lilMCR.FaceFix
         {
             int n = verts.Length;
             c.vertexToWeld = new int[n];
-            // 0.01 mm world resolution regardless of meter/cm FBX scale, clamped to avoid int32 overflow
-            float quantScale = Mathf.Clamp(100000f / Mathf.Max(1f, c.localUnitsPerMeter), 100f, 100000f);
+            // 0.01 mm world resolution for meter, cm and x100-armature (0.01 local units per meter) FBX scales
+            float quantScale = Mathf.Max(100f, 100000f / Mathf.Max(1e-4f, c.localUnitsPerMeter));
             var map = new Dictionary<QuantizedPos, int>(n);
             var wList = new List<List<int>>(n);
 
@@ -1527,7 +1527,7 @@ namespace lilMCR.FaceFix
                     {
                         Vector3 geoN = Vector3.Cross(c.restVerts[i1] - c.restVerts[i0], c.restVerts[i2] - c.restVerts[i0]);
                         Vector3 avgN = meshNormals[i0] + meshNormals[i1] + meshNormals[i2];
-                        if (geoN.sqrMagnitude > 1e-14f && avgN.sqrMagnitude > 1e-12f)
+                        if (geoN.sqrMagnitude > 1e-14f * lpm * lpm * lpm * lpm && avgN.sqrMagnitude > 1e-12f)
                             flip = Vector3.Dot(geoN, avgN) < 0f;
                     }
                     skinFlip.Add(flip);

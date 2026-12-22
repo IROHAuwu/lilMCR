@@ -7,7 +7,7 @@ namespace lilMCR.FaceFix
 {
     /// <summary>
     /// Synchronizes <see cref="MacaronFaceFix"/> permanent-bake state, analysis cache, and preview
-    /// when lilMCR Mesh Editor edits or restores the target face mesh.
+    /// when lilMCR Mesh Editor or Neck Seam replaces the target face mesh.
     /// </summary>
     [InitializeOnLoad]
     internal static class FaceFixMeshEditSync
@@ -127,7 +127,7 @@ namespace lilMCR.FaceFix
                 comp.permanentBakedMesh = evt.NewMesh;
                 RecordAndMarkDirty(comp);
                 Debug.LogWarning(
-                    $"[lilMCR Face Fix] Permanently baked face mesh on '{comp.faceRenderer.name}' was edited by Mesh Editor ({evt.Operation}). " +
+                    $"[lilMCR Face Fix] Permanently baked face mesh on '{comp.faceRenderer.name}' was changed by another lilMCR tool. " +
                     $"Updated permanentBakedMesh to '{evt.NewMesh.name}' to keep permanent bake active and prevent double-application on build. " +
                     "Re-bake from the original mesh if expression edits are needed.",
                     comp);
