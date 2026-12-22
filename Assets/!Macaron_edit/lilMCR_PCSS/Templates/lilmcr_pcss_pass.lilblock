@@ -45,6 +45,7 @@
             #pragma multi_compile_instancing
             #if !defined(LIL_LITE)
                 #pragma shader_feature_local _ _MCR_INDENT_ON
+                #pragma shader_feature_local _ _MCR_INDENT_BREAST_ON
             #endif
             // Shadow Pattern, Transmission, halftone: compiled only for the materials that use them.
             #pragma shader_feature_local_fragment _ _LMP_PATTERN_ON

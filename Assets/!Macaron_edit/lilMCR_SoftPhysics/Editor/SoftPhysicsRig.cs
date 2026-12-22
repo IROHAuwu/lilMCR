@@ -6,6 +6,7 @@ using UnityEngine;
 using VRC.Dynamics;
 using VRC.SDK3.Dynamics.Contact.Components;
 using VRC.SDK3.Dynamics.PhysBone.Components;
+using liltoon_MCR;
 
 namespace lilMCR.SoftPhysics
 {
@@ -15,7 +16,15 @@ namespace lilMCR.SoftPhysics
         public string leftParameter, rightParameter;    // PhysBone parameter names, null when a side has no own chain
         public bool sensor;
         public int physBonesAdded, collidersAdded, contactsAdded;
+        public readonly List<VRCPhysBoneBase> switchable = new List<VRCPhysBoneBase>();     // the in-game motion switch acts on these
         public float leftInward, rightInward;           // degrees
+    }
+
+    /// <summary>Swing limits per joint, in degrees.</summary>
+    internal struct SoftLimits
+    {
+        public float pitch, yaw, inward, outward;   // yaw is the half width; outward turns the middle of the range away from the chest
+        public bool polar;
     }
 
     /// <summary>Writes PhysBones, colliders and the gravity sensor. Only ever called on the build copy of an avatar.</summary>
@@ -23,7 +32,7 @@ namespace lilMCR.SoftPhysics
     {
         const float SkinMargin = 0.0005f;   // keeps the inner skin half a millimetre off the middle
 
-        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched)
+        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
         {
             var result = new SoftRigResult();
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isAnimated, isSwitched);
@@ -32,6 +41,23 @@ namespace lilMCR.SoftPhysics
             result.leftParameter = ApplySide(plan, plan.left, arms, result, out result.leftInward);
             result.rightParameter = ApplySide(plan, plan.right, arms, result, out result.rightInward);
             foreach (VRCPhysBoneBase pb in plan.both) Tune(plan, null, pb, arms, false);
+            if (plan.zoneSet != null)
+            {
+                plan.zoneSet.AddBones(plan);
+                foreach (SoftZoneSide z in new[] { plan.zoneSet.Left, plan.zoneSet.Right })
+                    if (z.physBone != null) { result.switchable.Add(z.physBone); result.physBonesAdded++; }
+            }
+            if (plan.skinPress)
+                foreach (SoftSidePlan side in new[] { plan.left, plan.right }) { AddMarker(plan, side); result.contactsAdded++; }
+            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both })
+                foreach (VRCPhysBoneBase pb in list)
+                {
+                    // An outfit or size menu that toggles the object does not get in the way: both have to be on. Only another
+                    // writer of the same checkbox would.
+                    if (!pb.enabled || (isEnabledAnimated != null && isEnabledAnimated(pb))) continue;
+                    result.switchable.Add(pb);
+                }
+            foreach (VRCPhysBoneBase pb in result.switchable) pb.resetWhenDisabled = true;
             if (plan.quality >= SoftQuality.High && plan.tuning.flow > 0f) result.sensor = AddSensor(plan, result);
             return result;
         }
@@ -151,23 +177,28 @@ namespace lilMCR.SoftPhysics
                 return 0f;
             }
 
-            float pitch = t.pitch / side.joints, yaw = t.yaw / side.joints;
-            // Inward stops where the skin would reach the middle of the chest. A cleavage that already touches keeps 3 degrees.
-            float room = Mathf.Asin(Mathf.Clamp01((side.innerGap - SkinMargin) / side.reach)) * Mathf.Rad2Deg;
-            float inward = Mathf.Min(yaw, Mathf.Max(3f, room) / side.joints);
+            SoftLimits l = Limits(plan, side, t);
             pb.maxAngleXCurve = pb.maxAngleZCurve = pb.limitRotationXCurve = pb.limitRotationYCurve = pb.limitRotationZCurve = new AnimationCurve();
+            pb.limitType = l.polar ? VRCPhysBoneBase.LimitType.Polar : VRCPhysBoneBase.LimitType.Angle;
+            pb.maxAngleX = l.pitch;
+            if (l.polar) pb.maxAngleZ = l.yaw;
+            pb.limitRotation = l.polar ? LimitRotation(plan.frame, side, l.outward) : Vector3.zero;
+            return l.inward;
+        }
+
+        internal static SoftLimits Limits(SoftPlan plan, SoftSidePlan side, SoftTuning t)
+        {
+            float pitch = t.pitch / side.joints, yaw = t.yaw / side.joints;
+            // Inward stops where the skin would reach the middle of the chest, or a little past it when Skin Press flattens
+            // the two sides against each other. A cleavage that already touches keeps 3 degrees.
+            float room = Mathf.Asin(Mathf.Clamp01((side.innerGap - SkinMargin + plan.press) / side.reach)) * Mathf.Rad2Deg;
+            float inward = Mathf.Min(yaw, Mathf.Max(3f, room) / side.joints);
             if (plan.quality < SoftQuality.Medium)
             {
-                pb.limitType = VRCPhysBoneBase.LimitType.Angle;
-                pb.maxAngleX = Mathf.Min(pitch, Mathf.Max(inward, 0.5f * pitch));
-                pb.limitRotation = Vector3.zero;
-                return inward;
+                float angle = Mathf.Min(pitch, Mathf.Max(inward, 0.5f * pitch));
+                return new SoftLimits { pitch = angle, yaw = angle, inward = inward };
             }
-            pb.limitType = VRCPhysBoneBase.LimitType.Polar;
-            pb.maxAngleX = pitch;
-            pb.maxAngleZ = 0.5f * (yaw + inward);
-            pb.limitRotation = LimitRotation(plan.frame, side, 0.5f * (yaw - inward));
-            return inward;
+            return new SoftLimits { polar = true, pitch = pitch, yaw = 0.5f * (yaw + inward), inward = inward, outward = 0.5f * (yaw - inward) };
         }
 
         /// <summary>
@@ -178,15 +209,49 @@ namespace lilMCR.SoftPhysics
         internal static Vector3 LimitRotation(SoftFrame frame, SoftSidePlan side, float outward)
         {
             Quaternion toBone = Quaternion.Inverse(side.main.rotation) * frame.rotation;
+            if (!TryLimitFrame(side, outward, toBone, out Quaternion wanted)) return Vector3.zero;
+            Vector3 e = (Quaternion.Inverse(Quaternion.FromToRotation(Vector3.up, side.axis)) * wanted).eulerAngles;
+            return new Vector3(Mathf.DeltaAngle(0f, e.x), Mathf.DeltaAngle(0f, e.y), Mathf.DeltaAngle(0f, e.z));
+        }
+
+        /// <summary>The same frame for the preview: y = middle of the range, x = axis of the up/down swing, in bone space.</summary>
+        internal static Quaternion LimitFrame(SoftSidePlan side, float outward, Quaternion toBone)
+        {
+            return TryLimitFrame(side, outward, toBone, out Quaternion q) ? q : Quaternion.FromToRotation(Vector3.up, side.axis);
+        }
+
+        static bool TryLimitFrame(SoftSidePlan side, float outward, Quaternion toBone, out Quaternion wanted)
+        {
+            wanted = Quaternion.identity;
             Vector3 up = toBone * Vector3.up, right = toBone * Vector3.right;
             float sign = side.right ? 1f : -1f;
             Vector3 middle = Quaternion.AngleAxis(sign * outward, up) * side.axis;
             Vector3 x = Vector3.ProjectOnPlane(right, middle);
-            if (x.sqrMagnitude < 1e-4f) return Vector3.zero;    // a bone that points sideways has no usable frame
+            if (x.sqrMagnitude < 1e-4f) return false;    // a bone that points sideways has no usable frame
             x.Normalize();
-            Quaternion wanted = Quaternion.LookRotation(Vector3.Cross(x, middle), middle);
-            Vector3 e = (Quaternion.Inverse(Quaternion.FromToRotation(Vector3.up, side.axis)) * wanted).eulerAngles;
-            return new Vector3(Mathf.DeltaAngle(0f, e.x), Mathf.DeltaAngle(0f, e.y), Mathf.DeltaAngle(0f, e.z));
+            wanted = Quaternion.LookRotation(Vector3.Cross(x, middle), middle);
+            return true;
+        }
+
+        // Tells the breast profile of Skin Press where this breast is and how large: the transform's scale is the radius.
+        static void AddMarker(SoftPlan plan, SoftSidePlan side)
+        {
+            SoftSide s = side.shape;
+            Transform t = Node(side.main, "MCR_SoftBreast", Vector3.zero);
+            t.position = plan.frame.ToWorld(new Vector3(s.center.x, s.center.y, s.wall + 0.45f * s.depth));
+            t.localScale = Vector3.one * (Mathf.Max(s.radius, 0.6f * s.depth) / Mathf.Max(1e-6f, Mathf.Abs(side.main.lossyScale.x)));
+            var sender = t.gameObject.AddComponent<VRCContactSender>();
+            sender.rootTransform = t;
+            sender.shapeType = ContactBase.ShapeType.Sphere;
+            sender.radius = 0.5f;
+            sender.localOnly = false;
+            sender.collisionTags = new List<string> { side.right ? MacaronBreastPress.TagRight : MacaronBreastPress.TagLeft };
+            foreach (List<VRCPhysBoneBase> list in new[] { side.own, plan.both })
+                foreach (VRCPhysBoneBase pb in list)
+                {
+                    if (pb.ignoreTransforms == null) pb.ignoreTransforms = new List<Transform>();
+                    pb.ignoreTransforms.Add(t);
+                }
         }
 
         static float LocalLength(Transform t, float metres)

@@ -21,6 +21,11 @@
             "define": "LILMCR_NDMF_ANIMATOR"
         },
         {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "1.10.0",
+            "define": "LILMCR_MA"
+        },
+        {
             "name": "com.vrchat.avatars",
             "expression": "3.7.0",
             "define": "LILMCR_VRCSDK_AVATARS"

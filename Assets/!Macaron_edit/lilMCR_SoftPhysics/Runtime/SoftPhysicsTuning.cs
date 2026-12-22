@@ -13,6 +13,14 @@ namespace lilMCR.SoftPhysics
         Auto = 4,       // highest level that keeps the avatar inside the VRChat "Medium" component limits
     }
 
+    /// <summary>In-game expression menu.</summary>
+    public enum SoftMenu
+    {
+        None = 0,
+        Switches = 1,       // motion on/off, shape on/off: 2 synced bits
+        Strength = 2,       // motion on/off, shape strength: 9 synced bits
+    }
+
     public enum SoftFeel
     {
         Natural = 0,

@@ -14,6 +14,7 @@
 #endif
 #if !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
     #pragma shader_feature_local _ _MCR_INDENT_ON
+    #pragma shader_feature_local _ _MCR_INDENT_BREAST_ON
 #endif
 #if defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS)
     #pragma shader_feature_local_fragment _ _MCR_NO_CASTER_MASK

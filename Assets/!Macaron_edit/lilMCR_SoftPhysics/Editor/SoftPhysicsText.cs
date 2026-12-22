@@ -40,10 +40,25 @@ namespace lilMCR.SoftPhysics
             {
                 case SoftQuality.Low: return T("只調整主骨的手感與角度限制。");
                 case SoftQuality.Medium: return T("主骨手感，加上壓扁與拉伸。");
-                case SoftQuality.High: return T("再加上順著重力流動的形狀，衣服一起變形。");
-                case SoftQuality.Ultra: return T("再加上自己的手臂會推到胸部。");
+                case SoftQuality.High: return T("再加上順著重力流動的形狀與四區分層晃動，衣服一起變形。");
+                case SoftQuality.Ultra: return T("再加上自己的手臂會推到胸部，手按下時凹得更軟。");
                 default: return T("依角色現有的 PhysBone、碰撞體與 Contact 數量，選擇不超過 VRChat「Medium」上限的最高品質。");
             }
+        }
+
+        public static string[] Menus()
+        {
+            return new[] { T("不加入"), T("晃動與變形開關"), T("晃動開關＋變形強度") };
+        }
+
+        /// <summary>Synced bits the in-game menu uses.</summary>
+        public static int MenuBits(SoftMenu menu, bool motionOnly)
+        {
+#if LILMCR_MA
+            return menu == SoftMenu.None ? 0 : motionOnly ? 1 : menu == SoftMenu.Strength ? 9 : 2;
+#else
+            return 0;
+#endif
         }
 
         public static string[] Feels()
@@ -82,8 +97,8 @@ namespace lilMCR.SoftPhysics
             { "自動", new[] { "Auto", "自動", "자동" } },
             { "只調整主骨的手感與角度限制。", new[] { "Only tunes the feel and the angle limit of the main bones.", "メインボーンの揺れ方と角度制限だけを調整します。", "메인 본의 느낌과 각도 제한만 조정합니다." } },
             { "主骨手感，加上壓扁與拉伸。", new[] { "Main bone feel, plus squash and stretch.", "メインボーンの揺れ方に、つぶれと伸びを加えます。", "메인 본의 느낌에 눌림과 늘어남을 더합니다." } },
-            { "再加上順著重力流動的形狀，衣服一起變形。", new[] { "Also lets the shape follow gravity, together with the clothes.", "さらに、重力に合わせて形が流れます。服も一緒に変形します。", "여기에 중력을 따라 흐르는 형태를 더하며, 옷도 함께 변형됩니다." } },
-            { "再加上自己的手臂會推到胸部。", new[] { "Also lets your own arms push the chest.", "さらに、自分の腕で胸が押されるようになります。", "여기에 자신의 팔이 가슴을 밀 수 있게 됩니다." } },
+            { "再加上順著重力流動的形狀與四區分層晃動，衣服一起變形。", new[] { "Also lets the shape follow gravity and moves it in four soft zones, together with the clothes.", "さらに、重力に合わせて形が流れ、4 つの部分に分かれて揺れます。服も一緒に変形します。", "여기에 중력을 따라 흐르는 형태와 4구역으로 나뉜 흔들림을 더하며, 옷도 함께 변형됩니다." } },
+            { "再加上自己的手臂會推到胸部，手按下時凹得更軟。", new[] { "Also lets your own arms push the chest, and hands dent it more softly.", "さらに、自分の腕で胸が押され、手で押すとやわらかくへこみます。", "여기에 자신의 팔이 가슴을 밀 수 있고, 손으로 누르면 더 부드럽게 들어갑니다." } },
             { "依角色現有的 PhysBone、碰撞體與 Contact 數量，選擇不超過 VRChat「Medium」上限的最高品質。", new[] { "Picks the highest quality that keeps PhysBones, colliders and contacts within VRChat's \"Medium\" limits.", "PhysBone・コライダー・Contact の数が VRChat の「Medium」上限を超えない、最も高い品質を選びます。", "PhysBone, 콜라이더, Contact 수가 VRChat 'Medium' 한도를 넘지 않는 가장 높은 품질을 선택합니다." } },
             { "寫實自然", new[] { "Natural", "自然", "자연스러움" } },
             { "緊實運動", new[] { "Firm", "引き締まった", "탄탄함" } },
@@ -125,7 +140,45 @@ namespace lilMCR.SoftPhysics
             { "沿用角色原本的 PhysBone，只在複本上改數值。", new[] { "Uses the avatar's own PhysBones and changes the values on the copy only.", "アバター元の PhysBone を使い、コピー上の数値だけを変更します。", "아바타의 기존 PhysBone을 사용하고 복사본의 값만 변경합니다." } },
             { "角色原本的胸部 PhysBone 是關閉的，會在複本上打開；由選單或動畫開關的則維持原樣。", new[] { "The avatar's chest PhysBones are switched off; they are switched on in the copy. Ones toggled by a menu or animation keep their state.", "アバター元の胸の PhysBone がオフのため、コピー上でオンにします。メニューやアニメーションで切り替えるものは元の状態のままです。", "아바타의 가슴 PhysBone이 꺼져 있어 복사본에서 켭니다. 메뉴나 애니메이션으로 전환하는 것은 원래 상태를 유지합니다." } },
             { "角色沒有胸部 PhysBone，會在複本上新增。", new[] { "The avatar has no chest PhysBones; they are added on the copy.", "アバターに胸の PhysBone がないため、コピーに追加します。", "아바타에 가슴 PhysBone이 없어 복사본에 추가합니다." } },
-            { "新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 0", new[] { "Added: {0} PhysBones, {1} colliders, {2} contacts, 0 synced parameters", "追加：PhysBone {0}、コライダー {1}、Contact {2}、同期パラメーター 0", "추가: PhysBone {0}, 콜라이더 {1}, Contact {2}, 동기화 파라미터 0" } },
+            { "新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", new[] { "Added: {0} PhysBones, {1} colliders, {2} contacts, {3} synced parameter bits", "追加：PhysBone {0}、コライダー {1}、Contact {2}、同期パラメーター {3} bit", "추가: PhysBone {0}, 콜라이더 {1}, Contact {2}, 동기화 파라미터 {3} bit" } },
+            { "左右各分成中心與下緣、內側、外側四區，外圍會稍晚跟上（最多 {0:0.#} 度）。", new[] { "Each side is split into a core and three outer zones (below, inside, outside) that trail slightly behind (up to {0:0.#} degrees).", "左右それぞれを中心・下・内側・外側の 4 つに分け、外側が少し遅れて動きます（最大 {0:0.#} 度）。", "좌우를 각각 중심, 아래, 안쪽, 바깥쪽의 4개 구역으로 나누며, 바깥 구역이 조금 늦게 따라옵니다 (최대 {0:0.#}도)." } },
+            { "沒有使用四區權重：網格的骨骼權重已滿，或自動品質為了留在上限內而省略。", new[] { "The four zones are not used: the mesh has no free bone weights, or Auto left them out to stay within the limits.", "4 分割は使用しません。メッシュのボーンウェイトに空きがないか、自動品質が上限内に収めるために省略しました。", "4구역 분할을 사용하지 않습니다. 메시의 본 웨이트에 여유가 없거나, 자동 품질이 한도를 지키기 위해 생략했습니다." } },
+            { "遊戲內選單", new[] { "In-game menu", "ゲーム内メニュー", "게임 내 메뉴" } },
+            { "不加入", new[] { "None", "追加しない", "추가 안 함" } },
+            { "晃動與變形開關", new[] { "Motion and shape switches", "揺れと変形のオン・オフ", "흔들림과 변형 켜기/끄기" } },
+            { "晃動開關＋變形強度", new[] { "Motion switch + shape strength", "揺れのオン・オフ＋変形の強さ", "흔들림 켜기/끄기 + 변형 강도" } },
+            { "在遊戲選單加入「柔體物理」，使用 {0} bit 同步參數。", new[] { "Adds \"Soft Physics\" to the in-game menu and uses {0} synced parameter bits.", "ゲーム内メニューに「柔体物理」を追加します。同期パラメーターを {0} bit 使います。", "게임 메뉴에 '소프트 물리'를 추가하며 동기화 파라미터를 {0} bit 사용합니다." } },
+            { "遊戲內選單需要 Modular Avatar 1.10 以上，目前不會產生。", new[] { "The in-game menu needs Modular Avatar 1.10 or newer and is not created now.", "ゲーム内メニューには Modular Avatar 1.10 以上が必要なため、現在は作成されません。", "게임 내 메뉴에는 Modular Avatar 1.10 이상이 필요하므로 지금은 생성되지 않습니다." } },
+            { "柔體物理", new[] { "Soft Physics", "柔体物理", "소프트 물리" } },
+            { "晃動", new[] { "Motion", "揺れ", "흔들림" } },
+            { "變形", new[] { "Shape", "変形", "변형" } },
+            { "Play Mode 中不能使用預覽。", new[] { "The preview is not available in Play Mode.", "Play Mode 中はプレビューを使えません。", "Play Mode에서는 미리보기를 사용할 수 없습니다." } },
+            { "元件是關閉的，上傳時不會套用。", new[] { "The component is disabled and will not be applied at upload.", "コンポーネントがオフのため、アップロード時に適用されません。", "컴포넌트가 꺼져 있어 업로드할 때 적용되지 않습니다." } },
+            { "正在建立預覽用的複本…", new[] { "Building a copy for the preview…", "プレビュー用のコピーを作成しています…", "미리보기용 복사본을 만드는 중…" } },
+            { "複本建置失敗，請看 Console 的訊息。", new[] { "Building the copy failed. See the Console.", "コピーのビルドに失敗しました。Console を確認してください。", "복사본 빌드에 실패했습니다. Console을 확인하세요." } },
+            { "手感會立即反映。品質、壓扁與拉伸、重力流向改變後，請按「重新產生」。\n預覽不含手的碰撞與抓取，幅度是近似值，最後請在遊戲內確認。", new[] { "Feel changes show at once. After changing quality, squash and stretch or gravity flow, press \"Rebuild\".\nHands and grabbing are not included and the amount is approximate. Check the final result in game.", "揺れ方はすぐに反映されます。品質・つぶれと伸び・重力の流れを変えた後は「再生成」を押してください。\n手の接触やつかみは含まれず、揺れ幅は近似値です。最後にゲーム内で確認してください。", "느낌은 바로 반영됩니다. 품질, 눌림과 늘어남, 중력 흐름을 바꾼 뒤에는 '다시 생성'을 누르세요.\n손의 접촉과 잡기는 포함되지 않으며 흔들림 폭은 근사값입니다. 마지막에는 게임에서 확인하세요." } },
+            { "站立", new[] { "Stand", "立つ", "서기" } },
+            { "仰躺", new[] { "On back", "仰向け", "눕기" } },
+            { "前傾", new[] { "Lean", "前かがみ", "숙이기" } },
+            { "側躺", new[] { "On side", "横向き", "옆으로 눕기" } },
+            { "倒立", new[] { "Upside down", "逆さま", "거꾸로" } },
+            { "靜止", new[] { "Still", "静止", "정지" } },
+            { "走路", new[] { "Walk", "歩く", "걷기" } },
+            { "跳躍", new[] { "Jump", "ジャンプ", "점프" } },
+            { "轉身", new[] { "Turn", "振り向く", "돌기" } },
+            { "推一下", new[] { "Push", "押す", "밀기" } },
+            { "只看身體", new[] { "Body only", "体だけ表示", "몸만 보기" } },
+            { "設定已改變", new[] { "Settings changed", "設定が変わりました", "설정이 변경됨" } },
+            { "重新產生", new[] { "Rebuild", "再生成", "다시 생성" } },
+            { "請選擇角色上的 Soft Physics 元件。", new[] { "Select the Soft Physics component on an avatar.", "アバターの Soft Physics コンポーネントを選択してください。", "아바타의 Soft Physics 컴포넌트를 선택하세요." } },
+            { "請按「重新產生」。", new[] { "Press \"Rebuild\".", "「再生成」を押してください。", "'다시 생성'을 누르세요." } },
+            { "左 {0:0}°　右 {1:0}°　拖曳旋轉，滾輪縮放", new[] { "Left {0:0}°  Right {1:0}°  Drag to rotate, scroll to zoom", "左 {0:0}°　右 {1:0}°　ドラッグで回転、ホイールで拡大", "왼쪽 {0:0}°  오른쪽 {1:0}°  드래그로 회전, 휠로 확대" } },
+            { "柔軟按壓（Skin Press）", new[] { "Soft press (Skin Press)", "やわらかい押し込み（Skin Press）", "부드러운 눌림 (Skin Press)" } },
+            { "手按下胸部時凹得更軟，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。", new[] { "Hands dent the chest more softly, and the two sides flatten where they press each other. Only the chest changes. Needs Ultra.", "手で押した時にやわらかくへこみ、左右が押し合うと平らになります。胸以外は変わりません。「最高」が必要です。", "손으로 누르면 더 부드럽게 들어가고, 좌우가 서로 눌리면 평평해집니다. 가슴 외에는 바뀌지 않습니다. '최고'가 필요합니다." } },
+            { "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。", new[] { "Soft press: applied to the chest materials; the two sides flatten when they meet.", "やわらかい押し込み：胸のマテリアルに適用します。左右が触れると平らになります。", "부드러운 눌림: 가슴 머티리얼에 적용되며, 좌우가 닿으면 평평해집니다." } },
+            { "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。", new[] { "Soft press: applied to the chest materials. Some clothes do not use lilMCR materials, so the two sides stop before touching.", "やわらかい押し込み：胸のマテリアルに適用します。lilMCR ではない服のマテリアルがあるため、左右は触れる手前で止まります。", "부드러운 눌림: 가슴 머티리얼에 적용됩니다. lilMCR이 아닌 옷 머티리얼이 있어 좌우는 닿기 전에 멈춥니다." } },
+            { "柔軟按壓沒有套用：胸部的材質不是 lilMCR，或超出數量上限。", new[] { "Soft press is not applied: the chest material does not use lilMCR, or a limit would be exceeded.", "やわらかい押し込みは適用されません。胸のマテリアルが lilMCR ではないか、上限を超えます。", "부드러운 눌림이 적용되지 않습니다. 가슴 머티리얼이 lilMCR이 아니거나 한도를 넘습니다." } },
+            { "開啟預覽（不用進 Play Mode）", new[] { "Open preview (no Play Mode needed)", "プレビューを開く（Play Mode 不要）", "미리보기 열기 (Play Mode 불필요)" } },
             { "變形量已自動降到 {0:0}%，避免衣服與身體互相穿過。", new[] { "Deformation was reduced to {0:0}% so clothes and body do not pass through each other.", "服と体が互いに突き抜けないよう、変形量を自動で {0:0}% に下げました。", "옷과 몸이 서로 뚫고 지나가지 않도록 변형량을 {0:0}%로 자동으로 낮췄습니다." } },
             { "複製設定碼", new[] { "Copy settings code", "設定コードをコピー", "설정 코드 복사" } },
             { "貼上設定碼", new[] { "Paste settings code", "設定コードを貼り付け", "설정 코드 붙여넣기" } },

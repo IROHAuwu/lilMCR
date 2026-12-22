@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using VRC.Dynamics;
+using liltoon_MCR;
 
 namespace lilMCR.SoftPhysics
 {
@@ -52,6 +53,13 @@ namespace lilMCR.SoftPhysics
         public SoftQuality quality;
         public SoftTuning tuning;
         public SoftField field;
+        public bool zones;
+        public bool skinPress;              // the body's breast materials take the breast profile of Skin Press
+        public float press;                 // metres each side may be pushed flat against the other, 0 = they stop before touching
+        public readonly List<KeyValuePair<Renderer, int>> pressSlots = new List<KeyValuePair<Renderer, int>>();
+        public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
+        /// <summary>Every mesh the build may deform, read once.</summary>
+        public readonly List<KeyValuePair<SkinnedMeshRenderer, SoftSkin>> skins = new List<KeyValuePair<SkinnedMeshRenderer, SoftSkin>>();
         public int physBones, colliders, contacts;          // on the avatar now
         public int addPhysBones, addColliders, addContacts;  // what the build adds
 
@@ -147,10 +155,66 @@ namespace lilMCR.SoftPhysics
             plan.Count(avatar, settings.quality);
             if (plan.quality >= SoftQuality.Medium)
             {
+                foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    if (settings.excludedRenderers != null && settings.excludedRenderers.Contains(r)) continue;
+                    SoftSkin s = r == plan.body ? skin : SoftSkin.Read(r, plan.torso, plan.left.bones, plan.right.bones);
+                    if (s != null) plan.skins.Add(new KeyValuePair<SkinnedMeshRenderer, SoftSkin>(r, s));
+                }
                 float flow = plan.quality >= SoftQuality.High ? plan.tuning.flow : 0f;
                 plan.field = new SoftField(plan.left.shape, plan.right.shape, flow, plan.tuning.squash);
+                if (plan.zones)
+                {
+                    plan.zoneSet = SoftZones.Create(plan, plan.field, plan.skins);
+                    if (plan.zoneSet == null) { plan.zones = false; plan.Cost(plan.quality); }
+                }
+                plan.PlanPress(avatar, settings);
             }
             return plan;
+        }
+
+        // ---------------------------------------------------------------- Skin Press
+
+        const float PressLimit = 0.003f;    // at avatar scale 1
+
+        void PlanPress(GameObject avatar, MacaronSoftPhysics settings)
+        {
+            if (quality < SoftQuality.Ultra || !settings.skinPress || MacaronIndentBridge.SupportsBreastPress == null) return;
+            bool bodyOk = false, all = true;
+            foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in skins)
+            {
+                Material[] materials = e.Key.sharedMaterials;
+                Mesh mesh = e.Key.sharedMesh;
+                bool ok = true;
+                int first = pressSlots.Count;
+                for (int i = 0; i < materials.Length && ok; i++)
+                {
+                    // Extra materials draw the last submesh again.
+                    if (!Reaches(mesh, Mathf.Min(i, mesh.subMeshCount - 1), e.Value)) continue;
+                    ok = materials[i] != null && MacaronIndentBridge.SupportsBreastPress(materials[i]);
+                    if (ok) pressSlots.Add(new KeyValuePair<Renderer, int>(e.Key, i));
+                }
+                if (!ok) pressSlots.RemoveRange(first, pressSlots.Count - first);
+                if (e.Key == body) bodyOk = ok;
+                all &= ok;
+            }
+            // Clothes must not dent over skin that does not.
+            if (!bodyOk || pressSlots.Count == 0) { pressSlots.Clear(); return; }
+            var renderers = new HashSet<Renderer>();
+            foreach (KeyValuePair<Renderer, int> s in pressSlots) renderers.Add(s.Key);
+            int groups = (renderers.Count + 3) / 4;
+            int more = 2 + groups + (MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar) ? 0 : groups);
+            if (settings.quality == SoftQuality.Auto && contacts + addContacts + more > 24) { pressSlots.Clear(); return; }
+            addContacts += more;
+            skinPress = true;
+            if (all) press = Mathf.Min(PressLimit * Mathf.Abs(avatar.transform.lossyScale.x), 0.05f * Mathf.Min(left.shape.radius, right.shape.radius));
+        }
+
+        static bool Reaches(Mesh mesh, int subMesh, SoftSkin skin)
+        {
+            foreach (int v in mesh.GetIndices(subMesh))
+                if (skin.leftWeight[v] > 0.02f || skin.rightWeight[v] > 0.02f) return true;
+            return false;
         }
 
         // ---------------------------------------------------------------- bones
@@ -348,6 +412,12 @@ namespace lilMCR.SoftPhysics
             return loadCache;
         }
 
+        /// <summary>Total body weight on one bone. Valid after Create.</summary>
+        internal float LoadOf(Transform bone)
+        {
+            return bone != null && loadCache != null && loadCache.TryGetValue(bone, out float w) ? w : 0f;
+        }
+
         bool Measure(SoftSidePlan side, SoftSkin skin)
         {
             Dictionary<Transform, float> load = Load(skin);
@@ -462,13 +532,23 @@ namespace lilMCR.SoftPhysics
             physBones = avatar.GetComponentsInChildren<VRCPhysBoneBase>(true).Length;
             colliders = avatar.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length;
             contacts = avatar.GetComponentsInChildren<ContactBase>(true).Length;
-            if (wanted != SoftQuality.Auto) { quality = wanted; Cost(quality); return; }
+            if (wanted != SoftQuality.Auto)
+            {
+                quality = wanted;
+                zones = quality >= SoftQuality.High;
+                Cost(quality);
+                return;
+            }
             // VRChat PC "Medium": 16 PhysBones, 16 colliders, 24 contacts.
             for (quality = SoftQuality.Ultra; quality > SoftQuality.Low; quality--)
             {
+                zones = quality >= SoftQuality.High;
                 Cost(quality);
+                // The zones are the first thing to give up: two PhysBones for the smallest visible change.
+                if (zones && physBones + addPhysBones > 16) { zones = false; Cost(quality); }
                 if (physBones + addPhysBones <= 16 && colliders + addColliders <= 16 && contacts + addContacts <= 24) return;
             }
+            zones = false;
             Cost(quality);
         }
 
@@ -482,6 +562,7 @@ namespace lilMCR.SoftPhysics
             addColliders = 0;
             addContacts = 0;
             if (q >= SoftQuality.High && tuning.flow > 0f) { addPhysBones++; addContacts = 4; }
+            if (zones) addPhysBones += 2;
             if (q >= SoftQuality.Ultra) addColliders = 4;
         }
     }

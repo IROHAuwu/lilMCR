@@ -3772,7 +3772,7 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
     {
         int count = MCR_IndentTargetCount();
         [branch]
-        if(count <= 0) return;
+        if(MCR_INDENT_NO_CONTACT(count)) return;
 
         int vertexHand = (indentPosHand.w > 0.5) ? 1 : ((indentPosHand.w < -0.5) ? -1 : 0);
         float sLen2 = dot(indentSmoothWS, indentSmoothWS);

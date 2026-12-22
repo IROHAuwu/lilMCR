@@ -11,10 +11,15 @@ namespace lilMCR.SoftPhysics
         const string MenuPath = "Macaron/Soft Physics 揺れと柔らかさ";
         static bool advanced;
 
+        /// <summary>Set by the NDMF assembly: the preview needs a real build.</summary>
+        internal static System.Action<MacaronSoftPhysics> OpenPreview;
+
 #if LILMCR_VRCSDK_AVATARS
         SoftPlan plan;
 #endif
+#pragma warning disable 0414 // only read when the avatar SDK is installed
         bool dirty = true;
+#pragma warning restore 0414
 
         [MenuItem(MenuPath, false, 54)]
         static void AddToSelectedAvatar()
@@ -75,21 +80,7 @@ namespace lilMCR.SoftPhysics
 
             serializedObject.Update();
             EditorGUI.BeginChangeCheck();
-            Popup("quality", SoftText.T("品質"), SoftText.Qualities());
-            Popup("feel", SoftText.T("手感"), SoftText.Feels());
-            EditorGUILayout.HelpBox(SoftText.QualityHelp((SoftQuality)serializedObject.FindProperty("quality").intValue), MessageType.None);
-
-            SerializedProperty s = serializedObject.FindProperty("sliders");
-            Percent(s, "bounce", SoftText.T("彈跳"), SoftText.T("越高晃動越慢、越大。"));
-            Percent(s, "swing", SoftText.T("擺動範圍"), SoftText.T("可以偏離原位的最大角度。"));
-            Percent(s, "sideways", SoftText.T("左右晃動"), SoftText.T("往左右偏的角度。往內側會自動停在胸口中線之前。"));
-            Percent(s, "aftershock", SoftText.T("餘震"), SoftText.T("停下後繼續晃動的時間。"));
-            Percent(s, "support", SoftText.T("托高"), SoftText.T("像穿著內衣一樣支撐，越高越穩。"));
-            int q = serializedObject.FindProperty("quality").intValue;
-            using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low))
-                Percent(s, "squash", SoftText.T("壓扁與拉伸"), SoftText.T("晃動或被推擠時的變形量。需要「中」以上。"));
-            using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low || q == (int)SoftQuality.Medium))
-                Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("躺下、側身、前傾時順著重力流動的量。需要「高」以上。"));
+            DrawSettings(serializedObject);
 
             advanced = MacaronGUI.InsetFoldout(advanced, SoftText.T("骨骼與網格"));
             if (advanced)
@@ -103,13 +94,51 @@ namespace lilMCR.SoftPhysics
             serializedObject.ApplyModifiedProperties();
 
             GUILayout.Space(4f);
+            using (new EditorGUI.DisabledScope(OpenPreview == null || EditorUtility.IsPersistent(c)))
+                if (GUILayout.Button(SoftText.T("開啟預覽（不用進 Play Mode）"), GUILayout.Height(26f))) OpenPreview(c);
+            GUILayout.Space(4f);
             DrawPlan(c);
             DrawButtons(c);
         }
 
-        void Popup(string property, string label, string[] options)
+        /// <summary>The settings themselves, shared with the preview window. The caller updates and applies the object.</summary>
+        internal static void DrawSettings(SerializedObject so)
         {
-            SerializedProperty p = serializedObject.FindProperty(property);
+            Popup(so, "quality", SoftText.T("品質"), SoftText.Qualities());
+            Popup(so, "feel", SoftText.T("手感"), SoftText.Feels());
+            EditorGUILayout.HelpBox(SoftText.QualityHelp((SoftQuality)so.FindProperty("quality").intValue), MessageType.None);
+
+            SerializedProperty s = so.FindProperty("sliders");
+            Percent(s, "bounce", SoftText.T("彈跳"), SoftText.T("越高晃動越慢、越大。"));
+            Percent(s, "swing", SoftText.T("擺動範圍"), SoftText.T("可以偏離原位的最大角度。"));
+            Percent(s, "sideways", SoftText.T("左右晃動"), SoftText.T("往左右偏的角度。往內側會自動停在胸口中線之前。"));
+            Percent(s, "aftershock", SoftText.T("餘震"), SoftText.T("停下後繼續晃動的時間。"));
+            Percent(s, "support", SoftText.T("托高"), SoftText.T("像穿著內衣一樣支撐，越高越穩。"));
+            int q = so.FindProperty("quality").intValue;
+            using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low))
+                Percent(s, "squash", SoftText.T("壓扁與拉伸"), SoftText.T("晃動或被推擠時的變形量。需要「中」以上。"));
+            using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low || q == (int)SoftQuality.Medium))
+                Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("躺下、側身、前傾時順著重力流動的量。需要「高」以上。"));
+
+            using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
+                EditorGUILayout.PropertyField(so.FindProperty("skinPress"), new GUIContent(SoftText.T("柔軟按壓（Skin Press）"),
+                    SoftText.T("手按下胸部時凹得更軟，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。")));
+
+            Popup(so, "menu", SoftText.T("遊戲內選單"), SoftText.Menus());
+            var menu = (SoftMenu)so.FindProperty("menu").intValue;
+            if (menu != SoftMenu.None)
+            {
+#if LILMCR_MA
+                EditorGUILayout.HelpBox(SoftText.F("在遊戲選單加入「柔體物理」，使用 {0} bit 同步參數。", SoftText.MenuBits(menu, q == (int)SoftQuality.Low)), MessageType.None);
+#else
+                EditorGUILayout.HelpBox(SoftText.T("遊戲內選單需要 Modular Avatar 1.10 以上，目前不會產生。"), MessageType.Warning);
+#endif
+            }
+        }
+
+        static void Popup(SerializedObject so, string property, string label, string[] options)
+        {
+            SerializedProperty p = so.FindProperty(property);
             Rect r = EditorGUILayout.GetControlRect();
             using (var scope = new EditorGUI.PropertyScope(r, new GUIContent(label), p))
             {
@@ -148,9 +177,10 @@ namespace lilMCR.SoftPhysics
             if (root.GetComponentsInChildren<MacaronSoftPhysics>(true).Length > 1)
                 EditorGUILayout.HelpBox(SoftText.T("這個角色有多個 Soft Physics，只會套用第一個啟用的。"), MessageType.Warning);
             // The analysis reads whole meshes; redo it after a change, not on every repaint.
-            if (plan == null || (dirty && Event.current.type == EventType.Layout))
+            if (plan == null || (dirty && Event.current.type == EventType.Layout && GUIUtility.hotControl == 0))
             {
                 plan = SoftPlan.Create(root.gameObject, c);
+                plan.skins.Clear();
                 dirty = false;
             }
             if (!plan.Ok)
@@ -169,7 +199,16 @@ namespace lilMCR.SoftPhysics
                     : SoftText.T("角色沒有胸部 PhysBone，會在複本上新增。"));
                 if (SoftPlan.Asleep(plan.left.own) || SoftPlan.Asleep(plan.right.own) || SoftPlan.Asleep(plan.both))
                     Line(SoftText.T("角色原本的胸部 PhysBone 是關閉的，會在複本上打開；由選單或動畫開關的則維持原樣。"));
-                Line(SoftText.F("新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 0", plan.addPhysBones, plan.addColliders, plan.addContacts));
+                Line(SoftText.F("新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", plan.addPhysBones, plan.addColliders, plan.addContacts,
+                    SoftText.MenuBits(c.menu, plan.quality == SoftQuality.Low)));
+                if (plan.zoneSet != null)
+                    Line(SoftText.F("左右各分成中心與下緣、內側、外側四區，外圍會稍晚跟上（最多 {0:0.#} 度）。", plan.zoneSet.Left.angle));
+                else if (plan.quality >= SoftQuality.High)
+                    Line(SoftText.T("沒有使用四區權重：網格的骨骼權重已滿，或自動品質為了留在上限內而省略。"));
+                if (plan.skinPress)
+                    Line(SoftText.T(plan.press > 0f ? "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。" : "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。"));
+                else if (c.skinPress && plan.quality == SoftQuality.Ultra)
+                    Line(SoftText.T("柔軟按壓沒有套用：胸部的材質不是 lilMCR，或超出數量上限。"));
                 if (plan.field != null && plan.field.Limiter < 0.995f)
                     Line(SoftText.F("變形量已自動降到 {0:0}%，避免衣服與身體互相穿過。", plan.field.Limiter * 100f));
             }

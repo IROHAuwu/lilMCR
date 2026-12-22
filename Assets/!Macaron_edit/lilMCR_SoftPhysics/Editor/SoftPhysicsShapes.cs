@@ -45,7 +45,7 @@ namespace lilMCR.SoftPhysics
 
             var s = new SoftSkin
             {
-                world = ShapedVertices(r, mesh), matrix = new Matrix4x4[n], torso = new float[n], leftWeight = new float[n], rightWeight = new float[n],
+                matrix = new Matrix4x4[n], torso = new float[n], leftWeight = new float[n], rightWeight = new float[n],
             };
             var counts = mesh.GetBonesPerVertex();
             var weights = mesh.GetAllBoneWeights();
@@ -74,21 +74,26 @@ namespace lilMCR.SoftPhysics
                     s.torso[v] *= k; s.leftWeight[v] *= k; s.rightWeight[v] *= k;
                 }
                 s.matrix[v] = m;
-                s.world[v] = m.MultiplyPoint3x4(s.world[v]);
             }
+            s.world = ShapedVertices(r, mesh, s);
+            for (int v = 0; v < n; v++)
+                if (s.matrix[v] != Matrix4x4.zero) s.world[v] = s.matrix[v].MultiplyPoint3x4(s.world[v]);
             return s;
         }
 
         // Mesh vertices with the renderer's current shape keys applied (a body slider set in the scene moves the skin).
-        static Vector3[] ShapedVertices(SkinnedMeshRenderer r, Mesh mesh)
+        // Keys that crumple the chest away under clothes are left out: they hide the skin, they do not give it its size,
+        // and an outfit menu may take them back in game.
+        static Vector3[] ShapedVertices(SkinnedMeshRenderer r, Mesh mesh, SoftSkin skin)
         {
             Vector3[] p = mesh.vertices;
-            Vector3[] a = null, b = null;
+            Vector3[] a = null, b = null, source = null;
+            List<int> chest = null;
             for (int i = 0; i < mesh.blendShapeCount; i++)
             {
                 float w = r.GetBlendShapeWeight(i);
                 if (Mathf.Abs(w) < 1e-4f) continue;
-                if (a == null) { a = new Vector3[p.Length]; b = new Vector3[p.Length]; }
+                if (a == null) { a = new Vector3[p.Length]; b = new Vector3[p.Length]; source = mesh.vertices; chest = ChestTriangles(mesh, skin); }
                 int frames = mesh.GetBlendShapeFrameCount(i), hi = 0;
                 while (hi < frames - 1 && mesh.GetBlendShapeFrameWeight(i, hi) < w) hi++;
                 float wh = mesh.GetBlendShapeFrameWeight(i, hi);
@@ -97,17 +102,56 @@ namespace lilMCR.SoftPhysics
                 {
                     if (Mathf.Abs(wh) < 1e-6f) continue;
                     float k = w / wh;
-                    for (int v = 0; v < p.Length; v++) p[v] += b[v] * k;
+                    for (int v = 0; v < p.Length; v++) b[v] *= k;
                 }
                 else
                 {
                     float wl = mesh.GetBlendShapeFrameWeight(i, hi - 1);
                     float k = Mathf.Abs(wh - wl) < 1e-6f ? 1f : (w - wl) / (wh - wl);
                     mesh.GetBlendShapeFrameVertices(i, hi - 1, a, null, null);
-                    for (int v = 0; v < p.Length; v++) p[v] += Vector3.LerpUnclamped(a[v], b[v], k);
+                    for (int v = 0; v < p.Length; v++) b[v] = Vector3.LerpUnclamped(a[v], b[v], k);
                 }
+                if (Crumples(source, b, chest, 1e-3f * mesh.bounds.size.magnitude)) continue;
+                for (int v = 0; v < p.Length; v++) p[v] += b[v];
             }
             return p;
+        }
+
+        static List<int> ChestTriangles(Mesh mesh, SoftSkin skin)
+        {
+            var list = new List<int>();
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                if (mesh.GetTopology(i) != MeshTopology.Triangles) continue;
+                int[] t = mesh.GetTriangles(i);
+                for (int k = 0; k < t.Length; k += 3)
+                {
+                    bool on = true;
+                    for (int c = 0; c < 3; c++) on &= skin.leftWeight[t[k + c]] + skin.rightWeight[t[k + c]] >= 0.05f;
+                    if (on) { list.Add(t[k]); list.Add(t[k + 1]); list.Add(t[k + 2]); }
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// True when the part of the chest that a shape moves loses nearly all of its area. Flattening a breast
+        /// completely still keeps about half of it.
+        /// </summary>
+        internal static bool Crumples(Vector3[] source, Vector3[] delta, List<int> triangles, float moved)
+        {
+            const float left = 0.2f;
+            float limit = moved * moved;
+            double before = 0, after = 0;
+            for (int k = 0; k < triangles.Count; k += 3)
+            {
+                int i = triangles[k], j = triangles[k + 1], l = triangles[k + 2];
+                if (delta[i].sqrMagnitude < limit || delta[j].sqrMagnitude < limit || delta[l].sqrMagnitude < limit) continue;
+                Vector3 e = source[j] - source[i], f = source[l] - source[i];
+                before += Vector3.Cross(e, f).magnitude;
+                after += Vector3.Cross(e + delta[j] - delta[i], f + delta[l] - delta[i]).magnitude;
+            }
+            return before > 0 && after < left * before;
         }
     }
 

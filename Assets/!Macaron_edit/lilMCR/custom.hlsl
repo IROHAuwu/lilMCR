@@ -11,6 +11,22 @@
 
 #define MCR_INDENT_TESS_SUPPORTED 1
 
+// Breast profile of Skin Press: declared only in its own variants.
+#if defined(_MCR_INDENT_BREAST_ON)
+    #define MCR_BREAST_CUSTOM_PROPERTIES \
+        float _MCR_IndentBreastMode; \
+        float _MCR_IndentBreastDepth; \
+        float _MCR_IndentBreastSoftness; \
+        float _MCR_IndentBreastBulge; \
+        float _MCR_IndentBreastPress;
+    #define MCR_BREAST_CUSTOM_UNIFORMS \
+        uniform float4x4 _VRChatContact_Transforms_MCR_SoftPair[9]; \
+        uniform float4 _VRChatContact_Data_MCR_SoftPair[9];
+#else
+    #define MCR_BREAST_CUSTOM_PROPERTIES
+    #define MCR_BREAST_CUSTOM_UNIFORMS
+#endif
+
 #if defined(_MCR_INDENT_ON)
     #define MCR_INDENT_CUSTOM_PROPERTIES \
         float _MCR_IndentEnable; \
@@ -45,11 +61,13 @@
         float _MCR_IndentTessEnable; \
         float _MCR_IndentTessMaxFactor; \
         float _MCR_IndentTessTargetEdge; \
-        float _MCR_IndentTessMode;
+        float _MCR_IndentTessMode; \
+        MCR_BREAST_CUSTOM_PROPERTIES
     #define MCR_INDENT_CUSTOM_TEXTURES \
         TEXTURE2D(_MCR_IndentMask); \
         uniform float4x4 _VRChatContact_Transforms_MCR_Indent[9]; \
-        uniform float4 _VRChatContact_Data_MCR_Indent[9];
+        uniform float4 _VRChatContact_Data_MCR_Indent[9]; \
+        MCR_BREAST_CUSTOM_UNIFORMS
 #else
     #define MCR_INDENT_CUSTOM_PROPERTIES
     #define MCR_INDENT_CUSTOM_TEXTURES

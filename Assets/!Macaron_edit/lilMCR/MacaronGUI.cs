@@ -41,6 +41,26 @@ namespace liltoon_MCR
         public static Action<GameObject> OpenSetupWindow;
         public static Action OnUnifiedWindowClosed;
         public static bool IsAvailable { get { return AddOrUpdateIndent != null; } }
+
+        /// <summary>Build time: can this material take the breast profile of Skin Press?</summary>
+        public static Func<Material, bool> SupportsBreastPress;
+        /// <summary>Returns the mutual press that was really set: 0 when an outfit animation can swap in a material without it.</summary>
+        public static Func<MacaronBreastPress, float> ApplyBreastPress;
+    }
+
+    /// <summary>What lilMCR Soft Physics asks Skin Press for. Lengths are metres at avatar scale 1.</summary>
+    public sealed class MacaronBreastPress
+    {
+        // Contact tags of the two senders that mark the breasts, in the bit order mcr_indent.hlsl reads.
+        public const string TagLeft = "MCR_SoftBreastL", TagRight = "MCR_SoftBreastR";
+        public const string Parameter = "MCR_SoftPair";
+
+        public GameObject avatar;
+        public readonly List<KeyValuePair<Renderer, int>> slots = new List<KeyValuePair<Renderer, int>>();
+        public float depth, softness, bulge;
+        public float press;         // how far each side may be pushed flat against the other, 0 = off
+        public Action<UnityEngine.Object> save;
+        public Func<UnityEngine.Object, bool> isTemporary;
     }
 
     //==============================================================================================

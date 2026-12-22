@@ -541,6 +541,7 @@ namespace liltoon_MCR.Indent
             }
 
             if (allTargetRenderers.Count == 0) return;
+            MacaronIndentBreast.CreateReceivers(ctx.AvatarRootObject, allTargetRenderers);
 
             BuildTarget buildTarget = EditorUserBuildSettings.activeBuildTarget;
             var cloneCache = new Dictionary<BuildMaterialCloneKey, Material>();
