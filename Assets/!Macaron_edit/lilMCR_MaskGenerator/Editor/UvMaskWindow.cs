@@ -177,7 +177,12 @@ namespace LilMCR.MaskGenerator
             return byMeshName;
         }
 
-        void OnEnable() { Selection.selectionChanged += Repaint; wantsMouseMove = true; }
+        void OnEnable()
+        {
+            Selection.selectionChanged += Repaint; wantsMouseMove = true;
+            // A script reload or Play Mode keeps the plain arrays (and so the selection) but not the pick grid.
+            if(selected != null && islands != null && uv != null && indices != null && cells == null) BuildPickGrid();
+        }
         void OnFocus() { lastMeshHashCheckTime = 0; cachedSlotLabels = null; }
 
         void OnProjectChange()

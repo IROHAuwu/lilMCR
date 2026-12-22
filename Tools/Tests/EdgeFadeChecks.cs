@@ -1,6 +1,6 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules.
 // Unity -batchmode -projectPath <copy> -executeMethod EdgeFadeChecks.Run -logFile <log>   (with a graphics device)
-// Edge Fade UV coverage, Material Variants and reuse of its files.
+// Edge Fade UV coverage, Material Variants and reuse of its files, and the Mask Generator after a script reload.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -114,6 +114,28 @@ public static class EdgeFadeChecks
         finally { Object.DestroyImmediate(user); Object.DestroyImmediate(copy); }
     }
 
+    // A script reload keeps the plain arrays of the window but not the pick grid.
+    static void CheckMaskWindowReload()
+    {
+        Type type = Find("LilMCR.MaskGenerator.UvMaskWindow");
+        var window = ScriptableObject.CreateInstance(type);
+        object Get(string f) => type.GetField(f, All).GetValue(window);
+        void Call(string m, params object[] a) => type.GetMethod(m, All).Invoke(window, a);
+        try
+        {
+            var r = Card(NewAsset(new Material(MacaronCore.MainShader), "Mask.mat"));
+            type.GetField("source", All).SetValue(window, r); Call("Load");
+            Require(Get("cells") != null && (int)Get("mode") == 1, "the card was not loaded");
+            Call("OnDisable");
+            type.GetField("cells", All).SetValue(window, null);
+            foreach (string f in new[] { "broadTriangles", "islandMembers" }) { object list = Get(f); list.GetType().GetMethod("Clear").Invoke(list, null); }
+            Call("OnEnable");
+            Call("PaintAt", new Vector2(.5f, .5f), .01f);
+            Require(((bool[])Get("selected")).All(v => v), "the UV island is not selected");
+        }
+        finally { Object.DestroyImmediate(window); }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
@@ -129,6 +151,7 @@ public static class EdgeFadeChecks
         Test("piece across the tile border", CheckAcrossBorder);
         Test("material variant", CheckVariant);
         Test("apply again with preview copies", CheckReuse);
+        Test("mask generator after a reload", CheckMaskWindowReload);
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Debug.Log("EDGEFADE RESULT passed=" + passed + " failed=" + failed);
         EditorApplication.Exit(failed == 0 ? 0 : 1);
