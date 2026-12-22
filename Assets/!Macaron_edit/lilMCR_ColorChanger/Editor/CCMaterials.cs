@@ -351,6 +351,12 @@ namespace liltoon_MCR.ColorChanger
             return m.HasProperty("_MainTexHSVG") ? m.GetVector("_MainTexHSVG") : new Vector4(0, 1, 1, 1);
         }
 
+        // lilToon limits the tone correction with the red channel of this mask.
+        public static Texture ToneMask(Material m)
+        {
+            return HasToneCorrection(m) && m.HasProperty("_MainColorAdjustMask") ? m.GetTexture("_MainColorAdjustMask") : null;
+        }
+
         public static bool HasToneCorrection(Material m)
         {
             Vector4 v = Hsvg(m);

@@ -114,7 +114,9 @@ namespace Chromaloom
         void Sync(){
             InvalidateMeshCache();
             var materials=mesh?mesh.sharedMaterials:null;
-            if(materials!=null&&groups.Any(g=>!Matches(g,materials)))Scan();
+            if(materials!=null&&groups.Any(g=>!Matches(g,materials)))
+                // Only the changed materials are read again; unsaved edits of the others stay.
+                Scan(groups.Where(g=>g.dirty&&Matches(g,materials)).ToList());
             Repaint();
         }
         static bool Matches(Group g,int i,Material[] materials)=>materials!=null&&i>=0&&i<materials.Length&&liltoon_MCR.MacaronCore.UnwrapPreviewMaterial(materials[i])==g.original;
@@ -163,8 +165,10 @@ namespace Chromaloom
             for(int i=0;i<rs.Length;i++)cachedMeshLabels[i]=i+"    "+(rs[i]?rs[i].name:"—");
             return cachedMeshLabels;
         }
-        void Scan(){
+        void Scan(List<Group> keep=null){
+            if(keep!=null)groups.RemoveAll(keep.Contains);
             Clear();
+            if(keep!=null)groups.AddRange(keep);
             if(!mesh||EditorUtility.IsPersistent(mesh)||!mesh.gameObject.scene.IsValid())return;
             var mats=liltoon_MCR.MacaronPreviewCoordinator.UnwrapRendererMaterials(mesh);
             for(int i=0;i<mats.Length;i++){
@@ -172,8 +176,11 @@ namespace Chromaloom
                 if(!m||!m.shader||!m.HasProperty("_MainTex")||!m.HasProperty("_MainTexHSVG"))continue;
                 var g=groups.Find(x=>x.original==m);
                 if(g==null){g=new Group();g.Init(m);groups.Add(g);}
-                g.slots.Add(i);
+                if(!g.slots.Contains(i))g.slots.Add(i);
             }
+            if(keep==null||keep.Count==0)return;
+            groups.Sort((a,b)=>a.slots.Min().CompareTo(b.slots.Min()));
+            foreach(var g in keep)Preview(g);
         }
         void Restore(Group g){
             if(mesh){
@@ -322,7 +329,8 @@ namespace Chromaloom
             imp.sRGBTexture=true;imp.mipmapEnabled=src.mipmapCount>1;imp.streamingMipmaps=imp.mipmapEnabled;
             imp.textureCompression=srcImp?srcImp.textureCompression:TextureImporterCompression.CompressedHQ;
             imp.maxTextureSize=Mathf.Clamp(Mathf.NextPowerOfTwo(Math.Max(src.width,src.height)),32,16384);
-            imp.filterMode=src.filterMode;imp.wrapMode=src.wrapMode;
+            imp.filterMode=src.filterMode;imp.wrapModeU=src.wrapModeU;imp.wrapModeV=src.wrapModeV;imp.anisoLevel=src.anisoLevel;
+            if(srcImp)imp.alphaIsTransparency=srcImp.alphaIsTransparency;
             imp.npotScale=TextureImporterNPOTScale.None;imp.alphaSource=TextureImporterAlphaSource.FromInput;
             imp.SaveAndReimport();
             var output=AssetDatabase.LoadAssetAtPath<Texture2D>(path);
@@ -335,21 +343,24 @@ namespace Chromaloom
             if((!allowExitingEditMode&&EditorApplication.isPlayingOrWillChangePlaymode)||EditorApplication.isPlaying||AnimationMode.InAnimationMode())throw new Exception(L("請先退出播放或動畫預覽","再生またはアニメーションのプレビューを終了してください。"));
             if(!AssetDatabase.Contains(g.source)||g.channels.Any(c=>c.input&&!AssetDatabase.Contains(c.input)))throw new Exception(L("請使用專案內的材質和貼圖。","プロジェクト内のマテリアルとテクスチャを使用してください。"));
             foreach(var c in g.channels)c.Render(Fx,g.source.HasProperty(c.hsvg));
-            if(merge)Validate(g.source,g.channels);
+            if(merge)Validate(g.original,g.channels);
             const string folder="Assets/lilMCR/PhotoCraft";
             if(!AssetDatabase.IsValidFolder("Assets/lilMCR"))AssetDatabase.CreateFolder("Assets","lilMCR");
             if(!AssetDatabase.IsValidFolder(folder))AssetDatabase.CreateFolder("Assets/lilMCR","PhotoCraft");
             string dir=AssetDatabase.GenerateUniqueAssetPath(folder+"/"+string.Concat(g.source.name.Select(ch=>Path.GetInvalidFileNameChars().Contains(ch)?'_':ch))+"_"+DateTime.Now.ToString("MMdd_HHmmss"));
             if(string.IsNullOrEmpty(AssetDatabase.CreateFolder(folder,Path.GetFileName(dir))))throw new IOException(L("目錄建立失敗","フォルダーを作成できませんでした。"));
-            var copy=new Material(g.source){hideFlags=HideFlags.None};
+            // A reopened draft starts from the current material, as its preview does; only the main color comes from the draft.
+            var copy=new Material(g.original){hideFlags=HideFlags.None};
             if(copy.isVariant)copy.parent=null;
+            if(g.original!=g.source&&copy.HasProperty("_MainGradationStrength")&&g.source.HasProperty("_MainGradationStrength"))
+                copy.SetFloat("_MainGradationStrength",g.source.GetFloat("_MainGradationStrength"));
             var recipe=CreateInstance<ColorRecipe>();
             recipe.start=g.source;recipe.channels=g.channels;
             string draft=dir+"/Layers.asset";
             bool committed=false;
             try{
                 if(merge){
-                    var image=Export(Merge(g.source,g.channels),dir+"/Main.png",g.channels[0].input);
+                    var image=Export(Merge(copy,g.channels),dir+"/Main.png",g.channels[0].input);
                     foreach(var c in g.channels){
                         if(!copy.HasProperty(c.tex))continue;
                         copy.SetTexture(c.tex,c.number==0?image:null);
@@ -374,6 +385,13 @@ namespace Chromaloom
                         string psdPath=dir+"/Main"+(c.number+1)+"_Layers.psd";
                         c.psd.Save(psdPath,false);
                         AssetDatabase.ImportAsset(psdPath,ImportAssetOptions.ForceSynchronousImport);
+                        // The default import limits the draft to 2048; a reopened draft must keep the working size.
+                        if(AssetImporter.GetAtPath(psdPath) is TextureImporter psdImport){
+                            psdImport.maxTextureSize=Mathf.Clamp(Mathf.NextPowerOfTwo(Math.Max(c.input.width,c.input.height)),32,16384);
+                            if(AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(c.input)) is TextureImporter inputImport)psdImport.npotScale=inputImport.npotScale;
+                            psdImport.wrapModeU=c.input.wrapModeU;psdImport.wrapModeV=c.input.wrapModeV;psdImport.filterMode=c.input.filterMode;
+                            psdImport.mipmapEnabled=c.input.mipmapCount>1;psdImport.SaveAndReimport();
+                        }
                         var imported=AssetDatabase.LoadAssetAtPath<Texture2D>(psdPath);
                         if(!imported)throw new IOException(L("PSD 匯入失敗，未套用","PSDをインポートできなかったため適用しませんでした。"));
                         c.input=imported;

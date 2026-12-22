@@ -600,36 +600,26 @@ Shader "Hidden/lilMCR/ColorChanger"
             #pragma fragment frag
             #pragma target 3.5
             float4 _HSVG;
+            sampler2D _HsvgMask;
 
-            float3 RgbToHsv(float3 c)
+            // Same math and color space as lilToneCorrection (lil_common_functions.hlsl), so the result matches the avatar.
+            float3 ToneCorrection(float3 c)
             {
-                float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-                float4 p = c.g < c.b ? float4(c.bg, K.wz) : float4(c.gb, K.xy);
-                float4 q = c.r < p.x ? float4(p.xyw, c.r) : float4(c.r, p.yzx);
+                c = pow(abs(c), _HSVG.w);
+                float4 p = (c.b > c.g) ? float4(c.bg, -1.0, 2.0 / 3.0) : float4(c.gb, 0.0, -1.0 / 3.0);
+                float4 q = (p.x > c.r) ? float4(p.xyw, c.r) : float4(c.r, p.yzx);
                 float d = q.x - min(q.w, q.y);
                 float e = 1.0e-10;
-                return float3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
-            }
-
-            float3 HsvToRgb(float3 c)
-            {
-                float4 K = float4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-                float3 p = abs(frac(c.xxx + K.xyz) * 6.0 - K.www);
-                return c.z * lerp(K.xxx, saturate(p - K.xxx), c.y);
+                float3 hsv = float3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+                hsv = float3(hsv.x + _HSVG.x, saturate(hsv.y * _HSVG.y), saturate(hsv.z * _HSVG.z));
+                return hsv.z - hsv.z * hsv.y + hsv.z * hsv.y * saturate(abs(frac(hsv.x + float3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0);
             }
 
             float4 frag(v2f_img i) : SV_Target
             {
                 float4 c = tex2D(_MainTex, i.uv);
-                float3 s = LinearToSrgb3(ReadLinear(c.rgb));
-                s = max(s, 0);
-                s = s > 0 ? pow(max(s, 1e-12), max(_HSVG.w, 1e-4)) : 0.0.xxx;
-                float3 hsv = RgbToHsv(s);
-                hsv.x = frac(hsv.x + _HSVG.x);
-                hsv.y = saturate(hsv.y * _HSVG.y);
-                hsv.z = hsv.z * _HSVG.z;
-                s = HsvToRgb(hsv);
-                return float4(WriteColor(SrgbToLinear3(saturate(s)) * _Tint.rgb), c.a);
+                float3 toned = lerp(c.rgb, ToneCorrection(c.rgb), tex2D(_HsvgMask, i.uv).r);
+                return float4(WriteColor(ReadLinear(saturate(toned)) * _Tint.rgb), c.a);
             }
             ENDCG
         }

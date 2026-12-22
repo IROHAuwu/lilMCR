@@ -76,6 +76,7 @@ namespace liltoon_MCR.ColorChanger
         public Color tint = Color.white;
         public Vector4 hsvg = new Vector4(0, 1, 1, 1);
         public bool tone;
+        public Texture toneMask;
         public readonly List<CCSlot> slots = new List<CCSlot>();
         public readonly List<string> parts = new List<string>();
         public float meshArea;
@@ -362,7 +363,8 @@ namespace liltoon_MCR.ColorChanger
         {
             Texture t = CCMaterials.MainTex(m);
             string tk = t == null ? "none:" + m.GetInstanceID() : t.GetInstanceID().ToString();
-            return (int)c + "|" + tk + "|" + CCMath.Hex(CCMaterials.MaterialTint(m)) + "|" + CCMaterials.Hsvg(m);
+            Texture mask = CCMaterials.ToneMask(m);
+            return (int)c + "|" + tk + "|" + CCMath.Hex(CCMaterials.MaterialTint(m)) + "|" + CCMaterials.Hsvg(m) + (mask != null ? "|" + mask.GetInstanceID() : "");
         }
 
         void AddToJob(List<CCTexJob> jobs, CCSlot s, CCCategory c, bool outfit)
@@ -379,6 +381,7 @@ namespace liltoon_MCR.ColorChanger
                     tint = CCMaterials.MaterialTint(s.material),
                     hsvg = CCMaterials.Hsvg(s.material),
                     tone = CCMaterials.HasToneCorrection(s.material),
+                    toneMask = CCMaterials.ToneMask(s.material),
                     category = jc,
                 };
                 if(!outfit && job.source == null) return;
@@ -394,13 +397,20 @@ namespace liltoon_MCR.ColorChanger
         static void Decode(CCTexJob j)
         {
             if(j.source == null) return;
-            Vector2Int size = CCGpu.OutputSize(j.source);
-            j.toned = CCGpu.NewColorRT(size.x, size.y);
-            Material m = CCGpu.Mat;
-            m.SetVector("_HSVG", j.tone ? j.hsvg : new Vector4(0f, 1f, 1f, 1f));
-            m.SetVector("_Tint", LinearTint(j.tint));
-            Graphics.Blit(j.source, j.toned, m, CCGpu.PassDecode);
+            j.toned = Decoded(j.source, j.tone ? j.hsvg : new Vector4(0f, 1f, 1f, 1f), j.toneMask, j.tint);
             j.tint = Color.white;
+        }
+
+        static RenderTexture Decoded(Texture source, Vector4 hsvg, Texture mask, Color tint)
+        {
+            Vector2Int size = CCGpu.OutputSize(source);
+            RenderTexture rt = CCGpu.NewColorRT(size.x, size.y);
+            Material m = CCGpu.Mat;
+            m.SetVector("_HSVG", hsvg);
+            m.SetTexture("_HsvgMask", mask != null ? mask : Texture2D.whiteTexture);
+            m.SetVector("_Tint", LinearTint(tint));
+            Graphics.Blit(source, rt, m, CCGpu.PassDecode);
+            return rt;
         }
 
         static void BakeLayers(CCTexJob j)
@@ -446,7 +456,10 @@ namespace liltoon_MCR.ColorChanger
                              || (Has(m, p + "TexAngle") && Mathf.Abs(m.GetFloat(p + "TexAngle")) > 1e-4f);
             bool animated = (Has(m, p + "Tex_ScrollRotate") && m.GetVector(p + "Tex_ScrollRotate") != Vector4.zero)
                             || (Has(m, p + "DissolveParams") && m.GetVector(p + "DissolveParams").x > 0.5f) || on("_AudioLink2Main" + n);
-            return !projected && !animated && !on(p + "TexAlphaMode");
+            bool shaded = (Has(m, p + "EnableLighting") && m.GetFloat(p + "EnableLighting") < 0.999f) || on(p + "Tex_Cull")
+                          || (Has(m, p + "DistanceFade") && Mathf.Abs(m.GetVector(p + "DistanceFade").z) > 1e-4f)
+                          || (Has(m, "_MCR_Main" + n + "TexHSVG") && m.GetVector("_MCR_Main" + n + "TexHSVG") != new Vector4(0f, 1f, 1f, 1f));
+            return !projected && !animated && !shaded && !on(p + "TexAlphaMode");
         }
 
         // ---------------- Outfit analysis ----------------
@@ -2113,6 +2126,13 @@ namespace liltoon_MCR.ColorChanger
 
         void DyeSlot(CCMeshColor mc, CCSlot slot, Func<int, bool> filter, Func<int, float> heightOf, Result r)
         {
+            RenderTexture decoded = null;
+            try { DyeSlot(mc, slot, filter, heightOf, r, ref decoded); }
+            finally { CCGpu.Release(decoded); }
+        }
+
+        void DyeSlot(CCMeshColor mc, CCSlot slot, Func<int, bool> filter, Func<int, float> heightOf, Result r, ref RenderTexture decoded)
+        {
             if(slot.material == null || !slot.material.HasProperty("_MainTex")) return;
             Material baseMat;
             bool generated = r.materials.TryGetValue(slot.material, out baseMat);
@@ -2127,6 +2147,15 @@ namespace liltoon_MCR.ColorChanger
             Texture srcTex = fromOriginal ? slot.material.GetTexture("_MainTex") : null;
             Color srcTint = fromOriginal && slot.material.HasProperty("_Color") ? slot.material.GetColor("_Color") : Color.white;
             if(fromOriginal && (srcTex == null || srcTex.dimension != UnityEngine.Rendering.TextureDimension.Tex2D)) fromOriginal = false;
+            Texture like = input;
+            Texture raw = fromOriginal ? srcTex : generated ? null : input;
+            if(raw != null && raw.dimension == UnityEngine.Rendering.TextureDimension.Tex2D && CCMaterials.HasToneCorrection(slot.material))
+            {
+                // The output resets lilToon's tone correction, so it has to be part of the colors read here.
+                decoded = Decoded(raw, CCMaterials.Hsvg(slot.material), CCMaterials.ToneMask(slot.material), fromOriginal ? srcTint : tint);
+                if(fromOriginal) { srcTex = decoded; srcTint = Color.white; }
+                else { input = decoded; tint = Color.white; }
+            }
             Material m = prev != null ? prev.material
                 : CloneStandaloneMaterial(baseMat, slot.material.name + " (lilMCR Mesh)");
             if(prev == null)
@@ -2185,7 +2214,7 @@ namespace liltoon_MCR.ColorChanger
                 pass.SetFloat("_Saturation", 1f);
                 pass.SetFloat("_Pivot", 0.5f);
                 pass.SetVector("_Tint", LinearTint(tint));
-                outRt = NewOutput(input, r);
+                outRt = NewOutput(like, r);
                 outRt.name = slot.material.name + " (lilMCR Mesh)";
                 Graphics.Blit(input, outRt, pass, CCGpu.PassIris);
             }

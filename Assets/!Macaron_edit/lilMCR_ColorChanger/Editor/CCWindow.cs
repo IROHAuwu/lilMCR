@@ -244,6 +244,20 @@ namespace liltoon_MCR.ColorChanger
         void OnUndo()
         {
             lastWorkingJson = null;
+            if(target != null && working == null)
+            {
+                // "Apply" was undone: keep its settings in the window.
+                TargetDraft undone = applied != null && applied.owner == target ? applied : null;
+                SetTarget(target);
+                if(undone != null && IsDraft)
+                {
+                    JsonUtility.FromJsonOverwrite(undone.json, working);
+                    draftInitialized = true;
+                }
+                Analyze();
+            }
+            else if(target != null && IsDraft && MacaronColorChanger.FindFor(target) != null)
+                SetTarget(target); // the component came back: edit it instead of adding a second one
             string rules = RulesKey();
             string meshes = MeshKey();
             bool rulesChanged = analyzed && lastRules != null && rules != lastRules;
@@ -2153,8 +2167,11 @@ namespace liltoon_MCR.ColorChanger
             GUILayout.Space(4f);
         }
 
+        TargetDraft applied;
+
         void ApplyNonDestructive()
         {
+            applied = new TargetDraft { owner = target, json = JsonUtility.ToJson(working), initialized = true };
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("lilMCR Color Changer");
@@ -2237,6 +2254,7 @@ namespace liltoon_MCR.ColorChanger
                 working.eyes.recolor = false;
                 working.eyes.lashMode = 0;
                 working.eyes.browMode = 0;
+                if(working.partGroups != null) foreach(var g in working.partGroups) if(g != null) g.enabled = false;
                 analyzed = false;
                 if(session != null) { session.Dispose(); session = null; }
                 EditorGUIUtility.PingObject(AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(folder));

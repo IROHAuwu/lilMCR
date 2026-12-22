@@ -360,6 +360,22 @@ namespace liltoon_MCR.MeshEditor
                     "メッシュを編集する前に再生モードを終了してください。",
                     "메시를 편집하기 전에 플레이 모드를 종료하세요."
                 }
+            },
+            {
+                "所選 Submesh 不是三角形拓撲，無法執行此操作。",
+                new[] {
+                    "The selected submesh is not made of triangles, so this operation cannot be used.",
+                    "選択した Submesh は三角形で構成されていないため、この操作は実行できません。",
+                    "선택한 Submesh가 삼각형으로 구성되어 있지 않아 이 작업을 실행할 수 없습니다."
+                }
+            },
+            {
+                "此網格包含非三角形（Lines/Points/Quads）Submesh；為避免損壞未編輯拓撲，此操作不支援混合拓撲網格。",
+                new[] {
+                    "This mesh has a submesh that is not made of triangles (Lines/Points/Quads). To avoid damaging it, this operation does not support meshes with mixed topology.",
+                    "このメッシュには三角形以外（Lines/Points/Quads）の Submesh が含まれています。未編集部分の破損を防ぐため、この操作は混在トポロジーのメッシュに対応していません。",
+                    "이 메시에는 삼각형이 아닌(Lines/Points/Quads) Submesh가 포함되어 있습니다. 편집하지 않은 부분의 손상을 막기 위해 이 작업은 혼합 토폴로지 메시를 지원하지 않습니다."
+                }
             }
         };
     }

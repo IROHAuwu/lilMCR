@@ -175,7 +175,7 @@ internal sealed partial class PsdIndex {
                 else if(k=="tsly"&&l>0)a.transparencyShapes=r.ReadByte()!=0;
                 else if(k=="vmsk"||k=="vsms")a.vectorMask=true;
                 else if(k=="lspf"&&l>=4){a.lockOffset=pos;a.locked=(I(r)&2)!=0;}
-                else if(" TySh SoLd SoLE PlLd SoCo GdFl PtFl curv levl blnc brst brit vibr selc CgEd ".Contains(" "+k+" "))a.special=true;
+                else if(" TySh SoLd SoLE PlLd SoCo GdFl PtFl curv levl blnc brst brit vibr selc CgEd nvrt post thrs mixr phfl expA blwh clrL ".Contains(" "+k+" "))a.special=true;
                 s.Position=pos+l+(l&1);
             }
             a.original=a.name;

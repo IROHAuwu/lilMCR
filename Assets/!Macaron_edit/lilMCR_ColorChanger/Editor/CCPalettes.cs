@@ -586,7 +586,8 @@ namespace liltoon_MCR.ColorChanger
             string file = CCSession.SafeFileName(string.IsNullOrWhiteSpace(name) ? "Palette" : name.Trim());
             string path = SetFolder + "/" + file + ".asset";
             MacaronColorSet existing = Find(name);
-            if(existing == null) existing = AssetDatabase.LoadAssetAtPath<MacaronColorSet>(path);
+            // Another favorite can use the same file name ("Pink" and "pink"): never replace it unasked.
+            if(existing == null) path = AssetDatabase.GenerateUniqueAssetPath(path);
             MacaronColorSet a = existing != null ? existing : ScriptableObject.CreateInstance<MacaronColorSet>();
             a.displayName = string.IsNullOrWhiteSpace(name) ? file : name.Trim();
             a.baseColor = o.baseColor; a.pair = o.pair; a.pop = o.pop; a.detail = o.detail;
