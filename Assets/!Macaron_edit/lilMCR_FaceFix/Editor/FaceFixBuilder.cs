@@ -2713,6 +2713,8 @@ namespace lilMCR.FaceFix
                 bool inUse = used.Contains(e.path);
                 if (e.undone && !inUse)
                 {
+                    // Still tracked: it goes once the scene has been saved without it.
+                    if (MacaronCore.IsReferencedBySavedOpenScene(e.path)) continue;
                     deletable.Add(e.path);
                     s.entries.RemoveAt(i);
                     continue;
@@ -2773,13 +2775,19 @@ namespace lilMCR.FaceFix
         }
 #endif
 
+        // Preview copies (NDMF, Edge Fade) still hold the old mesh while the undo event is raised.
+        private static bool IsPreviewCopy(Component c)
+        {
+            return (c.gameObject.hideFlags & HideFlags.DontSaveInEditor) != 0;
+        }
+
         private static HashSet<string> CollectUsedMeshPaths()
         {
             var used = new HashSet<string>(StringComparer.Ordinal);
             foreach (SkinnedMeshRenderer r in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>())
-                AddPath(used, r != null ? r.sharedMesh : null);
+                AddPath(used, r != null && !IsPreviewCopy(r) ? r.sharedMesh : null);
             foreach (MeshFilter f in Resources.FindObjectsOfTypeAll<MeshFilter>())
-                AddPath(used, f != null ? f.sharedMesh : null);
+                AddPath(used, f != null && !IsPreviewCopy(f) ? f.sharedMesh : null);
             foreach (MacaronFaceFix ff in Resources.FindObjectsOfTypeAll<MacaronFaceFix>())
             {
                 if (ff == null) continue;

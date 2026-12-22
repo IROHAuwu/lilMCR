@@ -214,6 +214,20 @@ namespace liltoon_MCR
         }
 
         /// <summary>
+        /// True when the saved file of an open scene references the asset, whatever the loaded scene holds now: closing
+        /// without saving, or a crash, brings that file back.
+        /// </summary>
+        public static bool IsReferencedBySavedOpenScene(string assetPath)
+        {
+            for(int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                string scenePath = SceneManager.GetSceneAt(i).path;
+                if(!string.IsNullOrEmpty(scenePath) && Array.IndexOf(AssetDatabase.GetDependencies(scenePath, false), assetPath) >= 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Returns the subset of candidateAssetPaths referenced outside avatar (in open scenes, other Prefabs/Variants,
         /// unloaded Scenes, or standalone AnimatorControllers/AnimationClips not owned by avatar).
         /// Excludes avatar's own live references, own Prefab asset, and own animator dependency tree so repeated updates preserve GUIDs.

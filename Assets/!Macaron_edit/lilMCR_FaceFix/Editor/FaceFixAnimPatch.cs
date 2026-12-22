@@ -123,7 +123,7 @@ namespace lilMCR.FaceFix
             // MA Merge Animator: paths from the component (relative mode) or the avatar root (absolute mode)
             foreach (var m in GetMergeAnimators(avatar))
             {
-                if (m == null || !m.gameObject.activeInHierarchy || (m is Behaviour beh && !beh.enabled)) continue;
+                if (m == null) continue;   // Modular Avatar merges inactive and disabled ones too
                 var rc = ReadMergeAnimatorController(m);
                 if (rc == null) continue;
                 Transform basis = avatar.transform;

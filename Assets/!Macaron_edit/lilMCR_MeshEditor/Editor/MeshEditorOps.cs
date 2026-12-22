@@ -643,6 +643,7 @@ namespace liltoon_MCR.MeshEditor
 
             Mesh flipped = BuildMeshAsset(source, spec, outVerts, outTris, null, "Flipped", out List<Material> mats, out string assetPath, recordOrigin: true);
             ApplyMeshAndMaterialsWithUndo(source, flipped, mats);
+            if (source is SkinnedMeshRenderer flippedSmr) GrowLocalBounds(flippedSmr);
             DispatchMeshEdit(new MacaronMeshEditEvent
             {
                 Operation = MacaronMeshEditOperation.Flip,
@@ -1144,6 +1145,7 @@ namespace liltoon_MCR.MeshEditor
                     smr.bones = spec.Bones;
                 }
                 ApplyMeshAndMaterialsWithUndo(source, mergedMesh, keptMats);
+                if (smr != null) GrowLocalBounds(smr);
                 DispatchMeshEdit(new MacaronMeshEditEvent
                 {
                     Operation = MacaronMeshEditOperation.Mirror,
@@ -1843,6 +1845,21 @@ namespace liltoon_MCR.MeshEditor
             EditorUtility.SetDirty(target);
         }
 
+        // Unity keeps the bounds of the previous mesh: a part mirrored or flipped out of them would be culled too early.
+        private static void GrowLocalBounds(SkinnedMeshRenderer smr)
+        {
+            var baked = new Mesh();
+            smr.BakeMesh(baked, true);
+            Transform root = smr.rootBone != null ? smr.rootBone : smr.transform;
+            Matrix4x4 toRoot = root.worldToLocalMatrix * smr.transform.localToWorldMatrix;
+            Bounds bounds = smr.localBounds;
+            foreach (Vector3 v in baked.vertices) bounds.Encapsulate(toRoot.MultiplyPoint3x4(v));
+            UnityEngine.Object.DestroyImmediate(baked);
+            if (bounds == smr.localBounds) return;
+            smr.localBounds = bounds;
+            if (PrefabUtility.IsPartOfPrefabInstance(smr)) PrefabUtility.RecordPrefabInstancePropertyModifications(smr);
+        }
+
         private static GameObject CreateSiblingRendererObject(
             Renderer source,
             string suffix,
@@ -1867,6 +1884,10 @@ namespace liltoon_MCR.MeshEditor
                 dstSmr.sharedMesh = mesh;
                 dstSmr.bones = bones ?? srcSmr.bones;
                 dstSmr.rootBone = srcSmr.rootBone;
+                // The new mesh alone gives tight bounds: keep the size the avatar author set, or the part is culled too early.
+                Bounds bounds = srcSmr.localBounds;
+                bounds.Encapsulate(dstSmr.localBounds);
+                dstSmr.localBounds = bounds;
                 dstSmr.sharedMaterials = mats.ToArray();
                 dstSmr.updateWhenOffscreen = srcSmr.updateWhenOffscreen;
                 dstSmr.quality = srcSmr.quality;
@@ -2524,6 +2545,8 @@ namespace liltoon_MCR.MeshEditor
                 bool inUse = used.Contains(e.path);
                 if (e.undone && !inUse && e.path.StartsWith(MeshEditorOps.MeshOutputRoot + "/", StringComparison.Ordinal))
                 {
+                    // Still tracked: it goes once the scene has been saved without it.
+                    if (MacaronCore.IsReferencedBySavedOpenScene(e.path)) continue;
                     deletable.Add(e.path);
                     s.entries.RemoveAt(i);
                     continue;
@@ -2580,13 +2603,19 @@ namespace liltoon_MCR.MeshEditor
             Save(s);
         }
 
+        // Preview copies (NDMF, Edge Fade) still hold the old mesh while the undo event is raised.
+        private static bool IsPreviewCopy(Component c)
+        {
+            return (c.gameObject.hideFlags & HideFlags.DontSaveInEditor) != 0;
+        }
+
         private static HashSet<string> CollectUsedMeshPaths()
         {
             var used = new HashSet<string>();
             foreach (SkinnedMeshRenderer r in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>())
-                AddPath(used, r != null ? r.sharedMesh : null);
+                AddPath(used, r != null && !IsPreviewCopy(r) ? r.sharedMesh : null);
             foreach (MeshFilter f in Resources.FindObjectsOfTypeAll<MeshFilter>())
-                AddPath(used, f != null ? f.sharedMesh : null);
+                AddPath(used, f != null && !IsPreviewCopy(f) ? f.sharedMesh : null);
             return used;
         }
 
