@@ -109,6 +109,7 @@ Shader "Hidden/Macaron/HairFakeShadow"
                 float3 lilTransformOStoWS(float3 posOS) { return mul(unity_ObjectToWorld, float4(posOS, 1.0)).xyz; }
                 float3 lilTransformWStoOS(float3 posWS) { return mul(unity_WorldToObject, float4(posWS, 1.0)).xyz; }
                 float3 lilTransformNormalOStoWS(float3 nOS, bool doNormalize) { return UnityObjectToWorldNormal(nOS); }
+                #define MCR_INDENT_NO_TESSELLATION // the _MCR_IndentTess* properties do not exist here
                 #include "../../lilMCR/mcr_indent.hlsl"
             #endif
 
