@@ -128,6 +128,24 @@ public static class HairEyeChecks
         finally { Object.DestroyImmediate(mesh); }
     }
 
+    // A script reload restores the plain fields of the UV window but not its holes: they must be loaded again.
+    static void CheckHoleWindowReload()
+    {
+        var window = ScriptableObject.CreateInstance(Find("lilMCR.EyeAOCap.EyeCapUvWindow"));
+        var mesh = new Mesh();
+        try
+        {
+            const BindingFlags field = BindingFlags.Instance | BindingFlags.NonPublic;
+            var loaded = window.GetType().GetField("loadedMesh", field);
+            loaded.SetValue(window, mesh);
+            window.GetType().GetField("tris", field).SetValue(window, new int[3]);
+            window.GetType().GetMethod("OnDisable", field).Invoke(window, null);
+            window.GetType().GetMethod("OnEnable", field).Invoke(window, null);
+            Require(loaded.GetValue(window) as Mesh == null, "the window keeps an empty hole list after a reload");
+        }
+        finally { Object.DestroyImmediate(window); Object.DestroyImmediate(mesh); }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch project only");
@@ -142,6 +160,7 @@ public static class HairEyeChecks
         Test("closed eye", () => CheckBoundary(12,1));
         Test("closed at limit", () => CheckBoundary(100001,1));
         Test("open at limit", () => CheckBoundary(100002,0));
+        Test("eye hole window after a reload", CheckHoleWindowReload);
         Debug.Log($"GEOMETRY RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed==0 ? 0 : 1);
     }
