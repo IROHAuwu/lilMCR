@@ -491,6 +491,7 @@ void MCR_IndentSortEdgeEndpointsWS(float3 w0, float3 w1, out float3 pA, out floa
     pB = swapEnds ? w0 : w1;
 }
 
+#if !defined(MCR_INDENT_NO_TESSELLATION)
 // Watertight world-space contact tessellation edge factors (edge[0]=(1,2), edge[1]=(2,0), edge[2]=(0,1)).
 float3 MCR_IndentCalcPatchEdgeFactors(
     float3 posWS0,
@@ -611,6 +612,7 @@ float3 MCR_IndentCalcPatchEdgeFactors(
         (p1 < 1e-4) ? 1.0 : lerp(1.0, full1, p1),
         (p2 < 1e-4) ? 1.0 : lerp(1.0, full2, p2));
 }
+#endif // MCR_INDENT_NO_TESSELLATION
 
 void Macaron_IndentOS_Ex(
     inout float4 positionOS,

@@ -7,7 +7,9 @@ using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.Animations;
+using UnityEditor.Rendering;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 public static class HairEyeChecks
@@ -146,6 +148,23 @@ public static class HairEyeChecks
         finally { Object.DestroyImmediate(window); Object.DestroyImmediate(mesh); }
     }
 
+    // The hair helper shaders share the Skin Press code but have none of its tessellation properties. An error in a keyword
+    // variant only shows when that variant is compiled.
+    static void CheckHairSkinPressVariants()
+    {
+        foreach (string name in new[] { "Hidden/Macaron/HairDepth", "Hidden/Macaron/HairFakeShadow" })
+        {
+            var sub = ShaderUtil.GetShaderData(Shader.Find(name)).GetSubshader(0);
+            for (int i = 0; i < sub.PassCount; i++)
+                foreach (var stage in new[] { ShaderType.Vertex, ShaderType.Fragment })
+                    foreach (var keywords in new[] { new[] { "_MCR_INDENT_ON" }, new[] { "_MCR_INDENT_ON", "STEREO_INSTANCING_ON", "INSTANCING_ON" }, new string[0] })
+                    {
+                        var v = sub.GetPass(i).CompileVariant(stage, keywords, ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+                        Require(v.Success, $"{name} {stage} {string.Join(" ", keywords)}: " + string.Join("; ", v.Messages.Select(m => m.message)));
+                    }
+        }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch project only");
@@ -161,6 +180,7 @@ public static class HairEyeChecks
         Test("closed at limit", () => CheckBoundary(100001,1));
         Test("open at limit", () => CheckBoundary(100002,0));
         Test("eye hole window after a reload", CheckHoleWindowReload);
+        Test("hair shaders with Skin Press", CheckHairSkinPressVariants);
         Debug.Log($"GEOMETRY RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed==0 ? 0 : 1);
     }
