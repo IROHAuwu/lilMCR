@@ -500,6 +500,24 @@ namespace liltoon_MCR
             }
         }
 
+        /// <summary>Row of buttons, one pressed (selected -1 = none, for mixed values). Returns the selected index.</summary>
+        public static int TabRow(GUIContent label, int selected, GUIContent[] tabs)
+        {
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.PrefixLabel(label);
+                return GUILayout.Toolbar(selected, tabs);
+            }
+        }
+
+        /// <summary>Why the shadow pattern and the transmission are greyed out.</summary>
+        public static void PcfLockNote()
+        {
+            EditorGUI.indentLevel++;
+            EditorGUILayout.LabelField(ML.T("PCF 不支援，請切換為 PCSS。"), EditorStyles.wordWrappedMiniLabel);
+            EditorGUI.indentLevel--;
+        }
+
         //------------------------------------------------------------------------------------------
         // Light direction pad
         //

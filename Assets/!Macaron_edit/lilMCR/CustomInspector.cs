@@ -166,7 +166,8 @@ namespace lilToon
             for(int i = 0; i < properties.Length; i++)
             {
                 MaterialProperty p = properties[i];
-                if(p != null && p.name.StartsWith(MacaronCore.PropPrefix, StringComparison.Ordinal)) props[p.name] = p;
+                if(p != null && (p.name.StartsWith(MacaronCore.PropPrefix, StringComparison.Ordinal)
+                    || MacaronCore.IsPcssLookProperty(p.name) || p.name == MacaronCore.PropPcssMode)) props[p.name] = p;
             }
         }
 
@@ -435,7 +436,7 @@ namespace lilToon
 
         private void DrawSectionBody(MacaronSection section, string title, bool sectionLocked)
         {
-            if(section.Id == MacaronCore.FinishSection && !Targets().All(MacaronCore.SupportsFinish))
+            if(section.Id == MacaronCore.FinishSection && !section.Props.Any(p => IsSupported(p.Name)))
             {
                 EditorGUILayout.HelpBox(ML.T("GT7 支援 PC 線性 BRP／D3D11 的不透明、剪裁與一般透明材質。"), MessageType.Info);
                 return;
@@ -609,13 +610,34 @@ namespace lilToon
                 mixed);
         }
 
+        // Rows of the "Other" section: each one exists only for the materials that can use it.
+        private bool IsSupported(string name)
+        {
+            return !MacaronCore.IsFinishProperty(name) || Targets().All(m => MacaronCore.SupportsFinishProperty(m, name));
+        }
+
+        private bool IsParentOff(MacaronProp prop)
+        {
+            MaterialProperty parent = Find(prop.ParentToggle);
+            return parent != null && !parent.hasMixedValue && parent.floatValue <= 0.5f;
+        }
+
         private void DrawRow(MacaronProp prop)
         {
-            if(prop.InlineExtra || prop.ColorInlineExtra || !prop.IsVisible(ValueOf)) return;
-            if(MacaronCore.IsFinishProperty(prop.Name) && !Targets().All(m => MacaronCore.SupportsFinishProperty(m, prop.Name))) return;
+            if(prop.InlineExtra || prop.ColorInlineExtra || !prop.IsVisible(ValueOf) || IsParentOff(prop)) return;
+            if(!IsSupported(prop.Name)) return;
             MaterialProperty p = Find(prop.Name);
             if(p == null) return;
 
+            bool pcfLocked = MacaronCore.IsFinishProperty(prop.Name) && Targets().All(m => MacaronCore.IsLockedByPcf(m, prop.Name));
+            if(prop.ParentToggle != null) EditorGUI.indentLevel++;
+            using(new EditorGUI.DisabledScope(pcfLocked)) DrawRowControl(p, prop);
+            if(prop.ParentToggle != null) EditorGUI.indentLevel--;
+            if(pcfLocked && prop.ParentToggle == null) MacaronGUI.PcfLockNote();
+        }
+
+        private void DrawRowControl(MaterialProperty p, MacaronProp prop)
+        {
             if(prop.SubHeader != null)
             {
                 GUILayout.Space(2f);
@@ -756,8 +778,10 @@ namespace lilToon
             int current = Array.FindIndex(values, x => Mathf.Approximately(x, shown));
             EditorGUI.showMixedValue = p.hasMixedValue || current < 0;
             EditorGUI.BeginChangeCheck();
-            int picked = EditorGUILayout.Popup(prop.Content, Mathf.Max(current, 0), labels);
-            if(EditorGUI.EndChangeCheck())
+            int picked = prop.Tabs
+                ? MacaronGUI.TabRow(prop.Content, p.hasMixedValue ? -1 : current, labels)
+                : EditorGUILayout.Popup(prop.Content, Mathf.Max(current, 0), labels);
+            if(EditorGUI.EndChangeCheck() && picked >= 0)
             {
                 float value = values[Mathf.Clamp(picked, 0, values.Length - 1)];
                 if(prop.Name == MacaronCore.PropOccMethod || prop.Name == MacaronCore.PropSkinKind)
@@ -835,6 +859,15 @@ namespace lilToon
         private void DrawDirection(MaterialProperty p, MacaronProp prop)
         {
             int space = Mathf.RoundToInt(ValueOf(prop.SpaceProp ?? MacaronCore.PropShadowSpace));
+            if(prop.Name != MacaronCore.PropShadowDirection)
+            {
+                // A direction of its own: no converter default and no menu that follows it.
+                EditorGUILayout.LabelField(prop.Content);
+                Vector3 own = p.vectorValue;
+                Vector3 ownDefault = MacaronCore.DefaultVector(activeMaterial != null ? activeMaterial.shader : null, prop.Name);
+                if(MacaronGUI.DirectionPad(ref own, space, p.hasMixedValue, ownDefault)) p.vectorValue = new Vector4(own.x, own.y, own.z, 0f);
+                return;
+            }
             string tip = ML.T("點擊或拖曳圓盤設定光從哪裡照過來，影子會落在相反方向。");
             if(space == 0) tip += "\n" + ML.T("角色的正面方向由轉換工具自動寫入。改變了角色或骨架的方向時，請從右上角選單執行「重新偵測角色方向」。");
             EditorGUILayout.LabelField(new GUIContent(ML.T("光源方向"), tip));
@@ -896,6 +929,7 @@ namespace lilToon
                 if(section.Id == "occ") MacaronCore.ClearOccMethodStore(m);
                 else if(section.Id == "uzu") m.SetOverrideTag(MacaronUzumore.SetupTag, "");
                 else if(section.Id == "skin") MacaronCore.ClearBundledSkinTexture(m);
+                else if(section.Id == MacaronCore.FinishSection) MacaronCore.ResetPatternTexture(m);
             });
             if(section.Id == "shadow") MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(Targets());
         }

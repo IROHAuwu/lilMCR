@@ -53,6 +53,8 @@ namespace liltoon_MCR
         public bool VecLastToggle;          // Vec4 rows: the last value is an on / off switch (lilToon [lilFFFB])
         public bool Hdr;                    // Color rows: HDR color picker (lilToon [lilHDR] colors)
         public bool InverseScale;           // Slider stored as tiling multiplier, displayed inversely as UV scale (1 / tiling)
+        public bool Tabs;                   // Popup rows: drawn as buttons side by side, one of them pressed
+        public string ParentToggle;         // this row belongs to a toggle of the same section: indented below it, shown while it is on
         public bool Lil;                    // Label / SubHeader / Options are lilToon's own text keys (LilLoc), not Macaron's
         public Func<Func<string, float>, bool> Visible;
         public Func<Func<string, float>, float, bool> OptionHidden;   // Popup rows: options (by value) not offered right now

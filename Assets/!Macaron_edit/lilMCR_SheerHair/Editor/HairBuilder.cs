@@ -698,6 +698,8 @@ namespace Macaron.Hair
                 foreach (var prop in MacaronCore.MaskTextureProps)
                 {
                     if (keepIndent && prop == "_MCR_IndentMask") continue;
+                    // The droplets stay on with Skin Press: keep them out of the masked parts.
+                    if (keepIndent && prop == MacaronCore.PropDropletMask) continue;
                     if (keepGlobalForIndent && prop == "_MCR_GlobalMask") continue;
                     if (m.HasProperty(prop)) m.SetTexture(prop, null);
                 }

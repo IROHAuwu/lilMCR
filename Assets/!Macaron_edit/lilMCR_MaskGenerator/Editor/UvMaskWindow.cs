@@ -55,7 +55,7 @@ namespace LilMCR.MaskGenerator
         bool hasLastPaint;
         static readonly int[] Sizes = { 512, 1024, 2048, 4096 };
         static readonly string[] SizeLabels = { "512", "1024", "2048", "4096" };
-        static readonly string[] Targets = { "全域遮罩（含 PCSS）", "AO 遮罩", "Contact Shadow 遮罩", "不產生陰影遮罩", "埋入遮罩", "PCSS 遮罩", "部位細節遮罩", "PCSS 不產生陰影遮罩", "肌膚按壓遮罩" };
+        static readonly string[] Targets = { "全域遮罩（含 PCSS）", "AO 遮罩", "Contact Shadow 遮罩", "不產生陰影遮罩", "埋入遮罩", "PCSS 遮罩", "部位細節遮罩", "PCSS 不產生陰影遮罩", "肌膚按壓遮罩", "水滴遮罩", "透光遮罩" };
         readonly List<Material> matScratch = new List<Material>(8);
         string[] cachedSlotLabels;
         int cachedSlotLabelsSig;
@@ -94,6 +94,10 @@ namespace LilMCR.MaskGenerator
                         ? MaskText.T("白色 = 正常產生 PCSS 影子／黑色 = 不產生 PCSS 影子（只影響 PCSS 專用光源，不影響 AO、Contact Shadow 與其他光源）。選中的面輸出為黑色，其餘為白色。")
                     : i == IndentTarget
                         ? MaskText.T("白色 = 可凹陷／黑色 = 排除（不產生肌膚按壓凹陷）。選中的面輸出為黑色，其餘為白色。")
+                    : i == DropletTarget
+                        ? MaskText.T("白色 = 有水滴／黑色 = 沒有水滴。選中的面輸出為黑色，其餘為白色。")
+                    : i == TransTarget
+                        ? MaskText.T("白色 = 會透光／黑色 = 不透光。選中的面輸出為黑色，其餘為白色。")
                         : MaskText.T("白色 = 有效果／黑色 = 排除效果。選中的面輸出為黑色，其餘為白色。");
                 cachedTargetPopupLabels[i] = new GUIContent(applyLabel, tip);
             }
@@ -124,8 +128,8 @@ namespace LilMCR.MaskGenerator
                 return cachedSlotLabels;
             }
         }
-        static readonly string[] Properties = { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_lilMCRPCSS_Mask", "_MCR_SkinMask", "_lilMCRPCSS_CasterMask", "_MCR_IndentMask" };
-        static readonly string[] FileSuffixes = { "_MCR_Mask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_PCSS_Mask", "_MCR_SkinMask", "_PCSS_CasterMask", "_IndentMask" };
+        static readonly string[] Properties = { "_MCR_GlobalMask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_lilMCRPCSS_Mask", "_MCR_SkinMask", "_lilMCRPCSS_CasterMask", "_MCR_IndentMask", "_MCR_DropletMask", "_lilMCRPCSS_TransMask" };
+        static readonly string[] FileSuffixes = { "_MCR_Mask", "_MCR_OccMask", "_MCR_ShadowMask", "_MCR_CasterMask", "_MCR_UzuMask", "_PCSS_Mask", "_MCR_SkinMask", "_PCSS_CasterMask", "_IndentMask", "_DropletMask", "_TransmissionMask" };
         // Index of the Uzumore target (white = pushed back, black = excluded).
         const int UzumoreTarget = 4;
         // Index of the lilMCR PCSS target (PCSS-only mask; lilMCR PCSS materials only).
@@ -136,6 +140,10 @@ namespace LilMCR.MaskGenerator
         const int PcssCasterTarget = 7;
         // Index of the Contact Indent mask target (white = indents, black = excluded).
         const int IndentTarget = 8;
+        // Index of the droplet mask target (white = wet, black = dry).
+        const int DropletTarget = 9;
+        // Index of the transmission mask target (white = lets light through, black = does not; lilMCR PCSS materials only).
+        const int TransTarget = 10;
 
         [MenuItem("Macaron/Mask Generator マスク生成", false, 30)]
         static void Open() { GetWindow<UvMaskWindow>(MaskText.T("UV 遮罩生成器")).minSize = new Vector2(600, 650); }
@@ -217,6 +225,8 @@ namespace LilMCR.MaskGenerator
                 : target == SkinTarget ? MaskText.T("選中的 UV 面 → 黑色 → 排除部位細節")
                 : target == PcssCasterTarget ? MaskText.T("選中的 UV 面 → 黑色 → 不產生 PCSS 影子")
                 : target == IndentTarget ? MaskText.T("選中的 UV 面 → 黑色 → 排除肌膚按壓凹陷")
+                : target == DropletTarget ? MaskText.T("選中的 UV 面 → 黑色 → 沒有水滴")
+                : target == TransTarget ? MaskText.T("選中的 UV 面 → 黑色 → 不透光")
                 : MaskText.T("選中的 UV 面 → 黑色遮罩 → 不受效果影響"), EditorStyles.boldLabel);
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -285,7 +295,7 @@ namespace LilMCR.MaskGenerator
                     PopupWindow.Show(listButton, new MaskLibraryPopup(this));
             }
             if(material != null && !material.HasProperty(Properties[target]))
-                EditorGUILayout.HelpBox(MaskText.T(target == PcssTarget || target == PcssCasterTarget
+                EditorGUILayout.HelpBox(MaskText.T(target == PcssTarget || target == PcssCasterTarget || target == TransTarget
                     ? "PCSS 遮罩只適用於 lilMCR PCSS 材質（Macaron/PCSS）。請先用 lilMCR PCSS Setup 轉換材質。"
                     : "目前材質不支援此遮罩目標，請選擇 lilMCR 或 lilMCR PCSS 材質。"), MessageType.Warning);
             if(material != null && Exceeds64TextureBudget(material))
@@ -1114,6 +1124,10 @@ namespace LilMCR.MaskGenerator
             {
                 hasMasks = true;
             }
+            if(!hasMasks && m.HasProperty("_MCR_DropletMask") && m.GetTexture("_MCR_DropletMask") != null && m.GetFloat("_MCR_DropletEnable") > 0.5f)
+            {
+                hasMasks = true;
+            }
             if(!hasMasks) return false;
             string sn = m.shader.name;
             if(sn.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -1376,7 +1390,9 @@ namespace LilMCR.MaskGenerator
             if(material.GetTexture(prop) != exported) return false;
             // The Skin Press mask only counts for _MCR_MASKS_ON while Skin Press is on (same rule as the core sync).
             bool indentOff = prop == "_MCR_IndentMask" && (!material.HasProperty("_MCR_IndentEnable") || material.GetFloat("_MCR_IndentEnable") <= 0.5f);
-            if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask" && !indentOff) material.EnableKeyword("_MCR_MASKS_ON");
+            // The droplet mask counts only while the droplets are on.
+            bool dropletOff = prop == "_MCR_DropletMask" && (!material.HasProperty("_MCR_DropletEnable") || material.GetFloat("_MCR_DropletEnable") <= 0.5f);
+            if(prop.StartsWith("_MCR_") && prop != "_MCR_SkinMask" && prop != "_MCR_CasterMask" && !indentOff && !dropletOff) material.EnableKeyword("_MCR_MASKS_ON");
             if(prop == "_MCR_CasterMask" || prop == "_lilMCRPCSS_CasterMask") material.DisableKeyword("_MCR_NO_CASTER_MASK");
             if(material.HasProperty(prop + "Amount")) material.SetFloat(prop + "Amount", 1);
             if(target == 0 || target == 3) { material.SetTextureScale(prop, Vector2.one); material.SetTextureOffset(prop, Vector2.zero); }

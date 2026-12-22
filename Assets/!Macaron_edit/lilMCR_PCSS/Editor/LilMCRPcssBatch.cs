@@ -517,7 +517,12 @@ namespace lilMCR.PCSS
                 if(changed && n >= 0)
                 {
                     Undo.RecordObjects(ms.ToArray(), "lilMCR PCSS Batch");
-                    foreach(Material m in ms) { m.SetFloat(prop, n); EditorUtility.SetDirty(m); }
+                    foreach(Material m in ms)
+                    {
+                        m.SetFloat(prop, n);
+                        MacaronCore.SyncShaderKeywords(m);      // shadow pattern and transmission are PCSS only
+                        EditorUtility.SetDirty(m);
+                    }
                 }
             }
             else if(r.Kind == Kind.Color)
@@ -630,6 +635,7 @@ namespace lilMCR.PCSS
                         else m.SetFloat(Prefix + r.Prop, s.GetPropertyDefaultFloatValue(i));
                     }
                 }
+                MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
         }

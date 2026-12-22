@@ -85,7 +85,7 @@ namespace liltoon_MCR
 
         /// <summary>
         /// Syncs local shader keywords, occlusion blue noise, and world shadow capture passes for every lilMCR material
-        /// on the avatar (including animated depth, Skin Press, occlusion method, and skin switches) on NDMF build clones
+        /// on the avatar (including animated depth, Skin Press, occlusion method, skin, and look switches) on NDMF build clones
         /// without mutating disk .mat assets.
         /// </summary>
         public static void SyncAnimatedDepthKeywords(BuildContext ctx)
@@ -96,6 +96,7 @@ namespace liltoon_MCR
             HashSet<Material> animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
+            Dictionary<Material, MacaronLook> animatedLook = MacaronCore.CollectAnimatedLookMaterials(ctx.AvatarRootObject);
 
             var candidates = new List<Material>(avatarMaterials.Count);
             var seen = new HashSet<Material>();
@@ -108,6 +109,7 @@ namespace liltoon_MCR
             foreach(Material m in animatedIndent) if(m != null && seen.Add(m)) candidates.Add(m);
             foreach(Material m in animatedOcc) if(m != null && seen.Add(m)) candidates.Add(m);
             foreach(Material m in animatedSkin) if(m != null && seen.Add(m)) candidates.Add(m);
+            foreach(Material m in animatedLook.Keys) if(m != null && seen.Add(m)) candidates.Add(m);
             if(candidates.Count == 0) return;
 
             var remap = new Dictionary<Material, Material>();
@@ -119,13 +121,15 @@ namespace liltoon_MCR
                 bool allowIndent = animatedIndent.Contains(m);
                 bool allowOcc = animatedOcc.Contains(m);
                 bool allowSkin = animatedSkin.Contains(m);
-                if(!MacaronCore.NeedsBuildMaterialSync(m, allowDepth, allowIndent, allowOcc, allowSkin)) continue;
+                MacaronLook keepLook;
+                animatedLook.TryGetValue(m, out keepLook);
+                if(!MacaronCore.NeedsBuildMaterialSync(m, allowDepth, allowIndent, allowOcc, allowSkin, keepLook)) continue;
 
                 if(AssetDatabase.Contains(m))
                 {
                     Material clone = CloneStandaloneForBuild(m);
                     if(clone == null) continue;
-                    MacaronCore.SyncShaderKeywordsForBuild(clone, allowDepth, allowIndent, allowOcc, allowSkin);
+                    MacaronCore.SyncShaderKeywordsForBuild(clone, allowDepth, allowIndent, allowOcc, allowSkin, keepLook);
                     MacaronCore.SyncCapturePass(clone);
                     SaveAsset(ctx, clone);
                     remap[m] = clone;
@@ -133,7 +137,7 @@ namespace liltoon_MCR
                 }
                 else
                 {
-                    MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent, allowOcc, allowSkin);
+                    MacaronCore.SyncShaderKeywordsForBuild(m, allowDepth, allowIndent, allowOcc, allowSkin, keepLook);
                     MacaronCore.SyncCapturePass(m);
                 }
             }

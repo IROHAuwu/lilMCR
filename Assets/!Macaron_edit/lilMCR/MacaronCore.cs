@@ -48,13 +48,16 @@ namespace liltoon_MCR
 
         internal static bool IsFinishProperty(string name)
         {
-            return name == FinishGT7;
+            return name == FinishGT7 || IsMainLookProperty(name) || IsPcssLookProperty(name);
         }
 
         internal static bool SupportsFinish(Material m) { return SupportsFinishProperty(m, FinishGT7); }
 
         internal static bool SupportsFinishProperty(Material m, string property)
         {
+            // Drawn by the PCSS pass: every family that has the pass has the property.
+            if(IsPcssLookProperty(property))
+                return m && m.HasProperty(property) && (property != PropPcssHalftone || SupportsFinishProperty(m, PropHalftone));
             if(!m || !m.shader || !m.HasProperty(FinishGT7) ||
                UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null ||
                SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11 ||
@@ -520,6 +523,7 @@ namespace liltoon_MCR
             "_MCR_ShadowMask",
             "_MCR_UzuMask",
             "_MCR_IndentMask",
+            PropDropletMask,
         };
 
         /// <summary>True when any depth-dependent lilMCR feature (Occlusion, Contact Shadow, Depth Rim) is enabled on m.</summary>
@@ -546,6 +550,7 @@ namespace liltoon_MCR
             {
                 string prop = MaskTextureProps[i];
                 if(!useIndent && prop == "_MCR_IndentMask") continue;
+                if(prop == PropDropletMask && !IsOn(m, PropDroplet)) continue;
                 if(m.HasProperty(prop) && m.GetTexture(prop) != null) { hasMasks = true; break; }
             }
             if(!hasMasks) return false;
@@ -599,15 +604,16 @@ namespace liltoon_MCR
 
         /// <summary>SyncShaderKeywords for NDMF build clones. forceAllowIndent keeps _MCR_INDENT_ON, and lets _MCR_IndentMask
         /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.
-        /// forceAllowSkin keeps _MCR_SKIN_ON when _MCR_SkinEnable is animated on at runtime.</summary>
-        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
+        /// forceAllowSkin keeps _MCR_SKIN_ON when _MCR_SkinEnable is animated on at runtime. keepLook keeps the keywords of
+        /// animated looks; it is stored on the clone, so a later sync of a copy keeps them too.</summary>
+        public static bool SyncShaderKeywordsForBuild(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false, MacaronLook keepLook = MacaronLook.None)
         {
-            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc, forceAllowSkin, true);
+            return SyncShaderKeywords(m, forceAllowDepthFx, true, forceAllowIndent, forceAllowDynamicOcc, forceAllowSkin, true, keepLook);
         }
 
         /// <summary>Read-only check: true when <paramref name="m"/> needs any keyword, blue-noise, or capture-pass update
         /// for a build clone, so NDMF passes only clone disk .mat assets that actually require changes.</summary>
-        public static bool NeedsBuildMaterialSync(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false)
+        public static bool NeedsBuildMaterialSync(Material m, bool forceAllowDepthFx, bool forceAllowIndent, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false, MacaronLook keepLook = MacaronLook.None)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             if(m.HasProperty("_MCR_BlueNoise") && m.HasProperty("_MCR_BlueNoiseReady"))
@@ -619,11 +625,13 @@ namespace liltoon_MCR
             }
             bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
+            bool wantDroplet = WantDroplet(m, keepLook | StoredKeepLook(m));
             bool wantMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
             {
                 string prop = MaskTextureProps[i];
                 if(!wantIndent && prop == "_MCR_IndentMask") continue;
+                if(!wantDroplet && prop == PropDropletMask) continue;
                 if(m.HasProperty(prop) && m.GetTexture(prop) != null)
                 {
                     wantMasks = true;
@@ -652,6 +660,7 @@ namespace liltoon_MCR
                 bool want = kw == wantOccKw;
                 if(m.IsKeywordEnabled(kw) != want) return true;
             }
+            if(SyncLook(m, keepLook, true, false)) return true;
             bool wantCapture;
             if(CapturePassNeedsChange(m, out wantCapture)) return true;
             return false;
@@ -791,17 +800,19 @@ namespace liltoon_MCR
             return changed;
         }
 
-        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false, bool forBuildClone = false)
+        internal static bool SyncShaderKeywords(Material m, bool forceAllowDepthFx, bool syncNoDepthFx, bool forceAllowIndent = false, bool forceAllowDynamicOcc = false, bool forceAllowSkin = false, bool forBuildClone = false, MacaronLook keepLook = MacaronLook.None)
         {
             if(m == null || m.shader == null || !m.HasProperty("_MCR_Active")) return false;
             bool blueNoiseChanged = SyncBlueNoise(m);
             bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
+            bool wantDroplet = WantDroplet(m, forBuildClone ? keepLook | StoredKeepLook(m) : keepLook);
             bool wantMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
             {
                 string prop = MaskTextureProps[i];
                 if(!wantIndent && prop == "_MCR_IndentMask") continue;
+                if(!wantDroplet && prop == PropDropletMask) continue;
                 if(m.HasProperty(prop) && m.GetTexture(prop) != null)
                 {
                     wantMasks = true;
@@ -858,6 +869,7 @@ namespace liltoon_MCR
                     }
                 }
             }
+            if(SyncLook(m, keepLook, forBuildClone, true)) changed = true;
             return changed || blueNoiseChanged;
         }
 
@@ -1114,10 +1126,11 @@ namespace liltoon_MCR
             HashSet<Material> animatedIndentMats = CollectAnimatedIndentMaterials(avatar);
             HashSet<Material> animatedOccMats = CollectAnimatedOccMethodMaterials(avatar);
             HashSet<Material> animatedSkinMats = CollectAnimatedSkinMaterials(avatar);
-            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats, animatedOccMats, animatedSkinMats);
+            Dictionary<Material, MacaronLook> animatedLookMats = CollectAnimatedLookMaterials(avatar);
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats, animatedOccMats, animatedSkinMats, animatedLookMats);
         }
 
-        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null, HashSet<Material> forceAllowDynamicOccMats = null, HashSet<Material> forceAllowSkinMats = null)
+        private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null, HashSet<Material> forceAllowDynamicOccMats = null, HashSet<Material> forceAllowSkinMats = null, Dictionary<Material, MacaronLook> keepLookMats = null)
         {
             if(mats == null) return 0;
             int count = 0;
@@ -1129,7 +1142,9 @@ namespace liltoon_MCR
                 bool allowIndent = forceAllowIndentMats != null && forceAllowIndentMats.Contains(m);
                 bool allowDynamicOcc = forceAllowDynamicOccMats != null && forceAllowDynamicOccMats.Contains(m);
                 bool allowSkin = forceAllowSkinMats != null && forceAllowSkinMats.Contains(m);
-                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent, allowDynamicOcc, allowSkin))
+                MacaronLook keepLook = MacaronLook.None;
+                if(keepLookMats != null) keepLookMats.TryGetValue(m, out keepLook);
+                if(SyncShaderKeywords(m, allowDepth, syncNoDepthFx, allowIndent, allowDynamicOcc, allowSkin, false, keepLook))
                 {
                     EditorUtility.SetDirty(m);
                     count++;
@@ -1195,17 +1210,19 @@ namespace liltoon_MCR
             return changed;
         }
 
+        /// <summary>lilMCR's settings in shader: every _MCR_ property and the PCSS ones of the "Other" section.</summary>
         public static IEnumerable<int> McrPropertyIndices(Shader shader)
         {
             if(shader == null) yield break;
             int count = shader.GetPropertyCount();
             for(int i = 0; i < count; i++)
             {
-                if(shader.GetPropertyName(i).StartsWith(PropPrefix, StringComparison.Ordinal)) yield return i;
+                string name = shader.GetPropertyName(i);
+                if(name.StartsWith(PropPrefix, StringComparison.Ordinal) || IsPcssLookProperty(name)) yield return i;
             }
         }
 
-        /// <summary>All _MCR_ properties back to the shader defaults (= Natural). The avatar axis is kept.</summary>
+        /// <summary>All lilMCR settings (McrPropertyIndices) back to the shader defaults (= Natural). The avatar axis is kept.</summary>
         public static void ResetToDefaults(Material m, bool includeTextures)
         {
             if(m == null || m.shader == null) return;
@@ -1217,6 +1234,7 @@ namespace liltoon_MCR
                 SetToDefault(m, shader, i, includeTextures);
             }
             if(!includeTextures) ClearBundledSkinTexture(m);
+            ResetPatternTexture(m, includeTextures);
             ClearOccMethodStore(m);
             m.SetOverrideTag(TierTag, "");
             m.SetOverrideTag(LegacyTierTag, "");

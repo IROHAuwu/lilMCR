@@ -139,6 +139,14 @@ namespace liltoon_MCR
             return true;
         }
 
+        // The PCSS rows of the "Other" section need a shader that has them: work follows the active targets.
+        private void MatchWorkShader(List<Material> list)
+        {
+            Material pcss = list.Find(m => MacaronCore.SupportsFinishProperty(m, MacaronCore.PropPattern));
+            Shader shader = pcss == null ? MacaronCore.MainShader : (Shader.Find("Macaron/PCSS/lilToon") ?? pcss.shader);
+            if(shader != null && work.shader != shader) work.shader = shader;
+        }
+
         //------------------------------------------------------------------------------------------
         // GUI
 
@@ -332,15 +340,25 @@ namespace liltoon_MCR
 
             if(open && section.Id == MacaronCore.FinishSection)
             {
-                int count = activeCache.FindAll(MacaronCore.SupportsFinish).Count;
-                if(count == 0)
-                    EditorGUILayout.HelpBox(ML.T("GT7 支援 PC 線性 BRP／D3D11 的不透明、剪裁與一般透明材質。"), MessageType.Info);
-                using(new EditorGUI.DisabledScope(count == 0))
-                    foreach(var prop in section.Props)
+                bool any = false;
+                foreach(MacaronProp prop in section.Props)
+                {
+                    int supported = 0, locked = 0;
+                    foreach(Material m in activeCache)
                     {
-                        int supported = activeCache.FindAll(m => MacaronCore.SupportsFinishProperty(m, prop.Name)).Count;
-                        using(new EditorGUI.DisabledScope(supported == 0)) DrawRow(prop);
+                        if(!MacaronCore.SupportsFinishProperty(m, prop.Name)) continue;
+                        supported++;
+                        if(MacaronCore.IsLockedByPcf(m, prop.Name)) locked++;
                     }
+                    if(supported == 0) continue;
+                    any = true;
+                    // Grey only when no target would change (a mixed selection edits the PCSS ones).
+                    bool pcfLocked = locked == supported;
+                    using(new EditorGUI.DisabledScope(pcfLocked)) DrawRow(prop);
+                    if(pcfLocked && prop.ParentToggle == null) MacaronGUI.PcfLockNote();
+                }
+                if(!any)
+                    EditorGUILayout.HelpBox(ML.T("GT7 支援 PC 線性 BRP／D3D11 的不透明、剪裁與一般透明材質。"), MessageType.Info);
             }
             else if(open)
             {
@@ -501,6 +519,15 @@ namespace liltoon_MCR
 
         private void DrawRow(MacaronProp prop)
         {
+            if(prop.ParentToggle == null) { DrawRowControl(prop); return; }
+            if(WorkValue(prop.ParentToggle) <= 0.5f && !IsMixed(prop.ParentToggle)) return;
+            EditorGUI.indentLevel++;
+            DrawRowControl(prop);
+            EditorGUI.indentLevel--;
+        }
+
+        private void DrawRowControl(MacaronProp prop)
+        {
             if(prop.ColorInlineExtra || !prop.IsVisible(WorkValue)) return;
             if(!work.HasProperty(prop.Name)) return;
             if(MacaronCore.IsAvatarDataProp(prop.Name)) return;
@@ -525,11 +552,15 @@ namespace liltoon_MCR
                 Vector4 v = work.GetVector(prop.Name);
                 Vector3 dir = new Vector3(v.x, v.y, v.z);
                 int padSpace = Mathf.RoundToInt(WorkValue(prop.SpaceProp ?? MacaronCore.PropShadowSpace));
-                Vector3 reset = MacaronCore.DefaultDirectionFor(activeCache.Count > 0 ? activeCache[0] : null, padSpace);
+                bool ownDirection = prop.Name != MacaronCore.PropShadowDirection;   // no converter default, no menu that follows it
+                Vector3 reset = ownDirection
+                    ? (Vector3)MacaronCore.DefaultVector(work.shader, prop.Name)
+                    : MacaronCore.DefaultDirectionFor(activeCache.Count > 0 ? activeCache[0] : null, padSpace);
                 if(MacaronGUI.DirectionPad(ref dir, padSpace, mixed, reset))
                 {
                     work.SetVector(prop.Name, new Vector4(dir.x, dir.y, dir.z, 0f));
                     ApplyToTargets(prop);
+                    if(ownDirection) return;
                     if(padEv == EventType.MouseDrag || padEv == EventType.MouseDown)
                     {
                         shadowDirSyncPending = true;
@@ -564,8 +595,8 @@ namespace liltoon_MCR
                     int idx = 0;
                     for(int i = 0; i < values.Length; i++) if(Mathf.Approximately(cur, values[i])) idx = i;
                     EditorGUI.BeginChangeCheck();
-                    idx = EditorGUILayout.Popup(label, idx, options);
-                    if(EditorGUI.EndChangeCheck()) { work.SetFloat(prop.Name, values[idx]); ApplyToTargets(prop); }
+                    idx = prop.Tabs ? MacaronGUI.TabRow(label, mixed ? -1 : idx, options) : EditorGUILayout.Popup(label, idx, options);
+                    if(EditorGUI.EndChangeCheck() && idx >= 0) { work.SetFloat(prop.Name, values[idx]); ApplyToTargets(prop); }
                     break;
                 }
                 case MacaronPropKind.Color:
@@ -691,7 +722,7 @@ namespace liltoon_MCR
             bool mixed;
             if(mixedCache.TryGetValue(key, out mixed)) return mixed;
             List<Material> scope = drawingLil ? lilCache : activeCache;
-            if(!drawingLil && MacaronCore.IsFinishProperty(name)) scope = scope.FindAll(m => MacaronCore.SupportsFinishProperty(m, name));
+            if(!drawingLil && MacaronCore.IsFinishProperty(name)) scope = FinishScope(scope, name);
             mixed = false;
             if(scope.Count >= 2)
             {
@@ -712,6 +743,15 @@ namespace liltoon_MCR
             return mixed;
         }
 
+        // The targets a row of the "Other" section shows and edits: those that have the look. With PCSS and PCF materials
+        // mixed, the looks PCF cannot draw are edited on the PCSS ones only.
+        private static List<Material> FinishScope(List<Material> mats, string name)
+        {
+            List<Material> supported = mats.FindAll(m => MacaronCore.SupportsFinishProperty(m, name));
+            List<Material> usable = supported.FindAll(m => !MacaronCore.IsLockedByPcf(m, name));
+            return usable.Count > 0 ? usable : supported;
+        }
+
         // true when the active targets do not all have the same value for this property.
         private bool IsMixed(string name)
         {
@@ -725,7 +765,7 @@ namespace liltoon_MCR
         private bool ComputeMixed(string name)
         {
             List<Material> scope = drawingLil ? lilCache : activeCache;
-            if(!drawingLil && MacaronCore.IsFinishProperty(name)) scope = scope.FindAll(m => MacaronCore.SupportsFinishProperty(m, name));
+            if(!drawingLil && MacaronCore.IsFinishProperty(name)) scope = FinishScope(scope, name);
             if(scope.Count < 2) return false;
             Shader s = work.shader;
             int i = s.FindPropertyIndex(name);
@@ -856,11 +896,18 @@ namespace liltoon_MCR
         {
             if(work == null) return;
             List<Material> list = ActiveTargets();
+            MatchWorkShader(list);
             if(list.Count > 0) LoadFrom(list[0]);
             else MacaronCore.ResetToDefaults(work, true);
-            Material firstFinish = list.Find(MacaronCore.SupportsFinish);
-            if(firstFinish) MacaronCore.CopyProperty(firstFinish, work, MacaronCore.FinishGT7);
-            else MacaronCore.ResetPropertyToDefault(work, MacaronCore.FinishGT7);
+            // The "Other" rows show the first target that can use each one.
+            foreach(int i in MacaronCore.McrPropertyIndices(work.shader))
+            {
+                string name = work.shader.GetPropertyName(i);
+                if(!MacaronCore.IsFinishProperty(name)) continue;
+                List<Material> scope = FinishScope(list, name);
+                if(scope.Count > 0) MacaronCore.CopyProperty(scope[0], work, name);
+                else MacaronCore.ResetPropertyToDefault(work, name);
+            }
             LoadLilFromFirstTarget();
         }
 
@@ -902,8 +949,7 @@ namespace liltoon_MCR
             List<Material> mats = drawingLil
                 ? LilScopeTargets().FindAll(m => m != null && m.HasProperty(prop.Name))
                 : ActiveTargets();
-            if(!drawingLil && MacaronCore.IsFinishProperty(prop.Name))
-                mats.RemoveAll(m => !MacaronCore.SupportsFinishProperty(m, prop.Name));
+            if(!drawingLil && MacaronCore.IsFinishProperty(prop.Name)) mats = FinishScope(mats, prop.Name);
             if(mats.Count == 0 || (!drawingLil && MacaronCore.IsAvatarDataProp(prop.Name))) return;
 
             Undo.RecordObjects(mats.ToArray(), drawingLil ? "lilToon Batch Settings" : "lilMCR Batch Settings");
@@ -942,7 +988,7 @@ namespace liltoon_MCR
         {
             List<Material> mats = ActiveTargets();
             bool finish = MacaronCore.IsFinishProperty(propName);
-            if(finish) mats.RemoveAll(m => !MacaronCore.SupportsFinishProperty(m, propName));
+            if(finish) mats = FinishScope(mats, propName);
             if(mats.Count == 0 || MacaronCore.IsAvatarDataProp(propName)) return;
 
             // Unity merges the records of one drag (slider, color picker, direction pad) into one Undo step.
@@ -956,8 +1002,8 @@ namespace liltoon_MCR
                 MacaronCore.SyncShaderKeywords(m);
                 EditorUtility.SetDirty(m);
             }
-            // A method or Part Detail kind change also updates related settings: show them.
-            if(isSwitch) LoadFromFirstTarget();
+            // A method or Part Detail kind change also updates related settings, a pattern its texture: show them.
+            if(isSwitch || propName == MacaronCore.PropPattern || propName == MacaronCore.PropPatternKind) LoadFromFirstTarget();
             mixedCache.Clear();
 
             // Uzumore turned on for materials that were never set up (converted before this feature): their per-avatar
@@ -1102,6 +1148,7 @@ namespace liltoon_MCR
                 {
                     string name = work.shader.GetPropertyName(i);
                     if(MacaronCore.IsAvatarDataProp(name) || MacaronCore.IsPerMeshProp(name) || name == "_MCR_IndentAdjActive") continue;
+                    if(!sourceMaterial.HasProperty(name)) continue;      // no PCSS on the source: the targets keep theirs
                     if(keepPcssOnly && (name == "_MCR_OccEnable" || name == "_MCR_ShadowEnable" || name == "_MCR_DepthRimEnable")) continue;
                     MacaronCore.CopyProperty(work, m, name);
                 }

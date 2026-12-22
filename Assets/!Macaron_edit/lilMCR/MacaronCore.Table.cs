@@ -55,6 +55,26 @@ namespace liltoon_MCR
         }
         private static MacaronProp Head(MacaronProp p, string subHeader) { p.SubHeader = subHeader; return p; }
 
+        private static MacaronProp Under(string toggle, MacaronProp p) { p.ParentToggle = toggle; return p; }
+        private static MacaronProp Direction(string name, string label, string spaceProp, string tooltip = null)
+        {
+            return new MacaronProp { Name = name, Label = label, Kind = MacaronPropKind.Direction, SpaceProp = spaceProp, Tooltip = tooltip };
+        }
+
+        private static bool IsOffsetRim(Func<string, float> g) { return g(PropRimMode) > 0.5f; }
+        private static bool IsDepthRim(Func<string, float> g) { return !IsOffsetRim(g); }
+
+        // A mask row with its strength on the same line (two entries: the texture and its amount).
+        private static void AddMask(MacaronSection section, string toggle, string name, string label, string amountLabel, string tooltip)
+        {
+            MacaronProp mask = Under(toggle, P(name, label, MacaronPropKind.Texture, tooltip));
+            mask.TextureExtra = name + "Amount";
+            section.Props.Add(mask);
+            MacaronProp amount = Under(toggle, P(name + "Amount", amountLabel, MacaronPropKind.Slider));
+            amount.InlineExtra = true;
+            section.Props.Add(amount);
+        }
+
         // 0 SSAO / 1 Ray March / 2 GTAO / 3 Soft SSAO
         private static int OccMethodOf(Func<string, float> g) { return Mathf.RoundToInt(g("_MCR_OccMethod")); }
         private static bool IsSSAO(Func<string, float> g) { return OccMethodOf(g) == 0; }
@@ -205,15 +225,31 @@ namespace liltoon_MCR
                 Id = "rim", Title = "深度輪廓光", EnableProp = "_MCR_DepthRimEnable",
                 Help = "利用畫面深度偵測前景與背景的真實邊界，只在幾何分離處產生俐落的邊緣光，避免整顆材質像氣球發光。"
             };
-            rim.Props.Add(P("_MCR_DepthRimColor", "輪廓光顏色", MacaronPropKind.Color));
-            rim.Props.Add(P("_MCR_DepthRimIntensity", "輪廓光強度", MacaronPropKind.Slider));
-            rim.Props.Add(Popup("_MCR_DepthRimDirection", "照射方向",
+            MacaronProp rimMode = Popup(PropRimMode, "輪廓光類型", new[] { "深度輪廓光", "Offset Rim" }, new[] { 0f, 1f },
+                "深度輪廓光：沿著前後景交界發光。Offset Rim：光從指定方向照出一道乾淨的邊光，寬度是實際公分，遠近看起來一致。兩種只會計算選中的那一種，各自的設定都會保留。");
+            rimMode.Tabs = true;
+            rim.Props.Add(rimMode);
+            rim.Props.Add(When(P("_MCR_DepthRimColor", "輪廓光顏色", MacaronPropKind.Color), IsDepthRim));
+            rim.Props.Add(When(P("_MCR_DepthRimIntensity", "輪廓光強度", MacaronPropKind.Slider), IsDepthRim));
+            rim.Props.Add(When(Popup("_MCR_DepthRimDirection", "照射方向",
                 new[] { "全輪廓", "朝向光源", "逆光限定" }, new[] { 0f, 1f, 2f },
-                "全輪廓：所有前後景交界都會發光；朝向光源：跟隨固定方向光源，只在受光側亮起；逆光限定：僅在背對鏡頭的光線下亮出髮絲與邊緣光暈。"));
-            rim.Props.Add(P("_MCR_DepthRimWidth", "輪廓光寬度 (px)", MacaronPropKind.Slider, "邊緣往內偵測深度斷差的像素寬度。"));
-            rim.Props.Add(P("_MCR_DepthRimThreshold", "深度斷差門檻 (m)", MacaronPropKind.Slider, "相鄰像素深度差超過此距離才判定為輪廓邊界，避開斜坡面誤觸。"));
-            rim.Props.Add(P("_MCR_DepthRimPower", "邊緣收斂", MacaronPropKind.Slider, "越高則輪廓光越貼緊極邊緣；越低則光暈越柔和寬厚。"));
-            rim.Props.Add(P("_MCR_DepthRimAlbedoTint", "輪廓光帶入底色", MacaronPropKind.Slider, "讓輪廓光帶入材質本身的色相。"));
+                "全輪廓：所有前後景交界都會發光；朝向光源：跟隨固定方向光源，只在受光側亮起；逆光限定：僅在背對鏡頭的光線下亮出髮絲與邊緣光暈。"), IsDepthRim));
+            rim.Props.Add(When(P("_MCR_DepthRimWidth", "輪廓光寬度 (px)", MacaronPropKind.Slider, "邊緣往內偵測深度斷差的像素寬度。"), IsDepthRim));
+            rim.Props.Add(When(P("_MCR_DepthRimThreshold", "深度斷差門檻 (m)", MacaronPropKind.Slider, "相鄰像素深度差超過此距離才判定為輪廓邊界，避開斜坡面誤觸。"), IsDepthRim));
+            rim.Props.Add(When(P("_MCR_DepthRimPower", "邊緣收斂", MacaronPropKind.Slider, "越高則輪廓光越貼緊極邊緣；越低則光暈越柔和寬厚。"), IsDepthRim));
+            rim.Props.Add(When(P("_MCR_DepthRimAlbedoTint", "輪廓光帶入底色", MacaronPropKind.Slider, "讓輪廓光帶入材質本身的色相。"), IsDepthRim));
+            rim.Props.Add(When(P("_MCR_OffsetRimColor", "主光顏色", MacaronPropKind.Color), IsOffsetRim));
+            rim.Props.Add(When(P("_MCR_OffsetRimIntensity", "主光強度", MacaronPropKind.Slider), IsOffsetRim));
+            rim.Props.Add(When(Direction("_MCR_OffsetRimDirection", "主光方向", "_MCR_OffsetRimSpace", "點擊或拖曳圓盤設定光從哪裡照過來，邊光會出現在同一側。"), IsOffsetRim));
+            rim.Props.Add(When(P("_MCR_OffsetRimWidth", "邊光寬度（公分）", MacaronPropKind.Slider, "角色身上的實際寬度，走近或走遠都一樣。貼近看時會自動限制在畫面的一定比例內。"), IsOffsetRim));
+            rim.Props.Add(When(P("_MCR_OffsetRimSoftness", "邊緣柔和度", MacaronPropKind.Slider, "0 = 俐落的動畫風邊光；1 = 往內慢慢淡掉。"), IsOffsetRim));
+            rim.Props.Add(When(P("_MCR_OffsetRimAlbedoTint", "邊光帶入底色", MacaronPropKind.Slider, "讓輪廓光帶入材質本身的色相。"), IsOffsetRim));
+            rim.Props.Add(When(P("_MCR_OffsetRimDual", "第二道光", MacaronPropKind.Toggle, "從另一側再加一道不同顏色的邊光。關閉時不計算。"), IsOffsetRim));
+            rim.Props.Add(When(Under("_MCR_OffsetRimDual", P("_MCR_OffsetRimColor2", "第二道光顏色", MacaronPropKind.Color)), IsOffsetRim));
+            rim.Props.Add(When(Under("_MCR_OffsetRimDual", P("_MCR_OffsetRimIntensity2", "第二道光強度", MacaronPropKind.Slider)), IsOffsetRim));
+            rim.Props.Add(When(Under("_MCR_OffsetRimDual", Direction("_MCR_OffsetRimDirection2", "第二道光方向", "_MCR_OffsetRimSpace", "點擊或拖曳圓盤設定光從哪裡照過來，邊光會出現在同一側。")), IsOffsetRim));
+            rim.Props.Add(When(Adv(Popup("_MCR_OffsetRimSpace", "方向基準", SpaceLabels, new[] { 0f, 1f, 2f })), IsOffsetRim));
+            rim.Props.Add(When(Adv(P("_MCR_OffsetRimThreshold", "邊光深度門檻 (m)", MacaronPropKind.Slider, "前後距離超過這個值才會出現邊光。身體上出現多餘的光時調高，手貼近身體卻沒有邊光時調低。")), IsOffsetRim));
             rim.Props.Add(Adv(P("_MCR_DepthRimMaskAmount", "共用遮蔽遮罩強度", MacaronPropKind.Slider, "重複利用遮蔽遮罩貼圖限制輪廓光範圍（0 = 不受遮罩限制）。")));
             list.Add(rim);
 
@@ -356,6 +392,43 @@ namespace liltoon_MCR
 
             var finish = new MacaronSection { Id = FinishSection, Title = "其他" };
             finish.Props.Add(P(FinishGT7, "GT7（材質 SDR）", MacaronPropKind.Slider, "以中灰校正的 GT7 材質色調映射。支援一般透明，保持 Alpha，不修改世界後製。"));
+            // Halftone and droplets: main pass, same materials as GT7.
+            finish.Props.Add(P(PropHalftone, "漫畫網點", MacaronPropKind.Toggle, "把暗部畫成漫畫印刷的網點。網點大小是實際公分，身上每個部位都一樣大；遠看太小時會自動淡成平均的顏色，不會閃爍。"));
+            finish.Props.Add(Under(PropHalftone, Popup("_MCR_HalftoneKind", "網點樣式",
+                new[] { "圓點", "斜線", "交叉線", "菱格", "波浪", "手繪排線", "噴點", "星形" }, new[] { 0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f })));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneColor", "網點顏色", MacaronPropKind.Color)));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneSize", "網點大小（公分）", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneAngle", "網點角度", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneStrength", "網點強度", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneFlat", "影子平塗程度", MacaronPropKind.Slider, "把原本的影子塗平，讓網點更清楚。0 = 保留原本的影子。")));
+            finish.Props.Add(Under(PropHalftone, P(PropPcssHalftone, "PCSS 影子也用網點", MacaronPropKind.Toggle, "PCSS／PCF 的落影也畫成同一種網點。")));
+
+            finish.Props.Add(P(PropDroplet, "水滴", MacaronPropKind.Toggle, "停在表面的水珠，加上往下流的水滴。不論姿勢，永遠朝世界的下方流；接近水平的面只有水珠。大小是實際公分，身上每個部位都一樣大。"));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletBeads", "水珠量", MacaronPropKind.Slider, "停在表面不動的水珠。")));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletFlow", "水流量", MacaronPropKind.Slider, "往下流的水滴與水痕。")));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSize", "水滴大小（公分）", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSpeed", "流動速度（公分／秒）", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletShine", "水滴反光", MacaronPropKind.Slider)));
+            AddMask(finish, PropDroplet, PropDropletMask, "水滴遮罩", "水滴遮罩強度", "白 = 有水滴、黑 = 沒有水滴（R 通道）。");
+
+            // PCSS pass: only materials with lilMCR PCSS have these; no effect while the shadow type is PCF.
+            finish.Props.Add(P(PropTransmission, "逆光透光", MacaronPropKind.Toggle, "光從背後照過來時，耳朵、手指、薄布這類較薄的地方會透出光。需要 PCSS。"));
+            finish.Props.Add(Under(PropTransmission, P("_lilMCRPCSS_TransColor", "逆光透光顏色", MacaronPropKind.Color)));
+            finish.Props.Add(Under(PropTransmission, P("_lilMCRPCSS_TransStrength", "透光強度", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropTransmission, P("_lilMCRPCSS_TransDepth", "可透厚度（公分）", MacaronPropKind.Slider, "比這個厚的地方不會透光。")));
+            AddMask(finish, PropTransmission, PropTransmissionMask, "透光遮罩", "透光遮罩強度", "白 = 會透光、黑 = 不透光（R 通道）。");
+
+            finish.Props.Add(P(PropPattern, "落影圖樣", MacaronPropKind.Toggle, "像陽光穿過樹葉或百葉窗，在角色身上落下圖樣，並和真正的影子自然融合。需要 PCSS。"));
+            finish.Props.Add(Under(PropPattern, Popup(PropPatternKind, "圖樣",
+                new[] { "樹影", "百葉窗", "窗格", "水波光", "星星", "櫻花", "菱格", "自訂貼圖" }, new[] { 0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f })));
+            finish.Props.Add(When(Under(PropPattern, P(PropPatternTex, "自訂圖樣貼圖", MacaronPropKind.Texture, "白 = 影子、黑 = 光（R 通道）。請用可以無縫重複的貼圖。")),
+                g => Mathf.RoundToInt(g(PropPatternKind)) == PatternKindOwn));
+            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternStrength", "圖樣強度", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternSize", "圖樣大小", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternAngle", "圖樣旋轉", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropPattern, Pair("_lilMCRPCSS_PatternOffset", "圖樣位置", "左右", "上下", -1f, 1f)));
+            finish.Props.Add(Under(PropPattern, Pair("_lilMCRPCSS_PatternScroll", "飄動速度", "左右", "上下", -0.5f, 0.5f, "圖樣慢慢移動的速度。0 = 不動。")));
+            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternBackPlain", "背面不套用圖樣", MacaronPropKind.Toggle, "背光的那一面維持原本的影子，和正面的圖樣之間平順過渡。")));
             list.Add(finish);
 
             return list;
