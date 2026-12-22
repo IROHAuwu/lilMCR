@@ -915,12 +915,15 @@ namespace lilMCR.EyeAOCap
             for (int s = 0; s < src.blendShapeCount; s++)
             {
                 int frames = src.GetBlendShapeFrameCount(s);
-                // Single-frame shapes can use the reusable buffers directly; multiple frames must
-                // be retained until we know whether any of them moves the lid.
-                var fv = frames > 1 ? new Vector3[frames][] : null;
-                var fn = frames > 1 ? new Vector3[frames][] : null;
-                var ft = frames > 1 ? new Vector3[frames][] : null;
-                bool any = false;
+                // Most keys never touch the lid: read the positions alone until one frame moves it.
+                bool moves = false;
+                for (int f = 0; f < frames && !moves; f++)
+                {
+                    src.GetBlendShapeFrameVertices(s, f, dv, null, null);
+                    moves = MovesCap(dv, map, interior);
+                }
+                if (!moves) continue;     // the lid does not move with this key: not copied, not synced
+                string name = src.GetBlendShapeName(s);
                 for (int f = 0; f < frames; f++)
                 {
                     src.GetBlendShapeFrameVertices(s, f, dv, dn, dt);
@@ -930,24 +933,38 @@ namespace lilMCR.EyeAOCap
                         else
                         {
                             var it = interior[-1 - map[k]];
-                            Vector3 a = Vector3.zero, b = Vector3.zero;
-                            for (int i = 0; i < it.corners.Length; i++) { a += dv[it.corners[i]] * it.weights[i]; b += dn[it.corners[i]] * it.weights[i]; }
-                            cv[k] = a; cnn[k] = b; ct[k] = Vector3.zero;
+                            cv[k] = Blend(dv, it.corners, it.weights);
+                            cnn[k] = Blend(dn, it.corners, it.weights);
+                            ct[k] = Vector3.zero;
                         }
-                        if (!any && cv[k].sqrMagnitude > 0f) any = true;
                     }
-                    if (frames > 1)
-                    {
-                        fv[f] = (Vector3[])cv.Clone(); fn[f] = (Vector3[])cnn.Clone(); ft[f] = (Vector3[])ct.Clone();
-                    }
+                    cap.AddBlendShapeFrame(name, src.GetBlendShapeFrameWeight(s, f), cv, cnn, ct);
                 }
-                if (!any) continue;       // the lid does not move with this key: not copied, not synced
-                string name = src.GetBlendShapeName(s);
-                if (frames == 1) cap.AddBlendShapeFrame(name, src.GetBlendShapeFrameWeight(s, 0), cv, cnn, ct);
-                else
-                    for (int f = 0; f < frames; f++) cap.AddBlendShapeFrame(name, src.GetBlendShapeFrameWeight(s, f), fv[f], fn[f], ft[f]);
                 kept.Add(name);
             }
+        }
+
+        static bool MovesCap(Vector3[] dv, List<int> map, List<(int[] corners, float[] weights, float lift)> interior)
+        {
+            for (int k = 0; k < map.Count; k++)
+            {
+                Vector3 d;
+                if (map[k] >= 0) d = dv[map[k]];
+                else
+                {
+                    var it = interior[-1 - map[k]];
+                    d = Blend(dv, it.corners, it.weights);
+                }
+                if (d.sqrMagnitude > 0f) return true;
+            }
+            return false;
+        }
+
+        static Vector3 Blend(Vector3[] values, int[] corners, float[] weights)
+        {
+            Vector3 sum = Vector3.zero;
+            for (int i = 0; i < corners.Length; i++) sum += values[corners[i]] * weights[i];
+            return sum;
         }
 
         //------------------------------------------------------------------------------------------
