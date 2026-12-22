@@ -573,7 +573,6 @@ namespace liltoon_MCR
                 bool keepDefault = !isNew && kept.Value && c.Parameter != ShadowYawParam && c.Parameter != ShadowPitchParam;
                 object cfg = isNew ? Activator.CreateInstance(tConfig) : kept.Key;   // struct: boxed copy, fields set on the box
                 SetField(cfg, "nameOrPrefix", c.Parameter, true);
-                SetField(cfg, "remapTo", "", false);
                 SetEnumField(cfg, "syncType", c.Toggle ? "Bool" : "Float", true);
                 if(!c.Toggle && (isNew || !(GetMember(cfg, "bitWidth") is int bits && bits != 0))) ApplyUnsigned7BitFloatConfig(cfg);
                 if(!keepDefault)
@@ -583,13 +582,15 @@ namespace liltoon_MCR
                 }
                 if(isNew)
                 {
+                    SetField(cfg, "remapTo", "", false);
+                    SetField(cfg, "internalParameter", false, false);
                     SetField(cfg, "saved", true, false);
                     SetField(cfg, "localOnly", false, false);
                 }
                 SetField(cfg, "isPrefix", false, false);
-                SetField(cfg, "internalParameter", false, false);
                 list.Add(cfg);
             }
+            AddUserParameters(list, parameters);
             SetMember(parameters, "parameters", list, true);
             Dirty(parameters);
 
@@ -993,6 +994,7 @@ namespace liltoon_MCR
                     Undo.RecordObject(parameters, "lilMCR Master Switch");
                     IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tConfig));
                     list.Add(MakeBoolParamConfig(tConfig, ActiveParam, 1f));
+                    AddUserParameters(list, parameters);
                     SetMember(parameters, "parameters", list, true);
                     Dirty(parameters);
                 }
@@ -1263,6 +1265,18 @@ namespace liltoon_MCR
 
         // MA Parameters entries of an earlier update, by name. Value: the user changed the default value. This tool writes
         // the same default into the controller, so a default that differs from it is the user's.
+        // Entries the user added to the component for their own menu items. The tools only own the names under "Macaron/".
+        private static void AddUserParameters(IList list, Component parameters)
+        {
+            IList current = GetMember(parameters, "parameters") as IList;
+            if(current == null) return;
+            foreach(object cfg in current)
+            {
+                string name = GetMember(cfg, "nameOrPrefix") as string;
+                if(name == null || !name.StartsWith("Macaron/", StringComparison.Ordinal)) list.Add(cfg);
+            }
+        }
+
         private static Dictionary<string, KeyValuePair<object, bool>> CollectParameterEdits(Component parameters, AnimatorController controller)
         {
             var result = new Dictionary<string, KeyValuePair<object, bool>>();

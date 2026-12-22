@@ -132,9 +132,13 @@ public static class LightAdjusterUndoChecks
         {
             object p = list[i];
             if ((string)Read(p, "nameOrPrefix") != "Macaron/Brightness") continue;
-            Write(p, "defaultValue", .25f); Write(p, "localOnly", true); Write(p, "saved", false);
+            Write(p, "defaultValue", .25f); Write(p, "localOnly", true); Write(p, "saved", false); Write(p, "remapTo", "MyBrightness");
             list[i] = p;
         }
+        // A parameter of the user's own menu item on the same component.
+        object extra = Activator.CreateInstance(list[0].GetType());
+        Write(extra, "nameOrPrefix", "MyToggle"); Write(extra, "remapTo", "MyRemap"); Write(extra, "saved", true);
+        list.Add(extra);
 
         string edited = Describe(avatar);
         for (int i = 0; i < 2; i++)
@@ -144,6 +148,8 @@ public static class LightAdjusterUndoChecks
         }
         Require(Control(brightness).icon == icon && (string)Read(brightness, "label") == "My brightness", "icon or name");
         Require((float)Read(Setting(avatar, "Macaron/Brightness"), "defaultValue") == .25f, "default value");
+        Require((string)Read(Setting(avatar, "Macaron/Brightness"), "remapTo") == "MyBrightness", "remap");
+        Require((string)Read(Setting(avatar, "MyToggle"), "remapTo") == "MyRemap", "the user's own parameter");
         Require(master.transform.GetSiblingIndex() == master.transform.parent.childCount - 1, "master switch order");
 
         // Taking the item out removes the edited row as well; undo and redo bring back both states.
