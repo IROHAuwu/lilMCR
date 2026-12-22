@@ -522,6 +522,9 @@ namespace liltoon_MCR
             string controllerPath = reuse != null ? AssetDatabase.GetAssetPath(reuse) : AssetDatabase.GenerateUniqueAssetPath(folder + "/" + ControllerName);
             float shadowYawDefault, shadowPitchDefault;
             ResolveShadowDirectionParamDefaults(avatar, renderers, out shadowYawDefault, out shadowPitchDefault);
+            var keptParameters = existing != null
+                ? CollectParameterEdits(existing.GetComponent(tParams), oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null)
+                : new Dictionary<string, KeyValuePair<object, bool>>();
             // The rebuild is one undo step with the menu objects below.
             if(reuse != null) MacaronControllerHistory.BeforeRebuild(reuse);
             AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore, shadowYawDefault, shadowPitchDefault);
@@ -546,7 +549,7 @@ namespace liltoon_MCR
                 go = existing.gameObject;
             }
             var menuItems = new Dictionary<string, Component>();
-            if(!added) CollectAdjusterMenu(go.transform, tItem, controls, menuItems, SubMenuGroup.None);
+            if(!added) CollectAdjusterMenu(go.transform, tItem, controls, menuItems);
 
             // MA Merge Animator (FX, absolute paths: clip paths are relative to the avatar root)
             Component merge = GetOrAdd(go, tMerge);
@@ -565,15 +568,24 @@ namespace liltoon_MCR
             foreach(Control c in controls)
             {
                 float paramDefault = EffectiveControlDefault(c, shadowYawDefault, shadowPitchDefault);
-                object cfg = Activator.CreateInstance(tConfig);   // struct: boxed copy, fields set on the box
+                KeyValuePair<object, bool> kept;
+                bool isNew = !keptParameters.TryGetValue(c.Parameter, out kept);
+                bool keepDefault = !isNew && kept.Value && c.Parameter != ShadowYawParam && c.Parameter != ShadowPitchParam;
+                object cfg = isNew ? Activator.CreateInstance(tConfig) : kept.Key;   // struct: boxed copy, fields set on the box
                 SetField(cfg, "nameOrPrefix", c.Parameter, true);
                 SetField(cfg, "remapTo", "", false);
                 SetEnumField(cfg, "syncType", c.Toggle ? "Bool" : "Float", true);
-                if(!c.Toggle) ApplyUnsigned7BitFloatConfig(cfg);
-                SetField(cfg, "defaultValue", paramDefault, true);
-                SetField(cfg, "hasExplicitDefaultValue", true, false);
-                SetField(cfg, "saved", true, false);
-                SetField(cfg, "localOnly", false, false);
+                if(!c.Toggle && (isNew || !(GetMember(cfg, "bitWidth") is int bits && bits != 0))) ApplyUnsigned7BitFloatConfig(cfg);
+                if(!keepDefault)
+                {
+                    SetField(cfg, "defaultValue", paramDefault, true);
+                    SetField(cfg, "hasExplicitDefaultValue", true, false);
+                }
+                if(isNew)
+                {
+                    SetField(cfg, "saved", true, false);
+                    SetField(cfg, "localOnly", false, false);
+                }
                 SetField(cfg, "isPrefix", false, false);
                 SetField(cfg, "internalParameter", false, false);
                 list.Add(cfg);
@@ -603,7 +615,8 @@ namespace liltoon_MCR
             foreach(Control c in controls)
             {
                 Transform parent = go.transform;
-                if(c.Group != SubMenuGroup.None)
+                // The submenu is not needed when the user moved its rows somewhere else and deleted it.
+                if(c.Group != SubMenuGroup.None && (menuItems.ContainsKey(SubMenuRowKey(c.Group)) || !menuItems.ContainsKey(c.Parameter)))
                 {
                     GameObject subGo;
                     if(!subMenus.TryGetValue(c.Group, out subGo))
@@ -640,8 +653,7 @@ namespace liltoon_MCR
                         labels = new VRCExpressionsMenu.Control.Label[0],
                         value = 1f,
                     };
-                SetMember(mi, "Control", control, true);
-                SetMember(mi, "label", ML.T(c.Label), false);
+                WriteControl(mi, control);
                 SetMember(mi, "isSynced", true, false);
                 SetMember(mi, "isSaved", true, false);
                 Dirty(mi);
@@ -937,7 +949,7 @@ namespace liltoon_MCR
 
         private static void SetToggleMenuItem(Component mi, string label, string paramName, Texture2D icon)
         {
-            SetMember(mi, "Control", new VRCExpressionsMenu.Control
+            WriteControl(mi, new VRCExpressionsMenu.Control
             {
                 name = label,
                 icon = icon,
@@ -946,8 +958,7 @@ namespace liltoon_MCR
                 subParameters = new VRCExpressionsMenu.Control.Parameter[0],
                 labels = new VRCExpressionsMenu.Control.Label[0],
                 value = 1f,
-            }, true);
-            SetMember(mi, "label", label, false);
+            });
             SetMember(mi, "isSynced", true, false);
             SetMember(mi, "isSaved", true, false);
         }
@@ -961,12 +972,13 @@ namespace liltoon_MCR
                 msGo = new GameObject(MacaronContainer.MasterSwitchName);
                 Undo.RegisterCreatedObjectUndo(msGo, "lilMCR Master Switch");
                 Undo.SetTransformParent(msGo.transform, rootT, false, "lilMCR Master Switch");
+                // First in the menu, until the user moves it.
+                if(msGo.transform.GetSiblingIndex() != 0) Undo.SetSiblingIndex(msGo.transform, 0, "lilMCR Master Switch");
             }
             else
             {
                 msGo = existing.gameObject;
             }
-            if(msGo.transform.GetSiblingIndex() != 0) Undo.SetSiblingIndex(msGo.transform, 0, "lilMCR Master Switch");
 
             Component mi = GetOrAdd(msGo, tItem);
             Undo.RecordObject(mi, "lilMCR Master Switch");
@@ -976,11 +988,14 @@ namespace liltoon_MCR
             if(tParams != null && tConfig != null)
             {
                 Component parameters = GetOrAdd(msGo, tParams);
-                Undo.RecordObject(parameters, "lilMCR Master Switch");
-                IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tConfig));
-                list.Add(MakeBoolParamConfig(tConfig, ActiveParam, 1f));
-                SetMember(parameters, "parameters", list, true);
-                Dirty(parameters);
+                if(!CollectParameterEdits(parameters, null).ContainsKey(ActiveParam))
+                {
+                    Undo.RecordObject(parameters, "lilMCR Master Switch");
+                    IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tConfig));
+                    list.Add(MakeBoolParamConfig(tConfig, ActiveParam, 1f));
+                    SetMember(parameters, "parameters", list, true);
+                    Dirty(parameters);
+                }
             }
             EditorUtility.SetDirty(msGo);
         }
@@ -1167,28 +1182,33 @@ namespace liltoon_MCR
             return SubMenuGroup.None;
         }
 
-        // A user may add objects or MA controls under either menu. Recognize our own rows by
-        // control shape, parameter and icon, not a translated GameObject name alone.
+        // Finds the rows of an earlier update wherever the user moved them below the adjuster. Our own rows are known by
+        // control type and parameter: a new name, icon or place does not add a second row. A row that was not edited
+        // is taken first, because the other one may be a copy the user made.
         private static void CollectAdjusterMenu(Transform parent, Type itemType, Control[] wanted,
-            Dictionary<string, Component> rows, SubMenuGroup group)
+            Dictionary<string, Component> rows)
         {
+            for(int pass = 0; pass < 2; pass++)
             for(int i = parent.childCount - 1; i >= 0; i--)
             {
                 Transform child = parent.GetChild(i);
                 Component item = child.GetComponent(itemType);
-                if(item == null) continue;
+                if(item == null || rows.ContainsValue(item)) continue;
                 var menu = GetMember(item, "Control") as VRCExpressionsMenu.Control;
-                if(menu == null || menu.name != child.name) continue;
+                if(menu == null) continue;
+                bool edited = menu.name != child.name;
                 string key;
                 bool keep;
-                if(group == SubMenuGroup.None && menu.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
+                if(menu.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
                 {
                     SubMenuGroup detected = DetectSubMenuGroup(child, itemType, child.name);
-                    if(detected == SubMenuGroup.None) continue;
-                    Texture2D expectedIcon = LoadMenuIcon(SubMenuIconName(detected));
+                    edited |= detected == SubMenuGroup.None || menu.icon != LoadMenuIcon(SubMenuIconName(detected));
+                    if(edited != (pass == 1)) continue;
+                    CollectAdjusterMenu(child, itemType, wanted, rows);
+                    // A submenu without our name or icon is the user's own, whatever was moved into it.
+                    if(detected == SubMenuGroup.None || (menu.name != child.name && menu.icon != LoadMenuIcon(SubMenuIconName(detected)))) continue;
                     key = SubMenuRowKey(detected);
-                    if(menu.icon != expectedIcon || (menu.icon == null && !MatchesSubMenuName(child.name, detected)) || rows.ContainsKey(key)) continue;
-                    CollectAdjusterMenu(child, itemType, wanted, rows, detected);
+                    if(rows.ContainsKey(key)) continue;
                     keep = Array.Exists(wanted, c => c.Group == detected);
                 }
                 else
@@ -1197,15 +1217,20 @@ namespace liltoon_MCR
                     if(!toggle && (menu.type != VRCExpressionsMenu.Control.ControlType.RadialPuppet ||
                         menu.subParameters == null || menu.subParameters.Length != 1)) continue;
                     key = toggle ? menu.parameter?.name : menu.subParameters[0]?.name;
-                    int index = Array.FindIndex(Controls, c => c.Parameter == key && c.Group == group && c.Toggle == toggle);
-                    if(index < 0 || menu.icon != LoadMenuIcon(Controls[index].Icon) ||
-                       (menu.icon == null && child.name != ML.T(Controls[index].Label)) || rows.ContainsKey(key)) continue;
+                    int index = Array.FindIndex(Controls, c => c.Parameter == key && c.Toggle == toggle);
+                    if(index < 0) continue;
+                    edited |= menu.icon != LoadMenuIcon(Controls[index].Icon);
+                    if(edited != (pass == 1) || rows.ContainsKey(key)) continue;
                     keep = Array.Exists(wanted, c => c.Parameter == key);
                 }
                 if(keep) rows.Add(key, item);
-                else if(child.childCount == 0 && child.GetComponents<Component>().Length == 2 &&
-                        MacaronContainer.CanRestructure(child.gameObject))
-                    Undo.DestroyObjectImmediate(child.gameObject);
+                else if(child.GetComponents<Component>().Length != 2) continue;
+                else if(MacaronContainer.CanRestructure(child.gameObject))
+                {
+                    if(child.childCount == 0) Undo.DestroyObjectImmediate(child.gameObject);
+                }
+                // Inside a Prefab the object stays, but it no longer shows an item that controls nothing.
+                else if(child.GetComponentsInChildren(itemType, true).Length == 1) Undo.DestroyObjectImmediate(item);
             }
         }
 
@@ -1215,12 +1240,47 @@ namespace liltoon_MCR
             Component item;
             if(!rows.TryGetValue(key, out item)) item = Undo.AddComponent(CreateChild(parent, label), itemType);
             Undo.RecordObject(item, "Macaron Light Adjuster");
-            if(item.name != label)
+            var old = GetMember(item, "Control") as VRCExpressionsMenu.Control;
+            if(item.name != label && old != null && item.name == old.name)
             {
                 Undo.RecordObject(item.gameObject, "Macaron Light Adjuster");
                 item.gameObject.name = label;
             }
             return item;
+        }
+
+        // Modular Avatar shows "label" in game. Control.name keeps the text this tool wrote last, so another label is the
+        // user's. An edited label and an icon that is not one of ours are kept.
+        private static void WriteControl(Component mi, VRCExpressionsMenu.Control control)
+        {
+            var old = GetMember(mi, "Control") as VRCExpressionsMenu.Control;
+            string shown = GetMember(mi, "label") as string;
+            bool keepLabel = old != null && !string.IsNullOrEmpty(old.name) && !string.IsNullOrEmpty(shown) && shown != old.name;
+            if(old != null && old.icon != null && !old.icon.name.StartsWith("MCR_Icon_", StringComparison.Ordinal)) control.icon = old.icon;
+            SetMember(mi, "Control", control, true);
+            if(!keepLabel) SetMember(mi, "label", control.name, false);
+        }
+
+        // MA Parameters entries of an earlier update, by name. Value: the user changed the default value. This tool writes
+        // the same default into the controller, so a default that differs from it is the user's.
+        private static Dictionary<string, KeyValuePair<object, bool>> CollectParameterEdits(Component parameters, AnimatorController controller)
+        {
+            var result = new Dictionary<string, KeyValuePair<object, bool>>();
+            IList list = parameters != null ? GetMember(parameters, "parameters") as IList : null;
+            if(list == null) return result;
+            foreach(object cfg in list)
+            {
+                string name = GetMember(cfg, "nameOrPrefix") as string;
+                if(string.IsNullOrEmpty(name) || result.ContainsKey(name)) continue;
+                bool edited = false;
+                if(controller != null)
+                    foreach(AnimatorControllerParameter p in controller.parameters)
+                        if(p.name == name)
+                            edited = GetMember(cfg, "defaultValue") is float value
+                                && Mathf.Abs(value - (p.type == AnimatorControllerParameterType.Bool ? (p.defaultBool ? 1f : 0f) : p.defaultFloat)) > 1e-4f;
+                result.Add(name, new KeyValuePair<object, bool>(cfg, edited));
+            }
+            return result;
         }
 
         internal static Component GetOrAdd(GameObject go, Type t)
@@ -1239,7 +1299,7 @@ namespace liltoon_MCR
 
         private static void SetSubMenu(Component mi, string label, Texture2D icon = null)
         {
-            SetMember(mi, "Control", new VRCExpressionsMenu.Control
+            WriteControl(mi, new VRCExpressionsMenu.Control
             {
                 name = label,
                 icon = icon,
@@ -1247,9 +1307,8 @@ namespace liltoon_MCR
                 parameter = new VRCExpressionsMenu.Control.Parameter { name = "" },
                 subParameters = new VRCExpressionsMenu.Control.Parameter[0],
                 labels = new VRCExpressionsMenu.Control.Label[0],
-            }, true);
+            });
             SetEnum(mi, "MenuSource", "Children", true);
-            SetMember(mi, "label", label, false);
         }
 #endif
 
