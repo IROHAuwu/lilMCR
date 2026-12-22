@@ -559,13 +559,21 @@ namespace LilMCR.MaskGenerator
             }
         }
 
+        // Same mixing as liltoon_MCR.MacaronEdgeKeyComparer; this tool stays independent of the core assembly.
+        sealed class EdgeKeyComparer : IEqualityComparer<ulong>
+        {
+            public static readonly EdgeKeyComparer Instance = new EdgeKeyComparer();
+            public bool Equals(ulong a, ulong b) { return a == b; }
+            public int GetHashCode(ulong key) { return unchecked((int)((key * 0x9E3779B97F4A7C15UL) >> 32)); }
+        }
+
         // Adjacency matches both 3D vertex position and UV0 so hard-normal splits stay connected while separate mesh parts touching in UV do not merge.
         internal static int[] BuildIslands(Vector3[] verts, Vector2[] coords, int[] tris)
         {
             int n = tris.Length / 3;
             var parents = new int[n];
             var points = new Dictionary<PosUvKey, int>();
-            var edges = new Dictionary<ulong, int>();
+            var edges = new Dictionary<ulong, int>(EdgeKeyComparer.Instance);
             for(int i = 0; i < n; i++) parents[i] = i;
             for(int t = 0; t < n; t++) for(int e = 0; e < 3; e++)
             {

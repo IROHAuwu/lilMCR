@@ -391,7 +391,7 @@ namespace lilMCR.EyeAOCap
 
         static void CollectLidBoundary(List<int> triangles, List<int> edges)
         {
-            var count = new Dictionary<long, int>();
+            var count = new Dictionary<long, int>(MacaronEdgeKeyComparer.Instance);
             for (int i = 0; i + 2 < triangles.Count; i += 3)
                 for (int k = 0; k < 3; k++)
                 {

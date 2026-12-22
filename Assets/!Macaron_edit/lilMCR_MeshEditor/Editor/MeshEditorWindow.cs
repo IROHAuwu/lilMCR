@@ -508,7 +508,7 @@ namespace liltoon_MCR.MeshEditor
                 if (!points.TryGetValue(key, out int id)) { id = points.Count; points.Add(key, id); }
                 return pointIds[vertex] = id;
             }
-            var edges = new Dictionary<ulong, int>(n * 2);
+            var edges = new Dictionary<ulong, int>(n * 2, MacaronEdgeKeyComparer.Instance);
             for (int i = 0; i < n; i++) parents[i] = i;
 
             for (int t = 0; t < n; t++)

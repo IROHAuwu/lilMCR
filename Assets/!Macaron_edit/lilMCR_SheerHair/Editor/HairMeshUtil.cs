@@ -86,7 +86,7 @@ namespace Macaron.Hair
             int n = tris.Length / 3;
             var parents = new int[n];
             var points = new Dictionary<PosUvKey, int>();
-            var edges = new Dictionary<ulong, int>();
+            var edges = new Dictionary<ulong, int>(liltoon_MCR.MacaronEdgeKeyComparer.Instance);
             for (int i = 0; i < n; i++) parents[i] = i;
             for (int t = 0; t < n; t++) for (int e = 0; e < 3; e++)
             {

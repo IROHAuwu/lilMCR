@@ -349,7 +349,7 @@ namespace lilMCR.EyeAOCap
         static List<CapLoop> BoundaryLoops(Mesh mesh, int[][] ids, int[][] origTris, int idCount, Vector3[] world, int level)
         {
             int n = mesh.vertexCount;
-            var count = new Dictionary<long, int>();
+            var count = new Dictionary<long, int>(liltoon_MCR.MacaronEdgeKeyComparer.Instance);
             var directed = new List<BoundaryHalfEdge>();
             for (int s = 0; s < ids.Length; s++)
             {
@@ -780,7 +780,7 @@ namespace lilMCR.EyeAOCap
                 foreach (var t in ears) { cur.Add(t.a); cur.Add(t.b); cur.Add(t.c); }
                 for (int level = 0; level < 2; level++)
                 {
-                    var mids = new Dictionary<long, int>();
+                    var mids = new Dictionary<long, int>(liltoon_MCR.MacaronEdgeKeyComparer.Instance);
                     int Mid(int x, int y)
                     {
                         long key = x < y ? ((long)x << 32) | (uint)y : ((long)y << 32) | (uint)x;

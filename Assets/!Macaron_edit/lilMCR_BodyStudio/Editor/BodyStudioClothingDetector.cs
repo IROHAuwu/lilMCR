@@ -1610,7 +1610,7 @@ namespace lilMCR.BodyStudio
                 weldId[i] = id;
             }
 
-            var edgeCounts = new Dictionary<ulong, int>(triCount * 2);
+            var edgeCounts = new Dictionary<ulong, int>(triCount * 2, MacaronEdgeKeyComparer.Instance);
             for (int t = 0; t < triCount; t++)
             {
                 int ia = tris[t * 3];
@@ -1772,8 +1772,8 @@ namespace lilMCR.BodyStudio
             }
 
             var weldNormSum = new Vector3[weldCount];
-            var edgeNormSum = new Dictionary<ulong, Vector3>(_triCount * 2);
-            var edgeCounts = new Dictionary<ulong, int>(_triCount * 2);
+            var edgeNormSum = new Dictionary<ulong, Vector3>(_triCount * 2, MacaronEdgeKeyComparer.Instance);
+            var edgeCounts = new Dictionary<ulong, int>(_triCount * 2, MacaronEdgeKeyComparer.Instance);
 
             for (int t = 0; t < _triCount; t++)
             {
@@ -2400,7 +2400,7 @@ namespace lilMCR.BodyStudio
                 weldPos[w] = restPositions[weldToVerts[w][0]];
 
             // Collect triangle adjacency & dihedral angles across welded edges.
-            var edgeFaces = new Dictionary<ulong, (Vector3 n0, int count, Vector3 n1)>(vc * 3);
+            var edgeFaces = new Dictionary<ulong, (Vector3 n0, int count, Vector3 n1)>(vc * 3, MacaronEdgeKeyComparer.Instance);
             var manualRigidWeld = new bool[weldCount];
             Material[] mats = renderer != null ? renderer.sharedMaterials : null;
             int subCount = mesh.subMeshCount;
