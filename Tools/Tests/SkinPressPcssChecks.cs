@@ -115,6 +115,9 @@ public static class SkinPressPcssChecks
         {
             new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller, isDefault = false }
         };
+        // Always present on an avatar set up in the SDK inspector; NDMF reads it.
+        descriptor.specialAnimationLayers = new[] { VRCAvatarDescriptor.AnimLayerType.Sitting, VRCAvatarDescriptor.AnimLayerType.TPose, VRCAvatarDescriptor.AnimLayerType.IKPose }
+            .Select(type => new VRCAvatarDescriptor.CustomAnimLayer { type = type, isDefault = true }).ToArray();
 
         AvatarProcessor.ProcessAvatar(avatar);
 
