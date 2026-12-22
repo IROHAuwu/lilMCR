@@ -3,6 +3,7 @@
 using System;
 using UnityEditor;
 using UnityEngine;
+using liltoon_MCR;
 using liltoon_MCR.NeckSeam;
 using Object = UnityEngine.Object;
 
@@ -136,6 +137,31 @@ public static class NeckMeshChecks
         }
     }
 
+    // Face Fix, Eye AO Guard and others keep references to the head mesh and must hear about the saved copy.
+    static void CheckNotification()
+    {
+        var root = new GameObject("Avatar");
+        var before = new Mesh { vertices = new Vector3[3], triangles = new[] { 0, 1, 2 } };
+        var after = Object.Instantiate(before);
+        MacaronMeshEditEvent seen = null;
+        Action<MacaronMeshEditEvent> listen = e => seen = e;
+        MacaronMeshEditEvents.MeshEdited += listen;
+        try
+        {
+            var renderer = root.AddComponent<SkinnedMeshRenderer>();
+            renderer.sharedMesh = after;
+            NeckOutput.NotifyMeshChanged(renderer, before, after);
+            Require(seen != null && seen.SourceMeshChanged && seen.SourceRenderer == renderer
+                && seen.PreviousMesh == before && seen.NewMesh == after && seen.EditedSlot == -1, "mesh change not reported");
+            for (int v = 0; v < 3; v++) Require(seen.RemapVertex(v) == v, "vertex " + v + " remapped");
+        }
+        finally
+        {
+            MacaronMeshEditEvents.MeshEdited -= listen;
+            Object.DestroyImmediate(root); Object.DestroyImmediate(before); Object.DestroyImmediate(after);
+        }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch test only");
@@ -159,6 +185,8 @@ public static class NeckMeshChecks
         Case("scale down", new Vector3(.2f, .5f, .75f), r);
         Case("zero tangent", s, Quaternion.identity, zero:true);
         Case("singular", new Vector3(2, 0, 4), Quaternion.identity, singular:true);
+        try { CheckNotification(); Debug.Log("NECK PASS notification"); passed++; }
+        catch (Exception e) { Debug.LogError("NECK FAIL notification " + e); failed++; }
         Debug.Log($"NECK RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }

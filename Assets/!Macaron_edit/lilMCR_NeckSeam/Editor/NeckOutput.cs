@@ -171,6 +171,7 @@ namespace liltoon_MCR.NeckSeam
                     PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
                     EditorUtility.SetDirty(renderer);
                 }
+                foreach (var pair in newMeshes) NotifyMeshChanged(pair.Key, before[pair.Key].mesh, pair.Value.Mesh);
                 Undo.CollapseUndoOperations(group);
                 AssetDatabase.SaveAssets();
                 return folder;
@@ -188,6 +189,24 @@ namespace liltoon_MCR.NeckSeam
                 AssetDatabase.DeleteAsset(folder);
                 throw;
             }
+        }
+
+        // Face Fix compares the renderer's mesh with its permanent bake; without this it would be applied twice in the build.
+        internal static void NotifyMeshChanged(SkinnedMeshRenderer renderer, Mesh previous, Mesh current)
+        {
+            var same = new IReadOnlyList<int>[current.vertexCount];
+            for (int v = 0; v < same.Length; v++) same[v] = new[] { v };
+            MacaronMeshEditEvents.Notify(new MacaronMeshEditEvent
+            {
+                // Only normals and weights change, so no slot is edited and every vertex keeps its index.
+                Operation = MacaronMeshEditOperation.Flip,
+                AvatarRoot = MacaronCore.FindAvatarRoot(renderer.transform),
+                SourceRenderer = renderer,
+                PreviousMesh = previous,
+                NewMesh = current,
+                SourceMeshChanged = true,
+                OldToNewVertices = same,
+            });
         }
 
         static Texture2D WriteTexture(string path, Texture2D pixels, bool srgb, Texture original)
