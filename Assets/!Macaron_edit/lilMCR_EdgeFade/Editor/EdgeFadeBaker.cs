@@ -274,11 +274,10 @@ namespace lilMCR.EdgeFade
         {
             foreach (int ti in selected)
             {
-                Vector2 a = Uv(uv[tris[ti * 3]], st) * R, b = Uv(uv[tris[ti * 3 + 1]], st) * R, cc = Uv(uv[tris[ti * 3 + 2]], st) * R;
-                int minX = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(b.x, cc.x))) - 1);
-                int maxX = Mathf.Min(R - 1, Mathf.CeilToInt(Mathf.Max(a.x, Mathf.Max(b.x, cc.x))) + 1);
-                int minY = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, Mathf.Min(b.y, cc.y))) - 1);
-                int maxY = Mathf.Min(R - 1, Mathf.CeilToInt(Mathf.Max(a.y, Mathf.Max(b.y, cc.y))) + 1);
+                TriangleUv(uv, tris, ti, st, out Vector2 a, out Vector2 b, out Vector2 cc);
+                a *= R; b *= R; cc *= R;
+                Span(a.x, b.x, cc.x, R, out int minX, out int maxX);
+                Span(a.y, b.y, cc.y, R, out int minY, out int maxY);
                 float area = (b.x - a.x) * (cc.y - a.y) - (b.y - a.y) * (cc.x - a.x);
                 if (Mathf.Abs(area) < 1e-12f) continue;
                 for (int y = minY; y <= maxY; y++)
@@ -290,10 +289,23 @@ namespace lilMCR.EdgeFade
                         float w2 = 1f - w0 - w1;
                         const float e = -0.02f;      // a hair of conservative raster: no gaps between triangles
                         if (w0 < e || w1 < e || w2 < e) continue;
-                        covered[y * R + x] = true;
+                        covered[Wrap(y, R) * R + Wrap(x, R)] = true;
                     }
             }
         }
+
+        // Pixel range of a triangle. Only one that crosses the tile border may leave 0..R-1; its pixels wrap around.
+        static void Span(float a, float b, float c, int R, out int min, out int max)
+        {
+            float lo = Mathf.Min(a, Mathf.Min(b, c)), hi = Mathf.Max(a, Mathf.Max(b, c));
+            bool wraps = lo < 0f || hi > R;
+            min = Mathf.Max(wraps ? -R : 0, Mathf.FloorToInt(lo) - 1);
+            max = Mathf.Min(wraps ? 2 * R - 1 : R - 1, Mathf.CeilToInt(hi) + 1);
+        }
+
+        static int Wrap(int i, int R) { return i >= 0 && i < R ? i : (i % R + R) % R; }
+
+        static int Pixel(float p, int R) { return p >= 0f && p <= R ? Mathf.Min((int)p, R - 1) : Wrap(Mathf.FloorToInt(p), R); }
 
         /// <summary>Open edges of the mesh (welded by position) that belong to the selection, drawn into UV space.</summary>
         static bool[] OpenEdgeLines(Mesh mesh, Vector2[] uv, int[] tris, List<int> selected, Vector4 st, int R, bool selectionBorder)
@@ -322,7 +334,10 @@ namespace lilMCR.EdgeFade
                         long key = Key(a, b); selUse.TryGetValue(key, out int u); selUse[key] = u + 1;
                     }
             var lines = new bool[R * R];
+            var corner = new Vector2[3];
             foreach (int ti in selected)
+            {
+                TriangleUv(uv, tris, ti, st, out corner[0], out corner[1], out corner[2]);
                 for (int k = 0; k < 3; k++)
                 {
                     int va = tris[ti * 3 + k], vb = tris[ti * 3 + (k + 1) % 3];
@@ -330,16 +345,15 @@ namespace lilMCR.EdgeFade
                     bool edge = use.TryGetValue(key, out int u) && u == 1;
                     if (!edge && selectionBorder && selUse.TryGetValue(key, out int su) && su == 1) edge = true;
                     if (!edge) continue;
-                    Vector2 a = Uv(uv[va], st) * R, b = Uv(uv[vb], st) * R;
-                    if ((a - b).sqrMagnitude > R * R * 0.25f) continue;     // wrapped across the tile border
+                    Vector2 a = corner[k] * R, b = corner[(k + 1) % 3] * R;
                     int steps = Mathf.Max(1, Mathf.CeilToInt((b - a).magnitude * 2f));
                     for (int s = 0; s <= steps; s++)
                     {
                         var p = Vector2.Lerp(a, b, s / (float)steps);
-                        int x = Mathf.Clamp((int)p.x, 0, R - 1), y = Mathf.Clamp((int)p.y, 0, R - 1);
-                        lines[y * R + x] = true;
+                        lines[Pixel(p.y, R) * R + Pixel(p.x, R)] = true;
                     }
                 }
+            }
             return lines;
         }
 
@@ -360,6 +374,8 @@ namespace lilMCR.EdgeFade
                 {
                     int i = y * R + x, l = label[i];
                     if (l < 0) continue;
+                    // A shape that fills the whole texture has nothing outside: measure from the texture border.
+                    if (edges == null && float.IsInfinity(dist[i])) dist[i] = Mathf.Min(Mathf.Min(x, R - 1 - x), Mathf.Min(y, R - 1 - y)) + 1f;
                     maxD[l] = Mathf.Max(maxD[l], dist[i]);
                     if (edges == null)
                     {
@@ -601,11 +617,20 @@ namespace lilMCR.EdgeFade
         }
 
 
-        static Vector2 Uv(Vector2 uv, Vector4 st)
+        /// <summary>
+        /// Texture coordinates of a triangle. Pieces laid out in another UV tile share the texture, so the triangle moves
+        /// as a whole into the 0-1 tile that holds its center: wrapping each corner alone would tear a triangle that
+        /// touches the border (a corner at exactly 1 would jump to 0).
+        /// </summary>
+        internal static void TriangleUv(Vector2[] uv, int[] tris, int ti, Vector4 st, out Vector2 a, out Vector2 b, out Vector2 c)
         {
-            var u = new Vector2(uv.x * st.x + st.z, uv.y * st.y + st.w);
-            // Pieces laid out in another UV tile share the texture: wrap like the sampler does.
-            return new Vector2(u.x - Mathf.Floor(u.x), u.y - Mathf.Floor(u.y));
+            var scale = new Vector2(st.x, st.y); var offset = new Vector2(st.z, st.w);
+            a = Vector2.Scale(uv[tris[ti * 3]], scale) + offset;
+            b = Vector2.Scale(uv[tris[ti * 3 + 1]], scale) + offset;
+            c = Vector2.Scale(uv[tris[ti * 3 + 2]], scale) + offset;
+            Vector2 center = (a + b + c) / 3f;
+            var tile = new Vector2(Mathf.Floor(center.x), Mathf.Floor(center.y));
+            a -= tile; b -= tile; c -= tile;
         }
 
         /// <summary>Copies edge values a few pixels outward so filtering and mipmaps do not pull white into the fade.</summary>

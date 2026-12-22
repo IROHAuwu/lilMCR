@@ -981,18 +981,19 @@ namespace lilMCR.EdgeFade
             return id;
         }
 
-        Vector2 ToCanvas(Rect canvas, Vector2 u)
+        static Vector2 ToCanvas(Rect canvas, Vector2 p) { return new Vector2(canvas.x + p.x * canvas.width, canvas.y + (1f - p.y) * canvas.height); }
+
+        void TriangleOnCanvas(Rect canvas, int i, out Vector2 a, out Vector2 b, out Vector2 c)
         {
-            var p = new Vector2(u.x * st.x + st.z, u.y * st.y + st.w);
-            p.x -= Mathf.Floor(p.x); p.y -= Mathf.Floor(p.y);
-            return new Vector2(canvas.x + p.x * canvas.width, canvas.y + (1f - p.y) * canvas.height);
+            EdgeFadeBaker.TriangleUv(uv, tris, i, st, out a, out b, out c);
+            a = ToCanvas(canvas, a); b = ToCanvas(canvas, b); c = ToCanvas(canvas, c);
         }
 
         int IslandAt(Rect canvas, Vector2 mouse)
         {
             for (int i = 0; i < tris.Length / 3; i++)
             {
-                Vector2 a = ToCanvas(canvas, uv[tris[i * 3]]), b = ToCanvas(canvas, uv[tris[i * 3 + 1]]), c = ToCanvas(canvas, uv[tris[i * 3 + 2]]);
+                TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
                 if (InTri(mouse, a, b, c)) return island[i];
             }
             return -1;
@@ -1027,9 +1028,10 @@ namespace lilMCR.EdgeFade
             {
                 bool on = selected.Contains(i), hover = island[i] == hoverIsland;
                 if (!on && !hover) continue;
-                float a = hover ? 0.6f : 0.45f;
-                GL.Color(!on ? new Color(1f, 1f, 1f, 0.3f) : edgeSelected.Contains(i) ? new Color(0.4f, 0.8f, 1f, a) : new Color(1f, 0.55f, 0f, a));
-                EmitTriangle(ToCanvas(canvas, uv[tris[i * 3]]), ToCanvas(canvas, uv[tris[i * 3 + 1]]), ToCanvas(canvas, uv[tris[i * 3 + 2]]), w, h);
+                float alpha = hover ? 0.6f : 0.45f;
+                GL.Color(!on ? new Color(1f, 1f, 1f, 0.3f) : edgeSelected.Contains(i) ? new Color(0.4f, 0.8f, 1f, alpha) : new Color(1f, 0.55f, 0f, alpha));
+                TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
+                EmitTriangle(a, b, c, w, h);
             }
             GL.End();
             if (showWire)
@@ -1037,11 +1039,10 @@ namespace lilMCR.EdgeFade
                 GL.Begin(GL.LINES);
                 GL.Color(new Color(1f, 0.15f, 0.15f, 0.85f));
                 for (int i = 0; i < tris.Length / 3; i++)
-                    for (int k = 0; k < 3; k++)
-                    {
-                        var p = ToCanvas(canvas, uv[tris[i * 3 + k]]); var q = ToCanvas(canvas, uv[tris[i * 3 + (k + 1) % 3]]);
-                        if (ClipLine(ref p, ref q, w, h)) { GL.Vertex3(p.x, p.y, 0); GL.Vertex3(q.x, q.y, 0); }
-                    }
+                {
+                    TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
+                    EmitLine(a, b, w, h); EmitLine(b, c, w, h); EmitLine(c, a, w, h);
+                }
                 GL.End();
             }
             GL.PopMatrix();
@@ -1050,7 +1051,10 @@ namespace lilMCR.EdgeFade
         void EmitTriangle(Vector2 a, Vector2 b, Vector2 c, float w, float h)
             => MacaronUv.EmitClippedTriangle(a, b, c, w, h, clipA, clipB);
 
-        static bool ClipLine(ref Vector2 a, ref Vector2 b, float w, float h)
-            => MacaronUv.ClipLineRect(ref a, ref b, w, h, reconstructEndpoints: true);
+        static void EmitLine(Vector2 a, Vector2 b, float w, float h)
+        {
+            if (!MacaronUv.ClipLineRect(ref a, ref b, w, h, reconstructEndpoints: true)) return;
+            GL.Vertex3(a.x, a.y, 0); GL.Vertex3(b.x, b.y, 0);
+        }
     }
 }

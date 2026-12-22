@@ -38,6 +38,7 @@ namespace lilMCR.EdgeFade
                     warnings.Add(EFText.F("{0}：找不到對應的半透明 Shader，只替換了貼圖。", m.name));
                     return;
                 }
+                if (m.isVariant) m.parent = null;    // Unity refuses to set the shader of a Material Variant
                 m.shader = shader;
             }
             bool outline = m.shader.name.Contains("Outline");

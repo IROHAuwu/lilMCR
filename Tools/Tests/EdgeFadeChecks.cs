@@ -1,0 +1,136 @@
+// Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules.
+// Unity -batchmode -projectPath <copy> -executeMethod EdgeFadeChecks.Run -logFile <log>   (with a graphics device)
+// Edge Fade UV coverage, Material Variants and reuse of its files.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using liltoon_MCR;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+public static class EdgeFadeChecks
+{
+    const BindingFlags All = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    const string Folder = "Assets/lilMCREdgeFadeCheck", Name = "EdgeFadeCheck";
+    const int R = 64;
+
+    static Type Find(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).First(t => t != null);
+    static Type Baker => Find("lilMCR.EdgeFade.EdgeFadeBaker");
+    static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
+
+    static bool[] Raster(Vector2[] uv, int[] tris)
+    {
+        var covered = new bool[R * R];
+        Baker.GetMethod("Raster", All).Invoke(null, new object[] { uv, tris, Enumerable.Range(0, tris.Length / 3).ToList(), new Vector4(1, 1, 0, 0), R, covered });
+        return covered;
+    }
+    static Vector2[] Quad(float x0, float y0, float x1, float y1) => new[] { new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, y1), new Vector2(x0, y1) };
+    static readonly int[] QuadTris = { 0, 1, 2, 0, 2, 3 };
+
+    static void CheckFullTile()
+    {
+        Require(Raster(Quad(0, 0, 1, 1), QuadTris).All(v => v), "a card that fills the texture is not fully covered");
+        Require(Raster(Quad(1, 0, 2, 1), QuadTris).All(v => v), "the same card one tile further is not fully covered");
+        var settings = Activator.CreateInstance(Find("lilMCR.EdgeFade.EdgeFadeSettings"));
+        var fade = (float[])Baker.GetMethod("InwardFade", All).Invoke(null, new object[] { settings, Raster(Quad(0, 0, 1, 1), QuadTris), null, R, 0f, 1f });
+        Require(fade[0] < .5f && fade[R / 2 * R + R / 2] > .99f && !fade.Any(float.IsNaN), "a card that fills the texture does not fade from its border");
+        var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up }, uv = Quad(0, 0, 1, 1), triangles = QuadTris };
+        try
+        {
+            var lines = (bool[])Baker.GetMethod("OpenEdgeLines", All).Invoke(null, new object[] { mesh, mesh.uv, QuadTris, new List<int> { 0, 1 }, new Vector4(1, 1, 0, 0), R, false });
+            for (int i = 0; i < R; i++)
+                Require(lines[i] && lines[(R - 1) * R + i] && lines[i * R] && lines[i * R + R - 1], "the outline of the card is not an open edge at " + i);
+        }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
+    // A piece across the tile border covers both ends of the texture, not the strip between them.
+    static void CheckAcrossBorder()
+    {
+        foreach (float shift in new[] { 0f, 1f, -1f })
+        {
+            var covered = Raster(Quad(-.25f + shift, .25f, .25f + shift, .75f), QuadTris);
+            Require(covered[R / 2 * R + 2] && covered[R / 2 * R + R - 3], "part of the piece is missing, tile " + shift);
+            Require(!covered[R / 2 * R + R / 2], "the piece covers the middle of the texture, tile " + shift);
+        }
+    }
+
+    static Material NewAsset(Material m, string file) { AssetDatabase.CreateAsset(m, Folder + "/" + file); return m; }
+
+    static Renderer Card(Material m)
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        var root = new GameObject(Name); root.AddComponent<Animator>();
+        var card = GameObject.CreatePrimitive(PrimitiveType.Quad); card.transform.SetParent(root.transform, false);
+        var r = card.GetComponent<Renderer>(); r.sharedMaterial = m;
+        return r;
+    }
+
+    static Material Apply(Renderer r, float width)
+    {
+        Type st = Find("lilMCR.EdgeFade.EdgeFadeSettings"), tt = Find("lilMCR.EdgeFade.EdgeFadeTarget"), apply = Find("lilMCR.EdgeFade.EdgeFadeApply");
+        object s = Activator.CreateInstance(st), t = Activator.CreateInstance(tt);
+        st.GetField("width").SetValue(s, width); st.GetField("maskResolution").SetValue(s, 256);
+        tt.GetField("renderer").SetValue(t, r); tt.GetField("triangleCount").SetValue(t, 2);
+        tt.GetField("triangles").SetValue(t, new[] { 0, 1 }); tt.GetField("edgeTriangles").SetValue(t, new[] { 0, 1 });
+        var info = apply.GetMethod("ReadInfo", All).Invoke(null, new object[] { r.sharedMaterial });
+        if (info != null) tt.GetField("originalMaterial").SetValue(t, apply.GetMethod("LoadOriginal", All).Invoke(null, new[] { info }));
+        var messages = new List<string>();
+        Require((bool)apply.GetMethod("Apply", All).Invoke(null, new[] { s, t, messages }), string.Join(" ", messages));
+        return r.sharedMaterial;
+    }
+
+    static void CheckVariant()
+    {
+        var parent = NewAsset(new Material(MacaronCore.MainShader), "Parent.mat");
+        var variant = NewAsset(new Material(parent) { parent = parent }, "Variant.mat");
+        variant.SetColor("_Color", Color.red);
+        var r = Card(variant);
+        for (int i = 0; i < 2; i++)     // new files, then the same files again
+        {
+            var m = Apply(r, .1f + .2f * i);
+            Require(m.shader.name.Contains("Transparent"), "the result of a Material Variant stays on " + m.shader.name);
+            Require(m.GetColor("_Color") == Color.red, "the values of the variant are lost");
+        }
+        Require(variant.isVariant && variant.parent == parent && variant.shader == MacaronCore.MainShader, "the source variant was changed");
+    }
+
+    // The NDMF preview of another tool keeps in-memory copies of the applied material.
+    static void CheckReuse()
+    {
+        var r = Card(NewAsset(new Material(MacaronCore.MainShader), "Reuse.mat"));
+        var first = Apply(r, .1f);
+        var copy = new Material(first);
+        GameObject user = null;
+        try
+        {
+            Require(Apply(r, .3f) == first, "a preview copy makes Apply Again write a second set of files");
+            user = GameObject.CreatePrimitive(PrimitiveType.Quad); user.GetComponent<Renderer>().sharedMaterial = copy;
+            Require(Apply(r, .5f) != first, "Apply Again overwrote a mask that another object in the scene uses");
+        }
+        finally { Object.DestroyImmediate(user); Object.DestroyImmediate(copy); }
+    }
+
+    public static void Run()
+    {
+        if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
+        int passed = 0, failed = 0;
+        void Test(string name, Action action)
+        {
+            MacaronCore.EnsureFolder(Folder);
+            try { action(); Debug.Log("EDGEFADE PASS " + name); passed++; }
+            catch (Exception e) { Debug.LogError("EDGEFADE FAIL " + name + " | " + e.GetBaseException()); failed++; }
+            finally { AssetDatabase.DeleteAsset(Folder); AssetDatabase.DeleteAsset(MacaronCore.GeneratedDir + "/" + Name); }
+        }
+        Test("card that fills the texture", CheckFullTile);
+        Test("piece across the tile border", CheckAcrossBorder);
+        Test("material variant", CheckVariant);
+        Test("apply again with preview copies", CheckReuse);
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        Debug.Log("EDGEFADE RESULT passed=" + passed + " failed=" + failed);
+        EditorApplication.Exit(failed == 0 ? 0 : 1);
+    }
+}

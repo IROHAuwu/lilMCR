@@ -240,20 +240,22 @@ namespace lilMCR.EdgeFade
             }
             if (!Owns("_Mask.png", "_AlphaMask", o.mask != null) || !Owns("_Main.png", "_MainTex", o.main != null)) return false;
             // The core ownership scan skips the current avatar. Check its other slots too,
-            // including inactive renderers, and direct uses of these textures in loaded materials.
+            // including inactive renderers, and direct uses of these textures in loaded materials. NDMF preview
+            // proxies and their in-memory material copies are rebuilt from this slot and own nothing.
+            bool UsesImages(Material m) => m && m.shader &&
+                ((m.HasProperty("_AlphaMask") && images.Contains(m.GetTexture("_AlphaMask"))) ||
+                 (m.HasProperty("_MainTex") && images.Contains(m.GetTexture("_MainTex"))));
             foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>())
             {
                 if (!r) continue;
                 var slots = r.sharedMaterials;
                 for (int i = 0; i < slots.Length; ++i)
-                    if ((r != o.renderer || i != o.slot) && MacaronCore.UnwrapPreviewMaterial(slots[i]) == current) return false;
+                    if ((r != o.renderer || i != o.slot) &&
+                        (MacaronCore.UnwrapPreviewMaterial(slots[i]) == current || UsesImages(slots[i])) &&
+                        !MacaronCore.IsNdmfPreviewObject(r.gameObject)) return false;
             }
             foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
-            {
-                if (!m || m == current || !m.shader) continue;
-                if ((m.HasProperty("_AlphaMask") && images.Contains(m.GetTexture("_AlphaMask"))) ||
-                    (m.HasProperty("_MainTex") && images.Contains(m.GetTexture("_MainTex")))) return false;
-            }
+                if (m != current && EditorUtility.IsPersistent(m) && UsesImages(m)) return false;
             return MacaronCore.FindExternallyReferencedAssets(FindAvatarRoot(o.renderer.gameObject), paths).Count == 0;
         }
 
@@ -329,6 +331,7 @@ namespace lilMCR.EdgeFade
             var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (existing != null)
             {
+                if (existing.isVariant && !copy.isVariant) existing.parent = null;
                 existing.shader = copy.shader;
                 existing.CopyPropertiesFromMaterial(copy);
                 existing.shaderKeywords = copy.shaderKeywords;
