@@ -1603,6 +1603,12 @@ namespace liltoon_MCR
                     }
                 }
             }
+            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(targetAvatar))
+            {
+                if(!seen.Add(kv.Key)) continue;
+                bool isExcl = excludeSet != null && excludeSet.Contains(kv.Key);
+                entries.Add(isExcl ? new Entry { Material = kv.Key, Renderer = kv.Value, Action = Job.Exclude } : Classify(kv.Key, kv.Value));
+            }
             return entries;
         }
 

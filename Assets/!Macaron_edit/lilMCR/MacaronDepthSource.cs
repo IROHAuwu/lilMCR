@@ -161,21 +161,22 @@ namespace liltoon_MCR
             var candidates = new List<Material>();
             var candidatePaths = new HashSet<string>(StringComparer.Ordinal);
             var seen = new HashSet<Material>();
+            void AddCandidate(Material m)
+            {
+                if(m == null || !seen.Add(m) || !MacaronCore.IsMacaronMaterial(m)) return;
+                if(exclude != null && exclude.Contains(m)) return;
+                bool needsChange = MacaronCore.UsesDepthFeatures(m)
+                    || (m.HasProperty("_MCR_Active") && m.GetFloat("_MCR_Active") <= 0.5f)
+                    || !m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx);
+                if(!needsChange) return;
+                candidates.Add(m);
+                string p = AssetDatabase.GetAssetPath(m);
+                if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
+            }
             foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(r == null) continue;
-                foreach(Material m in r.sharedMaterials)
-                {
-                    if(m == null || !seen.Add(m) || !MacaronCore.IsMacaronMaterial(m)) continue;
-                    if(exclude != null && exclude.Contains(m)) continue;
-                    bool needsChange = MacaronCore.UsesDepthFeatures(m)
-                        || (m.HasProperty("_MCR_Active") && m.GetFloat("_MCR_Active") <= 0.5f)
-                        || !m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx);
-                    if(!needsChange) continue;
-                    candidates.Add(m);
-                    string p = AssetDatabase.GetAssetPath(m);
-                    if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
-                }
+                foreach(Material m in r.sharedMaterials) AddCandidate(m);
             }
             // Also include lilMCR materials swapped in by avatar animation clips (MS-17).
             foreach(AnimationClip clip in MacaronCore.CollectAvatarAnimationClips(avatar))
@@ -186,21 +187,11 @@ namespace liltoon_MCR
                     if(!typeof(Renderer).IsAssignableFrom(b.type)) continue;
                     var keys = AnimationUtility.GetObjectReferenceCurve(clip, b);
                     if(keys == null) continue;
-                    foreach(ObjectReferenceKeyframe k in keys)
-                    {
-                        Material m = k.value as Material;
-                        if(m == null || !seen.Add(m) || !MacaronCore.IsMacaronMaterial(m)) continue;
-                        if(exclude != null && exclude.Contains(m)) continue;
-                        bool needsChange = MacaronCore.UsesDepthFeatures(m)
-                            || (m.HasProperty("_MCR_Active") && m.GetFloat("_MCR_Active") <= 0.5f)
-                            || !m.IsKeywordEnabled(MacaronCore.KeywordNoDepthFx);
-                        if(!needsChange) continue;
-                        candidates.Add(m);
-                        string p = AssetDatabase.GetAssetPath(m);
-                        if(!string.IsNullOrEmpty(p)) candidatePaths.Add(p);
-                    }
+                    foreach(ObjectReferenceKeyframe k in keys) AddCandidate(k.value as Material);
                 }
             }
+            // And the ones Modular Avatar's Material Setter / Swap switch to.
+            foreach(KeyValuePair<Material, Renderer> kv in MacaronCore.CollectSwitchedMaterials(avatar)) AddCandidate(kv.Key);
 
             HashSet<string> externalPaths = candidatePaths.Count > 0
                 ? MacaronCore.FindExternallyReferencedAssets(avatar, candidatePaths)

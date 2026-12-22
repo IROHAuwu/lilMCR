@@ -869,6 +869,7 @@ namespace liltoon_MCR
         {
             var kept = new List<string>();
             if(avatar == null || remap == null || remap.Count == 0) return kept;
+            RemapMaterialSwitches(avatar, remap);
             var affected = new List<AnimationClip>();
             foreach(AnimationClip clip in CollectAvatarAnimationClips(avatar))
             {
@@ -927,6 +928,87 @@ namespace liltoon_MCR
                 MarkAssetExclusiveForAvatar(p, avatar);
             }
             return kept;
+        }
+
+        // Modular Avatar's own material toggles (MA Material Setter / MA Material Swap) store materials, not clips. The Swap
+        // works only on renderers that still use its "From" material, so it stops working when the tools replace that one.
+        private static readonly string[] MaterialSwitchTypes = { "ModularAvatarMaterialSetter", "ModularAvatarMaterialSwap" };
+
+        private static IEnumerable<Component> MaterialSwitches(GameObject avatar)
+        {
+            foreach(string name in MaterialSwitchTypes)
+            {
+                Type type = FindReflectionType("nadena.dev.modular_avatar.core." + name, name);
+                if(type == null) continue;
+                foreach(Component c in avatar.GetComponentsInChildren(type, true)) if(c != null) yield return c;
+            }
+        }
+
+        /// <summary>Materials the avatar's MA Material Setter / Swap components switch to, with the renderer that gets them.</summary>
+        public static List<KeyValuePair<Material, Renderer>> CollectSwitchedMaterials(GameObject avatar)
+        {
+            var result = new List<KeyValuePair<Material, Renderer>>();
+            if(avatar == null) return result;
+            Renderer[] renderers = null;
+            foreach(Component c in MaterialSwitches(avatar))
+            {
+                var entries = (MacaronLightAdjuster.GetMember(c, "Objects") ?? MacaronLightAdjuster.GetMember(c, "Swaps")) as System.Collections.IEnumerable;
+                if(entries == null) continue;
+                GameObject swapRoot = ResolveAvatarReference(MacaronLightAdjuster.GetMember(c, "Root"), c);
+                foreach(object entry in entries)
+                {
+                    if(entry == null) continue;
+                    var to = MacaronLightAdjuster.GetMember(entry, "To") as Material;
+                    if(to != null)
+                    {
+                        var from = MacaronLightAdjuster.GetMember(entry, "From") as Material;
+                        if(from == null) continue;
+                        if(renderers == null) renderers = AvatarRenderers(avatar).ToArray();
+                        foreach(Renderer r in renderers)
+                        {
+                            if(swapRoot != null && !r.transform.IsChildOf(swapRoot.transform)) continue;
+                            if(Array.Exists(r.sharedMaterials, m => UnwrapPreviewMaterial(m) == from)) result.Add(new KeyValuePair<Material, Renderer>(to, r));
+                        }
+                        continue;
+                    }
+                    var material = MacaronLightAdjuster.GetMember(entry, "Material") as Material;
+                    GameObject target = material != null ? ResolveAvatarReference(MacaronLightAdjuster.GetMember(entry, "Object"), c) : null;
+                    Renderer targetRenderer = target != null ? target.GetComponent<Renderer>() : null;
+                    if(targetRenderer is MeshRenderer || targetRenderer is SkinnedMeshRenderer) result.Add(new KeyValuePair<Material, Renderer>(material, targetRenderer));
+                }
+            }
+            return result;
+        }
+
+        // The object an AvatarObjectReference of Modular Avatar points at.
+        private static GameObject ResolveAvatarReference(object reference, Component owner)
+        {
+            MethodInfo get = reference != null ? reference.GetType().GetMethod("Get", new[] { typeof(Component) }) : null;
+            return get != null ? get.Invoke(reference, new object[] { owner }) as GameObject : null;
+        }
+
+        /// <summary>Points the avatar's MA Material Setter / Swap components at the replaced materials (with Undo).</summary>
+        public static void RemapMaterialSwitches(GameObject avatar, Dictionary<Material, Material> remap)
+        {
+            if(avatar == null || remap == null || remap.Count == 0) return;
+            foreach(Component c in MaterialSwitches(avatar))
+            {
+                var so = new SerializedObject(c);
+                SerializedProperty entries = so.FindProperty("m_objects") ?? so.FindProperty("m_swaps");
+                if(entries == null || !entries.isArray) continue;
+                for(int i = 0; i < entries.arraySize; i++)
+                {
+                    SerializedProperty entry = entries.GetArrayElementAtIndex(i);
+                    foreach(string field in new[] { "Material", "From", "To" })
+                    {
+                        SerializedProperty p = entry.FindPropertyRelative(field);
+                        var current = p != null ? p.objectReferenceValue as Material : null;
+                        Material replacement;
+                        if(current != null && remap.TryGetValue(current, out replacement) && replacement != current) p.objectReferenceValue = replacement;
+                    }
+                }
+                so.ApplyModifiedProperties();
+            }
         }
 
         public struct ScopedAnimationClip
