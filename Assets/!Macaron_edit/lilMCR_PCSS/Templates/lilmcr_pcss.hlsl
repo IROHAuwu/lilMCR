@@ -35,6 +35,34 @@
     #include "mcr_indent.hlsl"
 #endif
 // _lilMCRPCSS_* are declared by lilToon (LIL_CUSTOM_PROPERTIES <- LMP_PCSS_PROPERTIES, lilmcr_pcss_depth.hlsl).
+// Fragment-only variants: in buffers of their own, never in $Globals (reason: see Offset Rim in lilMCR/custom.hlsl).
+#if defined(_LMP_PATTERN_ON)
+CBUFFER_START(LMPPattern)
+    float _lilMCRPCSS_Pattern;
+    float _lilMCRPCSS_PatternKind;
+    float _lilMCRPCSS_PatternDensity;
+    float _lilMCRPCSS_PatternStrength;
+    float _lilMCRPCSS_PatternSize;
+    float _lilMCRPCSS_PatternAngle;
+    float4 _lilMCRPCSS_PatternOffset;
+    float4 _lilMCRPCSS_PatternScroll;
+    float _lilMCRPCSS_PatternBackPlain;
+CBUFFER_END
+#endif
+#if defined(_LMP_TRANS_ON)
+CBUFFER_START(LMPTransmission)
+    float _lilMCRPCSS_Trans;
+    float4 _lilMCRPCSS_TransColor;
+    float _lilMCRPCSS_TransStrength;
+    float _lilMCRPCSS_TransDepth;
+    float _lilMCRPCSS_TransMaskAmount;
+CBUFFER_END
+#endif
+#if defined(_LMP_HALFTONE_ON)
+CBUFFER_START(LMPHalftone)
+    float _lilMCRPCSS_Halftone;
+CBUFFER_END
+#endif
 
 #define LMP_EPS                 0.000001
 #define LMP_TINY                0.0001

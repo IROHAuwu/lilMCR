@@ -170,6 +170,33 @@ public static class LookChecks
         Require(MacaronCore.IsLockedByPcf(m, "_lilMCRPCSS_PatternDensity"), "PCF lock of the density");
     }
 
+    // Unity takes constant buffers with the same name and size for one buffer. The look keywords exist in the fragment stage
+    // only, so their variables must not change the size of $Globals, or it can become as large as the vertex stage's one.
+    static void LooksHaveTheirOwnBuffers()
+    {
+        var forward = new[] { "_MCR_HALFTONE_ON", "_MCR_DROPLET_ON", "_MCR_OFFSET_RIM_ON" };
+        var pcss = new[] { "_LMP_HALFTONE_ON", "_LMP_PATTERN_ON", "_LMP_TRANS_ON" };
+        CheckBuffers(Main, "FORWARD", new[] { "DIRECTIONAL" }, forward);
+        CheckBuffers(Pcss, "LILMCR_PCSS_SHADOW", new[] { "SPOT", "SHADOWS_DEPTH" }, pcss);
+    }
+
+    static void CheckBuffers(string shader, string passName, string[] common, string[] looks)
+    {
+        ShaderData.Subshader sub = ShaderUtil.GetShaderData(Shader.Find(shader)).GetSubshader(0);
+        ShaderData.Pass pass = Enumerable.Range(0, sub.PassCount).Select(sub.GetPass).First(x => x.Name == passName);
+        int plain = GlobalsSize(pass, common);
+        foreach (string look in looks) Require(GlobalsSize(pass, common.Concat(new[] { look }).ToArray()) == plain, passName + ": " + look + " changes $Globals");
+        Require(GlobalsSize(pass, common.Concat(looks).ToArray()) == plain, passName + ": all looks together change $Globals");
+    }
+
+    static int GlobalsSize(ShaderData.Pass pass, string[] keywords)
+    {
+        ShaderData.VariantCompileInfo v = pass.CompileVariant(UnityEditor.Rendering.ShaderType.Fragment, keywords,
+            UnityEditor.Rendering.ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+        Require(v.Success, string.Join(" ", keywords) + " does not compile");
+        return v.ConstantBuffers.First(x => x.Name == "$Globals").Size;
+    }
+
     static void PatternTexture()
     {
         Material m = New(Pcss);
@@ -389,7 +416,7 @@ public static class LookChecks
         AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
         try
         {
-            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, PatternTexture, PcssRemovedAndAddedAgain,
+            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
                 BuildClone, AnimatedSwitches, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }

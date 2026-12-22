@@ -230,27 +230,31 @@ float4 MCR_DropFlow(float3 p, float3 n, float2 axisA, float size, float amount, 
 
 // Beads that stay in place, round and of one size in meters whatever the UV stretch. The derivatives give the
 // world vector of an offset in UV. xyz = normal push (world), w = coverage.
-// One tiling: the power of two whose cell is 0.68 to 1.36 beads-cells wide. The chance of a bead follows the area of the
-// cell, so the number of beads per area stays the same; right where the tiling changes, the beads shrink away.
-// amount up to 1 = part of the cells that have a bead, above 1 = smaller cells (same cost).
+// One tiling: the power of two whose cell is 0.68 to 1.36 times the wanted width. The chance of a bead follows the area of
+// the cell, so the number of beads per area stays the same; right where the tiling changes, the beads shrink away.
+// A higher amount fills more of the cells; from 0.6 on the cells get smaller instead, so there are always empty ones and
+// the grid does not show. That factor is the same for the whole material, so it stays out of the choice of the tiling: the
+// places where the tiling changes do not depend on the amount. The cost is the same for every amount.
 float4 MCR_DropBeads(float2 uv, float3 dpx, float3 dpy, float2 dux, float2 duy, float meter, float size, float amount)
 {
-    float cell = size * 1.5 * rsqrt(max(amount, 1.0));
+    float cell = size * 1.5;
+    float more = max(amount * 1.6, 1.0);
     float level = clamp(log2(max(meter / (cell * 0.68), 1e-6)), -8.0, 16.0);
     float lower = floor(level);
     float f = level - lower;
-    float scale = exp2(lower);
-    float width = 0.68 * exp2(f);                   // of this cell, in beads-cells
+    float scale = exp2(lower) * sqrt(more);
+    float width = 0.68 * exp2(f);                   // of this cell, before "more"
     float2 g = uv * scale;
+    g.x += frac(floor(g.y) * 0.618034);             // shifted rows: no columns
     float2 id = floor(g);
     float3 r = MCR_LookHash3(id + scale * 0.37);
-    float radius = min(size * (0.15 + 0.36 * r.x * r.x), cell * width * 0.48) * smoothstep(0.0, 0.08, min(f, 1.0 - f));
+    float radius = min(size * (0.15 + 0.36 * r.x * r.x), 0.48 * meter / scale) * smoothstep(0.0, 0.03, min(f, 1.0 - f));
     float4 o = float4(0.0, 0.0, 0.0, 0.0);
     [branch]
-    if(r.z <= amount * width * width && radius > 0.0)
+    if(r.z * more <= amount * width * width && radius > 0.0)
     {
         float room = max(0.5 - radius * scale / meter, 0.0);
-        float2 off = (g - id - 0.5 - (r.xy - 0.5) * room) / scale;
+        float2 off = (g - id - 0.5 - (r.xy * 2.0 - 1.0) * room) / scale;
         float det = dux.x * duy.y - dux.y * duy.x;
         off = float2(off.x * duy.y - off.y * duy.x, off.y * dux.x - off.x * dux.y) / (abs(det) > 1e-12 ? det * radius : 1e12);
         float3 d = dpx * off.x + dpy * off.y;

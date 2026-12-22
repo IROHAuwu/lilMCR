@@ -74,9 +74,13 @@
 #endif
 
 // Offset Rim, Halftone and Droplets: declared only in the variants that use them, so a material without them compiles to
-// the same shader as before.
+// the same shader as before. Their keywords exist in the fragment stage only, so they must not be part of $Globals (that
+// is, of LIL_CUSTOM_PROPERTIES): Unity takes two constant buffers with the same name and the same size for one buffer. A
+// few added floats can make the fragment $Globals as large as the vertex one, whose layout differs, and then one of the
+// two stages reads wrong values (for example a black light color). A buffer of their own per look rules that out.
 #if defined(_MCR_OFFSET_RIM_ON)
-    #define MCR_OFFSET_RIM_CUSTOM_PROPERTIES \
+    #define MCR_OFFSET_RIM_CUSTOM_UNIFORMS \
+        CBUFFER_START(MCROffsetRim) \
         float4 _MCR_OffsetRimColor; \
         float _MCR_OffsetRimIntensity; \
         float _MCR_OffsetRimSpace; \
@@ -88,13 +92,15 @@
         float _MCR_OffsetRimDual; \
         float4 _MCR_OffsetRimColor2; \
         float _MCR_OffsetRimIntensity2; \
-        float4 _MCR_OffsetRimDirection2;
+        float4 _MCR_OffsetRimDirection2; \
+        CBUFFER_END
 #else
-    #define MCR_OFFSET_RIM_CUSTOM_PROPERTIES
+    #define MCR_OFFSET_RIM_CUSTOM_UNIFORMS
 #endif
 // _LMP_HALFTONE_ON: the lilMCR PCSS pass draws its shadow with the same halftone.
 #if defined(_MCR_HALFTONE_ON) || defined(_LMP_HALFTONE_ON)
-    #define MCR_HALFTONE_CUSTOM_PROPERTIES \
+    #define MCR_HALFTONE_CUSTOM_UNIFORMS \
+        CBUFFER_START(MCRHalftone) \
         float _MCR_HalftoneEnable; \
         float _MCR_HalftoneKind; \
         float4 _MCR_HalftoneColor; \
@@ -102,21 +108,24 @@
         float _MCR_HalftoneDensity; \
         float _MCR_HalftoneAngle; \
         float _MCR_HalftoneStrength; \
-        float _MCR_HalftoneFlat;
+        float _MCR_HalftoneFlat; \
+        CBUFFER_END
 #else
-    #define MCR_HALFTONE_CUSTOM_PROPERTIES
+    #define MCR_HALFTONE_CUSTOM_UNIFORMS
 #endif
 #if defined(_MCR_DROPLET_ON)
-    #define MCR_DROPLET_CUSTOM_PROPERTIES \
+    #define MCR_DROPLET_CUSTOM_UNIFORMS \
+        CBUFFER_START(MCRDroplet) \
         float _MCR_DropletEnable; \
         float _MCR_DropletBeads; \
         float _MCR_DropletFlow; \
         float _MCR_DropletSize; \
         float _MCR_DropletSpeed; \
         float _MCR_DropletShine; \
-        float _MCR_DropletMaskAmount;
+        float _MCR_DropletMaskAmount; \
+        CBUFFER_END
 #else
-    #define MCR_DROPLET_CUSTOM_PROPERTIES
+    #define MCR_DROPLET_CUSTOM_UNIFORMS
 #endif
 #if defined(_MCR_DROPLET_ON) && defined(_MCR_MASKS_ON)
     #define MCR_DROPLET_CUSTOM_TEXTURES TEXTURE2D(_MCR_DropletMask);
@@ -267,9 +276,6 @@
     float _MCR_SkinSheer; \
     float4 _MCR_SkinSheerColor; \
     float _MCR_SkinSheerPower; \
-    MCR_OFFSET_RIM_CUSTOM_PROPERTIES \
-    MCR_HALFTONE_CUSTOM_PROPERTIES \
-    MCR_DROPLET_CUSTOM_PROPERTIES \
     MCR_INDENT_CUSTOM_PROPERTIES
 
 // Textures only (plus optional Skin Press mask and Contact arrays when _MCR_INDENT_ON is compiled).
@@ -291,6 +297,9 @@
     TEXTURE2D(_MCR_UzuMask); \
     TEXTURE2D(_MCR_SkinTex); \
     TEXTURE2D(_MCR_SkinMask); \
+    MCR_OFFSET_RIM_CUSTOM_UNIFORMS \
+    MCR_HALFTONE_CUSTOM_UNIFORMS \
+    MCR_DROPLET_CUSTOM_UNIFORMS \
     MCR_DROPLET_CUSTOM_TEXTURES \
     MCR_INDENT_CUSTOM_TEXTURES
 
