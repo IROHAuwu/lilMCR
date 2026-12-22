@@ -356,6 +356,7 @@ namespace liltoon_MCR
                         {
                             EditorGUILayout.LabelField(ML.T("沒有選擇任何光照項目：只加入埋入用的圖層（自己的視角不推回），不加入選單。"), EditorStyles.wordWrappedMiniLabel);
                         }
+                        DrawMenuOnlyButton();
                     }
                 }
                 if(!MacaronLightAdjuster.Available)
@@ -416,6 +417,21 @@ namespace liltoon_MCR
             if(avatar != null) DrawRestore();
 
             EditorGUILayout.EndScrollView();
+        }
+
+        // Secondary action: applies the item list above to the avatar's menu without converting materials.
+        private void DrawMenuOnlyButton()
+        {
+            GUILayout.Space(4f);
+            bool blocked = avatar == null || EditorUtility.IsPersistent(avatar) || !MacaronLightAdjuster.Available;
+            using(new EditorGUI.DisabledScope(blocked))
+            {
+                string label = !blocked && MacaronContainer.FindLightAdjuster(avatar) != null
+                    ? ML.T("僅更新選單（不重新轉換材質）")
+                    : ML.T("僅加入選單（不轉換材質）");
+                string tip = ML.T("僅依上方勾選項目建立或更新所選角色的 Modular Avatar 選單，不會修改或重新轉換材質（支援 Ctrl+Z 復原）。");
+                if(GUILayout.Button(new GUIContent(label, tip), GUILayout.Height(24f))) RunMenuOnly();
+            }
         }
 
         private void DrawAvatarHealthAndMigration()
@@ -992,6 +1008,30 @@ namespace liltoon_MCR
                             (string.IsNullOrEmpty(uzumoreMessage) ? string.Empty : "\n" + uzumoreMessage) +
                             "\n" + ML.T("詳細內容已輸出到 Console。");
             planDirty = true;
+        }
+
+        /// <summary>Adds or updates only the Light Adjuster. Materials and the Depth Source are left as they are.</summary>
+        private void RunMenuOnly()
+        {
+            if(avatar == null || EditorUtility.IsPersistent(avatar) || !MacaronLightAdjuster.Available) return;
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("lilMCR Update Light Adjuster Menu");
+            int undoGroup = Undo.GetCurrentGroup();
+
+            MacaronLightAdjuster.Result r = MacaronLightAdjuster.Generate(avatar);
+            bool applied = r == MacaronLightAdjuster.Result.Added || r == MacaronLightAdjuster.Result.Updated;
+            if(applied)
+            {
+                MacaronLightAdjuster.SyncShadowDirectionDefaults(avatar, true);
+                MacaronLightAdjuster.SyncManagedLights(avatar);
+            }
+
+            Undo.CollapseUndoOperations(undoGroup);
+
+            resultType = applied ? MessageType.Info : MessageType.Warning;
+            resultMessage = MacaronLightAdjuster.ResultMessage(r);
+            Repaint();
         }
 
         private void RunPcssOnly()
