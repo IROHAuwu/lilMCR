@@ -397,15 +397,16 @@ namespace liltoon_MCR
             finish.Props.Add(Under(PropHalftone, Popup("_MCR_HalftoneKind", "網點樣式",
                 new[] { "圓點", "斜線", "交叉線", "菱格", "波浪", "手繪排線", "噴點", "星形" }, new[] { 0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f })));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneColor", "網點顏色", MacaronPropKind.Color)));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneSize", "網點大小（公分）", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneSize", "網點大小（公分）", MacaronPropKind.Slider, "網點和間距一起放大縮小。")));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneDensity", "網點密度", MacaronPropKind.Slider, "網點之間的距離，點的大小不變。越大越密、越深；1 = 標準。")));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneAngle", "網點角度", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneStrength", "網點強度", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneFlat", "影子平塗程度", MacaronPropKind.Slider, "把原本的影子塗平，讓網點更清楚。0 = 保留原本的影子。")));
             finish.Props.Add(Under(PropHalftone, P(PropPcssHalftone, "PCSS 影子也用網點", MacaronPropKind.Toggle, "PCSS／PCF 的落影也畫成同一種網點。")));
 
             finish.Props.Add(P(PropDroplet, "水滴", MacaronPropKind.Toggle, "停在表面的水珠，加上往下流的水滴。不論姿勢，永遠朝世界的下方流；接近水平的面只有水珠。大小是實際公分，身上每個部位都一樣大。"));
-            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletBeads", "水珠量", MacaronPropKind.Slider, "停在表面不動的水珠。")));
-            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletFlow", "水流量", MacaronPropKind.Slider, "往下流的水滴與水痕。")));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletBeads", "水珠密度", MacaronPropKind.Slider, "停在表面不動的水珠有多密，大小不變。0 = 沒有水珠。")));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletFlow", "水流密度", MacaronPropKind.Slider, "往下流的水滴與水痕有多密，大小不變。0 = 沒有水流。")));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSize", "水滴大小（公分）", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSpeed", "流動速度（公分／秒）", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletShine", "水滴反光", MacaronPropKind.Slider)));
@@ -424,7 +425,8 @@ namespace liltoon_MCR
             finish.Props.Add(When(Under(PropPattern, P(PropPatternTex, "自訂圖樣貼圖", MacaronPropKind.Texture, "白 = 影子、黑 = 光（R 通道）。請用可以無縫重複的貼圖。")),
                 g => Mathf.RoundToInt(g(PropPatternKind)) == PatternKindOwn));
             finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternStrength", "圖樣強度", MacaronPropKind.Slider)));
-            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternSize", "圖樣大小", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternSize", "圖樣大小", MacaronPropKind.Slider, "圖案和間距一起放大縮小。")));
+            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternDensity", "圖樣密度", MacaronPropKind.Slider, "圖案的多寡；百葉窗、窗格、菱格則是線條的粗細。1 = 標準。自訂貼圖是調整深色範圍的多寡，1 = 貼圖原樣。")));
             finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternAngle", "圖樣旋轉", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropPattern, Pair("_lilMCRPCSS_PatternOffset", "圖樣位置", "左右", "上下", -1f, 1f)));
             finish.Props.Add(Under(PropPattern, Pair("_lilMCRPCSS_PatternScroll", "飄動速度", "左右", "上下", -0.5f, 0.5f, "圖樣慢慢移動的速度。0 = 不動。")));

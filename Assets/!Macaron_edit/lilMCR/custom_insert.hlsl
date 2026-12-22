@@ -3903,8 +3903,10 @@ void Macaron_LookFS(inout lilFragData fd)
         [branch]
         if(ink > 0.0)
         {
-            ink *= MCR_Halftone((int)round(_MCR_HalftoneKind), fd.uv0, radians(_MCR_HalftoneAngle), meter,
-                max(_MCR_HalftoneSize, 0.02) * 0.01, dark, max(length(dux), length(duy)));
+            int kind = (int)round(_MCR_HalftoneKind);
+            float density = clamp(_MCR_HalftoneDensity, 0.25, 4.0);
+            ink *= MCR_Halftone(kind, fd.uv0, radians(_MCR_HalftoneAngle), meter, max(_MCR_HalftoneSize, 0.02) * 0.01 / density,
+                MCR_ToneShade(kind, dark, density), max(length(dux), length(duy)));
             col *= lerp(1.0.xxx, _MCR_HalftoneColor.rgb, ink);
         }
         fd.col.rgb = col;
@@ -3923,7 +3925,7 @@ void Macaron_LookFS(inout lilFragData fd)
         [branch]
         if(_MCR_DropletBeads > 0.0)
         {
-            drop = MCR_DropBeads(fd.uv0, dpx, dpy, dux, duy, meter, size, saturate(_MCR_DropletBeads));
+            drop = MCR_DropBeads(fd.uv0, dpx, dpy, dux, duy, meter, size, clamp(_MCR_DropletBeads, 0.0, 2.0));
         }
         [branch]
         if(_MCR_DropletFlow > 0.0)
@@ -3939,7 +3941,7 @@ void Macaron_LookFS(inout lilFragData fd)
             if(axisLen2 < frontLen2 * 0.1) { axis = front; axisLen2 = frontLen2; }
             axis = axisLen2 > 1e-10 ? axis * rsqrt(axisLen2) : float2(1.0, 0.0);
             float4 flow = MCR_DropFlow(fd.positionWS - LIL_MATRIX_M._m03_m13_m23, N, axis,
-                size, saturate(_MCR_DropletFlow), LIL_TIME * max(_MCR_DropletSpeed, 0.0) * 0.01);
+                size, clamp(_MCR_DropletFlow, 0.0, 2.0), LIL_TIME * max(_MCR_DropletSpeed, 0.0) * 0.01);
             if(flow.w > drop.w) drop = flow;
         }
         float cover = drop.w * wet;

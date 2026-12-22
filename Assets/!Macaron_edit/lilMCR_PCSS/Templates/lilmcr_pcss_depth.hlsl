@@ -9,6 +9,8 @@
 #if defined(_LMP_PATTERN_ON)
     #define LMP_PATTERN_PROPERTIES \
         float _lilMCRPCSS_Pattern; \
+        float _lilMCRPCSS_PatternKind; \
+        float _lilMCRPCSS_PatternDensity; \
         float _lilMCRPCSS_PatternStrength; \
         float _lilMCRPCSS_PatternSize; \
         float _lilMCRPCSS_PatternAngle; \

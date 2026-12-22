@@ -1518,6 +1518,25 @@ float2 LMP_PatternUV(float3 positionWS)
     return ray + _lilMCRPCSS_PatternOffset.xy + frac(_lilMCRPCSS_PatternScroll.xy * _Time.y);
 }
 
+// Shadow of the pattern (0..1) at the chosen density. The density changes how many figures there are, not their size,
+// with one texture read. Bundled textures: R = the figures, G = density / 2.25 at which the figure at this place appears
+// (bars: at which the bar is this wide); Leaves has four groups of branches, one per channel, fading in one after another.
+// Water and the user's own texture have no such order: the brightness decides. Density 1 shows the user's texture as it is.
+// Too small on the screen, the order is only an average and can no longer be compared: the average coverage takes over.
+float LMP_PatternShade(float4 t, float2 dx, float2 dy)
+{
+    int kind = (int)round(_lilMCRPCSS_PatternKind);
+    float density = clamp(_lilMCRPCSS_PatternDensity, 0.0, 2.0);
+    bool graded = kind == 3 || kind > 6;
+    float4 group = t * saturate(density * 2.0 - float4(0.0, 1.0, 2.0, 3.0));
+    float figure = graded ? saturate(t.r * max(density, 1.0)) : t.r;
+    float a = length(dx), b = length(dy);
+    float blur = graded ? 0.0 : saturate(max(min(a, b), max(a, b) * 0.125) * 16.0 - 0.5);
+    figure *= lerp(saturate((density - (graded ? 1.0 - t.r : t.g * 2.25)) * 8.0 + 1.0), density * 0.5, blur);
+    figure = kind == 0 ? max(max(group.x, group.y), max(group.z, group.w)) : figure;
+    return kind >= 3 && kind <= 5 ? 1.0 - figure : figure;      // Water, Stars, Sakura: figures of light
+}
+
 // The pattern is one more occluder in front of the light: overlapping it with the real shadow is a union, never twice as
 // dark. Keep The Back Plain: from the terminator on it turns into the plain back shade this material already has, so
 // there is no line between the patterned front and the plain back.
@@ -1647,7 +1666,7 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     [branch]
     if(_lilMCRPCSS_Pattern > 0.5 && _lilMCRPCSS_Mode < 0.5 && lmpCone > 0.0)
     {
-        float pattern = LIL_SAMPLE_2D_GRAD(_lilMCRPCSS_PatternTex, lil_sampler_linear_repeat, patternUV, patternDX, patternDY).r;
+        float pattern = LMP_PatternShade(LIL_SAMPLE_2D_GRAD(_lilMCRPCSS_PatternTex, lil_sampler_linear_repeat, patternUV, patternDX, patternDY), patternDX, patternDY);
         shadow = LMP_MergePattern(shadow, saturate(pattern * _lilMCRPCSS_PatternStrength));
     }
     #endif
@@ -1729,9 +1748,11 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     {
         // The shadow drawn as the same screen as the shaded parts. The dots are as much darker as the gaps between them are
         // brighter, so the average, and with it the look from far away, stays that of the plain shadow.
-        float dark = amount * 0.62;
-        float tone = MCR_Halftone((int)round(_MCR_HalftoneKind), input.uv0, radians(_MCR_HalftoneAngle),
-            MCR_LookMeter(toneDpx, toneDpy, toneDux, toneDuy), max(_MCR_HalftoneSize, 0.02) * 0.01, dark, max(length(toneDux), length(toneDuy)));
+        int kind = (int)round(_MCR_HalftoneKind);
+        float density = clamp(_MCR_HalftoneDensity, 0.25, 4.0);
+        float dark = MCR_ToneShade(kind, amount * 0.62, density);
+        float tone = MCR_Halftone(kind, input.uv0, radians(_MCR_HalftoneAngle), MCR_LookMeter(toneDpx, toneDpy, toneDux, toneDuy),
+            max(_MCR_HalftoneSize, 0.02) * 0.01 / density, dark, max(length(toneDux), length(toneDuy)));
         // At most 60% darker, all channels by the same factor: clipping a single channel turned the dots of a tinted
         // shadow edge pure red or blue.
         float3 darker = 1.0 - result;

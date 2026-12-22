@@ -207,14 +207,15 @@
         _MCR_HalftoneKind ("Halftone Style (0 Dots / 1 Lines / 2 Cross / 3 Diamonds / 4 Waves / 5 Hatching / 6 Speckles / 7 Stars)", Float) = 0
         _MCR_HalftoneColor ("Halftone Color", Color) = (0.42,0.36,0.48,1)
         _MCR_HalftoneSize ("Halftone Size (cm)", Range(0.05, 3)) = 0.6
+        _MCR_HalftoneDensity ("Halftone Density", Range(0.5, 2)) = 1
         _MCR_HalftoneAngle ("Halftone Angle", Range(-90, 90)) = 0
         _MCR_HalftoneStrength ("Halftone Strength", Range(0, 1)) = 1
         _MCR_HalftoneFlat ("Halftone Flat Shadow", Range(0, 1)) = 0.6
 
         // Water droplets: beads that stay in place and drops that run toward world down.
         [ToggleUI] _MCR_DropletEnable ("Droplets", Float) = 0
-        _MCR_DropletBeads ("Droplet Beads", Range(0, 1)) = 0.4
-        _MCR_DropletFlow ("Droplet Flow", Range(0, 1)) = 0.6
+        _MCR_DropletBeads ("Droplet Bead Density", Range(0, 2)) = 0.4
+        _MCR_DropletFlow ("Droplet Flow Density", Range(0, 2)) = 0.6
         _MCR_DropletSize ("Droplet Size (cm)", Range(0.1, 4)) = 0.8
         _MCR_DropletSpeed ("Droplet Speed (cm/s)", Range(0, 40)) = 6
         _MCR_DropletShine ("Droplet Shine", Range(0, 2)) = 1

@@ -81,6 +81,7 @@
         float _MCR_HalftoneKind; \
         float4 _MCR_HalftoneColor; \
         float _MCR_HalftoneSize; \
+        float _MCR_HalftoneDensity; \
         float _MCR_HalftoneAngle; \
         float _MCR_HalftoneStrength; \
         float _MCR_HalftoneFlat;

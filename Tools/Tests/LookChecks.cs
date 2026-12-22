@@ -139,6 +139,37 @@ public static class LookChecks
         }
     }
 
+    // Size and density can be set for all three patterns, start at the standard look and never need another variant.
+    static void SizeAndDensity()
+    {
+        Material m = New(Pcss);
+        Set(m, MacaronCore.PropHalftone, 1f);
+        Set(m, MacaronCore.PropDroplet, 1f);
+        Set(m, MacaronCore.PropPattern, 1f);
+        string before = On(m);
+        var rows = MacaronCore.Sections.First(x => x.Id == MacaronCore.FinishSection).Props;
+        foreach (string prop in new[] { "_MCR_HalftoneSize", "_MCR_HalftoneDensity", "_MCR_DropletSize", "_MCR_DropletBeads", "_MCR_DropletFlow",
+            "_lilMCRPCSS_PatternSize", "_lilMCRPCSS_PatternDensity" })
+        {
+            Require(rows.Any(r => r.Name == prop && r.Kind == MacaronPropKind.Slider && !string.IsNullOrEmpty(r.Label)), prop + " has no row");
+            Vector2 range = m.shader.GetPropertyRangeLimits(m.shader.FindPropertyIndex(prop));
+            Require(range.x < m.GetFloat(prop) && range.y > m.GetFloat(prop), prop + " cannot go both ways");
+            foreach (float value in new[] { range.x, range.y }) Require(On(Set(m, prop, value)) == before, prop + " changed the variant");
+        }
+        foreach (string prop in new[] { "_MCR_HalftoneDensity", "_lilMCRPCSS_PatternDensity" }) Require(New(Pcss).GetFloat(prop) == 1f, prop + " does not start at 1");
+
+        // The density of a bundled pattern is stored in more than one channel.
+        for (int kind = 0; kind < MacaronCore.PatternKindOwn; kind++)
+        {
+            Set(m, MacaronCore.PropPatternKind, kind);
+            var t = (Texture2D)m.GetTexture(MacaronCore.PropPatternTex);
+            Require(!UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat)
+                && UnityEngine.Experimental.Rendering.GraphicsFormatUtility.GetComponentCount(t.graphicsFormat) >= 3, t.name + ": " + t.graphicsFormat);
+        }
+        Set(m, MacaronCore.PropPcssMode, 1f);
+        Require(MacaronCore.IsLockedByPcf(m, "_lilMCRPCSS_PatternDensity"), "PCF lock of the density");
+    }
+
     static void PatternTexture()
     {
         Material m = New(Pcss);
@@ -358,7 +389,7 @@ public static class LookChecks
         AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
         try
         {
-            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, PatternTexture, PcssRemovedAndAddedAgain,
+            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, PatternTexture, PcssRemovedAndAddedAgain,
                 BuildClone, AnimatedSwitches, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }

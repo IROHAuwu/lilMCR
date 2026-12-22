@@ -98,6 +98,14 @@ float MCR_ToneOctave(int kind, float2 p, float sh, float aa, float oct, float be
     return m * saturate(sh * 20.0);     // a center that is only starting to grow fades in instead of popping
 }
 
+// Halftone Density: the centers move closer together or apart (divide the size by it) while a dot keeps its size, so the
+// covered part changes with it: dots by the square, lines in proportion. Gaps stay open up to a high density.
+float MCR_ToneShade(int kind, float sh, float density)
+{
+    bool lines = kind == 1 || kind == 2 || kind == 4 || kind == 5;
+    return min(sh * (lines ? density : density * density), max(sh, 0.8));
+}
+
 // Halftone coverage 0..1 of a surface point.
 //   uv = mesh UV, angle in radians, meter = MCR_LookMeter, size = distance between two centers in meters,
 //   sh = darkness 0..1, uvPerPixel = UV change over one screen pixel.
@@ -153,13 +161,13 @@ float MCR_Halftone(int kind, float2 uv, float angle, float meter, float size, fl
 
 // Running drops: vertical lanes, one drop per cell of a lane.
 //   side = position across the lanes, height = height in meters along world up, dens = lanes per meter,
-//   travel = distance in meters a drop has run down.
+//   travel = distance in meters a drop has run down, tight = how much narrower than usual the lanes are (>= 1).
 // xy = normal push (across, up), z = coverage.
 // height + travel is what decides where a drop is: as travel only grows, a drop can only move down. The stick-slip term
 // changes the speed by less than 63%, so a drop never stops or climbs.
 // One layer only: the size varies from drop to drop (many small, few large) instead of stacking layers.
 #define MCR_DROP_LANE_CELL 0.30     // drops per lane width of height
-float3 MCR_DropLane(float side, float height, float dens, float amount, float travel, float seed)
+float3 MCR_DropLane(float side, float height, float dens, float tight, float amount, float travel, float seed)
 {
     float u = side * dens + seed;
     float lane = floor(u);
@@ -175,9 +183,11 @@ float3 MCR_DropLane(float side, float height, float dens, float amount, float tr
     [branch]
     if(q.z <= amount)
     {
-        float radius = 0.11 + 0.18 * q.y * q.y;
+        float radius = min((0.11 + 0.18 * q.y * q.y) * tight, 0.40);
+        // Drop, offset and wiggle together stay inside the lane.
+        float bend = min((0.5 - radius) * 4.7, 1.0);
         float wiggle = 0.16 * sin(height * dens * 1.7 + r.x * 6.28318531) + 0.05 * sin(height * dens * 4.3 + r.y * 6.28318531);
-        float x = u - lane - 0.5 - (q.x - 0.5) * 2.0 * (0.29 - radius) - wiggle;    // stays inside the lane
+        float x = u - lane - 0.5 - (q.x - 0.5) * 2.0 * max(0.29 - radius, 0.0) - wiggle * bend;
         [branch]
         if(abs(x) < radius)             // neither the drop nor its trail is wider
         {
@@ -198,6 +208,7 @@ float3 MCR_DropLane(float side, float height, float dens, float amount, float tr
 // Running drops. p = position in meters (world axes, relative to the avatar), n = surface normal, axisA = a horizontal
 // unit vector as (x, z). xyz = normal push (world), w = coverage. Down is world down (-y).
 // Surfaces close to horizontal have no "down" to run to: nothing there.
+// amount up to 1 = part of the places that have a drop, above 1 = the places move closer together (same cost).
 float4 MCR_DropFlow(float3 p, float3 n, float2 axisA, float size, float amount, float travel)
 {
     // Lanes are laid out on the vertical plane that faces the surface most. Next to the switch between the two planes the
@@ -210,7 +221,8 @@ float4 MCR_DropFlow(float3 p, float3 n, float2 axisA, float size, float amount, 
     [branch]
     if(slope > 0.0)
     {
-        float3 s = MCR_DropLane(dot(p.xz, axis), p.y, 0.5 / size, amount, travel, turn > 0.0 ? 0.0 : 9.0);
+        float tight = sqrt(max(amount, 1.0));
+        float3 s = MCR_DropLane(dot(p.xz, axis), p.y, 0.5 * tight / size, tight, amount, travel, turn > 0.0 ? 0.0 : 9.0);
         o = float4(axis.x * s.x, s.y, axis.y * s.x, s.z * slope);
     }
     return o;
@@ -220,9 +232,10 @@ float4 MCR_DropFlow(float3 p, float3 n, float2 axisA, float size, float amount, 
 // world vector of an offset in UV. xyz = normal push (world), w = coverage.
 // One tiling: the power of two whose cell is 0.68 to 1.36 beads-cells wide. The chance of a bead follows the area of the
 // cell, so the number of beads per area stays the same; right where the tiling changes, the beads shrink away.
+// amount up to 1 = part of the cells that have a bead, above 1 = smaller cells (same cost).
 float4 MCR_DropBeads(float2 uv, float3 dpx, float3 dpy, float2 dux, float2 duy, float meter, float size, float amount)
 {
-    float cell = size * 1.5;
+    float cell = size * 1.5 * rsqrt(max(amount, 1.0));
     float level = clamp(log2(max(meter / (cell * 0.68), 1e-6)), -8.0, 16.0);
     float lower = floor(level);
     float f = level - lower;
@@ -231,7 +244,7 @@ float4 MCR_DropBeads(float2 uv, float3 dpx, float3 dpy, float2 dux, float2 duy, 
     float2 g = uv * scale;
     float2 id = floor(g);
     float3 r = MCR_LookHash3(id + scale * 0.37);
-    float radius = cell * (0.10 + 0.24 * r.x * r.x) * smoothstep(0.0, 0.08, min(f, 1.0 - f));
+    float radius = min(size * (0.15 + 0.36 * r.x * r.x), cell * width * 0.48) * smoothstep(0.0, 0.08, min(f, 1.0 - f));
     float4 o = float4(0.0, 0.0, 0.0, 0.0);
     [branch]
     if(r.z <= amount * width * width && radius > 0.0)
