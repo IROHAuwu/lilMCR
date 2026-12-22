@@ -865,7 +865,7 @@ namespace lilToon
                 EditorGUILayout.LabelField(prop.Content);
                 Vector3 own = p.vectorValue;
                 Vector3 ownDefault = MacaronCore.DefaultVector(activeMaterial != null ? activeMaterial.shader : null, prop.Name);
-                if(MacaronGUI.DirectionPad(ref own, space, p.hasMixedValue, ownDefault)) p.vectorValue = new Vector4(own.x, own.y, own.z, 0f);
+                if(MacaronGUI.DirectionPad(ref own, space, p.hasMixedValue, ownDefault, false)) p.vectorValue = new Vector4(own.x, own.y, own.z, 0f);
                 return;
             }
             string tip = ML.T("點擊或拖曳圓盤設定光從哪裡照過來，影子會落在相反方向。");

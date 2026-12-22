@@ -529,7 +529,8 @@ namespace liltoon_MCR
 
         /// <returns>true when the user changed the direction.</returns>
         /// <param name="resetDirection">Direction of the "恢復預設方向" button (the conversion direction); null = shader default.</param>
-        public static bool DirectionPad(ref Vector3 direction, int space, bool mixed, Vector3? resetDirection = null)
+        /// <param name="castsShadow">false for a rim light: the text leaves out where the shadow falls.</param>
+        public static bool DirectionPad(ref Vector3 direction, int space, bool mixed, Vector3? resetDirection = null, bool castsShadow = true)
         {
             InitStyles();
             Vector3 dir = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.up;
@@ -557,7 +558,12 @@ namespace liltoon_MCR
             GUILayout.Space(4f);
             string axisTip = ML.T(space == 0 ? "以「從正面看角色」時的左右為準。" : (space == 1 ? "以畫面的上下左右為準。" : "圓盤 = 世界 X / Y，前後 = 世界 Z。"));
             if(mixed) EditorGUILayout.LabelField(new GUIContent(ML.T("（多個材質的方向不同）"), axisTip), EditorStyles.wordWrappedMiniLabel);
-            else EditorGUILayout.LabelField(new GUIContent(Describe(dir, space), axisTip), EditorStyles.wordWrappedLabel);
+            else
+            {
+                string text = Describe(dir, space);         // line 1 = where the light comes from, line 2 = the shadow
+                if(!castsShadow) text = text.Substring(0, text.IndexOf('\n'));
+                EditorGUILayout.LabelField(new GUIContent(text, axisTip), EditorStyles.wordWrappedLabel);
+            }
             GUILayout.FlexibleSpace();
             if(GUILayout.Button(ML.T("恢復預設方向"), EditorStyles.miniButton))
             {

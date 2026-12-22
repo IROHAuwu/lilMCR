@@ -1732,7 +1732,11 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
         float dark = amount * 0.62;
         float tone = MCR_Halftone((int)round(_MCR_HalftoneKind), input.uv0, radians(_MCR_HalftoneAngle),
             MCR_LookMeter(toneDpx, toneDpy, toneDux, toneDuy), max(_MCR_HalftoneSize, 0.02) * 0.01, dark, max(length(toneDux), length(toneDuy)));
-        result = lerp(result, saturate(1.0 - (1.0 - result) * (tone / dark)), saturate(_MCR_HalftoneStrength));
+        // At most 60% darker, all channels by the same factor: clipping a single channel turned the dots of a tinted
+        // shadow edge pure red or blue.
+        float3 darker = 1.0 - result;
+        float gain = min(1.0 / dark, 0.6 / max(max(darker.r, max(darker.g, darker.b)), LMP_TINY));
+        result = lerp(result, saturate(1.0 - darker * (tone * gain)), saturate(_MCR_HalftoneStrength));
     }
 #endif
 #if defined(_LMP_TRANS_ON) && defined(LMP_ACTIVE)

@@ -556,7 +556,7 @@ namespace liltoon_MCR
                 Vector3 reset = ownDirection
                     ? (Vector3)MacaronCore.DefaultVector(work.shader, prop.Name)
                     : MacaronCore.DefaultDirectionFor(activeCache.Count > 0 ? activeCache[0] : null, padSpace);
-                if(MacaronGUI.DirectionPad(ref dir, padSpace, mixed, reset))
+                if(MacaronGUI.DirectionPad(ref dir, padSpace, mixed, reset, !ownDirection))
                 {
                     work.SetVector(prop.Name, new Vector4(dir.x, dir.y, dir.z, 0f));
                     ApplyToTargets(prop);

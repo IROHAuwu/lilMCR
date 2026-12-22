@@ -152,25 +152,25 @@ float3 MCR_DropLane(float side, float height, float dens, float amount, float tr
     float cell = floor(h);
     float fy = h - cell;
     float2 q = MCR_LookHash2(float2(lane + seed * 3.1, cell - seed * 5.7));
-    if(q.x > amount) return float3(0.0, 0.0, 0.0);
-
-    float wiggle = 0.16 * sin(height * dens * 1.7 + r.x * 6.28318531) + 0.05 * sin(height * dens * 4.3 + r.y * 6.28318531);
-    float x = u - lane - 0.5 - (q.y - 0.5) * 0.22 - wiggle;
-    float radius = 0.13 + 0.08 * q.y;
-    float life = smoothstep(0.0, 0.08, fy) * smoothstep(1.0, 0.9, fy);
-    float tail = fy - 0.22;                         // above the drop: the wet trail it leaves
-    float dy = tail / MCR_DROP_LANE_CELL;
-    float2 d = float2(x, dy * (dy > 0.0 ? 0.62 : 1.0)) / radius;
-    float l2 = dot(d, d);
     float3 o = float3(0.0, 0.0, 0.0);
-    if(l2 < 1.0) o = float3(d * 0.9, smoothstep(0.0, 0.4, sqrt(1.0 - l2)) * life);
-    if(tail > 0.0)
+    // Real branches: most pixels are in an empty cell or beside the drop, and their neighbors are too.
+    [branch]
+    if(q.x <= amount)
     {
-        float width = max(radius * 0.62 * (1.0 - smoothstep(0.0, 0.72, tail)), 1e-3);
-        float a = x / width;
-        if(abs(a) < 1.0)
+        float wiggle = 0.16 * sin(height * dens * 1.7 + r.x * 6.28318531) + 0.05 * sin(height * dens * 4.3 + r.y * 6.28318531);
+        float x = u - lane - 0.5 - (q.y - 0.5) * 0.22 - wiggle;
+        float radius = 0.13 + 0.08 * q.y;
+        [branch]
+        if(abs(x) < radius)             // neither the drop nor its trail is wider
         {
-            float m = sqrt(1.0 - a * a) * 0.55 * life;
+            float life = smoothstep(0.0, 0.08, fy) * smoothstep(1.0, 0.9, fy);
+            float tail = fy - 0.22;     // above the drop: the wet trail it leaves
+            float dy = tail / MCR_DROP_LANE_CELL;
+            float2 d = float2(x, dy * (dy > 0.0 ? 0.62 : 1.0)) / radius;
+            float l2 = dot(d, d);
+            if(l2 < 1.0) o = float3(d * 0.9, smoothstep(0.0, 0.4, sqrt(1.0 - l2)) * life);
+            float a = x / max(radius * 0.62 * (1.0 - smoothstep(0.0, 0.72, tail)), 1e-3);
+            float m = tail > 0.0 ? sqrt(saturate(1.0 - a * a)) * 0.55 * life : 0.0;
             if(m > o.z) o = float3(a * 0.7, 0.0, m);
         }
     }
@@ -192,19 +192,20 @@ float4 MCR_DropFlow(float3 p, float3 n, float3 axisA, float3 up, float size, flo
 {
     float nu = dot(n, up);
     float slope = smoothstep(0.30, 0.65, sqrt(saturate(1.0 - nu * nu)));
-    if(slope <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
+    float4 o = float4(0.0, 0.0, 0.0, 0.0);
     float3 axisB = cross(up, axisA);
     float dens = 1.0 / (size * 3.5);
     float height = dot(p, up);
     // Lanes are laid out on the two vertical planes; a narrow zone between them draws both.
     float w = smoothstep(-0.10, 0.10, abs(dot(n, axisB)) - abs(dot(n, axisA)));
-    float4 o = float4(0.0, 0.0, 0.0, 0.0);
-    if(w > 0.0)
+    [branch]
+    if(slope > 0.0 && w > 0.0)
     {
         float3 s = MCR_DropLanes(dot(p, axisA), height, dens, amount, travel, 0.0);
         o = float4(axisA * s.x + up * s.y, s.z * w);
     }
-    if(w < 1.0)
+    [branch]
+    if(slope > 0.0 && w < 1.0)
     {
         float3 s = MCR_DropLanes(dot(p, axisB), height, dens, amount, travel, 9.0);
         s.z *= 1.0 - w;
@@ -223,6 +224,7 @@ float4 MCR_DropBeads(float2 uv, float3 du, float3 dv, float meter, float size, f
     float lower = floor(level);
     float f = level - lower;
     float4 o = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
     for(int k = 0; k < 2; k++)
     {
         // The two tilings trade places by shrinking.
@@ -232,6 +234,7 @@ float4 MCR_DropBeads(float2 uv, float3 du, float3 dv, float meter, float size, f
         float2 id = floor(g);
         float2 r = MCR_LookHash2(id + scale * 0.37);
         float radius = cell * (0.10 + 0.24 * r.x * r.x) * sqrt(weight);
+        [branch]
         if(radius > 0.0 && MCR_LookHash(id + scale * 0.11 + 5.3) <= amount)
         {
             float room = max(0.5 - radius * scale / meter, 0.0);
