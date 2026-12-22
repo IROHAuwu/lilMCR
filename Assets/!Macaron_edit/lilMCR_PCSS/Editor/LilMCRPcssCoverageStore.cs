@@ -35,7 +35,12 @@ namespace lilMCR.PCSS
             }
         }
 
-        private Data Read() { return JsonUtility.FromJson<Data>(Holder.name); }
+        // Read-only: windows call this while drawing, so it must not create the marker or move it to another scene.
+        private static Data Read()
+        {
+            var holder = EditorUtility.InstanceIDToObject(SessionState.GetInt(HolderKey, 0)) as GameObject;
+            return holder != null ? JsonUtility.FromJson<Data>(holder.name) : new Data();
+        }
         private void Write(Data d) { Holder.name = JsonUtility.ToJson(d); }
 
         public List<string> Keys { get { return Read().Keys; } }
