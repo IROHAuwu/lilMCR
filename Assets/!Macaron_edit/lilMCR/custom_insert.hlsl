@@ -1376,10 +1376,11 @@ float MCR_OccFalloff(float x, float k)
 //                   _MCR_AvatarBasisX/Y/Z are those axes in object space (written by the Macaron tools).
 //  Space 1 Camera : x = screen right, y = screen up, z = toward the viewer.
 //  Space 2 World  : world axes.
-float3 MCR_LightDirView(float3 d, float spaceValue)
+//  locked         : Space 0 for the front the avatar had when the menu's world lock was turned on. _MCR_AdjShadowLockX/Z
+//                   are the world X/Z of that front (MacaronShadowLock.cs); without a valid reading it is world +Z.
+float3 MCR_LightDirViewLocked(float3 d, int space, bool locked)
 {
     if(dot(d, d) < MCR_EPS) d = float3(0.0, 1.0, 0.0);
-    int space = (int)round(spaceValue);
     float3 dirVS;
     if(space == 1)
     {
@@ -1388,7 +1389,14 @@ float3 MCR_LightDirView(float3 d, float spaceValue)
     else
     {
         float3 dirWS = d;
-        if(space == 0)
+        if(space == 0 && locked)
+        {
+            float2 front = float2(_MCR_AdjShadowLockX, _MCR_AdjShadowLockZ);
+            float lenSq = dot(front, front);
+            front = abs(lenSq - 1.0) < 0.25 ? front * rsqrt(lenSq) : float2(0.0, 1.0);
+            dirWS = float3(front.x * d.z - front.y * d.x, d.y, front.y * d.z + front.x * d.x);
+        }
+        else if(space == 0)
         {
             float3 dirOS = _MCR_AvatarBasisX.xyz * d.x + _MCR_AvatarBasisY.xyz * d.y + _MCR_AvatarBasisZ.xyz * d.z;
             if(dot(dirOS, dirOS) < MCR_EPS) dirOS = d;
@@ -1399,12 +1407,20 @@ float3 MCR_LightDirView(float3 d, float spaceValue)
     return dirVS / max(length(dirVS), MCR_EPS);
 }
 
+float3 MCR_LightDirView(float3 d, float spaceValue)
+{
+    return MCR_LightDirViewLocked(d, (int)round(spaceValue), false);
+}
+
 float3 MCR_ShadowLightDirView()
 {
-    float3 baseDirVS = MCR_LightDirView(_MCR_ShadowDirection.xyz, _MCR_ShadowSpace);
+    bool visible = Macaron_LocalVisible();
+    bool locked = visible && _MCR_AdjShadowLock > 0.5;
+    int space = (int)round(_MCR_ShadowSpace);
+    float3 baseDirVS = MCR_LightDirViewLocked(_MCR_ShadowDirection.xyz, space, locked);
     float3 result = baseDirVS;
     [branch]
-    if(Macaron_LocalVisible())
+    if(visible)
     {
         float s = saturate(_MCR_AdjShadowStrength);
         [branch]
@@ -1414,7 +1430,7 @@ float3 MCR_ShadowLightDirView()
             float pitch = radians(clamp(_MCR_AdjShadowPitch, -89.0, 89.0));
             float cp = cos(pitch);
             float3 d = float3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp);
-            float3 targetDirVS = MCR_LightDirView(d, 0.0);
+            float3 targetDirVS = MCR_LightDirViewLocked(d, !locked && space == 2 ? 2 : 0, locked);
             if(s >= 0.9999)
             {
                 result = targetDirVS;

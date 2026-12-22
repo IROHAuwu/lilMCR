@@ -38,9 +38,11 @@ namespace liltoon_MCR
         private const string PcssLightLayerName = "Macaron PCSS Light";
         private const string PcssShadowYawLayerName = "Macaron PCSS Shadow Yaw";
         private const string PcssShadowPitchLayerName = "Macaron PCSS Shadow Pitch";
+        private const string ShadowLockLayerName = "Macaron Shadow World Lock";
         private const string ShadowFixParam = "Macaron/ShadowFix";
         private const string ShadowYawParam = "Macaron/ShadowYaw";
         private const string ShadowPitchParam = "Macaron/ShadowPitch";
+        private const string ShadowLockParam = "Macaron/ShadowLock";
 
         // Enable cameras through animation on both local and remote avatars.
         // Capture ownership is checked in the shaders, not by IsLocal.
@@ -265,6 +267,9 @@ namespace liltoon_MCR
                           Keys = new[] { new Vector2(0f, -180f), new Vector2(1f, 180f) }, Group = SubMenuGroup.ShadowDirection, OffByDefault = true, Icon = "MCR_Icon_ShadowYaw" },
             new Control { Label = "上下", Parameter = ShadowPitchParam, Property = "_MCR_AdjShadowPitch", Default = 0.75f,
                           Keys = new[] { new Vector2(0f, -90f), new Vector2(1f, 90f) }, Group = SubMenuGroup.ShadowDirection, OffByDefault = true, Icon = "MCR_Icon_ShadowPitch" },
+            // Keeps the current direction in the world while the avatar turns (MacaronShadowLock.cs).
+            new Control { Label = "鎖定世界方向", Parameter = ShadowLockParam, Property = "_MCR_AdjShadowLock", Default = 0f,
+                          Keys = new[] { new Vector2(0f, 0f), new Vector2(1f, 1f) }, Group = SubMenuGroup.ShadowDirection, Toggle = true, OffByDefault = true, Icon = "MCR_Icon_ShadowFreeze" },
         };
 
         //------------------------------------------------------------------------------------------
@@ -454,6 +459,9 @@ namespace liltoon_MCR
                 EditorUtility.DisplayDialog(DialogTitle, ML.T("光照調節器屬於 Prefab 內部結構，請在 Prefab 模式（Prefab Stage）中移除。"), "OK");
                 return;
             }
+#if VRC_SDK_VRCSDK3
+            MacaronShadowLock.Remove(avatar);
+#endif
             Undo.DestroyObjectImmediate(t.gameObject);
             CleanupRootMenuIfEmpty(avatar);
         }
@@ -525,13 +533,6 @@ namespace liltoon_MCR
             var keptParameters = existing != null
                 ? CollectParameterEdits(existing.GetComponent(tParams), oldMerge != null ? GetMember(oldMerge, "animator") as AnimatorController : null)
                 : new Dictionary<string, KeyValuePair<object, bool>>();
-            // The rebuild is one undo step with the menu objects below.
-            if(reuse != null) MacaronControllerHistory.BeforeRebuild(reuse);
-            AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore, shadowYawDefault, shadowPitchDefault);
-            if(reuse != null) MacaronControllerHistory.AfterRebuild(controllerPath, oldMerge, "Macaron Light Adjuster");
-            else MacaronControllerHistory.ForgetObjectUndo(controllerPath);
-            MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
-
             bool added = existing == null;
             GameObject go;
             if(added)
@@ -548,6 +549,17 @@ namespace liltoon_MCR
             {
                 go = existing.gameObject;
             }
+            // Before the controller: its clips use the paths of these objects.
+            if(Array.Exists(controls, c => c.Parameter == ShadowLockParam)) MacaronShadowLock.Ensure(avatar, go.transform);
+            else MacaronShadowLock.Remove(avatar);
+
+            // The rebuild is one undo step with the menu objects.
+            if(reuse != null) MacaronControllerHistory.BeforeRebuild(reuse);
+            AnimatorController controller = BuildController(avatar.transform, renderers, controls, controllerPath, reuse, uzumore, shadowYawDefault, shadowPitchDefault);
+            if(reuse != null) MacaronControllerHistory.AfterRebuild(controllerPath, oldMerge, "Macaron Light Adjuster");
+            else MacaronControllerHistory.ForgetObjectUndo(controllerPath);
+            MacaronCore.MarkAssetExclusiveForAvatar(controllerPath, avatar);
+
             var menuItems = new Dictionary<string, Component>();
             if(!added) CollectAdjusterMenu(go.transform, tItem, controls, menuItems);
 
@@ -1803,8 +1815,9 @@ namespace liltoon_MCR
         /// from the avatar's current state:
         ///   1. Enabled avatar-space Contact Shadow material direction (_MCR_ShadowEnable > 0.5 && _MCR_ShadowSpace == 0)
         ///   2. Active PCSS light rig direction (PCSS-only / non-avatar contact shadow)
-        ///   3. Any avatar-space lilMCR material direction
-        ///   4. Shader fallback defaults (Yaw=0 -> 0.5, Pitch=45 -> 0.75)
+        ///   3. Enabled world-space Contact Shadow direction: the shader reads the menu angles on the world axes for it
+        ///   4. Any avatar-space lilMCR material direction
+        ///   5. Shader fallback defaults (Yaw=0 -> 0.5, Pitch=45 -> 0.75)
         /// </summary>
         public static void ResolveShadowDirectionParamDefaults(GameObject avatar, List<Renderer> renderers, out float yawNorm, out float pitchNorm)
         {
@@ -1841,22 +1854,28 @@ namespace liltoon_MCR
             int enabledCount = 0;
             Vector3 anyAvatarSum = Vector3.zero;
             int anyAvatarCount = 0;
+            Vector3 worldSum = Vector3.zero;
             for(int i = 0; i < mats.Count; i++)
             {
                 Material m = mats[i];
                 if(!m.HasProperty(MacaronCore.PropShadowDirection) || !m.HasProperty(MacaronCore.PropShadowSpace)) continue;
                 int space = Mathf.RoundToInt(m.GetFloat(MacaronCore.PropShadowSpace));
-                if(space != 0) continue;
+                if(space == 1) continue;
                 Vector4 v = m.GetVector(MacaronCore.PropShadowDirection);
                 Vector3 d = new Vector3(v.x, v.y, v.z);
                 if(d.sqrMagnitude < 1e-6f) continue;
                 d.Normalize();
 
-                anyAvatarSum += d;
-                anyAvatarCount++;
-
                 bool shadowOn = (!m.HasProperty("_MCR_Active") || m.GetFloat("_MCR_Active") > 0.5f)
                     && m.HasProperty("_MCR_ShadowEnable") && m.GetFloat("_MCR_ShadowEnable") > 0.5f;
+                if(space == 2)
+                {
+                    if(shadowOn) worldSum += d;
+                    continue;
+                }
+
+                anyAvatarSum += d;
+                anyAvatarCount++;
                 if(shadowOn)
                 {
                     enabledSum += d;
@@ -1880,7 +1899,16 @@ namespace liltoon_MCR
                 return;
             }
 
-            // 3. Fallback to any avatar-space material direction even if Contact Shadow is currently toggled off.
+            // 3. World-space Contact Shadow without a PCSS light.
+            if(worldSum.sqrMagnitude > 1e-6f)
+            {
+                float yawDeg, pitchDeg;
+                DirectionToYawPitch(worldSum, out yawDeg, out pitchDeg);
+                YawPitchToNormalizedParams(yawDeg, pitchDeg, out yawNorm, out pitchNorm);
+                return;
+            }
+
+            // 4. Fallback to any avatar-space material direction even if Contact Shadow is currently toggled off.
             if(anyAvatarCount > 0 && anyAvatarSum.sqrMagnitude > 1e-6f)
             {
                 float yawDeg, pitchDeg;
@@ -2599,6 +2627,7 @@ namespace liltoon_MCR
             bool hasShadowFix = false;
             bool hasShadowYaw = false;
             bool hasShadowPitch = false;
+            bool hasShadowLock = false;
             foreach(AnimatorControllerParameter p in ctrl.parameters)
             {
                 if(p.name == "Macaron/Active") hasActive = true;
@@ -2606,6 +2635,7 @@ namespace liltoon_MCR
                 else if(p.name == ShadowFixParam) hasShadowFix = true;
                 else if(p.name == ShadowYawParam) hasShadowYaw = true;
                 else if(p.name == ShadowPitchParam) hasShadowPitch = true;
+                else if(p.name == ShadowLockParam) hasShadowLock = true;
             }
             // Upgrade PCSS spherical pivot (and add PCSS direction layers) BEFORE AddDepthLightLayer so Key Light's
             // dynamic path in Macaron PCSS Light / Depth Light always reflects Heading/Direction/Key Light.
@@ -2619,6 +2649,7 @@ namespace liltoon_MCR
                 Component parameters = tParams != null ? existing.GetComponent(tParams) : null;
                 UpdateMaShadowDirectionDefaults(parameters, yawNorm, pitchNorm, true);
             }
+            if(hasShadowLock) MacaronShadowLock.AddFreezeLayer(ctrl, avatar.transform);
             AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
             EditorUtility.SetDirty(ctrl);
             AssetDatabase.SaveAssets();
@@ -2633,7 +2664,7 @@ namespace liltoon_MCR
         private static bool IsManagedLayer(string name)
         {
             return name == DepthLightLayerName || name == PcssLightLayerName
-                || name == PcssShadowYawLayerName || name == PcssShadowPitchLayerName;
+                || name == PcssShadowYawLayerName || name == PcssShadowPitchLayerName || name == ShadowLockLayerName;
         }
 
         // Which lights the managed layers drive and how many transitions they have, without the animated values.
@@ -2829,6 +2860,13 @@ namespace liltoon_MCR
             {
                 AddPcssShadowDirectionLayers(controller, avatarRoot, hasActive);
             }
+#if VRC_SDK_VRCSDK3
+            if(Array.Exists(controls, c => c.Parameter == ShadowLockParam))
+            {
+                MacaronShadowLock.AddMeasureLayers(controller, avatarRoot, renderers);
+                MacaronShadowLock.AddFreezeLayer(controller, avatarRoot);
+            }
+#endif
 
             // Depth Light: off whenever nothing on this client needs the camera depth texture.
             AddDepthLightLayer(controller, avatarRoot, renderers, controls);

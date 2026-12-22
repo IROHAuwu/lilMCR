@@ -221,6 +221,9 @@
     float _MCR_AdjShadowStrength; \
     float _MCR_AdjShadowYaw; \
     float _MCR_AdjShadowPitch; \
+    float _MCR_AdjShadowLock; \
+    float _MCR_AdjShadowLockX; \
+    float _MCR_AdjShadowLockZ; \
     float _SrcBlendAlpha; \
     float _DstBlendAlpha; \
     float _BlendOpAlpha; \
