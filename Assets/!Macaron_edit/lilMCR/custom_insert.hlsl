@@ -2511,6 +2511,9 @@ float MCR_CalcOffsetRim(MCRSurface s, MCRDepthInfo di, float3 direction)
     float grazing = 1.0 - saturate(dot(s.nView, V));
     return 0.5 * (hit.x + hit.y) * strength * lerp(1.0, smoothstep(0.0, 0.85, grazing), soft);
 }
+#define MCR_RIM_ALBEDO_TINT _MCR_OffsetRimAlbedoTint
+#else
+#define MCR_RIM_ALBEDO_TINT _MCR_DepthRimAlbedoTint
 #endif
 
 //------------------------------------------------------------------------------------------------------------------------------
@@ -3243,10 +3246,8 @@ void Macaron_Apply(inout lilFragData fd)
     // Offset Rim replaces the depth rim: only one of the two is ever compiled.
     bool useRim2 = _MCR_OffsetRimDual > 0.5 && _MCR_OffsetRimIntensity2 > 0.0;
     bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && (_MCR_OffsetRimIntensity > 0.0 || useRim2);
-    float rimAlbedoTint = saturate(_MCR_OffsetRimAlbedoTint);
 #else
     bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && _MCR_DepthRimIntensity > 0.0;
-    float rimAlbedoTint = saturate(_MCR_DepthRimAlbedoTint);
 #endif
     [branch]
     if(!(useOcc || useShadow || useRim)) return;
@@ -3541,7 +3542,7 @@ void Macaron_Apply(inout lilFragData fd)
     float chromaWeight = saturate(_MCR_OccAlbedoTint) * tintDark;
     float3 shadowTint = _MCR_ShadowColor.rgb;
     float shadowAlbedoTint = saturate(_MCR_ShadowAlbedoTint);
-    bool needAlbedoChroma = chromaWeight > 0.0 || shadowAlbedoTint > 0.0 || (useRim && depthRim > 0.0 && rimAlbedoTint > 0.0);
+    bool needAlbedoChroma = chromaWeight > 0.0 || shadowAlbedoTint > 0.0 || (useRim && depthRim > 0.0 && MCR_RIM_ALBEDO_TINT > 0.0);
     float3 albedoChroma = needAlbedoChroma ? MCR_AlbedoChroma(fd.albedo) : 1.0.xxx;
     tint.rgb = min(chromaWeight > 0.0 ? tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight) : tint.rgb, 1.0);
     if(shadowAlbedoTint > 0.0)
@@ -3604,9 +3605,9 @@ void Macaron_Apply(inout lilFragData fd)
     if(useRim && depthRim > 0.0)
     {
     #if defined(_MCR_OFFSET_RIM_ON)
-        col += offsetRim * lerp(1.0.xxx, albedoChroma, rimAlbedoTint) * weight;
+        col += offsetRim * lerp(1.0.xxx, albedoChroma, saturate(MCR_RIM_ALBEDO_TINT)) * weight;
     #else
-        float3 rimCol = lerp(_MCR_DepthRimColor.rgb, albedoChroma * _MCR_DepthRimColor.rgb, rimAlbedoTint);
+        float3 rimCol = lerp(_MCR_DepthRimColor.rgb, albedoChroma * _MCR_DepthRimColor.rgb, saturate(_MCR_DepthRimAlbedoTint));
         col += rimCol * (saturate(_MCR_DepthRimColor.a) * depthRim * weight);
     #endif
     }

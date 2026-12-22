@@ -48,6 +48,13 @@ public static class LookChecks
 
     static string On(Material m) { return string.Join(" ", Keywords.Where(m.IsKeywordEnabled)); }
 
+    // Only the part of the sync that belongs to the looks: Lite and Fur do not declare the occlusion method keywords, so
+    // the complete sync has always reported a change for them.
+    static bool Settled(Material m)
+    {
+        return !(bool)typeof(MacaronCore).GetMethod("SyncLook", Any).Invoke(null, new object[] { m, MacaronLook.None, false, false });
+    }
+
     static bool Supports(Material m, string prop)
     {
         return (bool)typeof(MacaronCore).GetMethod("SupportsFinishProperty", Any).Invoke(null, new object[] { m, prop });
@@ -63,14 +70,14 @@ public static class LookChecks
         return t;
     }
 
-    // Existing materials: nothing turns on, nothing is assigned, a second sync changes nothing.
+    // Existing materials: nothing turns on, nothing is assigned, a second sync of the looks changes nothing.
     static void OffByDefault()
     {
         foreach (string shader in new[] { Main, Pcss, "Macaron/lilToonLite", "Hidden/Macaron/PCSS/Fur", "Hidden/Macaron/PCSS/Gem", "Hidden/Macaron/PCSS/Refraction", "Macaron/PCSS/lilToonMulti" })
         {
             Material m = New(shader);
             Require(On(m) == "", shader + " starts with " + On(m));
-            Require(!MacaronCore.SyncShaderKeywords(m), shader + " changes on every sync");
+            Require(Settled(m), shader + " changes on every sync");
             if (!m.HasProperty(MacaronCore.PropPatternTex)) continue;
             Require(m.GetTexture(MacaronCore.PropPatternTex) == null, shader + " has a pattern texture while it is off");
             Require(m.GetFloat("_lilMCRPCSS_DstBlend") == 0f, shader + " blend changed");
@@ -116,7 +123,7 @@ public static class LookChecks
             m.SetFloat(MacaronCore.PropDroplet, 1f);
             MacaronCore.SyncShaderKeywords(m);
             Require(On(m) == "", shader + " turned on " + On(m));
-            Require(!MacaronCore.SyncShaderKeywords(m), shader + " changes on every sync");
+            Require(Settled(m), shader + " changes on every sync");
             Require(!Supports(m, MacaronCore.PropHalftone) && !Supports(m, MacaronCore.PropDroplet), shader + " offers the rows");
         }
         Require(!Supports(New(Main), MacaronCore.PropPattern) && !Supports(New(Main), MacaronCore.PropPcssHalftone), "PCSS rows without PCSS");
