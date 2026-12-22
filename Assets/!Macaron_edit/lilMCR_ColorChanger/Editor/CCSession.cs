@@ -407,6 +407,7 @@ namespace liltoon_MCR.ColorChanger
             RenderTexture rt = CCGpu.NewColorRT(size.x, size.y);
             Material m = CCGpu.Mat;
             m.SetVector("_HSVG", hsvg);
+            m.SetTexture("_BaseTex", source);
             m.SetTexture("_HsvgMask", mask != null ? mask : Texture2D.whiteTexture);
             m.SetVector("_Tint", LinearTint(tint));
             Graphics.Blit(source, rt, m, CCGpu.PassDecode);
@@ -419,6 +420,7 @@ namespace liltoon_MCR.ColorChanger
             Material m = j.slots[0].material;
             if(j.slots.Any(s => s.material != m)) return;
             if(m.HasProperty("_MainTex") && (m.GetTextureScale("_MainTex") != Vector2.one || m.GetTextureOffset("_MainTex") != Vector2.zero)) return;
+            // The layer masks are read with the sampler of the main texture: the decoded copy takes over the original's.
             foreach(string n in new[] { "2nd", "3rd" })
             {
                 if(!Has(m, "_UseMain" + n + "Tex") || m.GetFloat("_UseMain" + n + "Tex") < 0.5f) continue;
@@ -436,6 +438,13 @@ namespace liltoon_MCR.ColorChanger
                 p.SetVector("_Tint", LinearTint(j.tint));
                 Vector2Int size = CCGpu.OutputSize(j.source);
                 RenderTexture baked = CCGpu.NewColorRT(size.x, size.y);
+                p.SetTexture("_BaseTex", j.Src);
+                if(j.toned != null)
+                {
+                    j.toned.filterMode = j.source.filterMode;
+                    j.toned.wrapModeU = j.source.wrapModeU;
+                    j.toned.wrapModeV = j.source.wrapModeV;
+                }
                 Graphics.Blit(j.Src, baked, p, CCGpu.PassLayer);
                 if(j.toned != null) CCGpu.Release(j.toned);
                 j.toned = baked;

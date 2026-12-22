@@ -600,7 +600,9 @@ Shader "Hidden/lilMCR/ColorChanger"
             #pragma fragment frag
             #pragma target 3.5
             float4 _HSVG;
-            sampler2D _HsvgMask;
+            // lilToon reads the adjust mask with the sampler of the main texture, not with the mask's own.
+            UNITY_DECLARE_TEX2D(_BaseTex);
+            UNITY_DECLARE_TEX2D_NOSAMPLER(_HsvgMask);
 
             // Same math and color space as lilToneCorrection (lil_common_functions.hlsl), so the result matches the avatar.
             float3 ToneCorrection(float3 c)
@@ -617,8 +619,8 @@ Shader "Hidden/lilMCR/ColorChanger"
 
             float4 frag(v2f_img i) : SV_Target
             {
-                float4 c = tex2D(_MainTex, i.uv);
-                float3 toned = lerp(c.rgb, ToneCorrection(c.rgb), tex2D(_HsvgMask, i.uv).r);
+                float4 c = UNITY_SAMPLE_TEX2D(_BaseTex, i.uv);
+                float3 toned = lerp(c.rgb, ToneCorrection(c.rgb), UNITY_SAMPLE_TEX2D_SAMPLER(_HsvgMask, _BaseTex, i.uv).r);
                 return float4(WriteColor(ReadLinear(saturate(toned)) * _Tint.rgb), c.a);
             }
             ENDCG
@@ -631,7 +633,9 @@ Shader "Hidden/lilMCR/ColorChanger"
             #pragma fragment frag
             #pragma target 3.5
             sampler2D _LayerTex;
-            sampler2D _LayerMask;
+            // The layer mask uses the sampler of the main texture as well.
+            UNITY_DECLARE_TEX2D(_BaseTex);
+            UNITY_DECLARE_TEX2D_NOSAMPLER(_LayerMask);
             float4 _LayerST;
             float4 _LayerColor;
             float _HasMask;
@@ -639,12 +643,12 @@ Shader "Hidden/lilMCR/ColorChanger"
 
             float4 frag(v2f_img i) : SV_Target
             {
-                float4 c = tex2D(_MainTex, i.uv);
+                float4 c = UNITY_SAMPLE_TEX2D(_BaseTex, i.uv);
                 float3 dst = ReadLinear(c.rgb) * _Tint.rgb;
                 float4 src = tex2D(_LayerTex, i.uv * _LayerST.xy + _LayerST.zw);
                 src.rgb = ReadLinear(src.rgb) * _LayerColor.rgb;
                 float a = src.a * _LayerColor.a;
-                if(_HasMask > 0.5) a *= tex2Dlod(_LayerMask, float4(i.uv, 0, 0)).r;
+                if(_HasMask > 0.5) a *= _LayerMask.SampleLevel(sampler_BaseTex, i.uv, 0).r;
                 float3 o;
                 if(_BlendMode < 0.5)      o = lerp(dst, src.rgb, a);
                 else if(_BlendMode < 1.5) o = dst + src.rgb * a;

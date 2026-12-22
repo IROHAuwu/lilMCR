@@ -29,6 +29,9 @@ namespace liltoon_MCR.NeckSeam
 
         internal static NeckImage Read(Texture texture, int limit) => texture ? Read(texture, SizeOf(texture, limit)) : null;
 
+        /// <summary>The same pixels read with the filter and wrap mode of another texture (lilToon shares the main sampler).</summary>
+        internal NeckImage WithSampler(Texture other) => new NeckImage(Width, Height, Pixels, other.wrapModeU, other.wrapModeV, other.filterMode == FilterMode.Point);
+
         internal static NeckImage Read(Texture texture, Vector2Int size)
         {
             if (!texture) return null;
@@ -154,6 +157,8 @@ namespace liltoon_MCR.NeckSeam
             {
                 var adjust = material.HasProperty("_MainColorAdjustMask") ? material.GetTexture("_MainColorAdjustMask") : null;
                 mask = NeckImage.Read(adjust, limit);
+                var mainTexture = material.GetTexture(Main);
+                if (mask != null && mainTexture) mask = mask.WithSampler(mainTexture);
                 if (gradationStrength != 0) gradation = NeckImage.Read(ramp, new Vector2Int(Mathf.Min(ramp.width, 1024), Mathf.Max(1, Mathf.Min(ramp.height, 4))));
             }
         }

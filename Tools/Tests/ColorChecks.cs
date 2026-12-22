@@ -277,15 +277,17 @@ public static class ColorChecks
         }
         var src = new Texture2D(N, N, TextureFormat.RGBA32, false, false) { filterMode = FilterMode.Point }; src.SetPixels(c); src.Apply();
         var mask = new Texture2D(N, N, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Point }; mask.SetPixels(a); mask.Apply();
+        // Coarser than the main texture with its own filter: lilToon still reads it with the main texture's (point) sampler.
+        var soft = new Texture2D(8, 8, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Bilinear }; soft.SetPixels(Enumerable.Range(0, 64).Select(i => Color.white * ((i + i / 8) % 2)).ToArray()); soft.Apply();
         var job = Find("liltoon_MCR.ColorChanger.CCTexJob"); var session = Find("liltoon_MCR.ColorChanger.CCSession"); float worst = 0; string at2 = "";
         foreach (var hsvg in new[] { new Vector4(0, 1, 1, 1), new Vector4(.3f, 1, 1, 1), new Vector4(0, .5f, 1, 1), new Vector4(0, 1.5f, 1.2f, 1), new Vector4(0, 1, 1, 1.6f), new Vector4(.1f, .8f, 1.1f, .8f) })
-            foreach (var m2 in new[] { null, mask })
+            foreach (var m2 in new[] { null, mask, soft })
             {
                 var m = new Material(Shader.Find("lilToon")); m.SetTexture("_MainTex", src); m.SetFloat("_AsUnlit", 1); m.SetVector("_MainTexHSVG", hsvg); m.SetTexture("_MainColorAdjustMask", m2);
                 var want = Shot(m); var j = Activator.CreateInstance(job, true);
                 Set(j, "source", src); Set(j, "hsvg", hsvg); Set(j, "tone", true); Set(j, "toneMask", m2); Set(j, "tint", Color.white); Call(session, null, "Decode", j);
                 var toned = (RenderTexture)Get(j, "toned"); toned.filterMode = FilterMode.Point; m.SetTexture("_MainTex", toned); m.SetVector("_MainTexHSVG", new Vector4(0, 1, 1, 1)); m.SetTexture("_MainColorAdjustMask", null);
-                var got = Shot(m); float d = want.Select((w, i) => Diff(w, got[i])).Max(); if (d > worst) { worst = d; at2 = hsvg + " mask " + (m2 != null); } Object.DestroyImmediate(m);
+                var got = Shot(m); float d = want.Select((w, i) => Diff(w, got[i])).Max(); if (d > worst) { worst = d; at2 = hsvg + " mask " + (m2 == null ? "none" : m2.filterMode.ToString()); } Object.DestroyImmediate(m);
             }
         Check("tone matches lilToon", worst < 1.5f, "worst " + worst.ToString("F1") + "/255 at " + at2);
     }
