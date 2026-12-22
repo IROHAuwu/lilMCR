@@ -726,11 +726,25 @@ body.is-lab-open #subpageRoot {
   pointer-events: none;
 }
 
-/* Semantic Indeterminate <progress> Spinner */
-progress.loader-ring:indeterminate::-webkit-progress-bar,
-progress.loader-ring:indeterminate::-webkit-progress-value,
-progress.loader-ring:indeterminate::-moz-progress-bar,
-progress.loader-ring:indeterminate::slider-fill {
+/* Semantic Indeterminate <progress> Spinner
+   IMPORTANT: Vendor pseudo-elements MUST stay in separate rules so an unrecognized
+   pseudo-element in one engine never invalidates the whole selector list. */
+progress.loader-ring::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.loader-ring::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+
+progress.loader-ring::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.loader-ring::slider-fill {
   display: none;
   background: none;
 }
@@ -740,13 +754,17 @@ progress.loader-ring {
   --track-color: rgba(139, 124, 246, 0.22);
   --spinner-thickness: 3px;
   --spinner-duration: 0.9s;
+  display: block;
   width: 34px;
   height: 34px;
+  margin: 0;
+  padding: 0;
   border-radius: 50%;
   appearance: none;
   -webkit-appearance: none;
   background: conic-gradient(from 90deg, var(--spinner-color) 115deg, transparent 0) var(--track-color);
   border: 0;
+  overflow: hidden;
   animation: spinRing var(--spinner-duration) linear infinite;
 }
 
@@ -760,9 +778,10 @@ progress.loader-ring {
 
 @supports not (background-clip: border-area) {
   progress.loader-ring {
-    --clip-boundary: calc(100% - var(--spinner-thickness));
-    mask-image: radial-gradient(farthest-side, transparent var(--clip-boundary), #000 var(--clip-boundary));
-    -webkit-mask-image: radial-gradient(farthest-side, transparent var(--clip-boundary), #000 var(--clip-boundary));
+    --clip-inner: calc(100% - var(--spinner-thickness) - 0.5px);
+    --clip-outer: calc(100% - var(--spinner-thickness) + 0.5px);
+    mask-image: radial-gradient(farthest-side, transparent var(--clip-inner), #000 var(--clip-outer));
+    -webkit-mask-image: radial-gradient(farthest-side, transparent var(--clip-inner), #000 var(--clip-outer));
   }
 }
 
