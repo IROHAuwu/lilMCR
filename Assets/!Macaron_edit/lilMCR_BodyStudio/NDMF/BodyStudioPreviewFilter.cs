@@ -352,8 +352,9 @@ namespace lilMCR.BodyStudio
                     for (int i = 0; bones != null && i < bones.Length; i++)
                     {
                         Transform bone = bones[i];
+                        // The bone order belongs to each renderer; what follows is the same for every renderer.
+                        hash = unchecked(hash * 31 + (bone != null ? bone.GetInstanceID() : 0));
                         if (bone == null || !seenBones.Add(bone)) continue;
-                        hash = unchecked(hash * 31 + bone.GetInstanceID());
                         hash = unchecked(hash * 31 + (bone.parent != null ? bone.parent.GetInstanceID() : 0));
                         hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(bone.name));
                     }

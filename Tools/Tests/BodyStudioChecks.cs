@@ -335,12 +335,30 @@ public static class BodyStudioChecks
             Require(r.sharedMesh != null && r.sharedMesh.vertices.All(p => !float.IsNaN(p.x + p.y + p.z)), "bad mesh " + r.name);
     }
 
+    // Two renderers share the same bones: a new bone order on the second one is a change as well.
+    static void ReorderedBones()
+    {
+        Setup();
+        var hips = root.transform.Find("Armature").GetChild(0);
+        Skinned("First", root.transform, hips, .17f);
+        Skinned("Second", root.transform, hips, .18f);
+        var second = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Second");
+        void Check() => Call(null, Filter, "RunDelayedTopologyCheck");
+        Check(); Check();
+        var bones = second.bones;
+        if (bones.Length < 2) bones = new[] { hips, hips.parent };
+        second.bones = bones; Check();
+        int rev = BodyStudioPreviewState.TopologyRevision;
+        second.bones = bones.Reverse().ToArray(); Check();
+        Require(rev != BodyStudioPreviewState.TopologyRevision, "a new bone order keeps the old preview data");
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0, passed = 0;
         foreach (var test in new Action[] { IconBinary, IconPresets, IconBuild, UndoAfterReopen, InspectorReset, InspectorResetDirty, InspectorGuards, StudioDeleted,
-            ApplyUndoRedo, PrefabRevert, RenamedOutfitBone, DeletePresetDefault, InactiveStudioBuild, DisabledStudioBuild, MissingBoneBuild })
+            ApplyUndoRedo, PrefabRevert, RenamedOutfitBone, ReorderedBones, DeletePresetDefault, InactiveStudioBuild, DisabledStudioBuild, MissingBoneBuild })
         {
             try { test(); Debug.Log("BODY PASS " + test.Method.Name); passed++; }
             catch (Exception e) { Debug.LogError("BODY FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
