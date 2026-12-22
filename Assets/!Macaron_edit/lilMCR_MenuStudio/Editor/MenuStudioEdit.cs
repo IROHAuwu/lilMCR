@@ -297,7 +297,7 @@ namespace lilMCR.MenuStudio
             Undo.RegisterCreatedObjectUndo(go, UndoName);
             Undo.SetTransformParent(go.transform, parent, UndoName);
             ResetLocal(go.transform);
-            go.transform.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
+            Undo.SetSiblingIndex(go.transform, Mathf.Clamp(sibling, 0, parent.childCount - 1), UndoName);
 
             var item = Undo.AddComponent<ModularAvatarMenuItem>(go);
             Undo.AddComponent<MacaronMenuProxyMarker>(go);
@@ -515,7 +515,7 @@ namespace lilMCR.MenuStudio
             Undo.RegisterCreatedObjectUndo(go, UndoName);
             Undo.SetTransformParent(go.transform, parent, UndoName);
             ResetLocal(go.transform);
-            go.transform.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
+            Undo.SetSiblingIndex(go.transform, Mathf.Clamp(sibling, 0, parent.childCount - 1), UndoName);
             var item = Undo.AddComponent<ModularAvatarMenuItem>(go);
             item.Control = new VRCExpressionsMenu.Control
             {
@@ -932,7 +932,7 @@ namespace lilMCR.MenuStudio
                 var clone = Object.Instantiate(slot.item.gameObject, slot.item.transform.parent);
                 Undo.RegisterCreatedObjectUndo(clone, UndoName);
                 clone.name = PlainName(slot.item.gameObject.name) + " (Copy)";
-                clone.transform.SetSiblingIndex(slot.item.transform.GetSiblingIndex() + 1);
+                Undo.SetSiblingIndex(clone.transform, slot.item.transform.GetSiblingIndex() + 1, UndoName);
                 var item = clone.GetComponent<ModularAvatarMenuItem>();
                 if (item != null && !string.IsNullOrEmpty(item.label)) item.label = item.label + " (Copy)";
                 ReassignClonedControlParameters(clone, item);

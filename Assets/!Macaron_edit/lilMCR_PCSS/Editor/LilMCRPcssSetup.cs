@@ -851,6 +851,7 @@ namespace lilMCR.PCSS
             float spotAngle = Mathf.Clamp(2f * Mathf.Atan(radius * 1.08f / distance) * Mathf.Rad2Deg, 10f, 120f);
 
             Transform rig = FindRig(avatar);
+            string undoName = rig == null ? "lilMCR PCSS Add Light" : "lilMCR PCSS Update Light";
             Transform headingTf = null;
             Transform dirTf = null;
             Light light;
@@ -908,19 +909,20 @@ namespace lilMCR.PCSS
                         usePivot = EnsurePivotChildren(rig, light, "lilMCR PCSS Update Light", out headingTf, out dirTf, out hierarchyChanged);
                     }
                 }
-                Undo.RecordObject(rig.gameObject, "lilMCR PCSS Update Light");
-                Undo.RecordObject(rig, "lilMCR PCSS Update Light");
-                if(usePivot)
-                {
-                    Undo.RecordObject(headingTf.gameObject, "lilMCR PCSS Update Light");
-                    Undo.RecordObject(headingTf, "lilMCR PCSS Update Light");
-                    Undo.RecordObject(dirTf.gameObject, "lilMCR PCSS Update Light");
-                    Undo.RecordObject(dirTf, "lilMCR PCSS Update Light");
-                }
-                Undo.RecordObject(light.transform, "lilMCR PCSS Update Light");
-                Undo.RecordObject(light, "lilMCR PCSS Update Light");
-                Undo.RecordObject(light.gameObject, "lilMCR PCSS Update Light");
             }
+            // A new light is recorded too: redo would bring it back without its direction and settings otherwise.
+            Undo.RecordObject(rig.gameObject, undoName);
+            Undo.RecordObject(rig, undoName);
+            if(usePivot)
+            {
+                Undo.RecordObject(headingTf.gameObject, undoName);
+                Undo.RecordObject(headingTf, undoName);
+                Undo.RecordObject(dirTf.gameObject, undoName);
+                Undo.RecordObject(dirTf, undoName);
+            }
+            Undo.RecordObject(light.transform, undoName);
+            Undo.RecordObject(light, undoName);
+            Undo.RecordObject(light.gameObject, undoName);
 
             // Keep the light ID of an existing light (materials set up earlier keep matching); otherwise pick a new one.
             lightId = IdFromCookie(light.cookie);

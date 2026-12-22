@@ -741,8 +741,8 @@ namespace liltoon_MCR.MeshEditor
             // 4. Container + copied skeleton (same names and world poses, so the original bindposes stay valid).
             var container = new GameObject(source.gameObject.name + "_Independent");
             Undo.RegisterCreatedObjectUndo(container, "lilMCR Detach Independent");
-            container.transform.SetParent(source.transform.parent, false);
-            container.transform.SetSiblingIndex(source.transform.GetSiblingIndex() + 1);
+            Undo.SetTransformParent(container.transform, source.transform.parent, false, "lilMCR Detach Independent");
+            Undo.SetSiblingIndex(container.transform, source.transform.GetSiblingIndex() + 1, "lilMCR Detach Independent");
             container.layer = source.gameObject.layer;
 
             var ordered = new List<Transform>(keep);
@@ -793,11 +793,12 @@ namespace liltoon_MCR.MeshEditor
             detSpec.BoneIndexRemap = remap;
             Mesh detMesh = BuildMeshAsset(source, detSpec, detVerts, detTris, null, "Independent", out List<Material> detMats, out string detAssetPath);
             GameObject meshGo = CreateSiblingRendererObject(source, string.Empty, detMesh, detMats, detSpec.Bones);
-            meshGo.transform.SetParent(container.transform, false);
-            meshGo.transform.SetAsFirstSibling();
+            Undo.SetTransformParent(meshGo.transform, container.transform, false, "lilMCR Detach Independent");
+            Undo.SetSiblingIndex(meshGo.transform, 0, "lilMCR Detach Independent");
             var dstSmr = meshGo.GetComponent<SkinnedMeshRenderer>();
             if (dstSmr != null)
             {
+                Undo.RecordObject(dstSmr, "lilMCR Detach Independent");
                 dstSmr.rootBone = srcSmr.rootBone != null && map.TryGetValue(srcSmr.rootBone, out Transform rb) ? rb : newBones[0];
                 if (srcSmr.probeAnchor != null && map.TryGetValue(srcSmr.probeAnchor, out Transform pa)) dstSmr.probeAnchor = pa;
                 dstSmr.localBounds = srcSmr.localBounds;
@@ -1851,8 +1852,8 @@ namespace liltoon_MCR.MeshEditor
         {
             var go = new GameObject(source.gameObject.name + suffix);
             Undo.RegisterCreatedObjectUndo(go, "lilMCR Create Mesh Object");
-            go.transform.SetParent(source.transform.parent, false);
-            go.transform.SetSiblingIndex(source.transform.GetSiblingIndex() + 1);
+            Undo.SetTransformParent(go.transform, source.transform.parent, false, "lilMCR Create Mesh Object");
+            Undo.SetSiblingIndex(go.transform, source.transform.GetSiblingIndex() + 1, "lilMCR Create Mesh Object");
             go.transform.localPosition = source.transform.localPosition;
             go.transform.localRotation = source.transform.localRotation;
             go.transform.localScale = source.transform.localScale;
@@ -1860,7 +1861,9 @@ namespace liltoon_MCR.MeshEditor
 
             if (source is SkinnedMeshRenderer srcSmr)
             {
-                var dstSmr = go.AddComponent<SkinnedMeshRenderer>();
+                // Undo.AddComponent and RecordObject: redo loses the component or its values otherwise.
+                var dstSmr = Undo.AddComponent<SkinnedMeshRenderer>(go);
+                Undo.RecordObject(dstSmr, "lilMCR Create Mesh Object");
                 dstSmr.sharedMesh = mesh;
                 dstSmr.bones = bones ?? srcSmr.bones;
                 dstSmr.rootBone = srcSmr.rootBone;
@@ -1880,9 +1883,11 @@ namespace liltoon_MCR.MeshEditor
             }
             else
             {
-                var mf = go.AddComponent<MeshFilter>();
+                var mf = Undo.AddComponent<MeshFilter>(go);
+                Undo.RecordObject(mf, "lilMCR Create Mesh Object");
                 mf.sharedMesh = mesh;
-                var mr = go.AddComponent<MeshRenderer>();
+                var mr = Undo.AddComponent<MeshRenderer>(go);
+                Undo.RecordObject(mr, "lilMCR Create Mesh Object");
                 mr.sharedMaterials = mats.ToArray();
                 mr.shadowCastingMode = source.shadowCastingMode;
                 mr.receiveShadows = source.receiveShadows;

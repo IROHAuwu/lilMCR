@@ -962,7 +962,7 @@ namespace liltoon_MCR
             {
                 msGo = existing.gameObject;
             }
-            msGo.transform.SetSiblingIndex(0);
+            if(msGo.transform.GetSiblingIndex() != 0) Undo.SetSiblingIndex(msGo.transform, 0, "lilMCR Master Switch");
 
             Component mi = GetOrAdd(msGo, tItem);
             Undo.RecordObject(mi, "lilMCR Master Switch");
