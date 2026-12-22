@@ -36,3 +36,28 @@
 
         [ToggleUI] _lilMCRPCSS_SelfOnly ("Self Shadow Only", Float) = 1
         [HideInInspector] _lilMCRPCSS_Projection ("Caster Projection Signature", Vector) = (0,0,0,0)
+
+        // Shadow Pattern: one texture projected from the dedicated light, merged with the real shadow (PCSS only, not PCF).
+        [ToggleUI] _lilMCRPCSS_Pattern ("Shadow Pattern", Float) = 0
+        _lilMCRPCSS_PatternKind ("Shadow Pattern Kind (0 Leaves / 1 Blinds / 2 Window / 3 Water / 4 Stars / 5 Sakura / 6 Lattice / 7 Your Own)", Float) = 0
+        [NoScaleOffset] _lilMCRPCSS_PatternTex ("Shadow Pattern Texture (white = shadow)", 2D) = "black" {}
+        _lilMCRPCSS_PatternStrength ("Shadow Pattern Strength", Range(0, 1)) = 0.85
+        _lilMCRPCSS_PatternSize ("Shadow Pattern Size", Range(0.1, 4)) = 1
+        _lilMCRPCSS_PatternAngle ("Shadow Pattern Angle", Range(-180, 180)) = 0
+        _lilMCRPCSS_PatternOffset ("Shadow Pattern Position", Vector) = (0,0,0,0)
+        _lilMCRPCSS_PatternScroll ("Shadow Pattern Drift Speed", Vector) = (0,0,0,0)
+        [ToggleUI] _lilMCRPCSS_PatternBackPlain ("Keep The Back Plain", Float) = 1
+
+        // Backlight Transmission: thin parts glow when the light comes from behind (PCSS only, not PCF).
+        [ToggleUI] _lilMCRPCSS_Trans ("Backlight Transmission", Float) = 0
+        _lilMCRPCSS_TransColor ("Transmission Color", Color) = (1,0.55,0.42,1)
+        _lilMCRPCSS_TransStrength ("Transmission Strength", Range(0, 1)) = 0.6
+        _lilMCRPCSS_TransDepth ("Transmission Depth (cm)", Range(0.1, 10)) = 2
+        [NoScaleOffset] _lilMCRPCSS_TransMask ("Transmission Mask", 2D) = "white" {}
+        _lilMCRPCSS_TransMaskAmount ("Transmission Mask Amount", Range(0, 1)) = 1
+        // Destination factor of the PCSS pass. 0 (Zero) = multiply only; 5 (SrcAlpha) while the transmission is on, written
+        // together with its keyword.
+        [HideInInspector] _lilMCRPCSS_DstBlend ("PCSS Pass Destination Factor", Float) = 0
+
+        // Halftone of the "Other" section on this shadow too (PCSS and PCF).
+        [ToggleUI] _lilMCRPCSS_Halftone ("Halftone On PCSS Shadow", Float) = 0

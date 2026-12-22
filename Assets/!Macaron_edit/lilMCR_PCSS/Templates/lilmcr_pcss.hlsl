@@ -9,6 +9,8 @@
 //
 //   - LightMode ForwardAdd, Blend DstColor Zero (multiply): it only darkens what Macaron already drew, so the shadow
 //     follows any world's lighting, and when the light is missing (VRChat Safety, Shadows off) nothing changes.
+//   - Backlight Transmission (optional) changes the destination factor from Zero to SrcAlpha: dst * (rgb + a), at most
+//     twice as bright. Alpha is 0 everywhere else, which equals Zero.
 //   - It draws only for this avatar's dedicated light; for every other light the vertex shader collapses the mesh
 //     (no pixels, almost no cost).
 //   - Independent of lilToon's "ForwardAdd shadows" setting (own multi_compile_fwdadd_fullshadows).
@@ -638,6 +640,20 @@ float2 LMP_DiscFilter(bool interiorHW, bool useHW, float2 uv, float2 centerPx, f
     return float2(disc, weightSum);
 }
 
+#if defined(_LMP_TRANS_ON)
+// Light left after crossing the part in front of this point, per color channel: written by LMP_Shadow from the blocker
+// distance it already has, so the thickness costs no extra shadow-map read.
+static float3 lmpThrough = float3(0.0, 0.0, 0.0);
+
+// thickness in meters (negative = nothing in front of this point), covered = part of the search area that is covered.
+float3 LMP_Through(float thickness, float covered)
+{
+    // Red light goes deeper than green and blue (skin, hair, thin cloth).
+    float3 sigma = float3(1.0, 2.78, 4.55) / max(_lilMCRPCSS_TransDepth * 0.01, 0.0005);
+    return lerp(float3(1.0, 1.0, 1.0), exp(-max(thickness, 0.0) * sigma), saturate(covered));
+}
+#endif
+
 // Soft shadow: 1 = lit, 0 = shadowed.
 float LMP_Shadow(float3 positionWS, float3 N, float ndl)
 {
@@ -652,6 +668,9 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
     // The projection is linear in the position, so the offset is added in shadow space.
     float4 sc = mul(unity_WorldToShadow[0], float4(positionWS, 1.0));
     float texelMeters = texel * abs(sc.w) / max(p.S, LMP_EPS);
+#if defined(_LMP_TRANS_ON)
+    float wSurface = abs(sc.w);     // without the normal offset, which would add to the thickness
+#endif
     sc += mul(unity_WorldToShadow[0], float4(N * (texelMeters * _lilMCRPCSS_NormalBias * (0.5 + saturate(1.0 - max(ndl, 0.0)))), 0.0));
 
     if(abs(sc.w) <= LMP_TINY) return 1.0;
@@ -769,6 +788,10 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
 #endif
             LMP_SearchBlockers(false, nBlocker, uv, centerPx, size, gradientPx, stored, zDir, zCompare, depthWidth, maxZDelta, wSign, wR,
                 searchUV, outerScale, localRadius, bRot, distanceSum, blockerCount, totalWeight, fullHitWeight, allInside);
+#if defined(_LMP_TRANS_ON)
+        lmpThrough = LMP_Through(blockerCount > LMP_EPS ? (wSurface - distanceSum / blockerCount) / p.k : 0.0,
+            blockerCount / max(totalWeight, LMP_EPS));
+#endif
         if(blockerCount > LMP_EPS)
         {
             float wB = max(distanceSum / blockerCount, LMP_TINY);
@@ -782,6 +805,17 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
         // Preserve the fully lit shortcut even when a tiny source has a wider minimum filter.
         if(blockerCount <= LMP_EPS && allInside) return 1.0;
     }
+
+#if defined(_LMP_TRANS_ON)
+    // Light Size 0 has no blocker search: read the one depth in front of this point.
+    [branch]
+    if(lightSize <= 0.0 && !fixedWidth)
+    {
+        float denominator = LMP_LoadDepth((int2)centerPx, size) - stored.x;
+        float wB = abs(denominator) > 1e-10 ? stored.y / denominator * wSign : wSurface;
+        lmpThrough = LMP_Through((wSurface - (wB > 0.0 ? wB : wSurface)) / p.k, 1.0);
+    }
+#endif
 
     // Filter.
     //    Small radii integrate all contributing texels. Close to the occluder the shadow follows
@@ -834,6 +868,10 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
 //   cast : the shadow map's own answer (0 lit .. 1 shadowed), before the fades. Only its in-between values are a
 //          penumbra.
 //   fade : the cone edge and back-face fades (0..1). The returned amount is cast * fade.
+#if defined(_LMP_PATTERN_ON) || defined(_LMP_TRANS_ON)
+static float lmpNdl = 0.0;      // N.L toward the dedicated light
+static float lmpCone = 0.0;     // cone edge fade alone
+#endif
 float LMP_ShadowAmount(float3 positionWS, float3 normalWS, out float cast, out float fade)
 {
     cast = 0.0;
@@ -848,8 +886,16 @@ float LMP_ShadowAmount(float3 positionWS, float3 normalWS, out float cast, out f
         toLight *= rsqrt(max(dot(toLight, toLight), LMP_EPS));
         float ndl = dot(N, toLight);
         float facing = lerp(saturate(ndl * 6.0 + 0.3), 1.0, saturate(_lilMCRPCSS_BackShadow));
+#if defined(_LMP_PATTERN_ON) || defined(_LMP_TRANS_ON)
+        lmpNdl = ndl;
+        lmpCone = cone;
+#endif
+        bool needMap = facing > 0.0;
+#if defined(_LMP_TRANS_ON)
+        needMap = needMap || ndl < 0.3;     // the side the light has to come through
+#endif
         [branch]
-        if(facing > 0.0)
+        if(needMap)
         {
             float lit = LMP_Shadow(positionWS, N, ndl);
             cast = 1.0 - lit;
@@ -869,6 +915,15 @@ float LMP_ShadowAmount(float3 positionWS, float3 normalWS, out float cast, out f
 // PCSS-only mask. Only this pass samples it, so it is declared here (a texture is not part of the per-material CBUFFER;
 // the amount is, in LMP_PCSS_PROPERTIES). Sampled with lilToon's shared sampler, so no sampler is added.
 TEXTURE2D(_lilMCRPCSS_Mask);
+#if defined(_LMP_PATTERN_ON)
+TEXTURE2D(_lilMCRPCSS_PatternTex);
+#endif
+#if defined(_LMP_TRANS_ON)
+TEXTURE2D(_lilMCRPCSS_TransMask);
+#endif
+#if defined(_LMP_HALFTONE_ON)
+    #include "mcr_look.hlsl"
+#endif
 
 struct lmpAppdata
 {
@@ -1446,6 +1501,44 @@ float3 LMP_ShadowMultiplier(float3 albedo)
     return saturate(tint);
 }
 
+#if defined(_LMP_PATTERN_ON) && defined(LMP_ACTIVE)
+#define LMP_PATTERN_REPEAT 2.0      // tiles per unit of tan(angle from the light axis) at Size 1
+
+// Where the ray from the light through this point meets the pattern. Measured as an angle from the light axis (not as a
+// part of the cone), so a wider cone shows more of the pattern instead of stretching it.
+float2 LMP_PatternUV(float3 positionWS)
+{
+    float4 sc = mul(unity_WorldToShadow[0], float4(positionWS, 1.0));
+    LMPProjection p = LMP_GetProjection();
+    float w = abs(sc.w) > LMP_TINY ? sc.w : LMP_TINY;
+    float2 ray = (sc.xy / w - 0.5) * (p.k / max(p.S, LMP_EPS));
+    float cs, sn;
+    sincos(radians(_lilMCRPCSS_PatternAngle), sn, cs);
+    ray = float2(ray.x * cs - ray.y * sn, ray.x * sn + ray.y * cs) * (LMP_PATTERN_REPEAT / max(_lilMCRPCSS_PatternSize, 0.05));
+    return ray + _lilMCRPCSS_PatternOffset.xy + frac(_lilMCRPCSS_PatternScroll.xy * _Time.y);
+}
+
+// The pattern is one more occluder in front of the light: overlapping it with the real shadow is a union, never twice as
+// dark. Keep The Back Plain: from the terminator on it turns into the plain back shade this material already has, so
+// there is no line between the patterned front and the plain back.
+float LMP_MergePattern(float shadow, float pattern)
+{
+    float open = lmpCone * saturate(lmpNdl * 6.0 + 0.3);
+    float back = lmpCone * saturate(_lilMCRPCSS_BackShadow);
+    float merged = 1.0 - (1.0 - shadow) * (1.0 - pattern * max(open, back));
+    float turned = _lilMCRPCSS_PatternBackPlain > 0.5 ? 1.0 - smoothstep(-0.02, 0.35, lmpNdl) : 0.0;
+    return lerp(merged, max(shadow, back), turned);
+}
+#endif
+
+// Alpha of a pixel that adds no light. With the transmission compiled in, the destination factor may be SrcAlpha: alpha
+// must be 0. Without it the factor is Zero and alpha is not used (ColorMask RGB): unchanged output.
+#if defined(_LMP_TRANS_ON)
+    #define LMP_NO_LIGHT 0.0
+#else
+    #define LMP_NO_LIGHT 1.0
+#endif
+
 // Limits: only the main texture alpha, the alpha mask, Macaron's global mask, the PCSS mask, Tessellation (on ltspass_tess_*),
 // and Skin Press vertex displacement are evaluated. lilToon's Dissolve, Parallax and other custom vertex displacements are not reproduced.
 float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
@@ -1489,6 +1582,26 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
         float pcssMask = LIL_SAMPLE_2D(_lilMCRPCSS_Mask, lil_sampler_linear_repeat, uvMain).r;
         mask *= lerp(1.0, saturate(pcssMask), pcssMaskAmount);
     }
+#if defined(_LMP_TRANS_ON)
+    float through = saturate(_lilMCRPCSS_TransStrength);
+    [branch]
+    if(_lilMCRPCSS_TransMaskAmount > 0.0)
+        through *= lerp(1.0, saturate(LIL_SAMPLE_2D(_lilMCRPCSS_TransMask, lil_sampler_linear_repeat, uvMain).r), saturate(_lilMCRPCSS_TransMaskAmount));
+    // Uniform per draw. The PCF type has no blocker distance, so there is no thickness to read.
+    if(_lilMCRPCSS_Trans <= 0.5 || _lilMCRPCSS_Mode > 0.5) through = 0.0;
+#endif
+#if defined(_LMP_PATTERN_ON) && defined(LMP_ACTIVE)
+    // Gradients in uniform control flow; the texture itself is read later, only where it can show.
+    float2 patternUV = LMP_PatternUV(input.positionWS);
+    float2 patternDX = ddx(patternUV);
+    float2 patternDY = ddy(patternUV);
+#endif
+#if defined(_LMP_HALFTONE_ON)
+    float3 toneDpx = ddx(input.positionWS);
+    float3 toneDpy = ddy(input.positionWS);
+    float2 toneDux = ddx(input.uv0);
+    float2 toneDuy = ddy(input.uv0);
+#endif
     float alpha = 1.0;
 #if LIL_RENDER != 0
     float baseAlpha = texColor.a * _Color.a;
@@ -1522,7 +1635,7 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     // No implicit-gradient texture reads occur after this per-pixel early out.
     float weight = LMP_Weight() * alpha * mask;
     [branch]
-    if(weight <= 0.0) return float4(1.0, 1.0, 1.0, 1.0);
+    if(weight <= 0.0) return float4(1.0, 1.0, 1.0, LMP_NO_LIGHT);
     float shadow = 0.0, cast = 0.0, fade = 0.0;
 #if defined(LMP_ACTIVE)
     float vface = 1.0;
@@ -1530,10 +1643,25 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     float3 orientedNormalWS = vface < 0.0 ? -input.normalWS : input.normalWS;
     lmpScreenPx = LMP_StereoNoisePixel(input.positionCS.xy, input.positionWS);
     shadow = LMP_ShadowAmount(input.positionWS, orientedNormalWS, cast, fade);
+    #if defined(_LMP_PATTERN_ON)
+    [branch]
+    if(_lilMCRPCSS_Pattern > 0.5 && _lilMCRPCSS_Mode < 0.5 && lmpCone > 0.0)
+    {
+        float pattern = LIL_SAMPLE_2D_GRAD(_lilMCRPCSS_PatternTex, lil_sampler_linear_repeat, patternUV, patternDX, patternDY).r;
+        shadow = LMP_MergePattern(shadow, saturate(pattern * _lilMCRPCSS_PatternStrength));
+    }
+    #endif
 #endif
     float amount = shadow * weight;
+#if defined(_LMP_TRANS_ON) && defined(LMP_ACTIVE)
+    // Only the side turned away from the light: up to 100% on top of what is drawn there.
+    float3 glow = lmpThrough * saturate(_lilMCRPCSS_TransColor.rgb) * (through * weight * lmpCone * saturate(0.3 - lmpNdl));
+    bool glows = max(glow.r, max(glow.g, glow.b)) > 0.002;
+#else
+    const bool glows = false;
+#endif
     [branch]
-    if(amount <= 0.0) return float4(1.0, 1.0, 1.0, 1.0);
+    if(amount <= 0.0 && !glows) return float4(1.0, 1.0, 1.0, LMP_NO_LIGHT);
     float3 baseRgb = _Color.rgb;
     bool needAlbedo = _lilMCRPCSS_AlbedoTint > 0.0
                    || (_lilMCRPCSS_PenumbraTint > 0.0 && _lilMCRPCSS_PenumbraAlbedo > 0.0);
@@ -1595,7 +1723,26 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
         float3 full = min(result, lerp(1.0.xxx, shadowMul, fade * weight));
         result = max(result * lerp(1.0.xxx, hue, band * penumbraTint * weight), full);
     }
-    return float4(result, 1.0);
+#if defined(_LMP_HALFTONE_ON)
+    [branch]
+    if(_MCR_HalftoneEnable > 0.5 && _lilMCRPCSS_Halftone > 0.5 && amount > 0.0)
+    {
+        // The shadow drawn as the same screen as the shaded parts. The dots are as much darker as the gaps between them are
+        // brighter, so the average, and with it the look from far away, stays that of the plain shadow.
+        float dark = amount * 0.62;
+        float tone = MCR_Halftone((int)round(_MCR_HalftoneKind), input.uv0, radians(_MCR_HalftoneAngle),
+            MCR_LookMeter(toneDpx, toneDpy, toneDux, toneDuy), max(_MCR_HalftoneSize, 0.02) * 0.01, dark, max(length(toneDux), length(toneDuy)));
+        result = lerp(result, saturate(1.0 - (1.0 - result) * (tone / dark)), saturate(_MCR_HalftoneStrength));
+    }
+#endif
+#if defined(_LMP_TRANS_ON) && defined(LMP_ACTIVE)
+    // Blend DstColor SrcAlpha: the pixel becomes dst * (rgb + a). What does not fit into rgb goes into a.
+    float3 factor = result * (1.0 + glow);
+    float over = saturate(max(factor.r, max(factor.g, factor.b)) - 1.0);
+    return float4(saturate(factor - over), over);
+#else
+    return float4(result, LMP_NO_LIGHT);
+#endif
 }
 
 #endif

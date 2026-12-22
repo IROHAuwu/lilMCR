@@ -94,6 +94,20 @@
         _MCR_DepthRimPower ("Depth Rim Fresnel Power", Range(0.5, 8)) = 2.5
         _MCR_DepthRimAlbedoTint ("Depth Rim Albedo Tint", Range(0, 1)) = 0.25
         _MCR_DepthRimMaskAmount ("Depth Rim Mask Amount", Range(0, 1)) = 1
+        // Rim type: only one is compiled (_MCR_OFFSET_RIM_ON). Offset Rim shares the switch and the mask of the depth rim.
+        _MCR_DepthRimMode ("Rim Type (0 Depth Rim / 1 Offset Rim)", Float) = 0
+        [HDR] _MCR_OffsetRimColor ("Offset Rim Color", Color) = (1,1,1,1)
+        _MCR_OffsetRimIntensity ("Offset Rim Intensity", Range(0, 3)) = 0.8
+        _MCR_OffsetRimSpace ("Offset Rim Direction Space (0 Avatar / 1 Camera / 2 World)", Float) = 1
+        _MCR_OffsetRimDirection ("Offset Rim Direction", Vector) = (0.78,0.6,-0.2,0)
+        _MCR_OffsetRimWidth ("Offset Rim Width (cm)", Range(0.05, 5)) = 0.8
+        _MCR_OffsetRimSoftness ("Offset Rim Softness", Range(0, 1)) = 0.2
+        _MCR_OffsetRimThreshold ("Offset Rim Depth Threshold (m)", Range(0.005, 0.25)) = 0.03
+        _MCR_OffsetRimAlbedoTint ("Offset Rim Albedo Tint", Range(0, 1)) = 0.2
+        [ToggleUI] _MCR_OffsetRimDual ("Offset Rim Second Light", Float) = 0
+        [HDR] _MCR_OffsetRimColor2 ("Offset Rim Color 2", Color) = (0.35,0.75,1,1)
+        _MCR_OffsetRimIntensity2 ("Offset Rim Intensity 2", Range(0, 3)) = 0.8
+        _MCR_OffsetRimDirection2 ("Offset Rim Direction 2", Vector) = (-0.95,0.2,-0.2,0)
 
         // Uzumore (camera inside the mesh): the surface the camera went through is pushed back in front of it.
         [ToggleUI] _MCR_UzuEnable ("Uzumore", Float) = 1
@@ -187,3 +201,22 @@
 
         // Optional finishing effects. With GT7 at zero, the original output is unchanged.
         _MCR_FinishGT7 ("GT7 SDR", Range(0, 1)) = 0
+
+        // Halftone: the shaded parts are drawn as a printed manga screen. Sizes are real centimeters on every mesh.
+        [ToggleUI] _MCR_HalftoneEnable ("Halftone", Float) = 0
+        _MCR_HalftoneKind ("Halftone Style (0 Dots / 1 Lines / 2 Cross / 3 Diamonds / 4 Waves / 5 Hatching / 6 Speckles / 7 Stars)", Float) = 0
+        _MCR_HalftoneColor ("Halftone Color", Color) = (0.42,0.36,0.48,1)
+        _MCR_HalftoneSize ("Halftone Size (cm)", Range(0.05, 3)) = 0.6
+        _MCR_HalftoneAngle ("Halftone Angle", Range(-90, 90)) = 0
+        _MCR_HalftoneStrength ("Halftone Strength", Range(0, 1)) = 1
+        _MCR_HalftoneFlat ("Halftone Flat Shadow", Range(0, 1)) = 0.6
+
+        // Water droplets: beads that stay in place and drops that run toward world down.
+        [ToggleUI] _MCR_DropletEnable ("Droplets", Float) = 0
+        _MCR_DropletBeads ("Droplet Beads", Range(0, 1)) = 0.4
+        _MCR_DropletFlow ("Droplet Flow", Range(0, 1)) = 0.6
+        _MCR_DropletSize ("Droplet Size (cm)", Range(0.1, 4)) = 0.8
+        _MCR_DropletSpeed ("Droplet Speed (cm/s)", Range(0, 40)) = 6
+        _MCR_DropletShine ("Droplet Shine", Range(0, 2)) = 1
+        [NoScaleOffset] _MCR_DropletMask ("Droplet Mask", 2D) = "white" {}
+        _MCR_DropletMaskAmount ("Droplet Mask Amount", Range(0, 1)) = 1

@@ -21,7 +21,7 @@
             ZTest LEqual
             ColorMask RGB
             Offset [_OffsetFactor], [_OffsetUnits]
-            Blend DstColor Zero
+            Blend DstColor [_lilMCRPCSS_DstBlend]
             BlendOp Add
 
             HLSLPROGRAM
@@ -45,6 +45,12 @@
             #pragma multi_compile_instancing
             #if !defined(LIL_LITE)
                 #pragma shader_feature_local _ _MCR_INDENT_ON
+            #endif
+            // Shadow Pattern, Transmission, halftone: compiled only for the materials that use them.
+            #pragma shader_feature_local_fragment _ _LMP_PATTERN_ON
+            #pragma shader_feature_local_fragment _ _LMP_TRANS_ON
+            #if !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FUR) && !defined(LIL_MULTI)
+                #pragma shader_feature_local_fragment _ _LMP_HALFTONE_ON
             #endif
             // lilToonMulti: rendering mode (LIL_RENDER) and the alpha mask come from keywords, converted with
             // lil_replace_keywords.hlsl as in lilToon's own Multi passes. Unused by the other variants.

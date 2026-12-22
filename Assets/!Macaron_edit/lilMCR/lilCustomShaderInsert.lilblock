@@ -1,6 +1,13 @@
 #if !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS)
     #pragma shader_feature_local_fragment _ _MCR_SKIN_ON
 #endif
+#if !defined(LIL_LITE) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_MULTI) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_META) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS) && !defined(LIL_PASS_MOTIONVECTORS)
+    #pragma shader_feature_local_fragment _ _MCR_HALFTONE_ON
+    #pragma shader_feature_local_fragment _ _MCR_DROPLET_ON
+#endif
+#if !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS)
+    #pragma shader_feature_local_fragment _ _MCR_OFFSET_RIM_ON
+#endif
 #if !defined(LIL_LITE) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW) && !defined(LIL_OUTLINE) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS) && !defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_PASS_DEPTHONLY) && !defined(LIL_PASS_DEPTHNORMALS)
     #pragma shader_feature_local _ _MCR_MASKS_ON
     #pragma shader_feature_local_fragment _ _MCR_OCC_SSAO _MCR_OCC_RAY _MCR_OCC_GTAO _MCR_OCC_SOFT _MCR_NO_DEPTH_FX

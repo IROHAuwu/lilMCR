@@ -55,6 +55,56 @@
     #define MCR_INDENT_CUSTOM_TEXTURES
 #endif
 
+// Offset Rim, Halftone and Droplets: declared only in the variants that use them, so a material without them compiles to
+// the same shader as before.
+#if defined(_MCR_OFFSET_RIM_ON)
+    #define MCR_OFFSET_RIM_CUSTOM_PROPERTIES \
+        float4 _MCR_OffsetRimColor; \
+        float _MCR_OffsetRimIntensity; \
+        float _MCR_OffsetRimSpace; \
+        float4 _MCR_OffsetRimDirection; \
+        float _MCR_OffsetRimWidth; \
+        float _MCR_OffsetRimSoftness; \
+        float _MCR_OffsetRimThreshold; \
+        float _MCR_OffsetRimAlbedoTint; \
+        float _MCR_OffsetRimDual; \
+        float4 _MCR_OffsetRimColor2; \
+        float _MCR_OffsetRimIntensity2; \
+        float4 _MCR_OffsetRimDirection2;
+#else
+    #define MCR_OFFSET_RIM_CUSTOM_PROPERTIES
+#endif
+// _LMP_HALFTONE_ON: the lilMCR PCSS pass draws its shadow with the same halftone.
+#if defined(_MCR_HALFTONE_ON) || defined(_LMP_HALFTONE_ON)
+    #define MCR_HALFTONE_CUSTOM_PROPERTIES \
+        float _MCR_HalftoneEnable; \
+        float _MCR_HalftoneKind; \
+        float4 _MCR_HalftoneColor; \
+        float _MCR_HalftoneSize; \
+        float _MCR_HalftoneAngle; \
+        float _MCR_HalftoneStrength; \
+        float _MCR_HalftoneFlat;
+#else
+    #define MCR_HALFTONE_CUSTOM_PROPERTIES
+#endif
+#if defined(_MCR_DROPLET_ON)
+    #define MCR_DROPLET_CUSTOM_PROPERTIES \
+        float _MCR_DropletEnable; \
+        float _MCR_DropletBeads; \
+        float _MCR_DropletFlow; \
+        float _MCR_DropletSize; \
+        float _MCR_DropletSpeed; \
+        float _MCR_DropletShine; \
+        float _MCR_DropletMaskAmount;
+#else
+    #define MCR_DROPLET_CUSTOM_PROPERTIES
+#endif
+#if defined(_MCR_DROPLET_ON) && defined(_MCR_MASKS_ON)
+    #define MCR_DROPLET_CUSTOM_TEXTURES TEXTURE2D(_MCR_DropletMask);
+#else
+    #define MCR_DROPLET_CUSTOM_TEXTURES
+#endif
+
 #define LIL_CUSTOM_PROPERTIES \
     float _MCR_Active; \
     float4 _MCR_Main2ndTexHSVG; \
@@ -198,6 +248,9 @@
     float _MCR_SkinSheer; \
     float4 _MCR_SkinSheerColor; \
     float _MCR_SkinSheerPower; \
+    MCR_OFFSET_RIM_CUSTOM_PROPERTIES \
+    MCR_HALFTONE_CUSTOM_PROPERTIES \
+    MCR_DROPLET_CUSTOM_PROPERTIES \
     MCR_INDENT_CUSTOM_PROPERTIES
 
 // Textures only (plus optional Skin Press mask and Contact arrays when _MCR_INDENT_ON is compiled).
@@ -219,6 +272,7 @@
     TEXTURE2D(_MCR_UzuMask); \
     TEXTURE2D(_MCR_SkinTex); \
     TEXTURE2D(_MCR_SkinMask); \
+    MCR_DROPLET_CUSTOM_TEXTURES \
     MCR_INDENT_CUSTOM_TEXTURES
 
 // Uzumore (vertex stage of the color passes): main UV for its mask and the object-space normal for the facing test.
@@ -235,7 +289,7 @@
 // Applied right before fog, so fog is not darkened.
 // BEFORE_FOG only exists in the forward passes (normal / lite / fur / gem), never in ShadowCaster / Meta.
 // Uzumore first: it darkens what is close to the camera and fades Macaron_Apply's occlusion out there.
-#define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd); Macaron_IndentFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH); Macaron_FinishLook(fd);
+#define BEFORE_FOG Macaron_UzumoreFS(fd); Macaron_Apply(fd); Macaron_IndentFS(fd, MCR_INDENT_INPUT_POS_HAND, MCR_INDENT_INPUT_SMOOTH); Macaron_LookFS(fd); Macaron_FinishLook(fd);
 
 // Analytical per-pixel Skin Press normal perturbation and TBN rotation (Plan C):
 // Runs after alpha/cutout/dissolve/dither discard and normal maps, and before anisotropy, toon shadow, Skin Detail, reflection, MatCap, and rim.

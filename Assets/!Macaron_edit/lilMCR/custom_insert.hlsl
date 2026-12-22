@@ -2469,6 +2469,50 @@ float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
     return rimEdge * fresnel * dirSurfaceWeight * subPxFade * intensity;
 }
 
+// Offset Rim: the camera depth is read a fixed distance away toward the light; where the scene behind is much farther,
+// this pixel is within that distance of an edge facing the light. One clean band of constant width (meters), 2 depth
+// reads per light instead of a ring of 6.
+#if defined(_MCR_OFFSET_RIM_ON)
+#define MCR_OFFSET_RIM_CAP_FRAC 0.03    // widest band, as a part of the screen height (camera close to the avatar)
+float MCR_CalcOffsetRim(MCRSurface s, MCRDepthInfo di, float3 direction)
+{
+    float3 lightVS = MCR_LightDirView(direction, _MCR_OffsetRimSpace);
+    float facing = smoothstep(-0.15, 0.35, dot(s.nView, lightVS));
+    if(facing <= MCR_EPS) return 0.0;       // turned away from this light: no depth read
+
+    float2 dir = float2(lightVS.x * LIL_MATRIX_P._m00, lightVS.y * LIL_MATRIX_P._m11);
+    // A light (almost) straight behind or in front of the subject has no direction on screen: each side then lights up
+    // along its own normal.
+    float2 outward = float2(s.nView.x * LIL_MATRIX_P._m00, s.nView.y * LIL_MATRIX_P._m11);
+    dir = lerp(outward, dir, smoothstep(0.05, 0.25, length(lightVS.xy)));
+    #if UNITY_UV_STARTS_AT_TOP
+        dir.y = -dir.y;
+    #endif
+    float len2 = dot(dir, dir);
+    if(len2 <= MCR_EPS) return 0.0;
+    dir *= rsqrt(len2);
+
+    float width = max(_MCR_OffsetRimWidth, 0.0) * 0.01;
+    float widthPx = min(width * di.focalPx / max(s.viewDepth, 0.05), di.screenSize.y * MCR_OFFSET_RIM_CAP_FRAC);
+    float strength = facing * MCR_SubPixelFade(widthPx);
+    if(strength <= MCR_EPS) return 0.0;
+
+    // The second read is at least one pixel closer: it anti-aliases the inner border, and widens it with Softness.
+    float soft = saturate(_MCR_OffsetRimSoftness);
+    float2 farPx = s.centerCS + dir * widthPx;
+    float2 nearPx = s.centerCS + dir * (widthPx * (1.0 - max(soft * 0.5, saturate(1.0 / widthPx))));
+    float2 behind = float2(
+        MCR_InsideEye(farPx, di) ? MCR_ReadDepth(farPx, di) - s.depth : 0.0,
+        MCR_InsideEye(nearPx, di) ? MCR_ReadDepth(nearPx, di) - s.depth : 0.0);
+    float threshold = max(_MCR_OffsetRimThreshold, 0.001) + width + s.viewDepth * 0.002;
+    float2 hit = smoothstep(threshold, threshold * 1.5, behind);
+
+    float3 V = -s.positionVS * rsqrt(max(dot(s.positionVS, s.positionVS), MCR_EPS));
+    float grazing = 1.0 - saturate(dot(s.nView, V));
+    return 0.5 * (hit.x + hit.y) * strength * lerp(1.0, smoothstep(0.0, 0.85, grazing), soft);
+}
+#endif
+
 //------------------------------------------------------------------------------------------------------------------------------
 // Uzumore: when a camera goes inside the mesh (a face buried in hair or a chest, a hand through the head), the surface it
 // went through is pushed back in front of that camera, so the viewer sees the surface instead of the inside of the mesh.
@@ -3195,7 +3239,15 @@ void Macaron_Apply(inout lilFragData fd)
     float amount = MCR_MenuActive() && _MCR_Active > 0.5 && Macaron_LocalVisible() ? saturate(_MCR_Amount) : 0.0;
     bool useOcc = amount > 0.0 && _MCR_OccEnable > 0.5 && _MCR_OccAmount > 0.0;
     bool useShadow = amount > 0.0 && _MCR_ShadowEnable > 0.5 && _MCR_ShadowIntensity > 0.0;
+#if defined(_MCR_OFFSET_RIM_ON)
+    // Offset Rim replaces the depth rim: only one of the two is ever compiled.
+    bool useRim2 = _MCR_OffsetRimDual > 0.5 && _MCR_OffsetRimIntensity2 > 0.0;
+    bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && (_MCR_OffsetRimIntensity > 0.0 || useRim2);
+    float rimAlbedoTint = saturate(_MCR_OffsetRimAlbedoTint);
+#else
     bool useRim = amount > 0.0 && _MCR_DepthRimEnable > 0.5 && _MCR_DepthRimIntensity > 0.0;
+    float rimAlbedoTint = saturate(_MCR_DepthRimAlbedoTint);
+#endif
     [branch]
     if(!(useOcc || useShadow || useRim)) return;
 #if !MCR_OCC_SPECIALIZED
@@ -3444,10 +3496,31 @@ void Macaron_Apply(inout lilFragData fd)
     }
 
     float depthRim = 0.0;
+#if defined(_MCR_OFFSET_RIM_ON)
+    float3 offsetRim = 0.0;
+#endif
     [branch]
     if(active && useRim && !covered)
     {
+    #if defined(_MCR_OFFSET_RIM_ON)
+        [branch]
+        if(_MCR_OffsetRimIntensity > 0.0)
+        {
+            float rim1 = MCR_CalcOffsetRim(s, di, _MCR_OffsetRimDirection.xyz) * rimMask;
+            offsetRim = _MCR_OffsetRimColor.rgb * (_MCR_OffsetRimIntensity * saturate(_MCR_OffsetRimColor.a) * rim1);
+            depthRim = rim1;
+        }
+        [branch]
+        if(useRim2)
+        {
+            // Where both lights reach the same edge the main one wins, so the two colors do not add up to white.
+            float rim2 = MCR_CalcOffsetRim(s, di, _MCR_OffsetRimDirection2.xyz) * rimMask * (1.0 - saturate(depthRim));
+            offsetRim += _MCR_OffsetRimColor2.rgb * (_MCR_OffsetRimIntensity2 * saturate(_MCR_OffsetRimColor2.a) * rim2);
+            depthRim = max(depthRim, rim2);
+        }
+    #else
         depthRim = MCR_CalcDepthRim(s, di, rimMask);
+    #endif
     }
 
     float shadow = saturate(max(castShadow, backShade * saturate(_MCR_ShadowBackShade)) * _MCR_ShadowIntensity) * shadowMask;
@@ -3468,7 +3541,7 @@ void Macaron_Apply(inout lilFragData fd)
     float chromaWeight = saturate(_MCR_OccAlbedoTint) * tintDark;
     float3 shadowTint = _MCR_ShadowColor.rgb;
     float shadowAlbedoTint = saturate(_MCR_ShadowAlbedoTint);
-    bool needAlbedoChroma = chromaWeight > 0.0 || shadowAlbedoTint > 0.0 || (useRim && depthRim > 0.0 && _MCR_DepthRimAlbedoTint > 0.0);
+    bool needAlbedoChroma = chromaWeight > 0.0 || shadowAlbedoTint > 0.0 || (useRim && depthRim > 0.0 && rimAlbedoTint > 0.0);
     float3 albedoChroma = needAlbedoChroma ? MCR_AlbedoChroma(fd.albedo) : 1.0.xxx;
     tint.rgb = min(chromaWeight > 0.0 ? tint.rgb * lerp(1.0.xxx, albedoChroma, chromaWeight) : tint.rgb, 1.0);
     if(shadowAlbedoTint > 0.0)
@@ -3530,8 +3603,12 @@ void Macaron_Apply(inout lilFragData fd)
     // Depth-Rim Light: applied after darkening & floor clamp so silhouette separation stays crisp.
     if(useRim && depthRim > 0.0)
     {
-        float3 rimCol = lerp(_MCR_DepthRimColor.rgb, albedoChroma * _MCR_DepthRimColor.rgb, saturate(_MCR_DepthRimAlbedoTint));
+    #if defined(_MCR_OFFSET_RIM_ON)
+        col += offsetRim * lerp(1.0.xxx, albedoChroma, rimAlbedoTint) * weight;
+    #else
+        float3 rimCol = lerp(_MCR_DepthRimColor.rgb, albedoChroma * _MCR_DepthRimColor.rgb, rimAlbedoTint);
         col += rimCol * (saturate(_MCR_DepthRimColor.a) * depthRim * weight);
+    #endif
     }
     fd.col.rgb = col;
 #endif
@@ -3767,6 +3844,117 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
 #define Macaron_IndentFS(fd, p, n)
 #endif
 
+//------------------------------------------------------------------------------------------------------------------------------
+// Halftone and water droplets ("Other" section), after every light and shadow of the forward pass and before GT7.
+// The same materials as GT7: opaque, cutout and regular transparent (with their outline / tessellation versions).
+
+#if defined(_MCR_HALFTONE_ON) || defined(_MCR_DROPLET_ON)
+#include "mcr_look.hlsl"
+#define MCR_LOOK_LUM float3(0.2126, 0.7152, 0.0722)
+
+void Macaron_LookFS(inout lilFragData fd)
+{
+    // Uniform per draw: the derivatives and the mask read below stay valid.
+    if(!(_MCR_Active > 0.5 && MCR_MenuActive() && Macaron_LocalVisible())) return;
+    if(Macaron_IsWorldCapture()) return;
+
+    // uv0 has no tiling, scroll or rotation of the main texture: the pattern does not move with an animated texture.
+    float3 dpx = ddx(fd.positionWS);
+    float3 dpy = ddy(fd.positionWS);
+    float2 dux = ddx(fd.uv0);
+    float2 duy = ddy(fd.uv0);
+    float amount = saturate(_MCR_Amount) * MCR_FadeOut(fd.positionCS.w);
+    #if defined(LIL_RENDER) && LIL_RENDER == 2
+        float alpha = saturate(fd.col.a);       // the transparent forward output is already multiplied by it
+    #else
+        const float alpha = 1.0;
+    #endif
+
+#if defined(_MCR_DROPLET_ON)
+    float dropMask = 1.0;
+    #if defined(_MCR_MASKS_ON)
+    if(_MCR_DropletMaskAmount > 0.0)
+        dropMask = MCR_MaskFactor(LIL_SAMPLE_2D(_MCR_DropletMask, lil_sampler_linear_repeat, fd.uvMain).r, _MCR_DropletMaskAmount);
+    #endif
+#endif
+    [branch]
+    if(amount * alpha <= 0.0) return;
+    float meter = MCR_LookMeter(dpx, dpy, dux, duy);
+
+#if defined(_MCR_HALFTONE_ON)
+    [branch]
+    if(_MCR_HalftoneEnable > 0.5)
+    {
+        float3 lit = fd.albedo * fd.lightColor * alpha;
+        // Darkness of this pixel compared with the fully lit surface: lilToon's own shadow, and whatever lilMCR added
+        // (occlusion, contact shadow). A ratio, so it does not depend on the brightness of the world.
+        float ratio = dot(fd.col.rgb, MCR_LOOK_LUM) / max(dot(lit, MCR_LOOK_LUM), 1e-4);
+        float dark = saturate((1.0 - saturate(fd.shadowmix)) * 0.62 + saturate(1.0 - ratio));
+        float3 col = lerp(fd.col.rgb, max(fd.col.rgb, lit * 0.92), saturate(_MCR_HalftoneFlat) * amount);
+        float ink = smoothstep(0.03, 0.15, dark) * saturate(_MCR_HalftoneStrength) * saturate(_MCR_HalftoneColor.a) * amount;
+        [branch]
+        if(ink > 0.0)
+        {
+            ink *= MCR_Halftone((int)round(_MCR_HalftoneKind), fd.uv0, radians(_MCR_HalftoneAngle), meter,
+                max(_MCR_HalftoneSize, 0.02) * 0.01, dark, max(length(dux), length(duy)));
+            col *= lerp(1.0.xxx, _MCR_HalftoneColor.rgb, ink);
+        }
+        fd.col.rgb = col;
+    }
+#endif
+
+#if defined(_MCR_DROPLET_ON)
+    // A drop smaller than about a pixel would only flicker.
+    float size = max(_MCR_DropletSize, 0.05) * 0.01;
+    float wet = dropMask * amount * smoothstep(1.0, 3.0, size / max(max(length(dpx), length(dpy)), 1e-6));
+    [branch]
+    if(_MCR_DropletEnable > 0.5 && wet > 0.0)
+    {
+        float3 N = MCR_SafeNormalize(fd.facing < 0.0 ? -fd.origN : fd.origN, fd.N);
+        const float3 up = float3(0.0, 1.0, 0.0);
+        float4 drop = float4(0.0, 0.0, 0.0, 0.0);
+        [branch]
+        if(_MCR_DropletBeads > 0.0)
+        {
+            float det = dux.x * duy.y - dux.y * duy.x;
+            float invDet = abs(det) > 1e-12 ? 1.0 / det : 0.0;
+            drop = MCR_DropBeads(fd.uv0, (dpx * duy.y - dpy * dux.y) * invDet, (dpy * dux.x - dpx * duy.x) * invDet,
+                meter, size, saturate(_MCR_DropletBeads));
+        }
+        [branch]
+        if(_MCR_DropletFlow > 0.0)
+        {
+            // World down decides where drops run. Position from the object's origin and side axis from the avatar, so walking
+            // or turning does not slide them over the body.
+            float3 side = mul((float3x3)LIL_MATRIX_M, _MCR_AvatarBasisX.xyz);
+            float3 front = mul((float3x3)LIL_MATRIX_M, _MCR_AvatarBasisZ.xyz);
+            float2 axis = abs(side.y) * length(front) <= abs(front.y) * length(side) ? side.xz : front.xz;
+            float axisLen2 = dot(axis, axis);
+            axis = axisLen2 > 1e-10 ? axis * rsqrt(axisLen2) : float2(1.0, 0.0);
+            float4 flow = MCR_DropFlow(fd.positionWS - LIL_MATRIX_M._m03_m13_m23, N, float3(axis.x, 0.0, axis.y), up,
+                size, saturate(_MCR_DropletFlow), LIL_TIME * max(_MCR_DropletSpeed, 0.0) * 0.01);
+            if(flow.w > drop.w) drop = flow;
+        }
+        float cover = drop.w * wet;
+        [branch]
+        if(cover > 0.0)
+        {
+            // A drop is a small lens: dark on the side of the light, bright on the other one, with a sharp highlight.
+            float3 dropN = MCR_SafeNormalize(N + drop.xyz, N);
+            float3 H = MCR_SafeNormalize(fd.L + fd.V, fd.V);
+            float shine = max(_MCR_DropletShine, 0.0);
+            float spec = pow(saturate(dot(dropN, H)), 90.0) * 2.2;
+            float edge = 1.0 - saturate(dot(dropN, fd.V));
+            float3 lens = fd.col.rgb * lerp(0.55, 1.3, saturate(0.5 - 0.5 * dot(dropN, fd.L)));
+            float3 reflected = fd.lightColor * (spec + float3(0.33, 0.37, 0.42) * (edge * edge * edge)) * (shine * alpha);
+            fd.col.rgb = lerp(fd.col.rgb, lens, cover) + reflected * cover;
+        }
+    }
+#endif
+}
+#else
+#define Macaron_LookFS(fd)
+#endif
 
 // PC forward base only. No extra texture binding, framebuffer copy, or pass.
 #if defined(LIL_BRP) && defined(SHADER_API_D3D11) && !defined(UNITY_COLORSPACE_GAMMA) && defined(LIL_PASS_FORWARD) && !defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW) && !defined(LIL_LITE) && !defined(LIL_MULTI) && defined(LIL_RENDER) && LIL_RENDER <= 2
