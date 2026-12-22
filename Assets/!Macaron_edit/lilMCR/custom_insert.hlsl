@@ -3192,6 +3192,10 @@ float MCR_FilterAO(float2 pixel, MCRSurface s, float centerDepth, bool eligible,
 
 // Entry point (called from BEFORE_FOG, see custom.hlsl)
 
+#if defined(_MCR_DROPLET_ON)
+static bool mcrHidden = false;      // something closer will be drawn over this pixel (Droplets skip it)
+#endif
+
 void Macaron_Apply(inout lilFragData fd)
 {
 #if defined(_MCR_NO_DEPTH_FX) || defined(LIL_OUTLINE) || defined(LIL_FUR) || defined(LIL_PASS_SHADOWCASTER) || defined(LIL_PASS_META) || defined(LIL_PASS_DEPTHONLY) || defined(LIL_PASS_DEPTHNORMALS) || defined(LIL_PASS_MOTIONVECTORS) || defined(LIL_PASS_FORWARDADD)
@@ -3369,6 +3373,9 @@ void Macaron_Apply(inout lilFragData fd)
                 float opaqueScene = MCR_ReadOpaqueDepth(s.centerCS, s.depth, selfTol, di, centerScene);
                 bool selfVisible = s.depth - opaqueScene < selfTol;
                 covered = covered || !selfVisible;
+                #if defined(_MCR_DROPLET_ON)
+                mcrHidden = covered;
+                #endif
             #endif
         }
     }
@@ -3909,30 +3916,29 @@ void Macaron_LookFS(inout lilFragData fd)
     float size = max(_MCR_DropletSize, 0.05) * 0.01;
     float wet = dropMask * amount * smoothstep(1.0, 3.0, size / max(max(length(dpx), length(dpy)), 1e-6));
     [branch]
-    if(_MCR_DropletEnable > 0.5 && wet > 0.0)
+    if(_MCR_DropletEnable > 0.5 && wet > 0.0 && !mcrHidden)
     {
         float3 N = MCR_SafeNormalize(fd.facing < 0.0 ? -fd.origN : fd.origN, fd.N);
-        const float3 up = float3(0.0, 1.0, 0.0);
         float4 drop = float4(0.0, 0.0, 0.0, 0.0);
         [branch]
         if(_MCR_DropletBeads > 0.0)
         {
-            float det = dux.x * duy.y - dux.y * duy.x;
-            float invDet = abs(det) > 1e-12 ? 1.0 / det : 0.0;
-            drop = MCR_DropBeads(fd.uv0, (dpx * duy.y - dpy * dux.y) * invDet, (dpy * dux.x - dpx * duy.x) * invDet,
-                meter, size, saturate(_MCR_DropletBeads));
+            drop = MCR_DropBeads(fd.uv0, dpx, dpy, dux, duy, meter, size, saturate(_MCR_DropletBeads));
         }
         [branch]
         if(_MCR_DropletFlow > 0.0)
         {
             // World down decides where drops run. Position from the object's origin and side axis from the avatar, so walking
             // or turning does not slide them over the body.
-            float3 side = mul((float3x3)LIL_MATRIX_M, _MCR_AvatarBasisX.xyz);
-            float3 front = mul((float3x3)LIL_MATRIX_M, _MCR_AvatarBasisZ.xyz);
-            float2 axis = abs(side.y) * length(front) <= abs(front.y) * length(side) ? side.xz : front.xz;
+            // The side axis is dropped for the front one only while the avatar lies on its side.
+            float3x3 toWorld = (float3x3)LIL_MATRIX_M;
+            float2 axis = float2(dot(toWorld[0], _MCR_AvatarBasisX.xyz), dot(toWorld[2], _MCR_AvatarBasisX.xyz));
+            float2 front = float2(dot(toWorld[0], _MCR_AvatarBasisZ.xyz), dot(toWorld[2], _MCR_AvatarBasisZ.xyz));
             float axisLen2 = dot(axis, axis);
+            float frontLen2 = dot(front, front);
+            if(axisLen2 < frontLen2 * 0.1) { axis = front; axisLen2 = frontLen2; }
             axis = axisLen2 > 1e-10 ? axis * rsqrt(axisLen2) : float2(1.0, 0.0);
-            float4 flow = MCR_DropFlow(fd.positionWS - LIL_MATRIX_M._m03_m13_m23, N, float3(axis.x, 0.0, axis.y), up,
+            float4 flow = MCR_DropFlow(fd.positionWS - LIL_MATRIX_M._m03_m13_m23, N, axis,
                 size, saturate(_MCR_DropletFlow), LIL_TIME * max(_MCR_DropletSpeed, 0.0) * 0.01);
             if(flow.w > drop.w) drop = flow;
         }
