@@ -114,6 +114,28 @@ public static class EdgeFadeChecks
         finally { Object.DestroyImmediate(user); Object.DestroyImmediate(copy); }
     }
 
+    // Both ends of a piece across the tile border can be picked; triangles without UV area never are.
+    static void CheckPickAcrossBorder()
+    {
+        Type type = Find("lilMCR.EdgeFade.EdgeFadeWindow");
+        var window = ScriptableObject.CreateInstance(type);
+        void Set(string f, object v) => type.GetField(f, All).SetValue(window, v);
+        int At(float u, float v) => (int)type.GetMethod("IslandAt", All).Invoke(window, new object[] { new Rect(10, 20, 100, 100), new Vector2(10 + u * 100, 20 + (1 - v) * 100) });
+        try
+        {
+            foreach (float shift in new[] { 0f, 1f, -1f })
+            {
+                Set("uv", new[] { Vector2.zero }.Concat(Quad(-.25f + shift, .25f, .25f + shift, .75f)).ToArray());
+                Set("tris", new[] { 0, 0, 0, 1, 2, 3, 1, 3, 4 });
+                Set("island", new[] { 5, 7, 7 });
+                Set("st", new Vector4(1, 1, 0, 0));
+                Require(At(.1f, .5f) == 7 && At(.9f, .5f) == 7, "one end cannot be picked, tile " + shift);
+                Require(At(.5f, .5f) == -1 && At(.1f, .9f) == -1, "a click beside the piece picks something, tile " + shift);
+            }
+        }
+        finally { Object.DestroyImmediate(window); }
+    }
+
     // A script reload keeps the plain arrays of the window but not the pick grid.
     static void CheckMaskWindowReload()
     {
@@ -149,6 +171,7 @@ public static class EdgeFadeChecks
         }
         Test("card that fills the texture", CheckFullTile);
         Test("piece across the tile border", CheckAcrossBorder);
+        Test("pick across the tile border", CheckPickAcrossBorder);
         Test("material variant", CheckVariant);
         Test("apply again with preview copies", CheckReuse);
         Test("mask generator after a reload", CheckMaskWindowReload);

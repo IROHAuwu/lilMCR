@@ -991,12 +991,29 @@ namespace lilMCR.EdgeFade
 
         int IslandAt(Rect canvas, Vector2 mouse)
         {
+            bool inTexture = canvas.Contains(mouse);
             for (int i = 0; i < tris.Length / 3; i++)
             {
                 TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
                 if (InTri(mouse, a, b, c)) return island[i];
+                if (!inTexture) continue;
+                // The part of a triangle past the tile border is baked at the opposite side of the texture.
+                RectInt tiles = Tiles(canvas, a, b, c);
+                for (int y = tiles.yMin; y <= tiles.yMax; y++)
+                    for (int x = tiles.xMin; x <= tiles.xMax; x++)
+                        if ((x != 0 || y != 0) && InTri(mouse + new Vector2(x * canvas.width, y * canvas.height), a, b, c)) return island[i];
             }
             return -1;
+        }
+
+        // First and last tile (counted from the texture, inclusive) that a triangle on the canvas reaches.
+        static RectInt Tiles(Rect canvas, Vector2 a, Vector2 b, Vector2 c)
+        {
+            Vector2 lo = Vector2.Min(a, Vector2.Min(b, c)) - canvas.position, hi = Vector2.Max(a, Vector2.Max(b, c)) - canvas.position;
+            const float e = 1e-4f;      // a card that ends exactly on the border stays in its tile
+            int x0 = Mathf.FloorToInt(lo.x / canvas.width + e), x1 = Mathf.CeilToInt(hi.x / canvas.width - e) - 1;
+            int y0 = Mathf.FloorToInt(lo.y / canvas.height + e), y1 = Mathf.CeilToInt(hi.y / canvas.height - e) - 1;
+            return new RectInt(x0, y0, x1 - x0, y1 - y0);
         }
 
         static bool InTri(Vector2 p, Vector2 a, Vector2 b, Vector2 c)
@@ -1005,7 +1022,7 @@ namespace lilMCR.EdgeFade
             float d2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
             float d3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
             bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
-            return !(neg && pos);
+            return neg != pos;      // neither: the triangle has no area in UV space and cannot be clicked
         }
 
         void DrawTriangles(Rect canvas, float w, float h)
@@ -1032,6 +1049,15 @@ namespace lilMCR.EdgeFade
                 GL.Color(!on ? new Color(1f, 1f, 1f, 0.3f) : edgeSelected.Contains(i) ? new Color(0.4f, 0.8f, 1f, alpha) : new Color(1f, 0.55f, 0f, alpha));
                 TriangleOnCanvas(canvas, i, out Vector2 a, out Vector2 b, out Vector2 c);
                 EmitTriangle(a, b, c, w, h);
+                // Also mark the pixels at the opposite side that this triangle changes.
+                RectInt tiles = Tiles(canvas, a, b, c);
+                for (int y = Mathf.Max(tiles.yMin, -1); y <= Mathf.Min(tiles.yMax, 1); y++)
+                    for (int x = Mathf.Max(tiles.xMin, -1); x <= Mathf.Min(tiles.xMax, 1); x++)
+                    {
+                        if (x == 0 && y == 0) continue;
+                        var shift = new Vector2(-x * canvas.width, -y * canvas.height);
+                        EmitTriangle(a + shift, b + shift, c + shift, w, h);
+                    }
             }
             GL.End();
             if (showWire)
