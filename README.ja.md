@@ -4,7 +4,7 @@
 
 <br>
 
-[![version](https://img.shields.io/badge/version-v2.2.1-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
+[![version](https://img.shields.io/badge/version-v2.2.2-827ae0?style=for-the-badge)](https://github.com/IROHAuwu/lilMCR/releases)
 [![docs](https://img.shields.io/badge/Docs_%26_Lab-WebGL2_Live-22233a?style=for-the-badge&logoColor=b9b2ee)](https://irohauwu.github.io/lilMCR/)
 [![lilToon](https://img.shields.io/badge/lilToon-2.x-646b94?style=for-the-badge)](https://github.com/lilxyzw/lilToon)
 [![VRChat](https://img.shields.io/badge/VRChat-Avatar-5f58c4?style=for-the-badge)](https://creators.vrchat.com/avatars/)
