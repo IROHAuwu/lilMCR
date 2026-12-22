@@ -5,6 +5,7 @@ using nadena.dev.ndmf.animator;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
+using VRC.Dynamics;
 using VRC.SDK3.Avatars.Components;
 
 namespace lilMCR.SoftPhysics
@@ -18,15 +19,17 @@ namespace lilMCR.SoftPhysics
         const string LayerName = "lilMCR Soft Physics";
         static readonly float[] Steps = { -1f, -0.5f, 0f, 0.5f, 1f };
 
-        public static void Build(AnimatorServicesContext services, SoftRigResult rig, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets)
+        public static void Build(AnimatorServicesContext services, SoftRigResult rig, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets,
+            string shapeParameter, string motionParameter)
         {
-            if (targets.Count == 0) return;
+            bool motion = motionParameter != null && rig.switchable.Count > 0;
+            if (targets.Count == 0 && !motion) return;
             VirtualAnimatorController fx = Controller(services);
             AddFloat(fx, SoftSensor.ParamOne, 1f);
 
-            var root = VirtualBlendTree.Create(LayerName);
-            root.BlendType = BlendTreeType.Direct;
-            root.NormalizedBlendValues = false;
+            VirtualBlendTree root = Direct(LayerName);
+            // With a menu, one weight scales every shape.
+            VirtualBlendTree shapes = shapeParameter != null ? Direct("MCR_Soft Shapes") : root;
             VirtualClip rest = Clip(services, targets, "Rest", _ => 0f);
 
             if (rig.sensor)
@@ -34,12 +37,24 @@ namespace lilMCR.SoftPhysics
                 AddFloat(fx, SoftSensor.ParamX, SoftSensor.Proximity(0f));
                 AddFloat(fx, SoftSensor.ParamY, SoftSensor.Proximity(-1f));
                 AddFloat(fx, SoftSensor.ParamZ, SoftSensor.Proximity(0f));
-                Add(root, Axis(services, targets, SoftSensor.ParamX, SoftShape.FlowLeft, SoftShape.FlowRight, rest));
-                Add(root, Axis(services, targets, SoftSensor.ParamY, null, SoftShape.FlowUp, rest));
-                Add(root, Axis(services, targets, SoftSensor.ParamZ, SoftShape.FlowBack, SoftShape.FlowFront, rest));
+                Add(shapes, Axis(services, targets, SoftSensor.ParamX, SoftShape.FlowLeft, SoftShape.FlowRight, rest));
+                Add(shapes, Axis(services, targets, SoftSensor.ParamY, null, SoftShape.FlowUp, rest));
+                Add(shapes, Axis(services, targets, SoftSensor.ParamZ, SoftShape.FlowBack, SoftShape.FlowFront, rest));
             }
-            Length(services, fx, root, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rest);
-            Length(services, fx, root, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rest);
+            Length(services, fx, shapes, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rest);
+            Length(services, fx, shapes, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rest);
+            if (shapes != root && shapes.Children.Count > 0)
+            {
+                AddFloat(fx, shapeParameter, 1f);
+                Add(root, shapes, shapeParameter);
+            }
+            if (motion)
+            {
+                AddFloat(fx, motionParameter, 1f);
+                VirtualBlendTree tree = Tree(motionParameter);
+                tree.Children = ImmutableList.Create(Child(Enabled(services, rig.switchable, false), 0f), Child(Enabled(services, rig.switchable, true), 1f));
+                Add(root, tree);
+            }
             if (root.Children.Count == 0) return;
 
             VirtualLayer layer = fx.AddLayer(LayerPriority.Default, LayerName);
@@ -69,10 +84,10 @@ namespace lilMCR.SoftPhysics
             });
         }
 
-        static void Add(VirtualBlendTree root, VirtualMotion motion)
+        static void Add(VirtualBlendTree root, VirtualMotion motion, string weight = SoftSensor.ParamOne)
         {
             if (motion == null) return;
-            root.Children = root.Children.Add(new VirtualBlendTree.VirtualChildMotion { Motion = motion, DirectBlendParameter = SoftSensor.ParamOne, TimeScale = 1f });
+            root.Children = root.Children.Add(new VirtualBlendTree.VirtualChildMotion { Motion = motion, DirectBlendParameter = weight, TimeScale = 1f });
         }
 
         // Receiver value -> shape strength. Zero means the sensor has no reading yet and gives the standing shape.
@@ -106,6 +121,23 @@ namespace lilMCR.SoftPhysics
                 tree.Children = ImmutableList.Create(Child(rest, 0f), Child(Clip(services, targets, shape.ToString(), s => s == shape ? 1f : 0f), 1f));
                 Add(root, tree);
             }
+        }
+
+        static VirtualBlendTree Direct(string name)
+        {
+            VirtualBlendTree tree = VirtualBlendTree.Create(name);
+            tree.BlendType = BlendTreeType.Direct;
+            tree.NormalizedBlendValues = false;
+            return tree;
+        }
+
+        static VirtualClip Enabled(AnimatorServicesContext services, List<VRCPhysBoneBase> bones, bool on)
+        {
+            VirtualClip clip = VirtualClip.Create(on ? "MCR_Soft Motion On" : "MCR_Soft Motion Off");
+            foreach (VRCPhysBoneBase pb in bones)
+                clip.SetFloatCurve(services.ObjectPathRemapper.GetVirtualPathForObject(pb.transform), pb.GetType(), "m_Enabled",
+                    AnimationCurve.Constant(0f, 1f / 60f, on ? 1f : 0f));
+            return clip;
         }
 
         static VirtualBlendTree Tree(string parameter)

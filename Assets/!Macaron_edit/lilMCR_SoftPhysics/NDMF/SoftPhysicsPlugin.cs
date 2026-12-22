@@ -22,6 +22,9 @@ namespace lilMCR.SoftPhysics
         public override string QualifiedName => "macaron.lilmcr-soft-physics";
         public override string DisplayName => "lilMCR Soft Physics";
 
+        /// <summary>Tells the preview window what was built. The plan's transforms belong to the build copy.</summary>
+        internal static event Action<SoftPlan, SoftRigResult> Built;
+
         const string KeySkipped = "macaron.lilmcr-soft-physics.skipped";
         const string KeyAnimated = "macaron.lilmcr-soft-physics.animated";
 
@@ -42,6 +45,7 @@ namespace lilMCR.SoftPhysics
 
         protected override void Configure()
         {
+            InPhase(BuildPhase.Generating).BeforePlugin("nadena.dev.modular-avatar").Run("lilMCR Soft Physics: menu", SoftMenuBuilder.Create);
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
                 .AfterPlugin("nadena.dev.modular-avatar.late-transform-stages")
@@ -49,7 +53,42 @@ namespace lilMCR.SoftPhysics
                 .BeforePlugin("macaron.lilmcr-hair")
                 .BeforePlugin("liltoon_MCR.indent")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run("lilMCR Soft Physics", Execute));
+                .Run("lilMCR Soft Physics: plan and materials", Prepare)
+                .Then.WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run("lilMCR Soft Physics", Execute));
+        }
+
+        internal static MacaronSoftPhysics Active(GameObject avatar)
+        {
+            return Array.Find(avatar.GetComponentsInChildren<MacaronSoftPhysics>(true), c => c.enabled && c.gameObject.activeInHierarchy);
+        }
+
+        sealed class State
+        {
+            public SoftPlan plan;
+        }
+
+        // Materials and the clips that swap them are edited before the next pass turns the controllers into virtual ones.
+        static void Prepare(BuildContext ctx)
+        {
+            GameObject avatar = ctx.AvatarRootObject;
+            MacaronSoftPhysics settings = Active(avatar);
+            if (settings == null) return;
+            SoftPlan plan = ctx.GetState<State>().plan = SoftPlan.Create(avatar, settings);
+            if (!plan.Ok || !plan.skinPress) return;
+            float scale = Mathf.Max(1e-4f, Mathf.Abs(avatar.transform.lossyScale.x));
+            float radius = 0.5f * (plan.left.shape.radius + plan.right.shape.radius) / scale;
+            var request = new MacaronBreastPress
+            {
+                avatar = avatar,
+                depth = Mathf.Clamp(0.16f * radius, 0.006f, 0.02f),
+                softness = Mathf.Clamp(0.35f * radius, 0.012f, 0.045f),
+                bulge = 0.3f,
+                press = plan.press / scale,
+                save = o => ctx.AssetSaver.SaveAsset(o),
+                isTemporary = o => ctx.IsTemporaryAsset(o),
+            };
+            request.slots.AddRange(plan.pressSlots);
+            plan.press = MacaronIndentBridge.ApplyBreastPress(request) * scale;
         }
 
         static void Execute(BuildContext ctx)
@@ -57,16 +96,18 @@ namespace lilMCR.SoftPhysics
             GameObject avatar = ctx.AvatarRootObject;
             MacaronSoftPhysics[] all = avatar.GetComponentsInChildren<MacaronSoftPhysics>(true);
             if (all.Length == 0) return;
-            MacaronSoftPhysics active = Array.Find(all, c => c.enabled && c.gameObject.activeInHierarchy);
-            if (active != null) Apply(ctx, avatar, active);
+            MacaronSoftPhysics active = Active(avatar);
+            if (active != null) Apply(ctx, avatar);
             foreach (MacaronSoftPhysics c in all) Strip(avatar, c);
+            SoftMenuBuilder.Clean(ctx);
         }
 
-        static void Apply(BuildContext ctx, GameObject avatar, MacaronSoftPhysics settings)
+        static void Apply(BuildContext ctx, GameObject avatar)
         {
-            SoftPlan plan = SoftPlan.Create(avatar, settings);
+            SoftPlan plan = ctx.GetState<State>().plan;
             if (!plan.Ok)
             {
+                Built?.Invoke(plan, null);
                 ErrorReport.ReportError(Messages, ErrorSeverity.NonFatal, KeySkipped, SoftText.Issue(plan));
                 return;
             }
@@ -75,12 +116,16 @@ namespace lilMCR.SoftPhysics
                 foreach (VRCPhysBoneBase pb in side.own)
                     if (Animated(services, pb, false)) ErrorReport.ReportError(Messages, ErrorSeverity.Information, KeyAnimated, pb.name);
 
-            // Read every mesh before the rig adds objects below the chest.
-            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets = AddShapes(ctx, avatar, settings, plan);
+            var own = new HashSet<Mesh>();      // meshes made here, free to edit again
+            // The shapes come first: they need the untouched skin. The zones then share out the weights of the same meshes.
+            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets = AddShapes(ctx, plan, own);
             SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Switched(services, c, avatar.transform));
-            SoftFx.Build(services, rig, targets);
+            SplitWeights(ctx, plan, own);
+            var menu = ctx.GetState<SoftMenuState>();
+            SoftFx.Build(services, rig, targets, menu.shape, menu.motion);
+            Built?.Invoke(plan, rig);
             Debug.Log($"[lilMCR Soft Physics] {plan.quality}: PhysBones +{rig.physBonesAdded}, colliders +{rig.collidersAdded}, contacts +{rig.contactsAdded}, "
-                + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, inward limit L {rig.leftInward:0.0} / R {rig.rightInward:0.0} deg");
+                + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, zones {(plan.zoneSet != null ? plan.zoneSet.Left.angle : 0f):0.0} deg, inward limit L {rig.leftInward:0.0} / R {rig.rightInward:0.0} deg");
         }
 
         static bool Animated(AnimatorServicesContext services, Component c, bool enabledToo)
@@ -109,7 +154,7 @@ namespace lilMCR.SoftPhysics
             return false;
         }
 
-        static Dictionary<SoftShape, List<SkinnedMeshRenderer>> AddShapes(BuildContext ctx, GameObject avatar, MacaronSoftPhysics settings, SoftPlan plan)
+        static Dictionary<SoftShape, List<SkinnedMeshRenderer>> AddShapes(BuildContext ctx, SoftPlan plan, HashSet<Mesh> own)
         {
             var targets = new Dictionary<SoftShape, List<SkinnedMeshRenderer>>();
             if (plan.field == null) return targets;
@@ -121,17 +166,14 @@ namespace lilMCR.SoftPhysics
                 if (flow ? plan.quality >= SoftQuality.High && plan.tuning.flow > 0f : plan.tuning.squash > 0f) shapes.Add(s);
             }
             var added = new List<SoftShape>();
-            foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in plan.skins)
             {
-                if (settings.excludedRenderers != null && settings.excludedRenderers.Contains(r)) continue;
-                SoftSkin skin = SoftSkin.Read(r, plan.torso, plan.left.bones, plan.right.bones);
-                if (skin == null) continue;
+                SkinnedMeshRenderer r = e.Key;
                 Mesh source = r.sharedMesh;
-                Mesh mesh = SoftShapeBuilder.Build(r, skin, plan.frame, plan.field, shapes, added);
+                Mesh mesh = SoftShapeBuilder.Build(r, e.Value, plan.frame, plan.field, shapes, added);
                 if (mesh == null) continue;
-                ctx.AssetSaver.SaveAsset(mesh);
-                ObjectRegistry.RegisterReplacedObject(source, mesh);
-                r.sharedMesh = mesh;
+                Replace(ctx, r, source, mesh);
+                own.Add(mesh);
                 foreach (SoftShape s in added)
                 {
                     if (!targets.TryGetValue(s, out List<SkinnedMeshRenderer> list)) targets[s] = list = new List<SkinnedMeshRenderer>();
@@ -139,6 +181,24 @@ namespace lilMCR.SoftPhysics
                 }
             }
             return targets;
+        }
+
+        static void SplitWeights(BuildContext ctx, SoftPlan plan, HashSet<Mesh> own)
+        {
+            if (plan.zoneSet == null || !plan.zoneSet.Ready) return;
+            foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in plan.skins)
+            {
+                Mesh source = e.Key.sharedMesh;
+                Mesh mesh = plan.zoneSet.Split(e.Key, e.Value, source, own.Contains(source));
+                if (mesh != null && mesh != source) Replace(ctx, e.Key, source, mesh);
+            }
+        }
+
+        static void Replace(BuildContext ctx, SkinnedMeshRenderer r, Mesh source, Mesh mesh)
+        {
+            ctx.AssetSaver.SaveAsset(mesh);
+            ObjectRegistry.RegisterReplacedObject(source, mesh);
+            r.sharedMesh = mesh;
         }
 
         static void Strip(GameObject avatar, MacaronSoftPhysics c)

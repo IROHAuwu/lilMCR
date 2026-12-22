@@ -198,6 +198,11 @@
         _MCR_IndentTessMaxFactor ("Indent Tess Max Factor", Range(1, 16)) = 6
         _MCR_IndentTessTargetEdge ("Indent Tess Target Edge (m)", Range(0.002, 0.02)) = 0.005
         [HideInInspector] _MCR_IndentTessMode ("Indent Tess Mode (0 Compat / 1 ContactOnly)", Float) = 0
+        [HideInInspector] _MCR_IndentBreastMode ("Indent Breast Mode (0 Off / 1 Breast Only / 2 Breast Profile)", Float) = 0
+        [HideInInspector] _MCR_IndentBreastDepth ("Indent Breast Depth (m)", Float) = 0.012
+        [HideInInspector] _MCR_IndentBreastSoftness ("Indent Breast Softness (m)", Float) = 0.025
+        [HideInInspector] _MCR_IndentBreastBulge ("Indent Breast Bulge", Float) = 0.3
+        [HideInInspector] _MCR_IndentBreastPress ("Indent Breast Mutual Press (m)", Float) = 0
 
         // Optional finishing effects. With GT7 at zero, the original output is unchanged.
         _MCR_FinishGT7 ("GT7 SDR", Range(0, 1)) = 0

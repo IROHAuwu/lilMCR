@@ -281,6 +281,121 @@ bool MCR_IndentContactTerms(
 #if defined(_MCR_INDENT_ON)
 #define MCR_INDENT_HAS_PATCH_HELPER 1
 
+// Breast profile, set up by lilMCR Soft Physics on the build copy. Two of the avatar's own contact senders carry the
+// place and size of each breast (the transform's scale is the radius), so the region follows the bones without vertex data.
+// Without _MCR_INDENT_BREAST_ON every macro below is the plain material property and the shader is unchanged.
+#if defined(_MCR_INDENT_BREAST_ON)
+#define MCR_BREAST_SELF_INDEX 8
+
+// left / right: xyz = center (world), w = radius, 0 when the sender is missing.
+void MCR_BreastPair(out float4 left, out float4 right)
+{
+    left = float4(0.0, 0.0, 0.0, 0.0);
+    right = float4(0.0, 0.0, 0.0, 0.0);
+    int count = clamp(asint(_VRChatContact_Data_MCR_SoftPair[MCR_BREAST_SELF_INDEX].y), 0, 8);
+    for(int i = 0; i < 8; i++)
+    {
+        if(i >= count) break;
+        uint tags = asuint(_VRChatContact_Data_MCR_SoftPair[i].y);
+        float4x4 m = _VRChatContact_Transforms_MCR_SoftPair[i];
+        float3 c0 = m._m00_m10_m20;
+        float4 s = float4(m._m03_m13_m23, sqrt(max(dot(c0, c0), 0.0)));
+        if((tags & 1u) != 0u) left = s;
+        else if((tags & 2u) != 0u) right = s;
+    }
+}
+
+float MCR_BreastFalloff(float3 posWS, float4 s)
+{
+    float3 d = posWS - s.xyz;
+    return s.w > 1e-5 ? 1.0 - smoothstep(0.75, 1.3, sqrt(max(dot(d, d), 0.0)) / s.w) : 0.0;
+}
+
+// 1 on the breasts, smoothly 0 outside.
+float MCR_BreastWeight(float3 posWS, float4 left, float4 right)
+{
+    return max(MCR_BreastFalloff(posWS, left), MCR_BreastFalloff(posWS, right));
+}
+
+// _MCR_IndentBreastMode 1: the effect exists on the breasts only. 2: the material's own values, blended to the breast values.
+void MCR_BreastProfile(float weight, out float softness, out float depth, out float bulge, out float amount)
+{
+    bool only = _MCR_IndentBreastMode < 1.5;
+    float w = only ? 1.0 : weight;
+    softness = lerp(_MCR_IndentSoftness, _MCR_IndentBreastSoftness, w);
+    depth = lerp(_MCR_IndentMaxDepth, _MCR_IndentBreastDepth, w);
+    bulge = lerp(_MCR_IndentBulge, _MCR_IndentBreastBulge, w);
+    amount = _MCR_IndentAmount * (only ? weight : 1.0);
+}
+
+// The two breasts press each other flat: skin that passes the plane halfway between them goes back to it. Only the inner
+// faces qualify, and only up to _MCR_IndentBreastPress metres; close01 is how near the faces are to touching.
+float3 MCR_BreastPress(float3 posWS, float3 smoothWS, float4 left, float4 right, float weight, float selfScale, out float close01)
+{
+    close01 = 0.0;
+    float reach = _MCR_IndentBreastPress * selfScale;
+    float3 between = right.xyz - left.xyz;
+    float len2 = dot(between, between);
+    if(reach <= 0.0 || left.w <= 0.0 || right.w <= 0.0 || len2 <= 1e-12) return float3(0.0, 0.0, 0.0);
+    float3 axis = between * rsqrt(len2);
+    float facing = dot(smoothWS, axis);
+    float side = facing >= 0.0 ? 1.0 : -1.0;
+    float past = dot(posWS - 0.5 * (left.xyz + right.xyz), axis) * side;
+    float gate = weight * smoothstep(0.2, 0.6, abs(facing)) * (1.0 - smoothstep(reach, 2.0 * reach, past));
+    float g = 0.25 * reach;
+    float t = past + g;
+    float back = t <= 0.0 ? 0.0 : (t < 2.0 * g ? t * t / (4.0 * g) : past);
+    close01 = gate * smoothstep(-2.0 * reach, 0.0, past);
+    return axis * (-side * back * gate);
+}
+
+#define MCR_INDENT_NO_CONTACT(count) ((count) <= 0 && _MCR_IndentBreastPress <= 0.0)
+#define MCR_INDENT_LOCAL(p) \
+    float4 mcrBreastL, mcrBreastR; \
+    MCR_BreastPair(mcrBreastL, mcrBreastR); \
+    float mcrBreastW = MCR_BreastWeight(p, mcrBreastL, mcrBreastR); \
+    float mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount; \
+    MCR_BreastProfile(mcrBreastW, mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount);
+#define MCR_INDENT_SOFTNESS mcrLocalSoftness
+#define MCR_INDENT_DEPTH    mcrLocalDepth
+#define MCR_INDENT_BULGE    mcrLocalBulge
+#define MCR_INDENT_AMOUNT   mcrLocalAmount
+#define MCR_INDENT_PRESS_OS(push, len2) \
+    { \
+        float mcrClose; \
+        push += MCR_BreastPress(origPosWS, smoothWS, mcrBreastL, mcrBreastR, mcrBreastW, selfScale, mcrClose) * mask; \
+        len2 = dot(push, push); \
+    }
+#define MCR_INDENT_PRESS_FS(slope) \
+    { \
+        float mcrClose; \
+        MCR_BreastPress(origPosWS, smoothWS, mcrBreastL, mcrBreastR, mcrBreastW, selfScale, mcrClose); \
+        slope = max(slope * (_MCR_IndentBreastMode < 1.5 ? mcrBreastW : 1.0), 0.6 * mcrClose); \
+    }
+// Tessellation: the widest softness anywhere on the material, and nothing outside the breasts when the effect is only there.
+// Both ends decide together, so an edge shared by two triangles keeps one factor.
+#define MCR_INDENT_EDGE_SOFTNESS max(_MCR_IndentSoftness, _MCR_IndentBreastSoftness)
+float MCR_BreastEdge(float3 a, float3 b)
+{
+    if(_MCR_IndentBreastMode >= 1.5) return 1.0;
+    float4 left, right;
+    MCR_BreastPair(left, right);
+    return saturate(4.0 * max(MCR_BreastWeight(a, left, right), MCR_BreastWeight(b, left, right)));
+}
+#define MCR_INDENT_EDGE(p, a, b) p *= MCR_BreastEdge(a, b);
+#else
+#define MCR_INDENT_NO_CONTACT(count) ((count) <= 0)
+#define MCR_INDENT_LOCAL(p)
+#define MCR_INDENT_SOFTNESS _MCR_IndentSoftness
+#define MCR_INDENT_DEPTH    _MCR_IndentMaxDepth
+#define MCR_INDENT_BULGE    _MCR_IndentBulge
+#define MCR_INDENT_AMOUNT   _MCR_IndentAmount
+#define MCR_INDENT_PRESS_OS(push, len2)
+#define MCR_INDENT_PRESS_FS(slope)
+#define MCR_INDENT_EDGE_SOFTNESS _MCR_IndentSoftness
+#define MCR_INDENT_EDGE(p, a, b)
+#endif
+
 // Thread-local predecoded UV6 state populated by Tessellation domain() before calling vert(output) once.
 static bool mcrTessHasPredecoded = false;
 static float3 mcrTessSmoothOS = float3(0.0, 1.0, 0.0);
@@ -401,7 +516,7 @@ float3 MCR_IndentCalcPatchEdgeFactors(
 
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
-    float m_soft = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    float m_soft = max(MCR_INDENT_EDGE_SOFTNESS, 0.001) * selfScale;
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
 
@@ -471,6 +586,9 @@ float3 MCR_IndentCalcPatchEdgeFactors(
         }
     }
 
+    MCR_INDENT_EDGE(p0, e0A, e0B)
+    MCR_INDENT_EDGE(p1, e1A, e1B)
+    MCR_INDENT_EDGE(p2, e2A, e2B)
     return float3(
         (p0 < 1e-4) ? 1.0 : lerp(1.0, full0, p0),
         (p1 < 1e-4) ? 1.0 : lerp(1.0, full1, p1),
@@ -496,7 +614,7 @@ void Macaron_IndentOS_Ex(
 
     int count = MCR_IndentTargetCount();
     [branch]
-    if(count <= 0) return;
+    if(MCR_INDENT_NO_CONTACT(count)) return;
 
     int vertexHand = 0;
     float3 smoothOS;
@@ -523,13 +641,14 @@ void Macaron_IndentOS_Ex(
 
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
-    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
-    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    MCR_INDENT_LOCAL(origPosWS)
+    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
     float sideSquish = saturate(_MCR_IndentSideSquish);
-    bool useBulge = _MCR_IndentBulge > 0.0001;
+    bool useBulge = MCR_INDENT_BULGE > 0.0001;
 
     float prod = 1.0;
     float3 gradW_WS = float3(0.0, 0.0, 0.0);
@@ -609,14 +728,14 @@ void Macaron_IndentOS_Ex(
 
     float W = saturate(1.0 - prod);
     float bulgeSum = saturate(1.0 - bulgeProd);
-    float amt = saturate(_MCR_IndentAmount) * mask;
+    float amt = saturate(MCR_INDENT_AMOUNT) * mask;
     outShadow = saturate((1.0 - shadowProd) * amt);
 
     float indentDepth = maxDepth * amt * W;
     float bulgeHeight = 0.0;
     if(useBulge && bulgeSum > 0.0)
     {
-        float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+        float bulgeCoeff = min(saturate(MCR_INDENT_BULGE) * 0.3638, 0.25);
         bulgeHeight = maxDepth * amt * bulgeCoeff * bulgeSum * (1.0 - W);
     }
 
@@ -627,6 +746,7 @@ void Macaron_IndentOS_Ex(
     {
         sidePushWS *= maxSide * rsqrt(sideLen2);
     }
+    MCR_INDENT_PRESS_OS(sidePushWS, sideLen2)
 
     float netDisp = indentDepth - bulgeHeight;
     if(abs(netDisp) > 1e-7 || sideLen2 > 1e-14)
@@ -640,7 +760,7 @@ void Macaron_IndentOS_Ex(
         float3 gradD_WS = (maxDepth * amt) * gradW_WS;
         if(useBulge && (bulgeSum > 0.0 || dot(bulgeGradWS, bulgeGradWS) > 0.0))
         {
-            float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+            float bulgeCoeff = min(saturate(MCR_INDENT_BULGE) * 0.3638, 0.25);
             gradD_WS += (maxDepth * amt * bulgeCoeff) * (bulgeSum * gradW_WS - (1.0 - W) * bulgeGradWS);
         }
         gradD_WS *= max(_MCR_IndentNormalStrength, 0.0);
@@ -703,7 +823,7 @@ void MCR_IndentEvalFS(
 
     int count = MCR_IndentTargetCount();
     [branch]
-    if(count <= 0) return;
+    if(MCR_INDENT_NO_CONTACT(count)) return;
 
     float mask = MCR_IndentSampleMask(uvMain);
     [branch]
@@ -711,8 +831,9 @@ void MCR_IndentEvalFS(
 
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
-    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
-    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    MCR_INDENT_LOCAL(origPosWS)
+    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
@@ -753,8 +874,9 @@ void MCR_IndentEvalFS(
         }
     }
 
-    float amt = saturate(_MCR_IndentAmount) * mask;
+    float amt = saturate(MCR_INDENT_AMOUNT) * mask;
     outPress = saturate((1.0 - pressProd) * amt);
+    MCR_INDENT_PRESS_FS(slopeMax)
     outSlope = saturate(slopeMax * mask);
     outShadow = saturate((1.0 - shadowProd) * amt);
 }
@@ -788,7 +910,7 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
 
     int count = MCR_IndentTargetCount();
     [branch]
-    if(count <= 0) return;
+    if(MCR_INDENT_NO_CONTACT(count)) return;
 
     float mask = MCR_IndentSampleMask(fd.uvMain);
     [branch]
@@ -803,14 +925,15 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
 
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
-    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
-    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    MCR_INDENT_LOCAL(origPosWS)
+    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
     float normalStr = max(_MCR_IndentNormalStrength, 0.0);
     bool evalNormals = (normalStr > 0.0001) && (maxDepth > 1e-7);
-    bool useBulge = evalNormals && (_MCR_IndentBulge > 0.0001);
+    bool useBulge = evalNormals && (MCR_INDENT_BULGE > 0.0001);
     float invMaxDepth = 1.0 / max(maxDepth, MCR_TINY);
 
     float pressProd = 1.0;
@@ -876,8 +999,9 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     }
 
     float W = saturate(1.0 - pressProd);
-    float amt = saturate(_MCR_IndentAmount) * mask;
+    float amt = saturate(MCR_INDENT_AMOUNT) * mask;
     float outPress = saturate(W * amt);
+    MCR_INDENT_PRESS_FS(slopeMax)
     float outSlope = saturate(slopeMax * mask);
     float outShadow = saturate((1.0 - shadowProd) * amt);
     mcrIndentCachedFS = float3(outPress, outSlope, outShadow);
@@ -888,7 +1012,7 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     float3 gradD_WS = (maxDepth * amt) * gradW_WS;
     if(useBulge && (bulgeSum > 0.0 || dot(bulgeGradWS, bulgeGradWS) > 0.0))
     {
-        float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+        float bulgeCoeff = min(saturate(MCR_INDENT_BULGE) * 0.3638, 0.25);
         gradD_WS += (maxDepth * amt * bulgeCoeff) * (bulgeSum * gradW_WS - (1.0 - W) * bulgeGradWS);
     }
     gradD_WS *= normalStr;

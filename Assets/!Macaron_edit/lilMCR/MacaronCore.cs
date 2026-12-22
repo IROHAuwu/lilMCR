@@ -502,6 +502,7 @@ namespace liltoon_MCR
         public const string KeywordNoDepthFx = "_MCR_NO_DEPTH_FX";
         public const string KeywordNoCasterMask = "_MCR_NO_CASTER_MASK";
         public const string KeywordIndent = "_MCR_INDENT_ON";
+        public const string KeywordIndentBreast = "_MCR_INDENT_BREAST_ON";     // only on build copies, set with _MCR_IndentBreastMode
         public const string KeywordOccSSAO = "_MCR_OCC_SSAO";
         public const string KeywordOccRay = "_MCR_OCC_RAY";
         public const string KeywordOccGTAO = "_MCR_OCC_GTAO";

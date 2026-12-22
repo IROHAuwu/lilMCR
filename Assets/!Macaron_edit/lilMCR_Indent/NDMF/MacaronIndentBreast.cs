@@ -1,0 +1,212 @@
+#if LILMCR_VRCSDK_AVATARS
+using System;
+using System.Collections.Generic;
+using liltoon_MCR;
+using UnityEditor;
+using UnityEngine;
+using VRC.Dynamics;
+using VRC.SDK3.Dynamics.Contact.Components;
+
+namespace liltoon_MCR.Indent
+{
+    /// <summary>
+    /// Breast profile of Skin Press, requested by lilMCR Soft Physics through MacaronIndentBridge. Works on the build copy:
+    /// a material without Skin Press gets it on the breasts only, one that uses it keeps its settings everywhere else.
+    /// </summary>
+    internal static class MacaronIndentBreast
+    {
+        const string PropEnable = "_MCR_IndentEnable";
+        const string PropMode = "_MCR_IndentBreastMode";
+        const float ModeOnly = 1f, ModeProfile = 2f;
+
+        [InitializeOnLoadMethod]
+        static void Register()
+        {
+            MacaronIndentBridge.SupportsBreastPress = Supports;
+            MacaronIndentBridge.ApplyBreastPress = Prepare;
+        }
+
+        static bool Uses(Material m)
+        {
+            return m.GetFloat(PropEnable) > 0.5f || m.IsKeywordEnabled(MacaronCore.KeywordIndent);
+        }
+
+        internal static bool Supports(Material m)
+        {
+            if (m == null || m.shader == null || !MacaronCore.IsMacaronMaterial(m) || !m.HasProperty(PropMode) || !m.HasProperty(PropEnable)) return false;
+            // These lilToon families are compiled without Skin Press.
+            string name = m.shader.name;
+            if (name.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("FakeShadow", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (Uses(m)) return true;
+            // Turning it on must not push the material over the texture limit.
+            var probe = new Material(m);
+            probe.SetFloat(PropEnable, 1f);
+            bool fits = !MacaronCore.Exceeds64TextureBudget(probe);
+            UnityEngine.Object.DestroyImmediate(probe);
+            return fits;
+        }
+
+        internal static float Prepare(MacaronBreastPress request)
+        {
+            GameObject avatar = request.avatar;
+            var copies = new Dictionary<Material, Material>();
+            Material Convert(Material source)
+            {
+                if (copies.TryGetValue(source, out Material copy)) return copy;
+                if (!Supports(source)) return copies[source] = null;
+                copy = new Material(source) { name = source.name + "_MCR_Breast" };
+                if (copy.isVariant) copy.parent = null;
+                bool uses = Uses(source);
+                copy.SetFloat(PropMode, uses ? ModeProfile : ModeOnly);
+                copy.SetFloat("_MCR_IndentBreastDepth", request.depth);
+                copy.SetFloat("_MCR_IndentBreastSoftness", request.softness);
+                copy.SetFloat("_MCR_IndentBreastBulge", request.bulge);
+                if (!uses)
+                {
+                    copy.SetFloat(PropEnable, 1f);
+                    // The mask was left over from an earlier use of Skin Press; with the effect off nobody could see it.
+                    copy.SetFloat("_MCR_IndentMaskAmount", 0f);
+                }
+                copy.EnableKeyword(MacaronCore.KeywordIndent);
+                copy.EnableKeyword(MacaronCore.KeywordIndentBreast);
+                request.save(copy);
+                MacaronBuildMaterialMap.RecordClone(avatar, source, copy);
+                return copies[source] = copy;
+            }
+
+            var done = new HashSet<(Renderer, int)>();
+            var targets = new List<Renderer>();
+            foreach (KeyValuePair<Renderer, int> slot in request.slots)
+            {
+                Material[] materials = slot.Key.sharedMaterials;
+                if (slot.Value >= materials.Length || materials[slot.Value] == null) continue;
+                Material copy = Convert(materials[slot.Value]);
+                if (copy == null) continue;
+                materials[slot.Value] = copy;
+                slot.Key.sharedMaterials = materials;
+                done.Add((slot.Key, slot.Value));
+                if (!targets.Contains(slot.Key)) targets.Add(slot.Key);
+            }
+            if (targets.Count == 0) return 0f;
+            ConvertSwaps(request, done, Convert);
+            // One side with the press and one without would show through each other.
+            float press = request.press;
+            foreach (Material copy in copies.Values)
+                if (copy == null) press = 0f;
+            foreach (Material copy in copies.Values)
+                if (copy != null) copy.SetFloat("_MCR_IndentBreastPress", press);
+            Cover(avatar, targets);
+            return press;
+        }
+
+        // Outfit animations that put another material into the slot.
+        static void ConvertSwaps(MacaronBreastPress request, HashSet<(Renderer, int)> slots, Func<Material, Material> convert)
+        {
+            var session = new MacaronBuildClipUtility.BuildClipSession(request.avatar, request.isTemporary, request.save);
+            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(request.avatar))
+            {
+                AnimationClip clip = scoped.Clip;
+                Transform root = scoped.PathRoot != null ? scoped.PathRoot : request.avatar.transform;
+                if (clip == null || root == null) continue;
+                AnimationClip writable = null;
+                foreach (EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    if (!typeof(Renderer).IsAssignableFrom(binding.type)
+                        || !MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out int slot)) continue;
+                    Transform t = string.IsNullOrEmpty(binding.path) ? root : root.Find(binding.path);
+                    var r = t != null ? t.GetComponent(binding.type) as Renderer : null;
+                    if (r == null || !slots.Contains((r, slot))) continue;
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                    bool changed = false;
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        var m = keys[i].value as Material;
+                        if (m == null || m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) continue;
+                        Material copy = convert(m);
+                        if (copy == null) continue;
+                        keys[i].value = copy;
+                        changed = true;
+                    }
+                    if (!changed) continue;
+                    if (writable == null) writable = session.GetWritableClip(clip, root);
+                    AnimationUtility.SetObjectReferenceCurve(writable, binding, keys);
+                }
+            }
+            session.CommitRebindings();
+        }
+
+        // The main Skin Press pass bakes normals and adds hand receivers for the targets of a component.
+        static void Cover(GameObject avatar, List<Renderer> targets)
+        {
+            MacaronIndent owner = null;
+            foreach (MacaronIndent c in avatar.GetComponentsInChildren<MacaronIndent>(true))
+            {
+                if (!c.enabled || !c.gameObject.activeInHierarchy) continue;
+                if (c.autoDetectRenderers) return;
+                if (owner == null) owner = c;
+                if (c.targetRenderers != null) targets.RemoveAll(r => c.targetRenderers.Contains(r));
+            }
+            if (targets.Count == 0) return;
+            if (owner == null)
+            {
+                var go = new GameObject(MacaronIndent.ObjectName);
+                go.transform.SetParent(avatar.transform, false);
+                owner = go.AddComponent<MacaronIndent>();
+                owner.allowSelf = owner.allowOthers = true;
+                owner.installMenu = false;
+            }
+            if (owner.targetRenderers == null) owner.targetRenderers = new List<Renderer>();
+            owner.targetRenderers.AddRange(targets);
+        }
+
+        /// <summary>
+        /// One receiver per four meshes tells their materials where the two breasts are. Only this avatar's own senders count.
+        /// Runs after Avatar Optimizer, when the meshes are final.
+        /// </summary>
+        internal static void CreateReceivers(GameObject avatar, List<Renderer> renderers)
+        {
+            VRCContactSender left = null, right = null;
+            foreach (VRCContactSender s in avatar.GetComponentsInChildren<VRCContactSender>(true))
+            {
+                if (s.collisionTags == null) continue;
+                if (s.collisionTags.Contains(MacaronBreastPress.TagLeft)) left = s;
+                else if (s.collisionTags.Contains(MacaronBreastPress.TagRight)) right = s;
+            }
+            if (left == null || right == null) return;
+            var used = new List<Renderer>();
+            foreach (Renderer r in renderers)
+                foreach (Material m in r != null ? r.sharedMaterials : Array.Empty<Material>())
+                    if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) { used.Add(r); break; }
+            if (used.Count == 0) return;
+
+            Transform root = left.transform;
+            while (root != null && !right.transform.IsChildOf(root)) root = root.parent;
+            if (root == null) root = avatar.transform;
+            float scale = Mathf.Max(1e-4f, Mathf.Abs(root.lossyScale.x));
+            Vector3 l = left.transform.position, r2 = right.transform.position;
+            float reach = 0.5f * (r2 - l).magnitude + Mathf.Abs(left.transform.lossyScale.x) + Mathf.Abs(right.transform.lossyScale.x);
+            const int perReceiver = ContactReceiver.SHADER_MAX_UPDATED_RENDERERS;
+            for (int start = 0; start < used.Count; start += perReceiver)
+            {
+                var go = new GameObject("MCR_SoftPair");
+                go.transform.SetParent(root, false);
+                var rx = go.AddComponent<VRCContactReceiver>();
+                rx.parameter = string.Empty;
+                rx.separateShaderParameter = MacaronBreastPress.Parameter;
+                rx.writeToMaterials = true;
+                rx.writeToMaterialsContactTags = true;
+                rx.receiverType = ContactReceiver.ReceiverType.Constant;
+                rx.allowSelf = true;
+                rx.allowOthers = false;
+                rx.localOnly = false;
+                rx.rootTransform = go.transform;
+                rx.shapeType = ContactBase.ShapeType.Sphere;
+                rx.position = root.InverseTransformPoint(0.5f * (l + r2));
+                rx.radius = Mathf.Min(3f, 1.5f * reach / scale);
+                rx.collisionTags = new List<string> { MacaronBreastPress.TagLeft, MacaronBreastPress.TagRight };
+                rx.shaderTargetRenderers = used.GetRange(start, Math.Min(perReceiver, used.Count - start)).ToArray();
+            }
+        }
+    }
+}
+#endif

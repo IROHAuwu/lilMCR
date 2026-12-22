@@ -970,7 +970,7 @@ void LMP_IndentOS_Predecoded(
 
     int count = MCR_IndentTargetCount();
     [branch]
-    if(count <= 0) return;
+    if(MCR_INDENT_NO_CONTACT(count)) return;
 
     float3 origPosWS = lilTransformOStoWS(positionOS.xyz);
     float3 smoothWS = lilTransformNormalOStoWS(smoothOS, true);
@@ -981,12 +981,13 @@ void LMP_IndentOS_Predecoded(
 
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
-    float softMargin = max(_MCR_IndentSoftness, 0.001) * selfScale;
-    float maxDepth = max(_MCR_IndentMaxDepth, 0.0) * selfScale;
+    MCR_INDENT_LOCAL(origPosWS)
+    float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
+    float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
     float sideSquish = saturate(_MCR_IndentSideSquish);
-    bool useBulge = _MCR_IndentBulge > 0.0001;
+    bool useBulge = MCR_INDENT_BULGE > 0.0001;
 
     float prod = 1.0;
     float3 gradW_WS = float3(0.0, 0.0, 0.0);
@@ -1046,13 +1047,13 @@ void LMP_IndentOS_Predecoded(
 
     float bulgeSum = saturate(1.0 - bulgeProd);
     float W = saturate(1.0 - prod);
-    float amt = saturate(_MCR_IndentAmount) * mask;
+    float amt = saturate(MCR_INDENT_AMOUNT) * mask;
 
     float indentDepth = maxDepth * amt * W;
     float bulgeHeight = 0.0;
     if(useBulge && bulgeSum > 0.0)
     {
-        float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+        float bulgeCoeff = min(saturate(MCR_INDENT_BULGE) * 0.3638, 0.25);
         bulgeHeight = maxDepth * amt * bulgeCoeff * bulgeSum * (1.0 - W);
     }
 
@@ -1063,6 +1064,7 @@ void LMP_IndentOS_Predecoded(
     {
         sidePushWS *= maxSide * rsqrt(sideLen2);
     }
+    MCR_INDENT_PRESS_OS(sidePushWS, sideLen2)
 
     float netDisp = indentDepth - bulgeHeight;
     if(abs(netDisp) > 1e-7 || sideLen2 > 1e-14)
@@ -1076,7 +1078,7 @@ void LMP_IndentOS_Predecoded(
         float3 gradD_WS = (maxDepth * amt) * gradW_WS;
         if(useBulge && bulgeHeight > 0.0)
         {
-            float bulgeCoeff = min(saturate(_MCR_IndentBulge) * 0.3638, 0.25);
+            float bulgeCoeff = min(saturate(MCR_INDENT_BULGE) * 0.3638, 0.25);
             gradD_WS -= (maxDepth * amt * bulgeCoeff) * ((1.0 - W) * bulgeGradWS - bulgeSum * gradW_WS);
         }
         gradD_WS *= max(_MCR_IndentNormalStrength, 0.0);
@@ -1233,7 +1235,7 @@ float3 LMP_CalcPatchEdgeFactors(float3 posWS0, float3 posWS1, float3 posWS2, flo
 
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
-    float mSoft = max(_MCR_IndentSoftness, 0.001) * selfScale;
+    float mSoft = max(MCR_INDENT_EDGE_SOFTNESS, 0.001) * selfScale;
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
 
@@ -1286,6 +1288,9 @@ float3 LMP_CalcPatchEdgeFactors(float3 posWS0, float3 posWS1, float3 posWS2, flo
         }
     }
 
+    MCR_INDENT_EDGE(pMax.x, e0A, e0B)
+    MCR_INDENT_EDGE(pMax.y, e1A, e1B)
+    MCR_INDENT_EDGE(pMax.z, e2A, e2B)
     float maxFactor = clamp(_MCR_IndentTessMaxFactor, 1.0, 16.0);
     float targetEdge = max(_MCR_IndentTessTargetEdge, 0.002);
     float3 fullFactors = clamp(float3(len0, len1, len2) / targetEdge, 1.0, maxFactor);

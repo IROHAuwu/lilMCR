@@ -13,6 +13,7 @@ using lilMCR.SoftPhysics;
 using nadena.dev.ndmf;
 using VRC.Dynamics;
 using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Dynamics.Contact.Components;
 using VRC.SDK3.Dynamics.PhysBone.Components;
 using Object = UnityEngine.Object;
 
@@ -47,7 +48,8 @@ public static class SoftPhysicsChecks
         Scene before = SceneManager.GetActiveScene();
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
-        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes })
+        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, SkinPressMaterials, SimulatorSettles, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
             catch (Exception e)
@@ -196,6 +198,8 @@ public static class SoftPhysicsChecks
             settings = own.AddComponent<MacaronSoftPhysics>();
             settings.feel = SoftFeel.Extreme;
         }
+
+        public Material Own(Material m) { owned.Add(m); return m; }
 
         static Transform Bone(Transform parent, string name, Vector3 at, Vector3 euler)
         {
@@ -391,7 +395,7 @@ public static class SoftPhysicsChecks
             Check("scene avatar unchanged", f.body.sharedMesh == source && source.blendShapeCount == 0 && f.root.GetComponentsInChildren<Component>(true).Length == components);
             Check("component stripped", built.GetComponentsInChildren<MacaronSoftPhysics>(true).Length == 0);
             var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true);
-            Check("PhysBones " + bones.Length, bones.Length == 3);
+            Check("PhysBones " + bones.Length, bones.Length == 5);
             Check("cost matches the plan", bones.Length == (int)Get(plan, "addPhysBones")
                 && built.GetComponentsInChildren<ContactBase>(true).Length == (int)Get(plan, "addContacts")
                 && built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == (int)Get(plan, "addColliders"));
@@ -522,9 +526,253 @@ public static class SoftPhysicsChecks
                     GameObject built = f.Build();
                     var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true);
                     bool sensor = q >= SoftQuality.High && v > 0f;
-                    Check($"{q} {v}: PhysBones {bones.Length}", bones.Length == (sensor ? 3 : 2));
+                    Check($"{q} {v}: PhysBones {bones.Length}", bones.Length == (sensor ? 5 : 2));
                     int shapes = q == SoftQuality.Low || v == 0f ? 0 : q == SoftQuality.Medium ? 4 : 9;
                     Check($"{q} {v}: shapes", built.GetComponentsInChildren<SkinnedMeshRenderer>(true).All(r => r.sharedMesh.blendShapeCount == shapes));
                 }
+    }
+
+    // ------------------------------------------------------------------ zones
+
+    static void ZonesKeepRestAndLayers()
+    {
+        using (var f = new Fixture())
+        {
+            f.settings.sliders.squash = f.settings.sliders.flow = 1f;
+            object plan = Plan(f);
+            Check("zones planned", Get(plan, "zoneSet") != null);
+            GameObject built = f.Build();
+            Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
+            Transform sourceChest = f.chest;
+            var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            SkinnedMeshRenderer body = skins.First(r => r.name == "Body"), cloth = skins.First(r => r.name == "Shirt");
+            Vector3[] rest = Posed(body, chest, Vector3.down, 0, 0), clothRest = Posed(cloth, chest, Vector3.down, 0, 0);
+            Vector3[] original = Posed(f.body, sourceChest, Vector3.down, 0, 0);
+            if (original.Length == rest.Length)
+                Check("rest pose unchanged", original.Zip(rest, (a, b) => (a - b).magnitude).Max() < 2e-5f);
+
+            foreach (SkinnedMeshRenderer r in new[] { body, cloth })
+            {
+                var counts = r.sharedMesh.GetBonesPerVertex();
+                var weights = r.sharedMesh.GetAllBoneWeights();
+                int at = 0, zoned = 0;
+                for (int v = 0; v < counts.Length; v++)
+                {
+                    float sum = 0f;
+                    int zones = 0, used = 0;
+                    for (int k = 0; k < counts[v]; k++, at++)
+                    {
+                        sum += weights[at].weight;
+                        if (weights[at].weight > 0f) used++;
+                        if (r.bones[weights[at].boneIndex].name is "MCR_SoftLower" or "MCR_SoftMedial" or "MCR_SoftLateral") zones++;
+                    }
+                    Check("weights stay normalized", Mathf.Abs(sum - 1f) < 1e-4f);
+                    Check("one zone, four bones", zones <= 1 && used <= 4);
+                    zoned += zones;
+                }
+                Check($"{r.name}: zones used {zoned}", zoned > 0);
+            }
+
+            VRCPhysBoneBase[] pbs = built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name == "MCR_SoftZones").ToArray();
+            Check("two zone chains", pbs.Length == 2);
+            Check("own chains skip the zones", built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.limitType == VRCPhysBoneBase.LimitType.Polar)
+                .All(b => b.ignoreTransforms != null && b.ignoreTransforms.Any(t => t != null && t.name == "MCR_SoftZones")));
+
+            // Every zone at its limit, in every direction, together with gravity shapes.
+            int[] skinTris = body.sharedMesh.triangles, clothTris = cloth.sharedMesh.triangles;
+            float worst = float.MaxValue, moved = 0f;
+            var random = new System.Random(7);
+            foreach (VRCPhysBoneBase pb in pbs)
+                foreach (Transform t in pb.GetRootTransform()) RestOf(t);
+            for (int round = 0; round < 40; round++)
+            {
+                foreach (VRCPhysBoneBase pb in pbs)
+                    foreach (Transform t in pb.GetRootTransform())
+                    {
+                        Vector3 axis = Quaternion.AngleAxis((float)random.NextDouble() * 360f, Vector3.up) * Vector3.right;
+                        t.localRotation = t.localRotation * Quaternion.AngleAxis(pb.maxAngleX, axis);
+                    }
+                Vector3 g = new Vector3((float)random.NextDouble() - 0.5f, (float)random.NextDouble() - 0.5f, (float)random.NextDouble() - 0.5f).normalized;
+                Vector3[] now = Posed(body, chest, g, 0, 0), shirt = Posed(cloth, chest, g, 0, 0);
+                foreach (VRCPhysBoneBase pb in pbs)
+                    foreach (Transform t in pb.GetRootTransform()) t.localRotation = RestOf(t);
+                for (int k = 0; k < now.Length; k++) moved = Mathf.Max(moved, (now[k] - rest[k]).magnitude);
+                worst = Mathf.Min(worst, Clearance(now, shirt, clothTris));
+                Check("zones turn no face", !Turned(rest, now, skinTris) && !Turned(clothRest, shirt, clothTris));
+            }
+            Check($"clothes stay outside {worst * 1000f:F2} mm", worst > 0f);
+            Debug.Log($"MCR INFO zones {pbs[0].maxAngleX:F1} deg, clearance {worst * 1000f:F2} mm, movement up to {moved * 1000f:F1} mm");
+        }
+    }
+
+    static readonly Dictionary<Transform, Quaternion> rests = new Dictionary<Transform, Quaternion>();
+    static Quaternion RestOf(Transform t)
+    {
+        if (rests.TryGetValue(t, out Quaternion q)) return q;
+        return rests[t] = t.localRotation;
+    }
+
+    static void FullVerticesSwitchZonesOff()
+    {
+        using (var f = new Fixture())
+        {
+            // Four bones on every vertex: there is no free slot anywhere.
+            Mesh m = f.body.sharedMesh;
+            Transform extra = new GameObject("Extra").transform;
+            extra.SetParent(f.chest, false);
+            Transform[] bones = f.body.bones.Concat(new[] { extra, extra }).ToArray();
+            m.bindposes = bones.Select(b => b.worldToLocalMatrix * f.chest.localToWorldMatrix).ToArray();
+            m.boneWeights = m.boneWeights.Select(w => new BoneWeight
+            {
+                boneIndex0 = w.boneIndex0, weight0 = 0.9f * w.weight0, boneIndex1 = 0, weight1 = 0.9f * w.weight1 + 0.02f,
+                boneIndex2 = 3, weight2 = 0.04f, boneIndex3 = 4, weight3 = 0.04f,
+            }).ToArray();
+            f.body.bones = bones;
+            object plan = Plan(f);
+            Check("plan ok", Get(plan, "issue").ToString() == "None");
+            Check("no zones without room", Get(plan, "zoneSet") == null && !(bool)Get(plan, "zones"));
+            Check("not built", f.Build().GetComponentsInChildren<VRCPhysBoneBase>(true).Length == (int)Get(plan, "addPhysBones"));
+        }
+    }
+
+    // ------------------------------------------------------------------ menu
+
+    static void MenuParameters()
+    {
+        foreach (SoftMenu menu in Enum.GetValues(typeof(SoftMenu)))
+            foreach (SoftQuality q in new[] { SoftQuality.Low, SoftQuality.Ultra })
+                using (var f = new Fixture(true))
+                {
+                    f.settings.menu = menu;
+                    f.settings.quality = q;
+                    var d = f.Build().GetComponent<VRCAvatarDescriptor>();
+                    string label = $"{menu} {q}: ";
+                    var all = d.expressionParameters != null ? d.expressionParameters.parameters.Where(p => p.name.StartsWith("MCR_Soft/")).ToArray() : new VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.Parameter[0];
+                    int bits = all.Where(p => p.networkSynced).Sum(p => VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.TypeCost(p.valueType));
+                    int wanted = menu == SoftMenu.None ? 0 : q == SoftQuality.Low ? 1 : menu == SoftMenu.Strength ? 9 : 2;
+                    Check(label + bits + " bits", bits == wanted);
+                    Check(label + "starts on", all.All(p => p.defaultValue == 1f && p.saved));
+                    Check(label + "no leftovers", d.GetComponentsInChildren<Transform>(true).All(t => t.name != "MCR_SoftMenu"));
+                    if (menu == SoftMenu.None) continue;
+                    Check(label + "in the menu", d.expressionsMenu != null && d.expressionsMenu.controls.Any(c => c.subMenu != null && c.subMenu.controls.Any(x => x.parameter?.name == "MCR_Soft/Motion")));
+                    var fx = d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+                    Check(label + "animator parameter", fx.parameters.Any(p => p.name == "MCR_Soft/Motion" && p.type == AnimatorControllerParameterType.Float && p.defaultFloat == 1f));
+                    foreach (VRCPhysBoneBase pb in d.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name != "Pendulum"))
+                    {
+                        string path = AnimationUtility.CalculateTransformPath(pb.transform, d.transform);
+                        Check(label + "switches " + path, fx.animationClips.Count(c => AnimationUtility.GetCurveBindings(c).Any(b => b.path == path && b.propertyName == "m_Enabled")) == 2);
+                        Check(label + "resets", pb.resetWhenDisabled);
+                    }
+                }
+    }
+
+    // ------------------------------------------------------------------ Skin Press
+
+    static void SkinPressMaterials()
+    {
+        Shader shader = Shader.Find("Macaron/lilToon");
+        Check("lilMCR shader", shader != null && new Material(shader).HasProperty("_MCR_IndentBreastMode"));
+        for (int mode = 0; mode < 4; mode++)
+            using (var f = new Fixture(true))
+            {
+                // 0: Skin Press off. 1: on already. 2: clothes without lilMCR. 3: switched off in the component.
+                f.body.sharedMaterial = f.Own(new Material(shader) { name = "Skin" });
+                if (mode != 2) f.cloth.sharedMaterial = f.Own(new Material(shader) { name = "Cloth" });
+                if (mode == 1) { f.body.sharedMaterial.SetFloat("_MCR_IndentEnable", 1f); f.body.sharedMaterial.SetFloat("_MCR_IndentMaxDepth", 0.009f); f.body.sharedMaterial.EnableKeyword("_MCR_INDENT_ON"); }
+                if (mode == 3) f.settings.skinPress = false;
+                Material source = f.body.sharedMaterial;
+                float enabled = source.GetFloat("_MCR_IndentEnable");
+                object plan = Plan(f);
+                GameObject built = f.Build();
+                string label = $"press {mode}: ";
+                Check(label + "source untouched", source.GetFloat("_MCR_IndentEnable") == enabled && source.GetFloat("_MCR_IndentBreastMode") == 0f && !source.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
+                var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                Material body = skins.First(r => r.name == "Body").sharedMaterial, cloth = skins.First(r => r.name == "Shirt").sharedMaterial;
+                var pair = built.GetComponentsInChildren<VRCContactReceiver>(true).Where(r => r.separateShaderParameter == "MCR_SoftPair").ToArray();
+                Check(label + "contacts match the plan", built.GetComponentsInChildren<ContactBase>(true).Length == (int)Get(plan, "addContacts"));
+                if (mode == 3)
+                {
+                    Check(label + "nothing", pair.Length == 0 && !body.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && !body.IsKeywordEnabled("_MCR_INDENT_ON"));
+                    continue;
+                }
+                Check(label + "keywords", body.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && body.IsKeywordEnabled("_MCR_INDENT_ON") && body.GetFloat("_MCR_IndentEnable") == 1f);
+                Check(label + "mode", body.GetFloat("_MCR_IndentBreastMode") == (mode == 1 ? 2f : 1f));
+                if (mode == 1) Check(label + "own values kept", Mathf.Approximately(body.GetFloat("_MCR_IndentMaxDepth"), 0.009f));
+                Check(label + "clothes", mode == 2 ? !cloth.shader.name.StartsWith("Macaron") : cloth.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
+                Check(label + "mutual press needs every layer", body.GetFloat("_MCR_IndentBreastPress") > 0f == (mode != 2));
+                Check(label + "one receiver, own senders only", pair.Length == 1 && pair[0].allowSelf && !pair[0].allowOthers && pair[0].shaderTargetRenderers.Length == (mode == 2 ? 1 : 2));
+                var senders = built.GetComponentsInChildren<VRCContactSender>(true).Where(x => x.collisionTags.Any(t => t.StartsWith("MCR_SoftBreast"))).ToArray();
+                Check(label + "two markers", senders.Length == 2);
+                foreach (VRCContactSender x in senders)
+                {
+                    bool right = x.collisionTags[0] == "MCR_SoftBreastR";
+                    Check(label + "marker rides the right bone", x.transform.IsChildOf(built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest).Find(right ? "Breast_R" : "Breast_L")));
+                    float reach = (x.transform.position - pair[0].transform.TransformPoint(pair[0].position)).magnitude;
+                    Check(label + "in range", reach < pair[0].radius * pair[0].transform.lossyScale.x);
+                }
+            }
+    }
+
+    // ------------------------------------------------------------------ preview
+
+    static void SimulatorSettles()
+    {
+        Type chainType = Code.GetType("lilMCR.SoftPhysics.SoftSimChain", true);
+        for (int feel = 0; feel < SoftTuning.FeelCount; feel++)
+        {
+            SoftTuning t = SoftTuning.Resolve((SoftFeel)feel, SoftSliders.Default());
+            Transform parent = new GameObject("parent").transform, bone = new GameObject("bone").transform;
+            bone.SetParent(parent, false);
+            try
+            {
+                object chain = Activator.CreateInstance(chainType, bone, null, Vector3.forward, 1, 0.08f);
+                void Set(string n, float v) { chainType.GetField(n).SetValue(chain, v); }
+                Set("pull", t.pull); Set("spring", t.spring); Set("maxPitch", t.pitch); Set("maxYaw", t.yaw);
+                chainType.GetField("limitFrame").SetValue(chain, Quaternion.FromToRotation(Vector3.up, Vector3.forward));
+                float Angle() { return (float)chainType.GetProperty("Angle").GetValue(chain); }
+                void Step() { chainType.GetMethod("Advance").Invoke(chain, new object[] { 0f }); }
+                for (int i = 0; i < 30; i++) Step();
+                Check($"feel {feel}: still at rest", Angle() < 1e-3f);
+                chainType.GetMethod("Push").Invoke(chain, new object[] { new Vector3(3f, 8f, 0f) });
+                float most = 0f;
+                for (int i = 0; i < 600; i++)
+                {
+                    Step();
+                    most = Mathf.Max(most, Angle());
+                    Check("finite", !float.IsNaN(Angle()));
+                }
+                Check($"feel {feel}: swings {most:F1}", most > 1f && most <= t.pitch + 0.1f);
+                Check($"feel {feel}: comes back {Angle():F3}", Angle() < 0.05f);
+            }
+            finally { Object.DestroyImmediate(parent.gameObject); }
+        }
+    }
+
+    static void PreviewLeavesTheSceneAlone()
+    {
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        using (var f = new Fixture(true))
+        {
+            int objects = f.root.scene.rootCount, parts = f.root.GetComponentsInChildren<Component>(true).Length;
+            Mesh mesh = f.body.sharedMesh;
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, f.settings);
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                Check("preview ready: " + type.GetProperty("Problem", Any).GetValue(w), (bool)type.GetProperty("Ready", Any).GetValue(w));
+                Check("copy left the scene", f.root.scene.rootCount == objects);
+                object sim = type.GetProperty("Sim", Any).GetValue(w);
+                type.GetMethod("Advance", Any).Invoke(w, new object[] { 1f });
+                type.GetMethod("Draw", Any).Invoke(w, null);
+                Check("picture", type.GetField("image", Any).GetValue(w) as Texture != null);
+                Check("moves", (float)sim.GetType().GetProperty("LeftAngle", Any).GetValue(sim) > 0f);
+                Check("source untouched", f.body.sharedMesh == mesh && f.root.GetComponentsInChildren<Component>(true).Length == parts && f.left.localRotation == Quaternion.Euler(8, 10, 40));
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                Check("rebuild", (bool)type.GetProperty("Ready", Any).GetValue(w) && f.root.scene.rootCount == objects);
+            }
+            finally { Object.DestroyImmediate(w); }
+            Check("nothing left behind", !Resources.FindObjectsOfTypeAll<GameObject>().Any(g => g.name.StartsWith("MCR_SoftPreview")));
+        }
     }
 }
