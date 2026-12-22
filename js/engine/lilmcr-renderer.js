@@ -2010,19 +2010,29 @@ export class LilMCRLabRenderer {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
-    if (!this.paused) {
+    if (this.paused) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.clock.getDelta();
+    } else {
       this.clock.getDelta();
       this.handleResize();
+      this.resumeLoop();
     }
+  }
+
+  resumeLoop() {
+    if (this.disposed || this.paused || document.hidden || this.rafId || !this._tickFn) return;
+    this.clock.getDelta();
+    this.rafId = requestAnimationFrame(this._tickFn);
   }
 
   startLoop() {
     const tick = () => {
-      if (this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
-
-      // Pause rendering when tab hidden or when viewing documentation pages (0% GPU usage on Home)
-      if (document.hidden || this.paused) {
+      this.rafId = 0;
+      if (this.disposed || document.hidden || this.paused) {
         this.clock.getDelta();
         return;
       }
@@ -2150,14 +2160,37 @@ export class LilMCRLabRenderer {
         this.setPassModeState(false);
         this.renderer.render(this.scene, this.camera);
       }
+
+      if (!this.disposed && !this.paused && !document.hidden) {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
 
-    this.rafId = requestAnimationFrame(tick);
+    this._tickFn = tick;
+    this._onVisibilityChange = () => {
+      if (document.hidden) {
+        if (this.rafId) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = 0;
+        }
+      } else {
+        this.resumeLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+    this.resumeLoop();
   }
 
   dispose() {
     this.disposed = true;
-    cancelAnimationFrame(this.rafId);
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this._onVisibilityChange) {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+      this._onVisibilityChange = null;
+    }
     this.resizeObserver.disconnect();
     this.disposeCurrentAvatar();
     this.controls.dispose();

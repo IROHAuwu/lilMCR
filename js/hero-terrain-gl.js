@@ -1661,8 +1661,13 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   let width = 1;
   let height = 1;
   let dpr = 1;
+  let cachedRect = null;
+  const readHeroRect = () => {
+    cachedRect = heroSection.getBoundingClientRect();
+    return cachedRect;
+  };
   const resize = () => {
-    const rect = heroSection.getBoundingClientRect();
+    const rect = readHeroRect();
     dpr = Math.min(window.devicePixelRatio || 1, isNarrow ? 1.25 : 1.5);
     width = Math.max(1, Math.floor(rect.width * dpr));
     height = Math.max(1, Math.floor(rect.height * dpr));
@@ -1688,7 +1693,7 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   let lastPointerMoveAt = 0;
 
   const updatePointer = (clientX, clientY) => {
-    const rect = heroSection.getBoundingClientRect();
+    const rect = cachedRect || readHeroRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     targetNdcX = clampJS(((clientX - rect.left) / rect.width) * 2.0 - 1.0, -1.0, 1.0);
     targetNdcY = clampJS(1.0 - ((clientY - rect.top) / rect.height) * 2.0, -1.0, 1.0);
@@ -1743,7 +1748,13 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
     lastRippleAt = 0;
     auroraAmt = 0;
   };
-  if (onGameApi) onGameApi({ resetGame });
+  let externalPaused = false;
+  let syncLoopState = () => {};
+  const setExternalPaused = (paused) => {
+    externalPaused = Boolean(paused);
+    syncLoopState();
+  };
+  if (onGameApi) onGameApi({ resetGame, setPaused: setExternalPaused });
 
   const projectToClient = (vp, wx, wy, wz) => {
     const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
@@ -1848,27 +1859,68 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
       updatePointer(e.touches[0].clientX, e.touches[0].clientY);
     }
   };
+  const onScrollInvalidateRect = () => { cachedRect = null; };
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('scroll', onScrollInvalidateRect, { passive: true });
   heroSection.addEventListener('touchmove', onTouchMove, { passive: true });
 
   let inView = true;
-  const io = new IntersectionObserver(
-    (entries) => {
-      inView = entries.some((en) => en.isIntersecting);
-    },
-    { threshold: 0.01 }
-  );
-  io.observe(heroSection);
-
+  let cvSkipped = false;
   let disposed = false;
   let markedReady = false;
   let didSignalUI = false;
   let rafId = 0;
 
+  const shouldRunLoop = () => (
+    !disposed &&
+    !reducedMotion &&
+    !externalPaused &&
+    inView &&
+    !cvSkipped &&
+    !document.hidden &&
+    !document.body.classList.contains('is-lab-open')
+  );
+
+  syncLoopState = () => {
+    if (shouldRunLoop()) {
+      if (!rafId) {
+        lastFrame = performance.now();
+        rafId = requestAnimationFrame(loop);
+      }
+    } else if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const io = new IntersectionObserver(
+    (entries) => {
+      inView = entries.some((en) => en.isIntersecting);
+      cachedRect = null;
+      syncLoopState();
+    },
+    { threshold: 0.01 }
+  );
+  io.observe(heroSection);
+
+  const onContentVisibility = (e) => {
+    cvSkipped = Boolean(e.skipped);
+    syncLoopState();
+  };
+  heroSection.addEventListener('contentvisibilityautostatechange', onContentVisibility);
+
+  const onVisibilityChange = () => syncLoopState();
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
   // Refresh wordmark texture once Google Font 'Jost' finishes loading
   if (document.fonts && typeof document.fonts.load === 'function') {
-    document.fonts.load("700 320px 'Jost'").then(() => refreshWordTex()).catch(() => {});
+    document.fonts.load("700 320px 'Jost'").then(() => {
+      if (!disposed) {
+        refreshWordTex();
+        if (reducedMotion || !rafId) drawFrame(performance.now());
+      }
+    }).catch(() => {});
   }
   const startAt = performance.now();
   let lastFrame = startAt;
@@ -2162,27 +2214,33 @@ export function mountHeroTerrainGL(canvas, heroSection, opts = {}) {
   };
 
   const loop = (now) => {
-    if (disposed) return;
-    rafId = requestAnimationFrame(loop);
-    if (!inView || document.hidden || document.body.classList.contains('is-lab-open')) {
+    rafId = 0;
+    if (!shouldRunLoop()) {
       lastFrame = now;
       return;
     }
     drawFrame(now);
+    if (shouldRunLoop()) {
+      rafId = requestAnimationFrame(loop);
+    }
   };
 
   drawFrame(startAt);
-  if (!reducedMotion) {
-    rafId = requestAnimationFrame(loop);
-  }
+  syncLoopState();
 
   return () => {
     disposed = true;
-    cancelAnimationFrame(rafId);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     ro.disconnect();
     io.disconnect();
+    heroSection.removeEventListener('contentvisibilityautostatechange', onContentVisibility);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerdown', onPointerDown);
+    window.removeEventListener('scroll', onScrollInvalidateRect);
     heroSection.removeEventListener('touchmove', onTouchMove);
     gl.deleteBuffer(terVbo);
     gl.deleteBuffer(terEbo);

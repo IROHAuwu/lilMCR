@@ -3,11 +3,53 @@
 // - Original lilMCR Brand Identity & 15-Tool Interactive Documentation
 // - Concise 5-Tab WebGL2 Real-Time Shader Lab (Soft SSAO, Depth Rim, PCSS, World Shadow, Sheer Hair, Skin Press)
 
-import { UI, ICONS } from './docs-data.js';
+import { UI } from './docs-data.js';
 import { LAB_I18N } from './i18n-lab.js';
 import { createDocsHub } from './docs-hub.js';
 
 const TAB_IDS = ['core', 'pcss', 'world', 'sheer', 'indent'];
+
+const LOCALE_FONT_URLS = {
+  ja: 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap',
+  zh: 'https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap',
+  ko: 'https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap'
+};
+const loadedLocaleFonts = new Set();
+
+function ensureLocaleFont(lang) {
+  const href = LOCALE_FONT_URLS[lang];
+  if (!href || loadedLocaleFonts.has(lang)) return;
+  loadedLocaleFonts.add(lang);
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = href;
+  link.crossOrigin = 'anonymous';
+  link.referrerPolicy = 'no-referrer';
+  document.head.appendChild(link);
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function bindRovingHorizontalGroup(container, itemSelector, onActivate) {
+  if (!container) return;
+  container.addEventListener('keydown', (e) => {
+    const items = Array.from(container.querySelectorAll(itemSelector));
+    const cur = items.indexOf(document.activeElement);
+    if (cur === -1 || !items.length) return;
+    let next = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % items.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    if (next !== -1) {
+      e.preventDefault();
+      items[next].focus();
+      onActivate(items[next]);
+    }
+  });
+}
 
 function initApp() {
   let currentLang = 'ja';
@@ -22,6 +64,7 @@ function initApp() {
   let splitActive = true;
   let splitRatio = 0.36;
   let hasFocusedInitialCam = false;
+  let labOpenerEl = null;
 
   // Lazy-loaded 3D engine references (loaded ONLY when openLab() is invoked)
   let labBootPromise = null;
@@ -29,23 +72,11 @@ function initApp() {
   let DEFAULT_PARAMS = null;
   let LOOK_PRESETS = null;
 
-  // Original lilMCR sparkle logo from docs-data.js
-  const logoSrc = (ICONS.spark.match(/src="([^"]+)"/) || [, ''])[1];
-  if (logoSrc) {
-    let fav = document.querySelector('link[rel="icon"]');
-    if (!fav) {
-      fav = document.createElement('link');
-      fav.rel = 'icon';
-      fav.type = 'image/png';
-      document.head.appendChild(fav);
-    }
-    fav.href = logoSrc;
-  }
-
   // DOM References
   const topbar = document.getElementById('topbar');
+  const mainLanding = document.getElementById('mainLanding');
+  const subpageRoot = document.getElementById('subpageRoot');
   const skipLink = document.getElementById('skipLink');
-  const brandLogoSlot = document.getElementById('brandLogoSlot');
   const brandHomeBtn = document.getElementById('brandHomeBtn');
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
   const openLabTopBtn = document.getElementById('openLabTopBtn');
@@ -94,6 +125,8 @@ function initApp() {
   const envSunsetBtn = document.getElementById('envSunsetBtn');
   const envNeonBtn = document.getElementById('envNeonBtn');
   const envNoonBtn = document.getElementById('envNoonBtn');
+  const lightingSeg = document.getElementById('lightingSeg');
+  const poseSeg = document.getElementById('poseSeg');
   const poseIdleBtn = document.getElementById('poseIdleBtn');
   const poseStaticBtn = document.getElementById('poseStaticBtn');
 
@@ -103,9 +136,6 @@ function initApp() {
   const stageLoaderText = document.getElementById('stageLoaderText');
   const uclNoticeText = document.getElementById('uclNoticeText');
 
-  if (brandLogoSlot && logoSrc) {
-    brandLogoSlot.innerHTML = `<img src="${logoSrc}" alt="" />`;
-  }
   if (langSelect) langSelect.value = currentLang;
 
   function tLab() { return LAB_I18N[currentLang] || LAB_I18N.ja; }
@@ -122,7 +152,7 @@ function initApp() {
       openLab(tabId || 'core');
     },
     onRouteChange: () => {
-      if (isLabOpen) closeLab({ pushHash: false });
+      if (isLabOpen) closeLab({ pushHash: false, useTransition: false });
     }
   });
 
@@ -164,13 +194,38 @@ function initApp() {
     return labBootPromise;
   }
 
+  function setBackgroundShellInert(isInert) {
+    if (topbar) topbar.inert = isInert;
+    if (mainLanding) mainLanding.inert = isInert;
+    if (subpageRoot) subpageRoot.inert = isInert;
+  }
+
   async function openLab(tabId = 'core', { pushHash = true } = {}) {
     if (!TAB_IDS.includes(tabId)) tabId = 'core';
+    if (!isLabOpen && document.activeElement instanceof HTMLElement) {
+      labOpenerEl = document.activeElement;
+    }
     activeInspectorTab = tabId;
     isLabOpen = true;
 
-    if (labPage) labPage.hidden = false;
-    document.body.classList.add('is-lab-open');
+    const applyOpenDom = () => {
+      if (labPage) labPage.hidden = false;
+      document.body.classList.add('is-lab-open');
+      setBackgroundShellInert(true);
+      docsHub.setHeroPaused(true);
+      document.title = `${tLab().enterLabTop} | lilMCR`;
+    };
+
+    if (document.startViewTransition && !prefersReducedMotion()) {
+      const vt = document.startViewTransition(applyOpenDom);
+      vt.ready.catch(() => {});
+      vt.finished.catch(() => {}).finally(() => {
+        if (isLabOpen && exitLabBtn) exitLabBtn.focus();
+      });
+    } else {
+      applyOpenDom();
+      if (exitLabBtn) exitLabBtn.focus();
+    }
 
     if (pushHash) {
       const targetHash = tabId === 'core' ? '#lab' : `#lab/${tabId}`;
@@ -190,7 +245,7 @@ function initApp() {
     hasFocusedInitialCam = true;
   }
 
-  function closeLab({ pushHash = true } = {}) {
+  function closeLab({ pushHash = true, useTransition = true } = {}) {
     if (!isLabOpen) return;
     isLabOpen = false;
 
@@ -198,9 +253,31 @@ function initApp() {
       labRenderer.setIndentInteractiveMode(false);
       labRenderer.setPaused(true);
     }
-    if (labWorkbench) labWorkbench.classList.remove('is-indent-mode');
-    if (labPage) labPage.hidden = true;
-    document.body.classList.remove('is-lab-open');
+
+    const restoreFocus = () => {
+      if (labOpenerEl && labOpenerEl.isConnected) {
+        labOpenerEl.focus();
+      }
+      labOpenerEl = null;
+    };
+
+    const applyCloseDom = () => {
+      if (labWorkbench) labWorkbench.classList.remove('is-indent-mode');
+      if (labPage) labPage.hidden = true;
+      document.body.classList.remove('is-lab-open');
+      setBackgroundShellInert(false);
+      docsHub.setHeroPaused(false);
+      docsHub.syncTitle();
+    };
+
+    if (useTransition && document.startViewTransition && !prefersReducedMotion()) {
+      const vt = document.startViewTransition(applyCloseDom);
+      vt.ready.catch(() => {});
+      vt.finished.catch(() => {}).finally(restoreFocus);
+    } else {
+      applyCloseDom();
+      restoreFocus();
+    }
 
     if (pushHash && (window.location.hash === '#lab' || window.location.hash.startsWith('#lab/'))) {
       const docRoute = docsHub.getRoute();
@@ -274,6 +351,7 @@ function initApp() {
     if (splitLine) {
       splitLine.style.left = `${pct}%`;
       splitLine.setAttribute('aria-valuenow', String(pct));
+      splitLine.setAttribute('aria-valuetext', `${pct}%`);
     }
     if (labRenderer) {
       labRenderer.setSplitScreen(splitActive, splitRatio);
@@ -387,7 +465,7 @@ function initApp() {
     if (spec.type === 'indentPins') {
       return `
         <div class="ctrl-btn-row">
-          <button type="button" class="ctrl-mini-btn ${labRenderer.pinMode ? 'is-active' : ''}" data-pin-toggle="1">${esc(lab.indentPinMode)}</button>
+          <button type="button" class="ctrl-mini-btn ${labRenderer.pinMode ? 'is-active' : ''}" aria-pressed="${Boolean(labRenderer.pinMode)}" data-pin-toggle="1">${esc(lab.indentPinMode)}</button>
           <button type="button" class="ctrl-mini-btn" data-pin-clear="1">${esc(lab.indentClearPins)}</button>
         </div>
       `;
@@ -443,9 +521,9 @@ function initApp() {
           <button type="button" class="insp-reset-btn" data-insp-reset="1">${esc(lab.resetParams)}</button>
         </div>
 
-        <div class="insp-tabs" role="tablist">
+        <div class="insp-tabs" role="tablist" aria-label="Shader categories">
           ${TAB_IDS.map(tid => `
-            <button type="button" class="insp-tab ${activeInspectorTab === tid ? 'is-active' : ''}" role="tab" aria-selected="${activeInspectorTab === tid}" data-insp-tab="${tid}">
+            <button type="button" class="insp-tab ${activeInspectorTab === tid ? 'is-active' : ''}" role="tab" aria-selected="${activeInspectorTab === tid}" tabindex="${activeInspectorTab === tid ? '0' : '-1'}" data-insp-tab="${tid}">
               ${esc(c.tabs[tid])}
             </button>
           `).join('')}
@@ -481,16 +559,23 @@ function initApp() {
       });
     }
 
+    const activateInspTab = (btn, shouldFocus = false) => {
+      const tid = btn.getAttribute('data-insp-tab');
+      if (!tid) return;
+      activeInspectorTab = tid;
+      syncIndentUiMode();
+      labRenderer.focusChapterCamera(tid, false);
+      renderInspector();
+      if (shouldFocus) {
+        const nextBtn = labInspectorMount.querySelector(`[data-insp-tab="${tid}"]`);
+        if (nextBtn) nextBtn.focus();
+      }
+    };
+
     labInspectorMount.querySelectorAll('[data-insp-tab]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tid = btn.getAttribute('data-insp-tab');
-        if (!tid) return;
-        activeInspectorTab = tid;
-        syncIndentUiMode();
-        labRenderer.focusChapterCamera(tid, false);
-        renderInspector();
-      });
+      btn.addEventListener('click', () => activateInspTab(btn, false));
     });
+    bindRovingHorizontalGroup(labInspectorMount.querySelector('.insp-tabs'), '[role="tab"]', (btn) => activateInspTab(btn, true));
 
     labInspectorMount.querySelectorAll('[data-ctrl-switch]').forEach(sw => {
       sw.addEventListener('click', () => {
@@ -532,6 +617,7 @@ function initApp() {
       pinToggle.addEventListener('click', () => {
         labRenderer.pinMode = !labRenderer.pinMode;
         pinToggle.classList.toggle('is-active', labRenderer.pinMode);
+        pinToggle.setAttribute('aria-pressed', String(labRenderer.pinMode));
       });
     }
 
@@ -608,13 +694,18 @@ function initApp() {
     currentLang = nextLang;
     try { localStorage.setItem('lilmcr_lang', currentLang); } catch (e) {}
 
+    ensureLocaleFont(currentLang);
     document.documentElement.lang = currentLang === 'zh' ? 'zh-Hant' : currentLang;
     if (langSelect && langSelect.value !== currentLang) langSelect.value = currentLang;
     if (langDisplayText) langDisplayText.textContent = LANG_LABELS[currentLang] || '日本語';
 
     const lab = tLab();
     const ui = tUI();
-    document.title = ui.pageTitle;
+    if (isLabOpen) {
+      document.title = `${lab.enterLabTop} | lilMCR`;
+    } else {
+      docsHub.syncTitle();
+    }
 
     if (skipLink) skipLink.textContent = ui.skipLink;
     if (openLabTopText) openLabTopText.textContent = lab.enterLabTop;
@@ -658,11 +749,22 @@ function initApp() {
   }
 
   // 8. Global Navigation, Hash Routing & Stage HUD Bindings
+  if (skipLink) {
+    skipLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (isLabOpen && exitLabBtn) {
+        exitLabBtn.focus();
+      } else {
+        docsHub.focusMainContent();
+      }
+    });
+  }
+
   if (brandHomeBtn) {
     brandHomeBtn.addEventListener('click', () => {
       if (isLabOpen) closeLab();
       docsHub.navigate('home');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
     });
   }
 
@@ -692,24 +794,38 @@ function initApp() {
     });
   }
 
+  const selectEnvBtn = (btn) => {
+    const envKey = btn.getAttribute('data-env');
+    document.querySelectorAll('[data-env]').forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-checked', String(active));
+      b.tabIndex = active ? 0 : -1;
+    });
+    if (labRenderer) {
+      labRenderer.setEnvironment(envKey);
+      syncSunPadDot();
+    }
+  };
   document.querySelectorAll('[data-env]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const envKey = btn.getAttribute('data-env');
-      document.querySelectorAll('[data-env]').forEach(b => b.classList.toggle('is-active', b === btn));
-      if (labRenderer) {
-        labRenderer.setEnvironment(envKey);
-        syncSunPadDot();
-      }
-    });
+    btn.addEventListener('click', () => selectEnvBtn(btn));
   });
+  bindRovingHorizontalGroup(lightingSeg, '[role="radio"]', selectEnvBtn);
 
-  document.querySelectorAll('[data-pose]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const poseKey = btn.getAttribute('data-pose');
-      document.querySelectorAll('[data-pose]').forEach(b => b.classList.toggle('is-active', b === btn));
-      if (labRenderer) labRenderer.setPoseMode(poseKey);
+  const selectPoseBtn = (btn) => {
+    const poseKey = btn.getAttribute('data-pose');
+    document.querySelectorAll('[data-pose]').forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-checked', String(active));
+      b.tabIndex = active ? 0 : -1;
     });
+    if (labRenderer) labRenderer.setPoseMode(poseKey);
+  };
+  document.querySelectorAll('[data-pose]').forEach((btn) => {
+    btn.addEventListener('click', () => selectPoseBtn(btn));
   });
+  bindRovingHorizontalGroup(poseSeg, '[role="radio"]', selectPoseBtn);
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isLabOpen) {
@@ -728,7 +844,11 @@ function initApp() {
   };
   window.addEventListener('hashchange', syncHashLabState);
 
-  if (topbar) {
+  const supportsScrollTimeline = typeof CSS !== 'undefined'
+    && typeof CSS.supports === 'function'
+    && CSS.supports('(animation-timeline: scroll()) and (animation-range: 0% 100%)');
+
+  if (topbar && !supportsScrollTimeline) {
     let navRaf = 0;
     const applyNavScroll = () => {
       navRaf = 0;

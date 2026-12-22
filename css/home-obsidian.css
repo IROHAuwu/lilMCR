@@ -32,11 +32,23 @@
   --text-h2: clamp(1.5rem, 2.4vw, 2.05rem);
   --text-body: 0.95rem;
   --text-sm: 0.84rem;
+
+  /* Accessible Scrollbar Tokens (>=3:1 thumb vs track) */
+  --scrollbar-thumb: #575a7d;
+  --scrollbar-track: #07080d;
+  color-scheme: dark;
+  accent-color: var(--accent);
 }
 
 html {
-  scrollbar-color: #292b40 #07080d;
-  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: #e8e9f2;
+    --scrollbar-track: #07080d;
+  }
 }
 
 body {
@@ -44,22 +56,24 @@ body {
   color: var(--ink);
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
 
-::-webkit-scrollbar-track {
-  background: #07080d;
-}
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 
-::-webkit-scrollbar-thumb {
-  background: #27293c;
-  border-radius: 4px;
-}
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 5px;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #3a3d5a;
+  ::-webkit-scrollbar-thumb:hover {
+    background: #6f739d;
+  }
 }
 
 /* ==========================================================================
@@ -158,6 +172,7 @@ body.is-intro-stage .vp-game-hud {
   --nav-sheen: rgba(255, 255, 255, 0.02);
   --nav-blur: 14px;
   --nav-sat: 128%;
+  view-transition-name: site-topbar;
   position: fixed;
   top: 0;
   left: 0;
@@ -180,7 +195,32 @@ body.is-intro-stage .vp-game-hud {
     transform 1.05s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Native CSS Scroll-Driven Topbar Ramp (zero JS scroll listener in supporting browsers) */
+@supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+  @keyframes topbarScrollRamp {
+    from {
+      background-color: rgba(12, 13, 22, 0.14);
+      border-bottom-color: rgba(206, 202, 246, 0.03);
+      box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.02);
+      backdrop-filter: blur(14px) saturate(128%);
+    }
+    to {
+      background-color: rgba(9, 10, 16, 0.72);
+      border-bottom-color: rgba(206, 202, 246, 0.095);
+      box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+      backdrop-filter: blur(22px) saturate(144%);
+    }
+  }
+
+  body:not(.is-subpage-view):not(.is-lab-open) .topbar {
+    animation: topbarScrollRamp auto linear both;
+    animation-timeline: scroll(block root);
+    animation-range: 0px 260px;
+  }
+}
+
 body.is-subpage-view .topbar {
+  animation: none;
   background: rgba(9, 10, 16, 0.72);
   backdrop-filter: blur(22px) saturate(144%);
   -webkit-backdrop-filter: blur(22px) saturate(144%);
@@ -352,7 +392,7 @@ body.is-subpage-view #subpageRoot {
 
 body.is-subpage-view .detail-shell .sidebar {
   top: 72px;
-  height: calc(100vh - 72px);
+  height: calc(100dvh - 72px);
 }
 
 /* ==========================================================================
@@ -490,7 +530,6 @@ body.is-lab-open .vp-rail {
   align-items: flex-start;
   transform: translate3d(0, calc(var(--vp-hero-p, 0) * -46px), 0);
   opacity: calc(1 - var(--vp-hero-p, 0) * 0.88);
-  will-change: transform, opacity;
 }
 
 /* Whisper-Minimal Valley Mini-Game HUD (4 spark dots) */
@@ -835,6 +874,7 @@ body.is-lab-open .vp-rail {
   color: var(--ink-soft);
   line-height: 1.62;
   max-width: 46ch;
+  text-wrap: pretty;
 }
 
 .obs-card-arrow {
@@ -915,6 +955,8 @@ body.is-lab-open .vp-rail {
    ========================================================================== */
 .obs-index {
   padding: 68px 0 44px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 72rem;
 }
 
 .obs-index .index-toolbar {
@@ -1089,6 +1131,7 @@ body.is-lab-open .vp-rail {
   font-size: var(--text-sm);
   color: var(--ink-soft);
   line-height: 1.6;
+  text-wrap: pretty;
 }
 
 /* ==========================================================================
@@ -1098,6 +1141,15 @@ body.is-lab-open .vp-rail {
   padding: 28px 28px 34px;
   max-width: 1236px;
   margin: 0 auto;
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 22rem;
+}
+
+@supports not (content-visibility: auto) {
+  .obs-index,
+  .obs-footer-wrap {
+    contain: layout style paint;
+  }
 }
 
 .obs-footer {
@@ -1864,8 +1916,51 @@ body.is-subpage-view {
   border: 1px solid rgba(110, 206, 170, 0.28);
 }
 
+/* Same-Document View Transitions */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 180ms;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Forced Colors / High Contrast Mode Support */
+@media (forced-colors: active) {
+  .cat-btn[aria-selected="true"],
+  .sec-tab[aria-selected="true"],
+  .usage-subtab[aria-selected="true"],
+  .insp-tab[aria-selected="true"],
+  .bs-tab[aria-selected="true"],
+  .seg-opt[aria-checked="true"],
+  .cl-pill[aria-pressed="true"],
+  .side-link[aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .ctrl-switch {
+    border: 2px solid ButtonText;
+  }
+  .ctrl-switch::after {
+    background: ButtonText;
+  }
+  .ctrl-switch[aria-checked="true"] {
+    border-color: Highlight;
+  }
+  .ctrl-switch[aria-checked="true"]::after {
+    background: Highlight;
+  }
+}
+
 /* Reduced Motion Respect */
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
   .vp-hero-bottom,
   .reveal-item,
   .sub-enter,

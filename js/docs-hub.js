@@ -1,10 +1,6 @@
 // Integrated 15-Tool Documentation Hub, Detail Shell, Mini Unity 2022.3 Simulator, Changelog & Licenses
-import {
-  UI, ICONS, TOOLS, CHANGELOG, LICENSES, TAB_ICONS,
-  UNITY_MACARON_MENU, UV_TEX_FULL, UV_TEX_FACE, UV_TEX_OUTFIT, MU_I18N
-} from './docs-data.js';
+import { UI, ICON_SRCS, ICONS, TOOLS, TAB_ICONS } from './docs-data.js';
 import { LAB_I18N } from './i18n-lab.js';
-import { mountHeroTerrainGL } from './hero-terrain-gl.js';
 
 const SHOWCASE_TOOL_IDS = [
   'lilmcr-core',
@@ -21,8 +17,56 @@ const LAB_LINKED_TOOLS = {
   'skin-press': 'indent'
 };
 
+let changelogDataPromise = null;
+let licensesDataPromise = null;
+let miniUnityDataPromise = null;
+let heroTerrainModulePromise = null;
+let miniUnityCache = null;
+
+function loadChangelogData() {
+  if (!changelogDataPromise) {
+    changelogDataPromise = import('./data/changelog-data.js')
+      .then((m) => m.CHANGELOG)
+      .catch((err) => { changelogDataPromise = null; throw err; });
+  }
+  return changelogDataPromise;
+}
+
+function loadLicensesData() {
+  if (!licensesDataPromise) {
+    licensesDataPromise = import('./data/licenses-data.js')
+      .then((m) => m.LICENSES)
+      .catch((err) => { licensesDataPromise = null; throw err; });
+  }
+  return licensesDataPromise;
+}
+
+function loadMiniUnityData() {
+  if (!miniUnityDataPromise) {
+    miniUnityDataPromise = import('./data/mini-unity-data.js')
+      .then((m) => {
+        miniUnityCache = m;
+        return m;
+      })
+      .catch((err) => { miniUnityDataPromise = null; throw err; });
+  }
+  return miniUnityDataPromise;
+}
+
+function loadHeroTerrainModule() {
+  if (!heroTerrainModulePromise) {
+    heroTerrainModulePromise = import('./hero-terrain-gl.js')
+      .catch((err) => { heroTerrainModulePromise = null; throw err; });
+  }
+  return heroTerrainModulePromise;
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
 export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
-  const logoSrc = (ICONS.spark.match(/src="([^"]+)"/) || [, ''])[1];
+  const logoSrc = ICON_SRCS.spark;
   const state = {
     route: 'home',
     cat: 'all',
@@ -85,6 +129,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
   const directoryMount = document.getElementById('toolsDirectoryMount');
   const subpageRoot = document.getElementById('subpageRoot');
+  const topbarEl = document.getElementById('topbar');
   const backdrop = document.getElementById('backdrop');
   const liveAnnouncer = document.getElementById('liveAnnouncer');
   let disposeHeroTerrain = null;
@@ -96,7 +141,11 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   let lastRenderedLang = null;
   let introTimers = [];
   let gameToastTimer = 0;
+  let announceDebounceTimer = 0;
   let heroGameApi = null;
+  let homeRenderGen = 0;
+  let routeRenderGen = 0;
+  const mobileDrawerMq = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
 
   function clearIntroTimers() {
     while (introTimers.length) clearTimeout(introTimers.pop());
@@ -155,19 +204,41 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     }
   }
 
+  function bindSpotlightPointer(cards) {
+    if (prefersReducedMotion()) return;
+    cards.forEach((card) => {
+      let rect = null;
+      let raf = 0;
+      let mx = 50;
+      let my = 20;
+      card.addEventListener('pointerenter', () => {
+        rect = card.getBoundingClientRect();
+      }, { passive: true });
+      card.addEventListener('pointermove', (e) => {
+        if (!rect || rect.width <= 0 || rect.height <= 0) rect = card.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        mx = ((e.clientX - rect.left) / rect.width) * 100;
+        my = ((e.clientY - rect.top) / rect.height) * 100;
+        if (!raf) {
+          raf = requestAnimationFrame(() => {
+            card.style.setProperty('--mx', `${mx.toFixed(1)}%`);
+            card.style.setProperty('--my', `${my.toFixed(1)}%`);
+            raf = 0;
+          });
+        }
+      }, { passive: true });
+      card.addEventListener('pointerleave', () => {
+        rect = null;
+      }, { passive: true });
+    });
+  }
+
   function bindSubpageMotion(root, animateHeader = true) {
     if (!root) return;
     clearSubpageMotion();
-    const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const reducedMotion = prefersReducedMotion();
 
-    root.querySelectorAll('.cl-card, .lic-card, .feat-card, .faq-card, .pager-card').forEach((card) => {
-      card.addEventListener('pointermove', (e) => {
-        const rect = card.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        card.style.setProperty('--mx', `${(((e.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
-        card.style.setProperty('--my', `${(((e.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
-      }, { passive: true });
-    });
+    bindSpotlightPointer(root.querySelectorAll('.cl-card, .lic-card, .feat-card, .faq-card, .pager-card'));
 
     const headEls = animateHeader ? root.querySelectorAll('.cl-head, .cl-controls, .lic-toolbar') : [];
     headEls.forEach((el, i) => {
@@ -197,6 +268,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   }
 
   function unmountHeroTerrain() {
+    homeRenderGen++;
     clearIntroTimers();
     heroGameApi = null;
     if (railObserver) {
@@ -221,13 +293,60 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   function tUI() { return UI[lang()] || UI.ja; }
   function tLab() { return LAB_I18N[lang()] || LAB_I18N.ja; }
   function tTool(tool) { return tool.l[lang()] || tool.l.ja; }
-  function tMU() { return MU_I18N[lang()] || MU_I18N.ja; }
+  function tMU() { return (miniUnityCache?.MU_I18N?.[lang()]) || (miniUnityCache?.MU_I18N?.ja) || {}; }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
-  function announce(msg) {
+  function announce(msg, delayMs = 0) {
     if (!liveAnnouncer) return;
-    liveAnnouncer.textContent = '';
-    requestAnimationFrame(() => { liveAnnouncer.textContent = msg; });
+    if (announceDebounceTimer) {
+      clearTimeout(announceDebounceTimer);
+      announceDebounceTimer = 0;
+    }
+    const emit = () => {
+      liveAnnouncer.textContent = '';
+      requestAnimationFrame(() => { liveAnnouncer.textContent = msg; });
+    };
+    if (delayMs > 0) {
+      announceDebounceTimer = setTimeout(emit, delayMs);
+    } else {
+      emit();
+    }
+  }
+
+  function syncTitle() {
+    const ui = tUI();
+    if (state.route === 'home') {
+      document.title = ui.pageTitle;
+    } else if (state.route === 'changelog') {
+      document.title = `${ui.clTitle} | lilMCR`;
+    } else if (state.route === 'licenses') {
+      document.title = `${ui.licTitle.replace(/^■\s*/, '')} | lilMCR`;
+    } else {
+      const tool = TOOLS.find(t => t.id === state.route);
+      document.title = tool ? `${tTool(tool).name} | lilMCR` : ui.pageTitle;
+    }
+  }
+
+  function focusMainContent() {
+    if (state.route === 'home') {
+      const h1 = directoryMount?.querySelector('h1');
+      if (h1) {
+        h1.tabIndex = -1;
+        h1.focus({ preventScroll: true });
+        return;
+      }
+      const main = directoryMount?.querySelector('main');
+      if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
+      return;
+    }
+    const heading = subpageRoot?.querySelector('h1');
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+      return;
+    }
+    const main = subpageRoot?.querySelector('main');
+    if (main) { main.tabIndex = -1; main.focus(); }
   }
 
   function bindTablistKeyboard(container) {
@@ -249,11 +368,35 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     });
   }
 
-  function toggleDrawer(open) {
+  function toggleDrawer(open, { restoreFocus = true } = {}) {
     const sb = document.getElementById('detailSidebar');
-    if (!sb) return;
-    sb.classList.toggle('open', open);
-    if (backdrop) backdrop.classList.toggle('open', open);
+    const mobBtn = document.getElementById('mobileMenuBtn');
+    const detailMain = document.getElementById('detailMain');
+    const isMobile = Boolean(mobileDrawerMq && mobileDrawerMq.matches);
+    const shouldOpen = Boolean(open) && isMobile;
+
+    if (mobBtn) mobBtn.setAttribute('aria-expanded', String(shouldOpen));
+    if (sb) {
+      const wasOpen = sb.classList.contains('open');
+      sb.classList.toggle('open', shouldOpen);
+      if (shouldOpen) {
+        sb.setAttribute('role', 'dialog');
+        sb.setAttribute('aria-modal', 'true');
+        if (detailMain) detailMain.inert = true;
+        if (topbarEl) topbarEl.inert = true;
+        const closeBtn = sb.querySelector('#sidebarCloseBtn') || sb.querySelector('button');
+        if (closeBtn) closeBtn.focus();
+      } else {
+        sb.removeAttribute('role');
+        sb.removeAttribute('aria-modal');
+        if (detailMain) detailMain.inert = false;
+        if (topbarEl) topbarEl.inert = false;
+        if (wasOpen && restoreFocus && mobBtn && sb.contains(document.activeElement)) {
+          mobBtn.focus();
+        }
+      }
+    }
+    if (backdrop) backdrop.classList.toggle('open', shouldOpen);
   }
 
   function getFilteredTools() {
@@ -301,17 +444,20 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   }
 
   function bindOpticalSurfaceEffects(root) {
-    if (!root) return;
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!root || prefersReducedMotion()) return;
 
     root.querySelectorAll('.obs-showcase-card').forEach((card) => {
+      let rect = null;
       let raf = 0;
       let mx = 50;
       let my = 24;
       let rx = 0;
       let ry = 0;
+      card.addEventListener('pointerenter', () => {
+        rect = card.getBoundingClientRect();
+      }, { passive: true });
       card.addEventListener('pointermove', (e) => {
-        const rect = card.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) rect = card.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         const nx = (e.clientX - rect.left) / rect.width;
         const ny = (e.clientY - rect.top) / rect.height;
@@ -330,19 +476,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         }
       }, { passive: true });
       card.addEventListener('pointerleave', () => {
+        rect = null;
         card.style.setProperty('--rx', '0deg');
         card.style.setProperty('--ry', '0deg');
       });
     });
 
-    root.querySelectorAll('.obs-tool-card').forEach((card) => {
-      card.addEventListener('pointermove', (e) => {
-        const rect = card.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        card.style.setProperty('--mx', `${(((e.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
-        card.style.setProperty('--my', `${(((e.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
-      }, { passive: true });
-    });
+    bindSpotlightPointer(root.querySelectorAll('.obs-tool-card'));
   }
 
   function renderHomeDirectory() {
@@ -443,7 +583,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <div class="obs-container">
             <h2 class="obs-section-title reveal-item">${esc(lab.indexHeading)}</h2>
             <div class="index-toolbar reveal-item">
-              <div class="cat-tabs" id="homeCatTabs" role="tablist">
+              <div class="cat-tabs" id="homeCatTabs" role="tablist" aria-label="${esc(lab.indexHeading)}">
                 <div class="tab-glider" id="homeCatGlider" aria-hidden="true"></div>
                 ${catKeys.map(ck => `
                   <button type="button" class="cat-btn ${state.cat === ck ? 'active' : ''}" data-cat="${ck}" role="tab" aria-selected="${state.cat === ck}">
@@ -452,10 +592,10 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
                   </button>
                 `).join('')}
               </div>
-              <div class="search-box">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+              <search class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
                 <input type="search" class="search-input" id="homeSearch" value="${esc(state.query)}" placeholder="${esc(ui.searchPh)}" aria-label="${esc(ui.searchPh)}" />
-              </div>
+              </search>
             </div>
             <div id="cardsGrid">${renderDirectoryCardsHtml(list)}</div>
           </div>
@@ -465,7 +605,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <footer class="obs-footer">
             <div class="obs-footer-top">
               <div class="obs-footer-brand">
-                <img src="${logoSrc}" alt="" />
+                <img src="${logoSrc}" alt="" width="28" height="28" loading="lazy" decoding="async" />
                 <div>
                   <strong>lilMCR</strong>
                   <span>${esc(lab.footerTag)}</span>
@@ -490,16 +630,17 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-scroll-target');
         const target = id ? document.getElementById(id) : null;
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (target) target.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' });
       });
     });
 
     if (state.route === 'home') {
+      const mountGen = ++homeRenderGen;
       const heroCanvas = document.getElementById('heroTerrainCanvas');
       const heroSec = directoryMount.querySelector('.obs-hero');
       let heroScrollProgress = 0;
 
-      const reducedMotion = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const reducedMotion = prefersReducedMotion();
 
       let scrollRaf = 0;
       const syncScrollMotion = () => {
@@ -546,27 +687,33 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           });
         }
 
-        disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
-          getScrollProgress: () => heroScrollProgress,
-          playIntro: shouldPlayIntro,
-          onGameApi: (api) => { heroGameApi = api; },
-          onGameEvent: (ev) => {
-            if (ev.type === 'spark' && hudEl) {
-              const dot = hudEl.querySelector(`.vp-gdot[data-gdot="${ev.index}"]`);
-              if (dot) dot.classList.add('is-lit');
-              showToast(ev.label);
+        loadHeroTerrainModule().then(({ mountHeroTerrainGL }) => {
+          if (mountGen !== homeRenderGen || state.route !== 'home' || !heroCanvas.isConnected) return;
+          disposeHeroTerrain = mountHeroTerrainGL(heroCanvas, heroSec, {
+            getScrollProgress: () => heroScrollProgress,
+            playIntro: shouldPlayIntro,
+            onGameApi: (api) => { heroGameApi = api; },
+            onGameEvent: (ev) => {
+              if (ev.type === 'spark' && hudEl) {
+                const dot = hudEl.querySelector(`.vp-gdot[data-gdot="${ev.index}"]`);
+                if (dot) dot.classList.add('is-lit');
+                showToast(ev.label);
+              }
+              if (ev.allDone && hudEl) hudEl.classList.add('is-complete');
+            },
+            onIntroUIReveal: () => {
+              clearIntroTimers();
+              document.documentElement.classList.remove('is-intro-boot');
+              document.body.classList.remove('is-intro-stage');
+              introTimers.push(setTimeout(() => {
+                const node = document.getElementById('vpIntroOverlay');
+                if (node) node.remove();
+              }, 1100));
             }
-            if (ev.allDone && hudEl) hudEl.classList.add('is-complete');
-          },
-          onIntroUIReveal: () => {
-            clearIntroTimers();
-            document.documentElement.classList.remove('is-intro-boot');
-            document.body.classList.remove('is-intro-stage');
-            introTimers.push(setTimeout(() => {
-              const node = document.getElementById('vpIntroOverlay');
-              if (node) node.remove();
-            }, 1100));
-          }
+          });
+          if (!disposeHeroTerrain) finishIntroOverlayImmediate();
+        }).catch(() => {
+          finishIntroOverlayImmediate();
         });
       }
 
@@ -839,13 +986,15 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   }
 
   function renderUnityChanUV(mode) {
+    if (!miniUnityCache) return '';
+    const { UV_TEX_FULL, UV_TEX_FACE, UV_TEX_OUTFIT } = miniUnityCache;
     const u = state.uc;
     const m = tMU();
     const wireOp = u.uvWire !== false ? 0.36 : 0;
     if (mode === 'face-psd') {
       return `
         <div style="position:relative;width:100%;height:100%">
-          <img src="${UV_TEX_FACE}" alt="Face_Base.psd UV" style="width:100%;height:100%;object-fit:cover;display:block" />
+          <img src="${UV_TEX_FACE}" alt="Face_Base.psd UV" width="256" height="256" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block" />
           <svg class="u-uv-svg" viewBox="0 0 100 100" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
             ${u.blush
               ? '<ellipse cx="30" cy="54" rx="10" ry="5" fill="rgba(255,104,148,0.34)"/><ellipse cx="70" cy="54" rx="10" ry="5" fill="rgba(255,104,148,0.34)"/>'
@@ -927,6 +1076,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   }
 
   function buildMiniUnityMenuRows(tool, step, ptr) {
+    if (!miniUnityCache) return '';
+    const { UNITY_MACARON_MENU } = miniUnityCache;
     const selFirst = isSelectFirstTool(tool.id);
     const menuStep = selFirst ? 1 : 0;
     const nextStep = selFirst ? 2 : 1;
@@ -1005,7 +1156,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (state.batchPopup === 'core') {
       return `
         <div class="mu-float-win" role="dialog" aria-label="lilMCR Batch Settings">
-          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.batchCoreTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1">✕</button></div>
+          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.batchCoreTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1" aria-label="Close">✕</button></div>
           <div class="u-body">
             <div class="mcr-banner"><div class="mcr-banner-title">${m.batchCoreTab}</div><div class="mcr-banner-sub">${m.batchCoreSub}</div></div>
             <div class="u-srow"><span class="u-flabel">${m.contactShadow}</span><input type="range" min="0" max="100" value="${u.contactShadow || 65}" data-uc-range="contactShadow" data-unit="%" /><span class="u-numbox">${u.contactShadow || 65}%</span></div>
@@ -1017,7 +1168,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     if (state.batchPopup === 'pcss') {
       return `
         <div class="mu-float-win" role="dialog" aria-label="lilMCR PCSS Batch">
-          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.batchPcssTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1">✕</button></div>
+          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.batchPcssTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1" aria-label="Close">✕</button></div>
           <div class="u-body">
             <div class="mcr-banner"><div class="mcr-banner-title">${m.batchPcssTab}</div><div class="mcr-banner-sub">${m.batchPcssSub}</div></div>
             <div class="u-srow"><span class="u-flabel">${m.pcssSoft}</span><input type="range" min="10" max="100" value="${u.shadowBlur || 58}" data-uc-range="shadowBlur" data-unit="%" /><span class="u-numbox">${u.shadowBlur || 58}%</span></div>
@@ -1029,7 +1180,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       const picked = (u.uvHairEyes ? 30 : 0) + (u.uvHairBrows ? 12 : 0);
       return `
         <div class="mu-float-win" role="dialog" aria-label="Sheer Hair UV Picker">
-          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.hairUvTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1">✕</button></div>
+          <div class="mu-float-head"><span class="u-tab-active"><span>⊞</span>${m.hairUvTab}</span><button type="button" class="mu-float-close" data-mu-closebatch="1" aria-label="Close">✕</button></div>
           <div class="u-body">
             <div style="font-weight:700;font-size:10px;color:#E6E6EE;margin-bottom:4px">${m.hairUvHint}</div>
             <div id="muHairUvCanvas">${renderUnityChanUV('hair-uv')}</div>
@@ -1200,10 +1351,10 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
                 </div>
               </div>
             </div>
-            <div class="bs-tabs" role="tablist">
-              <button type="button" class="bs-tab ${bsTab === 'main' ? 'is-on' : ''}" data-bs-tab="main">${m.bsMainTab}</button>
-              <button type="button" class="bs-tab ${bsTab === 'fine' ? 'is-on' : ''}" data-bs-tab="fine">${m.bsFineTab}</button>
-              <button type="button" class="bs-tab ${bsTab === 'presets' ? 'is-on' : ''}" data-bs-tab="presets">${m.bsPresetTab}</button>
+            <div class="bs-tabs" role="tablist" aria-label="Body Studio controls">
+              <button type="button" class="bs-tab ${bsTab === 'main' ? 'is-on' : ''}" role="tab" aria-selected="${bsTab === 'main'}" data-bs-tab="main">${m.bsMainTab}</button>
+              <button type="button" class="bs-tab ${bsTab === 'fine' ? 'is-on' : ''}" role="tab" aria-selected="${bsTab === 'fine'}" data-bs-tab="fine">${m.bsFineTab}</button>
+              <button type="button" class="bs-tab ${bsTab === 'presets' ? 'is-on' : ''}" role="tab" aria-selected="${bsTab === 'presets'}" data-bs-tab="presets">${m.bsPresetTab}</button>
             </div>
             <div class="bs-tab-body">${tabBodyHtml}</div>
             <div class="bs-draft-bar">
@@ -1352,11 +1503,11 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         <div class="usage-mode-bar">
           <div class="usage-subtabs" role="tablist" aria-label="Usage view mode">
             <button type="button" role="tab" class="usage-subtab ${mode === 'text' ? 'active' : ''}" data-usage-mode="text" aria-selected="${mode === 'text'}">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
               <span>${esc(ui.usageTabText)}</span>
             </button>
             <button type="button" role="tab" class="usage-subtab ${mode === 'sim' ? 'active' : ''}" data-usage-mode="sim" aria-selected="${mode === 'sim'}">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
               <span>${esc(ui.usageTabSim)}</span>
             </button>
           </div>
@@ -1374,6 +1525,9 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
                 </div>`).join('')}
             </div>
           </div>`;
+      }
+      if (!miniUnityCache) {
+        return `<div class="tab-panel">${subTabBar}<div class="empty-msg"><progress class="loader-ring" aria-label="Loading"></progress></div></div>`;
       }
       return `<div class="tab-panel">${subTabBar}${renderMiniUnity(tool)}</div>`;
     }
@@ -1398,21 +1552,21 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     }
 
     return `
-      <div class="tab-panel faqs">
+      <section class="tab-panel faqs" aria-label="${esc(ui.tabs.faq)}">
         ${loc.faqs.map((f, i) => {
           const key = `${tool.id}-${i}`;
           const isOpen = state.openFaq[key] !== undefined ? state.openFaq[key] : i === 0;
           return `
-            <div class="faq-card ${isOpen ? 'open' : ''}" data-fq="${key}">
-              <button type="button" class="faq-btn" aria-expanded="${isOpen}">
-                <span class="faq-q-badge">Q</span>
+            <details class="faq-card" data-fq="${key}"${isOpen ? ' open' : ''}>
+              <summary class="faq-btn">
+                <span class="faq-q-badge" aria-hidden="true">Q</span>
                 <span>${esc(f.q)}</span>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
-              </button>
-              <div class="faq-body"><div class="faq-body-inner"><div class="faq-ans">${f.a}</div></div></div>
-            </div>`;
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <div class="faq-ans">${f.a}</div>
+            </details>`;
         }).join('')}
-      </div>`;
+      </section>`;
   }
 
   function bindTabInnerEvents(tool) {
@@ -1433,12 +1587,39 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
 
       const syncMiniUnity = () => rerenderUsage();
 
+      bindTablistKeyboard(subpageRoot.querySelector('.usage-subtabs'));
       subpageRoot.querySelectorAll('[data-usage-mode]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          state.usageMode = btn.getAttribute('data-usage-mode');
+        btn.addEventListener('click', async () => {
+          const nextMode = btn.getAttribute('data-usage-mode');
+          state.usageMode = nextMode;
+          if (nextMode === 'sim' && !miniUnityCache) {
+            rerenderUsage();
+            try {
+              await loadMiniUnityData();
+              if (state.route === tool.id && state.tab === 'usage' && state.usageMode === 'sim') {
+                rerenderUsage();
+              }
+            } catch (err) {
+              console.error('Failed to load Mini Unity data:', err);
+              state.usageMode = 'text';
+              if (state.route === tool.id && state.tab === 'usage') rerenderUsage();
+            }
+            return;
+          }
           rerenderUsage();
         });
       });
+
+      if (state.usageMode === 'sim' && !miniUnityCache) {
+        loadMiniUnityData().then(() => {
+          if (state.route === tool.id && state.tab === 'usage' && state.usageMode === 'sim') {
+            rerenderUsage();
+          }
+        }).catch(() => {
+          state.usageMode = 'text';
+          if (state.route === tool.id && state.tab === 'usage') rerenderUsage();
+        });
+      }
 
       const muRoot = document.getElementById('miniUnity');
       if (muRoot) {
@@ -1520,6 +1701,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           model:    { bsHeight: 108, bsHead: 80,  bsBust: 108, bsWaist: 88,  bsLeg: 120, bsNeck: 112, bsShoulder: 106, bsThigh: 98 },
           reset:    { bsHeight: 100, bsHead: 100, bsBust: 100, bsWaist: 100, bsLeg: 100, bsNeck: 100, bsShoulder: 100, bsThigh: 100 }
         };
+        bindTablistKeyboard(muRoot.querySelector('.bs-tabs'));
         muRoot.querySelectorAll('[data-bs-tab]').forEach(b => b.addEventListener('click', () => {
           state.uc.bsTab = b.getAttribute('data-bs-tab');
           syncMiniUnity();
@@ -1584,14 +1766,10 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       }
     }
 
-    subpageRoot.querySelectorAll('.faq-card').forEach(card => {
+    subpageRoot.querySelectorAll('details.faq-card').forEach((card) => {
       const key = card.getAttribute('data-fq');
-      const btn = card.querySelector('.faq-btn');
-      btn.addEventListener('click', () => {
-        const open = !card.classList.contains('open');
-        state.openFaq[key] = open;
-        card.classList.toggle('open', open);
-        btn.setAttribute('aria-expanded', String(open));
+      card.addEventListener('toggle', () => {
+        if (key) state.openFaq[key] = card.open;
       });
     });
   }
@@ -1634,10 +1812,10 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           </div>
         </div>
 
-        <div class="section-tabs" id="detailSecTabs" role="tablist">
+        <div class="section-tabs" id="detailSecTabs" role="tablist" aria-label="${esc(loc.name)}">
           <div class="sec-glider" id="detailSecGlider" aria-hidden="true"></div>
           ${tabDefs.map(td => `
-            <button type="button" class="sec-tab ${state.tab === td.k ? 'active' : ''}" data-tab="${td.k}" role="tab" aria-selected="${state.tab === td.k}">
+            <button type="button" class="sec-tab ${state.tab === td.k ? 'active' : ''}" id="secTab-${td.k}" data-tab="${td.k}" role="tab" aria-selected="${state.tab === td.k}">
               ${TAB_ICONS[td.k]}
               <span>${esc(td.label)}</span>
               <span class="tab-count">${td.count}</span>
@@ -1645,9 +1823,9 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           `).join('')}
         </div>
 
-        <div id="tabBody" role="tabpanel">${renderTabBody(tool)}</div>
+        <div id="tabBody" role="tabpanel" aria-labelledby="secTab-${state.tab}">${renderTabBody(tool)}</div>
 
-        <nav class="pager">
+        <nav class="pager" aria-label="Tool pagination">
           ${prev
             ? `<button type="button" class="pager-card" data-doc-nav="${prev.id}"><small>${esc(ui.prevLabel)}</small><span>${esc(tTool(prev).name)}</span></button>`
             : `<button type="button" class="pager-card" data-doc-nav="home"><small>${esc(ui.backLabel)}</small><span>${esc(ui.homeName)}</span></button>`}
@@ -1685,9 +1863,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           b.setAttribute('aria-selected', String(active));
         });
         syncSecGlider(false);
-        document.getElementById('tabBody').innerHTML = renderTabBody(tool);
-        bindTabInnerEvents(tool);
-        bindSubpageMotion(document.getElementById('tabBody'), false);
+        const tabBodyEl = document.getElementById('tabBody');
+        if (tabBodyEl) {
+          tabBodyEl.setAttribute('aria-labelledby', `secTab-${nextTab}`);
+          tabBodyEl.innerHTML = renderTabBody(tool);
+          bindTabInnerEvents(tool);
+          bindSubpageMotion(tabBodyEl, false);
+        }
       });
     });
 
@@ -1710,10 +1892,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     subpageRoot.innerHTML = `
       <div class="detail-shell">
         <aside class="sidebar" id="detailSidebar" aria-label="Tool Navigation">
-          <button type="button" class="back-home-btn" data-doc-nav="home">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-            <span id="backHomeLabel">${esc(ui.backHome)}</span>
-          </button>
+          <div class="sidebar-top-row">
+            <button type="button" class="back-home-btn" data-doc-nav="home">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+              <span id="backHomeLabel">${esc(ui.backHome)}</span>
+            </button>
+            <button type="button" class="sidebar-close-btn" id="sidebarCloseBtn" aria-label="Close">✕</button>
+          </div>
           <div class="sidebar-nav-wrap" id="sidebarNavWrap">
             <div class="side-active-rail" id="sideActiveRail" aria-hidden="true"></div>
             ${groupKeys.map(gk => {
@@ -1721,8 +1906,8 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
               return `
                 <div class="side-group-title" data-sg="${gk}">${esc(ui.cats[gk])}</div>
                 ${items.map(item => `
-                  <button type="button" class="side-link ${item.id === toolId ? 'active' : ''}" data-doc-nav="${item.id}" data-side-id="${item.id}">
-                    <img class="side-ico" src="${((ICONS[item.icon] || ICONS.spark).match(/src="([^"]+)"/) || [, ''])[1]}" alt="" />
+                  <button type="button" class="side-link ${item.id === toolId ? 'active' : ''}" data-doc-nav="${item.id}" data-side-id="${item.id}"${item.id === toolId ? ' aria-current="page"' : ''}>
+                    <img class="side-ico" src="${ICON_SRCS[item.icon] || ICON_SRCS.spark}" alt="" width="18" height="18" decoding="async" />
                     <span class="side-name">${esc(tTool(item).name)}</span>
                   </button>
                 `).join('')}
@@ -1732,6 +1917,9 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         </aside>
         <main class="detail-main" id="detailMain"></main>
       </div>`;
+
+    const closeBtn = document.getElementById('sidebarCloseBtn');
+    if (closeBtn) closeBtn.addEventListener('click', () => toggleDrawer(false));
 
     state.detailShellMounted = true;
     requestAnimationFrame(() => {
@@ -1747,14 +1935,13 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     renderDetailMainOnly(toolId, true);
   }
 
-  function renderChangelog() {
-    if (!subpageRoot) return;
+  function buildChangelogCardsHtml(entries) {
     const ui = tUI();
     const q = (state.clQuery || '').trim().toLowerCase();
     const tag = state.clTag || 'all';
 
     const filtered = [];
-    for (const entry of CHANGELOG) {
+    for (const entry of entries) {
       const rawItems = (lang() === 'zh' && entry.zh) ? entry.zh : entry.ja;
       let items = tag === 'all' ? rawItems : rawItems.filter(it => it.k === tag);
       if (q) {
@@ -1767,7 +1954,7 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       filtered.push({ entry, items });
     }
 
-    const cards = filtered.map(({ entry, items }) => {
+    const html = filtered.map(({ entry, items }) => {
       const note = (lang() === 'zh' && entry.note_zh) ? entry.note_zh : (entry.note_ja || '');
       const isEmpty = items.length === 0;
       return `
@@ -1781,6 +1968,18 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
         </article>`;
     }).join('') || `<div class="empty-msg">${esc(ui.empty)}</div>`;
 
+    return { html, count: filtered.length };
+  }
+
+  async function renderChangelog(gen = routeRenderGen) {
+    if (!subpageRoot) return;
+    const entries = await loadChangelogData();
+    if (gen !== routeRenderGen || state.route !== 'changelog') return;
+
+    const ui = tUI();
+    const tag = state.clTag || 'all';
+    const { html: cards } = buildChangelogCardsHtml(entries);
+
     subpageRoot.innerHTML = `
       <main class="cl-page">
         <div class="cl-head">
@@ -1791,43 +1990,58 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <button type="button" class="top-link" data-doc-nav="home">${esc(ui.clBack)}</button>
         </div>
         <div class="cl-controls">
-          <input type="search" class="cl-search" id="clSearchInput" value="${esc(state.clQuery || '')}" placeholder="${esc(ui.clSearch)}" />
-          <div class="cl-pills">
+          <search class="cl-search-wrap">
+            <input type="search" class="cl-search" id="clSearchInput" value="${esc(state.clQuery || '')}" placeholder="${esc(ui.clSearch)}" aria-label="${esc(ui.clSearch)}" />
+          </search>
+          <div class="cl-pills" role="group" aria-label="${esc(ui.clTitle)}">
             ${['all', 'new', 'perf', 'fix'].map(k => {
               const lbl = k === 'all' ? ui.clAll : (k === 'new' ? ui.clNew : (k === 'perf' ? ui.clPerf : ui.clFix));
-              return `<button type="button" class="cl-pill ${tag === k ? 'active' : ''}" data-cl-tag="${k}">${esc(lbl)}</button>`;
+              const active = tag === k;
+              return `<button type="button" class="cl-pill ${active ? 'active' : ''}" aria-pressed="${active}" data-cl-tag="${k}">${esc(lbl)}</button>`;
             }).join('')}
           </div>
         </div>
-        <div class="cl-timeline">${cards}</div>
+        <div class="cl-timeline" id="clTimeline">${cards}</div>
       </main>`;
+
+    const updateChangelogList = (shouldAnnounce = false) => {
+      const timeline = document.getElementById('clTimeline');
+      if (!timeline) return;
+      const res = buildChangelogCardsHtml(entries);
+      timeline.innerHTML = res.html;
+      bindSubpageMotion(timeline, false);
+      timeline.querySelectorAll('.sub-reveal').forEach(el => el.classList.add('is-revealed'));
+      if (shouldAnnounce) announce(`${ui.clTitle}: ${res.count}`, 220);
+    };
 
     const inp = document.getElementById('clSearchInput');
     if (inp) {
       inp.addEventListener('input', () => {
         state.clQuery = inp.value;
-        const pos = inp.selectionStart;
-        renderChangelog();
-        const nextInp = document.getElementById('clSearchInput');
-        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch (e) {} }
+        updateChangelogList(true);
       });
     }
     subpageRoot.querySelectorAll('[data-cl-tag]').forEach(btn => {
-      btn.addEventListener('click', () => { state.clTag = btn.getAttribute('data-cl-tag'); renderChangelog(); });
+      btn.addEventListener('click', () => {
+        state.clTag = btn.getAttribute('data-cl-tag');
+        subpageRoot.querySelectorAll('[data-cl-tag]').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        updateChangelogList(true);
+      });
     });
     bindSubpageMotion(subpageRoot, true);
   }
 
-  function renderLicenses() {
-    if (!subpageRoot) return;
+  function buildLicensesCardsHtml(entries) {
     const ui = tUI();
     const q = (state.licQuery || '').trim().toLowerCase();
     const mod = state.licMod || 'all';
     const expandAll = !!state.licExpandAll;
-    const modKeys = ['all', 'WebGL2 Lab', 'lilMCR', 'lilMCR_PCSS', 'lilMCR_ParamCompressor', 'lilMCR_ColorChanger', 'lilMCR_PhotoCraft', 'lilMCR_Indent'];
-    const modLabel = (k) => k === 'all' ? ui.licAll : (k === 'lilMCR' || k === 'WebGL2 Lab' ? k : k.replace(/^lilMCR_/, ''));
 
-    const filtered = LICENSES.filter(entry => {
+    const filtered = entries.filter(entry => {
       if (mod !== 'all' && !entry.modules.includes(mod)) return false;
       if (!q) return true;
       const descText = entry.desc[lang()] || entry.desc.ja;
@@ -1835,11 +2049,11 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       return hay.includes(q);
     });
 
-    const cards = filtered.map(entry => {
+    const html = filtered.map(entry => {
       const desc = entry.desc[lang()] || entry.desc.ja;
       const badgeCls = entry.badgeType === 'cc0' ? 'is-cc0' : (entry.badgeType === 'isc' ? 'is-isc' : (entry.badgeType === 'ref' ? 'is-ref' : ''));
       const uclLogo = entry.id === 'unity-chan-ucl'
-        ? `<img src="assets/unitychan/ucl_logo_light.svg" alt="Unity-Chan License" style="height:44px;width:auto;margin-bottom:10px;display:block" />`
+        ? `<img src="assets/unitychan/ucl_logo_light.svg" alt="Unity-Chan License" width="147" height="127" loading="lazy" decoding="async" style="height:44px;width:auto;margin-bottom:10px;display:block" />`
         : '';
       const itemsHtml = entry.items && entry.items.length
         ? `<ul class="lic-items">${entry.items.map(it => {
@@ -1868,10 +2082,25 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <div class="lic-source-path">${esc(ui.licSourceLabel)}${entry.sourceFiles.map(f => esc(f)).join(' / ')}</div>
           <details class="lic-details"${expandAll ? ' open' : ''}>
             <summary>${esc(ui.licShowText)}</summary>
-            <pre class="lic-pre">${esc(entry.fullText)}</pre>
+            <pre class="lic-pre" tabindex="0" role="region" aria-label="${esc(entry.name)} ${esc(entry.license)}">${esc(entry.fullText)}</pre>
           </details>
         </article>`;
     }).join('') || `<div class="empty-msg">${esc(ui.licEmpty)}</div>`;
+
+    return { html, count: filtered.length };
+  }
+
+  async function renderLicenses(gen = routeRenderGen) {
+    if (!subpageRoot) return;
+    const entries = await loadLicensesData();
+    if (gen !== routeRenderGen || state.route !== 'licenses') return;
+
+    const ui = tUI();
+    const mod = state.licMod || 'all';
+    const expandAll = !!state.licExpandAll;
+    const modKeys = ['all', 'WebGL2 Lab', 'lilMCR', 'lilMCR_PCSS', 'lilMCR_ParamCompressor', 'lilMCR_ColorChanger', 'lilMCR_PhotoCraft', 'lilMCR_Indent'];
+    const modLabel = (k) => k === 'all' ? ui.licAll : (k === 'lilMCR' || k === 'WebGL2 Lab' ? k : k.replace(/^lilMCR_/, ''));
+    const { html: cards } = buildLicensesCardsHtml(entries);
 
     subpageRoot.innerHTML = `
       <main class="cl-page">
@@ -1883,32 +2112,80 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
           <button type="button" class="top-link" data-doc-nav="home">${esc(ui.clBack)}</button>
         </div>
         <div class="cl-controls">
-          <input type="search" class="cl-search" id="licSearchInput" value="${esc(state.licQuery || '')}" placeholder="${esc(ui.licSearch)}" />
-          <button type="button" class="lic-expand-btn" id="licExpandAllBtn">${esc(expandAll ? ui.licCollapseAll : ui.licExpandAll)}</button>
+          <search class="cl-search-wrap">
+            <input type="search" class="cl-search" id="licSearchInput" value="${esc(state.licQuery || '')}" placeholder="${esc(ui.licSearch)}" aria-label="${esc(ui.licSearch)}" />
+          </search>
+          <button type="button" class="lic-expand-btn" id="licExpandAllBtn" aria-expanded="${expandAll}">${esc(expandAll ? ui.licCollapseAll : ui.licExpandAll)}</button>
         </div>
         <div class="lic-toolbar">
-          <div class="cl-pills">
-            ${modKeys.map(k => `<button type="button" class="cl-pill ${mod === k ? 'active' : ''}" data-lic-mod="${k}">${esc(modLabel(k))}</button>`).join('')}
+          <div class="cl-pills" role="group" aria-label="${esc(ui.licTitle.replace(/^■\s*/, ''))}">
+            ${modKeys.map(k => {
+              const active = mod === k;
+              return `<button type="button" class="cl-pill ${active ? 'active' : ''}" aria-pressed="${active}" data-lic-mod="${k}">${esc(modLabel(k))}</button>`;
+            }).join('')}
           </div>
         </div>
-        <div class="lic-list">${cards}</div>
+        <div class="lic-list" id="licList">${cards}</div>
       </main>`;
+
+    const licListEl = document.getElementById('licList');
+    const expBtn = document.getElementById('licExpandAllBtn');
+
+    const syncExpandBtnFromDom = () => {
+      if (!licListEl || !expBtn) return;
+      const items = Array.from(licListEl.querySelectorAll('details.lic-details'));
+      const allOpen = items.length > 0 && items.every((d) => d.open);
+      state.licExpandAll = allOpen;
+      expBtn.setAttribute('aria-expanded', String(allOpen));
+      expBtn.textContent = allOpen ? ui.licCollapseAll : ui.licExpandAll;
+    };
+
+    const updateLicensesList = (shouldAnnounce = false) => {
+      if (!licListEl) return;
+      const res = buildLicensesCardsHtml(entries);
+      licListEl.innerHTML = res.html;
+      bindSubpageMotion(licListEl, false);
+      licListEl.querySelectorAll('.sub-reveal').forEach(el => el.classList.add('is-revealed'));
+      syncExpandBtnFromDom();
+      if (shouldAnnounce) announce(`${ui.licTitle.replace(/^■\s*/, '')}: ${res.count}`, 220);
+    };
+
+    if (licListEl) {
+      licListEl.addEventListener('toggle', (ev) => {
+        if (ev.target && ev.target.matches && ev.target.matches('details.lic-details')) {
+          syncExpandBtnFromDom();
+        }
+      }, { capture: true });
+    }
 
     const inp = document.getElementById('licSearchInput');
     if (inp) {
       inp.addEventListener('input', () => {
         state.licQuery = inp.value;
-        const pos = inp.selectionStart;
-        renderLicenses();
-        const nextInp = document.getElementById('licSearchInput');
-        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch (e) {} }
+        updateLicensesList(true);
       });
     }
     subpageRoot.querySelectorAll('[data-lic-mod]').forEach(btn => {
-      btn.addEventListener('click', () => { state.licMod = btn.getAttribute('data-lic-mod'); renderLicenses(); });
+      btn.addEventListener('click', () => {
+        state.licMod = btn.getAttribute('data-lic-mod');
+        subpageRoot.querySelectorAll('[data-lic-mod]').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        updateLicensesList(true);
+      });
     });
-    const expBtn = document.getElementById('licExpandAllBtn');
-    if (expBtn) expBtn.addEventListener('click', () => { state.licExpandAll = !state.licExpandAll; renderLicenses(); });
+    if (expBtn) {
+      expBtn.addEventListener('click', () => {
+        const nextOpen = expBtn.getAttribute('aria-expanded') !== 'true';
+        state.licExpandAll = nextOpen;
+        if (licListEl) {
+          licListEl.querySelectorAll('details.lic-details').forEach((d) => { d.open = nextOpen; });
+        }
+        syncExpandBtnFromDom();
+      });
+    }
     bindSubpageMotion(subpageRoot, true);
   }
 
@@ -1935,10 +2212,11 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     syncSidebarRail(false);
   }
 
-  function navigate(route, pushHash = true) {
+  function navigate(route, pushHash = true, { useTransition = true } = {}) {
     const valid = route === 'home' || route === 'changelog' || route === 'licenses' || TOOLS.some(t => t.id === route);
     const nextRoute = valid ? route : 'home';
     const prevRoute = state.route;
+    const gen = ++routeRenderGen;
     state.route = nextRoute;
     state.tab = 'features';
     state.activeStep = 0;
@@ -1950,40 +2228,68 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
       else if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
     }
 
-    if (backdrop) backdrop.classList.remove('open');
+    toggleDrawer(false, { restoreFocus: false });
     const isSubpage = nextRoute !== 'home';
-    document.body.classList.toggle('is-subpage-view', isSubpage);
-    const mobBtn = document.getElementById('mobileMenuBtn');
-    if (mobBtn) mobBtn.classList.toggle('show-on-detail', nextRoute !== 'home' && nextRoute !== 'changelog' && nextRoute !== 'licenses');
-    const clNav = document.getElementById('changelogNavBtn');
-    if (clNav) clNav.classList.toggle('is-active', nextRoute === 'changelog');
-    const licNav = document.getElementById('licensesNavBtn');
-    if (licNav) licNav.classList.toggle('is-active', nextRoute === 'licenses');
-    if (onRouteChange) onRouteChange(nextRoute);
+    const applyRouteUpdate = async () => {
+      document.body.classList.toggle('is-subpage-view', isSubpage);
+      const mobBtn = document.getElementById('mobileMenuBtn');
+      if (mobBtn) mobBtn.classList.toggle('show-on-detail', nextRoute !== 'home' && nextRoute !== 'changelog' && nextRoute !== 'licenses');
+      const clNav = document.getElementById('changelogNavBtn');
+      if (clNav) clNav.classList.toggle('is-active', nextRoute === 'changelog');
+      const licNav = document.getElementById('licensesNavBtn');
+      if (licNav) licNav.classList.toggle('is-active', nextRoute === 'licenses');
+      if (onRouteChange) onRouteChange(nextRoute);
+      syncTitle();
 
-    if (nextRoute === 'home') {
-      state.detailShellMounted = false;
-      if (subpageRoot) subpageRoot.innerHTML = '';
-      renderHomeDirectory();
-      return;
-    }
-
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    unmountHeroTerrain();
-    if (nextRoute === 'changelog') {
-      state.detailShellMounted = false;
-      renderChangelog();
-    } else if (nextRoute === 'licenses') {
-      state.detailShellMounted = false;
-      renderLicenses();
-    } else if (state.detailShellMounted && document.getElementById('detailSidebar') && document.getElementById('detailMain')) {
-      if (prevRoute !== nextRoute) {
-        syncSidebarActive(nextRoute);
-        toggleDrawer(false);
-        renderDetailMainOnly(nextRoute, true);
+      if (nextRoute === 'home') {
+        state.detailShellMounted = false;
+        if (subpageRoot) subpageRoot.replaceChildren();
+        renderHomeDirectory();
+        return;
       }
+
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      unmountHeroTerrain();
+      if (nextRoute === 'changelog') {
+        state.detailShellMounted = false;
+        try {
+          await renderChangelog(gen);
+        } catch (err) {
+          console.error('Failed to load changelog:', err);
+          if (gen === routeRenderGen && subpageRoot) subpageRoot.innerHTML = `<main class="cl-page"><div class="empty-msg">${esc(tUI().empty)}</div></main>`;
+        }
+      } else if (nextRoute === 'licenses') {
+        state.detailShellMounted = false;
+        try {
+          await renderLicenses(gen);
+        } catch (err) {
+          console.error('Failed to load licenses:', err);
+          if (gen === routeRenderGen && subpageRoot) subpageRoot.innerHTML = `<main class="cl-page"><div class="empty-msg">${esc(tUI().licEmpty)}</div></main>`;
+        }
+      } else if (state.detailShellMounted && document.getElementById('detailSidebar') && document.getElementById('detailMain')) {
+        if (prevRoute !== nextRoute) {
+          syncSidebarActive(nextRoute);
+          toggleDrawer(false, { restoreFocus: false });
+          renderDetailMainOnly(nextRoute, true);
+        }
+      } else {
+        mountDetailShell(nextRoute);
+      }
+    };
+
+    const routeChanged = prevRoute !== nextRoute;
+    const shouldTransition = useTransition && routeChanged && Boolean(document.startViewTransition) && !prefersReducedMotion();
+
+    if (shouldTransition) {
+      const vt = document.startViewTransition(() => applyRouteUpdate());
+      vt.ready.catch(() => {});
+      vt.finished.catch(() => {}).finally(() => {
+        if (pushHash && gen === routeRenderGen) focusMainContent();
+      });
     } else {
-      mountDetailShell(nextRoute);
+      Promise.resolve(applyRouteUpdate()).then(() => {
+        if (pushHash && routeChanged && gen === routeRenderGen) focusMainContent();
+      });
     }
   }
 
@@ -2098,11 +2404,20 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     }
 
     // Update subpage smoothly without destroying WebGL2 hero or flashing reveal animations
-    if (state.route === 'changelog') renderChangelog();
-    else if (state.route === 'licenses') renderLicenses();
-    else mountDetailShell(state.route);
-    subpageRoot.querySelectorAll('.sub-reveal').forEach(el => el.classList.add('is-revealed'));
-    subpageRoot.querySelectorAll('.sub-enter').forEach(el => { el.classList.remove('sub-enter'); });
+    const revealAll = () => {
+      if (!subpageRoot) return;
+      subpageRoot.querySelectorAll('.sub-reveal').forEach(el => el.classList.add('is-revealed'));
+      subpageRoot.querySelectorAll('.sub-enter').forEach(el => { el.classList.remove('sub-enter'); });
+    };
+    const gen = ++routeRenderGen;
+    if (state.route === 'changelog') {
+      renderChangelog(gen).then(revealAll);
+    } else if (state.route === 'licenses') {
+      renderLicenses(gen).then(revealAll);
+    } else {
+      mountDetailShell(state.route);
+      revealAll();
+    }
   }
 
   document.addEventListener('click', (e) => {
@@ -2117,6 +2432,31 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
     }
   });
 
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const sb = document.getElementById('detailSidebar');
+    if (sb && sb.classList.contains('open')) {
+      e.preventDefault();
+      toggleDrawer(false);
+      return;
+    }
+    if (state.batchPopup && state.tab === 'usage') {
+      const tool = TOOLS.find(t => t.id === state.route);
+      if (tool) {
+        e.preventDefault();
+        state.batchPopup = null;
+        const bodyEl = document.getElementById('tabBody');
+        if (bodyEl) { bodyEl.innerHTML = renderTabBody(tool); bindTabInnerEvents(tool); }
+      }
+    }
+  });
+
+  if (mobileDrawerMq && typeof mobileDrawerMq.addEventListener === 'function') {
+    mobileDrawerMq.addEventListener('change', (ev) => {
+      if (!ev.matches) toggleDrawer(false, { restoreFocus: false });
+    });
+  }
+
   if (backdrop) backdrop.addEventListener('click', () => toggleDrawer(false));
   window.addEventListener('hashchange', () => {
     const next = parseHash();
@@ -2127,10 +2467,24 @@ export function createDocsHub({ getLang, setLang, onOpenLab, onRouteChange }) {
   lastRenderedLang = lang();
   const initRoute = parseHash();
   if (initRoute && initRoute !== 'home') {
-    navigate(initRoute, false);
+    navigate(initRoute, false, { useTransition: false });
   } else {
     renderHomeDirectory();
+    syncTitle();
   }
 
-  return { navigate, refreshLanguage, toggleDrawer, getRoute: () => state.route, UI };
+  return {
+    navigate,
+    refreshLanguage,
+    toggleDrawer,
+    syncTitle,
+    focusMainContent,
+    setHeroPaused: (paused) => {
+      if (heroGameApi && typeof heroGameApi.setPaused === 'function') {
+        heroGameApi.setPaused(paused);
+      }
+    },
+    getRoute: () => state.route,
+    UI
+  };
 }
