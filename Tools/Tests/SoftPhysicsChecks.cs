@@ -49,7 +49,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, SkinPressMaterials, SimulatorSettles, PreviewLeavesTheSceneAlone })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, HiddenSkinKeepsItsSize, SimulatorSettles, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
             catch (Exception e)
@@ -635,6 +635,32 @@ public static class SoftPhysicsChecks
         }
     }
 
+    // Outfits hide the skin with a shape key that crumples the chest. The breast must keep the size it has without it.
+    static void HiddenSkinKeepsItsSize()
+    {
+        float Radius(Fixture f, out float front)
+        {
+            object side = Get(Plan(f), "left"), shape = Get(side, "shape");
+            front = (float)Get(side, "reach");
+            return (float)Get(shape, "radius");
+        }
+        using (var f = new Fixture())
+        {
+            Mesh m = f.body.sharedMesh;
+            Vector3[] v = m.vertices;
+            float plain = Radius(f, out float reach);
+            m.AddBlendShapeFrame("Shrink_Chest", 100f, v.Select(p => p.z > 0.062f ? (new Vector3(0f, 0.05f, 0.02f) - p) * 0.95f : Vector3.zero).ToArray(), null, null);
+            m.AddBlendShapeFrame("Breast_flat", 100f, v.Select(p => new Vector3(0f, 0f, 0.7f * (0.06f - p.z))).ToArray(), null, null);
+            f.body.sharedMesh = m;
+            f.body.SetBlendShapeWeight(0, 100f);
+            Check("hidden skin keeps its size", Mathf.Abs(Radius(f, out float hidden) - plain) < 1e-5f && Mathf.Abs(hidden - reach) < 1e-5f);
+            f.body.SetBlendShapeWeight(0, 0f);
+            f.body.SetBlendShapeWeight(1, 100f);
+            Radius(f, out float flat);
+            Check("a flat chest is measured flat", flat < reach - 0.02f);
+        }
+    }
+
     // ------------------------------------------------------------------ menu
 
     static void MenuParameters()
@@ -648,7 +674,7 @@ public static class SoftPhysicsChecks
                     var d = f.Build().GetComponent<VRCAvatarDescriptor>();
                     string label = $"{menu} {q}: ";
                     var all = d.expressionParameters != null ? d.expressionParameters.parameters.Where(p => p.name.StartsWith("MCR_Soft/")).ToArray() : new VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.Parameter[0];
-                    int bits = all.Where(p => p.networkSynced).Sum(p => VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.TypeCost(p.valueType));
+                    int bits = all.Where(p => p.networkSynced).Sum(p => p.valueType == VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters.ValueType.Bool ? 1 : 8);
                     int wanted = menu == SoftMenu.None ? 0 : q == SoftQuality.Low ? 1 : menu == SoftMenu.Strength ? 9 : 2;
                     Check(label + bits + " bits", bits == wanted);
                     Check(label + "starts on", all.All(p => p.defaultValue == 1f && p.saved));
@@ -664,6 +690,20 @@ public static class SoftPhysicsChecks
                         Check(label + "resets", pb.resetWhenDisabled);
                     }
                 }
+    }
+
+    // A size or outfit menu that toggles the breast bone's object must not take the motion switch away from it.
+    static void MenuReachesToggledBones()
+    {
+        using (var f = new Fixture(true))
+        {
+            f.settings.menu = SoftMenu.Switches;
+            f.AnimateActive(AnimationUtility.CalculateTransformPath(f.left, f.root.transform));
+            var d = f.Build().GetComponent<VRCAvatarDescriptor>();
+            var fx = d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+            foreach (string bone in new[] { "Breast_L", "Breast_R" })
+                Check("motion switch reaches " + bone, fx.animationClips.Count(c => AnimationUtility.GetCurveBindings(c).Any(b => b.path.EndsWith("/" + bone) && b.propertyName == "m_Enabled")) == 2);
+        }
     }
 
     // ------------------------------------------------------------------ Skin Press

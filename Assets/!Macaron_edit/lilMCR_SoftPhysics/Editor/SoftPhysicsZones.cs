@@ -31,7 +31,8 @@ namespace lilMCR.SoftPhysics
     {
         const int MaxInfluences = 4;        // VRChat skins with four bones per vertex
         const float Share = 0.7f;           // largest part of the bone's weight a zone may take
-        const float MaxStrain = 0.2f;       // together with SoftField.MaxStrain still below 1
+        const float MaxStrain = 0.45f;
+        const float TotalStrain = 0.9f;     // zones and shapes together; below 1 no layer can pass through another
         const float MinimumShare = 0.004f;
         const float MinimumCoverage = 0.35f;
 
@@ -57,7 +58,7 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>Reads the skins and decides where zones are possible. Changes nothing. Null when they are not worth it.</summary>
-        public static SoftZones Create(SoftPlan plan, IReadOnlyList<KeyValuePair<SkinnedMeshRenderer, SoftSkin>> skins)
+        public static SoftZones Create(SoftPlan plan, SoftField field, IReadOnlyList<KeyValuePair<SkinnedMeshRenderer, SoftSkin>> skins)
         {
             var zones = new SoftZones(plan);
             foreach (SoftZoneSide z in zones.sides)
@@ -86,9 +87,8 @@ namespace lilMCR.SoftPhysics
 
             foreach (SoftZoneSide z in zones.sides)
             {
-                float strain = zones.StrainPerRadian(z);
                 float wanted = Mathf.Clamp(0.25f * plan.tuning.pitch, 0f, 14f);
-                z.angle = Mathf.Min(wanted, strain > 1e-4f ? MaxStrain / strain * Mathf.Rad2Deg : 0f);
+                z.angle = Mathf.Min(wanted, zones.LargestTurn(z, field) * Mathf.Rad2Deg);
                 if (z.angle < 0.5f) return null;
             }
             return zones;
@@ -182,6 +182,20 @@ namespace lilMCR.SoftPhysics
             return Smooth(Mathf.Sqrt(best) / blockRadius);
         }
 
+        bool NearBlocked(Vector3 p, float distance)
+        {
+            if (blocked.Count == 0) return false;
+            Vector3Int c = Cell(p);
+            int n = Mathf.CeilToInt(distance / blockRadius);
+            for (int x = -n; x <= n; x++)
+                for (int y = -n; y <= n; y++)
+                    for (int z = -n; z <= n; z++)
+                        if (blocked.TryGetValue(c + new Vector3Int(x, y, z), out List<Vector3> list))
+                            foreach (Vector3 b in list)
+                                if ((b - p).sqrMagnitude < distance * distance) return true;
+            return false;
+        }
+
         // Clothing bones that were merged onto the host sit exactly on it and move with it.
         SoftZoneSide SideOf(Transform[] bones, int index)
         {
@@ -192,20 +206,28 @@ namespace lilMCR.SoftPhysics
             return null;
         }
 
-        /// <summary>Largest strain of space when a zone turns by one radian around the host bone.</summary>
-        float StrainPerRadian(SoftZoneSide z)
+        /// <summary>Zones turn around the root of the breast. From the host bone, often deep in the chest, the lever would be so long
+        /// that the strain limit leaves almost no angle.</summary>
+        static Vector3 Pivot(in SoftSide s) { return new Vector3(s.center.x, s.center.y, s.wall); }
+
+        /// <summary>Radians a zone may turn before its strain, on top of what the shapes need at the same place, gets too large.</summary>
+        float LargestTurn(SoftZoneSide z, SoftField field)
         {
             SoftSide s = z.side.shape;
-            Vector3 pivot = frame.ToLocal(z.host.position);
-            float e = 0.01f * s.radius, worst = 0f, reach = 1.6f * s.radius;
+            Vector3 pivot = Pivot(s);
+            float e = 0.01f * s.radius, turn = 1f, reach = 1.6f * s.radius;
             // Next to a blocked vertex the share falls to zero within blockRadius; 1.5 is the steepest slope of Smooth.
-            float edge = blocked.Count > 0 ? 1.5f / blockRadius : 0f;
-            const int grid = 16;
+            float slope = 1.5f / blockRadius;
+            const int grid = 14;
+            float cell = 0.5f * new Vector3(2f * reach / grid, 2f * reach / grid, s.depth / grid).magnitude;
             for (int i = 0; i <= grid; i++)
                 for (int j = 0; j <= grid; j++)
                     for (int k = 1; k <= grid; k++)
                     {
-                        var p = new Vector3(s.center.x + reach * (2f * i / grid - 1f), s.center.y + reach * (2f * j / grid - 1f), s.wall + s.depth * k / grid);
+                        var p = new Vector3(s.center.x + reach * (2f * i / grid - 1f), s.center.y + reach * (2f * j / grid - 1f), s.wall + 1.25f * s.depth * k / grid);     // loose clothes hang in front of the tip
+                        if (Best(s, p) <= 0f) continue;
+                        float edge = NearBlocked(p, blockRadius + cell) ? slope : 0f;
+                        float room = Mathf.Min(MaxStrain, TotalStrain - field.StrainAt(p));
                         for (int n = 0; n < SoftZoneSide.Count; n++)
                         {
                             var zone = (SoftZone)n;
@@ -215,10 +237,10 @@ namespace lilMCR.SoftPhysics
                                 Raw(s, zone, p + new Vector3(e, 0, 0)) - Raw(s, zone, p - new Vector3(e, 0, 0)),
                                 Raw(s, zone, p + new Vector3(0, e, 0)) - Raw(s, zone, p - new Vector3(0, e, 0)),
                                 Raw(s, zone, p + new Vector3(0, 0, e)) - Raw(s, zone, p - new Vector3(0, 0, e))) / (2f * e);
-                            worst = Mathf.Max(worst, w + (p - pivot).magnitude * (g.magnitude + w * edge));
+                            turn = Mathf.Min(turn, room / (w + (p - pivot).magnitude * (g.magnitude + w * edge)));
                         }
                     }
-            return worst;
+            return turn;
         }
 
         // ---------------------------------------------------------------- build copy only
@@ -236,7 +258,7 @@ namespace lilMCR.SoftPhysics
                 z.root.SetParent(z.host, false);
                 z.root.rotation = frame.rotation;
                 SoftSide s = z.side.shape;
-                Vector3 pivot = frame.ToLocal(z.host.position);
+                Vector3 pivot = Pivot(s);
                 float reach = 0f;
                 for (int i = 0; i < SoftZoneSide.Count; i++)
                 {
@@ -244,6 +266,7 @@ namespace lilMCR.SoftPhysics
                     Vector3 to = new Vector3(s.center.x + d.x * s.sign, s.center.y + d.y, s.wall + 0.7f * s.depth) - pivot;
                     Transform t = new GameObject("MCR_Soft" + (SoftZone)i).transform;
                     t.SetParent(z.root, false);
+                    t.position = frame.ToWorld(pivot);
                     t.localRotation = Quaternion.FromToRotation(Vector3.up, to);
                     z.bones[i] = t;
                     reach += to.magnitude / SoftZoneSide.Count;

@@ -17,7 +17,9 @@ namespace lilMCR.SoftPhysics
 #if LILMCR_VRCSDK_AVATARS
         SoftPlan plan;
 #endif
+#pragma warning disable 0414 // only read when the avatar SDK is installed
         bool dirty = true;
+#pragma warning restore 0414
 
         [MenuItem(MenuPath, false, 54)]
         static void AddToSelectedAvatar()

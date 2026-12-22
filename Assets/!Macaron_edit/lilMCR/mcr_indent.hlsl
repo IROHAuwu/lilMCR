@@ -349,7 +349,23 @@ float3 MCR_BreastPress(float3 posWS, float3 smoothWS, float4 left, float4 right,
     return axis * (-side * back * gate);
 }
 
+// True where the breasts cannot press each other: MCR_BreastPress is exactly 0 further than two reaches from the plane.
+// Skipping there keeps the resting avatar, with no hand near, as cheap as plain Skin Press.
+bool MCR_BreastApart(float3 posWS)
+{
+    if(_MCR_IndentBreastPress <= 0.0) return true;
+    float4 left, right;
+    MCR_BreastPair(left, right);
+    float3 between = right.xyz - left.xyz;
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float reach = 2.0 * _MCR_IndentBreastPress * max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float along = dot(posWS - 0.5 * (left.xyz + right.xyz), between);
+    return left.w <= 0.0 || right.w <= 0.0 || along * along >= reach * reach * dot(between, between);
+}
+
+// The vertex stage only looks at the material: a skipped vertex hands no position to the fragments next to it.
 #define MCR_INDENT_NO_CONTACT(count) ((count) <= 0 && _MCR_IndentBreastPress <= 0.0)
+#define MCR_INDENT_NO_CONTACT_FS(count, p) ((count) <= 0 && MCR_BreastApart(p))
 #define MCR_INDENT_LOCAL(p) \
     float4 mcrBreastL, mcrBreastR; \
     MCR_BreastPair(mcrBreastL, mcrBreastR); \
@@ -385,6 +401,7 @@ float MCR_BreastEdge(float3 a, float3 b)
 #define MCR_INDENT_EDGE(p, a, b) p *= MCR_BreastEdge(a, b);
 #else
 #define MCR_INDENT_NO_CONTACT(count) ((count) <= 0)
+#define MCR_INDENT_NO_CONTACT_FS(count, p) ((count) <= 0)
 #define MCR_INDENT_LOCAL(p)
 #define MCR_INDENT_SOFTNESS _MCR_IndentSoftness
 #define MCR_INDENT_DEPTH    _MCR_IndentMaxDepth
@@ -823,7 +840,7 @@ void MCR_IndentEvalFS(
 
     int count = MCR_IndentTargetCount();
     [branch]
-    if(MCR_INDENT_NO_CONTACT(count)) return;
+    if(MCR_INDENT_NO_CONTACT_FS(count, origPosWS)) return;
 
     float mask = MCR_IndentSampleMask(uvMain);
     [branch]
@@ -910,7 +927,7 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
 
     int count = MCR_IndentTargetCount();
     [branch]
-    if(MCR_INDENT_NO_CONTACT(count)) return;
+    if(MCR_INDENT_NO_CONTACT_FS(count, indentPosHand.xyz)) return;
 
     float mask = MCR_IndentSampleMask(fd.uvMain);
     [branch]

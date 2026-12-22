@@ -119,13 +119,22 @@ namespace lilMCR.SoftPhysics
             var own = new HashSet<Mesh>();      // meshes made here, free to edit again
             // The shapes come first: they need the untouched skin. The zones then share out the weights of the same meshes.
             Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets = AddShapes(ctx, plan, own);
-            SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Switched(services, c, avatar.transform));
+            SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c));
             SplitWeights(ctx, plan, own);
             var menu = ctx.GetState<SoftMenuState>();
             SoftFx.Build(services, rig, targets, menu.shape, menu.motion);
             Built?.Invoke(plan, rig);
             Debug.Log($"[lilMCR Soft Physics] {plan.quality}: PhysBones +{rig.physBonesAdded}, colliders +{rig.collidersAdded}, contacts +{rig.contactsAdded}, "
                 + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, zones {(plan.zoneSet != null ? plan.zoneSet.Left.angle : 0f):0.0} deg, inward limit L {rig.leftInward:0.0} / R {rig.rightInward:0.0} deg");
+        }
+
+        static bool EnabledAnimated(AnimatorServicesContext services, Component c)
+        {
+            string path = services.ObjectPathRemapper.GetVirtualPathForObject(c.transform);
+            foreach (VirtualClip clip in services.AnimationIndex.GetClipsForObjectPath(path))
+                foreach (EditorCurveBinding b in clip.GetFloatCurveBindings())
+                    if (b.path == path && b.propertyName == "m_Enabled" && typeof(VRCPhysBoneBase).IsAssignableFrom(b.type)) return true;
+            return false;
         }
 
         static bool Animated(AnimatorServicesContext services, Component c, bool enabledToo)

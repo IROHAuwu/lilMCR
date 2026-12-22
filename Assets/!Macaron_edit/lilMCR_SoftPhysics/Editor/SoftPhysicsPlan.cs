@@ -161,14 +161,14 @@ namespace lilMCR.SoftPhysics
                     SoftSkin s = r == plan.body ? skin : SoftSkin.Read(r, plan.torso, plan.left.bones, plan.right.bones);
                     if (s != null) plan.skins.Add(new KeyValuePair<SkinnedMeshRenderer, SoftSkin>(r, s));
                 }
+                float flow = plan.quality >= SoftQuality.High ? plan.tuning.flow : 0f;
+                plan.field = new SoftField(plan.left.shape, plan.right.shape, flow, plan.tuning.squash);
                 if (plan.zones)
                 {
-                    plan.zoneSet = SoftZones.Create(plan, plan.skins);
+                    plan.zoneSet = SoftZones.Create(plan, plan.field, plan.skins);
                     if (plan.zoneSet == null) { plan.zones = false; plan.Cost(plan.quality); }
                 }
                 plan.PlanPress(avatar, settings);
-                float flow = plan.quality >= SoftQuality.High ? plan.tuning.flow : 0f;
-                plan.field = new SoftField(plan.left.shape, plan.right.shape, flow, plan.tuning.squash);
             }
             return plan;
         }

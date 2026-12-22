@@ -32,7 +32,7 @@ namespace lilMCR.SoftPhysics
     {
         const float SkinMargin = 0.0005f;   // keeps the inner skin half a millimetre off the middle
 
-        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched)
+        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
         {
             var result = new SoftRigResult();
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isAnimated, isSwitched);
@@ -52,9 +52,9 @@ namespace lilMCR.SoftPhysics
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both })
                 foreach (VRCPhysBoneBase pb in list)
                 {
-                    if (!pb.enabled || !pb.gameObject.activeInHierarchy) continue;
-                    // Something else already switches or animates this one; two writers would fight over it.
-                    if ((isSwitched != null && isSwitched(pb)) || (isAnimated != null && isAnimated(pb))) continue;
+                    // An outfit or size menu that toggles the object does not get in the way: both have to be on. Only another
+                    // writer of the same checkbox would.
+                    if (!pb.enabled || (isEnabledAnimated != null && isEnabledAnimated(pb))) continue;
                     result.switchable.Add(pb);
                 }
             foreach (VRCPhysBoneBase pb in result.switchable) pb.resetWhenDisabled = true;
