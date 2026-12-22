@@ -57,7 +57,7 @@ namespace liltoon_MCR
             instance.transform.localRotation = Quaternion.identity;
             instance.transform.localScale = Vector3.one;
             instance.transform.SetAsLastSibling();
-            instance.AddComponent<MacaronParamCompressor>();
+            Undo.AddComponent<MacaronParamCompressor>(instance);
             EditorSceneManager.MarkSceneDirty(avatar.scene);
             return instance;
         }

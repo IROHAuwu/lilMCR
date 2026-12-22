@@ -2166,7 +2166,9 @@ namespace liltoon_MCR.ColorChanger
             holder.transform.localRotation = Quaternion.identity;
             holder.transform.localScale = Vector3.one;
             holder.transform.SetAsLastSibling();
-            var comp = holder.AddComponent<MacaronColorChanger>();
+            var comp = Undo.AddComponent<MacaronColorChanger>(holder);
+            // Record the settings too, so a redo brings them back with the component.
+            Undo.RecordObject(comp, "lilMCR Color Changer");
             EditorUtility.CopySerialized(working, comp);
             comp.scope = target.transform;
             EditorUtility.SetDirty(comp);
