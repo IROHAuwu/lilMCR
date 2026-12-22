@@ -255,6 +255,18 @@ namespace lilMCR.MenuStudio
         }
 
         /// <summary>
+        /// Runs a change to the menu with every previewed value put back for the moment, so copies and Undo hold the
+        /// avatar's own values and not the previewed ones.
+        /// </summary>
+        public static void WithOriginals(Action change)
+        {
+            bool mine = !s_suspended && HasOwnState;
+            if (mine) Suspend();
+            try { change(); }
+            finally { if (mine) Resume(); }
+        }
+
+        /// <summary>
         /// Idempotently restores original Default flags, FX/drive overrides, and Menu Studio MPB layers onto a build clone.
         /// Safe when <paramref name="built"/> is null or when preview is inactive/suspended.
         /// </summary>

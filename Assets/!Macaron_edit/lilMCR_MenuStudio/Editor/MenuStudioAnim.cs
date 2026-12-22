@@ -259,7 +259,7 @@ namespace lilMCR.MenuStudio
 
         /// <summary>Everything Menu Studio generates for one avatar, as one FX controller (null if nothing).</summary>
         public static AnimatorController BuildController(GameObject avatarRoot, List<UnityEngine.Object> generated,
-            List<ParameterConfig> parameters)
+            List<ParameterConfig> parameters, Dictionary<string, List<string>> renamed = null)
         {
             var root = avatarRoot.transform;
             var c = new AnimatorController { name = "lilMCR Menu Studio" };
@@ -439,7 +439,11 @@ namespace lilMCR.MenuStudio
                         Debug.LogWarning("[lilMCR Menu Studio] Snapshot '" + sn.name + "' referenced out-of-range Cycle value " + val + " for '" + v.parameter + "' (valid 0.." + (maxStates - 1) + "); clamped to " + clamped + ".");
                         val = clamped;
                     }
-                    driver.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Set, name = v.parameter, value = val });
+                    // The driver sits at the avatar root, outside the accessories whose MA Parameters rename the parameter.
+                    List<string> names;
+                    if (renamed == null || !renamed.TryGetValue(v.parameter, out names)) names = new List<string> { v.parameter };
+                    foreach (string name in names)
+                        driver.parameters.Add(new VRC_AvatarParameterDriver.Parameter { type = VRC_AvatarParameterDriver.ChangeType.Set, name = name, value = val });
                 }
                 var go = idle.AddTransition(apply);
                 go.hasExitTime = false;

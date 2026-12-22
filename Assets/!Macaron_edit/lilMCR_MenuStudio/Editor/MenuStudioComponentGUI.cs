@@ -52,7 +52,13 @@ namespace lilMCR.MenuStudio
             remove = false;
             bool changed = false;
             string picked;
-            if (s_picked.TryGetValue(d, out picked)) { s_picked.Remove(d); d.property = picked; changed = true; }
+            if (s_picked.TryGetValue(d, out picked))
+            {
+                s_picked.Remove(d);
+                bool first = string.IsNullOrEmpty(d.property) && d.keys.TrueForAll(x => x.value == d.keys[0].value);
+                d.property = picked; changed = true;
+                if (first) ResetKeys(d);
+            }
             using (new EditorGUILayout.HorizontalScope())
             {
                 var t = (GameObject)EditorGUILayout.ObjectField(d.target, typeof(GameObject), true);
@@ -62,7 +68,7 @@ namespace lilMCR.MenuStudio
                     d.target = t; changed = true;
                 }
                 var k = (MSDriveKind)EditorGUILayout.Popup((int)d.kind, Kinds(), GUILayout.Width(90));
-                if (k != d.kind) { d.kind = k; changed = true; }
+                if (k != d.kind) { d.kind = k; d.property = ""; ResetKeys(d); changed = true; }
                 if (GUILayout.Button("×", GUILayout.Width(22))) remove = true;
             }
             if (d.target == null) return changed;
@@ -128,6 +134,13 @@ namespace lilMCR.MenuStudio
                 else EditorGUILayout.LabelField(MSText.T("這個物件沒有材質"), EditorStyles.miniLabel);
             }
             return changed;
+        }
+
+        /// <summary>Keys of another kind or property mean nothing here (on/off as a scale flattens the object): start from the scene's value.</summary>
+        static void ResetKeys(MSDrive d)
+        {
+            var now = MSAnim.CurrentValue(d);
+            for (int i = 0; i < d.keys.Count; i++) d.keys[i] = new MSKey(d.keys[i].time, now);
         }
 
         /// <summary>

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using liltoon_MCR;
 using nadena.dev.modular_avatar.core;
+using nadena.dev.modular_avatar.core.menu;
 using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
@@ -57,7 +58,7 @@ namespace lilMCR.MenuStudio
             Undo.SetCurrentGroupName(UndoName);
             ExtractOwnMenu(avatar);
             foreach (var inst in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
-                if (inst.menuToAppend != null && !EditorUtility.IsPersistent(inst) && !IsFaceEmoInstaller(inst)) ConvertInstallerAsset(inst);
+                if (AppendsAsset(inst) && !EditorUtility.IsPersistent(inst) && !IsFaceEmoInstaller(inst)) ConvertInstallerAsset(inst);
             for (int pass = 0; pass < 32; pass++)
             {
                 bool any = false;
@@ -78,13 +79,61 @@ namespace lilMCR.MenuStudio
         {
             if (avatar == null) return false;
             foreach (var inst in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
-                if (inst.menuToAppend != null && !EditorUtility.IsPersistent(inst) && !IsFaceEmoInstaller(inst)) return true;
+                if (AppendsAsset(inst) && !EditorUtility.IsPersistent(inst) && !IsFaceEmoInstaller(inst)) return true;
             foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
                 if (item.Control != null && item.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
                     && item.MenuSource == SubmenuSource.MenuAsset && item.Control.subMenu != null
                     && MSModel.CanRestructure(item.transform, true) && !LoopsBack(item)
                     && !IsFaceEmoMenuAsset(item.Control.subMenu)) return true;
             return false;
+        }
+
+        /// <summary>MA ignores the menu asset of an installer whose object has a menu item or group of its own.</summary>
+        static bool AppendsAsset(ModularAvatarMenuInstaller inst)
+        {
+            return inst.menuToAppend != null && inst.GetComponent<MenuSource>() == null;
+        }
+
+        /// <summary>
+        /// Installers that install into a menu asset that is being replaced by objects: MA would no longer find that menu
+        /// and drop their controls. They follow it with an Install Target (into the root menu they need none).
+        /// </summary>
+        static void KeepInstallersOf(VRCExpressionsMenu menu, Transform submenu, VRCAvatarDescriptor avatar)
+        {
+            if (menu == null || avatar == null) return;
+            foreach (var inst in avatar.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
+            {
+                if (inst.installTargetMenu != menu) continue;
+                if (submenu != null)
+                {
+                    if (submenu.IsChildOf(inst.transform)) continue;
+                    if (!HasInstallTarget(inst, avatar) && CreateInstallTarget(submenu, inst) == null) continue;
+                }
+                Undo.RecordObject(inst, UndoName);
+                inst.installTargetMenu = null;
+                EditorUtility.SetDirty(inst);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(inst);
+            }
+        }
+
+        static bool HasInstallTarget(ModularAvatarMenuInstaller installer, VRCAvatarDescriptor avatar)
+        {
+            if (MSModel.InstallTargetType == null) return false;
+            foreach (Component t in avatar.GetComponentsInChildren(MSModel.InstallTargetType, true))
+                if (MSModel.InstallerOfTarget(t) == installer) return true;
+            return false;
+        }
+
+        static Transform CreateInstallTarget(Transform parent, ModularAvatarMenuInstaller installer)
+        {
+            var go = new GameObject(PlainName(installer.gameObject.name));
+            Undo.RegisterCreatedObjectUndo(go, UndoName);
+            Undo.SetTransformParent(go.transform, parent, UndoName);
+            ResetLocal(go.transform);
+            var target = Undo.AddComponent(go, MSModel.InstallTargetType);
+            if (target == null) { Undo.DestroyObjectImmediate(go); return null; }
+            MSModel.SetInstallerOfTarget(target, installer);
+            return go.transform;
         }
 
         /// <summary>True when a VRCExpressionsMenu asset belongs to FaceEmo and must stay dynamic.</summary>
@@ -187,6 +236,7 @@ namespace lilMCR.MenuStudio
             if (menu != null && menu.controls != null && menu.controls.Count > 0)
             {
                 foreach (var c in menu.controls) CreateItemFromControl(root.transform, c);
+                KeepInstallersOf(menu, null, avatar);
                 Undo.RecordObject(avatar, UndoName);
                 avatar.expressionsMenu = PlaceholderMenu(avatar);
                 EditorUtility.SetDirty(avatar);
@@ -254,6 +304,7 @@ namespace lilMCR.MenuStudio
             Undo.RecordObject(item, UndoName);
             if (menu != null && menu.controls != null)
                 foreach (var c in menu.controls) CreateItemFromControl(item.transform, c);
+            KeepInstallersOf(menu, item.transform, item.GetComponentInParent<VRCAvatarDescriptor>(true));
             item.MenuSource = SubmenuSource.Children;
             item.Control.subMenu = null;
             if (menu != null)
@@ -357,6 +408,9 @@ namespace lilMCR.MenuStudio
             if (slot == null || targetPage == null) return false;
             if (slot.IsVrcFury) return targetPage.Editable || targetPage.isVrcFuryVirtual || targetPage.IsRoot;
             if (slot.IsLilycal) return targetPage.Editable || targetPage.liFolder != null;
+            // An accessory placed inside its own menu is a loop: MA would show none of it.
+            if (slot.Foreign && targetPage.childRoot != null && targetPage.childRoot.transform.IsChildOf(slot.installer.transform)
+                && (slot.installTarget != null || slot.MoveHandle == null)) return false;
             return targetPage.Editable;
         }
 
@@ -414,6 +468,9 @@ namespace lilMCR.MenuStudio
                 }
                 if (ok && index != int.MaxValue && !string.IsNullOrEmpty(finalPath))
                 {
+                    // VRCFury takes the control out before it inserts it again.
+                    int from = sameFolder ? page.slots.IndexOf(slot) : -1;
+                    if (from >= 0 && from < index) index--;
                     int clampedPos = Mathf.Clamp(index, 0, Mathf.Max(0, page.slots.Count));
                     MSVrcFury.UpsertReorderMenuItem(av, finalPath, clampedPos);
                 }
@@ -436,14 +493,8 @@ namespace lilMCR.MenuStudio
             if (handle == null || !MSModel.CanRestructure(handle))
             {
                 // Accessory without a movable object of its own: create the install target here.
-                var go = new GameObject(PlainName(slot.installer.gameObject.name));
-                Undo.RegisterCreatedObjectUndo(go, UndoName);
-                Undo.SetTransformParent(go.transform, parent, UndoName);
-                ResetLocal(go.transform);
-                var target = Undo.AddComponent(go, MSModel.InstallTargetType);
-                if (target == null) { Undo.DestroyObjectImmediate(go); return false; }
-                MSModel.SetInstallerOfTarget(target, slot.installer);
-                handle = go.transform;
+                handle = CreateInstallTarget(parent, slot.installer);
+                if (handle == null) return false;
             }
             if (handle == parent || parent.IsChildOf(handle)) return false;   // into itself
             if (handle.parent == parent && handle.GetSiblingIndex() < sibling) sibling--;
@@ -465,6 +516,7 @@ namespace lilMCR.MenuStudio
         public static ModularAvatarMenuItem Group(MSSlot dragged, MSSlot target, MSPage page, int targetIndex, string folderName, VRCAvatarDescriptor avatar = null)
         {
             if (!CanMove(dragged) || !CanMove(target) || page == null || !page.Editable) return null;
+            if (!CanDropIntoPage(dragged, page) || !CanDropIntoPage(target, page)) return null;
             var folder = CreateItem(page, targetIndex, MSNewKind.SubMenu, folderName);
             if (folder == null) return null;
             var sub = new MSPage { childRoot = folder.gameObject, parent = page, title = folder.name };
@@ -877,12 +929,13 @@ namespace lilMCR.MenuStudio
         /// </summary>
         public static bool ConvertInstallerAsset(ModularAvatarMenuInstaller installer)
         {
-            if (installer == null || installer.menuToAppend == null) return false;
+            if (installer == null || !AppendsAsset(installer)) return false;
             if (IsFaceEmoInstaller(installer)) return false;
             var menu = installer.menuToAppend;
             Undo.RecordObject(installer, UndoName);
             if (installer.GetComponent<ModularAvatarMenuGroup>() == null) Undo.AddComponent<ModularAvatarMenuGroup>(installer.gameObject);
             if (menu.controls != null) foreach (var c in menu.controls) CreateItemFromControl(installer.transform, c);
+            KeepInstallersOf(menu, installer.transform, installer.GetComponentInParent<VRCAvatarDescriptor>(true));
             installer.menuToAppend = null;
             EditorUtility.SetDirty(installer);
             return true;
@@ -910,8 +963,7 @@ namespace lilMCR.MenuStudio
             if (slot == null || slot.kind == MSSlotKind.More) { reason = "不可複製的項目。"; return false; }
             if (slot.IsSps) { reason = "SPS 系統動態產生的選單不可直接複製。"; return false; }
             if (MSVrcFury.CanEditToggle(slot)) return true;
-            if (slot.kind == MSSlotKind.MenuItem && slot.item != null && !slot.IsLilycal && MSModel.CanRestructure(slot.item.transform))
-                return true;
+            if (slot.Editable && !slot.IsLilycal) return true;   // not an item that sits on the clothes themselves
             reason = "僅支援複製可編輯的 MA 項目與 VRCFury Toggle。";
             return false;
         }
@@ -936,11 +988,50 @@ namespace lilMCR.MenuStudio
                 var item = clone.GetComponent<ModularAvatarMenuItem>();
                 if (item != null && !string.IsNullOrEmpty(item.label)) item.label = item.label + " (Copy)";
                 ReassignClonedControlParameters(clone, item);
+                SeparateClonedToggles(clone, slot.item.gameObject);
                 Touch(clone.transform);
                 Undo.CollapseUndoOperations(group);
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// A copied toggle with a parameter Menu Studio named would answer to the original's value. A copy inside an
+        /// exclusive group becomes one more choice of it; a copy of a whole group (or a lone toggle) gets its own parameter.
+        /// </summary>
+        static void SeparateClonedToggles(GameObject clone, GameObject source)
+        {
+            var avatar = clone.GetComponentInParent<VRCAvatarDescriptor>(true);
+            Transform root = avatar != null ? avatar.transform : clone.transform.root;
+            var copies = new Dictionary<string, List<ModularAvatarMenuItem>>();
+            foreach (var it in clone.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+            {
+                string p = ParamOf(it);
+                if (it.Control == null || it.Control.type != VRCExpressionsMenu.Control.ControlType.Toggle || !p.StartsWith("MS/", StringComparison.Ordinal)) continue;
+                List<ModularAvatarMenuItem> l;
+                if (!copies.TryGetValue(p, out l)) copies[p] = l = new List<ModularAvatarMenuItem>();
+                l.Add(it);
+            }
+            foreach (var kv in copies)
+            {
+                var members = new List<ModularAvatarMenuItem>();
+                bool others = false;
+                foreach (var it in root.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+                {
+                    if (ParamOf(it) != kv.Key) continue;
+                    members.Add(it);
+                    if (!it.transform.IsChildOf(clone.transform) && !it.transform.IsChildOf(source.transform)) others = true;
+                }
+                string own = others ? kv.Key : UniqueParameterUnder(root, kv.Key);
+                foreach (var it in kv.Value)
+                {
+                    it.Control.parameter = new VRCExpressionsMenu.Control.Parameter { name = own };
+                    if (others) { it.automaticValue = true; it.isDefault = false; }
+                    EditorUtility.SetDirty(it);
+                }
+                if (others) FixGroupValues(members);
+            }
         }
 
         static void ReassignClonedControlParameters(GameObject clone, ModularAvatarMenuItem item)
@@ -1031,7 +1122,7 @@ namespace lilMCR.MenuStudio
                 Rename(slot.item, label);
                 return true;
             }
-            if (MSVrcFury.CanEditToggle(slot))
+            if (MSVrcFury.CanEditToggle(slot) && string.Equals(slot.vfCurrentPath, slot.vfSourcePath, StringComparison.Ordinal))
                 return MSVrcFury.RenameToggle(slot, label);
             if (slot.kind == MSSlotKind.VrcFurySps && !slot.vfIsSpsChild)
                 return MSVrcFury.MoveOrRenameSpsRoot(avatar, MSVrcFury.CombinePath(ParentFolderPath(slot.vfCurrentPath), label), slot.vfSpsOptions);

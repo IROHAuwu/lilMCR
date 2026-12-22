@@ -355,14 +355,16 @@ namespace lilMCR.MenuStudio
             public override bool Equals(object obj)
             {
                 var other = obj as AssetPageKey;
-                return other != null && ReferenceEquals(parent, other.parent) && ReferenceEquals(asset, other.asset);
+                if (other == null || !ReferenceEquals(asset, other.asset)) return false;
+                // By the parent's key, not its page: the open page is found again after the model was rebuilt.
+                return ReferenceEquals(parent, other.parent) || (parent != null && other.parent != null && Equals(parent.key, other.parent.key));
             }
 
             public override int GetHashCode()
             {
                 unchecked
                 {
-                    int h1 = parent != null ? parent.GetHashCode() : 0;
+                    int h1 = parent != null && parent.key != null ? parent.key.GetHashCode() : 0;
                     int h2 = asset != null ? asset.GetHashCode() : 0;
                     return (h1 * 397) ^ h2;
                 }

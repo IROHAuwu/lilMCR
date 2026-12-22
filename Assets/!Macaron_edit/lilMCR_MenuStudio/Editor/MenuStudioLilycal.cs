@@ -591,7 +591,7 @@ namespace lilMCR.MenuStudio
                 MSPage targetParent = ResolveSlashPath(model, baseParent, groupName, out leaf, settingsComp != null ? settingsComp : dressers[0]);
                 groupPage = new MSPage
                 {
-                    key = settingsComp != null ? (object)settingsComp : new object(),
+                    key = settingsComp != null ? (object)settingsComp : "LI AutoDresser",
                     parent = targetParent,
                     title = leaf,
                 };
@@ -695,7 +695,7 @@ namespace lilMCR.MenuStudio
                 }
                 var sub = new MSPage
                 {
-                    key = new object(),
+                    key = (cur.key, "LI/" + folderName),   // same key after a rebuild: the window stays on this page
                     parent = cur,
                     title = folderName,
                 };

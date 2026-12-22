@@ -945,6 +945,7 @@ namespace lilMCR.MenuStudio
             nameProp.stringValue = newPath;
             so.ApplyModifiedProperties();
             EditorUtility.SetDirty(slot.vfComponent);
+            RewriteRulePaths(slot.vfComponent.GetComponentInParent<VRCAvatarDescriptor>(true), slot.vfCurrentPath, newPath);
             return true;
         }
 
@@ -1306,7 +1307,8 @@ namespace lilMCR.MenuStudio
                     }
                 }
 
-                string origFrom = match != null ? GetString(s_moveFromPath, s_contentField.GetValue(match)) : (!string.IsNullOrEmpty(sourcePath) ? sourcePath : currentPath);
+                // A new rule runs after the ones that brought the control to currentPath (its folder may have been moved).
+                string origFrom = match != null ? GetString(s_moveFromPath, s_contentField.GetValue(match)) : (!string.IsNullOrEmpty(currentPath) ? currentPath : sourcePath);
 
                 if (match != null && !string.IsNullOrEmpty(toPath) && string.Equals(origFrom, toPath, StringComparison.Ordinal)
                     && CanDirectDestroyComponent(match))
@@ -1416,15 +1418,20 @@ namespace lilMCR.MenuStudio
             try
             {
                 Component match = null;
+                bool later = false;
                 foreach (var c in avatar.GetComponents(s_vrcFuryType))
                 {
                     if (c == null || s_contentField == null) continue;
                     var f = s_contentField.GetValue(c);
-                    if (f != null && f.GetType() == s_reorderMenuItemType && string.Equals(GetString(s_reorderPath, f), path, StringComparison.Ordinal))
-                    {
-                        match = c;
-                        break;
-                    }
+                    if (f == null || f.GetType() != s_reorderMenuItemType) continue;
+                    if (match != null) { later = true; break; }
+                    if (string.Equals(GetString(s_reorderPath, f), path, StringComparison.Ordinal)) match = c;
+                }
+                // Rules run in component order: the newest position must be set last, or a later rule shifts it.
+                if (later && CanDirectDestroyComponent(match))
+                {
+                    Undo.DestroyObjectImmediate(match);
+                    match = null;
                 }
                 bool created = false;
                 if (match == null)

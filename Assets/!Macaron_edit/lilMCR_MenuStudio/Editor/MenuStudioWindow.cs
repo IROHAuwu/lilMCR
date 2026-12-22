@@ -122,7 +122,11 @@ namespace lilMCR.MenuStudio
             var w = GetWindow<MenuStudioWindow>();
             w.titleContent = new GUIContent("Menu Studio");
             w.minSize = new Vector2(760, 560);
-            if (a != null) { w.avatar = a; w.page = null; w.selected = null; w.needsRebuild = true; }
+            if (a != null)
+            {
+                if (a != w.avatar) MSPreview.EndAll();
+                w.avatar = a; w.page = null; w.selected = null; w.needsRebuild = true;
+            }
             w.Show();
         }
 
@@ -221,7 +225,7 @@ namespace lilMCR.MenuStudio
             var go = Selection.activeGameObject;
             if (go == null) return;
             var d = go.GetComponentInParent<VRCAvatarDescriptor>();
-            if (d != null && d != avatar) { avatar = d; page = null; selected = null; ForceDirty(); }
+            if (d != null && d != avatar) { MSPreview.EndAll(); avatar = d; page = null; selected = null; ForceDirty(); }
         }
 
         void Update()
@@ -850,7 +854,8 @@ namespace lilMCR.MenuStudio
         {
             if (s == null || s.kind == MSSlotKind.More) return false;
             if (s.IsVrcFury) return !string.IsNullOrEmpty(s.vfCurrentPath) || !string.IsNullOrEmpty(s.vfSourcePath);
-            return s.item != null && s.PropertiesEditable && !s.IsLilycal;
+            return s.item != null && s.PropertiesEditable && !s.IsLilycal
+                && (s.installTarget != null || !MSLilycal.IsProtectedTransform(s.item.transform, s.ownerModel));
         }
 
         void DrawTrash()
@@ -990,7 +995,7 @@ namespace lilMCR.MenuStudio
                         int index = sector > 0 ? offset + sector - 1 + (frac > 0.5f ? 1 : 0) : int.MaxValue;
                         var dropPage = page;
                         // Dialogs are not shown inside the drag event itself.
-                        EditorApplication.delayCall += () => DropObjects(dropPage, index, onto, objs);
+                        EditorApplication.delayCall += () => MSPreview.WithOriginals(() => DropObjects(dropPage, index, onto, objs));
                         GUIUtility.ExitGUI();
                     }
                     e.Use();
@@ -1106,7 +1111,7 @@ namespace lilMCR.MenuStudio
                         if (group0 && dst0 != null && dst0 != src0 && !mergeChoice) involved.Add(dst0);
                         if (!mergeChoice && involved.Exists(x => AsksUnpackToMove(x)))
                             EditorApplication.delayCall += () => Restructure(involved, () => { Drop(src0, shown0, off0, sec0, group0, zone0); return true; });
-                        else Drop(src0, shown0, off0, sec0, group0, zone0);
+                        else MSPreview.WithOriginals(() => Drop(src0, shown0, off0, sec0, group0, zone0));
                     }
                     dragSlot = null;
                     dragging = false;
@@ -1142,8 +1147,11 @@ namespace lilMCR.MenuStudio
                 ts.Add(s.item.transform);
                 if (label.Length == 0) label = MSEdit.PlainName(s.name);
             }
-            if (ts.Count > 0 && !MSEdit.EnsureRestructurable(ts, avatar != null ? avatar.gameObject : null, label)) return;
-            if (action()) ForceDirty();
+            MSPreview.WithOriginals(() =>
+            {
+                if (ts.Count > 0 && !MSEdit.EnsureRestructurable(ts, avatar != null ? avatar.gameObject : null, label)) return;
+                if (action()) ForceDirty();
+            });
             Undo.CollapseUndoOperations(group);
         }
 
@@ -1207,7 +1215,7 @@ namespace lilMCR.MenuStudio
 
             string dupReason;
             if (MSEdit.CanDuplicate(s, out dupReason))
-                menu.AddItem(new GUIContent(MSText.T("複製項目")), false, () => { if (MSEdit.Duplicate(s, model)) ForceDirty(); });
+                menu.AddItem(new GUIContent(MSText.T("複製項目")), false, () => MSPreview.WithOriginals(() => { if (MSEdit.Duplicate(s, model)) ForceDirty(); }));
             else if (!string.IsNullOrEmpty(dupReason))
                 menu.AddDisabledItem(new GUIContent(MSText.T("複製項目") + " (" + MSText.T(dupReason) + ")"));
 
@@ -1897,7 +1905,7 @@ namespace lilMCR.MenuStudio
                     {
                         DragAndDrop.AcceptDrag();
                         var objs = MSEdit.AcceptTargets(DragAndDrop.objectReferences, item);
-                        if (objs.Count > 0) AddToToggle(item, objs);
+                        if (objs.Count > 0) MSPreview.WithOriginals(() => AddToToggle(item, objs));
                     }
                     e.Use();
                 }

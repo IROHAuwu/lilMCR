@@ -46,7 +46,7 @@ namespace lilMCR.MenuStudio
             if (root == null) return;
             var generated = new List<Object>();
             var parameters = new List<ParameterConfig>();
-            var controller = MSAnim.BuildController(root, generated, parameters);
+            var controller = MSAnim.BuildController(root, generated, parameters, RenamedParameters(ctx));
             if (controller == null) return;
             foreach (var o in generated)
                 if (o != null) ctx.AssetSaver.SaveAsset(o);
@@ -61,6 +61,24 @@ namespace lilMCR.MenuStudio
             merge.deleteAttachedAnimator = true;
             var param = holder.AddComponent<ModularAvatarParameters>();
             param.parameters = parameters;
+        }
+
+        /// <summary>The names the menu items' parameters have in the finished avatar (MA Parameters may rename them per accessory).</summary>
+        static Dictionary<string, List<string>> RenamedParameters(BuildContext ctx)
+        {
+            var names = new Dictionary<string, List<string>>();
+            if (ctx.AvatarRootObject.GetComponentInChildren<MacaronMenuSnapshot>(true) == null) return names;
+            var info = ParameterInfo.ForContext(ctx);
+            foreach (var item in ctx.AvatarRootObject.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+            {
+                string raw = MSEdit.ParamOf(item);
+                if (raw.Length == 0) continue;
+                string final = info.GetParameterRemappingsAt(item.gameObject).TryGetValue((ParameterNamespace.Animator, raw), out var map)
+                    ? map.ParameterName : raw;
+                if (!names.TryGetValue(raw, out var list)) names[raw] = list = new List<string>();
+                if (!list.Contains(final)) list.Add(final);
+            }
+            return names;
         }
 
         static void Titles(BuildContext ctx)
@@ -94,6 +112,81 @@ namespace lilMCR.MenuStudio
                 string own = string.IsNullOrEmpty(item.label) ? item.gameObject.name : item.label;
                 item.label = own + "\n" + MSModel.TitleText(t);
             }
+        }
+    }
+
+    [ParameterProviderFor(typeof(MacaronMenuRadial))]
+    internal sealed class MenuRadialParameterProvider : IParameterProvider
+    {
+        private readonly MacaronMenuRadial _radial;
+
+        public MenuRadialParameterProvider(MacaronMenuRadial radial)
+        {
+            _radial = radial;
+        }
+
+        public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
+        {
+            if (_radial == null || !_radial.enabled || !_radial.gameObject.activeInHierarchy) yield break;
+            if (string.IsNullOrEmpty(_radial.parameter) || _radial.drives.Count == 0) yield break;
+
+            yield return new ProvidedParameter(
+                _radial.parameter,
+                ParameterNamespace.Animator,
+                _radial,
+                MenuStudioPlugin.Instance,
+                AnimatorControllerParameterType.Float)
+            {
+                WantSynced = true,
+                DefaultValue = _radial.defaultValue,
+            };
+        }
+
+        public void RemapParameters(ref ImmutableDictionary<(ParameterNamespace, string), ParameterMapping> nameMap, BuildContext context = null)
+        {
+        }
+
+        public void ObserveDependencies(ComputeContext context)
+        {
+            if (_radial != null) context.Observe(_radial);
+        }
+    }
+
+    [ParameterProviderFor(typeof(MacaronMenuPuppet))]
+    internal sealed class MenuPuppetParameterProvider : IParameterProvider
+    {
+        private readonly MacaronMenuPuppet _puppet;
+
+        public MenuPuppetParameterProvider(MacaronMenuPuppet puppet)
+        {
+            _puppet = puppet;
+        }
+
+        public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
+        {
+            if (_puppet == null || !_puppet.enabled || !_puppet.gameObject.activeInHierarchy) yield break;
+            if (string.IsNullOrEmpty(_puppet.parameterX) || string.IsNullOrEmpty(_puppet.parameterY) || _puppet.drives.Count == 0) yield break;
+
+            foreach (string name in new[] { _puppet.parameterX, _puppet.parameterY })
+                yield return new ProvidedParameter(
+                    name,
+                    ParameterNamespace.Animator,
+                    _puppet,
+                    MenuStudioPlugin.Instance,
+                    AnimatorControllerParameterType.Float)
+                {
+                    WantSynced = true,
+                    DefaultValue = 0f,
+                };
+        }
+
+        public void RemapParameters(ref ImmutableDictionary<(ParameterNamespace, string), ParameterMapping> nameMap, BuildContext context = null)
+        {
+        }
+
+        public void ObserveDependencies(ComputeContext context)
+        {
+            if (_puppet != null) context.Observe(_puppet);
         }
     }
 
