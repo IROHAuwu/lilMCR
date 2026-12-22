@@ -49,6 +49,8 @@ public static class RedoChecks
             foreach (Transform child in t) Visit(child, path);
         }
         foreach (var go in EditorSceneManager.GetActiveScene().GetRootGameObjects().OrderBy(g => g.name)) Visit(go.transform, "");
+        foreach (var m in Object.FindObjectsOfType<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null).Distinct())
+            s["material " + AssetDatabase.GetAssetPath(m)] = EditorJsonUtility.ToJson(m, true);
         return s;
     }
 
@@ -269,6 +271,83 @@ public static class RedoChecks
     static void PcssApply() => RoundTrip(ToPcss);
     static void LightAdjusterWithPcss() => RoundTrip(() => MacaronLightAdjuster.Generate(avatar, Folder), ToPcss);
 
+    static void MenuOnly(int skipped)
+    {
+        int items = MacaronLightAdjuster.ItemCount;
+        var selection = Enumerable.Range(0, items).Select(MacaronLightAdjuster.ItemEnabled).ToArray();
+        var window = ScriptableObject.CreateInstance(Find("liltoon_MCR.MacaronConverter"));
+        try
+        {
+            for (int i = 0; i < items; i++) MacaronLightAdjuster.SetItemEnabled(i, i != skipped);
+            window.GetType().GetField("avatar", All).SetValue(window, avatar);
+            window.GetType().GetMethod("RunMenuOnly", All).Invoke(window, null);
+            Require(MacaronLightAdjuster.FindAdjuster(avatar) != null, "no menu: " + window.GetType().GetField("resultMessage", All).GetValue(window));
+        }
+        finally
+        {
+            Object.DestroyImmediate(window);
+            for (int i = 0; i < items; i++) MacaronLightAdjuster.SetItemEnabled(i, selection[i]);
+        }
+    }
+
+    // The menu-only button of the converter: materials and the depth source stay exactly as they are.
+    static void MenuOnlyButton()
+    {
+        foreach (Action prepare in new Action[] { () => { }, ToPcss, () => { ToPcss(); MacaronDepthSource.InstallAndSync(avatar); MenuOnly(-1); } })
+        {
+            string Materials() => string.Join("\n", avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Select(m => AssetDatabase.GetAssetPath(m) + EditorJsonUtility.ToJson(m)));
+            string Depth() { var t = MacaronContainer.FindDepthSource(avatar); return t == null ? "none" : EditorJsonUtility.ToJson(t.gameObject) + string.Join("", t.GetComponentsInChildren<Component>(true).Select(Json)); }
+            string materials = null, depth = null;
+            RoundTrip(() =>
+            {
+                materials = Materials(); depth = Depth();
+                MenuOnly(1);
+                Require(Materials() == materials, "materials changed");
+                Require(Depth() == depth, "depth source changed");
+            }, prepare);
+            Require(Materials() == materials && Depth() == depth, "undo or redo changed materials or the depth source");
+        }
+    }
+
+    static void MenuOnlyManyMaterials()
+    {
+        NewAvatar();
+        for (int i = 0; i < 300; i++)
+        {
+            var r = Object.Instantiate(body.gameObject, avatar.transform).GetComponent<SkinnedMeshRenderer>();
+            r.name = "Part " + i;
+            var m = new Material(body.sharedMaterial);
+            AssetDatabase.CreateAsset(m, Folder + "/Many" + i + ".mat");
+            r.sharedMaterial = m;
+        }
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        MenuOnly(-1); long first = time.ElapsedMilliseconds;
+        time.Restart(); MenuOnly(1); long update = time.ElapsedMilliseconds;
+        time.Restart(); Undo.PerformUndo(); Pending(); long undo = time.ElapsedMilliseconds;
+        Debug.Log("REDO TIME menu only, 300 materials: add " + first + " ms, update " + update + " ms, undo " + undo + " ms");
+    }
+
+    static void Converter() => RoundTrip(() =>
+    {
+        var type = Find("liltoon_MCR.MacaronConverter");
+        var window = ScriptableObject.CreateInstance(type);
+        try
+        {
+            type.GetField("avatar", All).SetValue(window, avatar);
+            type.GetField("direction", All).SetValue(window, Find("liltoon_MCR.MacaronCore").GetMethod("DefaultDirection", All).Invoke(null, null));
+            type.GetField("space", All).SetValue(window, Find("liltoon_MCR.MacaronCore").GetMethod("DefaultSpace", All).Invoke(null, null));
+            type.GetField("directionInit", All).SetValue(window, true);
+            type.GetMethod("BuildPlan", All).Invoke(window, null);
+            type.GetMethod("Run", All).Invoke(window, null);
+            Require(MacaronCore.IsMacaronMaterial(body.sharedMaterial), "not converted: " + type.GetField("resultMessage", All).GetValue(window));
+        }
+        finally { Object.DestroyImmediate(window); }
+    }, () => body.sharedMaterial.shader = Shader.Find("lilToon"));
+
+    static void PcssRemove() => RoundTrip(() => Find("lilMCR.PCSS.LilMCRPcssSetup").GetMethod("Remove", All, null, new[] { typeof(GameObject) }, null).Invoke(null, new object[] { avatar }),
+        () => { ToPcss(); MacaronLightAdjuster.Generate(avatar, Folder); });
+    static void DisableDepthFeatures() => RoundTrip(() => MacaronDepthSource.DisableDepthFeaturesForPcssOnly(avatar), () => { ToPcss(); MacaronDepthSource.InstallAndSync(avatar); });
+
     static void BodyStudioToggle() => RoundTrip(BodyStudio);
     static void RemoveBodyStudioToggle() => RoundTrip(() => Call("lilMCR.BodyStudio.BodyStudioMenuIntegrator", "CleanupInGameToggleSetup", avatar), BodyStudio);
     static void BodyStudio()
@@ -291,7 +370,7 @@ public static class RedoChecks
         foreach (var test in new Action[] { Detach, DetachStatic, DetachIndependent, Mirror, MirrorDetach, Delete, LightAdjuster, LightAdjusterItem, DepthSource, SkinPress,
             TestHand, Compressor, EyeCap, FaceFix, SheerHair, PcssLight, PcssApply, LightAdjusterWithPcss, MenuRoot, MenuItems, MenuMove, MenuGroup,
             MenuDelete, MenuDuplicate, MenuToggle, SkinPressWithMenu, LightAdjusterAfterSkinPress, RemoveSkinPress, RemoveDepthSource, RemoveLightAdjuster,
-            WorldShadow, BodyStudioToggle, RemoveBodyStudioToggle })
+            WorldShadow, Converter, PcssRemove, DisableDepthFeatures, MenuOnlyButton, MenuOnlyManyMaterials, BodyStudioToggle, RemoveBodyStudioToggle })
         {
             try { test(); Debug.Log("REDO PASS " + test.Method.Name); passed++; }
             catch (Exception e) { Debug.LogError("REDO FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
