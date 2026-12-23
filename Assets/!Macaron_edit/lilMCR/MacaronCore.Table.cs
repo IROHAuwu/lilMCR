@@ -407,6 +407,7 @@ namespace liltoon_MCR
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneSize", "網點大小（公分）", MacaronPropKind.Slider, "網點和間距一起放大縮小。")));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneDensity", "網點密度", MacaronPropKind.Slider, "網點之間的距離，點的大小不變。越大越密、越深；1 = 標準。")));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneAngle", "網點角度", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneUV", "網點跟著 UV", MacaronPropKind.Toggle, "關閉（建議）：像把網點紙蓋在畫面上，斜線在每個部位、每個面都是同一個方向，角色轉身時線條會在表面上滑動。開啟：網點貼在模型的 UV 上，不會滑動，但方向會跟著 UV 轉。")));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneStrength", "網點強度", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneFlat", "影子平塗程度", MacaronPropKind.Slider, "把原本的影子塗平，讓網點更清楚。0 = 保留原本的影子。")));
             finish.Props.Add(Under(PropHalftone, P(PropPcssHalftone, "PCSS 影子也用網點", MacaronPropKind.Toggle, "PCSS／PCF 的落影也畫成同一種網點。")));
@@ -416,7 +417,8 @@ namespace liltoon_MCR
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletFlow", "水流密度", MacaronPropKind.Slider, "往下流的水滴與水痕有多密，大小不變。0 = 沒有水流。")));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSize", "水滴大小（公分）", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSpeed", "流動速度（公分／秒）", MacaronPropKind.Slider)));
-            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletShine", "水滴反光", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletShine", "水滴反光", MacaronPropKind.Slider, "光源照在水上的亮點。")));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletReflect", "反射世界", MacaronPropKind.Slider, "水面映出世界的天空盒或反射探針，像真的水。0 = 不反射。")));
             AddMask(finish, PropDroplet, PropDropletMask, "水滴遮罩", "水滴遮罩強度", "白 = 有水滴、黑 = 沒有水滴（R 通道）。");
 
             // PCSS pass: only materials with lilMCR PCSS have these; no effect while the shadow type is PCF.

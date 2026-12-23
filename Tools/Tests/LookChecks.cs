@@ -149,7 +149,7 @@ public static class LookChecks
         Set(m, MacaronCore.PropPattern, 1f);
         string before = On(m);
         var rows = MacaronCore.Sections.First(x => x.Id == MacaronCore.FinishSection).Props;
-        foreach (string prop in new[] { "_MCR_HalftoneSize", "_MCR_HalftoneDensity", "_MCR_DropletSize", "_MCR_DropletBeads", "_MCR_DropletFlow",
+        foreach (string prop in new[] { "_MCR_HalftoneSize", "_MCR_HalftoneDensity", "_MCR_DropletSize", "_MCR_DropletBeads", "_MCR_DropletFlow", "_MCR_DropletReflect",
             "_lilMCRPCSS_PatternSize", "_lilMCRPCSS_PatternDensity" })
         {
             Require(rows.Any(r => r.Name == prop && r.Kind == MacaronPropKind.Slider && !string.IsNullOrEmpty(r.Label)), prop + " has no row");
@@ -158,6 +158,10 @@ public static class LookChecks
             foreach (float value in new[] { range.x, range.y }) Require(On(Set(m, prop, value)) == before, prop + " changed the variant");
         }
         foreach (string prop in new[] { "_MCR_HalftoneDensity", "_lilMCRPCSS_PatternDensity" }) Require(New(Pcss).GetFloat(prop) == 1f, prop + " does not start at 1");
+
+        // Lines run in one direction on the whole body unless the user asks for the UV layout.
+        Require(New(Pcss).GetFloat("_MCR_HalftoneUV") == 0f && rows.Any(r => r.Name == "_MCR_HalftoneUV" && r.Kind == MacaronPropKind.Toggle), "halftone direction row");
+        Require(On(Set(m, "_MCR_HalftoneUV", 1f)) == before, "_MCR_HalftoneUV changed the variant");
 
         // The density of a bundled pattern is stored in more than one channel.
         for (int kind = 0; kind < MacaronCore.PatternKindOwn; kind++)
