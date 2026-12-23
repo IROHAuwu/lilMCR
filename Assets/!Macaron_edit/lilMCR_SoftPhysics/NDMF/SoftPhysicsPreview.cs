@@ -46,7 +46,7 @@ namespace lilMCR.SoftPhysics
 
         [SerializeField] MacaronSoftPhysics settings;
         [SerializeField] Vector2 body;              // degrees, x = tilt, y = roll
-        [SerializeField] float heading;             // degrees, around the vertical; only the ball turns it
+        [SerializeField] float heading;             // degrees, around the vertical; only the mouse turns it
         [SerializeField] bool tumble;
         [SerializeField] Motion motion = Motion.Still;
         [SerializeField] float[] far = Array.ConvertAll(Ranges, r => r.start);
@@ -66,6 +66,7 @@ namespace lilMCR.SoftPhysics
         readonly List<Object> made = new List<Object>();
         readonly List<Renderer> clothes = new List<Renderer>();
         Quaternion turned;                  // the body angles, eased
+        float byHand;                       // seconds in which the body still follows the mouse without delay
         Vector4 moved, movedBefore;         // metres, and degrees around the body's own axis
         float phase, blend = 1f, unit = 1f, carry;
         double last, lastSeen;
@@ -77,7 +78,7 @@ namespace lilMCR.SoftPhysics
         Texture image;
         Vector2 scroll;
         GUIStyle caption;
-        enum Drag { None, View, Touch }
+        enum Drag { None, View, Body, Touch }
         Drag drag;
         SoftPart hover;
         Vector3 hoverAt;
@@ -343,6 +344,7 @@ namespace lilMCR.SoftPhysics
             body = new Vector2(Mathf.DeltaAngle(0f, best.x), Mathf.DeltaAngle(0f, best.z));
             heading = Mathf.DeltaAngle(0f, best.y);
             tumble = false;
+            byHand = 0.3f;
         }
 
         void Tick()
@@ -371,7 +373,8 @@ namespace lilMCR.SoftPhysics
             {
                 carry -= SoftSimChain.Step;
                 if (tumble) body.x = Mathf.Repeat(body.x + 36f * SoftSimChain.Step + 180f, 360f) - 180f;
-                turned = Quaternion.RotateTowards(turned, Pose, 240f * SoftSimChain.Step);
+                turned = Quaternion.RotateTowards(turned, Pose, (byHand > 0f ? 900f : 240f) * SoftSimChain.Step);
+                byHand -= SoftSimChain.Step;
                 blend = Mathf.Min(1f, blend + 4f * SoftSimChain.Step);
                 moved = Vector4.Lerp(movedBefore, Move(SoftSimChain.Step), Mathf.SmoothStep(0f, 1f, blend));
                 Place();
@@ -544,6 +547,7 @@ namespace lilMCR.SoftPhysics
         void Stage()
         {
             if (sim != null) Controls();
+            if (sim != null && !plan.skinPress && plan.noDents != SoftNoDents.None) EditorGUILayout.HelpBox(SoftText.NoDents(plan), MessageType.Warning);
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (sim != null) bodyOnly = GUILayout.Toggle(bodyOnly, SoftText.T("只看身體"), GUILayout.Width(110f));
@@ -563,7 +567,7 @@ namespace lilMCR.SoftPhysics
             if (sim != null)
             {
                 if (image != null) GUI.DrawTexture(r, image, ScaleMode.StretchToFill, false);
-                TurnBall(BallRect(r));
+                TurnBall(BallRect(view));       // r is not known yet in a layout event, and that is when handles look for the mouse
             }
             Mouse(r);
             if (sim == null)
@@ -575,7 +579,7 @@ namespace lilMCR.SoftPhysics
             Ring(r);
             string help = drag == Drag.Touch || (drag == Drag.None && hover != SoftPart.None)
                 ? SoftText.T((drag == Drag.Touch ? touch.Part : hover) == SoftPart.Breast ? "拖曳拉動，放開後彈回" : "拖曳移動手臂，碰到身體會貼著表面；拖曳時轉滾輪調整壓的深度")
-                : SoftText.T("拖曳胸部、手掌或手臂可直接移動，拖曳空白處轉視角，右下角的圓球翻轉全身，滾輪縮放");
+                : SoftText.T("拖曳胸部、手掌或手臂可直接移動，拖曳空白處轉視角，右鍵拖曳或右下角的圓球翻轉全身，滾輪縮放");
             Caption(new Rect(r.x, r.yMax - 20f, r.width, 20f), SoftText.F("左 {0:0}°　右 {1:0}°", sim.LeftAngle, sim.RightAngle) + "　" + help);
             string gravity = SoftText.T("重力 ↓");
             if (sim.Field != null && plan.quality >= SoftQuality.High)
@@ -656,9 +660,14 @@ namespace lilMCR.SoftPhysics
             ballCamera.transform.SetPositionAndRotation(look * new Vector3(0f, 0f, -10f), look);
             ballCamera.orthographicSize = 1f;
             Handles.SetCamera(r, ballCamera);
+            // Handles look for the mouse as if their camera filled the window. In a corner of it they would miss it.
+            Event e = Event.current;
+            Vector2 mouse = e.mousePosition;
+            e.mousePosition = mouse + HandleUtility.WorldToGUIPoint(Vector3.zero) - r.center;
             EditorGUI.BeginChangeCheck();
             Quaternion next = Handles.RotationHandle(Pose, Vector3.zero);
             if (EditorGUI.EndChangeCheck()) SetPose(next);
+            e.mousePosition = mouse;
             Handles.BeginGUI();             // back to the window
         }
 
@@ -701,7 +710,7 @@ namespace lilMCR.SoftPhysics
                 case EventType.MouseDown:
                     if (!r.Contains(e.mousePosition)) break;
                     GUIUtility.hotControl = id;
-                    drag = Drag.View;
+                    drag = e.button == 1 && sim != null ? Drag.Body : Drag.View;
                     if (e.button == 0 && !e.alt && sim != null && !BallRect(r).Contains(e.mousePosition) && touch.Take(RayAt(e.mousePosition), forward)) drag = Drag.Touch;
                     e.Use();
                     break;
@@ -717,6 +726,12 @@ namespace lilMCR.SoftPhysics
                     if (drag == Drag.Touch)
                     {
                         if (sim != null) touch.Aim(RayAt(e.mousePosition), forward);
+                    }
+                    else if (drag == Drag.Body)
+                    {
+                        // What faces the camera goes where the mouse goes. Gravity stays where it is.
+                        Camera(out _, out Quaternion look);
+                        SetPose(look * Quaternion.Euler(-0.5f * e.delta.y, -0.5f * e.delta.x, 0f) * Quaternion.Inverse(look) * Pose);
                     }
                     else
                     {

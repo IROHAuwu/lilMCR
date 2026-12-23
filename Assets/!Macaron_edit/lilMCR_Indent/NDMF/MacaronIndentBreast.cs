@@ -12,6 +12,7 @@ namespace liltoon_MCR.Indent
     /// <summary>
     /// Breast profile of Skin Press, requested by lilMCR Soft Physics through MacaronIndentBridge. Works on the build copy:
     /// a material without Skin Press gets it on the breasts only, one that uses it keeps its settings everywhere else.
+    /// A plain lilToon material is moved to the lilMCR shader for that, with all other lilMCR effects off.
     /// </summary>
     internal static class MacaronIndentBreast
     {
@@ -89,11 +90,14 @@ namespace liltoon_MCR.Indent
 
         internal static bool Supports(Material m)
         {
-            if (m == null || m.shader == null || !MacaronCore.IsMacaronMaterial(m) || !m.HasProperty(PropMode) || !m.HasProperty(PropEnable)) return false;
+            if (m == null || m.shader == null) return false;
+            bool lilMcr = MacaronCore.IsMacaronMaterial(m);
+            Shader shader = lilMcr ? m.shader : MacaronConverter.ShaderForLilToon(m);
+            if (shader == null || shader.FindPropertyIndex(PropMode) < 0 || shader.FindPropertyIndex(PropEnable) < 0) return false;
             // These lilToon families are compiled without Skin Press.
-            string name = m.shader.name;
+            string name = shader.name;
             if (name.IndexOf("Lite", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("FakeShadow", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            if (Uses(m)) return true;
+            if (!lilMcr || Uses(m)) return true;     // a plain copy uses no other textures
             // Turning it on must not push the material over the texture limit.
             var probe = new Material(m);
             probe.SetFloat(PropEnable, 1f);
@@ -116,9 +120,12 @@ namespace liltoon_MCR.Indent
             {
                 if (copies.TryGetValue(source, out Material copy)) return copy;
                 if (!Supports(source)) return copies[source] = null;
-                copy = new Material(source) { name = source.name + "_MCR_Breast" };
+                bool lilMcr = MacaronCore.IsMacaronMaterial(source);
+                copy = lilMcr ? new Material(source) : MacaronConverter.PlainCopy(source);
+                if (copy == null) return copies[source] = null;
+                copy.name = source.name + "_MCR_Breast";
                 if (copy.isVariant) copy.parent = null;
-                bool uses = Uses(source);
+                bool uses = lilMcr && Uses(source);
                 copy.SetFloat(PropMode, uses ? ModeProfile : ModeOnly);
                 copy.SetFloat("_MCR_IndentBreastDepth", request.depth);
                 Look(copy, request.look);
@@ -129,9 +136,9 @@ namespace liltoon_MCR.Indent
                     copy.SetFloat(MacaronIndent.PropTessMaxFactor, MacaronIndent.DefaultTessMaxFactor);
                     copy.SetFloat(MacaronIndent.PropTessTargetEdge, MacaronIndent.DefaultTessTargetEdge);
                 }
-                if (!uses)
+                if (!uses) copy.SetFloat(PropEnable, 1f);
+                if (lilMcr && !uses)
                 {
-                    copy.SetFloat(PropEnable, 1f);
                     // The mask was left over from an earlier use of Skin Press; with the effect off nobody could see it.
                     // A material that is only off on this mesh still uses its mask elsewhere, so that one is current.
                     if (!Uses(MacaronBuildMaterialMap.ResolveOriginal(avatar, source))) copy.SetFloat("_MCR_IndentMaskAmount", 0f);
