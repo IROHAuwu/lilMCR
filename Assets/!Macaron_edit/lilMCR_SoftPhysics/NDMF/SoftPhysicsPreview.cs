@@ -71,6 +71,7 @@ namespace lilMCR.SoftPhysics
         Rect view = new Rect(0f, 0f, 400f, 400f);
         Texture image;
         Vector2 scroll;
+        GUIStyle caption;
         bool dragsBody;
         SerializedObject serialized;
 
@@ -463,12 +464,24 @@ namespace lilMCR.SoftPhysics
                 return;
             }
             if (image != null) GUI.DrawTexture(r, image, ScaleMode.StretchToFill, false);
-            GUI.Label(new Rect(r.x + 8f, r.yMax - 22f, r.width - 16f, 18f),
-                SoftText.F("左 {0:0}°　右 {1:0}°　左鍵拖曳轉視角，右鍵拖曳翻轉全身，滾輪縮放", sim.LeftAngle, sim.RightAngle), EditorStyles.miniLabel);
+            Caption(new Rect(r.x, r.yMax - 20f, r.width, 20f),
+                SoftText.F("左 {0:0}°　右 {1:0}°　左鍵拖曳轉視角，右鍵拖曳翻轉全身，滾輪縮放", sim.LeftAngle, sim.RightAngle));
             string gravity = SoftText.T("重力 ↓");
             if (sim.Field != null && plan.quality >= SoftQuality.High)
                 gravity += "　" + SoftText.Gravity(sim.Field);
-            GUI.Label(new Rect(r.x + 8f, r.y + 4f, r.width - 16f, 18f), gravity, EditorStyles.miniLabel);
+            Caption(new Rect(r.x, r.y, r.width, 20f), gravity);
+        }
+
+        // White on a dark band: readable over any clothes and in both editor themes.
+        void Caption(Rect r, string text)
+        {
+            if (caption == null)
+            {
+                caption = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(8, 8, 0, 0) };
+                caption.normal.textColor = caption.hover.textColor = Color.white;
+            }
+            EditorGUI.DrawRect(r, new Color(0f, 0f, 0f, 0.6f));
+            GUI.Label(r, text, caption);
         }
 
         // Only there while a copy is running.
