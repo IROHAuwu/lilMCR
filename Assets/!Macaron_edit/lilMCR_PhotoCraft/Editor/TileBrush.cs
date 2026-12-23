@@ -135,7 +135,7 @@ namespace Chromaloom
                     }
                 }
             }finally{GL.sRGBWrite=gamma;RenderTexture.active=old;}
-            if(psd){row.pixelRevision++;row.outlineRevision++;Changed(g,c);}
+            if(psd){row.pixelRevision++;row.outlineRevision++;Changed(g,c,row,step);}
             else{step.layer.outlineRevision++;UpdateLayer(g,c);}
         }
 

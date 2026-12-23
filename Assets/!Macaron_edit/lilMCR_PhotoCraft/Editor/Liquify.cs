@@ -281,7 +281,7 @@ namespace Chromaloom
                 }finally{RenderTexture.ReleaseTemporary(rt);}
                 s.deformed=true;
             }finally{GL.sRGBWrite=gamma;RenderTexture.active=old;}
-            if(s.row!=null){s.row.pixelRevision++;s.row.outlineRevision++;Changed(g,c);}
+            if(s.row!=null){s.row.pixelRevision++;s.row.outlineRevision++;Changed(g,c,s.row,pendingHistory);}
             else{s.layer.outlineRevision++;UpdateLayer(g,c);}
         }
 
