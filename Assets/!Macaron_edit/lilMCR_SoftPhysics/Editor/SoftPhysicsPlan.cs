@@ -37,49 +37,6 @@ namespace lilMCR.SoftPhysics
         public HashSet<Transform> bones;
     }
 
-    /// <summary>The torso at the height of the breasts as an ellipse in the chest frame. Metres.</summary>
-    internal struct SoftTorso
-    {
-        public float middle;        // z
-        public float wide, deep;    // half axes
-
-        const float LeastSlope = 0.2f, MostSlope = 0.75f;
-
-        public static SoftTorso Measure(SoftPlan plan, SoftSkin skin)
-        {
-            SoftSide l = plan.left.shape, r = plan.right.shape;
-            float shoulder = Mathf.Abs(plan.frame.ToLocal(plan.animator.GetBoneTransform(HumanBodyBones.RightUpperArm).position).x);
-            float y = 0.5f * (l.center.y + r.center.y), band = 0.6f * Mathf.Max(l.radius, r.radius), wall = 0.5f * (l.wall + r.wall);
-            var xs = new List<float>();
-            var zs = new List<float>();
-            for (int v = 0; v < skin.world.Length; v++)
-            {
-                if (skin.torso[v] < 0.6f || skin.leftWeight[v] + skin.rightWeight[v] > 0.2f) continue;
-                Vector3 p = plan.frame.ToLocal(skin.world[v]);
-                if (Mathf.Abs(p.y - y) > band) continue;
-                xs.Add(Mathf.Abs(p.x));
-                zs.Add(p.z);
-            }
-            // The usual build, for a body that is cut away under the clothes.
-            float wide = 0.95f * shoulder, back = wall - 1.3f * wide;
-            if (xs.Count >= 24)
-            {
-                xs.Sort();
-                zs.Sort();
-                wide = Mathf.Clamp(SoftPlan.At(xs, 0.97f), 0.7f * shoulder, 1.3f * shoulder);
-                back = Mathf.Clamp(SoftPlan.At(zs, 0.03f), wall - 2f * wide, wall - 0.9f * wide);
-            }
-            return new SoftTorso { middle = 0.5f * (wall + back), wide = Mathf.Max(wide, 1e-4f), deep = Mathf.Max(0.5f * (wall - back), 1e-4f) };
-        }
-
-        /// <summary>Sine of the angle between the surface at x and the front.</summary>
-        public float Slope(float x)
-        {
-            float k = Mathf.Min(Mathf.Abs(x) / wide, 0.9f), tan = k * deep / (wide * Mathf.Sqrt(1f - k * k));
-            return Mathf.Clamp(tan / Mathf.Sqrt(1f + tan * tan), LeastSlope, MostSlope);
-        }
-    }
-
     /// <summary>
     /// Read-only analysis shared by the Inspector and the build, so the Inspector shows exactly what the build does.
     /// </summary>
@@ -132,6 +89,34 @@ namespace lilMCR.SoftPhysics
         }
 
         static bool IsOn(VRCPhysBoneBase pb) { return pb.enabled && pb.gameObject.activeInHierarchy; }
+
+        /// <summary>The torso at the height of the breasts, measured on the skin.</summary>
+        static SoftTorso Ribs(SoftPlan plan, SoftSkin skin)
+        {
+            SoftSide l = plan.left.shape, r = plan.right.shape;
+            float shoulder = Mathf.Abs(plan.frame.ToLocal(plan.animator.GetBoneTransform(HumanBodyBones.RightUpperArm).position).x);
+            float y = 0.5f * (l.center.y + r.center.y), band = 0.6f * Mathf.Max(l.radius, r.radius), wall = 0.5f * (l.wall + r.wall);
+            var xs = new List<float>();
+            var zs = new List<float>();
+            for (int v = 0; v < skin.world.Length; v++)
+            {
+                if (skin.torso[v] < 0.6f || skin.leftWeight[v] + skin.rightWeight[v] > 0.2f) continue;
+                Vector3 p = plan.frame.ToLocal(skin.world[v]);
+                if (Mathf.Abs(p.y - y) > band) continue;
+                xs.Add(Mathf.Abs(p.x));
+                zs.Add(p.z);
+            }
+            // The usual build, for a body that is cut away under the clothes.
+            float wide = 0.95f * shoulder, back = wall - 1.3f * wide;
+            if (xs.Count >= 24)
+            {
+                xs.Sort();
+                zs.Sort();
+                wide = Mathf.Clamp(At(xs, 0.97f), 0.7f * shoulder, 1.3f * shoulder);
+                back = Mathf.Clamp(At(zs, 0.03f), wall - 2f * wide, wall - 0.9f * wide);
+            }
+            return new SoftTorso { middle = 0.5f * (wall + back), wide = Mathf.Max(wide, 1e-4f), deep = Mathf.Max(0.5f * (wall - back), 1e-4f) };
+        }
 
         SoftPlan Fail(SoftIssue i, string d = "")
         {
@@ -213,7 +198,7 @@ namespace lilMCR.SoftPhysics
             if (!plan.Measure(plan.left, skin) || !plan.Measure(plan.right, skin)) return plan.Fail(SoftIssue.NoSkin);
             if (!Uniform(plan.left.main) || !Uniform(plan.right.main)) return plan.Fail(SoftIssue.BadScale, plan.left.main.name);
 
-            plan.ribs = SoftTorso.Measure(plan, skin);
+            plan.ribs = Ribs(plan, skin);
             foreach (SoftSidePlan side in new[] { plan.left, plan.right }) side.slope = plan.ribs.Slope(side.shape.center.x);
 
             plan.tuning = SoftTuning.Resolve(settings.feel, settings.sliders);
