@@ -416,7 +416,8 @@ namespace liltoon_MCR
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletFlow", "水流密度", MacaronPropKind.Slider, "往下流的水滴與水痕有多密，大小不變。0 = 沒有水流。")));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSize", "水滴大小（公分）", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletSpeed", "流動速度（公分／秒）", MacaronPropKind.Slider)));
-            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletShine", "水滴反光", MacaronPropKind.Slider)));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletShine", "水滴反光", MacaronPropKind.Slider, "光源照在水上的亮點。")));
+            finish.Props.Add(Under(PropDroplet, P("_MCR_DropletReflect", "反射世界", MacaronPropKind.Slider, "水面映出世界的天空盒或反射探針，像真的水。0 = 不反射。")));
             AddMask(finish, PropDroplet, PropDropletMask, "水滴遮罩", "水滴遮罩強度", "白 = 有水滴、黑 = 沒有水滴（R 通道）。");
 
             // PCSS pass: only materials with lilMCR PCSS have these; no effect while the shadow type is PCF.

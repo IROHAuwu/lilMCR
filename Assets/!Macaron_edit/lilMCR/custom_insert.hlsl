@@ -4017,6 +4017,41 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
 #include "mcr_look.hlsl"
 #define MCR_LOOK_LUM float3(0.2126, 0.7152, 0.0722)
 
+#if defined(_MCR_DROPLET_ON)
+// What the world looks like in this direction: the reflection probe around the avatar, or the skybox where there is none.
+// Read with a sampler lilToon already has. A world without any reflection gets a plain sky-to-ground ramp of the light, and
+// half of that is the least there is: many worlds have a black probe, and the drops would get black rims there.
+float3 MCR_WorldReflection(float3 dir, float3 positionWS, float lod, float3 light)
+{
+    float3 plain = light * lerp(0.15, 0.8, smoothstep(-0.4, 0.6, dir.y));
+    float3 col = plain;
+#if defined(LIL_BRP)
+    [branch]
+    if(unity_SpecCube0_HDR.x > 0.0)
+    {
+        float3 d0 = dir;
+        #if defined(UNITY_SPECCUBE_BOX_PROJECTION)
+            [branch] if(unity_SpecCube0_ProbePosition.w > 0.0) d0 = BoxProjectedCubemapDirection(dir, positionWS, unity_SpecCube0_ProbePosition, unity_SpecCube0_BoxMin, unity_SpecCube0_BoxMax);
+        #endif
+        col = DecodeHDR(LIL_SAMPLE_CUBE_LOD(unity_SpecCube0, lil_sampler_linear_repeat, d0, lod), unity_SpecCube0_HDR);
+        #if defined(UNITY_SPECCUBE_BLENDING)
+            [branch]
+            if(unity_SpecCube0_BoxMin.w < 0.99999)
+            {
+                float3 d1 = dir;
+                #if defined(UNITY_SPECCUBE_BOX_PROJECTION)
+                    [branch] if(unity_SpecCube1_ProbePosition.w > 0.0) d1 = BoxProjectedCubemapDirection(dir, positionWS, unity_SpecCube1_ProbePosition, unity_SpecCube1_BoxMin, unity_SpecCube1_BoxMax);
+                #endif
+                col = lerp(DecodeHDR(LIL_SAMPLE_CUBE_LOD(unity_SpecCube1, lil_sampler_linear_repeat, d1, lod), unity_SpecCube1_HDR), col, unity_SpecCube0_BoxMin.w);
+            }
+        #endif
+        col = max(col, plain * 0.5);
+    }
+#endif
+    return col;
+}
+#endif
+
 void Macaron_LookFS(inout lilFragData fd)
 {
     // Uniform per draw: the derivatives and the mask read below stay valid.
@@ -4073,7 +4108,8 @@ void Macaron_LookFS(inout lilFragData fd)
 #if defined(_MCR_DROPLET_ON)
     // A drop smaller than about a pixel would only flicker.
     float size = max(_MCR_DropletSize, 0.05) * 0.01;
-    float wet = dropMask * amount * smoothstep(1.0, 3.0, size / max(max(length(dpx), length(dpy)), 1e-6));
+    float pixel = max(max(length(dpx), length(dpy)), 1e-6);
+    float wet = dropMask * amount * smoothstep(1.0, 3.0, size / pixel);
     [branch]
     if(_MCR_DropletEnable > 0.5 && wet > 0.0)
     {
@@ -4082,7 +4118,7 @@ void Macaron_LookFS(inout lilFragData fd)
         [branch]
         if(_MCR_DropletBeads > 0.0)
         {
-            drop = MCR_DropBeads(fd.uv0, dpx, dpy, dux, duy, meter, size, clamp(_MCR_DropletBeads, 0.0, 2.0));
+            drop = MCR_DropBeads(fd.uv0, dpx, dpy, dux, duy, meter, size, clamp(_MCR_DropletBeads, 0.0, 2.0), pixel);
         }
         [branch]
         if(_MCR_DropletFlow > 0.0)
@@ -4098,22 +4134,38 @@ void Macaron_LookFS(inout lilFragData fd)
             if(axisLen2 < frontLen2 * 0.1) { axis = front; axisLen2 = frontLen2; }
             axis = axisLen2 > 1e-10 ? axis * rsqrt(axisLen2) : float2(1.0, 0.0);
             float4 flow = MCR_DropFlow(fd.positionWS - LIL_MATRIX_M._m03_m13_m23, N, axis,
-                size, clamp(_MCR_DropletFlow, 0.0, 2.0), LIL_TIME * max(_MCR_DropletSpeed, 0.0) * 0.01);
+                size, clamp(_MCR_DropletFlow, 0.0, 2.0), LIL_TIME * max(_MCR_DropletSpeed, 0.0) * 0.01, pixel);
             if(flow.w > drop.w) drop = flow;
         }
         float cover = drop.w * wet;
         [branch]
         if(cover > 0.0)
         {
-            // A drop is a small lens: dark on the side of the light, bright on the other one, with a sharp highlight.
-            float3 dropN = MCR_SafeNormalize(N + drop.xyz, N);
+            // Clear water, nothing of its own color. The surface below shows through, a little deeper in color because it is
+            // wet. The drop is a small lens: next to its rim it gathers the light on the side away from the light source and
+            // leaves the near side dark; the middle stays clear. On top of it the water mirrors the world: weakly from the
+            // front, strongly at the steep rim (a dome that meets the surface at about 75 degrees).
+            float slope2 = saturate(dot(drop.xyz, drop.xyz));
+            float3 dropN = MCR_SafeNormalize(N * sqrt(1.07 - slope2) + drop.xyz, N);
+            float nv = saturate(dot(dropN, fd.V));
+            float lit = lerp(0.35, 1.0, saturate(fd.shadowmix));
+            float gather = -dot(drop.xyz, fd.L);
+            gather *= abs(gather) * 0.85;
+            float peak = max(max(fd.col.r, fd.col.g), max(fd.col.b, 1e-4));
+            float3 below = fd.col.rgb * lerp(1.0.xxx, fd.col.rgb / peak, 0.35);
+            below *= (1.0 + gather * lit) * (1.0 - 0.4 * slope2 * slope2 * slope2);
+
+            float footprint = pixel / (size * 0.3);                 // pixel in radii of a usual drop
+            float fresnel = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+            float mirror = min(fresnel * max(_MCR_DropletReflect, 0.0), 0.7);
+            float3 world = MCR_WorldReflection(reflect(-fd.V, dropN), fd.positionWS, clamp(log2(64.0 * footprint), 0.0, 6.0), fd.lightColor);
+
+            // The light source itself: small and sharp, as wide as a pixel at least.
             float3 H = MCR_SafeNormalize(fd.L + fd.V, fd.V);
-            float shine = max(_MCR_DropletShine, 0.0);
-            float spec = pow(saturate(dot(dropN, H)), 90.0) * 2.2;
-            float edge = 1.0 - saturate(dot(dropN, fd.V));
-            float3 lens = fd.col.rgb * lerp(0.55, 1.3, saturate(0.5 - 0.5 * dot(dropN, fd.L)));
-            float3 reflected = fd.lightColor * (spec + float3(0.33, 0.37, 0.42) * (edge * edge * edge)) * (shine * alpha);
-            fd.col.rgb = lerp(fd.col.rgb, lens, cover) + reflected * cover;
+            float power = clamp(1.5 / (footprint * footprint), 40.0, 700.0);
+            float spec = pow(saturate(dot(dropN, H)), power) * lerp(0.8, 3.0, saturate(power / 700.0)) * lit * max(_MCR_DropletShine, 0.0);
+
+            fd.col.rgb = lerp(fd.col.rgb, lerp(below, world * alpha, mirror) + fd.lightColor * (spec * alpha), cover);
         }
     }
 #endif

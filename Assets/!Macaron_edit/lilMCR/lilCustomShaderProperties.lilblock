@@ -235,5 +235,6 @@
         _MCR_DropletSize ("Droplet Size (cm)", Range(0.1, 4)) = 0.8
         _MCR_DropletSpeed ("Droplet Speed (cm/s)", Range(0, 40)) = 6
         _MCR_DropletShine ("Droplet Shine", Range(0, 2)) = 1
+        _MCR_DropletReflect ("Droplet World Reflection", Range(0, 2)) = 1
         [NoScaleOffset] _MCR_DropletMask ("Droplet Mask", 2D) = "white" {}
         _MCR_DropletMaskAmount ("Droplet Mask Amount", Range(0, 1)) = 1

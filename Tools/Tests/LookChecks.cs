@@ -149,7 +149,7 @@ public static class LookChecks
         Set(m, MacaronCore.PropPattern, 1f);
         string before = On(m);
         var rows = MacaronCore.Sections.First(x => x.Id == MacaronCore.FinishSection).Props;
-        foreach (string prop in new[] { "_MCR_HalftoneSize", "_MCR_HalftoneDensity", "_MCR_DropletSize", "_MCR_DropletBeads", "_MCR_DropletFlow",
+        foreach (string prop in new[] { "_MCR_HalftoneSize", "_MCR_HalftoneDensity", "_MCR_DropletSize", "_MCR_DropletBeads", "_MCR_DropletFlow", "_MCR_DropletReflect",
             "_lilMCRPCSS_PatternSize", "_lilMCRPCSS_PatternDensity" })
         {
             Require(rows.Any(r => r.Name == prop && r.Kind == MacaronPropKind.Slider && !string.IsNullOrEmpty(r.Label)), prop + " has no row");

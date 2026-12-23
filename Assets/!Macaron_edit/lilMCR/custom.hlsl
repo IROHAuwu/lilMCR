@@ -129,6 +129,7 @@
         float _MCR_DropletSize; \
         float _MCR_DropletSpeed; \
         float _MCR_DropletShine; \
+        float _MCR_DropletReflect; \
         float _MCR_DropletMaskAmount; \
         CBUFFER_END
 #else
