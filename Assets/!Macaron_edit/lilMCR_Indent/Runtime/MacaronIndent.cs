@@ -31,7 +31,7 @@ namespace liltoon_MCR.Indent
         public const float MinTessMaxFactor = 1f;
         public const float MaxTessMaxFactor = 16f;
 
-        public const float DefaultTessTargetEdge = 0.005f;
+        public const float DefaultTessTargetEdge = 0.002f;
         public const float MinTessTargetEdge = 0.002f;
         public const float MaxTessTargetEdge = 0.02f;
 

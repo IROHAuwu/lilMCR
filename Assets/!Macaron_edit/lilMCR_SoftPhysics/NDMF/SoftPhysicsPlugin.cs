@@ -76,19 +76,19 @@ namespace lilMCR.SoftPhysics
             SoftPlan plan = ctx.GetState<State>().plan = SoftPlan.Create(avatar, settings);
             if (!plan.Ok || !plan.skinPress) return;
             float scale = Mathf.Max(1e-4f, Mathf.Abs(avatar.transform.lossyScale.x));
-            float radius = 0.5f * (plan.left.shape.radius + plan.right.shape.radius) / scale;
             var request = new MacaronBreastPress
             {
                 avatar = avatar,
                 depth = plan.Deepest / scale,
-                softness = Mathf.Clamp(0.35f * radius, 0.012f, 0.045f),
-                bulge = 0.3f,
-                press = plan.press / scale,
+                look = SoftDents.LookOf(plan, settings.look, scale),
+                divide = settings.divide,
+                press = (settings.wholeRange ? plan.designedPress : plan.press) / scale,      // the preview sets it while it runs
                 save = o => ctx.AssetSaver.SaveAsset(o),
                 isTemporary = o => ctx.IsTemporaryAsset(o),
             };
             request.slots.AddRange(plan.pressSlots);
             plan.press = MacaronIndentBridge.ApplyBreastPress(request) * scale;
+            if (plan.press <= 0f && request.press > 0f) plan.designedPress = 0f;
         }
 
         static void Execute(BuildContext ctx)
@@ -171,7 +171,7 @@ namespace lilMCR.SoftPhysics
             for (int i = 0; i < SoftField.ShapeCount; i++)
             {
                 var s = (SoftShape)i;
-                bool gravity = s <= SoftShape.FlowUp;
+                bool gravity = s <= SoftShape.FlowUp || s == SoftShape.SlideBack;
                 float amount = plan.range != null && (!gravity || plan.quality >= SoftQuality.High) ? plan.range.Value[s] : plan.field.Amount(s);
                 if (amount > 0f) shapes.Add(s);
             }

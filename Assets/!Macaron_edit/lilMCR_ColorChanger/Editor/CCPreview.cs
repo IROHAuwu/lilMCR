@@ -159,6 +159,7 @@ namespace liltoon_MCR.ColorChanger
             current = result;
             foreach(var kv in result.materials) originalOfPreview[kv.Value] = kv.Key;
             foreach(var ps in result.perSlot) if(ps.material != null) originalOfPreview[ps.material] = ps.original;
+            var overridden = new Dictionary<GameObject, HashSet<Object>>();
             foreach(Renderer r in renderers.Distinct())
             {
                 if(r == null) continue;
@@ -174,7 +175,7 @@ namespace liltoon_MCR.ColorChanger
                     if(pv[i] != o) changed = true;
                 }
                 if(!changed) continue;
-                var e = new Entry { renderer = r, original = orig, preview = pv, hadOverride = HasMaterialOverride(r) };
+                var e = new Entry { renderer = r, original = orig, preview = pv, hadOverride = HasMaterialOverride(r, overridden) };
                 entries.Add(e);
                 if(!suspended) r.sharedMaterials = pv;
             }
@@ -211,34 +212,59 @@ namespace liltoon_MCR.ColorChanger
 
         static void RestoreRenderers()
         {
+            var clear = new Dictionary<GameObject, HashSet<Object>>();
             foreach(var e in entries)
             {
                 if(e.renderer == null) continue;
                 if(!SameMaterials(e.renderer.sharedMaterials, e.preview)) continue;
                 e.renderer.sharedMaterials = e.original;
-                if(!e.hadOverride) RemoveMaterialOverride(e.renderer);
+                if(e.hadOverride) continue;
+                GameObject root;
+                Object source;
+                if(!PrefabSource(e.renderer, out root, out source)) continue;
+                HashSet<Object> sources;
+                if(!clear.TryGetValue(root, out sources)) clear.Add(root, sources = new HashSet<Object>());
+                sources.Add(source);
             }
+            foreach(var kv in clear) RemoveMaterialOverrides(kv.Key, kv.Value);
         }
 
-        static bool HasMaterialOverride(Renderer r)
+        static bool PrefabSource(Renderer r, out GameObject root, out Object source)
         {
+            root = null;
+            source = null;
             if(!PrefabUtility.IsPartOfPrefabInstance(r)) return false;
-            GameObject root = PrefabUtility.GetOutermostPrefabInstanceRoot(r);
-            Object source = PrefabUtility.GetCorrespondingObjectFromSource(r);
-            if(root == null || source == null) return false;
-            PropertyModification[] mods = PrefabUtility.GetPropertyModifications(root);
-            return mods != null && mods.Any(m => m.target == source && m.propertyPath.StartsWith("m_Materials"));
+            root = PrefabUtility.GetOutermostPrefabInstanceRoot(r);
+            source = PrefabUtility.GetCorrespondingObjectFromSource(r);
+            return root != null && source != null;
         }
 
-        static void RemoveMaterialOverride(Renderer r)
+        static bool IsMaterialOverride(PropertyModification m)
         {
-            if(!PrefabUtility.IsPartOfPrefabInstance(r)) return;
-            GameObject root = PrefabUtility.GetOutermostPrefabInstanceRoot(r);
-            Object source = PrefabUtility.GetCorrespondingObjectFromSource(r);
-            if(root == null || source == null) return;
+            return m.propertyPath.StartsWith("m_Materials", System.StringComparison.Ordinal);
+        }
+
+        // GetPropertyModifications copies every override of the whole prefab: read once per prefab (seen), not per renderer.
+        static bool HasMaterialOverride(Renderer r, Dictionary<GameObject, HashSet<Object>> seen)
+        {
+            GameObject root;
+            Object source;
+            if(!PrefabSource(r, out root, out source)) return false;
+            HashSet<Object> targets;
+            if(!seen.TryGetValue(root, out targets))
+            {
+                seen.Add(root, targets = new HashSet<Object>());
+                PropertyModification[] mods = PrefabUtility.GetPropertyModifications(root);
+                if(mods != null) foreach(PropertyModification m in mods) if(m.target != null && IsMaterialOverride(m)) targets.Add(m.target);
+            }
+            return targets.Contains(source);
+        }
+
+        static void RemoveMaterialOverrides(GameObject root, HashSet<Object> sources)
+        {
             PropertyModification[] mods = PrefabUtility.GetPropertyModifications(root);
             if(mods == null) return;
-            var kept = mods.Where(m => !(m.target == source && m.propertyPath.StartsWith("m_Materials"))).ToArray();
+            var kept = mods.Where(m => m.target == null || !sources.Contains(m.target) || !IsMaterialOverride(m)).ToArray();
             if(kept.Length != mods.Length) PrefabUtility.SetPropertyModifications(root, kept);
         }
     }

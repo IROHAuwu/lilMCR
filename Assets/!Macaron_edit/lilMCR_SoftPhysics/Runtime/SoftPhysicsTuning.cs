@@ -46,12 +46,14 @@ namespace lilMCR.SoftPhysics
         public float swing;
         public float flatten;       // how flat gravity presses them on the back
         public float lengthen;      // how long gravity pulls them, face down and on the side
+        public float spread;        // how far they slide apart along the ribs, on the back
         public float arms;          // thickness of the arms that push them, 1 = as measured on the avatar, 0 = off
         public float dent;          // how deep hands and arms sink in before they push
+        public float meet;          // how far the two sides press each other flat
 
         public static SoftSliders Default()
         {
-            return new SoftSliders { bounce = 1f, squash = 1f, aftershock = 1f, sideways = 1f, flow = 1f, support = 1f, swing = 1f, flatten = 1f, lengthen = 1f, arms = 1f, dent = 1f };
+            return new SoftSliders { bounce = 1f, squash = 1f, aftershock = 1f, sideways = 1f, flow = 1f, support = 1f, swing = 1f, flatten = 1f, lengthen = 1f, spread = 1f, arms = 1f, dent = 1f, meet = 1f };
         }
 
         public SoftSliders Clamped()
@@ -60,13 +62,56 @@ namespace lilMCR.SoftPhysics
             {
                 bounce = Fix(bounce), squash = Fix(squash), aftershock = Fix(aftershock), sideways = Fix(sideways),
                 flow = Fix(flow), support = Fix(support), swing = Fix(swing),
-                flatten = Fix(flatten), lengthen = Fix(lengthen), arms = Fix(arms), dent = Fix(dent),
+                flatten = Fix(flatten), lengthen = Fix(lengthen), spread = Fix(spread), arms = Fix(arms), dent = Fix(dent), meet = Fix(meet),
             };
         }
 
         static float Fix(float v)
         {
             return float.IsNaN(v) || float.IsInfinity(v) ? 1f : Mathf.Clamp(v, 0f, 2f);
+        }
+    }
+
+    /// <summary>How the dents of skinPress look. The first values are those of Skin Press itself.</summary>
+    [Serializable]
+    public struct SoftPressLook
+    {
+        public float softness;              // of the edge, 1 = as wide as fits the breast
+        public float bulge;                 // skin that rises around the dent, 0 to 0.5
+        public float relief;                // light and shade of the dent's shape, 0 to 2
+        public float blush, crease, shadow; // strengths, 0 to 1
+        public Color blushColor, creaseColor, shadowColor;
+        public float shadowRange;           // 0.5 to 3
+        public float shadowSoftness;        // 0.3 to 2.5
+
+        public static SoftPressLook Default()
+        {
+            return new SoftPressLook
+            {
+                softness = 1f, bulge = 0.3f, relief = 0.55f,
+                blush = 0.22f, crease = 0.5f, shadow = 0.35f,
+                blushColor = new Color(0.96f, 0.56f, 0.56f), creaseColor = new Color(0.76f, 0.58f, 0.58f), shadowColor = new Color(0.68f, 0.56f, 0.58f),
+                shadowRange = 1.35f, shadowSoftness = 1.2f,
+            };
+        }
+
+        public SoftPressLook Clamped()
+        {
+            SoftPressLook d = Default(), l = this;
+            l.softness = Fix(softness, d.softness, 0.25f, 2f);
+            l.bulge = Fix(bulge, d.bulge, 0f, 0.5f);
+            l.relief = Fix(relief, d.relief, 0f, 2f);
+            l.blush = Fix(blush, d.blush, 0f, 1f);
+            l.crease = Fix(crease, d.crease, 0f, 1f);
+            l.shadow = Fix(shadow, d.shadow, 0f, 1f);
+            l.shadowRange = Fix(shadowRange, d.shadowRange, 0.5f, 3f);
+            l.shadowSoftness = Fix(shadowSoftness, d.shadowSoftness, 0.3f, 2.5f);
+            return l;
+        }
+
+        static float Fix(float v, float usual, float least, float most)
+        {
+            return float.IsNaN(v) || float.IsInfinity(v) ? usual : Mathf.Clamp(v, least, most);
         }
     }
 
@@ -85,11 +130,13 @@ namespace lilMCR.SoftPhysics
         public float side;          // how far they are pulled lying on the side
         public float flatten;       // share of the depth lost lying on the back
         public float lengthen;      // share of the depth gained hanging face down
+        public float spread;        // lying on the back: turn outward, 1 = as designed
         public float arms;          // see SoftSliders
         public float dent;
+        public float meet;
 
         // Highest values Resolve can return.
-        public const float MostFlow = 2.7f, MostSide = 2.7f, MostFlatten = 0.7f, MostLengthen = 0.6f, MostSquash = 0.6f, MostSwing = 75f;
+        public const float MostFlow = 2.7f, MostSide = 2.7f, MostFlatten = 0.5f, MostLengthen = 0.6f, MostSquash = 0.6f, MostSpread = 2.7f, MostSwing = 75f;
 
         // Pull and spring come from step responses measured in Play Mode with SDK 3.10.7 (20 degree step, Simplified):
         // the half period fixes pull, the first overshoot fixes spring. Gravity turns the bone by about atan(gravity) once
@@ -129,13 +176,16 @@ namespace lilMCR.SoftPhysics
             t.yaw = Mathf.Clamp(t.yaw * s.swing * s.sideways, 0f, MostSwing);
             t.squash = Mathf.Clamp(t.squash * s.squash, 0f, MostSquash);
             t.stretchMotion = Mathf.Clamp01(t.stretchMotion * s.squash);
-            // Softer feels give way further. 100% is about a third flatter on the back and a quarter longer face down.
-            t.flatten = Mathf.Min(0.36f * t.flow * s.flatten, MostFlatten);
+            // Softer feels give way further. 100% is about an eighth flatter on the back, where most of the weight goes to the
+            // sides, and a quarter longer face down.
+            t.flatten = Mathf.Min((0.12f * s.flatten + 0.12f * Mathf.Max(0f, s.flatten - 1f)) * t.flow, MostFlatten);
             t.lengthen = Mathf.Min(0.28f * t.flow * s.lengthen, MostLengthen);
             t.side = Mathf.Min(0.5f * t.flow * (s.flow + s.lengthen), MostSide);
+            t.spread = Mathf.Min(t.flow * s.spread, MostSpread);
             t.flow = Mathf.Min(t.flow * s.flow, MostFlow);
             t.arms = s.arms;
             t.dent = s.dent;
+            t.meet = s.meet;
             return t;
         }
     }
@@ -152,16 +202,23 @@ namespace lilMCR.SoftPhysics
             public int quality;
             public int feel;
             public SoftSliders sliders = SoftSliders.Default();     // codes from before a slider existed keep its default
+            public SoftPressLook look = SoftPressLook.Default();
         }
 
         public static string Encode(MacaronSoftPhysics c)
         {
-            var p = new Payload { quality = (int)c.quality, feel = (int)c.feel, sliders = c.sliders.Clamped() };
+            var p = new Payload { quality = (int)c.quality, feel = (int)c.feel, sliders = c.sliders.Clamped(), look = c.look.Clamped() };
             return Prefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonUtility.ToJson(p)));
         }
 
         public static bool TryDecode(string text, out SoftQuality quality, out SoftFeel feel, out SoftSliders sliders)
         {
+            return TryDecode(text, out quality, out feel, out sliders, out _);
+        }
+
+        public static bool TryDecode(string text, out SoftQuality quality, out SoftFeel feel, out SoftSliders sliders, out SoftPressLook look)
+        {
+            look = SoftPressLook.Default();
             quality = SoftQuality.Ultra;
             feel = SoftFeel.Natural;
             sliders = SoftSliders.Default();
@@ -176,6 +233,7 @@ namespace lilMCR.SoftPhysics
                 quality = (SoftQuality)p.quality;
                 feel = (SoftFeel)p.feel;
                 sliders = p.sliders.Clamped();
+                look = p.look.Clamped();
                 return true;
             }
             catch (FormatException) { return false; }

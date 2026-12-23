@@ -14,6 +14,7 @@ namespace lilMCR.SoftPhysics
         SquashRight = 6,
         StretchLeft = 7,
         StretchRight = 8,
+        SlideBack = 9,  // lying on the back: around the ribs, together with FlowBack
     }
 
     /// <summary>One breast measured in the chest frame (x right, y up, z forward; world metres).</summary>
@@ -26,6 +27,22 @@ namespace lilMCR.SoftPhysics
         public float sign;      // -1 left, +1 right
     }
 
+    /// <summary>The torso at the height of the breasts as an ellipse in the chest frame. Metres.</summary>
+    internal struct SoftTorso
+    {
+        public float middle;        // z
+        public float wide, deep;    // half axes
+
+        const float LeastSlope = 0.2f, MostSlope = 0.75f;
+
+        /// <summary>Sine of the angle between the surface at x and the front.</summary>
+        public float Slope(float x)
+        {
+            float k = Mathf.Min(Mathf.Abs(x) / wide, 0.9f), tan = k * deep / (wide * Mathf.Sqrt(1f - k * k));
+            return Mathf.Clamp(tan / Mathf.Sqrt(1f + tan * tan), LeastSlope, MostSlope);
+        }
+    }
+
     /// <summary>How far each kind of shape goes.</summary>
     internal struct SoftAmounts
     {
@@ -34,11 +51,12 @@ namespace lilMCR.SoftPhysics
         public float flatten;   // share of the depth lost on the back
         public float lengthen;  // share of the depth gained face down
         public float squash;    // length change of the bone
+        public float slide;     // around the ribs on the back, 1 = as designed
 
         /// <summary>The most any feel and slider can ask for.</summary>
         public static readonly SoftAmounts Most = new SoftAmounts
         {
-            side = SoftTuning.MostSide, flow = SoftTuning.MostFlow, flatten = SoftTuning.MostFlatten, lengthen = SoftTuning.MostLengthen, squash = SoftTuning.MostSquash,
+            side = SoftTuning.MostSide, flow = SoftTuning.MostFlow, flatten = SoftTuning.MostFlatten, lengthen = SoftTuning.MostLengthen, squash = SoftTuning.MostSquash, slide = SoftTuning.MostSpread,
         };
 
         public static SoftAmounts Of(SoftTuning t, bool gravity)
@@ -46,6 +64,7 @@ namespace lilMCR.SoftPhysics
             return new SoftAmounts
             {
                 side = gravity ? t.side : 0f, flow = gravity ? t.flow : 0f, flatten = gravity ? t.flatten : 0f, lengthen = gravity ? t.lengthen : 0f, squash = t.squash,
+                slide = gravity ? t.spread : 0f,
             };
         }
 
@@ -59,6 +78,7 @@ namespace lilMCR.SoftPhysics
                     case SoftShape.FlowFront: return lengthen;
                     case SoftShape.FlowLeft: case SoftShape.FlowRight: return side;
                     case SoftShape.FlowUp: return flow;
+                    case SoftShape.SlideBack: return slide;
                     default: return squash;
                 }
             }
@@ -75,7 +95,7 @@ namespace lilMCR.SoftPhysics
     /// </summary>
     internal sealed class SoftField
     {
-        public const int ShapeCount = 9;
+        public const int ShapeCount = 10;
         public const float MaxStrain = 0.8f;
         const float MaxSquashStrain = 0.4f;     // the rest is left to gravity
         const float Reach = 1.6f;               // sideways reach in radii
@@ -83,11 +103,13 @@ namespace lilMCR.SoftPhysics
 
         struct Sample
         {
-            public float side, back, front, up;     // strain for an amount of 1
+            public float side, back, front, up, slide;  // strain for an amount of 1
             public float squash;                    // both sides together, for an amount of 1
         }
 
         readonly SoftSide left, right;
+        readonly SoftTorso ribs;
+        readonly Track leftTrack, rightTrack;
         readonly Sample[] samples;
         readonly float[] amount = new float[ShapeCount];
 
@@ -97,26 +119,32 @@ namespace lilMCR.SoftPhysics
         /// <summary>1 when the requested strength fits, lower when a shape had to be reduced.</summary>
         public float Limiter { get; private set; }
 
-        public SoftField(SoftSide left, SoftSide right, SoftAmounts wanted) : this(left, right, wanted, null) { }
+        public SoftField(SoftSide left, SoftSide right, SoftAmounts wanted) : this(left, right, default, wanted) { }
 
-        SoftField(SoftSide left, SoftSide right, SoftAmounts wanted, Sample[] samples)
+        /// <param name="ribs">Without it nothing slides around the body.</param>
+        public SoftField(SoftSide left, SoftSide right, SoftTorso ribs, SoftAmounts wanted) : this(left, right, ribs, wanted, null) { }
+
+        SoftField(SoftSide left, SoftSide right, SoftTorso ribs, SoftAmounts wanted, Sample[] samples)
         {
             this.left = left;
             this.right = right;
+            this.ribs = ribs;
+            leftTrack = Track.Of(left, ribs);
+            rightTrack = Track.Of(right, ribs);
             this.wanted = wanted;
             this.samples = samples ?? Measure();
             Limit();
         }
 
         /// <summary>The same breasts with other amounts. Much cheaper than a new field.</summary>
-        public SoftField With(SoftAmounts other) { return new SoftField(left, right, other, samples); }
+        public SoftField With(SoftAmounts other) { return new SoftField(left, right, ribs, other, samples); }
 
         public static string Name(SoftShape s) { return "MCR_Soft_" + s; }
 
         /// <summary>Amount after the limits.</summary>
         public float Amount(SoftShape s) { return amount[(int)s]; }
 
-        public bool Touches(Vector3 p) { return Reaches(left, p) || Reaches(right, p); }
+        public bool Touches(Vector3 p) { return Reaches(left, p) || Reaches(right, p) || leftTrack.Holds(p) || rightTrack.Holds(p); }
 
         public Vector3 Eval(SoftShape shape, Vector3 p) { return amount[(int)shape] * Unit(shape, p); }
 
@@ -129,6 +157,7 @@ namespace lilMCR.SoftPhysics
                 case SoftShape.SquashRight: return Squash(right, p, 1f);
                 case SoftShape.StretchLeft: return Squash(left, p, -1f);
                 case SoftShape.StretchRight: return Squash(right, p, -1f);
+                case SoftShape.SlideBack: return leftTrack.Move(p) + rightTrack.Move(p);     // never both
                 default:
                     Vector3 a = Flow(left, shape, p), b = Flow(right, shape, p), sum = a + b;
                     // Between the two, where both reach, the depth does not add up twice.
@@ -195,6 +224,102 @@ namespace lilMCR.SoftPhysics
             return new Vector3(dx * widen * w, dy * widen * w, -sign * s.depth * lateral * Ramp(h));
         }
 
+        /// <summary>
+        /// The way around the ribs that one side takes on the back. What lies in front of the ribs moves along the ellipse of
+        /// the torso, so skin at the side of the body turns towards the back instead of going straight out. Nothing moves at
+        /// the breastbone and behind the armpit; in between, what is drawn out gets thinner and what is pushed together gets
+        /// thicker by the same volume. An angle here is the parameter of the ellipse: 0 in front, 90 degrees at the side.
+        /// </summary>
+        readonly struct Track
+        {
+            const float Last = 2f;              // radians, just behind the armpit
+            const float Least = 0.5f;           // room to come to rest in
+            const float Thicker = 0.7f, Thinner = 0.25f;    // share of the volume that shows; FlowBack already takes off the top
+
+            readonly SoftSide side;
+            readonly SoftTorso ribs;
+            readonly float start, most, end;    // angles: at rest, furthest, at rest again
+            readonly float way;                 // metres along the ribs
+
+            Track(in SoftSide side, in SoftTorso ribs, float start, float most, float end, float way)
+            {
+                this.side = side;
+                this.ribs = ribs;
+                this.start = start;
+                this.most = most;
+                this.end = end;
+                this.way = way;
+            }
+
+            public static Track Of(in SoftSide s, in SoftTorso ribs)
+            {
+                if (!(ribs.wide > 0f) || !(ribs.deep > 0f)) return default;
+                float x = Mathf.Abs(s.center.x), r = s.radius;
+                float middle = Mathf.Atan2(x / ribs.wide, Mathf.Max(0f, s.wall + 0.5f * s.depth - ribs.middle) / ribs.deep), pace = Pace(ribs, middle);
+                float most = Mathf.Min(middle + 0.5f * r / pace, Last - Least);
+                float start = Mathf.Min(Mathf.Max(0f, middle - 1.1f * r / pace), most - 0.3f);
+                float end = Mathf.Clamp(most + 1.8f * r / Pace(ribs, most), most + Least, Last);
+                return new Track(s, ribs, Mathf.Max(0f, start), most, end, Mathf.Min(Way * x, 0.3f * r));
+            }
+
+            /// <summary>Metres of surface per radian.</summary>
+            static float Pace(in SoftTorso t, float angle)
+            {
+                float s = t.deep * Mathf.Sin(angle), c = t.wide * Mathf.Cos(angle);
+                return Mathf.Sqrt(s * s + c * c);
+            }
+
+            public bool Holds(Vector3 p) { return At(p, out _, out _, out _, out _, out _); }
+
+            bool At(Vector3 p, out float angle, out float ring, out float pace, out float height, out float free)
+            {
+                angle = ring = pace = height = free = 0f;
+                float x = p.x * side.sign, dy = (p.y - side.center.y) / (side.radius * Reach);
+                if (!(way > 0f) || x <= 0f || dy * dy >= 1f) return false;
+                float u = x / ribs.wide, v = (p.z - ribs.middle) / ribs.deep;
+                angle = Mathf.Atan2(u, v);
+                if (angle <= start || angle >= end) return false;
+                ring = Mathf.Sqrt(u * u + v * v);
+                pace = Pace(ribs, angle);
+                height = (ring - 1f) * ribs.wide * ribs.deep / pace;
+                // The deeper, the firmer it sits on the ribs. What floats far in front of the breast is not part of it.
+                float h = height / side.depth;
+                free = Smooth(Mathf.Clamp01((h + 0.4f) / 0.8f)) * Smooth(Mathf.Clamp01((3.2f - h) / 1.6f)) * (1f - dy * dy) * (1f - dy * dy);
+                return free > 0f;
+            }
+
+            public Vector3 Move(Vector3 p)
+            {
+                if (!At(p, out float angle, out float ring, out float pace, out float height, out float free)) return Vector3.zero;
+                float a = (angle - start) / (most - start), b = (end - angle) / (end - most);
+                float share = angle < most ? Smooth(a) : Smooth(b);
+                float grow = angle < most ? 6f * a * (1f - a) / (most - start) : -6f * b * (1f - b) / (end - most);
+                float turned = angle + way * free * share / pace;
+                float thick = height > 0f ? height * height / (height + 0.15f * side.depth) : 0f;
+                height -= (grow > 0f ? Thinner : Thicker) * thick * way * free * grow / pace;
+                float to = 1f + height * Pace(ribs, turned) / (ribs.wide * ribs.deep);
+                return new Vector3(side.sign * ribs.wide * (to * Mathf.Sin(turned) - ring * Mathf.Sin(angle)), 0f, ribs.deep * (to * Mathf.Cos(turned) - ring * Mathf.Cos(angle)));
+            }
+
+            /// <summary>Points for the limits, between which nothing changes quickly.</summary>
+            public void Fill(System.Collections.Generic.List<Vector3> list)
+            {
+                if (!(way > 0f)) return;
+                const int around = 16, up = 8, deep = 8;
+                for (int i = 1; i < around; i++)
+                    for (int j = 1; j < up; j++)
+                        for (int k = 0; k <= deep; k++)
+                        {
+                            float angle = Mathf.Lerp(start, end, (float)i / around), h = Mathf.Lerp(-0.35f, 1.2f, (float)k / deep) * side.depth;
+                            float ring = 1f + h * Pace(ribs, angle) / (ribs.wide * ribs.deep);
+                            list.Add(new Vector3(side.sign * ribs.wide * ring * Mathf.Sin(angle), side.center.y + side.radius * Reach * (2f * j / up - 1f), ribs.middle + ribs.deep * ring * Mathf.Cos(angle)));
+                        }
+            }
+        }
+
+        /// <summary>How far a side slides on the back, as a share of its distance from the middle. The bone does the rest, see SoftPlan.Outward.</summary>
+        public const float Way = 0.26f;
+
         static bool Reaches(in SoftSide s, Vector3 p)
         {
             float dx = p.x - s.center.x, dy = p.y - s.center.y, r = s.radius * Reach;
@@ -228,6 +353,10 @@ namespace lilMCR.SoftPhysics
                             if (Reaches(s, p)) list.Add(At(p));
                         }
             }
+            var more = new System.Collections.Generic.List<Vector3>();
+            leftTrack.Fill(more);
+            rightTrack.Fill(more);
+            foreach (Vector3 p in more) list.Add(At(p));
             return list.ToArray();
         }
 
@@ -237,6 +366,7 @@ namespace lilMCR.SoftPhysics
             {
                 side = Mathf.Max(Strain(SoftShape.FlowLeft, p), Strain(SoftShape.FlowRight, p)),
                 back = Strain(SoftShape.FlowBack, p), front = Strain(SoftShape.FlowFront, p), up = Strain(SoftShape.FlowUp, p),
+                slide = ribs.wide > 0f ? Strain(SoftShape.SlideBack, p) : 0f,
                 squash = Mathf.Max(Strain(SoftShape.SquashLeft, p), Strain(SoftShape.StretchLeft, p))
                     + Mathf.Max(Strain(SoftShape.SquashRight, p), Strain(SoftShape.StretchRight, p)),
             };
@@ -254,14 +384,14 @@ namespace lilMCR.SoftPhysics
         void Limit()
         {
             float squash = Mathf.Max(0f, wanted.squash), flow = Mathf.Max(0f, wanted.flow), aside = Mathf.Max(0f, wanted.side);
-            float flatten = Mathf.Max(0f, wanted.flatten), lengthen = Mathf.Max(0f, wanted.lengthen);
+            float flatten = Mathf.Max(0f, wanted.flatten), lengthen = Mathf.Max(0f, wanted.lengthen), slide = Mathf.Max(0f, wanted.slide);
             float worst = 0f;
             foreach (Sample s in samples) worst = Mathf.Max(worst, s.squash);
             if (worst * squash > MaxSquashStrain) squash = MaxSquashStrain / worst;
 
             // Breasts that nearly touch add up in between, where squash alone can use half of the room. Then it gives some back.
-            SoftAmounts final = WithSquash(squash, aside, flow, flatten, lengthen, out float kept);
-            if (kept < 1f && squash > 0f) final = WithSquash(squash * Mathf.Max(0.7f, Mathf.Sqrt(kept)), aside, flow, flatten, lengthen, out kept);
+            SoftAmounts final = WithSquash(squash, aside, flow, flatten, lengthen, slide, out float kept);
+            if (kept < 1f && squash > 0f) final = WithSquash(squash * Mathf.Max(0.7f, Mathf.Sqrt(kept)), aside, flow, flatten, lengthen, slide, out kept);
             Limiter = 1f;
             for (int i = 0; i < ShapeCount; i++)
             {
@@ -272,36 +402,36 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <param name="kept">What is left of the gravity amount that had to give up most, 0 to 1.</param>
-        SoftAmounts WithSquash(float squash, float aside, float flow, float flatten, float lengthen, out float kept)
+        SoftAmounts WithSquash(float squash, float aside, float flow, float flatten, float lengthen, float slide, out float kept)
         {
             float back = 0f, front = 0f, side = 0f, up = 0f;
             foreach (Sample s in samples)
             {
                 float room = 1f / (MaxStrain - s.squash * squash);
-                back = Mathf.Max(back, s.back * room);
+                back = Mathf.Max(back, (s.back * flatten + s.slide * slide) * room);     // these two always come together
                 front = Mathf.Max(front, s.front * room);
                 side = Mathf.Max(side, s.side * room);
                 up = Mathf.Max(up, s.up * room);
             }
-            float over = Mathf.Max(1f, Mathf.Max(Mathf.Max(back * flatten, front * lengthen), Mathf.Max(side * aside, up * flow)));
-            if (back * flatten > 1f) flatten = 1f / back;
+            float over = Mathf.Max(1f, Mathf.Max(Mathf.Max(back, front * lengthen), Mathf.Max(side * aside, up * flow)));
+            if (back > 1f) { flatten /= back; slide /= back; }
             if (front * lengthen > 1f) lengthen = 1f / front;
             if (side * aside > 1f) aside = 1f / side;
             if (up * flow > 1f) flow = 1f / up;
 
             float mix = 0f;
-            if (aside > 0f || flow > 0f || flatten > 0f || lengthen > 0f)
-                foreach (Sample s in samples) mix = Mathf.Max(mix, Gravity(s, aside, flow, flatten, lengthen) / (MaxStrain - s.squash * squash));
+            if (aside > 0f || flow > 0f || flatten > 0f || lengthen > 0f || slide > 0f)
+                foreach (Sample s in samples) mix = Mathf.Max(mix, Gravity(s, aside, flow, flatten, lengthen, slide) / (MaxStrain - s.squash * squash));
             float together = mix > 1f ? 1f / mix : 1f;
             kept = together / over;
-            return new SoftAmounts { side = aside * together, flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash };
+            return new SoftAmounts { side = aside * together, flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash, slide = slide * together };
         }
 
         /// <summary>Upper bound of the strain at p over every unit gravity direction, with both sides fully squashed or stretched.</summary>
         internal float StrainAt(Vector3 p)
         {
             Sample s = At(p);
-            return Gravity(s, Amount(SoftShape.FlowLeft), Amount(SoftShape.FlowUp), Amount(SoftShape.FlowBack), Amount(SoftShape.FlowFront)) + s.squash * Amount(SoftShape.SquashLeft);
+            return Gravity(s, Amount(SoftShape.FlowLeft), Amount(SoftShape.FlowUp), Amount(SoftShape.FlowBack), Amount(SoftShape.FlowFront), Amount(SoftShape.SlideBack)) + s.squash * Amount(SoftShape.SquashLeft);
         }
 
         /// <summary>
@@ -312,9 +442,9 @@ namespace lilMCR.SoftPhysics
         public static float Weight(float along) { return along > 0f ? along * Mathf.Sqrt(along) : 0f; }
 
         // For a unit g, |gx|^1.5 a + |gy|^1.5 b + |gz|^1.5 c is at most the fourth root of a4 + b4 + c4 (Hoelder).
-        static float Gravity(in Sample s, float side, float flow, float flatten, float lengthen)
+        static float Gravity(in Sample s, float side, float flow, float flatten, float lengthen, float slide)
         {
-            float x = s.side * side, y = s.up * flow, z = Mathf.Max(s.back * flatten, s.front * lengthen);
+            float x = s.side * side, y = s.up * flow, z = Mathf.Max(s.back * flatten + s.slide * slide, s.front * lengthen);
             x *= x; y *= y; z *= z;
             return Mathf.Sqrt(Mathf.Sqrt(x * x + y * y + z * z));
         }

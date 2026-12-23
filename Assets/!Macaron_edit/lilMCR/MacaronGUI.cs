@@ -46,6 +46,21 @@ namespace liltoon_MCR
         public static Func<Material, bool> SupportsBreastPress;
         /// <summary>Returns the mutual press that was really set: 0 when an outfit animation can swap in a material without it.</summary>
         public static Func<MacaronBreastPress, float> ApplyBreastPress;
+        /// <summary>For a preview copy that stops before Skin Press runs: makes these renderers ready and returns the new meshes.</summary>
+        public static Func<Animator, IReadOnlyList<Renderer>, List<Mesh>> PrepareBreastPreview;
+        /// <summary>For the same copy: a changed look on one of its materials.</summary>
+        public static Action<Material, MacaronBreastLook> SetBreastLook;
+    }
+
+    /// <summary>
+    /// How dents look on the breasts. A material that uses Skin Press itself keeps its own value for everything that is
+    /// null here. The strength of a color is its alpha.
+    /// </summary>
+    public struct MacaronBreastLook
+    {
+        public float softness, bulge;                                   // softness in metres at avatar scale 1
+        public Color? tint, crease, shadow;
+        public float? shadowRange, shadowSoftness, normals;
     }
 
     /// <summary>What lilMCR Soft Physics asks Skin Press for. Lengths are metres at avatar scale 1.</summary>
@@ -57,7 +72,9 @@ namespace liltoon_MCR
 
         public GameObject avatar;
         public readonly List<KeyValuePair<Renderer, int>> slots = new List<KeyValuePair<Renderer, int>>();
-        public float depth, softness, bulge;
+        public float depth;
+        public MacaronBreastLook look;
+        public bool divide;         // PC: finer triangles where something touches ("contact tessellation")
         public float press;         // how far each side may be pushed flat against the other, 0 = off
         public Action<UnityEngine.Object> save;
         public Func<UnityEngine.Object, bool> isTemporary;

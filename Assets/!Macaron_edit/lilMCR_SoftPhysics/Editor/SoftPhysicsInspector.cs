@@ -8,7 +8,7 @@ namespace lilMCR.SoftPhysics
     [CustomEditor(typeof(MacaronSoftPhysics))]
     internal sealed class SoftPhysicsInspector : Editor
     {
-        const string MenuPath = "Macaron/Soft Physics 揺れと柔らかさ";
+        const string MenuPath = "Macaron/Soft Physics 胸物理";
         static bool advanced;
 
         /// <summary>Set by the NDMF assembly: the preview needs a real build.</summary>
@@ -95,10 +95,36 @@ namespace lilMCR.SoftPhysics
 
             GUILayout.Space(4f);
             using (new EditorGUI.DisabledScope(OpenPreview == null || EditorUtility.IsPersistent(c)))
-                if (GUILayout.Button(SoftText.T("開啟預覽（不用進 Play Mode）"), GUILayout.Height(26f))) OpenPreview(c);
+                if (PreviewButton(SoftText.T("開啟預覽（不用進 Play Mode）"))) OpenPreview(c);
             GUILayout.Space(4f);
             DrawPlan(c);
             DrawButtons(c);
+        }
+
+        static GUIStyle previewStyle;
+
+        // The dark skin turns every tinted button grey, so this one is drawn in the purple of the banner.
+        static bool PreviewButton(string text)
+        {
+            if (previewStyle == null)
+            {
+                previewStyle = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
+                foreach (GUIStyleState state in new[] { previewStyle.normal, previewStyle.hover, previewStyle.active, previewStyle.focused }) state.textColor = Color.white;
+            }
+            var content = new GUIContent(text);
+            Rect r = GUILayoutUtility.GetRect(content, previewStyle, GUILayout.Height(48f), GUILayout.ExpandWidth(true));
+            r.xMin += 3f;
+            r.xMax -= 3f;
+            EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
+            if (Event.current.type == EventType.Repaint)
+            {
+                bool over = GUI.enabled && r.Contains(Event.current.mousePosition);
+                Color fill = Color.Lerp(MacaronGUI.AccentDark, MacaronGUI.Accent, over ? 0.45f : 0.2f), edge = MacaronGUI.Accent;
+                if (!GUI.enabled) fill.a = edge.a = 0.4f;
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, fill, 0f, 6f);
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, edge, 1f, 6f);
+            }
+            return GUI.Button(r, content, previewStyle);
         }
 
         /// <summary>The settings themselves, shared with the preview window. The caller updates and applies the object.</summary>
@@ -120,19 +146,26 @@ namespace lilMCR.SoftPhysics
             using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low || q == (int)SoftQuality.Medium))
             {
                 Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("側身、倒立時順著重力偏過去的量。需要「高」以上。"));
-                Percent(s, "flatten", SoftText.T("重力壓扁"), SoftText.T("仰躺時被重力壓扁、往兩側攤開的量。需要「高」以上。"));
+                Percent(s, "flatten", SoftText.T("重力壓扁"), SoftText.T("仰躺時被重力壓扁的量。需要「高」以上。"));
+                Percent(s, "spread", SoftText.T("躺下左右偏移"), SoftText.T("只影響仰躺：沿著身體的弧線往左右兩側偏移的量，0% 是留在正上方。站立時的左右晃動不受影響。需要「高」以上。"));
                 Percent(s, "lengthen", SoftText.T("重力拉長"), SoftText.T("趴下、前傾、側躺時被重力往下拉長的量。需要「高」以上。"));
             }
 
             using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
                 EditorGUILayout.PropertyField(so.FindProperty("skinPress"), new GUIContent(SoftText.T("柔軟按壓（Skin Press）"),
                     SoftText.T("手和手臂壓到胸部時會軟軟凹陷，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。")));
+            using (new EditorGUI.DisabledScope((q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto) || !so.FindProperty("skinPress").boolValue))
+            using (new EditorGUI.IndentLevelScope())
+                EditorGUILayout.PropertyField(so.FindProperty("divide"), new GUIContent(SoftText.T("接觸細分"),
+                    SoftText.T("在被碰到的地方把網格切細（目標邊長 2 mm），凹陷的輪廓更平滑。只在 PC 版生效；材質或 Skin Press 元件已經設定過接觸細分時，沿用那邊的數值。")));
 
             using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
             {
                 Percent(s, "arms", SoftText.T("手臂粗細"), SoftText.T("會推到胸部的手臂有多粗。100% 是依模型量出來的粗細，0% 是手臂不推胸部。袖子很蓬或手臂穿進胸部時可以調高。需要「最高」。"));
                 Percent(s, "dent", SoftText.T("凹陷深度"), SoftText.T("手和手臂先壓出多深的凹陷，才把胸部推開。需要「最高」與「柔軟按壓」。"));
+                Percent(s, "meet", SoftText.T("互相擠壓"), SoftText.T("左右兩側靠攏時互相壓平的量，0% 是只碰到表面。需要「最高」與「柔軟按壓」。"));
             }
+            DrawLook(so, (q == (int)SoftQuality.Ultra || q == (int)SoftQuality.Auto) && so.FindProperty("skinPress").boolValue);
 
             Popup(so, "menu", SoftText.T("遊戲內選單"), SoftText.Menus());
             var menu = (SoftMenu)so.FindProperty("menu").intValue;
@@ -143,6 +176,68 @@ namespace lilMCR.SoftPhysics
 #else
                 EditorGUILayout.HelpBox(SoftText.T("遊戲內選單需要 Modular Avatar 1.10 以上，目前不會產生。"), MessageType.Warning);
 #endif
+            }
+        }
+
+        /// <summary>For the preview window. The caller applies the object, so this can be undone like any slider.</summary>
+        internal static void DrawReset(SerializedObject so)
+        {
+            if (!GUILayout.Button(SoftText.T("滑桿重設"))) return;
+            GUI.FocusControl(null);
+            Reset(so.FindProperty("sliders"), SoftSliders.Default());
+            Reset(so.FindProperty("look"), SoftPressLook.Default());
+        }
+
+        static void Reset(SerializedProperty p, object values)
+        {
+            foreach (System.Reflection.FieldInfo f in values.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public))
+                if (f.FieldType == typeof(Color)) p.FindPropertyRelative(f.Name).colorValue = (Color)f.GetValue(values);
+                else p.FindPropertyRelative(f.Name).floatValue = (float)f.GetValue(values);
+        }
+
+        static bool showLook = true;
+
+        static void DrawLook(SerializedObject so, bool usable)
+        {
+            showLook = MacaronGUI.InsetFoldout(showLook, SoftText.T("凹陷外觀"));
+            if (!showLook) return;
+            SerializedProperty l = so.FindProperty("look");
+            using (new EditorGUI.DisabledScope(!usable))
+            using (new EditorGUI.IndentLevelScope())
+            {
+                Number(l, "softness", SoftText.T("邊緣柔和度"), SoftText.T("凹陷往外擴散多遠。1 是依胸部大小決定的寬度。"), 0.25f, 2f);
+                Number(l, "bulge", SoftText.T("周圍隆起"), SoftText.T("凹陷周圍被擠起來的量。"), 0f, 0.5f);
+                Number(l, "relief", SoftText.T("立體感"), SoftText.T("凹陷處明暗變化的強弱。"), 0f, 2f);
+                Tone(l, "blush", SoftText.T("按壓泛紅"), SoftText.T("被壓住的皮膚變色的強度與顏色。"));
+                Tone(l, "crease", SoftText.T("凹陷陰影"), SoftText.T("凹陷內側變暗的強度與顏色。"));
+                Tone(l, "shadow", SoftText.T("接觸陰影"), SoftText.T("手和手臂靠近時落在皮膚上的陰影強度與顏色。"));
+                Number(l, "shadowRange", SoftText.T("接觸陰影範圍"), SoftText.T("手和手臂離多遠就開始有陰影。"), 0.5f, 3f);
+                Number(l, "shadowSoftness", SoftText.T("接觸陰影柔和度"), SoftText.T("越高陰影邊緣越淡。"), 0.3f, 2.5f);
+                EditorGUILayout.LabelField(SoftText.T("只影響胸部。材質本身已開啟肌膚按壓時，沒有改過的項目沿用材質的設定。"), EditorStyles.wordWrappedMiniLabel);
+            }
+        }
+
+        static void Number(SerializedProperty look, string field, string label, string tooltip, float least, float most)
+        {
+            EditorGUILayout.Slider(look.FindPropertyRelative(field), least, most, new GUIContent(label, tooltip));
+        }
+
+        static void Tone(SerializedProperty look, string field, string label, string tooltip)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.Slider(look.FindPropertyRelative(field), 0f, 1f, new GUIContent(label, tooltip));
+                int indent = EditorGUI.indentLevel;
+                EditorGUI.indentLevel = 0;
+                SerializedProperty c = look.FindPropertyRelative(field + "Color");
+                Rect r = GUILayoutUtility.GetRect(46f, EditorGUIUtility.singleLineHeight, GUILayout.Width(46f));
+                using (new EditorGUI.PropertyScope(r, GUIContent.none, c))
+                {
+                    EditorGUI.BeginChangeCheck();
+                    Color v = EditorGUI.ColorField(r, GUIContent.none, c.colorValue, true, false, false);
+                    if (EditorGUI.EndChangeCheck()) c.colorValue = v;
+                }
+                EditorGUI.indentLevel = indent;
             }
         }
 
@@ -273,13 +368,13 @@ namespace lilMCR.SoftPhysics
                 if (GUILayout.Button(SoftText.T("複製設定碼"))) EditorGUIUtility.systemCopyBuffer = SoftShareCode.Encode(c);
                 if (GUILayout.Button(SoftText.T("貼上設定碼")))
                 {
-                    if (SoftShareCode.TryDecode(EditorGUIUtility.systemCopyBuffer, out SoftQuality q, out SoftFeel f, out SoftSliders s))
-                        Change(c, "lilMCR Soft Physics Paste", () => { c.quality = q; c.feel = f; c.sliders = s; });
+                    if (SoftShareCode.TryDecode(EditorGUIUtility.systemCopyBuffer, out SoftQuality q, out SoftFeel f, out SoftSliders s, out SoftPressLook l))
+                        Change(c, "lilMCR Soft Physics Paste", () => { c.quality = q; c.feel = f; c.sliders = s; c.look = l; });
                     else
                         EditorUtility.DisplayDialog("lilMCR", SoftText.T("剪貼簿裡沒有 Soft Physics 設定碼。"), "OK");
                 }
                 if (GUILayout.Button(SoftText.T("滑桿重設")))
-                    Change(c, "lilMCR Soft Physics Reset", () => c.sliders = SoftSliders.Default());
+                    Change(c, "lilMCR Soft Physics Reset", () => { c.sliders = SoftSliders.Default(); c.look = SoftPressLook.Default(); });
             }
         }
 

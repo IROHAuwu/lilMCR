@@ -326,7 +326,7 @@ namespace liltoon_MCR.Indent
                         IT.T("接觸處三角形的最大細分上限（1～16，預設 6）。數值越高輪廓越圓潤，GPU 頂點負擔略增。"));
                     var targetEdgeLabel = new GUIContent(
                         IT.T("目標邊長 (mm)"),
-                        IT.T("細分後的目標三角形邊長（2～20 mm，預設 5 mm）。數值越小網格越細密；原本已夠細的網格不會多餘細分。"));
+                        IT.T("細分後的目標三角形邊長（2～20 mm，預設 2 mm）。數值越小網格越細密；原本已夠細的網格不會多餘細分。"));
 
                     nextMaxFactor = EditorGUILayout.Slider(
                         maxFactorLabel,

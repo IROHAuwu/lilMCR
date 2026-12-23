@@ -482,6 +482,7 @@ namespace liltoon_MCR.Indent
             var bakedRenderers = new HashSet<Renderer>();
             var syncedRenderers = new HashSet<Renderer>();
             var tessConfigs = new Dictionary<Renderer, RendererTessBuildConfig>();
+            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = MacaronIndentLayers.Measure(ctx.AvatarRootObject);
 
             for (int c = 0; c < components.Length; c++)
             {
@@ -528,7 +529,7 @@ namespace liltoon_MCR.Indent
 
                         if (comp.bakeSmoothNormals)
                         {
-                            BakeRenderersUV6Meshes(ctx, targets, avatarAnimator, bakedRenderers);
+                            BakeRenderersUV6Meshes(ctx, targets, avatarAnimator, bakedRenderers, layers);
                         }
 
                         CreateContactReceivers(ctx, comp, go, targets);
@@ -1089,7 +1090,8 @@ namespace liltoon_MCR.Indent
             BuildContext ctx,
             List<Renderer> targets,
             Animator avatarAnimator,
-            HashSet<Renderer> bakedRenderers)
+            HashSet<Renderer> bakedRenderers,
+            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers)
         {
             for (int i = 0; i < targets.Count; i++)
             {
@@ -1104,7 +1106,8 @@ namespace liltoon_MCR.Indent
                     r as SkinnedMeshRenderer,
                     avatarAnimator,
                     true,
-                    Array.Exists(r.sharedMaterials, m => m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)));
+                    Array.Exists(r.sharedMaterials, m => m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)),
+                    layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null);
                 if (baked == null) continue;
 
                 ctx.AssetSaver.SaveAsset(baked);
@@ -1186,6 +1189,8 @@ namespace liltoon_MCR.Indent
                 {
                     var m = materials[i];
                     if(m == null || m.shader == null) continue;
+                    // The breast profile alone never divides an edge outside the breasts, where the materials meet.
+                    if(MacaronIndentBreast.OnlyBreasts(m)) continue;
                     bool isTess = IsTessellationShader(m.shader);
                     if(isTess)
                     {

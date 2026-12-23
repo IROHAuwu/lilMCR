@@ -49,6 +49,14 @@ float3 MCR_IndentOctDecodeTS(float2 e)
     return len2 > 1e-12 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
 }
 
+// Meshes with the breast profile carry one more value in UV6.y: how far below the outermost layer of clothes the vertex lies,
+// in steps of 0.25 mm that are 4 apart. The remainder is the normal. See MacaronIndentLayers.
+#if defined(_MCR_INDENT_ON) && defined(_MCR_INDENT_BREAST_ON)
+#define MCR_INDENT_UV6_NORMAL(oy) oy -= 4.0 * floor(0.25 * oy + 0.5);
+#else
+#define MCR_INDENT_UV6_NORMAL(oy)
+#endif
+
 float3 MCR_IndentDecodeUV6(float2 uv6, float3 normalOS, float4 tangentOS, out int vertexHand)
 {
     vertexHand = 0;
@@ -60,6 +68,7 @@ float3 MCR_IndentDecodeUV6(float2 uv6, float3 normalOS, float4 tangentOS, out in
     float oy = uv6.y;
     if(uv6.x > 2.0)       { vertexHand =  1; ox -= 4.0; }
     else if(uv6.x < -2.0) { vertexHand = -1; ox += 4.0; }
+    MCR_INDENT_UV6_NORMAL(oy)
     // Guard triangles straddling the wrist boundary under tessellation barycentric interpolation.
     if(abs(ox) > 1.02 || abs(oy) > 1.02) { ox = 0.0; oy = 0.0; }
     ox = clamp(ox, -1.0, 1.0);
@@ -111,6 +120,7 @@ static float mcrIndentArmWeight = 0.0;      // arms press the breasts only, not 
 // What the receiver holds, read once per vertex, patch or pixel. left / right: xyz = center (world), w = radius, 0 when missing.
 static float4 mcrBreastLeft = float4(0.0, 0.0, 0.0, 0.0);
 static float4 mcrBreastRight = float4(0.0, 0.0, 0.0, 0.0);
+static float mcrIndentLookW = 1.0;          // share of the breast's own look: colors, shadow, normals
 static uint mcrIndentArms = 0u;             // one bit for every entry that is an arm
 
 // Skin further than this from an arm gets neither a dent nor its shadow.
@@ -133,7 +143,7 @@ int MCR_IndentReadSources(float3 posWS, bool onlyNear)
     mcrIndentArms = 0u;
     int pairs = clamp(asint(_VRChatContact_Data_MCR_SoftPair[MCR_BREAST_SELF_INDEX].y), 0, 8);
     float margin = 0.0;
-    float shadowRange = max(_MCR_IndentShadowSoftness, 1.0);
+    float shadowRange = max(max(_MCR_IndentShadowSoftness, _MCR_IndentBreastLook.x), 1.0);
     if(onlyNear)
     {
         float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
@@ -504,8 +514,27 @@ bool MCR_BreastLining(float3 posWS, float3 smoothWS, float4 left, float4 right)
     mcrIndentArmWeight = vertexHand == 0 ? mcrBreastW : 0.0; \
     float mcrFacing = mcrIndentArmWeight > 0.0 && MCR_BreastLining(p, smoothWS, mcrBreastLeft, mcrBreastRight) ? -1.0 : 1.0; \
     smoothWS *= mcrFacing; \
+    mcrIndentLookW = _MCR_IndentBreastMode < 1.5 ? 1.0 : mcrBreastW; \
     if(mcrLocalAmount <= 0.0) return;
+// Skin, underwear and clothes would all be pressed onto the same surface and show through each other. A lower layer is
+// evaluated where the outermost one lies and makes the same way, so the distance between them stays.
+// Between the corners of a tessellated triangle UV6.y also holds a little of the normal, which is below 0.07 mm here.
+#define MCR_INDENT_OUTSIDE(uv6, posHand) \
+    float3 mcrLayer = smoothWS * (_MCR_IndentUV6Ready > 0.5 ? max(uv6.y - 1.0, 0.0) * 6.25e-5 * selfScale : 0.0); \
+    origPosWS += mcrLayer; \
+    posHand.xyz = origPosWS;
+#define MCR_INDENT_INSIDE(p) p -= mcrLayer;
 #define MCR_INDENT_FACING(n) n *= mcrFacing;
+#define MCR_INDENT_LOOK(plain, breast) lerp(plain, breast, mcrIndentLookW)
+#define MCR_INDENT_SHADOW_RANGE   MCR_INDENT_LOOK(_MCR_IndentShadowSoftness, _MCR_IndentBreastLook.x)
+#define MCR_INDENT_SHADOW_FALLOFF MCR_INDENT_LOOK(_MCR_IndentShadowFalloff, _MCR_IndentBreastLook.y)
+#define MCR_INDENT_NORMALS        MCR_INDENT_LOOK(_MCR_IndentNormalStrength, _MCR_IndentBreastLook.z)
+#define MCR_INDENT_TINT           MCR_INDENT_LOOK(float4(_MCR_IndentTintColor.rgb, _MCR_IndentTintColor.a * _MCR_IndentTintStrength), _MCR_IndentBreastTint)
+#define MCR_INDENT_CREASE         MCR_INDENT_LOOK(float4(_MCR_IndentCreaseColor.rgb, _MCR_IndentCreaseColor.a * _MCR_IndentCreaseStrength), _MCR_IndentBreastCrease)
+#define MCR_INDENT_SHADOW         MCR_INDENT_LOOK(float4(_MCR_IndentShadowColor.rgb, _MCR_IndentShadowColor.a * _MCR_IndentShadowIntensity), _MCR_IndentBreastShadow)
+#define MCR_INDENT_TINT_STRENGTH   saturate(MCR_INDENT_TINT.a)
+#define MCR_INDENT_CREASE_STRENGTH saturate(MCR_INDENT_CREASE.a)
+#define MCR_INDENT_SHADOW_STRENGTH saturate(MCR_INDENT_SHADOW.a)
 #define MCR_INDENT_SOFTNESS mcrLocalSoftness
 #define MCR_INDENT_DEPTH    mcrLocalDepth
 #define MCR_INDENT_BULGE    mcrLocalBulge
@@ -536,7 +565,18 @@ float MCR_BreastEdge(float3 a, float3 b)
 #define MCR_INDENT_NO_CONTACT(count) ((count) <= 0)
 #define MCR_INDENT_NO_CONTACT_FS(count, p) ((count) <= 0)
 #define MCR_INDENT_LOCAL(p)
+#define MCR_INDENT_OUTSIDE(uv6, posHand)
+#define MCR_INDENT_INSIDE(p)
 #define MCR_INDENT_FACING(n)
+#define MCR_INDENT_SHADOW_RANGE   _MCR_IndentShadowSoftness
+#define MCR_INDENT_SHADOW_FALLOFF _MCR_IndentShadowFalloff
+#define MCR_INDENT_NORMALS        _MCR_IndentNormalStrength
+#define MCR_INDENT_TINT           _MCR_IndentTintColor
+#define MCR_INDENT_CREASE         _MCR_IndentCreaseColor
+#define MCR_INDENT_SHADOW         _MCR_IndentShadowColor
+#define MCR_INDENT_TINT_STRENGTH   saturate(_MCR_IndentTintStrength) * saturate(_MCR_IndentTintColor.a)
+#define MCR_INDENT_CREASE_STRENGTH saturate(_MCR_IndentCreaseStrength) * saturate(_MCR_IndentCreaseColor.a)
+#define MCR_INDENT_SHADOW_STRENGTH saturate(_MCR_IndentShadowIntensity) * saturate(_MCR_IndentShadowColor.a)
 #define MCR_INDENT_SOFTNESS _MCR_IndentSoftness
 #define MCR_INDENT_DEPTH    _MCR_IndentMaxDepth
 #define MCR_INDENT_BULGE    _MCR_IndentBulge
@@ -796,9 +836,10 @@ void Macaron_IndentOS_Ex(
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
     float selfScale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     MCR_INDENT_LOCAL(origPosWS)
+    MCR_INDENT_OUTSIDE(uv6, outPosHand)
     float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
-    float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
+    float shadowRangeScale = max(MCR_INDENT_SHADOW_RANGE, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
     float sideSquish = saturate(_MCR_IndentSideSquish);
@@ -907,6 +948,7 @@ void Macaron_IndentOS_Ex(
     if(abs(netDisp) > 1e-7 || sideLen2 > 1e-14)
     {
         float3 displacedWS = origPosWS - smoothWS * netDisp + sidePushWS;
+        MCR_INDENT_INSIDE(displacedWS)
         positionOS.xyz = lilTransformWStoOS(displacedWS);
     }
 
@@ -918,7 +960,7 @@ void Macaron_IndentOS_Ex(
             float bulgeCoeff = min(saturate(MCR_INDENT_BULGE) * 0.3638, 0.25);
             gradD_WS += (maxDepth * amt * bulgeCoeff) * (bulgeSum * gradW_WS - (1.0 - W) * bulgeGradWS);
         }
-        gradD_WS *= max(_MCR_IndentNormalStrength, 0.0);
+        gradD_WS *= max(MCR_INDENT_NORMALS, 0.0);
 
         // Tangent-plane projection with soft slope compression so low-poly rims never flip across cel-shadow thresholds.
         float3 gradTanWS = gradD_WS - smoothWS * dot(gradD_WS, smoothWS);
@@ -990,7 +1032,7 @@ void MCR_IndentEvalFS(
     MCR_INDENT_LOCAL(origPosWS)
     float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
-    float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
+    float shadowRangeScale = max(MCR_INDENT_SHADOW_RANGE, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
 
@@ -1085,10 +1127,10 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     MCR_INDENT_LOCAL(origPosWS)
     float softMargin = max(MCR_INDENT_SOFTNESS, 0.001) * selfScale;
     float maxDepth = max(MCR_INDENT_DEPTH, 0.0) * selfScale;
-    float shadowRangeScale = max(_MCR_IndentShadowSoftness, 0.5);
+    float shadowRangeScale = max(MCR_INDENT_SHADOW_RANGE, 0.5);
     int selfPid = asint(_VRChatContact_Data_MCR_Indent[MCR_INDENT_SELF_INDEX].x);
     bool excludeOwn = _MCR_IndentExcludeOwnHands > 0.5;
-    float normalStr = max(_MCR_IndentNormalStrength, 0.0);
+    float normalStr = max(MCR_INDENT_NORMALS, 0.0);
     bool evalNormals = (normalStr > 0.0001) && (maxDepth > 1e-7);
     bool useBulge = evalNormals && (MCR_INDENT_BULGE > 0.0001);
     float invMaxDepth = 1.0 / max(maxDepth, MCR_TINY);

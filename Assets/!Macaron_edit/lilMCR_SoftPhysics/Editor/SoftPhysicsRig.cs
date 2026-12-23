@@ -18,8 +18,10 @@ namespace lilMCR.SoftPhysics
         public bool sensor;
         public int physBonesAdded, collidersAdded, contactsAdded;
         public readonly List<VRCPhysBoneBase> switchable = new List<VRCPhysBoneBase>();     // the in-game motion switch acts on these
+        public readonly List<VRCConstraintBase> lying = new List<VRCConstraintBase>();      // weight 1 = flat on the back
         public int constraintsAdded;
         public float lengthUnit;                        // see SoftSwing.Unit
+        public float sag;                               // see SoftSwing.Sag, 0 when nothing corrects it
     }
 
     /// <summary>Writes PhysBones, colliders and the gravity sensor. Only ever called on the build copy of an avatar.</summary>
@@ -29,8 +31,8 @@ namespace lilMCR.SoftPhysics
         /// <param name="isTuned">The same without its checkbox.</param>
         public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isTuned, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
         {
-            var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning) };
-            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isTuned, isSwitched);
+            var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning), sag = plan.Flows(plan.quality) ? SoftSwing.Sag(plan.tuning) : 0f };
+            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, list == plan.left.own ? "_L" : list == plan.right.own ? "_R" : "", isTuned, isSwitched);
             SplitShared(plan, isAnimated, result);
             List<VRCPhysBoneColliderBase> arms = plan.ArmsPush ? AddArms(plan, result) : null;
             result.leftParameter = ApplySide(plan, plan.left, arms, result);
@@ -66,7 +68,7 @@ namespace lilMCR.SoftPhysics
         // Some avatars ship with the breast PhysBones switched off, some of them until a size menu is used. Whoever adds Soft
         // Physics wants to see them move, as in the preview, so a side's only chain is switched on here, out of reach of the
         // animation that would switch it off again. Several chains that a menu picks from keep their state.
-        static void Wake(SoftPlan plan, List<VRCPhysBoneBase> list, Func<Component, bool> isTuned, Func<Component, bool> isSwitched)
+        static void Wake(SoftPlan plan, List<VRCPhysBoneBase> list, string side, Func<Component, bool> isTuned, Func<Component, bool> isSwitched)
         {
             if (!SoftPlan.Asleep(list)) return;
             bool switched = isSwitched != null && list.Exists(b => isSwitched(b));
@@ -84,7 +86,7 @@ namespace lilMCR.SoftPhysics
             // Switching the object on would also switch on whatever else is there, so the PhysBone moves to its own object.
             // Animated values are bound to the old place and stay there.
             if (isTuned != null && isTuned(pb)) return;
-            var own = new GameObject("MCR_SoftBone");
+            var own = new GameObject("MCR_SoftBone" + side);
             own.transform.SetParent(plan.chest, false);
             var copy = own.AddComponent<VRCPhysBone>();
             Transform root = pb.GetRootTransform();
@@ -130,7 +132,7 @@ namespace lilMCR.SoftPhysics
             }
             SoftSwing swing = SoftSwing.Of(plan.frame, side);
             swing.Tune(plan.tuning);
-            Transform weight = AddSwing(side, swing, result);
+            Transform weight = AddSwing(plan, side, swing, result);
             side.weight = weight;
             foreach (VRCPhysBoneBase pb in side.own)
             {
@@ -186,28 +188,48 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>The hidden weight of SoftSwing and the constraints that make the bone aim at it. Returns the weight.</summary>
-        static Transform AddSwing(SoftSidePlan side, SoftSwing swing, SoftRigResult result)
+        static Transform AddSwing(SoftPlan plan, SoftSidePlan side, SoftSwing swing, SoftRigResult result)
         {
             Transform main = side.main;
             Vector3 front = main.TransformVector(swing.arm);
-            Transform holder = Node(main.parent, "MCR_SoftSwing", Vector3.zero);
+            // Animations find an object by its path. Both sides often hang on the same bone and need names of their own.
+            Transform holder = Node(main.parent, "MCR_SoftSwing" + (side.right ? "_R" : "_L"), Vector3.zero);
             holder.SetPositionAndRotation(main.position, main.rotation * swing.toFrame);
 
-            Transform root = Node(holder, "Lever", Vector3.zero);
+            // Lying on the back, the whole PhysBone turns outward and keeps the weight in the breast, where gravity alone would sink
+            // it into the chest. It moves on from there as usual, so arms meet the breast where it is seen.
+            Transform place = holder, ahead = null;
+            float outward = 0f;
+            if (plan.Flows(plan.quality))
+            {
+                outward = side.shape.sign * SoftPlan.Outward(side, swing, plan.tuning) * Mathf.Rad2Deg;
+                Vector3 lift = plan.frame.rotation * new Vector3(0f, 0f, plan.tuning.gravity * swing.length);
+                place = Lean<VRCParentConstraint>(holder, "Rest", lift, outward, result);
+                // The bone takes only a share of the turn it is shown, so it is shown more.
+                if (outward != 0f) ahead = Lean<VRCRotationConstraint>(holder, "Ahead", Vector3.zero, outward / swing.Aim, result);
+            }
+
+            Transform root = Node(place, "Lever", Vector3.zero);
             root.SetPositionAndRotation(main.position - SoftSwing.Behind * front, main.rotation);
             root.localScale = main.localScale;      // radius and collision keep the units of the bone
             Transform weight = Node(root, "Weight", (1f + SoftSwing.Behind) * swing.arm);
 
             // Only up/down and sideways are followed. Different amounts need one step for each.
-            Transform follow = holder;
+            Transform follow = place, source = weight;
+            if (ahead != null)
+            {
+                // What the weight does in its own turned frame, once more in the frame that is turned further.
+                source = Follow(place, weight, true, true, 1f, result);
+                follow = ahead;
+            }
             bool even = Mathf.Abs(swing.up - swing.sideways) < 0.005f;
             if (!even)
             {
                 bool lessSideways = swing.sideways < swing.up;
-                follow = Follow(holder, weight, lessSideways, !lessSideways, Mathf.Min(swing.sideways, swing.up), result);
-                follow = Follow(follow, weight, !lessSideways, lessSideways, 1f, result);
+                follow = Follow(follow, source, lessSideways, !lessSideways, Mathf.Min(swing.sideways, swing.up), result);
+                follow = Follow(follow, source, !lessSideways, lessSideways, 1f, result);
             }
-            else follow = Follow(holder, weight, true, true, 1f, result);
+            else follow = Follow(follow, source, true, true, 1f, result);
             Transform target = Node(follow, "Target", Vector3.zero);
             target.position = main.position + swing.Aim * front;
 
@@ -224,6 +246,20 @@ namespace lilMCR.SoftPhysics
             return weight;
         }
 
+        // A place that goes to its goal while the avatar lies on its back. The FX layer turns the weight up with gravity.
+        static Transform Lean<T>(Transform holder, string name, Vector3 lift, float outward, SoftRigResult result) where T : VRCConstraintBase
+        {
+            Transform goal = Node(holder, name + "Back", Vector3.zero), t = Node(holder, name, Vector3.zero);
+            goal.position += lift;
+            goal.localRotation = Quaternion.Euler(0f, outward, 0f);
+            var c = t.gameObject.AddComponent<T>();
+            c.Sources.Add(new VRCConstraintSource(goal, 1f));
+            Switch(c, 0f, result);
+            result.lying.Add(c);
+            return t;
+        }
+
+        // A source that hangs on another node than the parent is followed inside its own frame.
         static Transform Follow(Transform parent, Transform source, bool x, bool y, float amount, SoftRigResult result)
         {
             Transform t = Node(parent, "Follow", Vector3.zero);
@@ -234,6 +270,7 @@ namespace lilMCR.SoftPhysics
             c.AffectsPositionX = x;
             c.AffectsPositionY = y;
             c.AffectsPositionZ = false;
+            c.SolveInLocalSpace = source.name == "Follow";
             Switch(c, amount, result);
             return t;
         }
@@ -271,8 +308,9 @@ namespace lilMCR.SoftPhysics
                 Vector3 outward = side.right ? holder.right : -holder.right;
                 var go = new GameObject("MCR_SoftMeet");
                 go.transform.SetParent(middle, false);
-                // The bones turn less than the weights move, so these may come a little closer than the skin does.
-                go.transform.position = middle.position - outward * (own - 0.5f * gap + plan.press + 0.05f * gap);
+                SoftSwing swing = SoftSwing.Of(plan.frame, side);
+                swing.Tune(plan.tuning);
+                go.transform.position = middle.position - outward * (own - SoftPlan.Apart(side, swing, gap, plan.press));
                 go.transform.rotation = Quaternion.LookRotation(holder.forward, outward);
                 var c = go.AddComponent<VRCPhysBoneCollider>();
                 c.rootTransform = go.transform;

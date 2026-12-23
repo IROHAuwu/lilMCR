@@ -79,6 +79,16 @@ namespace lilMCR.SoftPhysics
             return change / Mathf.Sqrt(Mathf.Sqrt(1f + c * c));
         }
 
+        /// <summary>Squash that gravity alone gives the PhysBone when the avatar lies on its back. The shape for that pose is made without it.</summary>
+        public static float Sag(SoftTuning t) { return t.squash > 0f ? Give(t.gravity * t.stretchMotion / t.squash) : 0f; }
+
+        /// <summary>Share of that sag when gravity points this far to the back: the PhysBone's gravity fades in with the lean.</summary>
+        public static float Lying(float along)
+        {
+            along = Mathf.Clamp01(along);
+            return along * (1f - Mathf.Sqrt(1f - along * along));
+        }
+
         /// <summary>Length change of the PhysBone, as a share of its lever, that means 1 for Give.</summary>
         public static float Unit(SoftTuning t)
         {

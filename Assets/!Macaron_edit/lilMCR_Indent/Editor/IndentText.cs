@@ -645,11 +645,11 @@ namespace liltoon_MCR.Indent
                 }
             },
             {
-                "細分後的目標三角形邊長（2～20 mm，預設 5 mm）。數值越小網格越細密；原本已夠細的網格不會多餘細分。",
+                "細分後的目標三角形邊長（2～20 mm，預設 2 mm）。數值越小網格越細密；原本已夠細的網格不會多餘細分。",
                 new[] {
-                    "Target subdivided edge length in millimeters (2-20 mm, default 5 mm). Smaller values subdivide more finely; already-dense meshes are not over-subdivided.",
-                    "分割後の目標エッジ長（2～20 mm、既定値 5 mm）。小さいほど細かく分割され、十分に細かいメッシュは過剰に分割されません。",
-                    "분할 후 목표 삼각형 엣지 길이(2~20 mm, 기본값 5 mm). 작을수록 더 세밀하게 분할되며 이미 조밀한 메시는 불필요하게 분할되지 않습니다."
+                    "Target subdivided edge length in millimeters (2-20 mm, default 2 mm). Smaller values subdivide more finely; already-dense meshes are not over-subdivided.",
+                    "分割後の目標エッジ長（2～20 mm、既定値 2 mm）。小さいほど細かく分割され、十分に細かいメッシュは過剰に分割されません。",
+                    "분할 후 목표 삼각형 엣지 길이(2~20 mm, 기본값 2 mm). 작을수록 더 세밀하게 분할되며 이미 조밀한 메시는 불필요하게 분할되지 않습니다."
                 }
             },
             {

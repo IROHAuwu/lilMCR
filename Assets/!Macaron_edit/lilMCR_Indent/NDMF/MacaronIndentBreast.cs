@@ -24,6 +24,62 @@ namespace liltoon_MCR.Indent
         {
             MacaronIndentBridge.SupportsBreastPress = Supports;
             MacaronIndentBridge.ApplyBreastPress = Prepare;
+            MacaronIndentBridge.PrepareBreastPreview = Preview;
+            MacaronIndentBridge.SetBreastLook = Look;
+        }
+
+        // The materials with the breast profile were made for this copy by Prepare, so they can be changed in place.
+        static List<Mesh> Preview(Animator animator, IReadOnlyList<Renderer> renderers)
+        {
+            var made = new List<Mesh>();
+            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = MacaronIndentLayers.Measure(animator.gameObject);
+            foreach (Renderer r in renderers)
+            {
+                foreach (Material m in r.sharedMaterials) Divide(m);
+                var skin = r as SkinnedMeshRenderer;
+                if (skin == null || skin.sharedMesh == null) continue;
+                Mesh baked = SmoothNormalBaker.BakeSmoothNormalsAndHandMask(skin.sharedMesh, skin, animator, true, true, layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null);
+                if (baked == null) continue;
+                made.Add(baked);
+                skin.sharedMesh = baked;
+                foreach (Material m in r.sharedMaterials)
+                    if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) m.SetFloat("_MCR_IndentUV6Ready", 1f);
+            }
+            return made;
+        }
+
+        static void Look(Material m, MacaronBreastLook look)
+        {
+            Color Of(Color? wanted, string color, string strength)
+            {
+                if (wanted.HasValue) return wanted.Value;
+                Color own = m.GetColor(color);
+                own.a = Mathf.Clamp01(own.a) * Mathf.Clamp01(m.GetFloat(strength));
+                return own;
+            }
+            m.SetFloat("_MCR_IndentBreastSoftness", look.softness);
+            m.SetFloat("_MCR_IndentBreastBulge", look.bulge);
+            m.SetColor("_MCR_IndentBreastTint", Of(look.tint, "_MCR_IndentTintColor", "_MCR_IndentTintStrength"));
+            m.SetColor("_MCR_IndentBreastCrease", Of(look.crease, "_MCR_IndentCreaseColor", "_MCR_IndentCreaseStrength"));
+            m.SetColor("_MCR_IndentBreastShadow", Of(look.shadow, "_MCR_IndentShadowColor", "_MCR_IndentShadowIntensity"));
+            m.SetVector("_MCR_IndentBreastLook", new Vector4(look.shadowRange ?? m.GetFloat("_MCR_IndentShadowSoftness"),
+                look.shadowSoftness ?? m.GetFloat("_MCR_IndentShadowFalloff"), look.normals ?? m.GetFloat("_MCR_IndentNormalStrength"), 0f));
+        }
+
+        // In a build the main pass changes the shader, once Avatar Optimizer is through.
+        static void Divide(Material m)
+        {
+            if (m == null || !m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast) || !MacaronIndentTessellation.GetMaterialTessEnabled(m)) return;
+            if (MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(UnityEditor.EditorUserBuildSettings.activeBuildTarget, true, true, m.shader, null, out Shader shader, out bool already))
+                MacaronIndentTessellation.ApplyTessellationToClone(m, shader, already, true, false,
+                    MacaronIndentTessellation.GetMaterialTessMaxFactor(m), MacaronIndentTessellation.GetMaterialTessTargetEdge(m));
+        }
+
+        /// <summary>Skin Press works on the breasts and nowhere else on this material, and only that divides its triangles.</summary>
+        internal static bool OnlyBreasts(Material m)
+        {
+            return m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast) && m.GetFloat(PropMode) < 1.5f
+                && (MacaronIndentTessellation.GetMaterialTessMode(m) > 0.5f || m.shader.name.IndexOf("Tessellation", StringComparison.OrdinalIgnoreCase) < 0);
         }
 
         static bool Uses(Material m)
@@ -65,8 +121,14 @@ namespace liltoon_MCR.Indent
                 bool uses = Uses(source);
                 copy.SetFloat(PropMode, uses ? ModeProfile : ModeOnly);
                 copy.SetFloat("_MCR_IndentBreastDepth", request.depth);
-                copy.SetFloat("_MCR_IndentBreastSoftness", request.softness);
-                copy.SetFloat("_MCR_IndentBreastBulge", request.bulge);
+                Look(copy, request.look);
+                // One that the user has already set up keeps its numbers.
+                if (request.divide && !MacaronIndentTessellation.GetMaterialTessEnabled(copy))
+                {
+                    copy.SetFloat(MacaronIndent.PropTessEnable, 1f);
+                    copy.SetFloat(MacaronIndent.PropTessMaxFactor, MacaronIndent.DefaultTessMaxFactor);
+                    copy.SetFloat(MacaronIndent.PropTessTargetEdge, MacaronIndent.DefaultTessTargetEdge);
+                }
                 if (!uses)
                 {
                     copy.SetFloat(PropEnable, 1f);
