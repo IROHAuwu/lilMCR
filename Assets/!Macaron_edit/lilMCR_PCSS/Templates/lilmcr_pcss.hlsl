@@ -1161,7 +1161,17 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
     #if defined(LIL_TESSELLATION)
         if(fromDomain)
         {
+        #if defined(_MCR_INDENT_BREAST_ON)
+            // The arms and layers of the breast profile: the same function as the passes this one has to line up with.
+            float unusedShadow = 0.0;
+            mcrTessSmoothOS = preSmoothOS;
+            mcrTessHand = (float)preHand;
+            mcrTessHasPredecoded = true;
+            Macaron_IndentOS(input.positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, true, unusedShadow);
+            mcrTessHasPredecoded = false;
+        #else
             LMP_IndentOS_Predecoded(input.positionOS, input.normalOS, preSmoothOS, preHand, uvMain);
+        #endif
         }
         else
     #endif
@@ -1504,6 +1514,9 @@ lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpTessAppdat
     interpSmoothOS = sLen2 > 1e-12 ? interpSmoothOS * rsqrt(sLen2) : output.normalOS;
     float interpHandF = input[0].smoothHand.w * bary.x + input[1].smoothHand.w * bary.y + input[2].smoothHand.w * bary.z;
     int interpHand = (interpHandF > 0.5) ? 1 : ((interpHandF < -0.5) ? -1 : 0);
+    #if defined(_MCR_INDENT_BREAST_ON)
+        LIL_TRI_INTERPOLATION(input, output, bary, uv6);
+    #endif
     return lmpVertImpl(output, true, interpSmoothOS, interpHand);
 #else
     return lmpVertImpl(output, true, float3(0.0, 1.0, 0.0), 0);

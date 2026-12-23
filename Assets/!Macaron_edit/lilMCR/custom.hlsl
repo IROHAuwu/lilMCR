@@ -18,7 +18,11 @@
         float _MCR_IndentBreastDepth; \
         float _MCR_IndentBreastSoftness; \
         float _MCR_IndentBreastBulge; \
-        float _MCR_IndentBreastPress;
+        float _MCR_IndentBreastPress; \
+        float4 _MCR_IndentBreastTint; \
+        float4 _MCR_IndentBreastCrease; \
+        float4 _MCR_IndentBreastShadow; \
+        float4 _MCR_IndentBreastLook;
     #define MCR_BREAST_CUSTOM_UNIFORMS \
         uniform float4x4 _VRChatContact_Transforms_MCR_SoftPair[9]; \
         uniform float4 _VRChatContact_Data_MCR_SoftPair[9];

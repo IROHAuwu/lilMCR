@@ -3943,9 +3943,8 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
     if(pressFactor <= 0.0001 && shadowFactor <= 0.0001) return;
 
     float shAmt = saturate(
-        pow(max(shadowFactor, 0.0), max(_MCR_IndentShadowFalloff, 0.3))
-        * saturate(_MCR_IndentShadowIntensity)
-        * saturate(_MCR_IndentShadowColor.a));
+        pow(max(shadowFactor, 0.0), max(MCR_INDENT_SHADOW_FALLOFF, 0.3))
+        * MCR_INDENT_SHADOW_STRENGTH);
 
 #if defined(LIL_PASS_FORWARDADD)
     fd.col.rgb *= (1.0 - shAmt);
@@ -3959,12 +3958,12 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
     float albedoTint = saturate(_MCR_IndentShadowAlbedoTint);
 
     // 1. Pressure blush / indentation color tint
-    float tintStr = saturate(_MCR_IndentTintStrength) * saturate(_MCR_IndentTintColor.a);
+    float tintStr = MCR_INDENT_TINT_STRENGTH;
     if(tintStr > 0.0001 && pressFactor > 0.0001)
     {
         float falloffExp = 1.0 / max(_MCR_IndentTintFalloff, 0.25);
         float tTint = saturate(pow(saturate(pressFactor), falloffExp) * tintStr);
-        float3 tintCol = saturate(_MCR_IndentTintColor.rgb);
+        float3 tintCol = saturate(MCR_INDENT_TINT.rgb);
         int blendMode = (int)round(_MCR_IndentTintBlend);
         if(blendMode == 1)
         {
@@ -3986,18 +3985,18 @@ void Macaron_IndentFS(inout lilFragData fd, float4 indentPosHand, float3 indentS
     }
 
     // 2. Concave crease / slope shading inside the dented bowl
-    float creaseStr = saturate(_MCR_IndentCreaseStrength) * saturate(_MCR_IndentCreaseColor.a);
+    float creaseStr = MCR_INDENT_CREASE_STRENGTH;
     if(creaseStr > 0.0001 && pressFactor > 0.0001)
     {
         float cAmt = saturate((0.65 * pressFactor + 0.35 * slopeFactor) * creaseStr);
-        float3 creaseTint = MCR_IndentHarmonizeColor(saturate(_MCR_IndentCreaseColor.rgb), albedoChroma, albedoTint);
+        float3 creaseTint = MCR_IndentHarmonizeColor(saturate(MCR_INDENT_CREASE.rgb), albedoChroma, albedoTint);
         col *= lerp(1.0.xxx, creaseTint, cAmt);
     }
 
     // 3. Soft proximity hand shadow
     if(shAmt > 0.0001)
     {
-        float3 shadowTint = MCR_IndentHarmonizeColor(saturate(_MCR_IndentShadowColor.rgb), albedoChroma, albedoTint);
+        float3 shadowTint = MCR_IndentHarmonizeColor(saturate(MCR_INDENT_SHADOW.rgb), albedoChroma, albedoTint);
         col *= lerp(1.0.xxx, shadowTint, shAmt);
     }
 

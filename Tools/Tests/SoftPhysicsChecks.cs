@@ -50,7 +50,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
             catch (Exception e)
@@ -70,6 +70,8 @@ public static class SoftPhysicsChecks
 
     // ------------------------------------------------------------------ values
 
+    static object[] Others(SoftTuning t) { return typeof(SoftTuning).GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => f.Name != "spread").Select(f => f.GetValue(t)).ToArray(); }
+
     static void Tuning()
     {
         SoftSliders one = SoftSliders.Default();
@@ -88,11 +90,14 @@ public static class SoftPhysicsChecks
             Check("inside the preview's range", most.flow <= SoftTuning.MostFlow && most.flatten <= SoftTuning.MostFlatten && most.lengthen <= SoftTuning.MostLengthen && most.squash <= SoftTuning.MostSquash);
             Check("spread on its own", Of(s => { s.spread = 0f; return s; }).spread == 0f && Of(s => { s.spread = 0f; return s; }).flow > 0f && Of(s => { s.flow = 0f; return s; }).spread > 0f
                 && Of(s => s).spread > 0f && Of(s => { s.spread = 2f; return s; }).spread <= SoftTuning.MostSpread);
+            Check("the offset on the back leaves the rest alone", Enumerable.SequenceEqual(Others(Of(s => { s.spread = 0f; return s; })), Others(Of(s => { s.spread = 2f; return s; }))));
+            Check("swinging sideways leaves the offset alone", Of(s => { s.sideways = 0f; return s; }).spread == Of(s => { s.sideways = 2f; return s; }).spread);
+            Check("mutual press", Of(s => { s.meet = 0f; return s; }).meet == 0f && Of(s => s).meet == 1f && Of(s => { s.meet = 2f; return s; }).meet == 2f);
             Check("swing off", Of(s => { s.swing = 0f; return s; }).pitch == 0f);
             foreach (float bad in new[] { float.NaN, float.PositiveInfinity, -5f, 500f })
             {
-                SoftTuning t = Of(s => { s.bounce = s.squash = s.aftershock = s.sideways = s.flow = s.support = s.swing = s.flatten = s.lengthen = s.spread = bad; return s; });
-                Check("finite", new[] { t.pull, t.spring, t.immobile, t.gravity, t.pitch, t.yaw, t.squash, t.stretchMotion, t.flow, t.flatten, t.lengthen, t.spread }.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f));
+                SoftTuning t = Of(s => { s.bounce = s.squash = s.aftershock = s.sideways = s.flow = s.support = s.swing = s.flatten = s.lengthen = s.spread = s.meet = bad; return s; });
+                Check("finite", new[] { t.pull, t.spring, t.immobile, t.gravity, t.pitch, t.yaw, t.squash, t.stretchMotion, t.flow, t.flatten, t.lengthen, t.spread, t.meet }.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f));
                 Check("in PhysBone range", t.pull <= 1f && t.spring <= 1f && t.immobile <= 1f && t.gravity <= 1f && t.stretchMotion <= 1f);
             }
         }
@@ -109,12 +114,19 @@ public static class SoftPhysicsChecks
             c.sliders.flow = 1.37f;
             c.sliders.lengthen = 0.4f;
             c.sliders.spread = 0.7f;
-            Check("round trip", SoftShareCode.TryDecode(" " + SoftShareCode.Encode(c) + "\n", out SoftQuality q, out SoftFeel f, out SoftSliders s)
-                && q == c.quality && f == c.feel && Mathf.Approximately(s.flow, 1.37f) && Mathf.Approximately(s.lengthen, 0.4f) && Mathf.Approximately(s.spread, 0.7f));
+            c.sliders.meet = 1.6f;
+            c.look.shadow = 0.8f;
+            c.look.blushColor = new Color(0.2f, 0.4f, 0.6f);
+            Check("round trip", SoftShareCode.TryDecode(" " + SoftShareCode.Encode(c) + "\n", out SoftQuality q, out SoftFeel f, out SoftSliders s, out SoftPressLook look)
+                && q == c.quality && f == c.feel && Mathf.Approximately(s.flow, 1.37f) && Mathf.Approximately(s.lengthen, 0.4f) && Mathf.Approximately(s.spread, 0.7f)
+                && Mathf.Approximately(s.meet, 1.6f) && look.Equals(c.look));
             // A code made before the gravity sliders existed.
             string old = "MCRSP1:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
                 "{\"version\":1,\"quality\":2,\"feel\":5,\"sliders\":{\"bounce\":0.5,\"squash\":1,\"aftershock\":1,\"sideways\":1,\"flow\":1,\"support\":1,\"swing\":1}}"));
-            Check("old code", SoftShareCode.TryDecode(old, out _, out _, out s) && s.bounce == 0.5f && s.flatten == 1f && s.lengthen == 1f && s.spread == 1f);
+            Check("old code", SoftShareCode.TryDecode(old, out _, out _, out s, out look) && s.bounce == 0.5f && s.flatten == 1f && s.lengthen == 1f && s.spread == 1f && s.meet == 1f && look.Equals(SoftPressLook.Default()));
+            c.look.shadow = float.NaN;
+            c.look.bulge = 50f;
+            Check("look is kept in range", c.look.Clamped().shadow == SoftPressLook.Default().shadow && c.look.Clamped().bulge == 0.5f);
             foreach (string bad in new[] { null, "", "hello", "MCRSP1:", "MCRSP1:%%%", "MCRSP1:" + Convert.ToBase64String(new byte[] { 1, 2, 3 }), "MCRSP2:e30=" })
                 Check("rejects " + bad, !SoftShareCode.TryDecode(bad, out _, out _, out _));
         }
@@ -268,7 +280,14 @@ public static class SoftPhysicsChecks
                 Transform foot = Add(Add(Add(hips, side + "UpperLeg", 0.09f * s, -0.03f), side + "LowerLeg", 0, -0.45f, 0.02f), side + "Foot", 0, -0.44f, -0.02f);
                 Add(foot, side + "Toes", 0, -0.06f, 0.14f);
                 Transform arm = Add(chest, side + "UpperArm", 0.18f * s, 0.16f);
-                Add(Add(arm, side + "LowerArm", s * 0.29f, 0), side + "Hand", s * 0.24f, 0);
+                Transform hand = Add(Add(arm, side + "LowerArm", s * 0.29f, 0), side + "Hand", s * 0.24f, 0);
+                float z = 0.03f;
+                foreach (string finger in new[] { "Index", "Middle", "Ring", "Little" })
+                {
+                    string name = $"{side} {finger} ";
+                    Add(Add(Add(hand, name + "Proximal", 0.08f * s, 0, z), name + "Intermediate", 0.035f * s, 0), name + "Distal", 0.022f * s, 0);
+                    z -= 0.02f;
+                }
             }
             Avatar avatar = AvatarBuilder.BuildHumanAvatar(root, new HumanDescription
             {
@@ -307,7 +326,7 @@ public static class SoftPhysicsChecks
                     w[j * n + i] = new BoneWeight { boneIndex0 = x < 0f ? 1 : 2, weight0 = b, boneIndex1 = 0, weight1 = 1f - b };
                     if (i == n - 1 || j == n - 1) continue;
                     int a = j * n + i;
-                    t.AddRange(new[] { a, a + n, a + 1, a + 1, a + n, a + n + 1 });
+                    t.AddRange(new[] { a, a + 1, a + n, a + 1, a + n + 1, a + n });      // seen from the front
                 }
             var mesh = new Mesh { name = name + "Mesh", vertices = v, triangles = t.ToArray(), boneWeights = w };
             mesh.uv = v.Select(p => new Vector2(p.x, p.y)).ToArray();
@@ -550,7 +569,16 @@ public static class SoftPhysicsChecks
         Check(side + ": rolls with the chest only", aim.WorldUp == VRCConstraintBase.WorldUpType.ObjectRotationUp && aim.WorldUpTransform.parent == bone.parent);
         Check(side + ": small swings keep their size", Mathf.Abs(target.magnitude / to.magnitude - aim.GlobalWeight) < 1e-3f);
         var follow = aim.Sources[0].SourceTransform.parent.GetComponent<VRCPositionConstraint>();
-        Check(side + ": running does not count", follow != null && follow.AffectsPositionX && follow.AffectsPositionY && !follow.AffectsPositionZ && follow.Sources[0].SourceTransform == weight);
+        bool Sideways(VRCPositionConstraint c) { return c != null && c.AffectsPositionX && c.AffectsPositionY && !c.AffectsPositionZ; }
+        Check(side + ": running does not count", Sideways(follow));
+        // Turned outward on the back there is one more step, which repeats the movement in the frame that turns further.
+        if (follow.transform.parent.name == "Ahead")
+        {
+            Check(side + ": repeats it in its own frame", follow.SolveInLocalSpace && follow.GlobalWeight == 1f);
+            follow = follow.Sources[0].SourceTransform.GetComponent<VRCPositionConstraint>();
+            Check(side + ": the first step", Sideways(follow) && !follow.SolveInLocalSpace && follow.transform.parent.name == "Rest");
+        }
+        Check(side + ": follows the weight", follow.Sources[0].SourceTransform == weight);
         Check(side + ": one joint", weight.Cast<Transform>().All(t => pb.ignoreTransforms.Contains(t)));
         // The sides lean on a wall that stands halfway between them, and at rest they do not touch it.
         Transform wall = pb.colliders.Single(c => c != null && c.name == "MCR_SoftMeet").transform;
@@ -986,6 +1014,13 @@ public static class SoftPhysicsChecks
                 if (mode == 1) Check(label + "own values kept", Mathf.Approximately(body.GetFloat("_MCR_IndentMaxDepth"), 0.009f));
                 Check(label + "clothes", mode == 2 ? !cloth.shader.name.StartsWith("Macaron") : cloth.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
                 Check(label + "mutual press needs every layer", body.GetFloat("_MCR_IndentBreastPress") > 0f == (mode != 2));
+                // Fine triangles come with it, at the usual length of their edges.
+                Check(label + "contact tessellation", body.GetFloat("_MCR_IndentTessEnable") == 1f && Mathf.Approximately(body.GetFloat("_MCR_IndentTessTargetEdge"), 0.002f));
+                // The skin knows that it lies 4 mm below the cloth: 3 mm in steps of 0.25 mm.
+                int[] Steps(string name) { var uv = new List<Vector2>(); skins.First(r => r.name == name).sharedMesh.GetUVs(6, uv); return uv.Select(p => Mathf.RoundToInt(0.25f * p.y)).ToArray(); }
+                int[] under = Steps("Body");
+                Check(label + $"layers {under.Count(n => n > 0)} {under.DefaultIfEmpty(0).Max()}", mode == 2 ? under.All(n => n == 0) : under.Count(n => n > 0) > 50 && under.Max() == 12);
+                if (mode != 2) Check(label + "nothing above the cloth", Steps("Shirt").All(n => n == 0));
                 Check(label + "one receiver, own senders only", pair.Length == 1 && pair[0].allowSelf && !pair[0].allowOthers && pair[0].shaderTargetRenderers.Length == (mode == 2 ? 1 : 2));
                 var senders = built.GetComponentsInChildren<VRCContactSender>(true).Where(x => x.collisionTags.Any(t => t.StartsWith("MCR_SoftBreast"))).ToArray();
                 Check(label + "two markers", senders.Length == 2);
@@ -997,6 +1032,40 @@ public static class SoftPhysicsChecks
                     Check(label + "in range", reach < pair[0].radius * pair[0].transform.lossyScale.x);
                 }
             }
+    }
+
+    // What the sliders of Soft Physics leave as it is comes from the material, for one that uses Skin Press itself.
+    static void PressLook()
+    {
+        Shader shader = Shader.Find("Macaron/lilToon");
+        foreach (bool own in new[] { false, true })
+            foreach (bool changed in new[] { false, true })
+                using (var f = new Fixture(true))
+                {
+                    var skin = f.Own(new Material(shader) { name = "Skin" });
+                    f.body.sharedMaterial = f.cloth.sharedMaterial = skin;
+                    if (own)
+                    {
+                        skin.SetFloat("_MCR_IndentEnable", 1f);
+                        skin.EnableKeyword("_MCR_INDENT_ON");
+                        skin.SetFloat("_MCR_IndentTintStrength", 0.9f);
+                        skin.SetFloat("_MCR_IndentShadowIntensity", 0.05f);
+                        skin.SetFloat("_MCR_IndentTessEnable", 1f);
+                        skin.SetFloat("_MCR_IndentTessTargetEdge", 0.004f);
+                    }
+                    if (changed) { f.settings.look.shadow = 0.7f; f.settings.look.relief = 1.5f; f.settings.sliders.meet = 0.5f; }
+                    if (changed && !own) f.settings.divide = false;
+                    object plan = Plan(f);
+                    Material body = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body").sharedMaterial;
+                    string label = $"look {own} {changed}: ";
+                    Check(label + $"shadow {body.GetColor("_MCR_IndentBreastShadow").a:F2}", Mathf.Abs(body.GetColor("_MCR_IndentBreastShadow").a - (changed ? 0.7f : own ? 0.05f : skin.GetColor("_MCR_IndentShadowColor").a * skin.GetFloat("_MCR_IndentShadowIntensity"))) < 1e-3f);
+                    Check(label + $"blush {body.GetColor("_MCR_IndentBreastTint").a:F2}", Mathf.Abs(body.GetColor("_MCR_IndentBreastTint").a - skin.GetColor("_MCR_IndentTintColor").a * (own ? 0.9f : skin.GetFloat("_MCR_IndentTintStrength"))) < 1e-3f);
+                    Check(label + "relief", Mathf.Approximately(body.GetVector("_MCR_IndentBreastLook").z, changed ? 1.5f : skin.GetFloat("_MCR_IndentNormalStrength")));
+                    Check(label + "tessellation", body.GetFloat("_MCR_IndentTessEnable") == (changed && !own ? 0f : 1f) && (!own || Mathf.Approximately(body.GetFloat("_MCR_IndentTessTargetEdge"), 0.004f)));
+                    float press = (float)Get(plan, "press"), most = (float)Get(plan, "designedPress");
+                    Check(label + $"mutual press {1000f * press:F1} of {1000f * most:F1} mm", most > 0.003f && Mathf.Abs(press - (changed ? 0.5f : 1f) * most) < 1e-6f && body.GetFloat("_MCR_IndentBreastPress") > 0f);
+                    Check(label + "source untouched", skin.GetFloat("_MCR_IndentBreastMode") == 0f && !skin.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
+                }
     }
 
     // Skin Press can be switched for one mesh on its component; the material itself then says the opposite.
@@ -1109,33 +1178,69 @@ public static class SoftPhysicsChecks
         }
     }
 
-    // On the back each side slides outward along the ribs. In the build an animated constraint moves the place where the weight rests.
+    // On the back each side turns outward along the ribs and stays in front of them. In the build animated constraints do that.
     static void SpreadsOnTheBack()
     {
-        foreach (float slider in new[] { 1f, 0f })
+        // Slider for the offset, slider for swinging sideways.
+        var turned = new Dictionary<(float, float), float>();
+        var standing = new Dictionary<(float, float), string>();
+        foreach (var (slider, sideways) in new[] { (1f, 1f), (0f, 1f), (0.5f, 1f), (2f, 1f), (1f, 0.4f) })
             using (var f = new Fixture())
             {
                 f.settings.sliders.spread = slider;
+                f.settings.sliders.sideways = sideways;
                 float slope = (float)Get(Get(Plan(f), "left"), "slope"), other = (float)Get(Get(Plan(f), "right"), "slope");
                 Check($"slope of the ribs {slope:F2}", slope > 0.1f && slope < 0.8f && Mathf.Abs(slope - other) < 0.02f);
                 GameObject built = f.Build();
                 Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
                 var fx = (AnimatorController)built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                float Lean(VRCConstraintBase c) { return Mathf.DeltaAngle(0f, c.Sources[0].SourceTransform.localEulerAngles.y); }
+                void Still(string label, Transform at, VRCConstraintBase c, float turn)
+                {
+                    Check(label + "stands as before", c != null && c.IsActive && c.Locked && c.GlobalWeight == 0f && c.Sources.Count == 1);
+                    Transform goal = c.Sources[0].SourceTransform;
+                    Check(label + "only turns around the body's axis", goal.parent == at.parent && Mathf.Abs(Mathf.DeltaAngle(0f, goal.localEulerAngles.x)) + Mathf.Abs(Mathf.DeltaAngle(0f, goal.localEulerAngles.z)) < 0.01f);
+                    Check(label + $"turns outward {Lean(c):F1}", slider == 0f ? Mathf.Abs(Lean(c)) < 0.01f : Lean(c) * turn > 0f && Mathf.Abs(Lean(c)) < 90f);
+                    string path = AnimationUtility.CalculateTransformPath(at, built.transform);
+                    var weights = fx.animationClips.Distinct().SelectMany(k => AnimationUtility.GetCurveBindings(k)
+                        .Where(b => b.path == path && b.type == c.GetType() && b.propertyName == "GlobalWeight").Select(b => AnimationUtility.GetEditorCurve(k, b).Evaluate(0f))).ToArray();
+                    // The value for standing is not in a clip: Write Defaults gives it, as for the shapes.
+                    Check(label + $"animated {weights.Length}", weights.Length > 3 && weights.All(v => v >= 0f && v <= 1f) && weights.Max() > 0.99f && weights.Min() < 0.5f);
+                }
                 foreach (string side in new[] { "Breast_L", "Breast_R" })
                 {
-                    Transform rest = Swinging(built, side).Single().GetRootTransform().parent;
-                    VRCPositionConstraint c = rest.name == "Rest" ? rest.GetComponent<VRCPositionConstraint>() : null;
-                    if (slider == 0f) { Check(side + ": nothing to spread, nothing added", c == null); continue; }
-                    Check(side + ": stands as before", c != null && c.IsActive && c.GlobalWeight == 0f && c.Sources.Count == 1);
-                    Vector3 way = chest.InverseTransformVector(c.Sources[0].SourceTransform.position - rest.position);
-                    float out_ = side == "Breast_L" ? -way.x : way.x;
-                    Check($"{side}: goes outward {out_ * 1000f:F1} mm", out_ > 0.002f && out_ < 0.3f && Mathf.Abs(way.y) + Mathf.Abs(way.z) < 0.02f * out_);
-                    string path = AnimationUtility.CalculateTransformPath(rest, built.transform);
-                    var weights = fx.animationClips.Distinct().SelectMany(k => AnimationUtility.GetCurveBindings(k)
-                        .Where(b => b.path == path && b.type == typeof(VRCPositionConstraint) && b.propertyName == "GlobalWeight").Select(b => AnimationUtility.GetEditorCurve(k, b).Evaluate(0f))).ToArray();
-                    Check($"{side}: animated {weights.Length}", weights.Length > 3 && weights.All(v => v >= 0f && v <= 1f) && weights.Max() > 0.99f && weights.Min() < 0.01f);
+                    string label = $"{side} {slider} {sideways}: ";
+                    float turn = side == "Breast_L" ? -1f : 1f;
+                    Transform weight = Swinging(built, side).Single().GetRootTransform().GetChild(0), rest = weight.parent.parent, bone = built.GetComponentsInChildren<Transform>(true).First(t => t.name == side);
+                    var c = rest.GetComponent<VRCParentConstraint>();
+                    Still(label + "weight ", rest, c, turn);
+                    Vector3 lift = chest.InverseTransformVector(c.Sources[0].SourceTransform.position - rest.position);
+                    Check(label + $"kept out of the chest {1000f * lift.z:F1} mm", lift.z > 0.002f && lift.z < 0.1f && Mathf.Abs(lift.x) + Mathf.Abs(lift.y) < 0.02f * lift.z);
+                    Transform ahead = rest.parent.Find("Ahead");
+                    Check(label + "nothing to turn, nothing added", (ahead == null) == (slider == 0f));
+                    float share = bone.GetComponent<VRCAimConstraint>().GlobalWeight;
+                    if (ahead != null)
+                    {
+                        var r = ahead.GetComponent<VRCRotationConstraint>();
+                        Still(label + "bone ", ahead, r, turn);
+                        Check(label + "the bone goes as far as its weight", Mathf.Abs(share * Lean(r) - Lean(c)) < 0.05f);
+                        float length = (weight.position - bone.position).magnitude, middle = Mathf.Abs(((Vector3)Get(Get(Get(Plan(f), "left"), "shape"), "center")).x);
+                        float moved = length * Mathf.Sin(Mathf.Abs(Lean(c)) * Mathf.Deg2Rad);
+                        Check(label + $"does not draw the cloth between them out wide, {moved / middle:P0}", moved > 0.05f * middle * slider && moved < 0.95f * middle);
+                    }
+                    if (turn > 0f) continue;
+                    turned[(slider, sideways)] = Mathf.Abs(Lean(c));
+                    // Everything that decides about swinging while standing.
+                    VRCPhysBoneBase pb = Swinging(built, side).Single();
+                    Transform target = bone.GetComponent<VRCAimConstraint>().Sources[0].SourceTransform;
+                    float all = 1f;
+                    for (Transform t = target.parent; t.GetComponent<VRCPositionConstraint>() is VRCPositionConstraint step && step != null; t = t.parent) all *= step.GlobalWeight;
+                    standing[(slider, sideways)] = $"{share:F4} {all:F4} {(target.position - bone.position).magnitude:F5} {(weight.position - bone.position).magnitude:F5} {pb.pull:F4} {pb.spring:F4} {pb.immobile:F4} {pb.gravity:F4} {pb.radius:F4}";
                 }
             }
+        Check($"the slider sets it {turned[(0.5f, 1f)]:F1} {turned[(1f, 1f)]:F1} {turned[(2f, 1f)]:F1}", Mathf.Abs(turned[(0.5f, 1f)] - 0.5f * turned[(1f, 1f)]) < 0.05f && turned[(2f, 1f)] > 1.2f * turned[(1f, 1f)]);
+        Check("swinging sideways does not", Mathf.Abs(turned[(1f, 1f)] - turned[(1f, 0.4f)]) < 0.05f);
+        Check("and standing nothing changes: " + standing[(1f, 1f)], new[] { 0f, 0.5f, 2f }.All(v => standing[(v, 1f)] == standing[(1f, 1f)]) && standing[(1f, 0.4f)] != standing[(1f, 1f)]);
     }
 
     static Vector3 Local(object sim, Transform chest, string of, bool right)
@@ -1221,22 +1326,22 @@ public static class SoftPhysicsChecks
             Check("finds the hand", Find(hand, out bool isRight) == "Hand" && isRight == r);
             Check("takes the hand", Take(hand));
             Vector3 last = Palm();
-            float fastest = 0f, moved = 0f;
+            float fastest = 0f;
             for (int i = 1; i <= 90; i++)
             {
                 Aim(Vector2.Lerp(hand, goal, i / 60f));
                 Wait(1f / 60f);
                 fastest = Mathf.Max(fastest, (Palm() - last).magnitude);
                 last = Palm();
-                moved = Mathf.Max(moved, (Local(sim, chest, "Weight", r) - rest).magnitude);
             }
-            float far = (Palm() - Skin(r)).magnitude;
+            Wait(1f);
+            float far = (Palm() - Skin(r)).magnitude, moved = (Local(sim, chest, "Weight", r) - rest).magnitude;
             Check($"the hand lies on the breast {1000f * far:F0} mm", far < 0.12f && Vector3.Dot(Palm() - Skin(r), chest.forward) > 0f);
             Check($"no jumps {1000f * fastest:F0} mm", fastest < 0.06f);
             touchType.GetMethod("Press").Invoke(touch, new object[] { 0.03f });
             Wait(1f);
             float pressed = (Local(sim, chest, "Weight", r) - rest).magnitude;
-            Check($"it pushes the breast {1000f * moved:F1} / {1000f * pressed:F1} mm", pressed > 0.004f && pressed > moved - 0.002f);
+            Check($"it pushes the breast {1000f * moved:F1} / {1000f * pressed:F1} mm", moved > 0.002f && pressed > moved + 0.002f);
             Release();
             Wait(0.5f);
             Check("the arm stays there", (Palm() - Skin(r)).magnitude < 0.12f);
@@ -1244,6 +1349,53 @@ public static class SoftPhysicsChecks
             Wait(6f);
             Check("the arm hangs again", Quaternion.Angle(upper.localRotation, before) < 0.1f && (Local(sim, chest, "Weight", r) - rest).magnitude < 1e-3f);
         }
+        // A hand pushes as much on the back as it does standing. The ray comes from the front of the body both times.
+        float Pushed(float tilt, bool r)
+        {
+            Pose(tilt);
+            object limb = ((Array)Get(touch, "limbs")).Cast<object>().First(l => (bool)Get(l, "right") == r);
+            Vector3 Palm() { return (Vector3)limb.GetType().GetProperty("Palm").GetValue(limb); }
+            object[] Front(Vector3 p) { return new object[] { new Ray(p + chest.forward, -chest.forward), -chest.forward }; }
+            Vector3 rest = Local(sim, chest, "Skin", r), hand = Palm(), goal = Skin(r) - 0.02f * (r ? 1f : -1f) * chest.right;
+            Check($"takes the hand at {tilt}", (bool)touchType.GetMethod("Take").Invoke(touch, Front(hand)));
+            for (int i = 1; i <= 90; i++)
+            {
+                touchType.GetMethod("Aim").Invoke(touch, Front(Vector3.Lerp(hand, goal, i / 60f)));
+                Wait(1f / 60f);
+            }
+            touchType.GetMethod("Press").Invoke(touch, new object[] { 0.03f });
+            Wait(1f);
+            var fingers = ((System.Collections.IEnumerable)Get(limb, "chains")).Cast<object>().ToArray();
+            Check($"four fingers and a palm at {tilt}", fingers.Length == 4 && ((System.Collections.ICollection)Get(limb, "touch")).Count == 5);
+            float ball = (float)Get(Get(plan, r ? "right" : "left"), "ball");
+            float[] far = fingers.Select(x => (((Transform)Get(x, "last")).position - Skin(r)).magnitude - ball).ToArray();
+            Check($"the fingers lie on the breast at {tilt}: " + string.Join(" ", far.Select(v => $"{1000f * v:F0}")), far.Count(v => v < 0.015f) >= 2);
+            float moved = (Local(sim, chest, "Skin", r) - rest).magnitude;
+            Release();
+            touchType.GetMethod("Lower").Invoke(touch, null);
+            Wait(6f);
+            Check($"springs back at {tilt}", (Local(sim, chest, "Skin", r) - rest).magnitude < 1e-3f);
+            return moved;
+        }
+        foreach (bool r in new[] { false, true })
+        {
+            float up = Pushed(0f, r), back = Pushed(-90f, r);
+            Check($"pushes on the back too {1000f * up:F1} / {1000f * back:F1} mm", up > 0.002f && back > 0.6f * up);
+        }
+        Pose(0f);
+
+        // The ball turns the body to any pose and the sliders follow it.
+        var body = type.GetField("body", Any);
+        var heading = type.GetField("heading", Any);
+        foreach (Vector3 e in new[] { new Vector3(-90f, 0f, 0f), new Vector3(30f, 70f, -50f), new Vector3(150f, -20f, 10f), new Vector3(0f, 180f, 0f) })
+        {
+            Quaternion to = Quaternion.Euler(e);
+            type.GetMethod("SetPose", Any).Invoke(w, new object[] { to });
+            var b = (Vector2)body.GetValue(w);
+            Check("pose from the ball " + e, Quaternion.Angle(to, Quaternion.Euler(b.x, (float)heading.GetValue(w), b.y)) < 0.1f && Mathf.Abs(b.x) <= 180f && Mathf.Abs(b.y) <= 180f);
+        }
+        heading.SetValue(w, 0f);
+        Pose(0f);
         touchType.GetMethod("Raise").Invoke(touch, null);
         Wait(3f);
         Check("raised hands wait beside the breasts", ((Array)Get(touch, "limbs")).Cast<object>().All(l =>
@@ -1287,6 +1439,9 @@ public static class SoftPhysicsChecks
     static void PreviewLeavesTheSceneAlone()
     {
         Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        // The window may also be open in this editor.
+        int Left() { return Resources.FindObjectsOfTypeAll<GameObject>().Count(g => g.name.StartsWith("MCR_SoftPreview")); }
+        int left = Left();
         using (var f = new Fixture(true))
         {
             int objects = f.root.scene.rootCount, parts = f.root.GetComponentsInChildren<Component>(true).Length;
@@ -1333,7 +1488,7 @@ public static class SoftPhysicsChecks
                 Check("rebuild", (bool)type.GetProperty("Ready", Any).GetValue(w) && f.root.scene.rootCount == objects);
             }
             finally { Object.DestroyImmediate(w); }
-            Check("nothing left behind", !Resources.FindObjectsOfTypeAll<GameObject>().Any(g => g.name.StartsWith("MCR_SoftPreview")));
+            Check("nothing left behind", Left() == left);
         }
     }
 }

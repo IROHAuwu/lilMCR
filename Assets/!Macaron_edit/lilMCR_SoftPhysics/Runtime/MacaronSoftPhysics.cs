@@ -21,6 +21,8 @@ namespace lilMCR.SoftPhysics
         public SoftFeel feel = SoftFeel.Natural;
         public SoftSliders sliders = SoftSliders.Default();
         public bool skinPress = true;       // Ultra only: hands dent the breasts more softly, and the two sides press each other flat
+        public bool divide = true;          // with it: contact tessellation of Skin Press on the same materials, PC only
+        public SoftPressLook look = SoftPressLook.Default();
         public SoftMenu menu = SoftMenu.None;      // synced bits are the user's to spend
 
         [Tooltip("Empty = detect automatically.")]

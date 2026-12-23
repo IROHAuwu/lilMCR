@@ -60,6 +60,7 @@ namespace lilMCR.SoftPhysics
         readonly List<Config> touch = new List<Config>();       // palm first, then the fingers that VRChat uses
         readonly Vector3 fingers, inside, palm;                 // on the hand bone: direction, palm side, middle of the palm
         readonly bool turns;                                    // both directions are known
+        readonly List<SoftFinger> chains = new List<SoftFinger>();
         readonly float unit;
 
         SoftPart part;
@@ -96,10 +97,10 @@ namespace lilMCR.SoftPhysics
             if (avatar != null)
             {
                 Take(right ? avatar.collider_handR : avatar.collider_handL, 0.5f * along);
-                Take(right ? avatar.collider_fingerIndexR : avatar.collider_fingerIndexL, Vector3.zero);
-                Take(right ? avatar.collider_fingerMiddleR : avatar.collider_fingerMiddleL, Vector3.zero);
-                Take(right ? avatar.collider_fingerRingR : avatar.collider_fingerRingL, Vector3.zero);
-                Take(right ? avatar.collider_fingerLittleR : avatar.collider_fingerLittleL, Vector3.zero);
+                Finger(anim, right ? avatar.collider_fingerIndexR : avatar.collider_fingerIndexL, right ? HumanBodyBones.RightIndexProximal : HumanBodyBones.LeftIndexProximal);
+                Finger(anim, right ? avatar.collider_fingerMiddleR : avatar.collider_fingerMiddleL, right ? HumanBodyBones.RightMiddleProximal : HumanBodyBones.LeftMiddleProximal);
+                Finger(anim, right ? avatar.collider_fingerRingR : avatar.collider_fingerRingL, right ? HumanBodyBones.RightRingProximal : HumanBodyBones.LeftRingProximal);
+                Finger(anim, right ? avatar.collider_fingerLittleR : avatar.collider_fingerLittleL, right ? HumanBodyBones.RightLittleProximal : HumanBodyBones.LeftLittleProximal);
             }
             palm = touch.Count > 0 && touch[0].transform == hand ? touch[0].position : hand.InverseTransformPoint(hand.position + 0.7f * along);
         }
@@ -114,13 +115,37 @@ namespace lilMCR.SoftPhysics
         {
             if (c.state == VRCAvatarDescriptor.ColliderConfig.State.Disabled) return;
             if (c.transform != null && c.radius > 1e-5f && c.transform.IsChildOf(hand)) { touch.Add(c); return; }
-            if (palmAt == Vector3.zero) return;
             float scale = Mathf.Max(1e-6f, Mathf.Abs(hand.lossyScale.x));
             touch.Add(new Config
             {
                 transform = hand, position = hand.InverseTransformPoint(hand.position + 1.2f * palmAt), rotation = Quaternion.FromToRotation(Vector3.up, fingers),
                 radius = 0.45f * palmAt.magnitude / scale, height = 1.8f * palmAt.magnitude / scale,
             });
+        }
+
+        // A collider without a bone is one that the SDK has not filled in yet; it makes them like this.
+        void Finger(Animator anim, Config c, HumanBodyBones first)
+        {
+            Transform near = anim.GetBoneTransform(first), middle = anim.GetBoneTransform(first + 1), last = anim.GetBoneTransform(first + 2);
+            if (last == null) { last = middle; middle = near; }
+            if (near == null || middle == null || last == null || last == middle) return;
+            Vector3 along = last.position - middle.position;
+            if (turns) chains.Add(new SoftFinger(near, middle, last, along));
+            if (c.state == VRCAvatarDescriptor.ColliderConfig.State.Disabled) return;
+            if (c.transform != null && c.radius > 1e-5f && c.transform.IsChildOf(hand)) { touch.Add(c); return; }
+            float length = along.magnitude / Mathf.Max(1e-6f, Mathf.Abs(last.lossyScale.x));
+            touch.Add(new Config
+            {
+                transform = last, position = Vector3.zero, rotation = Quaternion.FromToRotation(Vector3.up, last.InverseTransformDirection(along)),
+                radius = 0.4f * length, height = 2f * length,
+            });
+        }
+
+        /// <summary>One step of the fingers: they bend until they lie on this ball, or straighten when it has no size.</summary>
+        public void Wrap(Vector3 middle, float ball)
+        {
+            Vector3 n = hand.TransformDirection(inside);
+            foreach (SoftFinger f in chains) f.Wrap(middle, ball, n);
         }
 
         /// <summary>Palm and fingers as they stand now. True for the palm.</summary>
@@ -173,6 +198,7 @@ namespace lilMCR.SoftPhysics
             part = SoftPart.None;
             lowering = false;
             facing = 0f;
+            foreach (SoftFinger f in chains) f.Restore();
             Hang();
         }
 
@@ -266,6 +292,61 @@ namespace lilMCR.SoftPhysics
             float roll = 2f * Mathf.Atan2(turn.x * arm.x + turn.y * arm.y + turn.z * arm.z, turn.w) * Mathf.Rad2Deg;
             lower.rotation = Quaternion.AngleAxis(0.5f * facing * Mathf.Clamp(roll, -150f, 150f), arm) * lower.rotation;
             hand.rotation = Quaternion.RotateTowards(hand.rotation, Quaternion.Slerp(hand.rotation, goal, facing), 80f);
+        }
+    }
+
+    /// <summary>A finger of the preview copy. All of its joints bend by about the same angle.</summary>
+    internal sealed class SoftFinger
+    {
+        const float Most = 65f, Fastest = 3f;       // degrees, degrees a step
+
+        readonly Transform near, middle, last;
+        readonly Quaternion nearRest, middleRest, lastRest;
+        readonly Vector3 tip;                       // on the last bone, half way along what the eye takes for its tip
+        readonly float thick;                       // of the finger, metres
+        float bend;
+
+        public SoftFinger(Transform near, Transform middle, Transform last, Vector3 along)
+        {
+            this.near = near;
+            this.middle = middle;
+            this.last = last;
+            nearRest = near.localRotation;
+            middleRest = middle.localRotation;
+            lastRest = last.localRotation;
+            tip = last.InverseTransformVector(0.6f * along);
+            thick = 0.4f * along.magnitude;
+        }
+
+        public void Restore()
+        {
+            bend = 0f;
+            near.localRotation = nearRest;
+            middle.localRotation = middleRest;
+            last.localRotation = lastRest;
+        }
+
+        /// <param name="palm">Out of the palm.</param>
+        public void Wrap(Vector3 center, float ball, Vector3 palm)
+        {
+            if (ball <= 0f && bend <= 0f) return;
+            Vector3 end = last.TransformPoint(tip);
+            float change = -Fastest;
+            if (ball > 0f)
+            {
+                float gap = Mathf.Min((end - center).magnitude, (last.position - center).magnitude) - ball - thick;
+                change = Mathf.Clamp(gap / Mathf.Max(1e-5f, (end - near.position).magnitude) * 25f, -Fastest, Fastest);
+            }
+            bend = Mathf.Clamp(bend + change, 0f, Most);
+            near.localRotation = nearRest;
+            middle.localRotation = middleRest;
+            last.localRotation = lastRest;
+            Vector3 axis = Vector3.Cross(middle.position - near.position, palm);
+            if (axis.sqrMagnitude < 1e-14f) return;
+            axis.Normalize();
+            near.rotation = Quaternion.AngleAxis(0.8f * bend, axis) * near.rotation;
+            middle.rotation = Quaternion.AngleAxis(bend, axis) * middle.rotation;
+            if (last != middle) last.rotation = Quaternion.AngleAxis(0.7f * bend, axis) * last.rotation;
         }
     }
 
@@ -467,6 +548,7 @@ namespace lilMCR.SoftPhysics
             }
             foreach (SoftLimb l in limbs)
                 if (!l.Held) l.Rest();
+            Wrap();
             if (part == SoftPart.None) return;
             float plane = Vector3.Dot(start - ray.origin, facing) / Mathf.Max(0.05f, Vector3.Dot(ray.direction, facing));
             if (part == SoftPart.Breast)
@@ -484,6 +566,26 @@ namespace lilMCR.SoftPhysics
             if (touch >= 0f) plane = touch + rest + press;
             else { plane += press; surface = Vector3.zero; }
             limb.Follow(ray.GetPoint(plane) + (touch >= 0f ? Vector3.zero : offset), chest, surface);
+        }
+
+        // A straight hand touches a round breast with its palm only.
+        void Wrap()
+        {
+            foreach (SoftLimb l in limbs)
+            {
+                Vector3 best = Vector3.zero;
+                float ball = 0f, least = float.MaxValue;
+                foreach (bool s in new[] { false, true })
+                {
+                    Vector3 p = sim.Skin(s);
+                    float size = (s ? plan.right : plan.left).ball, far = (l.Palm - p).magnitude - size;
+                    if (far > 0.045f * unit || far >= least) continue;
+                    least = far;
+                    best = p;
+                    ball = plan.BallOf(s ? plan.right : plan.left);     // the skin gives way that far before it pushes back
+                }
+                l.Wrap(best, ball);
+            }
         }
 
         // Where something this thick, moved along the ray, first touches the breasts at rest or the ribs. The breasts as they are

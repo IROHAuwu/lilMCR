@@ -113,6 +113,7 @@ namespace lilMCR.SoftPhysics
         /// <summary>Colliders of the avatar that the breasts stop using: they sit on the torso and would hold them in place.</summary>
         public readonly HashSet<VRCPhysBoneColliderBase> walls = new HashSet<VRCPhysBoneColliderBase>();
         public float press;                 // metres each side may be pushed flat against the other, 0 = they only touch
+        public float designedPress;         // the same at 100%, 0 when the materials cannot do it
         public readonly List<KeyValuePair<Renderer, int>> pressSlots = new List<KeyValuePair<Renderer, int>>();
         public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
         /// <summary>Every mesh the build may deform, read once.</summary>
@@ -242,7 +243,7 @@ namespace lilMCR.SoftPhysics
 
         // ---------------------------------------------------------------- Skin Press
 
-        const float PressLimit = 0.003f;    // at avatar scale 1
+        const float PressLimit = 0.01f;     // at avatar scale 1
 
         void PlanPress(GameObject avatar, MacaronSoftPhysics settings)
         {
@@ -275,7 +276,20 @@ namespace lilMCR.SoftPhysics
             addContacts += more;
             skinPress = true;
             dent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x)) * tuning.dent;
-            if (all) press = Mathf.Min(PressLimit * Mathf.Abs(avatar.transform.lossyScale.x), 0.05f * Mathf.Min(left.shape.radius, right.shape.radius));
+            if (all) designedPress = Mathf.Min(PressLimit * Mathf.Abs(avatar.transform.lossyScale.x), 0.1f * Mathf.Min(left.shape.radius, right.shape.radius));
+            press = PressOf(tuning);
+        }
+
+        public float PressOf(SoftTuning t) { return designedPress * t.meet; }
+
+        /// <summary>How close a weight may come to the middle between both, which are this far apart: until the skin has gone flat by the press.</summary>
+        public static float Apart(SoftSidePlan side, SoftSwing swing, float gap, float press)
+        {
+            float half = 0.5f * gap, way = Mathf.Max(0f, Mathf.Abs(side.shape.center.x) - side.shape.radius) + press;
+            // The bone turns less than its weight moves, see SoftSwing.
+            float turn = Mathf.Min(Mathf.Asin(Mathf.Clamp01(way / Mathf.Max(1e-5f, swing.length))), 1.3f * swing.Aim);
+            float weight = swing.Aim * swing.length * Mathf.Tan(turn / swing.Aim) / Mathf.Max(0.1f, swing.sideways);
+            return half - Mathf.Clamp(weight, 0.05f * gap, 0.4f * gap);
         }
 
         // The same share of the size on every avatar, within what skin can show without tearing.
@@ -730,15 +744,26 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>
-        /// How far the resting place of a side moves outward while the avatar lies on its back, metres. The weight of the breast
-        /// pulls straight down; what is left of that along the ribs grows with their slope, so it follows the body it lies on.
+        /// How far a side turns outward while the avatar lies on its back, radians. The weight of the breast pulls straight
+        /// down; what is left of that along the ribs grows with their slope, so it follows the body it lies on. Breasts that sit
+        /// close together may not go as far: the cloth between them would be drawn out wide.
         /// </summary>
-        public static float Aside(SoftSidePlan side, SoftSwing swing, SoftTuning t) { return t.spread * side.slope * swing.length; }
+        public static float Outward(SoftSidePlan side, SoftSwing swing, SoftTuning t)
+        {
+            float apart = Mathf.Asin(Mathf.Clamp01(MostApart * Mathf.Abs(side.shape.center.x) / Mathf.Max(1e-5f, swing.length)));
+            return Mathf.Min(Mathf.Min(PerSlope * side.slope, apart) * t.spread, MostAhead * swing.Aim);
+        }
+
+        const float PerSlope = 0.85f;
+        const float MostApart = 0.45f;      // how much further from the middle, as a share of the distance there
+        const float MostAhead = 1.4f;       // the constraint takes only a share of the turn it is shown, which has to stay below 90 degrees
 
         /// <summary>The shape follows gravity, which needs the sensor.</summary>
-        public bool Flows(SoftQuality q)
+        public bool Flows(SoftQuality q) { return Flows(q, tuning); }
+
+        public static bool Flows(SoftQuality q, SoftTuning t)
         {
-            return q >= SoftQuality.High && (tuning.flow > 0f || tuning.side > 0f || tuning.flatten > 0f || tuning.lengthen > 0f || tuning.spread > 0f);
+            return q >= SoftQuality.High && (t.flow > 0f || t.side > 0f || t.flatten > 0f || t.lengthen > 0f || t.spread > 0f);
         }
 
         void Cost(SoftQuality q)

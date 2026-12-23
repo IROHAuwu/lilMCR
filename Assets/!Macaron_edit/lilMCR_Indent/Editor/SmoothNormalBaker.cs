@@ -59,12 +59,14 @@ namespace liltoon_MCR.Indent
         /// Never mutates <paramref name="sourceMesh"/>.
         /// </summary>
         /// <param name="wholeArms">Tag the arms like the hands: the avatar's own arms press the breasts, not their own sleeves.</param>
+        /// <param name="layers">Breast profile only: steps below the outermost layer, 4 apart in UV6.y.</param>
         public static Mesh BakeSmoothNormalsAndHandMask(
             Mesh sourceMesh,
             SkinnedMeshRenderer smr,
             Animator animator,
             bool includeHandMask,
-            bool wholeArms = false)
+            bool wholeArms = false,
+            byte[] layers = null)
         {
             if (sourceMesh == null) return null;
 
@@ -103,6 +105,7 @@ namespace liltoon_MCR.Indent
                     if (side > 0) oct.x += HandOffset;
                     else if (side < 0) oct.x -= HandOffset;
                 }
+                if (layers != null && i < layers.Length) oct.y += HandOffset * layers[i];
                 uv6.Add(oct);
             }
 

@@ -26,7 +26,8 @@ namespace lilMCR.SoftPhysics
         public float pull = 0.3f, spring = 0.7f, immobile, gravity;
         public float maxAngle = 180f;       // a hard stop, only the zones have one
         public float stretchMotion, maxLengthChange;
-        public Vector3 aside;               // the resting place lies this much further out, world space, metres
+        public float outward;               // lying on the back: the whole swing turns this far around the frame's up axis, degrees
+        public Vector3 lift;                // and this keeps the weight out of the chest, world space, metres
         public Vector3? held;               // where a grab wants the weight
 
         /// <summary>Length change as a share of the designed limit; negative is squashed. Goes on past 1, see SoftSwing.Give.</summary>
@@ -57,7 +58,8 @@ namespace lilMCR.SoftPhysics
         {
             started = false;
             held = null;
-            aside = Vector3.zero;
+            outward = 0f;
+            lift = Vector3.zero;
             Stretch = Angle = 0f;
             velocity = Vector3.zero;
             bone.localRotation = rest;
@@ -75,8 +77,13 @@ namespace lilMCR.SoftPhysics
 
         /// <summary>The weight, world space.</summary>
         public Vector3 End { get { return started ? end : Home; } }
-        /// <summary>Where it rests.</summary>
-        public Vector3 Home { get { return bone.position + bone.parent.rotation * rest * axis * swing.length + aside; } }
+        /// <summary>Where it rests, without gravity.</summary>
+        public Vector3 Home { get { return Start + Front * swing.length; } }
+
+        Quaternion Frame { get { return bone.parent.rotation * rest * swing.toFrame; } }
+        Quaternion Outward { get { return Quaternion.Euler(0f, outward, 0f); } }
+        Vector3 Start { get { return bone.position + lift; } }
+        Vector3 Front { get { return Frame * Outward * (Quaternion.Inverse(swing.toFrame) * axis); } }
 
         /// <summary>Moves the weight out of something. Like in a PhysBone, that also gives it speed.</summary>
         public void Shift(Vector3 by)
@@ -96,7 +103,7 @@ namespace lilMCR.SoftPhysics
             if (held.HasValue)
             {
                 // No further than the PhysBone would let a hand pull it.
-                Vector3 from = bone.position - bone.parent.rotation * rest * axis * behind + aside;
+                Vector3 from = Start - Front * behind;
                 Vector3 goal = from + Vector3.ClampMagnitude(held.Value - from, (1f + SoftSwing.MaxStretch) * (swing.length + behind));
                 velocity = 0.6f * (goal - end);
                 end += velocity;
@@ -110,17 +117,19 @@ namespace lilMCR.SoftPhysics
         /// <summary>The bone aims at the weight.</summary>
         public void Turn()
         {
-            Quaternion space = bone.parent.rotation * rest;
-            Vector3 front = space * axis, home = bone.position + front * swing.length;
+            Quaternion space = bone.parent.rotation * rest, frame = Frame;
+            Vector3 front = Front, home = Home;
             float lever = swing.length + behind;
-            Vector3 from = bone.position - front * behind + aside, d = end - from;
+            Vector3 from = Start - front * behind, d = end - from;
             float length = Mathf.Min(d.magnitude, (1f + SoftSwing.MaxStretch) * lever);
             Stretch = maxLengthChange > 1e-5f ? stretchMotion * (length - lever) / (maxLengthChange * swing.length) : 0f;
 
-            Quaternion frame = space * swing.toFrame;
-            Vector3 offset = Quaternion.Inverse(frame) * (from + d.normalized * length - home);
+            // The offset is taken in the frame that is turned outward and shown to the bone in one that is turned further, because
+            // the bone takes only a share. Both angles then simply add up.
+            Vector3 offset = Quaternion.Inverse(frame * Outward) * (from + d.normalized * length - home);
             offset = new Vector3(offset.x * swing.sideways, offset.y * swing.up, 0f);
-            Vector3 straight = Quaternion.Inverse(swing.toFrame) * axis, aim = straight * (swing.Aim * swing.length) + offset;
+            Vector3 straight = Quaternion.Inverse(swing.toFrame) * axis;
+            Vector3 aim = Quaternion.Euler(0f, outward / swing.Aim, 0f) * (straight * (swing.Aim * swing.length) + offset);
             // The frame's up axis stays up, as in the aim constraint of the build.
             Quaternion turn = Quaternion.LookRotation(aim, Vector3.up) * Quaternion.Inverse(Quaternion.LookRotation(straight, Vector3.up));
             turn = Quaternion.Slerp(Quaternion.identity, frame * turn * Quaternion.Inverse(frame), swing.share);
@@ -148,7 +157,8 @@ namespace lilMCR.SoftPhysics
         readonly SoftSimChain left, right;
         readonly SoftSwing leftSwing, rightSwing;
         readonly List<SoftBar> near = new List<SoftBar>();
-        readonly float gap;                 // the weights keep at least this distance, 0 = nothing between them
+        readonly float between;             // the weights at rest, 0 = they do not feel each other
+        float gap;                          // and at least this
         readonly List<SoftSimChain> zones = new List<SoftSimChain>();
         readonly List<Target> targets = new List<Target>();
         readonly Quaternion chestToFrame;
@@ -168,8 +178,7 @@ namespace lilMCR.SoftPhysics
             left = new SoftSimChain(plan.left.main, leftSwing);
             right = new SoftSimChain(plan.right.main, rightSwing);
             // The wall in the middle that the build gives them, see SoftRig.Meet.
-            if (plan.quality >= SoftQuality.Ultra)
-                gap = Mathf.Max(0f, 2f * SoftRig.Apart(Vector3.Dot(right.Home - left.Home, plan.frame.rotation * Vector3.right), plan.press));
+            if (plan.quality >= SoftQuality.Ultra) between = Mathf.Max(0f, Vector3.Dot(right.Home - left.Home, plan.frame.rotation * Vector3.right));
             // The bones are turned here; the constraints of the build would turn them back.
             foreach (VRCConstraintBase c in avatar.GetComponentsInChildren<VRCConstraintBase>(true))
                 if (c.transform == plan.left.main || c.transform == plan.right.main) c.enabled = false;
@@ -208,6 +217,8 @@ namespace lilMCR.SoftPhysics
                 c.stretchMotion = plan.field != null ? t.stretchMotion : 0f;
                 c.maxLengthChange = plan.field != null ? t.squash : 0f;
             }
+            Press = plan.PressOf(t);
+            gap = between > 0f ? SoftPlan.Apart(plan.left, leftSwing, between, Press) + SoftPlan.Apart(plan.right, rightSwing, between, Press) : 0f;
             foreach (SoftSimChain z in zones)
             {
                 z.pull = SoftZones.Pull(t);
@@ -216,6 +227,8 @@ namespace lilMCR.SoftPhysics
             }
         }
 
+        /// <summary>How flat the two sides may press each other, metres. The materials need it too.</summary>
+        public float Press { get; private set; }
         public Quaternion ChestFrame { get { return plan.chest.rotation * chestToFrame; } }
         /// <summary>Null when the quality has no shapes.</summary>
         public SoftField Field { get { return field; } }
@@ -244,15 +257,22 @@ namespace lilMCR.SoftPhysics
             float tilt = 1f - Mathf.Max(0f, Vector3.Dot(chest * Vector3.up, Vector3.up));
             // The pendulum settles in about 45 ms.
             down = Vector3.Slerp(down, Quaternion.Inverse(chest) * Vector3.down, 0.6f).normalized;
-            float back = plan.quality >= SoftQuality.High ? SoftField.Weight(-down.z) : 0f;
-            left.aside = chest * new Vector3(-back * SoftPlan.Aside(plan.left, leftSwing, tuning), 0f, 0f);
-            right.aside = chest * new Vector3(back * SoftPlan.Aside(plan.right, rightSwing, tuning), 0f, 0f);
+            float back = SoftPlan.Flows(plan.quality, tuning) ? SoftField.Weight(-down.z) : 0f;
+            Lie(left, plan.left, leftSwing, chest, back);
+            Lie(right, plan.right, rightSwing, chest, back);
             left.Move(tilt);
             right.Move(tilt);
             PushOut(chest * Vector3.right);
             left.Turn();
             right.Turn();
             foreach (SoftSimChain z in zones) z.Advance(0f);
+        }
+
+        // See SoftRig.AddSwing.
+        void Lie(SoftSimChain chain, SoftSidePlan side, SoftSwing swing, Quaternion chest, float back)
+        {
+            chain.outward = back * side.shape.sign * SoftPlan.Outward(side, swing, tuning) * Mathf.Rad2Deg;
+            chain.lift = chest * new Vector3(0f, 0f, back * tuning.gravity * swing.length);
         }
 
         void PushOut(Vector3 sideways)
@@ -311,6 +331,9 @@ namespace lilMCR.SoftPhysics
             return made > 0f ? Mathf.Clamp01(field.Amount(s) / made) : 0f;
         }
 
+        // Flat on the back only the shape for that pose counts, see SoftFx.
+        float Sag { get { return SoftPlan.Flows(plan.quality, tuning) ? SoftSwing.Sag(tuning) * SoftSwing.Lying(-down.z) : 0f; } }
+
         float Weight(SoftShape s)
         {
             switch (s)
@@ -320,8 +343,8 @@ namespace lilMCR.SoftPhysics
                 case SoftShape.FlowUp: return SoftField.Weight(down.y);
                 case SoftShape.FlowBack: return SoftField.Weight(-down.z);
                 case SoftShape.FlowFront: return SoftField.Weight(down.z);
-                case SoftShape.SquashLeft: return SoftSwing.Give(-left.Stretch);
-                case SoftShape.SquashRight: return SoftSwing.Give(-right.Stretch);
+                case SoftShape.SquashLeft: return SoftSwing.Give(-left.Stretch) - Sag;
+                case SoftShape.SquashRight: return SoftSwing.Give(-right.Stretch) - Sag;
                 case SoftShape.StretchLeft: return SoftSwing.Give(left.Stretch);
                 default: return SoftSwing.Give(right.Stretch);
             }
