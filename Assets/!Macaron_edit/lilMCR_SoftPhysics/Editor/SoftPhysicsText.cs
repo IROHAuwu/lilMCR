@@ -86,6 +86,20 @@ namespace lilMCR.SoftPhysics
                 default: return "";
             }
         }
+
+        /// <summary>Why nothing is dented, empty when it is.</summary>
+        public static string NoDents(SoftPlan plan)
+        {
+            switch (plan.noDents)
+            {
+                case SoftNoDents.Quality: return T("品質不是「最高」，所以手和手臂碰到胸部時不會凹陷。");
+                case SoftNoDents.Off: return T("「柔軟按壓」是關閉的，所以手和手臂碰到胸部時不會凹陷。");
+                case SoftNoDents.NoModule: return T("沒有匯入 lilMCR_Indent（Skin Press），所以手和手臂碰到胸部時不會凹陷。");
+                case SoftNoDents.Material: return F("手和手臂碰到胸部時不會凹陷：胸部的材質 {0} 不支援。可以用 lilToon 或 lilMCR（Lite 除外）。", plan.noDentsOn);
+                case SoftNoDents.Contacts: return T("為了不讓評級變差，「自動」品質省略了凹陷。要有凹陷請把品質改成「最高」。");
+                default: return "";
+            }
+        }
 #endif
 
         // zh -> { en, ja, ko }
@@ -137,7 +151,7 @@ namespace lilMCR.SoftPhysics
             { "仰躺時約壓扁 {0:0}%，趴下時約拉長 {1:0}%", new[] { "About {0:0}% flatter on the back, about {1:0}% longer face down", "仰向けで約 {0:0}% つぶれ、うつ伏せで約 {1:0}% 伸びます", "바로 누우면 약 {0:0}% 눌리고, 엎드리면 약 {1:0}% 늘어납니다" } },
             { "部分變形量已自動降低，避免衣服與身體互相穿過。", new[] { "Some of the deformation was reduced so clothes and body do not pass through each other.", "服と体が互いに突き抜けないよう、一部の変形量を自動で下げました。", "옷과 몸이 서로 뚫고 지나가지 않도록 일부 변형량을 자동으로 낮췄습니다." } },
             { "左 {0:0}°　右 {1:0}°", new[] { "Left {0:0}°  Right {1:0}°", "左 {0:0}°　右 {1:0}°", "왼쪽 {0:0}°  오른쪽 {1:0}°" } },
-            { "拖曳胸部、手掌或手臂可直接移動，拖曳空白處轉視角，右下角的圓球翻轉全身，滾輪縮放", new[] { "Drag the chest, a hand or an arm to move it. Drag empty space: view, ball at the bottom right: turn the body, scroll: zoom", "胸・手のひら・腕はドラッグで直接動かせます。何もない所のドラッグで視点、右下の球で体を回転、ホイールで拡大", "가슴, 손바닥, 팔은 드래그로 직접 움직일 수 있습니다. 빈 곳 드래그: 시점, 오른쪽 아래의 구: 몸 회전, 휠: 확대" } },
+            { "拖曳胸部、手掌或手臂可直接移動，拖曳空白處轉視角，右鍵拖曳或右下角的圓球翻轉全身，滾輪縮放", new[] { "Drag the chest, a hand or an arm to move it. Drag empty space: view, right drag or the ball: turn the body, scroll: zoom", "胸・手のひら・腕はドラッグで直接動かせます。何もない所のドラッグで視点、右ドラッグか右下の球で体を回転、ホイールで拡大", "가슴, 손바닥, 팔은 드래그로 직접 움직일 수 있습니다. 빈 곳 드래그: 시점, 오른쪽 버튼 드래그 또는 오른쪽 아래의 구: 몸 회전, 휠: 확대" } },
             { "拖曳拉動，放開後彈回", new[] { "Drag to pull, let go to spring back", "ドラッグで引っ張り、離すと戻ります", "드래그로 당기고, 놓으면 되돌아옵니다" } },
             { "拖曳移動手臂，碰到身體會貼著表面；拖曳時轉滾輪調整壓的深度", new[] { "Drag to move the arm; it stays on the surface where it meets the body. Scroll while dragging: how deep it presses", "ドラッグで腕を動かします。体に当たると表面に沿います。ドラッグ中のホイールで押す深さを調整", "드래그로 팔을 움직입니다. 몸에 닿으면 표면을 따라갑니다. 드래그 중 휠: 누르는 깊이" } },
             { "手舉到胸旁", new[] { "Hands to chest", "手を胸の横へ", "손을 가슴 옆으로" } },
@@ -206,8 +220,13 @@ namespace lilMCR.SoftPhysics
             { "柔軟按壓（Skin Press）", new[] { "Soft press (Skin Press)", "やわらかい押し込み（Skin Press）", "부드러운 눌림 (Skin Press)" } },
             { "手和手臂壓到胸部時會軟軟凹陷，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。", new[] { "Hands and arms dent the chest softly, and the two sides flatten where they press each other. Only the chest changes. Needs Ultra.", "手や腕で押した時にやわらかくへこみ、左右が押し合うと平らになります。胸以外は変わりません。「最高」が必要です。", "손이나 팔로 누르면 부드럽게 들어가고, 좌우가 서로 눌리면 평평해집니다. 가슴 외에는 바뀌지 않습니다. '최고'가 필요합니다." } },
             { "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。", new[] { "Soft press: applied to the chest materials; the two sides flatten when they meet.", "やわらかい押し込み：胸のマテリアルに適用します。左右が触れると平らになります。", "부드러운 눌림: 가슴 머티리얼에 적용되며, 좌우가 닿으면 평평해집니다." } },
-            { "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。", new[] { "Soft press: applied to the chest materials. Some clothes do not use lilMCR materials, so the two sides do not flatten.", "やわらかい押し込み：胸のマテリアルに適用します。lilMCR ではない服のマテリアルがあるため、左右は平らになりません。", "부드러운 눌림: 가슴 머티리얼에 적용됩니다. lilMCR이 아닌 옷 머티리얼이 있어 좌우는 평평해지지 않습니다." } },
-            { "柔軟按壓沒有套用：胸部的材質不是 lilMCR，或超出數量上限。", new[] { "Soft press is not applied: the chest material does not use lilMCR, or a limit would be exceeded.", "やわらかい押し込みは適用されません。胸のマテリアルが lilMCR ではないか、上限を超えます。", "부드러운 눌림이 적용되지 않습니다. 가슴 머티리얼이 lilMCR이 아니거나 한도를 넘습니다." } },
+            { "柔軟按壓：胸部材質會套用。有衣服的材質不支援（不是 lilToon 或 lilMCR），那些衣服不會凹陷，左右也不會互相貼平。", new[] { "Soft press: applied to the chest materials. Some clothes have an unsupported material (neither lilToon nor lilMCR): they do not dent, and the two sides do not flatten.", "やわらかい押し込み：胸のマテリアルに適用します。対応していないマテリアル（lilToon・lilMCR 以外）の服はへこまず、左右も平らになりません。", "부드러운 눌림: 가슴 머티리얼에 적용됩니다. 지원하지 않는 머티리얼(lilToon, lilMCR 이외)의 옷은 들어가지 않으며, 좌우도 평평해지지 않습니다." } },
+            { "使用原版 lilToon 的胸部材質（{0} 個）會在複本上換成 lilMCR 版本來產生凹陷，外觀不變，原本的材質不會被修改。", new[] { "{0} plain lilToon material(s) on the chest move to the lilMCR shader on the copy so that they can dent. They look the same, and your materials are not changed.", "胸の通常の lilToon マテリアル（{0} 個）は、へこみのためにコピー上で lilMCR 版に切り替わります。見た目は同じで、元のマテリアルは変更されません。", "가슴의 일반 lilToon 머티리얼({0}개)은 눌림을 위해 복사본에서 lilMCR 버전으로 바뀝니다. 겉모습은 같고 원본 머티리얼은 변경되지 않습니다." } },
+            { "品質不是「最高」，所以手和手臂碰到胸部時不會凹陷。", new[] { "The quality is not Ultra, so hands and arms leave no dents in the chest.", "品質が「最高」ではないため、手や腕が触れても胸はへこみません。", "품질이 '최고'가 아니므로 손이나 팔이 닿아도 가슴이 들어가지 않습니다." } },
+            { "「柔軟按壓」是關閉的，所以手和手臂碰到胸部時不會凹陷。", new[] { "\"Soft press\" is off, so hands and arms leave no dents in the chest.", "「やわらかい押し込み」がオフのため、手や腕が触れても胸はへこみません。", "'부드러운 눌림'이 꺼져 있으므로 손이나 팔이 닿아도 가슴이 들어가지 않습니다." } },
+            { "沒有匯入 lilMCR_Indent（Skin Press），所以手和手臂碰到胸部時不會凹陷。", new[] { "lilMCR_Indent (Skin Press) is not in the project, so hands and arms leave no dents in the chest.", "lilMCR_Indent（Skin Press）がプロジェクトにないため、手や腕が触れても胸はへこみません。", "프로젝트에 lilMCR_Indent(Skin Press)가 없으므로 손이나 팔이 닿아도 가슴이 들어가지 않습니다." } },
+            { "手和手臂碰到胸部時不會凹陷：胸部的材質 {0} 不支援。可以用 lilToon 或 lilMCR（Lite 除外）。", new[] { "Hands and arms leave no dents in the chest: its material {0} is not supported. lilToon and lilMCR work, except Lite.", "手や腕が触れても胸はへこみません。胸のマテリアル {0} は対応していません。lilToon と lilMCR が使えます（Lite を除く）。", "손이나 팔이 닿아도 가슴이 들어가지 않습니다. 가슴 머티리얼 {0}은(는) 지원되지 않습니다. lilToon과 lilMCR을 사용할 수 있습니다(Lite 제외)." } },
+            { "為了不讓評級變差，「自動」品質省略了凹陷。要有凹陷請把品質改成「最高」。", new[] { "The Auto quality left the dents out to keep the performance rank. Set the quality to Ultra to have them.", "ランクを下げないよう、「自動」品質ではへこみを省いています。へこませるには品質を「最高」にしてください。", "등급이 나빠지지 않도록 '자동' 품질에서 눌림을 뺐습니다. 눌림을 쓰려면 품질을 '최고'로 바꾸세요." } },
             { "接觸細分", new[] { "Contact tessellation", "接触テッセレーション", "접촉 테셀레이션" } },
             { "在被碰到的地方把網格切細（目標邊長 2 mm），凹陷的輪廓更平滑。只在 PC 版生效；材質或 Skin Press 元件已經設定過接觸細分時，沿用那邊的數值。", new[] { "Divides the mesh more finely where something touches it (target edge 2 mm), for smoother dents. PC only. If the material or a Skin Press component already has contact tessellation set up, those values are used.", "触れられた所のメッシュを細かく分割し（目標エッジ長 2 mm）、へこみの輪郭をなめらかにします。PC 版のみ有効です。マテリアルや Skin Press コンポーネントで設定済みの場合は、その値を使います。", "닿은 곳의 메시를 더 잘게 나누어(목표 엣지 길이 2 mm) 눌림의 윤곽을 부드럽게 합니다. PC에서만 적용됩니다. 머티리얼이나 Skin Press 컴포넌트에 이미 설정되어 있으면 그 값을 사용합니다." } },
             { "互相擠壓", new[] { "Press together", "左右の押し合い", "서로 눌림" } },

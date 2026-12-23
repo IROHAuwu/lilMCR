@@ -51,7 +51,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody })
         {
             try { test(); }
             catch (Exception e)
@@ -1112,6 +1112,39 @@ public static class SoftPhysicsChecks
             }
     }
 
+    // Most avatars come with lilToon materials. They dent as well; the copy gets the lilMCR shader and nothing else changes.
+    static void PlainMaterials()
+    {
+        foreach (string name in new[] { "Hidden/lilToonOutline", "lilToon", "Hidden/lilToonLite", "Standard" })
+            using (var f = new Fixture(true))
+            {
+                Shader shader = Shader.Find(name);
+                Check(name + " exists", shader != null);
+                bool works = name.Contains("lilToon") && !name.Contains("Lite");
+                Material source = f.Own(new Material(shader) { name = "Skin", renderQueue = 2461 });
+                source.SetColor("_Color", new Color(0.9f, 0.7f, 0.6f, 1f));
+                f.body.sharedMaterial = f.cloth.sharedMaterial = source;
+                object plan = Plan(f);
+                Check(name + " in the plan", (bool)Get(plan, "skinPress") == works && Get(plan, "noDents").ToString() == (works ? "None" : "Material"));
+                Material body = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body").sharedMaterial;
+                Check(name + " source untouched", source.shader == shader && f.body.sharedMaterial == source);
+                if (!works) { Check(name + " stays", body.shader == shader); continue; }
+                Check(name + " dents", body.shader.name.Contains("Macaron/") && body.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && body.IsKeywordEnabled("_MCR_INDENT_ON") && body.GetFloat("_MCR_IndentBreastMode") == 1f);
+                Check(name + " outline kept", body.shader.name.Contains("Outline") == name.Contains("Outline"));
+                Check(name + " no other effect", new[] { "_MCR_OccEnable", "_MCR_ShadowEnable", "_MCR_DepthRimEnable", "_MCR_UzuEnable", "_MCR_SkinEnable" }.All(x => body.GetFloat(x) == 0f) && body.IsKeywordEnabled("_MCR_NO_DEPTH_FX"));
+                Check(name + " color and queue kept", body.GetColor("_Color") == source.GetColor("_Color") && body.renderQueue == source.renderQueue);
+                Check(name + " presses the other side", body.GetFloat("_MCR_IndentBreastPress") > 0f);
+            }
+        using (var f = new Fixture(true))
+        {
+            f.settings.quality = SoftQuality.High;
+            Check("reason: quality", Get(Plan(f), "noDents").ToString() == "Quality");
+            f.settings.quality = SoftQuality.Ultra;
+            f.settings.skinPress = false;
+            Check("reason: off", Get(Plan(f), "noDents").ToString() == "Off");
+        }
+    }
+
     // A dress in the wardrobe lies above bra and skin. The skin has to stay below the bra all the same.
     static void LayersUnderPutAwayClothes()
     {
@@ -1619,6 +1652,53 @@ public static class SoftPhysicsChecks
             }
             finally { Object.DestroyImmediate(w); }
             Check("nothing left behind", Left() == left);
+        }
+    }
+
+    // Real mouse events: the ball in the corner and the right button turn the body, so that gravity pulls another way.
+    static void MouseTurnsTheBody()
+    {
+        if (Application.isBatchMode) return;
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        using (var f = new Fixture(true))
+        {
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, f.settings);
+                w.position = new Rect(60, 60, 1100, 700);
+                w.ShowUtility();
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                object host = typeof(EditorWindow).GetField("m_Parent", Any).GetValue(w), sim = type.GetProperty("Sim", Any).GetValue(w);
+                for (int i = 0; i < 2; i++) host.GetType().GetMethod("RepaintImmediately", Any, null, Type.EmptyTypes, null).Invoke(host, null);
+                var view = (Rect)type.GetField("view", Any).GetValue(w);
+                void Wait(float seconds) { type.GetMethod("Advance", Any).Invoke(w, new object[] { seconds }); }
+                Vector2 Body() { return (Vector2)type.GetField("body", Any).GetValue(w); }
+                Vector2 Orbit() { return (Vector2)type.GetField("orbit", Any).GetValue(w); }
+                Vector3 Down() { return (Vector3)sim.GetType().GetField("down", Any).GetValue(sim); }
+                void Send(EventType t, Vector2 at, Vector2 by, int button) { w.SendEvent(new Event { type = t, mousePosition = at, delta = by, button = button, clickCount = t == EventType.MouseDown ? 1 : 0 }); }
+                void Pull(Vector2 from, Vector2 by, int button)
+                {
+                    type.GetField("body", Any).SetValue(w, Vector2.zero);
+                    type.GetField("heading", Any).SetValue(w, 0f);
+                    type.GetField("orbit", Any).SetValue(w, new Vector2(0f, 5f));
+                    Wait(3f);
+                    Send(EventType.MouseMove, from, Vector2.zero, 0);
+                    Send(EventType.MouseDown, from, Vector2.zero, button);
+                    for (int i = 1; i <= 20; i++) { Send(EventType.MouseDrag, from + i / 20f * by, by / 20f, button); Wait(1f / 60f); }
+                    Send(EventType.MouseUp, from + by, Vector2.zero, button);
+                    Wait(0.5f);
+                }
+                var ball = new Vector2(view.xMax - 95f, view.yMax - 115f);
+                var empty = new Vector2(view.x + 30f, view.y + 60f);
+                Pull(ball + new Vector2(20f, 20f), new Vector2(0f, 100f), 0);
+                Check($"the ball turns the body {Body()} {Down()}", Body().magnitude > 40f && Down().y > -0.8f && Orbit() == new Vector2(0f, 5f));
+                Pull(empty, new Vector2(0f, 180f), 1);
+                Check($"the right button turns the body {Body()} {Down()}", Mathf.Abs(Body().x) > 80f && Mathf.Abs(Down().z) > 0.9f && Orbit() == new Vector2(0f, 5f));
+                Pull(empty, new Vector2(0f, 60f), 0);
+                Check($"the left button turns the view {Body()} {Orbit()}", Body() == Vector2.zero && Orbit().y > 30f && Down().y < -0.99f);
+            }
+            finally { w.Close(); }
         }
     }
 }

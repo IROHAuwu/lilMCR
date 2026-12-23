@@ -19,6 +19,17 @@ namespace lilMCR.SoftPhysics
         SharedChain,
     }
 
+    /// <summary>Why hands and arms leave no dents.</summary>
+    internal enum SoftNoDents
+    {
+        None,
+        Quality,
+        Off,
+        NoModule,
+        Material,
+        Contacts,
+    }
+
     /// <summary>One side of the rig as it will be built.</summary>
     internal sealed class SoftSidePlan
     {
@@ -59,6 +70,8 @@ namespace lilMCR.SoftPhysics
         public SoftAmounts? range;          // preview only: the amounts the shape keys are made for
         public bool zones;
         public bool skinPress;              // the body's breast materials take the breast profile of Skin Press
+        public SoftNoDents noDents;         // why not
+        public string noDentsOn = "";       // the material that cannot, with its shader
         public float dent;                  // metres skin gives way before the breast itself is pushed
         public List<SoftArm> arms = new List<SoftArm>();
         public bool ArmsPush { get { return quality >= SoftQuality.Ultra && tuning.arms > 0f; } }
@@ -232,7 +245,9 @@ namespace lilMCR.SoftPhysics
 
         void PlanPress(GameObject avatar, MacaronSoftPhysics settings)
         {
-            if (quality < SoftQuality.Ultra || !settings.skinPress || MacaronIndentBridge.SupportsBreastPress == null) return;
+            noDents = quality < SoftQuality.Ultra ? SoftNoDents.Quality : !settings.skinPress ? SoftNoDents.Off
+                : MacaronIndentBridge.SupportsBreastPress == null ? SoftNoDents.NoModule : SoftNoDents.None;
+            if (noDents != SoftNoDents.None) return;
             bool bodyOk = false, all = true;
             foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in skins)
             {
@@ -246,18 +261,19 @@ namespace lilMCR.SoftPhysics
                     if (!Reaches(mesh, Mathf.Min(i, mesh.subMeshCount - 1), e.Value)) continue;
                     ok = materials[i] != null && MacaronIndentBridge.SupportsBreastPress(materials[i]);
                     if (ok) pressSlots.Add(new KeyValuePair<Renderer, int>(e.Key, i));
+                    else if (e.Key == body) noDentsOn = materials[i] != null ? materials[i].name + "（" + (materials[i].shader != null ? materials[i].shader.name : "-") + "）" : "-";
                 }
                 if (!ok) pressSlots.RemoveRange(first, pressSlots.Count - first);
                 if (e.Key == body) bodyOk = ok;
                 all &= ok;
             }
             // Clothes must not dent over skin that does not.
-            if (!bodyOk || pressSlots.Count == 0) { pressSlots.Clear(); return; }
+            if (!bodyOk || pressSlots.Count == 0) { pressSlots.Clear(); noDents = SoftNoDents.Material; return; }
             var renderers = new HashSet<Renderer>();
             foreach (KeyValuePair<Renderer, int> s in pressSlots) renderers.Add(s.Key);
             int groups = (renderers.Count + 3) / 4;
             int more = 2 + (ArmsPush ? arms.Count : 0) + groups + (MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar) ? 0 : groups);
-            if (settings.quality == SoftQuality.Auto && !Fits(contacts, addContacts + more, ContactLimits)) { pressSlots.Clear(); return; }
+            if (settings.quality == SoftQuality.Auto && !Fits(contacts, addContacts + more, ContactLimits)) { pressSlots.Clear(); noDents = SoftNoDents.Contacts; return; }
             addContacts += more;
             skinPress = true;
             dent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x)) * tuning.dent;

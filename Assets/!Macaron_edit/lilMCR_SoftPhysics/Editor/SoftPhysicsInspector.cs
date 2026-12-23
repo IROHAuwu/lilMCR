@@ -316,9 +316,15 @@ namespace lilMCR.SoftPhysics
                 if (plan.walls.Count > 0)
                     Line(SoftText.F("有 {0} 個碰撞體裝在身體上，會卡住胸部，所以胸部不使用它們（其他部位照常）。", plan.walls.Count));
                 if (plan.skinPress)
-                    Line(SoftText.T(plan.press > 0f ? "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。" : "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。"));
-                else if (c.skinPress && plan.quality == SoftQuality.Ultra)
-                    Line(SoftText.T("柔軟按壓沒有套用：胸部的材質不是 lilMCR，或超出數量上限。"));
+                {
+                    Line(SoftText.T(plan.designedPress > 0f ? "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。"
+                        : "柔軟按壓：胸部材質會套用。有衣服的材質不支援（不是 lilToon 或 lilMCR），那些衣服不會凹陷，左右也不會互相貼平。"));
+                    var plain = new HashSet<Material>();
+                    foreach (KeyValuePair<Renderer, int> s in plan.pressSlots)
+                        if (s.Key != null && !MacaronCore.IsMacaronMaterial(s.Key.sharedMaterials[s.Value])) plain.Add(s.Key.sharedMaterials[s.Value]);
+                    if (plain.Count > 0) Line(SoftText.F("使用原版 lilToon 的胸部材質（{0} 個）會在複本上換成 lilMCR 版本來產生凹陷，外觀不變，原本的材質不會被修改。", plain.Count));
+                }
+                else if (plan.quality >= SoftQuality.Ultra || c.quality == SoftQuality.Auto) Line(SoftText.NoDents(plan));
                 if (plan.field != null && plan.quality >= SoftQuality.High) Line(SoftText.Gravity(plan.field));
                 if (plan.field != null && plan.field.Limiter < 0.995f)
                     Line(SoftText.T("部分變形量已自動降低，避免衣服與身體互相穿過。"));

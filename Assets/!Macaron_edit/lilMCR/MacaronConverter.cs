@@ -1269,6 +1269,31 @@ namespace liltoon_MCR
 
         private static Material ConvertLilToon(Material source, Shader target, string folder)
         {
+            Material copy = CopyOnShader(source, target);
+            return copy != null ? Save(copy, folder) : null;
+        }
+
+        /// <summary>The lilMCR shader for a lilToon material, null when there is none.</summary>
+        public static Shader ShaderForLilToon(Material source)
+        {
+            string mapped;
+            return source != null && source.shader != null && LilToonToMacaron.TryGetValue(source.shader.name, out mapped) ? Shader.Find(mapped) : null;
+        }
+
+        /// <summary>Build time: a lilToon material on the lilMCR shader with every lilMCR effect off, so that it looks the
+        /// same and one effect can be added. Not saved. Null when the material has no lilMCR version.</summary>
+        public static Material PlainCopy(Material source)
+        {
+            Shader target = ShaderForLilToon(source);
+            Material copy = target != null ? CopyOnShader(source, target) : null;
+            if(copy == null) return null;
+            ApplyPcssOnlyPolicy(copy);
+            MacaronCore.SyncShaderKeywordsForBuild(copy, false, false);
+            return copy;
+        }
+
+        private static Material CopyOnShader(Material source, Shader target)
+        {
             // Assigning a shader resets the render queue to that shader's default: remember a custom one first.
             bool keepQueue = source.shader == null || source.renderQueue != source.shader.renderQueue;
             int queue = source.renderQueue;
@@ -1284,7 +1309,7 @@ namespace liltoon_MCR
             if(copy.HasProperty("_MCR_WorldCapture")) copy.SetVector("_MCR_WorldCapture", Vector4.zero);
             MacaronCore.SyncCapturePass(copy);
             MacaronCore.SyncShaderKeywords(copy);
-            return Save(copy, folder);
+            return copy;
         }
 
         // A copy of the source on the target shader, as an ordinary material, or null when the source cannot be copied.
