@@ -208,7 +208,7 @@ namespace lilMCR.SoftPhysics
                     ? SoftText.T("沿用角色原本的 PhysBone，只在複本上改數值。")
                     : SoftText.T("角色沒有胸部 PhysBone，會在複本上新增。"));
                 if (SoftPlan.Asleep(plan.left.own) || SoftPlan.Asleep(plan.right.own) || SoftPlan.Asleep(plan.both))
-                    Line(SoftText.T("角色原本的胸部 PhysBone 是關閉的，會在複本上打開；由選單或動畫開關的則維持原樣。"));
+                    Line(SoftText.T("角色原本的胸部 PhysBone 是關閉的，會在複本上打開；同一邊有好幾條、由選單挑選的則維持原樣。"));
                 Line(SoftText.F("新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", plan.addPhysBones, plan.addColliders, plan.addContacts,
                     SoftText.MenuBits(c.menu, plan.quality == SoftQuality.Low)));
                 if (plan.zoneSet != null)

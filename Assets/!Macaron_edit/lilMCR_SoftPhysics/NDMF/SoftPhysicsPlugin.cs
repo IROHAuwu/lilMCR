@@ -119,7 +119,7 @@ namespace lilMCR.SoftPhysics
             var own = new HashSet<Mesh>();      // meshes made here, free to edit again
             // The shapes come first: they need the untouched skin. The zones then share out the weights of the same meshes.
             Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets = AddShapes(ctx, plan, own);
-            SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c));
+            SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Animated(services, c, false), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c));
             SplitWeights(ctx, plan, own);
             var menu = ctx.GetState<SoftMenuState>();
             SoftFx.Build(services, rig, targets, menu.shape, menu.motion);

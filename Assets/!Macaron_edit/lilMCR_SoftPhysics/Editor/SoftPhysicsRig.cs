@@ -25,10 +25,12 @@ namespace lilMCR.SoftPhysics
     /// <summary>Writes PhysBones, colliders and the gravity sensor. Only ever called on the build copy of an avatar.</summary>
     internal static class SoftRig
     {
-        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
+        /// <param name="isAnimated">Any property of the PhysBone is animated.</param>
+        /// <param name="isTuned">The same without its checkbox.</param>
+        public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isTuned, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
         {
             var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning) };
-            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isAnimated, isSwitched);
+            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isTuned, isSwitched);
             SplitShared(plan, isAnimated, result);
             List<VRCPhysBoneColliderBase> arms = plan.ArmsPush ? AddArms(plan, result) : null;
             result.leftParameter = ApplySide(plan, plan.left, arms, result);
@@ -61,18 +63,19 @@ namespace lilMCR.SoftPhysics
             return result;
         }
 
-        // Some avatars ship with the breast PhysBones switched off. When nothing on the avatar can switch them on, one is
-        // switched on here. A chain that a menu or outfit toggles keeps its state.
-        static void Wake(SoftPlan plan, List<VRCPhysBoneBase> list, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched)
+        // Some avatars ship with the breast PhysBones switched off, some of them until a size menu is used. Whoever adds Soft
+        // Physics wants to see them move, as in the preview, so a side's only chain is switched on here, out of reach of the
+        // animation that would switch it off again. Several chains that a menu picks from keep their state.
+        static void Wake(SoftPlan plan, List<VRCPhysBoneBase> list, Func<Component, bool> isTuned, Func<Component, bool> isSwitched)
         {
             if (!SoftPlan.Asleep(list)) return;
-            foreach (VRCPhysBoneBase b in list)
-                if (isSwitched != null && isSwitched(b)) return;
+            bool switched = isSwitched != null && list.Exists(b => isSwitched(b));
+            if (switched && list.Count > 1) return;
             VRCPhysBoneBase pb = list[0];
             GameObject go = pb.gameObject;
             bool parentsOn = go.transform.parent == null || go.transform.parent.gameObject.activeInHierarchy;
             bool alone = go.transform.childCount == 0 && go.GetComponents<Component>().Length == 2;
-            if (go.activeInHierarchy || (parentsOn && alone))
+            if (!switched && (go.activeInHierarchy || (parentsOn && alone)))
             {
                 pb.enabled = true;
                 go.SetActive(true);
@@ -80,7 +83,7 @@ namespace lilMCR.SoftPhysics
             }
             // Switching the object on would also switch on whatever else is there, so the PhysBone moves to its own object.
             // Animated values are bound to the old place and stay there.
-            if (isAnimated != null && isAnimated(pb)) return;
+            if (isTuned != null && isTuned(pb)) return;
             var own = new GameObject("MCR_SoftBone");
             own.transform.SetParent(plan.chest, false);
             var copy = own.AddComponent<VRCPhysBone>();

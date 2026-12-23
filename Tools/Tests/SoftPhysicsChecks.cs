@@ -368,6 +368,13 @@ public static class SoftPhysicsChecks
             Play(clip);
         }
 
+        public void AnimateOff(string path)
+        {
+            var clip = new AnimationClip { name = "Toggle" };
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(VRCPhysBone), "m_Enabled"), AnimationCurve.Constant(0f, 1f, 0f));
+            Play(clip);
+        }
+
         // An FX layer with one clip that puts a material into the first slot.
         public void AnimateMaterial(string path, Material m)
         {
@@ -689,7 +696,7 @@ public static class SoftPhysicsChecks
     // Some avatars ship with the breast PhysBones off (found on a real one): the shapes worked but nothing swung.
     static void SwitchedOffPhysBonesAreWoken()
     {
-        for (int mode = 0; mode < 5; mode++)
+        for (int mode = 0; mode < 7; mode++)
             using (var f = new Fixture())
             {
                 Transform holder = new GameObject("PB").transform;
@@ -700,18 +707,35 @@ public static class SoftPhysicsChecks
                     go.transform.SetParent(holder, false);
                     var pb = go.AddComponent<VRCPhysBone>();
                     pb.rootTransform = t;
-                    if (mode == 1) pb.enabled = false; else if (mode != 2) go.SetActive(false);
+                    if (mode == 6)      // two sizes a side: the menu picks
+                    {
+                        var second = Object.Instantiate(go, holder).GetComponent<VRCPhysBone>();
+                        second.name = go.name + "_Big";
+                        second.rootTransform = t;
+                        second.gameObject.SetActive(false);
+                    }
+                    if (mode == 1 || mode == 5) pb.enabled = false; else if (mode != 2) go.SetActive(false);
                     if (mode == 3) new GameObject("Other", typeof(AudioSource)).transform.SetParent(go.transform, false);
                 }
                 if (mode == 2) holder.gameObject.SetActive(false);
-                if (mode == 4) f.AnimateActive("PB/PB_Breast_L");
+                // 4: a menu toggles the object. 5: an animation that always plays holds the checkbox off, as a size menu does.
+                if (mode == 4 || mode == 6) f.AnimateActive("PB/PB_Breast_L");
+                if (mode == 5) f.AnimateOff("PB/PB_Breast_L");
                 GameObject built = f.Build();
                 foreach (string side in new[] { "Breast_L", "Breast_R" })
                 {
                     var bones = Swinging(built, side);
+                    if (mode == 6)
+                    {
+                        Check($"off {mode} {side}: on={bones.Count(b => b.enabled && b.gameObject.activeInHierarchy)}", bones.Length == 2 && bones.Count(b => b.enabled && b.gameObject.activeInHierarchy) == (side == "Breast_L" ? 0 : 1));
+                        continue;
+                    }
                     Check($"off {mode} {side}: one chain", bones.Length == 1);
                     bool on = bones[0].enabled && bones[0].gameObject.activeInHierarchy;
-                    Check($"off {mode} {side}: on={on}", on == !(mode == 4 && side == "Breast_L"));
+                    Check($"off {mode} {side}: on={on}", on);
+                    string path = AnimationUtility.CalculateTransformPath(bones[0].transform, built.transform);
+                    var fx = built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+                    Check($"off {mode} {side}: nothing switches it off", fx == null || !fx.animationClips.Any(c => c.name.StartsWith("Toggle") && AnimationUtility.GetCurveBindings(c).Any(b => b.path == path)));
                     Check($"off {mode} {side}: tuned", bones[0].limitType == VRCPhysBoneBase.LimitType.None && bones[0].parameter == "MCR_Soft/" + side.Last());
                 }
                 if (mode == 3) Check("bystander stays off", built.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Other").All(t => !t.gameObject.activeInHierarchy));
