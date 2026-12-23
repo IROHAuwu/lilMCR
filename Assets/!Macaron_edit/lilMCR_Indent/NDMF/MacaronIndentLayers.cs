@@ -181,7 +181,7 @@ namespace liltoon_MCR.Indent
             Material[] materials = r.sharedMaterials;
             if (!Array.Exists(materials, IsBreast)) return null;
             Mesh mesh = r is SkinnedMeshRenderer skin ? skin.sharedMesh : r.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
-            if (mesh == null || mesh.vertexCount == 0) return null;
+            if (mesh == null || mesh.vertexCount == 0 || mesh.subMeshCount == 0) return null;
             var s = new Surface { renderer = r, worn = r.enabled && r.gameObject.activeInHierarchy };
             if (!Pose(r, mesh, s)) return null;
 
@@ -214,7 +214,7 @@ namespace liltoon_MCR.Indent
                 if (!(Vector3.Cross(made.ab, made.ac).sqrMagnitude > 0f)) continue;
                 Vector3Int least = Place(Vector3.Min(a, Vector3.Min(b, c)), scale), most = Place(Vector3.Max(a, Vector3.Max(b, c)), scale);
                 // A mesh this coarse has no shape to press.
-                if ((most.x - least.x + 1) * (most.y - least.y + 1) * (most.z - least.z + 1) > 4096) continue;
+                if (!Fits(least, most)) continue;
                 for (int x = least.x; x <= most.x; x++)
                     for (int y = least.y; y <= most.y; y++)
                         for (int z = least.z; z <= most.z; z++)
@@ -226,6 +226,15 @@ namespace liltoon_MCR.Indent
                 triangles.Add(made);
             }
             return s;
+        }
+
+        // At most 4096 cells, however they are spread over the axes: a long thin triangle may be 4096 cells long. Each side is
+        // checked first, so the product of the three always fits into 64 bits.
+        internal static bool Fits(Vector3Int least, Vector3Int most)
+        {
+            const long limit = 4096;
+            long x = (long)most.x - least.x + 1, y = (long)most.y - least.y + 1, z = (long)most.z - least.z + 1;
+            return x > 0 && y > 0 && z > 0 && x <= limit && y <= limit && z <= limit && x * y * z <= limit;
         }
 
         // World space. The smooth normals are the ones the shader gets.

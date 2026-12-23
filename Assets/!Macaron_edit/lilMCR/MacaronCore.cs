@@ -1079,6 +1079,12 @@ namespace liltoon_MCR
             for(int g = 0; g < AnimGroups; g++)
                 if((unresolved & (1 << g)) == 0 && animatedTransforms[g].Count > 0) moving |= 1 << g;
             if(moving == 0) return result;
+
+            // The same for MA Material Setter / Material Swap, which become clips only later in the build.
+            foreach(KeyValuePair<Material, Renderer> switched in CollectSwitchedMaterials(avatar))
+                for(int g = 0; g < AnimGroups; g++)
+                    if((moving & (1 << g)) != 0 && animatedTransforms[g].Contains(switched.Value.transform)) result[g].Add(switched.Key);
+
             for(int c = 0; c < scopedClips.Count; c++)
             {
                 AnimationClip clip = scopedClips[c].Clip;
@@ -1509,8 +1515,8 @@ namespace liltoon_MCR
             WriteAvatarBasis(m, r, avatarRoot, 0f);
         }
 
-        // bodyHeight: MacaronUzumore.BodyHeight of the avatar where many materials are written, 0 = measure it here.
-        private static void WriteAvatarBasis(Material m, Renderer r, Transform avatarRoot, float bodyHeight)
+        /// <summary>bodyHeight: MacaronUzumore.BodyHeight of the avatar where many materials are written, 0 = measure it here.</summary>
+        public static void WriteAvatarBasis(Material m, Renderer r, Transform avatarRoot, float bodyHeight)
         {
             if(m == null || r == null || !m.HasProperty(BasisProps[0])) return;
             Vector3 bx, by, bz;

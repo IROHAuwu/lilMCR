@@ -986,7 +986,8 @@ namespace liltoon_MCR
                         foreach(Renderer r in renderers)
                         {
                             if(swapRoot != null && !r.transform.IsChildOf(swapRoot.transform)) continue;
-                            if(Array.Exists(r.sharedMaterials, m => UnwrapPreviewMaterial(m) == from)) result.Add(new KeyValuePair<Material, Renderer>(to, r));
+                            // During a build the renderer may already have a copy of the "From" material, which MA still recognizes.
+                            if(Array.Exists(r.sharedMaterials, m => MacaronBuildMaterialMap.IsDerivedFrom(avatar, UnwrapPreviewMaterial(m), from))) result.Add(new KeyValuePair<Material, Renderer>(to, r));
                         }
                         continue;
                     }

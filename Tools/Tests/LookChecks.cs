@@ -1,4 +1,4 @@
-// Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules and lilToon.
+// Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules, lilToon, the VRChat SDK and Modular Avatar.
 // Unity -batchmode -projectPath <copy> -executeMethod LookChecks.Run -logFile <log>   (with a D3D11 device, no -nographics)
 // In an open editor call LookChecks.RunAll() instead: it returns the report and does not close Unity.
 using System;
@@ -8,6 +8,8 @@ using System.Reflection;
 using System.Text;
 using liltoon_MCR;
 using liltoon_MCR.ColorChanger;
+using liltoon_MCR.Indent;
+using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -406,6 +408,106 @@ public static class LookChecks
         finally { Object.DestroyImmediate(root); }
     }
 
+    // Complete NDMF builds: an animation switches the looks of "Body" on, and its material is changed by a clip, an MA Material
+    // Swap and an MA Material Setter, without and with Skin Press (switched on in the material, or only on the panel).
+    // Every material that "Body" can end up with keeps the looks; those of "Still", which nothing animates, are cleaned.
+    static void SwitchedMaterialsKeepLooks()
+    {
+        foreach (string press in new[] { "off", "material", "panel" })
+        {
+            string where = "Skin Press " + press;
+            var root = new GameObject("LookSwitchAvatar");
+            try
+            {
+                var made = new Dictionary<string, Material>();
+                Func<string, Material> stored = name =>
+                {
+                    Material m = WithLookTextures(name);
+                    if (press == "material") Set(m, "_MCR_IndentEnable", 1f);
+                    AssetDatabase.CreateAsset(m, Folder + "/" + press + name + ".mat");
+                    return made[name] = m;
+                };
+                Material worn = stored("Worn"), clipped = stored("Clipped"), swapped = stored("Swapped"), set = stored("Set");
+                Material still = stored("StillWorn"), stillSet = stored("StillSet");
+                Func<string, Material, GameObject> mesh = (name, m) =>
+                {
+                    GameObject go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    Object.DestroyImmediate(go.GetComponent<Collider>());
+                    go.name = name;
+                    go.transform.SetParent(root.transform, false);
+                    go.GetComponent<Renderer>().sharedMaterial = m;
+                    return go;
+                };
+                GameObject body = mesh("Body", worn), other = mesh("Still", still);
+                string before = string.Join("\n", made.Values.Select(m => EditorJsonUtility.ToJson(m)));
+
+                var clip = new AnimationClip { name = "Switches" };
+                foreach (string prop in new[] { MacaronCore.PropDroplet, MacaronCore.PropPattern, MacaronCore.PropTransmission })
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Body", typeof(MeshRenderer), "material." + prop), AnimationCurve.Constant(0f, 1f, 1f));
+                AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("Body", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                    new[] { new ObjectReferenceKeyframe { time = 0f, value = worn }, new ObjectReferenceKeyframe { time = 1f, value = clipped } });
+                AssetDatabase.CreateAsset(clip, Folder + "/" + press + ".anim");
+                var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/" + press + ".controller");
+                controller.AddMotion(clip);
+                root.AddComponent<Animator>();
+                var descriptor = root.AddComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+                descriptor.customizeAnimationLayers = true;
+                descriptor.baseAnimationLayers = new[] { new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer {
+                    type = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller } };
+                descriptor.specialAnimationLayers = new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+
+                Func<string, GameObject> toggle = name =>
+                {
+                    var go = new GameObject(name);
+                    go.transform.SetParent(root.transform, false);
+                    go.AddComponent<ModularAvatarMenuInstaller>();
+                    go.AddComponent<ModularAvatarMenuItem>().Control = new VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control {
+                        name = name, type = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control.ControlType.Toggle, value = 1f };
+                    return go;
+                };
+                toggle("Swap").AddComponent<ModularAvatarMaterialSwap>().Swaps = new List<MatSwap> { new MatSwap { From = worn, To = swapped } };
+                toggle("Setter").AddComponent<ModularAvatarMaterialSetter>().Objects = new List<MaterialSwitchObject> {
+                    new MaterialSwitchObject { Object = new AvatarObjectReference(body), Material = set, MaterialIndex = 0 },
+                    new MaterialSwitchObject { Object = new AvatarObjectReference(other), Material = stillSet, MaterialIndex = 0 } };
+
+                if (press != "off")
+                {
+                    var holder = new GameObject(MacaronIndent.ObjectName);
+                    holder.transform.SetParent(root.transform, false);
+                    var indent = holder.AddComponent<MacaronIndent>();
+                    indent.installMenu = false;
+                    indent.targetRenderers.Add(body.GetComponent<Renderer>());
+                    indent.targetRenderers.Add(other.GetComponent<Renderer>());
+                    if (press == "panel")
+                    {
+                        indent.SetMaterialSlot(body.GetComponent<Renderer>(), 0, worn, true);
+                        indent.SetMaterialSlot(other.GetComponent<Renderer>(), 0, still, true);
+                    }
+                }
+
+                nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(root);
+
+                var found = new Dictionary<string, HashSet<Material>> { { "Body", new HashSet<Material>() }, { "Still", new HashSet<Material>() } };
+                foreach (string name in found.Keys) found[name].Add(root.transform.Find(name).GetComponent<Renderer>().sharedMaterial);
+                var fx = descriptor.baseAnimationLayers.First(l => l.type == VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                foreach (AnimationClip c in fx.animationClips.Distinct())
+                    foreach (EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(c))
+                        foreach (ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(c, b))
+                            if (k.value is Material && found.ContainsKey(b.path)) found[b.path].Add((Material)k.value);
+
+                foreach (string source in new[] { "Worn", "Clipped", "Swapped", "Set" })
+                    Require(found["Body"].Any(m => m.name.StartsWith(source)), where + ": no " + source + " in the build: " + string.Join(" ", found["Body"].Select(m => m.name)));
+                Require(found["Still"].Any(m => m.name.StartsWith("StillSet")), where + ": no StillSet in the build");
+                foreach (Material m in found["Body"]) RequireLooks(m, true, where + ", " + m.name);
+                foreach (Material m in found["Still"]) RequireLooks(m, false, where + ", " + m.name);
+                if (press != "off")
+                    Require(root.transform.Find("Body").GetComponent<Renderer>().sharedMaterial.IsKeywordEnabled(MacaronCore.KeywordIndent), where + ": not in the build");
+                Require(string.Join("\n", made.Values.Select(m => EditorJsonUtility.ToJson(m))) == before, where + ": a material of the project was changed");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+    }
+
     static void ResetAndCopy()
     {
         Material m = New(Pcss);
@@ -682,7 +784,7 @@ public static class LookChecks
         try
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
-                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild })
+                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)

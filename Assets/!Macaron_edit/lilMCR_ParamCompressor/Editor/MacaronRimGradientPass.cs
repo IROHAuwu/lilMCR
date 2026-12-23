@@ -91,7 +91,7 @@ namespace liltoon_MCR
                 MacaronParamCompressorPass.SaveAsset(ctx, target);
                 MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, source, target);
             }
-            MacaronCore.WriteAvatarBasis(target, r, root);
+            MacaronCore.WriteAvatarBasis(target, r, root, bodyHeight);
             versions.Add(new Measured { Material = target, Body = body, Up = up });
             return target;
         }
