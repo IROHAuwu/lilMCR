@@ -199,7 +199,7 @@ public static class SoftPhysicsChecks
             settings.feel = SoftFeel.Extreme;
         }
 
-        public Material Own(Material m) { owned.Add(m); return m; }
+        public T Own<T>(T o) where T : Object { owned.Add(o); return o; }
 
         static Transform Bone(Transform parent, string name, Vector3 at, Vector3 euler)
         {
@@ -776,8 +776,9 @@ public static class SoftPhysicsChecks
             {
                 // Both meshes share the material, only the body has an entry. A clip writes the material back into both.
                 var skin = f.Own(new Material(shader) { name = "Skin" });
+                var mask = f.Own(new Texture2D(4, 4) { name = "Mask" });
                 skin.SetFloat("_MCR_IndentEnable", on ? 0f : 1f);
-                skin.SetTexture("_MCR_IndentMask", Texture2D.grayTexture);
+                skin.SetTexture("_MCR_IndentMask", mask);
                 skin.SetFloat("_MCR_IndentMaskAmount", 0.8f);
                 if (!on) { skin.EnableKeyword("_MCR_INDENT_ON"); skin.EnableKeyword("_MCR_MASKS_ON"); }
                 f.body.sharedMaterial = f.cloth.sharedMaterial = skin;
@@ -797,7 +798,7 @@ public static class SoftPhysicsChecks
                     Check(label + "keywords", m.IsKeywordEnabled("_MCR_INDENT_ON") && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && m.IsKeywordEnabled("_MCR_MASKS_ON"));
                     Check(label + "still on", m.GetFloat("_MCR_IndentEnable") == 1f);
                     Check(label + "whole body or breasts only", m.GetFloat("_MCR_IndentBreastMode") == (on ? 2f : 1f));
-                    Check(label + "mask kept", m.GetTexture("_MCR_IndentMask") == Texture2D.grayTexture && Mathf.Approximately(m.GetFloat("_MCR_IndentMaskAmount"), 0.8f));
+                    Check(label + "mask kept", mask != null && m.GetTexture("_MCR_IndentMask") == mask && Mathf.Approximately(m.GetFloat("_MCR_IndentMaskAmount"), 0.8f));
                 }
                 Check("the other mesh follows its material", Of("Shirt").GetFloat("_MCR_IndentBreastMode") == (on ? 1f : 2f));
                 Check("source untouched", skin.GetFloat("_MCR_IndentEnable") == (on ? 0f : 1f) && !skin.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
