@@ -58,11 +58,13 @@ namespace liltoon_MCR.Indent
         /// (plus +4 / -4 Humanoid hand side tag in UV6.x when enabled) into channel 6.
         /// Never mutates <paramref name="sourceMesh"/>.
         /// </summary>
+        /// <param name="wholeArms">Tag the arms like the hands: the avatar's own arms press the breasts, not their own sleeves.</param>
         public static Mesh BakeSmoothNormalsAndHandMask(
             Mesh sourceMesh,
             SkinnedMeshRenderer smr,
             Animator animator,
-            bool includeHandMask)
+            bool includeHandMask,
+            bool wholeArms = false)
         {
             if (sourceMesh == null) return null;
 
@@ -84,7 +86,7 @@ namespace liltoon_MCR.Indent
 
             Vector3[] smoothNormalsOS = ComputeWeldedSmoothNormals(baked, vertices, normals);
             int[] handSides = includeHandMask
-                ? ComputeVertexHandSides(baked, vertCount, smr, animator)
+                ? ComputeVertexHandSides(baked, vertCount, smr, animator, wholeArms)
                 : null;
 
             var uv6 = new List<Vector2>(vertCount);
@@ -228,12 +230,12 @@ namespace liltoon_MCR.Indent
             return new Vector2(Mathf.Clamp(oct.x, -1f, 1f), Mathf.Clamp(oct.y, -1f, 1f));
         }
 
-        private static int[] ComputeVertexHandSides(Mesh mesh, int vertCount, SkinnedMeshRenderer smr, Animator animator)
+        private static int[] ComputeVertexHandSides(Mesh mesh, int vertCount, SkinnedMeshRenderer smr, Animator animator, bool wholeArms)
         {
             if (smr == null || animator == null || !animator.isHuman) return null;
 
-            Transform leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
-            Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            Transform leftHand = animator.GetBoneTransform(wholeArms ? HumanBodyBones.LeftUpperArm : HumanBodyBones.LeftHand);
+            Transform rightHand = animator.GetBoneTransform(wholeArms ? HumanBodyBones.RightUpperArm : HumanBodyBones.RightHand);
             if (leftHand == null && rightHand == null) return null;
 
             var leftBones = new HashSet<Transform>();

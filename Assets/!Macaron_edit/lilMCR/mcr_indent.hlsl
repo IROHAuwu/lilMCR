@@ -106,7 +106,7 @@ float MCR_IndentSampleMask(float2 uvMain)
 #define MCR_INDENT_TAG_ARM 8u
 #define MCR_INDENT_MAX_LOOP 16
 static int mcrIndentHands = 0;
-static float mcrIndentArmWeight = 0.0;      // arms press the breasts only, whatever the hands may do elsewhere
+static float mcrIndentArmWeight = 0.0;      // arms press the breasts only, not themselves, whatever the hands may do elsewhere
 
 // What the receiver holds, read once per vertex, patch or pixel. left / right: xyz = center (world), w = radius, 0 when missing.
 static float4 mcrBreastLeft = float4(0.0, 0.0, 0.0, 0.0);
@@ -501,8 +501,8 @@ bool MCR_BreastLining(float3 posWS, float3 smoothWS, float4 left, float4 right)
     float mcrBreastW = MCR_BreastWeight(p, mcrBreastLeft, mcrBreastRight); \
     float mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount; \
     MCR_BreastProfile(mcrBreastW, mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount); \
-    mcrIndentArmWeight = mcrBreastW; \
-    float mcrFacing = mcrBreastW > 0.0 && MCR_BreastLining(p, smoothWS, mcrBreastLeft, mcrBreastRight) ? -1.0 : 1.0; \
+    mcrIndentArmWeight = vertexHand == 0 ? mcrBreastW : 0.0; \
+    float mcrFacing = mcrIndentArmWeight > 0.0 && MCR_BreastLining(p, smoothWS, mcrBreastLeft, mcrBreastRight) ? -1.0 : 1.0; \
     smoothWS *= mcrFacing; \
     if(mcrLocalAmount <= 0.0) return;
 #define MCR_INDENT_FACING(n) n *= mcrFacing;

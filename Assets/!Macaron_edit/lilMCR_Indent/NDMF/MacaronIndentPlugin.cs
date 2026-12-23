@@ -1103,7 +1103,8 @@ namespace liltoon_MCR.Indent
                     src,
                     r as SkinnedMeshRenderer,
                     avatarAnimator,
-                    true);
+                    true,
+                    Array.Exists(r.sharedMaterials, m => m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)));
                 if (baked == null) continue;
 
                 ctx.AssetSaver.SaveAsset(baked);
