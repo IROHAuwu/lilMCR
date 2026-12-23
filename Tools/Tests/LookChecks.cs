@@ -96,9 +96,12 @@ public static class LookChecks
 
         Material p = New(Pcss);
         Set(p, MacaronCore.PropPcssHalftone, 1f);
-        Require(On(p) == "", "PCSS halftone without halftone: " + On(p));
+        Require(On(p) == MacaronCore.KeywordPcssHalftone, "PCSS halftone alone: " + On(p));
+        Set(p, MacaronCore.PropPcssHalftone, 0f);
         Set(p, MacaronCore.PropHalftone, 1f);
-        Require(p.IsKeywordEnabled(MacaronCore.KeywordPcssHalftone), "PCSS halftone");
+        Require(On(p) == MacaronCore.KeywordHalftone, "halftone alone: " + On(p));
+        Set(p, MacaronCore.PropPcssHalftone, 1f);
+        Require(p.IsKeywordEnabled(MacaronCore.KeywordHalftone) && p.IsKeywordEnabled(MacaronCore.KeywordPcssHalftone), "both halftones: " + On(p));
         Set(p, MacaronCore.PropPattern, 1f);
         Set(p, MacaronCore.PropTransmission, 1f);
         Require(p.IsKeywordEnabled(MacaronCore.KeywordPattern) && p.IsKeywordEnabled(MacaronCore.KeywordTransmission), "PCSS looks: " + On(p));
@@ -109,7 +112,7 @@ public static class LookChecks
         Require(!p.IsKeywordEnabled(MacaronCore.KeywordPattern) && !p.IsKeywordEnabled(MacaronCore.KeywordTransmission), "PCF keeps " + On(p));
         Require(p.IsKeywordEnabled(MacaronCore.KeywordPcssHalftone), "halftone works with PCF");
         Require(p.GetFloat("_lilMCRPCSS_DstBlend") == 0f && p.GetFloat(MacaronCore.PropPattern) == 1f, "PCF values");
-        Require(MacaronCore.IsLockedByPcf(p, "_lilMCRPCSS_PatternSize") && !MacaronCore.IsLockedByPcf(p, MacaronCore.PropPcssHalftone), "PCF lock");
+        Require(MacaronCore.IsLockedByPcf(p, "_lilMCRPCSS_PatternSize") && MacaronCore.IsLockedByPcf(p, "_lilMCRPCSS_PatternArea") && !MacaronCore.IsLockedByPcf(p, MacaronCore.PropPcssHalftone), "PCF lock");
         Set(p, MacaronCore.PropPcssMode, 0f);
         Require(p.IsKeywordEnabled(MacaronCore.KeywordPattern) && p.GetFloat("_lilMCRPCSS_DstBlend") == 5f, "back to PCSS");
     }
@@ -122,6 +125,7 @@ public static class LookChecks
             Material m = New(shader);
             m.SetFloat(MacaronCore.PropHalftone, 1f);
             m.SetFloat(MacaronCore.PropDroplet, 1f);
+            if (m.HasProperty(MacaronCore.PropPcssHalftone)) m.SetFloat(MacaronCore.PropPcssHalftone, 1f);
             MacaronCore.SyncShaderKeywords(m);
             Require(On(m) == "", shader + " turned on " + On(m));
             Require(Settled(m), shader + " changes on every sync");
@@ -452,6 +456,7 @@ public static class LookChecks
                 Require(shader.FindPropertyIndex(p.Name) >= 0, p.Name + " is not in " + shader.name);
                 Require(p.TextureExtra == null || shader.FindPropertyIndex(p.TextureExtra) >= 0, p.TextureExtra + " is missing");
                 Require(p.ParentToggle == null || s.Props.Any(x => x.Name == p.ParentToggle && x.Kind == MacaronPropKind.Toggle), p.Name + " has no parent row");
+                Require(p.ParentOther == null || p.ParentToggle != null && s.Props.Any(x => x.Name == p.ParentOther && x.Kind == MacaronPropKind.Toggle), p.Name + " has no second parent row");
                 foreach (string text in new[] { p.Label, p.Tooltip }.Concat(p.Options ?? new string[0]).Concat(p.PairLabels ?? new string[0]))
                     Require(string.IsNullOrEmpty(text) || text == "Offset Rim" || keys.Contains(text), "not translated: " + text);
             }

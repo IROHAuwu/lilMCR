@@ -156,7 +156,8 @@ namespace liltoon_MCR
             bool droplet = WantDroplet(m, keep);
             bool pattern = !pcf && WantLook(m, PropPattern, (keep & MacaronLook.Pattern) != 0, KeywordPattern);
             bool trans = !pcf && WantLook(m, PropTransmission, (keep & MacaronLook.Transmission) != 0, KeywordTransmission);
-            bool pcssHalftone = halftone && WantLook(m, PropPcssHalftone, (keep & MacaronLook.PcssHalftone) != 0, KeywordPcssHalftone);
+            // Its own switch, but the settings are those of the main pass: only for shaders that have them.
+            bool pcssHalftone = DeclaresKeyword(m, KeywordHalftone) && WantLook(m, PropPcssHalftone, (keep & MacaronLook.PcssHalftone) != 0, KeywordPcssHalftone);
 
             changed |= SetKeyword(m, KeywordOffsetRim, offsetRim, apply);
             changed |= SetKeyword(m, KeywordHalftone, halftone, apply);

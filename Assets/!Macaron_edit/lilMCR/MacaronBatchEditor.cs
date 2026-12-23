@@ -520,7 +520,12 @@ namespace liltoon_MCR
 
         private bool IsParentOff(MacaronProp prop)
         {
-            return prop.ParentToggle != null && WorkValue(prop.ParentToggle) <= 0.5f && !IsMixed(prop.ParentToggle);
+            return prop.ParentToggle != null && IsToggleOff(prop.ParentToggle) && (prop.ParentOther == null || IsToggleOff(prop.ParentOther));
+        }
+
+        private bool IsToggleOff(string name)
+        {
+            return WorkValue(name) <= 0.5f && !IsMixed(name);
         }
 
         private void DrawRow(MacaronProp prop)

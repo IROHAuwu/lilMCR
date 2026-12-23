@@ -46,7 +46,7 @@ CBUFFER_START(LMPPattern)
     float _lilMCRPCSS_PatternAngle;
     float4 _lilMCRPCSS_PatternOffset;
     float4 _lilMCRPCSS_PatternScroll;
-    float _lilMCRPCSS_PatternBackPlain;
+    float _lilMCRPCSS_PatternArea;
 CBUFFER_END
 #endif
 #if defined(_LMP_TRANS_ON)
@@ -1585,16 +1585,30 @@ float LMP_PatternShade(float4 t, float2 dx, float2 dy)
     return kind >= 3 && kind <= 5 ? 1.0 - figure : figure;      // Water, Stars, Sakura: figures of light
 }
 
-// The pattern is one more occluder in front of the light: overlapping it with the real shadow is a union, never twice as
-// dark. Keep The Back Plain: from the terminator on it turns into the plain back shade this material already has, so
-// there is no line between the patterned front and the plain back.
-float LMP_MergePattern(float shadow, float pattern)
+// Shadow left in the light gaps of a pattern that lies on the shadow: below this a shadow no longer reads as one.
+#define LMP_PATTERN_GAP 0.75
+
+// Pattern Area 0, the lit part: the pattern is one more occluder in front of the light. Overlapping it with the real shadow
+// is a union, never twice as dark, and from the terminator on it turns into the plain back shade this material already has,
+// so there is no line between the patterned front and the plain back.
+// Pattern Area 1, the shadow: the shadow keeps its shape and light comes through the gaps of the pattern. 2, both: the same
+// figures run on across the edge of the shadow, dark on the lit part and bright gaps in the shadow.
+// Without PCSS shadow on back faces there is nothing to open on the side turned away: the figures are drawn there instead.
+float LMP_MergePattern(float shadow, float pattern, float strength)
 {
     float open = lmpCone * saturate(lmpNdl * 6.0 + 0.3);
-    float back = lmpCone * saturate(_lilMCRPCSS_BackShadow);
-    float merged = 1.0 - (1.0 - shadow) * (1.0 - pattern * max(open, back));
-    float turned = _lilMCRPCSS_PatternBackPlain > 0.5 ? 1.0 - smoothstep(-0.02, 0.35, lmpNdl) : 0.0;
-    return lerp(merged, max(shadow, back), turned);
+    float backShadow = saturate(_lilMCRPCSS_BackShadow);
+    float back = lmpCone * backShadow;
+    float shade = pattern * strength;
+    float front = max(open, back);
+    if(_lilMCRPCSS_PatternArea > 0.5)
+    {
+        float drawn = (1.0 - backShadow) * (lmpCone - open);
+        drawn += _lilMCRPCSS_PatternArea > 1.5 ? front * (1.0 - shadow) : 0.0;
+        return saturate(shadow * (1.0 - LMP_PATTERN_GAP * strength * (1.0 - pattern)) + shade * drawn);
+    }
+    float merged = 1.0 - (1.0 - shadow) * (1.0 - shade * front);
+    return lerp(merged, max(shadow, back), 1.0 - smoothstep(-0.02, 0.35, lmpNdl));
 }
 #endif
 
@@ -1715,13 +1729,13 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     if(_lilMCRPCSS_Pattern > 0.5 && _lilMCRPCSS_Mode < 0.5 && lmpCone > 0.0)
     {
         float pattern = LMP_PatternShade(LIL_SAMPLE_2D_GRAD(_lilMCRPCSS_PatternTex, lil_sampler_linear_repeat, patternUV, patternDX, patternDY), patternDX, patternDY);
-        shadow = LMP_MergePattern(shadow, saturate(pattern * _lilMCRPCSS_PatternStrength));
+        shadow = LMP_MergePattern(shadow, saturate(pattern), saturate(_lilMCRPCSS_PatternStrength));
     }
     #endif
 #endif
 #if defined(_LMP_HALFTONE_ON) && defined(LMP_ACTIVE)
     [branch]
-    if(_MCR_HalftoneEnable > 0.5 && _lilMCRPCSS_Halftone > 0.5 && _MCR_HalftoneLess + _MCR_HalftoneSoft > 0.0)
+    if(_lilMCRPCSS_Halftone > 0.5 && _MCR_HalftoneLess + _MCR_HalftoneSoft > 0.0)
     {
         // Less Shadow / Edge Gradient, like the shaded parts of the main pass. The side turned away starts at the terminator;
         // a cast shadow on the lit side has its penumbra as the gradient, gets lighter and thins out toward the terminator,
@@ -1804,7 +1818,7 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
     }
 #if defined(_LMP_HALFTONE_ON)
     [branch]
-    if(_MCR_HalftoneEnable > 0.5 && _lilMCRPCSS_Halftone > 0.5 && amount > 0.0)
+    if(_lilMCRPCSS_Halftone > 0.5 && amount > 0.0)
     {
         // The shadow drawn as the same screen as the shaded parts. The dots are as much darker as the gaps between them are
         // brighter, so the average, and with it the look from far away, stays that of the plain shadow.

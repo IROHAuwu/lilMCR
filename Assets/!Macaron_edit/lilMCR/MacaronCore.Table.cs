@@ -56,6 +56,7 @@ namespace liltoon_MCR
         private static MacaronProp Head(MacaronProp p, string subHeader) { p.SubHeader = subHeader; return p; }
 
         private static MacaronProp Under(string toggle, MacaronProp p) { p.ParentToggle = toggle; return p; }
+        private static MacaronProp UnderEither(string toggle, string other, MacaronProp p) { p.ParentOther = other; return Under(toggle, p); }
         private static MacaronProp Direction(string name, string label, string spaceProp, string tooltip = null)
         {
             return new MacaronProp { Name = name, Label = label, Kind = MacaronPropKind.Direction, SpaceProp = spaceProp, Tooltip = tooltip };
@@ -401,18 +402,18 @@ namespace liltoon_MCR
             finish.Props.Add(P(FinishGT7, "GT7（材質 SDR）", MacaronPropKind.Slider, "以中灰校正的 GT7 材質色調映射。支援一般透明，保持 Alpha，不修改世界後製。"));
             // Halftone and droplets: main pass, same materials as GT7.
             finish.Props.Add(P(PropHalftone, "漫畫網點", MacaronPropKind.Toggle, "把暗部畫成漫畫印刷的網點。網點大小是實際公分，身上每個部位都一樣大；遠看太小時會自動淡成平均的顏色，不會閃爍。"));
-            finish.Props.Add(Under(PropHalftone, Popup("_MCR_HalftoneKind", "網點樣式",
+            finish.Props.Add(P(PropPcssHalftone, "PCSS 網點", MacaronPropKind.Toggle, "把 PCSS／PCF 的落影畫成網點。和「漫畫網點」分開開關，可以只開其中一個；樣式、大小、密度等設定兩者共用。"));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, Popup("_MCR_HalftoneKind", "網點樣式",
                 new[] { "圓點", "斜線", "交叉線", "菱格", "波浪", "手繪排線", "噴點", "星形" }, new[] { 0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f })));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneColor", "網點顏色", MacaronPropKind.Color)));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneSize", "網點大小（公分）", MacaronPropKind.Slider, "網點和間距一起放大縮小。")));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneDensity", "網點密度", MacaronPropKind.Slider, "網點之間的距離，點的大小不變。越大越密、越深；1 = 標準。")));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneAngle", "網點角度", MacaronPropKind.Slider)));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneUV", "網點跟著 UV", MacaronPropKind.Toggle, "關閉（建議）：像把網點紙蓋在畫面上，斜線在每個部位、每個面都是同一個方向，角色轉身時線條會在表面上滑動。開啟：網點貼在模型的 UV 上，不會滑動，但方向會跟著 UV 轉。")));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneStrength", "網點強度", MacaronPropKind.Slider)));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneLess", "減少影子", MacaronPropKind.Slider, "覺得影子太多時調高：影子從邊緣往內縮，其他暗部也跟著變淡。0 = 原本的影子範圍，1 = 沒有影子。開啟「PCSS 影子也用網點」時，落影也一起減少。")));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneSoft", "邊緣漸層", MacaronPropKind.Slider, "影子邊緣的網點由小慢慢變大，越高漸層越寬。0 = 邊緣直接切開。")));
-            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneFlat", "影子平塗程度", MacaronPropKind.Slider, "把原本的影子塗平，讓網點更清楚。0 = 保留原本的影子。")));
-            finish.Props.Add(Under(PropHalftone, P(PropPcssHalftone, "PCSS 影子也用網點", MacaronPropKind.Toggle, "PCSS／PCF 的落影也畫成同一種網點。")));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneSize", "網點大小（公分）", MacaronPropKind.Slider, "網點和間距一起放大縮小。")));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneDensity", "網點密度", MacaronPropKind.Slider, "網點之間的距離，點的大小不變。越大越密、越深；1 = 標準。")));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneAngle", "網點角度", MacaronPropKind.Slider)));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneUV", "網點跟著 UV", MacaronPropKind.Toggle, "關閉（建議）：像把網點紙蓋在畫面上，斜線在每個部位、每個面都是同一個方向，角色轉身時線條會在表面上滑動。開啟：網點貼在模型的 UV 上，不會滑動，但方向會跟著 UV 轉。")));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneStrength", "網點強度", MacaronPropKind.Slider)));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneLess", "減少影子", MacaronPropKind.Slider, "覺得影子太多時調高：影子從邊緣往內縮，其他暗部也跟著變淡。0 = 原本的影子範圍，1 = 沒有影子。「漫畫網點」和「PCSS 網點」都會套用。")));
+            finish.Props.Add(UnderEither(PropHalftone, PropPcssHalftone, P("_MCR_HalftoneSoft", "邊緣漸層", MacaronPropKind.Slider, "影子邊緣的網點由小慢慢變大，越高漸層越寬。0 = 邊緣直接切開。")));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneColor", "網點顏色", MacaronPropKind.Color, "只用在「漫畫網點」。「PCSS 網點」用的是 PCSS 的影子顏色。")));
+            finish.Props.Add(Under(PropHalftone, P("_MCR_HalftoneFlat", "影子平塗程度", MacaronPropKind.Slider, "把原本的影子塗平，讓網點更清楚。0 = 保留原本的影子。只用在「漫畫網點」。")));
 
             finish.Props.Add(P(PropDroplet, "水滴", MacaronPropKind.Toggle, "停在表面的水珠，加上往下流的水滴。不論姿勢，永遠朝世界的下方流；接近水平的面只有水珠。大小是實際公分，身上每個部位都一樣大。"));
             finish.Props.Add(Under(PropDroplet, P("_MCR_DropletBeads", "水珠密度", MacaronPropKind.Slider, "停在表面不動的水珠有多密，大小不變。0 = 沒有水珠。")));
@@ -435,13 +436,15 @@ namespace liltoon_MCR
                 new[] { "樹影", "百葉窗", "窗格", "水波光", "星星", "櫻花", "菱格", "自訂貼圖" }, new[] { 0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f })));
             finish.Props.Add(When(Under(PropPattern, P(PropPatternTex, "自訂圖樣貼圖", MacaronPropKind.Texture, "白 = 影子、黑 = 光（R 通道）。請用可以無縫重複的貼圖。")),
                 g => Mathf.RoundToInt(g(PropPatternKind)) == PatternKindOwn));
+            finish.Props.Add(Under(PropPattern, Popup("_lilMCRPCSS_PatternArea", "圖樣套用範圍",
+                new[] { "正面光照區", "影子區", "全部套用" }, new[] { 0f, 1f, 2f },
+                "正面光照區：圖樣落在照到光的地方，背面維持原本的影子並平順過渡。影子區：照到光的地方不變，影子裡透出圖樣的光。全部套用：圖樣從光照區連續到影子區。")));
             finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternStrength", "圖樣強度", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternSize", "圖樣放大縮小", MacaronPropKind.Slider, "整個圖樣放大或縮小。1 = 標準，2 = 兩倍大，0.5 = 一半。")));
             finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternDensity", "圖樣密度", MacaronPropKind.Slider, "圖案的多寡；百葉窗、窗格、菱格則是線條的粗細。1 = 標準。自訂貼圖是調整深色範圍的多寡，1 = 貼圖原樣。")));
             finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternAngle", "圖樣旋轉", MacaronPropKind.Slider)));
             finish.Props.Add(Under(PropPattern, Pair("_lilMCRPCSS_PatternOffset", "圖樣位置", "左右", "上下", -1f, 1f)));
             finish.Props.Add(Under(PropPattern, Pair("_lilMCRPCSS_PatternScroll", "飄動速度", "左右", "上下", -0.5f, 0.5f, "圖樣慢慢移動的速度。0 = 不動。")));
-            finish.Props.Add(Under(PropPattern, P("_lilMCRPCSS_PatternBackPlain", "背面不套用圖樣", MacaronPropKind.Toggle, "背光的那一面維持原本的影子，和正面的圖樣之間平順過渡。")));
             list.Add(finish);
 
             return list;
