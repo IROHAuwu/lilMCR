@@ -196,17 +196,22 @@ namespace liltoon_MCR
             }
         }
 
-        /// <summary>Freezes the PCSS light and the measured frame together. Rebuilt whenever the avatar's lights change.</summary>
-        internal static void AddFreezeLayer(AnimatorController controller, Transform avatarRoot)
+        /// <summary>
+        /// Freezes the PCSS light and the measured frame together. Without a PCSS light to agree with, materials in world
+        /// space already have a direction that stays in the world: _MCR_AdjShadowLock = 2 (instead of the 1 of the menu
+        /// toggle's own layer, which comes before this one) keeps it. Rebuilt whenever the avatar's lights change.
+        /// </summary>
+        internal static void AddFreezeLayer(AnimatorController controller, Transform avatarRoot, List<Renderer> renderers)
         {
             var targets = new List<Transform>();
             Transform adjuster = MacaronLightAdjuster.FindAdjuster(avatarRoot.gameObject);
             Transform frozen = adjuster != null ? adjuster.Find(ObjectName + "/" + FrozenName) : null;
             if(frozen != null) targets.Add(frozen);
+            bool pcss = false;
             Transform rig = MacaronContainer.FindPcssRig(avatarRoot.gameObject);
             if(rig != null && rig.parent != null && rig.GetComponentInChildren<Light>(true) != null)
             {
-                if(Follow(rig, rig.parent)) targets.Add(rig);
+                if(Follow(rig, rig.parent)) { targets.Add(rig); pcss = true; }
                 else Debug.LogWarning("[lilMCR Light Adjuster] " + rig.name + " has a rotation constraint of its own; Lock to World does not change it.", rig);
             }
             if(targets.Count == 0) return;
@@ -219,6 +224,10 @@ namespace liltoon_MCR
                 foreach(Transform t in targets)
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(t, avatarRoot),
                         typeof(VRCRotationConstraint), "FreezeToWorld"), AnimationCurve.Constant(0f, 1f / 60f, i));
+                if(!pcss)
+                    foreach(Renderer r in renderers)
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(r.transform, avatarRoot),
+                            r.GetType(), "material._MCR_AdjShadowLock"), AnimationCurve.Constant(0f, 1f / 60f, i * 2f));
                 AssetDatabase.AddObjectToAsset(clip, controller);
                 states[i] = sm.AddState(i == 0 ? "Off" : "On");
                 states[i].motion = clip;

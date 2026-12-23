@@ -2649,7 +2649,7 @@ namespace liltoon_MCR
                 Component parameters = tParams != null ? existing.GetComponent(tParams) : null;
                 UpdateMaShadowDirectionDefaults(parameters, yawNorm, pitchNorm, true);
             }
-            if(hasShadowLock) MacaronShadowLock.AddFreezeLayer(ctrl, avatar.transform);
+            if(hasShadowLock) MacaronShadowLock.AddFreezeLayer(ctrl, avatar.transform, TargetRenderers(avatar));
             AddDepthLightLayer(ctrl, avatar.transform, TargetRenderers(avatar), hasActive, hasLocalOnly);
             EditorUtility.SetDirty(ctrl);
             AssetDatabase.SaveAssets();
@@ -2864,7 +2864,7 @@ namespace liltoon_MCR
             if(Array.Exists(controls, c => c.Parameter == ShadowLockParam))
             {
                 MacaronShadowLock.AddMeasureLayers(controller, avatarRoot, renderers);
-                MacaronShadowLock.AddFreezeLayer(controller, avatarRoot);
+                MacaronShadowLock.AddFreezeLayer(controller, avatarRoot, renderers);
             }
 #endif
 

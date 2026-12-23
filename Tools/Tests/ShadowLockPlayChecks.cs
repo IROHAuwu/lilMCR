@@ -23,7 +23,7 @@ public static class ShadowLockPlayChecks
     static int lastFrame, failed, passed;
     static double deadline;
     static bool[] selection;
-    static GameObject avatar;
+    static GameObject avatar, plain;   // plain: no PCSS light
     static Animator animator;
     static Renderer body;
     static Transform rig;
@@ -137,6 +137,20 @@ public static class ShadowLockPlayChecks
         AssetDatabase.CreateAsset(probe, Folder + "/Probe.mat");
         body.sharedMaterial = probe;
 
+        plain = new GameObject("ShadowLockPlain");
+        plain.transform.SetPositionAndRotation(new Vector3(-20f, 0f, 0f), Quaternion.Euler(0f, 90f, 0f));
+        var plainBody = GameObject.CreatePrimitive(PrimitiveType.Sphere).GetComponent<Renderer>();
+        plainBody.name = "Body";
+        plainBody.transform.SetParent(plain.transform, false);
+        plainBody.transform.localPosition = Vector3.up;
+        plainBody.sharedMaterial = material;
+        MacaronLightAdjuster.Generate(plain, Folder);
+        plain.AddComponent<Animator>();
+        EditorUtility.CopySerialized(descriptor, plain.AddComponent<VRCAvatarDescriptor>());
+        var plainProbe = new Material(probe);
+        AssetDatabase.CreateAsset(plainProbe, Folder + "/PlainProbe.mat");
+        plainBody.sharedMaterial = plainProbe;
+
         camera = new GameObject("Camera").AddComponent<Camera>();
         camera.enabled = false;
         camera.clearFlags = CameraClearFlags.SolidColor;
@@ -149,8 +163,9 @@ public static class ShadowLockPlayChecks
     static IEnumerator Wait(int frames) { for (int i = 0; i < frames; i++) yield return null; }
 
     // NDMF builds the avatar when Play Mode starts: the checks run on the built avatar and its merged FX controller.
-    static void UseBuiltAvatar()
+    static void UseBuiltAvatar(GameObject built)
     {
+        avatar = built;
         var fx = avatar.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.Single(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
         if (fx == null) throw new Exception("NDMF did not build the avatar");
         animator = avatar.GetComponent<Animator>();
@@ -159,7 +174,7 @@ public static class ShadowLockPlayChecks
         // The SDK binds the receivers when they start, before the merged controller is on this Animator.
         foreach (var r in avatar.GetComponentsInChildren<VRCContactReceiver>(true)) r.paramAccess = new VRC.Dynamics.AnimParameterAccessAvatarSDK(animator, r.parameter);
         rig = MacaronContainer.FindPcssRig(avatar);
-        key = rig.GetComponentInChildren<Light>(true);
+        key = rig != null ? rig.GetComponentInChildren<Light>(true) : null;
         body = avatar.GetComponentsInChildren<Renderer>(true).Single(r => r.name == "Body");
         if (body.sharedMaterial.shader.name != "Hidden/ShadowLockProbe") throw new Exception("probe material " + body.sharedMaterial.shader.name);
     }
@@ -174,7 +189,7 @@ public static class ShadowLockPlayChecks
     static IEnumerator Checks()
     {
         yield return Wait(10);
-        UseBuiltAvatar();
+        UseBuiltAvatar(avatar);
         foreach (float scale in new[] { 1f, 0.4f, 3f })
         {
             string at = " (scale " + scale.ToString(CultureInfo.InvariantCulture) + ")";
@@ -260,6 +275,36 @@ public static class ShadowLockPlayChecks
         Set("Macaron/ShadowLock", 1f);
         yield return Wait(4);
         Near("world-space material, locked", Contact(), Pcss());
+
+        // Without a PCSS light the direction of a world-space material is locked already: the toggle must not move it.
+        UseBuiltAvatar(plain);
+        Set("Macaron/ShadowYaw", Yaw);
+        Set("Macaron/ShadowPitch", Pitch);
+        foreach (float strength in new[] { 1f, 0.5f, 0f })
+        {
+            string at = ", no PCSS light, strength " + strength.ToString(CultureInfo.InvariantCulture);
+            Set("Macaron/ShadowFix", strength);
+            foreach (float space in new[] { 2f, 0f })
+            {
+                string name = (space == 2f ? "world-space" : "avatar-space") + " material" + at;
+                body.sharedMaterial.SetFloat("_MCR_ShadowSpace", space);
+                avatar.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                yield return Wait(6);
+                Vector3 before = Contact();
+                if (space == 2f && strength == 1f) Near(name + " on the world axes", before, axes);
+                Set("Macaron/ShadowLock", 1f);
+                yield return Wait(1);
+                Near(name + ", first frame locked", Contact(), before);
+                yield return Wait(4);
+                Near(name + ", locked", Contact(), before);
+                avatar.transform.rotation = Quaternion.Euler(0f, 215f, 0f);
+                yield return Wait(4);
+                Near(name + ", locked and turned", Contact(), before);
+                Set("Macaron/ShadowLock", 0f);
+                yield return Wait(4);
+                Near(name + ", unlocked", Contact(), space == 2f ? before : Quaternion.Euler(0f, 125f, 0f) * before);
+            }
+        }
     }
 
     static void Require(bool ok, string message)

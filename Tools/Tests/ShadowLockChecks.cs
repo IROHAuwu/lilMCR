@@ -61,7 +61,12 @@ public static class ShadowLockChecks
         {
             var clip = (AnimationClip)child.state.motion;
             float value = child.state.name == "On" ? 1f : 0f;
-            var bindings = AnimationUtility.GetCurveBindings(clip);
+            // Without a PCSS light the layer also tells world-space materials to keep their direction (2).
+            var written = AnimationUtility.GetCurveBindings(clip);
+            var material = written.Where(b => b.propertyName == "material._MCR_AdjShadowLock").ToArray();
+            var bindings = written.Except(material).ToArray();
+            Require(material.Length == (bindings.Length == 1 ? MacaronLightAdjuster.TargetRenderers(avatar).Count : 0)
+                && material.All(b => AnimationUtility.GetEditorCurve(clip, b).Evaluate(0f) == value * 2f && AnimationUtility.GetAnimatedObject(avatar, b) != null), "world-space materials " + child.state.name);
             Require(bindings.All(b => b.type == typeof(VRCRotationConstraint) && b.propertyName == "FreezeToWorld"
                 && AnimationUtility.GetEditorCurve(clip, b).Evaluate(0f) == value
                 && AnimationUtility.GetAnimatedObject(avatar, b) != null), "freeze clip " + child.state.name);
