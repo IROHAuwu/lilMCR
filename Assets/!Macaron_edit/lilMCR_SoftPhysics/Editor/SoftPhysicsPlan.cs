@@ -233,14 +233,30 @@ namespace lilMCR.SoftPhysics
         // The same share of the size on every avatar, within what skin can show without tearing.
         float DentOf(float scale)
         {
-            return Mathf.Clamp(0.08f * (left.shape.radius + right.shape.radius), 0.006f * scale, 0.02f * scale);
+            return Mathf.Clamp(0.13f * (left.shape.radius + right.shape.radius), 0.008f * scale, 0.032f * scale);
         }
 
-        /// <summary>Radius of the ball that meets arms and hands. Skin gives way first; the breast is pushed just before that is used up.</summary>
+        // A hand first sinks in by HandFirst of the dent, then the breast moves away. It moves less than what pushes it, and the rest
+        // of the dent makes up for that. An arm is wide and pushes sooner.
+        const float HandFirst = 0.45f, ArmFirst = 0.2f;
+
+        /// <summary>Radius of the ball that meets arms and hands.</summary>
         public float BallOf(SoftSidePlan side)
         {
-            return Mathf.Max(side.ball - 0.7f * dent, 0.4f * side.ball);
+            return Mathf.Max(side.ball - HandFirst * dent, 0.4f * side.ball);
         }
+
+        /// <summary>
+        /// The deepest dent, metres. More than the breast needs to move away, for an arm that presses harder than it can follow.
+        /// Never deeper than a third of the breast, so the chest behind it stays covered.
+        /// </summary>
+        public float Deepest
+        {
+            get { return Mathf.Max(dent, Mathf.Min(1.6f * dent, 0.3f * Mathf.Min(left.shape.depth, right.shape.depth))); }
+        }
+
+        /// <summary>How much larger than the arm its collider is, metres.</summary>
+        public float ArmAhead { get { return (HandFirst - ArmFirst) * dent; } }
 
         void FindWalls()
         {
@@ -539,19 +555,7 @@ namespace lilMCR.SoftPhysics
             Vector3 pivot = frame.ToLocal(side.main.position);
             side.reach = Mathf.Max(front - pivot.z, 0.25f * radius);
 
-            side.middleLocal = SoftSwing.Of(frame, side).arm;
-            side.middle = side.main.TransformPoint(side.middleLocal);
-            var near = new List<float>();
-            for (int v = 0; v < weight.Length; v++)
-            {
-                if (weight[v] < 0.3f) continue;
-                Vector3 d = Quaternion.Inverse(frame.rotation) * (skin.world[v] - side.middle);
-                float far = d.magnitude;
-                // Not the back, and not the side that faces the other breast.
-                if (d.z > -0.3f * far && d.x * side.shape.sign > -0.5f * far) near.Add(far);
-            }
-            near.Sort();
-            side.ball = near.Count >= 8 ? Mathf.Min(At(near, 0.5f), 1.2f * radius) : 0.7f * radius;
+            FitBall(side, weight, skin);
 
             // The joint with the most skin below it continues the chain.
             side.tip = null;
@@ -569,6 +573,67 @@ namespace lilMCR.SoftPhysics
                 ? side.tip.localPosition.normalized
                 : side.main.InverseTransformDirection(frame.rotation * (new Vector3(middle.x, middle.y, front) - pivot)).normalized;
             return true;
+        }
+
+        /// <summary>
+        /// The ball that lies closest to the skin that arms and hands can reach. It becomes the weight that the PhysBone moves, so
+        /// touching it is touching the breast. Works on the surface alone: how the bones are laid out does not matter.
+        /// </summary>
+        void FitBall(SoftSidePlan side, float[] weight, SoftSkin skin)
+        {
+            SoftSide s = side.shape;
+            Vector3 pivot = frame.ToLocal(side.main.position);
+            // A shallow breast is the front of a larger ball, whose middle lies deeper. The lever needs some length in any case.
+            float least = pivot.z + 0.6f * side.reach;
+            var start = new Vector3(s.center.x, s.center.y, Mathf.Max(least, s.wall + s.depth - Mathf.Max(0.5f * s.depth, 0.6f * s.radius)));
+
+            // Not the back, and not the side that faces the other breast. Every direction counts the same, however fine the mesh is there.
+            var points = new List<Vector4>();
+            var cells = new List<int>();
+            var count = new int[40];
+            for (int v = 0; v < weight.Length; v++)
+            {
+                if (weight[v] < 0.3f) continue;
+                Vector3 p = frame.ToLocal(skin.world[v]), d = p - start;
+                float far = d.magnitude;
+                if (!(far > 1e-6f) || d.z < -0.3f * far || d.x * s.sign < -0.5f * far) continue;
+                int cell = Mathf.Min(7, (int)((Mathf.Atan2(d.y, d.x) / Mathf.PI + 1f) * 4f)) + 8 * Mathf.Min(4, (int)((d.z / far + 0.3f) / 1.3f * 5f));
+                count[cell]++;
+                cells.Add(cell);
+                points.Add(new Vector4(p.x, p.y, p.z, 1f));
+            }
+            Vector3 middle = start;
+            float ball = 0.7f * s.radius;
+            if (points.Count >= 8)
+            {
+                float all = 0f;
+                for (int i = 0; i < points.Count; i++)
+                {
+                    Vector4 p = points[i];
+                    p.w = 1f / count[cells[i]];
+                    all += p.w;
+                    points[i] = p;
+                }
+                for (int round = 0; round < 12; round++)
+                {
+                    // Best radius for this middle, then the middle moves towards where the skin is further away than that.
+                    float mean = 0f;
+                    foreach (Vector4 p in points) mean += p.w * ((Vector3)p - middle).magnitude / all;
+                    Vector3 move = Vector3.zero;
+                    foreach (Vector4 p in points)
+                    {
+                        Vector3 d = (Vector3)p - middle;
+                        move += d.normalized * (p.w * (d.magnitude - mean) / all);
+                    }
+                    middle = start + Vector3.ClampMagnitude(middle + 1.5f * move - start, 0.4f * s.radius);
+                    middle.z = Mathf.Max(middle.z, least);
+                    ball = mean;
+                }
+                ball = Mathf.Clamp(ball, 0.25f * s.radius, 1.2f * s.radius);
+            }
+            side.middle = frame.ToWorld(middle);
+            side.middleLocal = side.main.InverseTransformPoint(side.middle);
+            side.ball = ball;
         }
 
         internal static float At(List<float> sorted, float q)

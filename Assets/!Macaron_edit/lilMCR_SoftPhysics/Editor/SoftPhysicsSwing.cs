@@ -44,11 +44,8 @@ namespace lilMCR.SoftPhysics
         {
             Transform main = side.main;
             // The middle of the breast itself, so it does not matter how the bones of the avatar are laid out.
-            Vector3 way = Quaternion.Inverse(frame.rotation) * (frame.ToWorld(side.shape.center) - main.position);
-            // A bone that already sits near the front still needs a lever.
-            way.z = Mathf.Max(way.z, 0.5f * side.reach);
-            Vector3 arm = main.InverseTransformVector(frame.rotation * way);
-            float length = way.magnitude;
+            Vector3 arm = side.middleLocal;
+            float length = main.TransformVector(arm).magnitude;
             Vector3 front = main.TransformVector(arm).normalized;
             Quaternion rotation = frame.rotation;
             // A bone that does not point forward swings around its own direction.

@@ -259,6 +259,21 @@ namespace lilMCR.SoftPhysics
             foreach (Sample s in samples) worst = Mathf.Max(worst, s.squash);
             if (worst * squash > MaxSquashStrain) squash = MaxSquashStrain / worst;
 
+            // Breasts that nearly touch add up in between, where squash alone can use half of the room. Then it gives some back.
+            SoftAmounts final = WithSquash(squash, aside, flow, flatten, lengthen, out float kept);
+            if (kept < 1f && squash > 0f) final = WithSquash(squash * Mathf.Max(0.7f, Mathf.Sqrt(kept)), aside, flow, flatten, lengthen, out kept);
+            Limiter = 1f;
+            for (int i = 0; i < ShapeCount; i++)
+            {
+                amount[i] = final[(SoftShape)i];
+                float asked = wanted[(SoftShape)i];
+                if (asked > 0f) Limiter = Mathf.Min(Limiter, amount[i] / asked);
+            }
+        }
+
+        /// <param name="kept">What is left of the gravity amount that had to give up most, 0 to 1.</param>
+        SoftAmounts WithSquash(float squash, float aside, float flow, float flatten, float lengthen, out float kept)
+        {
             float back = 0f, front = 0f, side = 0f, up = 0f;
             foreach (Sample s in samples)
             {
@@ -268,6 +283,7 @@ namespace lilMCR.SoftPhysics
                 side = Mathf.Max(side, s.side * room);
                 up = Mathf.Max(up, s.up * room);
             }
+            float over = Mathf.Max(1f, Mathf.Max(Mathf.Max(back * flatten, front * lengthen), Mathf.Max(side * aside, up * flow)));
             if (back * flatten > 1f) flatten = 1f / back;
             if (front * lengthen > 1f) lengthen = 1f / front;
             if (side * aside > 1f) aside = 1f / side;
@@ -277,14 +293,8 @@ namespace lilMCR.SoftPhysics
             if (aside > 0f || flow > 0f || flatten > 0f || lengthen > 0f)
                 foreach (Sample s in samples) mix = Mathf.Max(mix, Gravity(s, aside, flow, flatten, lengthen) / (MaxStrain - s.squash * squash));
             float together = mix > 1f ? 1f / mix : 1f;
-            var final = new SoftAmounts { side = aside * together, flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash };
-            Limiter = 1f;
-            for (int i = 0; i < ShapeCount; i++)
-            {
-                amount[i] = final[(SoftShape)i];
-                float asked = wanted[(SoftShape)i];
-                if (asked > 0f) Limiter = Mathf.Min(Limiter, amount[i] / asked);
-            }
+            kept = together / over;
+            return new SoftAmounts { side = aside * together, flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash };
         }
 
         /// <summary>Upper bound of the strain at p over every unit gravity direction, with both sides fully squashed or stretched.</summary>

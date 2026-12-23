@@ -243,27 +243,37 @@ namespace lilMCR.SoftPhysics
             result.constraintsAdded++;
         }
 
-        // Nothing stops a side at the middle of the chest, so the two have to feel each other: pushed together by the arms or a
-        // hand they meet, swinging the same way they do not get in each other's way.
+        // Nothing stops a side at the middle of the chest, so the two have to feel each other when the arms or a hand push them
+        // together. Balls that push each other directly move twice as far as they should, one frame late, and squeezed by both
+        // arms they jump up and down past each other. So both lean on one wall that always stands halfway between them: swinging
+        // the same way they take it along and never feel it, squeezed from both sides it stands still.
         static void Meet(SoftPlan plan, SoftRigResult result)
         {
             if (plan.quality < SoftQuality.Ultra || plan.left.weight == null || plan.right.weight == null) return;
-            float gap = (plan.left.weight.position - plan.right.weight.position).magnitude;
-            foreach ((SoftSidePlan side, SoftSidePlan other) in new[] { (plan.left, plan.right), (plan.right, plan.left) })
+            Transform holder = Node(plan.chest, "MCR_SoftMiddle", Vector3.zero);
+            Vector3 left = plan.left.weight.position, right = plan.right.weight.position;
+            holder.SetPositionAndRotation(0.5f * (left + right), plan.frame.rotation);
+            Transform middle = Node(holder, "Follow", Vector3.zero);
+            var follow = middle.gameObject.AddComponent<VRCPositionConstraint>();
+            follow.Sources.Add(new VRCConstraintSource(plan.left.weight, 1f));
+            follow.Sources.Add(new VRCConstraintSource(plan.right.weight, 1f));
+            follow.PositionAtRest = middle.localPosition;
+            follow.AffectsPositionY = follow.AffectsPositionZ = false;
+            Switch(follow, 1f, result);
+            float gap = Vector3.Dot(right - left, holder.right);
+            foreach (SoftSidePlan side in new[] { plan.left, plan.right })
             {
                 float own = 0f;
-                foreach (VRCPhysBoneBase pb in side.own)
-                {
-                    float scale = Mathf.Abs(side.weight.parent.lossyScale.x);
-                    pb.radius = Mathf.Min(pb.radius, 0.6f * gap / Mathf.Max(1e-6f, scale));
-                    own = Mathf.Max(own, pb.radius * scale);
-                }
+                foreach (VRCPhysBoneBase pb in side.own) own = Mathf.Max(own, pb.radius * Mathf.Abs(side.weight.parent.lossyScale.x));
+                Vector3 outward = side.right ? holder.right : -holder.right;
                 var go = new GameObject("MCR_SoftMeet");
-                go.transform.SetParent(other.weight, false);
+                go.transform.SetParent(middle, false);
+                // The bones turn less than the weights move, so these may come a little closer than the skin does.
+                go.transform.position = middle.position - outward * (own - 0.5f * gap + plan.press + 0.05f * gap);
+                go.transform.rotation = Quaternion.LookRotation(holder.forward, outward);
                 var c = go.AddComponent<VRCPhysBoneCollider>();
                 c.rootTransform = go.transform;
-                c.shapeType = VRCPhysBoneColliderBase.ShapeType.Sphere;
-                c.radius = LocalLength(go.transform, Mathf.Max(0.1f * gap, 0.98f * gap - own - 2f * plan.press));
+                c.shapeType = VRCPhysBoneColliderBase.ShapeType.Plane;
                 result.collidersAdded++;
                 foreach (VRCPhysBoneBase pb in side.own) Collide(pb, new List<VRCPhysBoneColliderBase> { c });
             }
@@ -283,11 +293,14 @@ namespace lilMCR.SoftPhysics
             sender.localOnly = false;
             sender.collisionTags = new List<string> { side.right ? MacaronBreastPress.TagRight : MacaronBreastPress.TagLeft };
             foreach (List<VRCPhysBoneBase> list in new[] { side.own, plan.both })
-                foreach (VRCPhysBoneBase pb in list)
-                {
-                    if (pb.ignoreTransforms == null) pb.ignoreTransforms = new List<Transform>();
-                    pb.ignoreTransforms.Add(t);
-                }
+                foreach (VRCPhysBoneBase pb in list) Ignore(pb, t);
+        }
+
+        // A helper below a moving bone is not one more joint of the chain.
+        static void Ignore(VRCPhysBoneBase pb, Transform t)
+        {
+            if (pb.ignoreTransforms == null) pb.ignoreTransforms = new List<Transform>();
+            pb.ignoreTransforms.Add(t);
         }
 
         static float LocalLength(Transform t, float metres)
@@ -310,8 +323,8 @@ namespace lilMCR.SoftPhysics
                     c = ArmNode(arm, "MCR_SoftArm").gameObject.AddComponent<VRCPhysBoneCollider>();
                     c.rootTransform = c.transform;
                     c.shapeType = VRCPhysBoneColliderBase.ShapeType.Capsule;
-                    c.radius = LocalLength(c.transform, arm.Radius);
-                    c.height = LocalLength(c.transform, 2f * (half + arm.Radius));      // round ends included
+                    c.radius = LocalLength(c.transform, arm.Radius + plan.ArmAhead);
+                    c.height = LocalLength(c.transform, 2f * (half + arm.Radius + plan.ArmAhead));      // round ends included
                     result.collidersAdded++;
                 }
                 list.Add(c);
@@ -319,7 +332,7 @@ namespace lilMCR.SoftPhysics
 
                 // Tells the breast profile of Skin Press where the arm is. The scale is its size: both radii and half its length.
                 // The shader's depth comes in softly and stays a little behind the arm, so its arm is that much thicker.
-                float ahead = 0.2f * plan.dent;
+                float ahead = 0.08f * plan.dent;
                 Transform t = ArmNode(arm, "MCR_SoftArmPress");
                 float unit = LocalLength(t, 1f);
                 t.localScale = unit * new Vector3(arm.fromRadius + ahead, half, arm.toRadius + ahead);

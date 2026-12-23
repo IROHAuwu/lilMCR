@@ -12,6 +12,7 @@ namespace lilMCR.SoftPhysics
         const float Upper = 0.12f;          // the shoulder end of the upper arm is chest, not arm
         const float Usual = 0.14f;          // radius per length when no mesh can be measured
         const float SleeveMost = 1.25f;     // loose sleeves are not solid
+        const float AloneMost = 1.4f;       // the same against the usual size, when there is only a sleeve to go by
 
         public Transform bone, next;
         public Vector3 from, to;            // middle of the arm at both ends, world space, avatar as modelled
@@ -125,9 +126,16 @@ namespace lilMCR.SoftPhysics
                 if (others[i] != null)
                 {
                     others[i].Sort((a, b) => a.Mean.CompareTo(b.Mean));
+                    float most = float.MaxValue;
                     // The closest layer when the body has no arms, or only a shrunk rest of them under the clothes.
-                    if (skin == null || skin.Value.Mean < 0.6f * others[i][0].Mean) skin = others[i][0];
-                    float grow = Mathf.Clamp(others[i][others[i].Count - 1].Mean / skin.Value.Mean, 1f, SleeveMost);
+                    if (skin == null || skin.Value.Mean < 0.6f * others[i][0].Mean)
+                    {
+                        skin = others[i][0];
+                        most = AloneMost * arms[i].Radius;
+                    }
+                    // Clothes over the skin make the arm wider, but only so much.
+                    float mean = skin.Value.Mean, wide = others[i][others[i].Count - 1].Mean;
+                    float grow = Mathf.Min(Mathf.Clamp(wide / mean, 1f, SleeveMost), most / mean);
                     Fit f = skin.Value;
                     f.radius0 *= grow;
                     f.radius1 *= grow;
@@ -233,7 +241,7 @@ namespace lilMCR.SoftPhysics
             SoftCollider s = SoftCollider.Of(c);
             Vector3 along = (to - from).normalized;
             float slack = 0.3f * Radius;
-            return s.radius > 0.8f * Radius && s.radius < 1.25f * Radius
+            return s.radius > 0.95f * Radius && s.radius < 1.25f * Radius
                 && Mathf.Abs(Vector3.Dot((s.b - s.a).normalized, along)) > 0.97f
                 && Vector3.ProjectOnPlane(0.5f * (s.a + s.b) - 0.5f * (from + to), along).magnitude < slack
                 && (s.b - s.a).magnitude + 2f * s.radius > 0.75f * Length

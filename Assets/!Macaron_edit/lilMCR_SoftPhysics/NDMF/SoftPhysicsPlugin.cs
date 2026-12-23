@@ -80,7 +80,7 @@ namespace lilMCR.SoftPhysics
             var request = new MacaronBreastPress
             {
                 avatar = avatar,
-                depth = plan.dent / scale,
+                depth = plan.Deepest / scale,
                 softness = Mathf.Clamp(0.35f * radius, 0.012f, 0.045f),
                 bulge = 0.3f,
                 press = plan.press / scale,

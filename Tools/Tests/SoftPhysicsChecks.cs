@@ -541,7 +541,15 @@ public static class SoftPhysicsChecks
         Check(side + ": small swings keep their size", Mathf.Abs(target.magnitude / to.magnitude - aim.GlobalWeight) < 1e-3f);
         var follow = aim.Sources[0].SourceTransform.parent.GetComponent<VRCPositionConstraint>();
         Check(side + ": running does not count", follow != null && follow.AffectsPositionX && follow.AffectsPositionY && !follow.AffectsPositionZ && follow.Sources[0].SourceTransform == weight);
-        Check(side + ": meets the other side", pb.colliders.Count(c => c != null && c.name == "MCR_SoftMeet" && !c.transform.IsChildOf(weight)) == 1);
+        Check(side + ": one joint", weight.Cast<Transform>().All(t => pb.ignoreTransforms.Contains(t)));
+        // The sides lean on a wall that stands halfway between them, and at rest they do not touch it.
+        Transform wall = pb.colliders.Single(c => c != null && c.name == "MCR_SoftMeet").transform;
+        Check(side + ": meets a wall", wall.GetComponent<VRCPhysBoneCollider>().shapeType == VRCPhysBoneColliderBase.ShapeType.Plane);
+        float ball = pb.radius * Mathf.Abs(weight.parent.lossyScale.x), room = Vector3.Dot(weight.position - wall.position, wall.up) - ball;
+        Check(side + $": free at rest {1000f * room:F1} mm", room > 0.0005f && room < 0.5f * ball + 0.01f);
+        var middle = wall.parent.GetComponent<VRCPositionConstraint>();
+        Check(side + ": the wall follows both", middle != null && middle.IsActive && middle.Sources.Count == 2 && middle.AffectsPositionX && !middle.AffectsPositionY && !middle.AffectsPositionZ
+            && Enumerable.Range(0, 2).Count(i => middle.Sources[i].SourceTransform == weight) == 1);
     }
 
     // ------------------------------------------------------------------ arms
@@ -1023,14 +1031,16 @@ public static class SoftPhysicsChecks
                 for (int i = 0; i < 30; i++) Step();
                 Check($"feel {feel}: still at rest", Angle() < 1e-3f);
                 chainType.GetMethod("Push").Invoke(chain, new object[] { new Vector3(3f, 8f, 0f) });
-                float most = 0f;
+                float most = 0f, turned = 0f;
                 for (int i = 0; i < 600; i++)
                 {
                     Step();
-                    most = Mathf.Max(most, Angle());
+                    most = Mathf.Max(most, Vector3.Angle(bone.rotation * Vector3.forward, Vector3.forward));
+                    turned = Mathf.Max(turned, Angle());
                     Check("finite", !float.IsNaN(Angle()));
                 }
                 Check($"feel {feel}: swings {most:F1}", most > 1f && most < t.pitch);
+                Check($"feel {feel}: hardly rolls {turned:F1}", turned < 1.15f * most + 1f);
                 Check($"feel {feel}: comes back {Angle():F3}", Angle() < 0.05f);
 
                 // Shaken harder and harder sideways, it keeps swinging further instead of stopping, the same to both sides.
