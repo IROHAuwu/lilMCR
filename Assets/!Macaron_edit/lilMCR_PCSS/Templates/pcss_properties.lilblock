@@ -42,7 +42,7 @@
         _lilMCRPCSS_PatternKind ("Shadow Pattern Kind (0 Leaves / 1 Blinds / 2 Window / 3 Water / 4 Stars / 5 Sakura / 6 Lattice / 7 Your Own)", Float) = 0
         [NoScaleOffset] _lilMCRPCSS_PatternTex ("Shadow Pattern Texture (white = shadow)", 2D) = "black" {}
         _lilMCRPCSS_PatternStrength ("Shadow Pattern Strength", Range(0, 1)) = 0.85
-        _lilMCRPCSS_PatternSize ("Shadow Pattern Size", Range(0.1, 4)) = 1
+        _lilMCRPCSS_PatternSize ("Shadow Pattern Size", Range(0.1, 6)) = 1
         _lilMCRPCSS_PatternDensity ("Shadow Pattern Density", Range(0.3, 2)) = 1
         _lilMCRPCSS_PatternAngle ("Shadow Pattern Angle", Range(-180, 180)) = 0
         _lilMCRPCSS_PatternOffset ("Shadow Pattern Position", Vector) = (0,0,0,0)

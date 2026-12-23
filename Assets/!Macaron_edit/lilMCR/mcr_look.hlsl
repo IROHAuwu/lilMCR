@@ -155,6 +155,14 @@ float2 MCR_ToneView(float3 positionWS, float3 anchor, float3 dpx, float3 dpy, fl
     return ortho ? p : p * (2.0 * reach / (dist * max(1.0 + dot(dir, forward), 0.02)));
 }
 
+// Less Shadow / Edge Gradient: how much of the shade is left 0..1 on a side turned away from the light.
+//   depth = 0 at the edge of the shade, 1 opposite the light. "less" moves the edge into the shade, "soft" is the distance
+//   over which the dots then grow to full size.
+float MCR_ToneFade(float depth, float less, float soft)
+{
+    return smoothstep(less, less + max(soft, 0.02), depth);
+}
+
 // Halftone coverage 0..1 of a surface point.
 //   uv = mesh UV (or the point on the sheet of MCR_ToneView in cells, then meter = size), angle in radians, meter = MCR_LookMeter, size = distance between two centers in meters,
 //   sh = darkness 0..1, uvPerPixel = UV change over one screen pixel.

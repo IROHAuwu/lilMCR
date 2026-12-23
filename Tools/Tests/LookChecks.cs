@@ -162,6 +162,11 @@ public static class LookChecks
         // Lines run in one direction on the whole body unless the user asks for the UV layout.
         Require(New(Pcss).GetFloat("_MCR_HalftoneUV") == 0f && rows.Any(r => r.Name == "_MCR_HalftoneUV" && r.Kind == MacaronPropKind.Toggle), "halftone direction row");
         Require(On(Set(m, "_MCR_HalftoneUV", 1f)) == before, "_MCR_HalftoneUV changed the variant");
+        foreach (string prop in new[] { "_MCR_HalftoneLess", "_MCR_HalftoneSoft" })
+        {
+            Require(New(Pcss).GetFloat(prop) == 0f && rows.Any(r => r.Name == prop && r.Kind == MacaronPropKind.Slider), prop + " row");
+            Require(On(Set(m, prop, 1f)) == before, prop + " changed the variant");
+        }
 
         // The density of a bundled pattern is stored in more than one channel.
         for (int kind = 0; kind < MacaronCore.PatternKindOwn; kind++)
