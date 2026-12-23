@@ -92,11 +92,9 @@ namespace liltoon_MCR
         {
             if(ctx == null || ctx.AvatarRootObject == null) return;
             List<Material> avatarMaterials = MacaronCore.CollectAvatarMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedIndent = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
-            Dictionary<Material, MacaronLook> animatedLook = MacaronCore.CollectAnimatedLookMaterials(ctx.AvatarRootObject);
+            MacaronCore.AnimatedMaterials animated = MacaronCore.CollectAnimatedMaterials(ctx.AvatarRootObject);
+            HashSet<Material> animatedDepth = animated.Depth, animatedIndent = animated.Indent, animatedOcc = animated.OccMethod, animatedSkin = animated.Skin;
+            Dictionary<Material, MacaronLook> animatedLook = animated.Look;
 
             var candidates = new List<Material>(avatarMaterials.Count);
             var seen = new HashSet<Material>();

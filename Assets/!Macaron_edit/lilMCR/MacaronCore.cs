@@ -62,29 +62,56 @@ namespace liltoon_MCR
                UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null ||
                SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11 ||
                QualitySettings.activeColorSpace != ColorSpace.Linear) return false;
-            switch(m.shader.name.Replace("Macaron/PCSS/", "Macaron/"))
+            FinishFamily family;
+            if(!finishFamilies.TryGetValue(m.shader, out family))
             {
-                case "Macaron/lilToon":
-                case "Hidden/Macaron/OpaqueOutline":
-                case "Hidden/Macaron/Cutout":
-                case "Hidden/Macaron/CutoutOutline":
-                case "Hidden/Macaron/Tessellation/Opaque":
-                case "Hidden/Macaron/Tessellation/OpaqueOutline":
-                case "Hidden/Macaron/Tessellation/Cutout":
-                case "Hidden/Macaron/Tessellation/CutoutOutline": return true;
-                case "Hidden/Macaron/Transparent":
-                case "Hidden/Macaron/TransparentOutline":
-                case "Hidden/Macaron/OnePassTransparent":
-                case "Hidden/Macaron/OnePassTransparentOutline":
-                case "Hidden/Macaron/TwoPassTransparent":
-                case "Hidden/Macaron/TwoPassTransparentOutline":
-                case "Hidden/Macaron/Tessellation/Transparent":
-                case "Hidden/Macaron/Tessellation/TransparentOutline":
-                case "Hidden/Macaron/Tessellation/OnePassTransparent":
-                case "Hidden/Macaron/Tessellation/OnePassTransparentOutline":
-                case "Hidden/Macaron/Tessellation/TwoPassTransparent":
-                case "Hidden/Macaron/Tessellation/TwoPassTransparentOutline": return IsFinishProperty(property);
-                default: return false;
+                switch(m.shader.name.Replace("Macaron/PCSS/", "Macaron/"))
+                {
+                    case "Macaron/lilToon":
+                    case "Hidden/Macaron/OpaqueOutline":
+                    case "Hidden/Macaron/Cutout":
+                    case "Hidden/Macaron/CutoutOutline":
+                    case "Hidden/Macaron/Tessellation/Opaque":
+                    case "Hidden/Macaron/Tessellation/OpaqueOutline":
+                    case "Hidden/Macaron/Tessellation/Cutout":
+                    case "Hidden/Macaron/Tessellation/CutoutOutline": family = FinishFamily.Solid; break;
+                    case "Hidden/Macaron/Transparent":
+                    case "Hidden/Macaron/TransparentOutline":
+                    case "Hidden/Macaron/OnePassTransparent":
+                    case "Hidden/Macaron/OnePassTransparentOutline":
+                    case "Hidden/Macaron/TwoPassTransparent":
+                    case "Hidden/Macaron/TwoPassTransparentOutline":
+                    case "Hidden/Macaron/Tessellation/Transparent":
+                    case "Hidden/Macaron/Tessellation/TransparentOutline":
+                    case "Hidden/Macaron/Tessellation/OnePassTransparent":
+                    case "Hidden/Macaron/Tessellation/OnePassTransparentOutline":
+                    case "Hidden/Macaron/Tessellation/TwoPassTransparent":
+                    case "Hidden/Macaron/Tessellation/TwoPassTransparentOutline": family = FinishFamily.Transparent; break;
+                    default: family = FinishFamily.None; break;
+                }
+                finishFamilies[m.shader] = family;
+            }
+            return family == FinishFamily.Solid || (family == FinishFamily.Transparent && IsFinishProperty(property));
+        }
+
+        private enum FinishFamily { None, Solid, Transparent }
+
+        // Shader.name builds a new string on every read, and the windows ask for every row and material on every GUI event.
+        private static readonly Dictionary<Shader, FinishFamily> finishFamilies = new Dictionary<Shader, FinishFamily>();
+
+        // A shader gets another name only by an import.
+        private sealed class FinishFamilyPostprocessor : AssetPostprocessor
+        {
+            private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+            {
+                if(finishFamilies.Count > 0 && (HasShader(importedAssets) || HasShader(deletedAssets))) finishFamilies.Clear();
+            }
+
+            private static bool HasShader(string[] paths)
+            {
+                foreach(string p in paths)
+                    if(p.EndsWith(".lilcontainer", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".shader", StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
             }
         }
 
@@ -898,7 +925,7 @@ namespace liltoon_MCR
         /// (falls back conservatively to all avatar materials if a binding path cannot be resolved directly).</summary>
         public static HashSet<Material> CollectAnimatedDepthMaterials(GameObject avatar)
         {
-            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedDepthPropName);
+            return CollectAnimatedGroup(avatar, AnimDepth);
         }
 
         private static bool IsAnimatedDepthPropName(string propName)
@@ -926,28 +953,87 @@ namespace liltoon_MCR
         /// <summary>Returns the set of materials on avatar whose _MCR_IndentEnable switch is animated by any clip.</summary>
         public static HashSet<Material> CollectAnimatedIndentMaterials(GameObject avatar)
         {
-            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedIndentPropName);
+            return CollectAnimatedGroup(avatar, AnimIndent);
         }
 
         /// <summary>Returns the set of materials on avatar whose _MCR_OccMethod is animated by any clip (keeps dynamic fallback).</summary>
         public static HashSet<Material> CollectAnimatedOccMethodMaterials(GameObject avatar)
         {
-            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedOccMethodPropName);
+            return CollectAnimatedGroup(avatar, AnimOcc);
         }
 
         /// <summary>Returns the set of materials on avatar whose _MCR_SkinEnable switch is animated by any clip.</summary>
         public static HashSet<Material> CollectAnimatedSkinMaterials(GameObject avatar)
         {
-            return CollectAnimatedMaterialsByProp(avatar, IsAnimatedSkinPropName);
+            return CollectAnimatedGroup(avatar, AnimSkin);
         }
 
-        private static HashSet<Material> CollectAnimatedMaterialsByProp(GameObject avatar, Func<string, bool> propPredicate)
+        // One bit per group of switches, so one scan of the clips can answer for all of them. The looks follow, in the order of MacaronLook.
+        private const int AnimDepth = 1, AnimIndent = 2, AnimOcc = 4, AnimSkin = 8, AnimLookShift = 4, AnimGroups = 9;
+        private const int AnimLooks = ((1 << AnimGroups) - 1) & ~((1 << AnimLookShift) - 1);
+
+        private static int AnimatedGroupOf(string propName)
         {
-            var result = new HashSet<Material>();
+            if(propName == null || !propName.StartsWith("material._", StringComparison.Ordinal)) return 0;
+            if(IsAnimatedDepthPropName(propName)) return AnimDepth;
+            if(IsAnimatedIndentPropName(propName)) return AnimIndent;
+            if(IsAnimatedOccMethodPropName(propName)) return AnimOcc;
+            if(IsAnimatedSkinPropName(propName)) return AnimSkin;
+            return (int)AnimatedLookOf(propName) << AnimLookShift;
+        }
+
+        /// <summary>The materials of an avatar whose switches are animated by any clip or Menu Studio control.</summary>
+        public sealed class AnimatedMaterials
+        {
+            public readonly HashSet<Material> Depth, Indent, OccMethod, Skin;
+            /// <summary>The looks each material needs.</summary>
+            public readonly Dictionary<Material, MacaronLook> Look;
+
+            internal AnimatedMaterials(HashSet<Material>[] found)
+            {
+                Depth = found[0];
+                Indent = found[1];
+                OccMethod = found[2];
+                Skin = found[3];
+                Look = LooksOf(found);
+            }
+
+            /// <summary>SyncShaderKeywordsForBuild for clone, with what is animated on source (the material it was made from).</summary>
+            public bool SyncClone(Material clone, Material source)
+            {
+                if(source == null) return SyncShaderKeywordsForBuild(clone, false, false);
+                MacaronLook keepLook;
+                Look.TryGetValue(source, out keepLook);
+                return SyncShaderKeywordsForBuild(clone, Depth.Contains(source), Indent.Contains(source), OccMethod.Contains(source), Skin.Contains(source), keepLook);
+            }
+        }
+
+        /// <summary>Everything the CollectAnimated...Materials functions return, from one scan of the avatar's clips.</summary>
+        public static AnimatedMaterials CollectAnimatedMaterials(GameObject avatar)
+        {
+            return new AnimatedMaterials(ScanAnimatedMaterials(avatar, (1 << AnimGroups) - 1));
+        }
+
+        private static HashSet<Material> CollectAnimatedGroup(GameObject avatar, int group)
+        {
+            int index = 0;
+            while(1 << index != group) index++;
+            return ScanAnimatedMaterials(avatar, group)[index];
+        }
+
+        // groups: the groups to look for. The result has one set per group (index = bit number).
+        private static HashSet<Material>[] ScanAnimatedMaterials(GameObject avatar, int groups)
+        {
+            var result = new HashSet<Material>[AnimGroups];
+            var animatedTransforms = new HashSet<Transform>[AnimGroups];
+            for(int g = 0; g < AnimGroups; g++)
+            {
+                result[g] = new HashSet<Material>();
+                animatedTransforms[g] = new HashSet<Transform>();
+            }
             if(avatar == null) return result;
             string adjusterCtrlPath = AdjusterControllerPath(avatar);
-            var animatedTransforms = new HashSet<Transform>();
-            bool unresolvedBinding = false;
+            int unresolved = 0, moving = 0;
 
             List<ScopedAnimationClip> scopedClips = CollectAvatarScopedAnimationClips(avatar);
             for(int c = 0; c < scopedClips.Count; c++)
@@ -961,51 +1047,57 @@ namespace liltoon_MCR
                 if(bindings == null) continue;
                 for(int i = 0; i < bindings.Length; i++)
                 {
-                    if(!propPredicate(bindings[i].propertyName)) continue;
+                    int group = AnimatedGroupOf(bindings[i].propertyName) & groups;
+                    if(group == 0) continue;
                     string path = bindings[i].path ?? "";
                     Transform t = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
                     if(t == null)
                     {
-                        unresolvedBinding = true;
+                        unresolved |= group;
                         continue;
                     }
-                    animatedTransforms.Add(t);
-                    foreach(Renderer r in t.GetComponents<Renderer>())
-                    {
-                        if(r == null) continue;
-                        foreach(Material m in r.sharedMaterials)
-                            if(m != null) result.Add(m);
-                    }
+                    AddAnimatedTarget(t, group, animatedTransforms, result);
                 }
             }
 
             // Also scan Menu Studio components (Radial / Puppet / Cycle), which remain serialized authoring components
             // during BuildPhase.Resolving and only generate AnimationClips later in BuildPhase.Generating.
-            CollectMenuStudioAnimatedMaterials(avatar, propPredicate, animatedTransforms, result);
+            CollectMenuStudioAnimatedMaterials(avatar, groups, animatedTransforms, result);
 
-            if(unresolvedBinding)
+            if(unresolved != 0)
             {
-                foreach(Material m in CollectAvatarMaterials(avatar))
-                    if(m != null) result.Add(m);
-                return result;
+                List<Material> all = CollectAvatarMaterials(avatar);
+                for(int g = 0; g < AnimGroups; g++)
+                {
+                    if((unresolved & (1 << g)) == 0) continue;
+                    foreach(Material m in all)
+                        if(m != null) result[g].Add(m);
+                }
             }
 
-            if(animatedTransforms.Count > 0)
+            // Materials that a clip swaps into the animated slots.
+            for(int g = 0; g < AnimGroups; g++)
+                if((unresolved & (1 << g)) == 0 && animatedTransforms[g].Count > 0) moving |= 1 << g;
+            if(moving == 0) return result;
+            for(int c = 0; c < scopedClips.Count; c++)
             {
-                for(int c = 0; c < scopedClips.Count; c++)
+                AnimationClip clip = scopedClips[c].Clip;
+                Transform pathRoot = scopedClips[c].PathRoot;
+                if(clip == null || pathRoot == null) continue;
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
                 {
-                    AnimationClip clip = scopedClips[c].Clip;
-                    Transform pathRoot = scopedClips[c].PathRoot;
-                    if(clip == null || pathRoot == null) continue;
-                    foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                    string path = b.path ?? "";
+                    Transform targetTf = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
+                    if(targetTf == null) continue;
+                    ObjectReferenceKeyframe[] keys = null;
+                    for(int g = 0; g < AnimGroups; g++)
                     {
-                        string path = b.path ?? "";
-                        Transform targetTf = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);
-                        if(targetTf == null || !animatedTransforms.Contains(targetTf)) continue;
-                        foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                        if((moving & (1 << g)) == 0 || !animatedTransforms[g].Contains(targetTf)) continue;
+                        if(keys == null) keys = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                        foreach(ObjectReferenceKeyframe k in keys)
                         {
                             Material km = k.value as Material;
-                            if(km != null) result.Add(km);
+                            if(km != null) result[g].Add(km);
                         }
                     }
                 }
@@ -1013,11 +1105,25 @@ namespace liltoon_MCR
             return result;
         }
 
+        private static void AddAnimatedTarget(Transform t, int group, HashSet<Transform>[] animatedTransforms, HashSet<Material>[] result)
+        {
+            int g = 0;
+            while(1 << g != group) g++;
+            // The first hit already added the materials.
+            if(!animatedTransforms[g].Add(t)) return;
+            foreach(Renderer r in t.GetComponents<Renderer>())
+            {
+                if(r == null) continue;
+                foreach(Material m in r.sharedMaterials)
+                    if(m != null) result[g].Add(m);
+            }
+        }
+
         private static void CollectMenuStudioAnimatedMaterials(
             GameObject avatar,
-            Func<string, bool> propPredicate,
-            HashSet<Transform> animatedTransforms,
-            HashSet<Material> result)
+            int groups,
+            HashSet<Transform>[] animatedTransforms,
+            HashSet<Material>[] result)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             foreach(MonoBehaviour mb in avatar.GetComponentsInChildren<MonoBehaviour>(true))
@@ -1040,16 +1146,10 @@ namespace liltoon_MCR
                     // MSDriveKind.MaterialFloat == 2
                     if(Convert.ToInt32(fKind.GetValue(d)) != 2) continue;
                     string prop = fProp.GetValue(d) as string;
-                    if(string.IsNullOrEmpty(prop) || !propPredicate("material." + prop)) continue;
+                    int group = string.IsNullOrEmpty(prop) ? 0 : AnimatedGroupOf("material." + prop) & groups;
+                    if(group == 0) continue;
                     var go = fTarget.GetValue(d) as GameObject;
-                    if(go == null) continue;
-                    animatedTransforms.Add(go.transform);
-                    foreach(Renderer r in go.GetComponents<Renderer>())
-                    {
-                        if(r == null) continue;
-                        foreach(Material m in r.sharedMaterials)
-                            if(m != null) result.Add(m);
-                    }
+                    if(go != null) AddAnimatedTarget(go.transform, group, animatedTransforms, result);
                 }
             }
         }
@@ -1123,12 +1223,8 @@ namespace liltoon_MCR
         {
             if(avatar == null) return 0;
             var visited = new HashSet<Material>();
-            HashSet<Material> animatedDepthMats = CollectAnimatedDepthMaterials(avatar);
-            HashSet<Material> animatedIndentMats = CollectAnimatedIndentMaterials(avatar);
-            HashSet<Material> animatedOccMats = CollectAnimatedOccMethodMaterials(avatar);
-            HashSet<Material> animatedSkinMats = CollectAnimatedSkinMaterials(avatar);
-            Dictionary<Material, MacaronLook> animatedLookMats = CollectAnimatedLookMaterials(avatar);
-            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animatedDepthMats, true, animatedIndentMats, animatedOccMats, animatedSkinMats, animatedLookMats);
+            AnimatedMaterials animated = CollectAnimatedMaterials(avatar);
+            return SyncMaterialKeywords(CollectAvatarMaterials(avatar), visited, animated.Depth, true, animated.Indent, animated.OccMethod, animated.Skin, animated.Look);
         }
 
         private static int SyncMaterialKeywords(IList<Material> mats, HashSet<Material> visited, HashSet<Material> forceAllowDepthFxMats, bool syncNoDepthFx, HashSet<Material> forceAllowIndentMats = null, HashSet<Material> forceAllowDynamicOccMats = null, HashSet<Material> forceAllowSkinMats = null, Dictionary<Material, MacaronLook> keepLookMats = null)

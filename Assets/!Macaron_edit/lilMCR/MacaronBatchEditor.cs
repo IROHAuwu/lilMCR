@@ -343,6 +343,7 @@ namespace liltoon_MCR
                 bool any = false;
                 foreach(MacaronProp prop in section.Props)
                 {
+                    if(IsParentOff(prop)) continue;
                     int supported = 0, locked = 0;
                     foreach(Material m in activeCache)
                     {
@@ -517,10 +518,15 @@ namespace liltoon_MCR
             return work != null && work.HasProperty(name) ? work.GetFloat(name) : 0f;
         }
 
+        private bool IsParentOff(MacaronProp prop)
+        {
+            return prop.ParentToggle != null && WorkValue(prop.ParentToggle) <= 0.5f && !IsMixed(prop.ParentToggle);
+        }
+
         private void DrawRow(MacaronProp prop)
         {
             if(prop.ParentToggle == null) { DrawRowControl(prop); return; }
-            if(WorkValue(prop.ParentToggle) <= 0.5f && !IsMixed(prop.ParentToggle)) return;
+            if(IsParentOff(prop)) return;
             EditorGUI.indentLevel++;
             DrawRowControl(prop);
             EditorGUI.indentLevel--;

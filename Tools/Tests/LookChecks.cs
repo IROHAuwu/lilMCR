@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using liltoon_MCR;
+using liltoon_MCR.ColorChanger;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -297,18 +298,97 @@ public static class LookChecks
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("A", typeof(MeshRenderer), "material." + MacaronCore.PropDroplet), AnimationCurve.Constant(0f, 1f, 1f));
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("A", typeof(MeshRenderer), "material." + MacaronCore.PropPattern), AnimationCurve.Constant(0f, 1f, 1f));
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("B", typeof(MeshRenderer), "material." + MacaronCore.PropPattern), AnimationCurve.Constant(0f, 1f, 1f));
+            // The other groups of the same scan: a switch, a path that does not exist (every material counts), a swapped material.
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("C", typeof(MeshRenderer), "material._MCR_OccEnable"), AnimationCurve.Constant(0f, 1f, 1f));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Gone", typeof(MeshRenderer), "material._MCR_SkinEnable"), AnimationCurve.Constant(0f, 1f, 1f));
+            Material d = New(Pcss);
+            AssetDatabase.CreateAsset(d, Folder + "/Swapped.mat");
+            AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("A", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0f, value = d } });
             AssetDatabase.CreateAsset(clip, Folder + "/Look.anim");
             var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/Look.controller");
             controller.AddMotion(clip);
             animator.runtimeAnimatorController = controller;
 
-            Dictionary<Material, MacaronLook> found = MacaronCore.CollectAnimatedLookMaterials(root);
-            MacaronLook la, lb;
-            found.TryGetValue(a, out la);
-            found.TryGetValue(b, out lb);
-            Require(la == (MacaronLook.Droplet | MacaronLook.Pattern), "A: " + la);
-            Require(lb == MacaronLook.Pattern, "B: " + lb);
-            Require(!found.ContainsKey(c), "C is not animated");
+            MacaronCore.AnimatedMaterials all = MacaronCore.CollectAnimatedMaterials(root);
+            foreach (Dictionary<Material, MacaronLook> found in new[] { all.Look, MacaronCore.CollectAnimatedLookMaterials(root) })
+            {
+                MacaronLook la, lb, ld;
+                found.TryGetValue(a, out la);
+                found.TryGetValue(b, out lb);
+                found.TryGetValue(d, out ld);
+                Require(la == (MacaronLook.Droplet | MacaronLook.Pattern), "A: " + la);
+                Require(lb == MacaronLook.Pattern, "B: " + lb);
+                Require(ld == la, "swapped into A: " + ld);
+                Require(!found.ContainsKey(c), "C has no animated look");
+            }
+            Require(all.Depth.SetEquals(new[] { c }) && all.Depth.SetEquals(MacaronCore.CollectAnimatedDepthMaterials(root)), "depth switches");
+            Require(all.Skin.IsSupersetOf(new[] { a, b, c, d }) && all.Skin.SetEquals(MacaronCore.CollectAnimatedSkinMaterials(root)), "unresolved path");
+            Require(all.Indent.Count == 0 && all.OccMethod.Count == 0, "groups nothing animates");
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
+    static Material WithLookTextures(string name)
+    {
+        Material m = New(Pcss);
+        m.name = name;
+        m.SetTexture(MacaronCore.PropPatternTex, Asset("Own"));
+        Set(m, MacaronCore.PropPatternKind, MacaronCore.PatternKindOwn);
+        m.SetTexture(MacaronCore.PropTransmissionMask, Asset("Mask"));
+        m.SetTexture(MacaronCore.PropDropletMask, Asset("Mask"));
+        return m;
+    }
+
+    static void RequireLooks(Material m, bool kept, string where)
+    {
+        foreach (string prop in new[] { MacaronCore.PropPatternTex, MacaronCore.PropTransmissionMask, MacaronCore.PropDropletMask })
+            Require(m.GetTexture(prop) != null == kept, where + ": " + prop + (kept ? " was cleared" : " stays in the build"));
+        foreach (string keyword in new[] { MacaronCore.KeywordPattern, MacaronCore.KeywordTransmission, MacaronCore.KeywordDroplet })
+            Require(m.IsKeywordEnabled(keyword) == kept, where + ": " + keyword);
+    }
+
+    // Tools that copy a material during a build: a look that only an animation switches on keeps its textures.
+    static void BuildCopiesKeepAnimatedLooks()
+    {
+        var root = new GameObject("LookCopyAvatar");
+        try
+        {
+            Material animated = WithLookTextures("Animated"), still = WithLookTextures("Still");
+            foreach (Material m in new[] { animated, still })
+            {
+                GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                go.name = m.name;
+                go.transform.SetParent(root.transform, false);
+                go.GetComponent<Renderer>().sharedMaterial = m;
+            }
+            var clip = new AnimationClip { name = "Copies" };
+            foreach (string prop in new[] { MacaronCore.PropDroplet, MacaronCore.PropPattern, MacaronCore.PropTransmission })
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Animated", typeof(MeshRenderer), "material." + prop), AnimationCurve.Constant(0f, 1f, 1f));
+            AssetDatabase.CreateAsset(clip, Folder + "/Copies.anim");
+            var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/Copies.controller");
+            controller.AddMotion(clip);
+            root.AddComponent<Animator>().runtimeAnimatorController = controller;
+
+            // Color Changer, for a whole material and for a single slot.
+            var result = new CCSession.Result();
+            result.materials[animated] = new Material(animated);
+            result.materials[still] = new Material(still);
+            result.perSlot.Add(new CCSession.SlotMaterial { original = animated, material = new Material(animated) });
+            Material slot = result.perSlot[0].material;
+            Dictionary<Material, Material> map = CCOutput.Persist(result, o => { }, MacaronCore.CollectAnimatedMaterials(root));
+            RequireLooks(map[animated], true, "Color Changer");
+            RequireLooks(slot, true, "Color Changer slot");
+            RequireLooks(map[still], false, "Color Changer, not animated");
+
+            // The see-through layer of Sheer Hair is a later copy with the transparent shader: it reads the kept looks from the tag.
+            Type hair = AppDomain.CurrentDomain.GetAssemblies().SelectMany(x => x.GetTypes()).First(t => t.Name == "HairBuilder");
+            foreach (Material source in new[] { map[animated], map[still] })
+            {
+                var layer = (Material)hair.GetMethod("MakeTranslucent", Any).Invoke(null, new object[] { source, 0, 0.5f, 3000, false, new List<string>() });
+                Require(layer.shader != source.shader, "the layer uses the same shader");
+                RequireLooks(layer, source == map[animated], "Sheer Hair");
+            }
         }
         finally { Object.DestroyImmediate(root); }
     }
@@ -417,7 +497,7 @@ public static class LookChecks
         try
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
-                BuildClone, AnimatedSwitches, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow })
+                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)

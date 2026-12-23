@@ -267,26 +267,16 @@ namespace liltoon_MCR
         /// <summary>The materials of avatar whose look switches are animated by any clip, with the looks each one needs.</summary>
         public static Dictionary<Material, MacaronLook> CollectAnimatedLookMaterials(GameObject avatar)
         {
+            return LooksOf(ScanAnimatedMaterials(avatar, AnimLooks));
+        }
+
+        private static Dictionary<Material, MacaronLook> LooksOf(HashSet<Material>[] found)
+        {
             var result = new Dictionary<Material, MacaronLook>();
-            MacaronLook hit = MacaronLook.None;
-            HashSet<Material> any = CollectAnimatedMaterialsByProp(avatar, name =>
+            for(int g = AnimLookShift; g < AnimGroups; g++)
             {
-                MacaronLook look = AnimatedLookOf(name);
-                hit |= look;
-                return look != MacaronLook.None;
-            });
-            if(hit == MacaronLook.None) return result;
-            if(((int)hit & ((int)hit - 1)) == 0)
-            {
-                foreach(Material m in any) result[m] = hit;
-                return result;
-            }
-            // Several looks are animated: find the materials of each one.
-            for(int bit = 1; bit <= (int)MacaronLook.PcssHalftone; bit <<= 1)
-            {
-                var look = (MacaronLook)bit;
-                if((hit & look) == 0) continue;
-                foreach(Material m in CollectAnimatedMaterialsByProp(avatar, name => AnimatedLookOf(name) == look))
+                var look = (MacaronLook)(1 << (g - AnimLookShift));
+                foreach(Material m in found[g])
                 {
                     MacaronLook have;
                     result.TryGetValue(m, out have);

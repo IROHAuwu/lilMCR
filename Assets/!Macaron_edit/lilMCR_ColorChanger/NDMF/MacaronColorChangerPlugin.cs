@@ -49,12 +49,7 @@ namespace liltoon_MCR.ColorChanger
             var comps = avatar.GetComponentsInChildren<MacaronColorChanger>(true).ToList();
             if(comps.Count == 0) return;
 
-            CCOutput.CollectAnimatedMaterialSets(
-                avatar,
-                out HashSet<Material> animatedDepth,
-                out HashSet<Material> animatedIndent,
-                out HashSet<Material> animatedOcc,
-                out HashSet<Material> animatedSkin);
+            MacaronCore.AnimatedMaterials animated = MacaronCore.CollectAnimatedMaterials(avatar);
             ClipRemapState state = ctx.GetState<ClipRemapState>();
 
             foreach(var comp in comps)
@@ -68,7 +63,7 @@ namespace liltoon_MCR.ColorChanger
                         using(CCSession.Result result = session.Generate(comp))
                         {
                             var perSlot = result.perSlot.ToList();
-                            var map = CCOutput.Persist(result, obj => AddToContainer(ctx, obj), animatedDepth, animatedIndent, animatedOcc, animatedSkin);
+                            var map = CCOutput.Persist(result, obj => AddToContainer(ctx, obj), animated);
                             result.perSlot.Clear();
                             CCOutput.Assign(session.slots, map, perSlot, false);
                             MacaronBuildMaterialMap.RecordClones(avatar, map);
