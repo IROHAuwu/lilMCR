@@ -488,6 +488,177 @@ public static class LookChecks
         finally { Object.DestroyImmediate(window); }
     }
 
+    static string Function(string source, string head)
+    {
+        int start = source.IndexOf(head, StringComparison.Ordinal);
+        Require(start >= 0, "not found: " + head);
+        return source.Substring(start, source.IndexOf("\n}", start, StringComparison.Ordinal) + 2 - start) + "\n";
+    }
+
+    // The direction functions of Offset Rim as they are in custom_insert.hlsl, on one quad: left half = main light, right half = second.
+    static Shader RimProbe()
+    {
+        string insert = AssetDatabase.FindAssets("custom_insert").Select(AssetDatabase.GUIDToAssetPath).Single(p => p.EndsWith("lilMCR/custom_insert.hlsl", StringComparison.Ordinal));
+        string source = System.IO.File.ReadAllText(insert);
+        string[] floats = { "_MCR_OffsetRimSpace", "_MCR_OffsetRimFollow", "_MCR_AdjShadowStrength", "_MCR_AdjShadowYaw", "_MCR_AdjShadowPitch", "_MCR_AdjShadowLock", "_MCR_AdjShadowLockX", "_MCR_AdjShadowLockZ",
+            "_MCR_AdjLightStrength", "_MCR_AdjLightYaw", "_MCR_AdjLightPitch" };
+        string[] vectors = { "_MCR_OffsetRimDirection", "_MCR_OffsetRimDirection2", "_MCR_AvatarBasisX", "_MCR_AvatarBasisY", "_MCR_AvatarBasisZ" };
+        string text = "Shader \"Hidden/LookCheckRim\" { Properties {\n"
+            + string.Concat(floats.Select(f => f + "(\"\", Float) = 0\n")) + string.Concat(vectors.Select(v => v + "(\"\", Vector) = (0,0,0,0)\n"))
+            + "} SubShader { Cull Off ZTest Always Pass { CGPROGRAM\n#pragma vertex vert\n#pragma fragment frag\n#pragma target 5.0\n#include \"UnityCG.cginc\"\n"
+            + "#define MCR_EPS 1e-6\nstatic const float4x4 same = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};\n#define LIL_MATRIX_M same\n#define LIL_MATRIX_V same\n"
+            + string.Concat(floats.Select(f => "float " + f + ";\n")) + string.Concat(vectors.Select(v => "float4 " + v + ";\n"))
+            + Function(source, "float3 MCR_LightDirViewLocked(") + Function(source, "float3 MCR_SlerpDir(") + Function(source, "void MCR_OffsetRimTurn(") + Function(source, "void MCR_OffsetRimLights(")
+            + "float4 vert(float4 v : POSITION, float2 uv : TEXCOORD0, out float2 o : TEXCOORD0) : SV_Position { o = uv; return float4(uv * 2 - 1, 0.5, 1); }\n"
+            + "float4 frag(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target { float3 a, b; MCR_OffsetRimLights(true, a, b); return float4(uv.x < 0.5 ? a : b, 1); }\nENDCG } } }\n";
+        System.IO.File.WriteAllText(Folder + "/RimProbe.shader", text);
+        AssetDatabase.ImportAsset(Folder + "/RimProbe.shader");
+        var shader = AssetDatabase.LoadAssetAtPath<Shader>(Folder + "/RimProbe.shader");
+        Require(shader != null && !ShaderUtil.ShaderHasError(shader), "probe shader");
+        return shader;
+    }
+
+    static Vector3[] RimLights(Material m)
+    {
+        RenderTexture rt = RenderTexture.GetTemporary(2, 1, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear), old = RenderTexture.active;
+        var tex = new Texture2D(2, 1, TextureFormat.RGBAFloat, false, true);
+        try
+        {
+            Graphics.Blit(null, rt, m);
+            RenderTexture.active = rt;
+            tex.ReadPixels(new Rect(0, 0, 2, 1), 0, 0);
+            return tex.GetPixels().Select(c => new Vector3(c.r, c.g, c.b)).ToArray();
+        }
+        finally { RenderTexture.active = old; RenderTexture.ReleaseTemporary(rt); Object.DestroyImmediate(tex); }
+    }
+
+    static void Near(Vector3 a, Vector3 b, string what)
+    {
+        Require(Vector3.Distance(a, b) < 0.002f, what + ": " + a.ToString("F3") + " instead of " + b.ToString("F3"));
+    }
+
+    // Offset Rim follows the directions of the light menu, and both lights turn like one rig.
+    static void RimFollowsLightMenu()
+    {
+        Func<float, float, Vector3> at = (yaw, pitch) =>
+        {
+            float y = yaw * Mathf.Deg2Rad, p = pitch * Mathf.Deg2Rad;
+            return new Vector3(Mathf.Sin(y) * Mathf.Cos(p), Mathf.Sin(p), Mathf.Cos(y) * Mathf.Cos(p));
+        };
+        Vector3 first = at(50f, 20f), second = at(-70f, 5f);
+        var m = new Material(RimProbe());
+        m.SetVector("_MCR_AvatarBasisX", Vector3.right); m.SetVector("_MCR_AvatarBasisY", Vector3.up); m.SetVector("_MCR_AvatarBasisZ", Vector3.forward);
+        m.SetVector("_MCR_OffsetRimDirection", first * 2f); m.SetVector("_MCR_OffsetRimDirection2", second);
+        m.SetFloat("_MCR_OffsetRimFollow", 1f);
+        Vector3[] v = RimLights(m);
+        Near(v[0], first, "menu off, main"); Near(v[1], second, "menu off, second");
+
+        foreach (string menu in new[] { "Shadow", "Light" })
+        {
+            m.SetFloat("_MCR_Adj" + menu + "Yaw", 90f); m.SetFloat("_MCR_Adj" + menu + "Pitch", 20f); m.SetFloat("_MCR_Adj" + menu + "Strength", 1f);
+            v = RimLights(m);
+            Near(v[0], at(90f, 20f), menu + " yaw, main"); Near(v[1], at(-30f, 5f), menu + " yaw, second");
+            foreach (float yaw in new[] { -180f, -75f, 0f, 130f })
+                foreach (float pitch in new[] { -90f, -30f, 0f, 45f, 90f })
+                {
+                    m.SetFloat("_MCR_Adj" + menu + "Yaw", yaw); m.SetFloat("_MCR_Adj" + menu + "Pitch", pitch);
+                    v = RimLights(m);
+                    Near(v[0], at(yaw, Mathf.Clamp(pitch, -89f, 89f)), menu + " " + yaw + "/" + pitch);
+                    Require(Mathf.Abs(Vector3.Angle(v[0], v[1]) - Vector3.Angle(first, second)) < 0.2f, menu + " " + yaw + "/" + pitch + ": the lights moved against each other");
+                }
+            m.SetFloat("_MCR_OffsetRimFollow", 0f);
+            v = RimLights(m);
+            Near(v[0], first, "not following, main"); Near(v[1], second, "not following, second");
+            m.SetFloat("_MCR_OffsetRimFollow", 1f);
+            m.SetFloat("_MCR_Adj" + menu + "Strength", 0.5f); m.SetFloat("_MCR_Adj" + menu + "Yaw", 90f); m.SetFloat("_MCR_Adj" + menu + "Pitch", 20f);
+            Near(RimLights(m)[0], (first + at(90f, 20f)).normalized, menu + " half strength");
+            m.SetFloat("_MCR_Adj" + menu + "Strength", 0f);
+        }
+
+        // Both menus in use: the light direction counts.
+        m.SetFloat("_MCR_AdjShadowStrength", 1f); m.SetFloat("_MCR_AdjShadowYaw", -40f); m.SetFloat("_MCR_AdjLightStrength", 1f);
+        Near(RimLights(m)[0], at(90f, 20f), "both menus");
+        // World lock: shadow direction on the frozen front (here a quarter turn), world axes for World without a PCSS light (2).
+        m.SetFloat("_MCR_AdjLightStrength", 0f); m.SetFloat("_MCR_AdjShadowPitch", 0f); m.SetFloat("_MCR_AdjShadowLock", 1f); m.SetFloat("_MCR_AdjShadowLockX", 1f);
+        Vector3 d = at(-40f, 0f);
+        Near(RimLights(m)[0], new Vector3(d.z, 0f, d.x), "locked");
+        m.SetFloat("_MCR_OffsetRimSpace", 2f); m.SetFloat("_MCR_AdjShadowLock", 2f);
+        Near(RimLights(m)[0], d, "locked, world axes");
+    }
+
+    // Build with a height gradient: measured per mesh origin, shared materials split only where the origin differs, avatar
+    // scaling through ScaleFactor, nothing for an avatar without the gradient.
+    static void RimGradientBuild()
+    {
+        foreach (float gradient in new[] { 2f, 0f })
+        {
+            var root = new GameObject("LookGradientAvatar");
+            Mesh mesh = null;
+            try
+            {
+                Material m = Set(Set(New(Main), MacaronCore.PropRimMode, 1f), "_MCR_DepthRimEnable", 1f);
+                Set(m, MacaronCore.PropRimGradient, gradient);
+                AssetDatabase.CreateAsset(m, Folder + "/Gradient" + gradient + ".mat");
+                string stored = EditorJsonUtility.ToJson(m);
+                var descriptor = root.AddComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+                descriptor.ViewPosition = new Vector3(0f, 0.93f * 1.5f, 0.1f);       // body height 1.5 m
+                var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/Gradient" + gradient + ".controller");
+                descriptor.customizeAnimationLayers = true;
+                descriptor.baseAnimationLayers = new[] { new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer {
+                    type = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller } };
+                descriptor.specialAnimationLayers = new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+                root.AddComponent<Animator>();
+                GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                mesh = Object.Instantiate(cube.GetComponent<MeshFilter>().sharedMesh);
+                mesh.boneWeights = Enumerable.Repeat(new BoneWeight { weight0 = 1f }, mesh.vertexCount).ToArray();
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                AssetDatabase.CreateAsset(mesh, Folder + "/Gradient" + gradient + ".asset");
+                foreach (var bone in new[] { new KeyValuePair<string, float>("Hips", 0.75f), new KeyValuePair<string, float>("Head", 1.35f) })
+                {
+                    var b = new GameObject(bone.Key).transform;
+                    b.SetParent(root.transform, false);
+                    b.localPosition = new Vector3(0f, bone.Value, 0f);
+                    b.localRotation = Quaternion.Euler(0f, 0f, 90f);                 // bone axes that are not the avatar's
+                    foreach (string part in new[] { "A", "B" })
+                    {
+                        var r = new GameObject(bone.Key + part).AddComponent<SkinnedMeshRenderer>();
+                        r.transform.SetParent(root.transform, false);
+                        r.sharedMesh = mesh; r.bones = new[] { b }; r.rootBone = b; r.sharedMaterial = m;
+                    }
+                }
+                cube.name = "Prop"; cube.transform.SetParent(root.transform, false);
+                cube.transform.localPosition = new Vector3(0f, 0.75f, 0f); cube.transform.localScale = Vector3.one * 0.2f;
+                cube.GetComponent<Renderer>().sharedMaterial = m;
+
+                nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(root);
+
+                Require(EditorJsonUtility.ToJson(m) == stored, "the project's material was changed");
+                Func<string, Renderer> find = name => root.GetComponentsInChildren<Renderer>(true).Single(r => r.name == name);
+                var fx = descriptor.baseAnimationLayers[0].animatorController as AnimatorController;
+                bool scaled = fx != null && fx.layers.Any(l => l.name == "lilMCR Offset Rim Scale");
+                Require(scaled == gradient > 0f, "scale layer " + scaled + " with gradient " + gradient);
+                if (gradient == 0f) continue;
+                Require(!AssetDatabase.GetAssetPath(fx).StartsWith(Folder), "the project's controller was changed");
+                Require(find("HipsA").sharedMaterial == find("HipsB").sharedMaterial && find("HeadA").sharedMaterial == find("HeadB").sharedMaterial, "materials split without need");
+                foreach (var want in new[] { new KeyValuePair<string, Vector2>("HipsA", new Vector2(1f / 1.5f, 0.5f)), new KeyValuePair<string, Vector2>("HeadA", new Vector2(1f / 1.5f, 0.9f)), new KeyValuePair<string, Vector2>("Prop", new Vector2(0.2f / 1.5f, 0.5f)) })
+                {
+                    Vector4 body = find(want.Key).sharedMaterial.GetVector(MacaronCore.PropRimBody);
+                    Require(Vector2.Distance(body, want.Value) < 0.001f, want.Key + " height " + body.ToString("F4"));
+                }
+                Require(Vector3.Distance(find("HipsA").sharedMaterial.GetVector("_MCR_AvatarBasisY"), new Vector3(1f, 0f, 0f)) < 0.001f, "up axis of the bone");
+                var tree = (BlendTree)fx.layers.First(l => l.name == "lilMCR Offset Rim Scale").stateMachine.defaultState.motion;
+                Require(tree.blendParameter == "ScaleFactor" && fx.parameters.Single(p => p.name == "ScaleFactor").defaultFloat == 1f, "scale parameter");
+                foreach (ChildMotion child in tree.children)
+                {
+                    EditorCurveBinding[] curves = AnimationUtility.GetCurveBindings((AnimationClip)child.motion);
+                    Require(curves.Select(x => x.path).OrderBy(x => x).SequenceEqual(new[] { "HeadA", "HeadB", "HipsA", "HipsB" }), "scaled meshes: " + string.Join(" ", curves.Select(x => x.path)));
+                    Require(curves.All(x => Mathf.Approximately(AnimationUtility.GetEditorCurve((AnimationClip)child.motion, x).Evaluate(0f), child.threshold)), "scale values");
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+    }
+
     public static string RunAll()
     {
         var report = new StringBuilder();
@@ -497,7 +668,7 @@ public static class LookChecks
         try
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
-                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow })
+                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)

@@ -802,6 +802,9 @@ namespace lilToon
                 // Only avatar-space directions contribute to the generated shadow controls.
                 if(prop.Name == MacaronCore.PropShadowSpace)
                     MacaronLightAdjuster.SyncShadowDirectionDefaultsForMaterials(p.targets.OfType<Material>());
+                // The gradient needs the avatar's height and the avatar space its axis: write them from the open scene.
+                if((prop.Name == MacaronCore.PropRimGradient && value > 0.5f) || (prop.Name == "_MCR_OffsetRimSpace" && value < 0.5f))
+                    MacaronCore.WriteAvatarBasisFromScene(new HashSet<Material>(p.targets.OfType<Material>()));
             }
             EditorGUI.showMixedValue = false;
         }
@@ -861,7 +864,7 @@ namespace lilToon
             int space = Mathf.RoundToInt(ValueOf(prop.SpaceProp ?? MacaronCore.PropShadowSpace));
             if(prop.Name != MacaronCore.PropShadowDirection)
             {
-                // A direction of its own: no converter default and no menu that follows it.
+                // A direction of its own: no converter default, and it is not the starting value of the light menu.
                 EditorGUILayout.LabelField(prop.Content);
                 Vector3 own = p.vectorValue;
                 Vector3 ownDefault = MacaronCore.DefaultVector(activeMaterial != null ? activeMaterial.shader : null, prop.Name);

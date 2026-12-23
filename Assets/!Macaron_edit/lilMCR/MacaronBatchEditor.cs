@@ -1028,6 +1028,10 @@ namespace liltoon_MCR
                 LoadFromFirstTarget();
             }
 
+            // Offset Rim: its direction and its height gradient use the avatar's axis and height.
+            if(source == Source.Avatar && avatar != null && (propName == MacaronCore.PropRimGradient || propName == "_MCR_OffsetRimSpace"))
+                MacaronCore.WriteAvatarBasisForAvatar(avatar, new HashSet<Material>(mats));
+
             // Direction changed on an avatar: refresh its axis too.
             if(IsDirectionProp(propName) || propName == "_MCR_ShadowEnable")
             {

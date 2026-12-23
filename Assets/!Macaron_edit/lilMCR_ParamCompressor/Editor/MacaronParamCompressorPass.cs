@@ -70,7 +70,8 @@ namespace liltoon_MCR
                 .AfterPlugin("com.anatawa12.avatar-optimizer")
                 .AfterPlugin("com.vrcfury.vrcfury")
                 .AfterPlugin("jp.lilxyzw.lilycalinventory")
-                .Run("lilMCR Param Compressor", ctx => MacaronParamCompressorPass.Execute(ctx));
+                .Run("lilMCR: Offset Rim height gradient", ctx => MacaronRimGradientPass.Execute(ctx))
+                .Then.Run("lilMCR Param Compressor", ctx => MacaronParamCompressorPass.Execute(ctx));
         }
     }
 
@@ -239,7 +240,7 @@ namespace liltoon_MCR
             session.CommitRebindings();
         }
 
-        private static Material CloneStandaloneForBuild(Material source)
+        internal static Material CloneStandaloneForBuild(Material source)
         {
             if(source == null || source.shader == null) return null;
             Material copy = null;
@@ -973,7 +974,7 @@ namespace liltoon_MCR
             }
         }
 
-        private static void SaveAsset(BuildContext ctx, UnityEngine.Object obj)
+        internal static void SaveAsset(BuildContext ctx, UnityEngine.Object obj)
         {
             if(ctx == null || obj == null) return;
             if(ctx.AssetSaver != null) ctx.AssetSaver.SaveAsset(obj);
@@ -1021,7 +1022,7 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // FX controller
 
-        private static AnimatorController WritableFx(BuildContext ctx, VRCAvatarDescriptor descriptor)
+        internal static AnimatorController WritableFx(BuildContext ctx, VRCAvatarDescriptor descriptor)
         {
             VRCAvatarDescriptor.CustomAnimLayer[] layers = descriptor.baseAnimationLayers;
             if(layers == null) return null;
@@ -1062,7 +1063,7 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Animator
 
-        private static void CountWriteDefaults(AnimatorStateMachine sm, ref int on, ref int off)
+        internal static void CountWriteDefaults(AnimatorStateMachine sm, ref int on, ref int off)
         {
             if(sm == null) return;
             foreach(ChildAnimatorState s in sm.states)
@@ -1323,7 +1324,7 @@ namespace liltoon_MCR
             return clip;
         }
 
-        private static void EnsureParam(AnimatorController fx, string name, AnimatorControllerParameterType type, float defaultValue)
+        internal static void EnsureParam(AnimatorController fx, string name, AnimatorControllerParameterType type, float defaultValue)
         {
             AnimatorControllerParameter[] ps = fx.parameters;
             int idx = Array.FindIndex(ps, x => x != null && x.name == name);

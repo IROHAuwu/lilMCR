@@ -2490,25 +2490,138 @@ float MCR_CalcDepthRim(MCRSurface s, MCRDepthInfo di, float mask)
 
 // Offset Rim: the camera depth is read a fixed distance away toward the light; where the scene behind is much farther,
 // this pixel is within that distance of an edge facing the light. One clean band of constant width (meters), 2 depth
-// reads per light instead of a ring of 6.
+// reads instead of a ring of 6. With a second light it stays one band: its direction turns from one light to the other
+// around the shape, and its color is picked by the side the surface faces.
 #if defined(_MCR_OFFSET_RIM_ON)
 #define MCR_OFFSET_RIM_CAP_FRAC 0.03    // widest band, as a part of the screen height (camera close to the avatar)
-float MCR_CalcOffsetRim(MCRSurface s, MCRDepthInfo di, float3 direction)
-{
-    float3 lightVS = MCR_LightDirView(direction, _MCR_OffsetRimSpace);
-    float facing = smoothstep(-0.15, 0.35, dot(s.nView, lightVS));
-    if(facing <= MCR_EPS) return 0.0;       // turned away from this light: no depth read
 
-    float2 dir = float2(lightVS.x * LIL_MATRIX_P._m00, lightVS.y * LIL_MATRIX_P._m11);
-    // A light (almost) straight behind or in front of the subject has no direction on screen: each side then lights up
-    // along its own normal.
-    float2 outward = float2(s.nView.x * LIL_MATRIX_P._m00, s.nView.y * LIL_MATRIX_P._m11);
-    dir = lerp(outward, dir, smoothstep(0.05, 0.25, length(lightVS.xy)));
+// Part s (0..1) of the way from one direction to another along the great circle, as in MCR_ShadowLightDirView.
+float3 MCR_SlerpDir(float3 a, float3 b, float s)
+{
+    float cosAng = clamp(dot(a, b), -1.0, 1.0);
+    float3 ortho = b - a * cosAng;
+    if(dot(ortho, ortho) < 1e-8)
+    {
+        if(cosAng > 0.0) return b;
+        ortho = cross(a, abs(a.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0));     // opposite: any way round
+    }
+    float ang = acos(cosAng) * s;
+    return normalize(a * cos(ang) + normalize(ortho) * sin(ang));
+}
+
+// Turns both lights toward the angles of a menu direction (yaw / pitch as in MCR_ShadowLightDirView). The second light
+// turns with the main one like one rig, so the two colors keep their arrangement.
+void MCR_OffsetRimTurn(float yawDeg, float pitchDeg, int space, bool locked, float s, bool dual, inout float3 mainVS, inout float3 secondVS)
+{
+    float sy, cy, sp, cp;
+    sincos(radians(yawDeg), sy, cy);
+    sincos(radians(clamp(pitchDeg, -89.0, 89.0)), sp, cp);
+    float3 front = float3(sy * cp, sp, cy * cp);
+    mainVS = MCR_SlerpDir(mainVS, MCR_LightDirViewLocked(front, space, locked), s);
+    [branch]
+    if(dual)
+    {
+        // The second light in the frame of the main one (front = the main light, right level, up), then in the new frame.
+        float3 f = _MCR_OffsetRimDirection.xyz;
+        f = dot(f, f) < MCR_EPS ? float3(0.0, 1.0, 0.0) : normalize(f);
+        float flatLen = length(f.xz);
+        float3 right = flatLen > 0.001 ? float3(f.z, 0.0, -f.x) / flatLen : float3(1.0, 0.0, 0.0);
+        float3 d = _MCR_OffsetRimDirection2.xyz;
+        d = float3(dot(d, right), dot(d, cross(f, right)), dot(d, f));
+        right = float3(cy, 0.0, -sy);
+        d = right * d.x + cross(front, right) * d.y + front * d.z;
+        secondVS = MCR_SlerpDir(secondVS, MCR_LightDirViewLocked(d, space, locked), s);
+    }
+}
+
+// Directions toward the two lights in view space: the material's own, turned by the light menu. Light Direction wins over
+// Shadow Direction where both are in use, as this is light and not shadow.
+void MCR_OffsetRimLights(bool dual, out float3 mainVS, out float3 secondVS)
+{
+    bool follow = _MCR_OffsetRimFollow > 0.5;
+    bool locked = follow && _MCR_AdjShadowLock > 0.5;
+    int space = (int)round(_MCR_OffsetRimSpace);
+    mainVS = MCR_LightDirViewLocked(_MCR_OffsetRimDirection.xyz, space, locked);
+    secondVS = MCR_LightDirViewLocked(_MCR_OffsetRimDirection2.xyz, space, locked);
+    [branch]
+    if(follow)
+    {
+        float s = saturate(_MCR_AdjShadowStrength);
+        [branch]
+        if(s > 0.0001)
+        {
+            bool worldAxes = space == 2 && abs(_MCR_AdjShadowLock - 1.0) > 0.5;     // as in MCR_ShadowLightDirView
+            MCR_OffsetRimTurn(_MCR_AdjShadowYaw, _MCR_AdjShadowPitch, worldAxes ? 2 : 0, locked, s, dual, mainVS, secondVS);
+        }
+        s = saturate(_MCR_AdjLightStrength);
+        [branch]
+        if(s > 0.0001)
+        {
+            MCR_OffsetRimTurn(_MCR_AdjLightYaw, _MCR_AdjLightPitch, 0, false, s, dual, mainVS, secondVS);
+        }
+    }
+}
+
+// Where the avatar's body is around this mesh. _MCR_OffsetRimBody (MacaronCore, WriteAvatarBasis): x = 1 / body height,
+// y = height of the mesh origin (0 floor .. 1 top). The object matrix of a skinned mesh carries no scale:
+// _MCR_OffsetRimScale is the avatar scale there (build pass). Measured along the avatar's up axis from the mesh origin, so
+// it stays on the body in every pose.
+void MCR_OffsetRimBody(out float3 upWS, out float3 originWS, out float originHeight, out float bodyHeight)
+{
+    float2 body = _MCR_OffsetRimBody.x > 0.0 ? _MCR_OffsetRimBody.xy : float2(0.7, 0.55);
+    upWS = mul((float3x3)LIL_MATRIX_M, _MCR_AvatarBasisY.xyz);
+    float len = length(upWS);
+    if(len < MCR_EPS) { upWS = float3(0.0, 1.0, 0.0); len = 1.0; }
+    upWS /= len;
+    originWS = float3(LIL_MATRIX_M._m03, LIL_MATRIX_M._m13, LIL_MATRIX_M._m23);
+    originHeight = body.y;
+    bodyHeight = len * max(_MCR_OffsetRimScale, 0.001) / body.x;
+}
+
+// Height gradient: 0 (no light) .. 1 (full light) along the height of the avatar.
+float MCR_OffsetRimGradientAt(float3 positionWS)
+{
+    float3 upWS, originWS;
+    float originHeight, bodyHeight;
+    MCR_OffsetRimBody(upWS, originWS, originHeight, bodyHeight);
+    float height = originHeight + dot(positionWS - originWS, upWS) / bodyHeight;
+    float low = _MCR_OffsetRimGradientRange.x;
+    float t = smoothstep(low, max(_MCR_OffsetRimGradientRange.y, low + 0.001), height);
+    return _MCR_OffsetRimGradient > 1.5 ? t : 1.0 - t;
+}
+
+// Two colors: which side of the avatar a point is on (-0.8 second light .. 0.8 main light). Added to the side its surface
+// faces, it keeps surfaces that face neither light (the top of an arm between two side lights) in one color.
+float MCR_OffsetRimBodySide(float3 positionWS, float3 apartVS)
+{
+    float3 upWS, originWS;
+    float originHeight, bodyHeight;
+    MCR_OffsetRimBody(upWS, originWS, originHeight, bodyHeight);
+    float3 centerWS = originWS + upWS * ((0.5 - originHeight) * bodyHeight);
+    float q = dot(mul((float3x3)LIL_MATRIX_V, positionWS - centerWS), apartVS) / bodyHeight;
+    return 0.8 * q / (abs(q) + 0.1);
+}
+
+float2 MCR_ProjectedDir(float2 xy)
+{
+    float2 dir = float2(xy.x * LIL_MATRIX_P._m00, xy.y * LIL_MATRIX_P._m11);
     #if UNITY_UV_STARTS_AT_TOP
         dir.y = -dir.y;
     #endif
+    return dir * rsqrt(max(dot(dir, dir), MCR_TINY));
+}
+
+// Pixel direction toward a light. A light (almost) straight behind or in front of the subject has no direction on screen:
+// each side then lights up along its own normal (outward).
+float2 MCR_OffsetRimScreenDir(float3 lightVS, float2 outward)
+{
+    return lerp(outward, MCR_ProjectedDir(lightVS.xy), smoothstep(0.05, 0.25, length(lightVS.xy)));
+}
+
+float MCR_CalcOffsetRim(MCRSurface s, MCRDepthInfo di, float2 dir, float facing)
+{
     float len2 = dot(dir, dir);
-    if(len2 <= MCR_EPS) return 0.0;
+    if(facing <= MCR_EPS || len2 <= MCR_EPS) return 0.0;       // turned away from the light: no depth read
     dir *= rsqrt(len2);
 
     float width = max(_MCR_OffsetRimWidth, 0.0) * 0.01;
@@ -2529,6 +2642,38 @@ float MCR_CalcOffsetRim(MCRSurface s, MCRDepthInfo di, float3 direction)
     float3 V = -s.positionVS * rsqrt(max(dot(s.positionVS, s.positionVS), MCR_EPS));
     float grazing = 1.0 - saturate(dot(s.nView, V));
     return 0.5 * (hit.x + hit.y) * strength * lerp(1.0, smoothstep(0.0, 0.85, grazing), soft);
+}
+
+// Light added by the rim; amount = its strength without the color.
+float3 MCR_OffsetRimLight(MCRSurface s, MCRDepthInfo di, float3 positionWS, bool dual, out float amount)
+{
+    float3 mainVS, secondVS;
+    MCR_OffsetRimLights(dual, mainVS, secondVS);
+    float2 outward = MCR_ProjectedDir(s.nView.xy);
+    float2 dir = MCR_OffsetRimScreenDir(mainVS, outward);
+    float ndl = dot(s.nView, mainVS);
+    float facing = smoothstep(-0.15, 0.35, ndl);
+    float3 color = _MCR_OffsetRimColor.rgb * (_MCR_OffsetRimIntensity * saturate(_MCR_OffsetRimColor.a));
+    [branch]
+    if(dual)
+    {
+        float ndl2 = dot(s.nView, secondVS);
+        float side = ndl - ndl2;                            // > 0: faces the main light more
+        float t = smoothstep(-0.5, 0.5, side);
+        float between = 4.0 * t * (1.0 - t);                // 1 where the two colors meet
+        // Between the lights the band follows the outline and keeps its strength, so the colors meet instead of thinning out.
+        dir = lerp(MCR_OffsetRimScreenDir(secondVS, outward), dir, t) + outward * between;
+        float nearest = max(ndl, ndl2);
+        facing = lerp(smoothstep(-0.15, 0.35, nearest), smoothstep(-0.35, 0.0, nearest), between);
+        // Border: a blend over a part of the outline, or a line. The line is about one pixel wide on a shape of 8 cm radius.
+        float3 apart = mainVS - secondVS;
+        float border = _MCR_OffsetRimBlend > 0.5 ? _MCR_OffsetRimBlendWidth : 0.0;
+        border = max(border, clamp(length(apart) * s.viewDepth / (0.08 * max(di.focalPx, 1.0)), 0.002, 0.1));
+        float3 color2 = _MCR_OffsetRimColor2.rgb * (_MCR_OffsetRimIntensity2 * saturate(_MCR_OffsetRimColor2.a));
+        color = lerp(color2, color, smoothstep(-border, border, side + MCR_OffsetRimBodySide(positionWS, apart)));
+    }
+    amount = MCR_CalcOffsetRim(s, di, dir, facing);
+    return color * amount;
 }
 #define MCR_RIM_ALBEDO_TINT _MCR_OffsetRimAlbedoTint
 #else
@@ -3530,20 +3675,13 @@ void Macaron_Apply(inout lilFragData fd)
     if(active && useRim && !covered)
     {
     #if defined(_MCR_OFFSET_RIM_ON)
+        float rimAmount = rimMask;
+        if(_MCR_OffsetRimGradient > 0.5) rimAmount *= MCR_OffsetRimGradientAt(fd.positionWS);
         [branch]
-        if(_MCR_OffsetRimIntensity > 0.0)
+        if(rimAmount > MCR_EPS)
         {
-            float rim1 = MCR_CalcOffsetRim(s, di, _MCR_OffsetRimDirection.xyz) * rimMask;
-            offsetRim = _MCR_OffsetRimColor.rgb * (_MCR_OffsetRimIntensity * saturate(_MCR_OffsetRimColor.a) * rim1);
-            depthRim = rim1;
-        }
-        [branch]
-        if(useRim2)
-        {
-            // Where both lights reach the same edge the main one wins, so the two colors do not add up to white.
-            float rim2 = MCR_CalcOffsetRim(s, di, _MCR_OffsetRimDirection2.xyz) * rimMask * (1.0 - saturate(depthRim));
-            offsetRim += _MCR_OffsetRimColor2.rgb * (_MCR_OffsetRimIntensity2 * saturate(_MCR_OffsetRimColor2.a) * rim2);
-            depthRim = max(depthRim, rim2);
+            offsetRim = MCR_OffsetRimLight(s, di, fd.positionWS, useRim2, depthRim) * rimAmount;
+            depthRim *= rimAmount;
         }
     #else
         depthRim = MCR_CalcDepthRim(s, di, rimMask);

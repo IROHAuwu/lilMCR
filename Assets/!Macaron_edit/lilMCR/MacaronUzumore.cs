@@ -131,8 +131,23 @@ namespace liltoon_MCR
         //------------------------------------------------------------------------------------------
         // Values
 
-        /// <summary>Reach from the avatar's eye height (VRC Avatar Descriptor view position, else 93% of the bounds height).</summary>
+        // Eye height as a part of the body height.
+        private const float EyePerHeight = 0.93f;
+
+        /// <summary>Reach from the avatar's eye height.</summary>
         public static float ReachFor(GameObject avatar)
+        {
+            return Mathf.Clamp(EyeHeight(avatar) * ReachPerEyeHeight, ReachMin, ReachMax);
+        }
+
+        /// <summary>Body height (m): floor to the top of the head, from the eye height.</summary>
+        public static float BodyHeight(GameObject avatar)
+        {
+            return EyeHeight(avatar) / EyePerHeight;
+        }
+
+        // VRC Avatar Descriptor view position, else from the height of the renderers.
+        private static float EyeHeight(GameObject avatar)
         {
             float eye = -1f;
 #if VRC_SDK_VRCSDK3
@@ -147,9 +162,9 @@ namespace liltoon_MCR
                 {
                     if(!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
                 }
-                eye = any ? (b.max.y - avatar.transform.position.y) * 0.93f : 1.3f;
+                eye = any ? (b.max.y - avatar.transform.position.y) * EyePerHeight : 1.3f;
             }
-            return Mathf.Clamp(eye * ReachPerEyeHeight, ReachMin, ReachMax);
+            return eye;
         }
 
         private static readonly string[] InnerNames = { "body", "skin", "face", "head", "素体", "素體", "体", "顔", "肌" };

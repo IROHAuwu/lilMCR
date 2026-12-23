@@ -248,7 +248,14 @@ namespace liltoon_MCR
             rim.Props.Add(When(Under("_MCR_OffsetRimDual", P("_MCR_OffsetRimColor2", "第二道光顏色", MacaronPropKind.Color)), IsOffsetRim));
             rim.Props.Add(When(Under("_MCR_OffsetRimDual", P("_MCR_OffsetRimIntensity2", "第二道光強度", MacaronPropKind.Slider)), IsOffsetRim));
             rim.Props.Add(When(Under("_MCR_OffsetRimDual", Direction("_MCR_OffsetRimDirection2", "第二道光方向", "_MCR_OffsetRimSpace", "點擊或拖曳圓盤設定光從哪裡照過來，邊光會出現在同一側。")), IsOffsetRim));
+            rim.Props.Add(When(Under("_MCR_OffsetRimDual", P("_MCR_OffsetRimBlend", "模糊兩色界線", MacaronPropKind.Toggle, "開啟：兩個顏色在交界處慢慢混合。關閉：一條俐落的界線直接分成兩色。")), IsOffsetRim));
+            rim.Props.Add(When(Under("_MCR_OffsetRimBlend", P("_MCR_OffsetRimBlendWidth", "模糊範圍", MacaronPropKind.Slider, "數值越大，兩個顏色混合的範圍越寬。")), g => IsOffsetRim(g) && g("_MCR_OffsetRimDual") > 0.5f));
+            rim.Props.Add(When(Popup(PropRimGradient, "上下漸層", new[] { "關閉", "由上往下", "由下往上" }, new[] { 0f, 1f, 2f },
+                "沿著角色身高從不亮漸變到全亮。由上往下：頭部不亮，越往腳越亮；由下往上：腳部不亮，越往頭越亮。"), IsOffsetRim));
+            rim.Props.Add(When(Pair("_MCR_OffsetRimGradientRange", "漸層範圍（身高）", "下緣", "上緣", 0f, 1f,
+                "漸層在身高的哪一段變化。0 = 腳底、1 = 頭頂，範圍以外維持不亮或全亮。"), g => IsOffsetRim(g) && g(PropRimGradient) > 0.5f));
             rim.Props.Add(When(Adv(Popup("_MCR_OffsetRimSpace", "方向基準", SpaceLabels, new[] { 0f, 1f, 2f })), IsOffsetRim));
+            rim.Props.Add(When(Adv(P("_MCR_OffsetRimFollow", "跟隨光照選單方向", MacaronPropKind.Toggle, "遊戲內光照選單調整「光源方向」或「陰影方向」的上下左右時，邊光一起轉；兩道光會維持相對位置。兩者都有使用時以光源方向為準。關閉則固定在上面設定的方向。")), IsOffsetRim));
             rim.Props.Add(When(Adv(P("_MCR_OffsetRimThreshold", "邊光深度門檻 (m)", MacaronPropKind.Slider, "前後距離超過這個值才會出現邊光。身體上出現多餘的光時調高，手貼近身體卻沒有邊光時調低。")), IsOffsetRim));
             rim.Props.Add(Adv(P("_MCR_DepthRimMaskAmount", "共用遮蔽遮罩強度", MacaronPropKind.Slider, "重複利用遮蔽遮罩貼圖限制輪廓光範圍（0 = 不受遮罩限制）。")));
             list.Add(rim);

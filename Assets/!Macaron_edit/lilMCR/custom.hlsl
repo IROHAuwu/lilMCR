@@ -93,6 +93,13 @@
         float4 _MCR_OffsetRimColor2; \
         float _MCR_OffsetRimIntensity2; \
         float4 _MCR_OffsetRimDirection2; \
+        float _MCR_OffsetRimBlend; \
+        float _MCR_OffsetRimBlendWidth; \
+        float _MCR_OffsetRimFollow; \
+        float _MCR_OffsetRimGradient; \
+        float4 _MCR_OffsetRimGradientRange; \
+        float4 _MCR_OffsetRimBody; \
+        float _MCR_OffsetRimScale; \
         CBUFFER_END
 #else
     #define MCR_OFFSET_RIM_CUSTOM_UNIFORMS

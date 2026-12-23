@@ -161,7 +161,7 @@ namespace liltoon_MCR
         public static bool IsAvatarDataProp(string name)
         {
             // _MCR_UzuIsLocal: animated by the IsLocal layer (Uzumore, Local Only), its stored value must stay 0.
-            return IsBasisProp(name) || name == "_MCR_WorldCapture" || name == "_MCR_UzuIsLocal";
+            return IsBasisProp(name) || name == "_MCR_WorldCapture" || name == "_MCR_UzuIsLocal" || name == PropRimBody || name == PropRimScale;
         }
 
         /// <summary>Set per mesh (Uzumore Layer Offset: inner meshes larger): editable, but never copied from one material
@@ -1506,12 +1506,31 @@ namespace liltoon_MCR
 
         public static void WriteAvatarBasis(Material m, Renderer r, Transform avatarRoot)
         {
+            WriteAvatarBasis(m, r, avatarRoot, 0f);
+        }
+
+        // bodyHeight: MacaronUzumore.BodyHeight of the avatar where many materials are written, 0 = measure it here.
+        private static void WriteAvatarBasis(Material m, Renderer r, Transform avatarRoot, float bodyHeight)
+        {
             if(m == null || r == null || !m.HasProperty(BasisProps[0])) return;
             Vector3 bx, by, bz;
             ComputeAvatarBasis(r, avatarRoot, out bx, out by, out bz);
             m.SetVector(BasisProps[0], new Vector4(bx.x, bx.y, bx.z, 0f));
             m.SetVector(BasisProps[1], new Vector4(by.x, by.y, by.z, 0f));
             m.SetVector(BasisProps[2], new Vector4(bz.x, bz.y, bz.z, 0f));
+            if(!m.HasProperty(PropRimBody)) return;
+            Transform root = avatarRoot != null ? avatarRoot : r.transform.root;
+            m.SetVector(PropRimBody, ComputeRimBody(r, root, by, bodyHeight > 0f ? bodyHeight : MacaronUzumore.BodyHeight(root.gameObject)));
+        }
+
+        /// <summary>_MCR_OffsetRimBody of a renderer: x = 1 / body height in units of its object space, y = height of its
+        /// origin (0 floor .. 1 top). Skinned vertices are drawn with an object matrix without scale, so x is per meter there.</summary>
+        public static Vector4 ComputeRimBody(Renderer r, Transform root, Vector3 upOS, float bodyHeight)
+        {
+            Transform space = ObjectSpaceTransform(r);
+            float height = Mathf.Max(bodyHeight, 0.01f);
+            float unit = r is SkinnedMeshRenderer ? 1f : space.localToWorldMatrix.MultiplyVector(upOS).magnitude;
+            return new Vector4(unit / height, Vector3.Dot(space.position - root.position, root.up) / height, 0f, 0f);
         }
 
         private static Vector3 SafeNormalize(Vector3 v, Vector3 fallback)
@@ -1553,13 +1572,14 @@ namespace liltoon_MCR
         {
             if(avatar == null) return 0;
             HashSet<Material> done = new HashSet<Material>();
+            float bodyHeight = MacaronUzumore.BodyHeight(avatar);
             foreach(Renderer r in AvatarRenderers(avatar))
             {
                 foreach(Material m in r.sharedMaterials)
                 {
                     if(m == null || done.Contains(m) || !IsMacaronMaterial(m)) continue;
                     if(only != null && !only.Contains(m)) continue;
-                    WriteAvatarBasis(m, r, avatar.transform);
+                    WriteAvatarBasis(m, r, avatar.transform, bodyHeight);
                     EditorUtility.SetDirty(m);
                     done.Add(m);
                 }
