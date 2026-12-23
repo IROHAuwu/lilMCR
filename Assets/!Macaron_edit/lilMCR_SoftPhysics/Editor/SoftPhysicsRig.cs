@@ -30,7 +30,7 @@ namespace lilMCR.SoftPhysics
             var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning) };
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isAnimated, isSwitched);
             SplitShared(plan, isAnimated, result);
-            List<VRCPhysBoneColliderBase> arms = plan.quality >= SoftQuality.Ultra ? AddArms(plan, result) : null;
+            List<VRCPhysBoneColliderBase> arms = plan.ArmsPush ? AddArms(plan, result) : null;
             result.leftParameter = ApplySide(plan, plan.left, arms, result);
             result.rightParameter = ApplySide(plan, plan.right, arms, result);
             Meet(plan, result);
@@ -122,7 +122,6 @@ namespace lilMCR.SoftPhysics
             {
                 var pb = side.main.gameObject.AddComponent<VRCPhysBone>();
                 pb.allowPosing = VRCPhysBoneBase.AdvancedBool.False;
-                pb.radius = LocalLength(side.main, 0.5f * side.shape.radius);
                 side.own.Add(pb);
                 result.physBonesAdded++;
             }
@@ -134,6 +133,10 @@ namespace lilMCR.SoftPhysics
             {
                 Tune(plan, pb, arms);
                 pb.rootTransform = weight.parent;
+                // One ball around the weight, as large as the breast. The start of the lever is behind the back and must not touch
+                // anything: with a radius of 0 there, SDK 3.10.7 collides with the ball alone (measured in Play Mode).
+                pb.radius = LocalLength(weight.parent, plan.BallOf(side));
+                pb.radiusCurve = AnimationCurve.Linear(0f, 0f, 1f, 1f);
                 pb.endpointPosition = Vector3.zero;
                 pb.gravity = plan.tuning.gravity * swing.length / swing.Lever;      // it moves the weight by this share of the lever
                 pb.limitType = VRCPhysBoneBase.LimitType.None;
@@ -166,6 +169,8 @@ namespace lilMCR.SoftPhysics
             pb.gravity = t.gravity;
             pb.gravityFalloff = 1f;     // no sag at rest: the model already stands in gravity
             pb.pullCurve = pb.springCurve = pb.immobileCurve = pb.gravityCurve = pb.gravityFalloffCurve = new AnimationCurve();
+            if (pb.colliders != null)
+                pb.colliders.RemoveAll(c => c == null || plan.walls.Contains(c) || plan.Replaced(c));
             if (arms != null) Collide(pb, arms);
         }
 
@@ -206,7 +211,11 @@ namespace lilMCR.SoftPhysics
             var aim = main.gameObject.AddComponent<VRCAimConstraint>();
             aim.Sources.Add(new VRCConstraintSource(target, 1f));
             aim.AimAxis = swing.arm.normalized;
-            aim.WorldUp = VRCConstraintBase.WorldUpType.None;
+            // Without an up axis the constraint would take it from the world and roll the bone while the avatar turns.
+            aim.WorldUp = VRCConstraintBase.WorldUpType.ObjectRotationUp;
+            aim.WorldUpTransform = holder;
+            aim.WorldUpVector = Vector3.up;
+            aim.UpAxis = main.InverseTransformDirection(Vector3.ProjectOnPlane(holder.up, front)).normalized;
             aim.RotationAtRest = main.localEulerAngles;
             Switch(aim, swing.share, result);
             return weight;
@@ -283,38 +292,57 @@ namespace lilMCR.SoftPhysics
 
         static float LocalLength(Transform t, float metres)
         {
-            float s = t.lossyScale.x;
-            return Mathf.Abs(s) > 1e-6f ? metres / Mathf.Abs(s) : metres;
+            Vector3 v = t.lossyScale;
+            float s = Mathf.Max(Mathf.Abs(v.x), Mathf.Max(Mathf.Abs(v.y), Mathf.Abs(v.z)));
+            return s > 1e-6f ? metres / s : metres;
         }
 
         static List<VRCPhysBoneColliderBase> AddArms(SoftPlan plan, SoftRigResult result)
         {
             var list = new List<VRCPhysBoneColliderBase>();
-            var pairs = new[]
+            foreach (SoftArm arm in plan.arms)
             {
-                (HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), (HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand),
-                (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm), (HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand),
-            };
-            foreach ((HumanBodyBones from, HumanBodyBones to) in pairs)
-            {
-                Transform a = plan.animator.GetBoneTransform(from), b = plan.animator.GetBoneTransform(to);
-                if (a == null || b == null) continue;
-                Vector3 local = a.InverseTransformPoint(b.position);
-                float length = local.magnitude;
-                if (!(length > 1e-5f)) continue;
-                var go = new GameObject("MCR_SoftArm");
-                go.transform.SetParent(a, false);
-                go.transform.localPosition = 0.5f * local;
-                go.transform.localRotation = Quaternion.FromToRotation(Vector3.up, local);
-                var c = go.AddComponent<VRCPhysBoneCollider>();
-                c.rootTransform = go.transform;
-                c.shapeType = VRCPhysBoneColliderBase.ShapeType.Capsule;
-                c.radius = 0.14f * length;
-                c.height = length;
+                Vector3 line = arm.to - arm.from;
+                float half = 0.5f * line.magnitude;
+                VRCPhysBoneColliderBase c = arm.own;
+                if (c == null)
+                {
+                    c = ArmNode(arm, "MCR_SoftArm").gameObject.AddComponent<VRCPhysBoneCollider>();
+                    c.rootTransform = c.transform;
+                    c.shapeType = VRCPhysBoneColliderBase.ShapeType.Capsule;
+                    c.radius = LocalLength(c.transform, arm.Radius);
+                    c.height = LocalLength(c.transform, 2f * (half + arm.Radius));      // round ends included
+                    result.collidersAdded++;
+                }
                 list.Add(c);
-                result.collidersAdded++;
+                if (!plan.skinPress) continue;
+
+                // Tells the breast profile of Skin Press where the arm is. The scale is its size: both radii and half its length.
+                // The shader's depth comes in softly and stays a little behind the arm, so its arm is that much thicker.
+                float ahead = 0.2f * plan.dent;
+                Transform t = ArmNode(arm, "MCR_SoftArmPress");
+                float unit = LocalLength(t, 1f);
+                t.localScale = unit * new Vector3(arm.fromRadius + ahead, half, arm.toRadius + ahead);
+                var sender = t.gameObject.AddComponent<VRCContactSender>();
+                sender.rootTransform = t;
+                // Exactly the arm, so it only counts, and costs, while it is near the breasts.
+                float wide = Mathf.Max(arm.fromRadius, arm.toRadius) + ahead, most = Mathf.Max(wide, half);
+                sender.shapeType = ContactBase.ShapeType.Capsule;
+                sender.radius = wide / most;
+                sender.height = 2f * (half + wide) / most;
+                sender.localOnly = false;
+                sender.collisionTags = new List<string> { MacaronBreastPress.TagArm };
+                result.contactsAdded++;
             }
             return list;
+        }
+
+        /// <summary>A node in the middle of the arm with Y along it.</summary>
+        static Transform ArmNode(SoftArm arm, string name)
+        {
+            Transform t = Node(arm.bone, name, Vector3.zero);
+            t.SetPositionAndRotation(0.5f * (arm.from + arm.to), Quaternion.FromToRotation(Vector3.up, arm.to - arm.from));
+            return t;
         }
 
         // Lab-tested sensor: gravity 1, pull 0.6, no spring, immobile 1. The tip is within 5 degrees of straight down in

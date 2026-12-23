@@ -168,7 +168,7 @@ namespace liltoon_MCR.Indent
         }
 
         /// <summary>
-        /// One receiver per four meshes tells their materials where the two breasts are. Only this avatar's own senders count.
+        /// One receiver per four meshes tells their materials where the two breasts and the arms near them are. Only this avatar's own senders count.
         /// Runs after Avatar Optimizer, when the meshes are final.
         /// </summary>
         internal static void CreateReceivers(GameObject avatar, List<Renderer> renderers)
@@ -192,7 +192,8 @@ namespace liltoon_MCR.Indent
             if (root == null) root = avatar.transform;
             float scale = Mathf.Max(1e-4f, Mathf.Abs(root.lossyScale.x));
             Vector3 l = left.transform.position, r2 = right.transform.position;
-            float reach = 0.5f * (r2 - l).magnitude + Mathf.Abs(left.transform.lossyScale.x) + Mathf.Abs(right.transform.lossyScale.x);
+            // The breasts with room to swing, and no more: an arm in range costs a little on every pixel of the skin.
+            float reach = 0.5f * (r2 - l).magnitude + 1.6f * Mathf.Max(Mathf.Abs(left.transform.lossyScale.x), Mathf.Abs(right.transform.lossyScale.x));
             const int perReceiver = ContactReceiver.SHADER_MAX_UPDATED_RENDERERS;
             for (int start = 0; start < used.Count; start += perReceiver)
             {
@@ -210,8 +211,8 @@ namespace liltoon_MCR.Indent
                 rx.rootTransform = go.transform;
                 rx.shapeType = ContactBase.ShapeType.Sphere;
                 rx.position = root.InverseTransformPoint(0.5f * (l + r2));
-                rx.radius = Mathf.Min(3f, 1.5f * reach / scale);
-                rx.collisionTags = new List<string> { MacaronBreastPress.TagLeft, MacaronBreastPress.TagRight };
+                rx.radius = Mathf.Min(3f, reach / scale);
+                rx.collisionTags = new List<string> { MacaronBreastPress.TagLeft, MacaronBreastPress.TagRight, MacaronBreastPress.TagArm };
                 rx.shaderTargetRenderers = used.GetRange(start, Math.Min(perReceiver, used.Count - start)).ToArray();
             }
         }

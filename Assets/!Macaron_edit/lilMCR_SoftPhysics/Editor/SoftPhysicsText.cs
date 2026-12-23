@@ -38,11 +38,11 @@ namespace lilMCR.SoftPhysics
         {
             switch (q)
             {
-                case SoftQuality.Low: return T("只調整主骨的手感與角度限制。");
+                case SoftQuality.Low: return T("只調整主骨的手感與擺動範圍。");
                 case SoftQuality.Medium: return T("主骨手感，加上壓扁與拉伸。");
                 case SoftQuality.High: return T("再加上順著重力流動的形狀與四區分層晃動，衣服一起變形。");
-                case SoftQuality.Ultra: return T("再加上自己的手臂會推到胸部，手按下時凹得更軟。");
-                default: return T("依角色現有的 PhysBone、碰撞體與 Contact 數量，選擇不超過 VRChat「Medium」上限的最高品質。");
+                case SoftQuality.Ultra: return T("再加上自己的手臂會推到胸部，手和手臂壓下時先凹陷再推開。");
+                default: return T("在不讓 VRChat 評級變差的範圍內，選擇最高品質：PhysBone、碰撞體與 Contact 都留在「Medium」以內；原本就超過的，維持在現有評級。");
             }
         }
 
@@ -101,11 +101,11 @@ namespace lilMCR.SoftPhysics
             { "高", new[] { "High", "高", "높음" } },
             { "最高", new[] { "Ultra", "最高", "최고" } },
             { "自動", new[] { "Auto", "自動", "자동" } },
-            { "只調整主骨的手感與角度限制。", new[] { "Only tunes the feel and the angle limit of the main bones.", "メインボーンの揺れ方と角度制限だけを調整します。", "메인 본의 느낌과 각도 제한만 조정합니다." } },
+            { "只調整主骨的手感與擺動範圍。", new[] { "Only tunes the feel and the swing range of the main bones.", "メインボーンの揺れ方と揺れ幅だけを調整します。", "메인 본의 느낌과 흔들림 범위만 조정합니다." } },
             { "主骨手感，加上壓扁與拉伸。", new[] { "Main bone feel, plus squash and stretch.", "メインボーンの揺れ方に、つぶれと伸びを加えます。", "메인 본의 느낌에 눌림과 늘어남을 더합니다." } },
             { "再加上順著重力流動的形狀與四區分層晃動，衣服一起變形。", new[] { "Also lets the shape follow gravity and moves it in four soft zones, together with the clothes.", "さらに、重力に合わせて形が流れ、4 つの部分に分かれて揺れます。服も一緒に変形します。", "여기에 중력을 따라 흐르는 형태와 4구역으로 나뉜 흔들림을 더하며, 옷도 함께 변형됩니다." } },
-            { "再加上自己的手臂會推到胸部，手按下時凹得更軟。", new[] { "Also lets your own arms push the chest, and hands dent it more softly.", "さらに、自分の腕で胸が押され、手で押すとやわらかくへこみます。", "여기에 자신의 팔이 가슴을 밀 수 있고, 손으로 누르면 더 부드럽게 들어갑니다." } },
-            { "依角色現有的 PhysBone、碰撞體與 Contact 數量，選擇不超過 VRChat「Medium」上限的最高品質。", new[] { "Picks the highest quality that keeps PhysBones, colliders and contacts within VRChat's \"Medium\" limits.", "PhysBone・コライダー・Contact の数が VRChat の「Medium」上限を超えない、最も高い品質を選びます。", "PhysBone, 콜라이더, Contact 수가 VRChat 'Medium' 한도를 넘지 않는 가장 높은 품질을 선택합니다." } },
+            { "再加上自己的手臂會推到胸部，手和手臂壓下時先凹陷再推開。", new[] { "Also lets your own arms push the chest; hands and arms dent it first, then push it away.", "さらに、自分の腕でも胸が押されます。手や腕で押すと、まずへこんでから押しのけられます。", "여기에 자신의 팔도 가슴을 밀 수 있으며, 손이나 팔로 누르면 먼저 들어간 뒤 밀려납니다." } },
+            { "在不讓 VRChat 評級變差的範圍內，選擇最高品質：PhysBone、碰撞體與 Contact 都留在「Medium」以內；原本就超過的，維持在現有評級。", new[] { "Picks the highest quality that does not lower the VRChat rank: PhysBones, colliders and contacts stay within \"Medium\", or within the rank the avatar already has.", "VRChat のランクを下げない範囲で最も高い品質を選びます。PhysBone・コライダー・Contact は「Medium」以内、すでに超えている場合は今のランクのままにします。", "VRChat 등급을 낮추지 않는 범위에서 가장 높은 품질을 선택합니다. PhysBone, 콜라이더, Contact는 'Medium' 이내로, 이미 넘은 경우 현재 등급을 유지합니다." } },
             { "寫實自然", new[] { "Natural", "自然", "자연스러움" } },
             { "緊實運動", new[] { "Firm", "引き締まった", "탄탄함" } },
             { "集中內衣", new[] { "Supported", "ブラ着用", "브라 착용" } },
@@ -197,10 +197,16 @@ namespace lilMCR.SoftPhysics
             { "請選擇角色上的 Soft Physics 元件。", new[] { "Select the Soft Physics component on an avatar.", "アバターの Soft Physics コンポーネントを選択してください。", "아바타의 Soft Physics 컴포넌트를 선택하세요." } },
             { "請按「重新產生」。", new[] { "Press \"Rebuild\".", "「再生成」を押してください。", "'다시 생성'을 누르세요." } },
             { "柔軟按壓（Skin Press）", new[] { "Soft press (Skin Press)", "やわらかい押し込み（Skin Press）", "부드러운 눌림 (Skin Press)" } },
-            { "手按下胸部時凹得更軟，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。", new[] { "Hands dent the chest more softly, and the two sides flatten where they press each other. Only the chest changes. Needs Ultra.", "手で押した時にやわらかくへこみ、左右が押し合うと平らになります。胸以外は変わりません。「最高」が必要です。", "손으로 누르면 더 부드럽게 들어가고, 좌우가 서로 눌리면 평평해집니다. 가슴 외에는 바뀌지 않습니다. '최고'가 필요합니다." } },
+            { "手和手臂壓到胸部時會軟軟凹陷，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。", new[] { "Hands and arms dent the chest softly, and the two sides flatten where they press each other. Only the chest changes. Needs Ultra.", "手や腕で押した時にやわらかくへこみ、左右が押し合うと平らになります。胸以外は変わりません。「最高」が必要です。", "손이나 팔로 누르면 부드럽게 들어가고, 좌우가 서로 눌리면 평평해집니다. 가슴 외에는 바뀌지 않습니다. '최고'가 필요합니다." } },
             { "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。", new[] { "Soft press: applied to the chest materials; the two sides flatten when they meet.", "やわらかい押し込み：胸のマテリアルに適用します。左右が触れると平らになります。", "부드러운 눌림: 가슴 머티리얼에 적용되며, 좌우가 닿으면 평평해집니다." } },
             { "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。", new[] { "Soft press: applied to the chest materials. Some clothes do not use lilMCR materials, so the two sides do not flatten.", "やわらかい押し込み：胸のマテリアルに適用します。lilMCR ではない服のマテリアルがあるため、左右は平らになりません。", "부드러운 눌림: 가슴 머티리얼에 적용됩니다. lilMCR이 아닌 옷 머티리얼이 있어 좌우는 평평해지지 않습니다." } },
             { "柔軟按壓沒有套用：胸部的材質不是 lilMCR，或超出數量上限。", new[] { "Soft press is not applied: the chest material does not use lilMCR, or a limit would be exceeded.", "やわらかい押し込みは適用されません。胸のマテリアルが lilMCR ではないか、上限を超えます。", "부드러운 눌림이 적용되지 않습니다. 가슴 머티리얼이 lilMCR이 아니거나 한도를 넘습니다." } },
+            { "手臂粗細", new[] { "Arm thickness", "腕の太さ", "팔 굵기" } },
+            { "會推到胸部的手臂有多粗。100% 是依模型量出來的粗細，0% 是手臂不推胸部。袖子很蓬或手臂穿進胸部時可以調高。需要「最高」。", new[] { "How thick the arms are that push the chest. 100% is the size measured on the model, 0% keeps the arms from pushing. Raise it for wide sleeves or when an arm goes into the chest. Needs Ultra.", "胸を押す腕の太さです。100% はモデルから測った太さ、0% では腕で押されません。袖が広い時や腕が胸に入り込む時は上げてください。「最高」が必要です。", "가슴을 미는 팔의 굵기입니다. 100%는 모델에서 측정한 굵기이고, 0%면 팔이 가슴을 밀지 않습니다. 소매가 넓거나 팔이 가슴을 파고들 때 높이세요. '최고'가 필요합니다." } },
+            { "凹陷深度", new[] { "Dent depth", "へこみの深さ", "눌림 깊이" } },
+            { "手和手臂先壓出多深的凹陷，才把胸部推開。需要「最高」與「柔軟按壓」。", new[] { "How deep hands and arms sink in before the chest is pushed away. Needs Ultra and Soft press.", "手や腕がどれだけへこませてから胸を押しのけるかです。「最高」と「やわらかい押し込み」が必要です。", "손과 팔이 얼마나 깊이 누른 뒤에 가슴을 밀어내는지입니다. '최고'와 '부드러운 눌림'이 필요합니다." } },
+            { "手臂：上臂半徑約 {0:0.0} cm、前臂約 {1:0.0} cm，沿用角色原有的碰撞體 {2} 個。", new[] { "Arms: upper arm radius about {0:0.0} cm, lower arm about {1:0.0} cm; {2} of the avatar's own colliders are reused.", "腕：上腕の半径は約 {0:0.0} cm、前腕は約 {1:0.0} cm。アバターのコライダーを {2} 個再利用します。", "팔: 위팔 반지름 약 {0:0.0} cm, 아래팔 약 {1:0.0} cm. 아바타의 기존 콜라이더 {2}개를 재사용합니다." } },
+            { "有 {0} 個碰撞體裝在身體上，會卡住胸部，所以胸部不使用它們（其他部位照常）。", new[] { "{0} colliders sit on the body and would hold the chest in place, so the chest does not use them (other parts still do).", "体に付いた {0} 個のコライダーは胸の動きを止めてしまうため、胸では使いません（他の部位はそのままです）。", "몸에 붙은 콜라이더 {0}개는 가슴의 움직임을 막으므로 가슴에서는 사용하지 않습니다(다른 부위는 그대로)." } },
             { "開啟預覽（不用進 Play Mode）", new[] { "Open preview (no Play Mode needed)", "プレビューを開く（Play Mode 不要）", "미리보기 열기 (Play Mode 불필요)" } },
             { "複製設定碼", new[] { "Copy settings code", "設定コードをコピー", "설정 코드 복사" } },
             { "貼上設定碼", new[] { "Paste settings code", "設定コードを貼り付け", "설정 코드 붙여넣기" } },

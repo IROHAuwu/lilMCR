@@ -29,6 +29,8 @@ namespace lilMCR.SoftPhysics
         public Vector3 axis;                // main bone direction in its local space
         public SoftSide shape;
         public Transform weight;            // build only: what the PhysBone moves
+        public Vector3 middle, middleLocal; // where that weight rests, world space and on the main bone
+        public float ball;                  // metres from there to the skin that arms and hands can reach
         public float reach;                 // main bone to the front of the skin, metres
         public readonly List<VRCPhysBoneBase> own = new List<VRCPhysBoneBase>();
         public HashSet<Transform> bones;
@@ -55,6 +57,16 @@ namespace lilMCR.SoftPhysics
         public SoftAmounts? range;          // preview only: the amounts the shape keys are made for
         public bool zones;
         public bool skinPress;              // the body's breast materials take the breast profile of Skin Press
+        public float dent;                  // metres skin gives way before the breast itself is pushed
+        public List<SoftArm> arms = new List<SoftArm>();
+        public bool ArmsPush { get { return quality >= SoftQuality.Ultra && tuning.arms > 0f; } }
+        /// <summary>A collider on an arm that the breasts stop using, because a better one takes over or the arms are turned off.</summary>
+        public bool Replaced(VRCPhysBoneColliderBase c)
+        {
+            return quality >= SoftQuality.Ultra && arms.Exists(a => a.Holds(c) && !(ArmsPush && a.own == c));
+        }
+        /// <summary>Colliders of the avatar that the breasts stop using: they sit on the torso and would hold them in place.</summary>
+        public readonly HashSet<VRCPhysBoneColliderBase> walls = new HashSet<VRCPhysBoneColliderBase>();
         public float press;                 // metres each side may be pushed flat against the other, 0 = they only touch
         public readonly List<KeyValuePair<Renderer, int>> pressSlots = new List<KeyValuePair<Renderer, int>>();
         public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
@@ -156,6 +168,8 @@ namespace lilMCR.SoftPhysics
             if (!Uniform(plan.left.main) || !Uniform(plan.right.main)) return plan.Fail(SoftIssue.BadScale, plan.left.main.name);
 
             plan.tuning = SoftTuning.Resolve(settings.feel, settings.sliders);
+            plan.arms = SoftArm.Find(avatar, anim, plan.body, plan.tuning.arms);
+            plan.FindWalls();
             plan.Count(avatar, settings.quality);
             if (plan.quality >= SoftQuality.Medium)
             {
@@ -208,11 +222,40 @@ namespace lilMCR.SoftPhysics
             var renderers = new HashSet<Renderer>();
             foreach (KeyValuePair<Renderer, int> s in pressSlots) renderers.Add(s.Key);
             int groups = (renderers.Count + 3) / 4;
-            int more = 2 + groups + (MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar) ? 0 : groups);
-            if (settings.quality == SoftQuality.Auto && contacts + addContacts + more > 24) { pressSlots.Clear(); return; }
+            int more = 2 + (ArmsPush ? arms.Count : 0) + groups + (MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar) ? 0 : groups);
+            if (settings.quality == SoftQuality.Auto && !Fits(contacts, addContacts + more, ContactLimits)) { pressSlots.Clear(); return; }
             addContacts += more;
             skinPress = true;
+            dent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x)) * tuning.dent;
             if (all) press = Mathf.Min(PressLimit * Mathf.Abs(avatar.transform.lossyScale.x), 0.05f * Mathf.Min(left.shape.radius, right.shape.radius));
+        }
+
+        // The same share of the size on every avatar, within what skin can show without tearing.
+        float DentOf(float scale)
+        {
+            return Mathf.Clamp(0.08f * (left.shape.radius + right.shape.radius), 0.006f * scale, 0.02f * scale);
+        }
+
+        /// <summary>Radius of the ball that meets arms and hands. Skin gives way first; the breast is pushed just before that is used up.</summary>
+        public float BallOf(SoftSidePlan side)
+        {
+            return Mathf.Max(side.ball - 0.7f * dent, 0.4f * side.ball);
+        }
+
+        void FindWalls()
+        {
+            foreach (SoftSidePlan side in new[] { left, right })
+                foreach (VRCPhysBoneBase pb in side.own)
+                {
+                    if (pb.colliders == null) continue;
+                    foreach (VRCPhysBoneColliderBase c in pb.colliders)
+                    {
+                        if (c == null) continue;
+                        Transform t = c.GetRootTransform();
+                        // Resting against something from the start is no better than a collider that moves along.
+                        if (t == null || torso.Contains(t) || SoftCollider.Of(c).Depth(side.middle, 0.9f * side.ball) > 0f) walls.Add(c);
+                    }
+                }
         }
 
         static bool Reaches(Mesh mesh, int subMesh, SoftSkin skin)
@@ -496,6 +539,20 @@ namespace lilMCR.SoftPhysics
             Vector3 pivot = frame.ToLocal(side.main.position);
             side.reach = Mathf.Max(front - pivot.z, 0.25f * radius);
 
+            side.middleLocal = SoftSwing.Of(frame, side).arm;
+            side.middle = side.main.TransformPoint(side.middleLocal);
+            var near = new List<float>();
+            for (int v = 0; v < weight.Length; v++)
+            {
+                if (weight[v] < 0.3f) continue;
+                Vector3 d = Quaternion.Inverse(frame.rotation) * (skin.world[v] - side.middle);
+                float far = d.magnitude;
+                // Not the back, and not the side that faces the other breast.
+                if (d.z > -0.3f * far && d.x * side.shape.sign > -0.5f * far) near.Add(far);
+            }
+            near.Sort();
+            side.ball = near.Count >= 8 ? Mathf.Min(At(near, 0.5f), 1.2f * radius) : 0.7f * radius;
+
             // The joint with the most skin below it continues the chain.
             side.tip = null;
             float heavy = -1f;
@@ -514,7 +571,7 @@ namespace lilMCR.SoftPhysics
             return true;
         }
 
-        static float At(List<float> sorted, float q)
+        internal static float At(List<float> sorted, float q)
         {
             return sorted[Mathf.Clamp(Mathf.RoundToInt(q * (sorted.Count - 1)), 0, sorted.Count - 1)];
         }
@@ -533,17 +590,30 @@ namespace lilMCR.SoftPhysics
                 Cost(quality);
                 return;
             }
-            // VRChat PC "Medium": 16 PhysBones, 16 colliders, 24 contacts.
             for (quality = SoftQuality.Ultra; quality > SoftQuality.Low; quality--)
             {
                 zones = quality >= SoftQuality.High;
                 Cost(quality);
                 // The zones are the first thing to give up: two PhysBones for the smallest visible change.
-                if (zones && physBones + addPhysBones > 16) { zones = false; Cost(quality); }
-                if (physBones + addPhysBones <= 16 && colliders + addColliders <= 16 && contacts + addContacts <= 24) return;
+                if (zones && !Fits(physBones, addPhysBones, BoneLimits)) { zones = false; Cost(quality); }
+                if (Fits(physBones, addPhysBones, BoneLimits) && Fits(colliders, addColliders, BoneLimits) && Fits(contacts, addContacts, ContactLimits)) return;
             }
             zones = false;
             Cost(quality);
+        }
+
+        // VRChat PC ranks, "Medium" and "Poor". PhysBones and their colliders have the same limits.
+        static readonly int[] BoneLimits = { 16, 32 }, ContactLimits = { 24, 32 };
+
+        /// <summary>
+        /// The avatar stays within "Medium", or within the rank it already has below that. Taking things away from an avatar
+        /// that is past the last limit would cost quality and gain nothing.
+        /// </summary>
+        internal static bool Fits(int now, int add, int[] limits)
+        {
+            foreach (int limit in limits)
+                if (now <= limit) return now + add <= limit;
+            return true;
         }
 
         /// <summary>The shape follows gravity, which needs the sensor.</summary>
@@ -563,7 +633,7 @@ namespace lilMCR.SoftPhysics
             addContacts = 0;
             if (Flows(q)) { addPhysBones++; addContacts = 4; }
             if (zones) addPhysBones += 2;
-            if (q >= SoftQuality.Ultra) addColliders = both.Count > 0 && addPhysBones == 0 ? 4 : 6;
+            if (q >= SoftQuality.Ultra) addColliders = (tuning.arms > 0f ? arms.FindAll(a => a.own == null).Count : 0) + (both.Count > 1 && left.own.Count == 0 ? 0 : 2);
         }
     }
 }

@@ -10,7 +10,7 @@ namespace lilMCR.SoftPhysics
         Medium = 1,     // + squash and stretch
         High = 2,       // + shape that follows gravity
         Ultra = 3,      // + own arms push
-        Auto = 4,       // highest level that keeps the avatar inside the VRChat "Medium" component limits
+        Auto = 4,       // highest level that costs the avatar no VRChat rank below "Medium"
     }
 
     /// <summary>In-game expression menu.</summary>
@@ -46,10 +46,12 @@ namespace lilMCR.SoftPhysics
         public float swing;
         public float flatten;       // how flat gravity presses them on the back
         public float lengthen;      // how long gravity pulls them, face down and on the side
+        public float arms;          // thickness of the arms that push them, 1 = as measured on the avatar, 0 = off
+        public float dent;          // how deep hands and arms sink in before they push
 
         public static SoftSliders Default()
         {
-            return new SoftSliders { bounce = 1f, squash = 1f, aftershock = 1f, sideways = 1f, flow = 1f, support = 1f, swing = 1f, flatten = 1f, lengthen = 1f };
+            return new SoftSliders { bounce = 1f, squash = 1f, aftershock = 1f, sideways = 1f, flow = 1f, support = 1f, swing = 1f, flatten = 1f, lengthen = 1f, arms = 1f, dent = 1f };
         }
 
         public SoftSliders Clamped()
@@ -58,7 +60,7 @@ namespace lilMCR.SoftPhysics
             {
                 bounce = Fix(bounce), squash = Fix(squash), aftershock = Fix(aftershock), sideways = Fix(sideways),
                 flow = Fix(flow), support = Fix(support), swing = Fix(swing),
-                flatten = Fix(flatten), lengthen = Fix(lengthen),
+                flatten = Fix(flatten), lengthen = Fix(lengthen), arms = Fix(arms), dent = Fix(dent),
             };
         }
 
@@ -83,6 +85,8 @@ namespace lilMCR.SoftPhysics
         public float side;          // how far they are pulled lying on the side
         public float flatten;       // share of the depth lost lying on the back
         public float lengthen;      // share of the depth gained hanging face down
+        public float arms;          // see SoftSliders
+        public float dent;
 
         // Highest values Resolve can return.
         public const float MostFlow = 2.7f, MostSide = 2.7f, MostFlatten = 0.7f, MostLengthen = 0.6f, MostSquash = 0.6f, MostSwing = 75f;
@@ -130,6 +134,8 @@ namespace lilMCR.SoftPhysics
             t.lengthen = Mathf.Min(0.28f * t.flow * s.lengthen, MostLengthen);
             t.side = Mathf.Min(0.5f * t.flow * (s.flow + s.lengthen), MostSide);
             t.flow = Mathf.Min(t.flow * s.flow, MostFlow);
+            t.arms = s.arms;
+            t.dent = s.dent;
             return t;
         }
     }

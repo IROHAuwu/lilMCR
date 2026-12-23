@@ -51,8 +51,8 @@ namespace liltoon_MCR
     /// <summary>What lilMCR Soft Physics asks Skin Press for. Lengths are metres at avatar scale 1.</summary>
     public sealed class MacaronBreastPress
     {
-        // Contact tags of the two senders that mark the breasts, in the bit order mcr_indent.hlsl reads.
-        public const string TagLeft = "MCR_SoftBreastL", TagRight = "MCR_SoftBreastR";
+        // Contact tags of the senders that mark the breasts and the avatar's own arms, in the bit order mcr_indent.hlsl reads.
+        public const string TagLeft = "MCR_SoftBreastL", TagRight = "MCR_SoftBreastR", TagArm = "MCR_SoftArm";
         public const string Parameter = "MCR_SoftPair";
 
         public GameObject avatar;

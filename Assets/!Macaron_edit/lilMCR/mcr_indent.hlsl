@@ -99,11 +99,77 @@ float MCR_IndentSampleMask(float2 uvMain)
     return mask;
 }
 
+// Soft Physics adds the avatar's own arms behind the hands and fingers. They come through the receiver that also tells the
+// breasts' places, so they never take one of the eight slots a finger needs. Everywhere else these are the plain arrays.
+#if defined(_MCR_INDENT_ON) && defined(_MCR_INDENT_BREAST_ON)
+#define MCR_BREAST_SELF_INDEX 8
+#define MCR_INDENT_TAG_ARM 8u
+#define MCR_INDENT_MAX_LOOP 16
+static int mcrIndentHands = 0;
+static float mcrIndentArmWeight = 0.0;      // arms press the breasts only, whatever the hands may do elsewhere
+
+bool MCR_IndentPairIsArm(int i)
+{
+    return (asuint(_VRChatContact_Data_MCR_SoftPair[i].y) & 7u) == 4u;
+}
+
+// Without an arm nearby this is the number of hands and fingers, so the early exits stay as they are.
+int MCR_IndentSourceCount()
+{
+    mcrIndentHands = MCR_IndentTargetCount();
+    int pairs = clamp(asint(_VRChatContact_Data_MCR_SoftPair[MCR_BREAST_SELF_INDEX].y), 0, 8);
+    int last = 0;
+    for(int i = 0; i < 8; i++)
+        if(i < pairs && MCR_IndentPairIsArm(i)) last = i + 1;
+    return mcrIndentHands + last;
+}
+
+// The tags of an arm are its own bit; 0 for the two marks of the breasts, which are no contact.
+uint MCR_IndentSourceTags(int i)
+{
+    if(i < mcrIndentHands) return asuint(_VRChatContact_Data_MCR_Indent[i].y);
+    return MCR_IndentPairIsArm(i - mcrIndentHands) ? (1u << MCR_INDENT_TAG_ARM) : 0u;
+}
+
+float4x4 MCR_IndentSourceMatrix(int i)
+{
+    if(i < mcrIndentHands) return _VRChatContact_Transforms_MCR_Indent[i];
+    return _VRChatContact_Transforms_MCR_SoftPair[i - mcrIndentHands];
+}
+
+#define MCR_INDENT_COUNT      MCR_IndentSourceCount()
+#define MCR_INDENT_TAGS(i)    MCR_IndentSourceTags(i)
+#define MCR_INDENT_MATRIX(i)  MCR_IndentSourceMatrix(i)
+// An arm belongs to the avatar and is no hand: it never counts as "own hand to skip".
+#define MCR_INDENT_PLAYER(i)  ((i) < mcrIndentHands ? asint(_VRChatContact_Data_MCR_Indent[i].x) : -2)
+#define MCR_INDENT_NO_SOURCE(i, tags) if((i) >= mcrIndentHands && (tags) == 0u) continue;
+#define MCR_INDENT_IS_ARM(tags) (((tags) >> MCR_INDENT_TAG_ARM) & 1u)
+// An arm is a tapered bar: the scale of its transform is the radius at the shoulder end, half the length, the radius at the hand end.
+#define MCR_INDENT_ARM_SHAPE(tags, axisScale, radius, halfSeg) \
+    if(MCR_INDENT_IS_ARM(tags) != 0u) { radius = max(axisScale.x, axisScale.z); halfSeg = axisScale.y; return; }
+#define MCR_INDENT_ARM_AWAY(tags) if(MCR_INDENT_IS_ARM(tags) != 0u && mcrIndentArmWeight <= 0.0) return false;
+#define MCR_INDENT_ARM_GATE(tags, gate) if(MCR_INDENT_IS_ARM(tags) != 0u) gate *= mcrIndentArmWeight;
+#define MCR_INDENT_ARM_TAPER(tags, axisScale, along, radius) \
+    if(MCR_INDENT_IS_ARM(tags) != 0u) radius = lerp(axisScale.x, axisScale.z, saturate(0.5 + 0.5 * (along) / max(axisScale.y, MCR_TINY)));
+#else
+#define MCR_INDENT_MAX_LOOP MCR_INDENT_MAX_TARGETS
+#define MCR_INDENT_COUNT      MCR_IndentTargetCount()
+#define MCR_INDENT_TAGS(i)    asuint(_VRChatContact_Data_MCR_Indent[i].y)
+#define MCR_INDENT_MATRIX(i)  _VRChatContact_Transforms_MCR_Indent[i]
+#define MCR_INDENT_PLAYER(i)  asint(_VRChatContact_Data_MCR_Indent[i].x)
+#define MCR_INDENT_NO_SOURCE(i, tags)
+#define MCR_INDENT_ARM_SHAPE(tags, axisScale, radius, halfSeg)
+#define MCR_INDENT_ARM_AWAY(tags)
+#define MCR_INDENT_ARM_GATE(tags, gate)
+#define MCR_INDENT_ARM_TAPER(tags, axisScale, along, radius)
+#endif
+
 // axisScale: lengths of the contact transform's local X / Y / Z axes.
 void MCR_IndentTargetShape(uint tags, float maxScale, float3 axisScale, out float radius, out float halfSeg)
 {
     radius = 0.0;
     halfSeg = 0.0;
+    MCR_INDENT_ARM_SHAPE(tags, axisScale, radius, halfSeg)
     bool hasFinger = ((tags >> MCR_INDENT_TAG_FINGER) & 1u) != 0u;
     bool hasHand   = ((tags >> MCR_INDENT_TAG_HAND)   & 1u) != 0u;
     bool hasLittle = ((tags >> MCR_INDENT_TAG_FINGER_LIT) & 1u) != 0u;
@@ -214,7 +280,7 @@ bool MCR_IndentContactTerms(
     u_i = 0.0;
     gLatScalar = 0.0;
 
-    float4x4 m = _VRChatContact_Transforms_MCR_Indent[index];
+    float4x4 m = MCR_INDENT_MATRIX(index);
     float3 c0 = m._m00_m10_m20;
     float3 c1 = m._m01_m11_m21;
     float3 c2 = m._m02_m12_m22;
@@ -230,11 +296,13 @@ bool MCR_IndentContactTerms(
     float3 origin = m._m03_m13_m23;
     float3 delta = origPosWS - origin;
 
-    uint tags = asuint(_VRChatContact_Data_MCR_Indent[index].y);
+    uint tags = MCR_INDENT_TAGS(index);
+    MCR_INDENT_ARM_AWAY(tags)
     float halfSeg = 0.0;
     MCR_IndentTargetShape(tags, maxScale, float3(len0, len1, len2), radius, halfSeg);
 
     float3 q = float3(dot(delta, u0), dot(delta, u1), dot(delta, u2));
+    MCR_INDENT_ARM_TAPER(tags, float3(len0, len1, len2), q.y, radius)
     float3 qClamp = float3(q.x, q.y - clamp(q.y, -halfSeg, halfSeg), q.z);
     float3 vFromAxis = u0 * qClamp.x + u1 * qClamp.y + u2 * qClamp.z;
     dAxis = sqrt(max(dot(vFromAxis, vFromAxis), 0.0));
@@ -252,6 +320,7 @@ bool MCR_IndentContactTerms(
     float backFade = saturate(_MCR_IndentBackFade);
     float backAllow = lerp(radius * 2.5 + maxDepth, max(0.55 * radius, 0.55 * maxDepth), backFade);
     frontGate = smoothstep(-backAllow - 0.35 * radius, 0.12 * radius, h);
+    MCR_INDENT_ARM_GATE(tags, frontGate)
 
     // True contact penetration depth: strictly zero until the sphere/capsule crosses the surface (h < radius).
     float rawPen = max(0.0, radius - h);
@@ -285,7 +354,6 @@ bool MCR_IndentContactTerms(
 // place and size of each breast (the transform's scale is the radius), so the region follows the bones without vertex data.
 // Without _MCR_INDENT_BREAST_ON every macro below is the plain material property and the shader is unchanged.
 #if defined(_MCR_INDENT_BREAST_ON)
-#define MCR_BREAST_SELF_INDEX 8
 
 // left / right: xyz = center (world), w = radius, 0 when the sender is missing.
 void MCR_BreastPair(out float4 left, out float4 right)
@@ -371,7 +439,9 @@ bool MCR_BreastApart(float3 posWS)
     MCR_BreastPair(mcrBreastL, mcrBreastR); \
     float mcrBreastW = MCR_BreastWeight(p, mcrBreastL, mcrBreastR); \
     float mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount; \
-    MCR_BreastProfile(mcrBreastW, mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount);
+    MCR_BreastProfile(mcrBreastW, mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount); \
+    mcrIndentArmWeight = mcrBreastW; \
+    if(mcrLocalAmount <= 0.0) return;
 #define MCR_INDENT_SOFTNESS mcrLocalSoftness
 #define MCR_INDENT_DEPTH    mcrLocalDepth
 #define MCR_INDENT_BULGE    mcrLocalBulge
@@ -504,7 +574,7 @@ float3 MCR_IndentCalcPatchEdgeFactors(
     if(_MCR_IndentTessEnable <= 0.5 || !MCR_IndentActive() || _MCR_IndentMaxDepth <= 0.0)
         return float3(1.0, 1.0, 1.0);
 
-    int count = MCR_IndentTargetCount();
+    int count = MCR_INDENT_COUNT;
     if(count <= 0)
         return float3(1.0, 1.0, 1.0);
 
@@ -549,12 +619,13 @@ float3 MCR_IndentCalcPatchEdgeFactors(
     float p0 = 0.0;
     float p1 = 0.0;
     float p2 = 0.0;
-    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    for(int i = 0; i < MCR_INDENT_MAX_LOOP; i++)
     {
         if(i >= count) break;
 
-        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
-        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        uint tags = MCR_INDENT_TAGS(i);
+        MCR_INDENT_NO_SOURCE(i, tags)
+        int pid = MCR_INDENT_PLAYER(i);
         bool skip0 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, h0, excludeOwn);
         bool skip1 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, h1, excludeOwn);
         bool skip2 = MCR_IndentShouldSkipSelf(tags, pid, selfPid, h2, excludeOwn);
@@ -563,7 +634,7 @@ float3 MCR_IndentCalcPatchEdgeFactors(
         bool eval2 = need2 && !(skip0 && skip1);
         if(!(eval0 || eval1 || eval2)) continue;
 
-        float4x4 m = _VRChatContact_Transforms_MCR_Indent[i];
+        float4x4 m = MCR_INDENT_MATRIX(i);
         float3 c0 = m._m00_m10_m20;
         float3 c1 = m._m01_m11_m21;
         float3 c2 = m._m02_m12_m22;
@@ -631,7 +702,7 @@ void Macaron_IndentOS_Ex(
     [branch]
     if(!MCR_IndentActive()) return;
 
-    int count = MCR_IndentTargetCount();
+    int count = MCR_INDENT_COUNT;
     [branch]
     if(MCR_INDENT_NO_CONTACT(count)) return;
 
@@ -676,12 +747,13 @@ void Macaron_IndentOS_Ex(
     float3 sidePushWS = float3(0.0, 0.0, 0.0);
     float shadowProd = 1.0;
 
-    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    for(int i = 0; i < MCR_INDENT_MAX_LOOP; i++)
     {
         if(i >= count) break;
 
-        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
-        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        uint tags = MCR_INDENT_TAGS(i);
+        MCR_INDENT_NO_SOURCE(i, tags)
+        int pid = MCR_INDENT_PLAYER(i);
         if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
 
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
@@ -840,7 +912,7 @@ void MCR_IndentEvalFS(
     [branch]
     if(!MCR_IndentActive()) return;
 
-    int count = MCR_IndentTargetCount();
+    int count = MCR_INDENT_COUNT;
     [branch]
     if(MCR_INDENT_NO_CONTACT_FS(count, origPosWS)) return;
 
@@ -861,12 +933,13 @@ void MCR_IndentEvalFS(
     float slopeMax = 0.0;
     float shadowProd = 1.0;
 
-    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    for(int i = 0; i < MCR_INDENT_MAX_LOOP; i++)
     {
         if(i >= count) break;
 
-        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
-        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        uint tags = MCR_INDENT_TAGS(i);
+        MCR_INDENT_NO_SOURCE(i, tags)
+        int pid = MCR_INDENT_PLAYER(i);
         if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
 
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;
@@ -927,7 +1000,7 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     [branch]
     if(!MCR_IndentActive()) return;
 
-    int count = MCR_IndentTargetCount();
+    int count = MCR_INDENT_COUNT;
     [branch]
     if(MCR_INDENT_NO_CONTACT_FS(count, indentPosHand.xyz)) return;
 
@@ -962,12 +1035,13 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     float bulgeProd = 1.0;
     float3 bulgeGradWS = float3(0.0, 0.0, 0.0);
 
-    for(int i = 0; i < MCR_INDENT_MAX_TARGETS; i++)
+    for(int i = 0; i < MCR_INDENT_MAX_LOOP; i++)
     {
         if(i >= count) break;
 
-        uint tags = asuint(_VRChatContact_Data_MCR_Indent[i].y);
-        int pid = asint(_VRChatContact_Data_MCR_Indent[i].x);
+        uint tags = MCR_INDENT_TAGS(i);
+        MCR_INDENT_NO_SOURCE(i, tags)
+        int pid = MCR_INDENT_PLAYER(i);
         if(MCR_IndentShouldSkipSelf(tags, pid, selfPid, vertexHand, excludeOwn)) continue;
 
         float radius, h, dAxis, penSoft, funnelR, tLat, frontGate, reach3D, u_i, gLatScalar;

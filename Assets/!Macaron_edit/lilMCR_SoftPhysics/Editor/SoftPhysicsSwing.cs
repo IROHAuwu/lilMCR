@@ -43,21 +43,12 @@ namespace lilMCR.SoftPhysics
         public static SoftSwing Of(SoftFrame frame, SoftSidePlan side)
         {
             Transform main = side.main;
-            // A short first bone would be a short lever; the end of the chain is the better place for the weight.
-            Vector3 arm = side.tip != null ? side.tip.localPosition : Vector3.zero;
-            float length = main.TransformVector(arm).magnitude;
-            for (Transform t = side.tip; t != null && length < 0.6f * side.reach; t = t.childCount > 0 ? t.GetChild(0) : null)
-            {
-                Vector3 a = main.InverseTransformPoint(t.position);
-                float l = main.TransformVector(a).magnitude;
-                if (l > length) { arm = a; length = l; }
-            }
-            if (length < 0.6f * side.reach)
-            {
-                Vector3 axis = length > 1e-5f ? arm.normalized : side.axis;
-                arm = axis * (side.reach / Mathf.Max(1e-6f, main.TransformVector(axis).magnitude));
-                length = side.reach;
-            }
+            // The middle of the breast itself, so it does not matter how the bones of the avatar are laid out.
+            Vector3 way = Quaternion.Inverse(frame.rotation) * (frame.ToWorld(side.shape.center) - main.position);
+            // A bone that already sits near the front still needs a lever.
+            way.z = Mathf.Max(way.z, 0.5f * side.reach);
+            Vector3 arm = main.InverseTransformVector(frame.rotation * way);
+            float length = way.magnitude;
             Vector3 front = main.TransformVector(arm).normalized;
             Quaternion rotation = frame.rotation;
             // A bone that does not point forward swings around its own direction.

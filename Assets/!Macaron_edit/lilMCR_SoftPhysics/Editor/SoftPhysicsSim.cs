@@ -82,8 +82,10 @@ namespace lilMCR.SoftPhysics
             Quaternion frame = space * swing.toFrame;
             Vector3 offset = Quaternion.Inverse(frame) * (from + d.normalized * length - home);
             offset = new Vector3(offset.x * swing.sideways, offset.y * swing.up, 0f);
-            Vector3 aim = front * (swing.Aim * swing.length) + frame * offset;
-            Quaternion turn = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(front, aim), swing.share);
+            Vector3 straight = Quaternion.Inverse(swing.toFrame) * axis, aim = straight * (swing.Aim * swing.length) + offset;
+            // The frame's up axis stays up, as in the aim constraint of the build.
+            Quaternion turn = Quaternion.LookRotation(aim, Vector3.up) * Quaternion.Inverse(Quaternion.LookRotation(straight, Vector3.up));
+            turn = Quaternion.Slerp(Quaternion.identity, frame * turn * Quaternion.Inverse(frame), swing.share);
             Angle = Quaternion.Angle(Quaternion.identity, turn);
             if (Angle > maxAngle)
             {

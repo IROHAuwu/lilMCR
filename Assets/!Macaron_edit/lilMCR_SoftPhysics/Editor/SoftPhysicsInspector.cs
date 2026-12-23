@@ -126,7 +126,13 @@ namespace lilMCR.SoftPhysics
 
             using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
                 EditorGUILayout.PropertyField(so.FindProperty("skinPress"), new GUIContent(SoftText.T("柔軟按壓（Skin Press）"),
-                    SoftText.T("手按下胸部時凹得更軟，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。")));
+                    SoftText.T("手和手臂壓到胸部時會軟軟凹陷，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。")));
+
+            using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
+            {
+                Percent(s, "arms", SoftText.T("手臂粗細"), SoftText.T("會推到胸部的手臂有多粗。100% 是依模型量出來的粗細，0% 是手臂不推胸部。袖子很蓬或手臂穿進胸部時可以調高。需要「最高」。"));
+                Percent(s, "dent", SoftText.T("凹陷深度"), SoftText.T("手和手臂先壓出多深的凹陷，才把胸部推開。需要「最高」與「柔軟按壓」。"));
+            }
 
             Popup(so, "menu", SoftText.T("遊戲內選單"), SoftText.Menus());
             var menu = (SoftMenu)so.FindProperty("menu").intValue;
@@ -209,6 +215,11 @@ namespace lilMCR.SoftPhysics
                     Line(SoftText.F("左右各分成中心與下緣、內側、外側四區，外圍會稍晚跟上（最多 {0:0.#} 度）。", plan.zoneSet.Left.angle));
                 else if (plan.quality >= SoftQuality.High)
                     Line(SoftText.T("沒有使用四區權重：網格的骨骼權重已滿，或自動品質為了留在上限內而省略。"));
+                if (plan.ArmsPush && plan.arms.Count > 0)
+                    Line(SoftText.F("手臂：上臂半徑約 {0:0.0} cm、前臂約 {1:0.0} cm，沿用角色原有的碰撞體 {2} 個。", 100f * plan.arms[0].Radius,
+                        100f * plan.arms[Mathf.Min(1, plan.arms.Count - 1)].Radius, plan.arms.FindAll(a => a.own != null).Count));
+                if (plan.walls.Count > 0)
+                    Line(SoftText.F("有 {0} 個碰撞體裝在身體上，會卡住胸部，所以胸部不使用它們（其他部位照常）。", plan.walls.Count));
                 if (plan.skinPress)
                     Line(SoftText.T(plan.press > 0f ? "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。" : "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。"));
                 else if (c.skinPress && plan.quality == SoftQuality.Ultra)
@@ -224,6 +235,36 @@ namespace lilMCR.SoftPhysics
         {
             EditorGUILayout.LabelField("• " + text, EditorStyles.wordWrappedLabel);
         }
+
+#if LILMCR_VRCSDK_AVATARS
+        // What touches: the arms, and the size of the breasts for them. Drawn on the avatar while the component is selected.
+        void OnSceneGUI()
+        {
+            if (plan == null || !plan.Ok || dirty || !plan.ArmsPush || Event.current.type != EventType.Repaint) return;
+            Handles.color = new Color(0.45f, 0.75f, 1f, 0.9f);
+            foreach (SoftArm arm in plan.arms)
+            {
+                if (arm.bone == null) continue;
+                arm.Now(out Vector3 from, out Vector3 to, out float scale);
+                Vector3 along = (to - from).normalized, u = Vector3.Cross(along, Mathf.Abs(along.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+                Handles.DrawWireDisc(from, along, arm.fromRadius * scale);
+                Handles.DrawWireDisc(to, along, arm.toRadius * scale);
+                for (int i = 0; i < 4; i++)
+                {
+                    Vector3 d = Quaternion.AngleAxis(90f * i, along) * u;
+                    Handles.DrawLine(from + d * arm.fromRadius * scale, to + d * arm.toRadius * scale);
+                }
+            }
+            Handles.color = new Color(1f, 0.6f, 0.8f, 0.9f);
+            foreach (SoftSidePlan side in new[] { plan.left, plan.right })
+            {
+                if (side.main == null) continue;
+                Vector3 middle = side.main.TransformPoint(side.middleLocal);
+                float r = plan.BallOf(side);
+                foreach (Vector3 n in new[] { Vector3.right, Vector3.up, Vector3.forward }) Handles.DrawWireDisc(middle, side.main.rotation * n, r);
+            }
+        }
+#endif
 
         void DrawButtons(MacaronSoftPhysics c)
         {

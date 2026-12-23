@@ -49,7 +49,7 @@ public static class SoftPhysicsChecks
         Scene before = SceneManager.GetActiveScene();
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
-        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
+        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
@@ -322,6 +322,44 @@ public static class SoftPhysicsChecks
             return r;
         }
 
+        /// <summary>Both arms as tapered tubes. The middle lies a little above the bone.</summary>
+        public SkinnedMeshRenderer Arms(string name, float r0, float r1, float above)
+        {
+            var bones = new[] { "LeftUpperArm", "LeftLowerArm", "RightUpperArm", "RightLowerArm" }.Select(n => root.GetComponentsInChildren<Transform>(true).First(t => t.name == n)).ToArray();
+            var v = new List<Vector3>();
+            var w = new List<BoneWeight>();
+            var tris = new List<int>();
+            const int round = 12, rings = 9;
+            for (int b = 0; b < 4; b++)
+            {
+                Vector3 to = bones[b].GetChild(0).localPosition;
+                int first = v.Count;
+                for (int j = 0; j < rings; j++)
+                    for (int i = 0; i < round; i++)
+                    {
+                        float k = j / (rings - 1f), a = 2f * Mathf.PI * i / round, r = Mathf.Lerp(r0, r1, k);
+                        v.Add(root.transform.InverseTransformPoint(bones[b].TransformPoint(to * k + new Vector3(0f, above + r * Mathf.Sin(a), r * Mathf.Cos(a)))));
+                        w.Add(new BoneWeight { boneIndex0 = b, weight0 = 1f });
+                        if (j == rings - 1) continue;
+                        int p = first + j * round + i, q = first + j * round + (i + 1) % round;
+                        tris.AddRange(new[] { p, q, p + round, q, q + round, p + round });
+                    }
+            }
+            var mesh = new Mesh { name = name + "Mesh", vertices = v.ToArray(), triangles = tris.ToArray(), boneWeights = w.ToArray() };
+            mesh.bindposes = bones.Select(b => b.worldToLocalMatrix * root.transform.localToWorldMatrix).ToArray();
+            mesh.uv = v.Select(p => new Vector2(p.x, p.y)).ToArray();
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
+            var go = new GameObject(name);
+            go.transform.SetParent(root.transform, false);
+            var s = go.AddComponent<SkinnedMeshRenderer>();
+            s.bones = bones;
+            s.sharedMesh = mesh;
+            s.sharedMaterial = body.sharedMaterial;
+            owned.Add(mesh);
+            return s;
+        }
+
         // An FX layer with one clip that switches an object on.
         public void AnimateActive(string path)
         {
@@ -496,11 +534,127 @@ public static class SoftPhysicsChecks
         var aim = bone.GetComponent<VRCAimConstraint>();
         Check(side + ": aims", aim != null && aim.IsActive && aim.Locked && aim.GlobalWeight > 0.1f && aim.GlobalWeight < 1f && aim.Sources.Count == 1);
         Vector3 front = bone.TransformDirection(aim.AimAxis).normalized, target = aim.Sources[0].SourceTransform.position - bone.position, to = weight.position - bone.position;
-        Check(side + ": rest pose unchanged", Vector3.Angle(front, target) < 0.05f && Vector3.Angle(front, to) < 0.05f);
+        Vector3 up = Vector3.ProjectOnPlane(aim.WorldUpTransform.TransformDirection(aim.WorldUpVector), front);
+        Check(side + ": rest pose unchanged", Vector3.Angle(front, target) < 0.05f && Vector3.Angle(front, to) < 0.05f && Vector3.Angle(bone.TransformDirection(aim.UpAxis), up) < 0.05f
+            && Quaternion.Angle(Quaternion.Euler(aim.RotationAtRest), bone.localRotation) < 0.05f);
+        Check(side + ": rolls with the chest only", aim.WorldUp == VRCConstraintBase.WorldUpType.ObjectRotationUp && aim.WorldUpTransform.parent == bone.parent);
         Check(side + ": small swings keep their size", Mathf.Abs(target.magnitude / to.magnitude - aim.GlobalWeight) < 1e-3f);
         var follow = aim.Sources[0].SourceTransform.parent.GetComponent<VRCPositionConstraint>();
         Check(side + ": running does not count", follow != null && follow.AffectsPositionX && follow.AffectsPositionY && !follow.AffectsPositionZ && follow.Sources[0].SourceTransform == weight);
         Check(side + ": meets the other side", pb.colliders.Count(c => c != null && c.name == "MCR_SoftMeet" && !c.transform.IsChildOf(weight)) == 1);
+    }
+
+    // ------------------------------------------------------------------ arms
+
+    static readonly string[] ArmBones = { "LeftUpperArm", "LeftLowerArm", "RightUpperArm", "RightLowerArm" };
+
+    static VRCPhysBoneCollider ArmCollider(Fixture f, string bone, Vector3 at, float radius, float height)
+    {
+        var c = f.root.GetComponentsInChildren<Transform>(true).First(t => t.name == bone).gameObject.AddComponent<VRCPhysBoneCollider>();
+        c.shapeType = VRCPhysBoneColliderBase.ShapeType.Capsule;
+        c.radius = radius;
+        c.height = height;
+        c.position = at;
+        c.rotation = Quaternion.FromToRotation(Vector3.up, Vector3.right);
+        return c;
+    }
+
+    // Sizes come from the mesh, whatever it is called, wherever the arm lies around its bone and however large the avatar is.
+    static void ArmsFitTheAvatar()
+    {
+        // 0: one mesh for the arms. 1: half size. 2: a loose sleeve over it. 3: arms shrunk under the sleeve. 4: no arm mesh. 5: double size, thin.
+        for (int mode = 0; mode < 6; mode++)
+            using (var f = new Fixture(true))
+            {
+                string label = $"arms {mode}: ";
+                float r0 = mode == 5 ? 0.02f : 0.045f, r1 = mode == 5 ? 0.015f : 0.03f, expected = 1f;
+                if (mode != 4) f.Arms("Arms", mode == 3 ? 0.1f * r0 : r0, mode == 3 ? 0.1f * r1 : r1, 0.008f);
+                if (mode == 2) { f.Arms("Sleeve", 2f * r0, 2f * r1, 0.008f); expected = 1.25f; }
+                if (mode == 3) f.Arms("Sleeve", r0, r1, 0.008f);
+                float scale = mode == 1 ? 0.5f : mode == 5 ? 2f : 1f;
+                f.root.transform.localScale = Vector3.one * scale;
+                object plan = Plan(f);
+                var arms = ((System.Collections.IEnumerable)Get(plan, "arms")).Cast<object>().ToArray();
+                Check(label + "four parts", arms.Length == 4);
+                for (int i = 0; i < 4; i++)
+                {
+                    Vector3 from = (Vector3)Get(arms[i], "from"), to = (Vector3)Get(arms[i], "to");
+                    float a = (float)Get(arms[i], "fromRadius"), b = (float)Get(arms[i], "toRadius"), length = (to - from).magnitude;
+                    if (mode == 4) { Check(label + "usual size", Mathf.Abs(a - b) < 1e-5f && a > 0.03f && a < 0.045f); continue; }
+                    float middle = 0.5f * (a + b) / (scale * expected);
+                    Check($"{label}{ArmBones[i]} {a * 1000f:F1} to {b * 1000f:F1} mm", Mathf.Abs(middle - 0.5f * (r0 + r1)) < 0.08f * r0 && a > b);
+                    Vector3 bone = ((Transform)Get(arms[i], "bone")).position;
+                    Check(label + "runs through the arm, not the bone", Mathf.Abs(from.y - bone.y - 0.008f * scale) < 0.002f * scale && Mathf.Abs(to.y - bone.y - 0.008f * scale) < 0.002f * scale);
+                    Check(label + "along the arm", length > 0.2f * scale && length < 0.3f * scale);
+                }
+
+                GameObject built = f.Build();
+                var colliders = built.GetComponentsInChildren<VRCPhysBoneCollider>(true).Where(c => c.name == "MCR_SoftArm").ToArray();
+                Check(label + "four colliders", colliders.Length == 4);
+                foreach (string side in new[] { "Breast_L", "Breast_R" })
+                {
+                    VRCPhysBoneBase pb = Swinging(built, side).Single();
+                    Check(label + side + " feels both arms", colliders.All(pb.colliders.Contains));
+                    float ball = pb.radius * pb.GetRootTransform().lossyScale.x;
+                    Check($"{label}{side} is a ball of {ball * 1000f:F1} mm at the front", ball > 0.015f * scale && ball < 0.06f * scale && pb.radiusCurve.Evaluate(0f) == 0f && pb.radiusCurve.Evaluate(1f) == 1f);
+                    foreach (VRCPhysBoneCollider c in colliders)
+                    {
+                        float half = Mathf.Max(0f, 0.5f * c.height - c.radius) * c.transform.lossyScale.x;
+                        Vector3 d = Swinging(built, side).Single().GetRootTransform().GetChild(0).position - c.transform.position;
+                        float free = (d - c.transform.up * Mathf.Clamp(Vector3.Dot(d, c.transform.up), -half, half)).magnitude - c.radius * c.transform.lossyScale.x - ball;
+                        Check($"{label}{side} touches no arm at rest, {free * 1000f:F1} mm", free > 0f);
+                    }
+                }
+                f.settings.sliders.arms = 0f;
+                Check(label + "off", f.Build().GetComponentsInChildren<VRCPhysBoneCollider>(true).All(c => c.name != "MCR_SoftArm"));
+            }
+    }
+
+    // What the avatar brings along: a fitting arm is used as it is, a bad one is replaced, one on the body is left out, others stay.
+    static void CollidersOfTheAvatar()
+    {
+        foreach (SoftQuality q in new[] { SoftQuality.Ultra, SoftQuality.High })
+            using (var f = new Fixture(true))
+            {
+                f.Arms("Arms", 0.045f, 0.03f, 0f);
+                VRCPhysBoneCollider good = ArmCollider(f, "LeftLowerArm", new Vector3(-0.12f, 0f, 0f), 0.037f, 0.3f), thick = ArmCollider(f, "RightLowerArm", new Vector3(0.12f, 0f, 0f), 0.09f, 0.3f),
+                    hand = ArmCollider(f, "LeftHand", Vector3.zero, 0.02f, 0.1f), body = ArmCollider(f, "Chest", new Vector3(0f, 0.05f, 0.02f), 0.08f, 0.2f), floor = ArmCollider(f, "SoftFixture", Vector3.zero, 0.1f, 0.1f);
+                floor.shapeType = VRCPhysBoneColliderBase.ShapeType.Plane;
+                floor.rotation = Quaternion.identity;
+                var pb = f.left.GetComponent<VRCPhysBone>();
+                pb.colliders = new List<VRCPhysBoneColliderBase> { null, good, thick, hand, body, floor };
+                f.settings.quality = q;
+                object plan = Plan(f);
+                GameObject built = f.Build();
+                string label = $"colliders {q}: ";
+                Check(label + "cost matches the plan", built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == 5 + (int)Get(plan, "addColliders"));
+                var used = Swinging(built, "Breast_L").Single().colliders;
+                string[] names = used.Select(c => c != null ? c.name : "null").OrderBy(n => n).ToArray();
+                string[] want = q == SoftQuality.Ultra ? new[] { "LeftHand", "LeftLowerArm", "MCR_SoftArm", "MCR_SoftArm", "MCR_SoftArm", "MCR_SoftMeet", built.name } : new[] { "LeftHand", "LeftLowerArm", "RightLowerArm", built.name };
+                Check(label + string.Join(" ", names), names.SequenceEqual(want.OrderBy(n => n)));
+                Check(label + "source untouched", pb.colliders.Count == 6 && f.root.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == 5);
+            }
+    }
+
+    // Auto never costs a rank, and an avatar that is past a limit already does not lose quality for nothing.
+    static void AutoKeepsTheRank()
+    {
+        MethodInfo fits = PlanType.GetMethod("Fits", Any);
+        bool Fits(int now, int add) { return (bool)fits.Invoke(null, new object[] { now, add, new[] { 16, 32 } }); }
+        Check("limits", Fits(10, 6) && !Fits(10, 7) && !Fits(16, 1) && Fits(17, 15) && !Fits(17, 16) && Fits(33, 40) && Fits(16, 0));
+        foreach ((int bones, string want) in new[] { (0, "Ultra"), (13, "Ultra"), (14, "Medium"), (20, "Ultra"), (30, "Medium"), (60, "Ultra") })
+            using (var f = new Fixture(true))
+            {
+                for (int i = 0; i < bones; i++)
+                {
+                    var t = new GameObject("Hair" + i).transform;
+                    t.SetParent(f.root.transform, false);
+                    t.gameObject.AddComponent<VRCPhysBone>();
+                }
+                f.settings.quality = SoftQuality.Auto;
+                string got = Get(Plan(f), "quality").ToString();
+                Check($"auto with {bones} PhysBones: {got}", got == want);
+            }
     }
 
     static Quaternion Inverse(this Quaternion q) { return Quaternion.Inverse(q); }
@@ -579,7 +733,7 @@ public static class SoftPhysicsChecks
                 using (var f = new Fixture(true))
                 {
                     f.settings.quality = q;
-                    f.settings.sliders = new SoftSliders { bounce = v, squash = v, aftershock = v, sideways = v, flow = v, support = v, swing = v, flatten = v, lengthen = v };
+                    f.settings.sliders = new SoftSliders { bounce = v, squash = v, aftershock = v, sideways = v, flow = v, support = v, swing = v, flatten = v, lengthen = v, arms = v, dent = v };
                     GameObject built = f.Build();
                     var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true);
                     bool sensor = q >= SoftQuality.High && v > 0f;
