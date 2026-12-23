@@ -108,6 +108,14 @@
         [HDR] _MCR_OffsetRimColor2 ("Offset Rim Color 2", Color) = (0.35,0.75,1,1)
         _MCR_OffsetRimIntensity2 ("Offset Rim Intensity 2", Range(0, 3)) = 0.8
         _MCR_OffsetRimDirection2 ("Offset Rim Direction 2", Vector) = (-0.95,0.2,-0.2,0)
+        [ToggleUI] _MCR_OffsetRimBlend ("Offset Rim Blend Colors", Float) = 1
+        _MCR_OffsetRimBlendWidth ("Offset Rim Blend Width", Range(0.05, 1.5)) = 0.8
+        [ToggleUI] _MCR_OffsetRimFollow ("Offset Rim Follows Light Menu", Float) = 1
+        _MCR_OffsetRimGradient ("Offset Rim Gradient (0 Off / 1 Top to Bottom / 2 Bottom to Top)", Float) = 0
+        _MCR_OffsetRimGradientRange ("Offset Rim Gradient Range (height)", Vector) = (0,1,0,0)
+        // Written by the tools (WriteAvatarBasis) and by the build pass: x = 1 / avatar height, y = height of the mesh origin.
+        [HideInInspector] _MCR_OffsetRimBody ("Offset Rim Body", Vector) = (0,0,0,0)
+        [HideInInspector] _MCR_OffsetRimScale ("Offset Rim Avatar Scale", Float) = 1
 
         // Uzumore (camera inside the mesh): the surface the camera went through is pushed back in front of it.
         [ToggleUI] _MCR_UzuEnable ("Uzumore", Float) = 1

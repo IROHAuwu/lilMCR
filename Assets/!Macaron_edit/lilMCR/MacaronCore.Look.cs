@@ -32,6 +32,11 @@ namespace liltoon_MCR
         public const string KeywordPcssHalftone = "_LMP_HALFTONE_ON";
 
         public const string PropRimMode = "_MCR_DepthRimMode";
+        public const string PropRimGradient = "_MCR_OffsetRimGradient";
+        /// <summary>Height of the avatar and of the mesh origin, for the height gradient (written by WriteAvatarBasis).</summary>
+        public const string PropRimBody = "_MCR_OffsetRimBody";
+        /// <summary>Avatar scale in VRChat, animated by the build pass (MacaronRimGradientPass).</summary>
+        public const string PropRimScale = "_MCR_OffsetRimScale";
         public const string PropHalftone = "_MCR_HalftoneEnable";
         public const string PropDroplet = "_MCR_DropletEnable";
         public const string PropDropletMask = "_MCR_DropletMask";
@@ -112,6 +117,12 @@ namespace liltoon_MCR
         private static bool DeclaresKeyword(Material m, string keyword)
         {
             return m.shader.keywordSpace.FindKeyword(keyword).isValid;
+        }
+
+        /// <summary>True when the material draws Offset Rim with a height gradient.</summary>
+        public static bool UsesRimGradient(Material m)
+        {
+            return IsMacaronMaterial(m) && IsOn(m, PropRimGradient) && IsOn(m, PropRimMode) && DeclaresKeyword(m, KeywordOffsetRim);
         }
 
         private static bool WantLook(Material m, string prop, bool keep, string keyword)
