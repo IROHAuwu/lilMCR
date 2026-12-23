@@ -28,5 +28,8 @@ namespace lilMCR.SoftPhysics
         public Transform rightBone;
         public SkinnedMeshRenderer bodyRenderer;
         public List<Renderer> excludedRenderers = new List<Renderer>();
+
+        /// <summary>Set on the preview's copy: the shape keys are made for the largest amounts, so every slider shows at once.</summary>
+        [NonSerialized] public bool wholeRange;
     }
 }

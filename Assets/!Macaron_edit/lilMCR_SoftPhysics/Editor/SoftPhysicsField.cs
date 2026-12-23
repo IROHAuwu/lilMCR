@@ -8,7 +8,7 @@ namespace lilMCR.SoftPhysics
         FlowLeft = 0,   // gravity points to the avatar's left
         FlowRight = 1,
         FlowBack = 2,   // lying on the back
-        FlowFront = 3,  // leaning forward
+        FlowFront = 3,  // face down
         FlowUp = 4,     // upside down
         SquashLeft = 5,
         SquashRight = 6,
@@ -26,108 +26,188 @@ namespace lilMCR.SoftPhysics
         public float sign;      // -1 left, +1 right
     }
 
+    /// <summary>How far each kind of shape goes.</summary>
+    internal struct SoftAmounts
+    {
+        public float flow;      // sideways and towards the head, 1 = as designed
+        public float flatten;   // share of the depth lost on the back
+        public float lengthen;  // share of the depth gained face down
+        public float squash;    // length change of the bone
+
+        /// <summary>The most any feel and slider can ask for.</summary>
+        public static readonly SoftAmounts Most = new SoftAmounts
+        {
+            flow = SoftTuning.MostFlow, flatten = SoftTuning.MostFlatten, lengthen = SoftTuning.MostLengthen, squash = SoftTuning.MostSquash,
+        };
+
+        public static SoftAmounts Of(SoftTuning t, bool gravity)
+        {
+            return new SoftAmounts
+            {
+                flow = gravity ? t.flow : 0f, flatten = gravity ? t.flatten : 0f, lengthen = gravity ? t.lengthen : 0f, squash = t.squash,
+            };
+        }
+
+        public float this[SoftShape s]
+        {
+            get
+            {
+                switch (s)
+                {
+                    case SoftShape.FlowBack: return flatten;
+                    case SoftShape.FlowFront: return lengthen;
+                    case SoftShape.FlowLeft: case SoftShape.FlowRight: case SoftShape.FlowUp: return flow;
+                    default: return squash;
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// The deformation as a displacement of space, not of one mesh. Skin and every layer of clothing sample the same
-    /// function, so as long as p -> p + D(p) stays one-to-one no layer can pass through another. That holds when the
-    /// norm of dD/dp is below 1; the constructor scales all shapes down together until the worst mix of a gravity
-    /// direction and both squash shapes stays under MaxStrain.
+    /// function, so as long as p -> p + D(p) stays one-to-one no layer can pass through another. That holds when D
+    /// presses no direction together completely: the symmetric part of -dD/dp stays below 1 everywhere, which makes the map
+    /// monotone. Sliding sideways and getting longer cost little there, unlike in the plain norm of dD/dp. The constructor
+    /// turns each kind of shape down until the worst mix of a gravity direction and both squash shapes stays under
+    /// MaxStrain. Every shape is linear in its amount, so a shape key made for one amount shows any other one exactly.
     /// </summary>
     internal sealed class SoftField
     {
         public const int ShapeCount = 9;
-        public const float MaxStrain = 0.7f;
-        const float Reach = 1.6f;       // sideways reach in radii
+        public const float MaxStrain = 0.8f;
+        const float MaxSquashStrain = 0.4f;     // the rest is left to gravity
+        const float Reach = 1.6f;               // sideways reach in radii
         const int Grid = 18;
 
+        struct Sample
+        {
+            public float side, back, front, up;     // strain for an amount of 1
+            public float squash;                    // both sides together, for an amount of 1
+        }
+
         readonly SoftSide left, right;
-        readonly float flow, squash;
+        readonly Sample[] samples;
+        readonly float[] amount = new float[ShapeCount];
 
-        /// <summary>1 when the requested strength fits, lower when it had to be reduced.</summary>
+        /// <summary>What was asked for.</summary>
+        public readonly SoftAmounts wanted;
+
+        /// <summary>1 when the requested strength fits, lower when a shape had to be reduced.</summary>
         public float Limiter { get; private set; }
-        /// <summary>Largest strain found for the unreduced shapes.</summary>
-        public float RequestedStrain { get; private set; }
 
-        public SoftField(SoftSide left, SoftSide right, float flow, float squash)
+        public SoftField(SoftSide left, SoftSide right, SoftAmounts wanted) : this(left, right, wanted, null) { }
+
+        SoftField(SoftSide left, SoftSide right, SoftAmounts wanted, Sample[] samples)
         {
             this.left = left;
             this.right = right;
-            this.flow = Mathf.Max(0f, flow);
-            this.squash = Mathf.Max(0f, squash);
-            Limiter = 1f;
-            RequestedStrain = WorstStrain();
-            if (RequestedStrain > MaxStrain) Limiter = MaxStrain / RequestedStrain;
+            this.wanted = wanted;
+            this.samples = samples ?? Measure();
+            Limit();
         }
+
+        /// <summary>The same breasts with other amounts. Much cheaper than a new field.</summary>
+        public SoftField With(SoftAmounts other) { return new SoftField(left, right, other, samples); }
 
         public static string Name(SoftShape s) { return "MCR_Soft_" + s; }
 
-        public bool Touches(Vector3 p) { return Weight(left, p) > 0f || Weight(right, p) > 0f; }
+        /// <summary>Amount after the limits.</summary>
+        public float Amount(SoftShape s) { return amount[(int)s]; }
 
-        public Vector3 Eval(SoftShape shape, Vector3 p)
+        public bool Touches(Vector3 p) { return Reaches(left, p) || Reaches(right, p); }
+
+        public Vector3 Eval(SoftShape shape, Vector3 p) { return amount[(int)shape] * Unit(shape, p); }
+
+        /// <summary>The displacement for an amount of 1.</summary>
+        public Vector3 Unit(SoftShape shape, Vector3 p)
         {
             switch (shape)
             {
-                case SoftShape.SquashLeft: return Limiter * Squash(left, p, squash);
-                case SoftShape.SquashRight: return Limiter * Squash(right, p, squash);
-                case SoftShape.StretchLeft: return Limiter * Squash(left, p, -squash);
-                case SoftShape.StretchRight: return Limiter * Squash(right, p, -squash);
-                default: return Limiter * (Flow(left, shape, p) + Flow(right, shape, p));
+                case SoftShape.SquashLeft: return Squash(left, p, 1f);
+                case SoftShape.SquashRight: return Squash(right, p, 1f);
+                case SoftShape.StretchLeft: return Squash(left, p, -1f);
+                case SoftShape.StretchRight: return Squash(right, p, -1f);
+                default:
+                    Vector3 a = Flow(left, shape, p), b = Flow(right, shape, p), sum = a + b;
+                    // Between the two, where both reach, the depth does not add up twice.
+                    if (shape == SoftShape.FlowBack) sum.z += a.z * b.z * 2f / (left.depth + right.depth);
+                    else if (shape == SoftShape.FlowFront) sum.z -= a.z * b.z * 2f / (left.depth + right.depth);
+                    return sum;
             }
         }
 
-        /// <summary>Columns of dD/dp.</summary>
-        public void Jacobian(SoftShape shape, Vector3 p, out Vector3 dx, out Vector3 dy, out Vector3 dz)
+        /// <summary>Columns of dD/dp for an amount of 1.</summary>
+        public void UnitJacobian(SoftShape shape, Vector3 p, out Vector3 dx, out Vector3 dy, out Vector3 dz)
         {
             float e = 0.01f * Mathf.Max(1e-4f, Mathf.Min(left.radius, right.radius));
             float k = 0.5f / e;
-            dx = (Eval(shape, p + new Vector3(e, 0, 0)) - Eval(shape, p - new Vector3(e, 0, 0))) * k;
-            dy = (Eval(shape, p + new Vector3(0, e, 0)) - Eval(shape, p - new Vector3(0, e, 0))) * k;
-            dz = (Eval(shape, p + new Vector3(0, 0, e)) - Eval(shape, p - new Vector3(0, 0, e))) * k;
+            dx = (Unit(shape, p + new Vector3(e, 0, 0)) - Unit(shape, p - new Vector3(e, 0, 0))) * k;
+            dy = (Unit(shape, p + new Vector3(0, e, 0)) - Unit(shape, p - new Vector3(0, e, 0))) * k;
+            dz = (Unit(shape, p + new Vector3(0, 0, e)) - Unit(shape, p - new Vector3(0, 0, e))) * k;
         }
 
-        Vector3 Flow(in SoftSide s, SoftShape shape, Vector3 p)
-        {
-            float w = Weight(s, p) * s.radius * flow;
-            if (w <= 0f) return Vector3.zero;
-            Vector2 q = Radial(s, p);
-            switch (shape)
-            {
-                case SoftShape.FlowLeft: return new Vector3(-0.16f * w, 0f, -0.02f * w);
-                case SoftShape.FlowRight: return new Vector3(0.16f * w, 0f, -0.02f * w);
-                case SoftShape.FlowBack: return new Vector3((0.09f * s.sign + 0.05f * q.x) * w, (0.04f + 0.05f * q.y) * w, -0.18f * w);
-                case SoftShape.FlowFront: return new Vector3(-0.05f * q.x * w, -0.05f * q.y * w, 0.12f * w);
-                default: return new Vector3(0f, 0.16f * w, -0.02f * w);
-            }
-        }
+        // ---------------------------------------------------------------- shapes
 
-        // Shorter along the axis, wider around it: lx = ly = 1 / sqrt(lz) keeps the volume.
-        static Vector3 Squash(in SoftSide s, Vector3 p, float amount)
-        {
-            float w = Weight(s, p);
-            if (w <= 0f || Mathf.Approximately(amount, 0f)) return Vector3.zero;
-            float widen = 1f / Mathf.Sqrt(Mathf.Clamp(1f - amount, 0.25f, 2f)) - 1f;
-            Vector2 q = Radial(s, p) * s.radius * widen * w;
-            // The bone already moves the tip; the shape adds half of the length change so thin skin follows as well.
-            return new Vector3(q.x, q.y, -0.5f * amount * s.depth * w);
-        }
-
-        static Vector2 Radial(in SoftSide s, Vector3 p)
-        {
-            return new Vector2(p.x - s.center.x, p.y - s.center.y) / s.radius;
-        }
-
-        // Smooth in every direction. Constant in front of the tip, so loose clothing moves with the skin under it.
-        static float Weight(in SoftSide s, Vector3 p)
+        // The model stands in gravity, so standing is the zero of every shape. Turned over, the breast first loses the sag it
+        // was modelled with (the small upward parts), then gives way in the new direction and keeps its volume.
+        static Vector3 Flow(in SoftSide s, SoftShape shape, Vector3 p)
         {
             float dx = p.x - s.center.x, dy = p.y - s.center.y, r = s.radius * Reach;
             float q = (dx * dx + dy * dy) / (r * r);
-            if (q >= 1f || p.z <= s.wall) return 0f;
+            if (q >= 1f || p.z <= s.wall) return Vector3.zero;
+            float lateral = (1f - q) * (1f - q);
             float h = Mathf.Clamp01((p.z - s.wall) / s.depth);
-            return (1f - q) * (1f - q) * h * h * (3f - 2f * h);
+            float w = lateral * Smooth(h) * Mathf.Min(s.radius, s.depth);  // sideways parts; a flat chest has little to move
+            float d = lateral * Ramp(h) * s.depth;              // depth parts
+            float middle = w * (1.3f - 0.8f * h);               // more around the middle than at the tip
+            dx /= s.radius;
+            dy /= s.radius;
+            switch (shape)
+            {
+                case SoftShape.FlowLeft: return new Vector3(-0.3f * w, 0.03f * w, -0.04f * d);
+                case SoftShape.FlowRight: return new Vector3(0.3f * w, 0.03f * w, -0.04f * d);
+                case SoftShape.FlowUp: return new Vector3(0f, 0.35f * w, 0.03f * d);
+                // Flat and wide, the weight slides towards the arms and the collarbones.
+                case SoftShape.FlowBack: return new Vector3(0.38f * s.sign * w + 0.45f * dx * middle, 0.34f * w + 0.55f * dy * middle, -d);
+                // Hangs: longer, with a narrower base and a full tip.
+                default: return new Vector3(-0.55f * dx * middle, 0.2f * w - 0.55f * dy * middle, d);
+            }
         }
 
-        float WorstStrain()
+        // Shorter along the axis, wider around it. The factors keep the volume at the amounts the feels use.
+        static Vector3 Squash(in SoftSide s, Vector3 p, float sign)
         {
-            float worst = 0f;
+            float dx = p.x - s.center.x, dy = p.y - s.center.y, r = s.radius * Reach;
+            float q = (dx * dx + dy * dy) / (r * r);
+            if (q >= 1f || p.z <= s.wall) return Vector3.zero;
+            float w = (1f - q) * (1f - q) * Smooth(Mathf.Clamp01((p.z - s.wall) / s.depth));
+            float widen = sign > 0f ? 0.58f : -0.43f;
+            // The bone already moves the tip; the shape adds half of the length change so thin skin follows as well.
+            return new Vector3(dx * widen * w, dy * widen * w, -0.5f * sign * s.depth * w);
+        }
+
+        static bool Reaches(in SoftSide s, Vector3 p)
+        {
+            float dx = p.x - s.center.x, dy = p.y - s.center.y, r = s.radius * Reach;
+            return dx * dx + dy * dy < r * r && p.z > s.wall;
+        }
+
+        static float Smooth(float h) { return h * h * (3f - 2f * h); }
+
+        // 0 to 1 like Smooth, but close to a straight line: the same length change with less strain.
+        static float Ramp(float h)
+        {
+            const float soft = 0.2f, k = 1f / (1f - soft);
+            if (h < soft) return 0.5f * k * h * h / soft;
+            if (h > 1f - soft) return 1f - 0.5f * k * (1f - h) * (1f - h) / soft;
+            return k * (h - 0.5f * soft);
+        }
+
+        // ---------------------------------------------------------------- limits
+
+        Sample[] Measure()
+        {
+            var list = new System.Collections.Generic.List<Sample>(2 * (Grid + 1) * (Grid + 1) * (Grid + 1));
             foreach (SoftSide s in new[] { left, right })
             {
                 float r = s.radius * Reach;
@@ -136,31 +216,90 @@ namespace lilMCR.SoftPhysics
                         for (int k = 0; k <= Grid; k++)
                         {
                             var p = new Vector3(s.center.x + r * (2f * i / Grid - 1f), s.center.y + r * (2f * j / Grid - 1f), s.wall + s.depth * 1.05f * k / Grid);
-                            if (Weight(s, p) <= 0f) continue;
-                            worst = Mathf.Max(worst, StrainAt(p));
+                            if (Reaches(s, p)) list.Add(At(p));
                         }
             }
-            return worst;
+            return list.ToArray();
         }
 
-        /// <summary>
-        /// Upper bound of the strain at p over every unit gravity direction, with both sides fully squashed or stretched.
-        /// Frobenius norms are never smaller than the operator norm, and |gx| a + |gy| b + |gz| c is at most sqrt(a2+b2+c2).
-        /// </summary>
+        Sample At(Vector3 p)
+        {
+            return new Sample
+            {
+                side = Mathf.Max(Strain(SoftShape.FlowLeft, p), Strain(SoftShape.FlowRight, p)),
+                back = Strain(SoftShape.FlowBack, p), front = Strain(SoftShape.FlowFront, p), up = Strain(SoftShape.FlowUp, p),
+                squash = Mathf.Max(Strain(SoftShape.SquashLeft, p), Strain(SoftShape.StretchLeft, p))
+                    + Mathf.Max(Strain(SoftShape.SquashRight, p), Strain(SoftShape.StretchRight, p)),
+            };
+        }
+
+        // Largest eigenvalue of -(J + J transposed) / 2, not below 0: how much the shape presses its worst direction together.
+        float Strain(SoftShape shape, Vector3 p)
+        {
+            UnitJacobian(shape, p, out Vector3 x, out Vector3 y, out Vector3 z);
+            return Mathf.Max(0f, Largest(-x.x, -y.y, -z.z, -0.5f * (x.y + y.x), -0.5f * (x.z + z.x), -0.5f * (y.z + z.y)));
+        }
+
+        // Squash first, then every gravity direction on its own, then all of them together: asking for a lot of one kind
+        // takes as little as possible from the others.
+        void Limit()
+        {
+            float squash = Mathf.Max(0f, wanted.squash), flow = Mathf.Max(0f, wanted.flow);
+            float flatten = Mathf.Max(0f, wanted.flatten), lengthen = Mathf.Max(0f, wanted.lengthen);
+            float worst = 0f;
+            foreach (Sample s in samples) worst = Mathf.Max(worst, s.squash);
+            if (worst * squash > MaxSquashStrain) squash = MaxSquashStrain / worst;
+
+            float back = 0f, front = 0f, side = 0f;
+            foreach (Sample s in samples)
+            {
+                float room = 1f / (MaxStrain - s.squash * squash);
+                back = Mathf.Max(back, s.back * room);
+                front = Mathf.Max(front, s.front * room);
+                side = Mathf.Max(side, Mathf.Max(s.up, s.side) * room);
+            }
+            if (back * flatten > 1f) flatten = 1f / back;
+            if (front * lengthen > 1f) lengthen = 1f / front;
+            if (side * flow > 1f) flow = 1f / side;
+
+            float mix = 0f;
+            if (flow > 0f || flatten > 0f || lengthen > 0f)
+                foreach (Sample s in samples) mix = Mathf.Max(mix, Gravity(s, flow, flatten, lengthen) / (MaxStrain - s.squash * squash));
+            float together = mix > 1f ? 1f / mix : 1f;
+            var final = new SoftAmounts { flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash };
+            Limiter = 1f;
+            for (int i = 0; i < ShapeCount; i++)
+            {
+                amount[i] = final[(SoftShape)i];
+                float asked = wanted[(SoftShape)i];
+                if (asked > 0f) Limiter = Mathf.Min(Limiter, amount[i] / asked);
+            }
+        }
+
+        /// <summary>Upper bound of the strain at p over every unit gravity direction, with both sides fully squashed or stretched.</summary>
         internal float StrainAt(Vector3 p)
         {
-            float x = Mathf.Max(Norm(SoftShape.FlowLeft, p), Norm(SoftShape.FlowRight, p));
-            float z = Mathf.Max(Norm(SoftShape.FlowBack, p), Norm(SoftShape.FlowFront, p));
-            float y = Norm(SoftShape.FlowUp, p);
-            return Mathf.Sqrt(x * x + y * y + z * z)
-                + Mathf.Max(Norm(SoftShape.SquashLeft, p), Norm(SoftShape.StretchLeft, p))
-                + Mathf.Max(Norm(SoftShape.SquashRight, p), Norm(SoftShape.StretchRight, p));
+            Sample s = At(p);
+            return Gravity(s, Amount(SoftShape.FlowUp), Amount(SoftShape.FlowBack), Amount(SoftShape.FlowFront)) + s.squash * Amount(SoftShape.SquashLeft);
         }
 
-        float Norm(SoftShape shape, Vector3 p)
+        // For a unit g, |gx| a + |gy| b + |gz| c is at most sqrt(a2 + b2 + c2).
+        static float Gravity(in Sample s, float flow, float flatten, float lengthen)
         {
-            Jacobian(shape, p, out Vector3 a, out Vector3 b, out Vector3 c);
-            return Mathf.Sqrt(a.sqrMagnitude + b.sqrMagnitude + c.sqrMagnitude);
+            float x = s.side * flow, y = s.up * flow, z = Mathf.Max(s.back * flatten, s.front * lengthen);
+            return Mathf.Sqrt(x * x + y * y + z * z);
+        }
+
+        // Largest eigenvalue of a symmetric 3x3 matrix in closed form.
+        static float Largest(float xx, float yy, float zz, float xy, float xz, float yz)
+        {
+            float mean = (xx + yy + zz) / 3f, a = xx - mean, b = yy - mean, c = zz - mean;
+            float p = Mathf.Sqrt((a * a + b * b + c * c + 2f * (xy * xy + xz * xz + yz * yz)) / 6f);
+            if (p < 1e-9f) return mean;
+            float k = 1f / p;
+            a *= k; b *= k; c *= k; xy *= k; xz *= k; yz *= k;
+            float half = 0.5f * (a * (b * c - yz * yz) - xy * (xy * c - yz * xz) + xz * (xy * yz - b * xz));
+            return mean + 2f * p * Mathf.Cos(Mathf.Acos(Mathf.Clamp(half, -1f, 1f)) / 3f);
         }
     }
 }

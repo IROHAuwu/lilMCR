@@ -171,15 +171,16 @@ namespace lilMCR.SoftPhysics
             for (int i = 0; i < SoftField.ShapeCount; i++)
             {
                 var s = (SoftShape)i;
-                bool flow = s <= SoftShape.FlowUp;
-                if (flow ? plan.quality >= SoftQuality.High && plan.tuning.flow > 0f : plan.tuning.squash > 0f) shapes.Add(s);
+                bool gravity = s <= SoftShape.FlowUp;
+                float amount = plan.range != null && (!gravity || plan.quality >= SoftQuality.High) ? plan.range.Value[s] : plan.field.Amount(s);
+                if (amount > 0f) shapes.Add(s);
             }
             var added = new List<SoftShape>();
             foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in plan.skins)
             {
                 SkinnedMeshRenderer r = e.Key;
                 Mesh source = r.sharedMesh;
-                Mesh mesh = SoftShapeBuilder.Build(r, e.Value, plan.frame, plan.field, shapes, added);
+                Mesh mesh = SoftShapeBuilder.Build(r, e.Value, plan.frame, plan.field, shapes, added, plan.range);
                 if (mesh == null) continue;
                 Replace(ctx, r, source, mesh);
                 own.Add(mesh);

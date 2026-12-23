@@ -174,8 +174,12 @@ namespace lilMCR.SoftPhysics
             return t * t * (3f - 2f * t);
         }
 
-        /// <summary>Returns a copy of the mesh with the soft shapes added, or null when none of them reaches this renderer.</summary>
-        public static Mesh Build(SkinnedMeshRenderer r, SoftSkin skin, SoftFrame frame, SoftField field, IReadOnlyList<SoftShape> shapes, List<SoftShape> added)
+        /// <summary>
+        /// Returns a copy of the mesh with the soft shapes added, or null when none of them reaches this renderer.
+        /// With a range the keys reach that far; at the field's own amounts they still look exactly like a build without one.
+        /// </summary>
+        public static Mesh Build(SkinnedMeshRenderer r, SoftSkin skin, SoftFrame frame, SoftField field, IReadOnlyList<SoftShape> shapes, List<SoftShape> added,
+            SoftAmounts? range = null)
         {
             added.Clear();
             Mesh source = r.sharedMesh;
@@ -203,20 +207,26 @@ namespace lilMCR.SoftPhysics
             var dt = new Vector3[n];
             foreach (SoftShape shape in shapes)
             {
-                float largest = 0f;
+                float largest = 0f, amount = field.Amount(shape), gain = 1f;
+                if (range != null)
+                {
+                    float most = range.Value[shape];
+                    amount = Mathf.Max(amount, 0.25f * most);
+                    gain = most / amount;
+                }
                 for (int i = 0; i < hit.Count; i++)
                 {
                     int v = hit[i];
                     float w = Follow(skin.torso[v]);
-                    Vector3 d = field.Eval(shape, local[v]) * w;
+                    Vector3 d = field.Unit(shape, local[v]) * (amount * w);
                     largest = Mathf.Max(largest, d.sqrMagnitude);
-                    dv[v] = inverse[i].MultiplyVector(frame.rotation * d);
+                    dv[v] = inverse[i].MultiplyVector(frame.rotation * d) * gain;
                     if (!hasN && !hasT) continue;
-                    field.Jacobian(shape, local[v], out Vector3 jx, out Vector3 jy, out Vector3 jz);
-                    jx *= w; jy *= w; jz *= w;
+                    field.UnitJacobian(shape, local[v], out Vector3 jx, out Vector3 jy, out Vector3 jz);
+                    jx *= amount * w; jy *= amount * w; jz *= amount * w;
                     Matrix4x4 m = skin.matrix[v];
-                    if (hasN) dn[v] = NormalDelta(normals[v], m, inverse[i], frame.rotation, jx, jy, jz);
-                    if (hasT) dt[v] = TangentDelta(tangents[v], m, inverse[i], frame.rotation, jx, jy, jz);
+                    if (hasN) dn[v] = NormalDelta(normals[v], m, inverse[i], frame.rotation, jx, jy, jz) * gain;
+                    if (hasT) dt[v] = TangentDelta(tangents[v], m, inverse[i], frame.rotation, jx, jy, jz) * gain;
                 }
                 if (largest < MinimumMove * MinimumMove) continue;
                 if (result == null)

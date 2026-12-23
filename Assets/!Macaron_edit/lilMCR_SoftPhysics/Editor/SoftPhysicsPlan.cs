@@ -53,6 +53,7 @@ namespace lilMCR.SoftPhysics
         public SoftQuality quality;
         public SoftTuning tuning;
         public SoftField field;
+        public SoftAmounts? range;          // preview only: the amounts the shape keys are made for
         public bool zones;
         public bool skinPress;              // the body's breast materials take the breast profile of Skin Press
         public float press;                 // metres each side may be pushed flat against the other, 0 = they stop before touching
@@ -165,8 +166,8 @@ namespace lilMCR.SoftPhysics
                     SoftSkin s = plan.Read(r);
                     if (s != null) plan.skins.Add(new KeyValuePair<SkinnedMeshRenderer, SoftSkin>(r, s));
                 }
-                float flow = plan.quality >= SoftQuality.High ? plan.tuning.flow : 0f;
-                plan.field = new SoftField(plan.left.shape, plan.right.shape, flow, plan.tuning.squash);
+                plan.field = new SoftField(plan.left.shape, plan.right.shape, SoftAmounts.Of(plan.tuning, plan.quality >= SoftQuality.High));
+                if (settings.wholeRange) plan.range = SoftAmounts.Most;
                 if (plan.zones)
                 {
                     plan.zoneSet = SoftZones.Create(plan, plan.field, plan.skins);
@@ -562,6 +563,12 @@ namespace lilMCR.SoftPhysics
             Cost(quality);
         }
 
+        /// <summary>The shape follows gravity, which needs the sensor.</summary>
+        public bool Flows(SoftQuality q)
+        {
+            return q >= SoftQuality.High && (tuning.flow > 0f || tuning.flatten > 0f || tuning.lengthen > 0f);
+        }
+
         void Cost(SoftQuality q)
         {
             int own = 0;
@@ -571,7 +578,7 @@ namespace lilMCR.SoftPhysics
             addPhysBones = both.Count > 0 && left.own.Count == 0 && right.own.Count == 0 ? 2 - both.Count : own;
             addColliders = 0;
             addContacts = 0;
-            if (q >= SoftQuality.High && tuning.flow > 0f) { addPhysBones++; addContacts = 4; }
+            if (Flows(q)) { addPhysBones++; addContacts = 4; }
             if (zones) addPhysBones += 2;
             if (q >= SoftQuality.Ultra) addColliders = 4;
         }

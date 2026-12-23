@@ -58,7 +58,7 @@ namespace lilMCR.SoftPhysics
                     result.switchable.Add(pb);
                 }
             foreach (VRCPhysBoneBase pb in result.switchable) pb.resetWhenDisabled = true;
-            if (plan.quality >= SoftQuality.High && plan.tuning.flow > 0f) result.sensor = AddSensor(plan, result);
+            if (plan.Flows(plan.quality)) result.sensor = AddSensor(plan, result);
             return result;
         }
 

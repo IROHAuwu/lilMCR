@@ -81,11 +81,15 @@ public static class SoftPhysicsChecks
             Check("support steadies", Of(s => { s.support = 2f; return s; }).pull > Of(s => { s.support = 0f; return s; }).pull);
             Check("squash off", Of(s => { s.squash = 0f; return s; }).squash == 0f);
             Check("flow off", Of(s => { s.flow = 0f; return s; }).flow == 0f);
+            Check("flatten and lengthen on their own", Of(s => { s.flatten = 0f; return s; }).flatten == 0f && Of(s => { s.flatten = 0f; return s; }).lengthen > 0f
+                && Of(s => { s.lengthen = 0f; return s; }).lengthen == 0f && Of(s => { s.flow = 0f; return s; }).flatten > 0f);
+            SoftTuning most = Of(s => { s.flow = s.flatten = s.lengthen = s.squash = 2f; return s; });
+            Check("inside the preview's range", most.flow <= SoftTuning.MostFlow && most.flatten <= SoftTuning.MostFlatten && most.lengthen <= SoftTuning.MostLengthen && most.squash <= SoftTuning.MostSquash);
             Check("swing off", Of(s => { s.swing = 0f; return s; }).pitch == 0f);
             foreach (float bad in new[] { float.NaN, float.PositiveInfinity, -5f, 500f })
             {
-                SoftTuning t = Of(s => { s.bounce = s.squash = s.aftershock = s.sideways = s.flow = s.support = s.swing = bad; return s; });
-                Check("finite", new[] { t.pull, t.spring, t.immobile, t.gravity, t.pitch, t.yaw, t.squash, t.stretchMotion, t.flow }.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f));
+                SoftTuning t = Of(s => { s.bounce = s.squash = s.aftershock = s.sideways = s.flow = s.support = s.swing = s.flatten = s.lengthen = bad; return s; });
+                Check("finite", new[] { t.pull, t.spring, t.immobile, t.gravity, t.pitch, t.yaw, t.squash, t.stretchMotion, t.flow, t.flatten, t.lengthen }.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f));
                 Check("in PhysBone range", t.pull <= 1f && t.spring <= 1f && t.immobile <= 1f && t.gravity <= 1f && t.stretchMotion <= 1f);
             }
         }
@@ -100,8 +104,13 @@ public static class SoftPhysicsChecks
             c.quality = SoftQuality.High;
             c.feel = SoftFeel.Jelly;
             c.sliders.flow = 1.37f;
+            c.sliders.lengthen = 0.4f;
             Check("round trip", SoftShareCode.TryDecode(" " + SoftShareCode.Encode(c) + "\n", out SoftQuality q, out SoftFeel f, out SoftSliders s)
-                && q == c.quality && f == c.feel && Mathf.Approximately(s.flow, 1.37f));
+                && q == c.quality && f == c.feel && Mathf.Approximately(s.flow, 1.37f) && Mathf.Approximately(s.lengthen, 0.4f));
+            // A code made before the gravity sliders existed.
+            string old = "MCRSP1:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                "{\"version\":1,\"quality\":2,\"feel\":5,\"sliders\":{\"bounce\":0.5,\"squash\":1,\"aftershock\":1,\"sideways\":1,\"flow\":1,\"support\":1,\"swing\":1}}"));
+            Check("old code", SoftShareCode.TryDecode(old, out _, out _, out s) && s.bounce == 0.5f && s.flatten == 1f && s.lengthen == 1f);
             foreach (string bad in new[] { null, "", "hello", "MCRSP1:", "MCRSP1:%%%", "MCRSP1:" + Convert.ToBase64String(new byte[] { 1, 2, 3 }), "MCRSP2:e30=" })
                 Check("rejects " + bad, !SoftShareCode.TryDecode(bad, out _, out _, out _));
         }
@@ -120,6 +129,16 @@ public static class SoftPhysicsChecks
         SideType.GetField("sign").SetValue(s, sign);
         return s;
     }
+
+    static object Field(object left, object right, float flow, float flatten, float lengthen, float squash)
+    {
+        Type type = Code.GetType("lilMCR.SoftPhysics.SoftAmounts", true);
+        object a = Activator.CreateInstance(type);
+        foreach (var (name, v) in new[] { ("flow", flow), ("flatten", flatten), ("lengthen", lengthen), ("squash", squash) }) type.GetField(name).SetValue(a, v);
+        return Activator.CreateInstance(FieldType, left, right, a);
+    }
+
+    static float Amount(object field, int shape) { return (float)FieldType.GetMethod("Amount").Invoke(field, new object[] { Enum.ToObject(ShapeType, shape) }); }
 
     static Func<int, Vector3, Vector3> Evaluator(object field)
     {
@@ -141,7 +160,14 @@ public static class SoftPhysicsChecks
         // Flat, average, large and nearly touching pairs at the strongest settings.
         foreach (var (x, radius, depth) in new[] { (0.045f, 0.045f, 0.022f), (0.05f, 0.05f, 0.06f), (0.09f, 0.10f, 0.14f), (0.03f, 0.05f, 0.05f) })
         {
-            object field = Activator.CreateInstance(FieldType, Side(new Vector3(-x, 0, 0.05f), radius, depth, -1f), Side(new Vector3(x, 0, 0.05f), radius, depth, 1f), 2.7f, 0.6f);
+            object l = Side(new Vector3(-x, 0, 0.05f), radius, depth, -1f), r = Side(new Vector3(x, 0, 0.05f), radius, depth, 1f);
+            object normal = Field(l, r, 1f, 0.36f, 0.26f, 0.18f);
+            Check($"natural keeps {Amount(normal, 2):F3} {Amount(normal, 3):F3}", Amount(normal, 2) > 0.27f && Amount(normal, 3) > 0.19f);
+            Vector3 tip = Evaluator(normal)(2, new Vector3(x, 0, 0.05f + 0.5f * depth));
+            Check($"flattens by the amount shown: {tip.z / depth:F3}", Mathf.Abs(tip.z / depth + Amount(normal, 2)) < 0.05f);
+            object flat = Field(l, r, 1f, 0.7f, 0.26f, 0.18f);
+            Check($"a flatter back leaves the rest: {Amount(flat, 2):F3} {Amount(flat, 3):F3} {Amount(flat, 0):F3}", Amount(flat, 2) > 0.28f && Amount(flat, 3) > 0.15f && Amount(flat, 0) > 0.6f);
+            object field = Field(l, r, 2.7f, 0.7f, 0.6f, 0.6f);
             Check("strong settings are reduced", (float)FieldType.GetProperty("Limiter").GetValue(field) < 1f);
             Func<int, Vector3, Vector3> eval = Evaluator(field);
             for (int i = 0; i < 4000; i++)
@@ -150,8 +176,9 @@ public static class SoftPhysicsChecks
                 float a = R(-1, 1), b = R(-1, 1);
                 var p = new Vector3(R(-2, 2) * radius, R(-1.7f, 1.7f) * radius, 0.05f + R(-0.6f, 0.9f) * depth);
                 Vector3 q = p + new Vector3(R(-1, 1), R(-1, 1), R(-1, 1)).normalized * radius * Mathf.Pow(10f, R(-3f, 0f));
-                float moved = (Mix(eval, g, a, b, p) - Mix(eval, g, a, b, q)).magnitude, apart = (p - q).magnitude;
-                Check($"strain {moved / apart:F3}", moved <= 0.75f * apart);
+                // Monotone, so nothing folds over and no layer passes another.
+                float kept = 1f + Vector3.Dot(Mix(eval, g, a, b, p) - Mix(eval, g, a, b, q), p - q) / (p - q).sqrMagnitude;
+                Check($"kept apart {kept:F3}", kept >= 0.15f);
             }
             Check("still far away", Mix(eval, Vector3.right, 1f, 1f, new Vector3(0.6f, 0, 0.1f)) == Vector3.zero);
             Check("still at the back", Mix(eval, Vector3.right, 1f, 1f, new Vector3(x, 0, -0.3f)) == Vector3.zero);
@@ -536,7 +563,7 @@ public static class SoftPhysicsChecks
                 using (var f = new Fixture(true))
                 {
                     f.settings.quality = q;
-                    f.settings.sliders = new SoftSliders { bounce = v, squash = v, aftershock = v, sideways = v, flow = v, support = v, swing = v };
+                    f.settings.sliders = new SoftSliders { bounce = v, squash = v, aftershock = v, sideways = v, flow = v, support = v, swing = v, flatten = v, lengthen = v };
                     GameObject built = f.Build();
                     var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true);
                     bool sensor = q >= SoftQuality.High && v > 0f;
@@ -840,6 +867,39 @@ public static class SoftPhysicsChecks
         }
     }
 
+    // The body stands still and only the breasts swing: the drawn skin has to change, not just the bones.
+    static void PictureFollowsTheBones(Type type, EditorWindow w, object sim)
+    {
+        type.GetField("motion", Any).SetValue(w, Enum.ToObject(type.GetNestedType("Motion", Any), 0));
+        type.GetField("view", Any).SetValue(w, new Rect(0, 0, 256, 256));
+        type.GetField("zoom", Any).SetValue(w, 2f);
+        type.GetField("orbit", Any).SetValue(w, new Vector2(70, 10));
+        Color32[] Shoot()
+        {
+            type.GetMethod("Draw", Any).Invoke(w, null);
+            var image = (Texture)type.GetField("image", Any).GetValue(w);
+            RenderTexture rt = RenderTexture.GetTemporary(256, 256, 0), active = RenderTexture.active;
+            Graphics.Blit(image, rt);
+            RenderTexture.active = rt;
+            var t = new Texture2D(256, 256, TextureFormat.RGBA32, false);
+            t.ReadPixels(new Rect(0, 0, 256, 256), 0, 0);
+            RenderTexture.active = active;
+            RenderTexture.ReleaseTemporary(rt);
+            Color32[] pixels = t.GetPixels32();
+            Object.DestroyImmediate(t);
+            return pixels;
+        }
+        int Changed(Color32[] a, Color32[] b) { return a.Zip(b, (p, q) => Mathf.Abs(p.r - q.r) + Mathf.Abs(p.g - q.g) + Mathf.Abs(p.b - q.b) > 12 ? 1 : 0).Sum(); }
+        type.GetMethod("Advance", Any).Invoke(w, new object[] { 20f });
+        Color32[] rest = Shoot(), again = Shoot();
+        Check($"still picture {Changed(rest, again)}", Changed(rest, again) == 0);
+        sim.GetType().GetMethod("Push").Invoke(sim, new object[] { new Vector3(0f, 12f, 0f) });
+        type.GetMethod("Advance", Any).Invoke(w, new object[] { 0.12f });
+        int moved = Changed(rest, Shoot());
+        Debug.Log($"MCR INFO preview picture: {moved} pixels move");
+        Check($"picture moves {moved}", moved > 50);
+    }
+
     static void PreviewLeavesTheSceneAlone()
     {
         Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
@@ -855,11 +915,33 @@ public static class SoftPhysicsChecks
                 Check("preview ready: " + type.GetProperty("Problem", Any).GetValue(w), (bool)type.GetProperty("Ready", Any).GetValue(w));
                 Check("copy left the scene", f.root.scene.rootCount == objects);
                 object sim = type.GetProperty("Sim", Any).GetValue(w);
-                type.GetMethod("Advance", Any).Invoke(w, new object[] { 1f });
+                type.GetField("motion", Any).SetValue(w, Enum.ToObject(type.GetNestedType("Motion", Any), 1));
+                type.GetMethod("Advance", Any).Invoke(w, new object[] { 1.1f });
                 type.GetMethod("Draw", Any).Invoke(w, null);
                 Check("picture", type.GetField("image", Any).GetValue(w) as Texture != null);
+                PictureFollowsTheBones(type, w, sim);
                 Check("moves", (float)sim.GetType().GetProperty("LeftAngle", Any).GetValue(sim) > 0f);
                 Check("source untouched", f.body.sharedMesh == mesh && f.root.GetComponentsInChildren<Component>(true).Length == parts && f.left.localRotation == Quaternion.Euler(8, 10, 40));
+                // A slider moved while the preview runs shows what a new build would give.
+                f.settings.sliders.flatten = 0.6f;
+                f.settings.sliders.lengthen = 1.5f;
+                f.settings.sliders.squash = 0.8f;
+                sim.GetType().GetMethod("Tune", new[] { typeof(SoftTuning) }).Invoke(sim, new object[] { SoftTuning.Resolve(f.settings.feel, f.settings.sliders) });
+                object field = Get(Plan(f), "field"), shown = sim.GetType().GetProperty("Field").GetValue(sim);
+                for (int i = 0; i < 9; i++) Check($"live amount {i}", Mathf.Abs(Amount(field, i) - Amount(shown, i)) < 1e-5f);
+                Mesh live = ((SkinnedMeshRenderer)Get(type.GetProperty("Plan", Any).GetValue(w), "body")).sharedMesh, made = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body").sharedMesh;
+                object range = Get(type.GetProperty("Plan", Any).GetValue(w), "range");
+                var a = new Vector3[live.vertexCount];
+                var b = new Vector3[made.vertexCount];
+                for (int i = 0; i < 9; i++)
+                {
+                    string shape = "MCR_Soft_" + Enum.ToObject(ShapeType, i);
+                    live.GetBlendShapeFrameVertices(live.GetBlendShapeIndex(shape), 0, a, null, null);
+                    made.GetBlendShapeFrameVertices(made.GetBlendShapeIndex(shape), 0, b, null, null);
+                    float share = Amount(shown, i) / (float)range.GetType().GetProperty("Item").GetValue(range, new object[] { Enum.ToObject(ShapeType, i) });
+                    Check($"live {shape}", share > 0f && share <= 1f && a.Zip(b, (p, q) => (p * share - q).magnitude).Max() < 1e-5f);
+                }
+                objects = f.root.scene.rootCount;
                 type.GetMethod("Rebuild", Any).Invoke(w, null);
                 Check("rebuild", (bool)type.GetProperty("Ready", Any).GetValue(w) && f.root.scene.rootCount == objects);
             }

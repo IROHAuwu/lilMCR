@@ -118,7 +118,11 @@ namespace lilMCR.SoftPhysics
             using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low))
                 Percent(s, "squash", SoftText.T("壓扁與拉伸"), SoftText.T("晃動或被推擠時的變形量。需要「中」以上。"));
             using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low || q == (int)SoftQuality.Medium))
-                Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("躺下、側身、前傾時順著重力流動的量。需要「高」以上。"));
+            {
+                Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("側身、倒立時順著重力偏過去的量。需要「高」以上。"));
+                Percent(s, "flatten", SoftText.T("重力壓扁"), SoftText.T("仰躺時被重力壓扁、往兩側攤開的量。需要「高」以上。"));
+                Percent(s, "lengthen", SoftText.T("重力拉長"), SoftText.T("趴下、前傾時被重力往下拉長的量。需要「高」以上。"));
+            }
 
             using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
                 EditorGUILayout.PropertyField(so.FindProperty("skinPress"), new GUIContent(SoftText.T("柔軟按壓（Skin Press）"),
@@ -209,8 +213,9 @@ namespace lilMCR.SoftPhysics
                     Line(SoftText.T(plan.press > 0f ? "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。" : "柔軟按壓：胸部材質會套用。有衣服材質不是 lilMCR，所以左右不會互相貼平。"));
                 else if (c.skinPress && plan.quality == SoftQuality.Ultra)
                     Line(SoftText.T("柔軟按壓沒有套用：胸部的材質不是 lilMCR，或超出數量上限。"));
+                if (plan.field != null && plan.quality >= SoftQuality.High) Line(SoftText.Gravity(plan.field));
                 if (plan.field != null && plan.field.Limiter < 0.995f)
-                    Line(SoftText.F("變形量已自動降到 {0:0}%，避免衣服與身體互相穿過。", plan.field.Limiter * 100f));
+                    Line(SoftText.T("部分變形量已自動降低，避免衣服與身體互相穿過。"));
             }
 #endif
         }

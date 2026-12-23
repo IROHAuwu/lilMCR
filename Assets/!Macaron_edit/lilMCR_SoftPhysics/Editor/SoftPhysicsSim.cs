@@ -153,6 +153,8 @@ namespace lilMCR.SoftPhysics
         readonly List<SoftSimChain> zones = new List<SoftSimChain>();
         readonly List<Target> targets = new List<Target>();
         readonly Quaternion chestToFrame;
+        SoftField field;                    // the plan's field with the current sliders
+        SoftAmounts amounts;
         Vector3 down = Vector3.down;        // gravity in the chest frame, smoothed like the pendulum
 
         public SoftSim(SoftPlan plan, GameObject avatar)
@@ -188,6 +190,12 @@ namespace lilMCR.SoftPhysics
         /// <summary>Takes over a changed feel without a new build.</summary>
         public void Tune(SoftTuning t)
         {
+            SoftAmounts now = SoftAmounts.Of(t, plan.quality >= SoftQuality.High);
+            if (plan.field != null && (field == null || !now.Equals(amounts)))
+            {
+                amounts = now;
+                field = plan.field.With(now);
+            }
             Tune(left, plan.left, t);
             Tune(right, plan.right, t);
             foreach (SoftSimChain z in zones)
@@ -221,6 +229,8 @@ namespace lilMCR.SoftPhysics
         }
 
         public Quaternion ChestFrame { get { return plan.chest.rotation * chestToFrame; } }
+        /// <summary>Null when the quality has no shapes.</summary>
+        public SoftField Field { get { return field; } }
         public float LeftAngle { get { return left.Angle; } }
         public float RightAngle { get { return right.Angle; } }
 
@@ -255,7 +265,15 @@ namespace lilMCR.SoftPhysics
         public void Show()
         {
             foreach (Target t in targets)
-                if (t.renderer != null) t.renderer.SetBlendShapeWeight(t.index, 100f * Weight(t.shape));
+                if (t.renderer != null) t.renderer.SetBlendShapeWeight(t.index, 100f * Weight(t.shape) * Share(t.shape));
+        }
+
+        // The keys of a preview copy are made for the largest amounts.
+        float Share(SoftShape s)
+        {
+            if (field == null) return 1f;
+            float made = plan.range != null ? plan.range.Value[s] : plan.field.Amount(s);
+            return made > 0f ? Mathf.Clamp01(field.Amount(s) / made) : 0f;
         }
 
         float Weight(SoftShape s)
