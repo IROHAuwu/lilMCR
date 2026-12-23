@@ -2254,93 +2254,98 @@ float MCR_ContactShadowKernel(bool regular, MCRSurface s, MCRDepthInfo di, float
     float backCover = backShade * saturate(_MCR_ShadowBackShade);
     float maxCast = saturate(normalWeight * grazingWeight) * pixelWeight;
     if(maxCast <= 0.0 || (backCover >= maxCast && (_MCR_ShadowEdgeWarmth <= 0.0 || backCover >= 1.0))) rayCount = 0;
-    // Gradual hit: a ray that only just passes behind an occluder (the rim of the shadow) is shaded a little, one that
-    // goes deeper behind it fully. The depth over which it rises grows with the shadow length, so a long shadow gets
-    // a soft rim instead of a hard, stepped one; never narrower than the thickness.
-    r.edge = r.thickness + r.maxDist * MCR_SHADOW_EDGE_FRAC;
-    // With Adaptive Screen Quality on, do not march more than ~1 step per 2 px (minimum 4 steps) on short shadows.
-    int minSteps = adaptive ? min(baseSteps, max(4, (int)ceil(lengthPx * 0.5))) : baseSteps;
-    // Near (Adaptive): a shadow that already spans ~100-200 px on screen keeps 1.25x the base steps instead of 2x.
-    // The per-pixel jitter hides the longer steps there, and close up the avatar fills the screen.
-    if(adaptive && !fastShadow)
-        maxSteps = (int)round(lerp((float)maxSteps, (float)baseSteps * 1.25, smoothstep(96.0, 192.0, lengthPx)));
-    int stepCount = (int)clamp(ceil(lengthPx / 4.0), (float)minSteps, (float)maxSteps);
-    // Several rays: each takes half the steps, offset so the rays together cover the full step density.
-    if(rayCount > 1) stepCount = max(4, (stepCount + 1) >> 1);   // stepCount > 0: a shift instead of a signed divide
-    // Steps still longer than ~3 px: offset them per pixel so thin occluders do not repeat as layers.
-    float stepPx = lengthPx / (float)stepCount;
-    float jitterAmount = max(saturate(_MCR_ShadowJitter), saturate((stepPx - 3.0) / 6.0) * 0.6);
-    float noise = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(32, 32));
-    float stepShift = mad(noise, jitterAmount, -0.5 * jitterAmount);   // -0.5..0.5 of the jitter amount
-
-    // Ray origin: this surface, pushed off along the smooth normal (removes self shadowing on polygon edges).
-    r.surfaceVS = s.positionVS;
-    r.originVS = r.surfaceVS + s.nView * (_MCR_ShadowOffset.y + s.depth * 0.0005);
-    // Projection of the origin can differ by a fraction of a pixel from SV_Position; correct it.
-    r.pxCorrection = s.centerCS - MCR_ViewToEyePixel(r.surfaceVS, di);
-
-    float3 tangent;
-    float3 bitangent;
-    MCR_OrthoBasis(lightVS, tangent, bitangent);
-    float coneTan = tan(radians(clamp(_MCR_ShadowSoftness, 0.0, 30.0)));
-
     float total = 0.0;
-    [loop]
-    for(int ray = 0; ray < min(4, rayCount); ray++)
+    // Nothing to cast here (turned away from the light, nearly edge-on, too small on screen): skip the ray setup too.
+    [branch]
+    if(rayCount > 0)
     {
-        // Soft shadow: with more than one ray the directions sit on a ring inside the light cone, rotated per pixel.
-        float2 ring = 0.0;
-        if(rayCount > 1)
-        {
-            sincos(((float)ray + noise) * (MCR_TWO_PI / (float)rayCount), ring.y, ring.x);
-            ring *= coneTan * (0.55 + 0.35 * frac((float)ray * MCR_GOLDEN_RATIO + stepShift));
-        }
-        r.dirVS = normalize(lightVS + tangent * ring.x + bitangent * ring.y);
-        float rayShift = stepShift + (rayCount > 1 ? (float)ray / (float)rayCount - 0.5 * (1.0 - 1.0 / (float)rayCount) : 0.0);
-        r.clip = MCR_MakeClipRay(r.originVS, r.dirVS * r.maxDist);
+        // Gradual hit: a ray that only just passes behind an occluder (the rim of the shadow) is shaded a little, one that
+        // goes deeper behind it fully. The depth over which it rises grows with the shadow length, so a long shadow gets
+        // a soft rim instead of a hard, stepped one; never narrower than the thickness.
+        r.edge = r.thickness + r.maxDist * MCR_SHADOW_EDGE_FRAC;
+        // With Adaptive Screen Quality on, do not march more than ~1 step per 2 px (minimum 4 steps) on short shadows.
+        int minSteps = adaptive ? min(baseSteps, max(4, (int)ceil(lengthPx * 0.5))) : baseSteps;
+        // Near (Adaptive): a shadow that already spans ~100-200 px on screen keeps 1.25x the base steps instead of 2x.
+        // The per-pixel jitter hides the longer steps there, and close up the avatar fills the screen.
+        if(adaptive && !fastShadow)
+            maxSteps = (int)round(lerp((float)maxSteps, (float)baseSteps * 1.25, smoothstep(96.0, 192.0, lengthPx)));
+        int stepCount = (int)clamp(ceil(lengthPx / 4.0), (float)minSteps, (float)maxSteps);
+        // Several rays: each takes half the steps, offset so the rays together cover the full step density.
+        if(rayCount > 1) stepCount = max(4, (stepCount + 1) >> 1);   // stepCount > 0: a shift instead of a signed divide
+        // Steps still longer than ~3 px: offset them per pixel so thin occluders do not repeat as layers.
+        float stepPx = lengthPx / (float)stepCount;
+        float jitterAmount = max(saturate(_MCR_ShadowJitter), saturate((stepPx - 3.0) / 6.0) * 0.6);
+        float noise = MCR_JitterNoise(MCR_SurfaceNoiseCS(s), int2(32, 32));
+        float stepShift = mad(noise, jitterAmount, -0.5 * jitterAmount);   // -0.5..0.5 of the jitter amount
 
-        float hit = 0.0;
-        float prevT = 0.0;
-        float entry = -1.0;     // where the ray enters the nearest occluder (< 0: not found yet)
+        // Ray origin: this surface, pushed off along the smooth normal (removes self shadowing on polygon edges).
+        r.surfaceVS = s.positionVS;
+        r.originVS = r.surfaceVS + s.nView * (_MCR_ShadowOffset.y + s.depth * 0.0005);
+        // Projection of the origin can differ by a fraction of a pixel from SV_Position; correct it.
+        r.pxCorrection = s.centerCS - MCR_ViewToEyePixel(r.surfaceVS, di);
+
+        float3 tangent;
+        float3 bitangent;
+        MCR_OrthoBasis(lightVS, tangent, bitangent);
+        float coneTan = tan(radians(clamp(_MCR_ShadowSoftness, 0.0, 30.0)));
+
         [loop]
-        for(int i = 0; i < min(48, stepCount); i++)
+        for(int ray = 0; ray < min(4, rayCount); ray++)
         {
-            float t = saturate(((float)i + 0.5 + rayShift) / (float)stepCount);
-            bool valid;
-            float h = MCR_ShadowBlock(regular, r, s, di, t, fastShadow, valid);
-            if(!valid) break;
-
-            [branch]
-            if(h > 0.5 && entry < 0.0)
+            // Soft shadow: with more than one ray the directions sit on a ring inside the light cone, rotated per pixel.
+            float2 ring = 0.0;
+            if(rayCount > 1)
             {
-                // First solid hit = nearest occluder. Find where the ray enters it (3 halvings) so the length fade
-                // is continuous instead of jumping from step to step (the layered look of long shadows).
-                float hi = t;
-                // Before the fade starts every possible entry has the same weight.
-                // Keep entry = t even when skipping refinement, so later hits cannot replace it.
-                [branch]
-                if(!fastShadow && t > MCR_SHADOW_FADE_START)
-                {
-                    float lo = prevT;
-                    // This branch excludes fast shadows. An invalid midpoint always returns zero.
-                    [loop]
-                    for(int k = 0; k < 3; k++)
-                    {
-                        float mid = (lo + hi) * 0.5;
-                        bool midValid;
-                        if(MCR_ShadowBlock(regular, r, s, di, mid, false, midValid) > 0.5) hi = mid;
-                        else lo = mid;
-                    }
-                }
-                entry = hi;
+                sincos(((float)ray + noise) * (MCR_TWO_PI / (float)rayCount), ring.y, ring.x);
+                ring *= coneTan * (0.55 + 0.35 * frac((float)ray * MCR_GOLDEN_RATIO + stepShift));
             }
-            // Fade at the end of the ray, measured where the occluder begins once that is known.
-            hit = max(hit, h * (1.0 - smoothstep(MCR_SHADOW_FADE_START, 1.0, entry >= 0.0 ? entry : t)));
-            // Fully behind the occluder (or fast hit-and-stop): nothing darker can follow.
-            if(h > 0.98 || (fastShadow && h > 0.5)) break;
-            prevT = t;
+            r.dirVS = normalize(lightVS + tangent * ring.x + bitangent * ring.y);
+            float rayShift = stepShift + (rayCount > 1 ? (float)ray / (float)rayCount - 0.5 * (1.0 - 1.0 / (float)rayCount) : 0.0);
+            r.clip = MCR_MakeClipRay(r.originVS, r.dirVS * r.maxDist);
+
+            float hit = 0.0;
+            float prevT = 0.0;
+            float entry = -1.0;     // where the ray enters the nearest occluder (< 0: not found yet)
+            [loop]
+            for(int i = 0; i < min(48, stepCount); i++)
+            {
+                float t = saturate(((float)i + 0.5 + rayShift) / (float)stepCount);
+                bool valid;
+                float h = MCR_ShadowBlock(regular, r, s, di, t, fastShadow, valid);
+                if(!valid) break;
+
+                [branch]
+                if(h > 0.5 && entry < 0.0)
+                {
+                    // First solid hit = nearest occluder. Find where the ray enters it (3 halvings) so the length fade
+                    // is continuous instead of jumping from step to step (the layered look of long shadows).
+                    float hi = t;
+                    // Before the fade starts every possible entry has the same weight.
+                    // Keep entry = t even when skipping refinement, so later hits cannot replace it.
+                    [branch]
+                    if(!fastShadow && t > MCR_SHADOW_FADE_START)
+                    {
+                        float lo = prevT;
+                        // This branch excludes fast shadows. An invalid midpoint always returns zero.
+                        [loop]
+                        for(int k = 0; k < 3; k++)
+                        {
+                            float mid = (lo + hi) * 0.5;
+                            bool midValid;
+                            if(MCR_ShadowBlock(regular, r, s, di, mid, false, midValid) > 0.5) hi = mid;
+                            else lo = mid;
+                        }
+                    }
+                    entry = hi;
+                }
+                // Fade at the end of the ray, measured where the occluder begins once that is known.
+                hit = max(hit, h * (1.0 - smoothstep(MCR_SHADOW_FADE_START, 1.0, entry >= 0.0 ? entry : t)));
+                // Fully behind the occluder (or fast hit-and-stop): nothing darker can follow.
+                if(h > 0.98 || (fastShadow && h > 0.5)) break;
+                prevT = t;
+            }
+            total += hit;
         }
-        total += hit;
     }
 
     float shadow = total / (float)max(rayCount, 1);
@@ -3062,8 +3067,11 @@ void Macaron_SkinBegin(inout lilFragData fd)
         B *= frameScale;
     }
 
+    // Detail at 0 (only the coat, sheer or highlight is wanted): the slopes and the cavity are multiplied by 0 below, so
+    // only the color variation still needs a read.
+    bool useRelief = !emptyNormalMap && _MCR_SkinDetail > 0.0;
     float4 wide = float4(0.5, 0.5, 0.0, 0.5);
-    if(!emptyNormalMap && (_MCR_SkinWide > 0.0 || (_MCR_SkinMottle > 0.0 && !isCustomNormal)))
+    if((useRelief && _MCR_SkinWide > 0.0) || (_MCR_SkinMottle > 0.0 && !isCustomNormal))
     {
         float2 uvWide = float2(uvFine.x * MCR_SKIN_WIDE_COS - uvFine.y * MCR_SKIN_WIDE_SIN, uvFine.x * MCR_SKIN_WIDE_SIN + uvFine.y * MCR_SKIN_WIDE_COS) * MCR_SKIN_WIDE_SCALE + 0.37;
         float2 duWide = float2(dux.x * MCR_SKIN_WIDE_COS - dux.y * MCR_SKIN_WIDE_SIN, dux.x * MCR_SKIN_WIDE_SIN + dux.y * MCR_SKIN_WIDE_COS) * (tiling * MCR_SKIN_WIDE_SCALE);
@@ -3075,7 +3083,7 @@ void Macaron_SkinBegin(inout lilFragData fd)
     float3 fine = 0.0;
     float2 effScale = tiling.xx;
     [branch]
-    if(!emptyNormalMap)
+    if(useRelief)
     {
         [branch]
         if(_MCR_SkinEven > 0.5)
