@@ -643,6 +643,11 @@ float2 LMP_DiscFilter(bool interiorHW, bool useHW, float2 uv, float2 centerPx, f
         // Smoothly taper the disc instead of giving its outer ring half weight.
         float radialWeight = 1.0 - 0.75 * ((float)pair + 0.5) / (float)pairCount;
         float wgt = radialWeight * radialWeight;
+#if defined(LMP_HW_CMP)
+        // LMP_LocalPlaneDeltaPx for both taps of the pair: opposite offsets only change the sign.
+        float2 pairPx = o * filterUV * size;
+        float pairDelta = zDir * dot(gradientPx, pairPx * rsqrt(1.0 + dot(pairPx, pairPx) / (2.25 * 2.25)));
+#endif
         [unroll]
         for(int side = 0; side < 2; side++)
         {
@@ -654,7 +659,7 @@ float2 LMP_DiscFilter(bool interiorHW, bool useHW, float2 uv, float2 centerPx, f
             [branch]
             if(interiorHW)
             {
-                float correction = LMP_LocalPlaneDeltaPx(tapOffsetUV * size, gradientPx, zDir, 2.25, maxZDelta);
+                float correction = zDir * min(max(0.0, side == 0 ? pairDelta : -pairDelta), maxZDelta);
                 tapLit = LMP_CmpTap(tapUV, zCompare + correction);
             }
             else if(useHW)
