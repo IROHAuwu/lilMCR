@@ -113,9 +113,7 @@ namespace liltoon_MCR.Indent
         internal static void ApplyMaterialSlots(GameObject avatar, Func<UnityEngine.Object, bool> isTemporary, Action<UnityEngine.Object> save, HashSet<(Renderer, int)> only)
         {
             var used = new HashSet<(Renderer, int)>();
-            HashSet<Material> animatedDepth = null;
-            HashSet<Material> animatedOcc = null;
-            HashSet<Material> animatedSkin = null;
+            MacaronCore.AnimatedMaterials animated = null;
             var copiedSlots = new Dictionary<(Renderer, int), MacaronIndent.MaterialSlotSetting>();
             var copies = new Dictionary<(Material, bool), Material>();
             Material CloneForSlot(Material baseMat, MacaronIndent.MaterialSlotSetting entry)
@@ -124,13 +122,11 @@ namespace liltoon_MCR.Indent
                 copy = new Material(baseMat) { name = baseMat.name + "_MCR_IndentSlot" };
                 if(copy.isVariant) copy.parent = null;
                 copy.SetFloat("_MCR_IndentEnable", entry.enabled ? 1f : 0f);
-                if(animatedDepth == null) animatedDepth = MacaronCore.CollectAnimatedDepthMaterials(avatar);
-                if(animatedOcc == null) animatedOcc = MacaronCore.CollectAnimatedOccMethodMaterials(avatar);
-                if(animatedSkin == null) animatedSkin = MacaronCore.CollectAnimatedSkinMaterials(avatar);
+                if(animated == null) animated = MacaronCore.CollectAnimatedMaterials(avatar);
                 Material origin = MacaronBuildMaterialMap.ResolveOriginal(avatar, baseMat);
-                bool allowDepth = ContainsAnimated(animatedDepth, baseMat, entry.source, origin);
-                bool allowOcc = ContainsAnimated(animatedOcc, baseMat, entry.source, origin);
-                bool allowSkin = ContainsAnimated(animatedSkin, baseMat, entry.source, origin);
+                bool allowDepth = ContainsAnimated(animated.Depth, baseMat, entry.source, origin);
+                bool allowOcc = ContainsAnimated(animated.OccMethod, baseMat, entry.source, origin);
+                bool allowSkin = ContainsAnimated(animated.Skin, baseMat, entry.source, origin);
                 MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, false, allowOcc, allowSkin);
                 if(allowOcc) ClearOccMethodKeywords(copy);
                 save(copy);
@@ -477,10 +473,7 @@ namespace liltoon_MCR.Indent
             if (avatarAnimator == null)
                 avatarAnimator = ctx.AvatarRootObject.GetComponentInChildren<Animator>(true);
 
-            HashSet<Material> animatedIndentMats = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedDepthMats = MacaronCore.CollectAnimatedDepthMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedOccMats = MacaronCore.CollectAnimatedOccMethodMaterials(ctx.AvatarRootObject);
-            HashSet<Material> animatedSkinMats = MacaronCore.CollectAnimatedSkinMaterials(ctx.AvatarRootObject);
+            MacaronCore.AnimatedMaterials animated = MacaronCore.CollectAnimatedMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedTessMats = CollectAnimatedTessMaterials(ctx.AvatarRootObject);
             SnapshotState snapshots = ctx.GetState<SnapshotState>();
 
@@ -501,7 +494,7 @@ namespace liltoon_MCR.Indent
                     List<Renderer> targets = ResolveSurvivingRenderers(
                         ctx.AvatarRootObject,
                         comp,
-                        animatedIndentMats,
+                        animated.Indent,
                         snapshots);
                     ReportMergedTargets(ctx.AvatarRootObject, comp, snapshots, targets);
 
@@ -560,10 +553,10 @@ namespace liltoon_MCR.Indent
                 syncedRenderers,
                 bakedRenderers,
                 tessConfigs,
-                animatedIndentMats,
-                animatedDepthMats,
-                animatedOccMats,
-                animatedSkinMats,
+                animated.Indent,
+                animated.Depth,
+                animated.OccMethod,
+                animated.Skin,
                 animatedTessMats,
                 cloneCache);
 
@@ -575,10 +568,10 @@ namespace liltoon_MCR.Indent
                 syncedRenderers,
                 bakedRenderers,
                 tessConfigs,
-                animatedIndentMats,
-                animatedDepthMats,
-                animatedOccMats,
-                animatedSkinMats,
+                animated.Indent,
+                animated.Depth,
+                animated.OccMethod,
+                animated.Skin,
                 animatedTessMats,
                 cloneCache);
         }
