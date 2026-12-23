@@ -989,12 +989,7 @@ namespace liltoon_MCR
 
             Undo.CollapseUndoOperations(undoGroup);
             AssetDatabase.SaveAssets();
-            foreach(Entry e in plan)
-            {
-                Material output;
-                if(e.Action == Job.Convert && result.TryGetValue(e.Material, out output)) RecordSource(output, e.Material);
-            }
-            foreach(KeyValuePair<Material, Material> kv in isolatedSources) RecordIsolatedSource(kv.Key, kv.Value);
+            RecordSources(plan, result, isolatedSources);
             sourceCache.Clear();
             MacaronPrereqCache.Invalidate();
 
@@ -1177,12 +1172,7 @@ namespace liltoon_MCR
 
             Undo.CollapseUndoOperations(undoGroup);
             AssetDatabase.SaveAssets();
-            foreach(Entry e in entries)
-            {
-                Material output;
-                if(e.Action == Job.Convert && result.TryGetValue(e.Material, out output)) RecordSource(output, e.Material);
-            }
-            foreach(KeyValuePair<Material, Material> kv in isolatedSources) RecordIsolatedSource(kv.Key, kv.Value);
+            RecordSources(entries, result, isolatedSources);
             MacaronPrereqCache.Invalidate();
 
             Debug.Log("[lilMCR] " + targetAvatar.name + " (PCSS-Only)\n" + log);
@@ -1360,6 +1350,22 @@ namespace liltoon_MCR
 
         //------------------------------------------------------------------------------------------
         // Restore
+
+        // All .meta files of one conversion, imported together at the end.
+        private static void RecordSources(List<Entry> entries, Dictionary<Material, Material> result, List<KeyValuePair<Material, Material>> isolatedSources)
+        {
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach(Entry e in entries)
+                {
+                    Material output;
+                    if(e.Action == Job.Convert && result.TryGetValue(e.Material, out output)) RecordSource(output, e.Material);
+                }
+                foreach(KeyValuePair<Material, Material> kv in isolatedSources) RecordIsolatedSource(kv.Key, kv.Value);
+            }
+            finally { AssetDatabase.StopAssetEditing(); }
+        }
 
         // Remembers which material a converted one was made from. Written to the converted material's .meta after the
         // asset is saved, so the material itself is not reimported while it is still being edited.
