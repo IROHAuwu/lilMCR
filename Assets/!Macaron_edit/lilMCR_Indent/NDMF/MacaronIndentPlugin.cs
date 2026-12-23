@@ -104,6 +104,17 @@ namespace liltoon_MCR.Indent
                 || (origin != null && animated.Contains(origin));
         }
 
+        // The looks (droplets, shadow pattern, ...) that an animation switches on: a copy keeps their keywords and textures.
+        private static MacaronLook AnimatedLooks(Dictionary<Material, MacaronLook> animated, Material baseMat, Material entrySource, Material origin)
+        {
+            MacaronLook looks = MacaronLook.None;
+            if (animated == null || animated.Count == 0) return looks;
+            if (baseMat != null && animated.TryGetValue(baseMat, out MacaronLook own)) looks |= own;
+            if (entrySource != null && animated.TryGetValue(entrySource, out MacaronLook source)) looks |= source;
+            if (origin != null && animated.TryGetValue(origin, out MacaronLook first)) looks |= first;
+            return looks;
+        }
+
         private static void ApplyMaterialSlots(BuildContext ctx)
         {
             ApplyMaterialSlots(ctx.AvatarRootObject, o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o), null);
@@ -127,7 +138,8 @@ namespace liltoon_MCR.Indent
                 bool allowDepth = ContainsAnimated(animated.Depth, baseMat, entry.source, origin);
                 bool allowOcc = ContainsAnimated(animated.OccMethod, baseMat, entry.source, origin);
                 bool allowSkin = ContainsAnimated(animated.Skin, baseMat, entry.source, origin);
-                MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, false, allowOcc, allowSkin);
+                MacaronLook keepLook = AnimatedLooks(animated.Look, baseMat, entry.source, origin);
+                MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, false, allowOcc, allowSkin, keepLook);
                 if(allowOcc) ClearOccMethodKeywords(copy);
                 save(copy);
                 MacaronBuildMaterialMap.RecordClone(avatar, baseMat, copy);
@@ -253,6 +265,7 @@ namespace liltoon_MCR.Indent
             public readonly bool AllowDepth;
             public readonly bool AllowOcc;
             public readonly bool AllowSkin;
+            public readonly MacaronLook KeepLook;
             public readonly bool SetUV6Ready;
 
             public BuildMaterialCloneKey(
@@ -267,6 +280,7 @@ namespace liltoon_MCR.Indent
                 bool allowDepth,
                 bool allowOcc,
                 bool allowSkin,
+                MacaronLook keepLook,
                 bool setUV6Ready)
             {
                 Source = source;
@@ -280,6 +294,7 @@ namespace liltoon_MCR.Indent
                 AllowDepth = allowDepth;
                 AllowOcc = allowOcc;
                 AllowSkin = allowSkin;
+                KeepLook = keepLook;
                 SetUV6Ready = setUV6Ready;
             }
 
@@ -296,6 +311,7 @@ namespace liltoon_MCR.Indent
                     && AllowDepth == other.AllowDepth
                     && AllowOcc == other.AllowOcc
                     && AllowSkin == other.AllowSkin
+                    && KeepLook == other.KeepLook
                     && SetUV6Ready == other.SetUV6Ready;
             }
 
@@ -319,6 +335,7 @@ namespace liltoon_MCR.Indent
                     h = (h * 397) ^ (AllowDepth ? 1 : 0);
                     h = (h * 397) ^ (AllowOcc ? 1 : 0);
                     h = (h * 397) ^ (AllowSkin ? 1 : 0);
+                    h = (h * 397) ^ (int)KeepLook;
                     h = (h * 397) ^ (SetUV6Ready ? 1 : 0);
                     return h;
                 }
@@ -558,6 +575,7 @@ namespace liltoon_MCR.Indent
                 animated.Depth,
                 animated.OccMethod,
                 animated.Skin,
+                animated.Look,
                 animatedTessMats,
                 cloneCache);
 
@@ -573,6 +591,7 @@ namespace liltoon_MCR.Indent
                 animated.Depth,
                 animated.OccMethod,
                 animated.Skin,
+                animated.Look,
                 animatedTessMats,
                 cloneCache);
         }
@@ -592,6 +611,7 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedDepth,
             HashSet<Material> animatedOcc,
             HashSet<Material> animatedSkin,
+            Dictionary<Material, MacaronLook> animatedLooks,
             HashSet<Material> animatedTess,
             Dictionary<BuildMaterialCloneKey, Material> cloneCache)
         {
@@ -633,6 +653,7 @@ namespace liltoon_MCR.Indent
                         animatedDepth,
                         animatedOcc,
                         animatedSkin,
+                        animatedLooks,
                         animatedTess,
                         cloneCache))
                     {
@@ -657,6 +678,7 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedDepth,
             HashSet<Material> animatedOcc,
             HashSet<Material> animatedSkin,
+            Dictionary<Material, MacaronLook> animatedLooks,
             HashSet<Material> animatedTess,
             Dictionary<BuildMaterialCloneKey, Material> cloneCache)
         {
@@ -680,6 +702,7 @@ namespace liltoon_MCR.Indent
                     animatedDepth,
                     animatedOcc,
                     animatedSkin,
+                    animatedLooks,
                     animatedTess,
                     cloneCache);
                 if (copy != null && !ReferenceEquals(copy, src))
@@ -848,6 +871,7 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedDepthMats,
             HashSet<Material> animatedOccMats,
             HashSet<Material> animatedSkinMats,
+            Dictionary<Material, MacaronLook> animatedLooks,
             HashSet<Material> animatedTessMats,
             Dictionary<BuildMaterialCloneKey, Material> cloneCache)
         {
@@ -885,6 +909,7 @@ namespace liltoon_MCR.Indent
                         animatedDepthMats,
                         animatedOccMats,
                         animatedSkinMats,
+                        animatedLooks,
                         animatedTessMats,
                         cloneCache);
 
@@ -912,6 +937,7 @@ namespace liltoon_MCR.Indent
             HashSet<Material> animatedDepthMats,
             HashSet<Material> animatedOccMats,
             HashSet<Material> animatedSkinMats,
+            Dictionary<Material, MacaronLook> animatedLooks,
             HashSet<Material> animatedTessMats,
             Dictionary<BuildMaterialCloneKey, Material> cloneCache)
         {
@@ -923,6 +949,7 @@ namespace liltoon_MCR.Indent
             bool allowDepth = ContainsAnimated(animatedDepthMats, src, null, origin);
             bool allowOcc = ContainsAnimated(animatedOccMats, src, null, origin);
             bool allowSkin = ContainsAnimated(animatedSkinMats, src, null, origin);
+            MacaronLook keepLook = AnimatedLooks(animatedLooks, src, null, origin);
 
             bool matTessRestOn = MacaronIndentTessellation.GetMaterialTessEnabled(src);
             bool matTessAnimated = ContainsAnimated(animatedTessMats, src, null, origin);
@@ -975,6 +1002,7 @@ namespace liltoon_MCR.Indent
                 allowDepth,
                 allowOcc,
                 allowSkin,
+                keepLook,
                 setUV6Ready);
 
             if (!cloneCache.TryGetValue(key, out Material copy) || copy == null)
@@ -1015,7 +1043,7 @@ namespace liltoon_MCR.Indent
 
                     if (setUV6Ready) copy.SetFloat("_MCR_IndentUV6Ready", 1f);
                     MacaronCore.SyncCapturePass(copy);
-                    MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, allowIndent, allowOcc, allowSkin);
+                    MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, allowIndent, allowOcc, allowSkin, keepLook);
                     if (allowIndent) copy.EnableKeyword(MacaronCore.KeywordIndent);
                     else copy.DisableKeyword(MacaronCore.KeywordIndent);
                 }
@@ -1026,7 +1054,7 @@ namespace liltoon_MCR.Indent
                     if (syncKeywords)
                     {
                         MacaronCore.SyncCapturePass(copy);
-                        MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, allowIndent, allowOcc, allowSkin);
+                        MacaronCore.SyncShaderKeywordsForBuild(copy, allowDepth, allowIndent, allowOcc, allowSkin, keepLook);
                         if (allowIndent) copy.EnableKeyword(MacaronCore.KeywordIndent);
                         else copy.DisableKeyword(MacaronCore.KeywordIndent);
                     }

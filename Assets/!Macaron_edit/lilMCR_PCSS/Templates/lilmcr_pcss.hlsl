@@ -1850,7 +1850,8 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
         // At most 60% darker, all channels by the same factor: clipping a single channel turned the dots of a tinted
         // shadow edge pure red or blue.
         float3 darker = 1.0 - result;
-        float gain = min(1.0 / dark, 0.6 / max(max(darker.r, max(darker.g, darker.b)), LMP_TINY));
+        // Below LMP_TINY the second limit is always the smaller one, so the clamp only keeps a shade of 0 out of the division.
+        float gain = min(1.0 / max(dark, LMP_TINY), 0.6 / max(max(darker.r, max(darker.g, darker.b)), LMP_TINY));
         result = lerp(result, saturate(1.0 - darker * (tone * gain)), saturate(_MCR_HalftoneStrength));
     }
 #endif

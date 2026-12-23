@@ -31,7 +31,7 @@ public static class SkinPressPcssChecks
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0;
-        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds })
+        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers })
         {
             try
             {
@@ -218,5 +218,44 @@ public static class SkinPressPcssChecks
         var receivers = avatar.GetComponentsInChildren<VRCContactReceiver>(true);
         Require(receivers.Length == 1 && (receivers[0].position - new Vector3(0f, 1.2f, 0f)).magnitude < 1e-2f,
             "receiver at " + (receivers.Length == 1 ? receivers[0].position.ToString("F3") : receivers.Length + " receivers"));
+    }
+
+    // How many cells a triangle may cover: the count must not overflow, and a long thin one stays allowed.
+    static void LayerCells()
+    {
+        foreach (var c in new[]
+        {
+            (new Vector3Int(1, 1, 1), true), (new Vector3Int(4096, 1, 1), true), (new Vector3Int(1, 1, 4096), true), (new Vector3Int(16, 16, 16), true),
+            (new Vector3Int(2, 2048, 1), true), (new Vector3Int(4097, 1, 1), false), (new Vector3Int(16, 16, 17), false),
+            (new Vector3Int(65536, 65536, 1), false), (new Vector3Int(2048, 2048, 1024), false), (new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue), false),
+        })
+            foreach (Vector3Int least in new[] { Vector3Int.zero, new Vector3Int(-3000, 5, -1) })
+            {
+                if (c.Item1.x == int.MaxValue && least != Vector3Int.zero) continue;
+                Require((bool)Call("liltoon_MCR.Indent.MacaronIndentLayers", "Fits", least, least + c.Item1 - Vector3Int.one) == c.Item2, c.Item1 + " cells from " + least);
+            }
+        Require(!(bool)Call("liltoon_MCR.Indent.MacaronIndentLayers", "Fits", Vector3Int.one * int.MinValue, Vector3Int.one * int.MaxValue), "the whole range");
+    }
+
+    // A mesh with vertices but no submesh, drawn with the breast profile.
+    static void EmptyMeshLayers()
+    {
+        NewAvatar(out GameObject avatar);
+        Material m = NewMaterial("Breast", true);
+        m.EnableKeyword(MacaronCore.KeywordIndentBreast);
+        Renderer body = AddMesh(avatar, "Body", m);
+        Mesh mesh = Object.Instantiate(body.GetComponent<MeshFilter>().sharedMesh);
+        mesh.subMeshCount = 0;
+        AssetDatabase.CreateAsset(mesh, Folder + "/Empty.asset");
+        body.GetComponent<MeshFilter>().sharedMesh = mesh;
+        var sender = new GameObject("Sender").AddComponent<VRCContactSender>();
+        sender.transform.SetParent(avatar.transform, false);
+        sender.collisionTags = new List<string> { MacaronBreastPress.TagLeft };
+        bool logged = false;
+        Application.LogCallback watch = (text, trace, type) => logged |= type == LogType.Error || type == LogType.Exception;
+        Application.logMessageReceived += watch;
+        try { Call("liltoon_MCR.Indent.MacaronIndentLayers", "Measure", avatar); }
+        finally { Application.logMessageReceived -= watch; }
+        Require(!logged, "an empty mesh logs an error");
     }
 }
