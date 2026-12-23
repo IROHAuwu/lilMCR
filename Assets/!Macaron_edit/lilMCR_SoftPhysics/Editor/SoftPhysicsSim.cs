@@ -347,8 +347,8 @@ namespace lilMCR.SoftPhysics
                 case SoftShape.FlowUp: return SoftField.Weight(down.y);
                 case SoftShape.FlowBack: case SoftShape.SlideBack: return SoftField.Weight(-down.z);
                 case SoftShape.FlowFront: return SoftField.Weight(down.z);
-                case SoftShape.SquashLeft: return SoftSwing.Give(-left.Stretch) - Sag;
-                case SoftShape.SquashRight: return SoftSwing.Give(-right.Stretch) - Sag;
+                case SoftShape.SquashLeft: return Mathf.Max(0f, SoftSwing.Give(-left.Stretch) - Sag);
+                case SoftShape.SquashRight: return Mathf.Max(0f, SoftSwing.Give(-right.Stretch) - Sag);
                 case SoftShape.StretchLeft: return SoftSwing.Give(left.Stretch);
                 default: return SoftSwing.Give(right.Stretch);
             }

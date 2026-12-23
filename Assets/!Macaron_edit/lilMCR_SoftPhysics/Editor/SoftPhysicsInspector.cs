@@ -13,6 +13,8 @@ namespace lilMCR.SoftPhysics
 
         /// <summary>Set by the NDMF assembly: the preview needs a real build.</summary>
         internal static System.Action<MacaronSoftPhysics> OpenPreview;
+        /// <summary>Set when NDMF is installed: synced bits the avatar will have without the menu made here, -1 when unknown.</summary>
+        internal static System.Func<GameObject, int> SyncedBits;
 
 #if LILMCR_VRCSDK_AVATARS
         SoftPlan plan;
@@ -20,6 +22,24 @@ namespace lilMCR.SoftPhysics
 #pragma warning disable 0414 // only read when the avatar SDK is installed
         bool dirty = true;
 #pragma warning restore 0414
+
+#if LILMCR_MA
+        static MacaronSoftPhysics countedFor;
+        static double countedAt;
+        static int counted;
+
+        // Reading every tool's parameters takes too long for each redraw.
+        static int Used(MacaronSoftPhysics c)
+        {
+            double now = EditorApplication.timeSinceStartup;
+            if (c == countedFor && now - countedAt < 3.0) return counted;
+            Transform root = c != null && SyncedBits != null ? MacaronCore.FindAvatarRoot(c.transform) : null;
+            counted = root != null ? SyncedBits(root.gameObject) : -1;
+            countedFor = c;
+            countedAt = now;
+            return counted;
+        }
+#endif
 
         [MenuItem(MenuPath, false, 54)]
         static void AddToSelectedAvatar()
@@ -172,7 +192,12 @@ namespace lilMCR.SoftPhysics
             if (menu != SoftMenu.None)
             {
 #if LILMCR_MA
-                EditorGUILayout.HelpBox(SoftText.F("在遊戲選單加入「柔體物理」，使用 {0} bit 同步參數。", SoftText.MenuBits(menu, q == (int)SoftQuality.Low)), MessageType.None);
+                int add = SoftText.MenuBits(menu, q == (int)SoftQuality.Low), used = Used(so.targetObject as MacaronSoftPhysics);
+                string text = SoftText.F("在遊戲選單加入「柔體物理」，使用 {0} bit 同步參數。", add);
+                int left = MacaronParamNotice.SyncedBitLimit - used - add;
+                if (used >= 0) text += SoftText.F(left >= 0 ? "角色其他部分約用了 {0} / {1} bit，加入後還剩 {2} bit。" : "角色其他部分約用了 {0} / {1} bit，加入後會超過上限 {2} bit，無法上傳。請改成「不加入」，或使用 lilMCR 的參數壓縮。",
+                    used, MacaronParamNotice.SyncedBitLimit, Mathf.Abs(left));
+                EditorGUILayout.HelpBox(text, used >= 0 && left < 0 ? MessageType.Warning : MessageType.None);
 #else
                 EditorGUILayout.HelpBox(SoftText.T("遊戲內選單需要 Modular Avatar 1.10 以上，目前不會產生。"), MessageType.Warning);
 #endif

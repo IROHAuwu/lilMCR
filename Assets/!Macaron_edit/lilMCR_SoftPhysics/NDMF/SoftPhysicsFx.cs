@@ -19,10 +19,12 @@ namespace lilMCR.SoftPhysics
         const string LayerName = "lilMCR Soft Physics";
         static readonly float[] Steps = { -1f, -0.9f, -0.75f, -0.5f, -0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f };
         static readonly float[] Changes = { 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2.5f, 6f };
+        static readonly float[] Leans = { -1f, -0.97f, -0.93f, -0.87f, -0.75f, -0.5f, 0f };
 
         public static void Build(AnimatorServicesContext services, SoftRigResult rig, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets,
-            string shapeParameter, string motionParameter)
+            string shapeParameter, string motionParameter, Action<string, bool> clash)
         {
+            void AddFloat(VirtualAnimatorController c, string name, float value) { SoftParameters.Float(c, name, value, clash); }
             bool motion = motionParameter != null && rig.switchable.Count > 0;
             if (targets.Count == 0 && !motion && rig.lying.Count == 0) return;
             VirtualAnimatorController fx = Controller(services);
@@ -40,10 +42,10 @@ namespace lilMCR.SoftPhysics
                 AddFloat(fx, SoftSensor.ParamZ, SoftSensor.Proximity(0f));
                 Add(shapes, Axis(services, targets, SoftSensor.ParamX, SoftShape.FlowLeft, SoftShape.FlowRight, rest, null));
                 Add(shapes, Axis(services, targets, SoftSensor.ParamY, null, SoftShape.FlowUp, rest, null));
-                Add(shapes, Axis(services, targets, SoftSensor.ParamZ, SoftShape.FlowBack, SoftShape.FlowFront, rest, rig.lying, rig.sag, SoftShape.SlideBack));
+                Add(shapes, Axis(services, targets, SoftSensor.ParamZ, SoftShape.FlowBack, SoftShape.FlowFront, rest, rig.lying, SoftShape.SlideBack));
             }
-            Length(services, fx, shapes, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rig.lengthUnit, rest);
-            Length(services, fx, shapes, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rig.lengthUnit, rest);
+            Length(services, AddFloat, fx, shapes, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rig, rest);
+            Length(services, AddFloat, fx, shapes, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rig, rest);
             if (shapes != root && shapes.Children.Count > 0)
             {
                 AddFloat(fx, shapeParameter, 1f);
@@ -76,15 +78,6 @@ namespace lilMCR.SoftPhysics
             return fx;
         }
 
-        static void AddFloat(VirtualAnimatorController fx, string name, float value)
-        {
-            if (fx.Parameters.TryGetValue(name, out AnimatorControllerParameter p) && p.type == AnimatorControllerParameterType.Float) return;
-            fx.Parameters = fx.Parameters.SetItem(name, new AnimatorControllerParameter
-            {
-                name = name, type = AnimatorControllerParameterType.Float, defaultFloat = value,
-            });
-        }
-
         static void Add(VirtualBlendTree root, VirtualMotion motion, string weight = SoftSensor.ParamOne)
         {
             if (motion == null) return;
@@ -92,9 +85,8 @@ namespace lilMCR.SoftPhysics
         }
 
         // Receiver value -> shape strength, and for the negative direction the weight of the given constraints. Zero means the sensor has no reading yet and gives the standing shape.
-        // Sag is taken back from the squash shapes: flat on the back, only the shape for that pose counts.
         static VirtualMotion Axis(AnimatorServicesContext services, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets,
-            string parameter, SoftShape? negative, SoftShape positive, VirtualClip rest, List<VRCConstraintBase> lying, float sag = 0f, SoftShape? alsoNegative = null)
+            string parameter, SoftShape? negative, SoftShape positive, VirtualClip rest, List<VRCConstraintBase> lying, SoftShape? alsoNegative = null)
         {
             bool moves = lying != null && lying.Count > 0;
             if (!moves && !targets.ContainsKey(positive) && !Has(targets, negative) && !Has(targets, alsoNegative)) return null;
@@ -105,8 +97,7 @@ namespace lilMCR.SoftPhysics
             {
                 VirtualClip clip = Mathf.Approximately(u, 0f) || (u < 0f && negative == null) ? rest
                     : Clip(services, targets, parameter + u.ToString("+0.00;-0.00", System.Globalization.CultureInfo.InvariantCulture),
-                        s => s == positive ? SoftField.Weight(u) : s == negative || s == alsoNegative ? SoftField.Weight(-u)
-                            : s == SoftShape.SquashLeft || s == SoftShape.SquashRight ? -sag * SoftSwing.Lying(-u) : 0f);
+                        s => s == positive ? SoftField.Weight(u) : s == negative || s == alsoNegative ? SoftField.Weight(-u) : 0f);
                 if (moves && u < 0f)
                     foreach (VRCConstraintBase c in lying)
                         clip.SetFloatCurve(services.ObjectPathRemapper.GetVirtualPathForObject(c.transform), c.GetType(), nameof(VRCConstraintBase.GlobalWeight),
@@ -119,27 +110,58 @@ namespace lilMCR.SoftPhysics
 
         static bool Has(Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, SoftShape? shape) { return shape.HasValue && targets.ContainsKey(shape.Value); }
 
-        static void Length(AnimatorServicesContext services, VirtualAnimatorController fx, VirtualBlendTree root,
-            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, string parameter, SoftShape squash, SoftShape stretch, float unit, VirtualClip rest)
+        static void Length(AnimatorServicesContext services, Action<VirtualAnimatorController, string, float> addFloat, VirtualAnimatorController fx, VirtualBlendTree root,
+            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, string parameter, SoftShape squash, SoftShape stretch, SoftRigResult rig, VirtualClip rest)
         {
-            if (string.IsNullOrEmpty(parameter)) return;
-            foreach ((string suffix, SoftShape shape) in new[] { ("_Squish", squash), ("_Stretch", stretch) })
+            if (string.IsNullOrEmpty(parameter) || !(rig.lengthUnit > 0f)) return;
+            if (targets.ContainsKey(squash))
             {
-                if (!targets.ContainsKey(shape) || !(unit > 0f)) continue;
-                AddFloat(fx, parameter + suffix, 0f);
-                VirtualBlendTree tree = Tree(parameter + suffix);
-                float full = shape == squash ? unit : unit / SoftSwing.MaxStretch;     // the PhysBone reports a share of its own limit
-                var children = new List<VirtualBlendTree.VirtualChildMotion> { Child(rest, 0f) };
-                foreach (float u in Changes)
+                addFloat(fx, parameter + "_Squish", 0f);
+                VirtualBlendTree Standing(float sag) { return Change(services, targets, parameter + "_Squish", squash, rig.lengthUnit, sag, rest); }
+                VirtualBlendTree tree = Standing(0f);
+                if (rig.sensor && rig.sag > 0f)
                 {
-                    float at = Mathf.Min(1f, u * full);
-                    children.Add(Child(Clip(services, targets, shape + u.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
-                        s => s == shape ? SoftSwing.Give(at / full) : 0f), at));
-                    if (at >= 1f) break;
+                    // Flat on the back gravity pushes the weight in. The shape for that pose already shows it, so only what goes
+                    // beyond it is a squash. It is left out here and not taken away by a branch of its own: with the motion
+                    // switched off, or the breast pulled up by a hand, that would leave less than nothing.
+                    VirtualBlendTree lean = Tree(SoftSensor.ParamZ);
+                    float low = SoftSensor.Proximity(-1f);
+                    var children = new List<VirtualBlendTree.VirtualChildMotion> { Child(tree, 0f), Child(tree, 0.6f * low) };
+                    foreach (float u in Leans)
+                        children.Add(Child(u < 0f ? Standing(rig.sag * SoftSwing.Lying(-u)) : tree, SoftSensor.Proximity(u)));
+                    lean.Children = children.ToImmutableList();
+                    tree = lean;
                 }
-                tree.Children = children.ToImmutableList();
                 Add(root, tree);
             }
+            if (targets.ContainsKey(stretch))
+            {
+                addFloat(fx, parameter + "_Stretch", 0f);
+                // The PhysBone reports a share of its own limit.
+                Add(root, Change(services, targets, parameter + "_Stretch", stretch, rig.lengthUnit / SoftSwing.MaxStretch, 0f, rest));
+            }
+        }
+
+        // Length change -> shape strength, less what is left out.
+        static VirtualBlendTree Change(AnimatorServicesContext services, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets,
+            string parameter, SoftShape shape, float full, float without, VirtualClip rest)
+        {
+            VirtualBlendTree tree = Tree(parameter);
+            var children = new List<VirtualBlendTree.VirtualChildMotion> { Child(rest, 0f) };
+            float from = SoftSwing.Taken(without);
+            if (from > 0f && from * full < 1f) children.Add(Child(rest, from * full));
+            foreach (float u in Changes)
+            {
+                if (u <= from) continue;
+                float at = Mathf.Min(1f, u * full);
+                if (at <= from * full) break;
+                children.Add(Child(Clip(services, targets, shape + u.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                    + (without > 0f ? without.ToString("-0.00", System.Globalization.CultureInfo.InvariantCulture) : ""),
+                    s => s == shape ? Mathf.Max(0f, SoftSwing.Give(at / full) - without) : 0f), at));
+                if (at >= 1f) break;
+            }
+            tree.Children = children.ToImmutableList();
+            return tree;
         }
 
         static VirtualBlendTree Direct(string name)

@@ -112,7 +112,15 @@ namespace lilMCR.SoftPhysics
             EditorApplication.update -= Tick;
             AssemblyReloadEvents.beforeAssemblyReload -= Clear;
             EditorApplication.playModeStateChanged -= OnPlayMode;
+            EditorApplication.delayCall -= Rebuild;
             Clear();
+        }
+
+        // Once, however often it is asked for, and never for a window that is gone.
+        void RebuildSoon()
+        {
+            EditorApplication.delayCall -= Rebuild;
+            EditorApplication.delayCall += Rebuild;
         }
 
         void OnPlayMode(PlayModeStateChange change)
@@ -130,6 +138,8 @@ namespace lilMCR.SoftPhysics
 
         internal void Rebuild()
         {
+            if (this == null) return;       // destroyed; what it made would stay behind
+            EditorApplication.delayCall -= Rebuild;
             Clear();
             problem = null;
             if (settings == null) return;
@@ -529,7 +539,7 @@ namespace lilMCR.SoftPhysics
             {
                 settings = next;
                 serialized = null;
-                EditorApplication.delayCall += Rebuild;
+                RebuildSoon();
             }
             if (settings != null)
             {
@@ -560,7 +570,7 @@ namespace lilMCR.SoftPhysics
                 bool stale = sim != null && settings != null && Signature() != builtFrom;
                 if (stale) GUILayout.Label(SoftText.T("設定已改變"), EditorStyles.boldLabel);
                 using (new EditorGUI.DisabledScope(settings == null))
-                    if (GUILayout.Button(SoftText.T("重新產生"), GUILayout.Width(110f))) EditorApplication.delayCall += Rebuild;
+                    if (GUILayout.Button(SoftText.T("重新產生"), GUILayout.Width(110f))) RebuildSoon();
             }
             Rect r = GUILayoutUtility.GetRect(100f, 4000f, 100f, 4000f);
             if (Event.current.type == EventType.Repaint) view = r;

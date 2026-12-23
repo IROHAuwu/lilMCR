@@ -51,7 +51,8 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
+            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales })
         {
             try { test(); }
             catch (Exception e)
@@ -1700,5 +1701,169 @@ public static class SoftPhysicsChecks
             }
             finally { w.Close(); }
         }
+    }
+
+    // ------------------------------------------------------------------ reports from the 2.3.0 review
+
+    // Adds up what the blend trees give one shape for the given parameters, in percent.
+    static float Shown(Motion motion, string property, Func<string, float> value)
+    {
+        if (motion is AnimationClip clip)
+        {
+            EditorCurveBinding b = AnimationUtility.GetCurveBindings(clip).FirstOrDefault(x => x.propertyName == property);
+            return b.propertyName == null ? 0f : AnimationUtility.GetEditorCurve(clip, b).Evaluate(0f);
+        }
+        if (!(motion is BlendTree tree)) return 0f;
+        ChildMotion[] c = tree.children;
+        if (tree.blendType == BlendTreeType.Direct) return c.Sum(x => value(x.directBlendParameter) * Shown(x.motion, property, value));
+        float at = value(tree.blendParameter);
+        for (int i = 0; i + 1 < c.Length; i++)
+        {
+            Check("thresholds rise " + tree.name, c[i + 1].threshold > c[i].threshold);
+            if (at > c[i + 1].threshold) continue;
+            float k = Mathf.Clamp01((at - c[i].threshold) / (c[i + 1].threshold - c[i].threshold));
+            return (k < 1f ? (1f - k) * Shown(c[i].motion, property, value) : 0f) + (k > 0f ? k * Shown(c[i + 1].motion, property, value) : 0f);
+        }
+        return Shown(c[c.Length - 1].motion, property, value);
+    }
+
+    // Lying on the back, gravity pushes the PhysBone in although the shape for that pose already shows it. That was made up for
+    // with a negative squash, which was left alone when the motion was off or a hand pulled the breast up.
+    static void NoShapeGoesBelowZero()
+    {
+        using (var f = new Fixture(true))
+        {
+            f.settings.feel = SoftFeel.Natural;
+            var fx = f.Build().GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+            foreach (AnimationClip c in fx.animationClips)
+                foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(c).Where(b => b.propertyName.StartsWith("blendShape.MCR_Soft_")))
+                    Check($"{c.name} {b.propertyName}", AnimationUtility.GetEditorCurve(c, b).keys.All(k => k.value >= 0f));
+            SoftTuning t = SoftTuning.Resolve(f.settings.feel, f.settings.sliders);
+            Type swing = PlanType.Assembly.GetType("lilMCR.SoftPhysics.SoftSwing", true), sensor = PlanType.Assembly.GetType("lilMCR.SoftPhysics.SoftSensor", true);
+            float Of(string name, params object[] a) { return (float)swing.GetMethod(name, Any).Invoke(null, a); }
+            float sag = Of("Sag", t), unit = Of("Unit", t);
+            Check($"gravity alone squashes {sag:F2}", sag > 0.1f && sag < 1f);
+            Motion root = fx.layers.First(l => l.name == "lilMCR Soft Physics").stateMachine.defaultState.motion;
+            float Squash(float u, float squish)
+            {
+                return Shown(root, "blendShape.MCR_Soft_SquashLeft", name => name == "MCR_Soft/One" ? 1f : name == "MCR_Soft/L_Squish" ? squish
+                    : name == "MCR_Soft/GZ" ? (float)sensor.GetMethod("Proximity", Any).Invoke(null, new object[] { u }) : name.StartsWith("MCR_Soft/G") ? (float)sensor.GetMethod("Proximity", Any).Invoke(null, new object[] { 0f }) : 0f);
+            }
+            for (float u = -1f; u <= 1f; u += 0.05f)
+            {
+                float rest = Of("Taken", sag * (u < 0f ? Of("Lying", -u) : 0f)) * unit;
+                Check($"nothing without a squash, lean {u:F2}: {Squash(u, 0f):F2}", Mathf.Abs(Squash(u, 0f)) < 1e-3f);
+                Check($"resting, lean {u:F2}: {Squash(u, rest):F2}", Squash(u, rest) >= 0f && Squash(u, rest) < 4f);
+                Check($"pushed further, lean {u:F2}", Squash(u, Mathf.Min(1f, rest + unit)) > 10f && Squash(u, Mathf.Min(1f, rest + unit)) <= 100f);
+            }
+            Check("standing as before", Mathf.Abs(Squash(0f, unit) - 100f * Of("Give", 1f)) < 0.5f);
+        }
+    }
+
+    static AnimatorCondition If(string name, AnimatorConditionMode mode, float threshold = 0f) { return new AnimatorCondition { parameter = name, mode = mode, threshold = threshold }; }
+
+    static bool Holds(AnimatorCondition c, float v)
+    {
+        return c.mode == AnimatorConditionMode.Greater ? v > c.threshold : c.mode == AnimatorConditionMode.Less ? v < c.threshold : throw new Exception("not for a Float: " + c.mode);
+    }
+
+    // The avatar already has an animator parameter with the name that is read here, as another type.
+    static void ParametersOfTheAvatar()
+    {
+        foreach (var type in new[] { AnimatorControllerParameterType.Bool, AnimatorControllerParameterType.Int, AnimatorControllerParameterType.Float })
+            using (var f = new Fixture(true))
+            {
+                f.settings.menu = SoftMenu.Switches;
+                f.left.GetComponent<VRCPhysBone>().parameter = "Bust";
+                f.AnimateActive("Armature");
+                var controller = (AnimatorController)f.root.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers[0].animatorController;
+                controller.parameters = new[] { new AnimatorControllerParameter { name = "Bust_Squish", type = type } };
+                AnimatorState state = controller.layers[0].stateMachine.defaultState;
+                AnimatorConditionMode[] modes = type == AnimatorControllerParameterType.Bool ? new[] { AnimatorConditionMode.If, AnimatorConditionMode.IfNot }
+                    : type == AnimatorControllerParameterType.Int ? new[] { AnimatorConditionMode.Equals, AnimatorConditionMode.NotEqual, AnimatorConditionMode.Greater, AnimatorConditionMode.Less }
+                    : new[] { AnimatorConditionMode.Greater };
+                state.transitions = modes.Select(m => f.Own(new AnimatorStateTransition { name = m.ToString(), destinationState = state, duration = 0.2f, conditions = new[] { If("Bust_Squish", m, 2f) } })).ToArray();
+
+                var fx = f.Build().GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+                Check(type + " became a Float", fx.parameters.Count(p => p.name == "Bust_Squish" && p.type == AnimatorControllerParameterType.Float) == 1);
+                Check(type + ": source unchanged", controller.parameters[0].type == type && state.transitions.Length == modes.Length);
+                AnimatorStateTransition[] made = fx.layers.First(l => l.name == "Toggle").stateMachine.defaultState.transitions;
+                foreach (AnimatorConditionMode m in modes)
+                {
+                    AnimatorStateTransition[] ways = made.Where(t => t.name == m.ToString()).ToArray();
+                    Check($"{type} {m} is there", ways.Length > 0 && ways.All(t => t.destinationState != null && t.duration == 0.2f));
+                    for (int v = 0; v <= (type == AnimatorControllerParameterType.Bool ? 1 : 4); v++)
+                    {
+                        bool wanted = m == AnimatorConditionMode.If ? v == 1 : m == AnimatorConditionMode.IfNot ? v == 0 : m == AnimatorConditionMode.Equals ? v == 2
+                            : m == AnimatorConditionMode.NotEqual ? v != 2 : m == AnimatorConditionMode.Greater ? v > 2 : v < 2;
+                        Check($"{type} {m} means the same at {v}", ways.Any(t => t.conditions.All(c => Holds(c, v))) == wanted);
+                    }
+                }
+                Check(type + ": menu still a Bool that fills a Float", fx.parameters.Any(p => p.name == "MCR_Soft/Motion" && p.type == AnimatorControllerParameterType.Float));
+            }
+    }
+
+    // Automatic quality can end up without shapes. The menu must not offer them then.
+    static void MenuOnlyWithShapes()
+    {
+        foreach (bool full in new[] { false, true })
+            using (var f = new Fixture(true))
+            {
+                f.settings.menu = SoftMenu.Strength;
+                f.settings.quality = SoftQuality.Auto;
+                // As many PhysBones as the rank allows leave no room for anything.
+                if (full) for (int i = 0; i < 14; i++) new GameObject("Tail" + i).AddComponent<VRCPhysBone>().transform.SetParent(f.root.transform, false);
+                if (full) for (int i = 0; i < 24; i++) new GameObject("Tag" + i).AddComponent<VRCContactSender>().transform.SetParent(f.root.transform, false);
+                string quality = Get(Plan(f), "quality").ToString();
+                var d = f.Build().GetComponent<VRCAvatarDescriptor>();
+                bool shapes = d.GetComponentsInChildren<SkinnedMeshRenderer>(true).Any(r => Enumerable.Range(0, r.sharedMesh.blendShapeCount).Any(i => r.sharedMesh.GetBlendShapeName(i).StartsWith("MCR_Soft_")));
+                bool entry = d.expressionsMenu.controls.Any(c => c.subMenu != null && c.subMenu.controls.Any(x => x.subParameters != null && x.subParameters.Any(p => p?.name == "MCR_Soft/Shape")));
+                bool synced = d.expressionParameters.parameters.Any(p => p.name == "MCR_Soft/Shape");
+                Debug.Log($"MCR INFO menu: {quality}, shapes {shapes}, entry {entry}, synced {synced}");
+                Check($"{quality}: menu entry {entry} and parameter {synced} as the shapes {shapes}", entry == shapes && synced == shapes);
+                Check($"{quality}: motion switch", d.expressionParameters.parameters.Any(p => p.name == "MCR_Soft/Motion"));
+                if (full) Check("no room: " + quality, quality == "Low");
+            }
+    }
+
+    // A window that is closed while a rebuild is waiting must not build its copy afterwards.
+    static void ClosedPreviewStaysClosed()
+    {
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        int Left() { return Resources.FindObjectsOfTypeAll<GameObject>().Count(g => g.name.StartsWith("MCR_SoftPreview") || g.name.EndsWith("(Soft Physics Preview)")); }
+        int left = Left();
+        using (var f = new Fixture(true))
+        {
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            type.GetField("settings", Any).SetValue(w, f.settings);
+            MethodInfo soon = type.GetMethod("RebuildSoon", Any);
+            soon.Invoke(w, null);
+            soon.Invoke(w, null);
+            int Waiting() { return EditorApplication.delayCall == null ? 0 : EditorApplication.delayCall.GetInvocationList().Count(d => ReferenceEquals(d.Target, w)); }
+            Check("asked twice, waiting once", Waiting() == 1);
+            Object.DestroyImmediate(w);
+            Check("nothing waits for a closed window", Waiting() == 0);
+            type.GetMethod("Rebuild", Any).Invoke(w, null);
+            Check($"a closed window builds nothing: {Left() - left}", Left() == left);
+        }
+    }
+
+    static void OddMeshesAndScales()
+    {
+        using (var f = new Fixture(true))
+        {
+            Mesh empty = f.Patch("Empty", 8, 0.002f, 1f).sharedMesh;
+            empty.subMeshCount = 0;
+            f.settings.quality = SoftQuality.Ultra;
+            Check("a mesh without triangles does no harm", Get(Plan(f), "issue").ToString() == "None");
+        }
+        foreach (bool right in new[] { false, true })
+            using (var f = new Fixture(true))
+            {
+                Transform bone = right ? f.right : f.left;
+                bone.localScale = new Vector3(1f, 1.4f, 1f);
+                object plan = Plan(f);
+                Check($"names {bone.name}: {Get(plan, "detail")}", Get(plan, "issue").ToString() == "BadScale" && (string)Get(plan, "detail") == bone.name);
+            }
     }
 }

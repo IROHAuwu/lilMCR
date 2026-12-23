@@ -79,6 +79,14 @@ namespace lilMCR.SoftPhysics
             return change / Mathf.Sqrt(Mathf.Sqrt(1f + c * c));
         }
 
+        /// <summary>The length change that <see cref="Give"/> turns into this strength.</summary>
+        public static float Taken(float give)
+        {
+            if (!(give > 0f)) return 0f;
+            float g = give * give;
+            return g * g < 1f ? give / Mathf.Sqrt(Mathf.Sqrt(1f - g * g)) : float.PositiveInfinity;
+        }
+
         /// <summary>Squash that gravity alone gives the PhysBone when the avatar lies on its back. The shape for that pose is made without it.</summary>
         public static float Sag(SoftTuning t) { return t.squash > 0f ? Give(t.gravity * t.stretchMotion / t.squash) : 0f; }
 

@@ -209,7 +209,8 @@ namespace lilMCR.SoftPhysics
             }
 
             if (!plan.Measure(plan.left, skin) || !plan.Measure(plan.right, skin)) return plan.Fail(SoftIssue.NoSkin);
-            if (!Uniform(plan.left.main) || !Uniform(plan.right.main)) return plan.Fail(SoftIssue.BadScale, plan.left.main.name);
+            foreach (SoftSidePlan side in new[] { plan.left, plan.right })
+                if (!Uniform(side.main)) return plan.Fail(SoftIssue.BadScale, side.main.name);
 
             plan.ribs = Ribs(plan, skin);
             foreach (SoftSidePlan side in new[] { plan.left, plan.right }) side.slope = plan.ribs.Slope(side.shape.center.x);
@@ -253,6 +254,7 @@ namespace lilMCR.SoftPhysics
             {
                 Material[] materials = e.Key.sharedMaterials;
                 Mesh mesh = e.Key.sharedMesh;
+                if (mesh.subMeshCount == 0) continue;       // nothing is drawn
                 bool ok = true;
                 int first = pressSlots.Count;
                 for (int i = 0; i < materials.Length && ok; i++)

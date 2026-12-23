@@ -1,10 +1,11 @@
 using liltoon_MCR;
 using nadena.dev.ndmf;
-using UnityEngine;
-#if LILMCR_MA
 using System.Collections.Generic;
-using nadena.dev.modular_avatar.core;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Avatars.ScriptableObjects;
+#if LILMCR_MA
+using nadena.dev.modular_avatar.core;
 using Control = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control;
 #endif
 using Object = UnityEngine.Object;
@@ -32,7 +33,8 @@ namespace lilMCR.SoftPhysics
             if (settings == null || settings.menu == SoftMenu.None) return;
             SoftPlan plan = SoftPlan.Create(avatar, settings);
             if (!plan.Ok) return;       // the main pass reports why
-            bool shapes = plan.field != null;
+            // Automatic quality is decided once more when all parts are on the avatar. Without shapes the entry goes, see NoShapes.
+            bool shapes = settings.quality != SoftQuality.Low;
             var state = ctx.GetState<SoftMenuState>();
             var parameters = new List<ParameterConfig>();
 
@@ -97,6 +99,25 @@ namespace lilMCR.SoftPhysics
             };
         }
 #endif
+
+        /// <summary>The build ended up without shapes, so the menu must not offer them. Edits what Modular Avatar made, never an asset of the user.</summary>
+        public static void NoShapes(BuildContext ctx)
+        {
+            var d = ctx.AvatarRootObject.GetComponent<VRCAvatarDescriptor>();
+            if (d == null) return;
+            var seen = new HashSet<VRCExpressionsMenu>();
+            void Clear(VRCExpressionsMenu menu)
+            {
+                if (menu == null || !seen.Add(menu) || menu.controls == null) return;
+                if (ctx.IsTemporaryAsset(menu))
+                    menu.controls.RemoveAll(c => c != null && (c.parameter?.name == Shape || (c.subParameters != null && System.Array.Exists(c.subParameters, p => p?.name == Shape))));
+                foreach (VRCExpressionsMenu.Control c in menu.controls) Clear(c?.subMenu);
+            }
+            Clear(d.expressionsMenu);
+            VRCExpressionParameters list = d.expressionParameters;
+            if (list != null && list.parameters != null && ctx.IsTemporaryAsset(list))
+                list.parameters = System.Array.FindAll(list.parameters, p => p == null || p.name != Shape);
+        }
 
         /// <summary>Modular Avatar has consumed the components by now; only empty objects are left.</summary>
         public static void Clean(BuildContext ctx)

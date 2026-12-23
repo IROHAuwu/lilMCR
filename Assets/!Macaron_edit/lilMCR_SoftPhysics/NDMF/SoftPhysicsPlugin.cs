@@ -27,6 +27,8 @@ namespace lilMCR.SoftPhysics
 
         const string KeySkipped = "macaron.lilmcr-soft-physics.skipped";
         const string KeyAnimated = "macaron.lilmcr-soft-physics.animated";
+        const string KeyConverted = "macaron.lilmcr-soft-physics.converted";
+        const string KeyReserved = "macaron.lilmcr-soft-physics.reserved";
 
         static readonly Localizer Messages = new Localizer("en-us", () => new List<(string, Func<string, string>)>
         {
@@ -40,6 +42,8 @@ namespace lilMCR.SoftPhysics
         {
             if (key == KeySkipped) return SoftText.Column("Soft Physics 沒有套用，角色維持原樣：{0}", column);
             if (key == KeyAnimated) return SoftText.Column("「{0}」的 PhysBone 數值由動畫控制，播放該動畫時會蓋過 Soft Physics 的手感。", column);
+            if (key == KeyConverted) return SoftText.Column("動畫控制器原本把參數「{0}」當成 Bool 或 Int 使用。PhysBone 的長度是 Float，所以在上傳的複本上換成 Float，相關的條件也換成相同意思的寫法。", column);
+            if (key == KeyReserved) return SoftText.Column("參數「{0}」是 Soft Physics 使用的名稱，但角色的其他動畫圖層也用到它，兩邊會互相影響。請把角色原本的參數改名。", column);
             return null;
         }
 
@@ -122,7 +126,13 @@ namespace lilMCR.SoftPhysics
             SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Animated(services, c, false), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c));
             SplitWeights(ctx, plan, own);
             var menu = ctx.GetState<SoftMenuState>();
-            SoftFx.Build(services, rig, targets, menu.shape, menu.motion);
+            if (menu.shape != null && targets.Count == 0)
+            {
+                SoftMenuBuilder.NoShapes(ctx);
+                menu.shape = null;
+            }
+            SoftFx.Build(services, rig, targets, menu.shape, menu.motion,
+                (name, ours) => ErrorReport.ReportError(Messages, ErrorSeverity.NonFatal, ours ? KeyReserved : KeyConverted, name));
             Built?.Invoke(plan, rig);
             Debug.Log($"[lilMCR Soft Physics] {plan.quality}: PhysBones +{rig.physBonesAdded}, colliders +{rig.collidersAdded}, constraints +{rig.constraintsAdded}, contacts +{rig.contactsAdded}, "
                 + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, zones {(plan.zoneSet != null ? plan.zoneSet.Left.angle : 0f):0.0} deg, swing below {Mathf.Max(plan.tuning.pitch, plan.tuning.yaw):0} deg");
