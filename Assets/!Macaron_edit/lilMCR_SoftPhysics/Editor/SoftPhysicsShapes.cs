@@ -59,8 +59,13 @@ namespace lilMCR.SoftPhysics
                 {
                     BoneWeight1 w = weights[at];
                     if (w.boneIndex < 0 || w.boneIndex >= skin.Length || w.weight <= 0f || bones[w.boneIndex] == null) continue;
-                    Matrix4x4 b = skin[w.boneIndex];
-                    for (int e = 0; e < 16; e++) m[e] += b[e] * w.weight;
+                    // Field by field: the indexer of Matrix4x4 costs more than the sum itself.
+                    ref Matrix4x4 b = ref skin[w.boneIndex];
+                    float share = w.weight;
+                    m.m00 += b.m00 * share; m.m10 += b.m10 * share; m.m20 += b.m20 * share; m.m30 += b.m30 * share;
+                    m.m01 += b.m01 * share; m.m11 += b.m11 * share; m.m21 += b.m21 * share; m.m31 += b.m31 * share;
+                    m.m02 += b.m02 * share; m.m12 += b.m12 * share; m.m22 += b.m22 * share; m.m32 += b.m32 * share;
+                    m.m03 += b.m03 * share; m.m13 += b.m13 * share; m.m23 += b.m23 * share; m.m33 += b.m33 * share;
                     total += w.weight;
                     if ((kind[w.boneIndex] & 1) != 0) s.torso[v] += w.weight;
                     if ((kind[w.boneIndex] & 2) != 0) s.leftWeight[v] += w.weight;
@@ -70,7 +75,10 @@ namespace lilMCR.SoftPhysics
                 if (Mathf.Abs(total - 1f) > 1e-5f)
                 {
                     float k = 1f / total;
-                    for (int e = 0; e < 16; e++) m[e] *= k;
+                    m.m00 *= k; m.m10 *= k; m.m20 *= k; m.m30 *= k;
+                    m.m01 *= k; m.m11 *= k; m.m21 *= k; m.m31 *= k;
+                    m.m02 *= k; m.m12 *= k; m.m22 *= k; m.m32 *= k;
+                    m.m03 *= k; m.m13 *= k; m.m23 *= k; m.m33 *= k;
                     s.torso[v] *= k; s.leftWeight[v] *= k; s.rightWeight[v] *= k;
                 }
                 s.matrix[v] = m;

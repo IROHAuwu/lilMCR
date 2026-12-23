@@ -49,7 +49,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, HiddenSkinKeepsItsSize, SimulatorSettles, PreviewLeavesTheSceneAlone })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
             catch (Exception e)
@@ -297,6 +297,20 @@ public static class SoftPhysicsChecks
         {
             var clip = new AnimationClip { name = "Toggle" };
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0f, 1f, 1f));
+            Play(clip);
+        }
+
+        // An FX layer with one clip that puts a material into the first slot.
+        public void AnimateMaterial(string path, Material m)
+        {
+            var clip = new AnimationClip { name = "Outfit" };
+            AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve(path, typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0f, value = m } });
+            Play(clip);
+        }
+
+        void Play(AnimationClip clip)
+        {
             var machine = new AnimatorStateMachine { name = "Toggle" };
             // AddState and AddLayer record undo steps, which mark the open scene as changed.
             var state = new AnimatorState { name = "On", motion = clip };
@@ -750,6 +764,43 @@ public static class SoftPhysicsChecks
                     float reach = (x.transform.position - pair[0].transform.TransformPoint(pair[0].position)).magnitude;
                     Check(label + "in range", reach < pair[0].radius * pair[0].transform.lossyScale.x);
                 }
+            }
+    }
+
+    // Skin Press can be switched for one mesh on its component; the material itself then says the opposite.
+    static void SkinPressSwitchedPerMesh()
+    {
+        Shader shader = Shader.Find("Macaron/lilToon");
+        foreach (bool on in new[] { true, false })
+            using (var f = new Fixture(true))
+            {
+                // Both meshes share the material, only the body has an entry. A clip writes the material back into both.
+                var skin = f.Own(new Material(shader) { name = "Skin" });
+                skin.SetFloat("_MCR_IndentEnable", on ? 0f : 1f);
+                skin.SetTexture("_MCR_IndentMask", Texture2D.grayTexture);
+                skin.SetFloat("_MCR_IndentMaskAmount", 0.8f);
+                if (!on) { skin.EnableKeyword("_MCR_INDENT_ON"); skin.EnableKeyword("_MCR_MASKS_ON"); }
+                f.body.sharedMaterial = f.cloth.sharedMaterial = skin;
+                var press = new GameObject("press").AddComponent<liltoon_MCR.Indent.MacaronIndent>();
+                press.transform.SetParent(f.root.transform, false);
+                press.targetRenderers.Add(f.body);
+                press.SetMaterialSlot(f.body, 0, skin, on);
+                f.AnimateMaterial("Body", skin);
+                GameObject built = f.Build();
+                Material Of(string name) { return built.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == name).sharedMaterial; }
+                var fx = (AnimatorController)built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                Material key = fx.animationClips.SelectMany(c => AnimationUtility.GetObjectReferenceCurveBindings(c).Where(b => b.path == "Body")
+                    .SelectMany(b => AnimationUtility.GetObjectReferenceCurve(c, b))).Select(k => k.value as Material).First();
+                foreach (Material m in new[] { Of("Body"), key })
+                {
+                    string label = $"switched {(on ? "on" : "off")} on the component, {(m == key ? "clip" : "mesh")}: ";
+                    Check(label + "keywords", m.IsKeywordEnabled("_MCR_INDENT_ON") && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && m.IsKeywordEnabled("_MCR_MASKS_ON"));
+                    Check(label + "still on", m.GetFloat("_MCR_IndentEnable") == 1f);
+                    Check(label + "whole body or breasts only", m.GetFloat("_MCR_IndentBreastMode") == (on ? 2f : 1f));
+                    Check(label + "mask kept", m.GetTexture("_MCR_IndentMask") == Texture2D.grayTexture && Mathf.Approximately(m.GetFloat("_MCR_IndentMaskAmount"), 0.8f));
+                }
+                Check("the other mesh follows its material", Of("Shirt").GetFloat("_MCR_IndentBreastMode") == (on ? 1f : 2f));
+                Check("source untouched", skin.GetFloat("_MCR_IndentEnable") == (on ? 0f : 1f) && !skin.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
             }
     }
 

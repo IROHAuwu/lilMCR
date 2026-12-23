@@ -49,6 +49,12 @@ namespace liltoon_MCR.Indent
         internal static float Prepare(MacaronBreastPress request)
         {
             GameObject avatar = request.avatar;
+            // Skin Press can be switched per mesh on its component while the material says something else. Settle that first:
+            // below, a material that says "off" gets the effect on the breasts only.
+            var wanted = new HashSet<(Renderer, int)>();
+            foreach (KeyValuePair<Renderer, int> slot in request.slots) wanted.Add((slot.Key, slot.Value));
+            MacaronIndentPlugin.ApplyMaterialSlots(avatar, request.isTemporary, request.save, wanted);
+
             var copies = new Dictionary<Material, Material>();
             Material Convert(Material source)
             {
@@ -65,7 +71,9 @@ namespace liltoon_MCR.Indent
                 {
                     copy.SetFloat(PropEnable, 1f);
                     // The mask was left over from an earlier use of Skin Press; with the effect off nobody could see it.
-                    copy.SetFloat("_MCR_IndentMaskAmount", 0f);
+                    // A material that is only off on this mesh still uses its mask elsewhere, so that one is current.
+                    if (!Uses(MacaronBuildMaterialMap.ResolveOriginal(avatar, source))) copy.SetFloat("_MCR_IndentMaskAmount", 0f);
+                    else if (copy.GetTexture("_MCR_IndentMask") != null) copy.EnableKeyword(MacaronCore.KeywordMasks);
                 }
                 copy.EnableKeyword(MacaronCore.KeywordIndent);
                 copy.EnableKeyword(MacaronCore.KeywordIndentBreast);

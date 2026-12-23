@@ -79,6 +79,7 @@ namespace lilMCR.SoftPhysics
         {
             issue = i;
             detail = d ?? "";
+            read.Clear();
             return this;
         }
 
@@ -133,9 +134,12 @@ namespace lilMCR.SoftPhysics
             if (skin == null) return plan.Fail(SoftIssue.NoSkin);
             if (!Uniform(chest)) return plan.Fail(SoftIssue.BadScale, chest.name);
 
-            foreach (VRCPhysBoneBase pb in avatar.GetComponentsInChildren<VRCPhysBoneBase>(true))
+            VRCPhysBoneBase[] all = avatar.GetComponentsInChildren<VRCPhysBoneBase>(true);
+            var roots = new HashSet<Transform>();
+            foreach (VRCPhysBoneBase pb in all) roots.Add(pb.GetRootTransform());
+            foreach (VRCPhysBoneBase pb in all)
             {
-                HashSet<Transform> moved = Affected(pb);
+                HashSet<Transform> moved = Affected(pb, roots);
                 bool l = moved.Overlaps(plan.left.bones), r = moved.Overlaps(plan.right.bones);
                 if (!l && !r) continue;
                 foreach (Transform t in moved)
@@ -158,7 +162,7 @@ namespace lilMCR.SoftPhysics
                 foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     if (settings.excludedRenderers != null && settings.excludedRenderers.Contains(r)) continue;
-                    SoftSkin s = r == plan.body ? skin : SoftSkin.Read(r, plan.torso, plan.left.bones, plan.right.bones);
+                    SoftSkin s = plan.Read(r);
                     if (s != null) plan.skins.Add(new KeyValuePair<SkinnedMeshRenderer, SoftSkin>(r, s));
                 }
                 float flow = plan.quality >= SoftQuality.High ? plan.tuning.flow : 0f;
@@ -170,6 +174,7 @@ namespace lilMCR.SoftPhysics
                 }
                 plan.PlanPress(avatar, settings);
             }
+            plan.read.Clear();
             return plan;
         }
 
@@ -311,7 +316,9 @@ namespace lilMCR.SoftPhysics
         // Newer SDKs only; older ones behave as if it were off.
         static readonly FieldInfo IgnoreOthers = typeof(VRCPhysBoneBase).GetField("ignoreOtherPhysBones");
 
-        static HashSet<Transform> Affected(VRCPhysBoneBase pb)
+        // roots: the root of every PhysBone on the avatar. In game the avatar is on its own, so characters next to it in the
+        // scene do not count.
+        static HashSet<Transform> Affected(VRCPhysBoneBase pb, HashSet<Transform> roots)
         {
             Transform root = pb.GetRootTransform();
             var skip = new HashSet<Transform>();
@@ -319,16 +326,10 @@ namespace lilMCR.SoftPhysics
                 foreach (Transform t in pb.ignoreTransforms)
                     if (t != null) skip.Add(t);
             bool others = IgnoreOthers != null && IgnoreOthers.FieldType == typeof(bool) && (bool)IgnoreOthers.GetValue(pb);
-            if (others)
-            {
-                Transform avatar = root.root;
-                foreach (VRCPhysBoneBase o in avatar.GetComponentsInChildren<VRCPhysBoneBase>(true))
-                    if (o != pb && o.GetRootTransform() != root) skip.Add(o.GetRootTransform());
-            }
             var set = new HashSet<Transform>();
             void Visit(Transform t)
             {
-                if (skip.Contains(t)) return;
+                if (skip.Contains(t) || (others && t != root && roots.Contains(t))) return;
                 set.Add(t);
                 for (int i = 0; i < t.childCount; i++) Visit(t.GetChild(i));
             }
@@ -346,6 +347,15 @@ namespace lilMCR.SoftPhysics
 
         // ---------------------------------------------------------------- skin
 
+        // Only while Create runs: the search for the body reads most of the meshes that are needed again afterwards.
+        readonly Dictionary<SkinnedMeshRenderer, SoftSkin> read = new Dictionary<SkinnedMeshRenderer, SoftSkin>();
+
+        SoftSkin Read(SkinnedMeshRenderer r)
+        {
+            if (!read.TryGetValue(r, out SoftSkin s)) read[r] = s = SoftSkin.Read(r, torso, left.bones, right.bones);
+            return s;
+        }
+
         SoftSkin PickBody(GameObject avatar, SkinnedMeshRenderer chosen)
         {
             SkinnedMeshRenderer best = null;
@@ -355,7 +365,7 @@ namespace lilMCR.SoftPhysics
             {
                 if (chosen != null && r != chosen) continue;
                 if (!UsesSides(r)) continue;
-                SoftSkin s = SoftSkin.Read(r, torso, left.bones, right.bones);
+                SoftSkin s = Read(r);
                 if (s == null) continue;
                 int count = 0;
                 for (int v = 0; v < s.world.Length; v++)
