@@ -27,6 +27,22 @@ namespace lilMCR.SoftPhysics
         public float sign;      // -1 left, +1 right
     }
 
+    /// <summary>The torso at the height of the breasts as an ellipse in the chest frame. Metres.</summary>
+    internal struct SoftTorso
+    {
+        public float middle;        // z
+        public float wide, deep;    // half axes
+
+        const float LeastSlope = 0.2f, MostSlope = 0.75f;
+
+        /// <summary>Sine of the angle between the surface at x and the front.</summary>
+        public float Slope(float x)
+        {
+            float k = Mathf.Min(Mathf.Abs(x) / wide, 0.9f), tan = k * deep / (wide * Mathf.Sqrt(1f - k * k));
+            return Mathf.Clamp(tan / Mathf.Sqrt(1f + tan * tan), LeastSlope, MostSlope);
+        }
+    }
+
     /// <summary>How far each kind of shape goes.</summary>
     internal struct SoftAmounts
     {
