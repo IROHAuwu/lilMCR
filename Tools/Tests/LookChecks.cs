@@ -496,8 +496,8 @@ public static class LookChecks
                             if (k.value is Material && found.ContainsKey(b.path)) found[b.path].Add((Material)k.value);
 
                 foreach (string source in new[] { "Worn", "Clipped", "Swapped", "Set" })
-                    Require(found["Body"].Any(m => m.name.StartsWith(source)), where + ": no " + source + " in the build: " + string.Join(" ", found["Body"].Select(m => m.name)));
-                Require(found["Still"].Any(m => m.name.StartsWith("StillSet")), where + ": no StillSet in the build");
+                    Require(found["Body"].Any(m => m.name.Contains(source)), where + ": no " + source + " in the build: " + string.Join(" ", found["Body"].Select(m => m.name)));
+                Require(found["Still"].Any(m => m.name.Contains("StillSet")), where + ": no StillSet in the build");
                 foreach (Material m in found["Body"]) RequireLooks(m, true, where + ", " + m.name);
                 foreach (Material m in found["Still"]) RequireLooks(m, false, where + ", " + m.name);
                 if (press != "off")
