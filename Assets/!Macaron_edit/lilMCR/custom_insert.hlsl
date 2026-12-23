@@ -1430,7 +1430,10 @@ float3 MCR_ShadowLightDirView()
             float pitch = radians(clamp(_MCR_AdjShadowPitch, -89.0, 89.0));
             float cp = cos(pitch);
             float3 d = float3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp);
-            float3 targetDirVS = MCR_LightDirViewLocked(d, !locked && space == 2 ? 2 : 0, locked);
+            // World space: the angles are on the world axes, also while locked (2). Locked together with a PCSS light (1)
+            // they are on the frozen front, as the light's own angles are.
+            bool worldAxes = space == 2 && abs(_MCR_AdjShadowLock - 1.0) > 0.5;
+            float3 targetDirVS = MCR_LightDirViewLocked(d, worldAxes ? 2 : 0, locked);
             if(s >= 0.9999)
             {
                 result = targetDirVS;
