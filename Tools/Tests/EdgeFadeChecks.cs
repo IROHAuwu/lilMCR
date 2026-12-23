@@ -69,13 +69,13 @@ public static class EdgeFadeChecks
         return r;
     }
 
-    static Material Apply(Renderer r, float width)
+    static Material Apply(Renderer r, float width, float unmix = 1f, bool fromTexture = false)
     {
         Type st = Find("lilMCR.EdgeFade.EdgeFadeSettings"), tt = Find("lilMCR.EdgeFade.EdgeFadeTarget"), apply = Find("lilMCR.EdgeFade.EdgeFadeApply");
         object s = Activator.CreateInstance(st), t = Activator.CreateInstance(tt);
-        st.GetField("width").SetValue(s, width); st.GetField("maskResolution").SetValue(s, 256);
+        st.GetField("width").SetValue(s, width); st.GetField("maskResolution").SetValue(s, 256); st.GetField("unmix").SetValue(s, unmix);
         tt.GetField("renderer").SetValue(t, r); tt.GetField("triangleCount").SetValue(t, 2);
-        tt.GetField("triangles").SetValue(t, new[] { 0, 1 }); tt.GetField("edgeTriangles").SetValue(t, new[] { 0, 1 });
+        tt.GetField("triangles").SetValue(t, new[] { 0, 1 }); tt.GetField("edgeTriangles").SetValue(t, fromTexture ? new int[0] : new[] { 0, 1 });
         var info = apply.GetMethod("ReadInfo", All).Invoke(null, new object[] { r.sharedMaterial });
         if (info != null) tt.GetField("originalMaterial").SetValue(t, apply.GetMethod("LoadOriginal", All).Invoke(null, new[] { info }));
         var messages = new List<string>();
@@ -112,6 +112,29 @@ public static class EdgeFadeChecks
             Require(Apply(r, .5f) != first, "Apply Again overwrote a mask that another object in the scene uses");
         }
         finally { Object.DestroyImmediate(user); Object.DestroyImmediate(copy); }
+    }
+
+    // Only the background removal changes the main texture. Without it the material keeps the original one instead of
+    // taking a second copy to the avatar.
+    static void CheckUnchangedMain()
+    {
+        var pixels = new Texture2D(128, 128, TextureFormat.RGBA32, false);
+        pixels.SetPixels32(Enumerable.Range(0, 128 * 128).Select(i => (new Vector2(i % 128 - 64, i / 128 - 64)).magnitude < 40 ? new Color32(200, 40, 60, 255) : new Color32(250, 240, 230, 255)).ToArray());
+        System.IO.File.WriteAllBytes(Folder + "/Main.png", pixels.EncodeToPNG());
+        Object.DestroyImmediate(pixels);
+        AssetDatabase.ImportAsset(Folder + "/Main.png");
+        var main = AssetDatabase.LoadAssetAtPath<Texture2D>(Folder + "/Main.png");
+        var source = NewAsset(new Material(MacaronCore.MainShader), "Main.mat");
+        source.SetTexture("_MainTex", main);
+        foreach (float unmix in new[] { 0f, 1f, 0f })
+        {
+            var m = Apply(Card(source), .2f, unmix, true);
+            string own = AssetDatabase.GetAssetPath(m).Replace(".mat", "_Main.png");
+            Require((m.GetTexture("_MainTex") == main) == (unmix == 0f), "wrong main texture with background removal " + unmix);
+            Require(System.IO.File.Exists(own) == (unmix > 0f), "wrong set of files with background removal " + unmix);
+            Require(m.GetTexture("_AlphaMask") != null && m.GetFloat("_AlphaMaskMode") > 0f, "no fade mask with background removal " + unmix);
+        }
+        Require(source.GetTexture("_MainTex") == main, "the source material was changed");
     }
 
     // Both ends of a piece across the tile border can be picked; triangles without UV area never are.
@@ -174,6 +197,7 @@ public static class EdgeFadeChecks
         Test("pick across the tile border", CheckPickAcrossBorder);
         Test("material variant", CheckVariant);
         Test("apply again with preview copies", CheckReuse);
+        Test("main texture that is not changed", CheckUnchangedMain);
         Test("mask generator after a reload", CheckMaskWindowReload);
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Debug.Log("EDGEFADE RESULT passed=" + passed + " failed=" + failed);
