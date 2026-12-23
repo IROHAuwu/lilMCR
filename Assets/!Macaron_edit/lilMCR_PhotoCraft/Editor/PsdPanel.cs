@@ -240,9 +240,10 @@ public sealed partial class PhotoCraft {
         ev.Use();Repaint();
     }
     void OnLostFocus(){EndLayerTransform(false);FlushPropertyAdjustment();FinishLiquifyGesture();CancelSelectionGesture();ClearTipPreview();spacePan=false;eyeSweep=false;dragged=null;queuedLayerDrag=null;FinishCanvasGesture();EndCanvasMove(false);}
-    void Changed(Group g,Channel c){
+    // painted and stroke: only this row changed, by this stroke.
+    void Changed(Group g,Channel c,PsdIndex.Row painted=null,object stroke=null){
         var d=c.psd;d.dirty=true;g.dirty=true;
-        Run(()=>{d.Compose(c.input.width,c.input.height);UpdateLayer(g,c);});
+        Run(()=>{d.Compose(c.input.width,c.input.height,painted,stroke);UpdateLayer(g,c);});
     }
     void ExportPSD(Channel c){
         var d=c.psd;

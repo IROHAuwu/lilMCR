@@ -3062,8 +3062,11 @@ void Macaron_SkinBegin(inout lilFragData fd)
         B *= frameScale;
     }
 
+    // Detail at 0 (only the coat, sheer or highlight is wanted): the slopes and the cavity are multiplied by 0 below, so
+    // only the color variation still needs a read.
+    bool useRelief = !emptyNormalMap && _MCR_SkinDetail > 0.0;
     float4 wide = float4(0.5, 0.5, 0.0, 0.5);
-    if(!emptyNormalMap && (_MCR_SkinWide > 0.0 || (_MCR_SkinMottle > 0.0 && !isCustomNormal)))
+    if((useRelief && _MCR_SkinWide > 0.0) || (_MCR_SkinMottle > 0.0 && !isCustomNormal))
     {
         float2 uvWide = float2(uvFine.x * MCR_SKIN_WIDE_COS - uvFine.y * MCR_SKIN_WIDE_SIN, uvFine.x * MCR_SKIN_WIDE_SIN + uvFine.y * MCR_SKIN_WIDE_COS) * MCR_SKIN_WIDE_SCALE + 0.37;
         float2 duWide = float2(dux.x * MCR_SKIN_WIDE_COS - dux.y * MCR_SKIN_WIDE_SIN, dux.x * MCR_SKIN_WIDE_SIN + dux.y * MCR_SKIN_WIDE_COS) * (tiling * MCR_SKIN_WIDE_SCALE);
@@ -3075,7 +3078,7 @@ void Macaron_SkinBegin(inout lilFragData fd)
     float3 fine = 0.0;
     float2 effScale = tiling.xx;
     [branch]
-    if(!emptyNormalMap)
+    if(useRelief)
     {
         [branch]
         if(_MCR_SkinEven > 0.5)

@@ -586,7 +586,7 @@ internal sealed partial class PsdIndex {
     }
     internal void Clear(){
         foreach(var a in rows.Concat(Flatten(roots)).Distinct())a.Release();
-        if(mix)Object.DestroyImmediate(mix);if(composite)Object.DestroyImmediate(composite);
+        ReleaseBelow();if(mix)Object.DestroyImmediate(mix);if(composite)Object.DestroyImmediate(composite);
     }
     internal static bool CanPaint(Row a)
     {
@@ -612,8 +612,24 @@ internal sealed partial class PsdIndex {
         catch(Exception ex){previewUnavailable=true;error=ex.GetBaseException().Message;return null;}
     }
 
-    internal RenderTexture Compose(int w,int h){
+    // One stroke changes one row only, so the blend of everything below it is kept until the stroke ends.
+    // A compose without a stroke drops it: every other edit goes through that path.
+    RenderTexture below;Row belowRow;object belowStroke;
+    internal void ReleaseBelow(){if(below)Object.DestroyImmediate(below);below=null;belowRow=null;belowStroke=null;}
+    // Index in roots of the stack entry that holds the row: its root group, and for a clipped row the row it is clipped to.
+    int StrokeRoot(Row a){
+        while(a.parent!=null)a=a.parent;
+        int i=roots.IndexOf(a);
+        while(i>=0&&i<roots.Count-1&&roots[i].clip)i++;
+        return i;
+    }
+
+    internal RenderTexture Compose(int w,int h,Row painted=null,object stroke=null){
         compositeValid=false;
+        int from=painted!=null&&stroke!=null?StrokeRoot(painted):-1;
+        // One row below costs as much as the copy.
+        if(from<0||from>roots.Count-3)from=-1;
+        if(from<0||below&&(below.width!=w||below.height!=h||belowRow!=painted||belowStroke!=stroke))ReleaseBelow();
         if(!mix){
             var shader=Shader.Find("Hidden/Chromaloom/PSD");
             if(!shader||!shader.isSupported)throw new Exception(L("PSD GPU 合成不可用","PSDのGPU合成を利用できません。"));
@@ -625,16 +641,24 @@ internal sealed partial class PsdIndex {
         var temp=RenderTexture.GetTemporary(composite.descriptor);
         try{
             GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;
-            ClearRT(composite);
             RenderTexture current=composite,scratch=temp;
-            Stack(roots,ref current,ref scratch,0);
+            if(below)Graphics.CopyTexture(below,composite);
+            else{
+                ClearRT(composite);
+                if(from>=0){
+                    Stack(roots,ref current,ref scratch,0,roots.Count-1,from+1);
+                    below=RT(w,h);Graphics.CopyTexture(current,below);belowRow=painted;belowStroke=stroke;
+                }
+            }
+            Stack(roots,ref current,ref scratch,0,from>=0?from:roots.Count-1,0);
             if(current!=composite)Graphics.CopyTexture(current,composite);
             compositeValid=true;previewUnavailable=false;return composite;
         }finally{RenderTexture.ReleaseTemporary(temp);GL.sRGBWrite=gamma;RenderTexture.active=old;}
     }
-    void Stack(List<Row> list,ref RenderTexture dst,ref RenderTexture scratch,int depth){
+    void Stack(List<Row> list,ref RenderTexture dst,ref RenderTexture scratch,int depth)=>Stack(list,ref dst,ref scratch,depth,list.Count-1,0);
+    void Stack(List<Row> list,ref RenderTexture dst,ref RenderTexture scratch,int depth,int from,int to){
         if(depth>32)throw new Exception(L("群組深度超出限制","グループの階層が深すぎます。"));
-        for(int i=list.Count-1;i>=0;i--){
+        for(int i=from;i>=to;i--){
             var a=list[i];int start=i;
             while(i>0&&list[i-1].clip)i--;
             if(a.hidden||a.clip)continue;

@@ -126,6 +126,7 @@ namespace lilMCR.EdgeFade
             for (int i = 0; i < mask.Length; i++) mask[i] = 1f;
 
             Color32[] mainPixels = null; int mw = 0, mh = 0;
+            bool mainChanged = false;
             string info = null;
             if (texSel.Count > 0)
             {
@@ -186,6 +187,7 @@ namespace lilMCR.EdgeFade
                 var outline = InwardFade(c, texCovered, null, R, pxWidthMm, 1f);
                 for (int i = 0; i < mask.Length; i++) if (texCovered[i]) mask[i] = Mathf.Min(keyAlpha[i], outline[i]);
                 Unmix(c, mainPixels, mw, mh, keyAlpha, R, texCovered, label, keys);
+                mainChanged = c.unmix > 0f;
             }
             if (edgeSel.Count > 0)
             {
@@ -250,8 +252,10 @@ namespace lilMCR.EdgeFade
                         p.a = (byte)Mathf.RoundToInt((sourceOpaque ? 255 : p.a) * m);
                         mainPixels[y * mw + x] = p;
                     }
+                mainChanged = true;
             }
-            if (mainPixels != null)
+            // Only read, not changed: the material keeps the original texture, without a second copy of it on the avatar.
+            if (mainChanged)
             {
                 var tex = ColorTexture(mainPixels, mw, mh, main, mat.name + "_EdgeFadeMain");
                 r.created.Add(tex);

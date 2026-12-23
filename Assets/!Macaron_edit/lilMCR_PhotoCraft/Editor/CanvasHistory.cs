@@ -320,7 +320,7 @@ namespace Chromaloom
         {
             var step=pendingHistory;
             if(step==null)return;
-            pendingHistory=null;
+            pendingHistory=null;step.channel.psd?.ReleaseBelow();
             if(step.growth!=null){
                 var growth=step.growth;
                 if(step.overflow||step.tiles.Count==0){
