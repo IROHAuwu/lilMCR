@@ -24,6 +24,25 @@ namespace liltoon_MCR.Indent
         {
             MacaronIndentBridge.SupportsBreastPress = Supports;
             MacaronIndentBridge.ApplyBreastPress = Prepare;
+            MacaronIndentBridge.PrepareBreastPreview = Preview;
+        }
+
+        // The materials with the breast profile were made for this copy by Prepare, so they can be changed in place.
+        static List<Mesh> Preview(Animator animator, IReadOnlyList<Renderer> renderers)
+        {
+            var made = new List<Mesh>();
+            foreach (Renderer r in renderers)
+            {
+                var skin = r as SkinnedMeshRenderer;
+                if (skin == null || skin.sharedMesh == null) continue;
+                Mesh baked = SmoothNormalBaker.BakeSmoothNormalsAndHandMask(skin.sharedMesh, skin, animator, true, true);
+                if (baked == null) continue;
+                made.Add(baked);
+                skin.sharedMesh = baked;
+                foreach (Material m in r.sharedMaterials)
+                    if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) m.SetFloat("_MCR_IndentUV6Ready", 1f);
+            }
+            return made;
         }
 
         static bool Uses(Material m)

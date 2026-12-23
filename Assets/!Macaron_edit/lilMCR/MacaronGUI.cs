@@ -46,6 +46,8 @@ namespace liltoon_MCR
         public static Func<Material, bool> SupportsBreastPress;
         /// <summary>Returns the mutual press that was really set: 0 when an outfit animation can swap in a material without it.</summary>
         public static Func<MacaronBreastPress, float> ApplyBreastPress;
+        /// <summary>For a preview copy that stops before Skin Press runs: makes these renderers ready and returns the new meshes.</summary>
+        public static Func<Animator, IReadOnlyList<Renderer>, List<Mesh>> PrepareBreastPreview;
     }
 
     /// <summary>What lilMCR Soft Physics asks Skin Press for. Lengths are metres at avatar scale 1.</summary>

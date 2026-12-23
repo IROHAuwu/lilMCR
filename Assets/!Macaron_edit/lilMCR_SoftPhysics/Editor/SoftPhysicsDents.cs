@@ -1,0 +1,103 @@
+#if LILMCR_VRCSDK_AVATARS
+using System;
+using System.Collections.Generic;
+using liltoon_MCR;
+using UnityEngine;
+using VRC.Dynamics;
+using VRC.SDK3.Dynamics.Contact.Components;
+
+namespace lilMCR.SoftPhysics
+{
+    /// <summary>
+    /// In game VRChat tells the materials where the breasts, arms and hands are. In the preview nobody does, so this writes the
+    /// same arrays. The layout is the one mcr_indent.hlsl reads.
+    /// </summary>
+    internal sealed class SoftDents
+    {
+        const int Most = 8, Self = 8;
+        // Bits of the tags, see MCR_INDENT_TAG_* and MacaronBreastPress.
+        const int Finger = 1 << 0, Hand = 1 << 1, HandL = 1 << 4, HandR = 1 << 5, FingerL = 1 << 6, FingerR = 1 << 7;
+        const int Left = 1, Right = 2, Arm = 4;
+        const float FingerRadius = 0.006f, PalmRadius = 0.014f;       // at scale 1
+        const int Player = 1;
+
+        static readonly int HandPlaces = Shader.PropertyToID("_VRChatContact_Transforms_MCR_Indent"), HandData = Shader.PropertyToID("_VRChatContact_Data_MCR_Indent");
+        static readonly int PairPlaces = Shader.PropertyToID("_VRChatContact_Transforms_" + MacaronBreastPress.Parameter), PairData = Shader.PropertyToID("_VRChatContact_Data_" + MacaronBreastPress.Parameter);
+
+        readonly Transform avatar;
+        readonly List<Renderer> renderers = new List<Renderer>();
+        readonly List<KeyValuePair<Transform, int>> senders = new List<KeyValuePair<Transform, int>>();
+        readonly Matrix4x4[] places = new Matrix4x4[Most + 1];
+        readonly Vector4[] data = new Vector4[Most + 1];
+        readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+
+        public SoftDents(GameObject avatar)
+        {
+            this.avatar = avatar.transform;
+            foreach (Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
+                if (Array.Exists(r.sharedMaterials, m => m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast))) renderers.Add(r);
+            foreach (VRCContactSender s in avatar.GetComponentsInChildren<VRCContactSender>(true))
+            {
+                if (s.collisionTags == null) continue;
+                int tag = s.collisionTags.Contains(MacaronBreastPress.TagLeft) ? Left : s.collisionTags.Contains(MacaronBreastPress.TagRight) ? Right
+                    : s.collisionTags.Contains(MacaronBreastPress.TagArm) ? Arm : 0;
+                if (tag != 0 && senders.Count < Most) senders.Add(new KeyValuePair<Transform, int>(s.transform, tag));
+            }
+        }
+
+        public IReadOnlyList<Renderer> Renderers { get { return renderers; } }
+
+        public void Show(SoftLimb[] limbs)
+        {
+            if (renderers.Count == 0) return;
+            for (int i = 0; i < senders.Count; i++) Put(i, senders[i].Key.localToWorldMatrix, senders[i].Value);
+            Finish(senders.Count);
+            foreach (Renderer r in renderers) Write(r, PairPlaces, PairData);
+
+            int n = 0;
+            foreach (SoftLimb l in limbs)
+                l.Touching((bar, palm) =>
+                {
+                    if (n >= Most) return;
+                    Vector3 line = bar.b - bar.a;
+                    float unit = palm ? PalmRadius : FingerRadius, half = 0.5f * line.magnitude, round = bar.ra / unit;
+                    // A palm has one size for everything; a finger is as long as its transform is stretched.
+                    Vector3 size = palm ? Vector3.one * round : new Vector3(round, round + half / unit, round);
+                    int tags = palm ? Hand | (l.right ? HandR : HandL) : Finger | (l.right ? FingerR : FingerL);
+                    Quaternion turn = half > 1e-6f ? Quaternion.FromToRotation(Vector3.up, line) : Quaternion.identity;
+                    Put(n++, Matrix4x4.TRS(0.5f * (bar.a + bar.b), turn, size), tags);
+                });
+            Finish(n);
+            foreach (Renderer r in renderers) Write(r, HandPlaces, HandData);
+        }
+
+        void Put(int i, Matrix4x4 place, int tags)
+        {
+            places[i] = place;
+            data[i] = new Vector4(Bits(Player), Bits(tags), 0f, 0f);
+        }
+
+        void Finish(int count)
+        {
+            for (int i = count; i < Most; i++)
+            {
+                places[i] = Matrix4x4.identity;
+                data[i] = Vector4.zero;
+            }
+            places[Self] = avatar.localToWorldMatrix;
+            data[Self] = new Vector4(Bits(Player), Bits(count), 0f, 0f);
+        }
+
+        void Write(Renderer r, int placesId, int dataId)
+        {
+            if (r == null) return;
+            r.GetPropertyBlock(block);
+            block.SetMatrixArray(placesId, places);
+            block.SetVectorArray(dataId, data);
+            r.SetPropertyBlock(block);
+        }
+
+        static float Bits(int value) { return BitConverter.Int32BitsToSingle(value); }
+    }
+}
+#endif

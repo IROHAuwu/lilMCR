@@ -8,7 +8,7 @@ namespace lilMCR.SoftPhysics
     [CustomEditor(typeof(MacaronSoftPhysics))]
     internal sealed class SoftPhysicsInspector : Editor
     {
-        const string MenuPath = "Macaron/Soft Physics 揺れと柔らかさ";
+        const string MenuPath = "Macaron/Soft Physics 胸物理";
         static bool advanced;
 
         /// <summary>Set by the NDMF assembly: the preview needs a real build.</summary>
@@ -120,7 +120,8 @@ namespace lilMCR.SoftPhysics
             using (new EditorGUI.DisabledScope(q == (int)SoftQuality.Low || q == (int)SoftQuality.Medium))
             {
                 Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("側身、倒立時順著重力偏過去的量。需要「高」以上。"));
-                Percent(s, "flatten", SoftText.T("重力壓扁"), SoftText.T("仰躺時被重力壓扁、往兩側攤開的量。需要「高」以上。"));
+                Percent(s, "flatten", SoftText.T("重力壓扁"), SoftText.T("仰躺時被重力壓扁的量。需要「高」以上。"));
+                Percent(s, "spread", SoftText.T("躺下往兩側攤"), SoftText.T("仰躺時沿著身體的弧線往左右兩側滑開的量，0% 是留在正上方。需要「高」以上。"));
                 Percent(s, "lengthen", SoftText.T("重力拉長"), SoftText.T("趴下、前傾、側躺時被重力往下拉長的量。需要「高」以上。"));
             }
 

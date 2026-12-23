@@ -8,7 +8,8 @@ namespace lilMCR.SoftPhysics
     /// <summary>
     /// A small stand-in for the PhysBone solver, used only by the Edit Mode preview: one weight per bone, which the bone aims at
     /// as SoftSwing describes. Spring, pull, gravity and the reported lengths follow measurements in Play Mode with
-    /// SDK 3.10.7. Collisions, grabbing and anything the avatar's other PhysBones do are not simulated.
+    /// SDK 3.10.7. Arms, hands and the mouse move the weight as colliders and a grab do in game. What the avatar's other
+    /// PhysBones do is not simulated.
     /// </summary>
     internal sealed class SoftSimChain
     {
@@ -25,6 +26,8 @@ namespace lilMCR.SoftPhysics
         public float pull = 0.3f, spring = 0.7f, immobile, gravity;
         public float maxAngle = 180f;       // a hard stop, only the zones have one
         public float stretchMotion, maxLengthChange;
+        public Vector3 aside;               // the resting place lies this much further out, world space, metres
+        public Vector3? held;               // where a grab wants the weight
 
         /// <summary>Length change as a share of the designed limit; negative is squashed. Goes on past 1, see SoftSwing.Give.</summary>
         public float Stretch { get; private set; }
@@ -53,6 +56,8 @@ namespace lilMCR.SoftPhysics
         public void Reset()
         {
             started = false;
+            held = null;
+            aside = Vector3.zero;
             Stretch = Angle = 0f;
             velocity = Vector3.zero;
             bone.localRotation = rest;
@@ -64,18 +69,51 @@ namespace lilMCR.SoftPhysics
         /// <param name="tilt">0 while the chest stands as modelled, 1 from 90 degrees on.</param>
         public void Advance(float tilt)
         {
-            Quaternion space = bone.parent.rotation * rest;
-            Vector3 front = space * axis, home = bone.position + front * swing.length;
+            Move(tilt);
+            Turn();
+        }
+
+        /// <summary>The weight, world space.</summary>
+        public Vector3 End { get { return started ? end : Home; } }
+        /// <summary>Where it rests.</summary>
+        public Vector3 Home { get { return bone.position + bone.parent.rotation * rest * axis * swing.length + aside; } }
+
+        /// <summary>Moves the weight out of something. Like in a PhysBone, that also gives it speed.</summary>
+        public void Shift(Vector3 by)
+        {
+            end += by;
+            velocity += by;
+        }
+
+        /// <summary>The weight alone.</summary>
+        public void Move(float tilt)
+        {
+            Vector3 home = Home;
             if (!started) { end = lastRest = home; started = true; }
             end += immobile * (home - lastRest);
             lastRest = home;
 
+            if (held.HasValue)
+            {
+                // No further than the PhysBone would let a hand pull it.
+                Vector3 from = bone.position - bone.parent.rotation * rest * axis * behind + aside;
+                Vector3 goal = from + Vector3.ClampMagnitude(held.Value - from, (1f + SoftSwing.MaxStretch) * (swing.length + behind));
+                velocity = 0.6f * (goal - end);
+                end += velocity;
+                return;
+            }
             Vector3 target = home + Vector3.down * (gravity * Mathf.Clamp01(tilt) * swing.length);
             velocity = velocity * spring + (1f - spring) * pull * (target - end);
             end += velocity;
+        }
 
+        /// <summary>The bone aims at the weight.</summary>
+        public void Turn()
+        {
+            Quaternion space = bone.parent.rotation * rest;
+            Vector3 front = space * axis, home = bone.position + front * swing.length;
             float lever = swing.length + behind;
-            Vector3 from = bone.position - front * behind, d = end - from;
+            Vector3 from = bone.position - front * behind + aside, d = end - from;
             float length = Mathf.Min(d.magnitude, (1f + SoftSwing.MaxStretch) * lever);
             Stretch = maxLengthChange > 1e-5f ? stretchMotion * (length - lever) / (maxLengthChange * swing.length) : 0f;
 
@@ -108,19 +146,30 @@ namespace lilMCR.SoftPhysics
 
         readonly SoftPlan plan;
         readonly SoftSimChain left, right;
+        readonly SoftSwing leftSwing, rightSwing;
+        readonly List<SoftBar> near = new List<SoftBar>();
+        readonly float gap;                 // the weights keep at least this distance, 0 = nothing between them
         readonly List<SoftSimChain> zones = new List<SoftSimChain>();
         readonly List<Target> targets = new List<Target>();
         readonly Quaternion chestToFrame;
         SoftField field;                    // the plan's field with the current sliders
         SoftAmounts amounts;
+        SoftTuning tuning;
+        /// <summary>Fills in what can push the breasts at the moment.</summary>
+        public System.Action<List<SoftBar>> bars;
         Vector3 down = Vector3.down;        // gravity in the chest frame, smoothed like the pendulum
 
         public SoftSim(SoftPlan plan, GameObject avatar)
         {
             this.plan = plan;
             chestToFrame = Quaternion.Inverse(plan.chest.rotation) * plan.frame.rotation;
-            left = new SoftSimChain(plan.left.main, SoftSwing.Of(plan.frame, plan.left));
-            right = new SoftSimChain(plan.right.main, SoftSwing.Of(plan.frame, plan.right));
+            leftSwing = SoftSwing.Of(plan.frame, plan.left);
+            rightSwing = SoftSwing.Of(plan.frame, plan.right);
+            left = new SoftSimChain(plan.left.main, leftSwing);
+            right = new SoftSimChain(plan.right.main, rightSwing);
+            // The wall in the middle that the build gives them, see SoftRig.Meet.
+            if (plan.quality >= SoftQuality.Ultra)
+                gap = Mathf.Max(0f, 2f * SoftRig.Apart(Vector3.Dot(right.Home - left.Home, plan.frame.rotation * Vector3.right), plan.press));
             // The bones are turned here; the constraints of the build would turn them back.
             foreach (VRCConstraintBase c in avatar.GetComponentsInChildren<VRCConstraintBase>(true))
                 if (c.transform == plan.left.main || c.transform == plan.right.main) c.enabled = false;
@@ -146,6 +195,7 @@ namespace lilMCR.SoftPhysics
         /// <summary>Takes over a changed feel without a new build.</summary>
         public void Tune(SoftTuning t)
         {
+            tuning = t;
             SoftAmounts now = SoftAmounts.Of(t, plan.quality >= SoftQuality.High);
             if (plan.field != null && (field == null || !now.Equals(amounts)))
             {
@@ -192,12 +242,59 @@ namespace lilMCR.SoftPhysics
             Quaternion chest = ChestFrame;
             // Measured: gravity with full falloff fades in with the lean and is complete from 90 degrees on.
             float tilt = 1f - Mathf.Max(0f, Vector3.Dot(chest * Vector3.up, Vector3.up));
-            left.Advance(tilt);
-            right.Advance(tilt);
-            foreach (SoftSimChain z in zones) z.Advance(0f);
             // The pendulum settles in about 45 ms.
             down = Vector3.Slerp(down, Quaternion.Inverse(chest) * Vector3.down, 0.6f).normalized;
+            float back = plan.quality >= SoftQuality.High ? SoftField.Weight(-down.z) : 0f;
+            left.aside = chest * new Vector3(-back * SoftPlan.Aside(plan.left, leftSwing, tuning), 0f, 0f);
+            right.aside = chest * new Vector3(back * SoftPlan.Aside(plan.right, rightSwing, tuning), 0f, 0f);
+            left.Move(tilt);
+            right.Move(tilt);
+            PushOut(chest * Vector3.right);
+            left.Turn();
+            right.Turn();
+            foreach (SoftSimChain z in zones) z.Advance(0f);
         }
+
+        void PushOut(Vector3 sideways)
+        {
+            near.Clear();
+            bars?.Invoke(near);
+            // The way out of one can lead into the next.
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (SoftSimChain c in new[] { left, right })
+                {
+                    if (c.held.HasValue) continue;
+                    float ball = plan.BallOf(c == left ? plan.left : plan.right);
+                    foreach (SoftBar b in near)
+                    {
+                        float depth = b.Depth(c.End, ball, out Vector3 away);
+                        if (depth > 0f) c.Shift(depth * away);
+                    }
+                }
+                if (gap <= 0f) continue;
+                float close = gap - Vector3.Dot(right.End - left.End, sideways);
+                if (close <= 0f) continue;
+                if (!left.held.HasValue) left.Shift(-0.5f * close * sideways);
+                if (!right.held.HasValue) right.Shift(0.5f * close * sideways);
+            }
+        }
+
+        // ---------------------------------------------------------------- mouse
+
+        SoftSimChain Chain(bool isRight) { return isRight ? right : left; }
+
+        public Vector3 Weight(bool isRight) { return Chain(isRight).End; }
+        public Vector3 Home(bool isRight) { return Chain(isRight).Home; }
+        /// <summary>The middle of the breast as it is drawn. The bone turns less than its weight moves.</summary>
+        public Vector3 Skin(bool isRight)
+        {
+            SoftSidePlan side = isRight ? plan.right : plan.left;
+            return side.main.TransformPoint(side.middleLocal);
+        }
+
+        public void Grab(bool isRight, Vector3 to) { Chain(isRight).held = to; }
+        public void Let(bool isRight) { Chain(isRight).held = null; }
 
         /// <summary>Writes the shape keys for the current state.</summary>
         public void Show()

@@ -46,12 +46,13 @@ namespace lilMCR.SoftPhysics
         public float swing;
         public float flatten;       // how flat gravity presses them on the back
         public float lengthen;      // how long gravity pulls them, face down and on the side
+        public float spread;        // how far they slide apart along the ribs, on the back
         public float arms;          // thickness of the arms that push them, 1 = as measured on the avatar, 0 = off
         public float dent;          // how deep hands and arms sink in before they push
 
         public static SoftSliders Default()
         {
-            return new SoftSliders { bounce = 1f, squash = 1f, aftershock = 1f, sideways = 1f, flow = 1f, support = 1f, swing = 1f, flatten = 1f, lengthen = 1f, arms = 1f, dent = 1f };
+            return new SoftSliders { bounce = 1f, squash = 1f, aftershock = 1f, sideways = 1f, flow = 1f, support = 1f, swing = 1f, flatten = 1f, lengthen = 1f, spread = 1f, arms = 1f, dent = 1f };
         }
 
         public SoftSliders Clamped()
@@ -60,7 +61,7 @@ namespace lilMCR.SoftPhysics
             {
                 bounce = Fix(bounce), squash = Fix(squash), aftershock = Fix(aftershock), sideways = Fix(sideways),
                 flow = Fix(flow), support = Fix(support), swing = Fix(swing),
-                flatten = Fix(flatten), lengthen = Fix(lengthen), arms = Fix(arms), dent = Fix(dent),
+                flatten = Fix(flatten), lengthen = Fix(lengthen), spread = Fix(spread), arms = Fix(arms), dent = Fix(dent),
             };
         }
 
@@ -85,11 +86,12 @@ namespace lilMCR.SoftPhysics
         public float side;          // how far they are pulled lying on the side
         public float flatten;       // share of the depth lost lying on the back
         public float lengthen;      // share of the depth gained hanging face down
+        public float spread;        // lying on the back: way outward where the ribs stand upright, in bone lengths
         public float arms;          // see SoftSliders
         public float dent;
 
         // Highest values Resolve can return.
-        public const float MostFlow = 2.7f, MostSide = 2.7f, MostFlatten = 0.7f, MostLengthen = 0.6f, MostSquash = 0.6f, MostSwing = 75f;
+        public const float MostFlow = 2.7f, MostSide = 2.7f, MostFlatten = 0.7f, MostLengthen = 0.6f, MostSquash = 0.6f, MostSpread = 3.5f, MostSwing = 75f;
 
         // Pull and spring come from step responses measured in Play Mode with SDK 3.10.7 (20 degree step, Simplified):
         // the half period fixes pull, the first overshoot fixes spring. Gravity turns the bone by about atan(gravity) once
@@ -133,6 +135,7 @@ namespace lilMCR.SoftPhysics
             t.flatten = Mathf.Min(0.36f * t.flow * s.flatten, MostFlatten);
             t.lengthen = Mathf.Min(0.28f * t.flow * s.lengthen, MostLengthen);
             t.side = Mathf.Min(0.5f * t.flow * (s.flow + s.lengthen), MostSide);
+            t.spread = Mathf.Min(1.3f * t.flow * s.spread, MostSpread);
             t.flow = Mathf.Min(t.flow * s.flow, MostFlow);
             t.arms = s.arms;
             t.dent = s.dent;

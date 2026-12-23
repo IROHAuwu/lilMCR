@@ -50,7 +50,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, PreviewLeavesTheSceneAlone })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
             catch (Exception e)
@@ -86,11 +86,13 @@ public static class SoftPhysicsChecks
                 && Of(s => { s.lengthen = 0f; return s; }).lengthen == 0f && Of(s => { s.flow = 0f; return s; }).flatten > 0f);
             SoftTuning most = Of(s => { s.flow = s.flatten = s.lengthen = s.squash = 2f; return s; });
             Check("inside the preview's range", most.flow <= SoftTuning.MostFlow && most.flatten <= SoftTuning.MostFlatten && most.lengthen <= SoftTuning.MostLengthen && most.squash <= SoftTuning.MostSquash);
+            Check("spread on its own", Of(s => { s.spread = 0f; return s; }).spread == 0f && Of(s => { s.spread = 0f; return s; }).flow > 0f && Of(s => { s.flow = 0f; return s; }).spread > 0f
+                && Of(s => s).spread > 0f && Of(s => { s.spread = 2f; return s; }).spread <= SoftTuning.MostSpread);
             Check("swing off", Of(s => { s.swing = 0f; return s; }).pitch == 0f);
             foreach (float bad in new[] { float.NaN, float.PositiveInfinity, -5f, 500f })
             {
-                SoftTuning t = Of(s => { s.bounce = s.squash = s.aftershock = s.sideways = s.flow = s.support = s.swing = s.flatten = s.lengthen = bad; return s; });
-                Check("finite", new[] { t.pull, t.spring, t.immobile, t.gravity, t.pitch, t.yaw, t.squash, t.stretchMotion, t.flow, t.flatten, t.lengthen }.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f));
+                SoftTuning t = Of(s => { s.bounce = s.squash = s.aftershock = s.sideways = s.flow = s.support = s.swing = s.flatten = s.lengthen = s.spread = bad; return s; });
+                Check("finite", new[] { t.pull, t.spring, t.immobile, t.gravity, t.pitch, t.yaw, t.squash, t.stretchMotion, t.flow, t.flatten, t.lengthen, t.spread }.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f));
                 Check("in PhysBone range", t.pull <= 1f && t.spring <= 1f && t.immobile <= 1f && t.gravity <= 1f && t.stretchMotion <= 1f);
             }
         }
@@ -106,12 +108,13 @@ public static class SoftPhysicsChecks
             c.feel = SoftFeel.Jelly;
             c.sliders.flow = 1.37f;
             c.sliders.lengthen = 0.4f;
+            c.sliders.spread = 0.7f;
             Check("round trip", SoftShareCode.TryDecode(" " + SoftShareCode.Encode(c) + "\n", out SoftQuality q, out SoftFeel f, out SoftSliders s)
-                && q == c.quality && f == c.feel && Mathf.Approximately(s.flow, 1.37f) && Mathf.Approximately(s.lengthen, 0.4f));
+                && q == c.quality && f == c.feel && Mathf.Approximately(s.flow, 1.37f) && Mathf.Approximately(s.lengthen, 0.4f) && Mathf.Approximately(s.spread, 0.7f));
             // A code made before the gravity sliders existed.
             string old = "MCRSP1:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
                 "{\"version\":1,\"quality\":2,\"feel\":5,\"sliders\":{\"bounce\":0.5,\"squash\":1,\"aftershock\":1,\"sideways\":1,\"flow\":1,\"support\":1,\"swing\":1}}"));
-            Check("old code", SoftShareCode.TryDecode(old, out _, out _, out s) && s.bounce == 0.5f && s.flatten == 1f && s.lengthen == 1f);
+            Check("old code", SoftShareCode.TryDecode(old, out _, out _, out s) && s.bounce == 0.5f && s.flatten == 1f && s.lengthen == 1f && s.spread == 1f);
             foreach (string bad in new[] { null, "", "hello", "MCRSP1:", "MCRSP1:%%%", "MCRSP1:" + Convert.ToBase64String(new byte[] { 1, 2, 3 }), "MCRSP2:e30=" })
                 Check("rejects " + bad, !SoftShareCode.TryDecode(bad, out _, out _, out _));
         }
@@ -529,7 +532,7 @@ public static class SoftPhysicsChecks
     {
         Transform bone = built.GetComponentsInChildren<Transform>(true).First(t => t.name == side);
         Transform holder = Holder(bone);
-        return built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().parent == holder).ToArray();
+        return built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().parent == holder || (b.GetRootTransform().parent.name == "Rest" && b.GetRootTransform().parent.parent == holder)).ToArray();
     }
 
     // No stop anywhere: the PhysBone has no limit, and the bone follows it through one aim constraint with a share of the turn.
@@ -1106,6 +1109,148 @@ public static class SoftPhysicsChecks
         }
     }
 
+    // On the back each side slides outward along the ribs. In the build an animated constraint moves the place where the weight rests.
+    static void SpreadsOnTheBack()
+    {
+        foreach (float slider in new[] { 1f, 0f })
+            using (var f = new Fixture())
+            {
+                f.settings.sliders.spread = slider;
+                float slope = (float)Get(Get(Plan(f), "left"), "slope"), other = (float)Get(Get(Plan(f), "right"), "slope");
+                Check($"slope of the ribs {slope:F2}", slope > 0.1f && slope < 0.8f && Mathf.Abs(slope - other) < 0.02f);
+                GameObject built = f.Build();
+                Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
+                var fx = (AnimatorController)built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                foreach (string side in new[] { "Breast_L", "Breast_R" })
+                {
+                    Transform rest = Swinging(built, side).Single().GetRootTransform().parent;
+                    VRCPositionConstraint c = rest.name == "Rest" ? rest.GetComponent<VRCPositionConstraint>() : null;
+                    if (slider == 0f) { Check(side + ": nothing to spread, nothing added", c == null); continue; }
+                    Check(side + ": stands as before", c != null && c.IsActive && c.GlobalWeight == 0f && c.Sources.Count == 1);
+                    Vector3 way = chest.InverseTransformVector(c.Sources[0].SourceTransform.position - rest.position);
+                    float out_ = side == "Breast_L" ? -way.x : way.x;
+                    Check($"{side}: goes outward {out_ * 1000f:F1} mm", out_ > 0.002f && out_ < 0.3f && Mathf.Abs(way.y) + Mathf.Abs(way.z) < 0.02f * out_);
+                    string path = AnimationUtility.CalculateTransformPath(rest, built.transform);
+                    var weights = fx.animationClips.Distinct().SelectMany(k => AnimationUtility.GetCurveBindings(k)
+                        .Where(b => b.path == path && b.type == typeof(VRCPositionConstraint) && b.propertyName == "GlobalWeight").Select(b => AnimationUtility.GetEditorCurve(k, b).Evaluate(0f))).ToArray();
+                    Check($"{side}: animated {weights.Length}", weights.Length > 3 && weights.All(v => v >= 0f && v <= 1f) && weights.Max() > 0.99f && weights.Min() < 0.01f);
+                }
+            }
+    }
+
+    static Vector3 Local(object sim, Transform chest, string of, bool right)
+    {
+        return chest.InverseTransformPoint((Vector3)sim.GetType().GetMethod(of).Invoke(sim, new object[] { right }));
+    }
+
+    // Lying down in the preview, and what the mouse does there.
+    static void PreviewCanBeTouched(Type type, EditorWindow w, object sim)
+    {
+        object plan = type.GetProperty("Plan", Any).GetValue(w), touch = type.GetProperty("Touch", Any).GetValue(w);
+        Type touchType = touch.GetType(), partType = Code.GetType("lilMCR.SoftPhysics.SoftPart", true);
+        var chest = (Transform)Get(plan, "chest");
+        void Wait(float seconds) { type.GetMethod("Advance", Any).Invoke(w, new object[] { seconds }); }
+        void Pose(float tilt) { type.GetField("body", Any).SetValue(w, new Vector2(tilt, 0f)); Wait(4f); }
+        type.GetField("motion", Any).SetValue(w, Enum.ToObject(type.GetNestedType("Motion", Any), 0));
+        Pose(0f);
+        Vector3 left = Local(sim, chest, "Skin", false), right = Local(sim, chest, "Skin", true);
+        Pose(-90f);
+        Vector3 backL = Local(sim, chest, "Skin", false), backR = Local(sim, chest, "Skin", true);
+        Check($"spreads on the back {1000f * (backL.x - left.x):F1} / {1000f * (backR.x - right.x):F1} mm", backL.x < left.x - 0.002f && backR.x > right.x + 0.002f);
+        Pose(90f);
+        Vector3 faceL = Local(sim, chest, "Skin", false);
+        Check("not face down", Mathf.Abs(faceL.x - left.x) < 0.002f);
+        Pose(0f);
+        Check("back to where it was", (Local(sim, chest, "Skin", false) - left).magnitude < 1e-3f);
+
+        // The window and its camera agree about where things are.
+        type.GetField("view", Any).SetValue(w, new Rect(300, 40, 640, 480));
+        type.GetField("orbit", Any).SetValue(w, new Vector2(0f, 0f));
+        type.GetField("zoom", Any).SetValue(w, 1f);
+        var rayAt = type.GetMethod("RayAt", Any);
+        var pointAt = type.GetMethod("PointAt", Any);
+        Vector3 Skin(bool r) { return (Vector3)sim.GetType().GetMethod("Skin").Invoke(sim, new object[] { r }); }
+        Vector2 Mouse(Vector3 world) { return (Vector3)pointAt.Invoke(w, new object[] { world }); }
+        Ray At(Vector2 mouse) { return (Ray)rayAt.Invoke(w, new object[] { mouse }); }
+        Ray one = At(Mouse(Skin(false)));
+        Check("mouse ray", Vector3.Cross(one.direction, Skin(false) - one.origin).magnitude < 1e-4f);
+        Vector3 view = At(new Vector2(620, 280)).direction;
+        string Find(Vector2 mouse, out bool isRight)
+        {
+            var args = new object[] { At(mouse), false, Vector3.zero, 0f };
+            string found = touchType.GetMethod("Find").Invoke(touch, args).ToString();
+            isRight = (bool)args[1];
+            return found;
+        }
+        bool Take(Vector2 mouse) { return (bool)touchType.GetMethod("Take").Invoke(touch, new object[] { At(mouse), view }); }
+        void Aim(Vector2 mouse) { touchType.GetMethod("Aim").Invoke(touch, new object[] { At(mouse), view }); }
+        void Release() { touchType.GetMethod("Release").Invoke(touch, null); }
+
+        foreach (bool r in new[] { false, true })
+        {
+            Vector2 at = Mouse(Skin(r));
+            Check("finds the breast", Find(at, out bool isRight) == "Breast" && isRight == r);
+            Vector3 rest = Local(sim, chest, "Skin", r), otherRest = Local(sim, chest, "Skin", !r);
+            Check("takes it", Take(at));
+            Wait(0.5f);
+            Check("a click alone changes nothing", (Local(sim, chest, "Skin", r) - rest).magnitude < 1e-3f);
+            Aim(at + new Vector2(0f, -60f));
+            Wait(0.5f);
+            Vector3 up = Local(sim, chest, "Skin", r) - rest;
+            Check($"pulled up {1000f * up.y:F1} mm", up.y > 0.003f);
+            Check("the other one stays", (Local(sim, chest, "Skin", !r) - otherRest).magnitude < 0.3f * up.magnitude);
+            Aim(at + new Vector2(0f, -100000f));
+            Wait(0.5f);
+            Check("pulled far away it stays finite", !float.IsNaN(Skin(r).x) && (Local(sim, chest, "Skin", r) - rest).magnitude < 0.2f);
+            Release();
+            Wait(6f);
+            Check("springs back", (Local(sim, chest, "Skin", r) - rest).magnitude < 1e-3f);
+        }
+        Check("empty space", Find(new Vector2(305, 45), out _) == "None" && !Take(new Vector2(305, 45)));
+
+        // Each hand goes from the side onto the breast in front of it.
+        foreach (var limb in (Array)Get(touch, "limbs"))
+        {
+            Type limbType = limb.GetType();
+            bool r = (bool)Get(limb, "right");
+            Vector3 Palm() { return (Vector3)limbType.GetProperty("Palm").GetValue(limb); }
+            var upper = (Transform)limbType.GetProperty("Upper").GetValue(limb);
+            Quaternion before = upper.localRotation;
+            Vector3 rest = Local(sim, chest, "Weight", r);
+            Vector2 hand = Mouse(Palm()), goal = Mouse(Skin(r));
+            Check("finds the hand", Find(hand, out bool isRight) == "Hand" && isRight == r);
+            Check("takes the hand", Take(hand));
+            Vector3 last = Palm();
+            float fastest = 0f, moved = 0f;
+            for (int i = 1; i <= 90; i++)
+            {
+                Aim(Vector2.Lerp(hand, goal, i / 60f));
+                Wait(1f / 60f);
+                fastest = Mathf.Max(fastest, (Palm() - last).magnitude);
+                last = Palm();
+                moved = Mathf.Max(moved, (Local(sim, chest, "Weight", r) - rest).magnitude);
+            }
+            float far = (Palm() - Skin(r)).magnitude;
+            Check($"the hand lies on the breast {1000f * far:F0} mm", far < 0.12f && Vector3.Dot(Palm() - Skin(r), chest.forward) > 0f);
+            Check($"no jumps {1000f * fastest:F0} mm", fastest < 0.06f);
+            touchType.GetMethod("Press").Invoke(touch, new object[] { 0.03f });
+            Wait(1f);
+            float pressed = (Local(sim, chest, "Weight", r) - rest).magnitude;
+            Check($"it pushes the breast {1000f * moved:F1} / {1000f * pressed:F1} mm", pressed > 0.004f && pressed > moved - 0.002f);
+            Release();
+            Wait(0.5f);
+            Check("the arm stays there", (Palm() - Skin(r)).magnitude < 0.12f);
+            touchType.GetMethod("Lower").Invoke(touch, null);
+            Wait(6f);
+            Check("the arm hangs again", Quaternion.Angle(upper.localRotation, before) < 0.1f && (Local(sim, chest, "Weight", r) - rest).magnitude < 1e-3f);
+        }
+        touchType.GetMethod("Raise").Invoke(touch, null);
+        Wait(3f);
+        Check("raised hands wait beside the breasts", ((Array)Get(touch, "limbs")).Cast<object>().All(l =>
+            ((Vector3)l.GetType().GetProperty("Palm").GetValue(l) - Skin((bool)Get(l, "right"))).magnitude < 0.25f));
+        type.GetMethod("Restart", Any).Invoke(w, null);
+    }
+
     // The body stands still and only the breasts swing: the drawn skin has to change, not just the bones.
     static void PictureFollowsTheBones(Type type, EditorWindow w, object sim)
     {
@@ -1159,6 +1304,9 @@ public static class SoftPhysicsChecks
                 type.GetMethod("Draw", Any).Invoke(w, null);
                 Check("picture", type.GetField("image", Any).GetValue(w) as Texture != null);
                 PictureFollowsTheBones(type, w, sim);
+                PreviewCanBeTouched(type, w, sim);
+                type.GetField("motion", Any).SetValue(w, Enum.ToObject(type.GetNestedType("Motion", Any), 1));
+                type.GetMethod("Advance", Any).Invoke(w, new object[] { 1.1f });
                 Check("moves", (float)sim.GetType().GetProperty("LeftAngle", Any).GetValue(sim) > 0f);
                 Check("source untouched", f.body.sharedMesh == mesh && f.root.GetComponentsInChildren<Component>(true).Length == parts && f.left.localRotation == Quaternion.Euler(8, 10, 40));
                 // A slider moved while the preview runs shows what a new build would give.

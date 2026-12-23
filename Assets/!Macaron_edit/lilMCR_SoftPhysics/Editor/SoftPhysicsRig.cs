@@ -18,6 +18,7 @@ namespace lilMCR.SoftPhysics
         public bool sensor;
         public int physBonesAdded, collidersAdded, contactsAdded;
         public readonly List<VRCPhysBoneBase> switchable = new List<VRCPhysBoneBase>();     // the in-game motion switch acts on these
+        public readonly List<VRCConstraintBase> asides = new List<VRCConstraintBase>();     // weight 1 = lying flat on the back
         public int constraintsAdded;
         public float lengthUnit;                        // see SoftSwing.Unit
     }
@@ -130,7 +131,7 @@ namespace lilMCR.SoftPhysics
             }
             SoftSwing swing = SoftSwing.Of(plan.frame, side);
             swing.Tune(plan.tuning);
-            Transform weight = AddSwing(side, swing, result);
+            Transform weight = AddSwing(plan, side, swing, result);
             side.weight = weight;
             foreach (VRCPhysBoneBase pb in side.own)
             {
@@ -186,14 +187,29 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>The hidden weight of SoftSwing and the constraints that make the bone aim at it. Returns the weight.</summary>
-        static Transform AddSwing(SoftSidePlan side, SoftSwing swing, SoftRigResult result)
+        static Transform AddSwing(SoftPlan plan, SoftSidePlan side, SoftSwing swing, SoftRigResult result)
         {
             Transform main = side.main;
             Vector3 front = main.TransformVector(swing.arm);
             Transform holder = Node(main.parent, "MCR_SoftSwing", Vector3.zero);
             holder.SetPositionAndRotation(main.position, main.rotation * swing.toFrame);
 
-            Transform root = Node(holder, "Lever", Vector3.zero);
+            // Lying on the back, the whole PhysBone rests further out. It moves on from there as usual, so arms still push it.
+            Transform place = holder;
+            float aside = plan.Flows(plan.quality) ? SoftPlan.Aside(side, swing, plan.tuning) : 0f;
+            if (aside > 1e-5f)
+            {
+                Transform goal = Node(holder, "Aside", Vector3.zero);
+                goal.position += plan.frame.rotation * new Vector3(side.shape.sign * aside, 0f, 0f);
+                place = Node(holder, "Rest", Vector3.zero);
+                var c = place.gameObject.AddComponent<VRCPositionConstraint>();
+                c.Sources.Add(new VRCConstraintSource(goal, 1f));
+                c.PositionAtRest = Vector3.zero;
+                Switch(c, 0f, result);      // the FX layer turns it up with gravity
+                result.asides.Add(c);
+            }
+
+            Transform root = Node(place, "Lever", Vector3.zero);
             root.SetPositionAndRotation(main.position - SoftSwing.Behind * front, main.rotation);
             root.localScale = main.localScale;      // radius and collision keep the units of the bone
             Transform weight = Node(root, "Weight", (1f + SoftSwing.Behind) * swing.arm);
@@ -246,6 +262,9 @@ namespace lilMCR.SoftPhysics
             result.constraintsAdded++;
         }
 
+        /// <summary>How close a weight may come to the middle between both.</summary>
+        internal static float Apart(float gap, float press) { return 0.45f * gap - press; }
+
         // Nothing stops a side at the middle of the chest, so the two have to feel each other when the arms or a hand push them
         // together. Balls that push each other directly move twice as far as they should, one frame late, and squeezed by both
         // arms they jump up and down past each other. So both lean on one wall that always stands halfway between them: swinging
@@ -272,7 +291,7 @@ namespace lilMCR.SoftPhysics
                 var go = new GameObject("MCR_SoftMeet");
                 go.transform.SetParent(middle, false);
                 // The bones turn less than the weights move, so these may come a little closer than the skin does.
-                go.transform.position = middle.position - outward * (own - 0.5f * gap + plan.press + 0.05f * gap);
+                go.transform.position = middle.position - outward * (own - Apart(gap, plan.press));
                 go.transform.rotation = Quaternion.LookRotation(holder.forward, outward);
                 var c = go.AddComponent<VRCPhysBoneCollider>();
                 c.rootTransform = go.transform;
