@@ -47,7 +47,7 @@
         _lilMCRPCSS_PatternAngle ("Shadow Pattern Angle", Range(-180, 180)) = 0
         _lilMCRPCSS_PatternOffset ("Shadow Pattern Position", Vector) = (0,0,0,0)
         _lilMCRPCSS_PatternScroll ("Shadow Pattern Drift Speed", Vector) = (0,0,0,0)
-        [ToggleUI] _lilMCRPCSS_PatternBackPlain ("Keep The Back Plain", Float) = 1
+        _lilMCRPCSS_PatternArea ("Shadow Pattern Area (0 Lit Part / 1 Shadow / 2 Both)", Float) = 0
 
         // Backlight Transmission: thin parts glow when the light comes from behind (PCSS only, not PCF).
         [ToggleUI] _lilMCRPCSS_Trans ("Backlight Transmission", Float) = 0
@@ -60,5 +60,5 @@
         // together with its keyword.
         [HideInInspector] _lilMCRPCSS_DstBlend ("PCSS Pass Destination Factor", Float) = 0
 
-        // Halftone of the "Other" section on this shadow too (PCSS and PCF).
+        // Halftone on this shadow (PCSS and PCF). Its own switch; style and size are those of the halftone in the main pass.
         [ToggleUI] _lilMCRPCSS_Halftone ("Halftone On PCSS Shadow", Float) = 0

@@ -619,7 +619,9 @@ namespace lilToon
         private bool IsParentOff(MacaronProp prop)
         {
             MaterialProperty parent = Find(prop.ParentToggle);
-            return parent != null && !parent.hasMixedValue && parent.floatValue <= 0.5f;
+            if(parent == null || parent.hasMixedValue || parent.floatValue > 0.5f) return false;
+            MaterialProperty other = prop.ParentOther != null ? Find(prop.ParentOther) : null;
+            return other == null || (!other.hasMixedValue && other.floatValue <= 0.5f);
         }
 
         private void DrawRow(MacaronProp prop)
