@@ -10,6 +10,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using lilMCR.SoftPhysics;
+using liltoon_MCR.Indent;
 using nadena.dev.ndmf;
 using VRC.Dynamics;
 using VRC.SDK3.Avatars.Components;
@@ -50,7 +51,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
             catch (Exception e)
@@ -359,7 +360,7 @@ public static class SoftPhysicsChecks
         }
 
         // A front patch of the chest. Clothing is a coarser patch with its own weights, like a real outfit.
-        SkinnedMeshRenderer Patch(string name, int n, float lift, float follow)
+        public SkinnedMeshRenderer Patch(string name, int n, float lift, float follow)
         {
             var v = new Vector3[n * n];
             var w = new BoneWeight[n * n];
@@ -1096,6 +1097,51 @@ public static class SoftPhysicsChecks
             }
     }
 
+    // A dress in the wardrobe lies above bra and skin. The skin has to stay below the bra all the same.
+    static void LayersUnderPutAwayClothes()
+    {
+        using (var f = new Fixture(true))
+        {
+            Material skin = f.Own(new Material(Shader.Find("Macaron/lilToon")) { name = "Skin" });
+            SkinnedMeshRenderer dress = f.Patch("Dress", 24, 0.012f, 0.7f);
+            f.body.sharedMaterial = f.cloth.sharedMaterial = dress.sharedMaterial = skin;
+            // The skin is bumpy: it has to be pressed along the normals of the cloth, not its own.
+            Mesh bumpy = f.body.sharedMesh;
+            Vector3[] v = bumpy.vertices;
+            for (int i = 0; i < v.Length; i++) v[i].z += 0.0006f * ((i % 2) * 2 - 1);
+            bumpy.vertices = v;
+            bumpy.RecalculateNormals();
+            bumpy.RecalculateTangents();
+            dress.enabled = false;
+            var skins = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            SkinnedMeshRenderer body = skins.First(r => r.name == "Body"), cloth = skins.First(r => r.name == "Shirt");
+            List<Vector2> Data(SkinnedMeshRenderer r) { var uv = new List<Vector2>(); r.sharedMesh.GetUVs(6, uv); return uv; }
+            int[] Steps(SkinnedMeshRenderer r) { return Data(r).Select(p => Mathf.RoundToInt(0.25f * p.y)).ToArray(); }
+            int[] under = Steps(body), middle = Steps(cloth);
+            Check($"put away: cloth {middle.Max()} skin {under.Max()}", middle.Max() == 12 && under.Max() == 24);
+            Check("put away: nothing above the dress", Steps(skins.First(r => r.name == "Dress")).All(n => n == 0));
+            // Decoded like MCR_IndentDecodeUV6.
+            List<Vector2> data = Data(body);
+            Vector3[] normals = body.sharedMesh.normals, own = SmoothNormalBaker.ComputeWeldedSmoothNormals(body.sharedMesh, body.sharedMesh.vertices, normals), points = body.sharedMesh.vertices;
+            Vector3[] covers = SmoothNormalBaker.ComputeWeldedSmoothNormals(cloth.sharedMesh, cloth.sharedMesh.vertices, cloth.sharedMesh.normals), at = cloth.sharedMesh.vertices;
+            Vector4[] tangents = body.sharedMesh.tangents;
+            float worst = 0f, before = 0f;
+            int seen = 0;
+            for (int i = 0; i < under.Length; i++)
+            {
+                if (under[i] != 24) continue;
+                float x = data[i].x, y = data[i].y - 4f * under[i], z = 1f - Mathf.Abs(x) - Mathf.Abs(y), t = Mathf.Max(-z, 0f);
+                Vector3 n = new Vector3(x + (x >= 0f ? -t : t), y + (y >= 0f ? -t : t), z).normalized, tangent = Vector3.ProjectOnPlane(tangents[i], normals[i]).normalized;
+                Vector3 given = n.x * tangent + n.y * (tangents[i].w >= 0f ? 1f : -1f) * Vector3.Cross(normals[i], tangent) + n.z * normals[i];
+                Vector3 cover = covers[Enumerable.Range(0, at.Length).OrderBy(k => (at[k] - points[i]).sqrMagnitude).First()];
+                worst = Mathf.Max(worst, Vector3.Angle(given, cover));
+                before = Mathf.Max(before, Vector3.Angle(own[i], cover));
+                seen++;
+            }
+            Check($"put away: normal of the cloth, {worst:F1} degrees off at most (own {before:F1}), {seen} vertices", seen > 50 && worst < 12f && before > worst + 3f);
+        }
+    }
+
     // What the sliders of Soft Physics leave as it is comes from the material, for one that uses Skin Press itself.
     static void PressLook()
     {
@@ -1430,8 +1476,14 @@ public static class SoftPhysicsChecks
             var fingers = ((System.Collections.IEnumerable)Get(limb, "chains")).Cast<object>().ToArray();
             Check($"four fingers and a palm at {tilt}", fingers.Length == 4 && ((System.Collections.ICollection)Get(limb, "touch")).Count == 5);
             float ball = (float)Get(Get(plan, r ? "right" : "left"), "ball");
-            float[] far = fingers.Select(x => (((Transform)Get(x, "last")).position - Skin(r)).magnitude - ball).ToArray();
-            Check($"the fingers lie on the breast at {tilt}: " + string.Join(" ", far.Select(v => $"{1000f * v:F0}")) + " bent " + string.Join(" ", fingers.Select(x => $"{(float)Get(x, "bend"):F0}")) + $" palm {1000f * ((Palm() - Skin(r)).magnitude - ball):F0} ball {1000f * ball:F0}", far.Count(v => v < 0.02f) >= 2);     // straight ones are 40 to 60 mm away
+            // The hand of the fixture is larger than its breasts, so the last joint may reach past them.
+            float Far(object finger)
+            {
+                Vector3 a = ((Transform)Get(finger, "middle")).position, b = ((Transform)Get(finger, "last")).position, c = Skin(r);
+                return (Vector3.Lerp(a, b, Vector3.Dot(c - a, b - a) / (b - a).sqrMagnitude) - c).magnitude - ball;
+            }
+            float[] far = fingers.Select(Far).ToArray();
+            Check($"the fingers lie on the breast at {tilt}: " + string.Join(" ", far.Select(v => $"{1000f * v:F0}")) + " bent " + string.Join(" ", fingers.Select(x => $"{(float)Get(x, "bend"):F0}")) + $" palm {1000f * ((Palm() - Skin(r)).magnitude - ball):F0} ball {1000f * ball:F0}", far.Count(v => v < 0.025f) >= 2 && fingers.Count(x => (float)Get(x, "bend") > 20f) >= 2);
             float moved = (Local(sim, chest, "Skin", r) - rest).magnitude;
             Release();
             touchType.GetMethod("Lower").Invoke(touch, null);

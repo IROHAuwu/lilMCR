@@ -302,7 +302,7 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>How far a side slides on the back, as a share of its distance from the middle. The bone does the rest, see SoftPlan.Outward.</summary>
-        public const float Way = 0.2f;
+        public const float Way = 0.26f;
 
         static bool Reaches(in SoftSide s, Vector3 p)
         {

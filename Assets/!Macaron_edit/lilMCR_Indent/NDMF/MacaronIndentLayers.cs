@@ -10,7 +10,8 @@ namespace liltoon_MCR.Indent
     /// <summary>
     /// Finds out what lies under what on the breasts. A hand presses every layer onto its own surface, so skin, underwear and
     /// clothes would end up in the same place and show through each other. The result goes into UV6, and mcr_indent.hlsl keeps
-    /// the layers apart with it. Reads the pose the avatar has now; nothing is changed.
+    /// the layers apart with it. A lower layer also gets the normal of the outermost one: where the two are not parallel, as
+    /// under the edge of a bra, they would be pressed differently. Reads the pose the avatar has now; nothing is changed.
     /// </summary>
     internal static class MacaronIndentLayers
     {
@@ -18,27 +19,37 @@ namespace liltoon_MCR.Indent
         const float Step = 0.00025f;
         const float Gap = 0.003f;           // two layers never need more than this between them
         const float Most = 0.009f;
-        const float Reach = 0.03f;          // about the deepest dent: layers further apart never meet
+        const float Reach = 0.03f;          // about the deepest dent: layers further apart never meet.
         const float Cell = 0.012f;
 
         struct Triangle
         {
             public Vector3 a, ab, ac;
-            public int renderer;
+            public int renderer, va, vb, vc;
         }
 
         sealed class Surface
         {
             public Renderer renderer;
-            public Vector3[] points, normals;
+            public Vector3[] points, normals;       // world, normals welded
+            public Vector3[] ownNormals;            // the renderer's space
+            public Vector4[] ownTangents;           // null: the shader has no frame to read a normal in
+            public Matrix4x4 place;
             public bool[] used;             // the vertex is drawn by a material with the breast profile, and by no other
             public bool worn;
         }
 
-        /// <summary>Per vertex of each renderer: steps below the outermost layer. Renderers with nothing above them are left out.</summary>
-        internal static Dictionary<Renderer, byte[]> Measure(GameObject avatar)
+        struct Hit
         {
-            var result = new Dictionary<Renderer, byte[]>();
+            public float far;
+            public int triangle;
+            public Vector3 normal;
+        }
+
+        /// <summary>Per vertex of each renderer: what the outermost layer above it is like. Renderers with nothing above them are left out.</summary>
+        internal static Dictionary<Renderer, SmoothNormalBaker.Cover[]> Measure(GameObject avatar)
+        {
+            var result = new Dictionary<Renderer, SmoothNormalBaker.Cover[]>();
             var breasts = new List<Vector4>();
             foreach (VRCContactSender s in avatar.GetComponentsInChildren<VRCContactSender>(true))
                 if (s.collisionTags != null && (s.collisionTags.Contains(MacaronBreastPress.TagLeft) || s.collisionTags.Contains(MacaronBreastPress.TagRight)))
@@ -61,48 +72,77 @@ namespace liltoon_MCR.Indent
             if (triangles.Count == 0) return result;
 
             var seen = new HashSet<int>();
-            var hits = new List<KeyValuePair<float, int>>();
+            var hits = new List<Hit>();
             for (int i = 0; i < surfaces.Count; i++)
             {
                 Surface s = surfaces[i];
-                byte[] steps = null;
+                SmoothNormalBaker.Cover[] covers = null;
                 for (int v = 0; v < s.points.Length; v++)
                 {
                     if (!s.used[v] || !Inside(s.points[v], breasts, out Vector3 middle)) continue;
                     Vector3 up = s.normals[v];
                     if (up.sqrMagnitude < 0.5f) continue;
                     // The lining of clothes looks at the body, and the shader turns it around.
-                    Vector3 d = s.points[v] - middle;
-                    float along = Vector3.Dot(d, up);
-                    if (along < 0f && along * along > 0.16f * d.sqrMagnitude) up = -up;
-                    Above(s.points[v], up, Reach * scale, scale, triangles, grid, seen, hits);
+                    bool lining = Lining(s.points[v] - middle, up);
+                    if (lining) up = -up;
+                    Above(s.points[v], up, Reach * scale, scale, surfaces, triangles, grid, seen, hits);
                     if (hits.Count == 0) continue;
-                    int n = Mathf.RoundToInt(Mathf.Min(Below(hits, surfaces, Gap * scale), Most * scale) / (Step * scale));
-                    if (n == 0) continue;
-                    if (steps == null) steps = new byte[s.points.Length];
-                    steps[v] = (byte)n;
+                    float below = Below(hits, surfaces, triangles, Gap * scale, out Vector3 normal);
+                    var cover = new SmoothNormalBaker.Cover();
+                    // The shader decides about the lining with the normal it gets, and has to come to the same answer.
+                    Vector3 given = lining ? -normal : normal;
+                    if (normal != Vector3.zero && s.ownTangents != null && Lining(s.points[v] - middle, given) == lining)
+                    {
+                        cover.turned = true;
+                        cover.normal = SmoothNormalBaker.EncodeToTangentOctahedral(s.place.transpose.MultiplyVector(given), s.ownNormals[v], s.ownTangents[v]);
+                        below *= Vector3.Dot(normal, up);       // the shader goes along this normal now
+                    }
+                    cover.steps = (byte)Mathf.RoundToInt(Mathf.Min(below, Most * scale) / (Step * scale));
+                    if (cover.steps == 0 && !cover.turned) continue;
+                    if (covers == null) covers = new SmoothNormalBaker.Cover[s.points.Length];
+                    covers[v] = cover;
                 }
-                if (steps != null) result[s.renderer] = steps;
+                if (covers != null) result[s.renderer] = covers;
             }
             return result;
         }
 
-        // Clothes that are put away come from other outfits. They are not worn on top of each other, so each counts alone.
-        static float Below(List<KeyValuePair<float, int>> hits, List<Surface> surfaces, float gap)
+        // The same test as MCR_BreastLining.
+        static bool Lining(Vector3 fromMiddle, Vector3 normal)
         {
-            hits.Sort((a, b) => a.Key.CompareTo(b.Key));
-            float worn = 0f, before = 0f, other = 0f;
-            foreach (KeyValuePair<float, int> h in hits)
-            {
-                if (!surfaces[h.Value].worn) { other = Mathf.Max(other, Mathf.Min(h.Key, gap)); continue; }
-                worn += Mathf.Min(h.Key - before, gap);
-                before = h.Key;
-            }
-            return Mathf.Max(worn, other);
+            float along = Vector3.Dot(fromMiddle, normal);
+            return along < 0f && along * along > 0.16f * fromMiddle.sqrMagnitude;
         }
 
-        static void Above(Vector3 from, Vector3 up, float reach, float scale, List<Triangle> triangles, Dictionary<Vector3Int, List<int>> grid,
-            HashSet<int> seen, List<KeyValuePair<float, int>> hits)
+        // Clothes that are put away come from other outfits. They are not worn on top of each other, so each counts alone, on top
+        // of what is worn. Without that the skin and the bra under a dress that is put away would be equally far below it, and
+        // meet. normal: of the outermost layer that is worn, zero without one.
+        static float Below(List<Hit> hits, List<Surface> surfaces, List<Triangle> triangles, float gap, out Vector3 normal)
+        {
+            hits.Sort((a, b) => a.far.CompareTo(b.far));
+            normal = Vector3.zero;
+            float most = 0f;
+            for (int i = -1; i < hits.Count; i++)
+            {
+                // -1: what is worn alone.
+                int extra = i < 0 ? -1 : triangles[hits[i].triangle].renderer;
+                if (extra >= 0 && surfaces[extra].worn) continue;
+                float sum = 0f, before = 0f;
+                foreach (Hit h in hits)
+                {
+                    int renderer = triangles[h.triangle].renderer;
+                    if (renderer != extra && !surfaces[renderer].worn) continue;
+                    sum += Mathf.Min(h.far - before, gap);
+                    before = h.far;
+                    if (i < 0) normal = h.normal;
+                }
+                most = Mathf.Max(most, sum);
+            }
+            return most;
+        }
+
+        static void Above(Vector3 from, Vector3 up, float reach, float scale, List<Surface> surfaces, List<Triangle> triangles,
+            Dictionary<Vector3Int, List<int>> grid, HashSet<int> seen, List<Hit> hits)
         {
             seen.Clear();
             hits.Clear();
@@ -127,7 +167,11 @@ namespace liltoon_MCR.Indent
                             Vector3 p = from + far * up - t.a;
                             float inv = 1f / n.sqrMagnitude, v = Vector3.Dot(Vector3.Cross(p, t.ac), n) * inv, w = Vector3.Dot(Vector3.Cross(t.ab, p), n) * inv;
                             if (v < -1e-3f || w < -1e-3f || v + w > 1.001f) continue;
-                            hits.Add(new KeyValuePair<float, int>(far, t.renderer));
+                            Vector3[] normals = surfaces[t.renderer].normals;
+                            Vector3 smooth = ((1f - v - w) * normals[t.va] + v * normals[t.vb] + w * normals[t.vc]).normalized;
+                            // An edge that is folded over has a normal of its own there.
+                            if (Vector3.Dot(smooth, up) < 0.2f) smooth = n.normalized;
+                            hits.Add(new Hit { far = far, triangle = i, normal = smooth });
                         }
                     }
         }
@@ -166,7 +210,7 @@ namespace liltoon_MCR.Indent
             {
                 Vector3 a = s.points[covers[t]], b = s.points[covers[t + 1]], c = s.points[covers[t + 2]];
                 if (!Inside(a, breasts, out _) && !Inside(b, breasts, out _) && !Inside(c, breasts, out _)) continue;
-                var made = new Triangle { a = a, ab = b - a, ac = c - a, renderer = index };
+                var made = new Triangle { a = a, ab = b - a, ac = c - a, renderer = index, va = covers[t], vb = covers[t + 1], vc = covers[t + 2] };
                 if (!(Vector3.Cross(made.ab, made.ac).sqrMagnitude > 0f)) continue;
                 Vector3Int least = Place(Vector3.Min(a, Vector3.Min(b, c)), scale), most = Place(Vector3.Max(a, Vector3.Max(b, c)), scale);
                 // A mesh this coarse has no shape to press.
@@ -184,7 +228,7 @@ namespace liltoon_MCR.Indent
             return s;
         }
 
-        // World space, with one normal for all vertices in the same place, like the shader's.
+        // World space. The smooth normals are the ones the shader gets.
         static bool Pose(Renderer r, Mesh mesh, Surface s)
         {
             Matrix4x4 place = r.transform.localToWorldMatrix;
@@ -197,22 +241,20 @@ namespace liltoon_MCR.Indent
                     skin.BakeMesh(made, true);
                 }
                 s.points = posed.vertices;
-                s.normals = posed.normals;
+                s.ownNormals = posed.normals;
+                s.ownTangents = posed.tangents;
+                s.normals = SmoothNormalBaker.ComputeWeldedSmoothNormals(posed, s.points, s.ownNormals);
             }
             finally { if (made != null) UnityEngine.Object.DestroyImmediate(made); }
             // The numbers have to belong to the vertices of the mesh that is written later.
-            if (s.points.Length != mesh.vertexCount || s.normals.Length != s.points.Length) return false;
+            if (s.points.Length != mesh.vertexCount || s.ownNormals.Length != s.points.Length) return false;
+            if (s.ownTangents.Length != s.points.Length) s.ownTangents = null;
+            s.place = place;
             Matrix4x4 turn = place.inverse.transpose;
             bool mirrored = place.determinant < 0f;
-            var sums = new Dictionary<Vector3, Vector3>();
             for (int v = 0; v < s.points.Length; v++)
             {
-                sums.TryGetValue(s.points[v], out Vector3 sum);
-                sums[s.points[v]] = sum + s.normals[v];
-            }
-            for (int v = 0; v < s.points.Length; v++)
-            {
-                s.normals[v] = turn.MultiplyVector(sums[s.points[v]]).normalized;
+                s.normals[v] = turn.MultiplyVector(s.normals[v]).normalized;
                 s.points[v] = place.MultiplyPoint3x4(s.points[v]);
             }
             return !mirrored;

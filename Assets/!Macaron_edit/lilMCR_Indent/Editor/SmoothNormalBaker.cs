@@ -53,20 +53,31 @@ namespace liltoon_MCR.Indent
             }
         }
 
+        /// <summary>What lies on top of a vertex, for the breast profile.</summary>
+        public struct Cover
+        {
+            /// <summary>How far below the outermost layer, in steps of the shader.</summary>
+            public byte steps;
+            /// <summary><see cref="normal"/> takes the place of the vertex's own smooth normal.</summary>
+            public bool turned;
+            /// <summary>Smooth normal of the outermost layer, encoded in the tangent space of the vertex.</summary>
+            public Vector2 normal;
+        }
+
         /// <summary>
         /// Clones <paramref name="sourceMesh"/> and writes octahedral tangent-space smooth normals
         /// (plus +4 / -4 Humanoid hand side tag in UV6.x when enabled) into channel 6.
         /// Never mutates <paramref name="sourceMesh"/>.
         /// </summary>
         /// <param name="wholeArms">Tag the arms like the hands: the avatar's own arms press the breasts, not their own sleeves.</param>
-        /// <param name="layers">Breast profile only: steps below the outermost layer, 4 apart in UV6.y.</param>
+        /// <param name="covers">Breast profile only: what lies above each vertex. The steps are 4 apart in UV6.y.</param>
         public static Mesh BakeSmoothNormalsAndHandMask(
             Mesh sourceMesh,
             SkinnedMeshRenderer smr,
             Animator animator,
             bool includeHandMask,
             bool wholeArms = false,
-            byte[] layers = null)
+            Cover[] covers = null)
         {
             if (sourceMesh == null) return null;
 
@@ -98,14 +109,15 @@ namespace liltoon_MCR.Indent
                 Vector4 t4 = hasTangents ? tangents[i] : new Vector4(1f, 0f, 0f, 1f);
                 Vector3 smoothOS = smoothNormalsOS[i];
 
-                Vector2 oct = EncodeToTangentOctahedral(smoothOS, nOS, t4);
+                Cover cover = covers != null && i < covers.Length ? covers[i] : default;
+                Vector2 oct = cover.turned ? cover.normal : EncodeToTangentOctahedral(smoothOS, nOS, t4);
                 if (handSides != null)
                 {
                     int side = handSides[i];
                     if (side > 0) oct.x += HandOffset;
                     else if (side < 0) oct.x -= HandOffset;
                 }
-                if (layers != null && i < layers.Length) oct.y += HandOffset * layers[i];
+                oct.y += HandOffset * cover.steps;
                 uv6.Add(oct);
             }
 
@@ -113,7 +125,7 @@ namespace liltoon_MCR.Indent
             return baked;
         }
 
-        private static Vector3[] ComputeWeldedSmoothNormals(Mesh mesh, Vector3[] vertices, Vector3[] fallbackNormals)
+        public static Vector3[] ComputeWeldedSmoothNormals(Mesh mesh, Vector3[] vertices, Vector3[] fallbackNormals)
         {
             int vertCount = vertices.Length;
             int[] bucketOfVertex = new int[vertCount];
@@ -197,7 +209,7 @@ namespace liltoon_MCR.Indent
             return result;
         }
 
-        private static Vector2 EncodeToTangentOctahedral(Vector3 smoothOS, Vector3 normalOS, Vector4 tangentOS)
+        public static Vector2 EncodeToTangentOctahedral(Vector3 smoothOS, Vector3 normalOS, Vector4 tangentOS)
         {
             if (normalOS.sqrMagnitude <= 1e-12f) return Vector2.zero;
             Vector3 nOS = normalOS.normalized;

@@ -32,13 +32,13 @@ namespace liltoon_MCR.Indent
         static List<Mesh> Preview(Animator animator, IReadOnlyList<Renderer> renderers)
         {
             var made = new List<Mesh>();
-            Dictionary<Renderer, byte[]> layers = MacaronIndentLayers.Measure(animator.gameObject);
+            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = MacaronIndentLayers.Measure(animator.gameObject);
             foreach (Renderer r in renderers)
             {
                 foreach (Material m in r.sharedMaterials) Divide(m);
                 var skin = r as SkinnedMeshRenderer;
                 if (skin == null || skin.sharedMesh == null) continue;
-                Mesh baked = SmoothNormalBaker.BakeSmoothNormalsAndHandMask(skin.sharedMesh, skin, animator, true, true, layers.TryGetValue(r, out byte[] steps) ? steps : null);
+                Mesh baked = SmoothNormalBaker.BakeSmoothNormalsAndHandMask(skin.sharedMesh, skin, animator, true, true, layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null);
                 if (baked == null) continue;
                 made.Add(baked);
                 skin.sharedMesh = baked;

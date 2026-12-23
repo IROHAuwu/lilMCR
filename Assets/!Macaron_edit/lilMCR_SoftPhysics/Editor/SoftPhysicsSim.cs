@@ -20,7 +20,7 @@ namespace lilMCR.SoftPhysics
         readonly Quaternion rest;
         readonly Vector3 axis;          // in the bone's local space
         readonly float behind;          // the PhysBone starts this far behind the bone, metres
-        Vector3 end, velocity, lastRest;
+        Vector3 end, velocity, lastRest, sag;
         bool started;
 
         public float pull = 0.3f, spring = 0.7f, immobile, gravity;
@@ -61,7 +61,7 @@ namespace lilMCR.SoftPhysics
             outward = 0f;
             lift = Vector3.zero;
             Stretch = Angle = 0f;
-            velocity = Vector3.zero;
+            velocity = sag = Vector3.zero;
             bone.localRotation = rest;
         }
 
@@ -79,6 +79,8 @@ namespace lilMCR.SoftPhysics
         public Vector3 End { get { return started ? end : Home; } }
         /// <summary>Where it rests, without gravity.</summary>
         public Vector3 Home { get { return Start + Front * swing.length; } }
+        /// <summary>Where it comes to rest with gravity. The lift on the back is only there to be used up by it.</summary>
+        public Vector3 Settled { get { return Home + sag; } }
 
         Quaternion Frame { get { return bone.parent.rotation * rest * swing.toFrame; } }
         Quaternion Outward { get { return Quaternion.Euler(0f, outward, 0f); } }
@@ -96,6 +98,7 @@ namespace lilMCR.SoftPhysics
         public void Move(float tilt)
         {
             Vector3 home = Home;
+            sag = Vector3.down * (gravity * Mathf.Clamp01(tilt) * swing.length);
             if (!started) { end = lastRest = home; started = true; }
             end += immobile * (home - lastRest);
             lastRest = home;
@@ -109,7 +112,7 @@ namespace lilMCR.SoftPhysics
                 end += velocity;
                 return;
             }
-            Vector3 target = home + Vector3.down * (gravity * Mathf.Clamp01(tilt) * swing.length);
+            Vector3 target = home + sag;
             velocity = velocity * spring + (1f - spring) * pull * (target - end);
             end += velocity;
         }
@@ -305,7 +308,8 @@ namespace lilMCR.SoftPhysics
         SoftSimChain Chain(bool isRight) { return isRight ? right : left; }
 
         public Vector3 Weight(bool isRight) { return Chain(isRight).End; }
-        public Vector3 Home(bool isRight) { return Chain(isRight).Home; }
+        /// <summary>Where the weight comes to rest when nothing pushes it.</summary>
+        public Vector3 Settled(bool isRight) { return Chain(isRight).Settled; }
         /// <summary>The middle of the breast as it is drawn. The bone turns less than its weight moves.</summary>
         public Vector3 Skin(bool isRight)
         {

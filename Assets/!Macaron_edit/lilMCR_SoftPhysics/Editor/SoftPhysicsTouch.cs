@@ -597,7 +597,7 @@ namespace lilMCR.SoftPhysics
             normal = Vector3.zero;
             foreach (bool s in new[] { false, true })
             {
-                Vector3 p = sim.Home(s);
+                Vector3 p = sim.Settled(s);
                 float ball = (s ? plan.right : plan.left).ball;
                 float t = new SoftBar { a = p, b = p, ra = ball, rb = ball }.Hit(r, lift, out _);
                 if (t < 0f || (best >= 0f && t >= best)) continue;
