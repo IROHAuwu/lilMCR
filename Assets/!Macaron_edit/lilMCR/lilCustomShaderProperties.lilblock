@@ -225,6 +225,7 @@
         _MCR_HalftoneSize ("Halftone Size (cm)", Range(0.05, 3)) = 0.6
         _MCR_HalftoneDensity ("Halftone Density", Range(0.5, 2)) = 1
         _MCR_HalftoneAngle ("Halftone Angle", Range(-90, 90)) = 0
+        [ToggleUI] _MCR_HalftoneUV ("Halftone Follows UV", Float) = 0
         _MCR_HalftoneStrength ("Halftone Strength", Range(0, 1)) = 1
         _MCR_HalftoneFlat ("Halftone Flat Shadow", Range(0, 1)) = 0.6
 

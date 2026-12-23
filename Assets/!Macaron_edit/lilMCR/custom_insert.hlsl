@@ -4079,7 +4079,9 @@ void Macaron_LookFS(inout lilFragData fd)
 #endif
     [branch]
     if(amount * alpha <= 0.0 || mcrHidden) return;
+#if defined(_MCR_DROPLET_ON)
     float meter = MCR_LookMeter(dpx, dpy, dux, duy);
+#endif
 
 #if defined(_MCR_HALFTONE_ON)
     [branch]
@@ -4097,8 +4099,23 @@ void Macaron_LookFS(inout lilFragData fd)
         {
             int kind = (int)round(_MCR_HalftoneKind);
             float density = clamp(_MCR_HalftoneDensity, 0.25, 4.0);
-            ink *= MCR_Halftone(kind, fd.uv0, radians(_MCR_HalftoneAngle), meter, max(_MCR_HalftoneSize, 0.02) * 0.01 / density,
-                MCR_ToneShade(kind, dark, density), max(length(dux), length(duy)));
+            float cell = max(_MCR_HalftoneSize, 0.02) * 0.01 / density;
+            float tonePixel;
+            float2 tonePos;
+            float toneMeter = cell;
+            [branch]
+            if(_MCR_HalftoneUV > 0.5)
+            {
+                tonePos = fd.uv0;
+                tonePixel = max(length(dux), length(duy));
+                toneMeter = MCR_LookMeter(dpx, dpy, dux, duy);
+            }
+            else
+            {
+                tonePos = MCR_ToneView(fd.positionWS, LIL_MATRIX_M._m03_m13_m23, dpx, dpy, _VRChatMirrorMode, _VRChatMirrorCameraPos, tonePixel) / cell;
+                tonePixel /= cell;
+            }
+            ink *= MCR_Halftone(kind, tonePos, radians(_MCR_HalftoneAngle), toneMeter, cell, MCR_ToneShade(kind, dark, density), tonePixel);
             col *= lerp(1.0.xxx, _MCR_HalftoneColor.rgb, ink);
         }
         fd.col.rgb = col;

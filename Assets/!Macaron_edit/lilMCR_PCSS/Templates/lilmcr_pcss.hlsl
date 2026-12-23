@@ -1784,8 +1784,23 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
         int kind = (int)round(_MCR_HalftoneKind);
         float density = clamp(_MCR_HalftoneDensity, 0.25, 4.0);
         float dark = MCR_ToneShade(kind, amount * 0.62, density);
-        float tone = MCR_Halftone(kind, input.uv0, radians(_MCR_HalftoneAngle), MCR_LookMeter(toneDpx, toneDpy, toneDux, toneDuy),
-            max(_MCR_HalftoneSize, 0.02) * 0.01 / density, dark, max(length(toneDux), length(toneDuy)));
+        float cell = max(_MCR_HalftoneSize, 0.02) * 0.01 / density;
+        float tonePixel;
+        float2 tonePos;
+        float toneMeter = cell;
+        [branch]
+        if(_MCR_HalftoneUV > 0.5)
+        {
+            tonePos = input.uv0;
+            tonePixel = max(length(toneDux), length(toneDuy));
+            toneMeter = MCR_LookMeter(toneDpx, toneDpy, toneDux, toneDuy);
+        }
+        else
+        {
+            tonePos = MCR_ToneView(input.positionWS, LIL_MATRIX_M._m03_m13_m23, toneDpx, toneDpy, _VRChatMirrorMode, _VRChatMirrorCameraPos, tonePixel) / cell;
+            tonePixel /= cell;
+        }
+        float tone = MCR_Halftone(kind, tonePos, radians(_MCR_HalftoneAngle), toneMeter, cell, dark, tonePixel);
         // At most 60% darker, all channels by the same factor: clipping a single channel turned the dots of a tinted
         // shadow edge pure red or blue.
         float3 darker = 1.0 - result;

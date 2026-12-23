@@ -2,8 +2,8 @@
 #define MCR_LOOK_INCLUDED
 // Procedural patterns of the "Other" section: manga halftone and water droplets. No texture is read.
 // Shared by the forward pass (custom_insert.hlsl) and lilMCR PCSS (halftone of the cast shadow), so both draw the same
-// dots at the same place. Plain functions of their arguments: no material property, no derivative and no camera value is
-// read here, so both VR eyes get the same answer for the same surface point.
+// dots at the same place. No material property and no derivative is read here, and both VR eyes get the same answer for
+// the same surface point (MCR_ToneView uses the point between the eyes).
 //
 // Even size: how many meters one UV unit covers is known from the screen derivatives (MCR_LookMeter), so a pattern drawn
 // in UV space keeps one size in meters on every mesh and body part. Tilings are powers of two: the two nearest ones are
@@ -106,8 +106,57 @@ float MCR_ToneShade(int kind, float sh, float density)
     return min(sh * (lines ? density : density * density), max(sh, 0.8));
 }
 
+// Where a surface point lies on a sheet of screen tone that faces the viewer, in meters: x to the right, y up. Lines keep
+// one direction on every face and body part, whatever the UV layout, like tone film laid over a drawing.
+//   - The sheet passes through "anchor" (the origin of the mesh) and is upright in the world: the pattern goes along with
+//     the avatar, and turning or tilting the head does not move it.
+//   - Stereographic, so angles stay true and nothing stretches beside the viewer (own hands in first person).
+//   - perPixel = change of the result over one screen pixel (dpx, dpy = screen derivatives of positionWS).
+//   mirrorMode / mirrorPos = _VRChatMirrorMode / _VRChatMirrorCameraPos: a mirror draws the eyes with separate cameras.
+float2 MCR_ToneView(float3 positionWS, float3 anchor, float3 dpx, float3 dpy, float mirrorMode, float3 mirrorPos, out float perPixel)
+{
+    #if defined(USING_STEREO_MATRICES)
+        float3 eye = 0.5 * (unity_StereoWorldSpaceCameraPos[0] + unity_StereoWorldSpaceCameraPos[1]);
+        float4x4 view = unity_StereoMatrixV[0];
+    #else
+        float3 eye = _WorldSpaceCameraPos;
+        float4x4 view = LIL_MATRIX_V;
+    #endif
+    float3 toAnchor = anchor - eye;
+    float3 shift = mirrorPos - eye;
+    // Only a point near this camera can be the middle of the eyes.
+    if(mirrorMode > 0.5 && dot(shift, shift) < 0.04 * dot(toAnchor, toAnchor))
+    {
+        eye = mirrorPos;
+        toAnchor = anchor - eye;
+    }
+    bool ortho = unity_OrthoParams.w > 0.5;
+    float3 forward = ortho ? -view._m20_m21_m22 : toAnchor / max(length(toAnchor), 1e-3);
+    // Distance at which the size in meters is exact. Height counts less: the origin is mostly at the hips, and a viewer in
+    // front of the face is closer to the face than to the hips.
+    float reach = max(length(toAnchor * float3(1.0, 0.6, 1.0)), 1e-3);
+
+    // Upright in the world. Looking down on the anchor (own body in first person) "up" says nothing: there the sheet
+    // turns with the camera instead.
+    float3 right = float3(forward.z, 0.0, -forward.x);
+    float side = length(right);
+    right = lerp(float3(view._m00, 0.0, view._m02), right / max(side, 1e-4), smoothstep(0.2, 0.6, side));
+    right -= forward * dot(right, forward);
+    right /= max(length(right), 1e-4);
+    float3 up = cross(forward, right);
+
+    float3 ray = positionWS - (ortho ? anchor : eye);
+    float dist = max(length(ray), 1e-4);
+    float3 dir = ortho ? forward : ray / dist;
+    float3 flatX = cross(dpx, dir);
+    float3 flatY = cross(dpy, dir);
+    perPixel = sqrt(max(dot(flatX, flatX), dot(flatY, flatY))) * (ortho ? 1.0 : reach / dist);
+    float2 p = float2(dot(ray, right), dot(ray, up));
+    return ortho ? p : p * (2.0 * reach / (dist * max(1.0 + dot(dir, forward), 0.02)));
+}
+
 // Halftone coverage 0..1 of a surface point.
-//   uv = mesh UV, angle in radians, meter = MCR_LookMeter, size = distance between two centers in meters,
+//   uv = mesh UV (or the point on the sheet of MCR_ToneView in cells, then meter = size), angle in radians, meter = MCR_LookMeter, size = distance between two centers in meters,
 //   sh = darkness 0..1, uvPerPixel = UV change over one screen pixel.
 // Where the pattern gets too small on screen it turns into its plain average, so it cannot shimmer.
 float MCR_Halftone(int kind, float2 uv, float angle, float meter, float size, float sh, float uvPerPixel)

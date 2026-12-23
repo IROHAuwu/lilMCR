@@ -116,6 +116,9 @@
         float _MCR_HalftoneAngle; \
         float _MCR_HalftoneStrength; \
         float _MCR_HalftoneFlat; \
+        float _MCR_HalftoneUV; \
+        float _VRChatMirrorMode; \
+        float3 _VRChatMirrorCameraPos; \
         CBUFFER_END
 #else
     #define MCR_HALFTONE_CUSTOM_UNIFORMS
