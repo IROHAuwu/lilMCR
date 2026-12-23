@@ -13,13 +13,21 @@ namespace lilMCR.EyeAOCap
 
         CapAnalysis analysis;
         string analysisKey;
-        // Cache indices only. NDMF or a pose change can move vertices on every repaint.
+        // Indices only. The positions come from previewWorld, which is baked again whenever the preview may have moved.
         HashSet<int[]> previewOutlines;
         readonly List<int> lidBoundary = new List<int>();
         Vector3[] loopPoints = Array.Empty<Vector3>();
         readonly Vector3[] edgePoints = new Vector3[2];
         Mesh previewBakeMesh;
         readonly List<Vector3> previewWorld = new List<Vector3>();
+        // What previewWorld was baked from.
+        const double PreviewBakeMaxAge = 0.25;      // seconds; another tool may edit the preview mesh without telling us
+        SkinnedMeshRenderer bakedFrom;
+        Mesh bakedMesh;
+        int bakedRevision;
+        double bakedTime;
+        readonly List<Matrix4x4> bakedPose = new List<Matrix4x4>();
+        readonly List<float> bakedWeights = new List<float>();
 
         [MenuItem("Macaron/Eye AO Guard 白目のAO対策", false, 48)]
         static void AddToSelectedAvatar()
@@ -308,6 +316,7 @@ namespace lilMCR.EyeAOCap
                 previewBakeMesh = null;
             }
             previewWorld.Clear();
+            bakedFrom = null;
         }
 
         static GUIStyle s_previewButton;
@@ -360,9 +369,48 @@ namespace lilMCR.EyeAOCap
                 return a.world;
             if (previewBakeMesh == null)
                 previewBakeMesh = new Mesh { name = "lilMCR_EyeAOGuard_PreviewBake", hideFlags = HideFlags.HideAndDontSave };
-            if (EyeCapBuilder.BakeWorldInto(targetSmr, previewBakeMesh, previewWorld) && previewWorld.Count >= a.mesh.vertexCount)
-                return previewWorld;
-            return a.world;
+            if (!PreviewBakeIsCurrent(targetSmr, targetMesh)
+                && !EyeCapBuilder.BakeWorldInto(targetSmr, previewBakeMesh, previewWorld))
+            {
+                bakedFrom = null;
+                return a.world;
+            }
+            return previewWorld.Count >= a.mesh.vertexCount ? previewWorld : a.world;
+        }
+
+        /// <summary>True when nothing that moves the preview vertices changed since the last bake. Otherwise stores the new state.</summary>
+        bool PreviewBakeIsCurrent(SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            double now = EditorApplication.timeSinceStartup;
+            bool same = bakedFrom == smr && bakedMesh == mesh && bakedRevision == MacaronCore.PreviewGeometryRevision
+                && now - bakedTime < PreviewBakeMaxAge;
+            bakedFrom = smr;
+            bakedMesh = mesh;
+            bakedRevision = MacaronCore.PreviewGeometryRevision;
+
+            Transform[] bones = smr.bones;
+            same &= bakedPose.Count == bones.Length + 1;
+            if (!same) bakedPose.Clear();
+            for (int i = 0; i <= bones.Length; i++)
+            {
+                Transform t = i < bones.Length ? bones[i] : smr.transform;
+                Matrix4x4 m = t != null ? t.localToWorldMatrix : Matrix4x4.zero;
+                if (i >= bakedPose.Count) bakedPose.Add(m);
+                else if (!bakedPose[i].Equals(m)) { bakedPose[i] = m; same = false; }
+            }
+
+            int shapes = mesh.blendShapeCount;
+            same &= bakedWeights.Count == shapes;
+            if (bakedWeights.Count != shapes) bakedWeights.Clear();
+            for (int i = 0; i < shapes; i++)
+            {
+                float w = smr.GetBlendShapeWeight(i);
+                if (i >= bakedWeights.Count) bakedWeights.Add(w);
+                else if (bakedWeights[i] != w) { bakedWeights[i] = w; same = false; }
+            }
+
+            if (!same) bakedTime = now;
+            return same;
         }
 
         void OnSceneGUI()
