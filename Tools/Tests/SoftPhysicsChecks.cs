@@ -52,7 +52,7 @@ public static class SoftPhysicsChecks
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
-            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales })
+            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays })
         {
             try { test(); }
             catch (Exception e)
@@ -1092,7 +1092,7 @@ public static class SoftPhysicsChecks
                 Check(label + "mode", body.GetFloat("_MCR_IndentBreastMode") == (mode == 1 ? 2f : 1f));
                 if (mode == 1) Check(label + "own values kept", Mathf.Approximately(body.GetFloat("_MCR_IndentMaxDepth"), 0.009f));
                 Check(label + "clothes", mode == 2 ? !cloth.shader.name.StartsWith("Macaron") : cloth.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
-                Check(label + "mutual press needs every layer", body.GetFloat("_MCR_IndentBreastPress") > 0f == (mode != 2));
+                Check(label + "giving way needs every layer", body.GetVector("_MCR_IndentBreastLook").w > 0f == (mode != 2) && body.GetFloat("_MCR_IndentBreastPress") > (mode != 2 ? 0.003f : 0f));
                 // Fine triangles come with it, at the usual length of their edges.
                 Check(label + "contact tessellation", body.GetFloat("_MCR_IndentTessEnable") == 1f && Mathf.Approximately(body.GetFloat("_MCR_IndentTessTargetEdge"), 0.002f));
                 // The skin knows that it lies 4 mm below the cloth: 3 mm in steps of 0.25 mm.
@@ -1134,7 +1134,7 @@ public static class SoftPhysicsChecks
                 Check(name + " outline kept", body.shader.name.Contains("Outline") == name.Contains("Outline"));
                 Check(name + " no other effect", new[] { "_MCR_OccEnable", "_MCR_ShadowEnable", "_MCR_DepthRimEnable", "_MCR_UzuEnable", "_MCR_SkinEnable" }.All(x => body.GetFloat(x) == 0f) && body.IsKeywordEnabled("_MCR_NO_DEPTH_FX"));
                 Check(name + " color and queue kept", body.GetColor("_Color") == source.GetColor("_Color") && body.renderQueue == source.renderQueue);
-                Check(name + " presses the other side", body.GetFloat("_MCR_IndentBreastPress") > 0f);
+                Check(name + " presses the other side", body.GetFloat("_MCR_IndentBreastPress") > 0.003f && body.GetVector("_MCR_IndentBreastLook").w > 0.1f);
             }
         using (var f = new Fixture(true))
         {
@@ -1264,6 +1264,96 @@ public static class SoftPhysicsChecks
     }
 
     // ------------------------------------------------------------------ preview
+
+    // What the shader is told about the two sides: where they meet, and which vertex belongs to which.
+    static void BothSidesMeet()
+    {
+        for (int mode = 0; mode < 3; mode++)
+            using (var f = new Fixture(true))
+            {
+                // 0: as it is. 1: a small avatar. 2: one breast further out.
+                Shader shader = Shader.Find("Macaron/lilToon");
+                f.body.sharedMaterial = f.Own(new Material(shader) { name = "Skin" });
+                f.cloth.sharedMaterial = f.Own(new Material(shader) { name = "Cloth" });
+                if (mode == 1) f.root.transform.localScale = 0.4f * Vector3.one;
+                if (mode == 2) f.right.localPosition += new Vector3(0.012f, 0f, 0f);
+                string label = $"meet {mode}: ";
+                float size = f.root.transform.localScale.x;
+                object plan = Plan(f);
+                GameObject built = f.Build();
+                Transform Mark(string tag) { return built.GetComponentsInChildren<VRCContactSender>(true).First(s => s.collisionTags.Contains(tag)).transform; }
+                Transform left = Mark("MCR_SoftBreastL"), right = Mark("MCR_SoftBreastR");
+                Transform pair = built.GetComponentsInChildren<VRCContactReceiver>(true).First(r => r.separateShaderParameter == "MCR_SoftPair").transform;
+                Vector3 axis = pair.right;
+                float l = Vector3.Dot(pair.position - left.position, axis), r = Vector3.Dot(right.position - pair.position, axis);
+                Check(label + "along the chest", Quaternion.Angle(pair.rotation, built.transform.rotation) < 0.1f);
+                Check(label + $"between them {1000f * l:F1} {1000f * r:F1}", l > 0f && r > 0f && Mathf.Abs(l - left.lossyScale.y) < 1e-4f && Mathf.Abs(r - right.lossyScale.y) < 1e-4f);
+                foreach (Transform t in new[] { left, right })
+                    Check(label + $"apart at rest {1000f * t.lossyScale.z:F1}", t.lossyScale.z > 0.03f * t.lossyScale.x && t.lossyScale.z < 1.5f * t.lossyScale.y);
+                foreach (string n in new[] { "left", "right" })
+                {
+                    object side = Get(plan, n);
+                    float Call(string name, float x) { return (float)side.GetType().GetMethod(name).Invoke(side, new object[] { x }); }
+                    Check(label + "no turn, no way", Mathf.Abs(Call("Closing", 0f)) < 1e-6f && Mathf.Abs(Call("Turn", 0f)) < 1e-4f);
+                    foreach (float mm in new[] { 2f, 6f, 10f })
+                        Check(label + $"turn for {mm} mm", Mathf.Abs(Call("Closing", Call("Turn", 0.001f * mm * size)) - 0.001f * mm * size) < 1e-5f);
+                }
+                foreach (SkinnedMeshRenderer s in built.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    var uv = new List<Vector2>();
+                    s.sharedMesh.GetUVs(6, uv);
+                    var weights = s.sharedMesh.boneWeights;
+                    float Share(BoneWeight w, Transform bone)
+                    {
+                        float sum = 0f;
+                        void Add(int i, float x) { if (x > 0f && s.bones[i].IsChildOf(bone)) sum += x; }
+                        Add(w.boneIndex0, w.weight0); Add(w.boneIndex1, w.weight1); Add(w.boneIndex2, w.weight2); Add(w.boneIndex3, w.weight3);
+                        return sum;
+                    }
+                    float worst = 0f, normal = 0f;
+                    int hands = 0, sides = 0;
+                    for (int v = 0; v < uv.Count; v++)
+                    {
+                        float want = Share(weights[v], right.parent) - Share(weights[v], left.parent);
+                        int steps = Mathf.RoundToInt(0.25f * uv[v].x);
+                        if (Mathf.Abs(steps) == 1) hands++;
+                        if (steps != 0) sides |= steps < 0 ? 1 : 2;
+                        worst = Mathf.Max(worst, Mathf.Abs(steps / 64f - want));
+                        normal = Mathf.Max(normal, Mathf.Abs(uv[v].x - 4f * steps));
+                    }
+                    Check(label + $"{s.name} knows its side {worst:F3}", worst < 0.025f && sides == 3 && hands == 0);
+                    Check(label + $"{s.name} keeps its normals {normal:F2}", normal <= 1.0001f);
+                }
+            }
+    }
+
+    // A hand that holds one side does not let it go for the other, so the other one has to make all the room.
+    static void HeldSideStays()
+    {
+        using (var f = new Fixture(true))
+        {
+            Shader shader = Shader.Find("Macaron/lilToon");
+            f.body.sharedMaterial = f.Own(new Material(shader) { name = "Skin" });
+            f.cloth.sharedMaterial = f.Own(new Material(shader) { name = "Cloth" });
+            object plan = Plan(f);
+            Type type = Code.GetType("lilMCR.SoftPhysics.SoftSim", true);
+            object sim = Activator.CreateInstance(type, plan, f.root);
+            Vector3 Weight(bool right) { return (Vector3)type.GetMethod("Weight").Invoke(sim, new object[] { right }); }
+            void Run(int steps) { for (int i = 0; i < steps; i++) type.GetMethod("Advance").Invoke(sim, null); }
+            Run(30);
+            Vector3 axis = f.root.transform.right, left = Weight(false), right = Weight(true);
+            float gap = (float)Get(sim, "gap"), apart = Vector3.Dot(right - left, axis);
+            Check($"they do not touch at rest {1000f * gap:F1} of {1000f * apart:F1} mm", gap > 0f && gap < apart);
+            type.GetMethod("Grab").Invoke(sim, new object[] { false, left + 0.8f * apart * axis });
+            Run(120);
+            Vector3 held = Weight(false), other = Weight(true);
+            Check("the held side is where the hand is", (held - left - 0.8f * apart * axis).magnitude < 1e-3f);
+            Check($"the other one keeps its distance {1000f * Vector3.Dot(other - held, axis):F1} mm", Vector3.Dot(other - held, axis) > gap - 1e-4f);
+            type.GetMethod("Let").Invoke(sim, new object[] { false });
+            Run(600);
+            Check("both come back", (Weight(false) - left).magnitude < 5e-4f && (Weight(true) - right).magnitude < 5e-4f);
+        }
+    }
 
     static void SimulatorSettles()
     {

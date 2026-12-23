@@ -221,7 +221,7 @@ namespace lilMCR.SoftPhysics
                 c.maxLengthChange = plan.field != null ? t.squash : 0f;
             }
             Press = plan.PressOf(t);
-            gap = between > 0f ? SoftPlan.Apart(plan.left, leftSwing, between, Press) + SoftPlan.Apart(plan.right, rightSwing, between, Press) : 0f;
+            gap = between > 0f ? plan.Apart(plan.left, leftSwing, between, Press) + plan.Apart(plan.right, rightSwing, between, Press) : 0f;
             foreach (SoftSimChain z in zones)
             {
                 z.pull = SoftZones.Pull(t);
@@ -298,8 +298,9 @@ namespace lilMCR.SoftPhysics
                 if (gap <= 0f) continue;
                 float close = gap - Vector3.Dot(right.End - left.End, sideways);
                 if (close <= 0f) continue;
-                if (!left.held.HasValue) left.Shift(-0.5f * close * sideways);
-                if (!right.held.HasValue) right.Shift(0.5f * close * sideways);
+                // One that is held stays where the hand is, and the other makes all the room.
+                if (!left.held.HasValue) left.Shift((right.held.HasValue ? -1f : -0.5f) * close * sideways);
+                if (!right.held.HasValue) right.Shift((left.held.HasValue ? 1f : 0.5f) * close * sideways);
             }
         }
 

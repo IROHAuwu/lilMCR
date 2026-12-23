@@ -44,7 +44,7 @@ namespace liltoon_MCR
 
         /// <summary>Build time: can this material take the breast profile of Skin Press?</summary>
         public static Func<Material, bool> SupportsBreastPress;
-        /// <summary>Returns the mutual press that was really set: 0 when an outfit animation can swap in a material without it.</summary>
+        /// <summary>Returns the mutual press the breasts have room for: 0 when an outfit animation can swap in a material without it.</summary>
         public static Func<MacaronBreastPress, float> ApplyBreastPress;
         /// <summary>For a preview copy that stops before Skin Press runs: makes these renderers ready and returns the new meshes.</summary>
         public static Func<Animator, IReadOnlyList<Renderer>, List<Mesh>> PrepareBreastPreview;
@@ -61,6 +61,8 @@ namespace liltoon_MCR
         public float softness, bulge;                                   // softness in metres at avatar scale 1
         public Color? tint, crease, shadow;
         public float? shadowRange, shadowSoftness, normals;
+        /// <summary>Share of the mutual press by which a whole breast gives way once the room is used up. 0: only its skin goes flat.</summary>
+        public float yields;
     }
 
     /// <summary>What lilMCR Soft Physics asks Skin Press for. Lengths are metres at avatar scale 1.</summary>
@@ -69,13 +71,15 @@ namespace liltoon_MCR
         // Contact tags of the senders that mark the breasts and the avatar's own arms, in the bit order mcr_indent.hlsl reads.
         public const string TagLeft = "MCR_SoftBreastL", TagRight = "MCR_SoftBreastR", TagArm = "MCR_SoftArm";
         public const string Parameter = "MCR_SoftPair";
+        /// <summary>The materials take 0 as "the breasts do not feel each other", which would let them pass through.</summary>
+        public const float LeastPress = 0.0005f;
 
         public GameObject avatar;
         public readonly List<KeyValuePair<Renderer, int>> slots = new List<KeyValuePair<Renderer, int>>();
         public float depth;
         public MacaronBreastLook look;
         public bool divide;         // PC: finer triangles where something touches ("contact tessellation")
-        public float press;         // how far each side may be pushed flat against the other, 0 = off
+        public float press;         // how far each side may be pushed flat against the other before only the whole breast gives way
         public Action<UnityEngine.Object> save;
         public Func<UnityEngine.Object, bool> isTemporary;
     }

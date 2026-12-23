@@ -16,6 +16,7 @@ namespace liltoon_MCR.Indent
     {
         private const float PositionQuantizeScale = 10000f;
         private const float HandOffset = 4f;
+        private const float ShareSteps = 64f;       // for a whole share; the shader holds the same number, times HandOffset
         private const float HandWeightThreshold = 0.5f;
 
         private readonly struct PosKey : IEquatable<PosKey>
@@ -71,13 +72,15 @@ namespace liltoon_MCR.Indent
         /// </summary>
         /// <param name="wholeArms">Tag the arms like the hands: the avatar's own arms press the breasts, not their own sleeves.</param>
         /// <param name="covers">Breast profile only: what lies above each vertex. The steps are 4 apart in UV6.y.</param>
+        /// <param name="shares">Breast profile only: how much of a breast bone's movement each vertex takes along, negative on the left.</param>
         public static Mesh BakeSmoothNormalsAndHandMask(
             Mesh sourceMesh,
             SkinnedMeshRenderer smr,
             Animator animator,
             bool includeHandMask,
             bool wholeArms = false,
-            Cover[] covers = null)
+            Cover[] covers = null,
+            float[] shares = null)
         {
             if (sourceMesh == null) return null;
 
@@ -111,11 +114,14 @@ namespace liltoon_MCR.Indent
 
                 Cover cover = covers != null && i < covers.Length ? covers[i] : default;
                 Vector2 oct = cover.turned ? cover.normal : EncodeToTangentOctahedral(smoothOS, nOS, t4);
-                if (handSides != null)
+                int side = handSides != null ? handSides[i] : 0;
+                if (side > 0) oct.x += HandOffset;
+                else if (side < 0) oct.x -= HandOffset;
+                else if (shares != null && i < shares.Length)
                 {
-                    int side = handSides[i];
-                    if (side > 0) oct.x += HandOffset;
-                    else if (side < 0) oct.x -= HandOffset;
+                    // One step means a hand.
+                    int steps = Mathf.RoundToInt(ShareSteps * Mathf.Clamp(shares[i], -1f, 1f));
+                    if (Mathf.Abs(steps) > 1) oct.x += HandOffset * steps;
                 }
                 oct.y += HandOffset * cover.steps;
                 uv6.Add(oct);

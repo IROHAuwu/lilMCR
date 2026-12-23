@@ -483,6 +483,7 @@ namespace liltoon_MCR.Indent
             var syncedRenderers = new HashSet<Renderer>();
             var tessConfigs = new Dictionary<Renderer, RendererTessBuildConfig>();
             Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = MacaronIndentLayers.Measure(ctx.AvatarRootObject);
+            Dictionary<Renderer, float[]> shares = MacaronIndentShares.Measure(ctx.AvatarRootObject);
 
             for (int c = 0; c < components.Length; c++)
             {
@@ -529,7 +530,7 @@ namespace liltoon_MCR.Indent
 
                         if (comp.bakeSmoothNormals)
                         {
-                            BakeRenderersUV6Meshes(ctx, targets, avatarAnimator, bakedRenderers, layers);
+                            BakeRenderersUV6Meshes(ctx, targets, avatarAnimator, bakedRenderers, layers, shares);
                         }
 
                         CreateContactReceivers(ctx, comp, go, targets);
@@ -1091,7 +1092,8 @@ namespace liltoon_MCR.Indent
             List<Renderer> targets,
             Animator avatarAnimator,
             HashSet<Renderer> bakedRenderers,
-            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers)
+            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers,
+            Dictionary<Renderer, float[]> shares)
         {
             for (int i = 0; i < targets.Count; i++)
             {
@@ -1107,7 +1109,8 @@ namespace liltoon_MCR.Indent
                     avatarAnimator,
                     true,
                     Array.Exists(r.sharedMaterials, m => m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)),
-                    layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null);
+                    layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null,
+                    shares.TryGetValue(r, out float[] own) ? own : null);
                 if (baked == null) continue;
 
                 ctx.AssetSaver.SaveAsset(baked);

@@ -34,12 +34,14 @@ namespace liltoon_MCR.Indent
         {
             var made = new List<Mesh>();
             Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = MacaronIndentLayers.Measure(animator.gameObject);
+            Dictionary<Renderer, float[]> shares = MacaronIndentShares.Measure(animator.gameObject);
             foreach (Renderer r in renderers)
             {
                 foreach (Material m in r.sharedMaterials) Divide(m);
                 var skin = r as SkinnedMeshRenderer;
                 if (skin == null || skin.sharedMesh == null) continue;
-                Mesh baked = SmoothNormalBaker.BakeSmoothNormalsAndHandMask(skin.sharedMesh, skin, animator, true, true, layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null);
+                Mesh baked = SmoothNormalBaker.BakeSmoothNormalsAndHandMask(skin.sharedMesh, skin, animator, true, true,
+                    layers.TryGetValue(r, out SmoothNormalBaker.Cover[] covers) ? covers : null, shares.TryGetValue(r, out float[] own) ? own : null);
                 if (baked == null) continue;
                 made.Add(baked);
                 skin.sharedMesh = baked;
@@ -64,7 +66,7 @@ namespace liltoon_MCR.Indent
             m.SetColor("_MCR_IndentBreastCrease", Of(look.crease, "_MCR_IndentCreaseColor", "_MCR_IndentCreaseStrength"));
             m.SetColor("_MCR_IndentBreastShadow", Of(look.shadow, "_MCR_IndentShadowColor", "_MCR_IndentShadowIntensity"));
             m.SetVector("_MCR_IndentBreastLook", new Vector4(look.shadowRange ?? m.GetFloat("_MCR_IndentShadowSoftness"),
-                look.shadowSoftness ?? m.GetFloat("_MCR_IndentShadowFalloff"), look.normals ?? m.GetFloat("_MCR_IndentNormalStrength"), 0f));
+                look.shadowSoftness ?? m.GetFloat("_MCR_IndentShadowFalloff"), look.normals ?? m.GetFloat("_MCR_IndentNormalStrength"), look.yields));
         }
 
         // In a build the main pass changes the shader, once Avatar Optimizer is through.
@@ -166,12 +168,20 @@ namespace liltoon_MCR.Indent
             }
             if (targets.Count == 0) return 0f;
             ConvertSwaps(request, done, Convert);
-            // One side with the press and one without would show through each other.
-            float press = request.press;
+            // A material that cannot take part stays as it is. The others then only keep to their own side, without giving way or
+            // coming out, and the wall in the middle stops the breasts where they touch.
+            bool all = true;
+            foreach (Material copy in copies.Values) all &= copy != null;
+            float press = all ? request.press : 0f;
             foreach (Material copy in copies.Values)
-                if (copy == null) press = 0f;
-            foreach (Material copy in copies.Values)
-                if (copy != null) copy.SetFloat("_MCR_IndentBreastPress", press);
+            {
+                if (copy == null) continue;
+                copy.SetFloat("_MCR_IndentBreastPress", Mathf.Max(press, MacaronBreastPress.LeastPress));
+                if (all) continue;
+                Vector4 look = copy.GetVector("_MCR_IndentBreastLook");
+                look.w = 0f;
+                copy.SetVector("_MCR_IndentBreastLook", look);
+            }
             Cover(avatar, targets);
             return press;
         }
@@ -261,6 +271,8 @@ namespace liltoon_MCR.Indent
             if (root == null) root = avatar.transform;
             float scale = Mathf.Max(1e-4f, Mathf.Abs(root.lossyScale.x));
             Vector3 l = left.transform.position, r2 = right.transform.position;
+            // Its own transform tells the materials where the middle between both is and which way the chest faces.
+            Vector3 middle = l + Mathf.Abs(left.transform.lossyScale.y) * left.transform.right;
             // The breasts with room to swing, and no more: an arm in range costs a little on every pixel of the skin.
             float reach = 0.5f * (r2 - l).magnitude + 1.6f * Mathf.Max(Mathf.Abs(left.transform.lossyScale.x), Mathf.Abs(right.transform.lossyScale.x));
             const int perReceiver = ContactReceiver.SHADER_MAX_UPDATED_RENDERERS;
@@ -268,6 +280,7 @@ namespace liltoon_MCR.Indent
             {
                 var go = new GameObject("MCR_SoftPair");
                 go.transform.SetParent(root, false);
+                go.transform.SetPositionAndRotation(middle, left.transform.rotation);
                 var rx = go.AddComponent<VRCContactReceiver>();
                 rx.parameter = string.Empty;
                 rx.separateShaderParameter = MacaronBreastPress.Parameter;
@@ -279,7 +292,7 @@ namespace liltoon_MCR.Indent
                 rx.localOnly = false;
                 rx.rootTransform = go.transform;
                 rx.shapeType = ContactBase.ShapeType.Sphere;
-                rx.position = root.InverseTransformPoint(0.5f * (l + r2));
+                rx.position = Vector3.zero;
                 rx.radius = Mathf.Min(3f, reach / scale);
                 rx.collisionTags = new List<string> { MacaronBreastPress.TagLeft, MacaronBreastPress.TagRight, MacaronBreastPress.TagArm };
                 rx.shaderTargetRenderers = used.GetRange(start, Math.Min(perReceiver, used.Count - start)).ToArray();

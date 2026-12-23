@@ -44,8 +44,30 @@ namespace lilMCR.SoftPhysics
         public float ball;                  // metres from there to the skin that arms and hands can reach
         public float reach;                 // main bone to the front of the skin, metres
         public float slope;                 // how steep the ribs are below it when the avatar lies on its back: 0 level, 1 upright
+        public Vector3 pivot;               // of the main bone, chest frame
+        public float toMiddle;              // from Mark to where the skins of both sides would meet, metres
+        public float untilTouch;            // how far Mark can go there before they do
         public readonly List<VRCPhysBoneBase> own = new List<VRCPhysBoneBase>();
         public HashSet<Transform> bones;
+
+        /// <summary>The place that stands for the breast in the shader, chest frame, and its size.</summary>
+        public Vector3 Mark { get { return new Vector3(shape.center.x, shape.center.y, shape.wall + 0.45f * shape.depth); } }
+        public float Size { get { return Mathf.Max(shape.radius, 0.6f * shape.depth); } }
+
+        /// <summary>How far Mark comes closer to the other side when the bone turns by this much, metres.</summary>
+        public float Closing(float turn)
+        {
+            Vector3 d = Mark - pivot;
+            return -shape.sign * d.x * (Mathf.Cos(turn) - 1f) + d.z * Mathf.Sin(turn);
+        }
+
+        /// <summary>The other way round. More than the bone can do gives the furthest it can.</summary>
+        public float Turn(float closing)
+        {
+            Vector3 d = Mark - pivot;
+            float inward = -shape.sign * d.x, far = Mathf.Max(1e-5f, new Vector2(inward, d.z).magnitude);
+            return Mathf.Max(0f, Mathf.Atan2(d.z, inward) - Mathf.Acos(Mathf.Clamp((inward + closing) / far, -1f, 1f)));
+        }
     }
 
     /// <summary>
@@ -84,6 +106,7 @@ namespace lilMCR.SoftPhysics
         public readonly HashSet<VRCPhysBoneColliderBase> walls = new HashSet<VRCPhysBoneColliderBase>();
         public float press;                 // metres each side may be pushed flat against the other, 0 = they only touch
         public float designedPress;         // the same at 100%, 0 when the materials cannot do it
+        public float yields = Yields;       // share of the press by which the whole breast gives way when the room is used up
         public readonly List<KeyValuePair<Renderer, int>> pressSlots = new List<KeyValuePair<Renderer, int>>();
         public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
         /// <summary>Every mesh the build may deform, read once.</summary>
@@ -234,6 +257,7 @@ namespace lilMCR.SoftPhysics
                     plan.zoneSet = SoftZones.Create(plan, plan.field, plan.skins);
                     if (plan.zoneSet == null) { plan.zones = false; plan.Cost(plan.quality); }
                 }
+                plan.Meeting();
                 plan.PlanPress(avatar, settings);
             }
             plan.read.Clear();
@@ -242,7 +266,8 @@ namespace lilMCR.SoftPhysics
 
         // ---------------------------------------------------------------- Skin Press
 
-        const float PressLimit = 0.01f;     // at avatar scale 1
+        const float Room = 0.25f;           // how flat one side can be pressed, as a share of its radius
+        const float Yields = 0.7f;          // of what the skins overlap at that point, the rest stays flat skin
 
         void PlanPress(GameObject avatar, MacaronSoftPhysics settings)
         {
@@ -279,20 +304,124 @@ namespace lilMCR.SoftPhysics
             addContacts += more;
             skinPress = true;
             dent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x)) * tuning.dent;
-            if (all) designedPress = Mathf.Min(PressLimit * Mathf.Abs(avatar.transform.lossyScale.x), 0.1f * Mathf.Min(left.shape.radius, right.shape.radius));
+            if (all) designedPress = Mathf.Min(Room * Mathf.Min(left.shape.radius, right.shape.radius), 0.4f * Mathf.Min(left.shape.depth, right.shape.depth));
             press = PressOf(tuning);
         }
 
         public float PressOf(SoftTuning t) { return designedPress * t.meet; }
 
         /// <summary>How close a weight may come to the middle between both, which are this far apart: until the skin has gone flat by the press.</summary>
-        public static float Apart(SoftSidePlan side, SoftSwing swing, float gap, float press)
+        public float Apart(SoftSidePlan side, SoftSwing swing, float gap, float press)
         {
-            float half = 0.5f * gap, way = Mathf.Max(0f, Mathf.Abs(side.shape.center.x) - side.shape.radius) + press;
+            float half = 0.5f * gap, room = 2f * press * side.Size / (left.Size + right.Size);       // as the shader shares it out
             // The bone turns less than its weight moves, see SoftSwing.
-            float turn = Mathf.Min(Mathf.Asin(Mathf.Clamp01(way / Mathf.Max(1e-5f, swing.length))), 1.3f * swing.Aim);
+            float turn = Mathf.Min(side.Turn(side.untilTouch + room), 1.3f * swing.Aim);
             float weight = swing.Aim * swing.length * Mathf.Tan(turn / swing.Aim) / Mathf.Max(0.1f, swing.sideways);
-            return half - Mathf.Clamp(weight, 0.05f * gap, 0.4f * gap);
+            return half - Mathf.Clamp(weight, 0.05f * gap, 0.46f * gap);
+        }
+
+        /// <summary>
+        /// Where the two sides meet when they swing towards each other. Measured on what the avatar wears now by turning the skin
+        /// with its bone: how far a breast is from the middle says little about where its skin, or a padded bra, touches first.
+        /// </summary>
+        void Meeting()
+        {
+            if (quality < SoftQuality.Ultra) return;
+            var l = new MeetingSkin(left);
+            var r = new MeetingSkin(right);
+            foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in skins)
+            {
+                if (e.Key != body && !(e.Key.enabled && e.Key.gameObject.activeInHierarchy)) continue;
+                l.Add(frame, e.Value.world, e.Value.leftWeight);
+                r.Add(frame, e.Value.world, e.Value.rightWeight);
+            }
+            float a = left.Mark.x, b = right.Mark.x;
+            // Halfway between the skins, and never far from halfway between the breasts.
+            float middle = Mathf.Clamp(l.Empty || r.Empty ? 0.5f * (a + b) : 0.5f * (l.Reach(0f) - r.Reach(0f)), Mathf.Lerp(a, b, 0.35f), Mathf.Lerp(a, b, 0.65f));
+            float follow = 0f;
+            foreach (MeetingSkin s in new[] { l, r })
+            {
+                SoftSidePlan side = s.side;
+                side.toMiddle = Mathf.Max(Mathf.Abs(side.Mark.x - middle), 0.05f * side.Size);
+                float goal = -side.shape.sign * middle, touch = Mathf.Max(0f, side.toMiddle - 0.9f * side.Size), more = 1f;
+                if (!s.Empty)
+                {
+                    float most = side.Turn(0.95f * side.toMiddle), from = 0f, to = most;
+                    for (int i = 0; i < 10; i++)
+                    {
+                        float half = 0.5f * (from + to);
+                        if (s.Past(half, goal)) to = half; else from = half;
+                    }
+                    touch = side.Closing(to);
+                    // The skin that meets first often sticks out further than Mark and gets closer faster, or slower.
+                    float room = Room * side.Size;
+                    more = (s.Reach(side.Turn(touch + room)) - goal) / room;
+                }
+                // The shader starts a little earlier, and at rest it has to be off.
+                side.untilTouch = Mathf.Max(touch, 0.031f * side.Size);
+                follow += 0.5f * more;
+            }
+            yields = Yields * Mathf.Clamp(follow, 0.2f, 1f);
+        }
+
+        /// <summary>The skin of one side that can meet the other, seen from above.</summary>
+        sealed class MeetingSkin
+        {
+            const float Least = 0.4f;       // less than that belongs to the valley between them
+            public readonly SoftSidePlan side;
+            readonly List<Vector3> points = new List<Vector3>();        // from the pivot: towards the other side, forward, share of the turn
+            float[] reach = Array.Empty<float>();
+
+            public MeetingSkin(SoftSidePlan side) { this.side = side; }
+            public bool Empty { get { return points.Count < 8; } }
+
+            public void Add(SoftFrame frame, Vector3[] world, float[] share)
+            {
+                Quaternion turn = Quaternion.Inverse(frame.rotation);
+                for (int v = 0; v < world.Length; v++)
+                {
+                    if (share[v] < Least) continue;
+                    Vector3 p = turn * (world[v] - frame.origin) - side.pivot;
+                    points.Add(new Vector3(-side.shape.sign * p.x, p.z, share[v]));
+                }
+            }
+
+            int Stray { get { return points.Count / 200; } }
+
+            /// <summary>Does it get past this place, measured from the middle of the chest? A few stray vertices do not count.</summary>
+            public bool Past(float turn, float goal)
+            {
+                float c = Mathf.Cos(turn) - 1f, s = Mathf.Sin(turn);
+                goal += side.shape.sign * side.pivot.x;
+                int count = 0, stray = Stray;
+                foreach (Vector3 p in points)
+                    if (p.x + p.z * (p.x * c + p.y * s) >= goal && ++count > stray) return true;
+                return false;
+            }
+
+            /// <summary>How far it gets towards the other side.</summary>
+            public float Reach(float turn)
+            {
+                float c = Mathf.Cos(turn) - 1f, s = Mathf.Sin(turn);
+                if (reach.Length != points.Count) reach = new float[points.Count];
+                for (int i = 0; i < reach.Length; i++) { Vector3 p = points[i]; reach[i] = p.x + p.z * (p.x * c + p.y * s); }
+                // The one that has as many above it as may stray, without sorting the rest.
+                int low = 0, high = reach.Length - 1, want = high - Stray;
+                while (low < high)
+                {
+                    float pivot = reach[(low + high) / 2];
+                    int i = low, j = high;
+                    while (i <= j)
+                    {
+                        while (reach[i] < pivot) i++;
+                        while (reach[j] > pivot) j--;
+                        if (i > j) break;
+                        float t = reach[i]; reach[i++] = reach[j]; reach[j--] = t;
+                    }
+                    if (want <= j) high = j; else if (want >= i) low = i; else break;
+                }
+                return reach[want] - side.shape.sign * side.pivot.x;
+            }
         }
 
         // The same share of the size on every avatar, within what skin can show without tearing.
@@ -618,6 +747,7 @@ namespace lilMCR.SoftPhysics
             };
 
             Vector3 pivot = frame.ToLocal(side.main.position);
+            side.pivot = pivot;
             side.reach = Mathf.Max(front - pivot.z, 0.25f * radius);
 
             FitBall(side, weight, skin);

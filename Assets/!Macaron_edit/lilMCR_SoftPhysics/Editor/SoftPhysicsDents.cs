@@ -38,6 +38,8 @@ namespace lilMCR.SoftPhysics
         readonly Matrix4x4[] places = new Matrix4x4[Most + 1];
         readonly Vector4[] data = new Vector4[Most + 1];
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        readonly Transform chest;           // what both breasts hang on
+        readonly Matrix4x4 middle;          // the receiver between them, in its space
 
         public SoftDents(GameObject avatar)
         {
@@ -51,6 +53,13 @@ namespace lilMCR.SoftPhysics
                     : s.collisionTags.Contains(MacaronBreastPress.TagArm) ? Arm : 0;
                 if (tag != 0 && senders.Count < Most) senders.Add(new KeyValuePair<Transform, int>(s.transform, tag));
             }
+            // As MacaronIndentBreast.CreateReceivers places it.
+            Transform left = senders.Find(s => s.Value == Left).Key, right = senders.Find(s => s.Value == Right).Key;
+            chest = left;
+            while (chest != null && (right == null || !right.IsChildOf(chest))) chest = chest.parent;
+            if (chest == null) chest = this.avatar;
+            if (left != null)
+                middle = chest.worldToLocalMatrix * Matrix4x4.TRS(left.position + Mathf.Abs(left.lossyScale.y) * left.right, left.rotation, chest.lossyScale);
         }
 
         public IReadOnlyList<Renderer> Renderers { get { return renderers; } }
@@ -76,6 +85,7 @@ namespace lilMCR.SoftPhysics
                 shadowRange = look.shadowRange == usual.shadowRange ? (float?)null : look.shadowRange,
                 shadowSoftness = look.shadowSoftness == usual.shadowSoftness ? (float?)null : look.shadowSoftness,
                 normals = look.relief == usual.relief ? (float?)null : look.relief,
+                yields = plan.designedPress > 0f ? plan.yields : 0f,
             };
         }
 
@@ -92,14 +102,14 @@ namespace lilMCR.SoftPhysics
         {
             foreach (Renderer r in renderers)
                 foreach (Material m in r.sharedMaterials)
-                    if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) m.SetFloat("_MCR_IndentBreastPress", press);
+                    if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) m.SetFloat("_MCR_IndentBreastPress", Mathf.Max(press, MacaronBreastPress.LeastPress));
         }
 
         public void Show(SoftLimb[] limbs)
         {
             if (renderers.Count == 0) return;
             for (int i = 0; i < senders.Count; i++) Put(i, senders[i].Key.localToWorldMatrix, senders[i].Value);
-            Finish(senders.Count);
+            Finish(senders.Count, chest.localToWorldMatrix * middle);
             foreach (Renderer r in renderers) Write(r, PairPlaces, PairData);
 
             // Two hands have ten parts and the material takes eight: the ones closest to the breasts, as in game.
@@ -120,7 +130,7 @@ namespace lilMCR.SoftPhysics
                 Quaternion turn = half > 1e-6f ? Quaternion.FromToRotation(Vector3.up, line) : Quaternion.identity;
                 Put(i, Matrix4x4.TRS(0.5f * (bar.a + bar.b), turn, size), tags);
             }
-            Finish(n);
+            Finish(n, avatar.localToWorldMatrix);
             foreach (Renderer r in renderers) Write(r, HandPlaces, HandData);
         }
 
@@ -138,14 +148,14 @@ namespace lilMCR.SoftPhysics
             data[i] = new Vector4(Bits(Player), Bits(tags), 0f, 0f);
         }
 
-        void Finish(int count)
+        void Finish(int count, Matrix4x4 self)
         {
             for (int i = count; i < Most; i++)
             {
                 places[i] = Matrix4x4.identity;
                 data[i] = Vector4.zero;
             }
-            places[Self] = avatar.localToWorldMatrix;
+            places[Self] = self;
             data[Self] = new Vector4(Bits(Player), Bits(count), 0f, 0f);
         }
 

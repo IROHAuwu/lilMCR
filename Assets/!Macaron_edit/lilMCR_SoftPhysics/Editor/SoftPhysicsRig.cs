@@ -310,7 +310,7 @@ namespace lilMCR.SoftPhysics
                 go.transform.SetParent(middle, false);
                 SoftSwing swing = SoftSwing.Of(plan.frame, side);
                 swing.Tune(plan.tuning);
-                go.transform.position = middle.position - outward * (own - SoftPlan.Apart(side, swing, gap, plan.press));
+                go.transform.position = middle.position - outward * (own - plan.Apart(side, swing, gap, plan.press));
                 go.transform.rotation = Quaternion.LookRotation(holder.forward, outward);
                 var c = go.AddComponent<VRCPhysBoneCollider>();
                 c.rootTransform = go.transform;
@@ -320,13 +320,13 @@ namespace lilMCR.SoftPhysics
             }
         }
 
-        // Tells the breast profile of Skin Press where this breast is and how large: the transform's scale is the radius.
+        // Tells the breast profile of Skin Press about this breast. The transform's scale says how large it is, how far the middle
+        // between both is and how far it can come closer before they meet.
         static void AddMarker(SoftPlan plan, SoftSidePlan side)
         {
-            SoftSide s = side.shape;
             Transform t = Node(side.main, "MCR_SoftBreast", Vector3.zero);
-            t.position = plan.frame.ToWorld(new Vector3(s.center.x, s.center.y, s.wall + 0.45f * s.depth));
-            t.localScale = Vector3.one * (Mathf.Max(s.radius, 0.6f * s.depth) / Mathf.Max(1e-6f, Mathf.Abs(side.main.lossyScale.x)));
+            t.SetPositionAndRotation(plan.frame.ToWorld(side.Mark), plan.frame.rotation);
+            t.localScale = new Vector3(side.Size, side.toMiddle, side.untilTouch) / Mathf.Max(1e-6f, Mathf.Abs(side.main.lossyScale.x));
             var sender = t.gameObject.AddComponent<VRCContactSender>();
             sender.rootTransform = t;
             sender.shapeType = ContactBase.ShapeType.Sphere;
