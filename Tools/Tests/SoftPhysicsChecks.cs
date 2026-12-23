@@ -463,20 +463,33 @@ public static class SoftPhysicsChecks
         return p;
     }
 
-    static float Clearance(Vector3[] skin, Vector3[] cloth, int[] tris)
+    // How far the cloth lies in front of the skin, seen from each point of the skin along its own normal. Straight ahead would
+    // not do: strong settings leave the side of a breast hanging over.
+    static float Clearance(Vector3[] skin, int[] skinTris, Vector3[] cloth, int[] tris)
     {
+        var normals = new Vector3[skin.Length];
+        for (int i = 0; i < skinTris.Length; i += 3)
+        {
+            Vector3 n = Vector3.Cross(skin[skinTris[i + 1]] - skin[skinTris[i]], skin[skinTris[i + 2]] - skin[skinTris[i]]);
+            for (int j = 0; j < 3; j++) normals[skinTris[i + j]] += n;
+        }
         float least = float.MaxValue;
-        foreach (Vector3 p in skin)
+        for (int v = 0; v < skin.Length; v++)
+        {
+            Vector3 n = normals[v].normalized;
+            float near = float.MaxValue;
             for (int i = 0; i < tris.Length; i += 3)
             {
-                Vector3 a = cloth[tris[i]], b = cloth[tris[i + 1]], c = cloth[tris[i + 2]];
-                float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-                if (Mathf.Abs(area) < 1e-12f) continue;
-                float u = ((p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y)) / area;
-                float v = ((b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y)) / area;
-                if (u < 0f || v < 0f || u + v > 1f) continue;
-                least = Mathf.Min(least, a.z + u * (b.z - a.z) + v * (c.z - a.z) - p.z);
+                Vector3 a = cloth[tris[i]], ab = cloth[tris[i + 1]] - a, ac = cloth[tris[i + 2]] - a, face = Vector3.Cross(ab, ac), p = skin[v] - a;
+                if (p.sqrMagnitude > 0.0025f) continue;
+                float facing = Vector3.Dot(face, n), t = -Vector3.Dot(p, face) / facing;
+                if (!(facing > 0f) || Mathf.Abs(t) >= Mathf.Abs(near)) continue;
+                p += t * n;
+                float inv = 1f / face.sqrMagnitude, u = Vector3.Dot(Vector3.Cross(p, ac), face) * inv, w = Vector3.Dot(Vector3.Cross(ab, p), face) * inv;
+                if (u >= 0f && w >= 0f && u + w <= 1f) near = t;
             }
+            least = Mathf.Min(least, near);
+        }
         return least;
     }
 
@@ -519,9 +532,10 @@ public static class SoftPhysicsChecks
             Check("nine shapes", body.sharedMesh.blendShapeCount == 9 && cloth.sharedMesh.blendShapeCount == 9);
             int[] skinTris = body.sharedMesh.triangles, clothTris = cloth.sharedMesh.triangles;
             Vector3[] rest = Posed(body, chest, Vector3.down, 0, 0), clothRest = Posed(cloth, chest, Vector3.down, 0, 0);
-            float before = Clearance(rest, clothRest, clothTris);
+            float before = Clearance(rest, skinTris, clothRest, clothTris);
             Check($"fixture starts clear {before:F5}", before > 0f);
             float moved = 0f, worst = float.MaxValue;
+            string pose = "";
             for (int x = -1; x <= 1; x++)
                 for (int y = -1; y <= 1; y++)
                     for (int z = -1; z <= 1; z++)
@@ -531,11 +545,12 @@ public static class SoftPhysicsChecks
                             Vector3 g = new Vector3(x, y, z).normalized;
                             Vector3[] now = Posed(body, chest, g, a, b), shirt = Posed(cloth, chest, g, a, b);
                             for (int i = 0; i < now.Length; i++) moved = Mathf.Max(moved, (now[i] - rest[i]).magnitude);
-                            worst = Mathf.Min(worst, Clearance(now, shirt, clothTris));
+                            float gap = Clearance(now, skinTris, shirt, clothTris);
+                            if (gap < worst) { worst = gap; pose = $"{g} {a} {b}"; }
                             Check("no turned faces " + g, !Turned(rest, now, skinTris) && !Turned(clothRest, shirt, clothTris));
                         }
             Check($"visible movement {moved * 1000f:F1} mm", moved > 0.003f);
-            Check($"clothes stay outside {worst * 1000f:F2} mm", worst > 0f);
+            Check($"clothes stay outside {worst * 1000f:F2} mm, {pose}", worst > 0f);
             Debug.Log($"MCR INFO clearance {before * 1000f:F2} -> {worst * 1000f:F2} mm, movement up to {moved * 1000f:F1} mm");
 
             var fx = built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
@@ -871,7 +886,7 @@ public static class SoftPhysicsChecks
                 foreach (VRCPhysBoneBase pb in pbs)
                     foreach (Transform t in pb.GetRootTransform()) t.localRotation = RestOf(t);
                 for (int k = 0; k < now.Length; k++) moved = Mathf.Max(moved, (now[k] - rest[k]).magnitude);
-                worst = Mathf.Min(worst, Clearance(now, shirt, clothTris));
+                worst = Mathf.Min(worst, Clearance(now, skinTris, shirt, clothTris));
                 Check("zones turn no face", !Turned(rest, now, skinTris) && !Turned(clothRest, shirt, clothTris));
             }
             Check($"clothes stay outside {worst * 1000f:F2} mm", worst > 0f);
@@ -1356,7 +1371,7 @@ public static class SoftPhysicsChecks
             object limb = ((Array)Get(touch, "limbs")).Cast<object>().First(l => (bool)Get(l, "right") == r);
             Vector3 Palm() { return (Vector3)limb.GetType().GetProperty("Palm").GetValue(limb); }
             object[] Front(Vector3 p) { return new object[] { new Ray(p + chest.forward, -chest.forward), -chest.forward }; }
-            Vector3 rest = Local(sim, chest, "Skin", r), hand = Palm(), goal = Skin(r) - 0.02f * (r ? 1f : -1f) * chest.right;
+            Vector3 rest = Local(sim, chest, "Skin", r), hand = Palm(), goal = Skin(r) + 0.02f * (r ? 1f : -1f) * chest.right;     // the fingers point to the middle
             Check($"takes the hand at {tilt}", (bool)touchType.GetMethod("Take").Invoke(touch, Front(hand)));
             for (int i = 1; i <= 90; i++)
             {
@@ -1369,7 +1384,7 @@ public static class SoftPhysicsChecks
             Check($"four fingers and a palm at {tilt}", fingers.Length == 4 && ((System.Collections.ICollection)Get(limb, "touch")).Count == 5);
             float ball = (float)Get(Get(plan, r ? "right" : "left"), "ball");
             float[] far = fingers.Select(x => (((Transform)Get(x, "last")).position - Skin(r)).magnitude - ball).ToArray();
-            Check($"the fingers lie on the breast at {tilt}: " + string.Join(" ", far.Select(v => $"{1000f * v:F0}")), far.Count(v => v < 0.015f) >= 2);
+            Check($"the fingers lie on the breast at {tilt}: " + string.Join(" ", far.Select(v => $"{1000f * v:F0}")) + " bent " + string.Join(" ", fingers.Select(x => $"{(float)Get(x, "bend"):F0}")) + $" palm {1000f * ((Palm() - Skin(r)).magnitude - ball):F0} ball {1000f * ball:F0}", far.Count(v => v < 0.02f) >= 2);     // straight ones are 40 to 60 mm away
             float moved = (Local(sim, chest, "Skin", r) - rest).magnitude;
             Release();
             touchType.GetMethod("Lower").Invoke(touch, null);

@@ -141,11 +141,11 @@ namespace lilMCR.SoftPhysics
             });
         }
 
-        /// <summary>One step of the fingers: they bend until they lie on this ball, or straighten when it has no size.</summary>
-        public void Wrap(Vector3 middle, float ball)
+        /// <summary>One step of the fingers: they bend until they lie on one of these balls (w = radius), or straighten when they touch none.</summary>
+        public void Wrap(Vector4 one, Vector4 other, bool near)
         {
             Vector3 n = hand.TransformDirection(inside);
-            foreach (SoftFinger f in chains) f.Wrap(middle, ball, n);
+            foreach (SoftFinger f in chains) f.Wrap(one, other, near, n);
         }
 
         /// <summary>Palm and fingers as they stand now. True for the palm.</summary>
@@ -259,7 +259,7 @@ namespace lilMCR.SoftPhysics
                 Hang();
                 bool byHand = part == SoftPart.Hand;
                 Bend(byHand ? now - offset : now, byHand ? 1f : share, pole);
-                if (facing > 0f && turns) Face(chest * toward);
+                if (facing > 0f && turns) Face(chest * toward, chest * Vector3.forward);
                 offset = hand.TransformVector(palm);
             }
         }
@@ -281,9 +281,10 @@ namespace lilMCR.SoftPhysics
         }
 
         // Half of the roll comes from the lower arm, as in a real one; the wrist takes the rest, as far as it can.
-        void Face(Vector3 to)
+        // An arm that comes straight from the side has its fingers in front of the body, not through what it pushes.
+        void Face(Vector3 to, Vector3 front)
         {
-            Vector3 arm = (hand.position - lower.position).normalized, along = Vector3.ProjectOnPlane(arm, to);
+            Vector3 arm = (hand.position - lower.position).normalized, along = Vector3.ProjectOnPlane(arm + 0.4f * front, to);
             if (along.sqrMagnitude < 0.02f) return;
             Quaternion before = hand.rotation;
             Quaternion goal = Quaternion.LookRotation(along, to) * Quaternion.Inverse(Quaternion.LookRotation(hand.TransformDirection(fingers), hand.TransformDirection(inside))) * before;
@@ -299,11 +300,12 @@ namespace lilMCR.SoftPhysics
     internal sealed class SoftFinger
     {
         const float Most = 65f, Fastest = 3f;       // degrees, degrees a step
+        const float Near = 0.8f, Last = 0.7f;       // of the middle joint's angle
 
         readonly Transform near, middle, last;
         readonly Quaternion nearRest, middleRest, lastRest;
         readonly Vector3 tip;                       // on the last bone, half way along what the eye takes for its tip
-        readonly float thick;                       // of the finger, metres
+        readonly float thick, length;               // of the finger, metres
         float bend;
 
         public SoftFinger(Transform near, Transform middle, Transform last, Vector3 along)
@@ -316,6 +318,7 @@ namespace lilMCR.SoftPhysics
             lastRest = last.localRotation;
             tip = last.InverseTransformVector(0.6f * along);
             thick = 0.4f * along.magnitude;
+            length = (middle.position - near.position).magnitude + (last.position - middle.position).magnitude + 0.6f * along.magnitude;
         }
 
         public void Restore()
@@ -326,27 +329,34 @@ namespace lilMCR.SoftPhysics
             last.localRotation = lastRest;
         }
 
-        /// <param name="palm">Out of the palm.</param>
-        public void Wrap(Vector3 center, float ball, Vector3 palm)
+        float Gap(Vector3 end, Vector4 ball)
         {
-            if (ball <= 0f && bend <= 0f) return;
+            return Mathf.Min((end - (Vector3)ball).magnitude, (last.position - (Vector3)ball).magnitude) - ball.w - thick;
+        }
+
+        /// <param name="palm">Out of the palm.</param>
+        public void Wrap(Vector4 one, Vector4 other, bool touching, Vector3 palm)
+        {
+            if (!touching && bend <= 0f) return;
             Vector3 end = last.TransformPoint(tip);
-            float change = -Fastest;
-            if (ball > 0f)
+            float change = -Fastest, most = Most;
+            if (touching)
             {
-                float gap = Mathf.Min((end - center).magnitude, (last.position - center).magnitude) - ball - thick;
-                change = Mathf.Clamp(gap / Mathf.Max(1e-5f, (end - near.position).magnitude) * 25f, -Fastest, Fastest);
+                float a = Gap(end, one), b = Gap(end, other);
+                change = Mathf.Clamp(Mathf.Min(a, b) / Mathf.Max(1e-5f, (end - near.position).magnitude) * 25f, -Fastest, Fastest);
+                // One that ends beside the ball would look for it until it is a fist. No finger bends further than the ball does along it.
+                most = Mathf.Min(Most, 1.3f * length / ((a < b ? one : other).w + thick) * Mathf.Rad2Deg / (Near + 1f + Last));
             }
-            bend = Mathf.Clamp(bend + change, 0f, Most);
+            bend = Mathf.Clamp(bend + change, 0f, Mathf.Max(most, bend - Fastest));
             near.localRotation = nearRest;
             middle.localRotation = middleRest;
             last.localRotation = lastRest;
             Vector3 axis = Vector3.Cross(middle.position - near.position, palm);
             if (axis.sqrMagnitude < 1e-14f) return;
             axis.Normalize();
-            near.rotation = Quaternion.AngleAxis(0.8f * bend, axis) * near.rotation;
+            near.rotation = Quaternion.AngleAxis(Near * bend, axis) * near.rotation;
             middle.rotation = Quaternion.AngleAxis(bend, axis) * middle.rotation;
-            if (last != middle) last.rotation = Quaternion.AngleAxis(0.7f * bend, axis) * last.rotation;
+            if (last != middle) last.rotation = Quaternion.AngleAxis(Last * bend, axis) * last.rotation;
         }
     }
 
@@ -488,8 +498,11 @@ namespace lilMCR.SoftPhysics
             waiting = false;
         }
 
-        /// <summary>Further in or out, metres.</summary>
-        public void Press(float change) { press = Mathf.Clamp(press + change, -0.04f * unit, 0.08f * unit); }
+        /// <summary>Further in or out, metres. Deeper than the deepest dent the hand would only disappear.</summary>
+        public void Press(float change) { press = Mathf.Clamp(press + change, -0.04f * unit, Mathf.Max(0f, 0.9f * plan.Deepest - Rest) + 0.012f * unit); }
+
+        // As far as skin gives way, and a little more so that the breast moves.
+        float Rest { get { return 0.6f * plan.dent + 0.01f * unit; } }
 
         public void Release()
         {
@@ -561,31 +574,19 @@ namespace lilMCR.SoftPhysics
             Vector3 surface = Vector3.zero;
             float lift = part == SoftPart.Hand ? 0.018f * unit : Thick(limb, part);
             float touch = part == SoftPart.UpperArm ? -1f : Surface(ray, lift, at, chest, out surface);
-            // As far as skin gives way, and a little more so that the breast moves.
-            float rest = 0.6f * plan.dent + 0.01f * unit;
-            if (touch >= 0f) plane = touch + rest + press;
+            if (touch >= 0f) plane = touch + Rest + press;
             else { plane += press; surface = Vector3.zero; }
             limb.Follow(ray.GetPoint(plane) + (touch >= 0f ? Vector3.zero : offset), chest, surface);
         }
 
-        // A straight hand touches a round breast with its palm only.
+        // A straight hand touches a round breast with its palm only. The fingers may reach the other side.
         void Wrap()
         {
+            Vector4 a = sim.Skin(false), b = sim.Skin(true);
+            a.w = plan.left.ball;
+            b.w = plan.right.ball;
             foreach (SoftLimb l in limbs)
-            {
-                Vector3 best = Vector3.zero;
-                float ball = 0f, least = float.MaxValue;
-                foreach (bool s in new[] { false, true })
-                {
-                    Vector3 p = sim.Skin(s);
-                    float size = (s ? plan.right : plan.left).ball, far = (l.Palm - p).magnitude - size;
-                    if (far > 0.045f * unit || far >= least) continue;
-                    least = far;
-                    best = p;
-                    ball = plan.BallOf(s ? plan.right : plan.left);     // the skin gives way that far before it pushes back
-                }
-                l.Wrap(best, ball);
-            }
+                l.Wrap(a, b, Mathf.Min((l.Palm - (Vector3)a).magnitude - a.w, (l.Palm - (Vector3)b).magnitude - b.w) < 0.045f * unit);
         }
 
         // Where something this thick, moved along the ray, first touches the breasts at rest or the ribs. The breasts as they are

@@ -754,8 +754,8 @@ namespace lilMCR.SoftPhysics
             return Mathf.Min(Mathf.Min(PerSlope * side.slope, apart) * t.spread, MostAhead * swing.Aim);
         }
 
-        const float PerSlope = 0.85f;
-        const float MostApart = 0.45f;      // how much further from the middle, as a share of the distance there
+        const float PerSlope = 0.55f;
+        const float MostApart = 0.3f;       // how much further from the middle, as a share of the distance there
         const float MostAhead = 1.4f;       // the constraint takes only a share of the turn it is shown, which has to stay below 90 degrees
 
         /// <summary>The shape follows gravity, which needs the sensor.</summary>
