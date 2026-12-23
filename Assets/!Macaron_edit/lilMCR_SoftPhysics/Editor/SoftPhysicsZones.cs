@@ -146,7 +146,7 @@ namespace lilMCR.SoftPhysics
         void FindBlocked(SkinnedMeshRenderer r, SoftSkin skin)
         {
             Mesh mesh = r.sharedMesh;
-            Transform[] bones = r.bones;
+            SoftZoneSide[] of = SidesOf(r.bones);
             var counts = mesh.GetBonesPerVertex();
             var weights = mesh.GetAllBoneWeights();
             int at = 0;
@@ -161,7 +161,7 @@ namespace lilMCR.SoftPhysics
                 {
                     if (weights[i].weight <= 0f) continue;
                     used++;
-                    hosted |= SideOf(bones, weights[i].boneIndex) != null;
+                    hosted |= SideOf(of, weights[i].boneIndex) != null;
                 }
                 if (!hosted || used < MaxInfluences) continue;
                 Vector3 p = frame.ToLocal(skin.world[v]);
@@ -203,14 +203,20 @@ namespace lilMCR.SoftPhysics
         }
 
         // Clothing bones that were merged onto the host sit exactly on it and move with it.
-        SoftZoneSide SideOf(Transform[] bones, int index)
+        SoftZoneSide[] SidesOf(Transform[] bones)
         {
-            Transform b = index >= 0 && index < bones.Length ? bones[index] : null;
-            if (b == null) return null;
-            foreach (SoftZoneSide z in sides)
-                if (b == z.host || (b.IsChildOf(z.host) && (b.position - z.host.position).sqrMagnitude < 1e-8f)) return z;
-            return null;
+            var result = new SoftZoneSide[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+            {
+                Transform b = bones[i];
+                if (b == null) continue;
+                foreach (SoftZoneSide z in sides)
+                    if (b == z.host || (b.IsChildOf(z.host) && (b.position - z.host.position).sqrMagnitude < 1e-8f)) { result[i] = z; break; }
+            }
+            return result;
         }
+
+        static SoftZoneSide SideOf(SoftZoneSide[] of, int bone) { return bone >= 0 && bone < of.Length ? of[bone] : null; }
 
         /// <summary>Zones turn around the root of the breast. From the host bone, often deep in the chest, the lever would be so long
         /// that the strain limit leaves almost no angle.</summary>
@@ -313,13 +319,14 @@ namespace lilMCR.SoftPhysics
             int n = source.vertexCount;
             if (counts.Length != n) return null;
 
+            SoftZoneSide[] of = SidesOf(bones);
             var newBones = new List<Transform>(bones);
             var newBind = new List<Matrix4x4>(bind);
             // Bones without a bind pose are unused; keep both lists aligned before appending.
             while (newBind.Count < newBones.Count) newBind.Add(Matrix4x4.identity);
             while (newBones.Count < newBind.Count) newBones.Add(null);
             var made = new Dictionary<(int, int), int>();
-            var outCounts = new NativeArray<byte>(n, Allocator.Temp);
+            var outCounts = new byte[n];
             var outWeights = new List<BoneWeight1>(weights.Length + n);
             var vertex = new List<BoneWeight1>(MaxInfluences + 1);
             int at = 0;
@@ -341,7 +348,7 @@ namespace lilMCR.SoftPhysics
                     SoftZoneSide zs = null;
                     for (int i = 0; i < vertex.Count; i++)
                     {
-                        SoftZoneSide s = vertex[i].weight > 0f ? SideOf(bones, vertex[i].boneIndex) : null;
+                        SoftZoneSide s = vertex[i].weight > 0f ? SideOf(of, vertex[i].boneIndex) : null;
                         if (s != null && (best < 0 || vertex[i].weight > vertex[best].weight)) { best = i; zs = s; }
                     }
                     if (best >= 0)
@@ -381,11 +388,11 @@ namespace lilMCR.SoftPhysics
                 if (!owned) result.name = source.name + "_MCR_Soft";
                 var array = new NativeArray<BoneWeight1>(outWeights.ToArray(), Allocator.Temp);
                 result.bindposes = newBind.ToArray();
-                result.SetBoneWeights(outCounts, array);
-                array.Dispose();
+                var perVertex = new NativeArray<byte>(outCounts, Allocator.Temp);
+                try { result.SetBoneWeights(perVertex, array); }
+                finally { perVertex.Dispose(); array.Dispose(); }
                 r.bones = newBones.ToArray();
             }
-            outCounts.Dispose();
             return result;
         }
     }

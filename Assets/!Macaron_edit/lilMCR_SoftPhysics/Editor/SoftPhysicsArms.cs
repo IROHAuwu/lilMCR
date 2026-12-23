@@ -87,7 +87,8 @@ namespace lilMCR.SoftPhysics
                 if (r != body && (!r.enabled || !r.gameObject.activeInHierarchy)) continue;
                 Mesh mesh = r.sharedMesh;
                 if (mesh == null || !mesh.isReadable) continue;
-                int[] owner = Owners(anim, r.bones, arms);
+                Transform[] bones = r.bones;      // every read makes a new array
+                int[] owner = Owners(anim, bones, arms);
                 if (owner == null) continue;
                 Vector3[] vertices = mesh.vertices;
                 Matrix4x4[] bind = mesh.bindposes;
@@ -106,7 +107,7 @@ namespace lilMCR.SoftPhysics
                         BoneWeight1 w = weights[at];
                         if (w.boneIndex < 0 || w.boneIndex >= owner.Length || w.boneIndex >= bind.Length || owner[w.boneIndex] < 0) continue;
                         // The strongest bone comes first. One bone is enough for a radius.
-                        if (arm < 0) { arm = owner[w.boneIndex]; p = r.bones[w.boneIndex].TransformPoint(bind[w.boneIndex].MultiplyPoint3x4(vertices[v])); }
+                        if (arm < 0) { arm = owner[w.boneIndex]; p = bones[w.boneIndex].TransformPoint(bind[w.boneIndex].MultiplyPoint3x4(vertices[v])); }
                         if (owner[w.boneIndex] == arm) share += w.weight;
                     }
                     if (share < 0.6f) continue;

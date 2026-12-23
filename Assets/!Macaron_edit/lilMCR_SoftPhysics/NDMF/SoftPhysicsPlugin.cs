@@ -171,7 +171,7 @@ namespace lilMCR.SoftPhysics
             for (int i = 0; i < SoftField.ShapeCount; i++)
             {
                 var s = (SoftShape)i;
-                bool gravity = s <= SoftShape.FlowUp;
+                bool gravity = s <= SoftShape.FlowUp || s == SoftShape.SlideBack;
                 float amount = plan.range != null && (!gravity || plan.quality >= SoftQuality.High) ? plan.range.Value[s] : plan.field.Amount(s);
                 if (amount > 0f) shapes.Add(s);
             }

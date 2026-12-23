@@ -49,7 +49,7 @@ public static class SoftPhysicsChecks
         Scene before = SceneManager.GetActiveScene();
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
-        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
+        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone })
         {
             try { test(); }
@@ -146,12 +146,18 @@ public static class SoftPhysicsChecks
         return s;
     }
 
-    static object Field(object left, object right, float flow, float flatten, float lengthen, float squash)
+    // A torso for the tests, metres.
+    static readonly Type TorsoType = Code.GetType("lilMCR.SoftPhysics.SoftTorso", true);
+    const float Wide = 0.13f, Deep = 0.09f;
+
+    static object Field(object left, object right, float flow, float flatten, float lengthen, float squash, float slide = 0f, float wall = 0f)
     {
         Type type = Code.GetType("lilMCR.SoftPhysics.SoftAmounts", true);
         object a = Activator.CreateInstance(type);
-        foreach (var (name, v) in new[] { ("side", flow), ("flow", flow), ("flatten", flatten), ("lengthen", lengthen), ("squash", squash) }) type.GetField(name).SetValue(a, v);
-        return Activator.CreateInstance(FieldType, left, right, a);
+        foreach (var (name, v) in new[] { ("side", flow), ("flow", flow), ("flatten", flatten), ("lengthen", lengthen), ("squash", squash), ("slide", slide) }) type.GetField(name).SetValue(a, v);
+        object ribs = Activator.CreateInstance(TorsoType);
+        if (slide > 0f) foreach (var (name, v) in new[] { ("middle", wall - Deep), ("wide", Wide), ("deep", Deep) }) TorsoType.GetField(name).SetValue(ribs, v);
+        return Activator.CreateInstance(FieldType, left, right, ribs, a);
     }
 
     static float Amount(object field, int shape) { return (float)FieldType.GetMethod("Amount").Invoke(field, new object[] { Enum.ToObject(ShapeType, shape) }); }
@@ -166,7 +172,7 @@ public static class SoftPhysicsChecks
 
     static Vector3 Mix(Func<int, Vector3, Vector3> eval, Vector3 g, float squashL, float squashR, Vector3 p)
     {
-        Vector3 d = Weight(Mathf.Abs(g.x)) * eval(g.x < 0f ? 0 : 1, p) + Weight(Mathf.Abs(g.z)) * eval(g.z < 0f ? 2 : 3, p) + Weight(g.y) * eval(4, p);
+        Vector3 d = Weight(Mathf.Abs(g.x)) * eval(g.x < 0f ? 0 : 1, p) + Weight(Mathf.Abs(g.z)) * eval(g.z < 0f ? 2 : 3, p) + Weight(g.y) * eval(4, p) + Weight(-g.z) * eval(9, p);
         d += Mathf.Abs(squashL) * eval(squashL > 0f ? 5 : 7, p);
         return d + Mathf.Abs(squashR) * eval(squashR > 0f ? 6 : 8, p);
     }
@@ -185,14 +191,20 @@ public static class SoftPhysicsChecks
             Check($"flattens by the amount shown: {tip.z / depth:F3}", Mathf.Abs(tip.z / depth + Amount(normal, 2)) < 0.05f);
             object flat = Field(l, r, 1f, 0.7f, 0.26f, 0.18f);
             Check($"a flatter back leaves the rest: {Amount(flat, 2):F3} {Amount(flat, 3):F3} {Amount(flat, 0):F3}", Amount(flat, 2) > 0.28f && Amount(flat, 3) > 0.15f && Amount(flat, 0) > 0.6f);
-            object field = Field(l, r, 2.7f, 0.7f, 0.6f, 0.6f);
+            object field = Field(l, r, 2.7f, 0.7f, 0.6f, 0.6f, 2.7f, 0.05f - 0.5f * depth);
             Check("strong settings are reduced", (float)FieldType.GetProperty("Limiter").GetValue(field) < 1f);
             Func<int, Vector3, Vector3> eval = Evaluator(field);
-            for (int i = 0; i < 4000; i++)
+            for (int i = 0; i < 6000; i++)
             {
-                var g = new Vector3(R(-1, 1), R(-1, 1), R(-1, 1)).normalized;
+                // The last third is about the sides of the body on the back.
+                var g = i < 4000 ? new Vector3(R(-1, 1), R(-1, 1), R(-1, 1)).normalized : new Vector3(R(-0.3f, 0.3f), R(-0.3f, 0.3f), -1f).normalized;
                 float a = R(-1, 1), b = R(-1, 1);
                 var p = new Vector3(R(-2, 2) * radius, R(-1.7f, 1.7f) * radius, 0.05f + R(-0.6f, 0.9f) * depth);
+                if (i >= 4000)
+                {
+                    float around = R(-2.3f, 2.3f), ring = 1f + R(-0.2f, 1f) * depth / Deep;
+                    p = new Vector3(Wide * ring * Mathf.Sin(around), p.y, 0.05f - 0.5f * depth - Deep + Deep * ring * Mathf.Cos(around));
+                }
                 Vector3 q = p + new Vector3(R(-1, 1), R(-1, 1), R(-1, 1)).normalized * radius * Mathf.Pow(10f, R(-3f, 0f));
                 // Monotone, so nothing folds over and no layer passes another.
                 float kept = 1f + Vector3.Dot(Mix(eval, g, a, b, p) - Mix(eval, g, a, b, q), p - q) / (p - q).sqrMagnitude;
@@ -200,6 +212,41 @@ public static class SoftPhysicsChecks
             }
             Check("still far away", Mix(eval, Vector3.right, 1f, 1f, new Vector3(0.6f, 0, 0.1f)) == Vector3.zero);
             Check("still at the back", Mix(eval, Vector3.right, 1f, 1f, new Vector3(x, 0, -0.3f)) == Vector3.zero);
+        }
+    }
+
+    // On the back the outer skin goes around the ribs: outward and back at the same time, at the same distance from them.
+    static void SlidesAroundTheRibs()
+    {
+        foreach (var (x, radius, depth) in new[] { (0.045f, 0.045f, 0.022f), (0.05f, 0.05f, 0.06f), (0.09f, 0.10f, 0.14f), (0.03f, 0.05f, 0.05f) })
+        {
+            const float wall = 0.06f;
+            object l = Side(new Vector3(-x, 0, wall + 0.5f * depth), radius, depth, -1f), r = Side(new Vector3(x, 0, wall + 0.5f * depth), radius, depth, 1f);
+            Func<int, Vector3, Vector3> eval = Evaluator(Field(l, r, 1f, 0.12f, 0.28f, 0.18f, 1f, wall));
+            Vector3 On(float around, float ring) { return new Vector3(Wide * ring * Mathf.Sin(around), 0f, wall - Deep + Deep * ring * Mathf.Cos(around)); }
+            float Ring(Vector3 p) { return new Vector2(p.x / Wide, (p.z - wall + Deep) / Deep).magnitude; }
+            float most = 0f, turned = 0f, last = -1f;
+            for (int i = 0; i < 120; i++)
+            {
+                float around = Mathf.PI * i / 120f;
+                Vector3 p = On(around, 1.1f), d = eval(9, p), other = eval(9, new Vector3(-p.x, p.y, p.z));
+                Check($"both sides alike {d.x:F5} {other.x:F5}", Mathf.Abs(d.x + other.x) < 1e-5f && Mathf.Abs(d.z - other.z) < 1e-5f);
+                Check("nothing up or down", d.y == 0f);
+                Check($"stays on the ribs {Ring(p + d):F3}", Mathf.Abs(Ring(p + d) - 1.1f) < 0.05f);
+                if (around > 2.05f) Check("the back stays", d == Vector3.zero);
+                if (d.magnitude > most) { most = d.magnitude; turned = around; }
+                float now = Mathf.Atan2((p + d).x / Wide, ((p + d).z - wall + Deep) / Deep);
+                Check($"in the same order {last:F3} {now:F3}", now > last);
+                last = now;
+            }
+            Check("the middle stays", eval(9, On(0f, 1.1f)) == Vector3.zero);
+            Check($"goes a visible way {1000f * most:F1} mm at {turned:F2}", most > 0.1f * x && most < 0.4f * x && turned > 0.3f && turned < 1.6f);
+            Vector3 side = On(turned + 0.25f, 1.1f), moved = eval(9, side);
+            Check($"behind the front of the ribs too, outward and back {moved * 1000f}", side.z < wall && moved.x > 0f && moved.z < -0.1f * moved.x);
+            Func<int, Vector3, Vector3> half = Evaluator(Field(l, r, 1f, 0.12f, 0.28f, 0.18f, 0.5f, wall));
+            Check("in proportion", (2f * half(9, side) - moved).magnitude < 1e-5f);
+            Vector3 front = new Vector3(x, 0f, wall + 0.8f * depth);
+            Check("the other shapes hardly change", Enumerable.Range(0, 9).All(k => (half(k, front) - eval(k, front)).magnitude <= 0.02f * eval(k, front).magnitude));
         }
     }
 
@@ -453,7 +500,7 @@ public static class SoftPhysicsChecks
     {
         Mesh m = r.sharedMesh;
         void Set(string shape, float v) { int i = m.GetBlendShapeIndex("MCR_Soft_" + shape); if (i >= 0) r.SetBlendShapeWeight(i, 100f * Mathf.Max(0f, v)); }
-        Set("FlowLeft", Weight(-g.x)); Set("FlowRight", Weight(g.x)); Set("FlowBack", Weight(-g.z)); Set("FlowFront", Weight(g.z)); Set("FlowUp", Weight(g.y));
+        Set("FlowLeft", Weight(-g.x)); Set("FlowRight", Weight(g.x)); Set("FlowBack", Weight(-g.z)); Set("FlowFront", Weight(g.z)); Set("FlowUp", Weight(g.y)); Set("SlideBack", Weight(-g.z));
         Set("SquashLeft", a); Set("StretchLeft", -a); Set("SquashRight", b); Set("StretchRight", -b);
         var baked = new Mesh();
         r.BakeMesh(baked, true);
@@ -529,7 +576,7 @@ public static class SoftPhysicsChecks
 
             var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             SkinnedMeshRenderer body = skins.First(r => r.name == "Body"), cloth = skins.First(r => r.name == "Shirt");
-            Check("nine shapes", body.sharedMesh.blendShapeCount == 9 && cloth.sharedMesh.blendShapeCount == 9);
+            Check("ten shapes", body.sharedMesh.blendShapeCount == 10 && cloth.sharedMesh.blendShapeCount == 10);
             int[] skinTris = body.sharedMesh.triangles, clothTris = cloth.sharedMesh.triangles;
             Vector3[] rest = Posed(body, chest, Vector3.down, 0, 0), clothRest = Posed(cloth, chest, Vector3.down, 0, 0);
             float before = Clearance(rest, skinTris, clothRest, clothTris);
@@ -811,12 +858,12 @@ public static class SoftPhysicsChecks
                 using (var f = new Fixture(true))
                 {
                     f.settings.quality = q;
-                    f.settings.sliders = new SoftSliders { bounce = v, squash = v, aftershock = v, sideways = v, flow = v, support = v, swing = v, flatten = v, lengthen = v, arms = v, dent = v };
+                    f.settings.sliders = new SoftSliders { bounce = v, squash = v, aftershock = v, sideways = v, flow = v, support = v, swing = v, flatten = v, lengthen = v, spread = v, arms = v, dent = v };
                     GameObject built = f.Build();
                     var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true);
                     bool sensor = q >= SoftQuality.High && v > 0f;
                     Check($"{q} {v}: PhysBones {bones.Length}", bones.Length == (sensor ? 5 : 2));
-                    int shapes = q == SoftQuality.Low || v == 0f ? 0 : q == SoftQuality.Medium ? 4 : 9;
+                    int shapes = q == SoftQuality.Low || v == 0f ? 0 : q == SoftQuality.Medium ? 4 : 10;
                     Check($"{q} {v}: shapes", built.GetComponentsInChildren<SkinnedMeshRenderer>(true).All(r => r.sharedMesh.blendShapeCount == shapes));
                 }
     }

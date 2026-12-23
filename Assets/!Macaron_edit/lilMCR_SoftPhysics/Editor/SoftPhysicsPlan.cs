@@ -228,7 +228,7 @@ namespace lilMCR.SoftPhysics
                     SoftSkin s = plan.Read(r);
                     if (s != null) plan.skins.Add(new KeyValuePair<SkinnedMeshRenderer, SoftSkin>(r, s));
                 }
-                plan.field = new SoftField(plan.left.shape, plan.right.shape, SoftAmounts.Of(plan.tuning, plan.quality >= SoftQuality.High));
+                plan.field = new SoftField(plan.left.shape, plan.right.shape, plan.ribs, SoftAmounts.Of(plan.tuning, plan.quality >= SoftQuality.High));
                 if (settings.wholeRange) plan.range = SoftAmounts.Most;
                 if (plan.zones)
                 {
@@ -754,8 +754,8 @@ namespace lilMCR.SoftPhysics
             return Mathf.Min(Mathf.Min(PerSlope * side.slope, apart) * t.spread, MostAhead * swing.Aim);
         }
 
-        const float PerSlope = 0.55f;
-        const float MostApart = 0.3f;       // how much further from the middle, as a share of the distance there
+        const float PerSlope = 0.33f;
+        const float MostApart = 0.18f;      // how much further from the middle, as a share of the distance there; SoftField.Way adds to it
         const float MostAhead = 1.4f;       // the constraint takes only a share of the turn it is shown, which has to stay below 90 degrees
 
         /// <summary>The shape follows gravity, which needs the sensor.</summary>
