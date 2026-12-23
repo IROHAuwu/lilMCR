@@ -32,7 +32,7 @@ namespace lilMCR.SoftPhysics
         public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isTuned, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
         {
             var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning), sag = plan.Flows(plan.quality) ? SoftSwing.Sag(plan.tuning) : 0f };
-            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isTuned, isSwitched);
+            foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, list == plan.left.own ? "_L" : list == plan.right.own ? "_R" : "", isTuned, isSwitched);
             SplitShared(plan, isAnimated, result);
             List<VRCPhysBoneColliderBase> arms = plan.ArmsPush ? AddArms(plan, result) : null;
             result.leftParameter = ApplySide(plan, plan.left, arms, result);
@@ -68,7 +68,7 @@ namespace lilMCR.SoftPhysics
         // Some avatars ship with the breast PhysBones switched off, some of them until a size menu is used. Whoever adds Soft
         // Physics wants to see them move, as in the preview, so a side's only chain is switched on here, out of reach of the
         // animation that would switch it off again. Several chains that a menu picks from keep their state.
-        static void Wake(SoftPlan plan, List<VRCPhysBoneBase> list, Func<Component, bool> isTuned, Func<Component, bool> isSwitched)
+        static void Wake(SoftPlan plan, List<VRCPhysBoneBase> list, string side, Func<Component, bool> isTuned, Func<Component, bool> isSwitched)
         {
             if (!SoftPlan.Asleep(list)) return;
             bool switched = isSwitched != null && list.Exists(b => isSwitched(b));
@@ -86,7 +86,7 @@ namespace lilMCR.SoftPhysics
             // Switching the object on would also switch on whatever else is there, so the PhysBone moves to its own object.
             // Animated values are bound to the old place and stay there.
             if (isTuned != null && isTuned(pb)) return;
-            var own = new GameObject("MCR_SoftBone");
+            var own = new GameObject("MCR_SoftBone" + side);
             own.transform.SetParent(plan.chest, false);
             var copy = own.AddComponent<VRCPhysBone>();
             Transform root = pb.GetRootTransform();
@@ -192,7 +192,8 @@ namespace lilMCR.SoftPhysics
         {
             Transform main = side.main;
             Vector3 front = main.TransformVector(swing.arm);
-            Transform holder = Node(main.parent, "MCR_SoftSwing", Vector3.zero);
+            // Animations find an object by its path. Both sides often hang on the same bone and need names of their own.
+            Transform holder = Node(main.parent, "MCR_SoftSwing" + (side.right ? "_R" : "_L"), Vector3.zero);
             holder.SetPositionAndRotation(main.position, main.rotation * swing.toFrame);
 
             // Lying on the back, the whole PhysBone turns outward and keeps the weight in the breast, where gravity alone would sink

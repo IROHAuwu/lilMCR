@@ -607,7 +607,21 @@ public static class SoftPhysicsChecks
         }
     }
 
-    static Transform Holder(Transform bone) { return bone.parent.Cast<Transform>().First(t => t.name == "MCR_SoftSwing" && (t.position - bone.position).sqrMagnitude < 1e-10f); }
+    // An animation reaches only the first of several objects with the same path.
+    static void AnimatedPathsAreUnique(string label, GameObject built, AnimatorController fx)
+    {
+        var count = new Dictionary<string, int>();
+        foreach (Transform t in built.GetComponentsInChildren<Transform>(true))
+        {
+            string path = AnimationUtility.CalculateTransformPath(t, built.transform);
+            count[path] = count.TryGetValue(path, out int n) ? n + 1 : 1;
+        }
+        string[] animated = fx.animationClips.SelectMany(c => AnimationUtility.GetCurveBindings(c)).Where(b => b.type != typeof(Animator)).Select(b => b.path).Distinct().ToArray();
+        string[] bad = animated.Where(p => !p.StartsWith("__vrc_internal") && (!count.TryGetValue(p, out int n) || n != 1)).ToArray();     // NDMF gives empty clips a curve on nothing
+        Check(label + $"{animated.Length} animated paths, not unique: {string.Join(" ", bad)}", animated.Length > 0 && bad.Length == 0);
+    }
+
+    static Transform Holder(Transform bone) { return bone.parent.Cast<Transform>().First(t => t.name.StartsWith("MCR_SoftSwing") && (t.position - bone.position).sqrMagnitude < 1e-10f); }
 
     /// <summary>The PhysBones that move the hidden weight of this bone.</summary>
     static VRCPhysBoneBase[] Swinging(GameObject built, string side)
@@ -910,7 +924,7 @@ public static class SoftPhysicsChecks
                 Check($"{r.name}: zones used {zoned}", zoned > 0);
             }
 
-            VRCPhysBoneBase[] pbs = built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name == "MCR_SoftZones").ToArray();
+            VRCPhysBoneBase[] pbs = built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name.StartsWith("MCR_SoftZones")).ToArray();
             Check("two zone chains", pbs.Length == 2);
             foreach (VRCPhysBoneBase pb in pbs)     // 40 mm behind is a normal shake; the largest angle is a hard stop
                 Check("zones stay clear of their limit", Mathf.Atan(0.04f / pb.transform.TransformVector(pb.endpointPosition).magnitude) * Mathf.Rad2Deg < pb.maxAngleX);
@@ -1038,6 +1052,7 @@ public static class SoftPhysicsChecks
             f.AnimateActive(AnimationUtility.CalculateTransformPath(f.left, f.root.transform));
             var d = f.Build().GetComponent<VRCAvatarDescriptor>();
             var fx = d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
+            AnimatedPathsAreUnique("menu: ", d.gameObject, fx);
             foreach (string bone in new[] { "Breast_L", "Breast_R" })
                 Check("motion switch reaches " + bone, fx.animationClips.Count(c => AnimationUtility.GetCurveBindings(c).Any(b => b.path.EndsWith("/" + bone) && b.propertyName == "m_Enabled")) == 2);
         }
@@ -1302,6 +1317,7 @@ public static class SoftPhysicsChecks
                 GameObject built = f.Build();
                 Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
                 var fx = (AnimatorController)built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                AnimatedPathsAreUnique($"{slider} {sideways}: ", built, fx);
                 float Lean(VRCConstraintBase c) { return Mathf.DeltaAngle(0f, c.Sources[0].SourceTransform.localEulerAngles.y); }
                 void Still(string label, Transform at, VRCConstraintBase c, float turn)
                 {

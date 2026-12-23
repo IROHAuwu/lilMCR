@@ -95,10 +95,36 @@ namespace lilMCR.SoftPhysics
 
             GUILayout.Space(4f);
             using (new EditorGUI.DisabledScope(OpenPreview == null || EditorUtility.IsPersistent(c)))
-                if (MacaronGUI.BigButton(SoftText.T("開啟預覽（不用進 Play Mode）"), 40f)) OpenPreview(c);
+                if (PreviewButton(SoftText.T("開啟預覽（不用進 Play Mode）"))) OpenPreview(c);
             GUILayout.Space(4f);
             DrawPlan(c);
             DrawButtons(c);
+        }
+
+        static GUIStyle previewStyle;
+
+        // The dark skin turns every tinted button grey, so this one is drawn in the purple of the banner.
+        static bool PreviewButton(string text)
+        {
+            if (previewStyle == null)
+            {
+                previewStyle = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
+                foreach (GUIStyleState state in new[] { previewStyle.normal, previewStyle.hover, previewStyle.active, previewStyle.focused }) state.textColor = Color.white;
+            }
+            var content = new GUIContent(text);
+            Rect r = GUILayoutUtility.GetRect(content, previewStyle, GUILayout.Height(48f), GUILayout.ExpandWidth(true));
+            r.xMin += 3f;
+            r.xMax -= 3f;
+            EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
+            if (Event.current.type == EventType.Repaint)
+            {
+                bool over = GUI.enabled && r.Contains(Event.current.mousePosition);
+                Color fill = Color.Lerp(MacaronGUI.AccentDark, MacaronGUI.Accent, over ? 0.45f : 0.2f), edge = MacaronGUI.Accent;
+                if (!GUI.enabled) fill.a = edge.a = 0.4f;
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, fill, 0f, 6f);
+                GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, edge, 1f, 6f);
+            }
+            return GUI.Button(r, content, previewStyle);
         }
 
         /// <summary>The settings themselves, shared with the preview window. The caller updates and applies the object.</summary>

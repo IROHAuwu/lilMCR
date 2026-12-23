@@ -264,7 +264,7 @@ namespace lilMCR.SoftPhysics
             {
                 float scale = Mathf.Abs(z.host.lossyScale.x);
                 if (!(scale > 1e-6f)) return;
-                var root = new GameObject("MCR_SoftZones");
+                var root = new GameObject("MCR_SoftZones" + (z.side.right ? "_R" : "_L"));
                 root.SetActive(false);
                 z.root = root.transform;
                 z.root.SetParent(z.host, false);
