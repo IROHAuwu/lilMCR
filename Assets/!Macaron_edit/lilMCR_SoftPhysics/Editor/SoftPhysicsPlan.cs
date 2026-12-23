@@ -27,9 +27,8 @@ namespace lilMCR.SoftPhysics
         public Transform main;              // PhysBone root
         public Transform tip;               // next joint, null when the main bone is the last one
         public Vector3 axis;                // main bone direction in its local space
-        public int joints;
         public SoftSide shape;
-        public float innerGap;              // skin to the middle of the chest, metres
+        public Transform weight;            // build only: what the PhysBone moves
         public float reach;                 // main bone to the front of the skin, metres
         public readonly List<VRCPhysBoneBase> own = new List<VRCPhysBoneBase>();
         public HashSet<Transform> bones;
@@ -56,7 +55,7 @@ namespace lilMCR.SoftPhysics
         public SoftAmounts? range;          // preview only: the amounts the shape keys are made for
         public bool zones;
         public bool skinPress;              // the body's breast materials take the breast profile of Skin Press
-        public float press;                 // metres each side may be pushed flat against the other, 0 = they stop before touching
+        public float press;                 // metres each side may be pushed flat against the other, 0 = they only touch
         public readonly List<KeyValuePair<Renderer, int>> pressSlots = new List<KeyValuePair<Renderer, int>>();
         public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
         /// <summary>Every mesh the build may deform, read once.</summary>
@@ -494,13 +493,6 @@ namespace lilMCR.SoftPhysics
                 sign = side.right ? 1f : -1f,
             };
 
-            // Distance of the front half to the middle of the chest.
-            var inner = new List<float>();
-            foreach (Vector3 p in points)
-                if (p.z > 0.5f * (wall + front)) inner.Add(p.x * side.shape.sign);
-            inner.Sort();
-            side.innerGap = inner.Count > 0 ? At(inner, 0.02f) : 0f;
-
             Vector3 pivot = frame.ToLocal(side.main.position);
             side.reach = Mathf.Max(front - pivot.z, 0.25f * radius);
 
@@ -519,15 +511,6 @@ namespace lilMCR.SoftPhysics
             side.axis = side.tip != null
                 ? side.tip.localPosition.normalized
                 : side.main.InverseTransformDirection(frame.rotation * (new Vector3(middle.x, middle.y, front) - pivot)).normalized;
-            side.joints = 0;
-            for (Transform t = side.main; t != null; )
-            {
-                Transform next = t == side.main ? side.tip : t.childCount > 0 ? t.GetChild(0) : null;
-                bool carries = load.TryGetValue(t, out float own) && own > 0f;
-                if (carries && (next != null || t == side.main)) side.joints++;
-                t = next;
-            }
-            side.joints = Mathf.Max(1, side.joints);
             return true;
         }
 
@@ -566,7 +549,7 @@ namespace lilMCR.SoftPhysics
         /// <summary>The shape follows gravity, which needs the sensor.</summary>
         public bool Flows(SoftQuality q)
         {
-            return q >= SoftQuality.High && (tuning.flow > 0f || tuning.flatten > 0f || tuning.lengthen > 0f);
+            return q >= SoftQuality.High && (tuning.flow > 0f || tuning.side > 0f || tuning.flatten > 0f || tuning.lengthen > 0f);
         }
 
         void Cost(SoftQuality q)
@@ -580,7 +563,7 @@ namespace lilMCR.SoftPhysics
             addContacts = 0;
             if (Flows(q)) { addPhysBones++; addContacts = 4; }
             if (zones) addPhysBones += 2;
-            if (q >= SoftQuality.Ultra) addColliders = 4;
+            if (q >= SoftQuality.Ultra) addColliders = both.Count > 0 && addPhysBones == 0 ? 4 : 6;
         }
     }
 }

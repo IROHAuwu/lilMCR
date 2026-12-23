@@ -17,7 +17,8 @@ namespace lilMCR.SoftPhysics
     internal static class SoftFx
     {
         const string LayerName = "lilMCR Soft Physics";
-        static readonly float[] Steps = { -1f, -0.5f, 0f, 0.5f, 1f };
+        static readonly float[] Steps = { -1f, -0.75f, -0.5f, -0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f };
+        static readonly float[] Changes = { 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2.5f, 6f };
 
         public static void Build(AnimatorServicesContext services, SoftRigResult rig, Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets,
             string shapeParameter, string motionParameter)
@@ -41,8 +42,8 @@ namespace lilMCR.SoftPhysics
                 Add(shapes, Axis(services, targets, SoftSensor.ParamY, null, SoftShape.FlowUp, rest));
                 Add(shapes, Axis(services, targets, SoftSensor.ParamZ, SoftShape.FlowBack, SoftShape.FlowFront, rest));
             }
-            Length(services, fx, shapes, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rest);
-            Length(services, fx, shapes, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rest);
+            Length(services, fx, shapes, targets, rig.leftParameter, SoftShape.SquashLeft, SoftShape.StretchLeft, rig.lengthUnit, rest);
+            Length(services, fx, shapes, targets, rig.rightParameter, SoftShape.SquashRight, SoftShape.StretchRight, rig.lengthUnit, rest);
             if (shapes != root && shapes.Children.Count > 0)
             {
                 AddFloat(fx, shapeParameter, 1f);
@@ -101,8 +102,8 @@ namespace lilMCR.SoftPhysics
             foreach (float u in Steps)
             {
                 VirtualClip clip = Mathf.Approximately(u, 0f) || (u < 0f && negative == null) ? rest
-                    : Clip(services, targets, parameter + u.ToString("+0.0;-0.0", System.Globalization.CultureInfo.InvariantCulture),
-                        s => s == positive ? Mathf.Max(0f, u) : negative.HasValue && s == negative.Value ? Mathf.Max(0f, -u) : 0f);
+                    : Clip(services, targets, parameter + u.ToString("+0.00;-0.00", System.Globalization.CultureInfo.InvariantCulture),
+                        s => s == positive ? SoftField.Weight(u) : negative.HasValue && s == negative.Value ? SoftField.Weight(-u) : 0f);
                 children.Add(Child(clip, SoftSensor.Proximity(u)));
             }
             tree.Children = children.ToImmutableList();
@@ -110,15 +111,24 @@ namespace lilMCR.SoftPhysics
         }
 
         static void Length(AnimatorServicesContext services, VirtualAnimatorController fx, VirtualBlendTree root,
-            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, string parameter, SoftShape squash, SoftShape stretch, VirtualClip rest)
+            Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets, string parameter, SoftShape squash, SoftShape stretch, float unit, VirtualClip rest)
         {
             if (string.IsNullOrEmpty(parameter)) return;
             foreach ((string suffix, SoftShape shape) in new[] { ("_Squish", squash), ("_Stretch", stretch) })
             {
-                if (!targets.ContainsKey(shape)) continue;
+                if (!targets.ContainsKey(shape) || !(unit > 0f)) continue;
                 AddFloat(fx, parameter + suffix, 0f);
                 VirtualBlendTree tree = Tree(parameter + suffix);
-                tree.Children = ImmutableList.Create(Child(rest, 0f), Child(Clip(services, targets, shape.ToString(), s => s == shape ? 1f : 0f), 1f));
+                float full = shape == squash ? unit : unit / SoftSwing.MaxStretch;     // the PhysBone reports a share of its own limit
+                var children = new List<VirtualBlendTree.VirtualChildMotion> { Child(rest, 0f) };
+                foreach (float u in Changes)
+                {
+                    float at = Mathf.Min(1f, u * full);
+                    children.Add(Child(Clip(services, targets, shape + u.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                        s => s == shape ? SoftSwing.Give(at / full) : 0f), at));
+                    if (at >= 1f) break;
+                }
+                tree.Children = children.ToImmutableList();
                 Add(root, tree);
             }
         }

@@ -29,7 +29,8 @@ namespace lilMCR.SoftPhysics
     /// <summary>How far each kind of shape goes.</summary>
     internal struct SoftAmounts
     {
-        public float flow;      // sideways and towards the head, 1 = as designed
+        public float side;      // lying on the side, 1 = as designed
+        public float flow;      // towards the head, 1 = as designed
         public float flatten;   // share of the depth lost on the back
         public float lengthen;  // share of the depth gained face down
         public float squash;    // length change of the bone
@@ -37,14 +38,14 @@ namespace lilMCR.SoftPhysics
         /// <summary>The most any feel and slider can ask for.</summary>
         public static readonly SoftAmounts Most = new SoftAmounts
         {
-            flow = SoftTuning.MostFlow, flatten = SoftTuning.MostFlatten, lengthen = SoftTuning.MostLengthen, squash = SoftTuning.MostSquash,
+            side = SoftTuning.MostSide, flow = SoftTuning.MostFlow, flatten = SoftTuning.MostFlatten, lengthen = SoftTuning.MostLengthen, squash = SoftTuning.MostSquash,
         };
 
         public static SoftAmounts Of(SoftTuning t, bool gravity)
         {
             return new SoftAmounts
             {
-                flow = gravity ? t.flow : 0f, flatten = gravity ? t.flatten : 0f, lengthen = gravity ? t.lengthen : 0f, squash = t.squash,
+                side = gravity ? t.side : 0f, flow = gravity ? t.flow : 0f, flatten = gravity ? t.flatten : 0f, lengthen = gravity ? t.lengthen : 0f, squash = t.squash,
             };
         }
 
@@ -56,7 +57,8 @@ namespace lilMCR.SoftPhysics
                 {
                     case SoftShape.FlowBack: return flatten;
                     case SoftShape.FlowFront: return lengthen;
-                    case SoftShape.FlowLeft: case SoftShape.FlowRight: case SoftShape.FlowUp: return flow;
+                    case SoftShape.FlowLeft: case SoftShape.FlowRight: return side;
+                    case SoftShape.FlowUp: return flow;
                     default: return squash;
                 }
             }
@@ -164,8 +166,8 @@ namespace lilMCR.SoftPhysics
             dy /= s.radius;
             switch (shape)
             {
-                case SoftShape.FlowLeft: return new Vector3(-0.3f * w, 0.03f * w, -0.04f * d);
-                case SoftShape.FlowRight: return new Vector3(0.3f * w, 0.03f * w, -0.04f * d);
+                case SoftShape.FlowLeft: return Side(s, -1f, dx, dy, w, d, middle);
+                case SoftShape.FlowRight: return Side(s, 1f, dx, dy, w, d, middle);
                 case SoftShape.FlowUp: return new Vector3(0f, 0.35f * w, 0.03f * d);
                 // Flat and wide, the weight slides towards the arms and the collarbones.
                 case SoftShape.FlowBack: return new Vector3(0.38f * s.sign * w + 0.45f * dx * middle, 0.34f * w + 0.55f * dy * middle, -d);
@@ -174,16 +176,23 @@ namespace lilMCR.SoftPhysics
             }
         }
 
+        // Lying on the side both fall the same way. The lower one is pulled long, most at its lower end; the upper one follows
+        // as a whole and comes to rest on it, so the two do not pile up in the cleavage. Both get narrower across the pull.
+        static Vector3 Side(in SoftSide s, float direction, float dx, float dy, float w, float d, float middle)
+        {
+            float along = s.sign == direction ? 0.42f * w + 0.35f * direction * dx * middle : 0.32f * w;
+            return new Vector3(direction * along, 0.03f * w - 0.3f * dy * middle, -0.14f * d);
+        }
+
         // Shorter along the axis, wider around it. The factors keep the volume at the amounts the feels use.
         static Vector3 Squash(in SoftSide s, Vector3 p, float sign)
         {
             float dx = p.x - s.center.x, dy = p.y - s.center.y, r = s.radius * Reach;
             float q = (dx * dx + dy * dy) / (r * r);
             if (q >= 1f || p.z <= s.wall) return Vector3.zero;
-            float w = (1f - q) * (1f - q) * Smooth(Mathf.Clamp01((p.z - s.wall) / s.depth));
+            float lateral = (1f - q) * (1f - q), h = Mathf.Clamp01((p.z - s.wall) / s.depth), w = lateral * Smooth(h);
             float widen = sign > 0f ? 0.58f : -0.43f;
-            // The bone already moves the tip; the shape adds half of the length change so thin skin follows as well.
-            return new Vector3(dx * widen * w, dy * widen * w, -0.5f * sign * s.depth * w);
+            return new Vector3(dx * widen * w, dy * widen * w, -sign * s.depth * lateral * Ramp(h));
         }
 
         static bool Reaches(in SoftSide s, Vector3 p)
@@ -244,29 +253,31 @@ namespace lilMCR.SoftPhysics
         // takes as little as possible from the others.
         void Limit()
         {
-            float squash = Mathf.Max(0f, wanted.squash), flow = Mathf.Max(0f, wanted.flow);
+            float squash = Mathf.Max(0f, wanted.squash), flow = Mathf.Max(0f, wanted.flow), aside = Mathf.Max(0f, wanted.side);
             float flatten = Mathf.Max(0f, wanted.flatten), lengthen = Mathf.Max(0f, wanted.lengthen);
             float worst = 0f;
             foreach (Sample s in samples) worst = Mathf.Max(worst, s.squash);
             if (worst * squash > MaxSquashStrain) squash = MaxSquashStrain / worst;
 
-            float back = 0f, front = 0f, side = 0f;
+            float back = 0f, front = 0f, side = 0f, up = 0f;
             foreach (Sample s in samples)
             {
                 float room = 1f / (MaxStrain - s.squash * squash);
                 back = Mathf.Max(back, s.back * room);
                 front = Mathf.Max(front, s.front * room);
-                side = Mathf.Max(side, Mathf.Max(s.up, s.side) * room);
+                side = Mathf.Max(side, s.side * room);
+                up = Mathf.Max(up, s.up * room);
             }
             if (back * flatten > 1f) flatten = 1f / back;
             if (front * lengthen > 1f) lengthen = 1f / front;
-            if (side * flow > 1f) flow = 1f / side;
+            if (side * aside > 1f) aside = 1f / side;
+            if (up * flow > 1f) flow = 1f / up;
 
             float mix = 0f;
-            if (flow > 0f || flatten > 0f || lengthen > 0f)
-                foreach (Sample s in samples) mix = Mathf.Max(mix, Gravity(s, flow, flatten, lengthen) / (MaxStrain - s.squash * squash));
+            if (aside > 0f || flow > 0f || flatten > 0f || lengthen > 0f)
+                foreach (Sample s in samples) mix = Mathf.Max(mix, Gravity(s, aside, flow, flatten, lengthen) / (MaxStrain - s.squash * squash));
             float together = mix > 1f ? 1f / mix : 1f;
-            var final = new SoftAmounts { flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash };
+            var final = new SoftAmounts { side = aside * together, flow = flow * together, flatten = flatten * together, lengthen = lengthen * together, squash = squash };
             Limiter = 1f;
             for (int i = 0; i < ShapeCount; i++)
             {
@@ -280,14 +291,22 @@ namespace lilMCR.SoftPhysics
         internal float StrainAt(Vector3 p)
         {
             Sample s = At(p);
-            return Gravity(s, Amount(SoftShape.FlowUp), Amount(SoftShape.FlowBack), Amount(SoftShape.FlowFront)) + s.squash * Amount(SoftShape.SquashLeft);
+            return Gravity(s, Amount(SoftShape.FlowLeft), Amount(SoftShape.FlowUp), Amount(SoftShape.FlowBack), Amount(SoftShape.FlowFront)) + s.squash * Amount(SoftShape.SquashLeft);
         }
 
-        // For a unit g, |gx| a + |gy| b + |gz| c is at most sqrt(a2 + b2 + c2).
-        static float Gravity(in Sample s, float flow, float flatten, float lengthen)
+        /// <summary>
+        /// Weight of a gravity shape when gravity points this far along its axis (-1 to 1). The power keeps the sum of all
+        /// weights low between two axes: every direction may use nearly the full strain room on its own, where weights that
+        /// follow gravity directly would have to share it.
+        /// </summary>
+        public static float Weight(float along) { return along > 0f ? along * Mathf.Sqrt(along) : 0f; }
+
+        // For a unit g, |gx|^1.5 a + |gy|^1.5 b + |gz|^1.5 c is at most the fourth root of a4 + b4 + c4 (Hoelder).
+        static float Gravity(in Sample s, float side, float flow, float flatten, float lengthen)
         {
-            float x = s.side * flow, y = s.up * flow, z = Mathf.Max(s.back * flatten, s.front * lengthen);
-            return Mathf.Sqrt(x * x + y * y + z * z);
+            float x = s.side * side, y = s.up * flow, z = Mathf.Max(s.back * flatten, s.front * lengthen);
+            x *= x; y *= y; z *= z;
+            return Mathf.Sqrt(Mathf.Sqrt(x * x + y * y + z * z));
         }
 
         // Largest eigenvalue of a symmetric 3x3 matrix in closed form.

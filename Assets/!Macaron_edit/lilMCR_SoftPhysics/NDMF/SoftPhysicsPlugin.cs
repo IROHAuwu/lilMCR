@@ -124,8 +124,8 @@ namespace lilMCR.SoftPhysics
             var menu = ctx.GetState<SoftMenuState>();
             SoftFx.Build(services, rig, targets, menu.shape, menu.motion);
             Built?.Invoke(plan, rig);
-            Debug.Log($"[lilMCR Soft Physics] {plan.quality}: PhysBones +{rig.physBonesAdded}, colliders +{rig.collidersAdded}, contacts +{rig.contactsAdded}, "
-                + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, zones {(plan.zoneSet != null ? plan.zoneSet.Left.angle : 0f):0.0} deg, inward limit L {rig.leftInward:0.0} / R {rig.rightInward:0.0} deg");
+            Debug.Log($"[lilMCR Soft Physics] {plan.quality}: PhysBones +{rig.physBonesAdded}, colliders +{rig.collidersAdded}, constraints +{rig.constraintsAdded}, contacts +{rig.contactsAdded}, "
+                + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, zones {(plan.zoneSet != null ? plan.zoneSet.Left.angle : 0f):0.0} deg, swing below {Mathf.Max(plan.tuning.pitch, plan.tuning.yaw):0} deg");
         }
 
         static bool EnabledAnimated(AnimatorServicesContext services, Component c)

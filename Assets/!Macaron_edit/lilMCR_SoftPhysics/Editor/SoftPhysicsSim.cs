@@ -1,140 +1,96 @@
 #if LILMCR_VRCSDK_AVATARS
 using System.Collections.Generic;
 using UnityEngine;
+using VRC.Dynamics;
 
 namespace lilMCR.SoftPhysics
 {
     /// <summary>
-    /// A small stand-in for the PhysBone solver, used only by the Edit Mode preview: one weight at the end of every moving
-    /// bone, as in the real solver. Spring, pull, gravity and the reported lengths follow measurements in Play Mode with
+    /// A small stand-in for the PhysBone solver, used only by the Edit Mode preview: one weight per bone, which the bone aims at
+    /// as SoftSwing describes. Spring, pull, gravity and the reported lengths follow measurements in Play Mode with
     /// SDK 3.10.7. Collisions, grabbing and anything the avatar's other PhysBones do are not simulated.
     /// </summary>
     internal sealed class SoftSimChain
     {
         public const float Step = 1f / 60f;
 
-        sealed class Joint
-        {
-            public Transform bone, next;
-            public Quaternion rest;
-            public Vector3 axis;            // in the bone's local space
-            public Vector3 nextPosition;
-            public Quaternion toLimit;      // limit frame of the first bone -> of this bone
-            public float length;            // metres
-            public Vector3 end, velocity, lastRest;
-        }
-
-        readonly List<Joint> joints = new List<Joint>();
-        readonly float total;
+        readonly Transform bone;
+        readonly SoftSwing swing;
+        readonly Quaternion rest;
+        readonly Vector3 axis;          // in the bone's local space
+        readonly float behind;          // the PhysBone starts this far behind the bone, metres
+        Vector3 end, velocity, lastRest;
         bool started;
 
-        /// <summary>Limit frame in the first bone's rest space: y = middle of the allowed range, x = up/down swing axis.</summary>
-        public Quaternion limitFrame = Quaternion.identity;
-        public float maxPitch = 180f, maxYaw = 180f;        // degrees, every bone
         public float pull = 0.3f, spring = 0.7f, immobile, gravity;
-        public float maxLengthChange, stretchMotion;
+        public float maxAngle = 180f;       // a hard stop, only the zones have one
+        public float stretchMotion, maxLengthChange;
 
-        /// <summary>Length change as a share of its limit, -1 to 1; negative is squashed. VRChat reports _Squish and _Stretch the same way (measured).</summary>
+        /// <summary>Length change as a share of the designed limit; negative is squashed. Goes on past 1, see SoftSwing.Give.</summary>
         public float Stretch { get; private set; }
-        /// <summary>Degrees, all bones together.</summary>
+        /// <summary>Degrees.</summary>
         public float Angle { get; private set; }
 
-        /// <param name="count">Bones that turn, the first one included.</param>
-        /// <param name="length">First bone to the front of the skin; used where no child gives the length.</param>
-        public SoftSimChain(Transform main, Transform tip, Vector3 axis, int count, float length)
+        /// <param name="bone">Stands as modelled.</param>
+        public SoftSimChain(Transform bone, SoftSwing swing, float behind = SoftSwing.Behind)
         {
-            axis = axis.normalized;
-            Quaternion fromFirst = Quaternion.Inverse(Quaternion.FromToRotation(Vector3.up, axis));
-            Transform bone = main;
-            for (int i = 0; i < Mathf.Max(1, count) && bone != null; i++)
-            {
-                Transform next = i == 0 ? tip : bone.childCount > 0 ? bone.GetChild(0) : null;
-                if (next != null && next.localPosition.sqrMagnitude < 1e-12f) next = null;
-                float span = next != null ? (next.position - bone.position).magnitude : Mathf.Max(0.25f * length, length - total);
-                Vector3 a = i == 0 ? axis : next != null ? next.localPosition.normalized : Quaternion.Inverse(bone.rotation) * (main.rotation * axis);
-                joints.Add(new Joint
-                {
-                    bone = bone, next = next, rest = bone.localRotation, axis = a, length = Mathf.Max(1e-4f, span),
-                    nextPosition = next != null ? next.localPosition : Vector3.zero, toLimit = Quaternion.FromToRotation(Vector3.up, a) * fromFirst,
-                });
-                total += joints[i].length;
-                bone = next;
-            }
+            this.bone = bone;
+            this.swing = swing;
+            this.behind = behind * swing.length;
+            rest = bone.localRotation;
+            axis = (Quaternion.Inverse(bone.rotation) * bone.TransformVector(swing.arm)).normalized;
+        }
+
+        public void Tune(SoftTuning t)
+        {
+            swing.Tune(t);
+            pull = t.pull;
+            spring = t.spring;
+            immobile = t.immobile;
+            gravity = t.gravity;
         }
 
         public void Reset()
         {
             started = false;
             Stretch = Angle = 0f;
-            foreach (Joint j in joints)
-            {
-                j.velocity = Vector3.zero;
-                j.bone.localRotation = j.rest;
-                if (j.next != null) j.next.localPosition = j.nextPosition;
-            }
+            velocity = Vector3.zero;
+            bone.localRotation = rest;
         }
 
         /// <summary>Adds speed, in metres per second.</summary>
-        public void Push(Vector3 speed)
-        {
-            foreach (Joint j in joints) j.velocity += speed * Step;
-        }
+        public void Push(Vector3 speed) { velocity += speed * Step; }
 
         /// <param name="tilt">0 while the chest stands as modelled, 1 from 90 degrees on.</param>
         public void Advance(float tilt)
         {
-            float sum = 0f;
-            Angle = 0f;
-            foreach (Joint j in joints)
+            Quaternion space = bone.parent.rotation * rest;
+            Vector3 front = space * axis, home = bone.position + front * swing.length;
+            if (!started) { end = lastRest = home; started = true; }
+            end += immobile * (home - lastRest);
+            lastRest = home;
+
+            Vector3 target = home + Vector3.down * (gravity * Mathf.Clamp01(tilt) * swing.length);
+            velocity = velocity * spring + (1f - spring) * pull * (target - end);
+            end += velocity;
+
+            float lever = swing.length + behind;
+            Vector3 from = bone.position - front * behind, d = end - from;
+            float length = Mathf.Min(d.magnitude, (1f + SoftSwing.MaxStretch) * lever);
+            Stretch = maxLengthChange > 1e-5f ? stretchMotion * (length - lever) / (maxLengthChange * swing.length) : 0f;
+
+            Quaternion frame = space * swing.toFrame;
+            Vector3 offset = Quaternion.Inverse(frame) * (from + d.normalized * length - home);
+            offset = new Vector3(offset.x * swing.sideways, offset.y * swing.up, 0f);
+            Vector3 aim = front * (swing.Aim * swing.length) + frame * offset;
+            Quaternion turn = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(front, aim), swing.share);
+            Angle = Quaternion.Angle(Quaternion.identity, turn);
+            if (Angle > maxAngle)
             {
-                Quaternion space = j.bone.parent.rotation * j.rest;
-                Vector3 anchor = j.bone.position;
-                Vector3 restDir = space * j.axis;
-                Vector3 rest = anchor + restDir * j.length;
-                if (!started) { j.end = j.lastRest = rest; j.velocity = Vector3.zero; }
-                j.end += immobile * (rest - j.lastRest);
-                j.lastRest = rest;
-
-                Vector3 target = rest + Vector3.down * (gravity * Mathf.Clamp01(tilt) * j.length);
-                Vector3 before = j.end;
-                j.velocity = j.velocity * spring + (1f - spring) * pull * (target - j.end);
-                j.end += j.velocity;
-
-                Vector3 d = j.end - anchor;
-                float free = d.magnitude;
-                Vector3 dir = free > 1e-6f ? d / free : restDir;
-                float now = Mathf.Clamp(Mathf.LerpUnclamped(j.length, free, stretchMotion), (1f - maxLengthChange) * j.length, (1f + maxLengthChange) * j.length);
-                dir = Limit(space * j.toLimit * limitFrame, dir, out bool limited);
-                if (limited)
-                {
-                    // What the limit takes away does not come back as speed.
-                    j.end = anchor + dir * free;
-                    j.velocity = j.end - before;
-                }
-                sum += now;
-                Angle += Vector3.Angle(restDir, dir);
-                j.bone.rotation = Quaternion.FromToRotation(restDir, dir) * space;
-                if (j.next != null) j.next.localPosition = j.nextPosition * (now / j.length);
+                turn = Quaternion.Slerp(Quaternion.identity, turn, maxAngle / Angle);
+                Angle = maxAngle;
             }
-            started = true;
-            Stretch = maxLengthChange > 1e-5f ? (sum / total - 1f) / maxLengthChange : 0f;
-        }
-
-        Vector3 Limit(Quaternion frame, Vector3 dir, out bool limited)
-        {
-            Vector3 l = Quaternion.Inverse(frame) * dir;
-            var side = new Vector2(l.z, l.x);           // turning around x moves the bone along z, around z along x
-            float flat = side.magnitude;
-            float angle = Mathf.Atan2(flat, l.y) * Mathf.Rad2Deg;
-            limited = false;
-            if (flat < 1e-6f) return dir;
-            side /= flat;
-            var e = new Vector2(side.x / Mathf.Max(0.01f, maxPitch), side.y / Mathf.Max(0.01f, maxYaw));
-            float most = 1f / e.magnitude;
-            if (angle <= most) return dir;
-            limited = true;
-            float a = most * Mathf.Deg2Rad;
-            return frame * new Vector3(Mathf.Sin(a) * side.y, Mathf.Cos(a), Mathf.Sin(a) * side.x);
+            bone.rotation = turn * space;
         }
     }
 
@@ -161,14 +117,17 @@ namespace lilMCR.SoftPhysics
         {
             this.plan = plan;
             chestToFrame = Quaternion.Inverse(plan.chest.rotation) * plan.frame.rotation;
-            left = Side(plan.left);
-            right = Side(plan.right);
+            left = new SoftSimChain(plan.left.main, SoftSwing.Of(plan.frame, plan.left));
+            right = new SoftSimChain(plan.right.main, SoftSwing.Of(plan.frame, plan.right));
+            // The bones are turned here; the constraints of the build would turn them back.
+            foreach (VRCConstraintBase c in avatar.GetComponentsInChildren<VRCConstraintBase>(true))
+                if (c.transform == plan.left.main || c.transform == plan.right.main) c.enabled = false;
             if (plan.zoneSet != null && plan.zoneSet.Ready)
                 foreach (SoftZoneSide z in new[] { plan.zoneSet.Left, plan.zoneSet.Right })
                     foreach (Transform b in z.bones)
                     {
                         float reach = (b.TransformPoint(z.physBone.endpointPosition) - b.position).magnitude;
-                        zones.Add(new SoftSimChain(b, null, Vector3.up, 1, reach) { maxPitch = z.angle, maxYaw = z.angle });
+                        zones.Add(new SoftSimChain(b, SoftSwing.Whole(Vector3.up, reach), 0f) { maxAngle = z.angle });
                     }
             foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
@@ -182,11 +141,6 @@ namespace lilMCR.SoftPhysics
             Tune(plan.tuning);
         }
 
-        static SoftSimChain Side(SoftSidePlan s)
-        {
-            return new SoftSimChain(s.main, s.tip, s.axis, s.joints, s.reach);
-        }
-
         /// <summary>Takes over a changed feel without a new build.</summary>
         public void Tune(SoftTuning t)
         {
@@ -196,36 +150,18 @@ namespace lilMCR.SoftPhysics
                 amounts = now;
                 field = plan.field.With(now);
             }
-            Tune(left, plan.left, t);
-            Tune(right, plan.right, t);
+            foreach (SoftSimChain c in new[] { left, right })
+            {
+                c.Tune(t);
+                c.stretchMotion = plan.field != null ? t.stretchMotion : 0f;
+                c.maxLengthChange = plan.field != null ? t.squash : 0f;
+            }
             foreach (SoftSimChain z in zones)
             {
                 z.pull = SoftZones.Pull(t);
                 z.spring = t.spring;
                 z.immobile = t.immobile;
             }
-        }
-
-        void Tune(SoftSimChain c, SoftSidePlan side, SoftTuning t)
-        {
-            SoftLimits l = SoftRig.Limits(plan, side, t);
-            c.pull = t.pull;
-            c.spring = t.spring;
-            c.immobile = t.immobile;
-            c.gravity = t.gravity;
-            c.maxPitch = l.pitch;
-            c.maxYaw = l.yaw;
-            c.limitFrame = SoftRig.LimitFrame(side, l.outward, RestToFrame(side));
-            c.maxLengthChange = plan.field != null ? t.squash : 0f;
-            c.stretchMotion = plan.field != null ? t.stretchMotion : 0f;
-        }
-
-        // The chest may be in any pose now, so the rest rotation is remembered from the first call.
-        readonly Dictionary<SoftSidePlan, Quaternion> rest = new Dictionary<SoftSidePlan, Quaternion>();
-        Quaternion RestToFrame(SoftSidePlan side)
-        {
-            if (!rest.TryGetValue(side, out Quaternion q)) rest[side] = q = Quaternion.Inverse(side.main.rotation) * plan.frame.rotation;
-            return q;
         }
 
         public Quaternion ChestFrame { get { return plan.chest.rotation * chestToFrame; } }
@@ -280,15 +216,15 @@ namespace lilMCR.SoftPhysics
         {
             switch (s)
             {
-                case SoftShape.FlowLeft: return Mathf.Max(0f, -down.x);
-                case SoftShape.FlowRight: return Mathf.Max(0f, down.x);
-                case SoftShape.FlowUp: return Mathf.Max(0f, down.y);
-                case SoftShape.FlowBack: return Mathf.Max(0f, -down.z);
-                case SoftShape.FlowFront: return Mathf.Max(0f, down.z);
-                case SoftShape.SquashLeft: return Mathf.Clamp01(-left.Stretch);
-                case SoftShape.SquashRight: return Mathf.Clamp01(-right.Stretch);
-                case SoftShape.StretchLeft: return Mathf.Clamp01(left.Stretch);
-                default: return Mathf.Clamp01(right.Stretch);
+                case SoftShape.FlowLeft: return SoftField.Weight(-down.x);
+                case SoftShape.FlowRight: return SoftField.Weight(down.x);
+                case SoftShape.FlowUp: return SoftField.Weight(down.y);
+                case SoftShape.FlowBack: return SoftField.Weight(-down.z);
+                case SoftShape.FlowFront: return SoftField.Weight(down.z);
+                case SoftShape.SquashLeft: return SoftSwing.Give(-left.Stretch);
+                case SoftShape.SquashRight: return SoftSwing.Give(-right.Stretch);
+                case SoftShape.StretchLeft: return SoftSwing.Give(left.Stretch);
+                default: return SoftSwing.Give(right.Stretch);
             }
         }
     }

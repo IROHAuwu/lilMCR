@@ -7,7 +7,7 @@ namespace lilMCR.SoftPhysics
     public enum SoftQuality
     {
         Low = 0,        // tuned main bones only
-        Medium = 1,     // + separate up/down and sideways limits, squash and stretch
+        Medium = 1,     // + squash and stretch
         High = 2,       // + shape that follows gravity
         Ultra = 3,      // + own arms push
         Auto = 4,       // highest level that keeps the avatar inside the VRChat "Medium" component limits
@@ -45,7 +45,7 @@ namespace lilMCR.SoftPhysics
         public float support;
         public float swing;
         public float flatten;       // how flat gravity presses them on the back
-        public float lengthen;      // how long gravity pulls them face down
+        public float lengthen;      // how long gravity pulls them, face down and on the side
 
         public static SoftSliders Default()
         {
@@ -75,37 +75,38 @@ namespace lilMCR.SoftPhysics
         public float spring;
         public float immobile;
         public float gravity;
-        public float pitch;         // degrees, whole chain
-        public float yaw;           // degrees, whole chain
+        public float pitch;         // degrees up and down that no swing reaches
+        public float yaw;           // the same sideways
         public float squash;        // maximum length change of the bone
         public float stretchMotion;
-        public float flow;          // how far they move with gravity, sideways and towards the head
+        public float flow;          // how far they move with gravity towards the head
+        public float side;          // how far they are pulled lying on the side
         public float flatten;       // share of the depth lost lying on the back
         public float lengthen;      // share of the depth gained hanging face down
 
         // Highest values Resolve can return.
-        public const float MostFlow = 2.7f, MostFlatten = 0.7f, MostLengthen = 0.6f, MostSquash = 0.6f;
+        public const float MostFlow = 2.7f, MostSide = 2.7f, MostFlatten = 0.7f, MostLengthen = 0.6f, MostSquash = 0.6f, MostSwing = 75f;
 
         // Pull and spring come from step responses measured in Play Mode with SDK 3.10.7 (20 degree step, Simplified):
         // the half period fixes pull, the first overshoot fixes spring. Gravity turns the bone by about atan(gravity) once
-        // the chest lies flat; it is kept near half of the pitch limit so there is room left to swing.
+        // the chest lies flat.
         static readonly SoftTuning[] Feels =
         {
-            Make(0.35f, 0.75f, 0.25f, 0.30f, 30f, 24f, 0.18f, 0.40f, 1.00f),  // Natural
-            Make(0.60f, 0.50f, 0.40f, 0.14f, 18f, 14f, 0.10f, 0.25f, 0.60f),  // Firm
-            Make(0.50f, 0.60f, 0.40f, 0.12f, 20f, 14f, 0.10f, 0.25f, 0.50f),  // Supported
-            Make(0.20f, 0.80f, 0.20f, 0.42f, 34f, 28f, 0.22f, 0.45f, 1.25f),  // Heavy
-            Make(0.14f, 0.70f, 0.20f, 0.30f, 32f, 28f, 0.25f, 0.45f, 1.10f),  // Cloud
-            Make(0.30f, 0.88f, 0.10f, 0.30f, 36f, 30f, 0.28f, 0.60f, 1.15f),  // Jelly
-            Make(0.24f, 0.87f, 0.05f, 0.25f, 42f, 32f, 0.28f, 0.65f, 1.05f),  // Anime
-            Make(0.16f, 0.90f, 0.00f, 0.36f, 50f, 40f, 0.35f, 0.80f, 1.35f),  // Extreme
+            Make(0.35f, 0.75f, 0.25f, 0.30f, 36f, 0.18f, 0.40f, 1.00f),  // Natural
+            Make(0.60f, 0.50f, 0.40f, 0.14f, 22f, 0.10f, 0.25f, 0.60f),  // Firm
+            Make(0.50f, 0.60f, 0.40f, 0.12f, 22f, 0.10f, 0.25f, 0.50f),  // Supported
+            Make(0.20f, 0.80f, 0.20f, 0.42f, 40f, 0.22f, 0.45f, 1.25f),  // Heavy
+            Make(0.14f, 0.70f, 0.20f, 0.30f, 38f, 0.25f, 0.45f, 1.10f),  // Cloud
+            Make(0.30f, 0.88f, 0.10f, 0.30f, 43f, 0.28f, 0.60f, 1.15f),  // Jelly
+            Make(0.24f, 0.87f, 0.05f, 0.25f, 48f, 0.28f, 0.65f, 1.05f),  // Anime
+            Make(0.16f, 0.90f, 0.00f, 0.36f, 58f, 0.35f, 0.80f, 1.35f),  // Extreme
         };
 
-        static SoftTuning Make(float pull, float spring, float immobile, float gravity, float pitch, float yaw, float squash, float motion, float flow)
+        static SoftTuning Make(float pull, float spring, float immobile, float gravity, float swing, float squash, float motion, float flow)
         {
             return new SoftTuning
             {
-                pull = pull, spring = spring, immobile = immobile, gravity = gravity, pitch = pitch, yaw = yaw,
+                pull = pull, spring = spring, immobile = immobile, gravity = gravity, pitch = swing, yaw = swing,
                 squash = squash, stretchMotion = motion, flow = flow,
             };
         }
@@ -120,13 +121,14 @@ namespace lilMCR.SoftPhysics
             t.spring = Mathf.Clamp(1f - (1f - t.spring) * Mathf.Pow(2f, (1f - s.aftershock) * 1.2f), 0f, 0.94f);
             t.immobile = Mathf.Clamp01(t.immobile + (s.support - 1f) * 0.2f);
             t.gravity = Mathf.Clamp01(t.gravity * (2f - s.support) * s.flow);
-            t.pitch = Mathf.Clamp(t.pitch * s.swing, 0f, 75f);
-            t.yaw = Mathf.Clamp(t.yaw * s.swing * s.sideways, 0f, 60f);
+            t.pitch = Mathf.Clamp(t.pitch * s.swing, 0f, MostSwing);
+            t.yaw = Mathf.Clamp(t.yaw * s.swing * s.sideways, 0f, MostSwing);
             t.squash = Mathf.Clamp(t.squash * s.squash, 0f, MostSquash);
             t.stretchMotion = Mathf.Clamp01(t.stretchMotion * s.squash);
             // Softer feels give way further. 100% is about a third flatter on the back and a quarter longer face down.
             t.flatten = Mathf.Min(0.36f * t.flow * s.flatten, MostFlatten);
             t.lengthen = Mathf.Min(0.28f * t.flow * s.lengthen, MostLengthen);
+            t.side = Mathf.Min(0.5f * t.flow * (s.flow + s.lengthen), MostSide);
             t.flow = Mathf.Min(t.flow * s.flow, MostFlow);
             return t;
         }

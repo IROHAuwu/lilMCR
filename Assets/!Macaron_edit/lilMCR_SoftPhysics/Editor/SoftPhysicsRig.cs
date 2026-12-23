@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using VRC.Dynamics;
+using VRC.SDK3.Dynamics.Constraint.Components;
 using VRC.SDK3.Dynamics.Contact.Components;
 using VRC.SDK3.Dynamics.PhysBone.Components;
 using liltoon_MCR;
@@ -17,30 +18,28 @@ namespace lilMCR.SoftPhysics
         public bool sensor;
         public int physBonesAdded, collidersAdded, contactsAdded;
         public readonly List<VRCPhysBoneBase> switchable = new List<VRCPhysBoneBase>();     // the in-game motion switch acts on these
-        public float leftInward, rightInward;           // degrees
-    }
-
-    /// <summary>Swing limits per joint, in degrees.</summary>
-    internal struct SoftLimits
-    {
-        public float pitch, yaw, inward, outward;   // yaw is the half width; outward turns the middle of the range away from the chest
-        public bool polar;
+        public int constraintsAdded;
+        public float lengthUnit;                        // see SoftSwing.Unit
     }
 
     /// <summary>Writes PhysBones, colliders and the gravity sensor. Only ever called on the build copy of an avatar.</summary>
     internal static class SoftRig
     {
-        const float SkinMargin = 0.0005f;   // keeps the inner skin half a millimetre off the middle
-
         public static SoftRigResult Apply(SoftPlan plan, Func<Component, bool> isAnimated, Func<Component, bool> isSwitched, Func<Component, bool> isEnabledAnimated)
         {
-            var result = new SoftRigResult();
+            var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning) };
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, isAnimated, isSwitched);
             SplitShared(plan, isAnimated, result);
             List<VRCPhysBoneColliderBase> arms = plan.quality >= SoftQuality.Ultra ? AddArms(plan, result) : null;
-            result.leftParameter = ApplySide(plan, plan.left, arms, result, out result.leftInward);
-            result.rightParameter = ApplySide(plan, plan.right, arms, result, out result.rightInward);
-            foreach (VRCPhysBoneBase pb in plan.both) Tune(plan, null, pb, arms, false);
+            result.leftParameter = ApplySide(plan, plan.left, arms, result);
+            result.rightParameter = ApplySide(plan, plan.right, arms, result);
+            Meet(plan, result);
+            foreach (VRCPhysBoneBase pb in plan.both)
+            {
+                Tune(plan, pb, arms);
+                pb.limitType = VRCPhysBoneBase.LimitType.Angle;
+                pb.maxAngleX = Mathf.Max(plan.tuning.pitch, plan.tuning.yaw);
+            }
             if (plan.zoneSet != null)
             {
                 plan.zoneSet.AddBones(plan);
@@ -116,21 +115,33 @@ namespace lilMCR.SoftPhysics
             plan.both.Clear();
         }
 
-        static string ApplySide(SoftPlan plan, SoftSidePlan side, List<VRCPhysBoneColliderBase> arms, SoftRigResult result, out float inward)
+        static string ApplySide(SoftPlan plan, SoftSidePlan side, List<VRCPhysBoneColliderBase> arms, SoftRigResult result)
         {
-            inward = 0f;
             if (plan.both.Count > 0 && side.own.Count == 0) return null;
             if (side.own.Count == 0)
             {
                 var pb = side.main.gameObject.AddComponent<VRCPhysBone>();
-                pb.rootTransform = side.main;
                 pb.allowPosing = VRCPhysBoneBase.AdvancedBool.False;
                 pb.radius = LocalLength(side.main, 0.5f * side.shape.radius);
-                if (side.tip == null) pb.endpointPosition = side.axis * LocalLength(side.main, side.reach);
                 side.own.Add(pb);
                 result.physBonesAdded++;
             }
-            foreach (VRCPhysBoneBase pb in side.own) inward = Tune(plan, side, pb, arms, true);
+            SoftSwing swing = SoftSwing.Of(plan.frame, side);
+            swing.Tune(plan.tuning);
+            Transform weight = AddSwing(side, swing, result);
+            side.weight = weight;
+            foreach (VRCPhysBoneBase pb in side.own)
+            {
+                Tune(plan, pb, arms);
+                pb.rootTransform = weight.parent;
+                pb.endpointPosition = Vector3.zero;
+                pb.gravity = plan.tuning.gravity * swing.length / swing.Lever;      // it moves the weight by this share of the lever
+                pb.limitType = VRCPhysBoneBase.LimitType.None;
+                pb.maxSquish = 1f;
+                pb.maxStretch = SoftSwing.MaxStretch;
+                pb.stretchMotion = 1f;
+                pb.maxSquishCurve = pb.maxStretchCurve = pb.stretchMotionCurve = new AnimationCurve();
+            }
 
             // All PhysBones of one side share the parameter name; an outfit variant takes over when it is switched on.
             string name = null;
@@ -142,7 +153,7 @@ namespace lilMCR.SoftPhysics
             return name;
         }
 
-        static float Tune(SoftPlan plan, SoftSidePlan side, VRCPhysBoneBase pb, List<VRCPhysBoneColliderBase> arms, bool limits)
+        static void Tune(SoftPlan plan, VRCPhysBoneBase pb, List<VRCPhysBoneColliderBase> arms)
         {
             SoftTuning t = plan.tuning;
             pb.version = VRCPhysBoneBase.Version.Version_1_1;
@@ -155,82 +166,98 @@ namespace lilMCR.SoftPhysics
             pb.gravity = t.gravity;
             pb.gravityFalloff = 1f;     // no sag at rest: the model already stands in gravity
             pb.pullCurve = pb.springCurve = pb.immobileCurve = pb.gravityCurve = pb.gravityFalloffCurve = new AnimationCurve();
-
-            bool shapes = plan.quality >= SoftQuality.Medium && side != null;
-            if (shapes)
-            {
-                pb.maxSquish = t.squash;
-                pb.maxStretch = t.squash;
-                pb.stretchMotion = t.stretchMotion;
-                pb.maxSquishCurve = pb.maxStretchCurve = pb.stretchMotionCurve = new AnimationCurve();
-            }
-            if (arms != null && pb.allowCollision != VRCPhysBoneBase.AdvancedBool.False)
-            {
-                if (pb.colliders == null) pb.colliders = new List<VRCPhysBoneColliderBase>();
-                foreach (VRCPhysBoneColliderBase c in arms)
-                    if (!pb.colliders.Contains(c)) pb.colliders.Add(c);
-            }
-            if (!limits || side == null)
-            {
-                pb.limitType = VRCPhysBoneBase.LimitType.Angle;
-                pb.maxAngleX = Mathf.Max(t.pitch, t.yaw);
-                return 0f;
-            }
-
-            SoftLimits l = Limits(plan, side, t);
-            pb.maxAngleXCurve = pb.maxAngleZCurve = pb.limitRotationXCurve = pb.limitRotationYCurve = pb.limitRotationZCurve = new AnimationCurve();
-            pb.limitType = l.polar ? VRCPhysBoneBase.LimitType.Polar : VRCPhysBoneBase.LimitType.Angle;
-            pb.maxAngleX = l.pitch;
-            if (l.polar) pb.maxAngleZ = l.yaw;
-            pb.limitRotation = l.polar ? LimitRotation(plan.frame, side, l.outward) : Vector3.zero;
-            return l.inward;
+            if (arms != null) Collide(pb, arms);
         }
 
-        internal static SoftLimits Limits(SoftPlan plan, SoftSidePlan side, SoftTuning t)
+        static void Collide(VRCPhysBoneBase pb, List<VRCPhysBoneColliderBase> with)
         {
-            float pitch = t.pitch / side.joints, yaw = t.yaw / side.joints;
-            // Inward stops where the skin would reach the middle of the chest, or a little past it when Skin Press flattens
-            // the two sides against each other. A cleavage that already touches keeps 3 degrees.
-            float room = Mathf.Asin(Mathf.Clamp01((side.innerGap - SkinMargin + plan.press) / side.reach)) * Mathf.Rad2Deg;
-            float inward = Mathf.Min(yaw, Mathf.Max(3f, room) / side.joints);
-            if (plan.quality < SoftQuality.Medium)
+            if (pb.allowCollision == VRCPhysBoneBase.AdvancedBool.False) return;
+            if (pb.colliders == null) pb.colliders = new List<VRCPhysBoneColliderBase>();
+            foreach (VRCPhysBoneColliderBase c in with)
+                if (!pb.colliders.Contains(c)) pb.colliders.Add(c);
+        }
+
+        /// <summary>The hidden weight of SoftSwing and the constraints that make the bone aim at it. Returns the weight.</summary>
+        static Transform AddSwing(SoftSidePlan side, SoftSwing swing, SoftRigResult result)
+        {
+            Transform main = side.main;
+            Vector3 front = main.TransformVector(swing.arm);
+            Transform holder = Node(main.parent, "MCR_SoftSwing", Vector3.zero);
+            holder.SetPositionAndRotation(main.position, main.rotation * swing.toFrame);
+
+            Transform root = Node(holder, "Lever", Vector3.zero);
+            root.SetPositionAndRotation(main.position - SoftSwing.Behind * front, main.rotation);
+            root.localScale = main.localScale;      // radius and collision keep the units of the bone
+            Transform weight = Node(root, "Weight", (1f + SoftSwing.Behind) * swing.arm);
+
+            // Only up/down and sideways are followed. Different amounts need one step for each.
+            Transform follow = holder;
+            bool even = Mathf.Abs(swing.up - swing.sideways) < 0.005f;
+            if (!even)
             {
-                float angle = Mathf.Min(pitch, Mathf.Max(inward, 0.5f * pitch));
-                return new SoftLimits { pitch = angle, yaw = angle, inward = inward };
+                bool lessSideways = swing.sideways < swing.up;
+                follow = Follow(holder, weight, lessSideways, !lessSideways, Mathf.Min(swing.sideways, swing.up), result);
+                follow = Follow(follow, weight, !lessSideways, lessSideways, 1f, result);
             }
-            return new SoftLimits { polar = true, pitch = pitch, yaw = 0.5f * (yaw + inward), inward = inward, outward = 0.5f * (yaw - inward) };
+            else follow = Follow(holder, weight, true, true, 1f, result);
+            Transform target = Node(follow, "Target", Vector3.zero);
+            target.position = main.position + swing.Aim * front;
+
+            var aim = main.gameObject.AddComponent<VRCAimConstraint>();
+            aim.Sources.Add(new VRCConstraintSource(target, 1f));
+            aim.AimAxis = swing.arm.normalized;
+            aim.WorldUp = VRCConstraintBase.WorldUpType.None;
+            aim.RotationAtRest = main.localEulerAngles;
+            Switch(aim, swing.share, result);
+            return weight;
         }
 
-        /// <summary>
-        /// Euler offset that puts the limit's up/down axis on the chest's left-right axis and turns its middle outward.
-        /// Measured in Play Mode: the limit frame starts as FromToRotation(up, bone axis); maxAngleX swings around its x,
-        /// maxAngleZ around its z, and limitRotation is applied inside that frame.
-        /// </summary>
-        internal static Vector3 LimitRotation(SoftFrame frame, SoftSidePlan side, float outward)
+        static Transform Follow(Transform parent, Transform source, bool x, bool y, float amount, SoftRigResult result)
         {
-            Quaternion toBone = Quaternion.Inverse(side.main.rotation) * frame.rotation;
-            if (!TryLimitFrame(side, outward, toBone, out Quaternion wanted)) return Vector3.zero;
-            Vector3 e = (Quaternion.Inverse(Quaternion.FromToRotation(Vector3.up, side.axis)) * wanted).eulerAngles;
-            return new Vector3(Mathf.DeltaAngle(0f, e.x), Mathf.DeltaAngle(0f, e.y), Mathf.DeltaAngle(0f, e.z));
+            Transform t = Node(parent, "Follow", Vector3.zero);
+            t.position = source.position;
+            var c = t.gameObject.AddComponent<VRCPositionConstraint>();
+            c.Sources.Add(new VRCConstraintSource(source, 1f));
+            c.PositionAtRest = t.localPosition;
+            c.AffectsPositionX = x;
+            c.AffectsPositionY = y;
+            c.AffectsPositionZ = false;
+            Switch(c, amount, result);
+            return t;
         }
 
-        /// <summary>The same frame for the preview: y = middle of the range, x = axis of the up/down swing, in bone space.</summary>
-        internal static Quaternion LimitFrame(SoftSidePlan side, float outward, Quaternion toBone)
+        static void Switch(VRCConstraintBase c, float weight, SoftRigResult result)
         {
-            return TryLimitFrame(side, outward, toBone, out Quaternion q) ? q : Quaternion.FromToRotation(Vector3.up, side.axis);
+            c.GlobalWeight = weight;
+            c.Locked = true;
+            c.IsActive = true;
+            result.constraintsAdded++;
         }
 
-        static bool TryLimitFrame(SoftSidePlan side, float outward, Quaternion toBone, out Quaternion wanted)
+        // Nothing stops a side at the middle of the chest, so the two have to feel each other: pushed together by the arms or a
+        // hand they meet, swinging the same way they do not get in each other's way.
+        static void Meet(SoftPlan plan, SoftRigResult result)
         {
-            wanted = Quaternion.identity;
-            Vector3 up = toBone * Vector3.up, right = toBone * Vector3.right;
-            float sign = side.right ? 1f : -1f;
-            Vector3 middle = Quaternion.AngleAxis(sign * outward, up) * side.axis;
-            Vector3 x = Vector3.ProjectOnPlane(right, middle);
-            if (x.sqrMagnitude < 1e-4f) return false;    // a bone that points sideways has no usable frame
-            x.Normalize();
-            wanted = Quaternion.LookRotation(Vector3.Cross(x, middle), middle);
-            return true;
+            if (plan.quality < SoftQuality.Ultra || plan.left.weight == null || plan.right.weight == null) return;
+            float gap = (plan.left.weight.position - plan.right.weight.position).magnitude;
+            foreach ((SoftSidePlan side, SoftSidePlan other) in new[] { (plan.left, plan.right), (plan.right, plan.left) })
+            {
+                float own = 0f;
+                foreach (VRCPhysBoneBase pb in side.own)
+                {
+                    float scale = Mathf.Abs(side.weight.parent.lossyScale.x);
+                    pb.radius = Mathf.Min(pb.radius, 0.6f * gap / Mathf.Max(1e-6f, scale));
+                    own = Mathf.Max(own, pb.radius * scale);
+                }
+                var go = new GameObject("MCR_SoftMeet");
+                go.transform.SetParent(other.weight, false);
+                var c = go.AddComponent<VRCPhysBoneCollider>();
+                c.rootTransform = go.transform;
+                c.shapeType = VRCPhysBoneColliderBase.ShapeType.Sphere;
+                c.radius = LocalLength(go.transform, Mathf.Max(0.1f * gap, 0.98f * gap - own - 2f * plan.press));
+                result.collidersAdded++;
+                foreach (VRCPhysBoneBase pb in side.own) Collide(pb, new List<VRCPhysBoneColliderBase> { c });
+            }
         }
 
         // Tells the breast profile of Skin Press where this breast is and how large: the transform's scale is the radius.

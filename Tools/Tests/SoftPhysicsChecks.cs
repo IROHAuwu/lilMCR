@@ -13,6 +13,7 @@ using lilMCR.SoftPhysics;
 using nadena.dev.ndmf;
 using VRC.Dynamics;
 using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Dynamics.Constraint.Components;
 using VRC.SDK3.Dynamics.Contact.Components;
 using VRC.SDK3.Dynamics.PhysBone.Components;
 using Object = UnityEngine.Object;
@@ -134,7 +135,7 @@ public static class SoftPhysicsChecks
     {
         Type type = Code.GetType("lilMCR.SoftPhysics.SoftAmounts", true);
         object a = Activator.CreateInstance(type);
-        foreach (var (name, v) in new[] { ("flow", flow), ("flatten", flatten), ("lengthen", lengthen), ("squash", squash) }) type.GetField(name).SetValue(a, v);
+        foreach (var (name, v) in new[] { ("side", flow), ("flow", flow), ("flatten", flatten), ("lengthen", lengthen), ("squash", squash) }) type.GetField(name).SetValue(a, v);
         return Activator.CreateInstance(FieldType, left, right, a);
     }
 
@@ -146,9 +147,11 @@ public static class SoftPhysicsChecks
         return (shape, p) => (Vector3)eval.Invoke(field, new object[] { Enum.ToObject(ShapeType, shape), p });
     }
 
+    static float Weight(float along) { return (float)FieldType.GetMethod("Weight").Invoke(null, new object[] { along }); }
+
     static Vector3 Mix(Func<int, Vector3, Vector3> eval, Vector3 g, float squashL, float squashR, Vector3 p)
     {
-        Vector3 d = Mathf.Abs(g.x) * eval(g.x < 0f ? 0 : 1, p) + Mathf.Abs(g.z) * eval(g.z < 0f ? 2 : 3, p) + Mathf.Max(0f, g.y) * eval(4, p);
+        Vector3 d = Weight(Mathf.Abs(g.x)) * eval(g.x < 0f ? 0 : 1, p) + Weight(Mathf.Abs(g.z)) * eval(g.z < 0f ? 2 : 3, p) + Weight(g.y) * eval(4, p);
         d += Mathf.Abs(squashL) * eval(squashL > 0f ? 5 : 7, p);
         return d + Mathf.Abs(squashR) * eval(squashR > 0f ? 6 : 8, p);
     }
@@ -383,7 +386,7 @@ public static class SoftPhysicsChecks
     {
         Mesh m = r.sharedMesh;
         void Set(string shape, float v) { int i = m.GetBlendShapeIndex("MCR_Soft_" + shape); if (i >= 0) r.SetBlendShapeWeight(i, 100f * Mathf.Max(0f, v)); }
-        Set("FlowLeft", -g.x); Set("FlowRight", g.x); Set("FlowBack", -g.z); Set("FlowFront", g.z); Set("FlowUp", g.y);
+        Set("FlowLeft", Weight(-g.x)); Set("FlowRight", Weight(g.x)); Set("FlowBack", Weight(-g.z)); Set("FlowFront", Weight(g.z)); Set("FlowUp", Weight(g.y));
         Set("SquashLeft", a); Set("StretchLeft", -a); Set("SquashRight", b); Set("StretchRight", -b);
         var baked = new Mesh();
         r.BakeMesh(baked, true);
@@ -442,7 +445,7 @@ public static class SoftPhysicsChecks
                 && built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == (int)Get(plan, "addColliders"));
 
             Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
-            foreach (VRCPhysBoneBase pb in bones.Where(b => b.limitType == VRCPhysBoneBase.LimitType.Polar)) LimitFrame(pb, chest);
+            foreach (string side in new[] { "Breast_L", "Breast_R" }) SwingRig(built, side);
 
             var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             SkinnedMeshRenderer body = skins.First(r => r.name == "Body"), cloth = skins.First(r => r.name == "Shirt");
@@ -474,17 +477,30 @@ public static class SoftPhysicsChecks
         }
     }
 
-    // The limit frame has to line up with the chest whatever roll the bone has, and lean outward.
-    static void LimitFrame(VRCPhysBoneBase pb, Transform chest)
+    static Transform Holder(Transform bone) { return bone.parent.Cast<Transform>().First(t => t.name == "MCR_SoftSwing" && (t.position - bone.position).sqrMagnitude < 1e-10f); }
+
+    /// <summary>The PhysBones that move the hidden weight of this bone.</summary>
+    static VRCPhysBoneBase[] Swinging(GameObject built, string side)
     {
-        Transform t = pb.GetRootTransform();
-        Vector3 axis = t.GetChild(0).localPosition.normalized;
-        Quaternion frame = chest.rotation.Inverse() * t.rotation * Quaternion.FromToRotation(Vector3.up, axis) * Quaternion.Euler(pb.limitRotation);
-        float sign = t.name.EndsWith("R") ? 1f : -1f;
-        Check("limit x on the chest's x", Vector3.Dot(frame * Vector3.right, Vector3.right) > 0.8f);
-        Vector3 rest = chest.InverseTransformDirection(t.TransformDirection(axis));
-        Check("limit leans outward", ((frame * Vector3.up).x - rest.x) * sign >= -1e-3f);
-        Check("sane angles", pb.maxAngleX > 0f && pb.maxAngleZ > 0f && pb.maxAngleZ <= 60f);
+        Transform bone = built.GetComponentsInChildren<Transform>(true).First(t => t.name == side);
+        Transform holder = Holder(bone);
+        return built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().parent == holder).ToArray();
+    }
+
+    // No stop anywhere: the PhysBone has no limit, and the bone follows it through one aim constraint with a share of the turn.
+    static void SwingRig(GameObject built, string side)
+    {
+        VRCPhysBoneBase pb = Swinging(built, side).Single();
+        Transform bone = built.GetComponentsInChildren<Transform>(true).First(t => t.name == side), weight = pb.GetRootTransform().GetChild(0);
+        Check(side + ": no hard stop", pb.limitType == VRCPhysBoneBase.LimitType.None && pb.maxStretch >= 4f && pb.maxSquish == 1f && pb.stretchMotion == 1f);
+        var aim = bone.GetComponent<VRCAimConstraint>();
+        Check(side + ": aims", aim != null && aim.IsActive && aim.Locked && aim.GlobalWeight > 0.1f && aim.GlobalWeight < 1f && aim.Sources.Count == 1);
+        Vector3 front = bone.TransformDirection(aim.AimAxis).normalized, target = aim.Sources[0].SourceTransform.position - bone.position, to = weight.position - bone.position;
+        Check(side + ": rest pose unchanged", Vector3.Angle(front, target) < 0.05f && Vector3.Angle(front, to) < 0.05f);
+        Check(side + ": small swings keep their size", Mathf.Abs(target.magnitude / to.magnitude - aim.GlobalWeight) < 1e-3f);
+        var follow = aim.Sources[0].SourceTransform.parent.GetComponent<VRCPositionConstraint>();
+        Check(side + ": running does not count", follow != null && follow.AffectsPositionX && follow.AffectsPositionY && !follow.AffectsPositionZ && follow.Sources[0].SourceTransform == weight);
+        Check(side + ": meets the other side", pb.colliders.Count(c => c != null && c.name == "MCR_SoftMeet" && !c.transform.IsChildOf(weight)) == 1);
     }
 
     static Quaternion Inverse(this Quaternion q) { return Quaternion.Inverse(q); }
@@ -501,8 +517,8 @@ public static class SoftPhysicsChecks
             pb.rootTransform = parent;
             pb.parameter = "Chest";
             GameObject built = f.Build();
-            var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.limitType == VRCPhysBoneBase.LimitType.Polar).ToArray();
-            Check("two own chains", bones.Length == 2 && bones.Select(b => b.GetRootTransform().name).OrderBy(n => n).SequenceEqual(new[] { "Breast_L", "Breast_R" }));
+            var bones = new[] { "Breast_L", "Breast_R" }.SelectMany(side => Swinging(built, side)).ToArray();
+            Check("two own chains", bones.Length == 2 && bones[0] != bones[1]);
             Check("own parameters", bones.Select(b => b.parameter).OrderBy(n => n).SequenceEqual(new[] { "Chest_L", "Chest_R" }));
             Check("source kept", f.root.GetComponentInChildren<VRCPhysBone>(true) == pb && pb.rootTransform == parent);
         }
@@ -530,11 +546,11 @@ public static class SoftPhysicsChecks
                 GameObject built = f.Build();
                 foreach (string side in new[] { "Breast_L", "Breast_R" })
                 {
-                    var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name == side).ToArray();
+                    var bones = Swinging(built, side);
                     Check($"off {mode} {side}: one chain", bones.Length == 1);
                     bool on = bones[0].enabled && bones[0].gameObject.activeInHierarchy;
                     Check($"off {mode} {side}: on={on}", on == !(mode == 4 && side == "Breast_L"));
-                    Check($"off {mode} {side}: tuned", bones[0].limitType == VRCPhysBoneBase.LimitType.Polar && bones[0].parameter == "MCR_Soft/" + side.Last());
+                    Check($"off {mode} {side}: tuned", bones[0].limitType == VRCPhysBoneBase.LimitType.None && bones[0].parameter == "MCR_Soft/" + side.Last());
                 }
                 if (mode == 3) Check("bystander stays off", built.GetComponentsInChildren<Transform>(true).Where(t => t.name == "Other").All(t => !t.gameObject.activeInHierarchy));
                 if (mode == 2) Check("holder stays off", built.transform.Find("PB") == null || !built.transform.Find("PB").gameObject.activeSelf);   // an optimizer may drop it
@@ -616,8 +632,8 @@ public static class SoftPhysicsChecks
 
             VRCPhysBoneBase[] pbs = built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name == "MCR_SoftZones").ToArray();
             Check("two zone chains", pbs.Length == 2);
-            Check("own chains skip the zones", built.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.limitType == VRCPhysBoneBase.LimitType.Polar)
-                .All(b => b.ignoreTransforms != null && b.ignoreTransforms.Any(t => t != null && t.name == "MCR_SoftZones")));
+            foreach (VRCPhysBoneBase pb in pbs)     // 40 mm behind is a normal shake; the largest angle is a hard stop
+                Check("zones stay clear of their limit", Mathf.Atan(0.04f / pb.transform.TransformVector(pb.endpointPosition).magnitude) * Mathf.Rad2Deg < pb.maxAngleX);
 
             // Every zone at its limit, in every direction, together with gravity shapes.
             int[] skinTris = body.sharedMesh.triangles, clothTris = cloth.sharedMesh.triangles;
@@ -844,10 +860,10 @@ public static class SoftPhysicsChecks
             bone.SetParent(parent, false);
             try
             {
-                object chain = Activator.CreateInstance(chainType, bone, null, Vector3.forward, 1, 0.08f);
-                void Set(string n, float v) { chainType.GetField(n).SetValue(chain, v); }
-                Set("pull", t.pull); Set("spring", t.spring); Set("maxPitch", t.pitch); Set("maxYaw", t.yaw);
-                chainType.GetField("limitFrame").SetValue(chain, Quaternion.FromToRotation(Vector3.up, Vector3.forward));
+                Type swingType = Code.GetType("lilMCR.SoftPhysics.SoftSwing", true);
+                object swing = swingType.GetMethod("Whole", Any).Invoke(null, new object[] { Vector3.forward, 0.08f });
+                object chain = Activator.CreateInstance(chainType, bone, swing, 0.6f);
+                chainType.GetMethod("Tune").Invoke(chain, new object[] { t });
                 float Angle() { return (float)chainType.GetProperty("Angle").GetValue(chain); }
                 void Step() { chainType.GetMethod("Advance").Invoke(chain, new object[] { 0f }); }
                 for (int i = 0; i < 30; i++) Step();
@@ -860,8 +876,43 @@ public static class SoftPhysicsChecks
                     most = Mathf.Max(most, Angle());
                     Check("finite", !float.IsNaN(Angle()));
                 }
-                Check($"feel {feel}: swings {most:F1}", most > 1f && most <= t.pitch + 0.1f);
+                Check($"feel {feel}: swings {most:F1}", most > 1f && most < t.pitch);
                 Check($"feel {feel}: comes back {Angle():F3}", Angle() < 0.05f);
+
+                // Shaken harder and harder sideways, it keeps swinging further instead of stopping, the same to both sides.
+                float last = 0f;
+                foreach (float reach in new[] { 0.02f, 0.05f, 0.1f, 0.2f })
+                {
+                    float left = 0f, right = 0f, still = 0f, longest = 0f, before = 0f;
+                    for (int i = 0; i < 240; i++)
+                    {
+                        parent.position = new Vector3(reach * Mathf.Sin(i / 60f * 2f * Mathf.PI * 1.6f), 0f, 0f);
+                        Step();
+                        float x = Mathf.Asin((bone.rotation * Vector3.forward).x) * Mathf.Rad2Deg;
+                        if (i < 60) { before = x; continue; }
+                        left = Mathf.Min(left, x);
+                        right = Mathf.Max(right, x);
+                        still = Mathf.Abs(x - before) < 1e-3f * right ? still + 1f : 0f;
+                        longest = Mathf.Max(longest, still);
+                        before = x;
+                    }
+                    Check($"feel {feel}, {reach} m: further than before", right > last + 0.2f && right < t.yaw);
+                    Check($"feel {feel}, {reach} m: same to both sides", Mathf.Abs(left + right) < 0.12f * right + 0.1f);
+                    Check($"feel {feel}, {reach} m: never stuck", longest <= 1f);
+                    last = right;
+                }
+                parent.position = Vector3.zero;
+
+                // Running straight ahead must not throw it around.
+                chainType.GetMethod("Reset").Invoke(chain, null);
+                float thrown = 0f;
+                for (int i = 0; i < 120; i++)
+                {
+                    parent.position = new Vector3(0f, 0f, 4f * i / 60f);
+                    Step();
+                    thrown = Mathf.Max(thrown, Angle());
+                }
+                Check($"feel {feel}: running {thrown:F2}", thrown < 1f);
             }
             finally { Object.DestroyImmediate(parent.gameObject); }
         }

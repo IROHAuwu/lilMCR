@@ -19,6 +19,12 @@ namespace lilMCR.SoftPhysics
         public readonly Transform[] bones = new Transform[Count];
         public VRCPhysBone physBone;
         public float angle;                 // degrees
+
+        /// <summary>Long enough that only a very hard shake gets the zones to their largest angle, where they would stop dead.</summary>
+        public float Lever(float reach)
+        {
+            return Mathf.Clamp(1.2f * reach / Mathf.Tan(angle * Mathf.Deg2Rad), reach, 20f * reach);
+        }
     }
 
     /// <summary>
@@ -277,7 +283,7 @@ namespace lilMCR.SoftPhysics
                 pb.version = VRCPhysBoneBase.Version.Version_1_1;
                 pb.integrationType = VRCPhysBoneBase.IntegrationType.Simplified;
                 pb.multiChildType = VRCPhysBoneBase.MultiChildType.Ignore;      // the root stays put, each zone is its own chain
-                pb.endpointPosition = new Vector3(0f, reach / scale, 0f);
+                pb.endpointPosition = new Vector3(0f, z.Lever(reach) / scale, 0f);
                 pb.pull = Pull(tuning);
                 pb.spring = tuning.spring;
                 pb.immobileType = VRCPhysBoneBase.ImmobileType.AllMotion;

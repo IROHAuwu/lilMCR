@@ -110,8 +110,8 @@ namespace lilMCR.SoftPhysics
 
             SerializedProperty s = so.FindProperty("sliders");
             Percent(s, "bounce", SoftText.T("彈跳"), SoftText.T("越高晃動越慢、越大。"));
-            Percent(s, "swing", SoftText.T("擺動範圍"), SoftText.T("可以偏離原位的最大角度。"));
-            Percent(s, "sideways", SoftText.T("左右晃動"), SoftText.T("往左右偏的角度。往內側會自動停在胸口中線之前。"));
+            Percent(s, "swing", SoftText.T("擺動範圍"), SoftText.T("大幅晃動時可以擺多遠。擺得越大阻力越大，不會突然停住。"));
+            Percent(s, "sideways", SoftText.T("左右晃動"), SoftText.T("往左右擺的幅度。擺得越大阻力越大，不會突然停住。"));
             Percent(s, "aftershock", SoftText.T("餘震"), SoftText.T("停下後繼續晃動的時間。"));
             Percent(s, "support", SoftText.T("托高"), SoftText.T("像穿著內衣一樣支撐，越高越穩。"));
             int q = so.FindProperty("quality").intValue;
@@ -121,7 +121,7 @@ namespace lilMCR.SoftPhysics
             {
                 Percent(s, "flow", SoftText.T("重力流向"), SoftText.T("側身、倒立時順著重力偏過去的量。需要「高」以上。"));
                 Percent(s, "flatten", SoftText.T("重力壓扁"), SoftText.T("仰躺時被重力壓扁、往兩側攤開的量。需要「高」以上。"));
-                Percent(s, "lengthen", SoftText.T("重力拉長"), SoftText.T("趴下、前傾時被重力往下拉長的量。需要「高」以上。"));
+                Percent(s, "lengthen", SoftText.T("重力拉長"), SoftText.T("趴下、前傾、側躺時被重力往下拉長的量。需要「高」以上。"));
             }
 
             using (new EditorGUI.DisabledScope(q != (int)SoftQuality.Ultra && q != (int)SoftQuality.Auto))
