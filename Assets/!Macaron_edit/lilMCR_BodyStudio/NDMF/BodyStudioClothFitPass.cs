@@ -66,14 +66,12 @@ namespace lilMCR.BodyStudio
 
             if (!toggleEnabled)
             {
+                RestPose rest = BuildRestPose(classification.BodyRenderers, activeTargets, boneResult.PreWorldMatrices, settings, respectShapes);
                 SolvePoseAndApply(
                     ctx,
-                    classification.BodyRenderers,
-                    activeTargets,
-                    boneResult.PreWorldMatrices,
+                    rest,
                     boneResult.PostWorldMatrices,
                     settings,
-                    respectShapes,
                     exportAsBlendShape: false,
                     blendShapeName: null,
                     presetIndex: -1,
@@ -91,14 +89,12 @@ namespace lilMCR.BodyStudio
             if (isBinary)
             {
                 string shapeName = MacaronBodyStudio.FitBlendShapePrefix + "Custom";
+                RestPose rest = BuildRestPose(classification.BodyRenderers, activeTargets, boneResult.PreWorldMatrices, settings, respectShapes);
                 SolvePoseAndApply(
                     ctx,
-                    classification.BodyRenderers,
-                    activeTargets,
-                    boneResult.PreWorldMatrices,
+                    rest,
                     boneResult.PostWorldMatrices,
                     settings,
-                    respectShapes,
                     exportAsBlendShape: true,
                     blendShapeName: shapeName,
                     presetIndex: 0,
@@ -121,6 +117,7 @@ namespace lilMCR.BodyStudio
                     handleDirectBoneParentedAccessories = srcProt.handleDirectBoneParentedAccessories,
                 };
 
+                RestPose rest = null;
                 int presetCount = Mathf.Min(BodyToggleSettings.MaxPresets, studio.toggle.presets.Count);
                 for (int p = 0; p < presetCount; p++)
                 {
@@ -141,14 +138,13 @@ namespace lilMCR.BodyStudio
                         ctx.AvatarRootTransform, presetPost, presetPre, boneResult.MergedTargetByDup);
 
                     string shapeName = MacaronBodyStudio.FitBlendShapePrefix + p;
+                    if (rest == null)
+                        rest = BuildRestPose(classification.BodyRenderers, activeTargets, presetPre, settings, respectShapes);
                     SolvePoseAndApply(
                         ctx,
-                        classification.BodyRenderers,
-                        activeTargets,
-                        presetPre,
+                        rest,
                         presetPost,
                         settings,
-                        respectShapes,
                         exportAsBlendShape: true,
                         blendShapeName: shapeName,
                         presetIndex: p,
@@ -172,7 +168,25 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private sealed class PreparedTarget
+        // The avatar before Body Studio changes it. The pre matrices are the live bone transforms, so this is the same for
+        // every preset: it is built once per Execute and only read after that.
+        private sealed class RestPose
+        {
+            public BodySurfaceBvh BodyBvh;
+            public readonly List<RestTarget> Targets = new List<RestTarget>();
+            public readonly List<RestBody> Bodies = new List<RestBody>();
+        }
+
+        private sealed class RestBody
+        {
+            public Renderer Renderer;
+            public Mesh Mesh;
+            public Vector3[] RestPos;
+            public Vector3[] RestNormals;
+            public int[] ActiveTris;
+        }
+
+        private sealed class RestTarget
         {
             public BodyClothingTarget Target;
             public Mesh SourceMesh;
@@ -184,32 +198,29 @@ namespace lilMCR.BodyStudio
             public float[] OrigClearance;
             public float MeanPositiveClearance;
             public BodyClothGraph Graph;
-            public Vector3[] PostWorldPos;
             public Matrix4x4[] PreBlendedMats;
+            public BodySurfaceBvh LayerBvh;     // built the first time an outer layer needs it
+        }
+
+        private sealed class PreparedTarget
+        {
+            public RestTarget Rest;
+            public Vector3[] PostWorldPos;
             public Matrix4x4[] PostBlendedMats;
             public Vector3 PostMin;
             public Vector3 PostMax;
         }
 
-        private static void SolvePoseAndApply(
-            BuildContext ctx,
+        private static RestPose BuildRestPose(
             IReadOnlyList<Renderer> bodyRenderers,
             IReadOnlyList<BodyClothingTarget> targets,
             IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
-            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
             BodyClothSettings settings,
-            bool respectShapes,
-            bool exportAsBlendShape,
-            string blendShapeName,
-            int presetIndex,
-            Dictionary<Renderer, Mesh> clonedMeshCache,
-            Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)> boundsCache,
-            List<ClothFitBlendShapeResult> results)
+            bool respectShapes)
         {
-            BodySurfaceBvh restBodyBvh = BodySurfaceBvh.BuildFromRenderers(bodyRenderers, respectShapes, preWorld);
-            if (restBodyBvh.TriangleCount == 0) return;
+            var rest = new RestPose { BodyBvh = BodySurfaceBvh.BuildFromRenderers(bodyRenderers, respectShapes, preWorld) };
+            if (rest.BodyBvh.TriangleCount == 0) return rest;
 
-            var prepared = new List<PreparedTarget>(targets.Count);
             for (int i = 0; i < targets.Count; i++)
             {
                 BodyClothingTarget target = targets[i];
@@ -225,52 +236,13 @@ namespace lilMCR.BodyStudio
                 var preBlendedMats = new Matrix4x4[vc];
                 Matrix4x4[] preSkinMats = BodyStudioMeshEval.BuildSkinningMatrices(target.Renderer, srcMesh, preWorld);
                 BodyStudioMeshEval.ResolveBoneWorldMatrix(target.Renderer.transform, preWorld, out Matrix4x4 fallbackPre);
-                if (preSkinMats != null)
-                {
-                    BodyStudioMeshEval.EvaluateSkinned(
-                        restPos, restNrm, srcMesh, preSkinMats, fallbackPre,
-                        restWorldPos, null, preBlendedMats);
-                }
-                else
-                {
-                    for (int v = 0; v < vc; v++)
-                    {
-                        preBlendedMats[v] = fallbackPre;
-                        restWorldPos[v] = fallbackPre.MultiplyPoint3x4(restPos[v]);
-                    }
-                }
+                EvaluatePositions(restPos, restNrm, srcMesh, preSkinMats, in fallbackPre, restWorldPos, preBlendedMats);
 
                 var origClearance = new float[vc];
-                EvaluateOrigClearanceParallel(restWorldPos, restBodyBvh, settings.epsilonMin, settings.dCap, origClearance, out float meanPos);
-
-                BodyClothGraph graph = BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings);
-
-                var postWorldPos = new Vector3[vc];
-                var postWorldNrm = new Vector3[vc];
-                var postBlendedMats = new Matrix4x4[vc];
-                Matrix4x4[] skinMats = BodyStudioMeshEval.BuildSkinningMatrices(target.Renderer, srcMesh, postWorld);
-                BodyStudioMeshEval.ResolveBoneWorldMatrix(target.Renderer.transform, postWorld, out Matrix4x4 fallbackPost);
-
-                if (skinMats != null)
-                {
-                    BodyStudioMeshEval.EvaluateSkinned(
-                        restPos, restNrm, srcMesh, skinMats, fallbackPost,
-                        postWorldPos, postWorldNrm, postBlendedMats);
-                }
-                else
-                {
-                    for (int v = 0; v < vc; v++)
-                    {
-                        postBlendedMats[v] = fallbackPost;
-                        postWorldPos[v] = fallbackPost.MultiplyPoint3x4(restPos[v]);
-                        postWorldNrm[v] = BodyStudioMeshEval.TransformNormalSafe(in fallbackPost, restNrm[v]);
-                    }
-                }
-
-                ComputeAabb(postWorldPos, out Vector3 postMin, out Vector3 postMax);
+                EvaluateOrigClearanceParallel(restWorldPos, rest.BodyBvh, settings.epsilonMin, settings.dCap, origClearance, out float meanPos);
 
                 int[] allTris = BodyStudioMeshEval.CollectAllTriangles(srcMesh);
-                prepared.Add(new PreparedTarget
+                rest.Targets.Add(new RestTarget
                 {
                     Target = target,
                     SourceMesh = srcMesh,
@@ -281,9 +253,75 @@ namespace lilMCR.BodyStudio
                     NonCollapsedTris = BodySurfaceBvh.FilterNonCollapsedTriangles(target.Renderer, srcMesh, restPos, respectShapes, precollectedTris: allTris),
                     OrigClearance = origClearance,
                     MeanPositiveClearance = meanPos,
-                    Graph = graph,
-                    PostWorldPos = postWorldPos,
+                    Graph = BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings),
                     PreBlendedMats = preBlendedMats,
+                });
+            }
+            if (rest.Targets.Count == 0) return rest;
+
+            for (int i = 0; i < bodyRenderers.Count; i++)
+            {
+                Renderer br = bodyRenderers[i];
+                Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
+                if (br == null || bm == null || bm.vertexCount == 0) continue;
+                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out Vector3[] bRestNrm);
+                int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
+                if (bActiveTris.Length < 3) continue;
+                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestNormals = bRestNrm, ActiveTris = bActiveTris });
+            }
+            return rest;
+        }
+
+        private static void EvaluatePositions(
+            Vector3[] restPos,
+            Vector3[] restNrm,
+            Mesh mesh,
+            Matrix4x4[] skinMats,
+            in Matrix4x4 fallback,
+            Vector3[] worldPos,
+            Matrix4x4[] blendedMats)
+        {
+            if (skinMats != null)
+            {
+                BodyStudioMeshEval.EvaluateSkinned(restPos, restNrm, mesh, skinMats, fallback, worldPos, null, blendedMats);
+                return;
+            }
+            for (int v = 0; v < restPos.Length; v++)
+            {
+                blendedMats[v] = fallback;
+                worldPos[v] = fallback.MultiplyPoint3x4(restPos[v]);
+            }
+        }
+
+        private static void SolvePoseAndApply(
+            BuildContext ctx,
+            RestPose rest,
+            IReadOnlyDictionary<Transform, Matrix4x4> postWorld,
+            BodyClothSettings settings,
+            bool exportAsBlendShape,
+            string blendShapeName,
+            int presetIndex,
+            Dictionary<Renderer, Mesh> clonedMeshCache,
+            Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)> boundsCache,
+            List<ClothFitBlendShapeResult> results)
+        {
+            var prepared = new List<PreparedTarget>(rest.Targets.Count);
+            for (int i = 0; i < rest.Targets.Count; i++)
+            {
+                RestTarget rt = rest.Targets[i];
+                Renderer renderer = rt.Target.Renderer;
+                int vc = rt.RestPos.Length;
+                var postWorldPos = new Vector3[vc];
+                var postBlendedMats = new Matrix4x4[vc];
+                Matrix4x4[] skinMats = BodyStudioMeshEval.BuildSkinningMatrices(renderer, rt.SourceMesh, postWorld);
+                BodyStudioMeshEval.ResolveBoneWorldMatrix(renderer.transform, postWorld, out Matrix4x4 fallbackPost);
+                EvaluatePositions(rt.RestPos, rt.RestNormals, rt.SourceMesh, skinMats, in fallbackPost, postWorldPos, postBlendedMats);
+
+                ComputeAabb(postWorldPos, out Vector3 postMin, out Vector3 postMax);
+                prepared.Add(new PreparedTarget
+                {
+                    Rest = rt,
+                    PostWorldPos = postWorldPos,
                     PostBlendedMats = postBlendedMats,
                     PostMin = postMin,
                     PostMax = postMax,
@@ -297,23 +335,18 @@ namespace lilMCR.BodyStudio
             {
                 prepared.Sort((a, b) =>
                 {
-                    int cmp = a.MeanPositiveClearance.CompareTo(b.MeanPositiveClearance);
-                    return cmp != 0 ? cmp : a.RestPos.Length.CompareTo(b.RestPos.Length);
+                    int cmp = a.Rest.MeanPositiveClearance.CompareTo(b.Rest.MeanPositiveClearance);
+                    return cmp != 0 ? cmp : a.Rest.RestPos.Length.CompareTo(b.Rest.RestPos.Length);
                 });
             }
 
             // Build one persistent BVH per body reference renderer (never rebuilt across layers).
-            var bodyBvhs = new List<BodySurfaceBvh>(bodyRenderers.Count);
-            for (int i = 0; i < bodyRenderers.Count; i++)
+            var bodyBvhs = new List<BodySurfaceBvh>(rest.Bodies.Count);
+            for (int i = 0; i < rest.Bodies.Count; i++)
             {
-                Renderer br = bodyRenderers[i];
-                Mesh bm = BodyStudioClothingDetector.GetSharedMesh(br);
-                if (br == null || bm == null || bm.vertexCount == 0) continue;
-                BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out Vector3[] bRestNrm);
-                int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
-                if (bActiveTris.Length < 3) continue;
-                Vector3[] bWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, bRestNrm, postWorld, out _);
-                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, bActiveTris);
+                RestBody body = rest.Bodies[i];
+                Vector3[] bWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(body.Renderer, body.Mesh, body.RestPos, body.RestNormals, postWorld, out _);
+                BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, body.ActiveTris);
                 if (bvh.TriangleCount > 0) bodyBvhs.Add(bvh);
             }
             if (bodyBvhs.Count == 0) return;
@@ -326,7 +359,7 @@ namespace lilMCR.BodyStudio
             for (int layerIdx = 0; layerIdx < prepared.Count; layerIdx++)
             {
                 PreparedTarget item = prepared[layerIdx];
-                int vc = item.RestPos.Length;
+                int vc = item.Rest.RestPos.Length;
 
                 // Keep body BVHs separate from stacked inner cloth layers (each paired with its rest BVH).
                 filteredLayers.Clear();
@@ -351,13 +384,13 @@ namespace lilMCR.BodyStudio
                     out int pcgIterations);
 
                 if (!string.IsNullOrEmpty(warningMessage))
-                    Debug.LogWarning("[lilMCR Body Studio] " + item.Target.Renderer.name + ": " + warningMessage, item.Target.Renderer);
+                    Debug.LogWarning("[lilMCR Body Studio] " + item.Rest.Target.Renderer.name + ": " + warningMessage, item.Rest.Target.Renderer);
 
                 BodyStudioDiagnosticsExporter.RecordClothFitLayerTelemetry(
                     ctx != null ? ctx.AvatarRootObject : null,
                     new BodyStudioClothLayerTelemetryDiag
                     {
-                        rendererName = item.Target != null && item.Target.Renderer != null ? item.Target.Renderer.name : "Cloth",
+                        rendererName = item.Rest.Target != null && item.Rest.Target.Renderer != null ? item.Rest.Target.Renderer.name : "Cloth",
                         vertexCount = vc,
                         weldedVertexCount = weldedVertexCount,
                         activeSetIterations = activeSetIterations,
@@ -375,10 +408,10 @@ namespace lilMCR.BodyStudio
                 // Only build a per-layer BVH for active, close inner layers that overlap at least one outer layer.
                 bool canStackLayer = settings.multiLayerOrdering
                     && (layerIdx + 1 < prepared.Count)
-                    && item.Target.Renderer.gameObject.activeInHierarchy
-                    && item.Target.Renderer.enabled
-                    && !item.Target.IsDirectBoneParented
-                    && item.MeanPositiveClearance < DistantLayerCutoffMeters;
+                    && item.Rest.Target.Renderer.gameObject.activeInHierarchy
+                    && item.Rest.Target.Renderer.enabled
+                    && !item.Rest.Target.IsDirectBoneParented
+                    && item.Rest.MeanPositiveClearance < DistantLayerCutoffMeters;
 
                 if (canStackLayer)
                 {
@@ -402,8 +435,9 @@ namespace lilMCR.BodyStudio
 
                     if (hasOverlappingOuter)
                     {
-                        BodySurfaceBvh postLayerBvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.NonCollapsedTris);
-                        BodySurfaceBvh restLayerBvh = BodySurfaceBvh.BuildFromWorldSurface(item.RestWorldPos, item.NonCollapsedTris);
+                        BodySurfaceBvh postLayerBvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.Rest.NonCollapsedTris);
+                        BodySurfaceBvh restLayerBvh = item.Rest.LayerBvh
+                            ?? (item.Rest.LayerBvh = BodySurfaceBvh.BuildFromWorldSurface(item.Rest.RestWorldPos, item.Rest.NonCollapsedTris));
                         if (postLayerBvh.TriangleCount > 0 && restLayerBvh.TriangleCount > 0)
                             stackedLayers.Add(new StackedLayerBvh(restLayerBvh, postLayerBvh));
                     }
@@ -424,9 +458,9 @@ namespace lilMCR.BodyStudio
 
                 ApplyDisplacementToTargetMesh(
                     ctx,
-                    item.Target.Renderer,
-                    item.SourceMesh,
-                    item.AllTris,
+                    item.Rest.Target.Renderer,
+                    item.Rest.SourceMesh,
+                    item.Rest.AllTris,
                     objDisp,
                     exportAsBlendShape,
                     blendShapeName,
@@ -537,9 +571,9 @@ namespace lilMCR.BodyStudio
             activeSetIterations = 0;
             pcgIterations = 0;
 
-            BodyClothGraph graph = item.Graph;
+            BodyClothGraph graph = item.Rest.Graph;
             Vector3[] postWorldPos = item.PostWorldPos;
-            int vc = item.RestPos.Length;
+            int vc = item.Rest.RestPos.Length;
             int wc = graph.WeldCount;
             weldedVertexCount = wc;
 
@@ -550,14 +584,14 @@ namespace lilMCR.BodyStudio
             for (int w = 0; w < wc; w++)
             {
                 int[] members = graph.WeldToVerts[w];
-                float minD = item.OrigClearance[members[0]];
+                float minD = item.Rest.OrigClearance[members[0]];
                 for (int m = 1; m < members.Length; m++)
                 {
-                    float d = item.OrigClearance[members[m]];
+                    float d = item.Rest.OrigClearance[members[m]];
                     if (d < minD) minD = d;
                 }
                 weldOrigDist[w] = minD;
-                weldRestPos[w] = item.RestWorldPos[members[0]];
+                weldRestPos[w] = item.Rest.RestWorldPos[members[0]];
                 weldPostPos[w] = postWorldPos[members[0]];
             }
 
@@ -579,7 +613,7 @@ namespace lilMCR.BodyStudio
                     int repVert = graph.WeldToVerts[w][0];
                     if (EvaluateWeldedClearanceAt(
                         w, repVert, bodyBvhs, stackedLayers, weldOrigDist, weldRestPos, weldPostPos,
-                        item.PreBlendedMats, item.PostBlendedMats,
+                        item.Rest.PreBlendedMats, item.PostBlendedMats,
                         epsMin, dCap, queryMaxDistSq, stack,
                         weldNewDist, weldNormal, signedGap))
                     {
@@ -599,7 +633,7 @@ namespace lilMCR.BodyStudio
                         int repVert = graph.WeldToVerts[w][0];
                         if (EvaluateWeldedClearanceAt(
                             w, repVert, bodyBvhs, stackedLayers, weldOrigDist, weldRestPos, weldPostPos,
-                            item.PreBlendedMats, item.PostBlendedMats,
+                            item.Rest.PreBlendedMats, item.PostBlendedMats,
                             epsMin, dCap, queryMaxDistSq, stack,
                             weldNewDist, weldNormal, signedGap))
                         {
@@ -704,7 +738,7 @@ namespace lilMCR.BodyStudio
                 ApplyXpbdStrainGuard(graph, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.maxEdgeStrain, u);
 
                 // Flipped triangle damped rollback guard.
-                ApplyFlippedTriangleGuard(graph, item.AllTris, weldPostPos, weldOrigDist, signedGap, weldNormal, u);
+                ApplyFlippedTriangleGuard(graph, item.Rest.AllTris, weldPostPos, weldOrigDist, signedGap, weldNormal, u);
 
                 if (HasInvalidVectors(u))
                 {
