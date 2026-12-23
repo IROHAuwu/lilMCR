@@ -59,7 +59,11 @@ namespace lilMCR.SoftPhysics
             while (chest != null && (right == null || !right.IsChildOf(chest))) chest = chest.parent;
             if (chest == null) chest = this.avatar;
             if (left != null)
-                middle = chest.worldToLocalMatrix * Matrix4x4.TRS(left.position + Mathf.Abs(left.lossyScale.y) * left.right, left.rotation, chest.lossyScale);
+            {
+                Vector3 size = left.lossyScale;
+                float front = left.GetComponent<VRCContactSender>().radius * Mathf.Max(Mathf.Abs(size.x), Mathf.Max(Mathf.Abs(size.y), Mathf.Abs(size.z)));
+                middle = chest.worldToLocalMatrix * Matrix4x4.TRS(left.position + Mathf.Abs(size.y) * left.right, left.rotation, new Vector3(1f, 1f, Mathf.Max(1e-4f, front)));
+            }
         }
 
         public IReadOnlyList<Renderer> Renderers { get { return renderers; } }

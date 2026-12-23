@@ -662,7 +662,8 @@ public static class SoftPhysicsChecks
         Transform wall = pb.colliders.Single(c => c != null && c.name == "MCR_SoftMeet").transform;
         Check(side + ": meets a wall", wall.GetComponent<VRCPhysBoneCollider>().shapeType == VRCPhysBoneColliderBase.ShapeType.Plane);
         float ball = pb.radius * Mathf.Abs(weight.parent.lossyScale.x), room = Vector3.Dot(weight.position - wall.position, wall.up) - ball;
-        Check(side + $": free at rest {1000f * room:F1} mm", room > 0.0005f && room < 0.5f * ball + 0.01f);
+        float gap = Vector3.Dot(weight.position - wall.parent.parent.position, wall.up) * 2f;
+        Check(side + $": free at rest {1000f * room:F1} mm", room > 0.0005f && room < 0.47f * Mathf.Abs(gap));
         var middle = wall.parent.GetComponent<VRCPositionConstraint>();
         Check(side + ": the wall follows both", middle != null && middle.IsActive && middle.Sources.Count == 2 && middle.AffectsPositionX && !middle.AffectsPositionY && !middle.AffectsPositionZ
             && Enumerable.Range(0, 2).Count(i => middle.Sources[i].SourceTransform == weight) == 1);
@@ -1179,7 +1180,7 @@ public static class SoftPhysicsChecks
             for (int i = 0; i < under.Length; i++)
             {
                 if (under[i] != 24) continue;
-                float x = data[i].x, y = data[i].y - 4f * under[i], z = 1f - Mathf.Abs(x) - Mathf.Abs(y), t = Mathf.Max(-z, 0f);
+                float x = data[i].x - 4f * Mathf.Round(0.25f * data[i].x), y = data[i].y - 4f * under[i], z = 1f - Mathf.Abs(x) - Mathf.Abs(y), t = Mathf.Max(-z, 0f);
                 Vector3 n = new Vector3(x + (x >= 0f ? -t : t), y + (y >= 0f ? -t : t), z).normalized, tangent = Vector3.ProjectOnPlane(tangents[i], normals[i]).normalized;
                 Vector3 given = n.x * tangent + n.y * (tangents[i].w >= 0f ? 1f : -1f) * Vector3.Cross(normals[i], tangent) + n.z * normals[i];
                 Vector3 cover = covers[Enumerable.Range(0, at.Length).OrderBy(k => (at[k] - points[i]).sqrMagnitude).First()];
@@ -1287,6 +1288,8 @@ public static class SoftPhysicsChecks
                 Vector3 axis = pair.right;
                 float l = Vector3.Dot(pair.position - left.position, axis), r = Vector3.Dot(right.position - pair.position, axis);
                 Check(label + "along the chest", Quaternion.Angle(pair.rotation, built.transform.rotation) < 0.1f);
+                float front = pair.lossyScale.z;
+                Check(label + $"in front of the ribs {1000f * front:F1}", front > 0.002f * size && front < 3f * left.lossyScale.x && Mathf.Abs(front - (float)Get(plan, "left").GetType().GetProperty("Front").GetValue(Get(plan, "left"))) < 1e-4f);
                 Check(label + $"between them {1000f * l:F1} {1000f * r:F1}", l > 0f && r > 0f && Mathf.Abs(l - left.lossyScale.y) < 1e-4f && Mathf.Abs(r - right.lossyScale.y) < 1e-4f);
                 foreach (Transform t in new[] { left, right })
                     Check(label + $"apart at rest {1000f * t.lossyScale.z:F1}", t.lossyScale.z > 0.03f * t.lossyScale.x && t.lossyScale.z < 1.5f * t.lossyScale.y);
@@ -1901,8 +1904,9 @@ public static class SoftPhysicsChecks
             {
                 f.settings.menu = SoftMenu.Strength;
                 f.settings.quality = SoftQuality.Auto;
-                // As many PhysBones as the rank allows leave no room for anything.
-                if (full) for (int i = 0; i < 14; i++) new GameObject("Tail" + i).AddComponent<VRCPhysBone>().transform.SetParent(f.root.transform, false);
+                // As many PhysBones as the rank allows, none of them on the breasts: there is no room for the ones they need.
+                if (full) foreach (Transform t in new[] { f.left, f.right }) Object.DestroyImmediate(t.GetComponent<VRCPhysBone>());
+                if (full) for (int i = 0; i < 16; i++) new GameObject("Tail" + i).AddComponent<VRCPhysBone>().transform.SetParent(f.root.transform, false);
                 if (full) for (int i = 0; i < 24; i++) new GameObject("Tag" + i).AddComponent<VRCContactSender>().transform.SetParent(f.root.transform, false);
                 string quality = Get(Plan(f), "quality").ToString();
                 var d = f.Build().GetComponent<VRCAvatarDescriptor>();

@@ -246,6 +246,13 @@ namespace liltoon_MCR.Indent
             owner.targetRenderers.AddRange(targets);
         }
 
+        /// <summary>How far a breast's marker is in front of the ribs, metres.</summary>
+        internal static float Front(VRCContactSender s)
+        {
+            Vector3 v = s.transform.lossyScale;
+            return Mathf.Max(1e-4f, s.radius * Mathf.Max(Mathf.Abs(v.x), Mathf.Max(Mathf.Abs(v.y), Mathf.Abs(v.z))));
+        }
+
         /// <summary>
         /// One receiver per four meshes tells their materials where the two breasts and the arms near them are. Only this avatar's own senders count.
         /// Runs after Avatar Optimizer, when the meshes are final.
@@ -273,6 +280,7 @@ namespace liltoon_MCR.Indent
             Vector3 l = left.transform.position, r2 = right.transform.position;
             // Its own transform tells the materials where the middle between both is and which way the chest faces.
             Vector3 middle = l + Mathf.Abs(left.transform.lossyScale.y) * left.transform.right;
+            float front = Front(left);
             // The breasts with room to swing, and no more: an arm in range costs a little on every pixel of the skin.
             float reach = 0.5f * (r2 - l).magnitude + 1.6f * Mathf.Max(Mathf.Abs(left.transform.lossyScale.x), Mathf.Abs(right.transform.lossyScale.x));
             const int perReceiver = ContactReceiver.SHADER_MAX_UPDATED_RENDERERS;
@@ -281,6 +289,7 @@ namespace liltoon_MCR.Indent
                 var go = new GameObject("MCR_SoftPair");
                 go.transform.SetParent(root, false);
                 go.transform.SetPositionAndRotation(middle, left.transform.rotation);
+                go.transform.localScale = new Vector3(1f, 1f, front / scale);
                 var rx = go.AddComponent<VRCContactReceiver>();
                 rx.parameter = string.Empty;
                 rx.separateShaderParameter = MacaronBreastPress.Parameter;

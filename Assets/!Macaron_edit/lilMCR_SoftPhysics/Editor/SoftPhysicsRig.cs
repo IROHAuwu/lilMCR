@@ -321,7 +321,7 @@ namespace lilMCR.SoftPhysics
         }
 
         // Tells the breast profile of Skin Press about this breast. The transform's scale says how large it is, how far the middle
-        // between both is and how far it can come closer before they meet.
+        // between both is and how far it can come closer before they meet; the sender's radius is how far it is from the ribs.
         static void AddMarker(SoftPlan plan, SoftSidePlan side)
         {
             Transform t = Node(side.main, "MCR_SoftBreast", Vector3.zero);
@@ -330,7 +330,7 @@ namespace lilMCR.SoftPhysics
             var sender = t.gameObject.AddComponent<VRCContactSender>();
             sender.rootTransform = t;
             sender.shapeType = ContactBase.ShapeType.Sphere;
-            sender.radius = 0.5f;
+            sender.radius = LocalLength(t, side.Front);
             sender.localOnly = false;
             sender.collisionTags = new List<string> { side.right ? MacaronBreastPress.TagRight : MacaronBreastPress.TagLeft };
             foreach (List<VRCPhysBoneBase> list in new[] { side.own, plan.both })

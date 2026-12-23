@@ -138,8 +138,10 @@ static uint mcrIndentArms = 0u;             // one bit for every entry that is a
 static bool mcrPairRead = false;
 static bool mcrMeetOn = false;
 static float3 mcrMeetAxis = float3(1.0, 0.0, 0.0);
-static float mcrMeetPlane = 0.0;            // where the contact is, from the world's origin along the axis, for skin that ...
-static float mcrMeetRest = 0.0;             // ... moves with the breast, and for skin that stays on the chest
+static float mcrMeetRest = 0.0;             // where the contact is, from the world's origin along the axis, close to the ribs ...
+static float mcrMeetMoved = 0.0;            // ... and how much further it is at the depth where the breasts are measured
+static float3 mcrMeetFront = float3(0.0, 0.0, 1.0);     // towards the front, 1 long over that depth
+static float mcrMeetFrontRest = 0.0;
 static float mcrMeetFade = 0.0;
 static float2 mcrMeetYield = float2(0.0, 0.0);      // left, right: metres the whole breast gives way
 static float2 mcrMeetPress = float2(0.0, 0.0);      // left, right: metres its skin is pressed flat after that
@@ -173,7 +175,9 @@ void MCR_BreastMeeting(float2 leftShape, float2 rightShape)
     mcrMeetYield = _MCR_IndentBreastLook.w * (soft * soft / (2.0 * most) + (way - soft));
     mcrMeetPress = way - mcrMeetYield;
     mcrMeetRest = dot(origin, axis);
-    mcrMeetPlane = mcrMeetRest + left + (start - over) * part.x;
+    mcrMeetMoved = left + (start - over) * part.x;
+    mcrMeetFront = self._m02_m12_m22 / max(dot(self._m02_m12_m22, self._m02_m12_m22), MCR_TINY);
+    mcrMeetFrontRest = dot(origin, mcrMeetFront) - 1.0;
     mcrMeetFade = smoothstep(0.0, start, over);
     mcrMeetAxis = axis;
     mcrMeetOn = true;
@@ -532,11 +536,18 @@ float MCR_BreastShare(float2 uv6, int vertexHand)
 // The pixels get it together with the hand, which is a whole number.
 #define MCR_BREAST_SHARE_PACK 0.4
 
-// How far the skin still is from the contact, on its own side; negative when it is past it. The contact follows both
-// breasts when they swing the same way, the chest between them does not.
+// Where the contact is at this place. It follows both breasts when they swing the same way, and less the closer it is to the
+// ribs, as skin does. The place alone decides, so there is one contact for both sides and nothing between them.
+float MCR_BreastContact(float3 posWS)
+{
+    float front = max(dot(posWS, mcrMeetFront) - mcrMeetFrontRest, 0.0);
+    return mcrMeetRest + mcrMeetMoved * front * smoothstep(0.0, 1.0, front);
+}
+
+// How far the skin still is from the contact, on its own side; negative when it is past it.
 float MCR_BreastBefore(float3 posWS, float share)
 {
-    return (dot(posWS, mcrMeetAxis) - lerp(mcrMeetRest, mcrMeetPlane, abs(share))) * (share < 0.0 ? -1.0 : 1.0);
+    return (dot(posWS, mcrMeetAxis) - MCR_BreastContact(posWS)) * (share < 0.0 ? -1.0 : 1.0);
 }
 
 float MCR_BreastPressed(float share) { return (share < 0.0 ? mcrMeetPress.x : mcrMeetPress.y) * abs(share); }
@@ -568,6 +579,15 @@ float3 MCR_BreastPress(float3 posWS, float3 smoothWS, float share, float bulge)
     float3 around = smoothWS - mcrMeetAxis * dot(smoothWS, mcrMeetAxis);
     float out01 = _MCR_IndentBreastLook.w > 0.0 ? min(3.0 * bulge, 1.5) : 0.0;
     return (mcrMeetAxis * (share < 0.0 ? -back : back) + around * (out01 * pressed * ring * ring)) * mcrMeetFade;
+}
+
+// A lower layer keeps its distance to the outermost one along that one's normal, which can lead over the middle, and the skin
+// that comes out moves on along a contact that is not quite straight. So every layer stays on its side in the end, the lower
+// ones a little further back.
+float3 MCR_BreastKeep(float3 posWS, float share, float layer)
+{
+    if(!mcrMeetOn || abs(share) < 0.004) return float3(0.0, 0.0, 0.0);
+    return mcrMeetAxis * ((share < 0.0 ? -1.0 : 1.0) * max(0.5 * layer - MCR_BreastBefore(posWS, share), 0.0) * mcrMeetFade);
 }
 
 // The normal of skin that is pressed flat turns to the other side.
@@ -623,7 +643,7 @@ bool MCR_BreastLining(float3 posWS, float3 smoothWS, float4 left, float4 right)
     float3 mcrLayer = smoothWS * (_MCR_IndentUV6Ready > 0.5 ? max(uv6.y - 1.0, 0.0) * 6.25e-5 * selfScale : 0.0); \
     origPosWS += mcrLayer + MCR_BreastYield(mcrBreastShare) * mask; \
     posHand.xyz = origPosWS;
-#define MCR_INDENT_INSIDE(p) p -= mcrLayer;
+#define MCR_INDENT_INSIDE(p) p -= mcrLayer; p += MCR_BreastKeep(p, mcrBreastShare, sqrt(dot(mcrLayer, mcrLayer))) * mask;
 #define MCR_INDENT_FACING(n) n *= mcrFacing;
 #define MCR_INDENT_LOOK(plain, breast) lerp(plain, breast, mcrIndentLookW)
 #define MCR_INDENT_SHADOW_RANGE   MCR_INDENT_LOOK(_MCR_IndentShadowSoftness, _MCR_IndentBreastLook.x)
@@ -667,7 +687,7 @@ float MCR_BreastEdgePress(float3 a, float3 b)
 {
     if(!mcrMeetOn) return 0.0;
     float4 left = mcrBreastLeft, right = mcrBreastRight;
-    float da = dot(a, mcrMeetAxis) - mcrMeetPlane, db = dot(b, mcrMeetAxis) - mcrMeetPlane;
+    float da = dot(a, mcrMeetAxis) - MCR_BreastContact(a), db = dot(b, mcrMeetAxis) - MCR_BreastContact(b);
     float near = da * db <= 0.0 ? 0.0 : min(abs(da), abs(db));
     float g = MCR_BreastRound(max(mcrMeetPress.x, mcrMeetPress.y), max(left.w, right.w)) + MCR_PRESS_START * min(left.w, right.w);
     float3 edge = b - a;

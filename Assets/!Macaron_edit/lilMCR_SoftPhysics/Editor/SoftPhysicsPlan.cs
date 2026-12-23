@@ -54,6 +54,9 @@ namespace lilMCR.SoftPhysics
         public Vector3 Mark { get { return new Vector3(shape.center.x, shape.center.y, shape.wall + 0.45f * shape.depth); } }
         public float Size { get { return Mathf.Max(shape.radius, 0.6f * shape.depth); } }
 
+        /// <summary>How far in front of the part of the chest that does not move Mark lies, metres.</summary>
+        public float Front { get { return Mathf.Max(Mark.z - pivot.z, 0.45f * shape.depth); } }
+
         /// <summary>How far Mark comes closer to the other side when the bone turns by this much, metres.</summary>
         public float Closing(float turn)
         {
