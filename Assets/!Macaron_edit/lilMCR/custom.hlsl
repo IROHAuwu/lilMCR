@@ -117,6 +117,8 @@
         float _MCR_HalftoneStrength; \
         float _MCR_HalftoneFlat; \
         float _MCR_HalftoneUV; \
+        float _MCR_HalftoneLess; \
+        float _MCR_HalftoneSoft; \
         float _VRChatMirrorMode; \
         float3 _VRChatMirrorCameraPos; \
         CBUFFER_END

@@ -4052,6 +4052,46 @@ float3 MCR_WorldReflection(float3 dir, float3 positionWS, float lod, float3 ligh
 }
 #endif
 
+#if defined(_MCR_HALFTONE_ON)
+// How deep this pixel lies in lilToon's first shade: 0 at its edge, 1 opposite the light. The shade itself is mostly a
+// hard step (fd.shadowmix), so the value before the step is built again from the same inputs as in lilGetShading:
+// normal strength, face SDF, received shadow and the shadow border mask.
+float Macaron_ShadeDepth(lilFragData fd)
+{
+#if defined(LIL_FEATURE_SHADOW) && !defined(LIL_LITE) && !defined(LIL_GEM)
+    float3 N = fd.N;
+    #if defined(LIL_FEATURE_NORMAL_1ST) || defined(LIL_FEATURE_NORMAL_2ND)
+        N = lerp(fd.origN, fd.N, _ShadowNormalStrength);
+    #endif
+    float ln = saturate(dot(fd.L, N) * 0.5 + 0.5);
+    #if defined(LIL_FEATURE_ShadowStrengthMask)
+        [branch]
+        if(_ShadowMaskType == 2)
+        {
+            float4 sdfMask = LIL_SAMPLE_2D_GRAD(_ShadowStrengthMask, lil_sampler_linear_repeat, fd.uvMain, max(fd.ddxMain, _ShadowStrengthMaskLOD), max(fd.ddyMain, _ShadowStrengthMaskLOD));
+            float3 faceR = mul((float3x3)LIL_MATRIX_M, float3(-1.0, 0.0, 0.0));
+            float3 faceF = mul((float3x3)LIL_MATRIX_M, float3(0.0, 0.0, 1.0)) * float3(1.0, _ShadowFlatBlur, 1.0);
+            float3 faceL = fd.L * float3(1.0, _ShadowFlatBlur, 1.0);
+            float sdf = dot(fd.L.xz, faceR.xz) < 0.0 ? sdfMask.g : sdfMask.r;
+            float lnSDF = dot(faceL, faceF) * rsqrt(max(dot(faceL, faceL) * dot(faceF, faceF), 1e-8));
+            ln = lerp(saturate(lnSDF * 0.5 + sdf * 0.5 + 0.25), ln, sdfMask.b);
+        }
+    #endif
+    #if (defined(LIL_USE_SHADOW) || defined(LIL_LIGHTMODE_SHADOWMASK)) && defined(LIL_FEATURE_RECEIVE_SHADOW)
+        ln *= lerp(1.0, saturate(fd.attenuation + distance(fd.L, fd.origL)), _ShadowReceive);
+    #endif
+    #if defined(LIL_FEATURE_ShadowBorderMask)
+        float ao = LIL_SAMPLE_2D_GRAD(_ShadowBorderMask, lil_sampler_linear_repeat, fd.uvMain, max(fd.ddxMain, _ShadowBorderMaskLOD), max(fd.ddyMain, _ShadowBorderMaskLOD)).r;
+        ln *= saturate(ao * _ShadowAOShift.x + _ShadowAOShift.y);
+    #endif
+    ln *= fd.facing < 0.0 ? 1.0 - _BackfaceForceShadow : 1.0;
+    return 1.0 - saturate(ln / max(_ShadowBorder + _ShadowBlur * 0.5, 0.01));
+#else
+    return 1.0;
+#endif
+}
+#endif
+
 void Macaron_LookFS(inout lilFragData fd)
 {
     // Uniform per draw: the derivatives and the mask read below stay valid.
@@ -4092,7 +4132,19 @@ void Macaron_LookFS(inout lilFragData fd)
         // (occlusion, contact shadow). A ratio, so it does not depend on the brightness of the world.
         float ratio = dot(fd.col.rgb, MCR_LOOK_LUM) / max(dot(lit, MCR_LOOK_LUM), 1e-4);
         float dark = saturate((1.0 - saturate(fd.shadowmix)) * 0.62 + saturate(1.0 - ratio));
-        float3 col = lerp(fd.col.rgb, max(fd.col.rgb, lit * 0.92), saturate(_MCR_HalftoneFlat) * amount);
+        float flatten = saturate(_MCR_HalftoneFlat);
+        float paper = 0.92;
+        [branch]
+        if(_MCR_HalftoneLess + _MCR_HalftoneSoft > 0.0 && dark > 0.0)
+        {
+            // Shade of lilToon: from its edge inward. Everything else (occlusion, contact shadow) has its own soft edge
+            // and only gets lighter with Less Shadow.
+            float left = lerp(1.0 - _MCR_HalftoneLess, MCR_ToneFade(Macaron_ShadeDepth(fd), _MCR_HalftoneLess, _MCR_HalftoneSoft), saturate(4.0 - 4.0 * fd.shadowmix));
+            dark *= left;
+            flatten = lerp(1.0, flatten, left);     // the plain shade below the dots goes with them
+            paper = lerp(1.0, paper, left);
+        }
+        float3 col = lerp(fd.col.rgb, max(fd.col.rgb, lit * paper), flatten * amount);
         float ink = smoothstep(0.03, 0.15, dark) * saturate(_MCR_HalftoneStrength) * saturate(_MCR_HalftoneColor.a) * amount;
         [branch]
         if(ink > 0.0)

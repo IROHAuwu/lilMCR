@@ -896,7 +896,7 @@ float LMP_Shadow(float3 positionWS, float3 N, float ndl)
 //   cast : the shadow map's own answer (0 lit .. 1 shadowed), before the fades. Only its in-between values are a
 //          penumbra.
 //   fade : the cone edge and back-face fades (0..1). The returned amount is cast * fade.
-#if defined(_LMP_PATTERN_ON) || defined(_LMP_TRANS_ON)
+#if defined(_LMP_PATTERN_ON) || defined(_LMP_TRANS_ON) || defined(_LMP_HALFTONE_ON)
 static float lmpNdl = 0.0;      // N.L toward the dedicated light
 static float lmpCone = 0.0;     // cone edge fade alone
 #endif
@@ -914,7 +914,7 @@ float LMP_ShadowAmount(float3 positionWS, float3 normalWS, out float cast, out f
         toLight *= rsqrt(max(dot(toLight, toLight), LMP_EPS));
         float ndl = dot(N, toLight);
         float facing = lerp(saturate(ndl * 6.0 + 0.3), 1.0, saturate(_lilMCRPCSS_BackShadow));
-#if defined(_LMP_PATTERN_ON) || defined(_LMP_TRANS_ON)
+#if defined(_LMP_PATTERN_ON) || defined(_LMP_TRANS_ON) || defined(_LMP_HALFTONE_ON)
         lmpNdl = ndl;
         lmpCone = cone;
 #endif
@@ -1547,7 +1547,9 @@ float2 LMP_PatternUV(float3 positionWS)
     float2 ray = (sc.xy / w - 0.5) * (p.k / max(p.S, LMP_EPS));
     float cs, sn;
     sincos(radians(_lilMCRPCSS_PatternAngle), sn, cs);
-    ray = float2(ray.x * cs - ray.y * sn, ray.x * sn + ray.y * cs) * (LMP_PATTERN_REPEAT / max(_lilMCRPCSS_PatternSize, 0.05));
+    // Leaves: one tile holds whole boughs, so it is drawn at half the size to show them on an avatar.
+    float repeat = _lilMCRPCSS_PatternKind < 0.5 ? LMP_PATTERN_REPEAT * 2.0 : LMP_PATTERN_REPEAT;
+    ray = float2(ray.x * cs - ray.y * sn, ray.x * sn + ray.y * cs) * (repeat / max(_lilMCRPCSS_PatternSize, 0.05));
     return ray + _lilMCRPCSS_PatternOffset.xy + frac(_lilMCRPCSS_PatternScroll.xy * _Time.y);
 }
 
@@ -1703,6 +1705,18 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
         shadow = LMP_MergePattern(shadow, saturate(pattern * _lilMCRPCSS_PatternStrength));
     }
     #endif
+#endif
+#if defined(_LMP_HALFTONE_ON) && defined(LMP_ACTIVE)
+    [branch]
+    if(_MCR_HalftoneEnable > 0.5 && _lilMCRPCSS_Halftone > 0.5 && _MCR_HalftoneLess + _MCR_HalftoneSoft > 0.0)
+    {
+        // Less Shadow / Edge Gradient, like the shaded parts of the main pass. The side turned away starts at the terminator;
+        // a cast shadow on the lit side has its penumbra as the gradient, gets lighter and thins out toward the terminator,
+        // so there is no line between the two.
+        float less = saturate(_MCR_HalftoneLess);
+        float lead = 0.25 * saturate(4.0 * (less + _MCR_HalftoneSoft));
+        shadow *= lmpNdl < 0.0 ? MCR_ToneFade(-lmpNdl, less, _MCR_HalftoneSoft) : (1.0 - less) * smoothstep(0.0, lead, lmpNdl);
+    }
 #endif
     float amount = shadow * weight;
 #if defined(_LMP_TRANS_ON) && defined(LMP_ACTIVE)
