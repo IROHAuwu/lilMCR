@@ -81,7 +81,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 | **Mask Generator** | `Macaron/Mask Generator マスク生成` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖，支援 UDIM 與超出 0～1 的 UV，以及命名收藏庫 |
 | **Skin Press（肌膚按壓凹陷）** | `Macaron/Skin Press 肌のへこみ` | 設定 VRChat Contacts 按壓凹陷（`lilMCR/lilMCR_SkinPress`），支援自選網格／材質球、Edit／Play 一體化測試手、AAO 合併追蹤、NDMF（AAO 後）Receiver 自動建立與 `UV6` 平滑法線烘焙 |
 | **Body Studio（體型調整）** | `Macaron/Body Studio 体型調整` | 非破壞 Humanoid 骨架比例調整器：主／細小部位、2D 正面／側面預覽與部位標記、11 種頭身比／16 種動漫體型／JSON 預設庫、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale 保護與選配 0 bit 遊戲內切換（最多 8 組） |
-| **Soft Physics（柔體物理）** | `Macaron/Soft Physics 胸物理` | 非破壞的胸部柔體物理：自然晃動、壓扁與拉伸，躺下或傾斜時形狀會順著重力流動，衣服一起變形。自己的手臂和別人的手壓下去會先凹陷再推開（搭配 Skin Press）。不用進 Play Mode 就能預覽，內建走路、跑步，也能放自己的動畫；「自動」品質會顧及 VRChat 評級 |
+| **Soft Physics（柔體物理）** | `Macaron/Soft Physics 胸物理` | 非破壞的胸部柔體物理：自然晃動、壓扁與拉伸，躺下或傾斜時形狀會順著重力流動，衣服一起變形。自己的手臂和別人的手壓下去會先凹陷再推開（搭配 Skin Press）。不用進 Play Mode 就能預覽，內建走路、跑步，也能放自己的動畫；預設使用最高品質，也可以改選「自動偵測評級」，在不讓 VRChat 評級變差的範圍內挑選品質 |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壞性眼瞼與嘴部 BlendShape 修復，讓改臉設定在表情切換與面捕時維持對齊 |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | 視覺化 8 格 VRChat 表情選單編輯器，支援 Scene 即時預覽、Fast Load、VRCFury／SPS 與 lilycalInventory（開關、FX 層、圓盤、2D 搖桿、循環鈕、快照、置中標題） |
 | **Mesh Editor（網格編輯器）** | `Macaron/Mesh Editor メッシュ編集` | 在 UV 畫布或 Scene 視窗選取三角面（雙向高亮），執行刪除、分離、反轉法線或左右鏡像，完整保留骨骼、BlendShape 與動態骨骼，並支援一鍵還原 |
