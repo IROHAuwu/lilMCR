@@ -987,7 +987,8 @@ struct lmpV2F
     #define LMP_INDENT_TESS_AVAILABLE 0
 #endif
 
-#if defined(LIL_TESSELLATION) && defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+#if defined(LIL_TESSELLATION) && defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(_MCR_INDENT_BREAST_ON)
+// Without the breast profile only, lmpVertImpl calls the main function otherwise.
 // Evaluates single-pass Skin Press displacement and analytical surface normal perturbation from predecoded (smoothOS, vertexHand)
 // so tessellated domain vertices never decode interpolated octahedral UV6 across wrist/tangent seams and never double-displace,
 // without coupling to any internal static symbol in mcr_indent.hlsl.
@@ -1097,7 +1098,6 @@ void LMP_IndentOS_Predecoded(
     {
         sidePushWS *= maxSide * rsqrt(sideLen2);
     }
-    MCR_INDENT_PRESS_OS(sidePushWS, sideLen2)
 
     float netDisp = indentDepth - bulgeHeight;
     if(abs(netDisp) > 1e-7 || sideLen2 > 1e-14)

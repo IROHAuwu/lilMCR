@@ -1,7 +1,7 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules, the VRChat SDK and Modular Avatar.
 // Unity -batchmode -projectPath <copy> -executeMethod SkinPressPcssChecks.Run -logFile <log>   (with a graphics device)
 // Skin Press set for one mesh only: it survives material swap clips in the build, leaves with the mesh, and the target
-// list is stored on prefab instances. The receiver also covers meshes that start hidden.
+// list is stored on prefab instances. The receiver also covers meshes that start hidden. The PCSS passes compile with it.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,6 +11,7 @@ using liltoon_MCR.Indent;
 using nadena.dev.ndmf;
 using UnityEditor;
 using UnityEditor.Animations;
+using UnityEditor.Rendering;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
@@ -31,7 +32,7 @@ public static class SkinPressPcssChecks
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0;
-        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers })
+        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers, TessellatedPcss })
         {
             try
             {
@@ -257,5 +258,32 @@ public static class SkinPressPcssChecks
         try { Call("liltoon_MCR.Indent.MacaronIndentLayers", "Measure", avatar); }
         finally { Application.logMessageReceived -= watch; }
         Require(!logged, "an empty mesh logs an error");
+    }
+
+    // The PCSS pass has a displacement function of its own, which Unity compiles only once an avatar is drawn with it.
+    static void TessellatedPcss()
+    {
+        var failed = new List<string>();
+        int compiled = 0;
+        foreach (string name in new[] { "Hidden/Macaron/PCSS/Tessellation/Opaque", "Macaron/PCSS/lilToon" })
+        {
+            Shader shader = Shader.Find(name);
+            Require(shader != null, "no " + name);
+            ShaderData.Subshader sub = ShaderUtil.GetShaderData(shader).GetSubshader(0);
+            ShaderData.Pass pass = Enumerable.Range(0, sub.PassCount).Select(sub.GetPass).FirstOrDefault(x => x.Name == "LILMCR_PCSS_SHADOW");
+            Require(pass != null, "no PCSS pass in " + name);
+            bool tessellated = name.Contains("Tessellation");
+            foreach (string eyes in new[] { "", " STEREO_INSTANCING_ON" })
+                foreach (string breast in new[] { "", " _MCR_INDENT_BREAST_ON" })
+                    foreach (ShaderType stage in new[] { ShaderType.Vertex, ShaderType.Hull, ShaderType.Domain, ShaderType.Fragment })
+                    {
+                        if (!tessellated && (stage == ShaderType.Hull || stage == ShaderType.Domain)) continue;
+                        string keywords = "SPOT SHADOWS_DEPTH _MCR_INDENT_ON" + breast + eyes;
+                        var result = pass.CompileVariant(stage, keywords.Split(' '), ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+                        compiled++;
+                        if (!result.Success) failed.Add(name + " " + stage + " " + keywords + ": " + string.Join(" / ", result.Messages.Select(x => x.message + " @" + x.line).Distinct()));
+                    }
+        }
+        Require(compiled == 24 && failed.Count == 0, failed.Count + " of " + compiled + " failed\n" + string.Join("\n", failed));
     }
 }
