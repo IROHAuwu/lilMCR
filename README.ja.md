@@ -68,7 +68,7 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 
 Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリアント（`Opaque`・`Cutout`・`Transparent`・`Outline`・`Fur`・`Refraction`・`Overlay`・`Multi`・`PCSS`）に対応します。標準の lilMCR 深度・ディテール機能は全バリアントに対応しています。
 
-### ツール（`Macaron/` 配下・全 16 モジュール）
+### ツール（`Macaron/` 配下・全 17 種）
 
 アバターへ追加するオブジェクトと Modular Avatar メニュー項目は、アバター直下の **`lilMCR/`** と統合ルートメニュー **`lilMCR`**（`lilMCR オン／オフ`・`lilMCR ライト`・`ワールド影`）に集約されます。Skin Press は単一のマスタースイッチを共有し、**追加の同期パラメータを消費しません（0 bit）**。
 
@@ -76,7 +76,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 |---|---|---|
 | **アバター変換** | `Macaron/lilMCR/Avatar Converter 変換` | アバターを入れて**フルモード**か **PCSS のみ**を選び、元のマテリアルを変更せずワンクリック変換 |
 | **一括設定** | `Macaron/lilMCR/Batch Settings 一括設定` | アバター・フォルダ・プロジェクト全体の lilMCR／lilToon マテリアルをまとめて編集。**Skin Press** の導入・断面図・テスト手操作もこの画面で完結 |
-| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 統合 VRChat メニュー **`lilMCR`** から明るさ・色温度・彩度・ライト方向を調整。影の方向をワールドに固定することもできます |
+| **Light Adjuster** | `Macaron/Light Adjuster 光調整/Add or Update 追加・更新` | 統合 VRChat メニュー **`lilMCR`** から明るさ・色温度・彩度・ライト方向を調整。影の方向をワールドに固定することもできます |
 | **World Shadow** | `Macaron/World Shadow ワールド影` | 統合 VRChat メニュー **`lilMCR`** に PC ローカル／リモートのワールド影をセットアップ |
 | **Mask Generator** | `Macaron/Mask Generator マスク生成` | メッシュや元テクスチャに触れず UV 上に直接マスク（Skin Press 用含む）を描画。UDIM や 0～1 の外の UV、名前付きライブラリ保存に対応 |
 | **Skin Press（肌のへこみ）** | `Macaron/Skin Press 肌のへこみ` | VRChat Contacts 肌のへこみ（`lilMCR/lilMCR_SkinPress`）設定。メッシュ別選択、Edit／Play 両対応の統合テストハンド、AAO マージ追跡、NDMF（AAO 後）Receiver 自動生成、`UV6` スムース法線ベイクに対応 |
@@ -96,8 +96,8 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 
 | モジュール | 説明 |
 |---|---|
-| **lilMCR PCSS** | 専用スポットライトによる PCSS ソフトシャドウ。PCF（軽量）モード、半影色付け、標準 lilToon へのワンクリック PCSS のみ適用、ハードウェア比較フィルタ（約 1.4～1.9 倍高速）、反転 `_MCR_NO_CASTER_MASK` に対応。メニュー：`Macaron/lilMCR PCSS` |
-| **lilMCR Param Compressor** | 同期パラメータが VRChat の 256 bit 上限を超えたときだけ NDMF で圧縮。メニュー：`Macaron/Param Compressor パラメータ圧縮` |
+| **lilMCR PCSS** | 専用スポットライトによる PCSS ソフトシャドウ。PCF（軽量）モード、半影色付け、標準 lilToon へのワンクリック PCSS のみ適用、ハードウェア比較フィルタ（約 1.4～1.9 倍高速）、反転 `_MCR_NO_CASTER_MASK` に対応。メニュー：`Macaron/lilMCR PCSS/Setup 設定`、`Macaron/lilMCR PCSS/Batch Settings 一括設定` |
+| **lilMCR Param Compressor** | 同期パラメータが VRChat の 256 bit 上限を超えたときだけ NDMF で圧縮。メニュー：`Macaron/Param Compressor パラメータ圧縮/Add 追加` |
 | **Body Studio** | 独立した非破壊骨格体型調整＆衣装貫通防止モジュール（`lilMCR_BodyStudio`）。メニュー：`Macaron/Body Studio 体型調整` |
 | **Skin Press／Mesh Editor** | 独立した Contacts 凹み変形（`lilMCR_Indent`）・UV／Scene メッシュ編集（`lilMCR_MeshEditor`）モジュール |
 | **Color Changer／Sheer Hair／Neck Seam** | 独立モジュール。個別に削除しても本体シェーダーに影響しません |

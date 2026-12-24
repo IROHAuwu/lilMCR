@@ -70,7 +70,7 @@ namespace lilMCR.SoftPhysics
             foreach (SoftZoneSide z in zones.sides)
             {
                 z.host = Host(plan, z.side);
-                if (z.host == null) return null;
+                if (z.host == null || Flat(z.host)) return null;
             }
             foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in skins) zones.FindBlocked(e.Key, e.Value);
 
@@ -99,6 +99,9 @@ namespace lilMCR.SoftPhysics
             }
             return zones;
         }
+
+        // Nothing can swing on a bone that is scaled to nothing.
+        static bool Flat(Transform bone) { return !(Mathf.Abs(bone.lossyScale.x) > 1e-6f); }
 
         static Transform Host(SoftPlan plan, SoftSidePlan side)
         {
@@ -260,10 +263,10 @@ namespace lilMCR.SoftPhysics
         /// <summary>Creates the bones and their PhysBone, and keeps the avatar's own PhysBones away from them.</summary>
         public void AddBones(SoftPlan plan)
         {
+            if (System.Array.Exists(sides, z => Flat(z.host))) return;      // both sides or none
             foreach (SoftZoneSide z in sides)
             {
                 float scale = Mathf.Abs(z.host.lossyScale.x);
-                if (!(scale > 1e-6f)) return;
                 var root = new GameObject("MCR_SoftZones" + (z.side.right ? "_R" : "_L"));
                 root.SetActive(false);
                 z.root = root.transform;

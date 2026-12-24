@@ -53,7 +53,7 @@ public static class SoftPhysicsChecks
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
-            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
+            ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
             NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal })
         {
             try { test(); }
@@ -1091,6 +1091,34 @@ public static class SoftPhysicsChecks
             Check("plan ok", Get(plan, "issue").ToString() == "None");
             Check("no zones without room", Get(plan, "zoneSet") == null && !(bool)Get(plan, "zones"));
             Check("not built", f.Build().GetComponentsInChildren<VRCPhysBoneBase>(true).Length == Cost(Get(plan, "add"))[0]);
+        }
+    }
+
+    // The bone with most of the weight on one side is scaled to nothing: no zones on either side, and no leftovers of one.
+    static void FlatBoneSwitchesZonesOff()
+    {
+        using (var f = new Fixture())
+        {
+            foreach (SkinnedMeshRenderer r in f.root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                Mesh m = r.sharedMesh;
+                Transform[] bones = r.bones.Concat(new[] { f.right.GetChild(0) }).ToArray();
+                m.boneWeights = m.boneWeights.Select(w =>
+                {
+                    if (w.boneIndex0 == 2) { w.boneIndex2 = 3; w.weight2 = 0.8f * w.weight0; w.weight0 *= 0.2f; }
+                    return w;
+                }).ToArray();
+                m.bindposes = bones.Select(b => b.worldToLocalMatrix * f.chest.localToWorldMatrix).ToArray();
+                r.bones = bones;
+            }
+            Check("zones on the end bone", Get(Plan(f), "zoneSet") != null);
+            f.right.GetChild(0).localScale = new Vector3(0f, 1f, 1f);
+            object plan = Plan(f);
+            Check("plan ok with a flat bone", Get(plan, "issue").ToString() == "None");
+            Check("no zones on a flat bone", Get(plan, "zoneSet") == null && !(bool)Get(plan, "zones"));
+            GameObject built = f.Build();
+            Check("no zones on one side only", !built.GetComponentsInChildren<Transform>(true).Any(t => t.name.StartsWith("MCR_SoftZones")));
+            Check("flat bone cost", built.GetComponentsInChildren<VRCPhysBoneBase>(true).Length == Cost(Get(plan, "add"))[0]);
         }
     }
 

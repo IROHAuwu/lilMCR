@@ -68,7 +68,7 @@
 
 Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 lilToon 變體（`Opaque`、`Cutout`、`Transparent`、`Outline`、`Fur`、`Refraction`、`Overlay`、`Multi`、`PCSS`）。標準 lilMCR 深度與細節功能支援 lilToon 所有變體。
 
-### 工具（`Macaron/` 底下共 16 個模組）
+### 工具（`Macaron/` 底下共 17 項）
 
 工具加到角色上的物件與 Modular Avatar 選單項目，統一收納在單一 **`lilMCR/`** 容器與統一的 **`lilMCR`** VRChat 主選單（`lilMCR 總開關`、`lilMCR 光照`、`世界落影`）。Skin Press 共用單一總開關，**不額外佔用任何同步參數（0 bit）**。
 
@@ -76,7 +76,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 |---|---|---|
 | **角色轉換** | `Macaron/lilMCR/Avatar Converter 変換` | 放入角色，選擇**完整模式**或**僅 PCSS**，不更動原始材質一鍵轉換 |
 | **批次設定** | `Macaron/lilMCR/Batch Settings 一括設定` | 一次調整整個角色、資料夾或專案的 lilMCR／lilToon 材質；內建一鍵加入 **Skin Press**、即時剖面視覺圖與測試手控制 |
-| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 在統一的 **`lilMCR`** VRChat 選單調整亮度、色溫、飽和度與光源方向，並可把陰影方向鎖定在世界上 |
+| **Light Adjuster** | `Macaron/Light Adjuster 光調整/Add or Update 追加・更新` | 在統一的 **`lilMCR`** VRChat 選單調整亮度、色溫、飽和度與光源方向，並可把陰影方向鎖定在世界上 |
 | **World Shadow** | `Macaron/World Shadow ワールド影` | 在統一的 **`lilMCR`** VRChat 選單建立 PC 本地與遠端世界落影 |
 | **Mask Generator** | `Macaron/Mask Generator マスク生成` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖，支援 UDIM 與超出 0～1 的 UV，以及命名收藏庫 |
 | **Skin Press（肌膚按壓凹陷）** | `Macaron/Skin Press 肌のへこみ` | 設定 VRChat Contacts 按壓凹陷（`lilMCR/lilMCR_SkinPress`），支援自選網格／材質球、Edit／Play 一體化測試手、AAO 合併追蹤、NDMF（AAO 後）Receiver 自動建立與 `UV6` 平滑法線烘焙 |
@@ -96,8 +96,8 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 
 | 模組 | 說明 |
 |---|---|
-| **lilMCR PCSS** | 專用聚光燈的 PCSS 軟陰影，支援 PCF（輕量）、半影著色、對原版 lilToon 一鍵套用僅 PCSS、硬體比較濾波（約快 1.4～1.9 倍）與反轉不投影遮罩（`_MCR_NO_CASTER_MASK`）。選單：`Macaron/lilMCR PCSS` |
-| **lilMCR Param Compressor** | 只有在同步參數超過 VRChat 256 bit 上限時才用 NDMF 壓縮。選單：`Macaron/Param Compressor パラメータ圧縮` |
+| **lilMCR PCSS** | 專用聚光燈的 PCSS 軟陰影，支援 PCF（輕量）、半影著色、對原版 lilToon 一鍵套用僅 PCSS、硬體比較濾波（約快 1.4～1.9 倍）與反轉不投影遮罩（`_MCR_NO_CASTER_MASK`）。選單：`Macaron/lilMCR PCSS/Setup 設定`、`Macaron/lilMCR PCSS/Batch Settings 一括設定` |
+| **lilMCR Param Compressor** | 只有在同步參數超過 VRChat 256 bit 上限時才用 NDMF 壓縮。選單：`Macaron/Param Compressor パラメータ圧縮/Add 追加` |
 | **Body Studio** | 獨立的非破壞骨架比例調整與衣物防穿模模組（`lilMCR_BodyStudio`）。選單：`Macaron/Body Studio 体型調整` |
 | **Skin Press／Mesh Editor** | 獨立的 Contacts 按壓凹陷（`lilMCR_Indent`）與 UV／Scene 網格編輯（`lilMCR_MeshEditor`）模組 |
 | **Color Changer／Sheer Hair／Neck Seam** | 獨立模組，可個別保留或刪除，不影響主著色器 |

@@ -71,11 +71,13 @@ bool Macaron_IsCameraDepthView()
     float3x3 rot = (float3x3)LIL_MATRIX_V;
     float3 viewPos = -mul(transpose(rot), LIL_MATRIX_V._m03_m13_m23);
 #if defined(USING_STEREO_MATRICES)
-    float3 d = viewPos - unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex];
+    float3 camPos = unity_StereoWorldSpaceCameraPos[unity_StereoEyeIndex];
 #else
-    float3 d = viewPos - _WorldSpaceCameraPos;
+    float3 camPos = _WorldSpaceCameraPos;
 #endif
-    return abs(LIL_MATRIX_P._m33) < 0.5 && dot(d, d) < 0.0001;
+    float3 d = viewPos - camPos;
+    // 1 cm, and from 10 km away from the origin on, what float precision takes from the view matrix there (about 0.7 mm per km).
+    return abs(LIL_MATRIX_P._m33) < 0.5 && dot(d, d) < max(0.0001, dot(camPos, camPos) * 1e-12);
 }
 #endif
 
