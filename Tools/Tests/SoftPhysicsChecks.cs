@@ -54,7 +54,7 @@ public static class SoftPhysicsChecks
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
-            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal })
+            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent })
         {
             try { test(); }
             catch (Exception e)
@@ -2208,6 +2208,8 @@ public static class SoftPhysicsChecks
             Check(name + " is a Humanoid loop", clip.isHumanMotion && clip.isLooping && clip.length > 0.5f && clip.length < 2f);
             string license = Path.Combine(Path.GetDirectoryName(AssetDatabase.GetAssetPath(clip)), "../../THIRD_PARTY_NOTICES.txt");
             Check(name + " license", File.Exists(license) && File.ReadAllText(license).Contains("MIT License"));
+            // Saved after an edit, Unity writes every curve twice.
+            Check(name + " is stored once", new FileInfo(AssetDatabase.GetAssetPath(clip)).Length < 200000);
             float least = float.MaxValue, most = float.MinValue;
             foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
             {
@@ -2225,6 +2227,24 @@ public static class SoftPhysicsChecks
             }
             Check($"{name} goes up and down {most - least:F3}", most - least > 0.02f && most - least < 0.2f && least > 0.7f);
         }
+    }
+
+    // What a pass asks NDMF for is paid by every avatar, also by those without the component.
+    static void NoCostWithoutTheComponent()
+    {
+        object Of(object o, string name) { return o.GetType().GetProperty(name, Any)?.GetValue(o) ?? o.GetType().GetField(name, Any)?.GetValue(o); }
+        Type resolver = typeof(AvatarProcessor).Assembly.GetType("nadena.dev.ndmf.PluginResolver", true);
+        ConstructorInfo make = resolver.GetConstructors(Any).First(c => c.GetParameters().All(p => p.IsOptional));
+        int ours = 0;
+        foreach (object phase in (System.Collections.IEnumerable)Of(make.Invoke(make.GetParameters().Select(p => p.DefaultValue).ToArray()), "Passes"))
+            foreach (object pass in (System.Collections.IEnumerable)Of(phase, "Item2"))
+            {
+                var plugin = (string)Of(Of(pass, "Plugin"), "QualifiedName");
+                if (!plugin.StartsWith("macaron.") && !plugin.StartsWith("liltoon_MCR")) continue;
+                ours++;
+                Check($"{plugin}, {Of(pass, "Description")}: asks for nothing", !((System.Collections.IEnumerable)Of(pass, "ActivatePlugins")).Cast<object>().Any());
+            }
+        Check($"{ours} own passes", ours > 3);
     }
 
     static void OddMeshesAndScales()

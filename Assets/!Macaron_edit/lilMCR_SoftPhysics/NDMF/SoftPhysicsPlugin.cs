@@ -58,7 +58,7 @@ namespace lilMCR.SoftPhysics
                 .BeforePlugin("liltoon_MCR.indent")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
                 .Run("lilMCR Soft Physics: plan and materials", Prepare)
-                .Then.WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run("lilMCR Soft Physics", Execute));
+                .Then.Run("lilMCR Soft Physics", Execute);
         }
 
         internal static MacaronSoftPhysics Active(GameObject avatar)
@@ -115,7 +115,22 @@ namespace lilMCR.SoftPhysics
                 ErrorReport.ReportError(Messages, ErrorSeverity.NonFatal, KeySkipped, SoftText.Issue(plan));
                 return;
             }
-            var services = ctx.Extension<AnimatorServicesContext>();
+            // Turning every animator controller into a virtual one and back takes up to a second on a large avatar. A pass that asks
+            // NDMF for it makes every avatar pay, also those without Soft Physics.
+            ctx.ActivateExtensionContext<VirtualControllerContext>();
+            try
+            {
+                Apply(ctx, avatar, plan, ctx.ActivateExtensionContext<AnimatorServicesContext>());
+            }
+            finally
+            {
+                ctx.DeactivateExtensionContext<AnimatorServicesContext>();
+                ctx.DeactivateExtensionContext<VirtualControllerContext>();
+            }
+        }
+
+        static void Apply(BuildContext ctx, GameObject avatar, SoftPlan plan, AnimatorServicesContext services)
+        {
             foreach (SoftSidePlan side in new[] { plan.left, plan.right })
                 foreach (VRCPhysBoneBase pb in side.own)
                     if (Animated(services, pb, false)) ErrorReport.ReportError(Messages, ErrorSeverity.Information, KeyAnimated, pb.name);
