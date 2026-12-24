@@ -2,6 +2,7 @@
 // Run Unity -batchmode -nographics -projectPath <copy> -executeMethod SoftPhysicsChecks.Run -logFile <path>
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using UnityEditor;
@@ -52,7 +53,7 @@ public static class SoftPhysicsChecks
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
-            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays })
+            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal })
         {
             try { test(); }
             catch (Exception e)
@@ -1939,6 +1940,157 @@ public static class SoftPhysicsChecks
             Check("nothing waits for a closed window", Waiting() == 0);
             type.GetMethod("Rebuild", Any).Invoke(w, null);
             Check($"a closed window builds nothing: {Left() - left}", Left() == left);
+        }
+    }
+
+    // ------------------------------------------------------------------ animations in the preview
+
+    static AnimationClip HumanClip(params (string property, float from, float to)[] curves)
+    {
+        var clip = new AnimationClip { name = "Test" };
+        foreach (var c in curves) AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), c.property), AnimationCurve.EaseInOut(0f, c.from, 1f, c.to));
+        return clip;
+    }
+
+    // The user's own clip moves the body of the copy, and nothing but the body.
+    static void AnimationsPlay()
+    {
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true), motions = type.GetNestedType("Motion", Any);
+        int Left() { return Resources.FindObjectsOfTypeAll<GameObject>().Count(g => g.name.StartsWith("MCR_SoftPreview")); }
+        int left = Left();
+        var clips = new List<AnimationClip>();
+        AnimationClip Own(AnimationClip c) { clips.Add(c); return c; }
+        using (var f = new Fixture(true))
+        {
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, f.settings);
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                object plan = type.GetProperty("Plan", Any).GetValue(w), sim = type.GetProperty("Sim", Any).GetValue(w), touch = type.GetProperty("Touch", Any).GetValue(w), player = type.GetProperty("Player", Any).GetValue(w);
+                var anim = (Animator)Get(plan, "animator");
+                var skin = (SkinnedMeshRenderer)Get(plan, "body");
+                // The breasts swing on their own; everything else has to come back exactly.
+                Transform[] bones = Enumerable.Range(0, (int)HumanBodyBones.LastBone).Select(b => anim.GetBoneTransform((HumanBodyBones)b)).Where(b => b != null).ToArray();
+                Quaternion[] Turns() { return bones.Select(b => b.localRotation).ToArray(); }
+                Transform Bone(HumanBodyBones b) { return anim.GetBoneTransform(b); }
+                Quaternion Of(Quaternion[] turns, HumanBodyBones b) { return turns[Array.IndexOf(bones, Bone(b))]; }
+                void Wait(float seconds) { type.GetMethod("Advance", Any).Invoke(w, new object[] { seconds }); }
+                void Show(AnimationClip c)
+                {
+                    type.GetField("clip", Any).SetValue(w, c);
+                    type.GetMethod("Choose", Any).Invoke(w, new[] { Enum.ToObject(motions, c == null ? 0 : (int)Enum.Parse(motions, "Clip")) });
+                }
+                bool Busy() { return (bool)player.GetType().GetProperty("Busy").GetValue(player); }
+                float Time() { return (float)player.GetType().GetProperty("Time").GetValue(player); }
+                Show(null);
+                Wait(2f);
+                Quaternion[] rest = Turns();
+                Vector3 hips = Bone(HumanBodyBones.Hips).localPosition;
+
+                // Only one arm is in it: the rest neither crouches nor sinks into the floor.
+                Show(Own(HumanClip(("Left Arm Down-Up", -0.6f, 0.9f), ("LeftHand.Index.1 Stretched", -1f, 1f))));
+                Wait(0.9f);
+                Quaternion[] now = Turns();
+                Check("the arm moves", Quaternion.Angle(Of(now, HumanBodyBones.LeftUpperArm), Of(rest, HumanBodyBones.LeftUpperArm)) > 10f);
+                Check("the finger moves", Bone(HumanBodyBones.LeftIndexProximal) == null || Quaternion.Angle(Of(now, HumanBodyBones.LeftIndexProximal), Of(rest, HumanBodyBones.LeftIndexProximal)) > 5f);
+                foreach (HumanBodyBones b in new[] { HumanBodyBones.RightUpperArm, HumanBodyBones.Spine, HumanBodyBones.Hips, HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.Head })
+                    Check(b + " stays", Of(now, b) == Of(rest, b));
+                Check("stays on its feet", Bone(HumanBodyBones.Hips).localPosition == hips);
+
+                // The whole body, together with things that must not reach the copy.
+                AnimationClip body = Own(HumanClip(("RootT.x", 0f, 0f), ("RootT.y", 1f, 0.9f), ("RootT.z", 0f, 0f), ("RootQ.x", 0f, 0f), ("RootQ.y", 0f, 0f), ("RootQ.z", 0f, 0f), ("RootQ.w", 1f, 1f),
+                    ("Spine Front-Back", -0.8f, 0.8f), ("Spine Twist Left-Right", -1f, 1f)));
+                string path = AnimationUtility.CalculateTransformPath(skin.transform, anim.transform);
+                AnimationUtility.SetEditorCurve(body, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0f, 1f, 0f));
+                AnimationUtility.SetEditorCurve(body, EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape.MCR_Soft_FlowBack"), AnimationCurve.Constant(0f, 1f, 100f));
+                AnimationUtility.SetObjectReferenceCurve(body, EditorCurveBinding.PPtrCurve(path, typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"), new[] { new ObjectReferenceKeyframe { time = 0f, value = null } });
+                Material material = skin.sharedMaterials[0];
+                Show(body);
+                float most = 0f;
+                for (int i = 0; i < 60; i++) { Wait(1f / 60f); most = Mathf.Max(most, (float)sim.GetType().GetProperty("LeftAngle", Any).GetValue(sim)); }
+                Check($"the body moves {Quaternion.Angle(Turns()[Array.IndexOf(bones, Bone(HumanBodyBones.Spine))], Of(rest, HumanBodyBones.Spine)):F1}", Quaternion.Angle(Bone(HumanBodyBones.Spine).localRotation, Of(rest, HumanBodyBones.Spine)) > 5f);
+                Check($"the breasts swing with it {most:F1}", most > 1f);
+                Check("nothing else is played", skin.gameObject.activeSelf && skin.sharedMaterials[0] == material && skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("MCR_Soft_FlowBack")) < 50f);
+                Check("the mouse leaves the arms alone", (bool)touch.GetType().GetProperty("Animated").GetValue(touch));
+
+                // Pause, jump, once instead of again and again.
+                type.GetField("playing", Any).SetValue(w, false);
+                Wait(0.5f);
+                float at = Time();
+                Quaternion[] held = Turns();
+                Wait(0.5f);
+                Check("pause", Time() == at && Turns().SequenceEqual(held));
+                type.GetMethod("Seek", Any).Invoke(w, new object[] { 0.25f });
+                Check("jump", Mathf.Abs(Time() - 0.25f) < 1e-5f && !Turns().SequenceEqual(held));
+                type.GetField("loop", Any).SetValue(w, false);
+                type.GetField("playing", Any).SetValue(w, true);
+                Wait(2f);
+                Check("stops at the end", !(bool)type.GetField("playing", Any).GetValue(w) && Mathf.Abs(Time() - body.length) < 1e-4f);
+                type.GetField("loop", Any).SetValue(w, true);
+                type.GetField("playing", Any).SetValue(w, true);
+                Vector3 last = Bone(HumanBodyBones.Head).position;
+                float jump = 0f;
+                for (int i = 0; i < 150; i++) { Wait(1f / 60f); jump = Mathf.Max(jump, (Bone(HumanBodyBones.Head).position - last).magnitude); last = Bone(HumanBodyBones.Head).position; }
+                Check($"starts again without a jump {1000f * jump:F0} mm a step", jump < 0.06f && Time() < body.length);
+
+                // The file changes, disappears, or is of the wrong kind.
+                AnimationUtility.SetEditorCurve(body, EditorCurveBinding.FloatCurve("", typeof(Animator), "Right Arm Down-Up"), AnimationCurve.Constant(0f, 1f, 1f));
+                Wait(0.5f);
+                Check("an edited clip shows at once", Quaternion.Angle(Bone(HumanBodyBones.RightUpperArm).localRotation, Of(rest, HumanBodyBones.RightUpperArm)) > 10f);
+                Object.DestroyImmediate(body);
+                Wait(2f);
+                Check("a deleted clip lets go", !Busy() && Turns().SequenceEqual(rest) && Bone(HumanBodyBones.Hips).localPosition == hips);
+                AnimationClip other = Own(new AnimationClip { name = "Other" });
+                AnimationUtility.SetEditorCurve(other, EditorCurveBinding.FloatCurve("Hips", typeof(Transform), "m_LocalPosition.y"), AnimationCurve.Constant(0f, 1f, 9f));
+                Show(other);
+                Wait(1f);
+                Check("not a Humanoid clip", !Busy() && Turns().SequenceEqual(rest));
+                Show(Own(HumanClip(("Left Arm Down-Up", -0.6f, 0.9f))));
+                Wait(0.5f);
+                Show(null);
+                Wait(2f);
+                Check("back to how it stood", !Busy() && Turns().SequenceEqual(rest) && !(bool)touch.GetType().GetProperty("Animated").GetValue(touch));
+                Show(clips[clips.Count - 1]);
+                Wait(0.5f);
+                type.GetMethod("Draw", Any).Invoke(w, null);
+            }
+            finally
+            {
+                Object.DestroyImmediate(w);
+                foreach (AnimationClip c in clips) Object.DestroyImmediate(c);
+            }
+            Check("nothing left behind", Left() == left);
+        }
+    }
+
+    // The clips that come with the module: real steps that repeat without a seam, on the spot, with the license beside them.
+    static void WalkAndRunAreReal()
+    {
+        Type type = Code.GetType("lilMCR.SoftPhysics.SoftMotions", true);
+        foreach (string name in new[] { "Walk", "Run" })
+        {
+            var clip = (AnimationClip)type.GetProperty(name).GetValue(null);
+            Check(name + " is there", clip != null);
+            Check(name + " is a Humanoid loop", clip.isHumanMotion && clip.isLooping && clip.length > 0.5f && clip.length < 2f);
+            string license = Path.Combine(Path.GetDirectoryName(AssetDatabase.GetAssetPath(clip)), "../../THIRD_PARTY_NOTICES.txt");
+            Check(name + " license", File.Exists(license) && File.ReadAllText(license).Contains("MIT License"));
+            float least = float.MaxValue, most = float.MinValue;
+            foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
+            {
+                AnimationCurve c = AnimationUtility.GetEditorCurve(clip, b);
+                Check($"{name} {b.propertyName} has no seam", Mathf.Abs(c.Evaluate(0f) - c.Evaluate(clip.length)) < 1e-3f);
+                Check($"{name} {b.propertyName} moves the body only", b.type == typeof(Animator) && b.path == "");
+                if (b.propertyName != "RootT.y" && b.propertyName != "RootT.z") continue;
+                for (int i = 0; i <= 60; i++)
+                {
+                    float v = c.Evaluate(clip.length * i / 60f);
+                    if (b.propertyName == "RootT.z") { Check($"{name} on the spot {v:F2}", Mathf.Abs(v) < 0.2f); continue; }
+                    least = Mathf.Min(least, v);
+                    most = Mathf.Max(most, v);
+                }
+            }
+            Check($"{name} goes up and down {most - least:F3}", most - least > 0.02f && most - least < 0.2f && least > 0.7f);
         }
     }
 

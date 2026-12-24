@@ -160,6 +160,7 @@ Every tool UI except Photo Craft (including **Body Studio**) supports **English,
 - **UnityPCSS** by Lucas Norr / TheMasonX (MIT reference) — see [`lilMCR_PCSS/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_PCSS/THIRD_PARTY_NOTICES.txt)
 - **OKLab** by Björn Ottosson (MIT) — see [`lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt)
 - **Detail Textures** derived from Poly Haven & ambientCG (CC0 1.0) — see [`lilMCR/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR/THIRD_PARTY_NOTICES.txt)
+- **Walk and run motions** of the Soft Physics preview are made from the Microsoft Rocketbox library (MIT) — see [`lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt)
 
 Full third-party notices are located in each module's `THIRD_PARTY_NOTICES.txt`.
 

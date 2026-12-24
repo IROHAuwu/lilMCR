@@ -160,6 +160,7 @@ Photo Craft を除くすべてのツール UI（**Body Studio** を含む）が 
 - **UnityPCSS** — Lucas Norr / TheMasonX（MIT 参考）。詳細は [`lilMCR_PCSS/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_PCSS/THIRD_PARTY_NOTICES.txt) を参照
 - **OKLab** — Björn Ottosson（MIT）。詳細は [`lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt) を参照
 - **ディテールテクスチャ** — Poly Haven・ambientCG 由来（CC0 1.0）。詳細は [`lilMCR/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR/THIRD_PARTY_NOTICES.txt) を参照
+- **歩き・走りモーション**（胸物理のプレビュー）— Microsoft Rocketbox 由来（MIT）。詳細は [`lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt) を参照
 
 サードパーティの表記は各フォルダの `THIRD_PARTY_NOTICES.txt` にあります。
 

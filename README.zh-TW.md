@@ -160,6 +160,7 @@ Assets/!Macaron_edit/
 - **UnityPCSS** — Lucas Norr / TheMasonX（MIT 參考），詳見 [`lilMCR_PCSS/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_PCSS/THIRD_PARTY_NOTICES.txt)
 - **OKLab** — Björn Ottosson（MIT），詳見 [`lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_ColorChanger/THIRD_PARTY_NOTICES.txt)
 - **細節貼圖** 取自 Poly Haven 與 ambientCG（CC0 1.0），詳見 [`lilMCR/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR/THIRD_PARTY_NOTICES.txt)
+- **走路與跑步動作**（柔體物理預覽）取自 Microsoft Rocketbox（MIT），詳見 [`lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt`](Assets/!Macaron_edit/lilMCR_SoftPhysics/THIRD_PARTY_NOTICES.txt)
 
 完整的第三方聲明見各資料夾內的 `THIRD_PARTY_NOTICES.txt`。
 

@@ -16,7 +16,7 @@ namespace lilMCR.SoftPhysics
     /// </summary>
     internal sealed class SoftPreviewWindow : EditorWindow
     {
-        enum Motion { Still, UpDown, LeftRight, HalfTurn, Walk, Jump }
+        enum Motion { Still, UpDown, LeftRight, HalfTurn, Walk, Run, Jump, Clip }
 
         // Body angles (tilt back and forth, roll to the side) and a camera that shows them well.
         static readonly Vector2[] Poses =
@@ -28,7 +28,7 @@ namespace lilMCR.SoftPhysics
             new Vector2(35f, 5f), new Vector2(70f, 5f), new Vector2(80f, -5f), new Vector2(75f, 15f), new Vector2(15f, 10f), new Vector2(35f, 5f),
         };
 
-        /// <summary>Slider ranges and first values of a motion: how far, and how hard (0 = no such slider).</summary>
+        /// <summary>Slider ranges and first values of a motion: how far, and how hard or fast (0 = no such slider).</summary>
         struct Range
         {
             public float least, most, start, weakest, strongest, strength;
@@ -40,8 +40,10 @@ namespace lilMCR.SoftPhysics
             new Range { least = 1f, most = 20f, start = 5f, weakest = 0.5f, strongest = 4f, strength = 2f },            // cm, times a second
             new Range { least = 1f, most = 20f, start = 5f, weakest = 0.5f, strongest = 4f, strength = 1.6f },
             new Range { least = 30f, most = 360f, start = 180f, weakest = 90f, strongest = 900f, strength = 360f },     // degrees, degrees a second
-            new Range { least = 0.5f, most = 6f, start = 2.2f, weakest = 1f, strongest = 3.5f, strength = 2f },
+            new Range { weakest = 0.5f, strongest = 2f, strength = 1f },                                                // times as fast as recorded
+            new Range { weakest = 0.5f, strongest = 2f, strength = 1f },
             new Range { least = 5f, most = 100f, start = 44f },
+            new Range { weakest = 0.1f, strongest = 2f, strength = 1f },
         };
 
         [SerializeField] MacaronSoftPhysics settings;
@@ -51,6 +53,8 @@ namespace lilMCR.SoftPhysics
         [SerializeField] Motion motion = Motion.Still;
         [SerializeField] float[] far = Array.ConvertAll(Ranges, r => r.start);
         [SerializeField] float[] hard = Array.ConvertAll(Ranges, r => r.strength);
+        [SerializeField] AnimationClip clip;        // the user's own
+        [SerializeField] bool playing = true, loop = true;
         [SerializeField] bool bodyOnly;
         [SerializeField] Vector2 orbit = new Vector2(35f, 5f);
         [SerializeField] float zoom = 1f;
@@ -63,6 +67,9 @@ namespace lilMCR.SoftPhysics
         SoftSim sim;
         SoftTouch touch;
         SoftDents dents;
+        SoftClip player;
+        Vector3 middle;                     // between the shoulders, on the chest bone
+        Vector3 follow;                     // how far the camera went after an animation, metres
         readonly List<Object> made = new List<Object>();
         readonly List<Renderer> clothes = new List<Renderer>();
         Quaternion turned;                  // the body angles, eased
@@ -101,6 +108,12 @@ namespace lilMCR.SoftPhysics
         void OnEnable()
         {
             wantsMouseMove = true;
+            if (far.Length != Ranges.Length || hard.Length != Ranges.Length)    // the window was open in an older version
+            {
+                far = Array.ConvertAll(Ranges, r => r.start);
+                hard = Array.ConvertAll(Ranges, r => r.strength);
+                motion = Motion.Still;
+            }
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload += Clear;
             EditorApplication.playModeStateChanged += OnPlayMode;
@@ -135,6 +148,7 @@ namespace lilMCR.SoftPhysics
         internal SoftSim Sim { get { return sim; } }
         internal SoftPlan Plan { get { return plan; } }
         internal SoftTouch Touch { get { return touch; } }
+        internal SoftClip Player { get { return player; } }
 
         internal void Rebuild()
         {
@@ -224,6 +238,8 @@ namespace lilMCR.SoftPhysics
             holder.transform.SetPositionAndRotation(plan.frame.origin, Quaternion.Euler(0f, plan.frame.rotation.eulerAngles.y, 0f));
             preview.AddSingleGO(copy);
             copy.transform.SetParent(holder.transform, true);
+            middle = plan.chest.InverseTransformPoint(plan.frame.origin);
+            player = new SoftClip(plan.animator, preview.AddSingleGO);
             foreach (Transform t in copy.GetComponentsInChildren<Transform>(true)) t.gameObject.hideFlags = HideFlags.HideAndDontSave;
 
             foreach (Renderer r in copy.GetComponentsInChildren<Renderer>(true))
@@ -286,6 +302,8 @@ namespace lilMCR.SoftPhysics
 
         void Clear(bool keepProblem)
         {
+            player?.Dispose();
+            player = null;
             sim = null;
             touch = null;
             dents = null;
@@ -331,8 +349,47 @@ namespace lilMCR.SoftPhysics
             blend = 1f;
             moved = Move(0f);
             turned = Pose;
+            follow = Vector3.zero;
             Place();
+            Play();
             touch.Restore();
+            player.Seek(0f);
+            sim.Reset();
+        }
+
+        // What moves the skeleton itself. Everything else moves the avatar as a whole.
+        AnimationClip Playing
+        {
+            get
+            {
+                switch (motion)
+                {
+                    case Motion.Walk: return SoftMotions.Walk;
+                    case Motion.Run: return SoftMotions.Run;
+                    case Motion.Clip: return clip != null && SoftClip.Check(clip) == SoftClipIssue.None ? clip : null;
+                    default: return null;
+                }
+            }
+        }
+
+        void Play()
+        {
+            AnimationClip next = Playing;
+            if (player.Clip != next)
+            {
+                player.Play(next);
+                playing = true;
+            }
+            bool own = motion == Motion.Clip;
+            player.playing = !own || playing;
+            player.loop = !own || loop;
+            player.speed = hard[(int)motion];
+            touch.Animate(player.Busy);
+        }
+
+        void Seek(float seconds)
+        {
+            player.Seek(seconds);
             sim.Reset();
         }
 
@@ -378,6 +435,7 @@ namespace lilMCR.SoftPhysics
 
         internal void Advance(float seconds)
         {
+            Play();
             carry += seconds;
             while (carry >= SoftSimChain.Step)
             {
@@ -388,9 +446,14 @@ namespace lilMCR.SoftPhysics
                 blend = Mathf.Min(1f, blend + 4f * SoftSimChain.Step);
                 moved = Vector4.Lerp(movedBefore, Move(SoftSimChain.Step), Mathf.SmoothStep(0f, 1f, blend));
                 Place();
+                player.Step(SoftSimChain.Step);
+                touch.Animate(player.Busy);
+                Vector3 off = player.Busy ? plan.chest.TransformPoint(middle) - holder.transform.position : Vector3.zero;
+                follow = Vector3.Lerp(follow, off, 0.07f);
                 touch.Advance();
                 sim.Advance();
             }
+            if (motion == Motion.Clip && player.Clip != null) playing = player.playing;     // it stops by itself at the end
             sim.Show();
             dents.Show(touch.limbs);
         }
@@ -428,9 +491,6 @@ namespace lilMCR.SoftPhysics
                     float t = Mathf.SmoothStep(0f, 1f, Mathf.Repeat(phase, 1f) * (turn + pause) / turn);
                     return new Vector4(0f, 0f, 0f, size * (phase < 1f ? t - 0.5f : 0.5f - t));
                 }
-                case Motion.Walk:
-                    phase += step * rate;
-                    return new Vector4(0.007f * size * Mathf.Sin(Mathf.PI * phase), 0.01f * size * Mathf.Sin(2f * Mathf.PI * phase), 0f, 0f);
                 case Motion.Jump:
                 {
                     float air = 2f * Mathf.Sqrt(2f * 0.01f * size / 9.81f), all = air + 0.8f;
@@ -449,7 +509,7 @@ namespace lilMCR.SoftPhysics
         void Camera(out Vector3 at, out Quaternion look)
         {
             look = Quaternion.Euler(orbit.y, 180f + orbit.x, 0f);
-            at = turned * new Vector3(0f, -0.12f * unit, 0.05f * unit) - look * Vector3.forward * (1.6f * unit / zoom);
+            at = follow + turned * new Vector3(0f, -0.12f * unit, 0.05f * unit) - look * Vector3.forward * (1.6f * unit / zoom);
         }
 
         // Half of the picture at distance 1.
@@ -562,10 +622,11 @@ namespace lilMCR.SoftPhysics
             {
                 if (sim != null) bodyOnly = GUILayout.Toggle(bodyOnly, SoftText.T("只看身體"), GUILayout.Width(110f));
                 if (sim != null && touch.limbs.Length > 0)
-                {
-                    if (GUILayout.Button(SoftText.T("手舉到胸旁"), GUILayout.Width(120f))) touch.Raise();
-                    if (GUILayout.Button(SoftText.T("手放下"), GUILayout.Width(100f))) touch.Lower();
-                }
+                    using (new EditorGUI.DisabledScope(touch.Animated))
+                    {
+                        if (GUILayout.Button(SoftText.T("手舉到胸旁"), GUILayout.Width(120f))) touch.Raise();
+                        if (GUILayout.Button(SoftText.T("手放下"), GUILayout.Width(100f))) touch.Lower();
+                    }
                 GUILayout.FlexibleSpace();
                 bool stale = sim != null && settings != null && Signature() != builtFrom;
                 if (stale) GUILayout.Label(SoftText.T("設定已改變"), EditorStyles.boldLabel);
@@ -576,6 +637,7 @@ namespace lilMCR.SoftPhysics
             if (Event.current.type == EventType.Repaint) view = r;
             if (sim != null)
             {
+                Drop(r);
                 if (image != null) GUI.DrawTexture(r, image, ScaleMode.StretchToFill, false);
                 TurnBall(BallRect(view));       // r is not known yet in a layout event, and that is when handles look for the mouse
             }
@@ -589,7 +651,8 @@ namespace lilMCR.SoftPhysics
             Ring(r);
             string help = drag == Drag.Touch || (drag == Drag.None && hover != SoftPart.None)
                 ? SoftText.T((drag == Drag.Touch ? touch.Part : hover) == SoftPart.Breast ? "拖曳拉動，放開後彈回" : "拖曳移動手臂，碰到身體會貼著表面；拖曳時轉滾輪調整壓的深度")
-                : SoftText.T("拖曳胸部、手掌或手臂可直接移動，拖曳空白處轉視角，右鍵拖曳或右下角的圓球翻轉全身，滾輪縮放");
+                : SoftText.T(touch.Animated ? "可以拉動胸部，手臂由動畫控制。拖曳空白處轉視角，右鍵拖曳或右下角的圓球翻轉全身，滾輪縮放"
+                    : "拖曳胸部、手掌或手臂可直接移動，拖曳空白處轉視角，右鍵拖曳或右下角的圓球翻轉全身，滾輪縮放");
             Caption(new Rect(r.x, r.yMax - 20f, r.width, 20f), SoftText.F("左 {0:0}°　右 {1:0}°", sim.LeftAngle, sim.RightAngle) + "　" + help);
             string gravity = SoftText.T("重力 ↓");
             if (sim.Field != null && plan.quality >= SoftQuality.High)
@@ -637,13 +700,14 @@ namespace lilMCR.SoftPhysics
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                Choose((Motion)GUILayout.Toolbar((int)motion, new[]
+                Choose((Motion)GUILayout.SelectionGrid((int)motion, new[]
                 {
-                    SoftText.T("靜止"), SoftText.T("上下晃"), SoftText.T("左右晃"), SoftText.T("左右轉半圈"), SoftText.T("走路"), SoftText.T("跳躍"),
-                }));
-                if (GUILayout.Button(SoftText.T("推一下"), GUILayout.Width(80f))) sim.Push(holder.transform.rotation * new Vector3(0.4f, 1.6f, 0f) * unit);
+                    SoftText.T("靜止"), SoftText.T("上下晃"), SoftText.T("左右晃"), SoftText.T("左右轉半圈"), SoftText.T("走路"), SoftText.T("跑步"), SoftText.T("跳躍"), SoftText.T("動畫檔案"),
+                }, 4));
+                if (GUILayout.Button(SoftText.T("推一下"), GUILayout.Width(80f), GUILayout.ExpandHeight(true))) sim.Push(holder.transform.rotation * new Vector3(0.4f, 1.6f, 0f) * unit);
             }
-            if (motion == Motion.Still) return;
+            if (motion == Motion.Clip) ClipField();
+            if (motion == Motion.Still || (motion == Motion.Clip && player.Clip == null)) return;
             using (new EditorGUILayout.HorizontalScope())
             {
                 int m = (int)motion;
@@ -651,11 +715,61 @@ namespace lilMCR.SoftPhysics
                 float width = EditorGUIUtility.labelWidth;
                 EditorGUIUtility.labelWidth = 108f;
                 bool turn = motion == Motion.HalfTurn;
-                far[m] = EditorGUILayout.Slider(SoftText.T(turn ? "幅度（度）" : "幅度（公分）"), far[m], range.least, range.most);
+                if (range.most > 0f) far[m] = EditorGUILayout.Slider(SoftText.T(turn ? "幅度（度）" : "幅度（公分）"), far[m], range.least, range.most);
                 if (range.strength > 0f)
-                    hard[m] = EditorGUILayout.Slider(SoftText.T(turn ? "強度（度／秒）" : "強度（次／秒）"), hard[m], range.weakest, range.strongest);
+                    hard[m] = EditorGUILayout.Slider(SoftText.T(range.most <= 0f ? "速度（倍）" : turn ? "強度（度／秒）" : "強度（次／秒）"), hard[m], range.weakest, range.strongest);
                 EditorGUIUtility.labelWidth = width;
             }
+        }
+
+        // The user's own animation: which one, and where it is.
+        void ClipField()
+        {
+            Rect r = EditorGUILayout.GetControlRect();
+            Drop(r);
+            clip = (AnimationClip)EditorGUI.ObjectField(r, SoftText.T("動畫檔案"), clip, typeof(AnimationClip), false);
+            if (clip == null)
+            {
+                EditorGUILayout.HelpBox(SoftText.T("把動畫檔案拖到這裡或下面的畫面：.anim，或是含有動畫的 FBX。必須是人形（Humanoid）動畫。"), MessageType.Info);
+                return;
+            }
+            if (SoftClip.Check(clip) != SoftClipIssue.None)
+            {
+                EditorGUILayout.HelpBox(SoftText.T("這個檔案不是人形（Humanoid）動畫，不能播放。如果是 FBX，請選取它，在 Inspector 的 Rig 把 Animation Type 改成 Humanoid 再套用。"), MessageType.Warning);
+                return;
+            }
+            if (player.Clip != clip) return;        // starts with the next step
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(SoftText.T(playing ? "暫停" : "播放"), GUILayout.Width(80f)))
+                {
+                    playing = !playing;
+                    if (playing && player.Time >= player.Length) Seek(0f);
+                }
+                EditorGUI.BeginChangeCheck();
+                float at = EditorGUILayout.Slider(Mathf.Round(100f * player.Time) / 100f, 0f, player.Length);
+                if (EditorGUI.EndChangeCheck()) Seek(at);
+                GUILayout.Label(SoftText.F("／ {0:0.0} 秒", player.Length), GUILayout.Width(70f));
+                loop = GUILayout.Toggle(loop, SoftText.T("循環"), GUILayout.Width(80f));
+            }
+        }
+
+        // Also takes a model file, which the field alone would refuse.
+        void Drop(Rect r)
+        {
+            Event e = Event.current;
+            if ((e.type != EventType.DragUpdated && e.type != EventType.DragPerform) || !r.Contains(e.mousePosition)) return;
+            AnimationClip found = SoftClip.Find(DragAndDrop.objectReferences);
+            if (found == null) return;
+            DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+            if (e.type == EventType.DragPerform)
+            {
+                DragAndDrop.AcceptDrag();
+                clip = found;
+                Choose(Motion.Clip);
+                GUI.changed = true;
+            }
+            e.Use();
         }
 
         const float BallSize = 190f;        // Unity draws its handles about 90 points to each side

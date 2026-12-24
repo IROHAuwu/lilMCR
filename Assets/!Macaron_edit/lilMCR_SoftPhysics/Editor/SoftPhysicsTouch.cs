@@ -396,6 +396,15 @@ namespace lilMCR.SoftPhysics
 
         public SoftPart Part { get { return part; } }
 
+        /// <summary>An animation moves the arms. The mouse can still pull the breasts.</summary>
+        public bool Animated { get; private set; }
+
+        public void Animate(bool on)
+        {
+            if (on && !Animated) Restore();     // whoever plays the animation reads the arms before this
+            Animated = on;
+        }
+
         // ---------------------------------------------------------------- what is where
 
         void Bars(List<SoftBar> list)
@@ -448,6 +457,7 @@ namespace lilMCR.SoftPhysics
             }
             foreach (SoftLimb l in limbs)
             {
+                if (Animated) break;
                 Try(l.HandBar, SoftPart.Hand, l.right);
                 foreach (SoftPart what in new[] { SoftPart.UpperArm, SoftPart.LowerArm })
                 {
@@ -559,9 +569,12 @@ namespace lilMCR.SoftPhysics
                 foreach (SoftLimb l in limbs) l.Drop();
                 return;
             }
-            foreach (SoftLimb l in limbs)
-                if (!l.Held) l.Rest();
-            Wrap();
+            if (!Animated)
+            {
+                foreach (SoftLimb l in limbs)
+                    if (!l.Held) l.Rest();
+                Wrap();
+            }
             if (part == SoftPart.None) return;
             float plane = Vector3.Dot(start - ray.origin, facing) / Mathf.Max(0.05f, Vector3.Dot(ray.direction, facing));
             if (part == SoftPart.Breast)
