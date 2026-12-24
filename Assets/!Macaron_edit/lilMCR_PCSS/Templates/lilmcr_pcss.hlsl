@@ -1188,6 +1188,9 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
         lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);   // same transform as lilToon's passes
         o.positionCS = p.positionCS;
         o.positionWS = p.positionWS;
+    #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+        MCR_INDENT_STEP_CS(o.positionCS, p.positionWS, input.uv6)
+    #endif
         o.normalWS = lilTransformNormalOStoWS(input.normalOS, true);
         o.uv0 = input.uv0;
     }

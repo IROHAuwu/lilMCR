@@ -19,6 +19,9 @@ namespace liltoon_MCR.Indent
         const string PropEnable = "_MCR_IndentEnable";
         const string PropMode = "_MCR_IndentBreastMode";
         const float ModeOnly = 1f, ModeProfile = 2f;
+        // How much of its step back from the camera a material makes under clothes. What is under two layers goes further than the
+        // one between them, so the order stays.
+        const float StepOfSkin = 1f, StepOfClothes = 0.2f;
 
         [InitializeOnLoadMethod]
         static void Register()
@@ -67,7 +70,8 @@ namespace liltoon_MCR.Indent
             m.SetColor("_MCR_IndentBreastShadow", Of(look.shadow, "_MCR_IndentShadowColor", "_MCR_IndentShadowIntensity"));
             m.SetVector("_MCR_IndentBreastLook", new Vector4(look.shadowRange ?? m.GetFloat("_MCR_IndentShadowSoftness"),
                 look.shadowSoftness ?? m.GetFloat("_MCR_IndentShadowFalloff"), look.normals ?? m.GetFloat("_MCR_IndentNormalStrength"), look.yields));
-            m.SetVector("_MCR_IndentBreastFrame", look.frame);
+            float step = m.GetVector("_MCR_IndentBreastFrame").w;
+            m.SetVector("_MCR_IndentBreastFrame", new Vector4(look.frame.x, look.frame.y, look.frame.z, step));
             m.SetTexture("_MCR_IndentBreastShape", look.shape);
         }
 
@@ -120,6 +124,15 @@ namespace liltoon_MCR.Indent
             MacaronIndentPlugin.ApplyMaterialSlots(avatar, request.isTemporary, request.save, wanted);
 
             var copies = new Dictionary<Material, Material>();
+            // Clothes that share a material with the skin count as skin.
+            var ofSkin = new HashSet<Material>();
+            void Step(Material copy, Renderer r)
+            {
+                if (r == request.skin) ofSkin.Add(copy);
+                Vector4 frame = copy.GetVector("_MCR_IndentBreastFrame");
+                frame.w = ofSkin.Contains(copy) ? StepOfSkin : StepOfClothes;
+                copy.SetVector("_MCR_IndentBreastFrame", frame);
+            }
             Material Convert(Material source)
             {
                 if (copies.TryGetValue(source, out Material copy)) return copy;
@@ -163,13 +176,14 @@ namespace liltoon_MCR.Indent
                 if (slot.Value >= materials.Length || materials[slot.Value] == null) continue;
                 Material copy = Convert(materials[slot.Value]);
                 if (copy == null) continue;
+                Step(copy, slot.Key);
                 materials[slot.Value] = copy;
                 slot.Key.sharedMaterials = materials;
                 done.Add((slot.Key, slot.Value));
                 if (!targets.Contains(slot.Key)) targets.Add(slot.Key);
             }
             if (targets.Count == 0) return 0f;
-            ConvertSwaps(request, done, Convert);
+            ConvertSwaps(request, done, Convert, Step);
             // A material that cannot take part stays as it is. The others then only keep to their own side, without giving way or
             // coming out, and the wall in the middle stops the breasts where they touch.
             bool all = true;
@@ -189,7 +203,8 @@ namespace liltoon_MCR.Indent
         }
 
         // Outfit animations that put another material into the slot.
-        static void ConvertSwaps(MacaronBreastPress request, HashSet<(Renderer, int)> slots, Func<Material, Material> convert)
+        static void ConvertSwaps(MacaronBreastPress request, HashSet<(Renderer, int)> slots, Func<Material, Material> convert,
+            Action<Material, Renderer> step)
         {
             var session = new MacaronBuildClipUtility.BuildClipSession(request.avatar, request.isTemporary, request.save);
             foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(request.avatar))
@@ -213,6 +228,7 @@ namespace liltoon_MCR.Indent
                         if (m == null || m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) continue;
                         Material copy = convert(m);
                         if (copy == null) continue;
+                        step(copy, r);
                         keys[i].value = copy;
                         changed = true;
                     }

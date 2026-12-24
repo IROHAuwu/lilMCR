@@ -21,6 +21,7 @@ namespace liltoon_MCR.Indent
         const float Gap = 0.003f;           // two layers never need more than this between them
         const float Most = 0.009f;
         const float Reach = 0.03f;          // about the deepest dent: layers further apart never meet.
+        const float Far = 0.08f;            // clothes that span the valley or hang down are this far away at most and still cover
         const float Steep = 0.5f;           // along one piece of cloth or skin the depth below the outermost layer never changes faster
         const float Cell = 0.008f;
         const float Wide = 2f;              // of the breast's radius: the shader's falloff ends at 1.3 and moves with the breast
@@ -220,6 +221,14 @@ namespace liltoon_MCR.Indent
                         depth = new float[s.points.Length];
                     }
                     if (hits.Count > 0) depth[v] = Mathf.Min(Below(hits, surfaces, triangles, Gap * scale), Most * scale);
+                    else
+                    {
+                        // Too far to be pressed together, so the least there is will do: another piece covers it. The belly
+                        // under a breast is not covered by it.
+                        Above(s.points[v], up, Far * scale, scale, surfaces, triangles, grid, seen, ++way, hits);
+                        foreach (Hit h in hits)
+                            if (triangles[h.triangle].renderer != i) depth[v] = Step * scale;
+                    }
                     covers[v] = cover;
                 }
                 if (covers == null) continue;

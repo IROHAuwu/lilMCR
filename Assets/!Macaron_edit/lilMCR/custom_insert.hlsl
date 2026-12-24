@@ -137,11 +137,15 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
         float3 mcrIndentSmoothWS : TEXCOORD##id1;
     #define LIL_CUSTOM_VERT_COPY \
         LIL_V2F_OUT_BASE.mcrIndentPosHand = mcrIndentPosHandVS; \
-        LIL_V2F_OUT_BASE.mcrIndentSmoothWS = mcrIndentSmoothWSVS;
+        LIL_V2F_OUT_BASE.mcrIndentSmoothWS = mcrIndentSmoothWSVS; \
+        MCR_INDENT_STEP_CS(LIL_V2F_OUT_BASE.positionCS, vertexInput.positionWS, input.uv6)
     #define MCR_INDENT_INPUT_POS_HAND input.mcrIndentPosHand
     #define MCR_INDENT_INPUT_SMOOTH input.mcrIndentSmoothWS
 #else
     #define MCR_INDENT_FS_COMPILED 0
+    #if defined(_MCR_INDENT_ON) && (defined(LIL_PASS_FORWARD) || defined(LIL_PASS_FORWARDADD)) && !defined(LIL_LITE) && !defined(LIL_FUR) && !defined(LIL_FAKESHADOW)
+        #define LIL_CUSTOM_VERT_COPY MCR_INDENT_STEP_CS(LIL_V2F_OUT_BASE.positionCS, vertexInput.positionWS, input.uv6)
+    #endif
     #define MCR_INDENT_INPUT_POS_HAND float4(0.0, 0.0, 0.0, 0.0)
     #define MCR_INDENT_INPUT_SMOOTH float3(0.0, 1.0, 0.0)
 #endif
@@ -177,13 +181,19 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
     #define MCR_INDENT_OS_CALL
 #endif
 
+#if defined(_MCR_INDENT_ON) && defined(LIL_PASS_SHADOWCASTER) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW)
+    #define MCR_INDENT_DEPTH_STEP(positionOS) MCR_INDENT_STEP_OS(positionOS, input.uv6)
+#else
+    #define MCR_INDENT_DEPTH_STEP(positionOS)
+#endif
+
 // Unified LIL_CUSTOM_VERTEX_OS order: Contact Indent -> ShadowCaster Outline snapshot -> Uzumore.
 #if defined(LIL_OUTLINE) && defined(LIL_PASS_SHADOWCASTER)
-    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL mcrMeshPositionOS = positionOS;
+    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL mcrMeshPositionOS = positionOS; MCR_INDENT_DEPTH_STEP(mcrMeshPositionOS)
 #elif MCR_UZU_COMPILED
     #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL Macaron_UzumoreOS(input.normalOS, uvMain, positionOS);
 #elif defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FAKESHADOW) && !defined(LIL_PASS_META) && !defined(LIL_PASS_MOTIONVECTORS)
-    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL
+    #define LIL_CUSTOM_VERTEX_OS MCR_INDENT_OS_CALL MCR_INDENT_DEPTH_STEP(positionOS)
 #endif
 
 // Black pixel light (the lilMCR PCSS light, or any light whose color is exactly 0) in lilToon's ForwardAdd pass
@@ -810,6 +820,9 @@ MCRSurface MCR_GetSurface(lilFragData fd, MCRDepthInfo di, out float coverDepth)
 #endif
     s.depth = max(LIL_TO_LINEARDEPTH(fd.positionCS.z, s.centerCS), MCR_EPS);
     s.viewDepth = max(fd.positionCS.w, MCR_TINY);   // SV_Position.w = view depth
+#if defined(MCR_INDENT_INCLUDED)
+    MCR_INDENT_STEP_DEPTH(s.depth, s.viewDepth)
+#endif
     float3 centerRay = MCR_ViewRay(s.centerCS, di);
 
     // Depth-only covers (the eye lid of Eye AO Guard) sit in the depth texture in front of a surface that is still

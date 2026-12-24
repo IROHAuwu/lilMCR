@@ -58,7 +58,7 @@ public static class SoftPhysicsChecks
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
             NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent,
-            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, ClothesFollowTheSkin, PressedSkinStaysWhole, SettingsShowAtOnce, RingsTurnOneAxis })
+            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, ClothesFollowTheSkin, PressedSkinStaysWhole, CoveredSkinStepsBack, SettingsShowAtOnce, RingsTurnOneAxis })
         {
             try { test(); }
             catch (Exception e)
@@ -2185,6 +2185,9 @@ public static class SoftPhysicsChecks
         #define LIL_SAMPLE_2D_LOD(t,s,u,l) t.SampleLevel(s,u,l)
         #define LIL_COMMON_INCLUDED 1
         #define LIL_MATRIX_M _TestMatrix
+        float4x4 _TestView, _TestProj; float _TestStep;
+        #define LIL_MATRIX_V _TestView
+        #define LIL_MATRIX_P _TestProj
         struct lilFragData { float3 N,origN,L,V,reflectionN,matcapN,matcap2ndN; float3x3 TBN,cameraMatrix; float ln,nvabs,nv; float2 uvRim,uvMat,uvMain; };
         float3 lilTransformOStoWS(float3 p) { return mul(_TestMatrix, float4(p, 1)).xyz; }
         float3 lilTransformWStoOS(float3 p) { return mul(_TestInverse, float4(p, 1)).xyz; }
@@ -2199,6 +2202,7 @@ public static class SoftPhysicsChecks
             Macaron_IndentOS(p, n, t, i.uv6, i.uv, true, shade);
             V o;
             o.w = float4(lilTransformOStoWS(p.xyz), i.id + 1.0);
+            if(_TestStep > 0.5) MCR_IndentStepBack(o.w.xyz, i.uv6);
             float2 at = (float2(i.id % (uint)_TestSize.x, i.id / (uint)_TestSize.x) + 0.5) / _TestSize.xy * 2.0 - 1.0;
             #if UNITY_UV_STARTS_AT_TOP
                 at.y = -at.y;
@@ -2213,8 +2217,9 @@ public static class SoftPhysicsChecks
 }", false);
     }
 
-    /// <summary>World places of all vertices of a renderer of the preview, before and after Skin Press.</summary>
-    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after)
+    /// <summary>World places of all vertices of a renderer of the preview, before and after Skin Press. With a camera: where the
+    /// depth of the skin is drawn for it.</summary>
+    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null)
     {
         Material from = r.sharedMaterials.First(m => m != null && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
         var material = new Material(shader);
@@ -2260,6 +2265,9 @@ public static class SoftPhysicsChecks
             material.SetMatrix("_TestMatrix", place);
             material.SetMatrix("_TestInverse", place.inverse);
             material.SetVector("_TestSize", new Vector4(width, height));
+            material.SetFloat("_TestStep", view.HasValue ? 1f : 0f);
+            material.SetMatrix("_TestView", view ?? Matrix4x4.identity);
+            material.SetMatrix("_TestProj", projection ?? Matrix4x4.identity);
             rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             RenderTexture.active = rt;
             GL.Clear(false, true, Color.clear);
@@ -2407,6 +2415,133 @@ public static class SoftPhysicsChecks
                 }
             Debug.Log("MCR INFO pressed skin: " + string.Join(", ", seen));
             Check($"they really met {pressed}", pressed >= 8);
+        }
+        finally { Object.DestroyImmediate(shader); }
+    }
+
+    // Skin under clothes steps back from the camera when a breast is far from its place or an arm dents it, straight along the
+    // line of sight, further than the clothes do. At rest, and where nothing lies on it, it stays where it is.
+    static void CoveredSkinStepsBack()
+    {
+        if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        Shader shader = Pressing(), look = Shader.Find("Macaron/lilToon");
+        Check("test shader: " + string.Join(" / ", ShaderUtil.GetShaderMessages(shader).Select(m => m.message)), !ShaderUtil.ShaderHasError(shader));
+        try
+        {
+            foreach (float size in new[] { 1f, 0.4f })
+                using (var f = new Fixture(true))
+                {
+                    f.root.transform.localScale = size * Vector3.one;
+                    SkinnedMeshRenderer coat = f.Patch("Coat", 24, 0.008f, 0.7f);
+                    // The coat and the shirt leave the right end of the patch bare.
+                    foreach (SkinnedMeshRenderer r in new[] { f.cloth, coat }) Half(r);
+                    f.body.sharedMaterial = f.Own(new Material(look) { name = "Skin" });
+                    f.cloth.sharedMaterial = coat.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
+                    var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+                    try
+                    {
+                        type.GetField("settings", Any).SetValue(w, f.settings);
+                        type.GetMethod("Rebuild", Any).Invoke(w, null);
+                        Check("preview ready: " + type.GetProperty("Problem", Any).GetValue(w), (bool)type.GetProperty("Ready", Any).GetValue(w));
+                        object sim = type.GetProperty("Sim", Any).GetValue(w), plan = type.GetProperty("Plan", Any).GetValue(w), dents = type.GetField("dents", Any).GetValue(w);
+                        var chest = (Transform)Get(plan, "chest");
+                        var all = ((System.Collections.IEnumerable)dents.GetType().GetProperty("Renderers").GetValue(dents)).Cast<SkinnedMeshRenderer>().ToArray();
+                        void Wait(float seconds) { type.GetMethod("Advance", Any).Invoke(w, new object[] { seconds }); }
+                        Vector3 middle = chest.TransformPoint(new Vector3(0f, 0.05f, 0.1f));
+                        // In front, from the side with perspective, as in a mirror, and without perspective.
+                        var eyes = new List<(string name, Matrix4x4 view, Matrix4x4 projection, Vector3 at, bool flat)>();
+                        Matrix4x4 wide = Matrix4x4.Perspective(60f, 1f, 0.01f, 100f), flat = Matrix4x4.Ortho(-1f, 1f, -1f, 1f, 0.01f, 100f);
+                        void Eye(string name, Vector3 local, Matrix4x4 projection, bool mirrored)
+                        {
+                            Vector3 at = chest.TransformPoint(local);
+                            Matrix4x4 view = Matrix4x4.Scale(new Vector3(mirrored ? -1f : 1f, 1f, -1f)) * Matrix4x4.TRS(at, Quaternion.LookRotation(middle - at), Vector3.one).inverse;
+                            eyes.Add((name, view, projection, at, projection.m33 > 0.5f));
+                        }
+                        Eye("front", new Vector3(0f, 0.05f, 0.8f), wide, false);
+                        Eye("side", new Vector3(0.5f, 0.3f, 0.5f), wide, false);
+                        Eye("mirror", new Vector3(-0.3f, 0f, 0.6f), wide, true);
+                        Eye("flat", new Vector3(0.2f, 0.05f, 0.8f), flat, false);
+
+                        // The longest step of each renderer, seen from every camera.
+                        Dictionary<string, float> Steps(string what)
+                        {
+                            var most = new Dictionary<string, float>();
+                            foreach (SkinnedMeshRenderer r in all)
+                            {
+                                var uv = new List<Vector2>();
+                                r.sharedMesh.GetUVs(6, uv);
+                                Pressed(shader, r, out _, out Vector3[] at);
+                                most[r.name] = 0f;
+                                foreach (var eye in eyes)
+                                {
+                                    Pressed(shader, r, out _, out Vector3[] drawn, eye.view, eye.projection);
+                                    Vector3 ahead = (middle - eye.at).normalized;
+                                    float sideways = 0f, forward = 0f, bare = 0f;
+                                    for (int v = 0; v < at.Length; v++)
+                                    {
+                                        Vector3 step = drawn[v] - at[v], sight = eye.flat ? ahead : (at[v] - eye.at).normalized;
+                                        most[r.name] = Mathf.Max(most[r.name], step.magnitude);
+                                        forward = Mathf.Max(forward, -Vector3.Dot(step, sight));
+                                        sideways = Mathf.Max(sideways, Vector3.Cross(step, sight).magnitude);
+                                        if (uv[v].y <= 1f) bare = Mathf.Max(bare, step.magnitude);
+                                    }
+                                    string label = $"size {size}, {what}, {r.name}, {eye.name}: ";
+                                    Check(label + $"nothing on the screen moves {1000f * sideways:F4} mm", sideways < 5e-6f);
+                                    Check(label + $"never closer {1000f * forward:F4} mm", forward < 5e-6f);
+                                    Check(label + $"bare skin stays {1000f * bare:F4} mm", bare < 1e-6f);
+                                }
+                            }
+                            return most;
+                        }
+
+                        Check("three layers", all.Length == 3);
+                        float Step(string name) { return all.First(r => r.name == name).sharedMaterials.First(m => m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON")).GetVector("_MCR_IndentBreastFrame").w; }
+                        Check($"clothes step less than skin {Step("Shirt")} {Step("Body")}", Step("Shirt") > 0f && Step("Shirt") < 0.5f * Step("Body"));
+                        Wait(2f);
+                        foreach (var x in Steps("rest")) Check($"size {size}: {x.Key} stays at rest {1000f * x.Value:F4} mm", x.Value == 0f);
+
+                        Vector3 home = (Vector3)sim.GetType().GetMethod("Weight").Invoke(sim, new object[] { false });
+                        float last = 0f;
+                        foreach (float mm in new[] { 30f, 90f })
+                        {
+                            for (int i = 1; i <= 15; i++)
+                            {
+                                sim.GetType().GetMethod("Grab").Invoke(sim, new object[] { false, home + 0.001f * mm * i / 15f * size * chest.right });
+                                Wait(1f / 30f);
+                            }
+                            Wait(0.7f);
+                            Dictionary<string, float> far = Steps($"pulled {mm}");
+                            Debug.Log($"MCR INFO steps, size {size}, pulled {mm}: " + string.Join(", ", far.Select(x => $"{x.Key} {1000f * x.Value:F2} mm")));
+                            Check($"size {size}: further away, further back", far["Body"] > last + 0.0005f * size);
+                            Check($"size {size}: the shirt goes less far", far["Shirt"] > 0f && far["Shirt"] < 0.5f * far["Body"]);
+                            Check($"size {size}: the outermost layer stays", far["Coat"] == 0f);
+                            Check($"size {size}: not without end {1000f * far["Body"]:F1} mm", far["Body"] < 0.045f * size);
+                            last = far["Body"];
+                        }
+                        sim.GetType().GetMethod("Let").Invoke(sim, new object[] { false });
+                        Wait(4f);
+                        foreach (var x in Steps("let go")) Check($"size {size}: {x.Key} comes back {1000f * x.Value:F4} mm", x.Value < 0.0003f * size);
+
+                        // A hand pressed into the breast in front of it.
+                        object touch = type.GetProperty("Touch", Any).GetValue(w);
+                        object limb = ((Array)Get(touch, "limbs")).Cast<object>().First(l => !(bool)Get(l, "right"));
+                        Vector3 hand = (Vector3)limb.GetType().GetProperty("Palm").GetValue(limb), skin = (Vector3)sim.GetType().GetMethod("Skin").Invoke(sim, new object[] { false });
+                        object[] Front(Vector3 p) { return new object[] { new Ray(p + chest.forward, -chest.forward), -chest.forward }; }
+                        Check("takes the hand", (bool)touch.GetType().GetMethod("Take").Invoke(touch, Front(hand)));
+                        for (int i = 1; i <= 90; i++)
+                        {
+                            touch.GetType().GetMethod("Aim").Invoke(touch, Front(Vector3.Lerp(hand, skin, i / 60f)));
+                            Wait(1f / 60f);
+                        }
+                        touch.GetType().GetMethod("Press").Invoke(touch, new object[] { 0.03f * size });
+                        Wait(1f);
+                        Dictionary<string, float> held = Steps("hand");
+                        Debug.Log($"MCR INFO steps, size {size}, hand: " + string.Join(", ", held.Select(x => $"{x.Key} {1000f * x.Value:F2} mm")));
+                        Check($"size {size}: a hand lets the skin step back {1000f * held["Body"]:F2} mm", held["Body"] > 0.0005f * size && held["Coat"] == 0f);
+                    }
+                    finally { Object.DestroyImmediate(w); }
+                }
         }
         finally { Object.DestroyImmediate(shader); }
     }

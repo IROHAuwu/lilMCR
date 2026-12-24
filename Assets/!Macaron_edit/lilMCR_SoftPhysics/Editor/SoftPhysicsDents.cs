@@ -78,6 +78,7 @@ namespace lilMCR.SoftPhysics
                 return new Color(color.r, color.g, color.b, strength);
             }
             float radius = 0.5f * (plan.left.shape.radius + plan.right.shape.radius) / scale;
+            Vector3 right = plan.right.Mark - plan.left.Mark;
             return new MacaronBreastLook
             {
                 softness = Mathf.Clamp(0.35f * radius, 0.012f, 0.045f) * look.softness,
@@ -90,7 +91,7 @@ namespace lilMCR.SoftPhysics
                 normals = look.relief == usual.relief ? (float?)null : look.relief,
                 yields = plan.designedPress > 0f ? plan.yields : 0f,
                 shape = plan.inner?.Picture,
-                frame = plan.inner != null ? new Vector4(plan.inner.half, plan.inner.right.x, plan.inner.right.y, 0f) : Vector4.zero,
+                frame = new Vector4(plan.inner != null ? plan.inner.half : 0f, right.y / scale, right.z / scale, 0f),
             };
         }
 

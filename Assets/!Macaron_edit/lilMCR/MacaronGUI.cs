@@ -82,6 +82,8 @@ namespace liltoon_MCR
         public readonly List<KeyValuePair<Renderer, int>> slots = new List<KeyValuePair<Renderer, int>>();
         public float depth;
         public MacaronBreastLook look;
+        /// <summary>The avatar's skin. Under clothes it steps back further than they do, so they stay in front in large movements.</summary>
+        public Renderer skin;
         public bool divide;         // PC: finer triangles where something touches ("contact tessellation")
         public float press;         // how far each side may be pushed flat against the other before only the whole breast gives way
         public Action<UnityEngine.Object> save;

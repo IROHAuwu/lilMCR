@@ -168,6 +168,40 @@ float3x4 MCR_BreastWay(float4x4 mark, float3 rest, float3x3 chest, float yields)
                     turn._m20, turn._m21, turn._m22 - 1.0, move.z);
 }
 
+// How far each breast has been carried away from its place at rest. Clothes take other weights along than the skin, so the
+// further it goes, the further the skin may come out of them. See MCR_IndentStepBack.
+static float3 mcrRestLeft = float3(0.0, 0.0, 0.0);
+static float3 mcrRestRight = float3(0.0, 0.0, 0.0);
+static float2 mcrStep = float2(0.0, 0.0);               // left, right: metres
+static float mcrDented = 0.0;                           // how far a hand or an arm has pushed this vertex, metres
+#define MCR_STEP_SHARE 0.4          // of the way
+#define MCR_STEP_MOST 0.5           // of the breast's radius
+#define MCR_STEP_SLACK 0.02         // of the radius: breathing and rounding do nothing
+
+float MCR_BreastStep(float4 breast, float3 rest)
+{
+    float3 way = breast.xyz - rest;
+    return breast.w > 1e-5 ? clamp(MCR_STEP_SHARE * (sqrt(max(dot(way, way), 0.0)) - MCR_STEP_SLACK * breast.w), 0.0, MCR_STEP_MOST * breast.w) : 0.0;
+}
+
+void MCR_BreastMoves(float2 leftShape, float2 rightShape)
+{
+    mcrStep = float2(0.0, 0.0);
+    if(_MCR_IndentBreastFrame.w <= 0.0) return;
+    float4x4 self = _VRChatContact_Transforms_MCR_SoftPair[MCR_BREAST_SELF_INDEX];
+    float3 across = self._m00_m10_m20, up = self._m01_m11_m21, front = self._m02_m12_m22;
+    float3 len2 = float3(dot(across, across), dot(up, up), dot(front, front));
+    if(min(len2.x, min(len2.y, len2.z)) <= 1e-12) return;
+    float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
+    float scale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float3 origin = self._m03_m13_m23;
+    float3 axis = across * rsqrt(len2.x);
+    mcrRestLeft = origin - axis * leftShape.x;
+    mcrRestRight = origin + axis * rightShape.x
+        + (up * (rsqrt(len2.y) * _MCR_IndentBreastFrame.y) + front * (rsqrt(len2.z) * _MCR_IndentBreastFrame.z)) * scale;
+    mcrStep = _MCR_IndentBreastFrame.w * float2(MCR_BreastStep(mcrBreastLeft, mcrRestLeft), MCR_BreastStep(mcrBreastRight, mcrRestRight));
+}
+
 // shape: distance from the middle to the skin's plane at rest, and how far it can come closer before the skins meet.
 void MCR_BreastMeeting(float2 leftShape, float2 rightShape, float4x4 leftMark, float4x4 rightMark)
 {
@@ -263,6 +297,7 @@ int MCR_IndentReadSources(float3 posWS, bool onlyNear)
             last = i + 1;
         }
     }
+    MCR_BreastMoves(leftShape, rightShape);
     MCR_BreastMeeting(leftShape, rightShape, leftMark, rightMark);
     mcrPairRead = true;
     return mcrIndentHands + last;
@@ -743,6 +778,7 @@ static float mcrBreastShare = 0.0;
 // Comes last: a hand or an arm may have pushed the skin towards the other side.
 #define MCR_INDENT_PRESS_OS(push, len2, net) \
     { \
+        mcrDented = abs(net) + sqrt(max(len2, 0.0)); \
         push += MCR_BreastPress(origPosWS - smoothWS * (net) + push, mcrBreastShare, mcrLocalBulge) * mask; \
         len2 = mcrMeetOn ? 1.0 : dot(push, push); \
     }
@@ -754,6 +790,60 @@ static float mcrBreastShare = 0.0;
     }
 #define MCR_INDENT_PRESS_TURNS (mcrMeetOn && abs(mcrBreastShare) >= 0.004)
 #define MCR_INDENT_PRESS_TURN(n) n = MCR_BreastTurn(n, origPosWS, mcrBreastShare, mcrLocalBulge);
+// Skin that has clothes on it takes a step back from the camera, along the line of sight. It stays where it is on the screen and
+// keeps its shape, but where a large movement has brought it out of the clothes, they are in front again. At rest nothing
+// moves, skin without clothes on it never does, and what is behind the skin by more than the step stays behind it.
+#if defined(LIL_MATRIX_V) && defined(LIL_MATRIX_P)
+// 1 on the breast, 0 further out. What counts is the place at rest: up to twice the radius from there the build knows what
+// lies on what, and nothing may step back without what is under it.
+float MCR_StepNear(float3 p, float4 breast, float3 rest, float share)
+{
+    float3 d = p - rest - (breast.xyz - rest) * saturate(share);
+    return 1.0 - smoothstep(1.1, 1.7, sqrt(max(dot(d, d), 0.0)) / max(breast.w, 1e-5));
+}
+
+// True when the place moves.
+bool MCR_IndentStepBack(inout float3 p, float2 uv6)
+{
+    float covered = _MCR_IndentUV6Ready > 0.5 ? saturate(0.25 * (uv6.y - 1.0)) : 0.0;
+    float most = _MCR_IndentBreastFrame.w * MCR_STEP_MOST * max(mcrBreastLeft.w, mcrBreastRight.w);
+    if(covered <= 0.0 || most <= 0.0 || mcrStep.x + mcrStep.y + mcrDented <= 1e-6) return false;
+    float step = 0.0, share = MCR_BreastShare(uv6, 0);
+    if(mcrStep.x > 0.0) step = mcrStep.x * MCR_StepNear(p, mcrBreastLeft, mcrRestLeft, -share);
+    if(mcrStep.y > 0.0) step = max(step, mcrStep.y * MCR_StepNear(p, mcrBreastRight, mcrRestRight, share));
+    step = min(step + MCR_STEP_SHARE * _MCR_IndentBreastFrame.w * mcrDented, most) * covered;
+    if(step <= 1e-6) return false;
+    // From the matrix, so each eye and a mirror get their own. Perspective: away from the camera; orthographic: straight ahead.
+    float3x3 turn = (float3x3)LIL_MATRIX_V;
+    float3 sight = -turn[2];
+    if(abs(LIL_MATRIX_P._m33) < 0.5)
+    {
+        sight = p + mul(LIL_MATRIX_V._m03_m13_m23, turn);
+        sight *= rsqrt(max(dot(sight, sight), 1e-8));
+    }
+    p += sight * step;
+    return true;
+}
+// Only the depth that is compared changes: place, light and textures stay those of the skin itself, and w its real distance.
+#define MCR_INDENT_STEP_CS(positionCS, positionWS, uv6) \
+    { \
+        float3 mcrStepped = positionWS; \
+        if(MCR_IndentStepBack(mcrStepped, uv6)) \
+        { \
+            float4 mcrSteppedCS = lilTransformWStoCS(mcrStepped); \
+            if(positionCS.w > MCR_TINY && mcrSteppedCS.w > MCR_TINY) positionCS.z = mcrSteppedCS.z / mcrSteppedCS.w * positionCS.w; \
+        } \
+    }
+// The camera depth texture shows the same. Lights look from somewhere else, so their shadow maps keep the real place.
+#define MCR_INDENT_STEP_OS(positionOS, uv6) \
+    if(Macaron_IsCameraDepthView()) \
+    { \
+        float3 mcrStepped = lilTransformOStoWS(positionOS.xyz); \
+        if(MCR_IndentStepBack(mcrStepped, uv6)) positionOS.xyz = lilTransformWStoOS(mcrStepped); \
+    }
+// What the screen-space shadows measure from: the skin itself, not where it was put behind its clothes.
+#define MCR_INDENT_STEP_DEPTH(depth, w) if(abs(LIL_MATRIX_P._m33) < 0.5 && depth - w > 0.0005) depth = w;
+#endif
 // Tessellation: the widest softness anywhere on the material, and nothing outside the breasts when the effect is only there.
 // Both ends decide together, so an edge shared by two triangles keeps one factor.
 #define MCR_INDENT_EDGE_SOFTNESS max(_MCR_IndentSoftness, _MCR_IndentBreastSoftness)
@@ -808,6 +898,11 @@ float MCR_BreastEdgePress(float3 a, float3 b)
 #define MCR_INDENT_EDGE_SOFTNESS _MCR_IndentSoftness
 #define MCR_INDENT_EDGE(p, a, b)
 #define MCR_INDENT_NOR_BREAST
+#endif
+#if !defined(MCR_INDENT_STEP_CS)
+    #define MCR_INDENT_STEP_CS(positionCS, positionWS, uv6)
+    #define MCR_INDENT_STEP_OS(positionOS, uv6)
+    #define MCR_INDENT_STEP_DEPTH(depth, w)
 #endif
 
 // Thread-local predecoded UV6 state populated by Tessellation domain() before calling vert(output) once.

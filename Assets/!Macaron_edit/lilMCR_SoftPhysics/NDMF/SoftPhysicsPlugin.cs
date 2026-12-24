@@ -85,6 +85,7 @@ namespace lilMCR.SoftPhysics
                 avatar = avatar,
                 depth = plan.Deepest / scale,
                 look = SoftDents.LookOf(plan, settings.look, scale),
+                skin = plan.body,
                 divide = settings.divide,
                 press = (settings.wholeRange ? plan.designedPress : plan.press) / scale,      // the preview sets it while it runs
                 save = o => ctx.AssetSaver.SaveAsset(o),
