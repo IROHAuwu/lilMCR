@@ -97,6 +97,7 @@ namespace liltoon_MCR.ColorChanger
             s_stylesReady = true;
         }
         bool regen;
+        bool recovering;
         double lastRegen;
         string error;
 
@@ -451,11 +452,21 @@ namespace liltoon_MCR.ColorChanger
 
             if(target != null && working == null)
             {
-                // Applied component was deleted or undone; recover cleanly before Undo/BeginChangeCheck.
-                CCPreview.Stop();
-                SetTarget(target);
-                if(!analyzed) Analyze();
-                GUIUtility.ExitGUI();
+                // Applied component was deleted or undone. Recover between two repaints: leaving in the middle of a layout logs an error.
+                if(!recovering)
+                {
+                    recovering = true;
+                    EditorApplication.delayCall += () =>
+                    {
+                        recovering = false;
+                        if(this == null || target == null || working != null) return;
+                        CCPreview.Stop();
+                        SetTarget(target);
+                        if(!analyzed) Analyze();
+                        Repaint();
+                    };
+                }
+                return;
             }
 
             EventType evType = Event.current != null ? Event.current.type : EventType.Ignore;
@@ -579,7 +590,7 @@ namespace liltoon_MCR.ColorChanger
                     var style = hl ? s_matRowBoldStyle : s_matRowStyle;
                     if(GUILayout.Button(new GUIContent(m.material != null ? m.material.name : "-", T("點一下在場景中標示")), style, GUILayout.MinWidth(120f)))
                         Highlight(m.material);
-                    GUILayout.Label(!m.supported ? T("不支援") : m.lilMCR ? "lilMCR" : "lilToon", EditorStyles.miniLabel, GUILayout.Width(52f));
+                    GUILayout.Label(!m.supported ? T("不支援") : m.lilMCR ? "lilMCR" : "lilToon", EditorStyles.miniLabel, MacaronGUI.FitWidth(T("不支援"), EditorStyles.miniLabel, 52f));
                     using(new EditorGUI.DisabledScope(!m.supported))
                     {
                         string why = m.byEyeBones ? T("依據：網格在 LeftEye／RightEye 骨骼上")
@@ -857,7 +868,7 @@ namespace liltoon_MCR.ColorChanger
                     bool np = GUILayout.Toggle(picking, pc, EditorStyles.miniButton, GUILayout.Width(EditorStyles.miniButton.CalcSize(pc).x + 12f));
                     GUI.backgroundColor = c;
                     if(np != picking) SetPartPick(np ? g : null);
-                    if(GUILayout.Button(new GUIContent("✕", T("刪除")), EditorStyles.miniButton, GUILayout.Width(22f))) remove = g;
+                    if(GUILayout.Button(new GUIContent("✕", T("刪除")), EditorStyles.miniButton, GUILayout.Width(24f))) remove = g;
                 }
                 if(!open) continue;
                 EditorGUI.indentLevel++;
@@ -874,7 +885,7 @@ namespace liltoon_MCR.ColorChanger
                         GUILayout.Space(EditorGUI.indentLevel * 12f);
                         string mesh = slot != null ? SlotLabel(slot) : f.path + T("（找不到）");
                         if(GUILayout.Button(F("{0}：{1} 個部分", mesh, m.Count()), EditorStyles.miniLabel) && slot != null) HighlightRenderer(slot.renderer);
-                        if(GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(20f)))
+                        if(GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(24f)))
                         {
                             g.parts.RemoveAll(x => x.path == f.path && x.submesh == f.submesh);
                             GUI.changed = true;
@@ -1342,7 +1353,7 @@ namespace liltoon_MCR.ColorChanger
             using(new EditorGUILayout.HorizontalScope())
             {
                 pickMain = EditorGUILayout.ColorField(new GUIContent(T("起點顏色")), pickMain, true, false, false);
-                if(GUILayout.Button(new GUIContent(T("用目前基底色"), T("把起點顏色設成目前的基底色")), EditorStyles.miniButton, GUILayout.Width(90f)))
+                if(GUILayout.Button(new GUIContent(T("用目前基底色"), T("把起點顏色設成目前的基底色")), EditorStyles.miniButton, MacaronGUI.FitWidth(T("用目前基底色"), EditorStyles.miniButton, 90f)))
                     pickMain = working.outfit.baseColor;
             }
             DrawPaletteGrid(CCPalettes.FromMain(pickMain));
@@ -1479,7 +1490,7 @@ namespace liltoon_MCR.ColorChanger
                             EditorGUI.DrawRect(sw, kv.Key.Result);
                         }
                     GUILayout.FlexibleSpace();
-                    if(GUILayout.Button(new GUIContent(T("個別換色"), T("給這個網格自己的顏色")), EditorStyles.miniButton, GUILayout.Width(70f)))
+                    if(GUILayout.Button(new GUIContent(T("個別換色"), T("給這個網格自己的顏色")), EditorStyles.miniButton, MacaronGUI.FitWidth(T("個別換色"), EditorStyles.miniButton, 70f)))
                         AddMeshColor(grp.First().sl, true);
                 }
                 if(!open) continue;
@@ -2059,7 +2070,7 @@ namespace liltoon_MCR.ColorChanger
             if(picked != shown) { color = picked; keep = false; GUI.changed = true; }
             EnsureStyles();
             var cs = keep ? s_chipAccentStyle : s_chipMutedStyle;
-            if(GUI.Button(chip, new GUIContent(keep ? "● " + T("髮色") : "○ " + T("髮色"), T("這一端用頭髮本來的顏色")), cs)) { keep = !keep; GUI.changed = true; }
+            if(GUI.Button(chip, new GUIContent((keep ? "● " : "○ ") + T("髮色"), T("這一端用頭髮本來的顏色")), cs)) { keep = !keep; GUI.changed = true; }
             GUI.Label(new Rect(x - 6f, bar.y - 2f, 12f, bar.height + 6f), new GUIContent("", which == 0 ? T("拖曳：從這裡開始變色") : T("拖曳：到這裡變完")));
         }
 

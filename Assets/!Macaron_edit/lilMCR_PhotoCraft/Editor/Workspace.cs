@@ -247,7 +247,7 @@ namespace Chromaloom
                 y+=24;
                 y+=DrawMainTextureTiles(g,right,y,panel,wide,ev);
                 var c=g.channels[g.tab];if(!compare)CommandBar(g,c,wide,languageLeft+34,ev);
-                if(selected!=c){frameMode=0;showPsdMainColor=false;showOriginalLayerTone=false;showPsdChannelGrade=false;Run(()=>DisplayGroupChannel(g,c));}
+                if(selected!=c){frameMode=0;showPsdMainColor=false;showOriginalLayerTone=false;showPsdChannelGrade=false;var note=message;Run(()=>DisplayGroupChannel(g,c));if(!failed)message=note;}   // "Applied" after a save is still to be read
                 if(moveDrag==null&&!HandleCanvasHistory(g,c,ev)&&!HandleClipboard(g,c,ev)&&ev.type==EventType.KeyDown&&!EditorGUIUtility.editingTextField&&!compare){
                     int key=Array.IndexOf(ShortcutKeys,ev.keyCode);
                     if(ev.control&&ev.keyCode==KeyCode.S&&IsPsdWorkspace(c)){Run(()=>ExportPSD(c));ev.Use();}

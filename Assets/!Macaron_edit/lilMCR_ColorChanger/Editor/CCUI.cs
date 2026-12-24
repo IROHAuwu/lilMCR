@@ -171,7 +171,7 @@ namespace liltoon_MCR.ColorChanger
                 bool changed = Mathf.Abs(value - def) > 1e-4f;
                 using(new EditorGUI.DisabledScope(!changed))
                 {
-                    if(GUILayout.Button(new GUIContent("↺", CCText.T("還原預設值")), EditorStyles.miniButton, GUILayout.Width(22f))) { value = def; GUI.changed = true; GUI.FocusControl(null); }
+                    if(GUILayout.Button(new GUIContent("↺", CCText.T("還原預設值")), EditorStyles.miniButton, GUILayout.Width(26f))) { value = def; GUI.changed = true; GUI.FocusControl(null); }
                 }
             }
             return value;
@@ -185,7 +185,7 @@ namespace liltoon_MCR.ColorChanger
             if(Event.current.type == EventType.Repaint)
             {
                 float x0 = r.x + EditorGUIUtility.labelWidth + 2f;
-                float x1 = r.xMax - 22f - 4f - 54f;
+                float x1 = r.xMax - 26f - 4f - 54f;
                 var l = new GUIStyle(cardSub) { alignment = TextAnchor.UpperLeft, fontSize = 9, wordWrap = false };
                 var rr = new GUIStyle(l) { alignment = TextAnchor.UpperRight };
                 GUI.Label(new Rect(x0, r.y - 2f, Mathf.Max(10f, x1 - x0), 12f), leftEnd, l);
@@ -261,6 +261,7 @@ namespace liltoon_MCR.ColorChanger
             }
             var nameStyle = new GUIStyle(EditorStyles.centeredGreyMiniLabel);
             if(selected) nameStyle.fontStyle = FontStyle.Bold;
+            if(nameStyle.CalcSize(new GUIContent(name)).x > r.width) nameStyle.fontSize = 8;
             GUI.Label(new Rect(r.x, r.y + 28f, r.width, 15f), name, nameStyle);
             EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
             return GUI.Button(r, new GUIContent("", name), GUIStyle.none);
@@ -287,18 +288,16 @@ namespace liltoon_MCR.ColorChanger
         public static void PaletteStrip(string[] labels, Func<int, Color> get, Action<int, Color> set, string[] tips = null)
         {
             Init();
-            using(new EditorGUILayout.HorizontalScope())
+            // Laid out by hand: a layout ColorField asks for more than 200 px, so four of them never fit in the window.
+            Rect row = GUILayoutUtility.GetRect(10f, 42f, GUILayout.ExpandWidth(true));
+            float cell = (row.width + 4f) / labels.Length;
+            for(int i = 0; i < labels.Length; i++)
             {
-                for(int i = 0; i < labels.Length; i++)
-                {
-                    using(new EditorGUILayout.VerticalScope())
-                    {
-                        GUILayout.Label(new GUIContent(labels[i], tips != null && i < tips.Length ? tips[i] : null), EditorStyles.centeredGreyMiniLabel);
-                        Color c = get(i);
-                        Color n = EditorGUILayout.ColorField(GUIContent.none, c, true, false, false, GUILayout.Height(24f));
-                        if(n != c) set(i, n);
-                    }
-                }
+                float x = row.x + cell * i;
+                GUI.Label(new Rect(x, row.y, cell - 4f, 14f), new GUIContent(labels[i], tips != null && i < tips.Length ? tips[i] : null), EditorStyles.centeredGreyMiniLabel);
+                Color c = get(i);
+                Color n = EditorGUI.ColorField(new Rect(x, row.y + 16f, cell - 4f, 24f), GUIContent.none, c, true, false, false);
+                if(n != c) set(i, n);
             }
         }
 

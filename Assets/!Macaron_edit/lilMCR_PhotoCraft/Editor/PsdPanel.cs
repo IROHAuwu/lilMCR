@@ -56,13 +56,11 @@ public sealed partial class PhotoCraft {
         var a=d.active;
         var current=new PsdTreeState(d);
         bool detached=false;
-        if(!RememberLayout(c,()=>{
+        // The PSD owns the empty layer, so it takes nothing from the Undo budget (64 MB each at 4K).
+        RememberLayout(c,()=>{
             if(detached)current.Apply(d);else before.Apply(d);
             detached=!detached;frameMode=2;focus=null;Changed(g,c);
-        },EstimateRowBytes(a),()=>{if(detached){a.Release();a.end?.Release();}})){
-            before.Apply(d);a.Release();a.end?.Release();
-            throw new InvalidOperationException(L("圖層超出 Undo 記憶體上限。","レイヤーが履歴メモリ上限を超えています。"));
-        }
+        },discard:()=>{if(detached){a.Release();a.end?.Release();}});
         frameMode=2;if(!folder)tool=4;Changed(g,c);
     }
 
