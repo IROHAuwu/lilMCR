@@ -397,7 +397,7 @@ namespace liltoon_MCR
             new[] { "影子長度 (m)", "Shadow length (m)", "影の長さ (m)", "그림자 길이 (m)" },
             new[] { "柔和度 (度)", "Softness (degrees)", "柔らかさ (度)", "부드러움 (도)" },
             new[] { "0 = 銳利，數值越大邊緣越柔和。", "0 = sharp; higher values give softer edges.", "0 = くっきり。値が大きいほど縁が柔らかくなります。", "0 = 선명, 값이 클수록 가장자리가 부드러워집니다." },
-            new[] { "忽略前方物體距離 (m)", "Ignore objects closer than (m)", "手前の物体を無視する距離 (m)", "무시할 앞쪽 물체 거리 (m)" },
+            new[] { "忽略前方物體距離 (m)", "Ignore closer than (m)", "手前を無視する距離 (m)", "무시할 앞쪽 물체 거리 (m)" },
             new[] { "比這個距離更靠近鏡頭的物體（例如其他玩家）不會投下陰影。", "Objects closer to the camera than this (e.g. other players) do not cast the shadow.", "これよりカメラに近い物体（他のプレイヤーなど）は影を落としません。", "이 거리보다 카메라에 가까운 물체 (예: 다른 플레이어)는 그림자를 드리우지 않습니다." },
             new[] { "遮蔽物厚度 (m)", "Occluder thickness (m)", "遮蔽物の厚み (m)", "차폐물 두께 (m)" },
             new[] { "背光面排除", "Back-facing rejection", "裏向き面の除外", "역광면 제외" },
@@ -407,7 +407,7 @@ namespace liltoon_MCR
             new[] { "白 = 有陰影、黑 = 無陰影（R 通道）。", "White = shadow, black = no shadow (R channel).", "白 = 影あり、黒 = 影なし（R チャンネル）。", "흰색 = 그림자 있음, 검은색 = 그림자 없음 (R 채널)." },
             new[] { "陰影遮罩強度", "Shadow mask strength", "影マスクの強さ", "그림자 마스크 강도" },
             new[] { "0 = 固定陰影顏色、1 = 帶入材質本身的底色色相，避免接觸陰影顯灰髒。", "0 = fixed shadow color, 1 = inherits the material's own albedo hue so contact shadows do not look muddy gray.", "0 = 固定の影色、1 = マテリアル自身のベース色相を反映し、接触影が濁った灰色になるのを防ぎます。", "0 = 고정 그림자 색, 1 = 머티리얼 본래의 베이스 색상을 반영해 접촉 그림자가 탁한 회색이 되는 것을 방지합니다." },
-            new[] { "陰影邊緣飽和色", "Shadow Edge Saturation Tint", "影の縁の高彩度ベース色", "그림자 경계 고채도 베이스 색" },
+            new[] { "陰影邊緣飽和色", "Edge saturation tint", "影の縁の高彩度ベース色", "경계 고채도 베이스 색" },
             new[] { "在柔和接觸陰影的半影邊緣帶入高飽和底色（需配合柔和度），讓影子落點邊緣貼合物件本身顏色。0 = 關閉。", "Applies a high-saturation albedo hue to the soft contact shadow penumbra edge (requires Softness > 0) so the shadow edge stays true to the receiver surface color. 0 = off.", "ソフトな接触影の半影エッジに高彩度のベースカラーを反映し（柔らかさ > 0 が必要）、影の落ち際をオブジェクト本来の色になじませます。0 = オフ。", "부드러운 접촉 그림자의 반영 경계에 고채도 베이스 색상을 반영해(부드러움 > 0 필요) 그림자 경계가 오브젝트 본래 색상에 어울리게 합니다. 0 = 끔." },
 
             // ---- Sections: occlusion and options ------------------------------------------------

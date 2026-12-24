@@ -225,7 +225,7 @@ namespace lilToon
                 DrawDepthLockBanner(currentAvatar, currentDepthStatus, targets);
             }
             float labelWidth = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = Mathf.Min(190f, EditorGUIUtility.currentViewWidth * 0.4f);
+            EditorGUIUtility.labelWidth = MacaronGUI.WideLabels;
             EditorGUI.BeginChangeCheck();
             try
             {
@@ -521,9 +521,11 @@ namespace lilToon
                         {
                             if(section.Id == "indent")
                         {
+                            bool narrow = EditorGUIUtility.currentViewWidth < 410f;
+                            if(narrow) EditorGUILayout.LabelField(ML.T("預設風格"));
                             using(new EditorGUILayout.HorizontalScope())
                             {
-                                EditorGUILayout.LabelField(ML.T("預設風格"), GUILayout.Width(64f));
+                                if(!narrow) EditorGUILayout.LabelField(ML.T("預設風格"), GUILayout.Width(64f));
                                 if(GUILayout.Button(ML.T("柔和臉部"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.SoftFace));
                                 if(GUILayout.Button(ML.T("彈性肌膚"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.SoftSkin));
                                 if(GUILayout.Button(ML.T("Q彈軟綿"), EditorStyles.miniButton)) EditTargets("Apply lilMCR Indent Preset", m => MacaronCore.ApplyIndentPreset(m, MacaronIndentPreset.SquishyCheek));
@@ -691,7 +693,7 @@ namespace lilToon
             try
             {
                 if(m_MaterialEditor != null) m_MaterialEditor.SetDefaultGUIWidths();
-                EditorGUIUtility.labelWidth = Mathf.Min(oldLabelWidth, sliderRect.width * 0.45f);
+                EditorGUIUtility.labelWidth = Mathf.Min(oldLabelWidth, sliderRect.width * 0.5f);
                 EditorGUI.showMixedValue = sliderProp.hasMixedValue;
                 EditorGUI.BeginChangeCheck();
                 Vector2 lim = sliderProp.rangeLimits;

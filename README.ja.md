@@ -54,6 +54,11 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 | **接触影** Contact Shadow | ライト方向に沿ってアバターに落ちる密着した影。境界の着色とマスク制御に対応 |
 | **オクルージョン** Occlusion | くぼみや面の接する部分を暗くします。4 方式（`SSAO`・`ソフト SSAO`・`GTAO`・`Ray March`）、**Photo** 品質プリセット、65% バイラテラルクアッドフィルタ、半透明用の影しきい値に対応。GTAO は既定でステップ数を減らして約 1.3～1.5 倍高速（粒状感は同じ）、「フルステップ」で従来の精度に戻せます |
 | **深度リムライト** Depth Rim Light | 画面上の実際の前景／背景の深度差から、くっきりした輪郭光を描画します |
+| **Offset Rim** | 指定した方向からのすっきりした縁の光。幅は実寸（cm）なので、近くても遠くても同じ見た目です。2 つ目の光と 2 色の境界、上下のグラデーションに対応し、ゲーム内メニューのライト方向にも連動します |
+| **漫画トーン** Halftone | 影を漫画の印刷のような網点・斜線・星形など 8 種類で描きます。大きさは実寸（cm）。通常の影と PCSS の影は別々にオン／オフできます |
+| **水滴** Droplets | 表面にとどまる水滴と流れ落ちる水滴。どんな姿勢でも地面に向かって流れ、周りの世界を映します |
+| **影の模様** Shadow Pattern | 木漏れ日・ブラインド・窓枠・水面の光・星・桜・菱格子・自前のテクスチャを、本物の影と自然になじませて落とします（PCSS が必要） |
+| **逆光の透過** Transmission | 後ろから光が当たると、耳・指・薄い布などの薄い部分が透けて光ります（PCSS が必要） |
 | **Skin Press（肌のへこみ）** | VRChat Contacts で指・手のひら・カスタム `MCR_Indent` の接触を検出し、薄面貫通防止つきの滑らかな凹み・押圧の赤み・立体陰影・クリアな手の影をリアルタイム描画。**一括設定（Batch Settings）** からのワンクリック導入、`lilMCR` マスタースイッチ自動連動、断面ビジュアル図、4 種のプリセット、メッシュ別マテリアル選択、`UV6` スムース法線ベイク、自分の手同士の潰れ防止に対応 |
 | **部位ディテール** Part Detail | 肌・布の繊維・ストッキング・シルク・ニット・レザー・ヘアライン金属・髪の流れ、または自前のノーマルマップのディテールと専用ハイライト。クリアコート／濡れ、透け感（デニール）にも対応 |
 | **埋もれ** Uzumore | カメラがメッシュの中に入ったとき、頂点をカメラの手前に押し戻して内部が見えないようにします |
@@ -63,7 +68,7 @@ lilToon の見た目と操作感をそのままに、深度ベースの接触影
 
 Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリアント（`Opaque`・`Cutout`・`Transparent`・`Outline`・`Fur`・`Refraction`・`Overlay`・`Multi`・`PCSS`）に対応します。標準の lilMCR 深度・ディテール機能は全バリアントに対応しています。
 
-### ツール（`Macaron/` 配下・全 15 モジュール）
+### ツール（`Macaron/` 配下・全 16 モジュール）
 
 アバターへ追加するオブジェクトと Modular Avatar メニュー項目は、アバター直下の **`lilMCR/`** と統合ルートメニュー **`lilMCR`**（`lilMCR オン／オフ`・`lilMCR ライト`・`ワールド影`）に集約されます。Skin Press は単一のマスタースイッチを共有し、**追加の同期パラメータを消費しません（0 bit）**。
 
@@ -71,11 +76,12 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 |---|---|---|
 | **アバター変換** | `Macaron/lilMCR/Avatar Converter 変換` | アバターを入れて**フルモード**か **PCSS のみ**を選び、元のマテリアルを変更せずワンクリック変換 |
 | **一括設定** | `Macaron/lilMCR/Batch Settings 一括設定` | アバター・フォルダ・プロジェクト全体の lilMCR／lilToon マテリアルをまとめて編集。**Skin Press** の導入・断面図・テスト手操作もこの画面で完結 |
-| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 統合 VRChat メニュー **`lilMCR`** から明るさ・色温度・彩度・ライト方向を調整 |
+| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 統合 VRChat メニュー **`lilMCR`** から明るさ・色温度・彩度・ライト方向を調整。影の方向をワールドに固定することもできます |
 | **World Shadow** | `Macaron/World Shadow ワールド影` | 統合 VRChat メニュー **`lilMCR`** に PC ローカル／リモートのワールド影をセットアップ |
-| **Mask Generator** | `Macaron/Mask Generator マスク生成` | メッシュや元テクスチャに触れず UV 上に直接マスク（Skin Press 用含む）を描画。名前付きライブラリ保存に対応 |
+| **Mask Generator** | `Macaron/Mask Generator マスク生成` | メッシュや元テクスチャに触れず UV 上に直接マスク（Skin Press 用含む）を描画。UDIM や 0～1 の外の UV、名前付きライブラリ保存に対応 |
 | **Skin Press（肌のへこみ）** | `Macaron/Skin Press 肌のへこみ` | VRChat Contacts 肌のへこみ（`lilMCR/lilMCR_SkinPress`）設定。メッシュ別選択、Edit／Play 両対応の統合テストハンド、AAO マージ追跡、NDMF（AAO 後）Receiver 自動生成、`UV6` スムース法線ベイクに対応 |
 | **Body Studio（体型調整）** | `Macaron/Body Studio 体型調整` | 非破壊 Humanoid 骨格比率エディター。メイン／詳細部位、2D 正面・側面プレビュー＆部位マーカー、頭身 11 種・アニメ 16 種・JSON プリセット庫、多層衣装貫通防止ソルバー、`AnimationMode` ポーズ確認、接地・ViewPosition・PhysBone・MA Scale 保護、任意のゲーム内切替（初期オフ＝0 bit／最大 8 種）に対応 |
+| **Soft Physics（胸物理）** | `Macaron/Soft Physics 胸物理` | 非破壊の胸のやわらか物理。自然な揺れ、つぶれと伸び、寝転んだときや傾いたときに重力に沿って流れる形、一緒に変形する服に対応。自分の腕や他の人の手で押すと、まずへこんでから押しのけられます（Skin Press と併用）。Play Mode なしでプレビューでき、歩き・走りのほか自分のアニメーションも使えます。「自動」品質は VRChat のランクに配慮します |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壊のまぶた・口元 BlendShape 修復。表情やフェイストラッキング時のズレを防止 |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | ビジュアル 8 枠 VRChat Expression Menu エディター。Scene ライブプレビュー、Fast Load、VRCFury／SPS・lilycalInventory に対応（トグル・FX・Radial・2D・サイクル・スナップ・中央タイトル） |
 | **Mesh Editor（メッシュ編集）** | `Macaron/Mesh Editor メッシュ編集` | UV キャンバス／Scene ビューで三角形を選択（双方向ハイライト）し、削除・分離・法線反転・左右ミラーを実行。ボーン・BlendShape・VRCPhysBone を維持し、ワンクリック復元に対応 |
@@ -107,7 +113,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | ベースシェーダー |
 | VRChat SDK（Avatars） | ✅ | アバターのアップロード・メニュー・Contacts（Skin Press は **3.10.6 以降**） |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（プレビュー・ビルド必須）、Param Compressor、Skin Press、非破壊 Color Changer、Sheer Hair、Eye AO Guard、Face Fix。**Menu Studio** は **1.0.0 以降** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（プレビュー・ビルド必須）、Param Compressor、Skin Press、非破壊 Color Changer、Sheer Hair、Eye AO Guard、Face Fix。**Menu Studio** は **1.0.0 以降**、**Soft Physics** は **1.8.0 以降** |
 | [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統合 `lilMCR` ゲーム内メニュー、**Body Studio** の任意ゲーム内切替。**Menu Studio** は **1.10.0 以降** |
 
 **手順**
@@ -123,7 +129,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 
 生成アセットは `Assets/lilMCR/`（`ConvertedMaterials`・`Generated`・`ColorChanger`・`NeckSeam`・`MeshEditor`）に保存されます。旧 `Assets/liltoon_MCR_*` も引き続き読み込み・復元できます。
 
-**Photo Craft：**シーン内のアバター・Renderer・マテリアルを選んで編集します。「個別に保存」で PNG と再編集用データを残し、対応マテリアルでは「メイン1に統合」も選べます。8-bit RGB PSD 対象（テキストやスマートオブジェクト等の固有要素は非完全対応）。日本語・繁体字中国語対応。
+**Photo Craft：**シーン内のアバター・Renderer・マテリアルを選んで編集します。「個別に保存」で PNG と再編集用データを残し、対応マテリアルでは「メイン1に統合」も選べます。8-bit RGB PSD 対象（テキストやスマートオブジェクト等の固有要素は非完全対応）。
 
 ## ✦ フォルダ構成
 
@@ -135,6 +141,7 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MaskGenerator/    UV マスク生成
 ├─ lilMCR_Indent/           Skin Press 肌のへこみ変形・プレビュー・AAO 追跡・NDMF スムース法線ベイク
 ├─ lilMCR_BodyStudio/       Body Studio 非破壊体型調整・衣装貫通防止・ポーズ確認（NDMF）
+├─ lilMCR_SoftPhysics/      胸のやわらか物理・重力による形・プレビュー（NDMF）
 ├─ lilMCR_MeshEditor/       UV＆Scene ビュー対応メッシュ編集（削除・分離・法線反転・左右ミラー）
 ├─ lilMCR_ColorChanger/     衣装・髪・目の色替えツール
 ├─ lilMCR_SheerHair/        前髪の透け・疑似影（NDMF）
@@ -148,7 +155,7 @@ Assets/!Macaron_edit/
 
 ## ✦ 対応言語
 
-Photo Craft を除くすべてのツール UI（**Body Studio** を含む）が **English・繁體中文・日本語・한국어** に対応し、lilToon インスペクターの言語設定に従います。Photo Craft は **繁體中文・日本語** に対応しています。
+すべてのツール UI が **English・繁體中文・日本語・한국어** に対応し、lilToon インスペクターの言語設定に従います。
 
 ## ✦ ライセンス・クレジット
 

@@ -188,7 +188,7 @@ namespace lilToon
             if(pcss.Count == 0) return;
 
             float labelWidth = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = Mathf.Min(190f, EditorGUIUtility.currentViewWidth * 0.4f);
+            EditorGUIUtility.labelWidth = MacaronGUI.WideLabels;
             try
             {
                 using(new EditorGUILayout.VerticalScope(boxOuter))

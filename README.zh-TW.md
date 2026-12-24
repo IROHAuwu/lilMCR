@@ -54,6 +54,11 @@
 | **接觸陰影** Contact Shadow | 依光源方向在角色身上產生貼合陰影，支援邊界著色與遮罩範圍控制 |
 | **遮蔽** Occlusion | 讓凹陷與貼合處變暗，增加立體感。四種方式（`SSAO`、`柔和 SSAO`、`GTAO`、`Ray March`）、**Photo** 品質層級、65% 雙邊四像素濾波與半透明陰影門檻。GTAO 預設減少每方向步數（約快 1.3～1.5 倍且顆粒相同）；勾選「完整步數」可恢復原版精度 |
 | **深度輪廓光** Depth Rim Light | 依畫面真實前景／背景深度差產生俐落輪廓光 |
+| **Offset Rim** | 從你指定的方向照出一道乾淨的邊光，寬度是實際公分，遠近看起來一致。可加第二道光與兩色界線、上下漸層，並跟著遊戲內選單的光源方向 |
+| **漫畫網點** Halftone | 把暗部畫成漫畫印刷的網點、斜線、星形等 8 種樣式，大小是實際公分；一般暗部與 PCSS 落影可以分開開關 |
+| **水滴** Droplets | 停在表面的水珠與往下流的水滴，不論姿勢都朝地面流，並映出周圍的世界 |
+| **落影圖樣** Shadow Pattern | 樹影、百葉窗、窗格、水波光、星星、櫻花、菱格或自訂貼圖，和真正的影子自然融合（需要 PCSS） |
+| **逆光透光** Transmission | 光從背後照來時，耳朵、手指、薄布等較薄的地方會透出光（需要 PCSS） |
 | **Skin Press（肌膚按壓凹陷）** | 透過 VRChat Contacts 即時偵測手指、手掌或自訂 `MCR_Indent` 接觸，產生平滑表面凹陷、薄片背面防穿透、凹陷泛紅、立體微陰影與乾淨手部暗影；支援在 **Batch Settings（統一設定）** 一鍵加入、自動連動 `lilMCR` 總開關、即時 2D 剖面視覺預覽圖、4 種預設風格、網格與個別材質球勾選、烘焙 `UV6` 平滑法線與避免自己雙手互壓 |
 | **部位細節** Part Detail | 皮膚、布料纖維、黑絲、絲綢、針織、皮革、金屬刮痕、頭髮流線或自備法線貼圖的細節與專屬高光，並支援透明漆／濕潤與透膚丹數感 |
 | **埋入** Uzumore | 鏡頭進入網格內部時，把頂點推回鏡頭前方，避免看穿 |
@@ -63,7 +68,7 @@
 
 Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 lilToon 變體（`Opaque`、`Cutout`、`Transparent`、`Outline`、`Fur`、`Refraction`、`Overlay`、`Multi`、`PCSS`）。標準 lilMCR 深度與細節功能支援 lilToon 所有變體。
 
-### 工具（`Macaron/` 底下共 15 個模組）
+### 工具（`Macaron/` 底下共 16 個模組）
 
 工具加到角色上的物件與 Modular Avatar 選單項目，統一收納在單一 **`lilMCR/`** 容器與統一的 **`lilMCR`** VRChat 主選單（`lilMCR 總開關`、`lilMCR 光照`、`世界落影`）。Skin Press 共用單一總開關，**不額外佔用任何同步參數（0 bit）**。
 
@@ -71,11 +76,12 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 |---|---|---|
 | **角色轉換** | `Macaron/lilMCR/Avatar Converter 変換` | 放入角色，選擇**完整模式**或**僅 PCSS**，不更動原始材質一鍵轉換 |
 | **批次設定** | `Macaron/lilMCR/Batch Settings 一括設定` | 一次調整整個角色、資料夾或專案的 lilMCR／lilToon 材質；內建一鍵加入 **Skin Press**、即時剖面視覺圖與測試手控制 |
-| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 在統一的 **`lilMCR`** VRChat 選單調整亮度、色溫、飽和度與光源方向 |
+| **Light Adjuster** | `Macaron/Light Adjuster 光調整` | 在統一的 **`lilMCR`** VRChat 選單調整亮度、色溫、飽和度與光源方向，並可把陰影方向鎖定在世界上 |
 | **World Shadow** | `Macaron/World Shadow ワールド影` | 在統一的 **`lilMCR`** VRChat 選單建立 PC 本地與遠端世界落影 |
-| **Mask Generator** | `Macaron/Mask Generator マスク生成` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖，支援命名收藏庫 |
+| **Mask Generator** | `Macaron/Mask Generator マスク生成` | 直接在 UV 上繪製遮罩貼圖（含肌膚按壓遮罩），不更動網格與原貼圖，支援 UDIM 與超出 0～1 的 UV，以及命名收藏庫 |
 | **Skin Press（肌膚按壓凹陷）** | `Macaron/Skin Press 肌のへこみ` | 設定 VRChat Contacts 按壓凹陷（`lilMCR/lilMCR_SkinPress`），支援自選網格／材質球、Edit／Play 一體化測試手、AAO 合併追蹤、NDMF（AAO 後）Receiver 自動建立與 `UV6` 平滑法線烘焙 |
 | **Body Studio（體型調整）** | `Macaron/Body Studio 体型調整` | 非破壞 Humanoid 骨架比例調整器：主／細小部位、2D 正面／側面預覽與部位標記、11 種頭身比／16 種動漫體型／JSON 預設庫、多層衣物防穿模求解器、`AnimationMode` 動作預覽、接地／ViewPosition／PhysBone／MA Scale 保護與選配 0 bit 遊戲內切換（最多 8 組） |
+| **Soft Physics（柔體物理）** | `Macaron/Soft Physics 胸物理` | 非破壞的胸部柔體物理：自然晃動、壓扁與拉伸，躺下或傾斜時形狀會順著重力流動，衣服一起變形。自己的手臂和別人的手壓下去會先凹陷再推開（搭配 Skin Press）。不用進 Play Mode 就能預覽，內建走路、跑步，也能放自己的動畫；「自動」品質會顧及 VRChat 評級 |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壞性眼瞼與嘴部 BlendShape 修復，讓改臉設定在表情切換與面捕時維持對齊 |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | 視覺化 8 格 VRChat 表情選單編輯器，支援 Scene 即時預覽、Fast Load、VRCFury／SPS 與 lilycalInventory（開關、FX 層、圓盤、2D 搖桿、循環鈕、快照、置中標題） |
 | **Mesh Editor（網格編輯器）** | `Macaron/Mesh Editor メッシュ編集` | 在 UV 畫布或 Scene 視窗選取三角面（雙向高亮），執行刪除、分離、反轉法線或左右鏡像，完整保留骨骼、BlendShape 與動態骨骼，並支援一鍵還原 |
@@ -107,7 +113,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | 基礎著色器 |
 | VRChat SDK（Avatars） | ✅ | 角色上傳、選單、Contacts（Skin Press 需 **3.10.6 以上**） |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（即時預覽與建置必須）、Param Compressor、Skin Press、非破壞 Color Changer、Sheer Hair、Eye AO Guard、Face Fix；**Menu Studio** 需 **1.0.0 以上** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（即時預覽與建置必須）、Param Compressor、Skin Press、非破壞 Color Changer、Sheer Hair、Eye AO Guard、Face Fix；**Menu Studio** 需 **1.0.0 以上**、**Soft Physics** 需 **1.8.0 以上** |
 | [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統一 `lilMCR` 遊戲內選單、**Body Studio** 選配遊戲內體型切換；**Menu Studio** 需 **1.10.0 以上** |
 
 **步驟**
@@ -123,7 +129,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 
 產生的資產會放在 `Assets/lilMCR/`（`ConvertedMaterials`、`Generated`、`ColorChanger`、`NeckSeam`、`MeshEditor`）。舊版 `Assets/liltoon_MCR_*` 路徑仍可讀取與還原。
 
-**Photo Craft：**選取場景角色、Renderer 與材質即可即時預覽。可使用「分別儲存」保留 PNG 與可再編輯的草稿，或對支援的材質使用「合成至主色 1」。分層編輯以 8-bit RGB PSD 為主，Photoshop 文字與智慧型物件等專用可編輯元素並非完整支援。支援繁中與日文。
+**Photo Craft：**選取場景角色、Renderer 與材質即可即時預覽。可使用「分別儲存」保留 PNG 與可再編輯的草稿，或對支援的材質使用「合成至主色 1」。分層編輯以 8-bit RGB PSD 為主，Photoshop 文字與智慧型物件等專用可編輯元素並非完整支援。
 
 ## ✦ 資料夾結構
 
@@ -135,6 +141,7 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MaskGenerator/    UV 遮罩產生器
 ├─ lilMCR_Indent/           Skin Press 按壓凹陷、預覽、AAO 追蹤與 NDMF 平滑法線烘焙
 ├─ lilMCR_BodyStudio/       Body Studio 非破壞體型調整、衣物防穿模與動作預覽（NDMF）
+├─ lilMCR_SoftPhysics/      胸部柔體物理、重力形狀與預覽（NDMF）
 ├─ lilMCR_MeshEditor/       互動式 UV／Scene 網格編輯器（刪除／分離／反轉法線／左右鏡像）
 ├─ lilMCR_ColorChanger/     衣裝／頭髮／眼睛換色工具
 ├─ lilMCR_SheerHair/        透髮與瀏海假影（NDMF）
@@ -148,7 +155,7 @@ Assets/!Macaron_edit/
 
 ## ✦ 語言
 
-除 Photo Craft 外，所有工具介面（包含 **Body Studio**）皆支援 **English、繁體中文、日本語、한국어**，並跟隨 lilToon Inspector 的語言設定；Photo Craft 提供 **繁體中文與日本語** 介面。
+所有工具介面皆支援 **English、繁體中文、日本語、한국어**，並跟隨 lilToon Inspector 的語言設定。
 
 ## ✦ 授權與致謝
 

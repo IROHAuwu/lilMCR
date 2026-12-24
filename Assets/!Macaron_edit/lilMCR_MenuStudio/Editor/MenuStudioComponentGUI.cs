@@ -397,7 +397,7 @@ namespace lilMCR.MenuStudio
                     EditorGUI.BeginChangeCheck();
                     string n = EditorGUILayout.TextField(c.stateNames[s]);
                     if (EditorGUI.EndChangeCheck()) { Undo.RecordObject(c, UndoName); c.stateNames[s] = n; EditorUtility.SetDirty(c); }
-                    if (GUILayout.Button(MSText.T("記錄目前值"), GUILayout.Width(80)))
+                    if (GUILayout.Button(MSText.T("記錄目前值"), MacaronGUI.FitWidth(MSText.T("記錄目前值"), GUI.skin.button, 80f)))
                     {
                         Undo.RecordObject(c, UndoName);
                         foreach (var d in c.drives) { Pad(d, c.stateNames.Count); d.keys[s] = new MSKey(0, MSAnim.CurrentValue(d)); }

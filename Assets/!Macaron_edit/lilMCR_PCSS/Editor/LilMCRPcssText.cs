@@ -83,7 +83,7 @@ namespace lilMCR.PCSS
               new[] { "Affects only the PCSS shadow; lilMCR's global mask still applies as well. The Mask Generator's \"PCSS mask\" target creates and applies it automatically.",
                       "PCSS の影だけに効きます。lilMCR の全体マスクも引き続き適用されます。マスク生成の「PCSS マスク」で生成・自動適用できます。",
                       "PCSS 그림자에만 적용됩니다. lilMCR의 전체 마스크도 함께 적용됩니다. 마스크 생성기의 \"PCSS 마스크\"로 생성하고 자동 적용할 수 있습니다." } },
-            { "PCSS 不產生陰影遮罩", new[] { "PCSS No-Shadow Casting Mask", "PCSS 影を生成しないマスク", "PCSS 그림자 생성 제외 마스크" } },
+            { "PCSS 不產生陰影遮罩", new[] { "PCSS no-cast mask", "PCSS 影を生成しないマスク", "PCSS 그림자 제외 마스크" } },
             { "白色 = 產生 PCSS 影子／黑色 = 不產生 PCSS 影子（R 通道，主貼圖 UV）。",
               new[] { "White = casts PCSS shadow / black = no PCSS shadow cast (red channel, main texture UV).",
                       "白 = PCSS の影を生成／黒 = PCSS の影を生成しない（R チャンネル、メインテクスチャの UV）。",

@@ -368,7 +368,7 @@ namespace liltoon_MCR
         }
 
         /// <summary>Label width for an Inspector whose labels are long in some languages. Set labelWidth back to 0 afterwards.</summary>
-        public static float WideLabels { get { return Mathf.Max(EditorGUIUtility.labelWidth, Mathf.Min(190f, EditorGUIUtility.currentViewWidth * 0.46f)); } }
+        public static float WideLabels { get { return Mathf.Max(EditorGUIUtility.labelWidth, Mathf.Min(230f, EditorGUIUtility.currentViewWidth * 0.5f)); } }
 
         public static void Step(int number, string title, string tooltip = null)
         {
@@ -1056,7 +1056,10 @@ namespace liltoon_MCR
                 else if(!enabled) summary = ML.T("目前未啟用（勾選上方開關即可即時預覽效果）");
                 else summary = ML.F("深度 {0:0.0} mm · 柔軟 {1:0.0} mm · 擠出 {2:0}%", maxDepth * 1000f, softness * 1000f, bulge * 100f);
 
-                float dotsW = !mixed ? 96f : 0f;
+                string blushText = ML.T("泛紅"), shadowText = ML.T("陰影");
+                float blushW = Mathf.Max(30f, EditorStyles.miniLabel.CalcSize(new GUIContent(blushText)).x);
+                float shadowW = Mathf.Max(30f, EditorStyles.miniLabel.CalcSize(new GUIContent(shadowText)).x);
+                float dotsW = !mixed ? 36f + blushW + shadowW : 0f;
                 GUI.Label(new Rect(info.x, info.y, info.width - dotsW, info.height), summary, EditorStyles.miniLabel);
 
                 if(!mixed)
@@ -1067,15 +1070,15 @@ namespace liltoon_MCR
                     Rect shdBox = new Rect(rx - 12f, info.y + 3f, 10f, 10f);
                     GUI.DrawTexture(shdBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, shdSwatch, 0f, 2f);
                     GUI.DrawTexture(shdBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, swatchBorder, 1f, 2f);
-                    Rect shdLbl = new Rect(shdBox.x - 32f, info.y, 30f, info.height);
-                    GUI.Label(shdLbl, ML.T("陰影"), EditorStyles.miniLabel);
+                    Rect shdLbl = new Rect(shdBox.x - 2f - shadowW, info.y, shadowW, info.height);
+                    GUI.Label(shdLbl, shadowText, EditorStyles.miniLabel);
 
                     Color blushSwatch = new Color(tintColor.r, tintColor.g, tintColor.b, Mathf.Lerp(0.25f, 1f, tintStrength));
                     Rect blushBox = new Rect(shdLbl.x - 16f, info.y + 3f, 10f, 10f);
                     GUI.DrawTexture(blushBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, blushSwatch, 0f, 2f);
                     GUI.DrawTexture(blushBox, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, swatchBorder, 1f, 2f);
-                    Rect blushLbl = new Rect(blushBox.x - 32f, info.y, 30f, info.height);
-                    GUI.Label(blushLbl, ML.T("泛紅"), EditorStyles.miniLabel);
+                    Rect blushLbl = new Rect(blushBox.x - 2f - blushW, info.y, blushW, info.height);
+                    GUI.Label(blushLbl, blushText, EditorStyles.miniLabel);
                 }
             }
             GUILayout.Space(4f);

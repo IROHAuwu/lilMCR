@@ -54,6 +54,11 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 | **Contact Shadow** | Tight directional shadows across the avatar with edge tinting and mask support |
 | **Occlusion** | Darkens creases and contact areas with four methods (`SSAO`, `Soft SSAO`, `GTAO`, `Ray March`), a **Photo** quality tier, 65% bilateral quad filtering, and a Transparent Shadow Threshold. GTAO defaults to fewer steps per direction (about 1.3–1.5× faster with matching grain); **Full Steps** restores the original count |
 | **Depth Rim Light** | Crisp silhouette rim light derived from real foreground / background depth separation |
+| **Offset Rim** | A clean rim from a direction you choose, with its width in real centimeters so it looks the same near and far. Optional second light with a two-color border and a height gradient; it follows the light direction of the in-game menu |
+| **Halftone** | Draws shadows as printed dots, lines, stars, and more (8 styles, sized in real centimeters). Shading and PCSS shadows have separate switches |
+| **Water Droplets** | Resting beads and running drops that always flow toward the ground and mirror the world around them |
+| **Shadow Pattern** | Light through leaves, blinds, a window, water, stars, sakura, a lattice, or your own texture, blended with the real shadows (needs PCSS) |
+| **Backlight Transmission** | Light from behind shows through thin parts such as ears, fingers, and light cloth (needs PCSS) |
 | **Skin Press** | Real-time smooth surface indentation, thin-layer backface protection, pressure blush, crease shading, and proximity hand shadows driven by VRChat Contacts (fingers, palms, or custom `MCR_Indent` senders). Supports one-click setup in **Batch Settings**, automatic `lilMCR` Master Switch linking, live cross-section preview, 4 presets, per-mesh material picking, baked `UV6` smooth normals, and anti-self-hand-crush weighting |
 | **Part Detail** | Micro-detail textures and dedicated highlights for skin, cloth fiber, stockings, silk, knit, leather, brushed metal, hair strands, or custom normal maps, plus Clearcoat / Wetness and Sheer / Denier |
 | **Uzumore** | Pushes vertices forward when a camera enters a mesh so surfaces stay solid instead of clipping through |
@@ -63,7 +68,7 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 
 All main lilToon variants are supported by Skin Press except Lite and FakeShadow (`Opaque`, `Cutout`, `Transparent`, `Outline`, `Fur`, `Refraction`, `Overlay`, `Multi`, and `PCSS`). Standard lilMCR depth and detail effects support all lilToon variants.
 
-### Tools (15 Modules under `Macaron/`)
+### Tools (16 Modules under `Macaron/`)
 
 Helper objects and Modular Avatar menu items added to an avatar are consolidated under a single **`lilMCR/`** root object and unified **`lilMCR`** VRChat expression menu (`lilMCR on / off`, `lilMCR Light`, `World Shadow`). Skin Press shares the single `lilMCR on / off` master switch (**0 extra synced bits**).
 
@@ -71,11 +76,12 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 |---|---|---|
 | **Avatar Converter** | `Macaron/lilMCR/Avatar Converter` | Drop in an avatar, pick **Full Mode** or **PCSS-Only**, and convert lilToon materials in one click without modifying originals |
 | **Batch Settings** | `Macaron/lilMCR/Batch Settings` | Unified hub to edit every lilMCR / lilToon material across an avatar, folder, or project — including one-click **Skin Press** setup, live cross-section preview, and test-hand controls |
-| **Light Adjuster** | `Macaron/Light Adjuster` | Brightness, color temperature, saturation, and light direction inside the unified **`lilMCR`** VRChat menu |
+| **Light Adjuster** | `Macaron/Light Adjuster` | Brightness, color temperature, saturation, and light direction inside the unified **`lilMCR`** VRChat menu, with a switch that locks the shadow direction to the world |
 | **World Shadow** | `Macaron/World Shadow` | Sets up local and remote PC world silhouette shadows inside the unified **`lilMCR`** VRChat menu |
-| **Mask Generator** | `Macaron/Mask Generator` | Paint mask textures (including Skin Press masks) directly on the UV layout without touching meshes or source textures, with a named preset library |
+| **Mask Generator** | `Macaron/Mask Generator` | Paint mask textures (including Skin Press masks) directly on the UV layout without touching meshes or source textures, including UDIM tiles and UVs outside 0–1, with a named preset library |
 | **Skin Press** | `Macaron/Skin Press 肌のへこみ` | VRChat Contact skin indentation (`lilMCR/lilMCR_SkinPress`) with per-mesh material picking, articulated Test Hand (Edit & Play Mode), AAO merge tracking, NDMF post-AAO receiver generation, and `UV6` smooth-normal baking |
 | **Body Studio** | `Macaron/Body Studio 体型調整` | Non-destructive Humanoid skeleton proportion editor with Main/Fine tabs, 2D Front/Side/Both preview & clickable markers, 11 head ratios + 16 anime archetypes + custom JSON presets, cloth anti-clipping solver, `AnimationMode` pose preview, safety guards (Floor/ViewPosition/PhysBone/MA Scale), and optional 0-bit-default in-game toggle (up to 8 presets) |
+| **Soft Physics** | `Macaron/Soft Physics 胸物理` | Non-destructive soft chest physics: natural swing, squash and stretch, a shape that follows gravity when lying down or leaning, and clothes that deform along. Your own arms and other players' hands press it with soft dents (together with Skin Press). Preview it without Play Mode, with a walk, a run, or your own animation; **Auto** quality looks after the performance rank |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | Non-destructive NDMF eyelid and mouth BlendShape repair so face edits stay aligned across expressions and eye tracking |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | Visual 8-slot VRChat expression menu editor with live Scene preview, Fast Load, VRCFury/SPS & lilycalInventory support (toggles, FX layers, Radial, 2D stick, Cycle, Snapshot, and center titles) |
 | **Mesh Editor** | `Macaron/Mesh Editor メッシュ編集` | Select mesh triangles on the UV canvas or Scene View (bidirectional highlight) to Delete, Detach, Flip Normals, or Mirror L↔R while preserving bones, BlendShapes, and VRCPhysBones, with one-click restore |
@@ -107,7 +113,7 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | Base shader |
 | VRChat SDK (Avatars) | ✅ | Avatar upload, menus, Contacts (**3.10.6+** required for Skin Press Material Contacts) |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio** (required for preview & build), Param Compressor, Skin Press, non-destructive Color Changer, Sheer Hair, Eye AO Guard, Face Fix; **Menu Studio** requires **1.0.0+** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio** (required for preview & build), Param Compressor, Skin Press, non-destructive Color Changer, Sheer Hair, Eye AO Guard, Face Fix; **Menu Studio** requires **1.0.0+**, **Soft Physics** requires **1.8.0+** |
 | [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | Unified `lilMCR` in-game menus & optional **Body Studio** in-game toggle; **Menu Studio** requires **1.10.0+** |
 
 **Steps**
@@ -123,7 +129,7 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 
 Generated assets are stored under `Assets/lilMCR/` (`ConvertedMaterials`, `Generated`, `ColorChanger`, `NeckSeam`, `MeshEditor`). Older `Assets/liltoon_MCR_*` paths are still read and restored.
 
-**Photo Craft:** Select a scene avatar, renderer, and material to preview edits live. Use **Save Separately** for PNGs and a reopenable draft, or **Merge to Main 1** for supported materials. Targets 8-bit RGB PSD; Photoshop-only editable elements (such as text and smart objects) are not fully supported. UI available in Japanese and Traditional Chinese.
+**Photo Craft:** Select a scene avatar, renderer, and material to preview edits live. Use **Save Separately** for PNGs and a reopenable draft, or **Merge to Main 1** for supported materials. Targets 8-bit RGB PSD; Photoshop-only editable elements (such as text and smart objects) are not fully supported.
 
 ## ✦ Folder structure
 
@@ -135,6 +141,7 @@ Assets/!Macaron_edit/
 ├─ lilMCR_MaskGenerator/    UV mask generator
 ├─ lilMCR_Indent/           Skin Press deformation, preview, AAO tracking & NDMF smooth-normal baker
 ├─ lilMCR_BodyStudio/       Body Studio non-destructive proportions, cloth anti-clip & pose preview (NDMF)
+├─ lilMCR_SoftPhysics/      Soft chest physics, gravity shapes & preview (NDMF)
 ├─ lilMCR_MeshEditor/       Interactive UV & Scene View mesh editor (Delete / Detach / Flip / Mirror)
 ├─ lilMCR_ColorChanger/     Outfit / hair / eye recolor tool
 ├─ lilMCR_SheerHair/        Sheer bangs and fake hair shadow (NDMF)
@@ -148,7 +155,7 @@ Assets/!Macaron_edit/
 
 ## ✦ Languages
 
-Every tool UI except Photo Craft (including **Body Studio**) supports **English, 繁體中文, 日本語, and 한국어**, following the language selected in the lilToon inspector. Photo Craft provides **繁體中文 and 日本語** UI.
+Every tool UI supports **English, 繁體中文, 日本語, and 한국어**, following the language selected in the lilToon inspector.
 
 ## ✦ License and credits
 

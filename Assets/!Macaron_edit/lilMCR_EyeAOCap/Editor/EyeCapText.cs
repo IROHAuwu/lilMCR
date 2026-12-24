@@ -116,7 +116,7 @@ namespace lilMCR.EyeAOCap
                 "Separate renderer: casts no shadow, shape keys synced by Modular Avatar (recommended). Sub mesh: added to the face mesh, follows any face animation but casts shadows with the face.",
                 "独立 Renderer：影を落とさず、Modular Avatar でシェイプキーを同期（推奨）。サブメッシュ：顔メッシュに追加。顔のどのアニメーションにも追従しますが、顔と一緒に影を落とします。",
                 "독립 Renderer: 그림자를 드리우지 않고 Modular Avatar로 셰이프 키를 동기화 (권장). 서브메시: 얼굴 메시에 추가되어 모든 얼굴 애니메이션을 따르지만 얼굴과 함께 그림자를 드리웁니다." } },
-            { "獨立 Renderer（建議）", new[] { "Separate renderer (recommended)", "独立 Renderer（推奨）", "독립 Renderer (권장)" } },
+            { "獨立 Renderer（建議）", new[] { "Own renderer (recommended)", "独立 Renderer（推奨）", "독립 Renderer (권장)" } },
             { "臉部子網格", new[] { "Face sub mesh", "顔のサブメッシュ", "얼굴 서브메시" } },
             { "加入選單開關", new[] { "Add menu toggle", "メニューにトグルを追加", "메뉴 토글 추가" } },
             { "預設開啟", new[] { "On by default", "初期状態でオン", "기본값 켜짐" } },
