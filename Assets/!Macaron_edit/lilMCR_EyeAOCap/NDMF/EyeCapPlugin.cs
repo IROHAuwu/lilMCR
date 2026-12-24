@@ -387,7 +387,11 @@ namespace lilMCR.EyeAOCap
                 if (c == null || !context.ActiveAndEnabled(c)) continue;
                 var face = context.Observe(c, x => x.sourceRenderer, (a, b) => a == b);
                 if (face == null || !taken.Add(face)) continue;
+#if LILMCR_NDMF_GROUP_EQUALITY
                 groups.Add(RenderGroup.For(face).WithData(c, (a, b) => a == b));
+#else
+                groups.Add(RenderGroup.For(face).WithData(c));
+#endif
             }
             return groups.ToImmutable();
         }

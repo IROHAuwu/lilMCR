@@ -168,7 +168,6 @@ namespace lilMCR.SoftPhysics
         {
             VirtualBlendTree tree = VirtualBlendTree.Create(name);
             tree.BlendType = BlendTreeType.Direct;
-            tree.NormalizedBlendValues = false;
             return tree;
         }
 

@@ -787,6 +787,14 @@ namespace lilMCR.MenuStudio
             return folder;
         }
 
+        /// <summary>The constructor that takes an object only exists since Modular Avatar 1.15.</summary>
+        public static AvatarObjectReference Reference(GameObject o)
+        {
+            var reference = new AvatarObjectReference();
+            reference.Set(o);
+            return reference;
+        }
+
         /// <summary>A toggle that switches these objects (each to the opposite of how it is now).</summary>
         public static ModularAvatarMenuItem CreateToggleFor(MSPage page, int index, IList<GameObject> objects)
         {
@@ -796,7 +804,7 @@ namespace lilMCR.MenuStudio
             var toggle = Undo.AddComponent<ModularAvatarObjectToggle>(item.gameObject);
             var list = new List<ToggledObject>();
             foreach (var o in objects)
-                if (o != null) list.Add(new ToggledObject { Object = new AvatarObjectReference(o), Active = !o.activeSelf });
+                if (o != null) list.Add(new ToggledObject { Object = Reference(o), Active = !o.activeSelf });
             toggle.Objects = list;
             EditorUtility.SetDirty(toggle);
             return item;

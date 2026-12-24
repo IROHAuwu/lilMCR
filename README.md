@@ -113,8 +113,8 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | Base shader |
 | VRChat SDK (Avatars) **3.10.0+** | ✅ | Avatar upload, menus, Contacts (**3.10.6+** required for Skin Press Material Contacts) |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio** (required for preview & build), Param Compressor, Skin Press, non-destructive Color Changer, Sheer Hair, Eye AO Guard, Face Fix; **Menu Studio** requires **1.0.0+**, **Soft Physics** requires **1.8.0+** |
-| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | Unified `lilMCR` in-game menus & optional **Body Studio** in-game toggle; **Menu Studio** requires **1.10.0+** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio** (required for preview & build), Param Compressor, Skin Press, non-destructive Color Changer, Sheer Hair, Eye AO Guard, Face Fix, Menu Studio (**1.7.0+**); **Soft Physics** requires **1.8.0+** |
+| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | Unified `lilMCR` in-game menus & optional **Body Studio** in-game toggle; **Menu Studio** requires **1.11.0+** |
 
 **Steps**
 

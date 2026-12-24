@@ -255,7 +255,11 @@ namespace lilMCR.FaceFix
                 Mesh bakedMesh = context.Observe(c, x => x.permanentBakedMesh, (a, b) => a == b);
                 Mesh faceMesh = face != null ? context.Observe(face, r => r.sharedMesh, (a, b) => a == b) : null;
                 if (face == null || (bakedMesh != null && faceMesh == bakedMesh) || !taken.Add(face)) continue;
+#if LILMCR_NDMF_GROUP_EQUALITY
                 groups.Add(RenderGroup.For(face).WithData(c, (a, b) => a == b));
+#else
+                groups.Add(RenderGroup.For(face).WithData(c));
+#endif
             }
             return groups.ToImmutable();
         }

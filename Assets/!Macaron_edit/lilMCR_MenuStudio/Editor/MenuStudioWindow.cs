@@ -1336,7 +1336,7 @@ namespace lilMCR.MenuStudio
             if (toggle == null) toggle = Undo.AddComponent<ModularAvatarObjectToggle>(item.gameObject);
             Undo.RecordObject(toggle, "lilMCR Menu Studio");
             var list = toggle.Objects != null ? new List<ToggledObject>(toggle.Objects) : new List<ToggledObject>();
-            foreach (var o in objs) list.Add(new ToggledObject { Object = new AvatarObjectReference(o), Active = !o.activeSelf });
+            foreach (var o in objs) list.Add(new ToggledObject { Object = MSEdit.Reference(o), Active = !o.activeSelf });
             toggle.Objects = list;
             EditorUtility.SetDirty(toggle);
             needsRebuild = true;

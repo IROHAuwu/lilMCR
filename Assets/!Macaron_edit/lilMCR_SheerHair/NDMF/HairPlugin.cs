@@ -86,7 +86,11 @@ namespace Macaron.Hair
                 if (s.face == null || renderers.Count < 2) continue;
                 if (renderers.Any(taken.Contains)) continue;
                 foreach (var r in renderers) taken.Add(r);
+#if LILMCR_NDMF_GROUP_EQUALITY
                 groups.Add(RenderGroup.For(renderers).WithData(s, (a, b) => a == b));
+#else
+                groups.Add(RenderGroup.For(renderers).WithData(s));
+#endif
             }
             return groups.ToImmutable();
         }

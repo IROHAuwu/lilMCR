@@ -113,8 +113,8 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | ベースシェーダー |
 | VRChat SDK（Avatars）**3.10.0 以降** | ✅ | アバターのアップロード・メニュー・Contacts（Skin Press は **3.10.6 以降**） |
-| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（プレビュー・ビルド必須）、Param Compressor、Skin Press、非破壊 Color Changer、Sheer Hair、Eye AO Guard、Face Fix。**Menu Studio** は **1.0.0 以降**、**Soft Physics** は **1.8.0 以降** |
-| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統合 `lilMCR` ゲーム内メニュー、**Body Studio** の任意ゲーム内切替。**Menu Studio** は **1.10.0 以降** |
+| [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（プレビュー・ビルド必須）、Param Compressor、Skin Press、非破壊 Color Changer、Sheer Hair、Eye AO Guard、Face Fix、Menu Studio（**1.7.0 以降**）。**Soft Physics** は **1.8.0 以降** |
+| [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統合 `lilMCR` ゲーム内メニュー、**Body Studio** の任意ゲーム内切替。**Menu Studio** は **1.11.0 以降** |
 
 **手順**
 

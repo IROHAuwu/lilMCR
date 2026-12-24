@@ -617,7 +617,11 @@ namespace lilMCR.BodyStudio
 
             if (renderers.Count > 0)
             {
+#if LILMCR_NDMF_GROUP_EQUALITY
                 groups.Add(RenderGroup.For(renderers).WithData(avatarRoot, (a, b) => a == b));
+#else
+                groups.Add(RenderGroup.For(renderers).WithData(avatarRoot));
+#endif
             }
         }
 

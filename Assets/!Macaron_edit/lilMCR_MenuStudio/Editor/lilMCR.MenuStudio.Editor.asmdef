@@ -31,7 +31,7 @@
         },
         {
             "name": "nadena.dev.modular-avatar",
-            "expression": "1.10.0",
+            "expression": "1.11.0",
             "define": "LILMCR_MA"
         },
         {

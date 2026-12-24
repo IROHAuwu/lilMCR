@@ -23,6 +23,11 @@
             "name": "nadena.dev.ndmf",
             "expression": "1.0.0",
             "define": "LILMCR_NDMF"
+        },
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.13.0",
+            "define": "LILMCR_NDMF_GROUP_EQUALITY"
         }
     ],
     "noEngineReferences": false
