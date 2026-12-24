@@ -52,10 +52,13 @@ public static class SoftPhysicsChecks
         Scene before = SceneManager.GetActiveScene();
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
+        // Until a variant is compiled Unity draws a stand-in, which is not what the tests read back.
+        bool async = ShaderUtil.allowAsyncCompilation;
+        ShaderUtil.allowAsyncCompilation = false;
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
             NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent,
-            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, PressedSkinStaysWhole, SettingsShowAtOnce, RingsTurnOneAxis })
+            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, ClothesFollowTheSkin, PressedSkinStaysWhole, SettingsShowAtOnce, RingsTurnOneAxis })
         {
             try { test(); }
             catch (Exception e)
@@ -64,6 +67,7 @@ public static class SoftPhysicsChecks
                 Debug.LogError($"MCR FAIL {test.Method.Name}: {(e is TargetInvocationException t ? t.InnerException : e)}");
             }
         }
+        ShaderUtil.allowAsyncCompilation = async;
         if (!exit)
         {
             SceneManager.SetActiveScene(before);
@@ -1027,7 +1031,8 @@ public static class SoftPhysicsChecks
                         if (r.bones[weights[at].boneIndex].name is "MCR_SoftLower" or "MCR_SoftMedial" or "MCR_SoftLateral") zones++;
                     }
                     Check("weights stay normalized", Mathf.Abs(sum - 1f) < 1e-4f);
-                    Check("one zone, four bones", zones <= 1 && used <= 4);
+                    // Clothes take over what the skin below them has, which may lie between two zones.
+                    Check("one zone, four bones", (r == cloth || zones <= 1) && used <= 4);
                     zoned += zones;
                 }
                 Check($"{r.name}: zones used {zoned}", zoned > 0);
@@ -1332,6 +1337,101 @@ public static class SoftPhysicsChecks
                 seen++;
             }
             Check($"put away: pressed the same way as the cloth, {worst:F1} degrees off at most (own {before:F1}), {seen} vertices", seen > 50 && worst < 20f && before > worst + 15f);
+        }
+    }
+
+    // Found on a real bodysuit: it took a little less of the breasts' movement along than the skin under it, which came out as soon
+    // as a breast was pulled further than the gap between the two.
+    static void ClothesFollowTheSkin()
+    {
+        Vector3[] At(SkinnedMeshRenderer r, Transform space)
+        {
+            var baked = new Mesh();
+            r.BakeMesh(baked, true);
+            Matrix4x4 to = space.worldToLocalMatrix * r.transform.localToWorldMatrix;
+            Vector3[] p = baked.vertices.Select(v => to.MultiplyPoint3x4(v)).ToArray();
+            Object.DestroyImmediate(baked);
+            return p;
+        }
+        // Another piece of the shape of the fixture's shirt, with places and weights of its own.
+        SkinnedMeshRenderer Piece(Fixture f, string name, int n, Func<float, float, Vector3> place, Func<Vector3, Vector2> weight)
+        {
+            SkinnedMeshRenderer r = f.Patch(name, n, 0f, 1f);
+            Mesh m = r.sharedMesh;
+            m.vertices = Enumerable.Range(0, n * n).Select(i => place(i % n / (n - 1f), i / n / (n - 1f))).ToArray();
+            m.boneWeights = m.vertices.Select(p => { Vector2 w = weight(p); return new BoneWeight { boneIndex0 = 1, weight0 = w.x, boneIndex1 = 2, weight1 = w.y, boneIndex2 = 0, weight2 = 1f - w.x - w.y }; }).ToArray();
+            m.RecalculateNormals();
+            m.RecalculateTangents();
+            m.RecalculateBounds();
+            return r;
+        }
+        Transform Bone(GameObject root, string name) { return root.GetComponentsInChildren<Transform>(true).First(t => t.name == name); }
+        SkinnedMeshRenderer Skin(GameObject root, string name) { return root.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == name); }
+
+        foreach (float size in new[] { 1f, 0.3f })
+            using (var f = new Fixture())
+            {
+                f.root.transform.localScale = size * Vector3.one;
+                // Lies apart from the skin and takes nothing along, runs down between the breasts, hangs there.
+                Piece(f, "Cape", 12, (x, y) => new Vector3(0.24f * x - 0.12f, 0.2f * y - 0.05f, 0.14f), p => Vector2.zero);
+                Piece(f, "Strap", 16, (x, y) => new Vector3(0.02f * x - 0.01f, 0.2f * y - 0.05f, 0.09f), p => new Vector2(0.15f, 0.15f));
+                Piece(f, "Ring", 5, (x, y) => new Vector3(0.016f * x - 0.008f, 0.05f + 0.016f * y, 0.092f), p => new Vector2(0.15f - 2f * p.x, 0.15f + 2f * p.x));
+                Mesh source = f.cloth.sharedMesh;
+                BoneWeight[] kept = source.boneWeights;
+                GameObject built = f.Build();
+                Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
+                Check("clothes follow: scene mesh unchanged", f.cloth.sharedMesh == source && source.boneWeights.SequenceEqual(kept) && f.cloth.bones.Length == 3);
+
+                float moved = 0f;
+                foreach (string name in new[] { "Body", "Shirt", "Cape", "Strap", "Ring" })
+                {
+                    Vector3[] was = At(Skin(f.root, name), f.chest), now = At(Skin(built, name), chest);
+                    for (int i = 0; i < was.Length; i++) moved = Mathf.Max(moved, (now[i] - was[i]).magnitude);
+                    Check($"clothes follow: four bones for {name}", Skin(built, name).sharedMesh.GetBonesPerVertex().All(c => c > 0 && c <= 4));
+                }
+                Check($"clothes follow: nothing moves at rest {moved * 1000f:F4} mm", moved < 2e-5f);
+                Mesh cape = Skin(built, "Cape").sharedMesh;
+                Check("clothes follow: what stays where it is keeps its weights", cape.boneWeights.SequenceEqual(Skin(f.root, "Cape").sharedMesh.boneWeights));
+
+                Vector3[] strap = At(Skin(built, "Strap"), chest), ring = At(Skin(built, "Ring"), chest);
+                float before = float.MaxValue, after = float.MaxValue, wider = 0f, bent = 0f;
+                foreach (var (l, r) in new[] { (new Vector3(0f, 0f, 0.03f), Vector3.zero), (new Vector3(0f, 0f, 0.03f), new Vector3(0f, 0f, 0.03f)), (new Vector3(-0.02f, -0.02f, 0.02f), new Vector3(0.02f, 0.02f, 0.02f)), (new Vector3(-0.03f, 0f, 0f), new Vector3(0.03f, 0f, 0f)) })
+                {
+                    void Pull(GameObject root, float way)
+                    {
+                        Bone(root, "Breast_L").position += way * Bone(root, "Chest").TransformVector(l);
+                        Bone(root, "Breast_R").position += way * Bone(root, "Chest").TransformVector(r);
+                    }
+                    Pull(f.root, 1f);
+                    Pull(built, 1f);
+                    before = Mathf.Min(before, Clearance(At(f.body, f.chest), f.body.sharedMesh.triangles, At(f.cloth, f.chest), source.triangles));
+                    after = Mathf.Min(after, Clearance(At(Skin(built, "Body"), chest), Skin(built, "Body").sharedMesh.triangles, At(Skin(built, "Shirt"), chest), Skin(built, "Shirt").sharedMesh.triangles));
+                    Vector3[] strapNow = At(Skin(built, "Strap"), chest), ringNow = At(Skin(built, "Ring"), chest);
+                    for (int row = 0; row < 16; row++) wider = Mathf.Max(wider, (strapNow[row * 16 + 15] - strapNow[row * 16]).magnitude - (strap[row * 16 + 15] - strap[row * 16]).magnitude);
+                    Vector3[] own = At(Skin(f.root, "Ring"), f.chest);
+                    for (int i = 0; i < ring.Length; i++) bent = Mathf.Max(bent, ((ringNow[i] - ringNow[0]) - (own[i] - own[0])).magnitude);
+                    Pull(f.root, -1f);
+                    Pull(built, -1f);
+                }
+                Check($"clothes follow: the skin came out by {-before * 1000f:F2} mm", before < -0.002f);
+                // The shirt is coarser than the skin and these pulls are longer than the breast is high, so a little may be left.
+                Check($"clothes follow: it stays below, {after * 1000f:F2} mm", after > 0.25f * before);
+                Check($"clothes follow: a strap between the breasts gets {wider * 1000f:F2} mm wider", wider < 0.005f);
+                Check($"clothes follow: a ring keeps its shape, {bent * 1000f:F2} mm", bent < 0.0005f);
+            }
+
+        // Skin that is put away cannot come out, so the clothes over it stay as they were made.
+        using (var f = new Fixture())
+        {
+            Mesh m = f.body.sharedMesh;
+            m.AddBlendShapeFrame("Shrink_Chest", 100f, m.vertices.Select(p => p.z > 0.0601f ? (new Vector3(0f, 0.05f, 0.02f) - p) * 0.95f : Vector3.zero).ToArray(), null, null);
+            f.body.sharedMesh = m;
+            f.body.SetBlendShapeWeight(0, 100f);
+            SkinnedMeshRenderer shirt = Skin(f.Build(), "Shirt");
+            BoneWeight[] own = f.cloth.sharedMesh.boneWeights, now = shirt.sharedMesh.boneWeights;
+            float Taken(BoneWeight w, SkinnedMeshRenderer r) { return new[] { (w.boneIndex0, w.weight0), (w.boneIndex1, w.weight1), (w.boneIndex2, w.weight2), (w.boneIndex3, w.weight3) }.Where(x => x.Item2 > 0f && r.bones[x.Item1].name != "Chest").Sum(x => x.Item2); }
+            float other = Enumerable.Range(0, own.Length).Max(i => Mathf.Abs(Taken(own[i], f.cloth) - Taken(now[i], shirt)));
+            Check($"clothes over skin that is put away keep their weights, {other:F4}", other < 1e-3f);
         }
     }
 

@@ -140,6 +140,7 @@ namespace lilMCR.SoftPhysics
             Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets = AddShapes(ctx, plan, own);
             SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Animated(services, c, false), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c));
             SplitWeights(ctx, plan, own);
+            FitClothes(ctx, plan, own);
             var menu = ctx.GetState<SoftMenuState>();
             if (menu.shape != null && targets.Count == 0)
             {
@@ -225,6 +226,21 @@ namespace lilMCR.SoftPhysics
             {
                 Mesh source = e.Key.sharedMesh;
                 Mesh mesh = plan.zoneSet.Split(e.Key, e.Value, source, own.Contains(source));
+                if (mesh == null || mesh == source) continue;
+                Replace(ctx, e.Key, source, mesh);
+                own.Add(mesh);
+            }
+        }
+
+        // Last, so the clothes take over the zones of the skin as well.
+        static void FitClothes(BuildContext ctx, SoftPlan plan, HashSet<Mesh> own)
+        {
+            SoftFollow skin = SoftFollow.Create(plan);
+            if (skin == null) return;
+            foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in plan.skins)
+            {
+                Mesh source = e.Key.sharedMesh;
+                Mesh mesh = skin.Fit(e.Key, e.Value, source, own.Contains(source));
                 if (mesh != null && mesh != source) Replace(ctx, e.Key, source, mesh);
             }
         }
