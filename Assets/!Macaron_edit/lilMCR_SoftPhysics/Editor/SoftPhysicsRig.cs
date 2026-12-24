@@ -35,8 +35,8 @@ namespace lilMCR.SoftPhysics
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, list == plan.left.own ? "_L" : list == plan.right.own ? "_R" : "", isTuned, isSwitched);
             SplitShared(plan, isAnimated, result);
             List<VRCPhysBoneColliderBase> arms = plan.ArmsPush ? AddArms(plan, result) : null;
-            result.leftParameter = ApplySide(plan, plan.left, arms, result);
-            result.rightParameter = ApplySide(plan, plan.right, arms, result);
+            result.leftParameter = ApplySide(plan, plan.left, arms, isSwitched, result);
+            result.rightParameter = ApplySide(plan, plan.right, arms, isSwitched, result);
             Meet(plan, result);
             foreach (VRCPhysBoneBase pb in plan.both)
             {
@@ -120,7 +120,7 @@ namespace lilMCR.SoftPhysics
             plan.both.Clear();
         }
 
-        static string ApplySide(SoftPlan plan, SoftSidePlan side, List<VRCPhysBoneColliderBase> arms, SoftRigResult result)
+        static string ApplySide(SoftPlan plan, SoftSidePlan side, List<VRCPhysBoneColliderBase> arms, Func<Component, bool> isSwitched, SoftRigResult result)
         {
             if (plan.both.Count > 0 && side.own.Count == 0) return null;
             if (side.own.Count == 0)
@@ -134,10 +134,21 @@ namespace lilMCR.SoftPhysics
             swing.Tune(plan.tuning);
             Transform weight = AddSwing(plan, side, swing, result);
             side.weight = weight;
+            // Outfits that a menu picks from take turns on one lever. But next to a chain that is always on, a second one would
+            // write the same transforms, and what only one of them feels (a hand that grabs it) would be undone by the other. So it
+            // gets a lever of its own, where it still feeds its parameters.
+            VRCPhysBoneBase lead = side.own.Count > 1 ? side.own.Find(pb => SoftPlan.IsOn(pb) && (isSwitched == null || !isSwitched(pb))) : null;
+            int twins = 0;
             foreach (VRCPhysBoneBase pb in side.own)
             {
                 Tune(plan, pb, arms);
                 pb.rootTransform = weight.parent;
+                if (lead != null && pb != lead)
+                {
+                    pb.rootTransform = UnityEngine.Object.Instantiate(weight.parent.gameObject, weight.parent.parent).transform;
+                    pb.rootTransform.name = weight.parent.name + ++twins;
+                    pb.allowGrabbing = pb.allowPosing = VRCPhysBoneBase.AdvancedBool.False;
+                }
                 // One ball around the weight, as large as the breast. The start of the lever is behind the back and must not touch
                 // anything: with a radius of 0 there, SDK 3.10.7 collides with the ball alone (measured in Play Mode).
                 pb.radius = LocalLength(weight.parent, plan.BallOf(side));
@@ -152,12 +163,15 @@ namespace lilMCR.SoftPhysics
             }
 
             // All PhysBones of one side share the parameter name; an outfit variant takes over when it is switched on.
-            string name = null;
+            string name = lead != null && !string.IsNullOrEmpty(lead.parameter) ? lead.parameter : null;
             foreach (VRCPhysBoneBase pb in side.own)
-                if (!string.IsNullOrEmpty(pb.parameter)) { name = pb.parameter; break; }
+                if (name == null && lead == null && !string.IsNullOrEmpty(pb.parameter)) { name = pb.parameter; break; }
             if (name == null) name = side.right ? "MCR_Soft/R" : "MCR_Soft/L";
             foreach (VRCPhysBoneBase pb in side.own)
-                if (string.IsNullOrEmpty(pb.parameter)) pb.parameter = name;
+            {
+                if (string.IsNullOrEmpty(pb.parameter) && (lead == null || pb == lead)) pb.parameter = name;
+                else if (lead != null && pb != lead && pb.parameter == name) pb.parameter = "";
+            }
             return name;
         }
 
@@ -222,8 +236,7 @@ namespace lilMCR.SoftPhysics
                 source = Follow(place, weight, true, true, 1f, result);
                 follow = ahead;
             }
-            bool even = Mathf.Abs(swing.up - swing.sideways) < 0.005f;
-            if (!even)
+            if (!swing.Even)
             {
                 bool lessSideways = swing.sideways < swing.up;
                 follow = Follow(follow, source, lessSideways, !lessSideways, Mathf.Min(swing.sideways, swing.up), result);
