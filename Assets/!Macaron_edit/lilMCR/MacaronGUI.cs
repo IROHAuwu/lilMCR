@@ -95,7 +95,7 @@ namespace liltoon_MCR
         public static readonly Color Lemon = new Color(0.86f, 0.78f, 0.98f);       // pale lilac (secondary chip / light dot)
         public static readonly Color Neutral = new Color(0.80f, 0.80f, 0.88f);     // grey-lavender (inactive chip)
 
-        private static GUIStyle titleStyle, subtitleStyle, stepStyle, chipStyle, badgeStyle, centerMini, bigButtonStyle;
+        private static GUIStyle titleStyle, smallTitleStyle, subtitleStyle, bannerStyle, stepStyle, chipStyle, badgeStyle, centerMini, bigButtonStyle;
         private static Texture2D bannerGradient;
         private static readonly Texture2D[] stepBadges = new Texture2D[10];
 
@@ -131,6 +131,14 @@ namespace liltoon_MCR
                 titleStyle.normal.textColor = Color.white;
                 subtitleStyle = new GUIStyle(EditorStyles.label) { wordWrap = true };
                 subtitleStyle.normal.textColor = new Color(1f, 1f, 1f, 0.86f);
+                smallTitleStyle = new GUIStyle(titleStyle) { fontSize = 13 };
+                // Only measures the banner: 52 high with one line of text below the title, higher when the text wraps.
+                bannerStyle = new GUIStyle(subtitleStyle)
+                {
+                    margin = new RectOffset(0, 0, 0, 0),
+                    padding = new RectOffset(12 + subtitleStyle.padding.left, 12 + subtitleStyle.padding.right, 0, 0)
+                };
+                bannerStyle.padding.top = 52 - Mathf.CeilToInt(bannerStyle.CalcHeight(new GUIContent("A"), 1000f));
                 stepStyle = new GUIStyle(EditorStyles.boldLabel)
                 {
                     fontSize = 13,
@@ -304,17 +312,63 @@ namespace liltoon_MCR
         public static void Banner(string title, string subtitle)
         {
             InitStyles();
-            Rect r = GUILayoutUtility.GetRect(10f, 52f, GUILayout.ExpandWidth(true));
+            Rect r = GUILayoutUtility.GetRect(new GUIContent(subtitle), bannerStyle, GUILayout.ExpandWidth(true));
             if(Event.current.type == EventType.Repaint)
             {
                 GUI.DrawTexture(r, bannerGradient, ScaleMode.StretchToFill);
                 EditorGUI.DrawRect(new Rect(r.x, r.y, r.width, 1f), new Color(1f, 1f, 1f, 0.16f));
                 EditorGUI.DrawRect(new Rect(r.x, r.yMax - 2.5f, r.width, 2.5f), Accent);
             }
-            GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 22f), title, titleStyle);
-            GUI.Label(new Rect(r.x + 12f, r.y + 27f, r.width - 24f, 20f), subtitle, subtitleStyle);
+            bool fits = titleStyle.CalcSize(new GUIContent(title)).x <= r.width - 24f;
+            GUI.Label(new Rect(r.x + 12f, r.y + 6f, r.width - 24f, 22f), title, fits ? titleStyle : smallTitleStyle);
+            GUI.Label(new Rect(r.x + 12f, r.y + 27f, r.width - 24f, r.height - 32f), subtitle, subtitleStyle);
             GUILayout.Space(6f);
         }
+
+        //------------------------------------------------------------------------------------------
+        // Rows that break into more lines when the window is too narrow for the current language
+
+        // Borders of the window, a box and the scroll bar.
+        private const float RowInset = 40f;
+
+        /// <summary>How many of these fit side by side: all of them, or as many equal columns as there is room for.</summary>
+        private static int Columns(GUIContent[] items, float inset, bool equal)
+        {
+            float room = EditorGUIUtility.currentViewWidth - RowInset - inset - EditorGUI.indentLevel * 15f, sum = 0f, widest = 1f;
+            GUIStyle style = GUI.skin.button;
+            foreach(GUIContent item in items)
+            {
+                float w = style.CalcSize(item).x + style.margin.left;
+                sum += w;
+                widest = Mathf.Max(widest, w);
+            }
+            if((equal ? widest * items.Length : sum) <= room) return items.Length;
+            return Mathf.Clamp(Mathf.FloorToInt(room / widest), 1, items.Length);
+        }
+
+        /// <summary>GUILayout.Toolbar that breaks into more lines instead of pushing its last buttons out of the window.
+        /// inset: what else is on the same line. height: of one line, 0 = as Unity draws it.</summary>
+        public static int Toolbar(int selected, GUIContent[] items, float inset = 0f, float height = 0f)
+        {
+            int columns = Columns(items, inset, true);
+            if(columns >= items.Length) return height > 0f ? GUILayout.Toolbar(selected, items, GUILayout.Height(height)) : GUILayout.Toolbar(selected, items);
+            int lines = (items.Length + columns - 1) / columns;
+            return height > 0f ? GUILayout.SelectionGrid(selected, items, columns, GUILayout.Height(height * lines)) : GUILayout.SelectionGrid(selected, items, columns);
+        }
+
+        public static int Toolbar(int selected, string[] items, float inset = 0f, float height = 0f)
+        {
+            return Toolbar(selected, Array.ConvertAll(items, x => new GUIContent(x)), inset, height);
+        }
+
+        /// <summary>Width of a button: the usual one, or more when the text of this language needs it.</summary>
+        public static GUILayoutOption FitWidth(string text, GUIStyle style, float usual)
+        {
+            return GUILayout.Width(Mathf.Max(usual, Mathf.Ceil(style.CalcSize(new GUIContent(text)).x)));
+        }
+
+        /// <summary>Label width for an Inspector whose labels are long in some languages. Set labelWidth back to 0 afterwards.</summary>
+        public static float WideLabels { get { return Mathf.Max(EditorGUIUtility.labelWidth, Mathf.Min(190f, EditorGUIUtility.currentViewWidth * 0.46f)); } }
 
         public static void Step(int number, string title, string tooltip = null)
         {
@@ -369,38 +423,42 @@ namespace liltoon_MCR
         {
             int clicked = -1;
             Color old = GUI.backgroundColor;
-            using(new EditorGUILayout.HorizontalScope())
-            {
-                for(int i = 0; i < MacaronCore.TierStyleFirst; i++)
-                {
-                    GUI.backgroundColor = i == highlighted ? Accent : old;
-                    if(TierButton(i)) clicked = i;
-                }
-            }
-            GUI.backgroundColor = old;
+            var tiers = new int[MacaronCore.TierStyleFirst];
+            for(int i = 0; i < tiers.Length; i++) tiers[i] = i;
+            TierRows(tiers, tiers.Length, highlighted, ref clicked);
             GUILayout.Space(2f);
             EditorGUILayout.LabelField(ML.T(MacaronCore.TierStyleHeader), EditorStyles.miniBoldLabel);
-            for(int first = 0; first < MacaronCore.TierStyleOrder.Length; first += StylesPerRow)
-            {
-                using(new EditorGUILayout.HorizontalScope())
-                {
-                    for(int n = 0; n < StylesPerRow; n++)
-                    {
-                        // An unfinished row keeps the button width of a full one.
-                        if(first + n >= MacaronCore.TierStyleOrder.Length) { GUILayout.Label(GUIContent.none, GUILayout.Height(24f)); continue; }
-                        int i = MacaronCore.TierStyleOrder[first + n];
-                        GUI.backgroundColor = i == highlighted ? Accent : old;
-                        if(TierButton(i)) clicked = i;
-                    }
-                }
-            }
+            TierRows(MacaronCore.TierStyleOrder, StylesPerRow, highlighted, ref clicked);
             GUI.backgroundColor = old;
             return clicked;
         }
 
-        private static bool TierButton(int tier)
+        private static void TierRows(int[] order, int most, int highlighted, ref int clicked)
         {
-            return GUILayout.Button(new GUIContent(ML.T(MacaronCore.TierLabels[tier]), ML.T(MacaronCore.TierTooltips[tier])), GUILayout.Height(24f));
+            Color old = GUI.backgroundColor;
+            GUIContent[] items = Array.ConvertAll(order, i => new GUIContent(ML.T(MacaronCore.TierLabels[i]), ML.T(MacaronCore.TierTooltips[i])));
+            int columns = most;
+            for(int first = 0; first < items.Length; first += most)
+            {
+                var row = new GUIContent[Mathf.Min(most, items.Length - first)];
+                Array.Copy(items, first, row, 0, row.Length);
+                int fits = Columns(row, 0f, false);
+                if(fits < row.Length) columns = Mathf.Min(columns, fits);
+            }
+            for(int first = 0; first < items.Length; first += columns)
+            {
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    for(int n = 0; n < columns; n++)
+                    {
+                        // An unfinished row keeps the button width of a full one.
+                        if(first + n >= items.Length) { GUILayout.Label(GUIContent.none, GUILayout.Height(24f)); continue; }
+                        GUI.backgroundColor = order[first + n] == highlighted ? Accent : old;
+                        if(GUILayout.Button(items[first + n], GUILayout.Height(24f))) clicked = order[first + n];
+                    }
+                }
+            }
+            GUI.backgroundColor = old;
         }
 
         public static bool BigButton(string text, float height)
@@ -547,7 +605,7 @@ namespace liltoon_MCR
             using(new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.PrefixLabel(label);
-                return GUILayout.Toolbar(selected, tabs);
+                return Toolbar(selected, tabs, EditorGUIUtility.labelWidth);
             }
         }
 
@@ -585,7 +643,7 @@ namespace liltoon_MCR
 
             EditorGUILayout.BeginVertical();
             bool front = dir.z >= 0f;
-            int sel = GUILayout.Toolbar(front ? 0 : 1, new[] { ML.T("光在前方"), ML.T("光在後方") });
+            int sel = Toolbar(front ? 0 : 1, new[] { ML.T("光在前方"), ML.T("光在後方") }, size + 4f);
             if(sel != (front ? 0 : 1))
             {
                 float z = Mathf.Max(Mathf.Abs(dir.z), 0.3f) * (sel == 0 ? 1f : -1f);
@@ -605,7 +663,6 @@ namespace liltoon_MCR
                 if(!castsShadow) text = text.Substring(0, text.IndexOf('\n'));
                 EditorGUILayout.LabelField(new GUIContent(text, axisTip), EditorStyles.wordWrappedLabel);
             }
-            GUILayout.FlexibleSpace();
             if(GUILayout.Button(ML.T("恢復預設方向"), EditorStyles.miniButton))
             {
                 dir = resetDirection.HasValue && resetDirection.Value.sqrMagnitude > 1e-6f

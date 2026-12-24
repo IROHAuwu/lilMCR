@@ -40,6 +40,7 @@ namespace lilMCR.BodyStudio
         private GUIStyle cardTitleStyle;
         private GUIStyle cardDescStyle;
         private GUIStyle statPillStyle;
+        private GUIStyle summaryStyle;
 
         public void SyncDefaultSaveName(GameObject avatar)
         {
@@ -66,11 +67,11 @@ namespace lilMCR.BodyStudio
             if (cachedAnimePresets == null) cachedAnimePresets = BodyStudioPreset.GetAnimeArchetypePresets();
             IReadOnlyList<BodyStudioPresetData> userPresets = BodyStudioUserPresetStore.LoadAll();
 
-            DrawQuickSaveCard(draft, applyPreset, setBanner);
+            DrawQuickSaveCard(draft, availableWidth, applyPreset, setBanner);
             GUILayout.Space(4f);
             DrawBaselineProfileBanner(baselineProfile);
             GUILayout.Space(4f);
-            DrawFilterBar(userPresets.Count, cachedHeadPresets.Count, cachedAnimePresets.Count);
+            DrawFilterBar(availableWidth, userPresets.Count, cachedHeadPresets.Count, cachedAnimePresets.Count);
             GUILayout.Space(6f);
 
             bool showUser = filter == FilterTab.All || filter == FilterTab.User;
@@ -79,7 +80,7 @@ namespace lilMCR.BodyStudio
 
             if (showUser)
             {
-                DrawUserPresetsSection(userPresets, draft, applyPreset, setBanner);
+                DrawUserPresetsSection(userPresets, draft, availableWidth, applyPreset, setBanner);
                 GUILayout.Space(6f);
             }
 
@@ -117,23 +118,41 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        // One button of a row that breaks into the next line instead of making the whole window wider.
+        // used: width of the buttons that are already on this line. usual: fixed width, 0 = share the line.
+        private static bool FlowButton(string key, ref float used, float availableWidth, float usual = 0f)
+        {
+            string text = BodyStudioLocalization.T(key);
+            float width = Mathf.Max(usual, Mathf.Ceil(EditorStyles.miniButton.CalcSize(new GUIContent(text)).x));
+            if (used > 0f && used + width > availableWidth - 40f)
+            {
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.BeginHorizontal();
+                used = 0f;
+            }
+            used += width + 4f;
+            return GUILayout.Button(text, EditorStyles.miniButton, usual > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(true));
+        }
+
         private void DrawQuickSaveCard(
             BodyStudioDraft draft,
+            float availableWidth,
             Action<BodyStudioPresetData> applyPreset,
             Action<string, MessageType> setBanner)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUILayout.LabelField(BodyStudioLocalization.T("儲存目前比例為我的預設"), EditorStyles.boldLabel);
+                float nameWidth = Mathf.Max(64f, Mathf.Ceil(EditorStyles.label.CalcSize(new GUIContent(BodyStudioLocalization.T("預設名稱"))).x) + 2f);
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField(BodyStudioLocalization.T("預設名稱"), GUILayout.Width(64f));
+                    EditorGUILayout.LabelField(BodyStudioLocalization.T("預設名稱"), GUILayout.Width(nameWidth));
                     saveNameInput = EditorGUILayout.TextField(saveNameInput);
 
                     Color prevBg = GUI.backgroundColor;
                     GUI.backgroundColor = MacaronGUI.Mint;
-                    if (GUILayout.Button(BodyStudioLocalization.T("＋ 儲存新預設"), GUILayout.Width(104f), GUILayout.Height(19f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("＋ 儲存新預設"), MacaronGUI.FitWidth(BodyStudioLocalization.T("＋ 儲存新預設"), GUI.skin.button, 104f), GUILayout.Height(19f)))
                     {
                         string chosenName = string.IsNullOrWhiteSpace(saveNameInput)
                             ? "Custom_" + DateTime.Now.ToString("MMdd_HHmm")
@@ -155,7 +174,7 @@ namespace lilMCR.BodyStudio
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField(BodyStudioLocalization.T("備註說明"), GUILayout.Width(64f));
+                    EditorGUILayout.LabelField(BodyStudioLocalization.T("備註說明"), GUILayout.Width(nameWidth));
                     saveDescInput = EditorGUILayout.TextField(saveDescInput);
                 }
 
@@ -163,7 +182,8 @@ namespace lilMCR.BodyStudio
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button(BodyStudioLocalization.T("從剪貼簿匯入"), EditorStyles.miniButton))
+                    float used = 0f;
+                    if (FlowButton("從剪貼簿匯入", ref used, availableWidth))
                     {
                         if (BodyStudioPreset.TryFromJson(EditorGUIUtility.systemCopyBuffer, out BodyStudioPresetData data, out string err))
                         {
@@ -184,7 +204,7 @@ namespace lilMCR.BodyStudio
                         }
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("匯入 JSON 檔…"), EditorStyles.miniButton))
+                    if (FlowButton("匯入 JSON 檔…", ref used, availableWidth))
                     {
                         EditorApplication.delayCall += () =>
                         {
@@ -221,13 +241,13 @@ namespace lilMCR.BodyStudio
                         };
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("複製 JSON"), EditorStyles.miniButton))
+                    if (FlowButton("複製 JSON", ref used, availableWidth))
                     {
                         EditorGUIUtility.systemCopyBuffer = BodyStudioPreset.ToJson(draft, saveNameInput);
                         setBanner?.Invoke(BodyStudioLocalization.T("已匯出預設 JSON 至剪貼簿。"), MessageType.Info);
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("另存檔案…"), EditorStyles.miniButton))
+                    if (FlowButton("另存檔案…", ref used, availableWidth))
                     {
                         string saveNameCopy = saveNameInput;
                         string defaultName = (string.IsNullOrWhiteSpace(saveNameCopy) ? "BodyStudio_Preset" : saveNameCopy.Trim()) + ".json";
@@ -251,7 +271,7 @@ namespace lilMCR.BodyStudio
                         };
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("開啟資料夾"), EditorStyles.miniButton, GUILayout.Width(76f)))
+                    if (FlowButton("開啟資料夾", ref used, availableWidth))
                     {
                         EditorApplication.delayCall += () => BodyStudioUserPresetStore.RevealInUnityProject();
                     }
@@ -259,7 +279,7 @@ namespace lilMCR.BodyStudio
             }
         }
 
-        private void DrawFilterBar(int userCount, int headCount, int animeCount)
+        private void DrawFilterBar(float availableWidth, int userCount, int headCount, int animeCount)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -270,14 +290,14 @@ namespace lilMCR.BodyStudio
                     BodyStudioLocalization.F("頭身比例 ({0})", headCount),
                     BodyStudioLocalization.F("動漫體型 ({0})", animeCount),
                 };
-                filter = (FilterTab)GUILayout.Toolbar((int)filter, labels, GUILayout.Height(21f));
+                filter = (FilterTab)MacaronGUI.Toolbar((int)filter, labels, EditorGUIUtility.currentViewWidth - availableWidth, 21f);
             }
 
             GUILayout.Space(3f);
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(BodyStudioLocalization.T("搜尋"), GUILayout.Width(36f));
+                EditorGUILayout.LabelField(BodyStudioLocalization.T("搜尋"), MacaronGUI.FitWidth(BodyStudioLocalization.T("搜尋"), EditorStyles.label, 36f));
                 searchQuery = EditorGUILayout.TextField(searchQuery);
                 if (!string.IsNullOrEmpty(searchQuery) && GUILayout.Button("✕", EditorStyles.miniButton, GUILayout.Width(22f)))
                 {
@@ -290,6 +310,7 @@ namespace lilMCR.BodyStudio
         private void DrawUserPresetsSection(
             IReadOnlyList<BodyStudioPresetData> userPresets,
             BodyStudioDraft draft,
+            float availableWidth,
             Action<BodyStudioPresetData> applyPreset,
             Action<string, MessageType> setBanner)
         {
@@ -323,7 +344,7 @@ namespace lilMCR.BodyStudio
                         using (new EditorGUILayout.HorizontalScope())
                         {
                             renameNameInput = EditorGUILayout.TextField(renameNameInput);
-                            if (GUILayout.Button(BodyStudioLocalization.T("儲存"), EditorStyles.miniButton, GUILayout.Width(48f)))
+                            if (GUILayout.Button(BodyStudioLocalization.T("儲存"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("儲存"), EditorStyles.miniButton, 48f)))
                             {
                                 if (BodyStudioUserPresetStore.Rename(p.id, renameNameInput, renameDescInput))
                                 {
@@ -331,7 +352,7 @@ namespace lilMCR.BodyStudio
                                     editingPresetId = null;
                                 }
                             }
-                            if (GUILayout.Button(BodyStudioLocalization.T("取消"), EditorStyles.miniButton, GUILayout.Width(48f)))
+                            if (GUILayout.Button(BodyStudioLocalization.T("取消"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("取消"), EditorStyles.miniButton, 48f)))
                             {
                                 editingPresetId = null;
                             }
@@ -356,20 +377,21 @@ namespace lilMCR.BodyStudio
                             EditorGUILayout.LabelField(p.description, cardDescStyle);
                         }
 
-                        EditorGUILayout.LabelField(FormatPresetSummary(p), statPillStyle);
+                        EditorGUILayout.LabelField(FormatPresetSummary(p), summaryStyle);
 
                         GUILayout.Space(2f);
                         using (new EditorGUILayout.HorizontalScope())
                         {
+                            float used = 0f;
                             Color prev = GUI.backgroundColor;
                             if (isActive) GUI.backgroundColor = MacaronGUI.Mint;
-                            if (GUILayout.Button(BodyStudioLocalization.T("預覽套用"), EditorStyles.miniButton, GUILayout.Width(68f)))
+                            if (FlowButton("預覽套用", ref used, availableWidth, 68f))
                             {
                                 applyPreset?.Invoke(p.Clone());
                             }
                             GUI.backgroundColor = prev;
 
-                            if (GUILayout.Button(BodyStudioLocalization.T("覆蓋目前"), EditorStyles.miniButton, GUILayout.Width(68f)))
+                            if (FlowButton("覆蓋目前", ref used, availableWidth, 68f))
                             {
                                 string presetId = p.id;
                                 string presetName = p.name;
@@ -392,14 +414,14 @@ namespace lilMCR.BodyStudio
                                 };
                             }
 
-                            if (GUILayout.Button(BodyStudioLocalization.T("重命名"), EditorStyles.miniButton, GUILayout.Width(54f)))
+                            if (FlowButton("重命名", ref used, availableWidth, 54f))
                             {
                                 editingPresetId = p.id;
                                 renameNameInput = p.name;
                                 renameDescInput = p.description ?? "";
                             }
 
-                            if (GUILayout.Button(BodyStudioLocalization.T("複製 JSON"), EditorStyles.miniButton, GUILayout.Width(68f)))
+                            if (FlowButton("複製 JSON", ref used, availableWidth, 68f))
                             {
                                 EditorGUIUtility.systemCopyBuffer = BodyStudioPreset.ToJson(p.main, p.fine, p.name);
                                 setBanner?.Invoke(BodyStudioLocalization.T("已匯出預設 JSON 至剪貼簿。"), MessageType.Info);
@@ -407,7 +429,7 @@ namespace lilMCR.BodyStudio
 
                             GUILayout.FlexibleSpace();
 
-                            if (GUILayout.Button(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, GUILayout.Width(46f)))
+                            if (GUILayout.Button(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, 46f)))
                             {
                                 string presetId = p.id;
                                 string presetName = p.name;
@@ -562,7 +584,7 @@ namespace lilMCR.BodyStudio
                     EditorGUILayout.LabelField(locDesc, cardDescStyle);
                 }
 
-                EditorGUILayout.LabelField(FormatPresetSummary(preset), statPillStyle);
+                EditorGUILayout.LabelField(FormatPresetSummary(preset), summaryStyle);
 
                 GUILayout.Space(2f);
                 if (GUILayout.Button(BodyStudioLocalization.T("預覽套用"), EditorStyles.miniButton))
@@ -631,6 +653,7 @@ namespace lilMCR.BodyStudio
                 statPillStyle.normal.textColor = EditorGUIUtility.isProSkin
                     ? new Color(0.68f, 0.78f, 0.88f, 1f)
                     : new Color(0.25f, 0.32f, 0.48f, 1f);
+                summaryStyle = new GUIStyle(statPillStyle) { wordWrap = true };
             }
         }
     }

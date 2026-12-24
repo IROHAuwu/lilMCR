@@ -162,6 +162,18 @@ namespace liltoon_MCR
             s_lblExSuffixes = new GUIContent(ML.T("不壓縮的名稱結尾"));
         }
 
+        // These labels are too long for the label column: the box goes in front and the text uses the whole line.
+        static void ToggleLine(SerializedProperty property, GUIContent label)
+        {
+            Rect r = EditorGUILayout.GetControlRect();
+            using(var scope = new EditorGUI.PropertyScope(r, label, property))
+            {
+                EditorGUI.BeginChangeCheck();
+                bool on = EditorGUI.ToggleLeft(r, new GUIContent(scope.content) { tooltip = scope.content.text }, property.boolValue);
+                if(EditorGUI.EndChangeCheck()) property.boolValue = on;
+            }
+        }
+
         public override void OnInspectorGUI()
         {
             ML.LanguagePopup();
@@ -178,14 +190,15 @@ namespace liltoon_MCR
             serializedObject.Update();
             if(propUseNative == null) BindProperties();
             EditorGUI.BeginChangeCheck();
+            EditorGUIUtility.labelWidth = MacaronGUI.WideLabels;
 
             if(nativeSupported)
             {
-                EditorGUILayout.PropertyField(propUseNative, s_lblUseNative);
+                ToggleLine(propUseNative, s_lblUseNative);
                 using(new EditorGUI.DisabledScope(!propUseNative.boolValue))
                 {
                     EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(propOptFloat, s_lblOptFloat);
+                    ToggleLine(propOptFloat, s_lblOptFloat);
                     using(new EditorGUI.DisabledScope(!propOptFloat.boolValue || propExFloats.boolValue))
                     {
                         EditorGUILayout.PropertyField(propMinFloat, s_lblMinFloat);
@@ -194,7 +207,7 @@ namespace liltoon_MCR
                 }
 
                 GUILayout.Space(4f);
-                EditorGUILayout.PropertyField(propAllowTdm, s_lblAllowTdm);
+                ToggleLine(propAllowTdm, s_lblAllowTdm);
 
                 using(new EditorGUI.DisabledScope(!propAllowTdm.boolValue))
                 {
@@ -222,6 +235,7 @@ namespace liltoon_MCR
                 EditorGUILayout.PropertyField(propExSuffixes, s_lblExSuffixes, true);
             }
 
+            EditorGUIUtility.labelWidth = 0f;
             bool changed = EditorGUI.EndChangeCheck();
             serializedObject.ApplyModifiedProperties();
 

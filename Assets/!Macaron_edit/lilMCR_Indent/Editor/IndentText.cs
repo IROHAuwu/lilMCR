@@ -615,9 +615,9 @@ namespace liltoon_MCR.Indent
             {
                 "逐像素平滑法線已常駐啟用；開啟後僅於 PC 建置與預覽時自動細分接觸處外輪廓，不修改專案材質資產（Quest／Android 與特殊著色器自動維持平滑法線）。",
                 new[] {
-                    "Smooth per-pixel normals (Plan C) are always active. When enabled, subdivides contact silhouettes on PC builds and preview without modifying material assets on disk (Quest/Android and special shaders stay on smooth per-pixel normals).",
-                    "ピクセル単位のスムース法線（Plan C）は常時有効です。オンにすると PC ビルドとプレビュー時のみ接触部の輪郭を自動分割し、元のマテリアル資産は変更しません（Quest／Android や特殊シェーダーは自動でスムース法線を維持します）。",
-                    "픽셀 단위 스무스 노멀(Plan C)은 항상 활성화되어 있습니다. 켜면 PC 빌드 및 미리보기에서만 접촉 부위 윤곽선을 자동 분할하며 원본 머티리얼 에셋은 수정하지 않습니다(Quest/Android 및 특수 셰이더는 스무스 노멀을 유지합니다)."
+                    "Smooth per-pixel normals are always active. When enabled, subdivides contact silhouettes on PC builds and preview without modifying material assets on disk (Quest/Android and special shaders stay on smooth per-pixel normals).",
+                    "ピクセル単位のスムース法線は常時有効です。オンにすると PC ビルドとプレビュー時のみ接触部の輪郭を自動分割し、元のマテリアル資産は変更しません（Quest／Android や特殊シェーダーは自動でスムース法線を維持します）。",
+                    "픽셀 단위 스무스 노멀은 항상 활성화되어 있습니다. 켜면 PC 빌드 및 미리보기에서만 접촉 부위 윤곽선을 자동 분할하며 원본 머티리얼 에셋은 수정하지 않습니다(Quest/Android 및 특수 셰이더는 스무스 노멀을 유지합니다)."
                 }
             },
             {

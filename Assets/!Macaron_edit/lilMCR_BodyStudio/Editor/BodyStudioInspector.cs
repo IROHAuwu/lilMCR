@@ -217,7 +217,7 @@ namespace lilMCR.BodyStudio
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(studio.IsDefault()))
                 {
-                    if (GUILayout.Button(BodyStudioLocalization.T("全部重設"), GUILayout.Width(100f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("全部重設"), MacaronGUI.FitWidth(BodyStudioLocalization.T("全部重設"), GUI.skin.button, 100f)))
                     {
                         EditorApplication.delayCall += () =>
                         {

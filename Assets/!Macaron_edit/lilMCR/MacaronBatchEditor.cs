@@ -177,7 +177,7 @@ namespace liltoon_MCR
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUI.BeginChangeCheck();
-                source = (Source)GUILayout.Toolbar((int)source, ML.TA(SourceLabels));
+                source = (Source)MacaronGUI.Toolbar((int)source, ML.TA(SourceLabels));
                 switch(source)
                 {
                     case Source.Avatar:
@@ -261,7 +261,7 @@ namespace liltoon_MCR
                     loadFrom = (Material)EditorGUILayout.ObjectField(loadFrom, typeof(Material), false);
                     using(new EditorGUI.DisabledScope(activeCount == 0 || loadFrom == null || !MacaronCore.IsMacaronMaterial(loadFrom)))
                     {
-                        if(GUILayout.Button(ML.T("套用這個材質的全部設定"), EditorStyles.miniButton, GUILayout.Width(170f))) ApplyAllFrom(loadFrom);
+                        if(GUILayout.Button(ML.T("套用這個材質的全部設定"), EditorStyles.miniButton, MacaronGUI.FitWidth(ML.T("套用這個材質的全部設定"), EditorStyles.miniButton, 170f))) ApplyAllFrom(loadFrom);
                     }
                     EditorGUILayout.EndHorizontal();
                 }

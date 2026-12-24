@@ -483,10 +483,10 @@ namespace Chromaloom
         }
         Vector4 ToneSliders(float y,float w,Vector4 v)
         {
-            v.x=Range(y,w,L("色相","色相"),v.x,-.5f,.5f,1);
-            v.y=Range(y+23,w,L("彩度","彩度"),v.y,0,2);
-            v.z=Range(y+46,w,L("明度","明度"),v.z,0,2);
-            v.w=Range(y+69,w,L("Gamma","ガンマ"),v.w,.01f,2);
+            v.x=Range(y,w,L("色相","色相"),v.x,-.5f,.5f,1,58);
+            v.y=Range(y+23,w,L("彩度","彩度"),v.y,0,2,0,58);
+            v.z=Range(y+46,w,L("明度","明度"),v.z,0,2,0,58);
+            v.w=Range(y+69,w,L("Gamma","ガンマ"),v.w,.01f,2,0,58);
             return v;
         }
 

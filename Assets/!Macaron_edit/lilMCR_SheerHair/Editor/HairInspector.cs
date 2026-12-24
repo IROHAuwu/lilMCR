@@ -339,6 +339,7 @@ namespace Macaron.Hair
             }
             if (s.face == null) { serializedObject.ApplyModifiedProperties(); return; }
             GUILayout.Space(8f);
+            EditorGUIUtility.labelWidth = MacaronGUI.WideLabels;
 
             // 2. Hair
             MacaronGUI.Step(2, HT.T("頭髮"), HT.T("瀏海、側髮等會擋住臉的頭髮。"));
@@ -369,6 +370,7 @@ namespace Macaron.Hair
                 else if (s.sheerBangs && s.SelectedTriangleCount() > 0 && HasExistingFakeShadowMaterial())
                     EditorGUILayout.HelpBox(HT.T("頭髮上原本的 FakeShadow 會沿用它的顏色與方向，改用不會畫到頭髮上的方式繪製（瀏海不再覆寫它的 Stencil 值）。"), MessageType.Info);
             }
+            EditorGUIUtility.labelWidth = 0f;
 
             serializedObject.ApplyModifiedProperties();
         }
@@ -729,7 +731,7 @@ namespace Macaron.Hair
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField(HT.T("原本的 lilToon FakeShadow 材質會自動移除，由此取代。"), EditorStyles.wordWrappedMiniLabel);
-                if (GUILayout.Button(HT.T("從現有 FakeShadow 匯入"), GUILayout.Width(170))) { Undo.RecordObject(s, "Import"); ImportFakeShadow(s, true); EditorUtility.SetDirty(s); }
+                if (GUILayout.Button(HT.T("從現有 FakeShadow 匯入"), MacaronGUI.FitWidth(HT.T("從現有 FakeShadow 匯入"), GUI.skin.button, 170f))) { Undo.RecordObject(s, "Import"); ImportFakeShadow(s, true); EditorUtility.SetDirty(s); }
             }
         }
 

@@ -39,6 +39,8 @@ namespace lilMCR.PCSS
         //------------------------------------------------------------------------------------------
         // Editor preview button (top of both windows)
 
+        private static GUIStyle previewStyle;
+
         public static void PreviewButton(GameObject avatar)
         {
             if(avatar == null || FindLight(avatar) == null) return;
@@ -47,7 +49,8 @@ namespace lilMCR.PCSS
             GUI.backgroundColor = on ? liltoon_MCR.MacaronGUI.Mint : liltoon_MCR.MacaronGUI.Lemon;
             string label = on ? PcssText.S("編輯器預覽：開（點擊關閉）") : PcssText.S("編輯器預覽：關（點擊在 Unity 中預覽影子）");
             string tip = PcssText.S("開啟後光源也會作用在 Default 圖層（Unity 編輯器中的角色）。關閉統一調整視窗或按「套用」時會自動關閉；上傳的角色不會帶有這個設定。");
-            if(GUILayout.Button(new GUIContent(label, tip), GUILayout.Height(28f))) SetEditorPreview(avatar, !on);
+            if(previewStyle == null) previewStyle = new GUIStyle(GUI.skin.button) { wordWrap = true, padding = new RectOffset(6, 6, 6, 7) };
+            if(GUILayout.Button(new GUIContent(label, tip), previewStyle, GUILayout.ExpandWidth(true))) SetEditorPreview(avatar, !on);
             GUI.backgroundColor = bg;
         }
 

@@ -278,7 +278,7 @@ namespace liltoon_MCR
                     new GUIContent(ML.T("完整模式（AO / 接觸影 / 深度光）"), ML.T("啟用完整 lilMCR 深度功能並建立 lilMCR_DepthSource（使用深度貼圖）。")),
                     new GUIContent(ML.T("僅 PCSS（零深度・1 燈 Poor）"), ML.T("僅使用 PCSS 柔影，關閉所有深度功能（_MCR_NO_DEPTH_FX）且不建立深度光源，維持 1 盞燈（Poor）與零深度貼圖負擔。")),
                 };
-                int nextMode = GUILayout.Toolbar((int)mode, modeBtns, GUILayout.Height(24f));
+                int nextMode = MacaronGUI.Toolbar((int)mode, modeBtns, 0f, 24f);
                 if(nextMode != (int)mode)
                 {
                     mode = (ConversionMode)nextMode;
@@ -299,7 +299,7 @@ namespace liltoon_MCR
                     {
                         spaceBtns[i] = new GUIContent(ML.T(MacaronCore.SpaceLabels[i]), ML.T(MacaronCore.SpaceHelp[i]));
                     }
-                    space = GUILayout.Toolbar(space, spaceBtns);
+                    space = MacaronGUI.Toolbar(space, spaceBtns);
                     GUILayout.Space(4f);
                     MacaronGUI.DirectionPad(ref direction, space, false);
                 }
@@ -586,7 +586,7 @@ namespace liltoon_MCR
                 }
                 else if(e.Action != Job.Skip)
                 {
-                    if(GUILayout.Button(ML.T("除外"), EditorStyles.miniButton, GUILayout.Width(72f))) toggle = e.Material;
+                    if(GUILayout.Button(ML.T("設為除外"), EditorStyles.miniButton, GUILayout.Width(72f))) toggle = e.Material;
                 }
                 EditorGUILayout.EndHorizontal();
                 if(!string.IsNullOrEmpty(e.Note))

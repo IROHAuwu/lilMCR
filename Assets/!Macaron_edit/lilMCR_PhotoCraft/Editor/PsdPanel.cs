@@ -340,9 +340,9 @@ public sealed partial class PhotoCraft {
             }
             if(a.hueOffset>=0){
                 var v=a.hsl;
-                v.x=Range(0,w,L("色相","色相"),v.x,-180,180,1);
-                v.y=Range(23,w,L("彩度","彩度"),v.y,-100,100);
-                v.z=Range(46,w,L("明度","明度"),v.z,-100,100);
+                v.x=Range(0,w,L("色相","色相"),v.x,-180,180,1,58);
+                v.y=Range(23,w,L("彩度","彩度"),v.y,-100,100,0,58);
+                v.z=Range(46,w,L("明度","明度"),v.z,-100,100,0,58);
                 v=new Vector3(Mathf.Round(v.x),Mathf.Round(v.y),Mathf.Round(v.z));
                 if(v!=a.hsl){RememberPsdAttributes(g,c,a,new PsdAttributes(a));a.hsl=v;Changed(g,c);}
             }

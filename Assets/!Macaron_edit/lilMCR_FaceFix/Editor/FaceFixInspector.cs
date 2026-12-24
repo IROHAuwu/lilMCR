@@ -282,6 +282,7 @@ namespace lilMCR.FaceFix
 
                     GUILayout.Space(6f);
                     serializedObject.Update();
+                    EditorGUIUtility.labelWidth = MacaronGUI.WideLabels;
                     EditorGUILayout.IntSlider(serializedObject.FindProperty("maskSmoothRings"), 0, 4, new GUIContent(FaceFixText.T("遮罩柔邊")));
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("eyeballPenetrationGuard"), new GUIContent(FaceFixText.T("防眼球穿模")));
                     using (new EditorGUI.DisabledScope(!c.eyeballPenetrationGuard))
@@ -289,6 +290,7 @@ namespace lilMCR.FaceFix
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("includeLowConfidenceTargets"), new GUIContent(FaceFixText.T("包含低信心目標")));
                     if (a.cache.hasTriturboFt)
                         EditorGUILayout.PropertyField(serializedObject.FindProperty("excludeTriturboManagedShapes"), new GUIContent(FaceFixText.T("避開 Triturbo FTF 管理的鍵")));
+                    EditorGUIUtility.labelWidth = 0f;
                     serializedObject.ApplyModifiedProperties();
                 }
             }

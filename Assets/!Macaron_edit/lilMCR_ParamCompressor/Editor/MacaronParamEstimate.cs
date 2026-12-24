@@ -648,6 +648,12 @@ namespace liltoon_MCR
                     Legend(NumberColor, "Int / Float");
                     Legend(BoolColor, "Bool");
                     if(r.NativeSupported) Legend(NativeSavedColor, ML.T("原生省下"));
+                    if(EditorGUIUtility.currentViewWidth < 420f)
+                    {
+                        // Too wide for one line in some languages.
+                        GUILayout.EndHorizontal();
+                        GUILayout.BeginHorizontal();
+                    }
                     Legend(SyncColor, ML.T("輪流同步用"));
                     Legend(LimitColor, ML.T("上限") + " " + r.Limit);
                     GUILayout.FlexibleSpace();
@@ -858,9 +864,14 @@ namespace liltoon_MCR
             float limitX = bar.x + bar.width * Mathf.Clamp01(limit / scale);
             EditorGUI.DrawRect(new Rect(limitX - 1f, row.y, 2f, row.height), LimitColor);
 
-            var style = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleRight };
-            style.normal.textColor = total > limit ? LimitColor : (dark ? Color.white : Color.black);
-            GUI.Label(new Rect(bar.x, bar.y - 1f, bar.width - 4f, bar.height + 2f), total + " / " + limit + " bit", style);
+            // On a dark plate, or the numbers cannot be read on the colored parts of the bar.
+            var style = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter };
+            style.normal.textColor = total > limit ? new Color(1f, 0.62f, 0.58f) : Color.white;
+            string text = total + " / " + limit + " bit";
+            float textW = Mathf.Min(style.CalcSize(new GUIContent(text)).x + 4f, bar.width);
+            var plate = new Rect(bar.xMax - textW, bar.y, textW, bar.height);
+            EditorGUI.DrawRect(plate, new Color(0f, 0f, 0f, 0.72f));
+            GUI.Label(plate, text, style);
         }
 
         private static float Segment(Rect bar, float x, int bits, float scale, Color color)

@@ -16,7 +16,7 @@ namespace liltoon_MCR.MeshEditor
         public static void Open()
         {
             var window = GetWindow<MeshEditorWindow>();
-            window.minSize = new Vector2(620f, 700f);
+            window.minSize = new Vector2(660f, 700f);
             if (window.source == null && Selection.activeGameObject != null && !EditorUtility.IsPersistent(Selection.activeGameObject))
             {
                 window.source = Selection.activeGameObject.GetComponent<Renderer>();
@@ -79,7 +79,7 @@ namespace liltoon_MCR.MeshEditor
         private bool mirrorDetachNew = true;
         private bool mirrorAutoCloneRig = true;
 
-        private string error;
+        private string error;            // Translation key, or it stays in the old language after a language change.
         private string statusMessage;
 
         private static Material overlayMat;
@@ -224,7 +224,7 @@ namespace liltoon_MCR.MeshEditor
 
             if (!string.IsNullOrEmpty(error))
             {
-                EditorGUILayout.HelpBox(error, MessageType.Info);
+                EditorGUILayout.HelpBox(MT.T(error), MessageType.Info);
             }
 
             // Selection toolbar (matches Mask Generator + 3D Shell mode)
@@ -236,16 +236,16 @@ namespace liltoon_MCR.MeshEditor
                     mode = nextMode;
                     RefreshHoveredGroup(hoveredSeedTri);
                 }
-                showWire = GUILayout.Toggle(showWire, MT.T("網格"), GUILayout.Width(80f));
+                showWire = GUILayout.Toggle(showWire, MT.T("網格"), MacaronGUI.FitWidth(MT.T("網格"), GUI.skin.toggle, 80f));
                 using (new EditorGUI.DisabledScope(selected == null))
                 {
-                    if (GUILayout.Button(MT.T("全選"), GUILayout.Width(58f))) ChangeAll(0);
-                    if (GUILayout.Button(MT.T("清除"), GUILayout.Width(52f))) ChangeAll(1);
-                    if (GUILayout.Button(MT.T("反選"), GUILayout.Width(52f))) ChangeAll(2);
+                    if (GUILayout.Button(MT.T("全選"), MacaronGUI.FitWidth(MT.T("全選"), GUI.skin.button, 58f))) ChangeAll(0);
+                    if (GUILayout.Button(MT.T("清除"), MacaronGUI.FitWidth(MT.T("清除"), GUI.skin.button, 52f))) ChangeAll(1);
+                    if (GUILayout.Button(MT.T("反選"), MacaronGUI.FitWidth(MT.T("反選"), GUI.skin.button, 52f))) ChangeAll(2);
                 }
                 using (new EditorGUI.DisabledScope(history.Count == 0))
                 {
-                    if (GUILayout.Button(MT.T("復原"), GUILayout.Width(52f))) UndoSelectionStep();
+                    if (GUILayout.Button(MT.T("復原"), MacaronGUI.FitWidth(MT.T("復原"), GUI.skin.button, 52f))) UndoSelectionStep();
                 }
             }
 
@@ -276,8 +276,8 @@ namespace liltoon_MCR.MeshEditor
 
                 using (new EditorGUI.DisabledScope(selectedCount == 0))
                 {
-                    if (GUILayout.Button(MT.T("聚焦 Scene"), GUILayout.Width(86f), GUILayout.Height(22f))) FocusSelectionInScene();
-                    if (GUILayout.Button(MT.T("聚焦 UV"), GUILayout.Width(76f), GUILayout.Height(22f))) FocusSelectionInUV();
+                    if (GUILayout.Button(MT.T("聚焦 Scene"), MacaronGUI.FitWidth(MT.T("聚焦 Scene"), GUI.skin.button, 86f), GUILayout.Height(22f))) FocusSelectionInScene();
+                    if (GUILayout.Button(MT.T("聚焦 UV"), MacaronGUI.FitWidth(MT.T("聚焦 UV"), GUI.skin.button, 76f), GUILayout.Height(22f))) FocusSelectionInUV();
                 }
             }
 
@@ -409,20 +409,20 @@ namespace liltoon_MCR.MeshEditor
             MeshEditorOps.TryFindOriginalMesh(source, out originalMesh, out originalMeshPath, out _);
 
             mesh = MeshEditorOps.GetSharedMesh(source);
-            if (mesh == null) { error = MT.T("找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"); return; }
+            if (mesh == null) { error = "找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"; return; }
 
-            if (slot < 0 || slot >= mesh.subMeshCount) { error = MT.T("材質槽沒有對應的 Submesh。"); return; }
+            if (slot < 0 || slot >= mesh.subMeshCount) { error = "材質槽沒有對應的 Submesh。"; return; }
             source.GetSharedMaterials(materialScratch);
             material = slot < materialScratch.Count ? materialScratch[slot] : null;
             materialScratch.Clear();
 
-            if (mesh.GetTopology(slot) != MeshTopology.Triangles) { error = MT.T("只支援三角形拓撲。"); return; }
+            if (mesh.GetTopology(slot) != MeshTopology.Triangles) { error = "只支援三角形拓撲。"; return; }
 
             Vector3[] verts = mesh.vertices;
             Vector2[] coords = mesh.uv;
             if (coords == null || coords.Length != mesh.vertexCount) coords = new Vector2[mesh.vertexCount];
             int[] tris = mesh.GetTriangles(slot);
-            if (tris == null || tris.Length == 0) { error = MT.T("此槽沒有三角面或尚未載入。"); return; }
+            if (tris == null || tris.Length == 0) { error = "此槽沒有三角面或尚未載入。"; return; }
 
             Vector2 scale = Vector2.one, offset = Vector2.zero;
             if (material != null && material.HasProperty("_MainTex"))
@@ -447,7 +447,7 @@ namespace liltoon_MCR.MeshEditor
             BuildPickGridAndGroups();
             if (sceneBridge != null) sceneBridge.Bind(source, mesh, slot, tris);
             loadedMeshDirty = EditorUtility.GetDirtyCount(mesh);
-            error = MT.T("提示：UV 圖可超出 0–1 顯示；點擊 Scene 可直接挑選任何面片。");
+            error = "提示：UV 圖可超出 0–1 顯示；點擊 Scene 可直接挑選任何面片。";
             SceneView.RepaintAll();
         }
 

@@ -310,7 +310,7 @@ namespace lilMCR.MenuStudio
                 var a = (VRCAvatarDescriptor)EditorGUILayout.ObjectField(MSText.T("Avatar"), avatar, typeof(VRCAvatarDescriptor), true);
                 if (a != avatar) { MSPreview.EndAll(); previewMode = false; avatar = a; page = null; selected = null; ForceDirty(); }
                 if (GUILayout.Button(MSText.T("重新整理"), GUILayout.Width(80))) ForceDirty();
-                showDisplaySettings = GUILayout.Toggle(showDisplaySettings, new GUIContent("⚙", MSText.T("顯示與分頁設定")), GUI.skin.button, GUILayout.Width(28));
+                showDisplaySettings = GUILayout.Toggle(showDisplaySettings, new GUIContent(EditorGUIUtility.IconContent("_Popup").image, MSText.T("顯示與分頁設定")), GUI.skin.button, GUILayout.Width(28));
             }
             if (showDisplaySettings) DrawDisplaySettings();
             if (avatar == null)

@@ -100,6 +100,7 @@ namespace lilMCR.SoftPhysics
 
             serializedObject.Update();
             EditorGUI.BeginChangeCheck();
+            EditorGUIUtility.labelWidth = MacaronGUI.WideLabels;
             DrawSettings(serializedObject);
 
             advanced = MacaronGUI.InsetFoldout(advanced, SoftText.T("骨骼與網格"));
@@ -110,6 +111,7 @@ namespace lilMCR.SoftPhysics
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("bodyRenderer"), new GUIContent(SoftText.T("身體網格（空白 = 自動）")));
                 EditorGUILayout.PropertyField(serializedObject.FindProperty("excludedRenderers"), new GUIContent(SoftText.T("不要變形的網格"), SoftText.T("排除的衣服不會跟著身體變形，可能穿模。")), true);
             }
+            EditorGUIUtility.labelWidth = 0f;
             if (EditorGUI.EndChangeCheck()) dirty = true;
             serializedObject.ApplyModifiedProperties();
 
@@ -359,7 +361,8 @@ namespace lilMCR.SoftPhysics
 
         static void Line(string text)
         {
-            EditorGUILayout.LabelField("• " + text, EditorStyles.wordWrappedLabel);
+            // No-break space: a long line without spaces (Chinese, Japanese) would leave the dot alone on its line.
+            EditorGUILayout.LabelField("•\u00A0" + text, EditorStyles.wordWrappedLabel);
         }
 
 #if LILMCR_VRCSDK_AVATARS

@@ -250,7 +250,7 @@ namespace Chromaloom
             { "重新讀取模型", new[] { "Reload Model", "모델 다시 불러오기" } },
             { "開啟同目錄的編輯稿", new[] { "Open draft in same folder", "같은 폴더의 편집본 열기" } },
             { "比較原始材質", new[] { "Compare with original material", "원본 머티리얼과 비교" } },
-            { "取選取", new[] { "From Selection", "선택에서" } },
+            { "取選取", new[] { "Selected", "선택에서" } },
             { "找不到可編輯的主色", new[] { "No editable main texture found", "편집 가능한 메인 텍스처를 찾을 수 없습니다" } },
             { "拖入場景中的模型", new[] { "Drop a model from the Scene", "씬의 모델을 드래그하세요" } },
             { "使用目前選取", new[] { "Use Selected Object", "현재 선택 사용" } },

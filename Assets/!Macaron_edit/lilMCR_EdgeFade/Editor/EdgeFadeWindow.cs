@@ -756,11 +756,13 @@ namespace lilMCR.EdgeFade
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(340)))
+                using (new EditorGUILayout.VerticalScope(GUILayout.Width(376)))
                 {
                     scroll = EditorGUILayout.BeginScrollView(scroll);
                     EditorGUI.BeginChangeCheck();
+                    EditorGUIUtility.labelWidth = 170f;
                     DrawSettings();
+                    EditorGUIUtility.labelWidth = 0f;
                     if (EditorGUI.EndChangeCheck()) { nextSceneSyncAt = 0; RequestPreview(); }
                     DrawResult();
                     EditorGUILayout.EndScrollView();
@@ -894,8 +896,11 @@ namespace lilMCR.EdgeFade
                 if (GUILayout.Button(EFText.T("清除"))) { selected.Clear(); edgeSelected.Clear(); Commit(); }
                 if (GUILayout.Button(EFText.T("全部改為顏色判斷"))) { edgeSelected.Clear(); Commit(); }
                 if (GUILayout.Button(EFText.T("全部改為網格邊緣"))) { edgeSelected.UnionWith(selected); Commit(); }
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
                 if (GUILayout.Button(EFText.T("重設檢視"))) { zoom = 1f; pan = Vector2.zero; }
-                showWire = GUILayout.Toggle(showWire, EFText.T("網格線"), "Button", GUILayout.Width(60));
+                showWire = GUILayout.Toggle(showWire, EFText.T("網格線"), "Button", MacaronGUI.FitWidth(EFText.T("網格線"), GUI.skin.button, 60f));
                 view = GUILayout.Toolbar(view, new[] { EFText.T("貼圖"), EFText.T("結果遮罩") });
             }
             EditorGUILayout.LabelField(EFText.F("已選 {0} 個三角面（網格邊緣 {1}）", selected.Count, edgeSelected.Count), EditorStyles.miniLabel);

@@ -51,14 +51,19 @@ namespace Macaron.Hair
     internal static class HairPreviewStatus
     {
         static readonly Dictionary<int, string> messages = new Dictionary<int, string>();
+        static readonly Dictionary<int, ML.Language> languages = new Dictionary<int, ML.Language>();
         public static void Set(MacaronSheerHair s, string message)
         {
             if (s == null) return;
             if (message == null) messages.Remove(s.GetInstanceID()); else messages[s.GetInstanceID()] = message;
+            languages[s.GetInstanceID()] = ML.Current;
         }
         public static string Get(MacaronSheerHair s)
         {
-            return s != null && messages.TryGetValue(s.GetInstanceID(), out var m) ? m : null;
+            if (s == null || !messages.TryGetValue(s.GetInstanceID(), out var m)) return null;
+            // The language was changed after the preview wrote this text.
+            if (languages[s.GetInstanceID()] != ML.Current) Set(s, m = HairBuildValidation.Problem(s) ?? m);
+            return m;
         }
     }
 

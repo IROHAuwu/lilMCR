@@ -1017,7 +1017,7 @@ namespace lilMCR.BodyStudio
                         SetAvatar(picked);
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("自動偵測角色"), EditorStyles.miniButton, GUILayout.Width(narrow ? 96f : 112f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("自動偵測角色"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("自動偵測角色"), EditorStyles.miniButton, narrow ? 96f : 112f)))
                     {
                         TryResolveFromSelection();
                     }
@@ -1064,16 +1064,22 @@ namespace lilMCR.BodyStudio
                         }
                         GUI.backgroundColor = prevBg;
 
-                        if (!narrow) GUILayout.FlexibleSpace();
+                        // Too narrow for one line in most languages.
+                        if (narrow)
+                        {
+                            GUILayout.EndHorizontal();
+                            GUILayout.BeginHorizontal();
+                        }
+                        GUILayout.FlexibleSpace();
 
-                        if (GUILayout.Button(BodyStudioLocalization.T("預設庫"), EditorStyles.miniButton, GUILayout.Width(74f), GUILayout.Height(21f)))
+                        if (GUILayout.Button(BodyStudioLocalization.T("預設庫"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("預設庫"), EditorStyles.miniButton, 74f), GUILayout.Height(21f)))
                         {
                             showDoctorTab = false;
                             activeTab = BodyStudioTab.Presets;
                         }
 
                         GUI.backgroundColor = showDoctorTab ? MacaronGUI.Accent : prevBg;
-                        if (GUILayout.Toggle(showDoctorTab, BodyStudioLocalization.T("相容性檢查"), EditorStyles.miniButton, GUILayout.Width(narrow ? 74f : 86f), GUILayout.Height(21f)) != showDoctorTab)
+                        if (GUILayout.Toggle(showDoctorTab, BodyStudioLocalization.T("相容性檢查"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("相容性檢查"), EditorStyles.miniButton, narrow ? 74f : 86f), GUILayout.Height(21f)) != showDoctorTab)
                         {
                             showDoctorTab = !showDoctorTab;
                             if (showDoctorTab && IsSceneObject(avatar))
@@ -1084,7 +1090,7 @@ namespace lilMCR.BodyStudio
                         }
                         GUI.backgroundColor = prevBg;
 
-                        if (GUILayout.Button(BodyStudioLocalization.T("全部重設"), EditorStyles.miniButton, GUILayout.Width(78f), GUILayout.Height(21f)))
+                        if (GUILayout.Button(BodyStudioLocalization.T("全部重設"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("全部重設"), EditorStyles.miniButton, 78f), GUILayout.Height(21f)))
                         {
                             if (workingDraft.IsDefault())
                             {
@@ -1137,7 +1143,7 @@ namespace lilMCR.BodyStudio
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     EditorGUILayout.HelpBox(BodyStudioLocalization.T(w.MessageKey), mt);
-                    if (w.Context != null && GUILayout.Button(BodyStudioLocalization.T("選取"), GUILayout.Width(52f), GUILayout.Height(36f)))
+                    if (w.Context != null && GUILayout.Button(BodyStudioLocalization.T("選取"), MacaronGUI.FitWidth(BodyStudioLocalization.T("選取"), GUI.skin.button, 52f), GUILayout.Height(36f)))
                     {
                         Selection.activeObject = w.Context;
                         EditorGUIUtility.PingObject(w.Context);
@@ -1362,7 +1368,7 @@ namespace lilMCR.BodyStudio
                         BodyStudioSilhouetteView.GetRegionDisplayName(layoutSelectedRegion, BodyStudioTab.Fine)
                         + " — " + BodyStudioLocalization.T("此部位屬於「細小部位」分頁"),
                         EditorStyles.wordWrappedMiniLabel);
-                    if (GUILayout.Button(BodyStudioLocalization.T("切換至細小部位"), GUILayout.Width(130f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("切換至細小部位"), MacaronGUI.FitWidth(BodyStudioLocalization.T("切換至細小部位"), GUI.skin.button, 130f)))
                     {
                         activeTab = BodyStudioTab.Fine;
                         SetRegionExpanded(selectedRegion, true);
@@ -1406,7 +1412,7 @@ namespace lilMCR.BodyStudio
                         BodyStudioSilhouetteView.GetRegionDisplayName(layoutSelectedRegion, BodyStudioTab.Main)
                         + " — " + BodyStudioLocalization.T("此部位屬於「主部位」分頁"),
                         EditorStyles.wordWrappedMiniLabel);
-                    if (GUILayout.Button(BodyStudioLocalization.T("切換至主部位"), GUILayout.Width(130f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("切換至主部位"), MacaronGUI.FitWidth(BodyStudioLocalization.T("切換至主部位"), GUI.skin.button, 130f)))
                     {
                         activeTab = BodyStudioTab.Main;
                         SetRegionExpanded(selectedRegion, true);
@@ -1935,7 +1941,7 @@ namespace lilMCR.BodyStudio
                     setter(updated);
                 }
 
-                bool nextSync = GUILayout.Toggle(sym.syncLR, new GUIContent("L/R", BodyStudioLocalization.T("左右同步 (L/R)")), EditorStyles.miniButton, GUILayout.Width(30f), GUILayout.Height(18f));
+                bool nextSync = GUILayout.Toggle(sym.syncLR, new GUIContent("L/R", BodyStudioLocalization.T("左右同步 (L/R)")), EditorStyles.miniButton, GUILayout.Width(36f), GUILayout.Height(18f));
                 if (nextSync != sym.syncLR)
                 {
                     SymmetricFloat updated = sym;
@@ -1976,7 +1982,7 @@ namespace lilMCR.BodyStudio
                 {
                     EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
                     GUILayout.FlexibleSpace();
-                    bool nextSync = GUILayout.Toggle(sym.syncLR, new GUIContent("L/R", BodyStudioLocalization.T("左右同步 (L/R)")), EditorStyles.miniButton, GUILayout.Width(30f), GUILayout.Height(18f));
+                    bool nextSync = GUILayout.Toggle(sym.syncLR, new GUIContent("L/R", BodyStudioLocalization.T("左右同步 (L/R)")), EditorStyles.miniButton, GUILayout.Width(36f), GUILayout.Height(18f));
                     if (nextSync != sym.syncLR)
                     {
                         SymmetricFloat updated = sym;
@@ -2085,10 +2091,10 @@ namespace lilMCR.BodyStudio
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(BodyStudioLocalization.F("偵測到的衣物網格 ({0})", count), EditorStyles.miniBoldLabel);
+                GUILayout.Label(BodyStudioLocalization.F("偵測到的衣物網格 ({0})", count), EditorStyles.miniBoldLabel);
                 GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField(BodyStudioLocalization.F("身體參考網格 ({0})", bodyCount), EditorStyles.miniLabel, GUILayout.Width(130f));
-                if (GUILayout.Button(BodyStudioLocalization.T("重新偵測衣物"), EditorStyles.miniButton, GUILayout.Width(96f)))
+                GUILayout.Label(BodyStudioLocalization.F("身體參考網格 ({0})", bodyCount), EditorStyles.miniLabel);
+                if (GUILayout.Button(BodyStudioLocalization.T("重新偵測衣物"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("重新偵測衣物"), EditorStyles.miniButton, 96f)))
                 {
                     cachesDirty = true;
                     RefreshCachesNow();
@@ -2139,9 +2145,9 @@ namespace lilMCR.BodyStudio
             List<RigidSubMeshLock> locks = workingDraft.cloth.rigidSubMeshLocks;
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(BodyStudioLocalization.T("手動剛體 SubMesh / 材質鎖定"), EditorStyles.miniBoldLabel);
+                GUILayout.Label(BodyStudioLocalization.T("手動剛體 SubMesh / 材質鎖定"), EditorStyles.miniBoldLabel);
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(BodyStudioLocalization.T("＋ 新增剛體鎖定"), EditorStyles.miniButton, GUILayout.Width(116f)))
+                if (GUILayout.Button(BodyStudioLocalization.T("＋ 新增剛體鎖定"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("＋ 新增剛體鎖定"), EditorStyles.miniButton, 116f)))
                 {
                     MutateDraft("Add Rigid Lock", d => d.cloth.rigidSubMeshLocks.Add(new RigidSubMeshLock { isRigid = true }));
                 }
@@ -2169,7 +2175,7 @@ namespace lilMCR.BodyStudio
                             });
                         }
 
-                        if (GUILayout.Button(BodyStudioLocalization.T("移除"), EditorStyles.miniButton, GUILayout.Width(52f)))
+                        if (GUILayout.Button(BodyStudioLocalization.T("移除"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("移除"), EditorStyles.miniButton, 52f)))
                         {
                             int idx = i;
                             MutateDraft("Remove Rigid Lock", d => d.cloth.rigidSubMeshLocks.RemoveAt(idx));
@@ -2225,7 +2231,7 @@ namespace lilMCR.BodyStudio
                         "• " + BodyStudioLocalization.T("即時預覽估算（GPU Jacobi）"),
                         EditorStyles.miniBoldLabel);
                     GUILayout.FlexibleSpace();
-                    if (GUILayout.Button(BodyStudioLocalization.T("重設熱力圖門檻"), EditorStyles.miniButton, GUILayout.Width(124f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("重設熱力圖門檻"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("重設熱力圖門檻"), EditorStyles.miniButton, 124f)))
                     {
                         BodyStudioPreviewGPU.ResetHeatmapThresholds();
                     }
@@ -2504,7 +2510,7 @@ namespace lilMCR.BodyStudio
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(toggle.presets.Count >= BodyToggleSettings.MaxPresets))
                 {
-                    if (GUILayout.Button(BodyStudioLocalization.T("儲存目前比例為新預設"), EditorStyles.miniButton, GUILayout.Width(170f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("儲存目前比例為新預設"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("儲存目前比例為新預設"), EditorStyles.miniButton, 170f)))
                     {
                         MutateDraft("Add Toggle Preset", d =>
                         {
@@ -2533,7 +2539,7 @@ namespace lilMCR.BodyStudio
                         MutateDraft("Rename Toggle Preset", d => d.toggle.presets[idx].name = nextName);
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("預覽套用"), EditorStyles.miniButton, GUILayout.Width(64f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("預覽套用"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("預覽套用"), EditorStyles.miniButton, 64f)))
                     {
                         BodyTogglePresetEntry snap = entry.Clone();
                         MutateDraft("Preview Toggle Preset", d =>
@@ -2544,7 +2550,7 @@ namespace lilMCR.BodyStudio
                         });
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("更新為目前比例"), EditorStyles.miniButton, GUILayout.Width(96f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("更新為目前比例"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("更新為目前比例"), EditorStyles.miniButton, 96f)))
                     {
                         int idx = i;
                         MutateDraft("Overwrite Toggle Preset", d =>
@@ -2554,7 +2560,7 @@ namespace lilMCR.BodyStudio
                         });
                     }
 
-                    if (GUILayout.Button(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, GUILayout.Width(48f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("刪除"), EditorStyles.miniButton, 48f)))
                     {
                         int idx = i;
                         MutateDraft("Delete Toggle Preset", d =>
@@ -2575,7 +2581,7 @@ namespace lilMCR.BodyStudio
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField(BodyStudioLocalization.T("動作預覽"), EditorStyles.miniBoldLabel, GUILayout.Width(62f));
+                    EditorGUILayout.LabelField(BodyStudioLocalization.T("動作預覽"), EditorStyles.miniBoldLabel, MacaronGUI.FitWidth(BodyStudioLocalization.T("動作預覽"), EditorStyles.miniBoldLabel, 62f));
                     BodyStudioPoseKind cur = BodyStudioPosePreview.ActiveKind;
 
                     GUI.backgroundColor = cur == BodyStudioPoseKind.Rest ? new Color(0.65f, 0.90f, 1f) : Color.white;
@@ -2638,7 +2644,7 @@ namespace lilMCR.BodyStudio
 
                     using (new EditorGUI.DisabledScope(customPoseClip == null))
                     {
-                        if (GUILayout.Button(BodyStudioLocalization.T("預覽"), EditorStyles.miniButton, GUILayout.Width(46f)))
+                        if (GUILayout.Button(BodyStudioLocalization.T("預覽"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("預覽"), EditorStyles.miniButton, 46f)))
                         {
                             BodyStudioPosePreview.Sample(avatar, BodyStudioPoseKind.Custom, customPoseClip, BodyStudioPosePreview.NormalizedTime);
                             previewView?.InvalidateRender();
@@ -3122,7 +3128,7 @@ namespace lilMCR.BodyStudio
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.FlexibleSpace();
-                    if (GUILayout.Button(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, GUILayout.Width(96f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("重新量測圍度"), EditorStyles.miniButton, 96f)))
                     {
                         BodyStudioCircumference.InvalidateCache(avatar);
                         cachedBaseMetricsAvatarId = 0;
@@ -3259,7 +3265,7 @@ namespace lilMCR.BodyStudio
             {
                 EditorGUILayout.LabelField(BodyStudioLocalization.T("相容性與診斷"), EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(BodyStudioLocalization.T("重新執行相容性檢查"), EditorStyles.miniButton, GUILayout.Width(126f)))
+                if (GUILayout.Button(BodyStudioLocalization.T("重新執行相容性檢查"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("重新執行相容性檢查"), EditorStyles.miniButton, 126f)))
                 {
                     cachesDirty = true;
                     RefreshCachesNow();
@@ -3308,7 +3314,7 @@ namespace lilMCR.BodyStudio
                             using (new EditorGUILayout.HorizontalScope())
                             {
                                 EditorGUILayout.HelpBox(BodyStudioLocalization.T(w.MessageKey), mt);
-                                if (w.Context != null && GUILayout.Button(BodyStudioLocalization.T("選取"), GUILayout.Width(52f), GUILayout.Height(36f)))
+                                if (w.Context != null && GUILayout.Button(BodyStudioLocalization.T("選取"), MacaronGUI.FitWidth(BodyStudioLocalization.T("選取"), GUI.skin.button, 52f), GUILayout.Height(36f)))
                                 {
                                     Selection.activeObject = w.Context;
                                     EditorGUIUtility.PingObject(w.Context);
@@ -3400,7 +3406,7 @@ namespace lilMCR.BodyStudio
             float maxLabelW = Mathf.Max(60f, position.width - 284f);
 
             GUILayout.Space(2f);
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox, GUILayout.Height(34f)))
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox, GUILayout.Height(38f)))
             {
                 Color prevColor = dirtyBadgeStyle.normal.textColor;
                 string badgeText;
@@ -3423,20 +3429,20 @@ namespace lilMCR.BodyStudio
                     new GUIContent(badgeText, badgeText),
                     dirtyBadgeStyle,
                     GUILayout.MaxWidth(maxLabelW),
-                    GUILayout.Height(24f));
+                    GUILayout.Height(30f));
                 dirtyBadgeStyle.normal.textColor = prevColor;
 
                 GUILayout.FlexibleSpace();
 
                 using (new EditorGUI.DisabledScope(!dirty))
                 {
-                    if (GUILayout.Button(BodyStudioLocalization.T("還原變更"), GUILayout.Width(84f), GUILayout.Height(24f)))
+                    if (GUILayout.Button(BodyStudioLocalization.T("還原變更"), MacaronGUI.FitWidth(BodyStudioLocalization.T("還原變更"), GUI.skin.button, 84f), GUILayout.Height(24f)))
                     {
                         RevertDraftToBaseline();
                     }
                 }
 
-                if (GUILayout.Button(BodyStudioLocalization.T("取消"), GUILayout.Width(72f), GUILayout.Height(24f)))
+                if (GUILayout.Button(BodyStudioLocalization.T("取消"), MacaronGUI.FitWidth(BodyStudioLocalization.T("取消"), GUI.skin.button, 72f), GUILayout.Height(24f)))
                 {
                     HandleCancelCloseButton();
                 }
@@ -3691,7 +3697,7 @@ namespace lilMCR.BodyStudio
                 {
                     alignment = TextAnchor.MiddleLeft,
                     clipping = TextClipping.Clip,
-                    wordWrap = false,
+                    wordWrap = true,
                 };
             }
         }

@@ -391,8 +391,8 @@ namespace lilMCR.BodyStudio
             // Unified Master & Sub-Segment Length Hierarchy
             { "身體長度", new[] { "Body Length (Torso)", "胴体の長さ", "몸통 길이" } },
             { "細部軀幹與頸部長度", new[] { "Torso & Neck Segments", "体幹・首の個別長さ", "몸통 및 목 세부 길이" } },
-            { "腰腹長度（下軀幹）", new[] { "Lower Torso / Waist Length", "腰腹の長さ（下体幹）", "허리/복부 길이 (하부 몸통)" } },
-            { "胸廓長度（上軀幹）", new[] { "Upper Torso / Chest Length", "胸郭の長さ（上体幹）", "흉곽 길이 (상부 몸통)" } },
+            { "腰腹長度（下軀幹）", new[] { "Lower Torso Length", "腰腹の長さ（下体幹）", "복부 길이 (하부 몸통)" } },
+            { "胸廓長度（上軀幹）", new[] { "Upper Torso Length", "胸郭の長さ（上体幹）", "흉곽 길이 (상부 몸통)" } },
             { "細部上下臂長度", new[] { "Upper / Lower Arm Segments", "上腕・前腕の個別長さ", "상완 / 전완 세부 길이" } },
             { "細部大小腿長度", new[] { "Thigh / Calf Segments", "太もも・ふくらはぎの個別長さ", "허벅지 / 종아리 세부 길이" } },
             { "大腿長度", new[] { "Thigh Length", "太ももの長さ", "허벅지 길이" } },
