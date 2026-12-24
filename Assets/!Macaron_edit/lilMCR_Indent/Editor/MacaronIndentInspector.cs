@@ -234,7 +234,7 @@ namespace liltoon_MCR.Indent
                 }
 
                 GUILayout.FlexibleSpace();
-                if (showRemoveButton && GUILayout.Button(IT.T("移除"), EditorStyles.miniButton, GUILayout.Height(18f), GUILayout.Width(48f)))
+                if (showRemoveButton && GUILayout.Button(IT.T("移除"), EditorStyles.miniButton, GUILayout.Height(18f), MacaronGUI.FitWidth(IT.T("移除"), EditorStyles.miniButton, 48f)))
                 {
                     MacaronIndentWindow.RemoveIndentFromAvatar(avatar, indent);
                     onMaterialsChanged?.Invoke();
@@ -297,7 +297,7 @@ namespace liltoon_MCR.Indent
                     {
                         using (new EditorGUI.DisabledScope(!isModifiedFromDefault))
                         {
-                            if (GUILayout.Button(IT.T("重設"), EditorStyles.miniButton, GUILayout.Height(18f), GUILayout.Width(48f)))
+                            if (GUILayout.Button(IT.T("重設"), EditorStyles.miniButton, GUILayout.Height(18f), MacaronGUI.FitWidth(IT.T("重設"), EditorStyles.miniButton, 48f)))
                             {
                                 resetClicked = true;
                             }

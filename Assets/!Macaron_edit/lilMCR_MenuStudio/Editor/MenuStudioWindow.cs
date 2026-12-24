@@ -380,13 +380,16 @@ namespace lilMCR.MenuStudio
                 }
                 using (new EditorGUILayout.HorizontalScope())
                 {
+                    float labelWidth = EditorGUIUtility.labelWidth;
+                    EditorGUIUtility.labelWidth = Mathf.Max(labelWidth, EditorStyles.label.CalcSize(new GUIContent(MSText.T("分頁按鈕名稱（空白＝預設）"))).x + 6f);
                     string nextLabel = EditorGUILayout.TextField(MSText.T("分頁按鈕名稱（空白＝預設）"), moreLabel);
+                    EditorGUIUtility.labelWidth = labelWidth;
                     if (nextLabel != moreLabel)
                     {
                         moreLabel = nextLabel ?? "";
                         EditorPrefs.SetString(PrefMoreLabel, moreLabel);
                     }
-                    bool nextIdx = EditorGUILayout.ToggleLeft(MSText.T("顯示頁碼"), showMoreIndex, GUILayout.Width(84));
+                    bool nextIdx = EditorGUILayout.ToggleLeft(MSText.T("顯示頁碼"), showMoreIndex, GUILayout.Width(Mathf.Max(84f, EditorStyles.label.CalcSize(new GUIContent(MSText.T("顯示頁碼"))).x + 22f)));
                     if (nextIdx != showMoreIndex)
                     {
                         showMoreIndex = nextIdx;

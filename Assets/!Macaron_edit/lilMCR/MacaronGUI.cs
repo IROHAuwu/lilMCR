@@ -334,7 +334,15 @@ namespace liltoon_MCR
         /// <summary>How many of these fit side by side: all of them, or as many equal columns as there is room for.</summary>
         private static int Columns(GUIContent[] items, float inset, bool equal)
         {
-            float room = EditorGUIUtility.currentViewWidth - RowInset - inset - EditorGUI.indentLevel * 15f, sum = 0f, widest = 1f;
+            float room = EditorGUIUtility.currentViewWidth - RowInset - inset - EditorGUI.indentLevel * 15f, sum, widest;
+            Widths(items, out sum, out widest);
+            if((equal ? widest * items.Length : sum) <= room) return items.Length;
+            return Mathf.Clamp(Mathf.FloorToInt(room / widest), 1, items.Length);
+        }
+
+        private static void Widths(GUIContent[] items, out float sum, out float widest)
+        {
+            sum = 0f; widest = 1f;
             GUIStyle style = GUI.skin.button;
             foreach(GUIContent item in items)
             {
@@ -342,8 +350,6 @@ namespace liltoon_MCR
                 sum += w;
                 widest = Mathf.Max(widest, w);
             }
-            if((equal ? widest * items.Length : sum) <= room) return items.Length;
-            return Mathf.Clamp(Mathf.FloorToInt(room / widest), 1, items.Length);
         }
 
         /// <summary>GUILayout.Toolbar that breaks into more lines instead of pushing its last buttons out of the window.
@@ -369,6 +375,51 @@ namespace liltoon_MCR
 
         /// <summary>Label width for an Inspector whose labels are long in some languages. Set labelWidth back to 0 afterwards.</summary>
         public static float WideLabels { get { return Mathf.Max(EditorGUIUtility.labelWidth, Mathf.Min(230f, EditorGUIUtility.currentViewWidth * 0.5f)); } }
+
+        /// <summary>Row of a material property. MaterialEditor draws sliders at Unity's own label width, which cuts long
+        /// labels, so sliders are drawn here. whole: the property is an [IntRange].</summary>
+        public static void PropertyRow(MaterialEditor editor, MaterialProperty p, GUIContent label, bool whole = false)
+        {
+            if(p.type != MaterialProperty.PropType.Range) { editor.ShaderProperty(p, label); return; }
+            Rect rect = EditorGUILayout.GetControlRect(true, MaterialEditor.GetDefaultPropertyHeight(p), EditorStyles.layerMaskField);
+#if UNITY_2022_1_OR_NEWER
+            MaterialEditor.BeginProperty(rect, p);
+#endif
+            bool showMixed = EditorGUI.showMixedValue;
+            try
+            {
+                EditorGUI.showMixedValue = p.hasMixedValue;
+                EditorGUI.BeginChangeCheck();
+                Vector2 limits = p.rangeLimits;
+                float next = whole
+                    ? EditorGUI.IntSlider(rect, label, Mathf.RoundToInt(p.floatValue), Mathf.RoundToInt(limits.x), Mathf.RoundToInt(limits.y))
+                    : EditorGUI.Slider(rect, label, p.floatValue, limits.x, limits.y);
+                if(EditorGUI.EndChangeCheck()) p.floatValue = next;
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = showMixed;
+#if UNITY_2022_1_OR_NEWER
+                MaterialEditor.EndProperty();
+#endif
+            }
+        }
+
+        /// <summary>Popup whose label gives up spare width when the shown entry needs it.</summary>
+        public static int PopupRow(GUIContent label, int selected, GUIContent[] options)
+        {
+            Rect rect = EditorGUILayout.GetControlRect(true, EditorGUIUtility.singleLineHeight, EditorStyles.popup);
+            float oldWidth = EditorGUIUtility.labelWidth;
+            if(selected >= 0 && selected < options.Length)
+            {
+                float entry = EditorStyles.popup.CalcSize(options[selected]).x + 4f;
+                float text = EditorStyles.label.CalcSize(label).x + EditorGUI.indentLevel * 15f + 4f;
+                EditorGUIUtility.labelWidth = Mathf.Min(oldWidth, Mathf.Max(rect.width - entry, text));
+            }
+            int picked = EditorGUI.Popup(rect, label, selected, options);
+            EditorGUIUtility.labelWidth = oldWidth;
+            return picked;
+        }
 
         public static void Step(int number, string title, string tooltip = null)
         {
@@ -599,14 +650,24 @@ namespace liltoon_MCR
             }
         }
 
-        /// <summary>Row of buttons, one pressed (selected -1 = none, for mixed values). Returns the selected index.</summary>
+        /// <summary>Row of buttons, one pressed (selected -1 = none, for mixed values). Returns the selected index.
+        /// The label gives up spare width before the buttons break into two lines.</summary>
         public static int TabRow(GUIContent label, int selected, GUIContent[] tabs)
         {
-            using(new EditorGUILayout.HorizontalScope())
+            float oldWidth = EditorGUIUtility.labelWidth, indent = EditorGUI.indentLevel * 15f, sum, widest;
+            Widths(tabs, out sum, out widest);
+            float text = EditorStyles.label.CalcSize(label).x + indent + 4f;
+            float spare = EditorGUIUtility.currentViewWidth - RowInset - indent - widest * tabs.Length;
+            EditorGUIUtility.labelWidth = Mathf.Min(oldWidth, Mathf.Max(spare, text));
+            try
             {
-                EditorGUILayout.PrefixLabel(label);
-                return Toolbar(selected, tabs, EditorGUIUtility.labelWidth);
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.PrefixLabel(label);
+                    return Toolbar(selected, tabs, EditorGUIUtility.labelWidth);
+                }
             }
+            finally { EditorGUIUtility.labelWidth = oldWidth; }
         }
 
         /// <summary>Why the shadow pattern and the transmission are greyed out.</summary>

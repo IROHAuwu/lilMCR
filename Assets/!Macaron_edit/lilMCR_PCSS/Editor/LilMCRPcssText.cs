@@ -104,7 +104,7 @@ namespace lilMCR.PCSS
             { "通常不需要按：匯入新版 lilMCR 時會自動重新產生 PCSS 版著色器。只有更新後影子消失、材質變成粉紅色，或 Console 出現 lilMCR PCSS 的警告時才需要手動按一次。", new[] { "Usually not needed: the PCSS shaders are regenerated automatically when a new lilMCR is imported. Press it only if the shadows disappear, materials turn pink, or a lilMCR PCSS warning appears in the Console after an update.", "通常は押す必要はありません。新しい lilMCR をインポートすると PCSS 版シェーダーは自動で再生成されます。更新後に影が消えた、マテリアルがピンクになった、Console に lilMCR PCSS の警告が出た場合のみ手動で押してください。", "보통은 누를 필요가 없습니다: 새 lilMCR을 임포트하면 PCSS 셰이더가 자동으로 다시 생성됩니다. 업데이트 후 그림자가 사라지거나, 머티리얼이 분홍색이 되거나, Console에 lilMCR PCSS 경고가 나올 때만 한 번 눌러 주세요." } },
             { "移除（還原）", new[] { "Remove (revert)", "削除（元に戻す）", "제거 (되돌리기)" } },
             { "材質切回原本的 lilMCR，並刪除專用光源。可用 Ctrl+Z 復原。", new[] { "Switches the materials back to the original lilMCR and deletes the dedicated light. Ctrl+Z to undo.", "マテリアルを元の lilMCR に戻し、専用ライトを削除します。Ctrl+Z で元に戻せます。", "머티리얼을 원래 lilMCR으로 되돌리고 전용 라이트를 삭제합니다. Ctrl+Z로 되돌릴 수 있습니다." } },
-            { "同時刪除這個角色產生的檔案（cookie 等，無法復原）", new[] { "Also delete the files generated for this avatar (cookie etc., cannot be undone)", "このアバター用に生成したファイルも削除（cookie など、元に戻せません）", "이 아바타용으로 생성된 파일도 함께 삭제 (cookie 등, 되돌릴 수 없음)" } },
+            { "同時刪除這個角色產生的檔案（cookie 等，無法復原）", new[] { "Also delete this avatar's generated files (no undo)", "このアバターの生成ファイルも削除（元に戻せません）", "이 아바타의 생성 파일도 삭제 (되돌릴 수 없음)" } },
             { "移除 lilMCR PCSS", new[] { "Remove lilMCR PCSS", "lilMCR PCSS を削除", "lilMCR PCSS 제거" } },
             { "從「{0}」移除 lilMCR PCSS？", new[] { "Remove lilMCR PCSS from \"{0}\"?", "「{0}」から lilMCR PCSS を削除しますか？", "\"{0}\"에서 lilMCR PCSS를 제거할까요?" } },
             { "移除", new[] { "Remove", "削除", "제거" } },

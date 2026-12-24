@@ -655,7 +655,7 @@ namespace lilToon
             else if(prop.Kind == MacaronPropKind.Range2) DrawPair(p, prop);
             else if(prop.InverseScale) DrawInverseScale(p, prop);
             else if(!string.IsNullOrEmpty(prop.ColorExtra)) DrawSliderWithColor(p, prop, Find(prop.ColorExtra));
-            else m_MaterialEditor.ShaderProperty(p, prop.Content);
+            else MacaronGUI.PropertyRow(m_MaterialEditor, p, prop.Content);
 
             if(prop.Name == "_MCR_OccQuality")
             {
@@ -676,7 +676,7 @@ namespace lilToon
         {
             if(colorProp == null)
             {
-                m_MaterialEditor.ShaderProperty(sliderProp, prop.Content);
+                MacaronGUI.PropertyRow(m_MaterialEditor, sliderProp, prop.Content);
                 return;
             }
             Rect row = EditorGUILayout.GetControlRect(true, EditorGUIUtility.singleLineHeight);
@@ -744,7 +744,7 @@ namespace lilToon
             try
             {
                 if(m_MaterialEditor != null) m_MaterialEditor.SetDefaultGUIWidths();
-                EditorGUIUtility.labelWidth = 0f;
+                EditorGUIUtility.labelWidth = oldLabelWidth;
                 EditorGUI.showMixedValue = p.hasMixedValue;
                 EditorGUI.BeginChangeCheck();
                 float next = EditorGUI.Slider(rect, prop.Content, uvSize, 0.0125f, 2f);
@@ -784,7 +784,7 @@ namespace lilToon
             EditorGUI.BeginChangeCheck();
             int picked = prop.Tabs
                 ? MacaronGUI.TabRow(prop.Content, p.hasMixedValue ? -1 : current, labels)
-                : EditorGUILayout.Popup(prop.Content, Mathf.Max(current, 0), labels);
+                : MacaronGUI.PopupRow(prop.Content, Mathf.Max(current, 0), labels);
             if(EditorGUI.EndChangeCheck() && picked >= 0)
             {
                 float value = values[Mathf.Clamp(picked, 0, values.Length - 1)];

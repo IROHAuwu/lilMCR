@@ -480,7 +480,7 @@ namespace lilMCR.PCSS
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 float lw = EditorGUIUtility.labelWidth;
-                EditorGUIUtility.labelWidth = Mathf.Min(170f, position.width * 0.42f);
+                EditorGUIUtility.labelWidth = Mathf.Min(230f, position.width * 0.48f);
                 if(includeSharedShadow) LilMCRPcssSharedShadow.Draw(avatar, true);
                 foreach(Row r in s.Rows) DrawRow(r, targets);
                 EditorGUIUtility.labelWidth = lw;
@@ -508,12 +508,9 @@ namespace lilMCR.PCSS
             {
                 int v = Mathf.Clamp(Mathf.RoundToInt(ms[0].GetFloat(prop)), 0, 1);
                 bool mixed = ms.Any(m => Mathf.RoundToInt(m.GetFloat(prop)) != v);
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.PrefixLabel(label);
                 EditorGUI.BeginChangeCheck();
-                int n = GUILayout.Toolbar(mixed ? -1 : v, new[] { "PCSS", PcssText.S("PCF（輕量）") });
+                int n = MacaronGUI.TabRow(label, mixed ? -1 : v, new[] { new GUIContent("PCSS"), new GUIContent(PcssText.S("PCF（輕量）")) });
                 bool changed = EditorGUI.EndChangeCheck();
-                EditorGUILayout.EndHorizontal();
                 if(changed && n >= 0)
                 {
                     Undo.RecordObjects(ms.ToArray(), "lilMCR PCSS Batch");
@@ -588,7 +585,7 @@ namespace lilMCR.PCSS
 
                 GUILayout.Space(6f);
                 float lw = EditorGUIUtility.labelWidth;
-                EditorGUIUtility.labelWidth = Mathf.Min(170f, position.width * 0.42f);
+                EditorGUIUtility.labelWidth = Mathf.Min(230f, position.width * 0.48f);
 
                 int res = LilMCRPcssSetup.GetShadowResolution(avatar);
                 int[] values = LilMCRPcssSetup.ShadowResolutions;

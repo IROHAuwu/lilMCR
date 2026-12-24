@@ -71,7 +71,7 @@ namespace LilMCR.MaskGenerator
             { "筆刷大小", new[] { "Brush size", "ブラシサイズ", "브러시 크기" } },
             { "已選 {0} / {1} 個三角面（橘色）", new[] { "Selected {0} / {1} triangles (orange)", "選択中：{0} / {1} 三角面（オレンジ）", "삼각면 {0} / {1}개 선택됨 (주황색)" } },
             { "輸出大小", new[] { "Output resolution", "出力解像度", "출력 크기" } },
-            { "黑色區域擴張（像素）", new[] { "Black region padding (pixels)", "黒い領域の拡張（ピクセル）", "검은 영역 확장 (픽셀)" } },
+            { "黑色區域擴張（像素）", new[] { "Expand black areas (px)", "黒い領域の拡張（ピクセル）", "검은 영역 확장 (픽셀)" } },
             { "套用目標", new[] { "Apply to", "適用先", "적용 대상" } },
             { "全域遮罩（含 PCSS）", new[] { "Global mask (including PCSS)", "全体マスク（PCSS を含む）", "전체 마스크 (PCSS 포함)" } },
             { "AO 遮罩", new[] { "AO mask", "AO マスク", "AO 마스크" } },

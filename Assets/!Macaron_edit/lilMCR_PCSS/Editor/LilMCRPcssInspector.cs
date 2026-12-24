@@ -24,7 +24,7 @@ namespace lilToon
         private const string MaskGeneratorMenu = "Macaron/Mask Generator マスク生成";   // optional lilMCR_MaskGenerator add-on
 
         private static string cachedPcfLabel;
-        private static string[] cachedModeLabels;
+        private static GUIContent[] cachedModeLabels;
         private static string cachedMaskTitle;
         private static string cachedMaskTip;
         private static GUIContent cachedMaskContent;
@@ -111,18 +111,15 @@ namespace lilToon
             {
                 // Two buttons: one click switches the shadow type, the sliders below stay as they are.
                 int current = Mathf.Clamp(Mathf.RoundToInt(p.floatValue), 0, 1);
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.PrefixLabel(PcssText.S("影子類型"));
                 EditorGUI.BeginChangeCheck();
                 string pcfLabel = PcssText.S("PCF（輕量）");
                 if(cachedModeLabels == null || cachedPcfLabel != pcfLabel)
                 {
                     cachedPcfLabel = pcfLabel;
-                    cachedModeLabels = new[] { "PCSS", pcfLabel };
+                    cachedModeLabels = new[] { new GUIContent("PCSS"), new GUIContent(pcfLabel) };
                 }
-                int next = GUILayout.Toolbar(p.hasMixedValue ? -1 : current, cachedModeLabels);
+                int next = MacaronGUI.TabRow(new GUIContent(PcssText.S("影子類型")), p.hasMixedValue ? -1 : current, cachedModeLabels);
                 if(EditorGUI.EndChangeCheck() && next >= 0) p.floatValue = next;
-                EditorGUILayout.EndHorizontal();
                 EditorGUILayout.LabelField(PcssText.S("PCSS：離遮擋物越遠越柔和。PCF：整體同一個柔和度，較省效能。兩種共用同一張陰影貼圖和下面的拉桿。"), EditorStyles.wordWrappedMiniLabel);
                 return;
             }
@@ -131,7 +128,11 @@ namespace lilToon
             MaterialProperty type = name == "BlockerRange" ? P("Mode") : null;
             using(new EditorGUI.DisabledScope(type != null && !type.hasMixedValue && type.floatValue > 0.5f))
             {
-                if(p != null) m_MaterialEditor.ShaderProperty(p, Labels.TryGetValue(name, out zh) ? PcssText.S(zh) : p.displayName);
+                if(p != null)
+                {
+                    var label = new GUIContent(Labels.TryGetValue(name, out zh) ? PcssText.S(zh) : p.displayName);
+                    MacaronGUI.PropertyRow(m_MaterialEditor, p, label, name == "Quality");
+                }
             }
             if(name == "ScreenLOD" && p != null)
                 EditorGUILayout.LabelField(PcssText.S("近看時陰影貼圖一格跨過多個像素，寬半影改用少一級的取樣。關閉可保留原本的取樣數。"), EditorStyles.wordWrappedMiniLabel);

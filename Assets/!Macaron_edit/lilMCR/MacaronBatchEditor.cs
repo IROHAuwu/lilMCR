@@ -269,7 +269,7 @@ namespace liltoon_MCR
             GUILayout.Space(4f);
 
             float oldLabel = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = Mathf.Min(180f, position.width * 0.38f);
+            EditorGUIUtility.labelWidth = Mathf.Min(230f, position.width * 0.48f);
             using(new EditorGUI.DisabledScope(activeCount == 0))
             {
                 foreach(MacaronSection section in MacaronCore.Sections) DrawSection(section);
@@ -606,7 +606,7 @@ namespace liltoon_MCR
                     int idx = 0;
                     for(int i = 0; i < values.Length; i++) if(Mathf.Approximately(cur, values[i])) idx = i;
                     EditorGUI.BeginChangeCheck();
-                    idx = prop.Tabs ? MacaronGUI.TabRow(label, mixed ? -1 : idx, options) : EditorGUILayout.Popup(label, idx, options);
+                    idx = prop.Tabs ? MacaronGUI.TabRow(label, mixed ? -1 : idx, options) : MacaronGUI.PopupRow(label, idx, options);
                     if(EditorGUI.EndChangeCheck() && idx >= 0) { work.SetFloat(prop.Name, values[idx]); ApplyToTargets(prop); }
                     break;
                 }
