@@ -54,7 +54,8 @@ public static class SoftPhysicsChecks
         if (!exit) SceneManager.SetActiveScene(own);
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
-            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent })
+            NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent,
+            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, PressedSkinStaysWhole, SettingsShowAtOnce, RingsTurnOneAxis })
         {
             try { test(); }
             catch (Exception e)
@@ -1289,7 +1290,7 @@ public static class SoftPhysicsChecks
             Material skin = f.Own(new Material(Shader.Find("Macaron/lilToon")) { name = "Skin" });
             SkinnedMeshRenderer dress = f.Patch("Dress", 24, 0.012f, 0.7f);
             f.body.sharedMaterial = f.cloth.sharedMaterial = dress.sharedMaterial = skin;
-            // The skin is bumpy: it has to be pressed along the normals of the cloth, not its own.
+            // The skin is bumpy: it has to be pressed the same way as the cloth over it, not along its own normals.
             Mesh bumpy = f.body.sharedMesh;
             Vector3[] v = bumpy.vertices;
             for (int i = 0; i < v.Length; i++) v[i].z += 0.0006f * ((i % 2) * 2 - 1);
@@ -1305,24 +1306,32 @@ public static class SoftPhysicsChecks
             Check($"put away: cloth {middle.Max()} skin {under.Max()}", middle.Max() == 12 && under.Max() == 24);
             Check("put away: nothing above the dress", Steps(skins.First(r => r.name == "Dress")).All(n => n == 0));
             // Decoded like MCR_IndentDecodeUV6.
-            List<Vector2> data = Data(body);
-            Vector3[] normals = body.sharedMesh.normals, own = SmoothNormalBaker.ComputeWeldedSmoothNormals(body.sharedMesh, body.sharedMesh.vertices, normals), points = body.sharedMesh.vertices;
-            Vector3[] covers = SmoothNormalBaker.ComputeWeldedSmoothNormals(cloth.sharedMesh, cloth.sharedMesh.vertices, cloth.sharedMesh.normals), at = cloth.sharedMesh.vertices;
-            Vector4[] tangents = body.sharedMesh.tangents;
+            Vector3[] Directions(SkinnedMeshRenderer r)
+            {
+                List<Vector2> data = Data(r);
+                Vector3[] normals = r.sharedMesh.normals;
+                Vector4[] tangents = r.sharedMesh.tangents;
+                return Enumerable.Range(0, data.Count).Select(i =>
+                {
+                    float x = data[i].x - 4f * Mathf.Round(0.25f * data[i].x), y = data[i].y - 4f * Mathf.Round(0.25f * data[i].y), z = 1f - Mathf.Abs(x) - Mathf.Abs(y), t = Mathf.Max(-z, 0f);
+                    Vector3 n = new Vector3(x + (x >= 0f ? -t : t), y + (y >= 0f ? -t : t), z).normalized, tangent = Vector3.ProjectOnPlane(tangents[i], normals[i]).normalized;
+                    return n.x * tangent + n.y * (tangents[i].w >= 0f ? 1f : -1f) * Vector3.Cross(normals[i], tangent) + n.z * normals[i];
+                }).ToArray();
+            }
+            Vector3[] own = SmoothNormalBaker.ComputeWeldedSmoothNormals(body.sharedMesh, body.sharedMesh.vertices, body.sharedMesh.normals), points = body.sharedMesh.vertices, at = cloth.sharedMesh.vertices;
+            Vector3[] skinWay = Directions(body), clothWay = Directions(cloth);
             float worst = 0f, before = 0f;
             int seen = 0;
             for (int i = 0; i < under.Length; i++)
             {
                 if (under[i] != 24) continue;
-                float x = data[i].x - 4f * Mathf.Round(0.25f * data[i].x), y = data[i].y - 4f * under[i], z = 1f - Mathf.Abs(x) - Mathf.Abs(y), t = Mathf.Max(-z, 0f);
-                Vector3 n = new Vector3(x + (x >= 0f ? -t : t), y + (y >= 0f ? -t : t), z).normalized, tangent = Vector3.ProjectOnPlane(tangents[i], normals[i]).normalized;
-                Vector3 given = n.x * tangent + n.y * (tangents[i].w >= 0f ? 1f : -1f) * Vector3.Cross(normals[i], tangent) + n.z * normals[i];
-                Vector3 cover = covers[Enumerable.Range(0, at.Length).OrderBy(k => (at[k] - points[i]).sqrMagnitude).First()];
-                worst = Mathf.Max(worst, Vector3.Angle(given, cover));
+                // The nearest vertex of the coarser cloth is up to 8 mm away, on a breast as small as this one.
+                Vector3 cover = clothWay[Enumerable.Range(0, at.Length).OrderBy(k => (at[k] - points[i]).sqrMagnitude).First()];
+                worst = Mathf.Max(worst, Vector3.Angle(skinWay[i], cover));
                 before = Mathf.Max(before, Vector3.Angle(own[i], cover));
                 seen++;
             }
-            Check($"put away: normal of the cloth, {worst:F1} degrees off at most (own {before:F1}), {seen} vertices", seen > 50 && worst < 12f && before > worst + 3f);
+            Check($"put away: pressed the same way as the cloth, {worst:F1} degrees off at most (own {before:F1}), {seen} vertices", seen > 50 && worst < 20f && before > worst + 15f);
         }
     }
 
@@ -1422,8 +1431,13 @@ public static class SoftPhysicsChecks
                 Vector3 axis = pair.right;
                 float l = Vector3.Dot(pair.position - left.position, axis), r = Vector3.Dot(right.position - pair.position, axis);
                 Check(label + "along the chest", Quaternion.Angle(pair.rotation, built.transform.rotation) < 0.1f);
-                float front = pair.lossyScale.z;
-                Check(label + $"in front of the ribs {1000f * front:F1}", front > 0.002f * size && front < 3f * left.lossyScale.x && Mathf.Abs(front - (float)Get(plan, "left").GetType().GetProperty("Front").GetValue(Get(plan, "left"))) < 1e-4f);
+                foreach (Material m in built.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(s => s.sharedMaterial))
+                {
+                    // Lengths in the material are for an avatar at scale 1, the shader scales them.
+                    Vector4 frame = m.GetVector("_MCR_IndentBreastFrame");
+                    var shape = m.GetTexture("_MCR_IndentBreastShape") as Texture2D;
+                    Check(label + $"the shape between them {1000f * frame.x:F1}", shape != null && shape.width == 64 && shape.height == 64 && Mathf.Abs(frame.x * size - 1.25f * left.lossyScale.x) < 0.2f * left.lossyScale.x);
+                }
                 Check(label + $"between them {1000f * l:F1} {1000f * r:F1}", l > 0f && r > 0f && Mathf.Abs(l - left.lossyScale.y) < 1e-4f && Mathf.Abs(r - right.lossyScale.y) < 1e-4f);
                 foreach (Transform t in new[] { left, right })
                     Check(label + $"apart at rest {1000f * t.lossyScale.z:F1}", t.lossyScale.z > 0.03f * t.lossyScale.x && t.lossyScale.z < 1.5f * t.lossyScale.y);
@@ -1925,6 +1939,526 @@ public static class SoftPhysicsChecks
                 Check($"the right button turns the body {Body()} {Down()}", Mathf.Abs(Body().x) > 80f && Mathf.Abs(Down().z) > 0.9f && Orbit() == new Vector2(0f, 5f));
                 Pull(empty, new Vector2(0f, 60f), 0);
                 Check($"the left button turns the view {Body()} {Orbit()}", Body() == Vector2.zero && Orbit().y > 30f && Down().y < -0.99f);
+            }
+            finally { w.Close(); }
+        }
+    }
+
+    // ------------------------------------------------------------------ both breasts, arms and hands on dressed skin
+
+    // Hems and frills are made of triangles about a millimeter wide, and a mesh may be made in any unit.
+    static void SmallTrianglesHaveNormals()
+    {
+        foreach (float unit in new[] { 1f, 0.01f, 100f })
+            foreach (float edge in new[] { 0.0002f, 0.001f, 0.01f })
+            {
+                const int n = 12;
+                float radius = 20f * edge * unit;
+                var v = new Vector3[n * n];
+                var wrong = new Vector3[n * n];
+                var t = new List<int>();
+                for (int i = 0; i < v.Length; i++)
+                {
+                    float x = (i % n - 5.5f) * edge * unit, y = (i / n - 5.5f) * edge * unit;
+                    v[i] = new Vector3(x, y, Mathf.Sqrt(radius * radius - x * x - y * y));
+                    wrong[i] = Vector3.down;
+                    if (i % n < n - 1 && i / n < n - 1) t.AddRange(new[] { i, i + 1, i + n, i + 1, i + n + 1, i + n });
+                }
+                var mesh = new Mesh { vertices = v, triangles = t.ToArray() };
+                try
+                {
+                    Vector3[] made = SmoothNormalBaker.ComputeWeldedSmoothNormals(mesh, v, wrong);
+                    float worst = 0f;
+                    for (int i = 0; i < v.Length; i++) worst = Mathf.Max(worst, Mathf.Abs(made[i].magnitude - 1f) > 1e-3f ? 180f : Vector3.Angle(made[i], v[i]));
+                    Check($"normals of {1000f * edge} mm triangles, unit {unit}: {worst:F1} degrees off", worst < 5f);
+                }
+                finally { Object.DestroyImmediate(mesh); }
+            }
+    }
+
+    // Along the edge of what lies on top the depth would jump, and the skin below would be torn apart there.
+    static void DepthOfLayersIsEven()
+    {
+        foreach (float size in new[] { 1f, 0.4f })
+            using (var f = new Fixture(true))
+            {
+                Shader shader = Shader.Find("Macaron/lilToon");
+                f.body.sharedMaterial = f.Own(new Material(shader) { name = "Skin" });
+                f.cloth.sharedMaterial = f.Own(new Material(shader) { name = "Cloth" });
+                f.root.transform.localScale = size * Vector3.one;
+                Half(f.cloth);
+                SkinnedMeshRenderer body = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body");
+                var uv = new List<Vector2>();
+                body.sharedMesh.GetUVs(6, uv);
+                float Depth(int v) { return 0.00025f * Mathf.Round(0.25f * uv[v].y); }
+                Vector3[] at = body.sharedMesh.vertices;
+                int[] t = body.sharedMesh.triangles;
+                float steepest = 0f, deepest = 0f;
+                for (int i = 0; i < t.Length; i++)
+                {
+                    int a = t[i], b = t[i % 3 == 2 ? i - 2 : i + 1];
+                    deepest = Mathf.Max(deepest, Depth(a));
+                    steepest = Mathf.Max(steepest, (Mathf.Abs(Depth(a) - Depth(b)) - 0.00026f) / (at[a] - at[b]).magnitude);
+                }
+                Check($"size {size}: the cloth lies on the skin {1000f * deepest:F2} mm", deepest > 0.0015f);
+                Check($"size {size}: no jumps {steepest:F2}", steepest <= 0.51f);
+            }
+    }
+
+    // Only the left part of a patch, so its edge lies on the breast.
+    static void Half(SkinnedMeshRenderer r)
+    {
+        Mesh mesh = r.sharedMesh;
+        Vector3[] v = mesh.vertices;
+        int[] t = mesh.triangles;
+        mesh.triangles = Enumerable.Range(0, t.Length / 3).Where(i => v[t[3 * i]].x < -0.045f).SelectMany(i => new[] { t[3 * i], t[3 * i + 1], t[3 * i + 2] }).ToArray();
+    }
+
+    // What the shader is told about the skin between the breasts. Hair or a pendant in front of them is not part of it.
+    static void ValleyIsFound()
+    {
+        float[] Read(Action<Fixture> change)
+        {
+            using (var f = new Fixture(true))
+            {
+                Shader shader = Shader.Find("Macaron/lilToon");
+                f.body.sharedMaterial = f.Own(new Material(shader) { name = "Skin" });
+                f.cloth.gameObject.SetActive(false);
+                change?.Invoke(f);
+                object inner = Get(Plan(f), "inner");
+                Check("measured", inner != null);
+                float half = (float)Get(inner, "half");
+                var values = new List<float>();
+                foreach (string what in new[] { "Distance", "OpenAt" })
+                    foreach (bool right in new[] { false, true })
+                        for (int y = -2; y <= 2; y++)
+                            for (int z = -2; z <= 2; z++)
+                                values.Add((float)inner.GetType().GetMethod(what, Any).Invoke(inner, new object[] { right, 0.12f * y * half, 0.12f * z * half }));
+                return values.ToArray();
+            }
+        }
+        float[] alone = Read(null);
+        Check("both sides alike", Enumerable.Range(0, 25).All(i => Mathf.Abs(alone[i] - alone[i + 25]) < 0.001f));
+        Check("finite", alone.All(x => !float.IsNaN(x) && !float.IsInfinity(x)));
+        Check($"a valley {alone[62]:F2}", alone[62] > 0.5f);
+        float[] pendant = Read(f =>
+        {
+            SkinnedMeshRenderer tie = f.Patch("Tie", 24, 0.07f, 0f);
+            tie.sharedMaterial = f.body.sharedMaterial;
+        });
+        Check("what hangs in front of it changes nothing", alone.Zip(pendant, (a, b) => Mathf.Abs(a - b)).Max() < 1e-4f);
+    }
+
+    // Writes the place of every vertex after Skin Press into a texture, with the shader code of the package.
+    static Shader Pressing()
+    {
+        Shader look = Shader.Find("Macaron/lilToon");
+        var names = new HashSet<string>();
+        var values = new System.Text.StringBuilder();
+        for (int i = 0; i < look.GetPropertyCount(); i++)
+        {
+            string name = look.GetPropertyName(i);
+            var kind = look.GetPropertyType(i);
+            if (!name.StartsWith("_MCR_") || kind == UnityEngine.Rendering.ShaderPropertyType.Texture || !names.Add(name)) continue;
+            values.Append(kind == UnityEngine.Rendering.ShaderPropertyType.Color || kind == UnityEngine.Rendering.ShaderPropertyType.Vector ? "float4 " : "float ").Append(name).Append("; ");
+        }
+        foreach (string name in new[] { "_MCR_Active", "_MCR_AdjActive", "_MCR_AdjLocalOnly", "_MCR_IndentAdjActive", "_MCR_IndentUV6Ready", "_MCR_LocalOnly", "_MCR_UzuIsLocal" })
+            if (names.Add(name)) values.Append("float ").Append(name).Append("; ");
+        return ShaderUtil.CreateShaderAsset(@"Shader ""Hidden/MCR_SoftPhysicsChecks""
+{
+    Properties { _MCR_IndentMask ("""", 2D) = ""white"" {} _MCR_GlobalMask ("""", 2D) = ""white"" {} _MCR_IndentBreastShape ("""", 2D) = ""black"" {} }
+    SubShader { Pass {
+        Cull Off ZWrite Off ZTest Always Blend Off
+        CGPROGRAM
+        #pragma target 5.0
+        #pragma vertex vert
+        #pragma fragment frag
+        #define _MCR_INDENT_ON 1
+        #define _MCR_INDENT_BREAST_ON 1
+        #include ""UnityCG.cginc""
+        " + values + @"
+        float4 _MCR_GlobalMask_ST; float4x4 _TestMatrix, _TestInverse; float4 _TestSize;
+        float4x4 _VRChatContact_Transforms_MCR_Indent[9]; float4 _VRChatContact_Data_MCR_Indent[9];
+        float4x4 _VRChatContact_Transforms_MCR_SoftPair[9]; float4 _VRChatContact_Data_MCR_SoftPair[9];
+        Texture2D _MCR_GlobalMask, _MCR_IndentMask, _MCR_IndentBreastShape; SamplerState mcr_linear_repeat_sampler;
+        #define lil_sampler_linear_repeat mcr_linear_repeat_sampler
+        #define LIL_SAMPLE_2D_LOD(t,s,u,l) t.SampleLevel(s,u,l)
+        #define LIL_COMMON_INCLUDED 1
+        #define LIL_MATRIX_M _TestMatrix
+        struct lilFragData { float3 N,origN,L,V,reflectionN,matcapN,matcap2ndN; float3x3 TBN,cameraMatrix; float ln,nvabs,nv; float2 uvRim,uvMat,uvMain; };
+        float3 lilTransformOStoWS(float3 p) { return mul(_TestMatrix, float4(p, 1)).xyz; }
+        float3 lilTransformWStoOS(float3 p) { return mul(_TestInverse, float4(p, 1)).xyz; }
+        float3 lilTransformNormalOStoWS(float3 n, bool b) { return normalize(mul(n, (float3x3)_TestInverse)); }
+        #include ""Assets/!Macaron_edit/lilMCR/mcr_indent.hlsl""
+        struct A { float4 p : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; float2 uv6 : TEXCOORD6; uint id : SV_VertexID; };
+        struct V { float4 p : SV_Position; float4 w : TEXCOORD0; float size : PSIZE; };
+        V vert(A i)
+        {
+            float shade = 0.0;
+            float4 p = i.p; float3 n = i.n; float4 t = i.t;
+            Macaron_IndentOS(p, n, t, i.uv6, i.uv, true, shade);
+            V o;
+            o.w = float4(lilTransformOStoWS(p.xyz), i.id + 1.0);
+            float2 at = (float2(i.id % (uint)_TestSize.x, i.id / (uint)_TestSize.x) + 0.5) / _TestSize.xy * 2.0 - 1.0;
+            #if UNITY_UV_STARTS_AT_TOP
+                at.y = -at.y;
+            #endif
+            o.p = float4(at, 0.5, 1.0);
+            o.size = 1.0;
+            return o;
+        }
+        float4 frag(V i) : SV_Target { return i.w; }
+        ENDCG
+    } }
+}", false);
+    }
+
+    /// <summary>World places of all vertices of a renderer of the preview, before and after Skin Press.</summary>
+    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after)
+    {
+        Material from = r.sharedMaterials.First(m => m != null && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
+        var material = new Material(shader);
+        Mesh baked = new Mesh(), points = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        RenderTexture active = RenderTexture.active, rt = null;
+        Texture2D read = null;
+        try
+        {
+            for (int i = 0; i < from.shader.GetPropertyCount(); i++)
+            {
+                string name = from.shader.GetPropertyName(i);
+                if (!name.StartsWith("_MCR_")) continue;
+                switch (from.shader.GetPropertyType(i))
+                {
+                    case UnityEngine.Rendering.ShaderPropertyType.Color: material.SetVector(name, from.GetColor(name)); break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Vector: material.SetVector(name, from.GetVector(name)); break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Texture: if (name == "_MCR_IndentBreastShape") material.SetTexture(name, from.GetTexture(name)); break;
+                    default: material.SetFloat(name, from.GetFloat(name)); break;
+                }
+            }
+            r.BakeMesh(baked, true);
+            int n = baked.vertexCount;
+            const int width = 256;
+            int height = (n + width - 1) / width;
+            points.vertices = baked.vertices;
+            points.normals = baked.normals;
+            points.tangents = baked.tangents;
+            foreach (int channel in new[] { 0, 6 })
+            {
+                var uv = new List<Vector2>();
+                r.sharedMesh.GetUVs(channel, uv);
+                points.SetUVs(channel, uv);
+            }
+            points.SetIndices(Enumerable.Range(0, n).ToArray(), MeshTopology.Points, 0);
+            var block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(block);
+            foreach (string x in new[] { "MCR_Indent", "MCR_SoftPair" })
+            {
+                material.SetMatrixArray("_VRChatContact_Transforms_" + x, block.GetMatrixArray("_VRChatContact_Transforms_" + x));
+                material.SetVectorArray("_VRChatContact_Data_" + x, block.GetVectorArray("_VRChatContact_Data_" + x));
+            }
+            Matrix4x4 place = r.transform.localToWorldMatrix;
+            material.SetMatrix("_TestMatrix", place);
+            material.SetMatrix("_TestInverse", place.inverse);
+            material.SetVector("_TestSize", new Vector4(width, height));
+            rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            RenderTexture.active = rt;
+            GL.Clear(false, true, Color.clear);
+            Check("the shader draws", material.SetPass(0));
+            Graphics.DrawMeshNow(points, Matrix4x4.identity);
+            read = new Texture2D(width, height, TextureFormat.RGBAFloat, false, true);
+            read.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+            Color[] c = read.GetPixels();
+            bool flip = Mathf.RoundToInt(c[0].a) != 1;
+            before = baked.vertices.Select(p => place.MultiplyPoint3x4(p)).ToArray();
+            after = new Vector3[n];
+            for (int v = 0; v < n; v++)
+            {
+                Color p = c[(flip ? height - 1 - v / width : v / width) * width + v % width];
+                if (Mathf.RoundToInt(p.a) != v + 1) throw new Exception($"read back {r.name} {v}: {p.a}");
+                after[v] = new Vector3(p.r, p.g, p.b);
+            }
+        }
+        finally
+        {
+            RenderTexture.active = active;
+            if (rt != null) RenderTexture.ReleaseTemporary(rt);
+            foreach (Object o in new Object[] { read, material, baked, points }) if (o != null) Object.DestroyImmediate(o);
+        }
+    }
+
+    // Both breasts held against each other, evenly and not, on chests of several shapes. Nothing may tear, turn over or stand
+    // out as a lump, a part of the skin in the middle has to give way, and even pressing looks the same on both sides.
+    static void PressedSkinStaysWhole()
+    {
+        if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        Shader shader = Pressing(), look = Shader.Find("Macaron/lilToon");
+        Check("test shader: " + string.Join(" / ", ShaderUtil.GetShaderMessages(shader).Select(m => m.message)), !ShaderUtil.ShaderHasError(shader));
+        try
+        {
+            int pressed = 0;
+            var seen = new List<string>();
+            // As it is, wider apart, one side higher, a small avatar, clothes whose edge lies on the breast.
+            for (int shape = 0; shape < 5; shape++)
+                using (var f = new Fixture(true))
+                {
+                    if (shape == 1) { f.left.localPosition -= 0.008f * Vector3.right; f.right.localPosition += 0.008f * Vector3.right; }
+                    if (shape == 2) f.right.localPosition += 0.012f * Vector3.up;
+                    if (shape == 3) f.root.transform.localScale = 0.4f * Vector3.one;
+                    if (shape == 4) Half(f.cloth);
+                    f.body.sharedMaterial = f.Own(new Material(look) { name = "Skin" });
+                    f.cloth.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
+                    float size = f.root.transform.localScale.x;
+                    var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+                    try
+                    {
+                        type.GetField("settings", Any).SetValue(w, f.settings);
+                        type.GetMethod("Rebuild", Any).Invoke(w, null);
+                        Check("preview ready: " + type.GetProperty("Problem", Any).GetValue(w), (bool)type.GetProperty("Ready", Any).GetValue(w));
+                        object sim = type.GetProperty("Sim", Any).GetValue(w), plan = type.GetProperty("Plan", Any).GetValue(w);
+                        var chest = (Transform)Get(plan, "chest");
+                        void Wait(float seconds) { type.GetMethod("Advance", Any).Invoke(w, new object[] { seconds }); }
+                        Vector3 Weight(bool right) { return (Vector3)sim.GetType().GetMethod("Weight").Invoke(sim, new object[] { right }); }
+                        void Grab(bool right, Vector3 at) { sim.GetType().GetMethod("Grab").Invoke(sim, new object[] { right, at }); }
+                        Wait(2f);
+                        Vector3 left = Weight(false), other = Weight(true), across = chest.right;
+                        foreach (Vector2 mm in new[] { Vector2.zero, new Vector2(20f, 20f), new Vector2(40f, 40f), new Vector2(60f, 60f), new Vector2(0f, 90f), new Vector2(90f, 0f), new Vector2(70f, 30f), new Vector2(-20f, 100f) })
+                        {
+                            for (int i = 1; i <= 10; i++)
+                            {
+                                Grab(false, left + 0.0001f * i * mm.x * size * across);
+                                Grab(true, other - 0.0001f * i * mm.y * size * across);
+                                Wait(1f / 30f);
+                            }
+                            Wait(0.7f);
+                            foreach (Renderer x in (System.Collections.IEnumerable)type.GetField("dents", Any).GetValue(w).GetType().GetProperty("Renderers").GetValue(type.GetField("dents", Any).GetValue(w)))
+                            {
+                                var r = (SkinnedMeshRenderer)x;
+                                string label = $"shape {shape}, held {mm.x} {mm.y}, {r.name}: ";
+                                Pressed(shader, r, out Vector3[] before, out Vector3[] after);
+                                before = before.Select(p => chest.InverseTransformPoint(p)).ToArray();
+                                after = after.Select(p => chest.InverseTransformPoint(p)).ToArray();
+                                int[] t = r.sharedMesh.triangles;
+                                float longest = 0f, front = 0f, most = 0f;
+                                int turned = 0;
+                                for (int i = 0; i < t.Length; i += 3)
+                                {
+                                    float was = 0f, now = 0f;
+                                    for (int e = 0; e < 3; e++)
+                                    {
+                                        int a = t[i + e], b = t[i + (e + 1) % 3];
+                                        was = Mathf.Max(was, (before[a] - before[b]).magnitude);
+                                        now = Mathf.Max(now, (after[a] - after[b]).magnitude);
+                                    }
+                                    longest = Mathf.Max(longest, now / Mathf.Max(was, 0.001f));
+                                    Vector3 old = Vector3.Cross(before[t[i + 1]] - before[t[i]], before[t[i + 2]] - before[t[i]]), made = Vector3.Cross(after[t[i + 1]] - after[t[i]], after[t[i + 2]] - after[t[i]]);
+                                    if (Vector3.Angle(old, made) > 100f) turned++;
+                                }
+                                for (int v = 0; v < before.Length; v++)
+                                {
+                                    Check(label + "finite", !float.IsNaN(after[v].x + after[v].y + after[v].z));
+                                    front = Mathf.Max(front, after[v].z);
+                                    most = Mathf.Max(most, before[v].z);
+                                }
+                                float moved = before.Zip(after, (p, q) => (p - q).magnitude).Max();
+                                // How far both sides are through each other, row by row and depth by depth.
+                                float Through(Vector3[] at)
+                                {
+                                    float far = float.NegativeInfinity;
+                                    for (int j = 0; r.name == "Body" && j < 41; j++)
+                                        for (float z = 0.07f; z < 0.13f; z += 0.002f)
+                                        {
+                                            float inner = float.NegativeInfinity, facing = float.PositiveInfinity;
+                                            for (int i = 0; i < 40; i++)
+                                            {
+                                                Vector3 a = at[j * 41 + i], b = at[j * 41 + i + 1];
+                                                if (i == 19 || i == 20 || a.z < z == b.z < z) continue;
+                                                float x = Mathf.Lerp(a.x, b.x, (z - a.z) / (b.z - a.z));
+                                                if (i < 19) inner = Mathf.Max(inner, x); else facing = Mathf.Min(facing, x);
+                                            }
+                                            far = Mathf.Max(far, inner - facing);
+                                        }
+                                    return float.IsInfinity(far) ? 0f : far;
+                                }
+                                float crossed = Through(before), left0 = Through(after);
+                                if (r.name == "Body") seen.Add($"{shape}/{mm.x}/{mm.y}: {1000f * crossed:F1}>{1000f * left0:F1} {longest:F2} {1000f * (front - most):F1}");
+                                // Far apart and stretched by the strongest feel, the tips meet a little before the marks tell the shader.
+                                if (crossed > 0.004f && shape != 1) { pressed++; Check(label + $"pressed, not only pushed through {1000f * crossed:F1} -> {1000f * left0:F1} mm", left0 < 0.6f * crossed); }
+                                Check(label + $"nothing torn {longest:F2}", longest < 2.2f);
+                                Check(label + $"nothing turned over {turned}", turned == 0);
+                                Check(label + $"no lump in front {1000f * (front - most):F1} mm", front - most < 0.004f);
+                                Check(label + $"moved {1000f * moved:F1} mm", mm == Vector2.zero ? moved < 0.0015f : moved < 0.04f);
+                                // The patch of skin is the same on both sides, vertex by vertex.
+                                if (shape != 0 && shape != 3 || mm.x != mm.y || r.name != "Body") continue;
+                                float uneven = 0f;
+                                for (int j = 0; j < 41; j++)
+                                    for (int i = 0; i < 20; i++)
+                                    {
+                                        Vector3 a = after[j * 41 + i] - before[j * 41 + i], b = after[j * 41 + 40 - i] - before[j * 41 + 40 - i];
+                                        uneven = Mathf.Max(uneven, (a - new Vector3(-b.x, b.y, b.z)).magnitude);
+                                    }
+                                Check(label + $"the same on both sides {1000f * uneven:F2} mm", uneven < 0.0025f);
+                            }
+                            foreach (bool right in new[] { false, true }) sim.GetType().GetMethod("Let").Invoke(sim, new object[] { right });
+                            Wait(3f);
+                        }
+                    }
+                    finally { Object.DestroyImmediate(w); }
+                }
+            Debug.Log("MCR INFO pressed skin: " + string.Join(", ", seen));
+            Check($"they really met {pressed}", pressed >= 8);
+        }
+        finally { Object.DestroyImmediate(shader); }
+    }
+
+    // Every setting shows in a preview that is already open, looks like a new one made with it, and goes back with Undo.
+    static void SettingsShowAtOnce()
+    {
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        using (var f = new Fixture(true))
+        {
+            Shader shader = Shader.Find("Macaron/lilToon");
+            f.body.sharedMaterial = f.Own(new Material(shader) { name = "Skin" });
+            f.cloth.sharedMaterial = f.Own(new Material(shader) { name = "Cloth" });
+            MacaronSoftPhysics c = f.settings;
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, c);
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                double clock = EditorApplication.timeSinceStartup;
+                // The window's own clock, without the wait before a new copy.
+                void Tick()
+                {
+                    for (int i = 0; i < 2; i++) type.GetMethod("Refresh", Any).Invoke(w, new object[] { clock += 1.0 });
+                    type.GetField("lastSeen", Any).SetValue(w, EditorApplication.timeSinceStartup);
+                    type.GetField("last", Any).SetValue(w, EditorApplication.timeSinceStartup - 0.1);
+                    type.GetMethod("Tick", Any).Invoke(w, null);
+                }
+                Dictionary<string, Vector4> Look()
+                {
+                    type.GetMethod("Advance", Any).Invoke(w, new object[] { 3f });
+                    var d = new Dictionary<string, Vector4>();
+                    object tuned = type.GetField("tuned", Any).GetValue(w);
+                    foreach (FieldInfo x in tuned.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                        if (x.FieldType == typeof(float)) d[x.Name] = new Vector4((float)x.GetValue(tuned), 0f);
+                    var copy = ((GameObject)type.GetField("holder", Any).GetValue(w)).transform;
+                    foreach (VRCContactSender s in copy.GetComponentsInChildren<VRCContactSender>(true))
+                        if (s.collisionTags.Any(x => x.StartsWith("MCR_"))) d["mark " + s.name + s.collisionTags[0]] = s.transform.lossyScale;
+                    foreach (Renderer r in copy.GetComponentsInChildren<Renderer>(true))
+                        foreach (Material m in r.sharedMaterials)
+                            for (int i = 0; m != null && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && i < m.shader.GetPropertyCount(); i++)
+                            {
+                                string n = m.shader.GetPropertyName(i);
+                                var kind = m.shader.GetPropertyType(i);
+                                if (!n.StartsWith("_MCR_Indent") || kind == UnityEngine.Rendering.ShaderPropertyType.Texture) continue;
+                                d[r.name + n] = kind == UnityEngine.Rendering.ShaderPropertyType.Color ? (Vector4)m.GetColor(n) : kind == UnityEngine.Rendering.ShaderPropertyType.Vector ? m.GetVector(n) : new Vector4(m.GetFloat(n), 0f);
+                            }
+                    return d;
+                }
+                string Differ(Dictionary<string, Vector4> a, Dictionary<string, Vector4> b)
+                {
+                    return string.Join(" ", a.Keys.Union(b.Keys).Where(k => !a.ContainsKey(k) || !b.ContainsKey(k) || (a[k] - b[k]).magnitude > 1e-4f).Take(3));
+                }
+                Dictionary<string, Vector4> usual = Look();
+                void Try(string label, Action set, bool copies)
+                {
+                    Undo.IncrementCurrentGroup();
+                    Undo.RecordObject(c, label);
+                    object before = type.GetProperty("Sim", Any).GetValue(w);
+                    set();
+                    Tick();
+                    Check(label + (copies ? ": makes a new copy" : ": keeps the pose and the motion"), copies != ReferenceEquals(before, type.GetProperty("Sim", Any).GetValue(w)));
+                    Check(label + ": the preview is there", (bool)type.GetProperty("Ready", Any).GetValue(w));
+                    Dictionary<string, Vector4> live = Look();
+                    Check(label + ": shows at once", Differ(usual, live) != "");
+                    type.GetMethod("Rebuild", Any).Invoke(w, null);
+                    string wrong = Differ(live, Look());
+                    Check(label + ": like a new one, but " + wrong, wrong == "");
+                    Undo.FlushUndoRecordObjects();
+                    Undo.PerformUndo();
+                    Tick();
+                    wrong = Differ(usual, Look());
+                    Check(label + ": goes back with Undo, but " + wrong, wrong == "");
+                }
+                foreach (FieldInfo x in typeof(SoftSliders).GetFields(BindingFlags.Public | BindingFlags.Instance).Where(x => x.FieldType == typeof(float)))
+                    Try(x.Name, () => { object s = c.sliders; x.SetValue(s, 0.4f); c.sliders = (SoftSliders)s; }, false);
+                foreach (FieldInfo x in typeof(SoftPressLook).GetFields(BindingFlags.Public | BindingFlags.Instance))
+                    Try("look " + x.Name, () => { object s = c.look; x.SetValue(s, x.FieldType == typeof(Color) ? (object)Color.green : 0.45f * (float)x.GetValue(s) + 0.02f); c.look = (SoftPressLook)s; }, false);
+                Try("feel", () => c.feel = SoftFeel.Natural, false);
+                Try("quality", () => c.quality = SoftQuality.Low, true);
+                Try("skin press", () => c.skinPress = false, true);
+                Try("divide", () => c.divide = false, true);
+            }
+            finally { Object.DestroyImmediate(w); }
+        }
+    }
+
+    // A line of the ball turns the body around that line's axis only, and the whole ball is visible in windows of any shape.
+    static void RingsTurnOneAxis()
+    {
+        if (Application.isBatchMode) return;
+        Type type = Assembly.Load("lilMCR.SoftPhysics.NDMF").GetType("lilMCR.SoftPhysics.SoftPreviewWindow", true);
+        using (var f = new Fixture(true))
+        {
+            var w = (EditorWindow)ScriptableObject.CreateInstance(type);
+            try
+            {
+                type.GetField("settings", Any).SetValue(w, f.settings);
+                w.position = new Rect(60, 60, 1100, 700);
+                w.ShowUtility();
+                type.GetMethod("Rebuild", Any).Invoke(w, null);
+                object host = typeof(EditorWindow).GetField("m_Parent", Any).GetValue(w);
+                void Paint() { host.GetType().GetMethod("RepaintImmediately", Any, null, Type.EmptyTypes, null).Invoke(host, null); }
+                void Send(EventType t, Vector2 at, Vector2 by) { w.SendEvent(new Event { type = t, mousePosition = at, delta = by, button = 0, clickCount = t == EventType.MouseDown ? 1 : 0 }); }
+                Quaternion Pose() { return (Quaternion)type.GetProperty("Pose", Any).GetValue(w); }
+                foreach (Vector2 size in new[] { new Vector2(860f, 480f), new Vector2(1500f, 480f), new Vector2(860f, 900f) })
+                {
+                    w.position = new Rect(60, 60, size.x, size.y);
+                    Paint();
+                    Paint();
+                    var view = (Rect)type.GetField("view", Any).GetValue(w);
+                    var ball = (Rect)type.GetMethod("BallRect", Any).Invoke(null, new object[] { view });
+                    Check($"window {size}: the ball is whole", ball.xMin >= view.xMin && ball.yMin >= view.yMin && ball.xMax <= view.xMax && ball.yMax <= view.yMax && view.xMax <= w.position.width && view.yMax <= w.position.height);
+                    foreach (Vector3 start in new[] { Vector3.zero, new Vector3(-20f, 50f, 40f) })
+                    {
+                        void Reset()
+                        {
+                            type.GetField("body", Any).SetValue(w, new Vector2(start.x, start.z));
+                            type.GetField("heading", Any).SetValue(w, start.y);
+                            type.GetField("orbit", Any).SetValue(w, new Vector2(25f, 15f));
+                            Paint();
+                        }
+                        Reset();
+                        var args = new object[] { null, null };
+                        type.GetMethod("Camera", Any).Invoke(w, args);
+                        var look = (Quaternion)args[1];
+                        Quaternion pose = Pose();
+                        Vector2 Place(Vector3 p) { p = Quaternion.Inverse(look) * p; return ball.center + 80f * new Vector2(p.x, -p.y); }
+                        var axes = new[] { pose * Vector3.right, pose * Vector3.up, pose * Vector3.forward };
+                        Vector2[][] rings = axes.Select(axis => Enumerable.Range(0, 73).Select(a => Place(Quaternion.AngleAxis(2.5f * a, axis) * Vector3.Cross(axis, look * Vector3.forward).normalized)).ToArray()).ToArray();
+                        float To(int i, Vector2 p) { return Enumerable.Range(0, 72).Min(a => HandleUtility.DistancePointLine(p, rings[i][a], rings[i][a + 1])); }
+                        for (int i = 0; i < 3; i++)
+                        {
+                            int tried = 0;
+                            for (int a = 8; a < 70; a += 8)
+                            {
+                                Vector2 along = (rings[i][a + 1] - rings[i][a - 1]).normalized, p = rings[i][a] + 3f * new Vector2(-along.y, along.x);
+                                if ((rings[i][a + 1] - rings[i][a - 1]).magnitude < 2f || Enumerable.Range(0, 3).Any(k => k != i && To(k, p) < 9f)) continue;
+                                tried++;
+                                Reset();
+                                Send(EventType.MouseMove, p, Vector2.zero);
+                                Send(EventType.MouseDown, p, Vector2.zero);
+                                for (int s = 1; s <= 6; s++) { Send(EventType.MouseDrag, p + 6f * s * along, 6f * along); Paint(); }
+                                Send(EventType.MouseUp, p + 36f * along, Vector2.zero);
+                                (Pose() * Quaternion.Inverse(pose)).ToAngleAxis(out float turned, out Vector3 around);
+                                if (turned > 180f) turned = 360f - turned;
+                                Check($"window {size}, from {start}, ring {i} at {a}: turned {turned:F1}, on its axis {Vector3.Dot(around, axes[i]):F3}", turned > 3f && Mathf.Abs(Vector3.Dot(around, axes[i])) > 0.999f);
+                            }
+                            Check($"window {size}, from {start}, ring {i} was tried", tried > 0);
+                        }
+                    }
+                }
             }
             finally { w.Close(); }
         }

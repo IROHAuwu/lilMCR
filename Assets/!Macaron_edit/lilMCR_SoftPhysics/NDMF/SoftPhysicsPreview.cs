@@ -62,6 +62,7 @@ namespace lilMCR.SoftPhysics
         PreviewRenderUtility preview;
         GameObject cameraParent;
         Camera ballCamera;                  // never renders, it only tells the rotation handle where it is
+        RenderTexture ballImage;
         GameObject holder;
         SoftPlan plan;
         SoftSim sim;
@@ -78,7 +79,9 @@ namespace lilMCR.SoftPhysics
         float phase, blend = 1f, unit = 1f, carry;
         double last, lastSeen;
         string problem;
-        int builtFrom;                      // settings the shapes were generated with
+        int builtFrom, asked;               // settings the shapes were generated with, and the ones wanted now
+        double askedAt;
+        bool keep;                          // the next copy goes on where this one is
         SoftTuning tuned;
         SoftPressLook looked;
         Rect view = new Rect(0f, 0f, 400f, 400f);
@@ -154,9 +157,12 @@ namespace lilMCR.SoftPhysics
         {
             if (this == null) return;       // destroyed; what it made would stay behind
             EditorApplication.delayCall -= Rebuild;
+            Kept before = keep ? Keep() : null;
+            keep = false;
             Clear();
             problem = null;
             if (settings == null) return;
+            builtFrom = asked = Signature();
             if (EditorApplication.isPlayingOrWillChangePlaymode) { problem = SoftText.T("Play Mode 中不能使用預覽。"); return; }
             Transform source = MacaronCore.FindAvatarRoot(settings.transform);
             if (source == null) { problem = SoftText.T("請把這個元件放在角色底下。"); return; }
@@ -183,6 +189,7 @@ namespace lilMCR.SoftPhysics
             catch (Exception e)
             {
                 Debug.LogException(e);
+                sim = null;         // half of a preview is none
                 problem = SoftText.T("複本建置失敗，請看 Console 的訊息。");
             }
             finally
@@ -192,6 +199,7 @@ namespace lilMCR.SoftPhysics
                 EditorUtility.ClearProgressBar();
             }
             if (sim == null) Clear(true);
+            else if (before != null) Return(before);
         }
 
         // Transforming holds everything that changes the figure; Optimizing only costs time here.
@@ -253,14 +261,14 @@ namespace lilMCR.SoftPhysics
             }
             Press();
             Look();
-            builtFrom = Signature();
+            if (plan.inner != null) made.Add(plan.inner.Picture);
             tuned = plan.tuning;
             Restart();
         }
 
         float Scale { get { return Mathf.Max(1e-4f, Mathf.Abs(plan.animator.transform.lossyScale.x)); } }
 
-        void Press() { dents.SetPress(sim.Press / Scale); }
+        void Press() { dents.SetPress(sim.Press / Scale, plan.Deepest / Scale, plan.ArmsPush); }
 
         void Look()
         {
@@ -315,12 +323,44 @@ namespace lilMCR.SoftPhysics
             if (holder != null) DestroyImmediate(holder);
             if (cameraParent != null) DestroyImmediate(cameraParent);
             if (ballCamera != null) DestroyImmediate(ballCamera.gameObject);
+            if (ballImage != null) DestroyImmediate(ballImage);
             holder = cameraParent = null;
             if (preview != null) { preview.Cleanup(); preview = null; }
             foreach (Object o in made)
                 if (o != null) DestroyImmediate(o);
             made.Clear();
             if (!keepProblem) problem = null;
+        }
+
+        // A new copy for a changed setting goes on where the last one was.
+        sealed class Kept
+        {
+            public float phase, time;
+            public bool playing;
+            public SoftTouch.Kept arms;
+        }
+
+        Kept Keep() { return sim == null ? null : new Kept { phase = phase, time = player.Time, playing = playing, arms = touch.Keep() }; }
+
+        void Return(Kept k)
+        {
+            phase = k.phase;
+            moved = Move(0f);
+            Place();
+            if (player.Clip != null) { player.Seek(k.time); playing = k.playing; }
+            else touch.Return(k.arms);
+            sim.Reset();
+        }
+
+        // A setting that needs a new copy gets one by itself, once the mouse has let go of it.
+        void Refresh(double now)
+        {
+            if (settings == null || builtFrom == 0) return;
+            int wanted = Signature();
+            if (wanted != asked) { asked = wanted; askedAt = now; }
+            if (wanted == builtFrom || now - askedAt < 0.3 || GUIUtility.hotControl != 0) return;
+            keep = true;
+            Rebuild();
         }
 
         // Settings that are baked into the copy. The others take effect while it runs.
@@ -334,10 +374,10 @@ namespace lilMCR.SoftPhysics
                 h = h * 397 ^ (settings.bodyRenderer != null ? settings.bodyRenderer.GetInstanceID() : 0);
                 if (settings.excludedRenderers != null)
                     foreach (Renderer r in settings.excludedRenderers) h = h * 397 ^ (r != null ? r.GetInstanceID() : 0);
-                // Sizes of colliders and dents.
-                h = h * 397 ^ settings.sliders.arms.GetHashCode();
-                h = h * 397 ^ settings.sliders.dent.GetHashCode();
-                return h;
+                h = h * 397 ^ (settings.skinPress ? 1 : 0);
+                h = h * 397 ^ (settings.divide ? 1 : 0);
+                h = h * 397 ^ (settings.enabled && settings.gameObject.activeInHierarchy ? 1 : 0);
+                return h != 0 ? h : 1;
             }
         }
 
@@ -418,19 +458,30 @@ namespace lilMCR.SoftPhysics
         {
             double now = EditorApplication.timeSinceStartup;
             float dt = Mathf.Min(0.1f, (float)(now - last));
-            if (sim == null || now - lastSeen > 0.5) { last = now; return; }     // hidden behind another tab: no work
+            if (now - lastSeen > 0.5) { last = now; return; }     // hidden behind another tab: no work
+            Refresh(now);
+            if (sim == null) { last = now; return; }
             if (dt < SoftSimChain.Step) return;
             last = now;
             if (holder == null || plan.body == null) { Clear(); Repaint(); return; }
             if (settings != null)
             {
                 SoftTuning t = SoftTuning.Resolve(settings.feel, settings.sliders);
-                if (!t.Equals(tuned)) { tuned = t; sim.Tune(t); Press(); }
+                if (!t.Equals(tuned)) Adjust(t);
                 if (!settings.look.Equals(looked)) Look();
             }
             Advance(dt);
             Draw();
             Repaint();
+        }
+
+        void Adjust(SoftTuning t)
+        {
+            tuned = t;
+            plan.Adjust(t);
+            SoftRig.Resize(plan);
+            sim.Tune(t);
+            Press();
         }
 
         internal void Advance(float seconds)
@@ -609,7 +660,7 @@ namespace lilMCR.SoftPhysics
                 serialized.ApplyModifiedProperties();
                 GUILayout.Space(6f);
                 SoftPhysicsInspector.DrawReset(serialized);
-                EditorGUILayout.HelpBox(SoftText.T("滑桿會立即反映。品質、骨骼或網格改變後，請按「重新產生」。\n滑鼠可以直接拉動胸部，或拖著手掌、手臂去碰。趴著是懸空垂下的樣子，不含床面；幅度是近似值，最後請在遊戲內確認。"), MessageType.Info);
+                EditorGUILayout.HelpBox(SoftText.T("所有設定都會自動反映，需要重新建立的項目約等幾秒。模型本身改變後，請按「重新產生」。\n滑鼠可以直接拉動胸部，或拖著手掌、手臂去碰。趴著是懸空垂下的樣子，不含床面；幅度是近似值，最後請在遊戲內確認。"), MessageType.Info);
             }
             EditorGUILayout.EndScrollView();
         }
@@ -783,16 +834,81 @@ namespace lilMCR.SoftPhysics
             Camera(out _, out Quaternion look);
             ballCamera.transform.SetPositionAndRotation(look * new Vector3(0f, 0f, -10f), look);
             ballCamera.orthographicSize = 1f;
+            // Without an image of its own Unity cuts a camera off at the size of the Game view, whatever window it draws in.
+            int size = Mathf.Max(1, Mathf.RoundToInt(BallSize * EditorGUIUtility.pixelsPerPoint));
+            if (ballImage == null || ballImage.width != size)
+            {
+                if (ballImage != null) { ballCamera.targetTexture = null; DestroyImmediate(ballImage); }
+                ballImage = new RenderTexture(size, size, 24) { antiAliasing = 4, hideFlags = HideFlags.HideAndDontSave };
+            }
+            ballCamera.targetTexture = ballImage;
+            bool draw = Event.current.type == EventType.Repaint;
+            RenderTexture active = RenderTexture.active;
+            if (draw)
+            {
+                // What lies behind it, so its fine lines blend as they would in the window.
+                if (image != null) Graphics.Blit(image, ballImage, new Vector2(r.width / view.width, r.height / view.height), new Vector2((r.x - view.x) / view.width, (view.yMax - r.yMax) / view.height));
+                RenderTexture.active = ballImage;
+                GL.Clear(true, image == null, Color.clear);
+            }
             Handles.SetCamera(r, ballCamera);
-            // Handles look for the mouse as if their camera filled the window. In a corner of it they would miss it.
+            // Handles think that their camera fills the window. Here it only fills a corner of it.
             Event e = Event.current;
             Vector2 mouse = e.mousePosition;
             e.mousePosition = mouse + HandleUtility.WorldToGUIPoint(Vector3.zero) - r.center;
-            EditorGUI.BeginChangeCheck();
-            Quaternion next = Handles.RotationHandle(Pose, Vector3.zero);
-            if (EditorGUI.EndChangeCheck()) SetPose(next);
+            Handles.RotationHandleIds ids = Handles.RotationHandleIds.@default;
+            if (e.type == EventType.Layout || e.type == EventType.MouseMove)
+            {
+                if (r.Contains(mouse)) FindRing(ids, look * Vector3.forward);
+            }
+            else
+            {
+                EditorGUI.BeginChangeCheck();
+                Quaternion next = Handles.RotationHandle(ids, Pose, Vector3.zero);
+                if (EditorGUI.EndChangeCheck()) SetPose(next);
+            }
             e.mousePosition = mouse;
+            RenderTexture.active = active;
             Handles.BeginGUI();             // back to the window
+            if (draw) GUI.DrawTexture(r, ballImage, ScaleMode.StretchToFill, false);
+        }
+
+        // What a click would take. Unity measures its rings from the height of the window and the ball between them from the height
+        // of the camera, so in a window the rings are looked for in the wrong place and every click takes the ball.
+        void FindRing(Handles.RotationHandleIds ids, Vector3 forward)
+        {
+            float size = HandleUtility.GetHandleSize(Vector3.zero);
+            // The ball only wins where no ring is near: it has the largest distance that still counts.
+            const float Least = 5f, Near = Least / 10f;     // a ring is taken up to 10 points beside it
+            if (HandleUtility.DistanceToCircle(Vector3.zero, size) <= 0f) HandleUtility.AddControl(ids.xyz, Least);
+            Quaternion pose = Pose;
+            Ring(ids.x, pose * Vector3.right);
+            Ring(ids.y, pose * Vector3.up);
+            Ring(ids.z, pose * Vector3.forward);
+            HandleUtility.AddControl(ids.cameraAxis, Near * RingDistance(forward, ballCamera.transform.right, 360f, 1.1f * size));
+
+            // Only the half in front is drawn.
+            void Ring(int id, Vector3 axis)
+            {
+                Vector3 from = Vector3.Cross(axis, forward);
+                if (from.sqrMagnitude < 1e-6f) from = Vector3.Cross(axis, pose * Vector3.one);
+                HandleUtility.AddControl(id, Near * RingDistance(axis, from.normalized, 180f, size));
+            }
+        }
+
+        // From the mouse to a part of a circle around the middle of the ball, in points.
+        static float RingDistance(Vector3 axis, Vector3 from, float angle, float radius)
+        {
+            const int Steps = 60;
+            Vector3 mouse = Event.current.mousePosition, last = HandleUtility.WorldToGUIPoint(radius * from);
+            float least = float.MaxValue;
+            for (int i = 1; i <= Steps; i++)
+            {
+                Vector3 next = HandleUtility.WorldToGUIPoint(radius * (Quaternion.AngleAxis(angle * i / Steps, axis) * from));
+                least = Mathf.Min(least, HandleUtility.DistancePointLine(mouse, last, next));
+                last = next;
+            }
+            return least;
         }
 
         // Shows what the mouse would take. A line around it is easier to see on skin than a color.

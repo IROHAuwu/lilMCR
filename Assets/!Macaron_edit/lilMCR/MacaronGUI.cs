@@ -63,6 +63,10 @@ namespace liltoon_MCR
         public float? shadowRange, shadowSoftness, normals;
         /// <summary>Share of the mutual press by which a whole breast gives way once the room is used up. 0: only its skin goes flat.</summary>
         public float yields;
+        /// <summary>The skin between the breasts at rest, which the contact follows: a grid of distance to the middle and share of the
+        /// breast's movement. frame: the grid from its center to its edges, and how much higher and further in front the right mark is.</summary>
+        public Texture2D shape;
+        public Vector4 frame;
     }
 
     /// <summary>What lilMCR Soft Physics asks Skin Press for. Lengths are metres at avatar scale 1.</summary>

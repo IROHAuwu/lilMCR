@@ -57,10 +57,13 @@ float3 MCR_IndentOctDecodeTS(float2 e)
 #define MCR_INDENT_UV6_NORMAL(oy) oy -= 4.0 * floor(0.25 * oy + 0.5);
 #define MCR_INDENT_UV6_SHARE(ox, hand) if(abs(uv6.x) > 6.0) { hand = 0; ox = uv6.x - 4.0 * floor(0.25 * uv6.x + 0.5); }
 #define MCR_INDENT_UV6_NO_HAND(x) if(abs(x) > 6.0) return 0;
+// The direction in UV6 matters on every mesh here, so one without tangents gets the frame the build used for it.
+#define MCR_INDENT_UV6_FRAME(t) if(dot(t.xyz, t.xyz) <= 1e-12) t = float4(1.0, 0.0, 0.0, 1.0);
 #else
 #define MCR_INDENT_UV6_NORMAL(oy)
 #define MCR_INDENT_UV6_SHARE(ox, hand)
 #define MCR_INDENT_UV6_NO_HAND(x)
+#define MCR_INDENT_UV6_FRAME(t)
 #endif
 
 float3 MCR_IndentDecodeUV6(float2 uv6, float3 normalOS, float4 tangentOS, out int vertexHand)
@@ -81,6 +84,7 @@ float3 MCR_IndentDecodeUV6(float2 uv6, float3 normalOS, float4 tangentOS, out in
     ox = clamp(ox, -1.0, 1.0);
     oy = clamp(oy, -1.0, 1.0);
 
+    MCR_INDENT_UV6_FRAME(tangentOS)
     float3 tRaw = tangentOS.xyz - nOS * dot(nOS, tangentOS.xyz);
     float tLen2 = dot(tRaw, tRaw);
     if(tLen2 <= 1e-12) return nOS;
@@ -132,22 +136,40 @@ static uint mcrIndentArms = 0u;             // one bit for every entry that is a
 
 // Both breasts pushed against each other. Everything is measured along the chest's own left-right axis, the one the colliders
 // in the middle use: along the line between the breasts, one that hangs lower would push the other one up.
-#define MCR_PRESS_ROUND 0.6                 // the edge of the contact is this round, as a share of how far the skin is pressed ...
-#define MCR_PRESS_ROUNDEST 0.09             // ... and never more than this share of the radius, so the flat part keeps growing
+#define MCR_PRESS_ROUND 1.6                 // the edge of the contact is this round, as a share of how far the skin is pressed ...
+#define MCR_PRESS_ROUNDEST 0.22             // ... and never more than this share of the radius
+#define MCR_PRESS_THROUGH 0.3               // skin past the contact keeps this share of the way it is past it
 #define MCR_PRESS_START 0.03                // it sets in this much of the radius before the skins meet
 static bool mcrPairRead = false;
 static bool mcrMeetOn = false;
 static float3 mcrMeetAxis = float3(1.0, 0.0, 0.0);
-static float mcrMeetRest = 0.0;             // where the contact is, from the world's origin along the axis, close to the ribs ...
-static float mcrMeetMoved = 0.0;            // ... and how much further it is at the depth where the breasts are measured
-static float3 mcrMeetFront = float3(0.0, 0.0, 1.0);     // towards the front, 1 long over that depth
-static float mcrMeetFrontRest = 0.0;
+static float3 mcrMeetOrigin = float3(0.0, 0.0, 0.0);    // in the middle, at the height and depth of the left mark at rest ...
+static float mcrMeetScale = 1.0;                        // ... metres here for one metre there
+static float3 mcrMeetUp = float3(0.0, 1.0, 0.0);
+static float3 mcrMeetFront = float3(0.0, 0.0, 1.0);
+static float2 mcrMeetPart = float2(0.5, 0.5);           // left, right: share of the way that side takes
+static float3x4 mcrMeetLeft = (float3x4)0;              // how far the breast's bone carries a place of the chest at rest,
+static float3x4 mcrMeetRight = (float3x4)0;             // across, up, forward, all in metres at rest
 static float mcrMeetFade = 0.0;
 static float2 mcrMeetYield = float2(0.0, 0.0);      // left, right: metres the whole breast gives way
 static float2 mcrMeetPress = float2(0.0, 0.0);      // left, right: metres its skin is pressed flat after that
 
+// What the bone of one side does to a place, given as x = across, y = up, z = forward from the middle. mark: its place and size.
+// yields: how far the whole breast gives way to its own side.
+float3x4 MCR_BreastWay(float4x4 mark, float3 rest, float3x3 chest, float yields)
+{
+    float3x3 turned = float3x3(normalize(mark._m00_m10_m20), normalize(mark._m01_m11_m21), normalize(mark._m02_m12_m22));
+    float3x3 turn = mul(chest, transpose(turned));
+    float3 now = mul(chest, mark._m03_m13_m23 - mcrMeetOrigin) / mcrMeetScale;
+    float3 move = now - mul(turn, rest);
+    move.x += yields;
+    return float3x4(turn._m00 - 1.0, turn._m01, turn._m02, move.x,
+                    turn._m10, turn._m11 - 1.0, turn._m12, move.y,
+                    turn._m20, turn._m21, turn._m22 - 1.0, move.z);
+}
+
 // shape: distance from the middle to the skin's plane at rest, and how far it can come closer before the skins meet.
-void MCR_BreastMeeting(float2 leftShape, float2 rightShape)
+void MCR_BreastMeeting(float2 leftShape, float2 rightShape, float4x4 leftMark, float4x4 rightMark)
 {
     mcrMeetOn = false;
     if(_MCR_IndentBreastPress <= 0.0 || mcrBreastLeft.w <= 0.0 || mcrBreastRight.w <= 0.0) return;
@@ -170,16 +192,22 @@ void MCR_BreastMeeting(float2 leftShape, float2 rightShape)
     float2 way = over * part;
     // The more it is squashed, the harder it gets: at first the skin alone goes flat, then more and more of the whole gives way.
     float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
-    float2 most = max(2.0 * part * _MCR_IndentBreastPress * max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05), MCR_TINY);
+    float scale = max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
+    float2 most = max(2.0 * part * _MCR_IndentBreastPress * scale, MCR_TINY);
     float2 soft = min(way, most);
     mcrMeetYield = _MCR_IndentBreastLook.w * (soft * soft / (2.0 * most) + (way - soft));
     mcrMeetPress = way - mcrMeetYield;
-    mcrMeetRest = dot(origin, axis);
-    mcrMeetMoved = left + (start - over) * part.x;
-    mcrMeetFront = self._m02_m12_m22 / max(dot(self._m02_m12_m22, self._m02_m12_m22), MCR_TINY);
-    mcrMeetFrontRest = dot(origin, mcrMeetFront) - 1.0;
-    mcrMeetFade = smoothstep(0.0, start, over);
+    mcrMeetPart = part;
+    mcrMeetOrigin = origin;
+    mcrMeetScale = scale;
     mcrMeetAxis = axis;
+    mcrMeetUp = normalize(self._m01_m11_m21);
+    mcrMeetFront = normalize(self._m02_m12_m22);
+    float3x3 chest = float3x3(axis, mcrMeetUp, mcrMeetFront);
+    mcrMeetFade = smoothstep(0.0, 0.5 * start, over);
+    float2 yields = mcrMeetYield * (mcrMeetFade / scale);
+    mcrMeetLeft = MCR_BreastWay(leftMark, float3(-leftShape.x / scale, 0.0, 0.0), chest, -yields.x);
+    mcrMeetRight = MCR_BreastWay(rightMark, float3(rightShape.x / scale, _MCR_IndentBreastFrame.yz), chest, yields.y);
     mcrMeetOn = true;
 }
 
@@ -211,6 +239,8 @@ int MCR_IndentReadSources(float3 posWS, bool onlyNear)
         float3 selfCol0 = _VRChatContact_Transforms_MCR_Indent[MCR_INDENT_SELF_INDEX]._m00_m10_m20;
         margin = max(max(_MCR_IndentSoftness, _MCR_IndentBreastSoftness), 0.001) * max(sqrt(max(dot(selfCol0, selfCol0), MCR_EPS)), 0.05);
     }
+    float4x4 leftMark = (float4x4)0;
+    float4x4 rightMark = (float4x4)0;
     int last = 0;
     [loop]
     for(int i = 0; i < pairs; i++)
@@ -224,8 +254,8 @@ int MCR_IndentReadSources(float3 posWS, bool onlyNear)
             float3 c2 = m._m02_m12_m22;
             float4 breast = float4(m._m03_m13_m23, sqrt(max(dot(c0, c0), 0.0)));
             float2 shape = sqrt(max(float2(dot(c1, c1), dot(c2, c2)), 0.0));
-            if((tags & 1u) != 0u) { mcrBreastLeft = breast; leftShape = shape; }
-            else { mcrBreastRight = breast; rightShape = shape; }
+            if((tags & 1u) != 0u) { mcrBreastLeft = breast; leftShape = shape; leftMark = m; }
+            else { mcrBreastRight = breast; rightShape = shape; rightMark = m; }
         }
         else if((tags & 4u) != 0u && (!onlyNear || MCR_IndentArmNear(m, posWS, margin, shadowRange)))
         {
@@ -233,7 +263,7 @@ int MCR_IndentReadSources(float3 posWS, bool onlyNear)
             last = i + 1;
         }
     }
-    MCR_BreastMeeting(leftShape, rightShape);
+    MCR_BreastMeeting(leftShape, rightShape, leftMark, rightMark);
     mcrPairRead = true;
     return mcrIndentHands + last;
 }
@@ -536,19 +566,59 @@ float MCR_BreastShare(float2 uv6, int vertexHand)
 // The pixels get it together with the hand, which is a whole number.
 #define MCR_BREAST_SHARE_PACK 0.4
 
-// Where the contact is at this place. It follows both breasts when they swing the same way, and less the closer it is to the
-// ribs, as skin does. The place alone decides, so there is one contact for both sides and nothing between them.
-float MCR_BreastContact(float3 posWS)
+// The skin between the breasts at rest, as the build saw it from the other side: a grid over height and depth, left half and
+// right half. at: height and depth. slopes: the lower half of the picture holds how everything changes with them.
+#define MCR_PRESS_CELLS 32.0
+float4 MCR_BreastShape(float2 at, float right, float slopes)
 {
-    float front = max(dot(posWS, mcrMeetFront) - mcrMeetFrontRest, 0.0);
-    return mcrMeetRest + mcrMeetMoved * front * smoothstep(0.0, 1.0, front);
+    float2 cell = clamp((at / max(_MCR_IndentBreastFrame.x, MCR_TINY) * 0.5 + 0.5) * MCR_PRESS_CELLS, 0.5, MCR_PRESS_CELLS - 0.5);
+    cell += MCR_PRESS_CELLS * float2(right > 0.0 ? 1.0 : 0.0, slopes);
+    return LIL_SAMPLE_2D_LOD(_MCR_IndentBreastShape, lil_sampler_linear_repeat, cell / (2.0 * MCR_PRESS_CELLS), 0);
 }
 
-// How far the skin still is from the contact, on its own side; negative when it is past it.
-float MCR_BreastBefore(float3 posWS, float share)
+// Where the inner skin of one side is now at this height and depth, from the middle (x), how that changes with them (yz), and
+// how open the valley is there (w). The place it had at rest is found by one step of Newton's method.
+float4 MCR_BreastSkin(float2 at, float3x4 way, float right)
 {
-    return (dot(posWS, mcrMeetAxis) - MCR_BreastContact(posWS)) * (share < 0.0 ? -1.0 : 1.0);
+    float2 rest = at;
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
+    for(int i = 0; i < 2; i++)
+    {
+        float4 skin = MCR_BreastShape(rest, right, 0.0);      // distance to the middle, share of the bone's movement, open
+        float4 grows = MCR_BreastShape(rest, right, 1.0);     // distance: upwards, forward; share: upwards, forward
+        float2 inner = right * grows.xy;
+        float3 move = mul(way, float4(right * skin.x, rest, 1.0));
+        // Change of the place now, for a step upwards (up) and forward (front) at rest.
+        float3 up = skin.y * (way._m01_m11_m21 + way._m00_m10_m20 * inner.x) + move * grows.z;
+        float3 front = skin.y * (way._m02_m12_m22 + way._m00_m10_m20 * inner.y) + move * grows.w;
+        up += float3(inner.x, 1.0, 0.0);
+        front += float3(inner.y, 0.0, 1.0);
+        float turns = 1.0 / max(up.y * front.z - front.y * up.z, 0.35);
+        result = float4(right * skin.x + skin.y * move.x,
+            turns * float2(front.z * up.x - up.z * front.x, up.y * front.x - front.y * up.x), skin.z);
+        float2 miss = rest + skin.y * move.yz - at;
+        float2 step = turns * float2(front.z * miss.x - front.y * miss.y, up.y * miss.y - up.z * miss.x);
+        rest -= step * min(1.0, 0.32 * _MCR_IndentBreastFrame.x * rsqrt(max(dot(step, step), 1e-10)));
+    }
+    return result;
 }
+
+// Where both skins meet at this place: x = from the middle along the axis, in metres, yz = its slope upwards and forward,
+// w = 0 where clothes span the valley. Each side brings its own shape and movement, so a side that is pushed over the middle
+// finds the other one there, and where they do not touch the contact lies between them. The place alone decides, so it is the
+// same for both sides and nothing comes through.
+float4 MCR_BreastContact(float3 posWS)
+{
+    float3 d = (posWS - mcrMeetOrigin) / mcrMeetScale;
+    float2 at = float2(dot(d, mcrMeetUp), dot(d, mcrMeetFront));
+    float4 left = MCR_BreastSkin(at, mcrMeetLeft, -1.0), right = MCR_BreastSkin(at, mcrMeetRight, 1.0);
+    float3 meet = left.xyz * mcrMeetPart.y + right.xyz * mcrMeetPart.x;
+    return float4(meet.x * mcrMeetScale, meet.yz, min(left.w, right.w));
+}
+
+// How much skin is held at the contact. What hardly follows its breast stays in the valley, and clothes that span it mostly fold.
+float MCR_BreastHeld(float share, float open) { return mcrMeetFade * (0.2 + 0.8 * open) * smoothstep(0.0, 0.5, abs(share)); }
 
 float MCR_BreastPressed(float share) { return (share < 0.0 ? mcrMeetPress.x : mcrMeetPress.y) * abs(share); }
 
@@ -563,40 +633,55 @@ float3 MCR_BreastYield(float share)
     return mcrMeetOn ? mcrMeetAxis * (share * mcrMeetFade * (share < 0.0 ? mcrMeetYield.x : mcrMeetYield.y)) : float3(0.0, 0.0, 0.0);
 }
 
-// The two breasts press each other flat. The mesh says which side a vertex belongs to, so every vertex past the contact goes
-// back to it, however deep it is: nothing can come through, and the far side of the other breast is never mistaken for skin
-// that is inside. What is pressed away comes out around the contact, sideways to it, as far up as down.
-float3 MCR_BreastPress(float3 posWS, float3 smoothWS, float share, float bulge)
+// Skin that comes closer to the contact than this slows down smoothly, and past it only a part of the way is left. It is never
+// stopped dead: skin clipped to a wall shows every triangle and a hard seam, while the little that goes on lies inside the
+// other breast, where nobody sees it. x = how far it moves back, y = how much is left of the distance between two neighbours.
+float2 MCR_BreastSoft(float before, float g, float held)
+{
+    float t = max(g - before, 0.0);
+    float past = saturate(t / (2.0 * g));
+    held *= 1.0 - MCR_PRESS_THROUGH;
+    return float2(held * (past < 1.0 ? past * past * g : -before), 1.0 - held * past);
+}
+
+// How much wider the breast gets all around the axis, as a share. Evenly for the whole breast, less towards its outer side:
+// a ring that comes out beside the contact would stand there as a lump.
+float MCR_BreastWider(float before, float pressed, float radius, float bulge)
+{
+    float t = saturate(before / (1.8 * radius));
+    return _MCR_IndentBreastLook.w > 0.0 ? mcrMeetFade * min(2.0 * bulge, 1.0) * pressed / (radius + 2.0 * pressed) * (1.0 - t * t * (3.0 - 2.0 * t)) : 0.0;
+}
+
+// The two breasts press each other. The mesh says which side a vertex belongs to, so the far side of the other breast is never
+// mistaken for skin that is past the contact.
+float3 MCR_BreastPress(float3 posWS, float share, float bulge)
 {
     if(!mcrMeetOn || abs(share) < 0.004) return float3(0.0, 0.0, 0.0);
     float pressed = MCR_BreastPressed(share);
-    float before = MCR_BreastBefore(posWS, share);
-    float radius = share < 0.0 ? mcrBreastLeft.w : mcrBreastRight.w;
-    float g = MCR_BreastRound(pressed, radius);
-    float t = max(g - before, 0.0);
-    float back = t < 2.0 * g ? t * t / (4.0 * g) : -before;
-    float ring = saturate(1.0 - (before + back) / max(0.7 * radius, MCR_TINY));
-    float3 around = smoothWS - mcrMeetAxis * dot(smoothWS, mcrMeetAxis);
-    float out01 = _MCR_IndentBreastLook.w > 0.0 ? min(3.0 * bulge, 1.5) : 0.0;
-    return (mcrMeetAxis * (share < 0.0 ? -back : back) + around * (out01 * pressed * ring * ring)) * mcrMeetFade;
+    float4 breast = share < 0.0 ? mcrBreastLeft : mcrBreastRight;
+    float radius = max(breast.w, MCR_TINY);
+    float side = share < 0.0 ? -1.0 : 1.0;
+    float4 meet = MCR_BreastContact(posWS);
+    float before = (dot(posWS - mcrMeetOrigin, mcrMeetAxis) - meet.x) * side;
+    float3 around = posWS - breast.xyz;
+    around -= mcrMeetAxis * dot(around, mcrMeetAxis);
+    around *= MCR_BreastWider(before, pressed, radius, bulge);
+    before -= side * (dot(around, mcrMeetUp) * meet.y + dot(around, mcrMeetFront) * meet.z);     // the contact is not straight
+    return around + mcrMeetAxis * (side * MCR_BreastSoft(before, MCR_BreastRound(pressed, radius), MCR_BreastHeld(share, meet.w)).x);
 }
 
-// A lower layer keeps its distance to the outermost one along that one's normal, which can lead over the middle, and the skin
-// that comes out moves on along a contact that is not quite straight. So every layer stays on its side in the end, the lower
-// ones a little further back.
-float3 MCR_BreastKeep(float3 posWS, float share, float layer)
-{
-    if(!mcrMeetOn || abs(share) < 0.004) return float3(0.0, 0.0, 0.0);
-    return mcrMeetAxis * ((share < 0.0 ? -1.0 : 1.0) * max(0.5 * layer - MCR_BreastBefore(posWS, share), 0.0) * mcrMeetFade);
-}
-
-// The normal of skin that is pressed flat turns to the other side.
-float3 MCR_BreastTurn(float3 n, float3 posWS, float share)
+// Normals of skin that is pressed turn to the other side, as the skin does.
+float3 MCR_BreastTurn(float3 n, float3 posWS, float share, float bulge)
 {
     if(!mcrMeetOn || abs(share) < 0.004) return n;
-    float g = MCR_BreastRound(MCR_BreastPressed(share), share < 0.0 ? mcrBreastLeft.w : mcrBreastRight.w);
-    float flatter = lerp(1.0, clamp(0.5 + 0.5 * MCR_BreastBefore(posWS, share) / g, 0.2, 1.0), mcrMeetFade);
-    float3 turned = n + mcrMeetAxis * (dot(n, mcrMeetAxis) * (1.0 / flatter - 1.0));
+    float pressed = MCR_BreastPressed(share);
+    float radius = max(share < 0.0 ? mcrBreastLeft.w : mcrBreastRight.w, MCR_TINY);
+    float4 meet = MCR_BreastContact(posWS);
+    float before = (dot(posWS - mcrMeetOrigin, mcrMeetAxis) - meet.x) * (share < 0.0 ? -1.0 : 1.0);
+    float left = MCR_BreastSoft(before, MCR_BreastRound(pressed, radius), MCR_BreastHeld(share, meet.w)).y;
+    float across = dot(n, mcrMeetAxis);
+    float3 plane = mcrMeetAxis - mcrMeetUp * meet.y - mcrMeetFront * meet.z;
+    float3 turned = n + plane * (across * (1.0 / left - 1.0)) + mcrMeetAxis * (across * MCR_BreastWider(before, pressed, radius, bulge));
     return turned * rsqrt(max(dot(turned, turned), MCR_EPS));
 }
 
@@ -605,8 +690,12 @@ float MCR_BreastClose(float3 posWS, float share)
 {
     if(!mcrMeetOn || abs(share) < 0.004) return 0.0;
     float radius = share < 0.0 ? mcrBreastLeft.w : mcrBreastRight.w;
-    float far = 2.0 * MCR_BreastPressed(share) + 0.05 * radius;
-    return mcrMeetFade * smoothstep(0.0, 0.3, abs(share)) * (1.0 - smoothstep(0.0, far, max(MCR_BreastBefore(posWS, share), 0.0)));
+    float pressed = MCR_BreastPressed(share);
+    float4 meet = MCR_BreastContact(posWS);
+    float before = (dot(posWS - mcrMeetOrigin, mcrMeetAxis) - meet.x) * (share < 0.0 ? -1.0 : 1.0);
+    // Darkest where both skins really meet. It comes gradually over a good part of the breast, so no line shows.
+    float t = saturate(1.0 - max(before, 0.0) / (2.0 * pressed + 0.12 * radius));
+    return mcrMeetFade * smoothstep(0.0, 0.3, abs(share)) * t * t;
 }
 
 static float mcrBreastShare = 0.0;
@@ -617,23 +706,11 @@ static float mcrBreastShare = 0.0;
 #define MCR_INDENT_SHARE_OF(uv6, hand) mcrBreastShare = MCR_BreastShare(uv6, hand);
 #define MCR_INDENT_SHARE_PACK(w) if(abs(w) < 0.5) w = MCR_BREAST_SHARE_PACK * mcrBreastShare;
 #define MCR_INDENT_SHARE_FS(w) mcrBreastShare = abs(w) < 0.5 ? clamp(w / MCR_BREAST_SHARE_PACK, -1.0, 1.0) : 0.0;
-// The lining of clothes faces the body. It has to move with the outer side, which would sink through it otherwise.
-bool MCR_BreastLining(float3 posWS, float3 smoothWS, float4 left, float4 right)
-{
-    float3 a = posWS - left.xyz;
-    float3 b = posWS - right.xyz;
-    float3 d = right.w <= 0.0 || (left.w > 0.0 && dot(a, a) < dot(b, b)) ? a : b;
-    float along = dot(d, smoothWS);
-    return along < 0.0 && along * along > 0.16 * dot(d, d);
-}
-
 #define MCR_INDENT_LOCAL(p) \
     float mcrBreastW = MCR_BreastWeight(p, mcrBreastLeft, mcrBreastRight); \
     float mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount; \
     MCR_BreastProfile(mcrBreastW, mcrLocalSoftness, mcrLocalDepth, mcrLocalBulge, mcrLocalAmount); \
     mcrIndentArmWeight = vertexHand == 0 ? mcrBreastW : 0.0; \
-    float mcrFacing = mcrIndentArmWeight > 0.0 && MCR_BreastLining(p, smoothWS, mcrBreastLeft, mcrBreastRight) ? -1.0 : 1.0; \
-    smoothWS *= mcrFacing; \
     mcrIndentLookW = _MCR_IndentBreastMode < 1.5 ? 1.0 : mcrBreastW; \
     if(mcrLocalAmount <= 0.0 && !MCR_INDENT_PRESS_TURNS) return;
 // Skin, underwear and clothes would all be pressed onto the same surface and show through each other. A lower layer is
@@ -643,8 +720,12 @@ bool MCR_BreastLining(float3 posWS, float3 smoothWS, float4 left, float4 right)
     float3 mcrLayer = smoothWS * (_MCR_IndentUV6Ready > 0.5 ? max(uv6.y - 1.0, 0.0) * 6.25e-5 * selfScale : 0.0); \
     origPosWS += mcrLayer + MCR_BreastYield(mcrBreastShare) * mask; \
     posHand.xyz = origPosWS;
-#define MCR_INDENT_INSIDE(p) p -= mcrLayer; p += MCR_BreastKeep(p, mcrBreastShare, sqrt(dot(mcrLayer, mcrLayer))) * mask;
-#define MCR_INDENT_FACING(n) n *= mcrFacing;
+#define MCR_INDENT_INSIDE(p) p -= mcrLayer;
+// On the breasts UV6 holds one direction for everything at a place: skin, both sides of the clothes, their edges and folds
+// (MacaronIndentLayers). What is pressed moves together, so nothing turns over or comes apart. n: the surface's own normal,
+// which is not that direction. Skin moved by -d * f turns to n + dot(n, d) * grad f.
+#define MCR_INDENT_TILTED(d, slope, n) ((n) + (slope) * dot(n, d))
+#define MCR_INDENT_OWN(d, n) d = n;
 #define MCR_INDENT_LOOK(plain, breast) lerp(plain, breast, mcrIndentLookW)
 #define MCR_INDENT_SHADOW_RANGE   MCR_INDENT_LOOK(_MCR_IndentShadowSoftness, _MCR_IndentBreastLook.x)
 #define MCR_INDENT_SHADOW_FALLOFF MCR_INDENT_LOOK(_MCR_IndentShadowFalloff, _MCR_IndentBreastLook.y)
@@ -659,20 +740,20 @@ bool MCR_BreastLining(float3 posWS, float3 smoothWS, float4 left, float4 right)
 #define MCR_INDENT_DEPTH    mcrLocalDepth
 #define MCR_INDENT_BULGE    mcrLocalBulge
 #define MCR_INDENT_AMOUNT   mcrLocalAmount
-// Comes last: whatever a hand or an arm did to the skin, it stays on its side.
+// Comes last: a hand or an arm may have pushed the skin towards the other side.
 #define MCR_INDENT_PRESS_OS(push, len2, net) \
     { \
-        push += MCR_BreastPress(origPosWS - smoothWS * (net) + push, smoothWS, mcrBreastShare, mcrLocalBulge) * mask; \
+        push += MCR_BreastPress(origPosWS - smoothWS * (net) + push, mcrBreastShare, mcrLocalBulge) * mask; \
         len2 = mcrMeetOn ? 1.0 : dot(push, push); \
     }
 #define MCR_INDENT_PRESS_FS(slope) \
     { \
         float mcrClose = MCR_BreastClose(origPosWS, mcrBreastShare); \
-        slope = max(slope * (_MCR_IndentBreastMode < 1.5 ? mcrBreastW : 1.0), 0.6 * mcrClose); \
-        shadowProd *= 1.0 - 0.7 * mcrClose; \
+        slope = max(slope * (_MCR_IndentBreastMode < 1.5 ? mcrBreastW : 1.0), 0.45 * mcrClose); \
+        shadowProd *= 1.0 - 0.5 * mcrClose; \
     }
 #define MCR_INDENT_PRESS_TURNS (mcrMeetOn && abs(mcrBreastShare) >= 0.004)
-#define MCR_INDENT_PRESS_TURN(n) n = MCR_BreastTurn(n, origPosWS, mcrBreastShare);
+#define MCR_INDENT_PRESS_TURN(n) n = MCR_BreastTurn(n, origPosWS, mcrBreastShare, mcrLocalBulge);
 // Tessellation: the widest softness anywhere on the material, and nothing outside the breasts when the effect is only there.
 // Both ends decide together, so an edge shared by two triangles keeps one factor.
 #define MCR_INDENT_EDGE_SOFTNESS max(_MCR_IndentSoftness, _MCR_IndentBreastSoftness)
@@ -687,7 +768,7 @@ float MCR_BreastEdgePress(float3 a, float3 b)
 {
     if(!mcrMeetOn) return 0.0;
     float4 left = mcrBreastLeft, right = mcrBreastRight;
-    float da = dot(a, mcrMeetAxis) - MCR_BreastContact(a), db = dot(b, mcrMeetAxis) - MCR_BreastContact(b);
+    float da = dot(a - mcrMeetOrigin, mcrMeetAxis) - MCR_BreastContact(a).x, db = dot(b - mcrMeetOrigin, mcrMeetAxis) - MCR_BreastContact(b).x;
     float near = da * db <= 0.0 ? 0.0 : min(abs(da), abs(db));
     float g = MCR_BreastRound(max(mcrMeetPress.x, mcrMeetPress.y), max(left.w, right.w)) + MCR_PRESS_START * min(left.w, right.w);
     float3 edge = b - a;
@@ -705,7 +786,8 @@ float MCR_BreastEdgePress(float3 a, float3 b)
 #define MCR_INDENT_LOCAL(p)
 #define MCR_INDENT_OUTSIDE(uv6, posHand)
 #define MCR_INDENT_INSIDE(p)
-#define MCR_INDENT_FACING(n)
+#define MCR_INDENT_TILTED(d, slope, n) ((d) + (slope))
+#define MCR_INDENT_OWN(d, n)
 #define MCR_INDENT_SHADOW_RANGE   _MCR_IndentShadowSoftness
 #define MCR_INDENT_SHADOW_FALLOFF _MCR_IndentShadowFalloff
 #define MCR_INDENT_NORMALS        _MCR_IndentNormalStrength
@@ -1113,13 +1195,12 @@ void Macaron_IndentOS_Ex(
             gradTanWS *= rsqrt(1.0 + g2 / 0.4225); // soft slope cap around 0.65 (~33 deg)
         }
 
-        float3 perturbedWS = smoothWS + gradTanWS;
+        float3 perturbedWS = MCR_INDENT_TILTED(smoothWS, gradTanWS, lilTransformNormalOStoWS(normalOS, true));
         float pLen2 = dot(perturbedWS, perturbedWS);
         if(pLen2 > 1e-12)
         {
             perturbedWS *= rsqrt(pLen2);
             MCR_INDENT_PRESS_TURN(perturbedWS)
-            MCR_INDENT_FACING(perturbedWS)
             float3 newNormalOS = mul(perturbedWS, (float3x3)LIL_MATRIX_M);
             float nnLen2 = dot(newNormalOS, newNormalOS);
             if(nnLen2 > 1e-12)
@@ -1368,7 +1449,8 @@ void MCR_IndentEvalFS_Full(inout lilFragData fd, float4 indentPosHand, float3 in
     if(g2 <= 1e-12 && !MCR_INDENT_PRESS_TURNS) return;
 
     gradTanWS *= rsqrt(1.0 + g2 / 0.4225);
-    float3 sPrime = normalize(smoothWS + gradTanWS);
+    float3 sPrime = normalize(MCR_INDENT_TILTED(smoothWS, gradTanWS, fallbackN));
+    MCR_INDENT_OWN(smoothWS, fallbackN)
     MCR_INDENT_PRESS_TURN(sPrime)
 
     float c = dot(smoothWS, sPrime);

@@ -98,6 +98,7 @@ namespace lilMCR.SoftPhysics
         public SoftNoDents noDents;         // why not
         public string noDentsOn = "";       // the material that cannot, with its shader
         public float dent;                  // metres skin gives way before the breast itself is pushed
+        float usualDent;                    // the same at 100%
         public List<SoftArm> arms = new List<SoftArm>();
         public bool ArmsPush { get { return quality >= SoftQuality.Ultra && tuning.arms > 0f; } }
         /// <summary>A collider on an arm that the breasts stop using, because a better one takes over or the arms are turned off.</summary>
@@ -110,6 +111,8 @@ namespace lilMCR.SoftPhysics
         public float press;                 // metres each side may be pushed flat against the other, 0 = they only touch
         public float designedPress;         // the same at 100%, 0 when the materials cannot do it
         public float yields = Yields;       // share of the press by which the whole breast gives way when the room is used up
+        public float middle;                // where the skins of both sides would meet, chest frame
+        public SoftInner inner;             // the skin on both sides of that place, null without dents
         public readonly List<KeyValuePair<Renderer, int>> pressSlots = new List<KeyValuePair<Renderer, int>>();
         public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
         /// <summary>Every mesh the build may deform, read once.</summary>
@@ -305,12 +308,24 @@ namespace lilMCR.SoftPhysics
             if (settings.quality == SoftQuality.Auto && !now.Fits(new SoftCost { contacts = add.contacts + more })) { pressSlots.Clear(); noDents = SoftNoDents.Contacts; return; }
             add.contacts += more;
             skinPress = true;
-            dent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x)) * tuning.dent;
+            usualDent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x));
+            dent = usualDent * tuning.dent;
             if (all) designedPress = Mathf.Min(Room * Mathf.Min(left.shape.radius, right.shape.radius), 0.4f * Mathf.Min(left.shape.depth, right.shape.depth));
             press = PressOf(tuning);
+            inner = SoftInner.Of(this, middle, Mathf.Max(1e-4f, Mathf.Abs(avatar.transform.lossyScale.x)));
         }
 
         public float PressOf(SoftTuning t) { return designedPress * t.meet; }
+
+        /// <summary>Takes over changed sliders without measuring the avatar again. SoftRig.Resize brings the rig up to date.</summary>
+        public void Adjust(SoftTuning t)
+        {
+            tuning = t;
+            foreach (SoftArm arm in arms) arm.Resize(t.arms);
+            if (!skinPress) return;
+            dent = usualDent * t.dent;
+            press = PressOf(t);
+        }
 
         /// <summary>How close a weight may come to the middle between both, which are this far apart: until the skin has gone flat by the press.</summary>
         public float Apart(SoftSidePlan side, SoftSwing swing, float gap, float press)
@@ -321,6 +336,9 @@ namespace lilMCR.SoftPhysics
             float weight = swing.Aim * swing.length * Mathf.Tan(turn / swing.Aim) / Mathf.Max(0.1f, swing.sideways);
             return half - Mathf.Clamp(weight, 0.05f * gap, 0.46f * gap);
         }
+
+        /// <summary>Clothes from a closed menu do not count. The body does, even when an outfit hides it.</summary>
+        public bool Worn(Renderer r) { return r == body || r.enabled && r.gameObject.activeInHierarchy; }
 
         /// <summary>
         /// Where the two sides meet when they swing towards each other. Measured on what the avatar wears now by turning the skin
@@ -333,13 +351,13 @@ namespace lilMCR.SoftPhysics
             var r = new MeetingSkin(right);
             foreach (KeyValuePair<SkinnedMeshRenderer, SoftSkin> e in skins)
             {
-                if (e.Key != body && !(e.Key.enabled && e.Key.gameObject.activeInHierarchy)) continue;
+                if (!Worn(e.Key)) continue;
                 l.Add(frame, e.Value.world, e.Value.leftWeight);
                 r.Add(frame, e.Value.world, e.Value.rightWeight);
             }
             float a = left.Mark.x, b = right.Mark.x;
             // Halfway between the skins, and never far from halfway between the breasts.
-            float middle = Mathf.Clamp(l.Empty || r.Empty ? 0.5f * (a + b) : 0.5f * (l.Reach(0f) - r.Reach(0f)), Mathf.Lerp(a, b, 0.35f), Mathf.Lerp(a, b, 0.65f));
+            middle = Mathf.Clamp(l.Empty || r.Empty ? 0.5f * (a + b) : 0.5f * (l.Reach(0f) - r.Reach(0f)), Mathf.Lerp(a, b, 0.35f), Mathf.Lerp(a, b, 0.65f));
             float follow = 0f;
             foreach (MeetingSkin s in new[] { l, r })
             {

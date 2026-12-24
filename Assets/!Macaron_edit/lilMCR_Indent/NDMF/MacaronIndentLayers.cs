@@ -10,8 +10,9 @@ namespace liltoon_MCR.Indent
     /// <summary>
     /// Finds out what lies under what on the breasts. A hand presses every layer onto its own surface, so skin, underwear and
     /// clothes would end up in the same place and show through each other. The result goes into UV6, and mcr_indent.hlsl keeps
-    /// the layers apart with it. A lower layer also gets the normal of the outermost one: where the two are not parallel, as
-    /// under the edge of a bra, they would be pressed differently. Reads the pose the avatar has now; nothing is changed.
+    /// the layers apart with it. Everything on the breasts also gets the direction it is pressed in from its place alone. Normals
+    /// of its own would send the hem of a dress, its lining and the frills on it to different sides, and they would turn over
+    /// or show what is under them. Reads the pose the avatar has now; nothing is changed.
     /// </summary>
     internal static class MacaronIndentLayers
     {
@@ -20,11 +21,13 @@ namespace liltoon_MCR.Indent
         const float Gap = 0.003f;           // two layers never need more than this between them
         const float Most = 0.009f;
         const float Reach = 0.03f;          // about the deepest dent: layers further apart never meet.
-        const float Cell = 0.012f;
+        const float Steep = 0.5f;           // along one piece of cloth or skin the depth below the outermost layer never changes faster
+        const float Cell = 0.008f;
+        const float Wide = 2f;              // of the breast's radius: the shader's falloff ends at 1.3 and moves with the breast
 
         struct Triangle
         {
-            public Vector3 a, ab, ac;
+            public Vector3 a, ab, ac, normal;       // the normal is twice the area long
             public int renderer, va, vb, vc;
         }
 
@@ -33,7 +36,7 @@ namespace liltoon_MCR.Indent
             public Renderer renderer;
             public Vector3[] points, normals;       // world, normals welded
             public Vector3[] ownNormals;            // the renderer's space
-            public Vector4[] ownTangents;           // null: the shader has no frame to read a normal in
+            public Vector4[] ownTangents;           // null: the mesh has none
             public Matrix4x4 place;
             public bool[] used;             // the vertex is drawn by a material with the breast profile, and by no other
             public bool worn;
@@ -43,7 +46,125 @@ namespace liltoon_MCR.Indent
         {
             public float far;
             public int triangle;
-            public Vector3 normal;
+        }
+
+        /// <summary>
+        /// Which way is out, anywhere around the breasts: the normals of everything there, blurred over a third of a breast. It
+        /// follows the shape of any chest and any clothes, and knows no difference between layers, sides, hems and folds.
+        /// </summary>
+        sealed class Outward
+        {
+            const float Share = 0.2f;           // of the radius: size of a cell
+            const float Blur = 1.5f;            // cells
+            const int Margin = 4;
+
+            readonly List<Vector4> breasts;
+            readonly Vector3 front, origin;
+            readonly float cell;
+            readonly Vector3Int size;
+            Vector3[] sum;
+
+            public Outward(List<Vector4> breasts, Vector3 front, List<Triangle> triangles)
+            {
+                this.breasts = breasts;
+                this.front = front;
+                float least = float.MaxValue;
+                Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+                foreach (Vector4 b in breasts)
+                {
+                    least = Mathf.Min(least, b.w);
+                    min = Vector3.Min(min, (Vector3)b - b.w * Vector3.one);
+                    max = Vector3.Max(max, (Vector3)b + b.w * Vector3.one);
+                }
+                // One breast may be far larger or further away than the other, so the number of cells has a limit.
+                cell = Mathf.Max(Share * least, Mathf.Max(max.x - min.x, Mathf.Max(max.y - min.y, max.z - min.z)) / 48f);
+                origin = min - Margin * cell * Vector3.one;
+                size = Vector3Int.CeilToInt((max - min) / cell) + 2 * Margin * Vector3Int.one;
+                sum = new Vector3[size.x * size.y * size.z];
+                foreach (Triangle t in triangles) Add(t);
+                Soften();
+            }
+
+            int At(int x, int y, int z) { return (z * size.y + y) * size.x + x; }
+
+            // Out of the nearest breast, and forward, so the skin between them counts too. Only good enough to tell an outer side from a lining.
+            Vector3 Away(Vector3 p)
+            {
+                Vector3 best = Vector3.zero;
+                float least = float.MaxValue;
+                foreach (Vector4 b in breasts)
+                {
+                    Vector3 d = (p - (Vector3)b) * (Wide / b.w);
+                    if (d.sqrMagnitude >= least) continue;
+                    least = d.sqrMagnitude;
+                    best = d;
+                }
+                return (best + 0.8f * front).normalized;
+            }
+
+            void Add(Triangle t)
+            {
+                Vector3 area = t.normal;
+                float length = area.magnitude, edge = Mathf.Max(t.ab.magnitude, Mathf.Max(t.ac.magnitude, (t.ac - t.ab).magnitude));
+                int parts = Mathf.Clamp(Mathf.CeilToInt(edge / cell), 1, 16);
+                Vector3 normal = area / length;
+                area /= parts * parts;
+                for (int i = 0; i < parts; i++)
+                    for (int j = 0; j < 2 * (parts - i) - 1; j++)
+                    {
+                        // The middles of the small triangles, every other one upside down.
+                        float third = (j & 1) == 0 ? 1f / 3f : 2f / 3f;
+                        Vector3 p = t.a + ((i + third) * t.ab + (j / 2 + third) * t.ac) / parts;
+                        float outside = Vector3.Dot(normal, Away(p));
+                        if (outside <= 0f) continue;
+                        Vector3Int c = Vector3Int.FloorToInt((p - origin) / cell);
+                        if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= size.x || c.y >= size.y || c.z >= size.z) continue;
+                        sum[At(c.x, c.y, c.z)] += outside * area;
+                    }
+            }
+
+            void Soften()
+            {
+                int reach = Mathf.CeilToInt(3f * Blur);
+                var bell = new float[reach + 1];
+                for (int i = 0; i <= reach; i++) bell[i] = Mathf.Exp(-0.5f * i * i / (Blur * Blur));
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    var next = new Vector3[sum.Length];
+                    int step = axis == 0 ? 1 : axis == 1 ? size.x : size.x * size.y, count = size[axis];
+                    for (int i = 0; i < sum.Length; i++)
+                    {
+                        int at = i / step % count;
+                        Vector3 v = bell[0] * sum[i];
+                        for (int d = 1; d <= reach; d++)
+                        {
+                            if (at >= d) v += bell[d] * sum[i - d * step];
+                            if (at + d < count) v += bell[d] * sum[i + d * step];
+                        }
+                        next[i] = v;
+                    }
+                    sum = next;
+                }
+            }
+
+            /// <summary>The direction for a vertex with this normal. Towards the end of the breast's region it is the vertex's own.</summary>
+            public Vector3 Of(Vector3 p, Vector3 own)
+            {
+                float inside = 0f;
+                foreach (Vector4 b in breasts) inside = Mathf.Max(inside, Mathf.InverseLerp(1f, 0.8f, (p - (Vector3)b).magnitude / b.w));
+                Vector3 g = (p - origin) / cell - 0.5f * Vector3.one;
+                Vector3Int c = Vector3Int.FloorToInt(g);
+                Vector3 v = Vector3.zero;
+                for (int i = 0; i < 8; i++)
+                {
+                    int x = c.x + (i & 1), y = c.y + (i >> 1 & 1), z = c.z + (i >> 2);
+                    if (x < 0 || y < 0 || z < 0 || x >= size.x || y >= size.y || z >= size.z) continue;
+                    v += (1f - Mathf.Abs(g.x - x)) * (1f - Mathf.Abs(g.y - y)) * (1f - Mathf.Abs(g.z - z)) * sum[At(x, y, z)];
+                }
+                float length = v.magnitude;
+                Vector3 all = length > 1e-12f ? v / length : Away(p), mixed = Vector3.Lerp(own, all, Mathf.SmoothStep(0f, 1f, inside));
+                return mixed.sqrMagnitude > 1e-4f ? mixed.normalized : all;
+            }
         }
 
         /// <summary>Per vertex of each renderer: what the outermost layer above it is like. Renderers with nothing above them are left out.</summary>
@@ -51,12 +172,13 @@ namespace liltoon_MCR.Indent
         {
             var result = new Dictionary<Renderer, SmoothNormalBaker.Cover[]>();
             var breasts = new List<Vector4>();
+            Vector3 front = Vector3.zero;
             foreach (VRCContactSender s in avatar.GetComponentsInChildren<VRCContactSender>(true))
                 if (s.collisionTags != null && (s.collisionTags.Contains(MacaronBreastPress.TagLeft) || s.collisionTags.Contains(MacaronBreastPress.TagRight)))
                 {
                     Vector3 p = s.transform.position;
-                    // Where the shader's falloff ends, and a little for the cloth above.
-                    breasts.Add(new Vector4(p.x, p.y, p.z, 1.4f * Mathf.Abs(s.transform.lossyScale.x)));
+                    breasts.Add(new Vector4(p.x, p.y, p.z, Wide * Mathf.Abs(s.transform.lossyScale.x)));
+                    front += s.transform.forward;       // of the chest
                 }
             if (breasts.Count == 0) return result;
 
@@ -71,56 +193,91 @@ namespace liltoon_MCR.Indent
             }
             if (triangles.Count == 0) return result;
 
-            var seen = new HashSet<int>();
+            var outward = new Outward(breasts, front.normalized, triangles);
+            var seen = new int[triangles.Count];    // the last way that looked at a triangle, which lies in several cells
+            int way = 0;
             var hits = new List<Hit>();
             for (int i = 0; i < surfaces.Count; i++)
             {
                 Surface s = surfaces[i];
                 SmoothNormalBaker.Cover[] covers = null;
+                float[] depth = null;
                 for (int v = 0; v < s.points.Length; v++)
                 {
-                    if (!s.used[v] || !Inside(s.points[v], breasts, out Vector3 middle)) continue;
-                    Vector3 up = s.normals[v];
-                    if (up.sqrMagnitude < 0.5f) continue;
-                    // The lining of clothes looks at the body, and the shader turns it around.
-                    bool lining = Lining(s.points[v] - middle, up);
-                    if (lining) up = -up;
-                    Above(s.points[v], up, Reach * scale, scale, surfaces, triangles, grid, seen, hits);
-                    if (hits.Count == 0) continue;
-                    float below = Below(hits, surfaces, triangles, Gap * scale, out Vector3 normal);
-                    var cover = new SmoothNormalBaker.Cover();
-                    // The shader decides about the lining with the normal it gets, and has to come to the same answer.
-                    Vector3 given = lining ? -normal : normal;
-                    if (normal != Vector3.zero && s.ownTangents != null && Lining(s.points[v] - middle, given) == lining)
+                    if (!s.used[v] || !Inside(s.points[v], breasts)) continue;
+                    if (s.normals[v].sqrMagnitude < 0.5f) continue;
+                    Vector3 up = outward.Of(s.points[v], s.normals[v]);
+                    var cover = new SmoothNormalBaker.Cover
                     {
-                        cover.turned = true;
-                        cover.normal = SmoothNormalBaker.EncodeToTangentOctahedral(s.place.transpose.MultiplyVector(given), s.ownNormals[v], s.ownTangents[v]);
-                        below *= Vector3.Dot(normal, up);       // the shader goes along this normal now
+                        turned = true,
+                        normal = SmoothNormalBaker.EncodeToTangentOctahedral(s.place.transpose.MultiplyVector(up), s.ownNormals[v],
+                            s.ownTangents != null ? s.ownTangents[v] : SmoothNormalBaker.NoTangent),
+                    };
+                    Above(s.points[v], up, Reach * scale, scale, surfaces, triangles, grid, seen, ++way, hits);
+                    if (covers == null)
+                    {
+                        covers = new SmoothNormalBaker.Cover[s.points.Length];
+                        depth = new float[s.points.Length];
                     }
-                    cover.steps = (byte)Mathf.RoundToInt(Mathf.Min(below, Most * scale) / (Step * scale));
-                    if (cover.steps == 0 && !cover.turned) continue;
-                    if (covers == null) covers = new SmoothNormalBaker.Cover[s.points.Length];
+                    if (hits.Count > 0) depth[v] = Mathf.Min(Below(hits, surfaces, triangles, Gap * scale), Most * scale);
                     covers[v] = cover;
                 }
-                if (covers != null) result[s.renderer] = covers;
+                if (covers == null) continue;
+                Even(s, i, triangles, covers, depth);
+                for (int v = 0; v < covers.Length; v++) covers[v].steps = (byte)Mathf.RoundToInt(depth[v] / (Step * scale));
+                result[s.renderer] = covers;
             }
             return result;
         }
 
-        // The same test as MCR_BreastLining.
-        static bool Lining(Vector3 fromMiddle, Vector3 normal)
+        // Under the edge of a collar, and from one fold of a frill to the next, the depth jumps between two vertices that are next to
+        // each other. Pressed, they would end up that far apart and tear the triangle between them. So it rises gradually from
+        // there. The outermost layer has none and stays that, so the order of the layers does not change.
+        static void Even(Surface s, int index, List<Triangle> triangles, SmoothNormalBaker.Cover[] covers, float[] depth)
         {
-            float along = Vector3.Dot(fromMiddle, normal);
-            return along < 0f && along * along > 0.16f * fromMiddle.sqrMagnitude;
+            // Vertices are split at UV borders and hard edges.
+            var first = new Dictionary<Vector3, int>();
+            var same = new int[depth.Length];
+            for (int v = 0; v < depth.Length; v++)
+            {
+                if (!covers[v].turned) continue;
+                if (!first.TryGetValue(s.points[v], out same[v])) first[s.points[v]] = same[v] = v;
+                depth[same[v]] = Mathf.Min(depth[same[v]], depth[v]);
+            }
+            var edges = new List<(int a, int b, float most)>();
+            void Edge(int a, int b)
+            {
+                if (!covers[a].turned || !covers[b].turned || same[a] == same[b]) return;
+                edges.Add((same[a], same[b], Steep * (s.points[a] - s.points[b]).magnitude));
+            }
+            foreach (Triangle t in triangles)
+            {
+                if (t.renderer != index) continue;
+                Edge(t.va, t.vb);
+                Edge(t.vb, t.vc);
+                Edge(t.vc, t.va);
+            }
+            bool changed = true;
+            for (int round = 0; changed && round < 256; round++)
+            {
+                changed = false;
+                for (int i = 0; i < edges.Count; i++)
+                {
+                    (int a, int b, float most) = edges[(round & 1) == 0 ? i : edges.Count - 1 - i];
+                    if (depth[a] > depth[b] + most) { depth[a] = depth[b] + most; changed = true; }
+                    else if (depth[b] > depth[a] + most) { depth[b] = depth[a] + most; changed = true; }
+                }
+            }
+            for (int v = 0; v < depth.Length; v++)
+                if (covers[v].turned) depth[v] = depth[same[v]];
         }
 
         // Clothes that are put away come from other outfits. They are not worn on top of each other, so each counts alone, on top
         // of what is worn. Without that the skin and the bra under a dress that is put away would be equally far below it, and
-        // meet. normal: of the outermost layer that is worn, zero without one.
-        static float Below(List<Hit> hits, List<Surface> surfaces, List<Triangle> triangles, float gap, out Vector3 normal)
+        // meet.
+        static float Below(List<Hit> hits, List<Surface> surfaces, List<Triangle> triangles, float gap)
         {
             hits.Sort((a, b) => a.far.CompareTo(b.far));
-            normal = Vector3.zero;
             float most = 0f;
             for (int i = -1; i < hits.Count; i++)
             {
@@ -134,7 +291,6 @@ namespace liltoon_MCR.Indent
                     if (renderer != extra && !surfaces[renderer].worn) continue;
                     sum += Mathf.Min(h.far - before, gap);
                     before = h.far;
-                    if (i < 0) normal = h.normal;
                 }
                 most = Mathf.Max(most, sum);
             }
@@ -142,24 +298,28 @@ namespace liltoon_MCR.Indent
         }
 
         static void Above(Vector3 from, Vector3 up, float reach, float scale, List<Surface> surfaces, List<Triangle> triangles,
-            Dictionary<Vector3Int, List<int>> grid, HashSet<int> seen, List<Hit> hits)
+            Dictionary<Vector3Int, List<int>> grid, int[] seen, int way, List<Hit> hits)
         {
-            seen.Clear();
             hits.Clear();
             Vector3 to = from + up * reach;
             Vector3Int least = Place(Vector3.Min(from, to), scale), most = Place(Vector3.Max(from, to), scale);
             float close = 0.0001f * scale;      // the vertex's own surface
+            float cell = Cell * scale, round = 0.87f * cell;        // a little more than from the middle of a cell to its corner
             for (int x = least.x; x <= most.x; x++)
                 for (int y = least.y; y <= most.y; y++)
                     for (int z = least.z; z <= most.z; z++)
                     {
+                        // The way up crosses few of the cells around it.
+                        Vector3 middle = cell * new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) - from;
+                        if ((middle - Mathf.Clamp(Vector3.Dot(middle, up), 0f, reach) * up).sqrMagnitude > round * round) continue;
                         if (!grid.TryGetValue(new Vector3Int(x, y, z), out List<int> list)) continue;
                         foreach (int i in list)
                         {
-                            if (!seen.Add(i)) continue;
+                            if (seen[i] == way) continue;
+                            seen[i] = way;
                             Triangle t = triangles[i];
                             // Only what looks the same way covers; its lining is no layer of its own.
-                            Vector3 n = Vector3.Cross(t.ab, t.ac);
+                            Vector3 n = t.normal;
                             float facing = Vector3.Dot(n, up);
                             if (facing <= 0.2f * n.magnitude) continue;
                             float far = Vector3.Dot(t.a - from, n) / facing;
@@ -167,11 +327,7 @@ namespace liltoon_MCR.Indent
                             Vector3 p = from + far * up - t.a;
                             float inv = 1f / n.sqrMagnitude, v = Vector3.Dot(Vector3.Cross(p, t.ac), n) * inv, w = Vector3.Dot(Vector3.Cross(t.ab, p), n) * inv;
                             if (v < -1e-3f || w < -1e-3f || v + w > 1.001f) continue;
-                            Vector3[] normals = surfaces[t.renderer].normals;
-                            Vector3 smooth = ((1f - v - w) * normals[t.va] + v * normals[t.vb] + w * normals[t.vc]).normalized;
-                            // An edge that is folded over has a normal of its own there.
-                            if (Vector3.Dot(smooth, up) < 0.2f) smooth = n.normalized;
-                            hits.Add(new Hit { far = far, triangle = i, normal = smooth });
+                            hits.Add(new Hit { far = far, triangle = i });
                         }
                     }
         }
@@ -209,9 +365,10 @@ namespace liltoon_MCR.Indent
             for (int t = 0; t + 2 < covers.Count; t += 3)
             {
                 Vector3 a = s.points[covers[t]], b = s.points[covers[t + 1]], c = s.points[covers[t + 2]];
-                if (!Inside(a, breasts, out _) && !Inside(b, breasts, out _) && !Inside(c, breasts, out _)) continue;
+                if (!Inside(a, breasts) && !Inside(b, breasts) && !Inside(c, breasts)) continue;
                 var made = new Triangle { a = a, ab = b - a, ac = c - a, renderer = index, va = covers[t], vb = covers[t + 1], vc = covers[t + 2] };
-                if (!(Vector3.Cross(made.ab, made.ac).sqrMagnitude > 0f)) continue;
+                made.normal = Vector3.Cross(made.ab, made.ac);
+                if (!(made.normal.sqrMagnitude > 0f)) continue;
                 Vector3Int least = Place(Vector3.Min(a, Vector3.Min(b, c)), scale), most = Place(Vector3.Max(a, Vector3.Max(b, c)), scale);
                 // A mesh this coarse has no shape to press.
                 if (!Fits(least, most)) continue;
@@ -269,18 +426,11 @@ namespace liltoon_MCR.Indent
             return !mirrored;
         }
 
-        static bool Inside(Vector3 p, List<Vector4> breasts, out Vector3 middle)
+        static bool Inside(Vector3 p, List<Vector4> breasts)
         {
-            middle = Vector3.zero;
-            float best = 1f;
             foreach (Vector4 b in breasts)
-            {
-                float far = ((Vector3)b - p).sqrMagnitude / (b.w * b.w);
-                if (far >= best) continue;
-                best = far;
-                middle = b;
-            }
-            return best < 1f;
+                if (((Vector3)b - p).sqrMagnitude < b.w * b.w) return true;
+            return false;
         }
 
         static Vector3Int Place(Vector3 p, float scale) { return Vector3Int.FloorToInt(p / (Cell * scale)); }

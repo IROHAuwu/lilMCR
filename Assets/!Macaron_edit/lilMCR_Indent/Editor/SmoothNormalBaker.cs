@@ -15,9 +15,12 @@ namespace liltoon_MCR.Indent
     public static class SmoothNormalBaker
     {
         private const float PositionQuantizeScale = 10000f;
+        private const float SmallMesh = 0.02f;
         private const float HandOffset = 4f;
         private const float ShareSteps = 64f;       // for a whole share; the shader holds the same number, times HandOffset
         private const float HandWeightThreshold = 0.5f;
+        /// <summary>For a mesh that has no tangents. The shader uses the same one.</summary>
+        public static readonly Vector4 NoTangent = new Vector4(1f, 0f, 0f, 1f);
 
         private readonly struct PosKey : IEquatable<PosKey>
         {
@@ -25,11 +28,11 @@ namespace liltoon_MCR.Indent
             public readonly int Y;
             public readonly int Z;
 
-            public PosKey(Vector3 v)
+            public PosKey(Vector3 v, float scale)
             {
-                X = Mathf.RoundToInt(v.x * PositionQuantizeScale);
-                Y = Mathf.RoundToInt(v.y * PositionQuantizeScale);
-                Z = Mathf.RoundToInt(v.z * PositionQuantizeScale);
+                X = Mathf.RoundToInt(v.x * scale);
+                Y = Mathf.RoundToInt(v.y * scale);
+                Z = Mathf.RoundToInt(v.z * scale);
             }
 
             public bool Equals(PosKey other)
@@ -61,7 +64,7 @@ namespace liltoon_MCR.Indent
             public byte steps;
             /// <summary><see cref="normal"/> takes the place of the vertex's own smooth normal.</summary>
             public bool turned;
-            /// <summary>Smooth normal of the outermost layer, encoded in the tangent space of the vertex.</summary>
+            /// <summary>The direction it is pressed in, encoded in the tangent space of the vertex.</summary>
             public Vector2 normal;
         }
 
@@ -109,7 +112,7 @@ namespace liltoon_MCR.Indent
             for (int i = 0; i < vertCount; i++)
             {
                 Vector3 nOS = normals != null && i < normals.Length ? normals[i] : Vector3.up;
-                Vector4 t4 = hasTangents ? tangents[i] : new Vector4(1f, 0f, 0f, 1f);
+                Vector4 t4 = hasTangents ? tangents[i] : NoTangent;
                 Vector3 smoothOS = smoothNormalsOS[i];
 
                 Cover cover = covers != null && i < covers.Length ? covers[i] : default;
@@ -131,21 +134,39 @@ namespace liltoon_MCR.Indent
             return baked;
         }
 
+        // Vertices closer than 0.1 mm are one. Clothes are often exported with a scale of 100 on the object, and then the whole mesh
+        // is a centimeter long: there the same distance would weld a hem to the cloth beside it.
+        private static float WeldScale(Vector3[] vertices)
+        {
+            if (vertices.Length == 0) return PositionQuantizeScale;
+            Vector3 min = vertices[0], max = vertices[0];
+            foreach (Vector3 v in vertices)
+            {
+                min = Vector3.Min(min, v);
+                max = Vector3.Max(max, v);
+            }
+            float size = (max - min).magnitude;
+            return size > 0f && size < SmallMesh ? PositionQuantizeScale / size : PositionQuantizeScale;
+        }
+
         public static Vector3[] ComputeWeldedSmoothNormals(Mesh mesh, Vector3[] vertices, Vector3[] fallbackNormals)
         {
             int vertCount = vertices.Length;
+            float scale = WeldScale(vertices);
             int[] bucketOfVertex = new int[vertCount];
             var buckets = new Dictionary<PosKey, int>(vertCount);
             var sums = new List<Vector3>(vertCount);
+            var totals = new List<float>(vertCount);
 
             for (int i = 0; i < vertCount; i++)
             {
-                PosKey key = new PosKey(vertices[i]);
+                PosKey key = new PosKey(vertices[i], scale);
                 if (!buckets.TryGetValue(key, out int id))
                 {
                     id = sums.Count;
                     buckets.Add(key, id);
                     sums.Add(Vector3.zero);
+                    totals.Add(0f);
                 }
                 bucketOfVertex[i] = id;
             }
@@ -174,7 +195,8 @@ namespace liltoon_MCR.Indent
 
                     // Cross length equals 2 * triangle area, giving area * angle weighting.
                     Vector3 weightedFace = Vector3.Cross(e01, e02);
-                    if (weightedFace.sqrMagnitude <= 1e-24f) continue;
+                    float size = weightedFace.magnitude;
+                    if (!(size > 0f)) continue;
 
                     float l01Sq = e01.sqrMagnitude;
                     float l02Sq = e02.sqrMagnitude;
@@ -189,9 +211,14 @@ namespace liltoon_MCR.Indent
                     float a1 = Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(-u01, u12), -1f, 1f)));
                     float a2 = Mathf.Max(1e-4f, Mathf.Acos(Mathf.Clamp(Vector3.Dot(-u02, -u12), -1f, 1f)));
 
-                    sums[bucketOfVertex[i0]] += weightedFace * a0;
-                    sums[bucketOfVertex[i1]] += weightedFace * a1;
-                    sums[bucketOfVertex[i2]] += weightedFace * a2;
+                    void Add(int bucket, float angle)
+                    {
+                        sums[bucket] += weightedFace * angle;
+                        totals[bucket] += size * angle;
+                    }
+                    Add(bucketOfVertex[i0], a0);
+                    Add(bucketOfVertex[i1], a1);
+                    Add(bucketOfVertex[i2], a2);
                 }
             }
 
@@ -199,9 +226,12 @@ namespace liltoon_MCR.Indent
             for (int i = 0; i < vertCount; i++)
             {
                 Vector3 s = sums[bucketOfVertex[i]];
-                if (s.sqrMagnitude > 1e-20f)
+                float length = s.magnitude;
+                // Compared with the triangles themselves: they may be a millimeter wide in a mesh made in any unit. Vector3.normalized
+                // gives zero for anything shorter than 1e-5, which is most hems and frills.
+                if (length > 1e-4f * totals[bucketOfVertex[i]])
                 {
-                    result[i] = s.normalized;
+                    result[i] = s / length;
                 }
                 else if (fallbackNormals != null && i < fallbackNormals.Length && fallbackNormals[i].sqrMagnitude > 1e-12f)
                 {

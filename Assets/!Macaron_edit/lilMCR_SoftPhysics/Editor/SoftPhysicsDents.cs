@@ -38,6 +38,7 @@ namespace lilMCR.SoftPhysics
         readonly Matrix4x4[] places = new Matrix4x4[Most + 1];
         readonly Vector4[] data = new Vector4[Most + 1];
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        bool arms = true;
         readonly Transform chest;           // what both breasts hang on
         readonly Matrix4x4 middle;          // the receiver between them, in its space
 
@@ -60,9 +61,7 @@ namespace lilMCR.SoftPhysics
             if (chest == null) chest = this.avatar;
             if (left != null)
             {
-                Vector3 size = left.lossyScale;
-                float front = left.GetComponent<VRCContactSender>().radius * Mathf.Max(Mathf.Abs(size.x), Mathf.Max(Mathf.Abs(size.y), Mathf.Abs(size.z)));
-                middle = chest.worldToLocalMatrix * Matrix4x4.TRS(left.position + Mathf.Abs(size.y) * left.right, left.rotation, new Vector3(1f, 1f, Mathf.Max(1e-4f, front)));
+                middle = chest.worldToLocalMatrix * Matrix4x4.TRS(left.position + Mathf.Abs(left.lossyScale.y) * left.right, left.rotation, Vector3.one);
             }
         }
 
@@ -90,6 +89,8 @@ namespace lilMCR.SoftPhysics
                 shadowSoftness = look.shadowSoftness == usual.shadowSoftness ? (float?)null : look.shadowSoftness,
                 normals = look.relief == usual.relief ? (float?)null : look.relief,
                 yields = plan.designedPress > 0f ? plan.yields : 0f,
+                shape = plan.inner?.Picture,
+                frame = plan.inner != null ? new Vector4(plan.inner.half, plan.inner.right.x, plan.inner.right.y, 0f) : Vector4.zero,
             };
         }
 
@@ -102,18 +103,26 @@ namespace lilMCR.SoftPhysics
         }
 
         /// <summary>Metres at avatar scale 1. The materials were made for the preview.</summary>
-        public void SetPress(float press)
+        /// <param name="withArms">Off when the arms are not to push.</param>
+        public void SetPress(float press, float depth, bool withArms)
         {
+            arms = withArms;
             foreach (Renderer r in renderers)
                 foreach (Material m in r.sharedMaterials)
-                    if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) m.SetFloat("_MCR_IndentBreastPress", Mathf.Max(press, MacaronBreastPress.LeastPress));
+                {
+                    if (m == null || !m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast)) continue;
+                    m.SetFloat("_MCR_IndentBreastPress", Mathf.Max(press, MacaronBreastPress.LeastPress));
+                    m.SetFloat("_MCR_IndentBreastDepth", depth);
+                }
         }
 
         public void Show(SoftLimb[] limbs)
         {
             if (renderers.Count == 0) return;
-            for (int i = 0; i < senders.Count; i++) Put(i, senders[i].Key.localToWorldMatrix, senders[i].Value);
-            Finish(senders.Count, chest.localToWorldMatrix * middle);
+            int marks = 0;
+            foreach (KeyValuePair<Transform, int> s in senders)
+                if (arms || s.Value != Arm) Put(marks++, s.Key.localToWorldMatrix, s.Value);
+            Finish(marks, chest.localToWorldMatrix * middle);
             foreach (Renderer r in renderers) Write(r, PairPlaces, PairData);
 
             // Two hands have ten parts and the material takes eight: the ones closest to the breasts, as in game.

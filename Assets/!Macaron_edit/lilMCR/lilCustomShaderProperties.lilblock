@@ -218,6 +218,8 @@
         [HideInInspector] _MCR_IndentBreastCrease ("Indent Breast Crease (rgb), Strength (a)", Color) = (0.76,0.58,0.58,0.5)
         [HideInInspector] _MCR_IndentBreastShadow ("Indent Breast Shadow (rgb), Strength (a)", Color) = (0.68,0.56,0.58,0.35)
         [HideInInspector] _MCR_IndentBreastLook ("Indent Breast Shadow Range (x), Shadow Softness (y), Normal Strength (z)", Vector) = (1.35,1.2,0.55,0)
+        [HideInInspector] _MCR_IndentBreastFrame ("Indent Breast Shape: Half Size (x), Right Mark Higher (y), Further In Front (z)", Vector) = (0.07,0,0,0)
+        [HideInInspector] [NoScaleOffset] _MCR_IndentBreastShape ("Indent Breast Shape", 2D) = "black" {}
 
         // Optional finishing effects. With GT7 at zero, the original output is unchanged.
         _MCR_FinishGT7 ("GT7 SDR", Range(0, 1)) = 0

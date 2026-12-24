@@ -34,7 +34,8 @@ namespace lilMCR.SoftPhysics
             var result = new SoftRigResult { lengthUnit = SoftSwing.Unit(plan.tuning), sag = plan.Flows(plan.quality) ? SoftSwing.Sag(plan.tuning) : 0f };
             foreach (List<VRCPhysBoneBase> list in new[] { plan.left.own, plan.right.own, plan.both }) Wake(plan, list, list == plan.left.own ? "_L" : list == plan.right.own ? "_R" : "", isTuned, isSwitched);
             SplitShared(plan, isAnimated, result);
-            List<VRCPhysBoneColliderBase> arms = plan.ArmsPush ? AddArms(plan, result) : null;
+            // The preview's slider can bring the arms in later.
+            List<VRCPhysBoneColliderBase> arms = plan.ArmsPush || (plan.range.HasValue && plan.quality >= SoftQuality.Ultra) ? AddArms(plan, result) : null;
             result.leftParameter = ApplySide(plan, plan.left, arms, isSwitched, result);
             result.rightParameter = ApplySide(plan, plan.right, arms, isSwitched, result);
             Meet(plan, result);
@@ -384,16 +385,13 @@ namespace lilMCR.SoftPhysics
                 list.Add(c);
                 if (!plan.skinPress) continue;
 
-                // Tells the breast profile of Skin Press where the arm is. The scale is its size: both radii and half its length.
-                // The shader's depth comes in softly and stays a little behind the arm, so its arm is that much thicker.
-                float ahead = 0.08f * plan.dent;
-                Transform t = ArmNode(arm, "MCR_SoftArmPress");
-                float unit = LocalLength(t, 1f);
-                t.localScale = unit * new Vector3(arm.fromRadius + ahead, half, arm.toRadius + ahead);
+                // Tells the breast profile of Skin Press where the arm is.
+                Transform t = arm.mark = ArmNode(arm, "MCR_SoftArmPress");
+                Vector3 size = Resize(plan, arm);
                 var sender = t.gameObject.AddComponent<VRCContactSender>();
                 sender.rootTransform = t;
                 // Exactly the arm, so it only counts, and costs, while it is near the breasts.
-                float wide = Mathf.Max(arm.fromRadius, arm.toRadius) + ahead, most = Mathf.Max(wide, half);
+                float wide = Mathf.Max(size.x, size.z), most = Mathf.Max(wide, half);
                 sender.shapeType = ContactBase.ShapeType.Capsule;
                 sender.radius = wide / most;
                 sender.height = 2f * (half + wide) / most;
@@ -402,6 +400,24 @@ namespace lilMCR.SoftPhysics
                 result.contactsAdded++;
             }
             return list;
+        }
+
+        /// <summary>Preview only: the marks of the arms after SoftPlan.Adjust.</summary>
+        internal static void Resize(SoftPlan plan)
+        {
+            foreach (SoftArm arm in plan.arms)
+                if (arm.mark != null) Resize(plan, arm);
+        }
+
+        // The mark's scale is the arm's size: both radii and half its length. The shader's depth comes in softly and stays a little
+        // behind the arm, so its arm is that much thicker.
+        static Vector3 Resize(SoftPlan plan, SoftArm arm)
+        {
+            float ahead = 0.08f * plan.dent;
+            var size = new Vector3(arm.fromRadius + ahead, 0.5f * arm.Length, arm.toRadius + ahead);
+            arm.mark.localScale = Vector3.one;
+            arm.mark.localScale = LocalLength(arm.mark, 1f) * size;
+            return size;
         }
 
         /// <summary>A node in the middle of the arm with Y along it.</summary>

@@ -190,6 +190,37 @@ namespace lilMCR.SoftPhysics
 
         public void Drop() { part = SoftPart.None; }
 
+        /// <summary>How an arm stands, for the same arm of the next copy.</summary>
+        internal sealed class Kept
+        {
+            public Quaternion upper, lower, hand;
+            public Vector3 toward, elbow;
+            public float facing;
+            public bool lowering;
+            public float[] fingers;
+        }
+
+        public Kept Keep()
+        {
+            return new Kept
+            {
+                upper = upper.localRotation, lower = lower.localRotation, hand = hand.localRotation, toward = toward, elbow = elbow, facing = facing,
+                lowering = lowering, fingers = chains.ConvertAll(f => f.Bend).ToArray(),
+            };
+        }
+
+        public void Return(Kept k)
+        {
+            upper.localRotation = k.upper;
+            lower.localRotation = k.lower;
+            hand.localRotation = k.hand;
+            toward = k.toward;
+            elbow = k.elbow;
+            facing = k.facing;
+            lowering = k.lowering;
+            for (int i = 0; i < Mathf.Min(chains.Count, k.fingers.Length); i++) chains[i].Set(k.fingers[i], hand.TransformDirection(inside));
+        }
+
         public void LetHang() { part = SoftPart.None; lowering = true; }
 
         public void Restore()
@@ -347,7 +378,15 @@ namespace lilMCR.SoftPhysics
                 // One that ends beside the ball would look for it until it is a fist. No finger bends further than the ball does along it.
                 most = Mathf.Min(Most, 1.3f * length / ((a < b ? one : other).w + thick) * Mathf.Rad2Deg / (Near + 1f + Last));
             }
-            bend = Mathf.Clamp(bend + change, 0f, Mathf.Max(most, bend - Fastest));
+            Set(Mathf.Clamp(bend + change, 0f, Mathf.Max(most, bend - Fastest)), palm);
+        }
+
+        public float Bend { get { return bend; } }
+
+        /// <param name="palm">Out of the palm.</param>
+        public void Set(float degrees, Vector3 palm)
+        {
+            bend = degrees;
             near.localRotation = nearRest;
             middle.localRotation = middleRest;
             last.localRotation = lastRest;
@@ -543,6 +582,27 @@ namespace lilMCR.SoftPhysics
             raising = false;
             Release();
             foreach (SoftLimb l in limbs) l.Restore();
+        }
+
+        /// <summary>How both arms stand. An animation stands them itself.</summary>
+        internal sealed class Kept
+        {
+            public bool raising;
+            public readonly Dictionary<bool, SoftLimb.Kept> arms = new Dictionary<bool, SoftLimb.Kept>();
+        }
+
+        public Kept Keep()
+        {
+            var k = new Kept { raising = raising };
+            foreach (SoftLimb l in limbs) k.arms[l.right] = l.Keep();
+            return k;
+        }
+
+        public void Return(Kept k)
+        {
+            foreach (SoftLimb l in limbs)
+                if (k.arms.TryGetValue(l.right, out SoftLimb.Kept arm)) l.Return(arm);
+            if (k.raising) Raise();
         }
 
         SoftLimb Limb { get { return Array.Find(limbs, l => l.right == right); } }

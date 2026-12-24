@@ -17,10 +17,12 @@ namespace lilMCR.SoftPhysics
         public Transform bone, next;
         public Vector3 from, to;            // middle of the arm at both ends, world space, avatar as modelled
         public float fromRadius, toRadius;  // metres
+        public Transform mark;              // build only: tells Skin Press where it is
         public VRCPhysBoneColliderBase own; // a collider of the avatar that already fits this arm
 
         Vector3 fromLocal, toLocal;         // the same on the bone, for a pose that changed since
         float boneScale;
+        float fromMeasured, toMeasured;
 
         public void Now(out Vector3 a, out Vector3 b, out float scale)
         {
@@ -33,6 +35,13 @@ namespace lilMCR.SoftPhysics
         public float Length { get { return (to - from).magnitude; } }
 
         /// <param name="size">The user's correction: 1 as measured, 0 when the arms do not push.</param>
+        public void Resize(float size)
+        {
+            fromRadius = fromMeasured * size;
+            toRadius = toMeasured * size;
+        }
+
+        /// <param name="size">See Resize.</param>
         public static List<SoftArm> Find(GameObject avatar, Animator anim, SkinnedMeshRenderer body, float size)
         {
             var list = new List<SoftArm>();
@@ -55,8 +64,9 @@ namespace lilMCR.SoftPhysics
             Measure(avatar, anim, body, list);
             foreach (SoftArm arm in list)
             {
-                arm.fromRadius *= size;
-                arm.toRadius *= size;
+                arm.fromMeasured = arm.fromRadius;
+                arm.toMeasured = arm.toRadius;
+                arm.Resize(size);
                 arm.fromLocal = arm.bone.InverseTransformPoint(arm.from);
                 arm.toLocal = arm.bone.InverseTransformPoint(arm.to);
                 arm.boneScale = Mathf.Max(1e-6f, Mathf.Abs(arm.bone.lossyScale.x));
