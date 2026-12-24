@@ -27,6 +27,9 @@ namespace lilMCR.SoftPhysics
         public float share = 0.4f;              // of the turn that the bone takes
         public float up = 1f, sideways = 1f;    // offset that counts, 0 to 1
 
+        /// <summary>Up/down and sideways count the same, so one step follows both.</summary>
+        public bool Even { get { return Mathf.Abs(up - sideways) < 0.005f; } }
+
         SoftSwing(Vector3 arm, float length, Quaternion toFrame)
         {
             this.arm = arm;

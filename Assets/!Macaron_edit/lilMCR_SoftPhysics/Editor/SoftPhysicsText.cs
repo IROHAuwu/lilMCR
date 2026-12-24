@@ -31,7 +31,7 @@ namespace lilMCR.SoftPhysics
 
         public static string[] Qualities()
         {
-            return new[] { T("輕量"), T("中"), T("高"), T("最高"), T("自動") };
+            return new[] { T("輕量"), T("中"), T("高"), T("最高"), T("自動偵測評級") };
         }
 
         public static string QualityHelp(SoftQuality q)
@@ -42,7 +42,7 @@ namespace lilMCR.SoftPhysics
                 case SoftQuality.Medium: return T("主骨手感，加上壓扁與拉伸。");
                 case SoftQuality.High: return T("再加上順著重力流動的形狀與四區分層晃動，衣服一起變形。");
                 case SoftQuality.Ultra: return T("再加上自己的手臂會推到胸部，手和手臂壓下時先凹陷再推開。");
-                default: return T("在不讓 VRChat 評級變差的範圍內，選擇最高品質：PhysBone、碰撞體與 Contact 都留在「Medium」以內；原本就超過的，維持在現有評級。");
+                default: return T("在不讓 VRChat 評級變差的範圍內，選擇最高品質：PhysBone、碰撞體、Contact 與 Constraint 的各項數量都留在「Medium」以內；原本就超過的，維持在現有評級。");
             }
         }
 
@@ -96,7 +96,7 @@ namespace lilMCR.SoftPhysics
                 case SoftNoDents.Off: return T("「柔軟按壓」是關閉的，所以手和手臂碰到胸部時不會凹陷。");
                 case SoftNoDents.NoModule: return T("沒有匯入 lilMCR_Indent（Skin Press），所以手和手臂碰到胸部時不會凹陷。");
                 case SoftNoDents.Material: return F("手和手臂碰到胸部時不會凹陷：胸部的材質 {0} 不支援。可以用 lilToon 或 lilMCR（Lite 除外）。", plan.noDentsOn);
-                case SoftNoDents.Contacts: return T("為了不讓評級變差，「自動」品質省略了凹陷。要有凹陷請把品質改成「最高」。");
+                case SoftNoDents.Contacts: return T("為了不讓評級變差，「自動偵測評級」省略了凹陷。要有凹陷請把品質改成「最高」。");
                 default: return "";
             }
         }
@@ -114,12 +114,12 @@ namespace lilMCR.SoftPhysics
             { "中", new[] { "Medium", "中", "중간" } },
             { "高", new[] { "High", "高", "높음" } },
             { "最高", new[] { "Ultra", "最高", "최고" } },
-            { "自動", new[] { "Auto", "自動", "자동" } },
+            { "自動偵測評級", new[] { "Auto-detect rank", "ランク自動判定", "등급 자동 감지" } },
             { "只調整主骨的手感與擺動範圍。", new[] { "Only tunes the feel and the swing range of the main bones.", "メインボーンの揺れ方と揺れ幅だけを調整します。", "메인 본의 느낌과 흔들림 범위만 조정합니다." } },
             { "主骨手感，加上壓扁與拉伸。", new[] { "Main bone feel, plus squash and stretch.", "メインボーンの揺れ方に、つぶれと伸びを加えます。", "메인 본의 느낌에 눌림과 늘어남을 더합니다." } },
             { "再加上順著重力流動的形狀與四區分層晃動，衣服一起變形。", new[] { "Also lets the shape follow gravity and moves it in four soft zones, together with the clothes.", "さらに、重力に合わせて形が流れ、4 つの部分に分かれて揺れます。服も一緒に変形します。", "여기에 중력을 따라 흐르는 형태와 4구역으로 나뉜 흔들림을 더하며, 옷도 함께 변형됩니다." } },
             { "再加上自己的手臂會推到胸部，手和手臂壓下時先凹陷再推開。", new[] { "Also lets your own arms push the chest; hands and arms dent it first, then push it away.", "さらに、自分の腕でも胸が押されます。手や腕で押すと、まずへこんでから押しのけられます。", "여기에 자신의 팔도 가슴을 밀 수 있으며, 손이나 팔로 누르면 먼저 들어간 뒤 밀려납니다." } },
-            { "在不讓 VRChat 評級變差的範圍內，選擇最高品質：PhysBone、碰撞體與 Contact 都留在「Medium」以內；原本就超過的，維持在現有評級。", new[] { "Picks the highest quality that does not lower the VRChat rank: PhysBones, colliders and contacts stay within \"Medium\", or within the rank the avatar already has.", "VRChat のランクを下げない範囲で最も高い品質を選びます。PhysBone・コライダー・Contact は「Medium」以内、すでに超えている場合は今のランクのままにします。", "VRChat 등급을 낮추지 않는 범위에서 가장 높은 품질을 선택합니다. PhysBone, 콜라이더, Contact는 'Medium' 이내로, 이미 넘은 경우 현재 등급을 유지합니다." } },
+            { "在不讓 VRChat 評級變差的範圍內，選擇最高品質：PhysBone、碰撞體、Contact 與 Constraint 的各項數量都留在「Medium」以內；原本就超過的，維持在現有評級。", new[] { "Picks the highest quality that does not lower the VRChat rank: every count of PhysBones, colliders, contacts and constraints stays within \"Medium\", or within the rank the avatar already has.", "VRChat のランクを下げない範囲で最も高い品質を選びます。PhysBone・コライダー・Contact・Constraint の各項目は「Medium」以内、すでに超えている場合は今のランクのままにします。", "VRChat 등급을 낮추지 않는 범위에서 가장 높은 품질을 선택합니다. PhysBone, 콜라이더, Contact, Constraint의 각 항목은 'Medium' 이내로, 이미 넘은 경우 현재 등급을 유지합니다." } },
             { "寫實自然", new[] { "Natural", "自然", "자연스러움" } },
             { "緊實運動", new[] { "Firm", "引き締まった", "탄탄함" } },
             { "集中內衣", new[] { "Supported", "ブラ着用", "브라 착용" } },
@@ -189,7 +189,7 @@ namespace lilMCR.SoftPhysics
             { "角色沒有胸部 PhysBone，會在複本上新增。", new[] { "The avatar has no chest PhysBones; they are added on the copy.", "アバターに胸の PhysBone がないため、コピーに追加します。", "아바타에 가슴 PhysBone이 없어 복사본에 추가합니다." } },
             { "新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", new[] { "Added: {0} PhysBones, {1} colliders, {2} contacts, {3} synced parameter bits", "追加：PhysBone {0}、コライダー {1}、Contact {2}、同期パラメーター {3} bit", "추가: PhysBone {0}, 콜라이더 {1}, Contact {2}, 동기화 파라미터 {3} bit" } },
             { "左右各分成中心與下緣、內側、外側四區，外圍會稍晚跟上（最多 {0:0.#} 度）。", new[] { "Each side is split into a core and three outer zones (below, inside, outside) that trail slightly behind (up to {0:0.#} degrees).", "左右それぞれを中心・下・内側・外側の 4 つに分け、外側が少し遅れて動きます（最大 {0:0.#} 度）。", "좌우를 각각 중심, 아래, 안쪽, 바깥쪽의 4개 구역으로 나누며, 바깥 구역이 조금 늦게 따라옵니다 (최대 {0:0.#}도)." } },
-            { "沒有使用四區權重：網格的骨骼權重已滿，或自動品質為了留在上限內而省略。", new[] { "The four zones are not used: the mesh has no free bone weights, or Auto left them out to stay within the limits.", "4 分割は使用しません。メッシュのボーンウェイトに空きがないか、自動品質が上限内に収めるために省略しました。", "4구역 분할을 사용하지 않습니다. 메시의 본 웨이트에 여유가 없거나, 자동 품질이 한도를 지키기 위해 생략했습니다." } },
+            { "沒有使用四區權重：網格的骨骼權重已滿，或「自動偵測評級」為了留在上限內而省略。", new[] { "The four zones are not used: the mesh has no free bone weights, or \"Auto-detect rank\" left them out to stay within the limits.", "4 分割は使用しません。メッシュのボーンウェイトに空きがないか、「ランク自動判定」が上限内に収めるために省略しました。", "4구역 분할을 사용하지 않습니다. 메시의 본 웨이트에 여유가 없거나, '등급 자동 감지'가 한도를 지키기 위해 생략했습니다." } },
             { "遊戲內選單", new[] { "In-game menu", "ゲーム内メニュー", "게임 내 메뉴" } },
             { "不加入", new[] { "None", "追加しない", "추가 안 함" } },
             { "晃動與變形開關", new[] { "Motion and shape switches", "揺れと変形のオン・オフ", "흔들림과 변형 켜기/끄기" } },
@@ -229,7 +229,7 @@ namespace lilMCR.SoftPhysics
             { "重新產生", new[] { "Rebuild", "再生成", "다시 생성" } },
             { "請選擇角色上的 Soft Physics 元件。", new[] { "Select the Soft Physics component on an avatar.", "アバターの Soft Physics コンポーネントを選択してください。", "아바타의 Soft Physics 컴포넌트를 선택하세요." } },
             { "請按「重新產生」。", new[] { "Press \"Rebuild\".", "「再生成」を押してください。", "'다시 생성'을 누르세요." } },
-            { "柔軟按壓（Skin Press）", new[] { "Soft press (Skin Press)", "やわらかい押し込み（Skin Press）", "부드러운 눌림 (Skin Press)" } },
+            { "柔軟按壓（Skin Press）", new[] { "Soft press (Skin Press)", "やわらかい押し込み(Skin Press)", "부드러운 눌림 (Skin Press)" } },
             { "手和手臂壓到胸部時會軟軟凹陷，左右互相擠壓時會貼平。只改胸部，其他部位維持原樣。需要「最高」。", new[] { "Hands and arms dent the chest softly, and the two sides flatten where they press each other. Only the chest changes. Needs Ultra.", "手や腕で押した時にやわらかくへこみ、左右が押し合うと平らになります。胸以外は変わりません。「最高」が必要です。", "손이나 팔로 누르면 부드럽게 들어가고, 좌우가 서로 눌리면 평평해집니다. 가슴 외에는 바뀌지 않습니다. '최고'가 필요합니다." } },
             { "柔軟按壓：胸部材質會套用，左右靠攏時會互相貼平。", new[] { "Soft press: applied to the chest materials; the two sides flatten when they meet.", "やわらかい押し込み：胸のマテリアルに適用します。左右が触れると平らになります。", "부드러운 눌림: 가슴 머티리얼에 적용되며, 좌우가 닿으면 평평해집니다." } },
             { "柔軟按壓：胸部材質會套用。有衣服的材質不支援（不是 lilToon 或 lilMCR），那些衣服不會凹陷，左右也不會互相貼平。", new[] { "Soft press: applied to the chest materials. Some clothes have an unsupported material (neither lilToon nor lilMCR): they do not dent, and the two sides do not flatten.", "やわらかい押し込み：胸のマテリアルに適用します。対応していないマテリアル（lilToon・lilMCR 以外）の服はへこまず、左右も平らになりません。", "부드러운 눌림: 가슴 머티리얼에 적용됩니다. 지원하지 않는 머티리얼(lilToon, lilMCR 이외)의 옷은 들어가지 않으며, 좌우도 평평해지지 않습니다." } },
@@ -238,7 +238,7 @@ namespace lilMCR.SoftPhysics
             { "「柔軟按壓」是關閉的，所以手和手臂碰到胸部時不會凹陷。", new[] { "\"Soft press\" is off, so hands and arms leave no dents in the chest.", "「やわらかい押し込み」がオフのため、手や腕が触れても胸はへこみません。", "'부드러운 눌림'이 꺼져 있으므로 손이나 팔이 닿아도 가슴이 들어가지 않습니다." } },
             { "沒有匯入 lilMCR_Indent（Skin Press），所以手和手臂碰到胸部時不會凹陷。", new[] { "lilMCR_Indent (Skin Press) is not in the project, so hands and arms leave no dents in the chest.", "lilMCR_Indent（Skin Press）がプロジェクトにないため、手や腕が触れても胸はへこみません。", "프로젝트에 lilMCR_Indent(Skin Press)가 없으므로 손이나 팔이 닿아도 가슴이 들어가지 않습니다." } },
             { "手和手臂碰到胸部時不會凹陷：胸部的材質 {0} 不支援。可以用 lilToon 或 lilMCR（Lite 除外）。", new[] { "Hands and arms leave no dents in the chest: its material {0} is not supported. lilToon and lilMCR work, except Lite.", "手や腕が触れても胸はへこみません。胸のマテリアル {0} は対応していません。lilToon と lilMCR が使えます（Lite を除く）。", "손이나 팔이 닿아도 가슴이 들어가지 않습니다. 가슴 머티리얼 {0}은(는) 지원되지 않습니다. lilToon과 lilMCR을 사용할 수 있습니다(Lite 제외)." } },
-            { "為了不讓評級變差，「自動」品質省略了凹陷。要有凹陷請把品質改成「最高」。", new[] { "The Auto quality left the dents out to keep the performance rank. Set the quality to Ultra to have them.", "ランクを下げないよう、「自動」品質ではへこみを省いています。へこませるには品質を「最高」にしてください。", "등급이 나빠지지 않도록 '자동' 품질에서 눌림을 뺐습니다. 눌림을 쓰려면 품질을 '최고'로 바꾸세요." } },
+            { "為了不讓評級變差，「自動偵測評級」省略了凹陷。要有凹陷請把品質改成「最高」。", new[] { "\"Auto-detect rank\" left the dents out to keep the performance rank. Set the quality to Ultra to have them.", "ランクを下げないよう、「ランク自動判定」ではへこみを省いています。へこませるには品質を「最高」にしてください。", "등급이 나빠지지 않도록 '등급 자동 감지'에서 눌림을 뺐습니다. 눌림을 쓰려면 품질을 '최고'로 바꾸세요." } },
             { "接觸細分", new[] { "Contact tessellation", "接触テッセレーション", "접촉 테셀레이션" } },
             { "在被碰到的地方把網格切細（目標邊長 2 mm），凹陷的輪廓更平滑。只在 PC 版生效；材質或 Skin Press 元件已經設定過接觸細分時，沿用那邊的數值。", new[] { "Divides the mesh more finely where something touches it (target edge 2 mm), for smoother dents. PC only. If the material or a Skin Press component already has contact tessellation set up, those values are used.", "触れられた所のメッシュを細かく分割し（目標エッジ長 2 mm）、へこみの輪郭をなめらかにします。PC 版のみ有効です。マテリアルや Skin Press コンポーネントで設定済みの場合は、その値を使います。", "닿은 곳의 메시를 더 잘게 나누어(목표 엣지 길이 2 mm) 눌림의 윤곽을 부드럽게 합니다. PC에서만 적용됩니다. 머티리얼이나 Skin Press 컴포넌트에 이미 설정되어 있으면 그 값을 사용합니다." } },
             { "互相擠壓", new[] { "Press together", "左右の押し合い", "서로 눌림" } },

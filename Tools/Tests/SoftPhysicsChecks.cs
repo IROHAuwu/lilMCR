@@ -26,6 +26,7 @@ public static class SoftPhysicsChecks
     static readonly Assembly Code = Assembly.Load("lilMCR.SoftPhysics.Editor");
     static readonly Type PlanType = Code.GetType("lilMCR.SoftPhysics.SoftPlan", true);
     static readonly Type FieldType = Code.GetType("lilMCR.SoftPhysics.SoftField", true);
+    static readonly Type CostType = Code.GetType("lilMCR.SoftPhysics.SoftCost", true);
     static readonly Type SideType = Code.GetType("lilMCR.SoftPhysics.SoftSide", true);
     static readonly Type ShapeType = Code.GetType("lilMCR.SoftPhysics.SoftShape", true);
     static int passed;
@@ -51,7 +52,7 @@ public static class SoftPhysicsChecks
         Scene before = SceneManager.GetActiveScene();
         Scene own = exit ? before : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         if (!exit) SceneManager.SetActiveScene(own);
-        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
+        foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
             NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal })
         {
@@ -291,6 +292,7 @@ public static class SoftPhysicsChecks
             var own = new GameObject(MacaronSoftPhysics.ObjectName);
             own.transform.SetParent(go.transform, false);
             settings = own.AddComponent<MacaronSoftPhysics>();
+            Check("starts at the highest quality", settings.quality == SoftQuality.Ultra);
             settings.feel = SoftFeel.Extreme;
         }
 
@@ -440,10 +442,10 @@ public static class SoftPhysicsChecks
             Play(clip);
         }
 
-        public void AnimateOff(string path)
+        public void AnimateOff(params string[] paths)
         {
             var clip = new AnimationClip { name = "Toggle" };
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(VRCPhysBone), "m_Enabled"), AnimationCurve.Constant(0f, 1f, 0f));
+            foreach (string path in paths) AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(VRCPhysBone), "m_Enabled"), AnimationCurve.Constant(0f, 1f, 0f));
             Play(clip);
         }
 
@@ -570,9 +572,9 @@ public static class SoftPhysicsChecks
             Check("component stripped", built.GetComponentsInChildren<MacaronSoftPhysics>(true).Length == 0);
             var bones = built.GetComponentsInChildren<VRCPhysBoneBase>(true);
             Check("PhysBones " + bones.Length, bones.Length == 5);
-            Check("cost matches the plan", bones.Length == (int)Get(plan, "addPhysBones")
-                && built.GetComponentsInChildren<ContactBase>(true).Length == (int)Get(plan, "addContacts")
-                && built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == (int)Get(plan, "addColliders"));
+            Check("cost matches the plan", bones.Length == Cost(Get(plan, "add"))[0]
+                && built.GetComponentsInChildren<ContactBase>(true).Length == Cost(Get(plan, "add"))[4]
+                && built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == Cost(Get(plan, "add"))[2]);
 
             Transform chest = built.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Chest);
             foreach (string side in new[] { "Breast_L", "Breast_R" }) SwingRig(built, side);
@@ -753,7 +755,7 @@ public static class SoftPhysicsChecks
                 object plan = Plan(f);
                 GameObject built = f.Build();
                 string label = $"colliders {q}: ";
-                Check(label + "cost matches the plan", built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == 5 + (int)Get(plan, "addColliders"));
+                Check(label + "cost matches the plan", built.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length == 5 + Cost(Get(plan, "add"))[2]);
                 var used = Swinging(built, "Breast_L").Single().colliders;
                 string[] names = used.Select(c => c != null ? c.name : "null").OrderBy(n => n).ToArray();
                 string[] want = q == SoftQuality.Ultra ? new[] { "LeftHand", "LeftLowerArm", "MCR_SoftArm", "MCR_SoftArm", "MCR_SoftArm", "MCR_SoftMeet", built.name } : new[] { "LeftHand", "LeftLowerArm", "RightLowerArm", built.name };
@@ -765,8 +767,8 @@ public static class SoftPhysicsChecks
     // Auto never costs a rank, and an avatar that is past a limit already does not lose quality for nothing.
     static void AutoKeepsTheRank()
     {
-        MethodInfo fits = PlanType.GetMethod("Fits", Any);
-        bool Fits(int now, int add) { return (bool)fits.Invoke(null, new object[] { now, add, new[] { 16, 32 } }); }
+        MethodInfo fits = CostType.GetMethod("Fits", Any, null, new[] { typeof(int), typeof(int), typeof(int), typeof(int) }, null);
+        bool Fits(int now, int add) { return (bool)fits.Invoke(null, new object[] { now, add, 16, 32 }); }
         Check("limits", Fits(10, 6) && !Fits(10, 7) && !Fits(16, 1) && Fits(17, 15) && !Fits(17, 16) && Fits(33, 40) && Fits(16, 0));
         foreach ((int bones, string want) in new[] { (0, "Ultra"), (13, "Ultra"), (14, "Medium"), (20, "Ultra"), (30, "Medium"), (60, "Ultra") })
             using (var f = new Fixture(true))
@@ -780,6 +782,109 @@ public static class SoftPhysicsChecks
                 f.settings.quality = SoftQuality.Auto;
                 string got = Get(Plan(f), "quality").ToString();
                 Check($"auto with {bones} PhysBones: {got}", got == want);
+            }
+    }
+
+    // PhysBones, their transforms, colliders and collision checks, contacts, constraints and their depth.
+    static int[] Cost(object cost) { return new[] { "physBones", "transforms", "colliders", "checks", "contacts", "constraints", "depth" }.Select(n => (int)CostType.GetField(n).GetValue(cost)).ToArray(); }
+
+    static int[] Counted(GameObject avatar) { return Cost(CostType.GetMethod("Of", Any).Invoke(null, new object[] { avatar, null })); }
+
+    // The plan foresees what the SDK counts on the finished avatar, whatever the chest had before.
+    static void CostIsWhatTheSdkCounts()
+    {
+        foreach (SoftQuality q in new[] { SoftQuality.Low, SoftQuality.Medium, SoftQuality.High, SoftQuality.Ultra })
+            for (int mode = 0; mode < 7; mode++)
+                using (var f = new Fixture(mode > 0 && mode != 3))
+                {
+                    if (mode == 1 || mode >= 5) f.Arms("Arms", 0.045f, 0.03f, 0f);
+                    if (mode == 2)      // a long chain with colliders of its own
+                    {
+                        foreach (Transform t in new[] { f.left, f.right })
+                        {
+                            Transform at = t;
+                            for (int i = 0; i < 3; i++) { var next = new GameObject("Tip" + i).transform; next.SetParent(at, false); next.localPosition = Vector3.forward * 0.02f; at = next; }
+                            t.GetComponent<VRCPhysBone>().colliders = new List<VRCPhysBoneColliderBase> { ArmCollider(f, "LeftHand", Vector3.zero, 0.02f, 0.1f), null };
+                        }
+                    }
+                    if (mode == 3)      // one PhysBone for both
+                    {
+                        Transform parent = new GameObject("Breast").transform;
+                        parent.SetParent(f.chest, false);
+                        f.left.SetParent(parent, true);
+                        f.right.SetParent(parent, true);
+                        parent.gameObject.AddComponent<VRCPhysBone>().rootTransform = parent;
+                    }
+                    if (mode == 4) f.settings.sliders.spread = 0f;
+                    if (mode >= 5) f.left.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
+                    if (mode == 6) f.right.GetComponent<VRCPhysBone>().allowCollision = VRCPhysBoneBase.AdvancedBool.False;
+                    f.settings.quality = q;
+                    int[] now = Counted(f.root), want = Cost(Get(Plan(f), "add")), got = Counted(f.Build()).Zip(now, (a, b) => a - b).ToArray();
+                    Check($"cost {q} {mode}: planned {string.Join(" ", want)}, counted {string.Join(" ", got)}", want.SequenceEqual(got));
+                }
+    }
+
+    // Every number that VRChat ranks, just below the end of "Medium": Auto takes what still fits.
+    static void AutoKeepsEveryRank()
+    {
+        int[] medium = Cost(CostType.GetMethod("Limit", Any).Invoke(null, new object[] { VRC.SDKBase.Validation.Performance.PerformanceRating.Medium }));
+        foreach ((string what, int room, string want) in new[] { ("transforms", 3, "Ultra"), ("transforms", 1, "Medium"), ("checks", 3, "High"), ("depth", 7, "Medium"), ("nothing", 0, "Ultra") })
+            using (var f = new Fixture(true))
+            {
+                f.Arms("Arms", 0.045f, 0.03f, 0f);
+                int[] now = Counted(f.root);
+                Transform hair = new GameObject("Hair").transform;
+                hair.SetParent(f.root.transform, false);
+                if (what == "transforms" || what == "checks")
+                {
+                    var pb = hair.gameObject.AddComponent<VRCPhysBone>();
+                    int index = what == "transforms" ? 1 : 3, bones = what == "transforms" ? medium[1] - room - now[1] : 1 + (medium[3] - room - now[3]) / 5;
+                    for (int i = 1; i < bones; i++) { var next = new GameObject("Hair" + i).transform; next.SetParent(hair, false); next.localPosition = Vector3.down * 0.05f; hair = next; }
+                    if (what == "checks")
+                    {
+                        pb.colliders = Enumerable.Repeat((VRCPhysBoneColliderBase)ArmCollider(f, "Head", Vector3.zero, 0.02f, 0.1f), 5).ToList();
+                        // The remainder of the division.
+                        int left = medium[3] - room - Counted(f.root)[3];
+                        if (left > 0) { var one = new GameObject("One").AddComponent<VRCPhysBone>(); one.transform.SetParent(f.root.transform, false); new GameObject("Two").transform.SetParent(one.transform, false); one.colliders = pb.colliders.Take(left).ToList(); }
+                    }
+                    Check($"auto, {what}: {Counted(f.root)[index]} on the avatar", Counted(f.root)[index] == medium[index] - room);
+                }
+                if (what == "depth")
+                    for (int i = 0; i < medium[6] - room; i++)
+                    {
+                        var c = new GameObject("C" + i).AddComponent<VRCPositionConstraint>();
+                        c.transform.SetParent(hair, false);
+                    }
+                f.settings.quality = SoftQuality.Auto;
+                string got = Get(Plan(f), "quality").ToString();
+                int[] after = Counted(f.Build());
+                Check($"auto, {what} with {room} left: {got}, {string.Join(" ", after)}", got == want && after.Zip(medium, (a, b) => a <= b).All(x => x));
+            }
+    }
+
+    // A second PhysBone further down the same side. Both are on: they must not write the same transforms.
+    static void ChainsNextToEachOther()
+    {
+        for (int mode = 0; mode < 3; mode++)        // 1: with parameters of their own, 2: a menu switches them
+            using (var f = new Fixture(true))
+            {
+                var first = f.left.GetComponent<VRCPhysBone>();
+                var second = new GameObject("PB_Second").AddComponent<VRCPhysBone>();
+                second.transform.SetParent(f.root.transform, false);
+                second.rootTransform = f.left;
+                if (mode == 1) { first.parameter = "A"; second.parameter = "B"; }
+                if (mode == 2)
+                {
+                    f.AnimateOff("PB_Second", AnimationUtility.CalculateTransformPath(first.transform, f.root.transform));
+                }
+                Check("both belong to the side", ((System.Collections.IList)Get(Get(Plan(f), "left"), "own")).Count == 2);
+                VRCPhysBoneBase[] built = Swinging(f.Build(), "Breast_L");
+                Transform[] levers = built.Select(b => b.GetRootTransform()).ToArray();
+                Check($"chains {mode}: {string.Join(" ", levers.Select(l => l.name))}", built.Length == 2 && (levers[0] == levers[1]) == (mode == 2) && levers.All(l => l.childCount == 1));
+                if (mode == 2) continue;
+                VRCPhysBoneBase lead = built.Single(b => b.GetRootTransform().name == "Lever"), twin = built.Single(b => b != lead);
+                Check($"chains {mode}: only one can be grabbed", lead.allowGrabbing != VRCPhysBoneBase.AdvancedBool.False && twin.allowGrabbing == VRCPhysBoneBase.AdvancedBool.False);
+                Check($"chains {mode}: parameters {lead.parameter} {twin.parameter}", mode == 0 ? lead.parameter == "MCR_Soft/L" && twin.parameter == "" : new[] { lead.parameter, twin.parameter }.OrderBy(n => n).SequenceEqual(new[] { "A", "B" }));
             }
     }
 
@@ -985,7 +1090,7 @@ public static class SoftPhysicsChecks
             object plan = Plan(f);
             Check("plan ok", Get(plan, "issue").ToString() == "None");
             Check("no zones without room", Get(plan, "zoneSet") == null && !(bool)Get(plan, "zones"));
-            Check("not built", f.Build().GetComponentsInChildren<VRCPhysBoneBase>(true).Length == (int)Get(plan, "addPhysBones"));
+            Check("not built", f.Build().GetComponentsInChildren<VRCPhysBoneBase>(true).Length == Cost(Get(plan, "add"))[0]);
         }
     }
 
@@ -1084,7 +1189,7 @@ public static class SoftPhysicsChecks
                 var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 Material body = skins.First(r => r.name == "Body").sharedMaterial, cloth = skins.First(r => r.name == "Shirt").sharedMaterial;
                 var pair = built.GetComponentsInChildren<VRCContactReceiver>(true).Where(r => r.separateShaderParameter == "MCR_SoftPair").ToArray();
-                Check(label + "contacts match the plan", built.GetComponentsInChildren<ContactBase>(true).Length == (int)Get(plan, "addContacts"));
+                Check(label + "contacts match the plan", built.GetComponentsInChildren<ContactBase>(true).Length == Cost(Get(plan, "add"))[4]);
                 if (mode == 3)
                 {
                     Check(label + "nothing", pair.Length == 0 && !body.IsKeywordEnabled("_MCR_INDENT_BREAST_ON") && !body.IsKeywordEnabled("_MCR_INDENT_ON"));
