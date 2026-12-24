@@ -348,7 +348,13 @@ namespace lilMCR.SoftPhysics
                         : "柔軟按壓：胸部材質會套用。有衣服的材質不支援（不是 lilToon 或 lilMCR），那些衣服不會凹陷，左右也不會互相貼平。"));
                     var plain = new HashSet<Material>();
                     foreach (KeyValuePair<Renderer, int> s in plan.pressSlots)
-                        if (s.Key != null && !MacaronCore.IsMacaronMaterial(s.Key.sharedMaterials[s.Value])) plain.Add(s.Key.sharedMaterials[s.Value]);
+                    {
+                        if (s.Key == null) continue;
+                        Material[] materials = s.Key.sharedMaterials;
+                        // Material slots can go without any event that would have renewed the plan.
+                        if (s.Value >= materials.Length) dirty = true;
+                        else if (!MacaronCore.IsMacaronMaterial(materials[s.Value])) plain.Add(materials[s.Value]);
+                    }
                     if (plain.Count > 0) Line(SoftText.F("使用原版 lilToon 的胸部材質（{0} 個）會在複本上換成 lilMCR 版本來產生凹陷，外觀不變，原本的材質不會被修改。", plain.Count));
                 }
                 else if (plan.quality >= SoftQuality.Ultra || c.quality == SoftQuality.Auto) Line(SoftText.NoDents(plan));

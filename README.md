@@ -68,7 +68,7 @@ It preserves lilToon's look and workflow while adding depth-driven shadows, occl
 
 All main lilToon variants are supported by Skin Press except Lite and FakeShadow (`Opaque`, `Cutout`, `Transparent`, `Outline`, `Fur`, `Refraction`, `Overlay`, `Multi`, and `PCSS`). Standard lilMCR depth and detail effects support all lilToon variants.
 
-### Tools (16 Modules under `Macaron/`)
+### Tools (17 under `Macaron/`)
 
 Helper objects and Modular Avatar menu items added to an avatar are consolidated under a single **`lilMCR/`** root object and unified **`lilMCR`** VRChat expression menu (`lilMCR on / off`, `lilMCR Light`, `World Shadow`). Skin Press shares the single `lilMCR on / off` master switch (**0 extra synced bits**).
 
@@ -76,7 +76,7 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 |---|---|---|
 | **Avatar Converter** | `Macaron/lilMCR/Avatar Converter` | Drop in an avatar, pick **Full Mode** or **PCSS-Only**, and convert lilToon materials in one click without modifying originals |
 | **Batch Settings** | `Macaron/lilMCR/Batch Settings` | Unified hub to edit every lilMCR / lilToon material across an avatar, folder, or project — including one-click **Skin Press** setup, live cross-section preview, and test-hand controls |
-| **Light Adjuster** | `Macaron/Light Adjuster` | Brightness, color temperature, saturation, and light direction inside the unified **`lilMCR`** VRChat menu, with a switch that locks the shadow direction to the world |
+| **Light Adjuster** | `Macaron/Light Adjuster/Add or Update` | Brightness, color temperature, saturation, and light direction inside the unified **`lilMCR`** VRChat menu, with a switch that locks the shadow direction to the world |
 | **World Shadow** | `Macaron/World Shadow` | Sets up local and remote PC world silhouette shadows inside the unified **`lilMCR`** VRChat menu |
 | **Mask Generator** | `Macaron/Mask Generator` | Paint mask textures (including Skin Press masks) directly on the UV layout without touching meshes or source textures, including UDIM tiles and UVs outside 0–1, with a named preset library |
 | **Skin Press** | `Macaron/Skin Press 肌のへこみ` | VRChat Contact skin indentation (`lilMCR/lilMCR_SkinPress`) with per-mesh material picking, articulated Test Hand (Edit & Play Mode), AAO merge tracking, NDMF post-AAO receiver generation, and `UV6` smooth-normal baking |
@@ -96,8 +96,8 @@ Helper objects and Modular Avatar menu items added to an avatar are consolidated
 
 | Module | Description |
 |---|---|
-| **lilMCR PCSS** | Dedicated spot-light PCSS soft shadows with optional PCF (light) mode, base-color penumbra tint, one-click PCSS-Only setup for standard lilToon, hardware comparison filtering (about 1.4–1.9× faster), and a reverse no-caster mask (`_MCR_NO_CASTER_MASK`). Menu: `Macaron/lilMCR PCSS` |
-| **lilMCR Param Compressor** | Compresses synced parameters via NDMF only when an avatar exceeds VRChat's 256-bit limit. Menu: `Macaron/Param Compressor` |
+| **lilMCR PCSS** | Dedicated spot-light PCSS soft shadows with optional PCF (light) mode, base-color penumbra tint, one-click PCSS-Only setup for standard lilToon, hardware comparison filtering (about 1.4–1.9× faster), and a reverse no-caster mask (`_MCR_NO_CASTER_MASK`). Menu: `Macaron/lilMCR PCSS/Setup` and `Macaron/lilMCR PCSS/Batch Settings` |
+| **lilMCR Param Compressor** | Compresses synced parameters via NDMF only when an avatar exceeds VRChat's 256-bit limit. Menu: `Macaron/Param Compressor/Add` |
 | **Body Studio** | Independent non-destructive proportion editor and cloth anti-clipping solver (`lilMCR_BodyStudio`). Menu: `Macaron/Body Studio 体型調整` |
 | **Skin Press / Mesh Editor** | Independent VRChat Contact deformation (`lilMCR_Indent`) and UV/Scene mesh editing (`lilMCR_MeshEditor`) modules |
 | **Color Changer / Sheer Hair / Neck Seam** | Independent modules — keep or delete each one without affecting the core shader |

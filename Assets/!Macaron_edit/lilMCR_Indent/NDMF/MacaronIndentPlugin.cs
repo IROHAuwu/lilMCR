@@ -499,8 +499,14 @@ namespace liltoon_MCR.Indent
             var bakedRenderers = new HashSet<Renderer>();
             var syncedRenderers = new HashSet<Renderer>();
             var tessConfigs = new Dictionary<Renderer, RendererTessBuildConfig>();
-            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = MacaronIndentLayers.Measure(ctx.AvatarRootObject);
-            Dictionary<Renderer, float[]> shares = MacaronIndentShares.Measure(ctx.AvatarRootObject);
+            // Both go into UV6 only. Measured before the first component changes a mesh.
+            Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = null;
+            Dictionary<Renderer, float[]> shares = null;
+            if (Array.Exists(components, c => c != null && c.enabled && c.gameObject.activeInHierarchy && c.bakeSmoothNormals))
+            {
+                layers = MacaronIndentLayers.Measure(ctx.AvatarRootObject);
+                shares = MacaronIndentShares.Measure(ctx.AvatarRootObject);
+            }
 
             for (int c = 0; c < components.Length; c++)
             {
