@@ -114,8 +114,7 @@ namespace lilMCR.SoftPhysics
         public SoftZones zoneSet;           // null when the quality leaves them out or the meshes have no room
         /// <summary>Every mesh the build may deform, read once.</summary>
         public readonly List<KeyValuePair<SkinnedMeshRenderer, SoftSkin>> skins = new List<KeyValuePair<SkinnedMeshRenderer, SoftSkin>>();
-        public int physBones, colliders, contacts;          // on the avatar now
-        public int addPhysBones, addColliders, addContacts;  // what the build adds
+        public SoftCost now, add;           // on the avatar, and what the build adds
 
         public bool Ok { get { return issue == SoftIssue.None; } }
 
@@ -127,7 +126,7 @@ namespace lilMCR.SoftPhysics
             return list.Count > 0;
         }
 
-        static bool IsOn(VRCPhysBoneBase pb) { return pb.enabled && pb.gameObject.activeInHierarchy; }
+        internal static bool IsOn(VRCPhysBoneBase pb) { return pb.enabled && pb.gameObject.activeInHierarchy; }
 
         /// <summary>The torso at the height of the breasts, measured on the skin.</summary>
         static SoftTorso Ribs(SoftPlan plan, SoftSkin skin)
@@ -244,7 +243,7 @@ namespace lilMCR.SoftPhysics
             plan.tuning = SoftTuning.Resolve(settings.feel, settings.sliders);
             plan.arms = SoftArm.Find(avatar, anim, plan.body, plan.tuning.arms);
             plan.FindWalls();
-            plan.Count(avatar, settings.quality);
+            plan.Count(avatar, all, settings.quality);
             if (plan.quality >= SoftQuality.Medium)
             {
                 foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -258,7 +257,7 @@ namespace lilMCR.SoftPhysics
                 if (plan.zones)
                 {
                     plan.zoneSet = SoftZones.Create(plan, plan.field, plan.skins);
-                    if (plan.zoneSet == null) { plan.zones = false; plan.Cost(plan.quality); }
+                    if (plan.zoneSet == null) { plan.zones = false; plan.add = plan.Cost(); }
                 }
                 plan.Meeting();
                 plan.PlanPress(avatar, settings);
@@ -303,8 +302,8 @@ namespace lilMCR.SoftPhysics
             foreach (KeyValuePair<Renderer, int> s in pressSlots) renderers.Add(s.Key);
             int groups = (renderers.Count + 3) / 4;
             int more = 2 + (ArmsPush ? arms.Count : 0) + groups + (MacaronIndentBridge.HasIndent != null && MacaronIndentBridge.HasIndent(avatar) ? 0 : groups);
-            if (settings.quality == SoftQuality.Auto && !Fits(contacts, addContacts + more, ContactLimits)) { pressSlots.Clear(); noDents = SoftNoDents.Contacts; return; }
-            addContacts += more;
+            if (settings.quality == SoftQuality.Auto && !now.Fits(new SoftCost { contacts = add.contacts + more })) { pressSlots.Clear(); noDents = SoftNoDents.Contacts; return; }
+            add.contacts += more;
             skinPress = true;
             dent = DentOf(Mathf.Abs(avatar.transform.lossyScale.x)) * tuning.dent;
             if (all) designedPress = Mathf.Min(Room * Mathf.Min(left.shape.radius, right.shape.radius), 0.4f * Mathf.Min(left.shape.depth, right.shape.depth));
@@ -841,42 +840,33 @@ namespace lilMCR.SoftPhysics
 
         // ---------------------------------------------------------------- cost
 
-        void Count(GameObject avatar, SoftQuality wanted)
+        void Count(GameObject avatar, VRCPhysBoneBase[] all, SoftQuality wanted)
         {
-            physBones = avatar.GetComponentsInChildren<VRCPhysBoneBase>(true).Length;
-            colliders = avatar.GetComponentsInChildren<VRCPhysBoneColliderBase>(true).Length;
-            contacts = avatar.GetComponentsInChildren<ContactBase>(true).Length;
+            now = SoftCost.Of(avatar);
+            foreach (List<VRCPhysBoneBase> list in new[] { left.own, right.own, both })
+                foreach (VRCPhysBoneBase pb in list) alone[pb] = SoftCost.Of(avatar, pb);
+            foreach (VRCPhysBoneBase pb in all)
+                if (pb.colliders != null) used.UnionWith(pb.colliders);
             if (wanted != SoftQuality.Auto)
             {
                 quality = wanted;
                 zones = quality >= SoftQuality.High;
-                Cost(quality);
+                add = Cost();
                 return;
             }
             for (quality = SoftQuality.Ultra; quality > SoftQuality.Low; quality--)
             {
                 zones = quality >= SoftQuality.High;
-                Cost(quality);
+                add = Cost();
+                if (now.Fits(add)) return;
+                if (!zones) continue;
                 // The zones are the first thing to give up: two PhysBones for the smallest visible change.
-                if (zones && !Fits(physBones, addPhysBones, BoneLimits)) { zones = false; Cost(quality); }
-                if (Fits(physBones, addPhysBones, BoneLimits) && Fits(colliders, addColliders, BoneLimits) && Fits(contacts, addContacts, ContactLimits)) return;
+                zones = false;
+                add = Cost();
+                if (now.Fits(add)) return;
             }
             zones = false;
-            Cost(quality);
-        }
-
-        // VRChat PC ranks, "Medium" and "Poor". PhysBones and their colliders have the same limits.
-        static readonly int[] BoneLimits = { 16, 32 }, ContactLimits = { 24, 32 };
-
-        /// <summary>
-        /// The avatar stays within "Medium", or within the rank it already has below that. Taking things away from an avatar
-        /// that is past the last limit would cost quality and gain nothing.
-        /// </summary>
-        internal static bool Fits(int now, int add, int[] limits)
-        {
-            foreach (int limit in limits)
-                if (now <= limit) return now + add <= limit;
-            return true;
+            add = Cost();
         }
 
         /// <summary>
@@ -902,19 +892,63 @@ namespace lilMCR.SoftPhysics
             return q >= SoftQuality.High && (t.flow > 0f || t.side > 0f || t.flatten > 0f || t.lengthen > 0f || t.spread > 0f);
         }
 
-        void Cost(SoftQuality q)
+        // What SoftRig makes of the current quality, in the SDK's way of counting. The dents add their contacts in PlanPress.
+        SoftCost Cost()
         {
-            int own = 0;
-            if (left.own.Count == 0) own++;
-            if (right.own.Count == 0) own++;
+            var c = new SoftCost();
+            bool ultra = quality >= SoftQuality.Ultra, flows = Flows(quality);
             // One PhysBone for both sides is split in two.
-            addPhysBones = both.Count > 0 && left.own.Count == 0 && right.own.Count == 0 ? 2 - both.Count : own;
-            addColliders = 0;
-            addContacts = 0;
-            if (Flows(q)) { addPhysBones++; addContacts = 4; }
-            if (zones) addPhysBones += 2;
-            if (q >= SoftQuality.Ultra) addColliders = (tuning.arms > 0f ? arms.FindAll(a => a.own == null).Count : 0) + (both.Count > 1 && left.own.Count == 0 ? 0 : 2);
+            bool split = both.Count == 1 && left.own.Count == 0 && right.own.Count == 0;
+            bool swings = true;
+            int feel = 0;       // sides with a chain that collides: the SDK counts only colliders that something uses
+            foreach (SoftSidePlan side in new[] { left, right })
+            {
+                if (both.Count > 0 && side.own.Count == 0 && !split) { swings = false; continue; }
+                List<VRCPhysBoneBase> old = split ? both : side.own;
+                foreach (VRCPhysBoneBase pb in old) Chain(ref c, pb, SwingBones, ultra ? 1 : 0, !split || side == left);
+                if (old.Count == 0) Chain(ref c, null, SwingBones, ultra ? 1 : 0, false);
+                if (old.Count == 0 || old.Exists(Collides)) feel++;
+                SoftSwing swing = SoftSwing.Of(frame, side);
+                swing.Tune(tuning);
+                c.constraints += swing.Even ? 2 : 3;
+                if (flows) c.constraints += Outward(side, swing, tuning) != 0f ? 3 : 1;
+            }
+            if (!split)
+                foreach (VRCPhysBoneBase pb in both) Chain(ref c, pb, alone[pb].transforms, 0, true);
+            if (ArmsPush && (feel > 0 || both.Exists(Collides))) c.colliders += arms.FindAll(a => a.own == null || !used.Contains(a.own)).Count;
+            if (ultra && swings) { c.colliders += feel; c.constraints++; }
+            if (flows) { c.physBones++; c.transforms += 2; c.contacts += 4; }
+            if (zones) { c.physBones += 2; c.transforms += 2 * (1 + SoftZoneSide.Count); }
+            // The SDK counts constraints that never ran as one after another.
+            c.depth = c.constraints;
+            return c;
         }
+
+        const int SwingBones = 2;       // the lever and the weight
+
+        static bool Collides(VRCPhysBoneBase pb) { return pb.allowCollision != VRCPhysBoneBase.AdvancedBool.False; }
+
+        // One PhysBone that the rig sets up anew, in place of an old one unless that is counted already.
+        void Chain(ref SoftCost c, VRCPhysBoneBase old, int bones, int walls, bool replaces)
+        {
+            var with = new List<VRCPhysBoneColliderBase>();
+            if (old != null && old.colliders != null) with.AddRange(old.colliders.FindAll(x => x != null && !this.walls.Contains(x) && !Replaced(x)));
+            if (old == null || Collides(old))
+            {
+                if (ArmsPush) walls += arms.FindAll(a => a.own == null || !with.Contains(a.own)).Count;
+            }
+            else walls = 0;
+            c.physBones++;
+            c.transforms += bones;
+            c.checks += (bones - 1) * (with.Count + walls);
+            if (!replaces) return;
+            c.physBones--;
+            c.transforms -= alone[old].transforms;
+            c.checks -= alone[old].checks;
+        }
+
+        readonly Dictionary<VRCPhysBoneBase, SoftCost> alone = new Dictionary<VRCPhysBoneBase, SoftCost>();      // what each of the breasts' own costs now
+        readonly HashSet<VRCPhysBoneColliderBase> used = new HashSet<VRCPhysBoneColliderBase>();
     }
 }
 #endif

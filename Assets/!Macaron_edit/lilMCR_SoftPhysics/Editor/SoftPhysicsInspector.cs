@@ -331,12 +331,12 @@ namespace lilMCR.SoftPhysics
                     : SoftText.T("角色沒有胸部 PhysBone，會在複本上新增。"));
                 if (SoftPlan.Asleep(plan.left.own) || SoftPlan.Asleep(plan.right.own) || SoftPlan.Asleep(plan.both))
                     Line(SoftText.T("角色原本的胸部 PhysBone 是關閉的，會在複本上打開；同一邊有好幾條、由選單挑選的則維持原樣。"));
-                Line(SoftText.F("新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", plan.addPhysBones, plan.addColliders, plan.addContacts,
+                Line(SoftText.F("新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", plan.add.physBones, plan.add.colliders, plan.add.contacts,
                     SoftText.MenuBits(c.menu, plan.quality == SoftQuality.Low)));
                 if (plan.zoneSet != null)
                     Line(SoftText.F("左右各分成中心與下緣、內側、外側四區，外圍會稍晚跟上（最多 {0:0.#} 度）。", plan.zoneSet.Left.angle));
                 else if (plan.quality >= SoftQuality.High)
-                    Line(SoftText.T("沒有使用四區權重：網格的骨骼權重已滿，或自動品質為了留在上限內而省略。"));
+                    Line(SoftText.T("沒有使用四區權重：網格的骨骼權重已滿，或「自動偵測評級」為了留在上限內而省略。"));
                 if (plan.ArmsPush && plan.arms.Count > 0)
                     Line(SoftText.F("手臂：上臂半徑約 {0:0.0} cm、前臂約 {1:0.0} cm，沿用角色原有的碰撞體 {2} 個。", 100f * plan.arms[0].Radius,
                         100f * plan.arms[Mathf.Min(1, plan.arms.Count - 1)].Radius, plan.arms.FindAll(a => a.own != null).Count));
