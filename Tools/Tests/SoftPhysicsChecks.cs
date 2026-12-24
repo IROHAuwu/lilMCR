@@ -1237,7 +1237,7 @@ public static class SoftPhysicsChecks
                 // Fine triangles come with it, at the usual length of their edges.
                 Check(label + "contact tessellation", body.GetFloat("_MCR_IndentTessEnable") == 1f && Mathf.Approximately(body.GetFloat("_MCR_IndentTessTargetEdge"), 0.002f));
                 // The skin knows that it lies 4 mm below the cloth: 3 mm in steps of 0.25 mm.
-                int[] Steps(string name) { var uv = new List<Vector2>(); skins.First(r => r.name == name).sharedMesh.GetUVs(6, uv); return uv.Select(p => Mathf.RoundToInt(0.25f * p.y)).ToArray(); }
+                int[] Steps(string name) { var uv = new List<Vector2>(); skins.First(r => r.name == name).sharedMesh.GetUVs(6, uv); return uv.Select(p => Mathf.RoundToInt(0.25f * p.y) % 64).ToArray(); }
                 int[] under = Steps("Body");
                 Check(label + $"layers {under.Count(n => n > 0)} {under.DefaultIfEmpty(0).Max()}", mode == 2 ? under.All(n => n == 0) : under.Count(n => n > 0) > 50 && under.Max() == 12);
                 if (mode != 2) Check(label + "nothing above the cloth", Steps("Shirt").All(n => n == 0));
@@ -1306,9 +1306,11 @@ public static class SoftPhysicsChecks
             var skins = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true);
             SkinnedMeshRenderer body = skins.First(r => r.name == "Body"), cloth = skins.First(r => r.name == "Shirt");
             List<Vector2> Data(SkinnedMeshRenderer r) { var uv = new List<Vector2>(); r.sharedMesh.GetUVs(6, uv); return uv; }
-            int[] Steps(SkinnedMeshRenderer r) { return Data(r).Select(p => Mathf.RoundToInt(0.25f * p.y)).ToArray(); }
+            int[] Steps(SkinnedMeshRenderer r) { return Data(r).Select(p => Mathf.RoundToInt(0.25f * p.y) % 64).ToArray(); }
             int[] under = Steps(body), middle = Steps(cloth);
             Check($"put away: cloth {middle.Max()} skin {under.Max()}", middle.Max() == 12 && under.Max() == 24);
+            // The shirt lies under nothing that is worn, the skin under it does.
+            Check("put away: bare", Data(cloth).All(p => Mathf.RoundToInt(0.25f * p.y) >= 64 == Mathf.RoundToInt(0.25f * p.y) % 64 > 0) && Data(body).Count(p => p.y > 192f) < Data(body).Count(p => p.y > 1f && p.y < 192f));
             Check("put away: nothing above the dress", Steps(skins.First(r => r.name == "Dress")).All(n => n == 0));
             // Decoded like MCR_IndentDecodeUV6.
             Vector3[] Directions(SkinnedMeshRenderer r)
@@ -2090,7 +2092,7 @@ public static class SoftPhysicsChecks
                 SkinnedMeshRenderer body = f.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body");
                 var uv = new List<Vector2>();
                 body.sharedMesh.GetUVs(6, uv);
-                float Depth(int v) { return 0.00025f * Mathf.Round(0.25f * uv[v].y); }
+                float Depth(int v) { return 0.00025f * (Mathf.RoundToInt(0.25f * uv[v].y) % 64); }
                 Vector3[] at = body.sharedMesh.vertices;
                 int[] t = body.sharedMesh.triangles;
                 float steepest = 0f, deepest = 0f;
@@ -2185,7 +2187,7 @@ public static class SoftPhysicsChecks
         #define LIL_SAMPLE_2D_LOD(t,s,u,l) t.SampleLevel(s,u,l)
         #define LIL_COMMON_INCLUDED 1
         #define LIL_MATRIX_M _TestMatrix
-        float4x4 _TestView, _TestProj; float _TestStep;
+        float4x4 _TestView, _TestProj; float _TestStep; float4 _TestCorners;
         #define LIL_MATRIX_V _TestView
         #define LIL_MATRIX_P _TestProj
         struct lilFragData { float3 N,origN,L,V,reflectionN,matcapN,matcap2ndN; float3x3 TBN,cameraMatrix; float ln,nvabs,nv; float2 uvRim,uvMat,uvMain; };
@@ -2202,6 +2204,7 @@ public static class SoftPhysicsChecks
             Macaron_IndentOS(p, n, t, i.uv6, i.uv, true, shade);
             V o;
             o.w = float4(lilTransformOStoWS(p.xyz), i.id + 1.0);
+            if(_TestCorners.w > 0.5) MCR_INDENT_UV6_TRI(i.uv6.y, _TestCorners.x, _TestCorners.y, _TestCorners.z, float3(0.25, 0.5, 0.25))
             if(_TestStep > 0.5) MCR_IndentStepBack(o.w.xyz, i.uv6);
             float2 at = (float2(i.id % (uint)_TestSize.x, i.id / (uint)_TestSize.x) + 0.5) / _TestSize.xy * 2.0 - 1.0;
             #if UNITY_UV_STARTS_AT_TOP
@@ -2218,8 +2221,8 @@ public static class SoftPhysicsChecks
     }
 
     /// <summary>World places of all vertices of a renderer of the preview, before and after Skin Press. With a camera: where the
-    /// depth of the skin is drawn for it.</summary>
-    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null)
+    /// depth of the skin is drawn for it. With corners: as a point of a tessellated triangle that has these three values in UV6.y.</summary>
+    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null, Vector3? corners = null)
     {
         Material from = r.sharedMaterials.First(m => m != null && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
         var material = new Material(shader);
@@ -2268,6 +2271,8 @@ public static class SoftPhysicsChecks
             material.SetFloat("_TestStep", view.HasValue ? 1f : 0f);
             material.SetMatrix("_TestView", view ?? Matrix4x4.identity);
             material.SetMatrix("_TestProj", projection ?? Matrix4x4.identity);
+            Vector3 three = corners ?? Vector3.zero;
+            material.SetVector("_TestCorners", new Vector4(three.x, three.y, three.z, corners.HasValue ? 1f : 0f));
             rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             RenderTexture.active = rt;
             GL.Clear(false, true, Color.clear);
@@ -2433,11 +2438,12 @@ public static class SoftPhysicsChecks
                 using (var f = new Fixture(true))
                 {
                     f.root.transform.localScale = size * Vector3.one;
-                    SkinnedMeshRenderer coat = f.Patch("Coat", 24, 0.008f, 0.7f);
-                    // The coat and the shirt leave the right end of the patch bare.
+                    SkinnedMeshRenderer coat = f.Patch("Coat", 24, 0.008f, 0.7f), dress = f.Patch("Dress", 24, 0.012f, 0.7f);
+                    // The coat and the shirt leave the right side bare. The dress would cover it, but is put away.
                     foreach (SkinnedMeshRenderer r in new[] { f.cloth, coat }) Half(r);
                     f.body.sharedMaterial = f.Own(new Material(look) { name = "Skin" });
-                    f.cloth.sharedMaterial = coat.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
+                    dress.enabled = false;
+                    f.cloth.sharedMaterial = coat.sharedMaterial = dress.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
                     var w = (EditorWindow)ScriptableObject.CreateInstance(type);
                     try
                     {
@@ -2484,18 +2490,21 @@ public static class SoftPhysicsChecks
                                         most[r.name] = Mathf.Max(most[r.name], step.magnitude);
                                         forward = Mathf.Max(forward, -Vector3.Dot(step, sight));
                                         sideways = Mathf.Max(sideways, Vector3.Cross(step, sight).magnitude);
-                                        if (uv[v].y <= 1f) bare = Mathf.Max(bare, step.magnitude);
+                                        if (uv[v].y <= 1f || uv[v].y > 192f || Mathf.Abs(Mathf.Abs(uv[v].x) - 4f) < 2f) bare = Mathf.Max(bare, step.magnitude);     // an arm: 4
                                     }
                                     string label = $"size {size}, {what}, {r.name}, {eye.name}: ";
                                     Check(label + $"nothing on the screen moves {1000f * sideways:F4} mm", sideways < 5e-6f);
                                     Check(label + $"never closer {1000f * forward:F4} mm", forward < 5e-6f);
-                                    Check(label + $"bare skin stays {1000f * bare:F4} mm", bare < 1e-6f);
+                                    Check(label + $"bare skin and arms stay {1000f * bare:F4} mm", bare < 1e-6f);
                                 }
                             }
                             return most;
                         }
 
-                        Check("three layers", all.Length == 3);
+                        Check("three layers and one put away", all.Length == 4);
+                        var under = new List<Vector2>();
+                        all.First(r => r.name == "Body").sharedMesh.GetUVs(6, under);
+                        Check("the dress is known", under.Count(p => p.y > 192f) > 50 && under.Count(p => p.y > 1f && p.y < 192f) > 50);
                         float Step(string name) { return all.First(r => r.name == name).sharedMaterials.First(m => m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON")).GetVector("_MCR_IndentBreastFrame").w; }
                         Check($"clothes step less than skin {Step("Shirt")} {Step("Body")}", Step("Shirt") > 0f && Step("Shirt") < 0.5f * Step("Body"));
                         Wait(2f);
@@ -2519,6 +2528,17 @@ public static class SoftPhysicsChecks
                             Check($"size {size}: not without end {1000f * far["Body"]:F1} mm", far["Body"] < 0.045f * size);
                             last = far["Body"];
                         }
+                        // Between bare skin (256 more) and skin that nothing lies above, everything is bare.
+                        float Between(Vector3 corners)
+                        {
+                            SkinnedMeshRenderer r = all.First(x => x.name == "Body");
+                            Pressed(shader, r, out _, out Vector3[] at);
+                            Pressed(shader, r, out _, out Vector3[] drawn, eyes[0].view, eyes[0].projection, corners);
+                            return at.Select((x, v) => (x - drawn[v]).magnitude).Max();
+                        }
+                        Check($"size {size}: tessellated bare skin stays", Between(new Vector3(304f, 0f, 0f)) == 0f && Between(new Vector3(0f, 264f, 304f)) == 0f);
+                        float clothed = Between(new Vector3(24f, 24f, 24f)), partly = Between(new Vector3(24f, 304f, 24f));
+                        Check($"size {size}: tessellated skin steps as far as it is clothed {1000f * clothed:F2} {1000f * partly:F2} mm", clothed > 0.001f * size && Mathf.Abs(partly - 0.5f * clothed) < 0.02f * clothed);
                         sim.GetType().GetMethod("Let").Invoke(sim, new object[] { false });
                         Wait(4f);
                         foreach (var x in Steps("let go")) Check($"size {size}: {x.Key} comes back {1000f * x.Value:F4} mm", x.Value < 0.0003f * size);

@@ -29,7 +29,8 @@ namespace liltoon_MCR.Indent
         struct Triangle
         {
             public Vector3 a, ab, ac, normal;       // the normal is twice the area long
-            public int renderer, va, vb, vc;
+            public int renderer, slot, va, vb, vc;
+            public bool arm;                        // skin of an arm, a sleeve or a glove
         }
 
         sealed class Surface
@@ -39,8 +40,10 @@ namespace liltoon_MCR.Indent
             public Vector3[] ownNormals;            // the renderer's space
             public Vector4[] ownTangents;           // null: the mesh has none
             public Matrix4x4 place;
+            public int[] slots;             // the material of a vertex
             public bool[] used;             // the vertex is drawn by a material with the breast profile, and by no other
             public bool worn;
+            public int[] arms;              // not 0: the vertex goes with an arm. Null: none does
         }
 
         struct Hit
@@ -184,12 +187,13 @@ namespace liltoon_MCR.Indent
             if (breasts.Count == 0) return result;
 
             float scale = Mathf.Max(1e-4f, Mathf.Abs(avatar.transform.lossyScale.x));
+            Animator animator = avatar.GetComponent<Animator>();
             var surfaces = new List<Surface>();
             var triangles = new List<Triangle>();
             var grid = new Dictionary<Vector3Int, List<int>>();
             foreach (Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
-                Surface s = Read(r, breasts, surfaces.Count, scale, triangles, grid);
+                Surface s = Read(r, animator, breasts, surfaces.Count, scale, triangles, grid);
                 if (s != null) surfaces.Add(s);
             }
             if (triangles.Count == 0) return result;
@@ -203,6 +207,14 @@ namespace liltoon_MCR.Indent
                 Surface s = surfaces[i];
                 SmoothNormalBaker.Cover[] covers = null;
                 float[] depth = null;
+                int own = 0;        // the slot of the vertex
+                // The belly is not clothed by the breast over it, nor an armpit by its own folds. And what is worn does not lie
+                // under what is put away.
+                Predicate<Hit> clothes = h =>
+                {
+                    Triangle t = triangles[h.triangle];
+                    return t.renderer == i ? t.slot != own : !s.worn || surfaces[t.renderer].worn;
+                };
                 for (int v = 0; v < s.points.Length; v++)
                 {
                     if (!s.used[v] || !Inside(s.points[v], breasts)) continue;
@@ -214,26 +226,36 @@ namespace liltoon_MCR.Indent
                         normal = SmoothNormalBaker.EncodeToTangentOctahedral(s.place.transpose.MultiplyVector(up), s.ownNormals[v],
                             s.ownTangents != null ? s.ownTangents[v] : SmoothNormalBaker.NoTangent),
                     };
-                    Above(s.points[v], up, Reach * scale, scale, surfaces, triangles, grid, seen, ++way, hits);
+                    // An arm that hangs beside the chest does not cover it, and will be elsewhere the next moment.
+                    bool arm = s.arms != null && s.arms[v] != 0;
+                    Above(s.points[v], up, arm, Reach * scale, scale, triangles, grid, seen, ++way, hits);
                     if (covers == null)
                     {
                         covers = new SmoothNormalBaker.Cover[s.points.Length];
                         depth = new float[s.points.Length];
                     }
                     if (hits.Count > 0) depth[v] = Mathf.Min(Below(hits, surfaces, triangles, Gap * scale), Most * scale);
-                    else
+                    own = s.slots[v];
+                    cover.bare = !hits.Exists(clothes);
+                    if (cover.bare)
                     {
-                        // Too far to be pressed together, so the least there is will do: another piece covers it. The belly
-                        // under a breast is not covered by it.
-                        Above(s.points[v], up, Far * scale, scale, surfaces, triangles, grid, seen, ++way, hits);
-                        foreach (Hit h in hits)
-                            if (triangles[h.triangle].renderer != i) depth[v] = Step * scale;
+                        // Too far to be pressed together, so the least there is will do.
+                        Above(s.points[v], up, arm, Far * scale, scale, triangles, grid, seen, ++way, hits);
+                        if (hits.Exists(clothes))
+                        {
+                            cover.bare = false;
+                            depth[v] = Mathf.Max(depth[v], Step * scale);
+                        }
                     }
                     covers[v] = cover;
                 }
                 if (covers == null) continue;
                 Even(s, i, triangles, covers, depth);
-                for (int v = 0; v < covers.Length; v++) covers[v].steps = (byte)Mathf.RoundToInt(depth[v] / (Step * scale));
+                for (int v = 0; v < covers.Length; v++)
+                {
+                    covers[v].steps = (byte)Mathf.RoundToInt(depth[v] / (Step * scale));
+                    if (covers[v].steps == 0) covers[v].bare = false;       // nothing to tell
+                }
                 result[s.renderer] = covers;
             }
             return result;
@@ -306,7 +328,7 @@ namespace liltoon_MCR.Indent
             return most;
         }
 
-        static void Above(Vector3 from, Vector3 up, float reach, float scale, List<Surface> surfaces, List<Triangle> triangles,
+        static void Above(Vector3 from, Vector3 up, bool arm, float reach, float scale, List<Triangle> triangles,
             Dictionary<Vector3Int, List<int>> grid, int[] seen, int way, List<Hit> hits)
         {
             hits.Clear();
@@ -327,6 +349,7 @@ namespace liltoon_MCR.Indent
                             if (seen[i] == way) continue;
                             seen[i] = way;
                             Triangle t = triangles[i];
+                            if (t.arm && !arm) continue;
                             // Only what looks the same way covers; its lining is no layer of its own.
                             Vector3 n = t.normal;
                             float facing = Vector3.Dot(n, up);
@@ -341,7 +364,7 @@ namespace liltoon_MCR.Indent
                     }
         }
 
-        static Surface Read(Renderer r, List<Vector4> breasts, int index, float scale, List<Triangle> triangles, Dictionary<Vector3Int, List<int>> grid)
+        static Surface Read(Renderer r, Animator animator, List<Vector4> breasts, int index, float scale, List<Triangle> triangles, Dictionary<Vector3Int, List<int>> grid)
         {
             Material[] materials = r.sharedMaterials;
             if (!Array.Exists(materials, IsBreast)) return null;
@@ -349,10 +372,13 @@ namespace liltoon_MCR.Indent
             if (mesh == null || mesh.vertexCount == 0 || mesh.subMeshCount == 0) return null;
             var s = new Surface { renderer = r, worn = r.enabled && r.gameObject.activeInHierarchy };
             if (!Pose(r, mesh, s)) return null;
+            s.arms = SmoothNormalBaker.ComputeVertexHandSides(mesh, mesh.vertexCount, r as SkinnedMeshRenderer, animator, true);
 
             s.used = new bool[s.points.Length];
+            s.slots = new int[s.points.Length];
             var shared = new bool[s.points.Length];
             var covers = new List<int>();
+            var slots = new List<int>();        // of each triangle
             for (int i = 0; i < Mathf.Max(materials.Length, mesh.subMeshCount); i++)
             {
                 // Extra materials draw the last submesh again.
@@ -362,10 +388,12 @@ namespace liltoon_MCR.Indent
                 int[] corners = mesh.GetTriangles(sub);
                 foreach (int v in corners)
                 {
-                    if (breast) s.used[v] = true;
+                    if (breast) { s.used[v] = true; s.slots[v] = i; }
                     else if (i < materials.Length && materials[i] != null) shared[v] = true;
                 }
-                if (breast) covers.AddRange(corners);
+                if (!breast) continue;
+                covers.AddRange(corners);
+                for (int t = 0; t + 2 < corners.Length; t += 3) slots.Add(i);
             }
             // Other materials would read the value as a normal.
             for (int v = 0; v < shared.Length; v++)
@@ -375,8 +403,9 @@ namespace liltoon_MCR.Indent
             {
                 Vector3 a = s.points[covers[t]], b = s.points[covers[t + 1]], c = s.points[covers[t + 2]];
                 if (!Inside(a, breasts) && !Inside(b, breasts) && !Inside(c, breasts)) continue;
-                var made = new Triangle { a = a, ab = b - a, ac = c - a, renderer = index, va = covers[t], vb = covers[t + 1], vc = covers[t + 2] };
+                var made = new Triangle { a = a, ab = b - a, ac = c - a, renderer = index, slot = slots[t / 3], va = covers[t], vb = covers[t + 1], vc = covers[t + 2] };
                 made.normal = Vector3.Cross(made.ab, made.ac);
+                made.arm = s.arms != null && s.arms[made.va] != 0 && s.arms[made.vb] != 0 && s.arms[made.vc] != 0;
                 if (!(made.normal.sqrMagnitude > 0f)) continue;
                 Vector3Int least = Place(Vector3.Min(a, Vector3.Min(b, c)), scale), most = Place(Vector3.Max(a, Vector3.Max(b, c)), scale);
                 // A mesh this coarse has no shape to press.

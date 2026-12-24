@@ -17,6 +17,7 @@ namespace liltoon_MCR.Indent
         private const float PositionQuantizeScale = 10000f;
         private const float SmallMesh = 0.02f;
         private const float HandOffset = 4f;
+        private const int BareSteps = 64;            // more than a depth can have
         private const float ShareSteps = 64f;       // for a whole share; the shader holds the same number, times HandOffset
         private const float HandWeightThreshold = 0.5f;
         /// <summary>For a mesh that has no tangents. The shader uses the same one.</summary>
@@ -62,6 +63,8 @@ namespace liltoon_MCR.Indent
         {
             /// <summary>How far below the outermost layer, in steps of the shader.</summary>
             public byte steps;
+            /// <summary>All of it is put away: the vertex is bare at the moment.</summary>
+            public bool bare;
             /// <summary><see cref="normal"/> takes the place of the vertex's own smooth normal.</summary>
             public bool turned;
             /// <summary>The direction it is pressed in, encoded in the tangent space of the vertex.</summary>
@@ -126,7 +129,7 @@ namespace liltoon_MCR.Indent
                     int steps = Mathf.RoundToInt(ShareSteps * Mathf.Clamp(shares[i], -1f, 1f));
                     if (Mathf.Abs(steps) > 1) oct.x += HandOffset * steps;
                 }
-                oct.y += HandOffset * cover.steps;
+                oct.y += HandOffset * (cover.bare ? BareSteps + cover.steps : cover.steps);
                 uv6.Add(oct);
             }
 
@@ -281,7 +284,8 @@ namespace liltoon_MCR.Indent
             return new Vector2(Mathf.Clamp(oct.x, -1f, 1f), Mathf.Clamp(oct.y, -1f, 1f));
         }
 
-        private static int[] ComputeVertexHandSides(Mesh mesh, int vertCount, SkinnedMeshRenderer smr, Animator animator, bool wholeArms)
+        /// <summary>1 on the left hand (or arm), -1 on the right one, 0 elsewhere. Null: the mesh has neither.</summary>
+        internal static int[] ComputeVertexHandSides(Mesh mesh, int vertCount, SkinnedMeshRenderer smr, Animator animator, bool wholeArms)
         {
             if (smr == null || animator == null || !animator.isHuman) return null;
 

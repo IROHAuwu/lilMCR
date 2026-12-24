@@ -226,6 +226,9 @@ v2f domain(lilTessellationFactors hsConst, const OutputPatch<MCR_TESS_CP, 3> inp
     #endif
     #if defined(LIL_APP_TEXCOORD6)
         MCR_TRI_INTERP_CP(input,output,bary,uv6);
+    #if defined(_MCR_INDENT_ON)
+        MCR_INDENT_UV6_TRI(output.uv6.y, MCR_TESS_APP(input[0]).uv6.y, MCR_TESS_APP(input[1]).uv6.y, MCR_TESS_APP(input[2]).uv6.y, bary)
+    #endif
     #endif
     #if defined(LIL_APP_TEXCOORD7)
         MCR_TRI_INTERP_CP(input,output,bary,uv7);

@@ -55,12 +55,25 @@ float3 MCR_IndentOctDecodeTS(float2 e)
 // the left. The first step is left out, it means a hand. See MacaronIndentShares.
 #if defined(_MCR_INDENT_ON) && defined(_MCR_INDENT_BREAST_ON)
 #define MCR_INDENT_UV6_NORMAL(oy) oy -= 4.0 * floor(0.25 * oy + 0.5);
+// 256 more: all the clothes above it are put away, so the skin is bare. The corners of a tessellated triangle may differ. The
+// domain takes it off for each of them and keeps how much of the point is clothed.
+#define MCR_INDENT_UV6_BARE(y) ((y) > 192.0)
+#define MCR_INDENT_UV6_LAYER(y) (MCR_INDENT_UV6_BARE(y) ? (y) - 256.0 : (y))
+#define MCR_INDENT_UV6_CLOTHED(y) (MCR_INDENT_UV6_BARE(y) ? 0.0 : saturate(0.25 * ((y) - 1.0)))
+static float mcrClothed = -1.0;
+#define MCR_INDENT_UV6_TRI(y, y0, y1, y2, bary) \
+    { \
+        float mcrBare = dot(bary, float3(MCR_INDENT_UV6_BARE(y0), MCR_INDENT_UV6_BARE(y1), MCR_INDENT_UV6_BARE(y2))); \
+        y -= 256.0 * mcrBare; \
+        mcrClothed = dot(bary, float3(MCR_INDENT_UV6_CLOTHED(y0), MCR_INDENT_UV6_CLOTHED(y1), MCR_INDENT_UV6_CLOTHED(y2))); \
+    }
 #define MCR_INDENT_UV6_SHARE(ox, hand) if(abs(uv6.x) > 6.0) { hand = 0; ox = uv6.x - 4.0 * floor(0.25 * uv6.x + 0.5); }
 #define MCR_INDENT_UV6_NO_HAND(x) if(abs(x) > 6.0) return 0;
 // The direction in UV6 matters on every mesh here, so one without tangents gets the frame the build used for it.
 #define MCR_INDENT_UV6_FRAME(t) if(dot(t.xyz, t.xyz) <= 1e-12) t = float4(1.0, 0.0, 0.0, 1.0);
 #else
 #define MCR_INDENT_UV6_NORMAL(oy)
+#define MCR_INDENT_UV6_TRI(y, y0, y1, y2, bary)
 #define MCR_INDENT_UV6_SHARE(ox, hand)
 #define MCR_INDENT_UV6_NO_HAND(x)
 #define MCR_INDENT_UV6_FRAME(t)
@@ -752,7 +765,7 @@ static float mcrBreastShare = 0.0;
 // evaluated where the outermost one lies and makes the same way, so the distance between them stays.
 // Between the corners of a tessellated triangle UV6.y also holds a little of the normal, which is below 0.07 mm here.
 #define MCR_INDENT_OUTSIDE(uv6, posHand) \
-    float3 mcrLayer = smoothWS * (_MCR_IndentUV6Ready > 0.5 ? max(uv6.y - 1.0, 0.0) * 6.25e-5 * selfScale : 0.0); \
+    float3 mcrLayer = smoothWS * (_MCR_IndentUV6Ready > 0.5 ? max(MCR_INDENT_UV6_LAYER(uv6.y) - 1.0, 0.0) * 6.25e-5 * selfScale : 0.0); \
     origPosWS += mcrLayer + MCR_BreastYield(mcrBreastShare) * mask; \
     posHand.xyz = origPosWS;
 #define MCR_INDENT_INSIDE(p) p -= mcrLayer;
@@ -805,7 +818,9 @@ float MCR_StepNear(float3 p, float4 breast, float3 rest, float share)
 // True when the place moves.
 bool MCR_IndentStepBack(inout float3 p, float2 uv6)
 {
-    float covered = _MCR_IndentUV6Ready > 0.5 ? saturate(0.25 * (uv6.y - 1.0)) : 0.0;
+    // An arm is no part of the chest, however close to it. It is marked like a hand.
+    bool chest = _MCR_IndentUV6Ready > 0.5 && abs(abs(uv6.x) - 4.0) > 2.0;
+    float covered = !chest ? 0.0 : mcrClothed >= 0.0 ? mcrClothed : MCR_INDENT_UV6_CLOTHED(uv6.y);
     float most = _MCR_IndentBreastFrame.w * MCR_STEP_MOST * max(mcrBreastLeft.w, mcrBreastRight.w);
     if(covered <= 0.0 || most <= 0.0 || mcrStep.x + mcrStep.y + mcrDented <= 1e-6) return false;
     float step = 0.0, share = MCR_BreastShare(uv6, 0);

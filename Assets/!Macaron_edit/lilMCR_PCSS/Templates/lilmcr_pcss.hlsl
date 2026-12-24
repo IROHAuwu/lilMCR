@@ -1524,6 +1524,7 @@ lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpTessAppdat
     int interpHand = (interpHandF > 0.5) ? 1 : ((interpHandF < -0.5) ? -1 : 0);
     #if defined(_MCR_INDENT_BREAST_ON)
         LIL_TRI_INTERPOLATION(input, output, bary, uv6);
+        MCR_INDENT_UV6_TRI(output.uv6.y, input[0].uv6.y, input[1].uv6.y, input[2].uv6.y, bary)
     #endif
     return lmpVertImpl(output, true, interpSmoothOS, interpHand);
 #else
