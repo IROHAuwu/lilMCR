@@ -169,6 +169,8 @@ public static class ShadowLockChecks
         Require(!Controller(avatar).parameters.Any(p => p.name.StartsWith(Lock, StringComparison.Ordinal)), "parameter without the submenu");
         Require(Rows(avatar, Lock).Length == 0 && rig.GetComponent<VRCRotationConstraint>() == null
             && avatar.GetComponentsInChildren<VRCContactReceiver>(true).Length == 0, "objects without the submenu");
+        MacaronLook look;
+        Require(!MacaronCore.CollectAnimatedMaterials(avatar).Look.TryGetValue(material, out look), "shader code without the submenu: " + look);
 
         Select("陰影方向", true);
         Update(avatar);
@@ -180,6 +182,8 @@ public static class ShadowLockChecks
         Require(Rows(avatar, Lock).Length == 1 && Rows(avatar, Lock)[0].transform.parent == Rows(avatar, "Macaron/Active")[0].transform.root.GetComponentsInChildren<Transform>(true)
             .First(t => t.name == ML.T("陰影方向")), "toggle inside the shadow direction submenu");
         Require(avatar.GetComponentsInChildren<VRCContactReceiver>(true).Length == 2 && avatar.GetComponentsInChildren<VRCContactSender>(true).Length == 1, "contacts");
+        Require(MacaronCore.CollectAnimatedMaterials(avatar).Look.TryGetValue(material, out look) && look == MacaronLook.ShadowLock
+            && MacaronCore.CollectAnimatedMaterials(avatar).Depth.Count == 0, "shader code with the submenu: " + look);
 
         Select("陰影方向", false);
         Update(avatar);

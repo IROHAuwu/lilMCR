@@ -18,6 +18,8 @@ namespace liltoon_MCR
         Pattern = 4,
         Transmission = 8,
         PcssHalftone = 16,
+        /// <summary>The light menu's "Lock to World". Off at rest on every material, so only builds use its keyword.</summary>
+        ShadowLock = 32,
     }
 
     // Offset Rim, halftone, droplets, shadow pattern and transmission: which materials can use them, and their keywords /
@@ -30,6 +32,7 @@ namespace liltoon_MCR
         public const string KeywordPattern = "_LMP_PATTERN_ON";
         public const string KeywordTransmission = "_LMP_TRANS_ON";
         public const string KeywordPcssHalftone = "_LMP_HALFTONE_ON";
+        public const string KeywordShadowLock = "_MCR_SHADOW_LOCK_ON";
 
         public const string PropRimMode = "_MCR_DepthRimMode";
         public const string PropRimGradient = "_MCR_OffsetRimGradient";
@@ -46,6 +49,7 @@ namespace liltoon_MCR
         public const string PropTransmission = "_lilMCRPCSS_Trans";
         public const string PropTransmissionMask = "_lilMCRPCSS_TransMask";
         public const string PropPcssHalftone = "_lilMCRPCSS_Halftone";
+        public const string PropShadowLock = "_MCR_AdjShadowLock";
         public const string PropPcssMode = "_lilMCRPCSS_Mode";
         private const string PropPcssDstBlend = "_lilMCRPCSS_DstBlend";
 
@@ -139,10 +143,13 @@ namespace liltoon_MCR
         private static bool SyncLook(Material m, MacaronLook keep, bool forBuildClone, bool apply)
         {
             bool changed = false;
+            MacaronLook stored = StoredKeepLook(m);
+            // Materials that are edited, and families without the keyword, do not need the lock.
+            bool hasLock = DeclaresKeyword(m, KeywordShadowLock);
+            if(!forBuildClone || !hasLock) keep &= ~MacaronLook.ShadowLock;
+            keep |= stored;
             if(forBuildClone)
             {
-                MacaronLook stored = StoredKeepLook(m);
-                keep |= stored;
                 if(keep != stored)
                 {
                     changed = true;
@@ -165,6 +172,7 @@ namespace liltoon_MCR
             changed |= SetKeyword(m, KeywordPattern, pattern, apply);
             changed |= SetKeyword(m, KeywordTransmission, trans, apply);
             changed |= SetKeyword(m, KeywordPcssHalftone, pcssHalftone, apply);
+            changed |= SetKeyword(m, KeywordShadowLock, hasLock && (keep & MacaronLook.ShadowLock) != 0, apply);
 
             if(m.HasProperty(PropPcssDstBlend))
             {
@@ -272,6 +280,7 @@ namespace liltoon_MCR
                 case "material." + PropPattern: return MacaronLook.Pattern;
                 case "material." + PropTransmission: return MacaronLook.Transmission;
                 case "material." + PropPcssHalftone: return MacaronLook.PcssHalftone;
+                case "material." + PropShadowLock: return MacaronLook.ShadowLock;
                 default: return MacaronLook.None;
             }
         }

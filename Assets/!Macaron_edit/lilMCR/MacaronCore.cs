@@ -834,7 +834,7 @@ namespace liltoon_MCR
             bool blueNoiseChanged = SyncBlueNoise(m);
             bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
-            bool wantDroplet = WantDroplet(m, forBuildClone ? keepLook | StoredKeepLook(m) : keepLook);
+            bool wantDroplet = WantDroplet(m, keepLook | StoredKeepLook(m));
             bool wantMasks = false;
             for(int i = 0; i < MaskTextureProps.Length; i++)
             {
@@ -969,7 +969,7 @@ namespace liltoon_MCR
         }
 
         // One bit per group of switches, so one scan of the clips can answer for all of them. The looks follow, in the order of MacaronLook.
-        private const int AnimDepth = 1, AnimIndent = 2, AnimOcc = 4, AnimSkin = 8, AnimLookShift = 4, AnimGroups = 9;
+        private const int AnimDepth = 1, AnimIndent = 2, AnimOcc = 4, AnimSkin = 8, AnimLookShift = 4, AnimGroups = 10;
         private const int AnimLooks = ((1 << AnimGroups) - 1) & ~((1 << AnimLookShift) - 1);
 
         private static int AnimatedGroupOf(string propName)
@@ -1041,13 +1041,16 @@ namespace liltoon_MCR
                 AnimationClip clip = scopedClips[c].Clip;
                 Transform pathRoot = scopedClips[c].PathRoot;
                 if(clip == null || pathRoot == null) continue;
+                // Of the light menu's own switches only the world lock has a keyword that has to be kept.
+                int wanted = groups;
                 if(!string.IsNullOrEmpty(adjusterCtrlPath) && string.Equals(AssetDatabase.GetAssetPath(clip), adjusterCtrlPath, StringComparison.Ordinal))
-                    continue;
+                    wanted &= (int)MacaronLook.ShadowLock << AnimLookShift;
+                if(wanted == 0) continue;
                 EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
                 if(bindings == null) continue;
                 for(int i = 0; i < bindings.Length; i++)
                 {
-                    int group = AnimatedGroupOf(bindings[i].propertyName) & groups;
+                    int group = AnimatedGroupOf(bindings[i].propertyName) & wanted;
                     if(group == 0) continue;
                     string path = bindings[i].path ?? "";
                     Transform t = string.IsNullOrEmpty(path) ? pathRoot : pathRoot.Find(path);

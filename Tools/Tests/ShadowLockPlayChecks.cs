@@ -47,11 +47,11 @@ public static class ShadowLockPlayChecks
         string[] vectors = { "_MCR_ShadowDirection", "_MCR_AvatarBasisX", "_MCR_AvatarBasisY", "_MCR_AvatarBasisZ" };
         string text = "Shader \"Hidden/ShadowLockProbe\" { Properties {\n"
             + string.Concat(floats.Select(f => f + "(\"\", Float) = 0\n")) + string.Concat(vectors.Select(v => v + "(\"\", Vector) = (0,0,0,0)\n"))
-            + "} SubShader { Cull Off Pass { CGPROGRAM\n#pragma vertex vert\n#pragma fragment frag\n#pragma target 5.0\n#include \"UnityCG.cginc\"\n"
+            + "} SubShader { Cull Off Pass { CGPROGRAM\n#pragma vertex vert\n#pragma fragment frag\n#pragma target 5.0\n#define _MCR_SHADOW_LOCK_ON\n#include \"UnityCG.cginc\"\n"
             + "#define MCR_EPS 1e-6\n#define LIL_MATRIX_M unity_ObjectToWorld\nstatic const float4x4 worldView = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};\n#define LIL_MATRIX_V worldView\n"
             + string.Concat(floats.Select(f => "float " + f + ";\n")) + string.Concat(vectors.Select(v => "float4 " + v + ";\n"))
             + "bool Macaron_LocalVisible() { return true; }\n"
-            + Function(source, "float3 MCR_LightDirViewLocked(") + Function(source, "float3 MCR_ShadowLightDirView(")
+            + Function(source, "float3 MCR_LightDirViewLocked(") + Function(source, "float MCR_ShadowLock(") + Function(source, "float3 MCR_ShadowLightDirView(")
             + "float4 vert(float4 v : POSITION) : SV_Position { return UnityObjectToClipPos(v); }\nfloat4 frag() : SV_Target { return float4(MCR_ShadowLightDirView(), 1); }\nENDCG } } }\n";
         File.WriteAllText(Folder + "/Probe.shader", text);
         AssetDatabase.ImportAsset(Folder + "/Probe.shader");

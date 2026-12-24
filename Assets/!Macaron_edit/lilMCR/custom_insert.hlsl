@@ -1414,10 +1414,21 @@ float3 MCR_LightDirView(float3 d, float spaceValue)
     return MCR_LightDirViewLocked(d, (int)round(spaceValue), false);
 }
 
+// The light menu's world lock: 0 off, 1 on, 2 on without a PCSS light (MacaronShadowLock.cs). The build sets the keyword
+// only on materials whose lock is animated, so nobody else pays for it.
+float MCR_ShadowLock()
+{
+#if defined(_MCR_SHADOW_LOCK_ON)
+    return _MCR_AdjShadowLock;
+#else
+    return 0.0;
+#endif
+}
+
 float3 MCR_ShadowLightDirView()
 {
     bool visible = Macaron_LocalVisible();
-    bool locked = visible && _MCR_AdjShadowLock > 0.5;
+    bool locked = visible && MCR_ShadowLock() > 0.5;
     int space = (int)round(_MCR_ShadowSpace);
     float3 baseDirVS = MCR_LightDirViewLocked(_MCR_ShadowDirection.xyz, space, locked);
     float3 result = baseDirVS;
@@ -1434,7 +1445,7 @@ float3 MCR_ShadowLightDirView()
             float3 d = float3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp);
             // World space: the angles are on the world axes, also while locked (2). Locked together with a PCSS light (1)
             // they are on the frozen front, as the light's own angles are.
-            bool worldAxes = space == 2 && abs(_MCR_AdjShadowLock - 1.0) > 0.5;
+            bool worldAxes = space == 2 && abs(MCR_ShadowLock() - 1.0) > 0.5;
             float3 targetDirVS = MCR_LightDirViewLocked(d, worldAxes ? 2 : 0, locked);
             if(s >= 0.9999)
             {
@@ -2541,7 +2552,7 @@ void MCR_OffsetRimTurn(float yawDeg, float pitchDeg, int space, bool locked, flo
 void MCR_OffsetRimLights(bool dual, out float3 mainVS, out float3 secondVS)
 {
     bool follow = _MCR_OffsetRimFollow > 0.5;
-    bool locked = follow && _MCR_AdjShadowLock > 0.5;
+    bool locked = follow && MCR_ShadowLock() > 0.5;
     int space = (int)round(_MCR_OffsetRimSpace);
     mainVS = MCR_LightDirViewLocked(_MCR_OffsetRimDirection.xyz, space, locked);
     secondVS = MCR_LightDirViewLocked(_MCR_OffsetRimDirection2.xyz, space, locked);
@@ -2552,7 +2563,7 @@ void MCR_OffsetRimLights(bool dual, out float3 mainVS, out float3 secondVS)
         [branch]
         if(s > 0.0001)
         {
-            bool worldAxes = space == 2 && abs(_MCR_AdjShadowLock - 1.0) > 0.5;     // as in MCR_ShadowLightDirView
+            bool worldAxes = space == 2 && abs(MCR_ShadowLock() - 1.0) > 0.5;     // as in MCR_ShadowLightDirView
             MCR_OffsetRimTurn(_MCR_AdjShadowYaw, _MCR_AdjShadowPitch, worldAxes ? 2 : 0, locked, s, dual, mainVS, secondVS);
         }
         s = saturate(_MCR_AdjLightStrength);

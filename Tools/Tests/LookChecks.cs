@@ -25,6 +25,7 @@ public static class LookChecks
     {
         MacaronCore.KeywordOffsetRim, MacaronCore.KeywordHalftone, MacaronCore.KeywordDroplet,
         MacaronCore.KeywordPattern, MacaronCore.KeywordTransmission, MacaronCore.KeywordPcssHalftone,
+        MacaronCore.KeywordShadowLock,
     };
 
     static void Require(bool ok, string message)
@@ -174,13 +175,13 @@ public static class LookChecks
             Require(On(Set(m, prop, 1f)) == before, prop + " changed the variant");
         }
 
-        // The density of a bundled pattern is stored in more than one channel.
+        // The density of a bundled pattern is stored in more than one channel. Water has none: its brightness decides.
         for (int kind = 0; kind < MacaronCore.PatternKindOwn; kind++)
         {
             Set(m, MacaronCore.PropPatternKind, kind);
             var t = (Texture2D)m.GetTexture(MacaronCore.PropPatternTex);
             Require(!UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(t.graphicsFormat)
-                && UnityEngine.Experimental.Rendering.GraphicsFormatUtility.GetComponentCount(t.graphicsFormat) >= 3, t.name + ": " + t.graphicsFormat);
+                && UnityEngine.Experimental.Rendering.GraphicsFormatUtility.GetComponentCount(t.graphicsFormat) >= (kind == 3 ? 1 : 3), t.name + ": " + t.graphicsFormat);
         }
         Set(m, MacaronCore.PropPcssMode, 1f);
         Require(MacaronCore.IsLockedByPcf(m, "_lilMCRPCSS_PatternDensity"), "PCF lock of the density");
@@ -190,7 +191,7 @@ public static class LookChecks
     // only, so their variables must not change the size of $Globals, or it can become as large as the vertex stage's one.
     static void LooksHaveTheirOwnBuffers()
     {
-        var forward = new[] { "_MCR_HALFTONE_ON", "_MCR_DROPLET_ON", "_MCR_OFFSET_RIM_ON" };
+        var forward = new[] { "_MCR_HALFTONE_ON", "_MCR_DROPLET_ON", "_MCR_OFFSET_RIM_ON", "_MCR_SHADOW_LOCK_ON" };
         var pcss = new[] { "_LMP_HALFTONE_ON", "_LMP_PATTERN_ON", "_LMP_TRANS_ON" };
         CheckBuffers(Main, "FORWARD", new[] { "DIRECTIONAL" }, forward);
         CheckBuffers(Pcss, "LILMCR_PCSS_SHADOW", new[] { "SPOT", "SHADOWS_DEPTH" }, pcss);
@@ -296,6 +297,32 @@ public static class LookChecks
             Require(k.IsKeywordEnabled(MacaronCore.KeywordMasks) && k.GetTexture(MacaronCore.PropDropletMask) == mask
                 && k.GetTexture(MacaronCore.PropPatternTex) != null, "kept textures");
         }
+    }
+
+    // The menu's world lock: only a build copy whose lock is animated has the code, and no later sync takes it away.
+    static void WorldLockOnlyWhereAnimated()
+    {
+        foreach (string shader in new[] { Main, Pcss, "Macaron/lilToonLite", "Macaron/lilToonMulti", "Hidden/Macaron/Gem", "Hidden/Macaron/Refraction" })
+        {
+            Material m = New(shader);
+            m.SetFloat(MacaronCore.PropShadowLock, 1f);
+            typeof(MacaronCore).GetMethod("SyncLook", Any).Invoke(null, new object[] { m, MacaronLook.ShadowLock, false, true });
+            Require(On(m) == "", shader + ": a material that is edited has " + On(m));
+            var plain = new Material(m);
+            MacaronCore.SyncShaderKeywordsForBuild(plain, false, false);
+            Require(On(plain) == "", shader + ": a build without the lock has " + On(plain));
+            var locked = new Material(m);
+            Require(MacaronCore.NeedsBuildMaterialSync(locked, false, false, false, false, MacaronLook.ShadowLock), shader + ": the lock is not noticed");
+            MacaronCore.SyncShaderKeywordsForBuild(locked, false, false, false, false, MacaronLook.ShadowLock);
+            var later = new Material(locked);
+            MacaronCore.SyncShaderKeywordsForBuild(later, false, false);
+            MacaronCore.SyncShaderKeywords(later);
+            Require(On(locked) == MacaronCore.KeywordShadowLock && On(later) == On(locked), shader + ": " + On(locked) + " / " + On(later));
+            Require(Settled(later), shader + " changes on every sync");
+        }
+        Material fur = New("Hidden/Macaron/Fur");
+        MacaronCore.SyncShaderKeywordsForBuild(fur, false, false, false, false, MacaronLook.ShadowLock);
+        Require(On(fur) == "" && Settled(fur) && fur.GetTag("MCR_KeepLook", false, "") == "", "Fur has no lock");
     }
 
     static void AnimatedSwitches()
@@ -624,10 +651,10 @@ public static class LookChecks
         string[] vectors = { "_MCR_OffsetRimDirection", "_MCR_OffsetRimDirection2", "_MCR_AvatarBasisX", "_MCR_AvatarBasisY", "_MCR_AvatarBasisZ" };
         string text = "Shader \"Hidden/LookCheckRim\" { Properties {\n"
             + string.Concat(floats.Select(f => f + "(\"\", Float) = 0\n")) + string.Concat(vectors.Select(v => v + "(\"\", Vector) = (0,0,0,0)\n"))
-            + "} SubShader { Cull Off ZTest Always Pass { CGPROGRAM\n#pragma vertex vert\n#pragma fragment frag\n#pragma target 5.0\n#include \"UnityCG.cginc\"\n"
+            + "} SubShader { Cull Off ZTest Always Pass { CGPROGRAM\n#pragma vertex vert\n#pragma fragment frag\n#pragma target 5.0\n#define _MCR_SHADOW_LOCK_ON\n#include \"UnityCG.cginc\"\n"
             + "#define MCR_EPS 1e-6\nstatic const float4x4 same = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};\n#define LIL_MATRIX_M same\n#define LIL_MATRIX_V same\n"
             + string.Concat(floats.Select(f => "float " + f + ";\n")) + string.Concat(vectors.Select(v => "float4 " + v + ";\n"))
-            + Function(source, "float3 MCR_LightDirViewLocked(") + Function(source, "float3 MCR_SlerpDir(") + Function(source, "void MCR_OffsetRimTurn(") + Function(source, "void MCR_OffsetRimLights(")
+            + Function(source, "float3 MCR_LightDirViewLocked(") + Function(source, "float MCR_ShadowLock(") + Function(source, "float3 MCR_SlerpDir(") + Function(source, "void MCR_OffsetRimTurn(") + Function(source, "void MCR_OffsetRimLights(")
             + "float4 vert(float4 v : POSITION, float2 uv : TEXCOORD0, out float2 o : TEXCOORD0) : SV_Position { o = uv; return float4(uv * 2 - 1, 0.5, 1); }\n"
             + "float4 frag(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target { float3 a, b; MCR_OffsetRimLights(true, a, b); return float4(uv.x < 0.5 ? a : b, 1); }\nENDCG } } }\n";
         System.IO.File.WriteAllText(Folder + "/RimProbe.shader", text);
@@ -884,7 +911,7 @@ public static class LookChecks
         try
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
-                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
+                BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)
