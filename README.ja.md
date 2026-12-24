@@ -81,7 +81,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 | **Mask Generator** | `Macaron/Mask Generator マスク生成` | メッシュや元テクスチャに触れず UV 上に直接マスク（Skin Press 用含む）を描画。UDIM や 0～1 の外の UV、名前付きライブラリ保存に対応 |
 | **Skin Press（肌のへこみ）** | `Macaron/Skin Press 肌のへこみ` | VRChat Contacts 肌のへこみ（`lilMCR/lilMCR_SkinPress`）設定。メッシュ別選択、Edit／Play 両対応の統合テストハンド、AAO マージ追跡、NDMF（AAO 後）Receiver 自動生成、`UV6` スムース法線ベイクに対応 |
 | **Body Studio（体型調整）** | `Macaron/Body Studio 体型調整` | 非破壊 Humanoid 骨格比率エディター。メイン／詳細部位、2D 正面・側面プレビュー＆部位マーカー、頭身 11 種・アニメ 16 種・JSON プリセット庫、多層衣装貫通防止ソルバー、`AnimationMode` ポーズ確認、接地・ViewPosition・PhysBone・MA Scale 保護、任意のゲーム内切替（初期オフ＝0 bit／最大 8 種）に対応 |
-| **Soft Physics（胸物理）** | `Macaron/Soft Physics 胸物理` | 非破壊の胸のやわらか物理。自然な揺れ、つぶれと伸び、寝転んだときや傾いたときに重力に沿って流れる形、一緒に変形する服に対応。自分の腕や他の人の手で押すと、まずへこんでから押しのけられます（Skin Press と併用）。Play Mode なしでプレビューでき、歩き・走りのほか自分のアニメーションも使えます。初期設定は最高品質で、VRChat のランクを検出して下げない範囲の品質を選ぶ設定にも変更できます |
+| **Soft Physics（胸物理）** | `Macaron/Soft Physics 胸物理` | 非破壊の胸のやわらか物理。自然な揺れ、つぶれと伸び、寝転んだときや傾いたときに重力に沿って流れる形、一緒に変形する服に対応。自分の腕や他の人の手で押すと、まずへこんでから押しのけられます（Skin Press と併用）。Play Mode なしでプレビューでき、歩き・走りのほか自分のアニメーションも使えます。初期設定は最高品質で、「ランク自動判定」に変えると、VRChat のランクを下げない範囲の品質を選びます |
 | **Face Fix** | `Macaron/Face Fix 顔のシェイプ修正` | NDMF 非破壊のまぶた・口元 BlendShape 修復。表情やフェイストラッキング時のズレを防止 |
 | **Menu Studio** | `Macaron/Menu Studio メニュー編集` | ビジュアル 8 枠 VRChat Expression Menu エディター。Scene ライブプレビュー、Fast Load、VRCFury／SPS・lilycalInventory に対応（トグル・FX・Radial・2D・サイクル・スナップ・中央タイトル） |
 | **Mesh Editor（メッシュ編集）** | `Macaron/Mesh Editor メッシュ編集` | UV キャンバス／Scene ビューで三角形を選択（双方向ハイライト）し、削除・分離・法線反転・左右ミラーを実行。ボーン・BlendShape・VRCPhysBone を維持し、ワンクリック復元に対応 |
@@ -112,7 +112,7 @@ Skin Press（肌のへこみ）は Lite と FakeShadow を除く主要バリア�
 | パッケージ | 必須 | 用途 |
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | ベースシェーダー |
-| VRChat SDK（Avatars） | ✅ | アバターのアップロード・メニュー・Contacts（Skin Press は **3.10.6 以降**） |
+| VRChat SDK（Avatars）**3.10.0 以降** | ✅ | アバターのアップロード・メニュー・Contacts（Skin Press は **3.10.6 以降**） |
 | [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（プレビュー・ビルド必須）、Param Compressor、Skin Press、非破壊 Color Changer、Sheer Hair、Eye AO Guard、Face Fix。**Menu Studio** は **1.0.0 以降**、**Soft Physics** は **1.8.0 以降** |
 | [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統合 `lilMCR` ゲーム内メニュー、**Body Studio** の任意ゲーム内切替。**Menu Studio** は **1.10.0 以降** |
 

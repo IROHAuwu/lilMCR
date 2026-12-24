@@ -112,7 +112,7 @@ Skin Press（肌膚按壓凹陷）支援除 Lite 與 FakeShadow 之外的所有 
 | 套件 | 必要 | 用途 |
 |---|:---:|---|
 | [lilToon](https://github.com/lilxyzw/lilToon) 2.x | ✅ | 基礎著色器 |
-| VRChat SDK（Avatars） | ✅ | 角色上傳、選單、Contacts（Skin Press 需 **3.10.6 以上**） |
+| VRChat SDK（Avatars）**3.10.0 以上** | ✅ | 角色上傳、選單、Contacts（Skin Press 需 **3.10.6 以上**） |
 | [NDMF](https://github.com/bdunderscore/ndmf) | ⭕ | **Body Studio**（即時預覽與建置必須）、Param Compressor、Skin Press、非破壞 Color Changer、Sheer Hair、Eye AO Guard、Face Fix；**Menu Studio** 需 **1.0.0 以上**、**Soft Physics** 需 **1.8.0 以上** |
 | [Modular Avatar](https://modular-avatar.nadena.dev/) | ⭕ | 統一 `lilMCR` 遊戲內選單、**Body Studio** 選配遊戲內體型切換；**Menu Studio** 需 **1.10.0 以上** |
 
