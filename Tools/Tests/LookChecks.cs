@@ -223,6 +223,9 @@ public static class LookChecks
             Set(m, MacaronCore.PropPatternKind, kind);
             Texture t = m.GetTexture(MacaronCore.PropPatternTex);
             Require(t != null && seen.Add(t), "pattern " + kind + " has no texture of its own");
+            // Only Water reads a single channel; the others keep density or groups of figures in the other channels.
+            var format = ((Texture2D)t).format;
+            Require(format == (kind == 3 ? TextureFormat.BC4 : TextureFormat.BC7), "pattern " + kind + " is imported as " + format);
         }
         Set(m, MacaronCore.PropPatternKind, MacaronCore.PatternKindOwn);
         Require(m.GetTexture(MacaronCore.PropPatternTex) == null, "own pattern starts with a bundled texture");
