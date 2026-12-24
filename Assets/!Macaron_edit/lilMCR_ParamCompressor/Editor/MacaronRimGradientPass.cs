@@ -11,7 +11,7 @@ namespace liltoon_MCR
     /// <summary>
     /// Offset Rim height gradient on the finished avatar (after Modular Avatar, Body Studio and Avatar Optimizer):
     ///  - measures the avatar's height and the origin of every mesh again, as the build may have changed both, and gives
-    ///    meshes with another origin their own copy of a shared material;
+    ///    meshes with another origin their own copy of a shared material, also in the clips that swap materials;
     ///  - follows VRChat's avatar scaling. The object matrix of a skinned mesh carries no scale, so the shader gets it
     ///    from the built-in parameter ScaleFactor (no synced parameter).
     /// Does nothing when no material uses the gradient.
@@ -64,7 +64,47 @@ namespace liltoon_MCR
                 if(changed) r.sharedMaterials = mats;
                 if(uses && r is SkinnedMeshRenderer) skinned.Add(r);
             }
+            MeasureSwapped(ctx, skinned, written, bodyHeight);
             return skinned;
+        }
+
+        // The materials that clips put into a slot, including the worn one when a clip switches back to it.
+        private static void MeasureSwapped(BuildContext ctx, List<Renderer> skinned, Dictionary<Material, List<Measured>> written, float bodyHeight)
+        {
+            GameObject avatar = ctx.AvatarRootObject;
+            var session = new MacaronBuildClipUtility.BuildClipSession(avatar, o => ctx.IsTemporaryAsset(o), o => MacaronParamCompressorPass.SaveAsset(ctx, o));
+            var listed = new HashSet<Renderer>(skinned);
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar))
+            {
+                AnimationClip writable = null;
+                foreach(EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip))
+                {
+                    int slot;
+                    if(!typeof(Renderer).IsAssignableFrom(binding.type) || !MacaronBuildClipUtility.TryParseMaterialSlotIndex(binding.propertyName, out slot)) continue;
+                    ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(scoped.Clip, binding);
+                    if(keys == null || !Array.Exists(keys, k => MacaronCore.UsesRimGradient(k.value as Material))) continue;
+                    Transform t = string.IsNullOrEmpty(binding.path) ? scoped.PathRoot : scoped.PathRoot.Find(binding.path);
+                    Renderer r = t != null ? t.GetComponent<Renderer>() : null;
+                    if(!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue;
+
+                    if(bodyHeight <= 0f) bodyHeight = MacaronUzumore.BodyHeight(avatar);
+                    bool changed = false;
+                    for(int i = 0; i < keys.Length; i++)
+                    {
+                        var source = keys[i].value as Material;
+                        if(!MacaronCore.UsesRimGradient(source)) continue;
+                        Material own = MaterialFor(ctx, r, source, bodyHeight, written);
+                        if(own == source) continue;
+                        keys[i].value = own;
+                        changed = true;
+                    }
+                    if(r is SkinnedMeshRenderer && listed.Add(r)) skinned.Add(r);
+                    if(!changed) continue;
+                    if(writable == null) writable = session.GetWritableClip(scoped.Clip, scoped.PathRoot);
+                    AnimationUtility.SetObjectReferenceCurve(writable, binding, keys);
+                }
+            }
+            session.CommitRebindings();
         }
 
         private static Material MaterialFor(BuildContext ctx, Renderer r, Material source, float bodyHeight, Dictionary<Material, List<Measured>> written)

@@ -775,6 +775,103 @@ public static class LookChecks
         }
     }
 
+    // Materials that a clip or an MA Material Setter puts into a slot, and the worn one that comes back, are measured for the
+    // mesh that gets them. "Bare" wears no gradient and only gets one by a clip: it follows the avatar scale as well.
+    static void RimGradientSwaps()
+    {
+        var root = new GameObject("LookGradientSwapAvatar");
+        try
+        {
+            var files = new List<Object>();
+            Func<string, float, Material> stored = (name, gradient) =>
+            {
+                Material m = Set(Set(Set(New(Main), MacaronCore.PropRimMode, 1f), "_MCR_DepthRimEnable", 1f), MacaronCore.PropRimGradient, gradient);
+                AssetDatabase.CreateAsset(m, Folder + "/GradientSwap" + name + ".mat");
+                files.Add(m);
+                return m;
+            };
+            Material worn = stored("Worn", 2f), clipped = stored("Clipped", 2f), set = stored("Set", 2f), plain = stored("Plain", 0f);
+
+            var descriptor = root.AddComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            descriptor.ViewPosition = new Vector3(0f, 0.93f * 1.5f, 0.1f);           // body height 1.5 m
+            root.AddComponent<Animator>();
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Mesh mesh = Object.Instantiate(cube.GetComponent<MeshFilter>().sharedMesh);
+            mesh.boneWeights = Enumerable.Repeat(new BoneWeight { weight0 = 1f }, mesh.vertexCount).ToArray();
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            AssetDatabase.CreateAsset(mesh, Folder + "/GradientSwap.asset");
+            var heights = new Dictionary<string, float> { { "Low", 0.3f }, { "High", 1.2f }, { "Bare", 0.75f } };
+            foreach (var h in heights)
+            {
+                var b = new GameObject(h.Key + "Bone").transform;
+                b.SetParent(root.transform, false);
+                b.localPosition = new Vector3(0f, h.Value, 0f);
+                var r = new GameObject(h.Key).AddComponent<SkinnedMeshRenderer>();
+                r.transform.SetParent(root.transform, false);
+                r.sharedMesh = mesh; r.bones = new[] { b }; r.rootBone = b; r.sharedMaterial = h.Key == "Bare" ? plain : worn;
+            }
+            cube.name = "Prop"; cube.transform.SetParent(root.transform, false);
+            cube.transform.localPosition = new Vector3(0f, 0.6f, 0f); cube.transform.localScale = Vector3.one * 0.2f;
+            cube.GetComponent<Renderer>().sharedMaterial = plain;
+
+            var clip = new AnimationClip { name = "GradientSwaps" };
+            foreach (string name in new[] { "Low", "High", "Bare", "Prop" })
+            {
+                bool wears = name == "Low" || name == "High";
+                AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve(name, wears || name == "Bare" ? typeof(SkinnedMeshRenderer) : typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                    new[] { new ObjectReferenceKeyframe { time = 0f, value = wears ? worn : plain }, new ObjectReferenceKeyframe { time = 1f, value = clipped } });
+            }
+            AssetDatabase.CreateAsset(clip, Folder + "/GradientSwap.anim");
+            files.Add(clip);
+            var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/GradientSwap.controller");
+            controller.AddMotion(clip);
+            descriptor.customizeAnimationLayers = true;
+            descriptor.baseAnimationLayers = new[] { new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer {
+                type = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller } };
+            descriptor.specialAnimationLayers = new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+
+            var toggle = new GameObject("Setter");
+            toggle.transform.SetParent(root.transform, false);
+            toggle.AddComponent<ModularAvatarMenuInstaller>();
+            toggle.AddComponent<ModularAvatarMenuItem>().Control = new VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control {
+                name = "Setter", type = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control.ControlType.Toggle, value = 1f };
+            toggle.AddComponent<ModularAvatarMaterialSetter>().Objects = new[] { "Low", "High" }.Select(name =>
+                new MaterialSwitchObject { Object = new AvatarObjectReference(root.transform.Find(name).gameObject), Material = set, MaterialIndex = 0 }).ToList();
+            string before = string.Join("\n", files.Select(f => EditorJsonUtility.ToJson(f)));
+
+            nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(root);
+
+            Require(string.Join("\n", files.Select(f => EditorJsonUtility.ToJson(f))) == before, "a file of the project was changed");
+            var fx = (AnimatorController)descriptor.baseAnimationLayers.First(l => l.type == VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+            var seen = new Dictionary<string, HashSet<Material>>();
+            foreach (AnimationClip c in fx.animationClips.Distinct())
+                foreach (EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(c))
+                    foreach (ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(c, b))
+                    {
+                        var m = k.value as Material;
+                        if (m == null || !MacaronCore.UsesRimGradient(m)) continue;
+                        if (!seen.ContainsKey(b.path)) seen[b.path] = new HashSet<Material>();
+                        seen[b.path].Add(m);
+                        Vector2 want = b.path == "Prop" ? new Vector2(0.2f / 1.5f, 0.4f) : new Vector2(1f / 1.5f, heights[b.path] / 1.5f);
+                        Vector4 body = m.GetVector(MacaronCore.PropRimBody);
+                        Require(Vector2.Distance(body, want) < 0.001f, b.path + ", " + m.name + ": height " + body.ToString("F4") + " instead of " + want.ToString("F4"));
+                    }
+            foreach (string name in new[] { "Low", "High" })
+            {
+                Require(seen.ContainsKey(name) && seen[name].Count == 3, name + ": " + (seen.ContainsKey(name) ? seen[name].Count : 0) + " gradient materials in the clips instead of 3");
+                Require(seen[name].Contains(root.transform.Find(name).GetComponent<Renderer>().sharedMaterial), name + ": the clips do not switch back to the worn material");
+            }
+            Require(seen.ContainsKey("Bare") && seen.ContainsKey("Prop"), "no gradient material for the meshes that wear none");
+            var tree = (BlendTree)fx.layers.First(l => l.name == "lilMCR Offset Rim Scale").stateMachine.defaultState.motion;
+            foreach (ChildMotion child in tree.children)
+            {
+                string[] paths = AnimationUtility.GetCurveBindings((AnimationClip)child.motion).Select(x => x.path).OrderBy(x => x).ToArray();
+                Require(paths.SequenceEqual(new[] { "Bare", "High", "Low" }), "scaled meshes: " + string.Join(" ", paths));
+            }
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+
     public static string RunAll()
     {
         var report = new StringBuilder();
@@ -784,7 +881,7 @@ public static class LookChecks
         try
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
-                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild })
+                BuildClone, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)
