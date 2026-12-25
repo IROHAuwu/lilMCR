@@ -495,12 +495,15 @@ namespace lilMCR.BodyStudio
                 dirtyRow[a] = false;
                 float invMa = rigid[a] ? 0f : (signedGap[a] > 0f ? ContactInvMass : 1f);
                 int end = offsets[a + 1];
+                Vector3 ua = u[a];
+                bool aMoved = false;
                 for (int e = offsets[a]; e < end; e++)
                 {
                     int b = neighbors[e];
                     if (b <= a) continue;
-                    Vector3 diff = u[b] - u[a];
-                    float sq = diff.sqrMagnitude;
+                    Vector3 ub = u[b];
+                    float dx = ub.x - ua.x, dy = ub.y - ua.y, dz = ub.z - ua.z;
+                    float sq = dx * dx + dy * dy + dz * dz;
                     float allowed = maxDiff[e];
                     if (sq <= allowed * allowed + 1e-14f) continue;
 
@@ -510,18 +513,21 @@ namespace lilMCR.BodyStudio
 
                     float mag = Mathf.Sqrt(sq);
                     if (mag > allowed * 1.05f + 1e-6f) exceeded = true;
-                    Vector3 corr = diff * ((mag - allowed) / (mag * invSum));
+                    Vector3 corr = new Vector3(dx, dy, dz) * ((mag - allowed) / (mag * invSum));
                     if (invMa > 0f)
                     {
-                        u[a] += corr * invMa;
-                        MarkMoved(graph, a, dirtyRow, movedCorner);
+                        ua += corr * invMa;
+                        aMoved = true;
                     }
                     if (invMb > 0f)
                     {
-                        u[b] -= corr * invMb;
+                        u[b] = ub - corr * invMb;
                         MarkMoved(graph, b, dirtyRow, movedCorner);
                     }
                 }
+                if (!aMoved) continue;
+                u[a] = ua;
+                MarkMoved(graph, a, dirtyRow, movedCorner);
             }
             return exceeded;
         }
