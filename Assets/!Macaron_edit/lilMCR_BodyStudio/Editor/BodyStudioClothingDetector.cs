@@ -2837,7 +2837,7 @@ namespace lilMCR.BodyStudio
             var queue = new Queue<int>(256);
             var comp = new List<int>(256);
             var compBones = new HashSet<int>();
-            int maxAutoVerts = Math.Min(500, Math.Max(4, wc / 4));
+            int maxAutoVerts = Math.Max(4, wc / 4);    // the size below decides: a detailed bell has thousands of vertices
 
             for (int start = 0; start < wc; start++)
             {
