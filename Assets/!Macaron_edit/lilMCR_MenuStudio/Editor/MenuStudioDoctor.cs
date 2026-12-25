@@ -189,7 +189,27 @@ namespace lilMCR.MenuStudio
             var liBoundItems = new HashSet<ModularAvatarMenuItem>();
             MSLilycal.CollectBoundMAItems(avatar, liBoundItems);
 
-            foreach (var item in avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true))
+            // A control also works when it only changes a parameter another item reacts to ("None" of an exclusive group).
+            var items = avatar.GetComponentsInChildren<ModularAvatarMenuItem>(true);
+            var reactives = new HashSet<ModularAvatarMenuItem>();
+            var driven = new HashSet<ModularAvatarMenuItem>();
+            foreach (var item in items)
+            {
+                if (item == null || item.Control == null) continue;
+                bool ours = item.GetComponent<MacaronMenuRadial>() != null || item.GetComponent<MacaronMenuPuppet>() != null
+                    || item.GetComponent<MacaronMenuCycle>() != null || item.GetComponent<MacaronMenuSnapshot>() != null
+                    || liBoundItems.Contains(item);
+                bool reactive = item.GetComponentInChildren<ReactiveComponent>(true) != null;
+                if (ours) driven.Add(item);
+                if (reactive) reactives.Add(item);
+                if ((ours || reactive) && item.Control.parameter != null) animatorParams.Add(item.Control.parameter.name ?? "");
+                if (ours && item.Control.subParameters != null)
+                    foreach (var p in item.Control.subParameters) if (p != null) animatorParams.Add(p.name ?? "");
+            }
+            foreach (var cycle in avatar.GetComponentsInChildren<MacaronMenuCycle>(true)) animatorParams.Add(cycle.parameter ?? "");
+            animatorParams.Remove("");
+
+            foreach (var item in items)
             {
                 if (item == null || item.Control == null) continue;
                 var c = item.Control;
@@ -200,10 +220,7 @@ namespace lilMCR.MenuStudio
                         issues.Add(new MSIssue { error = true, message = MSText.F("「{0}」是子選單，但沒有指定選單。", name), context = item });
                     continue;
                 }
-                bool reactive = item.GetComponentInChildren<ReactiveComponent>(true) != null;
-                bool ours = item.GetComponent<MacaronMenuRadial>() != null || item.GetComponent<MacaronMenuPuppet>() != null
-                    || item.GetComponent<MacaronMenuCycle>() != null || item.GetComponent<MacaronMenuSnapshot>() != null
-                    || liBoundItems.Contains(item);
+                bool reactive = reactives.Contains(item), ours = driven.Contains(item);
                 string param = c.parameter != null ? c.parameter.name : "";
                 bool spacer = string.IsNullOrEmpty(param) && c.type == VRCExpressionsMenu.Control.ControlType.Button && string.IsNullOrWhiteSpace(item.name) && string.IsNullOrEmpty(item.label);
                 if (spacer) continue;
@@ -269,6 +286,7 @@ namespace lilMCR.MenuStudio
                 if (ac == null) continue;
                 foreach (var p in ac.parameters) names.Add(p.name);
             }
+            MSFx.AddMergeMotionParameters(avatar.gameObject, names);
         }
     }
 }

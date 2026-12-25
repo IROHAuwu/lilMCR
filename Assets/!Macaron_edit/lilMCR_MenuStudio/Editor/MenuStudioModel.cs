@@ -56,6 +56,8 @@ namespace lilMCR.MenuStudio
         public bool vfSaved;
         public bool vfIsSpsChild;
         public bool vfReadOnlySchema;
+        /// <summary>VRCFury sorts every menu page by this before its reorder rules (0 = was there before VRCFury ran).</summary>
+        public int vfOrder;
 
         // lilycalInventory metadata
         public Component liComponent;
@@ -63,6 +65,8 @@ namespace lilMCR.MenuStudio
         public Component liParentFolder;
         public GameObject liSourceObject;
         public bool liAutoDresser;
+        /// <summary>Place among the lilycalInventory controls of a page (see MSLilycal.SortPages).</summary>
+        public int liOrder;
 
         public bool IsVrcFury
         {
@@ -209,6 +213,7 @@ namespace lilMCR.MenuStudio
         readonly Dictionary<ModularAvatarMenuInstaller, List<Component>> installerToTargets = new Dictionary<ModularAvatarMenuInstaller, List<Component>>();
         readonly Dictionary<VirtualMenuNode, MSPage> nodePages = new Dictionary<VirtualMenuNode, MSPage>();
         readonly Queue<Action> pending = new Queue<Action>();
+        readonly bool lilycalBuilt;
         static readonly object RootKey = new object();
 
         // ---- reflection into MA internals (kept tolerant: a missing member only loses that detail) ----
@@ -278,9 +283,13 @@ namespace lilMCR.MenuStudio
             return installer != null && installer.GetComponent<MacaronMenuStudioRoot>() != null;
         }
 
-        public MSModel(VRCAvatarDescriptor avatar)
+        public MSModel(VRCAvatarDescriptor avatar) : this(avatar, false) { }
+
+        /// <param name="lilycalBuilt">lilycalInventory already added its controls to the menu asset (during a build).</param>
+        internal MSModel(VRCAvatarDescriptor avatar, bool lilycalBuilt)
         {
             this.avatar = avatar;
+            this.lilycalBuilt = lilycalBuilt;
             Build();
         }
 
@@ -330,15 +339,20 @@ namespace lilMCR.MenuStudio
                 var own = FindAvatarMenuRoot(avatar);
                 if (own != null) root.childRoot = own;
             }
-            int guard = 0;
-            while (pending.Count > 0 && guard++ < 10000) pending.Dequeue()();
+            FillPending();
 
             // Soft integrations: lilycalInventory builds into MA/NDMF before MA, while VRCFury merges & rewrites at preprocess.
-            try { MSLilycal.ApplyToModel(this); }
+            try { if (!lilycalBuilt) MSLilycal.ApplyToModel(this); }
             catch (Exception e) { warnings.Add("lilycalInventory: " + e.Message); }
 
             try { MSVrcFury.ApplyToModel(this); }
             catch (Exception e) { warnings.Add("VRCFury: " + e.Message); }
+        }
+
+        void FillPending()
+        {
+            int guard = 0;
+            while (pending.Count > 0 && guard++ < 10000) pending.Dequeue()();
         }
 
         sealed class AssetPageKey
@@ -389,6 +403,7 @@ namespace lilMCR.MenuStudio
             pages[key] = page;
             var childCtx = new Ctx(this, page, installer, target);
             childCtx.PushMenuContents(expMenu);
+            FillPending();   // the submenus below it: the queue of the first pass is already done here
             return page;
         }
 
@@ -447,6 +462,7 @@ namespace lilMCR.MenuStudio
                     hash = hash * 31 + (inst.enabled ? 1 : 0);
                     if (inst.installTargetMenu != null) hash = hash * 31 + inst.installTargetMenu.GetInstanceID();
                 }
+                hash = hash * 31 + avatar.GetComponentsInChildren<ModularAvatarMenuGroup>(true).Length;
                 return hash;
             }
         }

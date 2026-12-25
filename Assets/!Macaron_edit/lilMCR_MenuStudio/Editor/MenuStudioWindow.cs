@@ -254,6 +254,9 @@ namespace lilMCR.MenuStudio
             model = avatar != null ? new MSModel(avatar) : null;
             doctor = avatar != null ? MSDoctor.Analyze(avatar, model, showDoctor) : null;
             doctorDirty = !showDoctor;
+            bannerExtracted = MSModel.FindAvatarMenuRoot(avatar) != null;
+            bannerShown = avatar != null && (!bannerExtracted || MSEdit.HasMenuAssets(avatar));
+            bannerAdoptable = bannerExtracted ? null : MSEdit.FindAdoptable(avatar);
 
             page = null;
             if (model != null)
@@ -399,14 +402,17 @@ namespace lilMCR.MenuStudio
             }
         }
 
+        // read in Rebuild: scanning the avatar for them on every GUI event costs a lot
+        bool bannerExtracted, bannerShown;
+        GameObject bannerAdoptable;
+
         void DrawOwnMenuBanner()
         {
-            bool extracted = MSModel.FindAvatarMenuRoot(avatar) != null;
-            if (extracted && !MSEdit.HasMenuAssets(avatar)) return;
+            if (!bannerShown) return;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                var adoptable = extracted ? null : MSEdit.FindAdoptable(avatar);
-                EditorGUILayout.LabelField(extracted ? MSText.T("還有選單沒有轉成可編輯。") : MSText.T("這個選單還不能編輯。"), EditorStyles.boldLabel);
+                var adoptable = bannerAdoptable;
+                EditorGUILayout.LabelField(bannerExtracted ? MSText.T("還有選單沒有轉成可編輯。") : MSText.T("這個選單還不能編輯。"), EditorStyles.boldLabel);
                 if (MacaronGUI.BigButton(MSText.T("開始編輯"), 26))
                 {
                     MSEdit.ConvertAllToObjects(avatar);
@@ -1135,7 +1141,7 @@ namespace lilMCR.MenuStudio
         static bool AsksUnpackToMove(MSSlot s) { return s != null && s.NeedsUnpack && !MSEdit.CanMove(s); }
 
         /// <summary>Deleting or emptying the object itself needs an unpack whenever it is a prefab's own child.</summary>
-        static bool AsksUnpackToChange(MSSlot s) { return s != null && s.NeedsUnpack && s.installTarget == null; }
+        static bool AsksUnpackToChange(MSSlot s) { return s != null && s.NeedsUnpack && (s.installTarget == null || MSEdit.IsItemOfAccessory(s)); }
 
         void Restructure(IList<MSSlot> slots, Func<bool> action, bool changesObject = false)
         {
@@ -1415,7 +1421,7 @@ namespace lilMCR.MenuStudio
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         if (GUILayout.Button(MSText.T("選取配件"))) { Selection.activeObject = s.installer.gameObject; EditorGUIUtility.PingObject(s.installer.gameObject); }
-                        if (s.installTarget != null && GUILayout.Button(MSText.T("放回配件原本的位置"))) { MSEdit.Delete(s, avatar); ForceDirty(); GUIUtility.ExitGUI(); }
+                        if (s.installTarget != null && GUILayout.Button(MSText.T("放回配件原本的位置"))) { MSEdit.RemovePlacement(s); ForceDirty(); GUIUtility.ExitGUI(); }
                     }
                 }
                 bool convertible = !s.PropertiesEditable && s.kind == MSSlotKind.Asset && s.installer != null
@@ -2071,6 +2077,7 @@ namespace lilMCR.MenuStudio
                 foreach (var merge in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
                     if (merge.animator is UnityEditor.Animations.AnimatorController ctrl && ctrl != null)
                         foreach (var cp in ctrl.parameters) mergeParams.Add(cp.name);
+                MSFx.AddMergeMotionParameters(avatar.gameObject, mergeParams);
                 if (DrivenByAnimator(item, mergeParams))
                 {
                     EditorGUILayout.LabelField(MSText.T("這個開關由角色原本的動畫控制，不能設互斥。"), EditorStyles.wordWrappedMiniLabel);
