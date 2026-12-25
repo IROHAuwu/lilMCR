@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.Build;
@@ -20,6 +21,10 @@ namespace liltoon_MCR
     //          (SPOT + SHADOWS_DEPTH) and the shadowless DIRECTIONAL fallback.
     //   Rule 2 (VRChat Avatar builds only): clear the unused Meta pass.
     //   Rule 3 (VRChat Avatar builds only): strip static/dynamic lightmap and editor visualization variants.
+    //   Rule 4 (VRChat Avatar builds only): clear passes of the shared ltspass_* shaders that no material of the avatar draws
+    //          (the back pass without a two-pass material, the outline passes without an outline).
+    //   Rule 5 (VRChat Avatar builds only): strip the variants that hold all occlusion methods. Unity always adds the variant
+    //          without keywords; here it is by far the slowest to compile, and only an animated method needs it.
     // All rules use blacklist/exclusion checks so VR stereo, instancing, fog, local keywords, and realtime shadows
     // are always preserved. Third-party and world shaders outside Macaron/ are never touched.
     [InitializeOnLoad]
@@ -35,12 +40,32 @@ namespace liltoon_MCR
         private static int s_metaCleared;
         private static int s_pcssStripped;
         private static int s_lightmapStripped;
+        private static int s_unusedPassCleared;
+        private static int s_allMethodsStripped;
         private static long s_elapsedTicks;
         private static bool s_hasStats;
         private static bool s_avatarModeForStats;
         private static bool s_hasCachedDisabled;
         private static bool s_cachedDisabled;
         private static readonly Dictionary<Shader, bool> s_isMacaronShaderCache = new Dictionary<Shader, bool>();
+        private static DateTime s_avatarBuildStart = DateTime.MaxValue;
+        private static AvatarNeeds s_needs;
+
+        // What the materials of the avatar in this build draw. Known is false when that could not be read: then nothing is
+        // stripped because of it.
+        internal sealed class AvatarNeeds
+        {
+            public bool Known;
+            /// <summary>Some material has no occlusion method keyword, so it draws with the variant that holds all of them.</summary>
+            public bool AllMethods;
+            public readonly HashSet<string> Passes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        // The keywords that share one line in lilCustomShaderInsert.lilblock.
+        private static readonly string[] OcclusionKeywords =
+        {
+            MacaronCore.KeywordOccSSAO, MacaronCore.KeywordOccRay, MacaronCore.KeywordOccGTAO, MacaronCore.KeywordOccSoft, MacaronCore.KeywordNoDepthFx,
+        };
 
         // Pure-reflection handles for optional secondary build-error cleanup on IVRCSdkAvatarBuilderApi.
         private static bool s_disposed;
@@ -140,6 +165,21 @@ namespace liltoon_MCR
                 return;
             }
 
+            if(avatarBuild)
+            {
+                if(s_needs == null) s_needs = ReadAvatarNeeds();
+                // Rule 4 (Avatar builds only).
+                if(IsUnusedPass(shader.name, snippet.passName, s_needs))
+                {
+                    s_unusedPassCleared += inCount;
+                    data.Clear();
+                    s_elapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - startTicks;
+                    return;
+                }
+                // Rule 5 (Avatar builds only).
+                if(s_needs.Known && !s_needs.AllMethods) s_allMethodsStripped += StripAllMethods(shader, data);
+            }
+
             bool isPcssPass = string.Equals(snippet.passName, "LILMCR_PCSS_SHADOW", StringComparison.Ordinal);
             if(isPcssPass || avatarBuild)
             {
@@ -166,6 +206,100 @@ namespace liltoon_MCR
 
             s_out += data.Count;
             s_elapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - startTicks;
+        }
+
+        /// <summary>True when passName belongs to a shared pass shader and no material of the avatar draws it.</summary>
+        internal static bool IsUnusedPass(string shaderName, string passName, AvatarNeeds needs)
+        {
+            // Every surface shader draws FORWARD: without it the names were not readable.
+            if(!needs.Known || string.IsNullOrEmpty(passName) || !needs.Passes.Contains("FORWARD")) return false;
+            return shaderName.IndexOf("/ltspass_", StringComparison.Ordinal) >= 0 && !needs.Passes.Contains(passName);
+        }
+
+        // A pass or stage that does not have the keywords must stay whole, so the variants only go where others have one.
+        private static int StripAllMethods(Shader shader, IList<ShaderCompilerData> data)
+        {
+            LocalKeyword[] methods = FindOcclusionKeywords(shader);
+            int without = 0;
+            for(int i = 0; i < data.Count; i++)
+                if(!HasAny(data[i].shaderKeywordSet, methods)) without++;
+            if(without == 0 || without == data.Count) return 0;
+            for(int i = data.Count - 1; i >= 0; i--)
+                if(!HasAny(data[i].shaderKeywordSet, methods)) data.RemoveAt(i);
+            return without;
+        }
+
+        private static LocalKeyword[] FindOcclusionKeywords(Shader shader)
+        {
+            var found = new List<LocalKeyword>(OcclusionKeywords.Length);
+            foreach(string name in OcclusionKeywords)
+            {
+                LocalKeyword keyword = shader.keywordSpace.FindKeyword(name);
+                if(keyword.isValid) found.Add(keyword);
+            }
+            return found.ToArray();
+        }
+
+        private static bool HasAny(ShaderKeywordSet set, LocalKeyword[] keywords)
+        {
+            for(int i = 0; i < keywords.Length; i++)
+                if(set.IsEnabled(keywords[i])) return true;
+            return false;
+        }
+
+        // The SDK saves the finished avatar (after NDMF, VRCFury and all callbacks) as this prefab and bundles nothing else, so its
+        // dependencies are exactly the materials in the upload, those of animations included.
+        private static AvatarNeeds ReadAvatarNeeds()
+        {
+            var needs = new AvatarNeeds();
+            try
+            {
+                var roots = new List<UnityEngine.Object>();
+                foreach(string file in Directory.GetFiles("Assets", "prefab-id-v1_*.prefab"))
+                {
+                    // A build that failed can leave its prefab behind.
+                    if(File.GetLastWriteTimeUtc(file) < s_avatarBuildStart) continue;
+                    var root = AssetDatabase.LoadAssetAtPath<GameObject>(file.Replace('\\', '/'));
+                    if(root == null) return needs;
+                    roots.Add(root);
+                }
+                if(roots.Count == 0) return needs;
+                var materials = new List<Material>();
+                foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(roots.ToArray()))
+                    if(o is Material) materials.Add((Material)o);
+                AddNeeds(needs, materials);
+                needs.Known = true;
+            }
+            catch(Exception e)
+            {
+                needs.Known = false;
+                Debug.LogWarning("[lilMCR Stripper] " + e.Message);
+            }
+            return needs;
+        }
+
+        /// <summary>Adds what materials draw. Other shaders count too: a tool can wrap or copy a lilMCR shader.</summary>
+        internal static void AddNeeds(AvatarNeeds needs, IEnumerable<Material> materials)
+        {
+            var seen = new HashSet<Shader>();
+            foreach(Material m in materials)
+            {
+                if(m == null || m.shader == null) continue;
+                if(seen.Add(m.shader))
+                {
+                    ShaderData shaderData = ShaderUtil.GetShaderData(m.shader);
+                    for(int s = 0; s < shaderData.SubshaderCount; s++)
+                    {
+                        ShaderData.Subshader subshader = shaderData.GetSubshader(s);
+                        for(int p = 0; p < subshader.PassCount; p++) needs.Passes.Add(subshader.GetPass(p).Name);
+                    }
+                }
+                if(!needs.AllMethods && m.HasProperty("_MCR_Active"))
+                {
+                    LocalKeyword[] methods = FindOcclusionKeywords(m.shader);
+                    needs.AllMethods = methods.Length > 0 && !Array.Exists(methods, k => m.IsKeywordEnabled(k));
+                }
+            }
         }
 
         private static bool IsAllowedPcssVariant(ShaderKeywordSet kws)
@@ -238,12 +372,16 @@ namespace liltoon_MCR
             s_metaCleared = 0;
             s_pcssStripped = 0;
             s_lightmapStripped = 0;
+            s_unusedPassCleared = 0;
+            s_allMethodsStripped = 0;
             s_elapsedTicks = 0;
             s_hasStats = false;
             s_avatarModeForStats = false;
             s_hasCachedDisabled = false;
             s_cachedDisabled = false;
             s_isMacaronShaderCache.Clear();
+            s_avatarBuildStart = DateTime.MaxValue;
+            s_needs = null;
         }
 
         internal static void ResetStats(bool avatarMode)
@@ -254,6 +392,8 @@ namespace liltoon_MCR
             s_metaCleared = 0;
             s_pcssStripped = 0;
             s_lightmapStripped = 0;
+            s_unusedPassCleared = 0;
+            s_allMethodsStripped = 0;
             s_elapsedTicks = 0;
             s_hasStats = true;
             s_avatarModeForStats = avatarMode;
@@ -263,6 +403,8 @@ namespace liltoon_MCR
         {
             TryBindAvatarBuilder();
             s_isVrcAvatarBuild = true;
+            s_avatarBuildStart = DateTime.UtcNow;
+            s_needs = null;
             ResetStats(true);
             CacheBuildStartPrefs();
         }
@@ -278,6 +420,8 @@ namespace liltoon_MCR
         {
             TryBindAvatarBuilder();
             s_isVrcAvatarBuild = true;
+            s_avatarBuildStart = DateTime.UtcNow;
+            s_needs = null;
             if(!s_hasStats)
                 ResetStats(true);
             else
@@ -302,7 +446,7 @@ namespace liltoon_MCR
             double ms = s_elapsedTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             Debug.Log(string.Format(
                 CultureInfo.InvariantCulture,
-                "[lilMCR Stripper] enabled={0}, avatarMode={1}, passes={2}, in={3}, out={4} (-{5:F1}%), metaCleared={6}, pcssStripped={7}, lightmapStripped={8}, ms={9:F1}",
+                "[lilMCR Stripper] enabled={0}, avatarMode={1}, passes={2}, in={3}, out={4} (-{5:F1}%), metaCleared={6}, pcssStripped={7}, lightmapStripped={8}, unusedPasses={9}, allMethods={10}, ms={11:F1}",
                 enabled,
                 s_avatarModeForStats,
                 s_passes,
@@ -312,6 +456,8 @@ namespace liltoon_MCR
                 s_metaCleared,
                 s_pcssStripped,
                 s_lightmapStripped,
+                s_unusedPassCleared,
+                s_allMethodsStripped,
                 ms));
         }
 
