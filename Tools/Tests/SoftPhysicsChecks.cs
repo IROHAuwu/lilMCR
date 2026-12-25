@@ -3173,14 +3173,22 @@ public static class SoftPhysicsChecks
                 // A screen at half the speed: two each time, also when the clock runs a little ahead or behind.
                 Tick(2.0 * step, 0.0, out _);
                 foreach (double part in new[] { 2.0, 1.3, 2.3 }) Check($"two in a row, {part}", Math.Round(Tick(part * step, 0.0, out _) / step) == 2);
+                // It keeps its pace behind another program, but not for a window that nobody sees or after it was closed.
+                FieldInfo waker = type.GetField("waker", Any);
+                Check("wakes Unity up while it is seen", waker.GetValue(w) != null);
                 Tick(3.0, 0.0, out double time);
                 Check("after a pause it goes on from now", Math.Abs((double)last.GetValue(w) - time) < 0.1);
                 woken.SetValue(w, 0.0);
                 Tick(3.0, 3.0, out time);
+                Check("unseen: lets Unity sleep", waker.GetValue(w) == null);
                 Check("unseen for long: it asks for a picture again", (double)woken.GetValue(w) >= time);
                 double asked = (double)woken.GetValue(w);
                 Tick(3.0, 3.0, out _);
                 Check("but not all the time", (double)woken.GetValue(w) == asked);
+                Tick(1.0 * step, 0.0, out _);
+                Check("seen again", waker.GetValue(w) != null);
+                type.GetMethod("Clear", Any, null, Type.EmptyTypes, null).Invoke(w, null);
+                Check("nothing to show: lets Unity sleep", waker.GetValue(w) == null);
             }
             finally { Object.DestroyImmediate(w); }
         }

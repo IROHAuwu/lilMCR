@@ -81,6 +81,8 @@ namespace lilMCR.SoftPhysics
         float phase, blend = 1f, unit = 1f, carry;
         double last, lastSeen, woken;
         int went = 1;                       // steps of the last picture
+        double front;                       // when Unity was last the program in front
+        System.Threading.Timer waker;
         string problem;
         int builtFrom, asked;               // settings the shapes were generated with, and the ones wanted now
         double askedAt;
@@ -350,6 +352,7 @@ namespace lilMCR.SoftPhysics
 
         void Clear(bool keepProblem)
         {
+            Wake(false);
             player?.Dispose();
             player = null;
             sim = null;
@@ -494,9 +497,30 @@ namespace lilMCR.SoftPhysics
             byHand = 0.3f;
         }
 
+        // Behind another program, also one that lies next to it, Unity comes by only 18 times a second, some seconds after the last
+        // click. This call wakes it up from any thread. It is internal, so without it the preview goes at Unity's pace.
+        static readonly Action Signal = FindSignal();
+
+        static Action FindSignal()
+        {
+            MethodInfo m = typeof(EditorApplication).GetMethod("SignalTick", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, Type.EmptyTypes, null);
+            return m != null && m.ReturnType == typeof(void) ? (Action)Delegate.CreateDelegate(typeof(Action), m) : null;
+        }
+
+        const double Behind = 600.0;        // a preview that was forgotten behind a game slows down after this time
+
+        void Wake(bool on)
+        {
+            if (on == (waker != null) || Signal == null) return;
+            if (on) waker = new System.Threading.Timer(_ => Signal(), null, 0, 8);
+            else { waker.Dispose(); waker = null; }
+        }
+
         void Tick()
         {
             double now = EditorApplication.timeSinceStartup;
+            if (UnityEditorInternal.InternalEditorUtility.isApplicationActive || front == 0.0) front = now;
+            Wake(sim != null && now - lastSeen <= 0.5 && now - front < Behind);
             if (now - lastSeen > 0.5)
             {
                 // Hidden behind another tab: no work, and asking for a picture does nothing. But the editor may also have stood
