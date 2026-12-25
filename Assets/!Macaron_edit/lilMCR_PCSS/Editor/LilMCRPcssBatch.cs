@@ -62,6 +62,7 @@ namespace lilMCR.PCSS
 
         private GameObject avatar;
         private readonly HashSet<Material> excluded = new HashSet<Material>();
+        private List<Material> excludedSaved = new List<Material>();     // survives a script reload like avatar; a HashSet does not
         private bool showMaterials;
         private Vector2 scroll;
 
@@ -69,6 +70,7 @@ namespace lilMCR.PCSS
         private bool hasDirection;
         private Vector3 direction = Vector3.forward;
         private bool directionSyncPending;
+        private bool dragIsolated;
 
         [MenuItem("Macaron/lilMCR PCSS/Batch Settings 一括設定", false, 6)]
         public static void Open()
@@ -89,7 +91,12 @@ namespace lilMCR.PCSS
             w.Show();
         }
 
-        private void OnEnable() { UndoHook(true); InvalidateBatchCache(); }
+        private void OnEnable()
+        {
+            UndoHook(true);
+            InvalidateBatchCache();
+            foreach(Material m in excludedSaved) if(m != null) excluded.Add(m);
+        }
         private void OnDisable() { FlushPendingDirectionSync(); UndoHook(false); }
         private void OnFocus() { InvalidateBatchCache(); }
         private void OnHierarchyChange() { InvalidateBatchCache(); Repaint(); }
@@ -162,6 +169,7 @@ namespace lilMCR.PCSS
             }
             avatar = a;
             excluded.Clear();
+            excludedSaved.Clear();
             InvalidateBatchCache();
             ReadDirection();
         }
@@ -468,7 +476,11 @@ namespace lilMCR.PCSS
                 {
                     bool inc = !excluded.Contains(m);
                     bool next = EditorGUILayout.ToggleLeft(m.name, inc);
-                    if(next != inc) { if(next) excluded.Remove(m); else excluded.Add(m); }
+                    if(next != inc)
+                    {
+                        if(next) excluded.Remove(m); else excluded.Add(m);
+                        excludedSaved = excluded.ToList();
+                    }
                     if(GUILayout.Button("→", EditorStyles.miniButton, GUILayout.Width(24f))) EditorGUIUtility.PingObject(m);
                 }
             }
@@ -481,7 +493,7 @@ namespace lilMCR.PCSS
             {
                 float lw = EditorGUIUtility.labelWidth;
                 EditorGUIUtility.labelWidth = Mathf.Min(230f, position.width * 0.48f);
-                if(includeSharedShadow) LilMCRPcssSharedShadow.Draw(avatar, true);
+                if(includeSharedShadow) LilMCRPcssSharedShadow.Draw(avatar, true, cachedPcssMaterials);
                 foreach(Row r in s.Rows) DrawRow(r, targets);
                 EditorGUIUtility.labelWidth = lw;
             }
@@ -561,11 +573,16 @@ namespace lilMCR.PCSS
 
         private void DrawDirection()
         {
-            // Read before the pad and the slider use the event: while dragging, skip the shared-material check (the mouse
-            // down of the drag did it; repeating it froze the drag every few seconds).
+            // Read before the pad and the slider use the event: while dragging, only the first change does the shared-material
+            // check (repeating it froze the drag every few seconds). That is the mouse down, or the first move when the
+            // slider was taken by its knob.
             EventType evType = Event.current.type;
             bool dragging = evType == EventType.MouseDrag;
-            if(dragging && !directionSyncPending) LilMCRPcssSetup.EndDirectionDrag();
+            if(evType == EventType.MouseDown)
+            {
+                LilMCRPcssSetup.EndDirectionDrag();
+                dragIsolated = false;
+            }
             if(evType == EventType.MouseUp && directionSyncPending)
             {
                 FlushPendingDirectionSync();
@@ -578,7 +595,8 @@ namespace lilMCR.PCSS
                 if(MacaronGUI.DirectionPad(ref d, 0, false, LilMCRPcssSetup.ConvertedDirection(avatar)))
                 {
                     direction = d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
-                    LilMCRPcssSetup.SetDirection(avatar, direction, !dragging);
+                    LilMCRPcssSetup.SetDirection(avatar, direction, !dragging || !dragIsolated);
+                    dragIsolated = true;
                     if(dragging || evType == EventType.MouseDown) directionSyncPending = true;
                     else MacaronLightAdjuster.SyncManagedLights(avatar);
                 }
@@ -604,7 +622,8 @@ namespace lilMCR.PCSS
                 if(EditorGUI.EndChangeCheck())
                 {
                     LilMCRPcssSetup.SetCoverage(avatar, cov);
-                    LilMCRPcssSetup.SetDirection(avatar, direction, !dragging);
+                    LilMCRPcssSetup.SetDirection(avatar, direction, !dragging || !dragIsolated);
+                    dragIsolated = true;
                 }
                 using(new EditorGUILayout.HorizontalScope())
                 {

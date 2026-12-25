@@ -205,7 +205,7 @@ namespace lilMCR.PCSS
                 }
                 else
                 {
-                    selfOnly = LilMCRPcssSharedShadow.Draw(avatar, selfOnly);
+                    selfOnly = LilMCRPcssSharedShadow.Draw(avatar, selfOnly, mats);
                     GUILayout.Space(4f);
                     string applyTip = PcssText.S("加入專用聚光燈（極弱的光，對其他物體和玩家看不出來）並把材質切換成 PCSS 版本。增加 1 盞燈（Performance Rank）。");
                     if(MacaronGUI.BigButton(new GUIContent(PcssText.S("套用"), applyTip), 36f)) RunApply();

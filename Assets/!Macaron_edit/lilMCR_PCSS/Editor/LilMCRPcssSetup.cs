@@ -120,6 +120,30 @@ namespace lilMCR.PCSS
             return list;
         }
 
+        /// <summary>PCSS materials of the avatar (each once): the worn ones, then those that only an animation clip or an
+        /// MA Material Setter / Swap puts on. They all need the values of the avatar's light. Reads every clip: not for GUI events.</summary>
+        internal static List<Material> AvatarPcssMaterials(GameObject avatar)
+        {
+            List<Material> list = AvatarMaterials(avatar).FindAll(IsPcss);
+            if(avatar == null) return list;
+            var seen = new HashSet<Material>(list);
+            foreach(AnimationClip clip in liltoon_MCR.MacaronCore.CollectAvatarAnimationClips(avatar))
+            {
+                foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                {
+                    if(!typeof(Renderer).IsAssignableFrom(b.type)) continue;
+                    foreach(ObjectReferenceKeyframe key in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                    {
+                        Material m = key.value as Material;
+                        if(IsPcss(m) && seen.Add(m)) list.Add(m);
+                    }
+                }
+            }
+            foreach(KeyValuePair<Material, Renderer> kv in liltoon_MCR.MacaronCore.CollectSwitchedMaterials(avatar))
+                if(IsPcss(kv.Key) && seen.Add(kv.Key)) list.Add(kv.Key);
+            return list;
+        }
+
         private static List<Renderer> TargetRenderers(GameObject avatar)
         {
             List<Renderer> list = new List<Renderer>();
@@ -170,7 +194,9 @@ namespace lilMCR.PCSS
         /// <summary>Turns lilMCR PCSS on for the avatar.</summary>
         public static Result Apply(GameObject avatar, bool? selfOnly = null)
         {
-            return ApplyTargets(avatar, selfOnly, AvatarMaterials(avatar));
+            List<Material> selected = AvatarMaterials(avatar);
+            foreach(Material m in AvatarPcssMaterials(avatar)) if(!selected.Contains(m)) selected.Add(m);
+            return ApplyTargets(avatar, selfOnly, selected);
         }
 
         /// <summary>Converter bridge: filter before isolation so excluded renderer slots and animation bindings stay intact.</summary>
@@ -467,9 +493,8 @@ namespace lilMCR.PCSS
             int n = 0;
 
             var pcssTargets = new List<Material>();
-            foreach(Material m in AvatarMaterials(avatar))
+            foreach(Material m in AvatarPcssMaterials(avatar))
             {
-                if(!IsPcss(m)) continue;
                 if(Shader.Find(LilMCRPcssGenerator.ToSourceName(m.shader.name)) != null)
                     pcssTargets.Add(m);
             }
@@ -619,7 +644,15 @@ namespace lilMCR.PCSS
         private static string legacyPath;
         private static bool legacyValid, legacyResult;
 
-        internal static void EndDirectionDrag() => legacyValid = false;
+        // The materials that the first SetDirection of a drag has isolated: the rest of the drag writes to these only.
+        private static List<Material> dragTargets;
+        private static int dragAvatarId;
+
+        internal static void EndDirectionDrag()
+        {
+            legacyValid = false;
+            dragTargets = null;
+        }
 
         private static bool LegacyCurvesCached(GameObject avatar, Light light, bool reuse, out bool fresh,
             out string path, out int clips, out int curves)
@@ -980,6 +1013,7 @@ namespace lilMCR.PCSS
             light.shadowStrength = 1f;
             light.shadowResolution = UnityEngine.Rendering.LightShadowResolution.VeryHigh;
             if(light.shadowCustomResolution <= 0) light.shadowCustomResolution = DefaultShadowResolution;
+            light.shadowRadius = GetCoverage(avatar);           // see CoverageFromLight
             light.shadowBias = 0f;
             light.shadowNormalBias = 0f;
             // Keep the reserved self-depth band close to the emitter rather than near the avatar.
@@ -1137,12 +1171,14 @@ namespace lilMCR.PCSS
         public static void SetDirection(GameObject avatar, Vector3 direction, bool isolate)
         {
             if(FindLight(avatar) == null) return;
-            var pcssTargets = new List<Material>();
-            foreach(Material m in AvatarMaterials(avatar))
+            List<Material> targets;
+            if(isolate)
             {
-                if(IsPcss(m) && m.HasProperty(PropReach)) pcssTargets.Add(m);
+                targets = IsolateSharedMaterials(avatar, AvatarPcssMaterials(avatar).FindAll(m => m.HasProperty(PropReach)), "lilMCR PCSS Direction");
+                dragTargets = targets;
+                dragAvatarId = avatar.GetInstanceID();
             }
-            List<Material> targets = isolate ? IsolateSharedMaterials(avatar, pcssTargets, "lilMCR PCSS Direction") : pcssTargets;
+            else targets = dragTargets != null && dragAvatarId == avatar.GetInstanceID() ? dragTargets : AvatarMaterials(avatar);
             int id;
             bool hierarchyChanged;
             float reach = EnsureRig(avatar, direction, true, out id, out hierarchyChanged, !isolate);
@@ -1247,7 +1283,17 @@ namespace lilMCR.PCSS
             string key = CoverageKey(avatar);
             if(LilMCRPcssCoverageStore.Instance.TryGet(key, out v)) return Mathf.Clamp(v, 0.5f, 2f);
             if(EditorPrefs.HasKey(key)) return Mathf.Clamp(EditorPrefs.GetFloat(key, DefaultCoverage), 0.5f, 2f);
+            v = CoverageFromLight(avatar);
+            if(v > 0f) return Mathf.Clamp(v, 0.5f, 2f);
             return Mathf.Clamp(EditorPrefs.GetFloat(LegacyCoverageKey(avatar), DefaultCoverage), 0.5f, 2f);
+        }
+
+        // The saved keys do not follow a duplicated avatar, a scene saved under a new name or a move to another PC, so the
+        // light keeps a copy in a field that only light baking uses and that is not in the build. 0: made before this copy.
+        private static float CoverageFromLight(GameObject avatar)
+        {
+            Light l = FindLight(avatar);
+            return l != null ? l.shadowRadius : 0f;
         }
 
         // Saved in EditorPrefs; an in-memory copy records Undo so Ctrl+Z restores it together with the light.
@@ -1276,6 +1322,12 @@ namespace lilMCR.PCSS
             LilMCRPcssCoverageStore.Instance.Remove(key);
             EditorPrefs.DeleteKey(key);
             EditorPrefs.DeleteKey(LegacyCoverageKey(avatar));
+            Light l = FindLight(avatar);        // still there (switched off) when it belongs to a prefab
+            if(l == null || l.shadowRadius == 0f) return;
+            Undo.RecordObject(l, "lilMCR PCSS Remove");
+            l.shadowRadius = 0f;
+            EditorUtility.SetDirty(l);
+            if(PrefabUtility.IsPartOfPrefabInstance(l)) PrefabUtility.RecordPrefabInstancePropertyModifications(l);
         }
 
         /// <summary>Approximate size of one shadow-map texel on the avatar (millimeters).</summary>

@@ -8,6 +8,7 @@
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
     #include "mcr_indent.hlsl"
 #endif
+#include "mcr_hidden_parts.hlsl"
 struct mcrCaptureAppdata
 {
     float4 positionOS : POSITION;
@@ -19,6 +20,7 @@ struct mcrCaptureAppdata
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
     float2 uv6 : TEXCOORD6;
 #endif
+    MCR_HIDDEN_APPDATA
     LIL_VERTEX_INPUT_INSTANCE_ID
 };
 struct mcrCaptureV2F
@@ -26,6 +28,9 @@ struct mcrCaptureV2F
     float4 positionCS : SV_POSITION;
     float2 uv0 : TEXCOORD0;
     float linearDepth : TEXCOORD1;
+#if defined(MCR_HIDE_UDIM)
+    float2 udimUV : TEXCOORD2;
+#endif
     LIL_VERTEX_OUTPUT_STEREO
 };
 mcrCaptureV2F mcrCaptureVert(mcrCaptureAppdata input)
@@ -35,6 +40,9 @@ mcrCaptureV2F mcrCaptureVert(mcrCaptureAppdata input)
     LIL_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
     // Not a world capture, or hidden by lilToon's Invisible switch: collapsed.
     if(_Invisible || !Macaron_IsWorldCapture()) { o.positionCS = float4(0,0,0,1); return o; }
+#if defined(MCR_HIDE_UDIM) || defined(MCR_HIDE_ID)
+    if(MCR_VERTEX_HIDDEN(input)) { o.positionCS = 0.0/0.0; return o; }
+#endif
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
     float2 uvMain = input.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
     #if defined(LIL_FEATURE_ANIMATE_MAIN_UV)
@@ -46,6 +54,9 @@ mcrCaptureV2F mcrCaptureVert(mcrCaptureAppdata input)
     lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);
     o.positionCS = p.positionCS;
     o.uv0 = input.uv0;
+#if defined(MCR_HIDE_UDIM)
+    o.udimUV = Macaron_UdimUV(input.uv0, input.uv1, input.uv2, input.uv3);
+#endif
     o.linearDepth = (-mul(LIL_MATRIX_V, float4(p.positionWS,1)).z - _ProjectionParams.y)
         / max(_ProjectionParams.z - _ProjectionParams.y, 0.0001);
     float priorityDepth = o.linearDepth * MCR_CAPTURE_DEPTH_BAND;
@@ -62,6 +73,9 @@ float4 mcrCaptureFrag(mcrCaptureV2F input) : SV_Target
     if(!Macaron_IsWorldCapture()) discard;
     clip(input.linearDepth);
     clip(1.0 - input.linearDepth);
+#if defined(MCR_HIDE_UDIM)
+    Macaron_ClipUdim(input.udimUV);
+#endif
     // Unity supplies skinning/blendshapes. Specialized fur, tessellation,
     // dissolve, parallax and custom displacement silhouettes are not reproduced.
     float2 uv = input.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;

@@ -59,6 +59,9 @@
                 #pragma shader_feature_local UNITY_UI_ALPHACLIP
                 #pragma shader_feature_local UNITY_UI_CLIP_RECT
                 #pragma shader_feature_local _COLOROVERLAY_ON
+                #if !defined(LIL_GEM)       // main color HSV / gamma; Multi Gem does not have it
+                    #pragma shader_feature_local_fragment EFFECT_HUE_VARIATION
+                #endif
                 #include "Includes/lil_replace_keywords.hlsl"
             #endif
 

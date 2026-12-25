@@ -33,22 +33,66 @@ namespace liltoon_MCR
         private static void DrawEstimate(GameObject avatar)
         {
             if(avatar == null) return;
-            MacaronParamCompressor settings = avatar.GetComponentInChildren<MacaronParamCompressor>(true);
+            // Without a working one: the settings that Add would switch on.
+            MacaronParamCompressor settings = FindWorking(avatar) ?? FindReusable(avatar);
             MacaronParamEstimate.Result r = MacaronParamEstimate.Cached(avatar, settings, false);
             if(MacaronParamEstimate.DrawChart(avatar, r, settings)) MacaronParamEstimate.Cached(avatar, settings, true);
         }
 
         public static bool Has(GameObject avatar)
         {
-            return avatar != null && avatar.GetComponentInChildren<MacaronParamCompressor>(true) != null;
+            return FindWorking(avatar) != null;
         }
 
-        /// <summary>Adds an unpacked compressor GameObject under the avatar's lilMCR container (or returns the existing one). Undo-able.</summary>
+        // The component the build uses: the build ignores one that is switched off.
+        private static MacaronParamCompressor FindWorking(GameObject avatar)
+        {
+            if(avatar == null) return null;
+            foreach(MacaronParamCompressor c in avatar.GetComponentsInChildren<MacaronParamCompressor>(true))
+                if(IsWorking(c, avatar.transform)) return c;
+            return null;
+        }
+
+        internal static bool IsWorking(MacaronParamCompressor c, Transform avatar)
+        {
+            return c != null && c.enabled && MacaronCore.IsActiveInAvatar(c.transform, avatar);
+        }
+
+        // A switched-off compressor that can be switched on again without showing anything else of the avatar.
+        private static MacaronParamCompressor FindReusable(GameObject avatar)
+        {
+            Transform container = MacaronContainer.FindRoot(avatar);
+            foreach(MacaronParamCompressor c in avatar.GetComponentsInChildren<MacaronParamCompressor>(true))
+                if(c.transform == avatar.transform || c.transform.parent == container || MacaronCore.IsActiveInAvatar(c.transform.parent, avatar.transform)) return c;
+            return null;
+        }
+
+        /// <summary>Adds an unpacked compressor GameObject under the avatar's lilMCR container, or switches the existing one on. Undo-able.</summary>
         public static GameObject Add(GameObject avatar)
         {
             if(avatar == null) return null;
-            MacaronParamCompressor existing = avatar.GetComponentInChildren<MacaronParamCompressor>(true);
+            MacaronParamCompressor existing = FindWorking(avatar);
             if(existing != null) return existing.gameObject;
+
+            existing = FindReusable(avatar);
+            if(existing != null)
+            {
+                if(existing.gameObject != avatar && existing.transform.parent == MacaronContainer.FindRoot(avatar)) MacaronContainer.EnsureRoot(avatar);
+                if(existing.gameObject != avatar && !existing.gameObject.activeSelf)
+                {
+                    Undo.RecordObject(existing.gameObject, "Add lilMCR Param Compressor");
+                    existing.gameObject.SetActive(true);
+                    if(PrefabUtility.IsPartOfPrefabInstance(existing.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(existing.gameObject);
+                }
+                if(!existing.enabled)
+                {
+                    Undo.RecordObject(existing, "Add lilMCR Param Compressor");
+                    existing.enabled = true;
+                    if(PrefabUtility.IsPartOfPrefabInstance(existing)) PrefabUtility.RecordPrefabInstancePropertyModifications(existing);
+                }
+                EditorSceneManager.MarkSceneDirty(avatar.scene);
+                return existing.gameObject;
+            }
 
             Transform container = MacaronContainer.EnsureRoot(avatar);
             var instance = new GameObject(MacaronContainer.ParamCompressorName);
@@ -243,7 +287,8 @@ namespace liltoon_MCR
             var compressor = (MacaronParamCompressor)target;
             Transform root = compressor != null ? MacaronCore.FindAvatarRoot(compressor.transform) : null;
             MacaronParamEstimate.Result r = null;
-            if(root != null && !EditorUtility.IsPersistent(compressor))
+            // No estimate for a component that is switched off: the build ignores it.
+            if(root != null && !EditorUtility.IsPersistent(compressor) && MacaronParamCompressorSetup.IsWorking(compressor, root))
             {
                 r = MacaronParamEstimate.Cached(root.gameObject, compressor, changed && !EditorGUIUtility.editingTextField);
             }

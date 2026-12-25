@@ -12,12 +12,15 @@ namespace lilMCR.PCSS
         public const string Property = "_lilMCRPCSS_SelfOnly";
         public static List<Material> Materials(GameObject avatar)
         {
-            return LilMCRPcssSetup.AvatarMaterials(avatar)
-                .Where(m => LilMCRPcssSetup.IsPcss(m) && m.HasProperty(Property)).ToList();
+            return Switchable(LilMCRPcssSetup.AvatarPcssMaterials(avatar));
+        }
+        private static List<Material> Switchable(List<Material> materials)
+        {
+            return materials.FindAll(m => LilMCRPcssSetup.IsPcss(m) && m.HasProperty(Property));
         }
         public static bool Get(GameObject avatar)
         {
-            var materials = Materials(avatar);
+            var materials = Switchable(LilMCRPcssSetup.AvatarMaterials(avatar));
             return materials.Count == 0 || materials[0].GetFloat(Property) > 0.5f;
         }
         public static void Set(IEnumerable<Material> seeds, bool enabled)
@@ -92,9 +95,10 @@ namespace lilMCR.PCSS
             }
             Undo.CollapseUndoOperations(group);
         }
-        public static bool Draw(GameObject avatar, bool fallback)
+        /// <param name="worn">LilMCRPcssSetup.AvatarMaterials of the avatar, which the windows already have.</param>
+        public static bool Draw(GameObject avatar, bool fallback, List<Material> worn)
         {
-            var materials = Materials(avatar);
+            var materials = Switchable(worn);
             bool value = materials.Count == 0 ? fallback : materials[0].GetFloat(Property) > 0.5f;
             EditorGUI.showMixedValue = materials.Any(m => (m.GetFloat(Property) > 0.5f) != value);
             EditorGUI.BeginChangeCheck();
