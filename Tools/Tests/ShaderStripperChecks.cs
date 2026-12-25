@@ -56,7 +56,6 @@ public static class ShaderStripperChecks
         return needs;
     }
 
-    static bool AllMethods(object needs) => (bool)needs.GetType().GetField("AllMethods").GetValue(needs);
     static bool Unused(string shader, string pass, object needs) => (bool)Call("IsUnusedPass", shader, pass, needs);
 
     // Every shader of lilMCR: the passes it takes from a shared shader are kept when a material uses it.
@@ -93,27 +92,25 @@ public static class ShaderStripperChecks
     static void WhatIsUnused()
     {
         const string pass = "Hidden/Macaron/ltspass_transparent";
-        Material one = New(OnePass, 3), two = New(TwoPassOutline, 1), tess = New("Hidden/Macaron/Tessellation/TwoPassTransparent", 3), animated = New(OnePass, -1);
+        Material one = New(OnePass, 3), two = New(TwoPassOutline, 1), tess = New("Hidden/Macaron/Tessellation/TwoPassTransparent", 3);
         object needs = Needs(one);
         Require(Unused(pass, "FORWARD_BACK", needs) && Unused(pass, "FORWARD_OUTLINE", needs), "back and outline kept without a material");
         Require(!Unused(pass, "FORWARD", needs) && !Unused(pass, "SHADOW_CASTER", needs), "a used pass is gone");
         Require(!Unused(pass, "", needs) && !Unused("Macaron/lilToon", "FORWARD_BACK", needs), "a pass without a name or of another shader is gone");
-        Require(!AllMethods(needs), "all methods without an animated one");
         needs = Needs(one, two);
         Require(!Unused(pass, "FORWARD_BACK", needs) && !Unused(pass, "FORWARD_OUTLINE", needs), "back or outline gone with a two-pass material");
         needs = Needs(one, tess);
         Require(Unused(pass, "FORWARD_BACK", needs) && !Unused("Hidden/Macaron/ltspass_tess_transparent", "FORWARD_BACK", needs), "the back pass of another shader decides");
         Require(!Unused("Hidden/Macaron/ltspass_cutout", "FORWARD_BACK", needs), "a pass of a shader nobody is known to use is gone");
-        Require(AllMethods(Needs(one, animated)), "an animated method is not seen");
         needs.GetType().GetField("Known").SetValue(needs, false);
         Require(!Unused(pass, "NOTHING", needs), "stripped without knowing the materials");
         var plain = new Material(Shader.Find("Standard"));
         Require(!Unused(pass, "FORWARD_BACK", Needs(plain)), "stripped although no lilMCR material was read");
-        foreach (Material m in new[] { one, two, tess, animated, plain }) Object.DestroyImmediate(m);
+        foreach (Material m in new[] { one, two, tess, plain }) Object.DestroyImmediate(m);
     }
 
     // Builds a prefab the way the SDK does. Returns the path of the bundle.
-    static string Bundle(bool strip, Material[] materials, Material swapped, out string prefab, out int passes, out int allMethods)
+    static string Bundle(bool strip, Material[] materials, Material swapped, out string prefab, out int passes, out int keywords)
     {
         MacaronCore.EnsureFolder(Folder);
         string name = "check" + ++number;
@@ -153,11 +150,11 @@ public static class ShaderStripperChecks
             var build = new AssetBundleBuild { assetBundleName = name, assetNames = new[] { prefab } };
             Require(BuildPipeline.BuildAssetBundles(folder, new[] { build }, BuildAssetBundleOptions.None, BuildTarget.StandaloneWindows64) != null, "the bundle was not built");
             log.AppendLine("  " + (strip ? "stripped" : "complete") + " bundle: " + watch.Elapsed.TotalSeconds.ToString("F1") + " s, variants "
-                + Count("s_in") + " -> " + Count("s_out") + ", unused passes " + Count("s_unusedPassCleared") + ", all methods " + Count("s_allMethodsStripped"));
+                + Count("s_in") + " -> " + Count("s_out") + ", unused passes " + Count("s_unusedPassCleared") + ", unused keywords " + Count("s_unusedKeywordsStripped"));
         }
         finally
         {
-            passes = Count("s_unusedPassCleared"); allMethods = Count("s_allMethodsStripped");
+            passes = Count("s_unusedPassCleared"); keywords = Count("s_unusedKeywordsStripped");
             Call("ResetState");
         }
         return folder + "/" + name;
@@ -224,20 +221,29 @@ public static class ShaderStripperChecks
         avatar.GetComponentsInChildren<Renderer>()[0].SetPropertyBlock(block);
     };
 
-    // One method, one pass: the back pass, the outline and the variant with all methods are not built.
+    // One method and one pass: the back pass, the outline and the variant without keywords are not built. The second material has
+    // other keywords, and keywords that the vertex and tessellation stages have too.
     static void OneMethod()
     {
-        string bundle = Bundle(true, new[] { New(OnePass, 3) }, null, out string prefab, out int passes, out int allMethods);
-        Require(passes > 0 && allMethods > 0, "nothing was stripped: passes " + passes + ", all methods " + allMethods);
-        SamePicture(bundle, prefab, ("Soft", null),
-            ("occlusion off", a => { var b = new MaterialPropertyBlock(); b.SetFloat("_MCR_OccEnable", 0); a.GetComponentsInChildren<Renderer>()[0].SetPropertyBlock(b); }));
+        Material tess = New("Hidden/Macaron/Tessellation/Opaque", 3);
+        tess.SetFloat("_MCR_SkinEnable", 1);
+        tess.SetTexture("_MCR_GlobalMask", Texture2D.whiteTexture);
+        MacaronCore.SyncShaderKeywords(tess);
+        Require(tess.IsKeywordEnabled("_MCR_MASKS_ON") && tess.IsKeywordEnabled("_MCR_SKIN_ON"), "the second material has no other keywords");
+        string bundle = Bundle(true, new[] { New(OnePass, 3), tess }, null, out string prefab, out int passes, out int keywords);
+        Require(passes > 0 && keywords > 0, "nothing was stripped: passes " + passes + ", keywords " + keywords);
+        SamePicture(bundle, prefab, ("Soft", null), ("occlusion off", a =>
+        {
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_MCR_OccEnable", 0);
+            foreach (Renderer r in a.GetComponentsInChildren<Renderer>()) r.SetPropertyBlock(block);
+        }));
     }
 
     // An animated method keeps all of them, and a clip that swaps in a two-pass material keeps its passes.
     static void AnimatedMethodAndSwap()
     {
-        string bundle = Bundle(true, new[] { New(OnePass, -1) }, New(TwoPassOutline, 1), out string prefab, out _, out int allMethods);
-        Require(allMethods == 0, "the variants of an animated method were stripped");
+        string bundle = Bundle(true, new[] { New(OnePass, -1) }, New(TwoPassOutline, 1), out string prefab, out _, out _);
         SamePicture(bundle, prefab, ("method 0", Method(0)), ("method 1", Method(1)), ("method 2", Method(2)), ("method 3", Method(3)),
             ("two passes with outline", a => a.GetComponent<Animator>().runtimeAnimatorController.animationClips[0].SampleAnimation(a, 0)));
     }
