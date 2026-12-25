@@ -20,8 +20,9 @@ namespace liltoon_MCR
         public const string ProjectionPath = "Heading/Direction/Projection";
         // VRChat places the name plate and the chat box above the renderer bounds it measures while the avatar loads, inactive
         // objects included. The projection volume is far taller than the avatar, so its mesh is stored VolumeScale times
-        // smaller, and Direction.anim gives it its real size RevealDelay seconds after loading. The rest scale stays 1, so
-        // the volume is small whether or not the scale is measured. A power of two keeps the shader's positions exact.
+        // smaller and rests in the middle of the avatar; Direction.anim gives it its real size and place RevealDelay seconds
+        // after loading. The rest scale stays 1, so the volume is small whether or not the scale is measured. A power of two
+        // keeps the shader's positions exact.
         public const float VolumeScale = 1024f;
         public const float RevealDelay = 2f;
         GameObject avatar;
@@ -483,19 +484,18 @@ namespace liltoon_MCR
             // Local complete avatar and remote avatars. Only tagged owner samples cast.
             camera.cullingMask = (1 << Layer("MirrorReflection",18)) | (1 << Layer("Player",9));
             var volume = new GameObject("Projection"); volume.transform.SetParent(aim.transform, false);
-            volume.transform.localPosition = capture.transform.localPosition;
             volume.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = volume.AddComponent<MeshRenderer>(); renderer.sharedMaterial = material;
             renderer.allowOcclusionWhenDynamic = false;
             renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off; renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             // Capture and Projection are saved inactive; the Animator on Direction plays Direction.anim, which turns them on
-            // (Projection after RevealDelay, together with its real size).
+            // (Projection after RevealDelay, together with its real size and place, the one of Capture).
             // If animations do not run on this avatar (e.g. blocked by Safety), the capture camera and volume stay off.
             capture.SetActive(false);
             volume.SetActive(false);
             var directionAnimator = aim.AddComponent<Animator>();
-            directionAnimator.runtimeAnimatorController = DirectionController(assets);
+            directionAnimator.runtimeAnimatorController = DirectionController(assets, capture.transform.localPosition);
             directionAnimator.applyRootMotion = false;
             directionAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             Undo.RegisterCreatedObjectUndo(root, "Macaron World Shadow");
@@ -512,11 +512,11 @@ namespace liltoon_MCR
         }
 
         // Direction.anim: switch clip that activates "Capture" and "Projection" (paths relative to Direction).
-        static UnityEditor.Animations.AnimatorController DirectionController(string folder)
+        static UnityEditor.Animations.AnimatorController DirectionController(string folder, Vector3 position)
         {
             var clip = new AnimationClip { name = "Direction" };
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Capture", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
-            SetReveal(clip, "Projection", Vector3.one);
+            SetReveal(clip, "Projection", Vector3.one, position);
             AssetDatabase.CreateAsset(clip, folder + "/Direction.anim");
             var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(folder + "/Direction.controller");
             AddDirectionState(controller, clip);
@@ -531,12 +531,16 @@ namespace liltoon_MCR
             machine.defaultState = state;
         }
 
-        // The volume stays off and small for RevealDelay seconds, then turns on at its real size in the same frame.
-        static void SetReveal(AnimationClip clip, string path, Vector3 rest)
+        // The volume stays off, small and inside the avatar for RevealDelay seconds, then turns on at its real size and place
+        // in the same frame.
+        static void SetReveal(AnimationClip clip, string path, Vector3 rest, Vector3 position)
         {
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), Step(0, 1));
             for(int i=0;i<3;i++)
+            {
                 AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalScale." + "xyz"[i]), Step(rest[i], rest[i] * VolumeScale));
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalPosition." + "xyz"[i]), Step(0, position[i]));
+            }
         }
 
         static AnimationCurve Step(float before, float after)
@@ -569,7 +573,7 @@ namespace liltoon_MCR
             if(source == null || AnimationUtility.GetEditorCurve(source, EditorCurveBinding.FloatCurve(projection.name, typeof(GameObject), "m_IsActive")) == null) return false;
 
             var clip = UnityEngine.Object.Instantiate(source); clip.name = source.name;
-            SetReveal(clip, projection.name, projection.localScale);
+            SetReveal(clip, projection.name, projection.localScale, projection.localPosition);
             var delayed = new UnityEditor.Animations.AnimatorController { name = controller.name };
             delayed.AddLayer("Base Layer");
             AddDirectionState(delayed, clip);
@@ -580,6 +584,7 @@ namespace liltoon_MCR
             var scaled = new Material(material) { name = material.name };
             scaled.SetFloat("_VolumeScale", VolumeScale);
             projection.gameObject.SetActive(false);
+            projection.localPosition = Vector3.zero;
             filter.sharedMesh = small; renderer.sharedMaterial = scaled; animator.runtimeAnimatorController = delayed;
             return true;
         }
