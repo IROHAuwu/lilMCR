@@ -102,6 +102,8 @@ namespace lilMCR.BodyStudio
         private Dictionary<Transform, Matrix4x4> _lastPostWorld;
 
         private Bounds _baselineBounds;
+        private Matrix4x4 _baselineRoot;
+        private readonly List<Material> _materialScratch = new List<Material>();
         private Bounds _deformedBounds;
         private Vector3 _avatarForward = Vector3.forward;
         private Vector3 _avatarRight = Vector3.right;
@@ -410,6 +412,7 @@ namespace lilMCR.BodyStudio
                 return false;
             }
 
+            if (_baselineRoot != avatarRoot.transform.localToWorldMatrix) RecomputeBaselineBounds();
             UpdateDeformedMeshes(avatarRoot, boneMap, draft, floor);
             ComputeFraming(avatarRoot);
 
@@ -469,13 +472,17 @@ namespace lilMCR.BodyStudio
                     if (r == null) continue;
                     if (mcrContainer != null && r.transform.IsChildOf(mcrContainer)) continue;
                     if (string.Equals(r.gameObject.name, "lilMCR_EyeAOGuard_Lid", StringComparison.Ordinal)) continue;
-                    if (string.Equals(r.gameObject.tag, "EditorOnly", StringComparison.Ordinal)) continue;
+                    if (BodyStudioBoneResolver.IsEditorOnly(r.transform, avatarRoot.transform)) continue;
                     if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                     Mesh m = BodyStudioClothingDetector.GetSharedMesh(r);
                     if (m == null || m.vertexCount == 0) continue;
                     hash = (hash * 31) ^ r.GetInstanceID();
                     hash = (hash * 31) ^ m.GetInstanceID();
+                    r.GetSharedMaterials(_materialScratch);
+                    for (int i = 0; i < _materialScratch.Count; i++)
+                        hash = (hash * 31) ^ (_materialScratch[i] != null ? _materialScratch[i].GetInstanceID() : 0);
                 }
+                _materialScratch.Clear();
                 return hash;
             }
         }
@@ -509,7 +516,7 @@ namespace lilMCR.BodyStudio
                     if (!(r is SkinnedMeshRenderer smr) || smr == null) continue;
                     if (mcrContainer != null && smr.transform.IsChildOf(mcrContainer)) continue;
                     if (string.Equals(smr.gameObject.name, "lilMCR_EyeAOGuard_Lid", StringComparison.Ordinal)) continue;
-                    if (string.Equals(smr.gameObject.tag, "EditorOnly", StringComparison.Ordinal)) continue;
+                    if (BodyStudioBoneResolver.IsEditorOnly(smr.transform, avatarRoot.transform)) continue;
                     if (!smr.enabled || !smr.gameObject.activeInHierarchy) continue;
                     Mesh m = smr.sharedMesh;
                     if (m == null || m.blendShapeCount == 0) continue;
@@ -540,10 +547,6 @@ namespace lilMCR.BodyStudio
         {
             _cachedBlendShapeSignature = nextBsSig;
             bool anyChanged = false;
-            var restMatrices = BuildRestMatrixSnapshot(_cachedAvatar);
-            var baseBounds = new Bounds();
-            bool hasBaseBounds = false;
-
             for (int i = 0; i < _renderers.Count; i++)
             {
                 CachedRendererEntry entry = _renderers[i];
@@ -556,7 +559,25 @@ namespace lilMCR.BodyStudio
                     entry.BlendShapeHash = curBs;
                     anyChanged = true;
                 }
+            }
 
+            if (anyChanged) RecomputeBaselineBounds();
+            return anyChanged;
+        }
+
+        // World space, like the deformed bounds: has to follow the avatar when it is moved in the scene.
+        private void RecomputeBaselineBounds()
+        {
+            if (BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveAvatar == _cachedAvatar) return;
+            _baselineRoot = _cachedAvatar.transform.localToWorldMatrix;
+            var restMatrices = BuildRestMatrixSnapshot(_cachedAvatar);
+            var baseBounds = new Bounds();
+            bool hasBaseBounds = false;
+
+            for (int i = 0; i < _renderers.Count; i++)
+            {
+                CachedRendererEntry entry = _renderers[i];
+                if (entry.SourceRenderer == null || entry.SourceMesh == null) continue;
                 SkinEntry(entry, restMatrices);
                 Bounds b = ComputePointBounds(entry.OutPos);
                 if (b.size.sqrMagnitude > 1e-6f)
@@ -566,10 +587,7 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            if (anyChanged && hasBaseBounds && !(BodyStudioPosePreview.IsActive && BodyStudioPosePreview.ActiveAvatar == _cachedAvatar))
-                _baselineBounds = baseBounds;
-
-            return anyChanged;
+            if (hasBaseBounds) _baselineBounds = baseBounds;
         }
 
         private void RebuildAvatarMeshCache(GameObject avatarRoot, int sig, int bsSig)
@@ -589,7 +607,7 @@ namespace lilMCR.BodyStudio
                 if (r == null) continue;
                 if (mcrContainer != null && r.transform.IsChildOf(mcrContainer)) continue;
                 if (string.Equals(r.gameObject.name, "lilMCR_EyeAOGuard_Lid", StringComparison.Ordinal)) continue;
-                if (string.Equals(r.gameObject.tag, "EditorOnly", StringComparison.Ordinal)) continue;
+                if (BodyStudioBoneResolver.IsEditorOnly(r.transform, avatarRoot.transform)) continue;
                 if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
 
                 Mesh srcMesh = BodyStudioClothingDetector.GetSharedMesh(r);
@@ -677,6 +695,7 @@ namespace lilMCR.BodyStudio
                 _renderers.Add(entry);
             }
 
+            _baselineRoot = avatarRoot.transform.localToWorldMatrix;
             _baselineBounds = hasBaseBounds ? baseBounds : new Bounds(avatarRoot.transform.position + Vector3.up * 0.75f, new Vector3(0.7f, 1.5f, 0.7f));
         }
 

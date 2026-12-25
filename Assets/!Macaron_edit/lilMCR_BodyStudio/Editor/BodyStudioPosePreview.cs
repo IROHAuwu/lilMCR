@@ -48,6 +48,7 @@ namespace lilMCR.BodyStudio
 
         private static readonly List<RestTransformSnapshot> s_restBackups = new List<RestTransformSnapshot>();
         private static readonly Dictionary<Transform, RestTransformSnapshot> s_restByTf = new Dictionary<Transform, RestTransformSnapshot>();
+        private static readonly Dictionary<Transform, RestTransformSnapshot> s_restLocalByTf = new Dictionary<Transform, RestTransformSnapshot>();
         private static readonly Dictionary<Transform, Matrix4x4> s_restWorldByTf = new Dictionary<Transform, Matrix4x4>();
         private static readonly Dictionary<Transform, Matrix4x4> s_deformedRestWorldByTf = new Dictionary<Transform, Matrix4x4>();
         private static readonly Dictionary<Transform, Matrix4x4> s_postRestWorldByTf = new Dictionary<Transform, Matrix4x4>();
@@ -247,6 +248,7 @@ namespace lilMCR.BodyStudio
             s_restBackups.Clear();
             s_restByTf.Clear();
             s_restWorldByTf.Clear();
+            s_restLocalByTf.Clear();
             s_deformedRestWorldByTf.Clear();
             s_postRestWorldByTf.Clear();
             s_cachedBoneTargets = null;
@@ -261,7 +263,9 @@ namespace lilMCR.BodyStudio
             // Modular Avatar MergeArmature / BoneProxy outfits and deformed rest meshes onto the live posed skeleton.
             foreach (Transform tf in avatarRoot.GetComponentsInChildren<Transform>(true))
             {
-                if (tf != null) s_restWorldByTf[tf] = tf.localToWorldMatrix;
+                if (tf == null) continue;
+                s_restWorldByTf[tf] = tf.localToWorldMatrix;
+                s_restLocalByTf[tf] = Snapshot(tf);
             }
             foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
@@ -393,15 +397,61 @@ namespace lilMCR.BodyStudio
         private static void BackupRestTransform(Transform tf)
         {
             if (tf == null || s_restByTf.ContainsKey(tf)) return;
-            var snap = new RestTransformSnapshot
+            RestTransformSnapshot snap = Snapshot(tf);
+            s_restBackups.Add(snap);
+            s_restByTf[tf] = snap;
+        }
+
+        private static RestTransformSnapshot Snapshot(Transform tf)
+        {
+            return new RestTransformSnapshot
             {
                 Tf = tf,
                 LocalPos = tf.localPosition,
                 LocalRot = tf.localRotation,
                 LocalScale = tf.localScale,
             };
-            s_restBackups.Add(snap);
-            s_restByTf[tf] = snap;
+        }
+
+        /// <summary>
+        /// A manual bake clones the avatar as it stands in the scene, with the pose and the rigid part of the deformation.
+        /// Gives such a clone its rest pose back; any other avatar stays untouched.
+        /// </summary>
+        internal static void RestoreRestPoseOnClone(GameObject clone)
+        {
+            if (!IsActive || clone == null || clone == s_targetAvatar) return;
+            var changes = new List<(Transform tf, RestTransformSnapshot rest)>();
+            if (!CollectPoseChanges(s_targetAvatar.transform, clone.transform, changes)) return;
+            for (int i = 0; i < changes.Count; i++)
+            {
+                changes[i].tf.localPosition = changes[i].rest.LocalPos;
+                changes[i].tf.localRotation = changes[i].rest.LocalRot;
+                changes[i].tf.localScale = changes[i].rest.LocalScale;
+            }
+        }
+
+        // False when copy is not a clone of posed. Earlier passes may have removed or added objects.
+        private static bool CollectPoseChanges(Transform posed, Transform copy, List<(Transform, RestTransformSnapshot)> changes)
+        {
+            int at = 0;
+            for (int i = 0; i < copy.childCount; i++)
+            {
+                Transform c = copy.GetChild(i);
+                int match = at;
+                while (match < posed.childCount && (posed.GetChild(match).name != c.name
+                    || posed.GetChild(match).CompareTag("EditorOnly") != c.CompareTag("EditorOnly"))) match++;
+                if (match == posed.childCount) continue;
+
+                at = match + 1;
+                Transform p = posed.GetChild(match);
+                if (!p.localPosition.Equals(c.localPosition) || !p.localRotation.Equals(c.localRotation) || !p.localScale.Equals(c.localScale))
+                    return false;
+                if (s_restLocalByTf.TryGetValue(p, out RestTransformSnapshot rest)
+                    && (!rest.LocalPos.Equals(p.localPosition) || !rest.LocalRot.Equals(p.localRotation) || !rest.LocalScale.Equals(p.localScale)))
+                    changes.Add((c, rest));
+                if (!CollectPoseChanges(p, c, changes)) return false;
+            }
+            return true;
         }
 
         private static void ApplyRigidBoneDeltasOnPose(GameObject avatarRoot)
@@ -529,6 +579,7 @@ namespace lilMCR.BodyStudio
             s_restBackups.Clear();
             s_restByTf.Clear();
             s_restWorldByTf.Clear();
+            s_restLocalByTf.Clear();
             s_deformedRestWorldByTf.Clear();
             s_postRestWorldByTf.Clear();
             s_cachedBoneTargets = null;

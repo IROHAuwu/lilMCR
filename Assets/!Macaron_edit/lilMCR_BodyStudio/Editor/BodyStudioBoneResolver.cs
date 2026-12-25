@@ -395,7 +395,7 @@ namespace lilMCR.BodyStudio
             var roots = new List<Transform>();
             CollectMatchingRoots(map.Hips, excludedSubtrees, humanoidSet, IsHipAuxBoneName, roots);
 
-            // A centre bone ("Breast_Root") adds the bones below it to the end of the list.
+            // A centre bone ("Butt") adds the bones below it to the end of the list.
             for (int i = 0; i < roots.Count; i++)
             {
                 Transform rootBone = roots[i];
@@ -3943,7 +3943,7 @@ namespace lilMCR.BodyStudio
                 {
                     Level = BodyDoctorSeverity.Warning,
                     Code = "BS_DUPLICATE_COMPONENT",
-                    MessageKey = "偵測到多個 lilMCR Body Studio 元件，建置時僅會套用第一個啟用中的元件。",
+                    MessageKey = "偵測到多個 lilMCR Body Studio 元件，建置時僅會套用一個啟用中的元件：優先使用 lilMCR 容器內的元件，否則使用階層中的第一個。",
                     Context = studios[1],
                 });
             }

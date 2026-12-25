@@ -1,5 +1,6 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules, the VRChat SDK and Modular Avatar.
 // Unity -batchmode -nographics -projectPath <copy> -executeMethod BodyStudioChecks.Run -logFile <log>
+// The rule and preview checks also work in a normal open project: BodyStudioChecks.RunOpenScene() returns the result.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -35,6 +36,12 @@ public static class BodyStudioChecks
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Undo.ClearAll();
+        Avatar(withStudio);
+    }
+
+    // rig: changes the skeleton before the humanoid avatar is made from it.
+    static void Avatar(bool withStudio = true, Action<Func<string, Transform>> rig = null)
+    {
         root = new GameObject("BodyCheck");
         var human = new List<HumanBone>();
         Transform Bone(Transform parent, string name, float x, float y, float z = 0)
@@ -52,6 +59,7 @@ public static class BodyStudioChecks
             Bone(foot, side + "Toes", 0, -.06f, .14f);
             Bone(Bone(Bone(chest, side + "UpperArm", .18f * s, .1f), side + "LowerArm", s * .29f, 0), side + "Hand", s * .24f, 0);
         }
+        rig?.Invoke(BoneOf);
         var av = AvatarBuilder.BuildHumanAvatar(root, new HumanDescription {
             human = human.ToArray(), skeleton = root.GetComponentsInChildren<Transform>().Select(t =>
                 new SkeletonBone { name = t.name, position = t.localPosition, rotation = t.localRotation, scale = t.localScale }).ToArray(),
@@ -353,6 +361,348 @@ public static class BodyStudioChecks
         Require(rev != BodyStudioPreviewState.TopologyRevision, "a new bone order keeps the old preview data");
     }
 
+    static Transform BoneOf(string name) => root.GetComponentsInChildren<Transform>(true).First(t => t.name == name);
+    static readonly Type Resolver = typeof(BodyStudioBoneResolver);
+
+    // One small triangle around each bone, weighted to it alone.
+    static SkinnedMeshRenderer PerBone(string name, Transform parent, params Transform[] bones)
+    {
+        var go = new GameObject(name); go.transform.SetParent(parent, false);
+        var v = new List<Vector3>(); var w = new List<BoneWeight>();
+        for (int b = 0; b < bones.Length; b++)
+            foreach (var o in new[] { new Vector3(.02f, .01f, 0), new Vector3(0, .03f, .01f), new Vector3(-.01f, 0, .02f) })
+            {
+                v.Add(go.transform.InverseTransformPoint(bones[b].position + o));
+                w.Add(new BoneWeight { boneIndex0 = b, weight0 = 1 });
+            }
+        var mesh = new Mesh { name = name, vertices = v.ToArray(), triangles = Enumerable.Range(0, v.Count).ToArray(), boneWeights = w.ToArray() };
+        mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        mesh.bindposes = bones.Select(b => b.worldToLocalMatrix * go.transform.localToWorldMatrix).ToArray();
+        var r = go.AddComponent<SkinnedMeshRenderer>();
+        r.sharedMesh = mesh; r.bones = bones; r.rootBone = bones[0]; r.localBounds = mesh.bounds;
+        return r;
+    }
+
+    static Dictionary<Transform, Matrix4x4> Post(out Dictionary<Transform, Matrix4x4> pre)
+    {
+        BodyStudioBoneResolver.InvalidateCache(root);
+        BodyStudioBoneResolver.ComputePrePostBoneMatrices(root, BodyStudioBoneResolver.Resolve(root),
+            in studio.main, in studio.fine, in studio.protection, out pre, out var post);
+        return post;
+    }
+    static Vector3 At(Dictionary<Transform, Matrix4x4> world, string bone) => world[BoneOf(bone)].GetColumn(3);
+    static void Close(float got, float want, string m) => Require(Mathf.Abs(got - want) < 1e-4f, $"{m}: {got:F5}, expected {want:F5}");
+
+    static void HelperBones()
+    {
+        Avatar(rig: bone =>
+        {
+            bone("LeftLowerArm").SetParent(Child(bone("LeftUpperArm"), "UpperArm_Twist_L", 0, 0), true);
+            Child(bone("RightLowerArm"), "Forearm_Twist_R", .12f, 0);
+            var centre = Child(bone("Chest"), "Breast", 0, .05f, .08f);
+            Child(centre, "Breast_L", -.05f, 0); Child(centre, "Breast_R", .05f, 0);
+        });
+        PerBone("Arms", root.transform, new[] { "LeftUpperArm", "UpperArm_Twist_L", "LeftLowerArm", "LeftHand", "RightLowerArm", "Forearm_Twist_R", "RightHand", "Breast_L", "Breast_R" }.Select(BoneOf).ToArray());
+        studio.main = BodyMainParams.Default();
+        studio.main.armLength = SymmetricFloat.Create(1.2f);
+        studio.fine.lowerArmThickness = SymmetricFloat.Create(1.4f);
+        var post = Post(out var pre);
+        Close(Vector3.Distance(At(post, "LeftUpperArm"), At(post, "LeftLowerArm")),
+            1.2f * Vector3.Distance(At(pre, "LeftUpperArm"), At(pre, "LeftLowerArm")), "upper arm length with a twist bone in between");
+        var map = BodyStudioBoneResolver.Resolve(root);
+        var twist = BodyStudioBoneResolver.ComputeBoneTargets(root, map, studio).Where(t => t.Bone == BoneOf("Forearm_Twist_R")).ToArray();
+        Require(twist.Length == 1, "Forearm twist bone is not scaled");
+        Close(twist[0].ScaleMultiplier.y, 1.4f, "Forearm twist thickness");
+        Require(map.LeftBreastChain.Contains(BoneOf("Breast_L")) && map.RightBreastChain.Contains(BoneOf("Breast_R")), "breast bones below a centre bone");
+    }
+
+    static void ClothNames()
+    {
+        Avatar();
+        var hips = BoneOf("Hips");
+        var outfit = Child(root.transform, "Outfit_Brown", 0, 0);
+        foreach (string name in new[] { "Corset", "Tops_Brown", "Eyebrow", "Brow_L", "Bodysuit" }) Skinned(name, outfit, hips, .16f);
+        var suit = new Material(body.sharedMaterial) { name = "Bodysuit" };
+        try
+        {
+            BoneOf("Bodysuit").GetComponent<Renderer>().sharedMaterial = suit;
+            var found = BodyStudioClothingDetector.Detect(root, studio.cloth, false);
+            string cloth = string.Join(",", found.ClothingTargets.Select(t => t.Renderer.name).OrderBy(n => n, StringComparer.Ordinal));
+            string bodies = string.Join(",", found.BodyRenderers.Select(r => r.name));
+            Require(cloth == "Bodysuit,Corset,Tops_Brown" && bodies == "Body", $"clothes [{cloth}] body [{bodies}]");
+        }
+        finally { Object.DestroyImmediate(suit); }
+    }
+
+    static void RigidLock()
+    {
+        Avatar();
+        var mesh = Object.Instantiate(body.sharedMesh);
+        try
+        {
+            var tris = mesh.triangles; int half = tris.Length / 6 * 3;
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(tris.Take(half).ToArray(), 0); mesh.SetTriangles(tris.Skip(half).ToArray(), 1);
+            body.sharedMesh = mesh; body.sharedMaterials = new[] { body.sharedMaterial, body.sharedMaterial };
+            var cloth = BodyClothSettings.Default(); cloth.autoDetectRigidIslands = false;
+            cloth.rigidSubMeshLocks.Add(new RigidSubMeshLock { renderer = body, subMeshIndex = 1 });
+            object graph = Call(null, Find("lilMCR.BodyStudio.BodyClothGraph"), "Build", body, mesh, mesh.vertices, cloth);
+            var weld = (int[])graph.GetType().GetField("VertToWeld", All).GetValue(graph);
+            var rigid = (bool[])graph.GetType().GetField("IsWeldRigid", All).GetValue(graph);
+            var locked = new HashSet<int>(mesh.GetTriangles(1).Select(i => weld[i]));
+            for (int i = 0; i < rigid.Length; i++) Require(rigid[i] == locked.Contains(i), $"weld {i} rigid={rigid[i]}");
+            cloth.rigidSubMeshLocks[0].subMeshIndex = -1;
+            Require(cloth.IsSubMeshLockedRigid(body, 0, body.sharedMaterial), "a lock on all SubMeshes has no effect");
+            cloth.rigidSubMeshLocks[0].renderer = null;
+            Require(!cloth.IsSubMeshLockedRigid(body, 0, body.sharedMaterial), "an empty lock takes effect");
+        }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
+    static void MergeOrder()
+    {
+        foreach (bool beltFirst in new[] { true, false })
+        {
+            Avatar(); studio.main.overallHeight = 1.2f;
+            var armature = root.transform.Find("Armature");
+            Transform Copy(string name) { var t = Object.Instantiate(armature.gameObject, Child(root.transform, name, 0, 0)).transform; t.name = "Armature"; return t; }
+            Transform belt = beltFirst ? Copy("Belt") : null, dress = Copy("Dress");
+            if (belt == null) belt = Copy("Belt");
+            belt.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(dress.gameObject);
+            dress.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(armature.gameObject);
+            var post = Post(out _);
+            const string chest = "Hips/Spine/Chest";
+            Close(post[belt.Find(chest)].m13, post[armature.Find(chest)].m13, "belt on a merged dress, belt first " + beltFirst);
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    // Shadow copy of the bones as the NDMF preview has it; an MA Scale Adjuster puts one more child below its bone.
+    sealed class Preview : IDisposable
+    {
+        static readonly Type Node = Find("lilMCR.BodyStudio.BodyStudioPreviewNode");
+        readonly GameObject shadow = new GameObject("PreviewShadow");
+        readonly SkinnedMeshRenderer source, proxy;
+        readonly object node;
+
+        public Preview(SkinnedMeshRenderer source)
+        {
+            this.source = source;
+            proxy = shadow.AddComponent<SkinnedMeshRenderer>();
+            proxy.sharedMesh = source.sharedMesh;
+            proxy.bones = source.bones.Select(b =>
+            {
+                var t = Child(shadow.transform, b.name, 0, 0);
+                var adjuster = b.GetComponent<ModularAvatarScaleAdjuster>();
+                if (adjuster == null) return t;
+                t = Child(t, "[Scale Adjuster Proxy]", 0, 0); t.localScale = adjuster.Scale; return t;
+            }).ToArray();
+            node = System.Activator.CreateInstance(Node, root, new List<(Renderer, Renderer)> { (source, proxy) }, new Dictionary<Renderer, Mesh> { { source, source.sharedMesh } });
+        }
+
+        public object Key => Node.GetField("_skeletonKey", All).GetValue(node);
+
+        public Vector3[] Frame()
+        {
+            Call(node, Node, "OnFrameGroup");
+            Mesh mesh = proxy.sharedMesh;
+            var weights = mesh.boneWeights; var v = mesh.vertices; var bind = mesh.bindposes;
+            for (int i = 0; i < v.Length; i++)
+            {
+                int b = weights[i].boneIndex0;
+                var skin = source.bones[b].localToWorldMatrix;
+                if (proxy.bones[b].name != source.bones[b].name) skin *= Matrix4x4.Scale(proxy.bones[b].localScale);
+                v[i] = (skin * bind[b]).MultiplyPoint3x4(v[i]);
+            }
+            return v;
+        }
+
+        public void Dispose() { ((IDisposable)node).Dispose(); Object.DestroyImmediate(shadow); }
+    }
+
+    static float Apart(Vector3[] a, Vector3[] b) => a.Zip(b, (p, q) => Vector3.Distance(p, q)).Max();
+
+    static void PreviewFollows()
+    {
+        Avatar(rig: bone => { foreach (int s in new[] { -1, 1 }) bone(s < 0 ? "LeftLowerArm" : "RightLowerArm").localPosition = new Vector3(.2f * s, -.2f, 0); });
+        body.gameObject.SetActive(false);
+        BodyStudioBoneResolver.InvalidateCache(root);
+        studio.main.overallHeight = 1.1f;
+        studio.fine.upperArmThickness = SymmetricFloat.Create(1.4f);
+        studio.cloth.enabled = false;
+        var mesh = PerBone("Limbs", root.transform, new[] { "LeftUpperArm", "LeftLowerArm", "RightUpperArm", "Head", "LeftFoot" }.Select(BoneOf).ToArray());
+        Vector3[] Fresh() { using (var p = new Preview(mesh)) return p.Frame(); }
+        using (var live = new Preview(mesh))
+        {
+            var start = live.Frame(); object key = live.Key;
+            Require(Apart(live.Frame(), start) == 0 && ReferenceEquals(key, live.Key), "an idle frame builds a new key");
+            void Step(string what, Action change)
+            {
+                change();
+                var got = live.Frame(); var want = Fresh();
+                Require(Apart(got, start) > 1e-4f, what + ": nothing changed");
+                Require(Apart(got, want) < 1e-5f, $"{what}: preview is {Apart(got, want):F5} m off");
+                start = got;
+            }
+            Step("oblique scale", () => studio.protection.enableObliqueBoneScale = !studio.protection.enableObliqueBoneScale);
+            Step("rotated arm", () => BoneOf("LeftUpperArm").localRotation = Quaternion.Euler(0, 0, 60));
+            Step("moved hips", () => BoneOf("Hips").localPosition += new Vector3(.1f, 0, .05f));
+            key = live.Key;
+            root.transform.position += new Vector3(3, 0, 1); live.Frame();
+            Require(ReferenceEquals(key, live.Key), "moving the whole avatar rebuilds the preview");
+        }
+    }
+
+    static void PreviewScaleAdjuster()
+    {
+        Avatar(); body.gameObject.SetActive(false);
+        studio.main.overallHeight = 1.1f; studio.cloth.enabled = false;
+        var head = BoneOf("Head");
+        head.gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = new Vector3(1.2f, 1.2f, 1.2f);
+        var mesh = PerBone("HeadMesh", root.transform, head);
+        var post = Post(out _);
+        var skin = post[head] * Matrix4x4.Scale(Vector3.one * 1.2f) * mesh.sharedMesh.bindposes[0];
+        var want = mesh.sharedMesh.vertices.Select(v => skin.MultiplyPoint3x4(v)).ToArray();
+        using (var p = new Preview(mesh)) { float off = Apart(p.Frame(), want); Require(off < 1e-4f, $"head is {off:F5} m away from the build"); }
+    }
+
+    static void FloorRules()
+    {
+        Avatar(); studio.main = BodyMainParams.Default(); studio.protection.floorOffsetY = .05f;
+        Child(root.transform.Find("Armature"), "Prop", .3f, .5f);
+        var post = Post(out var pre);
+        Close(At(post, "Prop").y, At(pre, "Prop").y, "object beside the hips");
+        Close(At(post, "Hips").y, At(pre, "Hips").y - .05f, "hips");
+
+        Child(root.transform, "Marker", 0, .03f).gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+        var off = Child(root.transform, "OldOutfit", 0, 0); off.tag = "EditorOnly";
+        Child(off, "OldMarker", 0, .2f).gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+        Close(At(Post(out _), "Hips").y, At(pre, "Hips").y - .08f, "hips with a second marker that is not uploaded");
+        Require(!BodyStudioBoneResolver.RunDoctorChecks(root, studio).Any(w => w.Code == "BS_MA_FLOOR_CONFLICT"), "conflict with a marker that is not uploaded");
+    }
+
+    static void TwoStudios()
+    {
+        Avatar(); studio.main.overallHeight = 1.1f;
+        float want = At(Post(out _), "Head").y;
+        var old = Child(root.transform, "OldPrefab", 0, 0); old.SetAsFirstSibling();
+        old.gameObject.AddComponent<MacaronBodyStudio>().main.overallHeight = .9f;
+        AvatarProcessor.ProcessAvatar(root);
+        Close(root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head).position.y, want, "head height in the build");
+    }
+
+    static void PoseClone()
+    {
+        Avatar(); studio.main.overallHeight = 1.2f;
+        Child(Child(root.transform, "Hidden", 0, 0), "Under", 0, 1);
+        root.transform.Find("Hidden").tag = "EditorOnly";
+        root.transform.Find("Hidden").SetAsFirstSibling();
+        string Pose(GameObject go) => string.Join("|", go.GetComponentsInChildren<Transform>(true).Where(t => t != go.transform)
+            .Select(t => t.name + t.localPosition.ToString("F5") + t.localRotation.ToString("F5") + t.localScale.ToString("F5")));
+        var pose = Find("lilMCR.BodyStudio.BodyStudioPosePreview");
+        var clip = new AnimationClip(); GameObject clone = null, other = Object.Instantiate(root);
+        clip.SetCurve("Armature/Hips/Spine", typeof(Transform), "localPosition.z", AnimationCurve.Constant(0, 1, .1f));
+        try
+        {
+            Object.DestroyImmediate(other.transform.Find("Hidden").gameObject);
+            string rest = Pose(other);
+            Require((bool)Call(null, pose, "Sample", root, Enum.ToObject(Find("lilMCR.BodyStudio.BodyStudioPoseKind"), 4), clip, 0f), "pose preview did not start");
+            clone = Object.Instantiate(root);
+            Object.DestroyImmediate(clone.transform.Find("Hidden").gameObject);
+            Require(Pose(clone) != rest, "pose without effect");
+            Call(null, pose, "RestoreRestPoseOnClone", clone);
+            Require(Pose(clone) == rest, "a manual bake keeps the pose");
+            other.transform.Find("Armature/Hips").localPosition += Vector3.right; rest = Pose(other);
+            Call(null, pose, "RestoreRestPoseOnClone", other);
+            Require(Pose(other) == rest, "another avatar was changed");
+        }
+        finally
+        {
+            Call(null, pose, "Stop");
+            Object.DestroyImmediate(clip); Object.DestroyImmediate(clone); Object.DestroyImmediate(other);
+        }
+    }
+
+    static void WindowKeepsAvatar()
+    {
+        Avatar(); var first = root; var w = Open(); var selected = Selection.objects;
+        Avatar(); var second = root; GameObject marker = null;
+        try
+        {
+            Selection.activeGameObject = second;
+            Call(w, Win, "OnDisable"); Call(w, Win, "OnEnable");
+            Require((GameObject)Win.GetField("avatar", All).GetValue(w) == first, "a script reload switches to the selected avatar");
+
+            var dirty = Win.GetField("cachesDirty", All); dirty.SetValue(w, false);
+            Call(w, Win, "OnHierarchyChanged"); Require(!(bool)dirty.GetValue(w), "unchanged hierarchy drops the caches");
+            var visible = first.GetComponentInChildren<SkinnedMeshRenderer>().gameObject;
+            visible.SetActive(false); Call(w, Win, "OnHierarchyChanged");
+            Require((bool)dirty.GetValue(w), "a switched-off body keeps the old measurements"); visible.SetActive(true);
+
+            // The last step before the edits; the one Undo below has to end up here.
+            Undo.IncrementCurrentGroup(); marker = new GameObject("BodyUndoMarker"); Undo.RegisterCreatedObjectUndo(marker, "marker");
+            float height = Draft(w).main.overallHeight;
+            Undo.IncrementCurrentGroup(); Height(w, 1.2f); Undo.IncrementCurrentGroup(); Height(w, height); Undo.IncrementCurrentGroup();
+            second.GetComponentInChildren<MacaronBodyStudio>().main.overallHeight = .9f;
+            Call(w, Win, "SetAvatar", second);
+            Undo.PerformUndo();
+            Close(Draft(w).main.overallHeight, .9f, "Undo wrote a value of the old avatar");
+        }
+        finally
+        {
+            Selection.objects = selected;
+            Object.DestroyImmediate(w); Object.DestroyImmediate(marker); Object.DestroyImmediate(first); Object.DestroyImmediate(second);
+        }
+    }
+
+    static void FlatPreviewSignature()
+    {
+        Avatar();
+        var type = Find("lilMCR.BodyStudio.BodyStudioAvatarPreview2D");
+        var view = System.Activator.CreateInstance(type); var other = new Material(body.sharedMaterial);
+        try
+        {
+            object Signature() => Call(view, type, "ComputeAvatarRendererSignature", root);
+            object before = Signature();
+            Require(before.Equals(Signature()), "signature is not stable");
+            body.sharedMaterial = other;
+            Require(!before.Equals(Signature()), "a new material keeps the old picture");
+        }
+        finally { ((IDisposable)view).Dispose(); Object.DestroyImmediate(other); }
+    }
+
+    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, RigidLock, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
+        FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature };
+
+    static void InOpenScene(Action test)
+    {
+        root = null;
+        try { test(); }
+        finally
+        {
+            if (root != null)
+            {
+                foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    if (r.sharedMesh != null && !EditorUtility.IsPersistent(r.sharedMesh)) Object.DestroyImmediate(r.sharedMesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+    }
+
+    public static string RunOpenScene()
+    {
+        bool hadFolder = AssetDatabase.IsValidFolder(Folder);
+        MacaronCore.EnsureFolder(Folder);
+        var log = new System.Text.StringBuilder();
+        foreach (Action test in OpenSceneChecks)
+        {
+            try { InOpenScene(test); log.AppendLine("BODY PASS " + test.Method.Name); }
+            catch (Exception e) { log.AppendLine("BODY FAIL " + test.Method.Name + " " + e.GetBaseException()); }
+        }
+        if (!hadFolder) AssetDatabase.DeleteAsset(Folder);
+        return log.ToString();
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
@@ -364,6 +714,11 @@ public static class BodyStudioChecks
             catch (Exception e) { Debug.LogError("BODY FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
         }
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        foreach (string line in RunOpenScene().Split(new[] { "\nBODY " }, StringSplitOptions.None))
+        {
+            if (line.Contains("FAIL ")) { Debug.LogError(line); failed++; }
+            else { Debug.Log(line); passed++; }
+        }
         AssetDatabase.DeleteAsset(Folder);
         Debug.Log($"BODY RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed == 0 ? 0 : 1);

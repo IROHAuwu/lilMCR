@@ -368,6 +368,9 @@ namespace lilMCR.BodyStudio
                 hash = unchecked(hash * 31 + (BodyStudioBoneResolver.IsEditorOnly(floor.transform, avatarRoot.transform) ? 1 : 0));
             }
 
+            foreach (Component adjuster in BodyStudioBoneResolver.ScaleAdjusters(avatarRoot))
+                hash = unchecked(hash * 31 + adjuster.GetInstanceID());
+
             if (tMerge != null)
             {
                 foreach (Component ma in avatarRoot.GetComponentsInChildren(tMerge, true))
@@ -944,7 +947,18 @@ namespace lilMCR.BodyStudio
 
             internal bool Same(in LocalPose o)
             {
-                return Position.Equals(o.Position) && Rotation.Equals(o.Rotation) && Scale.Equals(o.Scale);
+                return Position.Equals(o.Position) && Rotation.Equals(o.Rotation) && Scale.Equals(o.Scale)
+                    || Near(Position - o.Position) && Near(Scale - o.Scale)
+                        && Near(new Vector3(Rotation.x - o.Rotation.x, Rotation.y - o.Rotation.y, Rotation.z - o.Rotation.z))
+                        && Mathf.Abs(Rotation.w - o.Rotation.w) < Noise;
+            }
+
+            // A constraint that runs in edit mode can write a slightly different value in every frame.
+            private const float Noise = 1e-6f;
+
+            private static bool Near(Vector3 d)
+            {
+                return Mathf.Abs(d.x) < Noise && Mathf.Abs(d.y) < Noise && Mathf.Abs(d.z) < Noise;
             }
         }
 
@@ -1796,11 +1810,13 @@ namespace lilMCR.BodyStudio
             _lastSkeletonHash = skeletonHash;
             _lastClothConfigHash = clothConfigHash;
 
-            NotifyDownstreamAfterPose(now);
-            if (anyNonClothUpdated
+            if (_pendingDownstreamAt > 0)
+            {
+                NotifyDownstreamAfterPose(now);
+            }
+            else if (anyNonClothUpdated
                 && draft == null
                 && !isFastPass
-                && _pendingDownstreamAt <= 0
                 && !BodyStudioPreviewState.IsInteractiveDrag
                 && !BodyStudioPreviewState.IsPosePreviewActive)
             {
