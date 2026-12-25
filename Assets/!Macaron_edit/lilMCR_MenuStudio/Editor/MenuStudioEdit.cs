@@ -957,12 +957,27 @@ namespace lilMCR.MenuStudio
                 MSVrcFury.DeleteOrHide(slot, avatar != null ? avatar : ResolveAvatar(slot, slot.submenu));
                 return;
             }
-            if (slot.installTarget != null && MSModel.CanRestructure(slot.installTarget.transform))
-            {
-                Undo.DestroyObjectImmediate(slot.installTarget.gameObject);   // the accessory goes back to its own place
-                return;
-            }
+            if (!(slot.Editable && IsItemOfAccessory(slot)) && RemovePlacement(slot)) return;
             if (slot.Editable) Undo.DestroyObjectImmediate(slot.item.gameObject);
+        }
+
+        /// <summary>
+        /// A menu item inside a placed accessory, one of several it may bring: deleting it must not take the Install Target
+        /// away, or the others would leave the page. The installer's own item stands for the whole accessory.
+        /// </summary>
+        public static bool IsItemOfAccessory(MSSlot slot)
+        {
+            return slot != null && slot.installTarget != null && slot.item != null
+                && slot.item.GetComponent<ModularAvatarMenuInstaller>() == null
+                && !MSLilycal.IsProtectedTransform(slot.item.transform, slot.ownerModel);
+        }
+
+        /// <summary>Removes the Install Target of an accessory: it goes back to its own place.</summary>
+        public static bool RemovePlacement(MSSlot slot)
+        {
+            if (slot == null || slot.installTarget == null || !MSModel.CanRestructure(slot.installTarget.transform)) return false;
+            Undo.DestroyObjectImmediate(slot.installTarget.gameObject);
+            return true;
         }
 
         public static bool CanDuplicate(MSSlot slot, out string reason)

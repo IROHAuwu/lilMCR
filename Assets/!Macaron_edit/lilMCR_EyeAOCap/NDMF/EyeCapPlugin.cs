@@ -98,11 +98,11 @@ namespace lilMCR.EyeAOCap
             if (!separate)
             {
                 var origFaceMesh = face.sharedMesh;
-                var combined = EyeCapBuilder.CombineWithFace(origFaceMesh, result.cap);
+                var mats = face.sharedMaterials.ToList();
+                var combined = EyeCapBuilder.CombineWithFace(origFaceMesh, result.cap, mats.Count);
                 ctx.AssetSaver.SaveAsset(combined);
                 MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, origFaceMesh, combined);
-                var mats = face.sharedMaterials.ToList();
-                while (mats.Count < origFaceMesh.subMeshCount) mats.Add(mats.Count > 0 ? mats[mats.Count - 1] : null);
+                while (mats.Count < origFaceMesh.subMeshCount) mats.Add(mat);
                 mats.Add(mat);
                 face.sharedMesh = combined;
                 face.sharedMaterials = mats.ToArray();
@@ -269,7 +269,8 @@ namespace lilMCR.EyeAOCap
                 SetMember(item, "isSynced", true);
                 SetMember(item, "isSaved", true);
                 SetMember(item, "isDefault", defaultOn);
-                SetMember(item, "automaticValue", true);
+                // Two faces share the parameter: with automatic values MA would give each toggle a value of its own.
+                SetMember(item, "automaticValue", false);
                 SetMember(item, "label", label);
 
                 Component toggle = menu.AddComponent(tToggle);
@@ -440,7 +441,7 @@ namespace lilMCR.EyeAOCap
                 try
                 {
                     if (result.cap == null) break;
-                    combined = EyeCapBuilder.CombineWithFace(srcMesh, result.cap);
+                    combined = EyeCapBuilder.CombineWithFace(srcMesh, result.cap, proxySmr.sharedMaterials.Length);
                     combined.hideFlags = HideFlags.HideAndDontSave;
                     mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
                     int sub = combined.subMeshCount;
@@ -449,7 +450,7 @@ namespace lilMCR.EyeAOCap
                     {
                         proxySmr.sharedMesh = combined;
                         var list = new List<Material>(mats);
-                        while (list.Count < sub - 1) list.Add(list.Count > 0 ? list[list.Count - 1] : null);
+                        while (list.Count < sub - 1) list.Add(mat);
                         list.Add(mat);
                         proxySmr.sharedMaterials = list.ToArray();
                     }
@@ -504,7 +505,7 @@ namespace lilMCR.EyeAOCap
                 if (mats.Length > sub - 1) return;
                 smr.sharedMesh = mesh;
                 var list = new List<Material>(mats);
-                while (list.Count < sub - 1) list.Add(list.Count > 0 ? list[list.Count - 1] : null);
+                while (list.Count < sub - 1) list.Add(mat);
                 list.Add(mat);
                 smr.sharedMaterials = list.ToArray();
             }

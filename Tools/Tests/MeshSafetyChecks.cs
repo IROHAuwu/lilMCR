@@ -1,11 +1,13 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules, the VRChat SDK and Modular Avatar.
 // Unity -batchmode -nographics -projectPath <copy> -executeMethod MeshSafetyChecks.Run -logFile <log>
+// In an open editor call MeshSafetyChecks.RunAll(): it runs the checks that leave the open scene alone and returns the report.
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using liltoon_MCR;
+using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -453,6 +455,276 @@ public static class MeshSafetyChecks
     static void ResetClipActive() => ResetClip(true);
     static void ResetClipInactive() => ResetClip(false);
 
+    //------------------------------------------------------------------------------------------
+    // These also run in an open project: small rigs in the open scene, taken away again with their undo steps.
+
+    static Transform Bone(string name, Transform parent, Vector3 position, float turn = 0)
+    {
+        var t = new GameObject(name).transform;
+        t.SetParent(parent, false); t.localPosition = position; t.localRotation = Quaternion.Euler(turn, turn * .5f, 0);
+        return t;
+    }
+
+    static Transform OpenAvatar()
+    {
+        avatar = new GameObject("lilMCRMeshSafetyCheck"); avatar.AddComponent<Animator>();
+        var descriptor = avatar.AddComponent<VRCAvatarDescriptor>();
+        descriptor.customizeAnimationLayers = true;
+        descriptor.baseAnimationLayers = new[] { new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, isDefault = true } };
+        descriptor.specialAnimationLayers = new VRCAvatarDescriptor.CustomAnimLayer[0];
+        var hips = Bone("Hips", Bone("Armature", avatar.transform, Vector3.zero), Vector3.up * .5f);
+        hips.localRotation = Quaternion.Euler(-90, 0, 0);
+        return hips;
+    }
+
+    // One small quad (two triangles) at every bone, bound in the current pose.
+    static void Cloth(Transform parent, params Transform[] on)
+    {
+        bones = on;
+        body = new GameObject("Cloth").AddComponent<SkinnedMeshRenderer>();
+        body.transform.SetParent(parent, false);
+        var v = new List<Vector3>(); var t = new List<int>(); var w = new List<BoneWeight>();
+        for (int i = 0; i < on.Length; i++)
+        {
+            Vector3 c = body.transform.InverseTransformPoint(on[i].position);
+            t.AddRange(new[] { v.Count, v.Count + 1, v.Count + 2, v.Count, v.Count + 2, v.Count + 3 });
+            v.AddRange(new[] { c, c + new Vector3(.05f, 0, .01f), c + new Vector3(.05f, .04f, 0), c + new Vector3(0, .04f, .02f) });
+            for (int k = 0; k < 4; k++) w.Add(new BoneWeight { boneIndex0 = i, weight0 = 1 });
+        }
+        source = new Mesh { name = "Cloth", hideFlags = HideFlags.HideAndDontSave, vertices = v.ToArray(), triangles = t.ToArray(), boneWeights = w.ToArray(),
+            bindposes = on.Select(b => b.worldToLocalMatrix * body.transform.localToWorldMatrix).ToArray() };
+        source.RecalculateNormals(); source.RecalculateBounds();
+        body.sharedMesh = source; body.bones = on; body.rootBone = on[0]; body.localBounds = new Bounds(Vector3.zero, Vector3.one * 2);
+        body.sharedMaterials = new Material[1];
+    }
+
+    static bool[] FacesOf(params int[] quads) => Enumerable.Range(0, (int)body.sharedMesh.GetIndexCount(0) / 3).Select(i => quads.Contains(i / 2)).ToArray();
+    static SkinnedMeshRenderer Created(object result) => ((GameObject)Get(result, "CreatedObject")).GetComponentInChildren<SkinnedMeshRenderer>(true);
+
+    // Unity does not draw a submesh without a material slot: no slot may appear for it.
+    static void HiddenSubmeshStaysHidden()
+    {
+        var hips = OpenAvatar();
+        Cloth(avatar.transform, hips, Bone("Tip", hips, Vector3.up * .2f), Bone("Other", hips, Vector3.right * .2f));
+        source.subMeshCount = 2;
+        source.SetTriangles(new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }, 0); source.SetTriangles(new[] { 8, 9, 10, 8, 10, 11 }, 1);
+        Op("DeleteSelected", FacesOf(0));
+        Require(body.sharedMesh.subMeshCount == 2 && body.sharedMaterials.Length == 1, "slots after the edit: " + body.sharedMaterials.Length);
+    }
+
+    static void DeletedRenderer()
+    {
+        Cloth(OpenAvatar(), avatar.transform);
+        var faces = FacesOf(0);
+        Object.DestroyImmediate(body.gameObject);
+        object r = Find(Ops).GetMethod("DeleteSelected", All).Invoke(null, new object[] { body, 0, faces });
+        Require(!(bool)Get(r, "Ok") && !string.IsNullOrEmpty((string)Get(r, "Message")), "no message for a deleted renderer");
+    }
+
+    // One loose vertex without weights must not cost the whole mesh its weights.
+    static void VertexWithoutWeights()
+    {
+        foreach (int most in new[] { 1, 5 })
+        {
+            if (avatar != null) Object.DestroyImmediate(avatar);
+            var hips = OpenAvatar();
+            Cloth(avatar.transform, new[] { hips }.Concat(Enumerable.Range(0, 5).Select(i => Bone("B" + i, hips, Vector3.up * .1f * i))).ToArray());
+            if (most == 1) { var w = source.boneWeights; w[1] = default; source.boneWeights = w; }
+            var counts = Enumerable.Repeat((byte)1, source.vertexCount).ToArray();
+            var all = Enumerable.Range(0, source.vertexCount).Select(i => new BoneWeight1 { boneIndex = i / 4, weight = 1 }).ToList();
+            if (most == 5)
+            {
+                counts[0] = 5; counts[1] = 0;
+                all.RemoveRange(0, 2); all.InsertRange(0, Enumerable.Range(0, 5).Select(i => new BoneWeight1 { boneIndex = i, weight = .2f }));
+                MacaronMeshWeights.Write(source, counts, all.ToArray());
+            }
+            var before = source.GetBonesPerVertex().ToArray();
+            Require(before.Length == source.vertexCount, "weights refused, up to " + most + " bones");
+            Require(before[0] == most && source.boneWeights[1].weight0 == 0, "test mesh, up to " + most + " bones");
+            Op("DeleteSelected", FacesOf(5));
+            Mesh m = body.sharedMesh;
+            Require(m.vertexCount == source.vertexCount - 4 && m.GetBonesPerVertex().Length == m.vertexCount, "the edited mesh lost its weights, up to " + most + " bones");
+            for (int i = 0; i < m.vertexCount; i++)
+            {
+                BoneWeight a = source.boneWeights[i], b = m.boneWeights[i];
+                Require(a.boneIndex0 == b.boneIndex0 && Mathf.Abs(a.weight0 - b.weight0) < 1e-4f, "weights of vertex " + i + ", up to " + most + " bones");
+            }
+        }
+    }
+
+    // The mirrored part sits where the source part is seen mirrored, also away from the bind pose.
+    static void MirrorPosed()
+    {
+        foreach (string pose in new[] { "bind", "bone turned", "armature scaled", "opposite bone turned too", "opposite bone at rest" })
+        {
+            if (avatar != null) Object.DestroyImmediate(avatar);
+            var hips = OpenAvatar();
+            avatar.transform.SetPositionAndRotation(new Vector3(.4f, .1f, -.3f), Quaternion.Euler(0, 25, 0));
+            bool leg = pose.StartsWith("opposite");
+            var left = Bone(leg ? "Leg.L" : "Ribbon.L", hips, new Vector3(.2f, .1f, .1f), leg ? 0 : 20);
+            var right = leg ? Bone("Leg.R", hips, new Vector3(-.2f, .1f, .1f)) : null;
+            Cloth(avatar.transform, hips, left);
+            Vector3[] rest = World(body);
+            if (pose == "armature scaled") hips.parent.localScale = Vector3.one * 1.25f;
+            else if (pose != "bind") left.localRotation *= Quaternion.Euler(0, 0, 30);
+            if (pose == "opposite bone turned too") right.localRotation = Quaternion.Euler(0, 0, -30);
+            // The opposite bone at rest shows the part at rest, as it will be once the pose is taken back.
+            Vector3[] seen = pose == "opposite bone at rest" ? rest : World(body);
+            var target = Created(Op("MirrorSelected", FacesOf(1), true, true));
+            if (leg) Require(target.bones.Contains(right), "the opposite bone is not used");
+            Vector3[] made = World(target);
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 p = avatar.transform.InverseTransformPoint(seen[4 + k]);
+                Vector3 goal = avatar.transform.TransformPoint(new Vector3(-p.x, p.y, p.z));
+                Require(made.Min(q => Vector3.Distance(q, goal)) < 1e-4f, pose + ": corner " + k + " off by " + made.Min(q => Vector3.Distance(q, goal)));
+            }
+        }
+    }
+
+    static void Chain(Transform parent, out Transform start, out VRCPhysBone pb)
+    {
+        start = Bone("Ribbon.L", parent, new Vector3(.2f, .1f, 0), 10);
+        Bone("SideEnd", Bone("Side", start, new Vector3(.05f, .1f, 0)), Vector3.up * .1f);
+        Bone("TipEnd", Bone("Tip", start, new Vector3(0, .1f, 0)), Vector3.up * .1f);
+        pb = start.gameObject.AddComponent<VRCPhysBone>();
+        pb.ignoreTransforms = new List<Transform> { Bone("Pin", start, Vector3.right * .02f) };
+        pb.pull = .2f;
+    }
+
+    // A PhysBone swings a bone only towards a child, and by the number and order of its children.
+    static void RequireChain(Transform start, string what)
+    {
+        Require(start.childCount == 2, what + ": " + start.childCount + " children at the start of the chain");
+        Require(start.GetChild(0).name.StartsWith("Side") && start.GetChild(1).name.StartsWith("Tip"), what + ": order of the children");
+        Require(start.GetChild(0).childCount == 0 && start.GetChild(1).childCount == 1, what + ": the last weighted bone has no end");
+    }
+
+    static void MirroredChainMoves()
+    {
+        var hips = OpenAvatar();
+        Chain(hips, out Transform start, out _);
+        Cloth(avatar.transform, hips, start, start.Find("Tip"));
+        Op("MirrorSelected", FacesOf(1, 2), true, true);
+        var copy = hips.Find("Ribbon.R");
+        Require(copy != null && copy.GetComponent<VRCPhysBone>() != null, "no mirrored PhysBone");
+        RequireChain(copy, "mirror");
+        Vector3 a = avatar.transform.InverseTransformPoint(start.Find("Tip/TipEnd").position), b = avatar.transform.InverseTransformPoint(copy.GetChild(1).GetChild(0).position);
+        Require(Vector3.Distance(new Vector3(-a.x, a.y, a.z), b) < 1e-4f, "the end is not mirrored");
+    }
+
+    static ModularAvatarMergeArmature Merge(Transform from, Transform to)
+    {
+        var merge = from.gameObject.AddComponent<ModularAvatarMergeArmature>();
+        merge.mergeTarget = new AvatarObjectReference(); merge.mergeTarget.Set(to.gameObject);
+        return merge;
+    }
+
+    static void DetachedOutfitFollows()
+    {
+        foreach (bool meshFirst in new[] { false, true })
+        {
+            if (avatar != null) Object.DestroyImmediate(avatar);
+            var hips = OpenAvatar();
+            var outfit = Bone("Outfit", avatar.transform, Vector3.zero);
+            var armature = Bone("Armature", outfit, Vector3.zero);
+            var outfitHips = Bone("Hips", armature, hips.localPosition);
+            outfitHips.localRotation = hips.localRotation;
+            Merge(armature, hips.parent);
+            Chain(outfitHips, out Transform start, out _);
+            Cloth(outfit, outfitHips, start, start.Find("Tip"));
+            if (meshFirst) body.transform.SetAsFirstSibling();
+            string label = meshFirst ? "mesh first" : "armature first";
+            var made = Created(Op("DetachIndependent", FacesOf(0, 1, 2), false));
+            Require(made.bones.Length == 3, label + ": bones");
+            RequireChain(made.bones[1], label);
+            Require(made.transform.parent.GetComponentsInChildren<ModularAvatarMergeArmature>(true).Any(m => m.mergeTarget.Get(m) == armature.gameObject), label + ": the copy of the outfit armature is not merged");
+            made.bones[1].GetComponent<VRCPhysBone>().pull = .9f;
+
+            nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(avatar);
+            Require(made != null && made.bones.Length == 3 && made.bones.All(b => b != null && b.IsChildOf(hips)), label + ": the detached part does not follow the avatar");
+            var pulls = avatar.GetComponentsInChildren<VRCPhysBone>(true).Select(p => p.pull).OrderBy(p => p).ToArray();
+            Require(pulls.SequenceEqual(new[] { .2f, .9f }), label + ": PhysBones after the build " + string.Join(" ", pulls));
+        }
+    }
+
+    // Something else moves the original chain: the copy keeps the name, so that Modular Avatar joins the two.
+    static void AnimatedChainStaysJoined()
+    {
+        var hips = OpenAvatar();
+        Chain(hips, out Transform start, out VRCPhysBone pb);
+        pb.isAnimated = true;
+        Cloth(avatar.transform, hips, start, start.Find("Tip"));
+        Require(Created(Op("DetachIndependent", FacesOf(1, 2), false)).bones[0].name == start.name, "an animated chain was taken apart");
+    }
+
+    static void BoundsWithoutRootBone()
+    {
+        var hips = OpenAvatar();
+        Cloth(avatar.transform, hips, Bone("Tip", hips, Vector3.up * .2f, 40));
+        body.rootBone = null; body.localBounds = new Bounds(new Vector3(0, .8f, 0), new Vector3(.4f, 1.2f, .3f));
+        Bounds a = body.bounds, b = Created(Op("DetachIndependent", FacesOf(1), false)).bounds;
+        Require(Vector3.Distance(a.center, b.center) < 1e-3f && Vector3.Distance(a.size, b.size) < 1e-3f, "bounds " + a + " -> " + b);
+    }
+
+    // Two 5 cm cards 2 mm apart are two parts, whatever unit the mesh is stored in.
+    static void SmallUnits()
+    {
+        foreach (float unit in new[] { 1f, .01f })
+        {
+            Vector3 P(float x, float y) => new Vector3(x, y, 1.5f) * unit;
+            var v = new[] { P(0, 0), P(.05f, 0), P(0, .05f), P(.05f, .05f), P(.052f, 0), P(.102f, 0), P(.052f, .05f), P(.102f, .05f) };
+            var uv = new Vector2[8];
+            var tris = new[] { 0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6 };
+            var islands = (int[])Find("liltoon_MCR.MeshEditor.MeshEditorWindow").GetMethod("BuildIslands", All).Invoke(null, new object[] { v, uv, tris, false });
+            Require(islands[0] == islands[1] && islands[2] == islands[3] && islands[0] != islands[2], "parts at unit " + unit + ": " + string.Join(" ", islands));
+            // Restore finds vertices by position: neighbours 0.4 mm apart stay apart.
+            for (int i = 4; i < 8; i++) v[i] = v[i - 4] + new Vector3(.0004f * unit, 0, 0);
+            var a = new Mesh { vertices = v, triangles = tris }; var b = Object.Instantiate(a);
+            try
+            {
+                var e = new MacaronMeshEditEvent { Operation = MacaronMeshEditOperation.Restore, PreviousMesh = a, NewMesh = b, SourceMeshChanged = true };
+                for (int i = 0; i < 8; i++) Require(e.RemapVertexCandidates(i).SequenceEqual(new[] { i }), "vertex " + i + " at unit " + unit);
+            }
+            finally { Object.DestroyImmediate(a); Object.DestroyImmediate(b); }
+        }
+    }
+
+    static readonly Action[] OpenProjectChecks = { HiddenSubmeshStaysHidden, DeletedRenderer, VertexWithoutWeights, MirrorPosed, MirroredChainMoves,
+        DetachedOutfitFollows, AnimatedChainStaysJoined, BoundsWithoutRootBone, SmallUnits };
+
+    static void InOpenProject(Action check)
+    {
+        const string output = "Assets/lilMCR/MeshEditor/lilMCRMeshSafetyCheck";
+        bool hadParent = AssetDatabase.IsValidFolder("Assets/lilMCR"), hadFolder = AssetDatabase.IsValidFolder("Assets/lilMCR/MeshEditor");
+        Undo.IncrementCurrentGroup();
+        int group = Undo.GetCurrentGroup();
+        avatar = null; body = null; source = null;
+        try { check(); }
+        finally
+        {
+            Undo.RevertAllDownToGroup(group);
+            if (avatar != null) Object.DestroyImmediate(avatar);
+            foreach (Mesh m in Resources.FindObjectsOfTypeAll<Mesh>()) if (m.name == "Cloth" && m.hideFlags == HideFlags.HideAndDontSave) Object.DestroyImmediate(m);
+            nadena.dev.ndmf.AvatarProcessor.CleanTemporaryAssets();
+            AssetDatabase.DeleteAsset(output);
+            if (!hadFolder) AssetDatabase.DeleteAsset("Assets/lilMCR/MeshEditor");
+            if (!hadParent) AssetDatabase.DeleteAsset("Assets/lilMCR");
+        }
+    }
+
+    public static string RunAll()
+    {
+        var report = new System.Text.StringBuilder();
+        int failed = 0;
+        foreach (Action check in OpenProjectChecks)
+        {
+            try { InOpenProject(check); report.AppendLine("MESHQA PASS " + check.Method.Name); }
+            catch (Exception e) { failed++; report.AppendLine("MESHQA FAIL " + check.Method.Name + " " + e.GetBaseException()); }
+        }
+        return report + "MESHQA RESULT failed=" + failed;
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) return;
@@ -463,6 +735,10 @@ public static class MeshSafetyChecks
             try { t(); Debug.Log("MESHQA PASS " + t.Method.Name); passed++; }
             catch (Exception e) { var b = e.GetBaseException(); Debug.LogError("MESHQA FAIL " + t.Method.Name + " " + b.Message.Replace("\n", " | ")); Debug.LogError(b.ToString()); failed++; }
         }
+        string open = RunAll();
+        Debug.Log(open);
+        int openFailed = OpenProjectChecks.Count(c => open.Contains("FAIL " + c.Method.Name + " "));
+        failed += openFailed; passed += OpenProjectChecks.Length - openFailed;
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         foreach (string p in made) AssetDatabase.DeleteAsset(p);
         AssetDatabase.DeleteAsset(Folder);

@@ -42,6 +42,7 @@ namespace lilMCR.EyeAOCap
         void OnEnable()
         {
             titleContent = new GUIContent(EyeCapText.T("眼洞的 UV 選取"));    // also after a script reload
+            wantsMouseMove = true;    // for the highlight under the cursor
             loadedMesh = null;    // a script reload keeps this and the plain arrays but not the holes: load them again
             MacaronUndoHelper.Subscribe(OnUndo);
             AssemblyReloadEvents.beforeAssemblyReload -= DisposeLineMat;

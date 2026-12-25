@@ -174,6 +174,7 @@ namespace liltoon_MCR.Indent
                 public float UpstreamTessTargetEdge;
                 public Material Applied;
                 public bool OwnsApplied;
+                public bool OwnSettings;    // another material asset shown in the slot: only auto tessellation is added to it
                 public int AppliedVersion;
             }
 
@@ -204,8 +205,8 @@ namespace liltoon_MCR.Indent
 
                 if (MacaronIndentTessellation.CanUpgradeOrConfigureTessellation(
                     target,
-                    p.Enabled,
-                    p.WantTessRequest,
+                    ov.OwnSettings ? MacaronIndentMaterialSync.IsOn(ov.UpstreamBase) : p.Enabled,
+                    ov.OwnSettings ? p.OverrideTessParams : p.WantTessRequest,
                     ov.UpstreamShader,
                     resolver,
                     out Shader targetShader,
@@ -220,8 +221,6 @@ namespace liltoon_MCR.Indent
                         p.OverrideTessParams ? p.TessMaxFactor : ov.UpstreamTessMaxFactor,
                         p.OverrideTessParams ? p.TessTargetEdge : ov.UpstreamTessTargetEdge,
                         ov.UpstreamRenderQueue);
-                    CopyNonTessIndentProperties(p.Temporary, dst);
-                    dst.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
                 }
                 else
                 {
@@ -233,6 +232,9 @@ namespace liltoon_MCR.Indent
                         ov.UpstreamTessEnable,
                         ov.UpstreamTessMaxFactor,
                         ov.UpstreamTessTargetEdge);
+                }
+                if (!ov.OwnSettings)
+                {
                     CopyNonTessIndentProperties(p.Temporary, dst);
                     dst.SetFloat("_MCR_IndentEnable", p.Enabled ? 1f : 0f);
                 }
@@ -327,6 +329,10 @@ namespace liltoon_MCR.Indent
                     else
                     {
                         if (!currentMat.HasProperty("_MCR_IndentEnable")) continue;
+                        // Temporary copies of Source from other previews carry its settings. An asset is another material that a
+                        // Material Setter put into the slot: like in the build, the slot's setting does not apply to it.
+                        bool ownSettings = EditorUtility.IsPersistent(currentMat);
+                        if (ownSettings && !(p.OverrideTessParams && MacaronIndentMaterialSync.IsOn(currentMat))) continue;
                         Shader origShader = currentMat.shader;
                         int origRq = currentMat.renderQueue;
                         float origTessMode = MacaronIndentTessellation.GetMaterialTessMode(currentMat);
@@ -354,6 +360,7 @@ namespace liltoon_MCR.Indent
                             UpstreamTessTargetEdge = origTessTargetEdge,
                             Applied = applied,
                             OwnsApplied = true,
+                            OwnSettings = ownSettings,
                             AppliedVersion = p.Version,
                         };
                         ApplySlotPreviewToOverride(createdOverride, p);
@@ -504,43 +511,66 @@ namespace liltoon_MCR.Indent
             }
         }
 
-        private static void CopyNonTessIndentProperties(Material src, Material dst)
+        // lilMCR shaders have over 1000 properties and few of them belong to Skin Press; this copy can run every frame.
+        private struct IndentProperty { public int Index; public int Id; public UnityEngine.Rendering.ShaderPropertyType Type; }
+        private static readonly Dictionary<Shader, (int count, List<IndentProperty> list)> IndentPropertyCache =
+            new Dictionary<Shader, (int count, List<IndentProperty> list)>();
+
+        private static List<IndentProperty> NonTessIndentProperties(Shader shader)
         {
-            if (src == null || dst == null || src.shader == null || dst.shader == null) return;
-            Shader shader = src.shader;
             int count = shader.GetPropertyCount();
+            if (IndentPropertyCache.TryGetValue(shader, out var cached) && cached.count == count)
+            {
+                // A shader that was imported again keeps its object but may have other properties.
+                bool valid = true;
+                for (int i = 0; i < cached.list.Count && valid; i++)
+                    valid = shader.GetPropertyNameId(cached.list[i].Index) == cached.list[i].Id;
+                if (valid) return cached.list;
+            }
+            var list = new List<IndentProperty>();
             for (int i = 0; i < count; i++)
             {
                 string name = shader.GetPropertyName(i);
                 if (!name.StartsWith("_MCR_Indent", StringComparison.Ordinal)) continue;
                 if (name.StartsWith("_MCR_IndentTess", StringComparison.Ordinal)) continue;
-                if (!dst.HasProperty(name)) continue;
-                var type = shader.GetPropertyType(i);
-                switch (type)
+                list.Add(new IndentProperty { Index = i, Id = shader.GetPropertyNameId(i), Type = shader.GetPropertyType(i) });
+            }
+            IndentPropertyCache[shader] = (count, list);
+            return list;
+        }
+
+        private static void CopyNonTessIndentProperties(Material src, Material dst)
+        {
+            if (src == null || dst == null || src.shader == null || dst.shader == null) return;
+            foreach (IndentProperty property in NonTessIndentProperties(src.shader))
+            {
+                int id = property.Id;
+                if (!dst.HasProperty(id)) continue;
+                switch (property.Type)
                 {
                     case UnityEngine.Rendering.ShaderPropertyType.Color:
-                        dst.SetColor(name, src.GetColor(name));
+                        dst.SetColor(id, src.GetColor(id));
                         break;
                     case UnityEngine.Rendering.ShaderPropertyType.Vector:
-                        dst.SetVector(name, src.GetVector(name));
+                        dst.SetVector(id, src.GetVector(id));
                         break;
                     case UnityEngine.Rendering.ShaderPropertyType.Float:
                     case UnityEngine.Rendering.ShaderPropertyType.Range:
-                        dst.SetFloat(name, src.GetFloat(name));
+                        dst.SetFloat(id, src.GetFloat(id));
                         break;
 #if UNITY_2021_1_OR_NEWER
                     case UnityEngine.Rendering.ShaderPropertyType.Int:
-                        dst.SetInteger(name, src.GetInteger(name));
+                        dst.SetInteger(id, src.GetInteger(id));
                         break;
 #else
                     case UnityEngine.Rendering.ShaderPropertyType.Int:
-                        dst.SetInt(name, src.GetInt(name));
+                        dst.SetInt(id, src.GetInt(id));
                         break;
 #endif
                     case UnityEngine.Rendering.ShaderPropertyType.Texture:
-                        dst.SetTexture(name, src.GetTexture(name));
-                        dst.SetTextureScale(name, src.GetTextureScale(name));
-                        dst.SetTextureOffset(name, src.GetTextureOffset(name));
+                        dst.SetTexture(id, src.GetTexture(id));
+                        dst.SetTextureScale(id, src.GetTextureScale(id));
+                        dst.SetTextureOffset(id, src.GetTextureOffset(id));
                         break;
                 }
             }
@@ -1025,6 +1055,7 @@ namespace liltoon_MCR.Indent
         private static bool sceneHandLookupDirty = true;
         private static GameObject lastVisualCheckedHand;
         private static MacaronIndent lastTestHandIndent;
+        private static readonly List<(MacaronIndent component, bool active)> PreviewedComponents = new List<(MacaronIndent component, bool active)>();
 
         public static GameObject ActiveAvatar { get { return activeAvatar; } }
         public static bool Enabled { get { return previewEnabled || FindSceneTestHand() != null; } }
@@ -1306,37 +1337,39 @@ namespace liltoon_MCR.Indent
             return list;
         }
 
+        // The components the build uses.
+        private static bool IsActive(MacaronIndent c) => c != null && c.enabled && c.gameObject.activeInHierarchy;
+
         /// <summary>
-        /// Resolves the target renderers for an avatar (honoring MacaronIndent if attached,
-        /// otherwise all avatar renderers containing at least one lilMCR material).
+        /// Resolves the target renderers for an avatar: those of every active MacaronIndent, none when all of them are
+        /// inactive, and all avatar renderers containing at least one lilMCR material when there is no component.
         /// </summary>
         public static List<Renderer> CollectTargetRenderers(GameObject avatar)
+        {
+            return CollectTargetsOf(avatar, null);
+        }
+
+        // wanted limits the components (null = all). Without any component there is nothing to ask.
+        private static List<Renderer> CollectTargetsOf(GameObject avatar, Func<MacaronIndent, bool> wanted)
         {
             var result = new List<Renderer>();
             if (avatar == null) return result;
 
-            MacaronIndent indent = avatar.GetComponentInChildren<MacaronIndent>(true);
-            if (indent != null && !indent.autoDetectRenderers)
+            MacaronIndent[] components = avatar.GetComponentsInChildren<MacaronIndent>(true);
+            var seen = new HashSet<Renderer>();
+            bool autoDetect = components.Length == 0;
+            foreach (MacaronIndent c in components)
             {
-                if (indent.targetRenderers != null)
-                {
-                    var seen = new HashSet<Renderer>();
-                    for (int i = 0; i < indent.targetRenderers.Count; i++)
-                    {
-                        Renderer r = indent.targetRenderers[i];
-                        if (r != null && r.transform.IsChildOf(avatar.transform) && seen.Add(r))
-                            result.Add(r);
-                    }
-                }
-                return result;
+                if (!IsActive(c) || (wanted != null && !wanted(c))) continue;
+                if (c.autoDetectRenderers) { autoDetect = true; continue; }
+                if (c.targetRenderers == null) continue;
+                foreach (Renderer r in c.targetRenderers)
+                    if (r != null && r.transform.IsChildOf(avatar.transform) && seen.Add(r)) result.Add(r);
             }
+            if (!autoDetect) return result;
 
-            List<Renderer> all = MacaronCore.AvatarRenderers(avatar);
-            for (int i = 0; i < all.Count; i++)
-            {
-                Renderer r = all[i];
-                if (HasMacaronMaterial(r)) result.Add(r);
-            }
+            foreach (Renderer r in MacaronCore.AvatarRenderers(avatar))
+                if (HasMacaronMaterial(r) && seen.Add(r)) result.Add(r);
             return result;
         }
 
@@ -1534,6 +1567,8 @@ namespace liltoon_MCR.Indent
                     return false;
                 }
             }
+            for (int i = 0; i < PreviewedComponents.Count && !moved; i++)
+                moved = IsActive(PreviewedComponents[i].component) != PreviewedComponents[i].active;
             if (!moved) return false;
 
             MacaronIndent indent = activeAvatar != null && !EditorUtility.IsPersistent(activeAvatar) && activeAvatar.scene.IsValid()
@@ -1557,6 +1592,8 @@ namespace liltoon_MCR.Indent
             }
 
             lastTestHandIndent = indent;
+            PreviewedComponents.Clear();
+            foreach (MacaronIndent c in activeAvatar.GetComponentsInChildren<MacaronIndent>(true)) PreviewedComponents.Add((c, IsActive(c)));
             UpdateSlotPreviews(activeAvatar);
             testHandPreviewDirty = false;
             hasCachedTestHandState = true;
@@ -1578,38 +1615,39 @@ namespace liltoon_MCR.Indent
 
             if (renderers.Count == 0) return true;
 
-            bool allowOther = indent == null || indent.allowOthers;
-            bool allowSelf = indent != null && indent.allowSelf;
-            if (!allowOther && !allowSelf)
-            {
-                ClearPreviewMPB(renderers);
-                SceneView.RepaintAll();
-                return true;
-            }
+            // The hand counts as somebody else's; a mesh that takes only the wearer's own hands sees it as theirs.
+            List<Renderer> fromOthers = CollectTargetsOf(activeAvatar, c => c.allowOthers);
+            List<Renderer> fromSelf = CollectTargetsOf(activeAvatar, c => c.allowSelf);
+            fromSelf.RemoveAll(fromOthers.Contains);
+            renderers.RemoveAll(x => fromOthers.Contains(x) || fromSelf.Contains(x));
+            ClearPreviewMPB(renderers);
 
             const int selfPid = 1;
-            int senderPid = allowOther ? 2 : selfPid;
-
             if (isArticulated)
             {
-                ContactSpecsScratch.Clear();
-                for (int i = 0; i < ContactNodeNames.Length; i++)
+                foreach (List<Renderer> group in new[] { fromOthers, fromSelf })
                 {
-                    Transform node = CachedContactNodes[i];
-                    if (node == null || !node.gameObject.activeInHierarchy) continue;
-                    ContactSpecsScratch.Add(new ContactSpec
+                    if (group.Count == 0) continue;
+                    ContactSpecsScratch.Clear();
+                    for (int i = 0; i < ContactNodeNames.Length; i++)
                     {
-                        Transform = i == 0 ? node.localToWorldMatrix : FingerContactMatrix(node, (ContactNodeTagMasks[i] & TagBitFingerLittle) != 0u),
-                        PlayerId = senderPid,
-                        TagMask = ContactNodeTagMasks[i],
-                    });
+                        Transform node = CachedContactNodes[i];
+                        if (node == null || !node.gameObject.activeInHierarchy) continue;
+                        ContactSpecsScratch.Add(new ContactSpec
+                        {
+                            Transform = i == 0 ? node.localToWorldMatrix : FingerContactMatrix(node, (ContactNodeTagMasks[i] & TagBitFingerLittle) != 0u),
+                            PlayerId = group == fromOthers ? 2 : selfPid,
+                            TagMask = ContactNodeTagMasks[i],
+                        });
+                    }
+                    ApplyPreviewMPB(group, activeAvatar.transform, ContactSpecsScratch, selfPid);
                 }
-                ApplyPreviewMPB(renderers, activeAvatar.transform, ContactSpecsScratch, selfPid);
                 ContactSpecsScratch.Clear();
             }
             else
             {
-                ApplySinglePreviewContact(renderers, activeAvatar.transform, CachedContactMatrices[0], shapeMode, PreviewSenderIdentity.Other);
+                fromOthers.AddRange(fromSelf);
+                ApplySinglePreviewContact(fromOthers, activeAvatar.transform, CachedContactMatrices[0], shapeMode, PreviewSenderIdentity.Other);
             }
 
             SceneView.RepaintAll();
@@ -1637,23 +1675,13 @@ namespace liltoon_MCR.Indent
                 return;
             }
 
-            bool allowPreview = true;
-            MacaronIndent indent = activeAvatar.GetComponentInChildren<MacaronIndent>(true);
-            if (indent != null)
-            {
-                bool isSelf = senderIdentity != PreviewSenderIdentity.Other;
-                allowPreview = isSelf ? indent.allowSelf : indent.allowOthers;
-            }
-
-            if (!allowPreview)
-            {
-                ClearPreviewMPB(renderers);
-                SceneView.RepaintAll();
-                return;
-            }
+            bool isSelf = senderIdentity != PreviewSenderIdentity.Other;
+            List<Renderer> allowed = CollectTargetsOf(activeAvatar, c => isSelf ? c.allowSelf : c.allowOthers);
+            renderers.RemoveAll(allowed.Contains);
+            ClearPreviewMPB(renderers);
 
             Matrix4x4 trs = Matrix4x4.TRS(handPosition, handRotation, Vector3.one * handScale);
-            ApplySinglePreviewContact(renderers, activeAvatar.transform, trs, shapeMode, senderIdentity);
+            ApplySinglePreviewContact(allowed, activeAvatar.transform, trs, shapeMode, senderIdentity);
             SceneView.RepaintAll();
         }
 
@@ -1978,21 +2006,29 @@ namespace liltoon_MCR.Indent
             if (!sceneHandLookupDirty) return null;
             sceneHandLookupDirty = false;
 
-            UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            if (scene.IsValid())
-            {
-                GameObject[] roots = scene.GetRootGameObjects();
-                for (int i = 0; i < roots.Length; i++)
-                {
-                    if (roots[i] != null && roots[i].name == SceneTestHandName)
-                    {
-                        sceneTestHandGo = roots[i];
-                        return sceneTestHandGo;
-                    }
-                }
-            }
+            sceneTestHandGo = FindTestHandIn(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount && sceneTestHandGo == null; i++)
+                sceneTestHandGo = FindTestHandIn(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i));
+            return sceneTestHandGo;
+        }
 
+        private static GameObject FindTestHandIn(UnityEngine.SceneManagement.Scene scene)
+        {
+            if (!scene.IsValid() || !scene.isLoaded) return null;
+            foreach (GameObject root in scene.GetRootGameObjects())
+                if (root != null && root.name == SceneTestHandName) return root;
             return null;
+        }
+
+        // The preview only touches an avatar in the hand's own scene. Preview scenes (Prefab Mode) take no hand.
+        private static void MoveHandToAvatarScene(GameObject hand, bool isNew)
+        {
+            if (activeAvatar == null || EditorUtility.IsPersistent(activeAvatar)) return;
+            UnityEngine.SceneManagement.Scene scene = activeAvatar.scene;
+            if (!scene.IsValid() || !scene.isLoaded || scene == hand.scene ||
+                UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(scene)) return;
+            if (isNew || EditorApplication.isPlaying) UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(hand, scene);
+            else Undo.MoveGameObjectToScene(hand, scene, "Update lilMCR Test Hand");
         }
 
         // Contact transform of a test-hand finger for the shader: the finger's own ellipse ("Visual", a Unity capsule:
@@ -2074,6 +2110,7 @@ namespace liltoon_MCR.Indent
             ComputeDefaultTestHandPose(avatar ?? activeAvatar, out Vector3 pos, out Quaternion rot);
             if (!EditorApplication.isPlaying)
                 Undo.RecordObject(go.transform, "Reset lilMCR Test Hand Position");
+            if (go.transform.parent == null) MoveHandToAvatarScene(go, false);
             go.transform.position = pos;
             go.transform.rotation = rot;
             go.transform.localScale = Vector3.one;
@@ -2092,6 +2129,7 @@ namespace liltoon_MCR.Indent
                 go = new GameObject(SceneTestHandName);
                 go.tag = "EditorOnly";
                 go.SetActive(false);
+                MoveHandToAvatarScene(go, true);
                 if (!EditorApplication.isPlaying)
                     Undo.RegisterCreatedObjectUndo(go, "Create lilMCR Test Hand");
                 sceneTestHandGo = go;
@@ -2119,6 +2157,7 @@ namespace liltoon_MCR.Indent
             }
 
             go.transform.SetParent(null, true);
+            if (!isNew) MoveHandToAvatarScene(go, false);
             go.transform.position = worldPos;
             go.transform.rotation = worldRot;
             go.transform.localScale = Vector3.one;
@@ -2132,6 +2171,9 @@ namespace liltoon_MCR.Indent
             AttachHandSender(palmGo, true, HandRadius, HandHeight, false);
             CreateVisualPrimitive(palmGo.transform, "Visual", PrimitiveType.Capsule, Vector3.zero, Quaternion.identity,
                 new Vector3(HandRadius * 2f, HandHeight * 0.5f, HandRadius * 2f));
+            // The nodes of a new hand go with its root; on an old one, undo has to take them away and bring back the old ones.
+            bool registerNodes = !isNew && !EditorApplication.isPlaying;
+            if (registerNodes) Undo.RegisterCreatedObjectUndo(palmGo, "Update lilMCR Test Hand");
 
             // 2. Five fingers, knuckle to tip. The finger's ellipse (a capsule) is both what is drawn and what presses:
             //    the node sits at its center with +Y along the finger, the sender is the same capsule, and the preview
@@ -2151,6 +2193,7 @@ namespace liltoon_MCR.Indent
                 AttachHandSender(fingerGo, false, fingerR, length, spec.IsLittle);
                 CreateVisualPrimitive(fingerGo.transform, "Visual", PrimitiveType.Capsule, Vector3.zero, Quaternion.identity,
                     new Vector3(fingerR * 2f, length * 0.5f, fingerR * 2f));
+                if (registerNodes) Undo.RegisterCreatedObjectUndo(fingerGo, "Update lilMCR Test Hand");
             }
 
             if (!go.activeSelf) go.SetActive(true);

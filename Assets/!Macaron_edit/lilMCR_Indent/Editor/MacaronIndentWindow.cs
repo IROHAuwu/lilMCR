@@ -36,7 +36,8 @@ namespace liltoon_MCR.Indent
         private void OnEnable()
         {
             titleContent = new GUIContent("lilMCR · " + IT.T("皮膚凹陷設定"));
-            TryResolveFromSelection();
+            // Also runs on every script reload and Play Mode change: the avatar the window is already on stays.
+            if (avatar == null) TryResolveFromSelection();
             if (avatar != null) MacaronIndentPreview.SetAvatar(avatar);
             MacaronUndoHelper.Subscribe(OnUndoRedo);
         }
@@ -66,7 +67,7 @@ namespace liltoon_MCR.Indent
             GameObject selected = Selection.activeGameObject;
             if (!IsSceneObject(selected)) return false;
             Transform root = MacaronCore.FindAvatarRoot(selected.transform);
-            if (root == null) return false;
+            if (root == null || root.gameObject == MacaronIndentPreview.FindSceneTestHand()) return false;
             SetAvatar(root.gameObject);
             return true;
         }
@@ -143,7 +144,9 @@ namespace liltoon_MCR.Indent
                     {
                         if (GUILayout.Button(IT.T("從角色移除 Skin Press"), GUILayout.Height(22f)))
                         {
-                            statusMessage = RemoveIndentFromAvatar(avatar, indent);
+                            statusMessage = RemoveIndent(avatar, indent, out bool asked);
+                            // A dialog in the middle of the layout pass breaks it: end this pass, the next one redraws.
+                            if (asked) GUIUtility.ExitGUI();
                             indent = avatar.GetComponentInChildren<MacaronIndent>(true);
                         }
                     }
@@ -259,8 +262,13 @@ namespace liltoon_MCR.Indent
             return comp;
         }
 
-        internal static string RemoveIndentFromAvatar(GameObject avatarRoot, MacaronIndent comp)
+        internal static string RemoveIndentFromAvatar(GameObject avatarRoot, MacaronIndent comp) =>
+            RemoveIndent(avatarRoot, comp, out _);
+
+        /// <summary>asked: a dialog was shown (the caller's GUI pass should end).</summary>
+        internal static string RemoveIndent(GameObject avatarRoot, MacaronIndent comp, out bool asked)
         {
+            asked = false;
             if (!IsSceneObject(avatarRoot) || comp == null || !comp.transform.IsChildOf(avatarRoot.transform)) return null;
             GameObject go = comp.gameObject;
             bool canMove = MacaronContainer.CanRestructure(go);
@@ -272,7 +280,7 @@ namespace liltoon_MCR.Indent
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Remove lilMCR Skin Press");
-            DisableIndentOnTargetMaterials(avatarRoot, comp);
+            asked = DisableIndentOnTargetMaterials(avatarRoot, comp);
             if (canMove && IsDedicatedHolder(avatarRoot, comp))
             {
                 MacaronLightAdjuster.RemoveIndentMenu(avatarRoot, go);
@@ -289,8 +297,8 @@ namespace liltoon_MCR.Indent
         }
 
         // Removing Skin Press also turns it off on its target materials, so none keeps _MCR_INDENT_ON without a receiver.
-        // A material another avatar also uses is changed only when the user confirms.
-        private static void DisableIndentOnTargetMaterials(GameObject avatarRoot, MacaronIndent comp)
+        // A material another avatar also uses is changed only when the user confirms. True when that dialog was shown.
+        private static bool DisableIndentOnTargetMaterials(GameObject avatarRoot, MacaronIndent comp)
         {
             IEnumerable<Renderer> renderers = comp.autoDetectRenderers
                 ? (IEnumerable<Renderer>)avatarRoot.GetComponentsInChildren<Renderer>(true)
@@ -309,7 +317,7 @@ namespace liltoon_MCR.Indent
                     }
                 }
             }
-            if (mats.Count == 0) return;
+            if (mats.Count == 0) return false;
 
             var paths = new List<string>();
             foreach (Material m in mats)
@@ -339,6 +347,7 @@ namespace liltoon_MCR.Indent
                 EditorUtility.SetDirty(m);
                 MacaronIndentMaterialSync.Acknowledge(m);
             }
+            return shared.Count > 0;
         }
     }
 }

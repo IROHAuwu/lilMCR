@@ -145,8 +145,138 @@ public static class HairEyeChecks
             window.GetType().GetMethod("OnDisable", field).Invoke(window, null);
             window.GetType().GetMethod("OnEnable", field).Invoke(window, null);
             Require(loaded.GetValue(window) as Mesh == null, "the window keeps an empty hole list after a reload");
+            Require(((EditorWindow)window).wantsMouseMove, "the hole under the cursor is never highlighted");
         }
         finally { Object.DestroyImmediate(window); Object.DestroyImmediate(mesh); }
+    }
+
+    static T Field<T>(object o, string name) => (T)o.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(o);
+
+    // The same face twice: in meters, and in 1/100 of it below an armature scaled by 100 (Blender's default FBX export).
+    static void CheckLid(float armatureScale, bool eyeBones)
+    {
+        const float step = .005f;
+        const int nx = 25, ny = 13;
+        string what = $"armature scale {armatureScale}, eye bones {eyeBones}: ";
+        var avatar = new GameObject("Avatar"); avatar.AddComponent<Animator>();
+        Mesh mesh = null; object result = null;
+        try
+        {
+            Transform Child(string name, Transform parent, Vector3 world)
+            {
+                var t = new GameObject(name).transform; t.SetParent(parent, false); t.position = world; return t;
+            }
+            Vector3 at = new Vector3(.3f, 1.5f, .1f);
+            var armature = Child("Armature", avatar.transform, Vector3.zero); armature.localScale = Vector3.one * armatureScale;
+            var head = Child("Head", armature, at);
+            Transform left = Child("EyeL", head, at + Vector3.left * .03f), right = Child("EyeR", head, at + Vector3.right * .03f);
+            var body = Child("Body", avatar.transform, at); body.localScale = Vector3.one * armatureScale;
+
+            // A sheet of 12 x 6 cm with two openings of 3 x 2 cm.
+            var verts = new Vector3[nx * ny]; var tris = new List<int>();
+            for (int i = 0; i < verts.Length; i++) verts[i] = new Vector3((i % nx - nx / 2) * step, (i / nx - ny / 2) * step, 0f) / armatureScale;
+            for (int y = 0; y < ny - 1; y++) for (int x = 0; x < nx - 1; x++)
+            {
+                float cx = Mathf.Abs((x + .5f - nx / 2) * step), cy = Mathf.Abs((y + .5f - ny / 2) * step);
+                if (cx > .015f && cx < .045f && cy < .01f) continue;
+                int i = y * nx + x;
+                tris.AddRange(new[] { i, i + 1, i + nx, i + 1, i + nx + 1, i + nx });
+            }
+            mesh = new Mesh { name = "Face", vertices = verts, triangles = tris.ToArray(), normals = verts.Select(v => Vector3.forward).ToArray() };
+            mesh.bindposes = new[] { head.worldToLocalMatrix * body.localToWorldMatrix };
+            mesh.boneWeights = verts.Select(v => new BoneWeight { weight0 = 1f }).ToArray();
+            var face = body.gameObject.AddComponent<SkinnedMeshRenderer>();
+            face.sharedMesh = mesh; face.bones = new[] { head }; face.rootBone = head;
+
+            var settings = avatar.AddComponent(Find("lilMCR.EyeAOCap.MacaronEyeAOCap"));
+            settings.GetType().GetField("domeHeight").SetValue(settings, .004f);
+            var builder = Find("lilMCR.EyeAOCap.EyeCapBuilder");
+            object analysis = builder.GetMethod("Analyze", Static).Invoke(null, new object[] { face, settings, eyeBones ? left : null, eyeBones ? right : null, head });
+            Require(Field<object>(analysis, "left") != null && Field<object>(analysis, "right") != null, what + "the openings are not found");
+            result = builder.GetMethod("Build", Static).Invoke(null, new[] { face, settings, analysis });
+            var cap = Field<Mesh>(result, "cap");
+            Require(cap != null && Field<int>(result, "lidCount") == 2, what + "no two lids");
+            var world = cap.vertices.Select(v => body.TransformPoint(v) - at).ToArray();
+            float front = world.Max(v => v.z);
+            Require(Mathf.Abs(front - .004f) < 1e-4f, what + $"the lid stands out by {front * 1000f:F2} mm instead of 4");
+            var t = cap.triangles; float area = 0f;
+            for (int i = 0; i < t.Length; i += 3)
+            {
+                Vector2 a = world[t[i]], b = world[t[i + 1]], c = world[t[i + 2]];
+                area += Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * .5f;
+            }
+            Require(Mathf.Abs(area - 2f * .03f * .02f) < 1e-5f, what + $"the lids cover {area * 1e4f:F2} cm2 instead of 12");
+        }
+        finally
+        {
+            if (result != null) result.GetType().GetMethod("Destroy").Invoke(result, null);
+            Object.DestroyImmediate(avatar); if (mesh != null) Object.DestroyImmediate(mesh);
+        }
+    }
+
+    // Face and lid in one mesh: nothing of the face may change, also with loose vertices that hang on no bone.
+    static void CheckFaceWithLid()
+    {
+        Mesh face = null, lid = null, both = null;
+        try
+        {
+            Mesh Part(int subs)
+            {
+                var m = new Mesh { vertices = Enumerable.Range(0, 6).Select(i => new Vector3(i % 2, i / 2, 0f)).ToArray(), subMeshCount = subs };
+                for (int s = 0; s < subs; s++) m.SetTriangles(new[] { s, s + 1, s + 2 }, s);
+                m.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+                m.boneWeights = Enumerable.Range(0, 6).Select(i => i == 5 ? new BoneWeight() : new BoneWeight { boneIndex0 = 1, weight0 = .75f, boneIndex1 = 0, weight1 = .25f }).ToArray();
+                return m;
+            }
+            face = Part(3); lid = Part(1);
+            face.SetUVs(0, Enumerable.Range(0, 6).Select(i => new Vector2(i, .1f * i)).ToList());
+            face.SetUVs(1, Enumerable.Range(0, 6).Select(i => new Vector3(i, 1f, .3f * i)).ToList());
+            face.SetUVs(2, Enumerable.Range(0, 6).Select(i => new Vector4(i, 1f, 2f, .7f * i)).ToList());
+            face.colors32 = Enumerable.Range(0, 6).Select(i => new Color32((byte)(i * 40), 7, 200, 13)).ToArray();
+            both = (Mesh)Find("lilMCR.EyeAOCap.EyeCapBuilder").GetMethod("CombineWithFace", Static).Invoke(null, new object[] { face, lid, 2 });
+
+            foreach (var a in new[] { VertexAttribute.TexCoord0, VertexAttribute.TexCoord1, VertexAttribute.TexCoord2, VertexAttribute.Color })
+                Require(both.GetVertexAttributeDimension(a) == face.GetVertexAttributeDimension(a) && both.GetVertexAttributeFormat(a) == face.GetVertexAttributeFormat(a),
+                    $"{a} takes {both.GetVertexAttributeDimension(a)} x {both.GetVertexAttributeFormat(a)}");
+            for (int ch = 0; ch < 3; ch++)
+            {
+                List<Vector4> before = new List<Vector4>(), after = new List<Vector4>();
+                face.GetUVs(ch, before); both.GetUVs(ch, after);
+                Require(after.Count == 12 && after.Take(6).SequenceEqual(before), "UV " + ch + " changed");
+            }
+            Require(both.colors32.Take(6).SequenceEqual(face.colors32), "vertex colors changed");
+            BoneWeight[] weights = both.boneWeights;
+            Require(weights.Length == 12 && weights.Take(6).SequenceEqual(face.boneWeights) && weights.Skip(6).SequenceEqual(lid.boneWeights), "bone weights changed");
+            Require(both.subMeshCount == 4 && both.GetIndexCount(0) == 3 && both.GetIndexCount(1) == 3, "the face lost triangles");
+            Require(both.GetIndexCount(2) == 0, "a part without a material slot becomes visible");
+            Require(both.GetTriangles(3).SequenceEqual(new[] { 6, 7, 8 }), "the lid is not the last sub mesh");
+        }
+        finally { foreach (var m in new[] { face, lid, both }) if (m != null) Object.DestroyImmediate(m); }
+    }
+
+    // Two faces with a lid share one parameter. Automatic values would make Modular Avatar treat the toggles as alternatives.
+    static void CheckLidToggles()
+    {
+        var bridge = Find("lilMCR.EyeAOCap.EyeCapPlugin").GetNestedType("EyeCapMaBridge", BindingFlags.NonPublic);
+        if (!(bool)bridge.GetProperty("IsAvailable", Static).GetValue(null)) { Debug.Log("GEOMETRY SKIP Modular Avatar is not installed"); return; }
+        var avatar = new GameObject("Avatar");
+        try
+        {
+            foreach (string name in new[] { "Lid A", "Lid B" })
+            {
+                var lid = new GameObject(name); lid.transform.SetParent(avatar.transform);
+                if (!(bool)bridge.GetMethod("CreateMenuToggle", Static).Invoke(null, new object[] { avatar, lid, name, "Macaron/EyeAOGuard", true })) return;
+            }
+            var items = avatar.GetComponentsInChildren(Find("nadena.dev.modular_avatar.core.ModularAvatarMenuItem"), true);
+            Require(items.Length == 2, items.Length + " menu items");
+            foreach (var item in items)
+            {
+                var automatic = item.GetType().GetField("automaticValue");
+                Require(automatic == null || !(bool)automatic.GetValue(item), "a toggle gets a value of its own");
+                Require(Field<float>(Field<object>(item, "Control"), "value") == 1f, "a toggle does not write 1");
+            }
+        }
+        finally { Object.DestroyImmediate(avatar); }
     }
 
     // The hair helper shaders share the Skin Press code but have none of its tessellation properties. An error in a keyword
@@ -226,6 +356,10 @@ public static class HairEyeChecks
         Test("closed at limit", () => CheckBoundary(100001,1));
         Test("open at limit", () => CheckBoundary(100002,0));
         Test("eye hole window after a reload", CheckHoleWindowReload);
+        foreach (float scale in new[] { 1f, 100f }) foreach (bool bones in new[] { true, false })
+            Test($"eye lids, armature scale {scale}, eye bones {bones}", () => CheckLid(scale, bones));
+        Test("face and lid in one mesh", CheckFaceWithLid);
+        Test("lid toggles of two faces", CheckLidToggles);
         Test("hair shaders with Skin Press", CheckHairSkinPressVariants);
         Test("hair of another avatar", CheckForeignRenderers);
         string result = $"GEOMETRY RESULT passed={passed} failed={failed}";

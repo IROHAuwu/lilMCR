@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
@@ -35,6 +37,7 @@ namespace lilMCR.MenuStudio
         static Type s_overrideMenuSettingsType;
         static Type s_hapticPlugType;
         static Type s_hapticSocketType;
+        static Type s_hapticSocketEditorType;
 
         static Type s_guidWrapperType;
         static FieldInfo s_guidObjRefField;
@@ -47,8 +50,9 @@ namespace lilMCR.MenuStudio
         static FieldInfo s_fcMenus, s_fcLegacyMenu, s_fcLegacySubmenu, s_fcEntryMenu, s_fcEntryPrefix;
         // Cached SpsOptions / Plug / Socket fields
         static FieldInfo s_spsMenuPath, s_spsMenuIcon, s_spsAutoModeAvailable;
-        static FieldInfo s_plugEnableSps;
-        static FieldInfo s_socketName, s_socketAddMenuItem, s_socketMenuIcon;
+        static FieldInfo s_spsLegacyModeAvailable, s_spsLegacySocketCompatibility, s_spsAddDpsTipLight;
+        static FieldInfo s_socketName, s_socketAddMenuItem, s_socketMenuIcon, s_socketEnableAuto;
+        static MethodInfo s_socketGetMenuName;
         // Cached MoveMenuItem / ReorderMenuItem / SetIcon / OverrideMenuSettings fields
         static FieldInfo s_moveFromPath, s_moveToPath;
         static FieldInfo s_reorderPath, s_reorderPos;
@@ -79,6 +83,7 @@ namespace lilMCR.MenuStudio
                     if (s_overrideMenuSettingsType == null) s_overrideMenuSettingsType = asm.GetType("VF.Model.Feature.OverrideMenuSettings", false);
                     if (s_hapticPlugType == null) s_hapticPlugType = asm.GetType("VF.Component.VRCFuryHapticPlug", false);
                     if (s_hapticSocketType == null) s_hapticSocketType = asm.GetType("VF.Component.VRCFuryHapticSocket", false);
+                    if (s_hapticSocketEditorType == null) s_hapticSocketEditorType = asm.GetType("VF.Inspector.VRCFuryHapticSocketEditor", false);
                     if (s_guidWrapperType == null) s_guidWrapperType = asm.GetType("VF.Model.GuidWrapper", false);
                 }
 
@@ -129,16 +134,20 @@ namespace lilMCR.MenuStudio
                     s_spsMenuPath = s_spsOptionsType.GetField("menuPath", Flags);
                     s_spsMenuIcon = s_spsOptionsType.GetField("menuIcon", Flags);
                     s_spsAutoModeAvailable = s_spsOptionsType.GetField("autoModeAvailable", Flags);
+                    s_spsLegacyModeAvailable = s_spsOptionsType.GetField("legacyModeAvailable", Flags);
+                    s_spsLegacySocketCompatibility = s_spsOptionsType.GetField("legacySocketCompatibility", Flags);
+                    s_spsAddDpsTipLight = s_spsOptionsType.GetField("addDpsTipLight", Flags);
                 }
-
-                if (s_hapticPlugType != null)
-                    s_plugEnableSps = s_hapticPlugType.GetField("enableSps", Flags);
 
                 if (s_hapticSocketType != null)
                 {
                     s_socketName = s_hapticSocketType.GetField("name", Flags);
                     s_socketAddMenuItem = s_hapticSocketType.GetField("addMenuItem", Flags);
                     s_socketMenuIcon = s_hapticSocketType.GetField("menuIcon", Flags);
+                    s_socketEnableAuto = s_hapticSocketType.GetField("enableAuto", Flags);
+                    if (s_hapticSocketEditorType != null)
+                        s_socketGetMenuName = s_hapticSocketEditorType.GetMethod("GetMenuName", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+                            null, new[] { s_hapticSocketType }, null);
                 }
 
                 if (s_moveMenuItemType != null)
@@ -350,6 +359,20 @@ namespace lilMCR.MenuStudio
             public int position;
         }
 
+        // VRCFury sorts every page by the number of the build step that made the control. Its services are numbered before
+        // the components, and those in hierarchy order; the SPS service's name sorts before the menu change service's.
+        const int OrderSps = 1;
+        const int OrderMenuChanges = 2;
+        const int OrderFirstFeature = 3;
+
+        struct Feature
+        {
+            public Component comp;
+            public object model;
+            public bool legacy;
+            public int order;
+        }
+
         /// <summary>Populates VRCFury Toggles, FullController menus, SPS menus, and previews Move/SetIcon/Reorder rules.</summary>
         public static void ApplyToModel(MSModel model)
         {
@@ -359,106 +382,102 @@ namespace lilMCR.MenuStudio
             var avatarGo = model.avatar.gameObject;
             var root = model.avatar.transform;
 
-            var vfComponents = avatarGo.GetComponentsInChildren(s_vrcFuryType, true);
-            var moveRules = new List<MoveRule>();
-            var reorderRules = new List<ReorderRule>();
-            var iconRules = new List<IconRule>();
-
-            Component spsOptionsComp = null;
-            object spsOptionsFeat = null;
-
-            foreach (var comp in vfComponents)
+            s_normalized.Clear();
+            var features = new List<Feature>();
+            foreach (var comp in avatarGo.GetComponentsInChildren(s_vrcFuryType, true))
             {
                 if (comp == null || IsEditorOnly(comp.transform, root)) continue;
                 var beh = comp as Behaviour;
                 if (beh != null && !beh.enabled) continue;
                 // Inactive GameObjects with VRCFury toggles/full controllers still contribute if activeSelf or toggled by others;
                 // VRCFury checks IsEditorOnly only, matching MenuEstimator.
-
                 bool legacy;
                 foreach (var feat in CollectFeatures(comp, out legacy))
+                    features.Add(new Feature { comp = comp, model = feat, legacy = legacy, order = OrderFirstFeature + features.Count });
+            }
+
+            var moveRules = new List<MoveRule>();
+            var reorderRules = new List<ReorderRule>();
+            var iconRules = new List<IconRule>();
+            Component spsOptionsComp = null;
+            object spsOptionsFeat = null;
+
+            foreach (var f in features)
+            {
+                var feat = f.model;
+                var ft = feat.GetType();
+                if (ft == s_spsOptionsType)
                 {
-                    if (feat == null) continue;
-                    var ft = feat.GetType();
-                    if (ft == s_spsOptionsType)
+                    if (spsOptionsComp == null) { spsOptionsComp = f.comp; spsOptionsFeat = feat; }
+                }
+                else if (ft == s_moveMenuItemType)
+                {
+                    string fromP = GetString(s_moveFromPath, feat);
+                    string toP = GetString(s_moveToPath, feat);
+                    if (!string.IsNullOrEmpty(fromP))
+                        moveRules.Add(new MoveRule { fromPath = fromP, toPath = toP });
+                }
+                else if (ft == s_reorderMenuItemType)
+                {
+                    string p = GetString(s_reorderPath, feat);
+                    if (!string.IsNullOrEmpty(p) && s_reorderPos != null)
                     {
-                        if (spsOptionsComp == null) { spsOptionsComp = comp; spsOptionsFeat = feat; }
+                        object posObj = s_reorderPos.GetValue(feat);
+                        reorderRules.Add(new ReorderRule { path = p, position = posObj is int ? (int)posObj : 0 });
                     }
-                    else if (ft == s_moveMenuItemType)
-                    {
-                        string fromP = GetString(s_moveFromPath, feat);
-                        string toP = GetString(s_moveToPath, feat);
-                        if (!string.IsNullOrEmpty(fromP))
-                            moveRules.Add(new MoveRule { fromPath = fromP, toPath = toP });
-                    }
-                    else if (ft == s_reorderMenuItemType)
-                    {
-                        string p = GetString(s_reorderPath, feat);
-                        if (!string.IsNullOrEmpty(p) && s_reorderPos != null)
-                        {
-                            object posObj = s_reorderPos.GetValue(feat);
-                            reorderRules.Add(new ReorderRule { path = p, position = posObj is int ? (int)posObj : 0 });
-                        }
-                    }
-                    else if (ft == s_setIconType)
-                    {
-                        string p = GetString(s_setIconPath, feat);
-                        var tex = s_setIconTex != null ? ReadGuid<Texture2D>(s_setIconTex.GetValue(feat)) : null;
-                        if (!string.IsNullOrEmpty(p))
-                            iconRules.Add(new IconRule { path = p, icon = tex });
-                    }
+                }
+                else if (ft == s_setIconType)
+                {
+                    string p = GetString(s_setIconPath, feat);
+                    var tex = s_setIconTex != null ? ReadGuid<Texture2D>(s_setIconTex.GetValue(feat)) : null;
+                    if (!string.IsNullOrEmpty(p))
+                        iconRules.Add(new IconRule { path = p, icon = tex });
                 }
             }
 
-            // 1. FullController menus
-            foreach (var comp in vfComponents)
+            // Same order as the build steps: a folder belongs to whatever made it first.
+            foreach (var f in features)
+                if (f.model.GetType() == s_fullControllerType) AddFullControllerMenus(model, f.comp, f.model, f.order);
+            string spsPath = AddSpsMenus(model, spsOptionsComp, spsOptionsFeat);
+            foreach (var f in features)
+                if (f.model.GetType() == s_toggleType) AddToggle(model, f.comp, f.model, f.legacy, f.order);
+
+            // VRCFury collects older SPS menus in its SPS folder before the rules of the avatar.
+            if (spsPath != "SPS") moveRules.Insert(0, new MoveRule { fromPath = "SPS", toPath = spsPath });
+            moveRules.Insert(0, new MoveRule { fromPath = "Sockets", toPath = spsPath });
+            moveRules.Insert(0, new MoveRule { fromPath = "Holes", toPath = spsPath });
+
+            // Simulate MoveMenuItem + SetIcon (MenuChangesService.BetweenSteps pattern)
+            if (features.Count > 0 || ActiveComponents(model, s_hapticSocketType).Count > 0 || ActiveComponents(model, s_hapticPlugType).Count > 0)
             {
-                if (comp == null || IsEditorOnly(comp.transform, root)) continue;
-                var beh = comp as Behaviour;
-                if (beh != null && !beh.enabled) continue;
-                bool legacy;
-                foreach (var feat in CollectFeatures(comp, out legacy))
+                ApplyIcons(model, iconRules);
+                foreach (var mr in moveRules)
                 {
-                    if (feat == null || feat.GetType() != s_fullControllerType) continue;
-                    AddFullControllerMenus(model, comp, feat);
+                    if (ApplyMoveRule(model, mr.fromPath, mr.toPath))
+                        ApplyIcons(model, iconRules);
                 }
             }
 
-            // 2. VRCFury Toggles
-            foreach (var comp in vfComponents)
-            {
-                if (comp == null || IsEditorOnly(comp.transform, root)) continue;
-                var beh = comp as Behaviour;
-                if (beh != null && !beh.enabled) continue;
-                bool legacy;
-                foreach (var feat in CollectFeatures(comp, out legacy))
-                {
-                    if (feat == null || feat.GetType() != s_toggleType) continue;
-                    AddToggle(model, comp, feat, legacy);
-                }
-            }
-
-            // 3. SPS (FeatureOrder.MoveSpsMenus happens before MoveMenuItems)
-            AddSpsMenus(model, spsOptionsComp, spsOptionsFeat);
-
-            // 4. Simulate MoveMenuItem + SetIcon (MenuChangesService.BetweenSteps pattern)
-            ApplyIcons(model, iconRules);
-            foreach (var mr in moveRules)
-            {
-                if (ApplyMoveRule(model, mr.fromPath, mr.toPath))
-                    ApplyIcons(model, iconRules);
-            }
-            ApplyIcons(model, iconRules);
-
-            // 5. Simulate ReorderMenuItem (FinalizeMenuService)
+            // Simulate ReorderMenuItem (FinalizeMenuService)
+            SortPages(model);
             foreach (var rr in reorderRules)
                 ApplyReorderRule(model, rr.path, rr.position);
-
-            // 6. Refresh slot count / page hierarchy titles & prune empty virtual folders left behind
-            PruneEmptyVirtualFolders(model, model.root);
         }
 
-        static void AddFullControllerMenus(MSModel model, Component comp, object feat)
+        static void SortPages(MSModel model)
+        {
+            foreach (var page in model.pages.Values)
+            {
+                bool sorted = true;
+                for (int i = 1; i < page.slots.Count && sorted; i++) sorted = page.slots[i - 1].vfOrder <= page.slots[i].vfOrder;
+                if (sorted) continue;
+                var order = page.slots.OrderBy(s => s.vfOrder).ToList();   // stable, unlike List.Sort
+                page.slots.Clear();
+                page.slots.AddRange(order);
+            }
+        }
+
+        static void AddFullControllerMenus(MSModel model, Component comp, object feat, int order)
         {
             var addedAny = false;
             var entries = s_fcMenus != null ? s_fcMenus.GetValue(feat) as IList : null;
@@ -470,7 +489,7 @@ namespace lilMCR.MenuStudio
                     var menu = s_fcEntryMenu != null ? ReadGuid<VRCExpressionsMenu>(s_fcEntryMenu.GetValue(e)) : null;
                     string prefix = s_fcEntryPrefix != null ? GetString(s_fcEntryPrefix, e) : "";
                     if (menu == null) continue;
-                    MergeMenuIntoPath(model, menu, SplitPath(prefix), comp);
+                    MergeMenuIntoPath(model, menu, SplitPath(prefix), comp, order);
                     addedAny = true;
                 }
             }
@@ -478,34 +497,43 @@ namespace lilMCR.MenuStudio
             {
                 var menu = ReadGuid<VRCExpressionsMenu>(s_fcLegacyMenu.GetValue(feat));
                 string prefix = s_fcLegacySubmenu != null ? GetString(s_fcLegacySubmenu, feat) : "";
-                if (menu != null) MergeMenuIntoPath(model, menu, SplitPath(prefix), comp);
+                if (menu != null) MergeMenuIntoPath(model, menu, SplitPath(prefix), comp, order);
             }
         }
 
-        static void MergeMenuIntoPath(MSModel model, VRCExpressionsMenu menu, List<string> prefixSegs, Component vfComp)
+        static void MergeMenuIntoPath(MSModel model, VRCExpressionsMenu menu, List<string> prefixSegs, Component vfComp, int order)
         {
             if (menu == null || menu.controls == null) return;
-            MSPage targetPage = EnsureFolderPath(model, prefixSegs, vfComp, MSSlotKind.VrcFuryVirtualFolder);
+            MSPage targetPage = EnsureFolderPath(model, prefixSegs, vfComp, order);
             if (targetPage == null) return;
-            string folderVfPath = JoinPath(prefixSegs);
+            MergeMenuIntoPage(model, menu, targetPage, JoinPath(prefixSegs), vfComp, order, new Dictionary<VRCExpressionsMenu, MSPage>());
+        }
 
+        static void MergeMenuIntoPage(MSModel model, VRCExpressionsMenu menu, MSPage targetPage, string folderVfPath, Component vfComp, int order, Dictionary<VRCExpressionsMenu, MSPage> seen)
+        {
+            seen[menu] = targetPage;
+            if (menu.controls == null) return;
+            var sameName = new Dictionary<string, int>();
             foreach (var ctrl in menu.controls)
             {
                 if (ctrl == null) continue;
                 string leaf = ctrl.name ?? "";
                 string itemPath = CombinePath(folderVfPath, leaf);
+                bool opens = ctrl.type == VRCExpressionsMenu.Control.ControlType.SubMenu && ctrl.subMenu != null;
+                MSPage known = null;
 
-                if (ctrl.type == VRCExpressionsMenu.Control.ControlType.SubMenu)
+                if (opens)
                 {
-                    var existing = FindMatchingSlot(targetPage, leaf, VRCExpressionsMenu.Control.ControlType.SubMenu);
-                    if (existing != null && existing.submenu != null)
+                    // The second submenu of one name joins the second folder of that name.
+                    int nth;
+                    sameName.TryGetValue(leaf, out nth);
+                    sameName[leaf] = nth + 1;
+                    // A menu asset that is linked twice stays one menu with two controls that open it.
+                    var existing = seen.TryGetValue(ctrl.subMenu, out known) ? null : FindMatchingSlots(targetPage, leaf, true).ElementAtOrDefault(nth);
+                    if (existing != null)
                     {
                         if (ctrl.icon != null && existing.icon == null) existing.icon = ctrl.icon;
-                        if (ctrl.subMenu != null)
-                        {
-                            var childSegs = new List<string>(prefixSegs) { leaf };
-                            MergeMenuIntoPath(model, ctrl.subMenu, childSegs, vfComp);
-                        }
+                        MergeMenuIntoPage(model, ctrl.subMenu, SubmenuOf(model, existing, targetPage, itemPath), itemPath, vfComp, order, seen);
                         continue;
                     }
                 }
@@ -516,21 +544,27 @@ namespace lilMCR.MenuStudio
                 slot.vfSourcePath = itemPath;
                 slot.vfCurrentPath = itemPath;
                 slot.vfReadOnlySchema = true;
+                slot.vfOrder = order;
                 slot.asset = menu;
-                if (ctrl.type == VRCExpressionsMenu.Control.ControlType.SubMenu && ctrl.subMenu != null)
+                if (known != null)
+                {
+                    if (!MSModel.PathTo(targetPage).Contains(known)) slot.submenu = known;   // a loop is cut here as elsewhere
+                }
+                else if (opens)
                 {
                     slot.submenu = model.PageForAsset(targetPage, ctrl.subMenu, leaf, null, null);
                     if (slot.submenu != null)
                     {
+                        seen[ctrl.subMenu] = slot.submenu;
                         slot.submenu.vfFolderPath = itemPath;
-                        TagSubtreeAsVrcFury(model, slot.submenu, vfComp, itemPath);
+                        TagSubtreeAsVrcFury(model, slot.submenu, vfComp, itemPath, order);
                     }
                 }
                 targetPage.slots.Add(slot);
             }
         }
 
-        static void TagSubtreeAsVrcFury(MSModel model, MSPage page, Component vfComp, string folderPath)
+        static void TagSubtreeAsVrcFury(MSModel model, MSPage page, Component vfComp, string folderPath, int order)
         {
             if (page == null) return;
             page.vfFolderPath = folderPath;
@@ -538,16 +572,16 @@ namespace lilMCR.MenuStudio
             {
                 if (s == null) continue;
                 if (s.kind == MSSlotKind.Asset) s.kind = MSSlotKind.VrcFuryAsset;
-                if (s.vfComponent == null) s.vfComponent = vfComp;
+                if (s.vfComponent == null) { s.vfComponent = vfComp; s.vfOrder = order; }
                 s.vfReadOnlySchema = true;
                 string childPath = CombinePath(folderPath, s.name);
                 if (string.IsNullOrEmpty(s.vfSourcePath)) s.vfSourcePath = childPath;
                 if (string.IsNullOrEmpty(s.vfCurrentPath)) s.vfCurrentPath = childPath;
-                if (s.submenu != null) TagSubtreeAsVrcFury(model, s.submenu, vfComp, childPath);
+                if (s.submenu != null) TagSubtreeAsVrcFury(model, s.submenu, vfComp, childPath, order);
             }
         }
 
-        static void AddToggle(MSModel model, Component comp, object feat, bool legacy)
+        static void AddToggle(MSModel model, Component comp, object feat, bool legacy, int order)
         {
             if (!GetBool(s_togAddMenuItem, feat, true)) return;
             string rawPath = GetString(s_togName, feat);
@@ -560,7 +594,7 @@ namespace lilMCR.MenuStudio
 
             string leaf = segs[segs.Count - 1];
             var parentSegs = segs.GetRange(0, segs.Count - 1);
-            MSPage targetPage = EnsureFolderPath(model, parentSegs, comp, MSSlotKind.VrcFuryVirtualFolder);
+            MSPage targetPage = EnsureFolderPath(model, parentSegs, comp, order);
             if (targetPage == null) return;
 
             bool isSlider = GetBool(s_togSlider, feat, false);
@@ -590,107 +624,137 @@ namespace lilMCR.MenuStudio
                 vfDefaultOn = defaultOn,
                 vfSaved = saved,
                 vfReadOnlySchema = legacy,
+                vfOrder = order,
             });
         }
 
-        static void AddSpsMenus(MSModel model, Component spsOptComp, object spsOptFeat)
+        /// <summary>The SPS menu as VRCFury builds it: the folder only appears with something in it. Returns the folder's path.</summary>
+        static string AddSpsMenus(MSModel model, Component spsOptComp, object spsOptFeat)
         {
-            var root = model.avatar.transform;
-            var plugs = s_hapticPlugType != null ? model.avatar.GetComponentsInChildren(s_hapticPlugType, true) : new Component[0];
-            var sockets = s_hapticSocketType != null ? model.avatar.GetComponentsInChildren(s_hapticSocketType, true) : new Component[0];
-
-            bool hasPlug = false;
-            foreach (var p in plugs)
-            {
-                if (p == null || IsEditorOnly(p.transform, root)) continue;
-                if (GetBool(s_plugEnableSps, p, true)) { hasPlug = true; break; }
-            }
-
-            var activeSockets = new List<Component>();
-            foreach (var s in sockets)
-            {
-                if (s == null || IsEditorOnly(s.transform, root)) continue;
-                activeSockets.Add(s);
-            }
-
-            if (!hasPlug && activeSockets.Count == 0 && spsOptComp == null) return;
-
             string basePath = spsOptFeat != null ? GetString(s_spsMenuPath, spsOptFeat) : "";
-            if (string.IsNullOrWhiteSpace(basePath)) basePath = "SPS";
-            var spsTex = spsOptFeat != null && s_spsMenuIcon != null ? ReadGuid<Texture2D>(s_spsMenuIcon.GetValue(spsOptFeat)) : null;
-
             var segs = SplitPath(basePath);
             if (segs.Count == 0) segs.Add("SPS");
-            string spsFolderName = segs[segs.Count - 1];
-            var parentSegs = segs.GetRange(0, segs.Count - 1);
-
-            MSPage parentPage = EnsureFolderPath(model, parentSegs, spsOptComp, MSSlotKind.VrcFuryVirtualFolder);
-            if (parentPage == null) return;
-
             string normalizedSpsPath = JoinPath(segs);
-            var spsPage = new MSPage
-            {
-                key = new object(),
-                parent = parentPage,
-                title = spsFolderName,
-                vfFolderPath = normalizedSpsPath,
-                isVrcFuryVirtual = true,
-            };
-            model.pages[spsPage.key] = spsPage;
 
-            var spsSlot = new MSSlot
+            var sockets = ActiveComponents(model, s_hapticSocketType);
+            // Without the component VRCFury uses the options' defaults, which differ between its versions.
+            object options = spsOptFeat;
+            if (options == null && s_spsOptionsType != null)
             {
-                kind = MSSlotKind.VrcFurySps,
-                name = spsFolderName,
-                icon = spsTex,
-                type = VRCExpressionsMenu.Control.ControlType.SubMenu,
-                submenu = spsPage,
-                vfComponent = spsOptComp,
-                vfSpsOptions = spsOptComp,
-                vfSourcePath = normalizedSpsPath,
-                vfCurrentPath = normalizedSpsPath,
-            };
-            parentPage.slots.Add(spsSlot);
+                try { options = Activator.CreateInstance(s_spsOptionsType, true); }
+                catch (Exception) { }
+            }
+            bool auto = GetBool(s_spsAutoModeAvailable, options, true)
+                && sockets.Any(s => GetBool(s_socketAddMenuItem, s, true) && GetBool(s_socketEnableAuto, s, true));
+            bool tipLight = GetBool(s_spsLegacySocketCompatibility, options) && GetBool(s_spsAddDpsTipLight, options);
+            bool legacyMode = sockets.Count > 0
+                ? tipLight || GetBool(s_spsLegacyModeAvailable, options)
+                : tipLight && ActiveComponents(model, s_hapticPlugType).Count > 0;
+            if (!auto && !legacyMode && !sockets.Any(s => GetBool(s_socketAddMenuItem, s, true))) return normalizedSpsPath;
 
-            bool autoAvail = spsOptFeat == null || GetBool(s_spsAutoModeAvailable, spsOptFeat, true);
-            if (autoAvail)
+            var spsTex = spsOptFeat != null && s_spsMenuIcon != null ? ReadGuid<Texture2D>(s_spsMenuIcon.GetValue(spsOptFeat)) : null;
+            string spsFolderName = segs[segs.Count - 1];
+            MSPage parentPage = EnsureFolderPath(model, segs.GetRange(0, segs.Count - 1), spsOptComp, OrderSps);
+            if (parentPage == null) return normalizedSpsPath;
+
+            // A folder of that name the avatar already has takes the SPS controls.
+            var spsSlot = FindMatchingSlots(parentPage, spsFolderName, true).FirstOrDefault();
+            if (spsSlot == null)
             {
-                spsPage.slots.Add(new MSSlot
+                spsSlot = new MSSlot
                 {
                     kind = MSSlotKind.VrcFurySps,
-                    name = "Auto",
-                    type = VRCExpressionsMenu.Control.ControlType.Toggle,
-                    vfIsSpsChild = true,
+                    name = spsFolderName,
+                    type = VRCExpressionsMenu.Control.ControlType.SubMenu,
                     vfComponent = spsOptComp,
                     vfSpsOptions = spsOptComp,
-                    vfSourcePath = CombinePath(normalizedSpsPath, "Auto"),
-                    vfCurrentPath = CombinePath(normalizedSpsPath, "Auto"),
-                });
+                    vfSourcePath = normalizedSpsPath,
+                    vfCurrentPath = normalizedSpsPath,
+                    vfOrder = OrderSps,
+                };
+                parentPage.slots.Add(spsSlot);
             }
+            if (spsTex != null) spsSlot.icon = spsTex;
+            var spsPage = SubmenuOf(model, spsSlot, parentPage, normalizedSpsPath);
 
-            foreach (var sock in activeSockets)
+            void Add(MSPage page, string name, Texture2D icon, Component comp, string itemPath, int order)
             {
-                if (!GetBool(s_socketAddMenuItem, sock, true)) continue;
-                string sockName = GetString(s_socketName, sock);
-                if (string.IsNullOrWhiteSpace(sockName)) sockName = sock.gameObject.name;
-                var sockIcon = s_socketMenuIcon != null ? ReadGuid<Texture2D>(s_socketMenuIcon.GetValue(sock)) : null;
-                string itemPath = CombinePath(normalizedSpsPath, sockName);
-                spsPage.slots.Add(new MSSlot
+                page.slots.Add(new MSSlot
                 {
                     kind = MSSlotKind.VrcFurySps,
-                    name = sockName,
-                    icon = sockIcon,
+                    name = name,
+                    icon = icon,
                     type = VRCExpressionsMenu.Control.ControlType.Toggle,
                     vfIsSpsChild = true,
-                    vfComponent = sock,
+                    vfComponent = comp,
                     vfSpsOptions = spsOptComp,
                     vfSourcePath = itemPath,
                     vfCurrentPath = itemPath,
+                    vfOrder = order,
                 });
             }
+
+            if (auto) Add(spsPage, "Auto", null, spsOptComp, CombinePath(normalizedSpsPath, "Auto"), OrderSps);
+            var usedNames = new HashSet<string>();
+            foreach (var sock in sockets)
+            {
+                string baseName = SocketMenuName(sock);
+                string sockName = baseName;
+                for (int n = 2; !usedNames.Add(sockName); n++) sockName = baseName + "_" + n;
+                if (!GetBool(s_socketAddMenuItem, sock, true)) continue;
+                var sockIcon = s_socketMenuIcon != null ? ReadGuid<Texture2D>(s_socketMenuIcon.GetValue(sock)) : null;
+                // VRCFury reads the name as a path: a '/' in it opens folders.
+                var path = new List<string>(segs);
+                path.AddRange(SplitPath(sockName));
+                if (path.Count == segs.Count) path.Add(sockName);
+                var page = path.Count == segs.Count + 1 ? spsPage : EnsureFolderPath(model, path.GetRange(0, path.Count - 1), sock, OrderSps);
+                Add(page, path[path.Count - 1], sockIcon, sock, JoinPath(path), OrderSps);
+            }
+            if (legacyMode) Add(spsPage, "Legacy Mode", null, spsOptComp, CombinePath(normalizedSpsPath, "Legacy Mode"), int.MaxValue);
+            return normalizedSpsPath;
         }
 
-        static MSPage EnsureFolderPath(MSModel model, IList<string> segments, Component ownerComp, MSSlotKind folderKind)
+        static List<Component> ActiveComponents(MSModel model, Type type)
+        {
+            var list = new List<Component>();
+            if (type == null) return list;
+            foreach (var c in model.avatar.GetComponentsInChildren(type, true))
+                if (c != null && !IsEditorOnly(c.transform, model.avatar.transform)) list.Add(c);
+            return list;
+        }
+
+        /// <summary>The name VRCFury gives a socket's control: without one of its own it is a cleaned up object name.</summary>
+        static string SocketMenuName(Component socket)
+        {
+            string name = GetString(s_socketName, socket);
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+            if (s_socketGetMenuName != null)
+            {
+                try { name = s_socketGetMenuName.Invoke(null, new object[] { socket }) as string; }
+                catch (Exception) { }
+            }
+            return string.IsNullOrWhiteSpace(name) ? socket.gameObject.name : name;
+        }
+
+        /// <summary>The page a folder opens; a folder without one gets an empty page.</summary>
+        static MSPage SubmenuOf(MSModel model, MSSlot folder, MSPage parent, string vfPath)
+        {
+            if (folder.submenu == null)
+            {
+                folder.submenu = new MSPage
+                {
+                    key = new object(),
+                    parent = parent,
+                    title = folder.name,
+                    isVrcFuryVirtual = folder.kind == MSSlotKind.VrcFuryVirtualFolder || folder.kind == MSSlotKind.VrcFurySps,
+                };
+                model.pages[folder.submenu.key] = folder.submenu;
+            }
+            if (string.IsNullOrEmpty(folder.submenu.vfFolderPath)) folder.submenu.vfFolderPath = vfPath;
+            return folder.submenu;
+        }
+
+        static MSPage EnsureFolderPath(MSModel model, IList<string> segments, Component ownerComp, int order)
         {
             MSPage cur = model.root;
             if (cur == null || segments == null || segments.Count == 0) return cur;
@@ -703,87 +767,72 @@ namespace lilMCR.MenuStudio
                 built.Add(seg);
                 string curVfPath = JoinPath(built);
 
-                MSSlot found = FindMatchingSlot(cur, seg, VRCExpressionsMenu.Control.ControlType.SubMenu);
-                if (found != null)
+                var folder = FindMatchingSlots(cur, seg, true).FirstOrDefault();
+                if (folder == null)
                 {
-                    if (found.submenu == null)
+                    folder = new MSSlot
                     {
-                        var page = new MSPage
-                        {
-                            key = new object(),
-                            parent = cur,
-                            title = seg,
-                            vfFolderPath = curVfPath,
-                            isVrcFuryVirtual = found.kind == MSSlotKind.VrcFuryVirtualFolder,
-                        };
-                        model.pages[page.key] = page;
-                        found.submenu = page;
-                    }
-                    if (string.IsNullOrEmpty(found.submenu.vfFolderPath))
-                        found.submenu.vfFolderPath = curVfPath;
-                    cur = found.submenu;
-                    continue;
+                        kind = MSSlotKind.VrcFuryVirtualFolder,
+                        name = seg,
+                        type = VRCExpressionsMenu.Control.ControlType.SubMenu,
+                        vfComponent = ownerComp,
+                        vfSourcePath = curVfPath,
+                        vfCurrentPath = curVfPath,
+                        vfOrder = order,
+                    };
+                    cur.slots.Add(folder);
                 }
-
-                var sub = new MSPage
-                {
-                    key = new object(),
-                    parent = cur,
-                    title = seg,
-                    vfFolderPath = curVfPath,
-                    isVrcFuryVirtual = true,
-                };
-                model.pages[sub.key] = sub;
-                cur.slots.Add(new MSSlot
-                {
-                    kind = folderKind,
-                    name = seg,
-                    type = VRCExpressionsMenu.Control.ControlType.SubMenu,
-                    submenu = sub,
-                    vfComponent = ownerComp,
-                    vfSourcePath = curVfPath,
-                    vfCurrentPath = curVfPath,
-                });
-                cur = sub;
+                cur = SubmenuOf(model, folder, cur, curVfPath);
             }
             return cur;
         }
 
-        static MSSlot FindMatchingSlot(MSPage page, string unescapedName, VRCExpressionsMenu.Control.ControlType? typeFilter = null)
+        static readonly Dictionary<string, string> s_normalized = new Dictionary<string, string>();
+
+        static string Normalize(string name)
         {
-            if (page == null) return null;
-            for (int i = 0; i < page.slots.Count; i++)
-            {
-                var s = page.slots[i];
-                if (s == null || s.kind == MSSlotKind.More) continue;
-                if (typeFilter.HasValue && s.type != typeFilter.Value) continue;
-                string slotPlain = MSEdit.PlainName(s.name);
-                if (string.Equals(s.name, unescapedName, StringComparison.Ordinal) ||
-                    string.Equals(slotPlain, MSEdit.PlainName(unescapedName), StringComparison.Ordinal))
-                    return s;
-            }
-            return null;
+            if (string.IsNullOrEmpty(name)) return "";
+            string result;
+            if (s_normalized.TryGetValue(name, out result)) return result;
+            result = Regex.Replace(name.ToLower(), @"<.*?>", "").Replace("\n", " ").Replace("\\n", " ");
+            return s_normalized[name] = Regex.Replace(result, @"\s\s+", " ").Trim();
         }
 
-        static bool FindSlotByPath(MSModel model, string vfPath, out MSPage parentPage, out MSSlot slot)
+        /// <summary>
+        /// The controls of a page VRCFury means by a name (MenuManager.FindControlsWithName): every exact match, else every
+        /// one equal without tags, case and extra spaces, else those with such a part between their tags.
+        /// </summary>
+        static List<MSSlot> FindMatchingSlots(MSPage page, string unescapedName, bool submenusOnly = false)
+        {
+            if (page == null) return new List<MSSlot>();
+            var candidates = page.slots.FindAll(s => s != null && s.kind != MSSlotKind.More && (!submenusOnly || s.IsSubMenu));
+            var found = candidates.FindAll(s => string.Equals(s.name, unescapedName, StringComparison.Ordinal));
+            if (found.Count > 0) return found;
+            string wanted = Normalize(unescapedName);
+            if (wanted.Length == 0) return found;
+            found = candidates.FindAll(s => Normalize(s.name) == wanted);
+            if (found.Count > 0) return found;
+            return candidates.FindAll(s => s.name != null && (s.name.IndexOf('<') >= 0 || s.name.IndexOf('`') >= 0)
+                && Regex.Replace(s.name, @"<.*?>", "`").Split('`').Any(part => Normalize(part) == wanted));
+        }
+
+        static bool FindSlotsByPath(MSModel model, string vfPath, out MSPage parentPage, out List<MSSlot> slots)
         {
             parentPage = null;
-            slot = null;
+            slots = null;
             var segs = SplitPath(vfPath);
             if (segs.Count == 0 || model == null || model.root == null) return false;
 
             MSPage cur = model.root;
             for (int i = 0; i < segs.Count - 1; i++)
             {
-                var folder = FindMatchingSlot(cur, segs[i], VRCExpressionsMenu.Control.ControlType.SubMenu);
+                var folder = FindMatchingSlots(cur, segs[i], true).FirstOrDefault();
                 if (folder == null || folder.submenu == null) return false;
                 cur = folder.submenu;
             }
-            var target = FindMatchingSlot(cur, segs[segs.Count - 1], null);
-            if (target == null) return false;
+            slots = FindMatchingSlots(cur, segs[segs.Count - 1]);
             parentPage = cur;
-            slot = target;
-            return true;
+            return slots.Count > 0;
         }
 
         static void ApplyIcons(MSModel model, List<IconRule> rules)
@@ -793,46 +842,79 @@ namespace lilMCR.MenuStudio
                 var r = rules[i];
                 if (r.applied) continue;
                 MSPage parent;
-                MSSlot s;
-                if (FindSlotByPath(model, r.path, out parent, out s))
+                List<MSSlot> slots;
+                if (FindSlotsByPath(model, r.path, out parent, out slots))
                 {
-                    s.icon = r.icon;
+                    foreach (var s in slots) s.icon = r.icon;
                     r.applied = true;
                 }
             }
         }
 
+        // A folder stays when a rule takes its last control out, as in the built menu.
         static bool ApplyMoveRule(MSModel model, string fromPath, string toPath)
         {
             MSPage fromParent;
-            MSSlot slot;
-            if (!FindSlotByPath(model, fromPath, out fromParent, out slot)) return false;
-
-            fromParent.slots.Remove(slot);
-            if (string.IsNullOrWhiteSpace(toPath))
-            {
-                PruneVirtualUpward(model, fromParent);
-                return true;
-            }
+            List<MSSlot> slots;
+            if (!FindSlotsByPath(model, fromPath, out fromParent, out slots)) return false;
 
             var toSegs = SplitPath(toPath);
             if (toSegs.Count == 0)
             {
-                PruneVirtualUpward(model, fromParent);
+                fromParent.slots.RemoveAll(slots.Contains);
                 return true;
             }
 
             string newLeaf = toSegs[toSegs.Count - 1];
-            var targetParentSegs = toSegs.GetRange(0, toSegs.Count - 1);
-            MSPage toParent = EnsureFolderPath(model, targetParentSegs, slot.vfComponent, MSSlotKind.VrcFuryVirtualFolder);
-            if (toParent == null) return false;
-
-            slot.name = newLeaf;
             string normalizedTo = JoinPath(toSegs);
-            UpdateSubtreePaths(slot, normalizedTo, toParent);
-            toParent.slots.Add(slot);
-            PruneVirtualUpward(model, fromParent);
+            if (fromPath == toPath)
+            {
+                foreach (var slot in slots)
+                {
+                    slot.name = newLeaf;
+                    UpdateSubtreePaths(slot, normalizedTo, fromParent);
+                }
+                return true;
+            }
+
+            fromParent.slots.RemoveAll(slots.Contains);
+            MSPage toParent = EnsureFolderPath(model, toSegs.GetRange(0, toSegs.Count - 1), slots[0].vfComponent, OrderMenuChanges);
+            if (toParent == null) return false;
+            foreach (var slot in slots) slot.name = newLeaf;
+            MergeSlots(slots, toParent, JoinPath(toSegs.GetRange(0, toSegs.Count - 1)), true, new HashSet<(MSPage, MSPage)>());
             return true;
+        }
+
+        /// <summary>Puts controls on a page the way a move rule does: a submenu joins the folder of its name there.</summary>
+        static void MergeSlots(List<MSSlot> from, MSPage to, string toPath, bool allIntoFirst, HashSet<(MSPage, MSPage)> done)
+        {
+            var sameName = new Dictionary<string, int>();
+            foreach (var slot in from.ToArray())
+            {
+                string path = CombinePath(toPath, slot.name);
+                MSSlot folder = null;
+                if (slot.IsSubMenu && slot.submenu != null)
+                {
+                    int nth = 0;
+                    if (!allIntoFirst) sameName.TryGetValue(slot.name, out nth);
+                    sameName[slot.name] = nth + 1;
+                    folder = FindMatchingSlots(to, slot.name, true).ElementAtOrDefault(nth);
+                }
+                if (folder == null)
+                {
+                    UpdateSubtreePaths(slot, path, to);
+                    to.slots.Add(slot);
+                }
+                else if (folder.submenu == null)
+                {
+                    folder.submenu = slot.submenu;
+                    UpdateSubtreePaths(folder, path, to);
+                }
+                else if (folder.submenu != slot.submenu && done.Add((slot.submenu, folder.submenu)))
+                {
+                    MergeSlots(slot.submenu.slots, folder.submenu, path, false, done);
+                }
+            }
         }
 
         static void UpdateSubtreePaths(MSSlot slot, string newPath, MSPage newParent, HashSet<MSPage> visited = null)
@@ -855,49 +937,11 @@ namespace lilMCR.MenuStudio
         static void ApplyReorderRule(MSModel model, string path, int position)
         {
             MSPage parent;
-            MSSlot slot;
-            if (!FindSlotByPath(model, path, out parent, out slot)) return;
-            int oldIdx = parent.slots.IndexOf(slot);
-            if (oldIdx < 0) return;
-            parent.slots.RemoveAt(oldIdx);
-            int targetIdx = position < 0
-                ? Mathf.Max(0, parent.slots.Count + position + 1)
-                : Mathf.Clamp(position, 0, parent.slots.Count);
-            parent.slots.Insert(targetIdx, slot);
-        }
-
-        static void PruneVirtualUpward(MSModel model, MSPage page)
-        {
-            var cur = page;
-            var visited = new HashSet<MSPage>();
-            while (cur != null && visited.Add(cur) && !cur.IsRoot && cur.isVrcFuryVirtual && cur.slots.Count == 0 && cur.parent != null)
-            {
-                var p = cur.parent;
-                for (int i = p.slots.Count - 1; i >= 0; i--)
-                {
-                    if (p.slots[i].submenu == cur && p.slots[i].kind == MSSlotKind.VrcFuryVirtualFolder)
-                        p.slots.RemoveAt(i);
-                }
-                model.pages.Remove(cur.key);
-                cur = p;
-            }
-        }
-
-        static void PruneEmptyVirtualFolders(MSModel model, MSPage page, HashSet<MSPage> visited = null)
-        {
-            if (page == null) return;
-            if (visited == null) visited = new HashSet<MSPage>();
-            if (!visited.Add(page)) return;
-            for (int i = page.slots.Count - 1; i >= 0; i--)
-            {
-                var s = page.slots[i];
-                if (s.submenu != null) PruneEmptyVirtualFolders(model, s.submenu, visited);
-                if (s.kind == MSSlotKind.VrcFuryVirtualFolder && (s.submenu == null || s.submenu.slots.Count == 0))
-                {
-                    if (s.submenu != null) model.pages.Remove(s.submenu.key);
-                    page.slots.RemoveAt(i);
-                }
-            }
+            List<MSSlot> slots;
+            if (!FindSlotsByPath(model, path, out parent, out slots)) return;
+            parent.slots.RemoveAll(slots.Contains);
+            if (position < 0) position += parent.slots.Count;
+            parent.slots.InsertRange(Mathf.Clamp(position, 0, parent.slots.Count), slots);
         }
 
         static MSSlot CreateSlotFromControl(VRCExpressionsMenu.Control c)
@@ -1050,8 +1094,8 @@ namespace lilMCR.MenuStudio
         static bool PathExists(MSModel model, string vfPath)
         {
             MSPage dummyP;
-            MSSlot dummyS;
-            return FindSlotByPath(model, vfPath, out dummyP, out dummyS);
+            List<MSSlot> dummyS;
+            return FindSlotsByPath(model, vfPath, out dummyP, out dummyS);
         }
 
         public static bool CanDirectDestroyComponent(Component comp)
@@ -1093,7 +1137,9 @@ namespace lilMCR.MenuStudio
             {
                 var leaves = new List<MSSlot>();
                 CollectAllLeafSlots(slot.submenu, leaves);
-                if (leaves.Count == 0) return false;
+                // VRCFury would leave the folder in the menu when only its controls are taken out.
+                if (!leaves.TrueForAll(l => l.kind == MSSlotKind.VrcFuryToggle && CanDirectDestroyComponent(l.vfComponent)) || leaves.Count == 0)
+                    return UpsertMoveMenuItem(avatar, slot.vfSourcePath, slot.vfCurrentPath, "");
                 bool any = false;
                 foreach (var leaf in leaves)
                     if (DeleteOrHideInternal(leaf, avatar)) any = true;

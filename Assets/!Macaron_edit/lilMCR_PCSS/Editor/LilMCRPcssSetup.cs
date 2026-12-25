@@ -363,6 +363,15 @@ namespace lilMCR.PCSS
                     }
                 }
                 RemapAvatarClips(avatar, remap, undoName);
+                // A clip that could not be changed keeps the original: drop the copy that nothing uses.
+                var used = new HashSet<Material>(AvatarMaterials(avatar));
+                used.UnionWith(AvatarPcssMaterials(avatar));
+                foreach(Material copy in remap.Values)
+                {
+                    if(used.Contains(copy)) continue;
+                    resolved.Remove(copy);
+                    AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(copy));
+                }
             }
             return resolved;
         }

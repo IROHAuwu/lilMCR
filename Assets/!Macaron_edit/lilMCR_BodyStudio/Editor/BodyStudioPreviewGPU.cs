@@ -969,22 +969,24 @@ namespace lilMCR.BodyStudio
                 ? cache.ActiveBsHash
                 : BodyStudioMeshEval.ComputeActiveBlendShapeHash(renderer, sourceMesh, weightSourceRenderer);
 
-            if (cache == null
-                || cache.MeshId != meshId
-                || cache.VertCount != vc
-                || cache.PrePoseHash != preHash
-                || cache.ActiveBsHash != activeBsHash
-                || cache.SrcPos == null)
+            // A bone moved in the scene changes only the blended pre pose; the rest mesh is still the same.
+            bool sameRest = cache != null && cache.MeshId == meshId && cache.VertCount == vc
+                && cache.ActiveBsHash == activeBsHash && cache.SrcPos != null;
+            if (!sameRest || cache.PrePoseHash != preHash)
             {
-                BodyStudioMeshEval.ReadRestMeshWithActiveShapeDeltas(
-                    renderer,
-                    sourceMesh,
-                    true,
-                    out Vector3[] sp,
-                    out Vector3[] sn,
-                    out Vector3[] dp,
-                    out Vector3[] dn,
-                    weightSourceRenderer);
+                Vector3[] sp, sn, dp, dn;
+                if (sameRest)
+                {
+                    sp = cache.SrcPos;
+                    sn = cache.SrcNrm;
+                    dp = cache.ActiveDeltaPos;
+                    dn = cache.ActiveDeltaNrm;
+                }
+                else
+                {
+                    BodyStudioMeshEval.ReadRestMeshWithActiveShapeDeltas(
+                        renderer, sourceMesh, true, out sp, out sn, out dp, out dn, weightSourceRenderer);
+                }
 
                 Vector4[] bi = cache != null && cache.MeshId == meshId && cache.VertCount == vc ? cache.BoneIndices : null;
                 Vector4[] bw = cache != null && cache.MeshId == meshId && cache.VertCount == vc ? cache.BoneWeights : null;
@@ -998,13 +1000,13 @@ namespace lilMCR.BodyStudio
                         BodyStudioMeshEval.PackTop4Weights(sourceMesh, vc, out bi, out bw);
                     if (preB == null)
                     {
-                        preB = new Matrix4x4[vc];
+                        preB = sameRest && cache.PreBlended != null ? cache.PreBlended : new Matrix4x4[vc];
                         for (int i = 0; i < vc; i++)
                             preB[i] = BlendTop4(bi[i], bw[i], preSkins, fbPre);
                     }
                 }
 
-                if (s_skelDragCache.Count >= 64) TrimDragCache();
+                if (s_skelDragCache.Count >= 64 && !s_skelDragCache.ContainsKey(rendId)) TrimDragCache();
                 cache = new SkeletonDragCacheEntry
                 {
                     MeshId = meshId,

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Unity.Collections;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -75,9 +74,7 @@ namespace liltoon_MCR.NeckSeam
                         newAll.AddRange(list);
                     }
                     copy.bindposes = binds.ToArray();
-                    using (var nPer = new NativeArray<byte>(newPer, Allocator.Temp))
-                    using (var nAll = new NativeArray<BoneWeight1>(newAll.ToArray(), Allocator.Temp))
-                        copy.SetBoneWeights(nPer, nAll);
+                    MacaronMeshWeights.Write(copy, newPer, newAll.ToArray());
                     result.Bones = bones.ToArray();
                     result.Weighted = changed.Count;
                     skin = new Skin(result.Bones, binds.ToArray(), newPer, newAll.ToArray(), fallback);

@@ -236,8 +236,10 @@ namespace liltoon_MCR.Indent
                 GUILayout.FlexibleSpace();
                 if (showRemoveButton && GUILayout.Button(IT.T("移除"), EditorStyles.miniButton, GUILayout.Height(18f), MacaronGUI.FitWidth(IT.T("移除"), EditorStyles.miniButton, 48f)))
                 {
-                    MacaronIndentWindow.RemoveIndentFromAvatar(avatar, indent);
+                    MacaronIndentWindow.RemoveIndent(avatar, indent, out bool asked);
                     onMaterialsChanged?.Invoke();
+                    // A dialog in the middle of the layout pass breaks it: end this pass, the next one redraws.
+                    if (asked) GUIUtility.ExitGUI();
                     return;
                 }
             }
@@ -420,13 +422,7 @@ namespace liltoon_MCR.Indent
                         var edited = (Renderer)EditorGUILayout.ObjectField(r, typeof(Renderer), true);
                         if (EditorGUI.EndChangeCheck())
                         {
-                            Undo.RecordObject(indent, "Change Target Mesh");
-                            indent.autoDetectRenderers = false;
-                            bool asked = MacaronIndentMaterialSync.ReleaseRenderer(indent, r);
-                            indent.targetRenderers[i] = edited;
-                            EditorUtility.SetDirty(indent);
-                            InvalidateAaoCache();
-                            MacaronIndentPreview.RefreshActivePreview();
+                            bool asked = ReplaceTargetRenderer(avatar, indent, i, edited);
                             // A dialog in the middle of the layout pass breaks it: end this pass, the next one redraws.
                             if (asked) GUIUtility.ExitGUI();
                         }
@@ -465,8 +461,9 @@ namespace liltoon_MCR.Indent
                 indent.autoDetectRenderers = false;
                 // Its Skin Press materials are turned off too, so none keeps the keyword without a receiver (a material
                 // that another avatar shares is asked about first).
-                bool asked = MacaronIndentMaterialSync.ReleaseRenderer(indent, indent.targetRenderers[removeIdx]);
-                indent.targetRenderers.RemoveAt(removeIdx);
+                Renderer removed = indent.targetRenderers[removeIdx];
+                bool asked = MacaronIndentMaterialSync.ReleaseRenderer(indent, removed);
+                indent.targetRenderers.RemoveAll(x => x == removed);
                 EditorUtility.SetDirty(indent);
                 InvalidateAaoCache();
                 MacaronIndentPreview.RefreshActivePreview();
@@ -597,6 +594,25 @@ namespace liltoon_MCR.Indent
                     IT.T("偵測到舊版 Avatar Optimizer（AAO < 1.9.0）的 Trace and Optimize 已啟用自動合併網格；舊版 AAO 可能無法自動追蹤 Skin Press 的目標網格，建議更新至 AAO 1.9.0 以上，或在 AAO 中關閉自動合併網格。"),
                     MessageType.Warning);
             }
+        }
+
+        /// <summary>
+        /// Another mesh in this row of the target list (null = none). A mesh of another avatar and one that is already
+        /// listed are ignored. Returns true when a dialog was shown.
+        /// </summary>
+        internal static bool ReplaceTargetRenderer(GameObject avatar, MacaronIndent indent, int row, Renderer edited)
+        {
+            if (edited != null && (!edited.transform.IsChildOf(avatar.transform) || indent.targetRenderers.Contains(edited))) return false;
+            Renderer old = indent.targetRenderers[row];
+            Undo.RecordObject(indent, "Change Target Mesh");
+            indent.autoDetectRenderers = false;
+            // The new mesh first: materials it shares with the old one stay on.
+            indent.targetRenderers[row] = edited;
+            bool asked = !indent.targetRenderers.Contains(old) && MacaronIndentMaterialSync.ReleaseRenderer(indent, old);
+            EditorUtility.SetDirty(indent);
+            InvalidateAaoCache();
+            MacaronIndentPreview.RefreshActivePreview();
+            return asked;
         }
 
         private static void TryAddTargetRenderer(GameObject avatar, MacaronIndent indent, Renderer candidate, Action onChanged)

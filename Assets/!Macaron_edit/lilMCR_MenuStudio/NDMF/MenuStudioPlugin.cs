@@ -30,7 +30,8 @@ namespace lilMCR.MenuStudio
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Menu Studio: generate controls", ctx => Generate(ctx));
             // Note: do NOT add AfterPlugin("jp.lilxyzw.lilycalinventory") here; lilycalInventory runs passes both
-            // before and after modular-avatar in Transforming, while its menu creation already completes in Resolving.
+            // before and after modular-avatar in Transforming. Its menu is made in the first of them, which already runs
+            // before this one: NDMF orders passes without a constraint by the plugin's type name.
             // Likewise, do NOT add AfterPlugin("macaron.lilmcr-body-studio") here: BodyStudio runs passes both before
             // and after modular-avatar in Transforming, so BodyStudio Pass 0 orders itself via
             // BeforePlugin("macaron.lilmcr-menu-studio") instead to avoid a cycle.
@@ -88,7 +89,8 @@ namespace lilMCR.MenuStudio
             if (avatar == null) return;
             var titles = root.GetComponentsInChildren<MacaronMenuTitle>(true);
             if (titles.Length == 0) return;
-            var model = new MSModel(avatar);
+            // lilycalInventory's controls are in the menu asset by now, while its components stay until after MA.
+            var model = new MSModel(avatar, true);
             foreach (var t in titles)
             {
                 if (!t.enabled || !t.gameObject.activeInHierarchy || !t.titleEnabled || string.IsNullOrEmpty(t.text)) continue;

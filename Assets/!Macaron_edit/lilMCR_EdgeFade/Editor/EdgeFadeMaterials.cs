@@ -52,7 +52,8 @@ namespace lilMCR.EdgeFade
                 Set(m, "_AlphaToMask", 0);
                 // Opaque eyes / caps often ship with Cull Off. When switched to Transparent with ZWrite = 1,
                 // back faces behind the faded front layer write depth and cause radial sawtooth self-occlusion.
-                if (c.cullMode == EdgeFadeSettings.FadeCull.Back)
+                // A material that already culls one side shows the other one on purpose and keeps it.
+                if (c.cullMode == EdgeFadeSettings.FadeCull.Back && m.HasProperty("_Cull") && Mathf.RoundToInt(m.GetFloat("_Cull")) == (int)CullMode.Off)
                     Set(m, "_Cull", (int)CullMode.Back);
                 if (outline)
                 {

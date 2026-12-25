@@ -162,14 +162,85 @@ public static class NeckMeshChecks
         }
     }
 
+    // A loose vertex without weights must not cost the whole mesh its weights.
+    static void CheckEmptyWeights()
+    {
+        var root = new GameObject("NeckMeshCheck");
+        var source = new Mesh { vertices = new Vector3[4], triangles = new[] { 0, 1, 2, 1, 2, 3 }, bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity } };
+        Mesh result = null;
+        try
+        {
+            var a = new GameObject("A").transform; var b = new GameObject("B").transform;
+            a.SetParent(root.transform, false); b.SetParent(root.transform, false);
+            var one = new BoneWeight { boneIndex0 = 0, weight0 = 1 };
+            source.boneWeights = new[] { one, default, one, one };
+            var renderer = root.AddComponent<SkinnedMeshRenderer>();
+            renderer.bones = new[] { a, b }; renderer.sharedMesh = source;
+            var goal = new NeckBones { Bones = new[] { b }, Weights = new[] { 1f } };
+            result = NeckMesh.Build(renderer, new[] { new NeckPart { WeightGoal = new[] { goal, null, null, null }, WeightAmount = new[] { 1f, 0f, 0f, 0f }, WeightCount = 1 } }).Mesh;
+            var w = result.boneWeights;
+            Require(w.Length == 4 && w[0].boneIndex0 == 1 && w[0].weight0 == 1, "the new weights were refused");
+            Require(w[1].weight0 == 0 && w[2].boneIndex0 == 0 && w[2].weight0 == 1 && w[3].weight0 == 1, "other vertices changed");
+        }
+        finally { Object.DestroyImmediate(root); Object.DestroyImmediate(source); Object.DestroyImmediate(result); }
+    }
+
+    // lilToon's Flat and SDF shadow masks hold a shape, not a strength.
+    static void CheckShadowMaskTypes()
+    {
+        var own = new Material(MacaronCore.MainShader); var other = new Material(MacaronCore.MainShader);
+        void Shadow(Material m, bool on, int type, float strength) { m.SetFloat("_UseShadow", on ? 1 : 0); m.SetFloat("_ShadowMaskType", type); m.SetFloat("_ShadowStrength", strength); }
+        System.Collections.Generic.List<NeckMaterialLayer> Layers(bool halfway = false)
+        {
+            var field = new NeckField { Positions = new Vector3[3], Origin = new int[3], Distance = new float[3], Limit = 1, Seeds = new NeckSeed[1] };
+            var cov = new NeckCoverage { Width = 4, Height = 4, Amount = new float[16], Covered = new bool[16], Field = field };
+            cov.Amount[5] = 1; cov.Hits.Add(new NeckCoverage.Hit { Pixel = 5, WA = 1 });
+            return NeckMaterial.Build(cov, own, other, halfway, 0f, 64);
+        }
+        try
+        {
+            for (int type = 0; type < 3; type++)
+            {
+                Shadow(own, true, type, .5f); Shadow(other, true, 0, 1f);
+                var layers = Layers();
+                Require(layers.Count == (type == 0 ? 1 : 0), "own mask type " + type + ": " + layers.Count + " layers");
+                NeckMaterial.Dispose(layers);
+
+                // Nothing to take over but the switch: the copied settings must fit the strength mask written with them.
+                Shadow(own, false, 0, 1f); Shadow(other, true, type, .5f);
+                layers = Layers();
+                Require(layers.Count == 1 && layers[0].Copy, "no layer from mask type " + type);
+                layers[0].Apply(own, layers[0].Mask);
+                Require(own.GetFloat("_UseShadow") == 1 && own.GetFloat("_ShadowMaskType") == 0, "the strength mask is read as mask type " + own.GetFloat("_ShadowMaskType"));
+                NeckMaterial.Dispose(layers);
+                own.SetTexture("_ShadowStrengthMask", null);
+            }
+            // The other side keeps its strength of 0.5, so this side comes all the way instead of to the middle.
+            Shadow(own, true, 0, 1f); Shadow(other, true, 2, .5f);
+            var half = Layers(true);
+            Require(half.Count == 1 && Mathf.Abs(half[0].Mask.GetPixelData<Color32>(0)[5].r - 127.5f) < 1f, "halfway to a side that does not move");
+            NeckMaterial.Dispose(half);
+        }
+        finally { Object.DestroyImmediate(own); Object.DestroyImmediate(other); }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch test only");
+        string report = RunAll();
+        Debug.Log(report);
+        EditorApplication.Exit(report.EndsWith("failed=0") ? 0 : 1);
+    }
+
+    // Also for an open editor: it leaves no object behind.
+    public static string RunAll()
+    {
+        var report = new System.Text.StringBuilder();
         int passed = 0, failed = 0;
         void Case(string name, Vector3 scale, Quaternion rotation, bool tangents=true, bool zero=false, bool singular=false, bool shapes=true)
         {
-            try { Check(scale, rotation, tangents, zero, singular, shapes); Debug.Log("NECK PASS " + name); passed++; }
-            catch (Exception e) { Debug.LogError("NECK FAIL " + name + " " + e); failed++; }
+            try { Check(scale, rotation, tangents, zero, singular, shapes); report.AppendLine("NECK PASS " + name); passed++; }
+            catch (Exception e) { report.AppendLine("NECK FAIL " + name + " " + e); failed++; }
         }
         var s = new Vector3(2, 3, 4);
         var r = Quaternion.Euler(19, -37, 22);
@@ -185,9 +256,11 @@ public static class NeckMeshChecks
         Case("scale down", new Vector3(.2f, .5f, .75f), r);
         Case("zero tangent", s, Quaternion.identity, zero:true);
         Case("singular", new Vector3(2, 0, 4), Quaternion.identity, singular:true);
-        try { CheckNotification(); Debug.Log("NECK PASS notification"); passed++; }
-        catch (Exception e) { Debug.LogError("NECK FAIL notification " + e); failed++; }
-        Debug.Log($"NECK RESULT passed={passed} failed={failed}");
-        EditorApplication.Exit(failed == 0 ? 0 : 1);
+        foreach (var check in new Action[] { CheckNotification, CheckEmptyWeights, CheckShadowMaskTypes })
+        {
+            try { check(); report.AppendLine("NECK PASS " + check.Method.Name); passed++; }
+            catch (Exception e) { report.AppendLine("NECK FAIL " + check.Method.Name + " " + e); failed++; }
+        }
+        return report + $"NECK RESULT passed={passed} failed={failed}";
     }
 }

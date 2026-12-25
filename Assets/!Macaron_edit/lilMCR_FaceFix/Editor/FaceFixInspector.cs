@@ -609,8 +609,9 @@ namespace lilMCR.FaceFix
                     {
                         if (GUILayout.Button(FaceFixText.T("還原原始 Mesh"), GUILayout.Height(24)))
                         {
-                            FaceFixBuilder.RestorePermanentAsset(c);
-                            EditorUtility.DisplayDialog("lilMCR Face Fix", FaceFixText.T("已還原原始 Mesh 與權重。"), "OK");
+                            bool restored = FaceFixBuilder.RestorePermanentAsset(c);
+                            EditorUtility.DisplayDialog("lilMCR Face Fix",
+                                FaceFixText.T(restored ? "已還原原始 Mesh 與權重。" : FaceFixBuilder.OriginalLostText), "OK");
                         }
                     }
                 }
