@@ -134,6 +134,8 @@ namespace lilMCR.MenuStudio
         public object key;
         public string title = "";
         public readonly List<MSSlot> slots = new List<MSSlot>();
+        /// <summary>What Modular Avatar puts on this page of a menu it splits, before VRCFury changes the page (null = not split).</summary>
+        public List<MSSlot> builtSlots;
         /// <summary>The object whose children are this page's menu items (null = not object based).</summary>
         public GameObject childRoot;
         /// <summary>Asset this page shows, when it is not object based.</summary>
@@ -150,6 +152,9 @@ namespace lilMCR.MenuStudio
         /// <summary>New MA items can be created directly under this page's Hierarchy object.</summary>
         public bool Editable { get { return childRoot != null && MSModel.CanRestructure(childRoot.transform, true); } }
 
+        /// <summary>Controls on one page; an SDK without a limit still shows 8.</summary>
+        public static int MaxControls { get { return VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS; } }
+
         /// <summary>The page as VRChat shows it: splits pages over 8 controls into 7 + "More".</summary>
         public List<List<MSSlot>> SplitPages()
         {
@@ -160,7 +165,7 @@ namespace lilMCR.MenuStudio
         {
             var pages = new List<List<MSSlot>>();
             var rest = new List<MSSlot>(slots);
-            int max = VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS;
+            int max = MaxControls;
             while (rest.Count > max)
             {
                 int keep = max - 1;
@@ -418,14 +423,7 @@ namespace lilMCR.MenuStudio
         {
             if (page == null || page.IsRoot) return "";
             if (!string.IsNullOrEmpty(page.vfFolderPath)) return page.vfFolderPath;
-            var segs = new List<string>();
-            var path = PathTo(page);
-            for (int i = 1; i < path.Count; i++)
-            {
-                string title = MSEdit.PlainName(path[i].title);
-                if (!string.IsNullOrEmpty(title)) segs.Add(title);
-            }
-            return MSVrcFury.JoinPath(segs);
+            return MSVrcFury.CombinePath(BuildFolderPathForPage(page.parent), MSEdit.PlainName(page.title));
         }
 
         /// <summary>Fast structural fingerprint so irrelevant scene hierarchy changes do not rebuild the whole model.</summary>

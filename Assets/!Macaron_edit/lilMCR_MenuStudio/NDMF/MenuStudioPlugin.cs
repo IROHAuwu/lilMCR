@@ -129,7 +129,7 @@ namespace lilMCR.MenuStudio
 
         public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
         {
-            if (_radial == null || !_radial.enabled || !_radial.gameObject.activeInHierarchy) yield break;
+            if (!MSScope.Counts(_radial, context != null)) yield break;
             if (string.IsNullOrEmpty(_radial.parameter) || _radial.drives.Count == 0) yield break;
 
             yield return new ProvidedParameter(
@@ -166,7 +166,7 @@ namespace lilMCR.MenuStudio
 
         public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
         {
-            if (_puppet == null || !_puppet.enabled || !_puppet.gameObject.activeInHierarchy) yield break;
+            if (!MSScope.Counts(_puppet, context != null)) yield break;
             if (string.IsNullOrEmpty(_puppet.parameterX) || string.IsNullOrEmpty(_puppet.parameterY) || _puppet.drives.Count == 0) yield break;
 
             foreach (string name in new[] { _puppet.parameterX, _puppet.parameterY })
@@ -204,7 +204,7 @@ namespace lilMCR.MenuStudio
 
         public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
         {
-            if (_cycle == null || !_cycle.enabled || !_cycle.gameObject.activeInHierarchy) yield break;
+            if (!MSScope.Counts(_cycle, context != null)) yield break;
             int n = _cycle.stateNames != null ? _cycle.stateNames.Count : 0;
             if (string.IsNullOrEmpty(_cycle.parameter) || n < 2) yield break;
 
@@ -253,7 +253,7 @@ namespace lilMCR.MenuStudio
 
         public IEnumerable<ProvidedParameter> GetSuppliedParameters(BuildContext context = null)
         {
-            if (_snapshot == null || !_snapshot.enabled || !_snapshot.gameObject.activeInHierarchy) yield break;
+            if (!MSScope.Counts(_snapshot, context != null)) yield break;
             if (string.IsNullOrEmpty(_snapshot.pressParameter) || _snapshot.values == null || _snapshot.values.Count == 0) yield break;
 
             yield return new ProvidedParameter(

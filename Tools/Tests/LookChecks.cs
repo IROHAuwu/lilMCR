@@ -278,6 +278,127 @@ public static class LookChecks
         }
     }
 
+    // Both shadow passes multiply a color that already has the fog in it, so they need the fog factor in every variant that draws.
+    static void ShadowPassesKnowTheFog()
+    {
+        foreach (string shader in new[] { Pcss, "Hidden/Macaron/PCSS/Cutout", "Hidden/Macaron/PCSS/Transparent", "Macaron/PCSS/lilToonLite", "Hidden/Macaron/PCSS/Fur", "Hidden/Macaron/PCSS/Tessellation/Opaque", "Macaron/PCSS/lilToonMulti" })
+            foreach (string eyes in new[] { "", " STEREO_INSTANCING_ON" })
+            {
+                ShaderData.Pass pass = Pass(shader, "LILMCR_PCSS_SHADOW");
+                var stage = shader.Contains("Tessellation") ? UnityEditor.Rendering.ShaderType.Domain : UnityEditor.Rendering.ShaderType.Vertex;
+                Require(!VertexOutputs(Compile(pass, stage, "SPOT SHADOWS_DEPTH" + eyes).ShaderData).Contains("TEXCOORD4"), shader + eyes + ": the pass without fog is not the plain one");
+                foreach (string fog in new[] { " FOG_LINEAR", " FOG_EXP", " FOG_EXP2" })
+                {
+                    Require(VertexOutputs(Compile(pass, stage, "SPOT SHADOWS_DEPTH" + fog + eyes).ShaderData).Contains("TEXCOORD4"), shader + fog + eyes + ": no fog");
+                    Compile(pass, UnityEditor.Rendering.ShaderType.Fragment, "SPOT SHADOWS_DEPTH" + fog + eyes);
+                }
+            }
+        ShaderData.Pass world = ShaderUtil.GetShaderData(Shader.Find("Hidden/liltoon_MCR/WorldShadow")).GetSubshader(0).GetPass(0);
+        foreach (string eyes in new[] { "", " STEREO_INSTANCING_ON" })
+        {
+            byte[] plain = Compile(world, UnityEditor.Rendering.ShaderType.Fragment, eyes).ShaderData;
+            foreach (string fog in new[] { "FOG_LINEAR", "FOG_EXP", "FOG_EXP2" })
+                Require(!Compile(world, UnityEditor.Rendering.ShaderType.Fragment, fog + eyes).ShaderData.SequenceEqual(plain), "World Shadow " + fog + eyes + ": no fog");
+        }
+    }
+
+    static readonly string[] BlackStates = { "ColorMask", "ZTest", "DstBlendFA", "BlendOpFA", "BlendOpAlphaFA", "BlendOpAlpha", "SrcBlendAlpha", "DstBlendAlpha",
+        "StencilComp", "StencilWriteMask", "StencilPass", "StencilFail", "StencilZFail" };
+
+    // Macaron_SkipBlackForwardAdd as it is in custom_insert.hlsl: red = 1 where the draw is left out. Passes: plain, outline, fur.
+    static Shader BlackLightProbe()
+    {
+        string insert = AssetDatabase.FindAssets("custom_insert").Select(AssetDatabase.GUIDToAssetPath).Single(p => p.EndsWith("lilMCR/custom_insert.hlsl", StringComparison.Ordinal));
+        string source = System.IO.File.ReadAllText(insert);
+        string[] floats = new[] { "_", "_Outline", "_Fur" }.SelectMany(p => BlackStates.Select(s => p + s)).ToArray();
+        string functions = "#include \"UnityCG.cginc\"\nfloat4 _ProbeLight;\n#define _LightColor0 _ProbeLight\n" + string.Concat(floats.Select(f => "float " + f + ";\n"))
+            + Function(source, "bool Macaron_BlackDrawAddsNothing(") + Function(source, "bool Macaron_SkipBlackForwardAdd(")
+            + "float4 vert(float4 v : POSITION, float2 uv : TEXCOORD0) : SV_Position { return float4(uv * 2 - 1, 0.5, 1); }\n"
+            + "float4 frag(float4 p : SV_Position) : SV_Target { return Macaron_SkipBlackForwardAdd() ? 1 : 0; }\n";
+        string text = "Shader \"Hidden/LookCheckBlack\" { Properties { _ProbeLight(\"\", Vector) = (0,0,0,0)\n" + string.Concat(floats.Select(f => f + "(\"\", Float) = 0\n")) + "} SubShader { Cull Off ZTest Always\n"
+            + string.Concat(new[] { "", "#define LIL_OUTLINE\n", "#define LIL_FUR\n" }.Select(define => "Pass { CGPROGRAM\n#pragma vertex vert\n#pragma fragment frag\n#pragma target 5.0\n" + define + functions + "ENDCG }\n")) + "} }\n";
+        System.IO.File.WriteAllText(Folder + "/BlackLightProbe.shader", text);
+        AssetDatabase.ImportAsset(Folder + "/BlackLightProbe.shader");
+        var shader = AssetDatabase.LoadAssetAtPath<Shader>(Folder + "/BlackLightProbe.shader");
+        Require(shader != null && !ShaderUtil.ShaderHasError(shader), "probe shader");
+        return shader;
+    }
+
+    static bool LeftOut(Material m, int pass)
+    {
+        RenderTexture rt = RenderTexture.GetTemporary(1, 1, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear), old = RenderTexture.active;
+        var tex = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
+        try
+        {
+            Graphics.Blit(null, rt, m, pass);
+            RenderTexture.active = rt;
+            tex.ReadPixels(new Rect(0, 0, 1, 1), 0, 0);
+            return tex.GetPixel(0, 0).r > 0.5f;
+        }
+        finally { RenderTexture.active = old; RenderTexture.ReleaseTemporary(rt); Object.DestroyImmediate(tex); }
+    }
+
+    // A black light (the PCSS light) draws neither fur nor an opaque outline in lilToon's additional light passes, but only where
+    // the render states of the material guarantee that nothing would change.
+    static void BlackLightLeavesOutFurAndOutline()
+    {
+        Shader probe = BlackLightProbe();
+        var cases = new[]
+        {
+            new { Shader = Main, Pass = 0, Groups = new[] { "_" } },
+            new { Shader = "Hidden/Macaron/OpaqueOutline", Pass = 1, Groups = new[] { "_Outline" } },
+            new { Shader = "Hidden/Macaron/Lite/OpaqueOutline", Pass = 1, Groups = new[] { "_Outline" } },
+            new { Shader = "Hidden/Macaron/MultiOutline", Pass = 1, Groups = new[] { "_Outline" } },
+            new { Shader = "Hidden/Macaron/Fur", Pass = 2, Groups = new[] { "_", "_Fur" } },
+            new { Shader = "Hidden/Macaron/FurCutout", Pass = 2, Groups = new[] { "_", "_Fur" } },
+            new { Shader = "Hidden/Macaron/FurTwoPass", Pass = 2, Groups = new[] { "_", "_Fur" } },
+            new { Shader = "Hidden/Macaron/MultiFur", Pass = 2, Groups = new[] { "_", "_Fur" } },
+        };
+        foreach (var c in cases)
+        {
+            Material source = New(c.Shader), m = new Material(probe);
+            foreach (string name in c.Groups.SelectMany(g => BlackStates.Select(s => g + s)))
+            {
+                Require(source.HasProperty(name), c.Shader + " has no " + name);
+                m.SetFloat(name, source.GetFloat(name));
+            }
+            Require(LeftOut(m, c.Pass), c.Shader + ": the default states draw a black light");
+            m.SetVector("_ProbeLight", new Vector4(0f, 0.01f, 0f, 1f));
+            Require(!LeftOut(m, c.Pass), c.Shader + ": a light with a color is left out");
+            m.SetVector("_ProbeLight", new Vector4(0f, 0f, 0f, 1f));
+            foreach (string g in c.Groups)
+            {
+                Action<string, float> drawn = (state, value) =>
+                {
+                    float before = m.GetFloat(g + state);
+                    m.SetFloat(g + state, value);
+                    Require(!LeftOut(m, c.Pass), c.Shader + ": left out with " + g + state + " " + value);
+                    m.SetFloat(g + state, before);
+                };
+                drawn("DstBlendFA", 0f); drawn("BlendOpFA", 1f); drawn("BlendOpAlphaFA", 1f); drawn("ZTest", 3f); drawn("ZTest", 0f);
+                drawn("SrcBlendAlpha", 0f); drawn("StencilComp", 3f); drawn("StencilZFail", 2f); drawn("StencilPass", 3f);
+                if (g != "_Outline") drawn("ZTest", 2f);
+                else drawn("StencilPass", 2f);          // with Less the base pass did not write the stencil everywhere
+                if (g != "_") drawn("ColorMask", 0f);
+            }
+            if (c.Pass > 0) Require(!LeftOut(new Material(probe), c.Pass), c.Shader + ": left out without the properties");
+        }
+
+        // The real passes: only the opaque outline reads the outline states, both fur passes the fur states.
+        Func<string, string, UnityEditor.Rendering.ShaderType, string, bool> reads = (shader, pass, stage, state) =>
+            Compile(Pass(shader, pass), stage, "POINT").ConstantBuffers.Any(b => b.Fields.Any(f => f.Name == state));
+        var vertex = UnityEditor.Rendering.ShaderType.Vertex;
+        foreach (string kind in new[] { "", "lite_" })
+        {
+            Require(reads("Hidden/Macaron/ltspass_" + kind + "opaque", "FORWARD_ADD_OUTLINE", vertex, "_OutlineStencilZFail"), kind + "opaque outline draws a black light");
+            Require(!reads("Hidden/Macaron/ltspass_" + kind + "transparent", "FORWARD_ADD_OUTLINE", vertex, "_OutlineStencilZFail"), kind + "transparent outline changed");
+            Require(!reads("Hidden/Macaron/ltspass_" + kind + "cutout", "FORWARD_ADD_OUTLINE", vertex, "_OutlineStencilZFail"), kind + "cutout outline changed");
+        }
+        Require(reads("Hidden/Macaron/Fur", "FORWARD_ADD", vertex, "_FurStencilZFail") && reads("Hidden/Macaron/Fur", "FORWARD_ADD_FUR", vertex, "_FurStencilZFail"), "fur draws a black light");
+        Require(reads("Hidden/Macaron/Fur", "FORWARD_ADD_FUR", UnityEditor.Rendering.ShaderType.Geometry, "_FurStencilZFail")
+            && reads("Hidden/Macaron/FurTwoPass", "FORWARD_ADD_FUR_PRE", UnityEditor.Rendering.ShaderType.Geometry, "_FurStencilZFail"), "the shells of a black light are built");
+    }
+
     // An avatar with a PCSS light: "Worn" is on the renderer, "Clipped" comes with a clip, "Set" with an MA Material Setter.
     static void WithPcssAvatar(Action<GameObject, Material[]> check)
     {
@@ -362,6 +483,21 @@ public static class LookChecks
             Require(Copies().Length == count, "every change leaves another material file");
         }
         finally { AssetDatabase.DeleteAsset(LilMCRPcssSetup.AvatarFolder(copy)); Object.DestroyImmediate(copy); }
+    });
+
+    // The scene can come back with another value than this PC saved last (another PC, closed without saving): the light wins.
+    static void PcssCoverageFollowsLight() => WithPcssAvatar((avatar, materials) =>
+    {
+        LilMCRPcssSetup.SetCoverage(avatar, 0.7f);
+        Light light = LilMCRPcssSetup.FindLight(avatar);
+        Require(Mathf.Approximately(light.shadowRadius, 0.7f), "the light does not keep the coverage: " + light.shadowRadius);
+        LilMCRPcssSetup.SetDirection(avatar, Vector3.forward, true);
+        float angle = light.spotAngle;
+        LilMCRPcssSetup.SetCoverage(avatar, 1.5f);
+        light.shadowRadius = 0.7f;
+        Require(Mathf.Approximately(LilMCRPcssSetup.GetCoverage(avatar), 0.7f), "an old saved value is shown: " + LilMCRPcssSetup.GetCoverage(avatar));
+        LilMCRPcssSetup.SetDirection(avatar, Vector3.right, true);
+        Require(light.spotAngle == angle && Mathf.Approximately(light.shadowRadius, 0.7f), "a new direction changes the coverage: " + angle + " -> " + light.spotAngle);
     });
 
     static void PatternTexture()
@@ -1061,7 +1197,8 @@ public static class LookChecks
         try
         {
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection, OpaqueShadowPassHasNoPosition,
-                PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy,
+                ShadowPassesKnowTheFog, BlackLightLeavesOutFurAndOutline,
+                PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy, PcssCoverageFollowsLight,
                 BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }

@@ -450,6 +450,7 @@ namespace lilMCR.MenuStudio
             moveRules.Insert(0, new MoveRule { fromPath = "Sockets", toPath = spsPath });
             moveRules.Insert(0, new MoveRule { fromPath = "Holes", toPath = spsPath });
 
+            if (s_withoutMoves) moveRules.Clear();
             // Simulate MoveMenuItem + SetIcon (MenuChangesService.BetweenSteps pattern)
             if (changesMenu)
             {
@@ -498,6 +499,8 @@ namespace lilMCR.MenuStudio
                     };
                     rest.slots.AddRange(page.slots.GetRange(max - 1, page.slots.Count - max + 1));
                     page.slots.RemoveRange(max - 1, rest.slots.Count);
+                    page.builtSlots = page.slots.ToList();
+                    rest.builtSlots = rest.slots.ToList();
                     page.slots.Add(new MSSlot { kind = MSSlotKind.More, name = "More", type = VRCExpressionsMenu.Control.ControlType.SubMenu, submenu = rest });
                     SetParent(rest.slots, page, rest);
                     model.pages[rest.key] = rest;
@@ -517,6 +520,9 @@ namespace lilMCR.MenuStudio
                 if (!s.page.slots.SequenceEqual(s.pageSlots) || !s.rest.slots.SequenceEqual(s.restSlots)) continue;
                 s.page.slots.RemoveAt(s.page.slots.Count - 1);
                 s.page.slots.AddRange(s.rest.slots);
+                s.page.builtSlots = s.page.slots.ToList();
+                foreach (var folder in s.rest.slots)
+                    if (folder.submenu != null && folder.submenu.parent == s.rest) folder.submenu.vfFolderPath = MSModel.BuildFolderPathForPage(folder.submenu);   // it is still behind "More" for VRCFury
                 SetParent(s.rest.slots, s.rest, s.page);
                 model.pages.Remove(s.rest.key);
             }
@@ -1326,6 +1332,207 @@ namespace lilMCR.MenuStudio
             }
 
             return UpsertMoveMenuItem(avatar, slot.vfSourcePath, slot.vfCurrentPath, toPath);
+        }
+
+        // ---- VRCFury's controls inside MA folders. Only their path puts them there, so they have to follow the folder. ----
+
+        sealed class FolderContents
+        {
+            public MSPage page;
+            public object folder;
+            public string path;
+            /// <summary>The controls, each with the path of its VRCFury folder below this one.</summary>
+            public readonly List<(MSSlot slot, string folder)> controls = new List<(MSSlot, string)>();
+        }
+
+        /// <summary>What a page shows, in a form that survives a change of the menu (null = nothing in the scene).</summary>
+        static object FolderOf(MSPage page)
+        {
+            if (page.owner != null) return page.owner;
+            if (page.childRoot != null) return page.childRoot;
+            if (page.liFolder != null) return page.liFolder;
+            return page.asset != null ? page.asset : null;
+        }
+
+        /// <summary>The VRCFury controls of this page and of every folder below it that is not VRCFury's own; outer folders first.</summary>
+        static List<FolderContents> CollectContents(MSPage page, List<FolderContents> found = null, HashSet<MSPage> visited = null)
+        {
+            if (found == null) found = new List<FolderContents>();
+            if (visited == null) visited = new HashSet<MSPage>();
+            if (page == null || !visited.Add(page)) return found;
+            var contents = new FolderContents { page = page, folder = FolderOf(page), path = MSModel.BuildFolderPathForPage(page) };
+            void Add(MSPage p, string folder)
+            {
+                foreach (var s in p.slots)
+                {
+                    if (s.kind == MSSlotKind.VrcFuryVirtualFolder && s.submenu != null)
+                    {
+                        if (visited.Add(s.submenu)) Add(s.submenu, CombinePath(folder, s.name));
+                    }
+                    else if (s.IsVrcFury) contents.controls.Add((s, folder));
+                }
+            }
+            Add(page, "");
+            if (contents.controls.Count > 0) found.Add(contents);
+            foreach (var s in page.slots) if (!s.IsVrcFury) CollectContents(s.submenu, found, visited);
+            return found;
+        }
+
+        /// <summary>The path of every folder VRCFury can find now; one that is in the menu twice or has no name is left out.</summary>
+        static Dictionary<object, string> FolderPaths(MSModel model)
+        {
+            var paths = new Dictionary<object, string>();
+            foreach (var page in model.pages.Values)
+            {
+                object folder = page.IsRoot ? null : FolderOf(page);
+                if (folder == null) continue;
+                bool named = !string.IsNullOrEmpty(page.vfFolderPath) || MSModel.PathTo(page).Skip(1).All(p => MSEdit.PlainName(p.title).Length > 0);
+                paths[folder] = named && !paths.ContainsKey(folder) ? MSModel.BuildFolderPathForPage(page) : null;
+            }
+            return paths;
+        }
+
+        /// <summary>The same as MA builds the folders, before a move rule of VRCFury takes one elsewhere.</summary>
+        static Dictionary<object, string> BuiltFolderPaths(VRCAvatarDescriptor avatar)
+        {
+            s_withoutMoves = true;
+            try { return FolderPaths(new MSModel(avatar)); }
+            finally { s_withoutMoves = false; }
+        }
+
+        static bool s_keeping, s_withoutMoves;
+
+        /// <summary>
+        /// Runs a change of the MA menu and takes the VRCFury controls along whose folder has another path after it: it was
+        /// renamed or moved, or it went behind "More" or came back from there. One Undo step.
+        /// </summary>
+        public static void KeepInFolders(VRCAvatarDescriptor avatar, Action change)
+        {
+            if (s_keeping || avatar == null || !Available
+                || avatar.GetComponentInChildren(s_vrcFuryType, true) == null && (s_hapticSocketType == null || avatar.GetComponentInChildren(s_hapticSocketType, true) == null))
+            {
+                change();
+                return;
+            }
+            var before = CollectContents(new MSModel(avatar).root).FindAll(c => !c.page.IsRoot && c.folder != null);
+            // A folder that gets back the name such a rule starts from would be caught by the rule.
+            var built = before.Exists(c => HasMoveRuleTo(avatar, c.path)) ? BuiltFolderPaths(avatar) : null;
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(UndoName);
+            s_keeping = true;
+            try
+            {
+                change();
+                if (before.Count == 0) return;
+                Undo.FlushUndoRecordObjects();
+                var now = FolderPaths(new MSModel(avatar));
+                var builtNow = built != null ? BuiltFolderPaths(avatar) : null;
+                foreach (var c in before)
+                {
+                    string path;
+                    if (!now.TryGetValue(c.folder, out path) || path == null) continue;
+                    string was, moved;
+                    if (path == c.path && built != null && built.TryGetValue(c.folder, out was) && builtNow.TryGetValue(c.folder, out moved)
+                        && moved != null && moved != was) path = moved;
+                    if (path != c.path) MoveContents(avatar, c, path);
+                }
+            }
+            finally
+            {
+                s_keeping = false;
+                Undo.CollapseUndoOperations(group);
+            }
+        }
+
+        /// <summary>The VRCFury controls of a folder whose controls all went to another one.</summary>
+        public static void MoveContents(VRCAvatarDescriptor avatar, List<MSPage> from, MSPage to)
+        {
+            var contents = CollectContents(from[0]).FindAll(c => from.Contains(c.page));
+            if (avatar == null || contents.Count == 0) return;
+            string path;
+            if (!FolderPaths(new MSModel(avatar)).TryGetValue(FolderOf(to), out path) || path == null) return;
+            foreach (var c in contents) if (c.path != path) MoveContents(avatar, c, path);
+        }
+
+        /// <summary>The VRCFury controls in a folder that is gone, and in the folders below it.</summary>
+        public static void DeleteContents(VRCAvatarDescriptor avatar, MSPage page)
+        {
+            if (avatar == null) return;
+            foreach (var c in CollectContents(page)) MoveContents(avatar, c, null);
+        }
+
+        /// <summary>How many VRCFury controls DeleteContents can only take out of the menu.</summary>
+        public static int CountUndeletable(MSPage page)
+        {
+            return CollectContents(page).Sum(c => c.controls.Count(x => !CanDeleteToggle(x.slot)));
+        }
+
+        static bool CanDeleteToggle(MSSlot slot)
+        {
+            return slot.kind == MSSlotKind.VrcFuryToggle && CanDirectDestroyComponent(slot.vfComponent);
+        }
+
+        /// <param name="path">The folder's new path (null = the controls go).</param>
+        static void MoveContents(VRCAvatarDescriptor avatar, FolderContents contents, string path)
+        {
+            if (path == null) DeleteToggles(contents.controls.Select(x => x.slot).Where(CanDeleteToggle).ToList(), avatar);
+            string Target(string folder) => folder.Length == 0 ? path : path.Length == 0 ? folder : path + "/" + folder;
+            var rest = new List<(MSSlot slot, string folder)>();
+            foreach (var x in contents.controls)
+            {
+                if (path == null)
+                {
+                    if (CanDeleteToggle(x.slot)) continue;
+                    if (HasMoveRuleTo(avatar, x.slot.vfCurrentPath)) DeleteOrHide(x.slot, avatar);
+                    else rest.Add(x);
+                }
+                else if (HasMoveRuleTo(avatar, x.slot.vfCurrentPath) || (x.slot.kind == MSSlotKind.VrcFurySps && !x.slot.vfIsSpsChild)
+                    || (CanEditToggle(x.slot) && x.slot.vfSourcePath == x.slot.vfCurrentPath))
+                    MoveSlotOrFolder(x.slot, Target(x.folder), avatar);
+                else rest.Add(x);
+            }
+            if (rest.Count > 0)
+            {
+                // Prefabs and menu assets keep their paths: VRCFury makes a folder of the old name for them, and that one is
+                // moved as a whole, or it would stay in the menu without its controls.
+                MSPage parent;
+                List<MSSlot> left;
+                var model = new MSModel(avatar);
+                if (FindSlotsByPath(model, contents.path, out parent, out left))
+                {
+                    if (HasMoveRuleTo(avatar, contents.path) || left.TrueForAll(s => s.IsVrcFury && s.IsSubMenu))
+                    {
+                        // The folders above it that hold nothing else go with it.
+                        List<string> old = SplitPath(contents.path), next = SplitPath(path);
+                        while (parent.isVrcFuryVirtual && parent.slots.Count == left.Count && old.Count > 1
+                            && (path == null || next.Count > 1 && next[next.Count - 1] == old[old.Count - 1]))
+                        {
+                            old.RemoveAt(old.Count - 1);
+                            if (path != null) next.RemoveAt(next.Count - 1);
+                            if (!FindSlotsByPath(model, JoinPath(old), out parent, out left)) break;
+                        }
+                        UpsertMoveMenuItem(avatar, JoinPath(old), JoinPath(old), JoinPath(next));
+                    }
+                    else foreach (var x in rest)
+                    {
+                        if (path == null) DeleteOrHide(x.slot, avatar);
+                        else MoveSlotOrFolder(x.slot, Target(x.folder), avatar);
+                    }
+                }
+            }
+            if (path != null) RewriteRulePaths(avatar, contents.path, path);
+        }
+
+        static bool HasMoveRuleTo(VRCAvatarDescriptor avatar, string path)
+        {
+            if (s_contentField == null) return false;
+            foreach (var c in avatar.GetComponents(s_vrcFuryType))
+            {
+                var f = c != null ? s_contentField.GetValue(c) : null;
+                if (f != null && f.GetType() == s_moveMenuItemType && GetString(s_moveToPath, f) == path) return true;
+            }
+            return false;
         }
 
         public static bool MoveOrRenameSpsRoot(VRCAvatarDescriptor avatar, string newMenuPath, Component existingOptComp = null)

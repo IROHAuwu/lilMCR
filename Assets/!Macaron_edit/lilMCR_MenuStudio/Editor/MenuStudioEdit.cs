@@ -320,57 +320,121 @@ namespace lilMCR.MenuStudio
         // ---------------------------------------------------------------------------------------------------------------
         // Moving.
 
-        /// <summary>Where a slot at this position of the page lives in the hierarchy (parent, sibling index).</summary>
-        static bool InsertPoint(MSPage page, int index, out Transform parent, out int sibling)
+        /// <summary>
+        /// Where a control stands among the others of a page once it is dropped in front of the slot at the index.
+        /// </summary>
+        /// <param name="shownPage">The part of a long page (as the wheel shows it) it has to be on, -1 = any.</param>
+        /// <param name="moves">The slots that move along; they leave their places first.</param>
+        /// <param name="stay">The others, in their order.</param>
+        /// <param name="first">The first place on the shown part.</param>
+        static int PlaceOnPage(MSSlot slot, MSPage page, int index, int shownPage, Predicate<MSSlot> moves, out List<MSSlot> stay, out int first)
+        {
+            stay = page.slots.FindAll(s => !moves(s));
+            int at = page.slots.Take(index).Count(s => !moves(s));
+            first = 0;
+            if (shownPage < 0) return at;
+            int size = MSPage.MaxControls - 1;
+            first = shownPage * size;
+            bool last = page.slots.Count - first <= MSPage.MaxControls;
+            if (!last && page.slots.IndexOf(slot) >= first + size) at = Mathf.Min(at, first + size - (page.slots.Count - stay.Count));
+            return Mathf.Max(at, first);
+        }
+
+        /// <summary>
+        /// Where in the hierarchy a control has to be to get a place on a page: the one rule for everything that is moved to
+        /// or made on an object based page. Modular Avatar fills the pages of a long menu one after the other from the
+        /// children of one object, so a control that leaves a page pulls the next ones over. VRCFury's controls have no
+        /// place in that row, and all controls of one accessory go together.
+        /// </summary>
+        /// <param name="slot">The control that moves (null = a new one).</param>
+        static bool FindPlace(MSSlot slot, MSPage page, int index, int shownPage, out Transform parent, out int sibling)
         {
             parent = page != null && page.childRoot != null ? page.childRoot.transform : null;
             sibling = parent != null ? parent.childCount : 0;
             if (parent == null) return false;
-            // The first slot at or after the index that lives directly under this page's object gives the position.
-            if (index == int.MaxValue) return true;
-            for (; page != null; page = RestOf(page), index = 0)
-                for (int i = Mathf.Max(0, index); i < page.slots.Count; i++)
-                {
-                    var h = page.slots[i].MoveHandle;
-                    if (h == null) h = page.slots[i].item != null ? page.slots[i].item.transform : null;
-                    if (h != null && h.parent == parent) { sibling = h.GetSiblingIndex(); return true; }
-                }
+
+            var row = new List<MSSlot>();
+            int start = 0, end = 0;
+            foreach (var p in PagesOfOneMenu(page))
+            {
+                if (p == page) start = row.Count;
+                row.AddRange(p.builtSlots ?? p.slots.FindAll(s => !s.IsVrcFury && s.kind != MSSlotKind.More));
+                if (p == page) end = row.Count;
+            }
+            Predicate<MSSlot> moves = s => MovesWith(slot, s);
+            int from = row.IndexOf(slot);
+            if (from < 0) from = row.FindIndex(moves);
+            if (index == int.MaxValue && from < end) return true;   // the end of the menu
+            int count = row.RemoveAll(moves);
+
+            List<MSSlot> stay;
+            int first;
+            int place = PlaceOnPage(slot, page, index, shownPage, moves, out stay, out first);
+            int InRow(int i)
+            {
+                for (int k = i; k < stay.Count; k++) { int r = row.IndexOf(stay[k]); if (r >= 0) return r; }
+                for (int k = stay.Count - 1; k >= 0; k--) { int r = row.IndexOf(stay[k]); if (r >= 0) return r + 1; }
+                return Mathf.Min(start, row.Count);
+            }
+            int at = InRow(place), lowest = Mathf.Max(start, InRow(first));
+            if (count > 0)
+            {
+                if (from >= end) at = Mathf.Min(at, end - count);
+                at = Mathf.Clamp(at, start, row.Count);
+            }
+
+            // Not between two controls of one accessory: they have one place.
+            int before = at;
+            while (before > 0 && before < row.Count && HaveOneHandle(row[before - 1], row[before])) before--;
+            if (before == at || before >= lowest) at = before;
+            else while (at < row.Count && HaveOneHandle(row[at - 1], row[at])) at++;
+
+            for (; at < row.Count; at++)
+            {
+                var h = row[at].MoveHandle;
+                if (h == null) h = row[at].item != null ? row[at].item.transform : null;
+                if (h != null && h.parent == parent) { sibling = h.GetSiblingIndex(); break; }
+            }
             return true;
         }
 
-        /// <summary>The page behind "More" of a page that was split as Modular Avatar does: both show children of one object.</summary>
+        static bool HaveOneHandle(MSSlot a, MSSlot b)
+        {
+            var h = a.MoveHandle;
+            return h != null && h == b.MoveHandle;
+        }
+
+        /// <summary>An accessory is moved by its Install Target (or gets one), with every control it brings.</summary>
+        static bool MovesWith(MSSlot slot, MSSlot other)
+        {
+            if (slot == null) return false;
+            if (slot == other) return true;
+            if (slot.MoveHandle != null) return HaveOneHandle(slot, other);
+            return slot.Foreign && !slot.IsLilycal && other.installer == slot.installer && other.installTarget == null && other.MoveHandle == null;
+        }
+
+        /// <summary>The pages Modular Avatar splits a menu into where VRCFury adds to it: all show children of one object.</summary>
+        static List<MSPage> PagesOfOneMenu(MSPage page)
+        {
+            var pages = new List<MSPage> { page };
+            while (RestOf(pages[0].parent) == pages[0]) pages.Insert(0, pages[0].parent);
+            for (var p = RestOf(page); p != null; p = RestOf(p)) pages.Add(p);
+            return pages;
+        }
+
+        /// <summary>The page behind "More" of a page that was split as Modular Avatar does.</summary>
         static MSPage RestOf(MSPage page)
         {
-            foreach (var s in page.slots)
-                if (s.kind == MSSlotKind.More && s.submenu != null && s.submenu.childRoot == page.childRoot) return s.submenu;
+            if (page != null)
+                foreach (var s in page.slots)
+                    if (s.kind == MSSlotKind.More && s.submenu != null && s.submenu.childRoot == page.childRoot) return s.submenu;
             return null;
         }
 
-        /// <summary>
-        /// The index that puts the slot on this page. A control that leaves the first page pulls one of the rest over, one
-        /// that comes to it pushes one out.
-        /// </summary>
-        static int IndexOnSplitPage(MSSlot slot, MSPage page, int index)
-        {
-            if (page.childRoot == null) return index;
-            bool fromBefore = false, fromRest = false;
-            for (var p = page.parent; p != null && p.childRoot == page.childRoot; p = p.parent) fromBefore |= p.slots.Contains(slot);
-            for (var p = RestOf(page); p != null; p = RestOf(p)) fromRest |= p.slots.Contains(slot);
-            if (fromBefore && index != int.MaxValue) index++;
-            var rest = RestOf(page);
-            if (rest == null || index == int.MaxValue && !fromRest) return index;
-            int more = page.slots.FindIndex(s => s.submenu == rest);
-            return Mathf.Min(index, fromRest ? more - 1 : more);
-        }
-
         /// <summary>Creates a lightweight menu-only MA Menu Item proxy for a lilycalInventory component without moving the outfit object.</summary>
-        public static ModularAvatarMenuItem CreateProxyMenuItemForLI(MSPage page, int index, string name, Texture2D icon, VRCExpressionsMenu.Control.ControlType type)
+        public static ModularAvatarMenuItem CreateProxyMenuItemForLI(Transform parent, int sibling, string name, Texture2D icon, VRCExpressionsMenu.Control.ControlType type)
         {
-            if (page == null || !page.Editable) return null;
-            Transform parent;
-            int sibling;
-            if (!InsertPoint(page, index, out parent, out sibling)) return null;
-
+            if (parent == null) return null;
             string plain = string.IsNullOrEmpty(name) ? "LI Item" : PlainName(name);
             var go = new GameObject(plain);
             Undo.RegisterCreatedObjectUndo(go, UndoName);
@@ -401,13 +465,10 @@ namespace lilMCR.MenuStudio
             return item;
         }
 
-        public static bool MoveTransformToPage(Transform handle, MSPage page, int index)
+        /// <summary>Moves the menu object of a control to the place FindPlace gave.</summary>
+        internal static bool MoveObject(Transform handle, Transform parent, int sibling)
         {
-            if (handle == null || page == null || !page.Editable || !MSModel.CanRestructure(handle)) return false;
-            Transform parent;
-            int sibling;
-            if (!InsertPoint(page, index, out parent, out sibling)) return false;
-            if (handle == parent || parent.IsChildOf(handle)) return false;
+            if (handle == null || parent == null || handle == parent || parent.IsChildOf(handle)) return false;   // into itself
             if (handle.parent == parent && handle.GetSiblingIndex() < sibling) sibling--;
             Undo.RegisterFullObjectHierarchyUndo(parent.gameObject, UndoName);
             if (handle.parent != parent) Undo.SetTransformParent(handle, parent, UndoName);
@@ -474,25 +535,25 @@ namespace lilMCR.MenuStudio
         {
             if (page != null && page.childRoot != null)
             {
-                var d = page.childRoot.GetComponentInParent<VRCAvatarDescriptor>();
+                var d = page.childRoot.GetComponentInParent<VRCAvatarDescriptor>(true);
                 if (d != null) return d;
             }
             if (page != null && page.liFolder != null)
             {
-                var d = page.liFolder.GetComponentInParent<VRCAvatarDescriptor>();
+                var d = page.liFolder.GetComponentInParent<VRCAvatarDescriptor>(true);
                 if (d != null) return d;
             }
             if (slot != null && slot.vfComponent != null)
             {
-                var d = slot.vfComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                var d = slot.vfComponent.GetComponentInParent<VRCAvatarDescriptor>(true);
                 if (d != null) return d;
             }
             if (slot != null && slot.liComponent != null)
             {
-                var d = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                var d = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>(true);
                 if (d != null) return d;
             }
-            return slot != null && slot.item != null ? slot.item.GetComponentInParent<VRCAvatarDescriptor>() : null;
+            return slot != null && slot.item != null ? slot.item.GetComponentInParent<VRCAvatarDescriptor>(true) : null;
         }
 
         /// <summary>
@@ -500,6 +561,12 @@ namespace lilMCR.MenuStudio
         /// VRCFury items update their Toggle path or Root Move/Reorder rules; lilycalInventory uses an LI folder or MA proxy.
         /// </summary>
         public static bool Move(MSSlot slot, MSPage page, int index, VRCAvatarDescriptor avatar = null)
+        {
+            return MoveOnWheel(slot, page, index, -1, avatar);
+        }
+
+        /// <param name="shownPage">Which part of a long page, as the wheel shows it, the slot has to end up on (-1 = any).</param>
+        public static bool MoveOnWheel(MSSlot slot, MSPage page, int index, int shownPage, VRCAvatarDescriptor avatar)
         {
             if (!CanMove(slot) || page == null || !CanDropIntoPage(slot, page)) return false;
 
@@ -524,41 +591,33 @@ namespace lilMCR.MenuStudio
                 }
                 if (ok && index != int.MaxValue && !string.IsNullOrEmpty(finalPath))
                 {
-                    // VRCFury takes the control out before it inserts it again.
-                    int from = sameFolder ? page.slots.IndexOf(slot) : -1;
-                    if (from >= 0 && from < index) index--;
-                    int clampedPos = Mathf.Clamp(index, 0, Mathf.Max(0, page.slots.Count));
-                    MSVrcFury.UpsertReorderMenuItem(av, finalPath, clampedPos);
+                    // VRCFury takes every control of the name out before it inserts them again.
+                    List<MSSlot> stay;
+                    int first;
+                    int place = PlaceOnPage(slot, page, index, shownPage, s => s.name == slot.name, out stay, out first);
+                    MSVrcFury.UpsertReorderMenuItem(av, finalPath, place);
                 }
                 Undo.CollapseUndoOperations(group);
                 return ok;
             }
 
-            if (slot.IsLilycal)
-            {
-                var av = avatar != null ? avatar : ResolveAvatar(slot, page);
-                return MSLilycal.MoveToPage(slot, page, index, av);
-            }
+            bool moved = false;
+            MSVrcFury.KeepInFolders(avatar != null ? avatar : ResolveAvatar(slot, page), () => moved = MoveObjectSlot(slot, page, index, shownPage));
+            return moved;
+        }
 
-            if (!page.Editable) return false;
+        static bool MoveObjectSlot(MSSlot slot, MSPage page, int index, int shownPage)
+        {
             Transform parent;
             int sibling;
-            if (!InsertPoint(page, IndexOnSplitPage(slot, page, index), out parent, out sibling)) return false;
+            bool placed = FindPlace(slot, page, index, shownPage, out parent, out sibling);
+            if (slot.IsLilycal) return MSLilycal.MoveToPage(slot, page, parent, sibling);
+            if (!placed || !page.Editable) return false;
 
             Transform handle = slot.MoveHandle;
-            if (handle == null || !MSModel.CanRestructure(handle))
-            {
-                // Accessory without a movable object of its own: create the install target here.
-                handle = CreateInstallTarget(parent, slot.installer);
-                if (handle == null) return false;
-            }
-            if (handle == parent || parent.IsChildOf(handle)) return false;   // into itself
-            if (handle.parent == parent && handle.GetSiblingIndex() < sibling) sibling--;
-            Undo.RegisterFullObjectHierarchyUndo(parent.gameObject, UndoName);
-            if (handle.parent != parent) Undo.SetTransformParent(handle, parent, UndoName);
-            handle.SetSiblingIndex(Mathf.Clamp(sibling, 0, parent.childCount - 1));
-            Touch(handle);
-            return true;
+            // Accessory without a movable object of its own: create the install target here.
+            if (handle == null || !MSModel.CanRestructure(handle)) handle = CreateInstallTarget(parent, slot.installer);
+            return MoveObject(handle, parent, sibling);
         }
 
         static string ParentFolderPath(string vfPath)
@@ -574,11 +633,20 @@ namespace lilMCR.MenuStudio
             if (!CanMove(dragged) || !CanMove(target) || page == null || !page.Editable) return null;
             if (!CanDropIntoPage(dragged, page) || !CanDropIntoPage(target, page)) return null;
             if (StaysInItsMenu(dragged) || StaysInItsMenu(target)) return null;
-            var folder = CreateItem(page, targetIndex, MSNewKind.SubMenu, folderName);
-            if (folder == null) return null;
-            var sub = new MSPage { childRoot = folder.gameObject, parent = page, title = folder.name };
-            Move(target, sub, int.MaxValue, avatar);
-            Move(dragged, sub, int.MaxValue, avatar);
+            var av = avatar != null ? avatar : ResolveAvatar(dragged, page);
+            ModularAvatarMenuItem folder = null;
+            MSVrcFury.KeepInFolders(av, () =>
+            {
+                folder = CreateItem(page, targetIndex, MSNewKind.SubMenu, folderName);
+                if (folder == null) return;
+                var sub = new MSPage { childRoot = folder.gameObject, parent = page, title = folder.name };
+                var both = new[] { target, dragged };
+                foreach (var s in both) if (!s.IsVrcFury) Move(s, sub, int.MaxValue, av);
+                if (!both.Any(s => s.IsVrcFury)) return;
+                // Only the path puts them into the folder, and on a long page that can lead through "More".
+                sub = new MSModel(av).pages.Values.FirstOrDefault(p => p.owner == folder) ?? sub;
+                foreach (var s in both) if (s.IsVrcFury) Move(s, sub, int.MaxValue, av);
+            });
             return folder;
         }
 
@@ -596,16 +664,22 @@ namespace lilMCR.MenuStudio
             var from = dragged.submenu.childRoot.transform;
             var to = target.submenu.childRoot.transform;
             if (from == to || to.IsChildOf(from)) return false;
-            Undo.RegisterFullObjectHierarchyUndo(to.gameObject, UndoName);
-            var children = new List<Transform>();
-            foreach (Transform c in from) children.Add(c);
-            foreach (var c in children)
+            var avatar = to.GetComponentInParent<VRCAvatarDescriptor>(true);
+            MSVrcFury.KeepInFolders(avatar, () =>
             {
-                if (!MSModel.CanRestructure(c)) continue;
-                Undo.SetTransformParent(c, to, UndoName);
-                c.SetAsLastSibling();
-            }
-            if (from.childCount == 0 && from == dragged.item.transform) Undo.DestroyObjectImmediate(dragged.item.gameObject);
+                Undo.RegisterFullObjectHierarchyUndo(to.gameObject, UndoName);
+                var children = new List<Transform>();
+                foreach (Transform c in from) children.Add(c);
+                foreach (var c in children)
+                {
+                    if (!MSModel.CanRestructure(c)) continue;
+                    Undo.SetTransformParent(c, to, UndoName);
+                    c.SetAsLastSibling();
+                }
+                if (from.childCount != 0) return;
+                if (from == dragged.item.transform) Undo.DestroyObjectImmediate(dragged.item.gameObject);
+                MSVrcFury.MoveContents(avatar, PagesOfOneMenu(dragged.submenu), target.submenu);
+            });
             return true;
         }
 
@@ -623,9 +697,27 @@ namespace lilMCR.MenuStudio
         public static ModularAvatarMenuItem CreateItem(MSPage page, int index, MSNewKind kind, string name)
         {
             if (page == null || !page.Editable) return null;
+            ModularAvatarMenuItem item = null;
+            MSVrcFury.KeepInFolders(ResolveAvatar(null, page), () => item = MakeItem(page, index, kind, name));
+            return item;
+        }
+
+        /// <summary>VRCFury finds a folder by its name alone: with a second one of that name its controls go to the first.</summary>
+        static string FreeFolderName(MSPage page, string name)
+        {
+            string plain = PlainName(name), free = name;
+            if (plain.Length == 0) return name;
+            var used = new HashSet<string>(PagesOfOneMenu(page).SelectMany(p => p.slots).Select(s => PlainName(s.name)));
+            for (int i = 2; used.Contains(PlainName(free)); i++) free = name + " " + i;
+            return free;
+        }
+
+        static ModularAvatarMenuItem MakeItem(MSPage page, int index, MSNewKind kind, string name)
+        {
             Transform parent;
             int sibling;
-            if (!InsertPoint(page, index, out parent, out sibling)) return null;
+            if (!FindPlace(null, page, index, -1, out parent, out sibling)) return null;
+            if (kind == MSNewKind.SubMenu) name = FreeFolderName(page, name);
             var go = new GameObject(string.IsNullOrEmpty(name) ? " " : name);
             Undo.RegisterCreatedObjectUndo(go, UndoName);
             Undo.SetTransformParent(go.transform, parent, UndoName);
@@ -843,10 +935,15 @@ namespace lilMCR.MenuStudio
         public static ModularAvatarMenuItem CreateToggleGroupFor(MSPage page, int index, string groupName, IList<GameObject> meshes)
         {
             if (meshes == null || meshes.Count == 0) return null;
-            var folder = CreateItem(page, index, MSNewKind.SubMenu, groupName);
-            if (folder == null) return null;
-            var sub = new MSPage { childRoot = folder.gameObject, parent = page };
-            foreach (var m in meshes) CreateToggleFor(sub, int.MaxValue, new[] { m });
+            if (page == null) return null;
+            ModularAvatarMenuItem folder = null;
+            MSVrcFury.KeepInFolders(ResolveAvatar(null, page), () =>
+            {
+                folder = CreateItem(page, index, MSNewKind.SubMenu, groupName);
+                if (folder == null) return;
+                var sub = new MSPage { childRoot = folder.gameObject, parent = page };
+                foreach (var m in meshes) CreateToggleFor(sub, int.MaxValue, new[] { m });
+            });
             return folder;
         }
 
@@ -1020,8 +1117,14 @@ namespace lilMCR.MenuStudio
                 MSVrcFury.DeleteOrHide(slot, avatar != null ? avatar : ResolveAvatar(slot, slot.submenu));
                 return;
             }
-            if (!(slot.Editable && IsItemOfAccessory(slot)) && RemovePlacement(slot)) return;
-            if (slot.Editable) Undo.DestroyObjectImmediate(slot.item.gameObject);
+            var av = avatar != null ? avatar : ResolveAvatar(slot, slot.submenu);
+            MSVrcFury.KeepInFolders(av, () =>
+            {
+                if (!(slot.Editable && IsItemOfAccessory(slot)) && RemovePlacement(slot)) return;
+                if (!slot.Editable) return;
+                Undo.DestroyObjectImmediate(slot.item.gameObject);
+                MSVrcFury.DeleteContents(av, slot.submenu);
+            });
         }
 
         /// <summary>
@@ -1039,7 +1142,7 @@ namespace lilMCR.MenuStudio
         public static bool RemovePlacement(MSSlot slot)
         {
             if (slot == null || slot.installTarget == null || !MSModel.CanRestructure(slot.installTarget.transform)) return false;
-            Undo.DestroyObjectImmediate(slot.installTarget.gameObject);
+            MSVrcFury.KeepInFolders(slot.installTarget.GetComponentInParent<VRCAvatarDescriptor>(true), () => Undo.DestroyObjectImmediate(slot.installTarget.gameObject));
             return true;
         }
 
@@ -1067,15 +1170,18 @@ namespace lilMCR.MenuStudio
                 int group = Undo.GetCurrentGroup();
                 Undo.SetCurrentGroupName(UndoName);
 
-                var clone = Object.Instantiate(slot.item.gameObject, slot.item.transform.parent);
-                Undo.RegisterCreatedObjectUndo(clone, UndoName);
-                clone.name = PlainName(slot.item.gameObject.name) + " (Copy)";
-                Undo.SetSiblingIndex(clone.transform, slot.item.transform.GetSiblingIndex() + 1, UndoName);
-                var item = clone.GetComponent<ModularAvatarMenuItem>();
-                if (item != null && !string.IsNullOrEmpty(item.label)) item.label = item.label + " (Copy)";
-                ReassignClonedControlParameters(clone, item);
-                SeparateClonedToggles(clone, slot.item.gameObject);
-                Touch(clone.transform);
+                MSVrcFury.KeepInFolders(model != null ? model.avatar : null, () =>
+                {
+                    var clone = Object.Instantiate(slot.item.gameObject, slot.item.transform.parent);
+                    Undo.RegisterCreatedObjectUndo(clone, UndoName);
+                    clone.name = PlainName(slot.item.gameObject.name) + " (Copy)";
+                    Undo.SetSiblingIndex(clone.transform, slot.item.transform.GetSiblingIndex() + 1, UndoName);
+                    var item = clone.GetComponent<ModularAvatarMenuItem>();
+                    if (item != null && !string.IsNullOrEmpty(item.label)) item.label = item.label + " (Copy)";
+                    ReassignClonedControlParameters(clone, item);
+                    SeparateClonedToggles(clone, slot.item.gameObject);
+                    Touch(clone.transform);
+                });
                 Undo.CollapseUndoOperations(group);
                 return true;
             }
@@ -1202,7 +1308,11 @@ namespace lilMCR.MenuStudio
         {
             if (slot == null || string.IsNullOrEmpty(label)) return false;
             if (slot.IsLilycal && slot.liComponent != null)
-                return MSLilycal.Rename(slot, label);
+            {
+                bool ok = false;
+                MSVrcFury.KeepInFolders(slot.submenu != null ? avatar : null, () => ok = MSLilycal.Rename(slot, label));
+                return ok;
+            }
             if (slot.PropertiesEditable)
             {
                 Rename(slot.item, label);
@@ -1243,8 +1353,14 @@ namespace lilMCR.MenuStudio
         public static void Rename(ModularAvatarMenuItem item, string label)
         {
             if (item == null) return;
+            bool folder = item.Control != null && item.Control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
+                && PlainName(label) != ShownName(item.gameObject);
+            MSVrcFury.KeepInFolders(folder ? item.GetComponentInParent<VRCAvatarDescriptor>(true) : null, () => SetName(item, label ?? ""));
+        }
+
+        static void SetName(ModularAvatarMenuItem item, string label)
+        {
             Undo.RecordObject(item, UndoName);
-            label = label ?? "";
             string plain = PlainName(label);
             bool nameObject = CanNameObject(item, plain);
             if (label != plain || !nameObject) item.label = label.Length > 0 ? label : " ";   // without a label MA shows the object's name

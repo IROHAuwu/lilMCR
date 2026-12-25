@@ -1992,7 +1992,7 @@ namespace liltoon_MCR
             {
                 foreach(Component c in avatarRoot.GetComponentsInChildren(msCycleType, true))
                 {
-                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c)) continue;
+                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c, root)) continue;
                     string rawParam = VrcParamApi.ReadMember(c, "parameter") as string;
                     var states = VrcParamApi.ReadMember(c, "stateNames") as IList;
                     if(string.IsNullOrEmpty(rawParam) || states == null || states.Count < 2) continue;
@@ -2014,7 +2014,7 @@ namespace liltoon_MCR
             {
                 foreach(Component c in avatarRoot.GetComponentsInChildren(msRadialType, true))
                 {
-                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c)) continue;
+                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c, root)) continue;
                     string rawParam = VrcParamApi.ReadMember(c, "parameter") as string;
                     if(string.IsNullOrEmpty(rawParam)) continue;
                     string pName = remap != null ? remap(c.gameObject, rawParam, false) : rawParam;
@@ -2057,7 +2057,7 @@ namespace liltoon_MCR
             {
                 foreach(Component c in avatarRoot.GetComponentsInChildren(msPuppetType, true))
                 {
-                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c)) continue;
+                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c, root)) continue;
                     string px = VrcParamApi.ReadMember(c, "parameterX") as string;
                     string py = VrcParamApi.ReadMember(c, "parameterY") as string;
                     MarkPuppetAxis(px, c.gameObject, valueTypes, observations, remap);
@@ -2071,7 +2071,7 @@ namespace liltoon_MCR
             {
                 foreach(Component c in avatarRoot.GetComponentsInChildren(msSnapType, true))
                 {
-                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c)) continue;
+                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root) || !VrcParamApi.IsBehaviourActive(c, root)) continue;
                     var vals = VrcParamApi.ReadMember(c, "values") as IList;
                     if(vals == null) continue;
                     for(int i = 0; i < vals.Count; i++)

@@ -1619,7 +1619,7 @@ namespace liltoon_MCR.ColorChanger
                             EditorGUILayout.LabelField(share > 0.001f ? F("目前約 {0}% 的頭髮成為挑染", (share * 100f).ToString("0")) : T("這款頭髮沒有找到適合挑染的細髮束"), EditorStyles.miniLabel);
                         }
                     }
-                    if(h.autoStreaks) h.mode = 1;
+                    if(h.autoStreaks && session.hairColors != null) h.mode = 1;
                     if(h.mode == 1)
                         EditorGUILayout.LabelField(T("先找出頭髮原本有哪些顏色（底色、挑染、漸層色…），再分別換成基底／搭配／點綴色或自訂的顏色。"), EditorStyles.wordWrappedMiniLabel);
                     CCUI.PaletteStrip(CCText.TA(h.mode == 1 ? new[] { "基底", "搭配", "點綴" } : new[] { "基底・髮色", "搭配・內側", "點綴・漸層" }),

@@ -63,12 +63,13 @@ namespace lilMCR.BodyStudio
             if (activeTargets.Count == 0) return results;
 
             bool respectShapes = settings.respectActiveBlendShapes;
+            var links = new BodyStudioVrcFuryLinks(ctx.AvatarRootObject, boneResult.BoneMap);
 
             var boundsCache = new Dictionary<SkinnedMeshRenderer, (Bounds origBounds, float maxDisp)>();
 
             if (!toggleEnabled)
             {
-                RestPose rest = BuildRestPose(classification.BodyRenderers, activeTargets, boneResult.PreWorldMatrices, settings, respectShapes);
+                RestPose rest = BuildRestPose(classification.BodyRenderers, activeTargets, links, boneResult.PreWorldMatrices, settings, respectShapes);
                 SolvePoseAndApply(
                     ctx,
                     rest,
@@ -91,7 +92,7 @@ namespace lilMCR.BodyStudio
             if (isBinary)
             {
                 string shapeName = MacaronBodyStudio.FitBlendShapePrefix + "Custom";
-                RestPose rest = BuildRestPose(classification.BodyRenderers, activeTargets, boneResult.PreWorldMatrices, settings, respectShapes);
+                RestPose rest = BuildRestPose(classification.BodyRenderers, activeTargets, links, boneResult.PreWorldMatrices, settings, respectShapes);
                 SolvePoseAndApply(
                     ctx,
                     rest,
@@ -141,7 +142,7 @@ namespace lilMCR.BodyStudio
 
                     string shapeName = MacaronBodyStudio.FitBlendShapePrefix + p;
                     if (rest == null)
-                        rest = BuildRestPose(classification.BodyRenderers, activeTargets, presetPre, settings, respectShapes);
+                        rest = BuildRestPose(classification.BodyRenderers, activeTargets, links, presetPre, settings, respectShapes);
                     SolvePoseAndApply(
                         ctx,
                         rest,
@@ -176,6 +177,7 @@ namespace lilMCR.BodyStudio
         // every preset: it is built once per Execute and only read after that.
         private sealed class RestPose
         {
+            public IReadOnlyDictionary<Transform, Matrix4x4> PreWorld;
             public BodySurfaceBvh BodyBvh;
             public readonly List<RestTarget> Targets = new List<RestTarget>();
             public readonly List<RestBody> Bodies = new List<RestBody>();
@@ -208,6 +210,7 @@ namespace lilMCR.BodyStudio
             public BodyClothGraph Graph;
             public Matrix4x4[] PreBlendedMats;
             public BodySurfaceBvh LayerBvh;
+            public List<(Transform bone, Transform target)> LinkedBones;    // attached by VRCFury later, or null
             public readonly Dictionary<RestTarget, int[]> WeldsOver = new Dictionary<RestTarget, int[]>();
         }
 
@@ -237,11 +240,12 @@ namespace lilMCR.BodyStudio
         private static RestPose BuildRestPose(
             IReadOnlyList<Renderer> bodyRenderers,
             IReadOnlyList<BodyClothingTarget> targets,
+            BodyStudioVrcFuryLinks links,
             IReadOnlyDictionary<Transform, Matrix4x4> preWorld,
             BodyClothSettings settings,
             bool respectShapes)
         {
-            var rest = new RestPose { BodyBvh = BodySurfaceBvh.BuildFromRenderers(bodyRenderers, respectShapes, preWorld) };
+            var rest = new RestPose { PreWorld = preWorld, BodyBvh = BodySurfaceBvh.BuildFromRenderers(bodyRenderers, respectShapes, preWorld) };
             if (rest.BodyBvh.TriangleCount == 0) return rest;
 
             for (int i = 0; i < targets.Count; i++)
@@ -283,6 +287,7 @@ namespace lilMCR.BodyStudio
                     Graph = LinkStackedSurfaces(BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings), restWorldPos, activeTris, layerBvh),
                     PreBlendedMats = preBlendedMats,
                     LayerBvh = layerBvh,
+                    LinkedBones = links.BonesOf(target.Renderer),
                 });
             }
             if (rest.Targets.Count == 0) return rest;
@@ -395,6 +400,8 @@ namespace lilMCR.BodyStudio
             for (int i = 0; i < rest.Targets.Count; i++)
             {
                 RestTarget rt = rest.Targets[i];
+                // VRCFury moves these clothes to the body later. A fit for the place where they are now would dent them.
+                if (BodyStudioVrcFuryLinks.LeftBehind(rt.LinkedBones, rest.PreWorld, postWorld)) continue;
                 Renderer renderer = rt.Target.Renderer;
                 int vc = rt.RestPos.Length;
                 var postWorldPos = new Vector3[vc];

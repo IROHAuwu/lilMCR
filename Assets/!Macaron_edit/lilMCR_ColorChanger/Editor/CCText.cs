@@ -4,6 +4,8 @@ namespace liltoon_MCR.ColorChanger
 {
     public static class CCText
     {
+        public const string OtherAvatar = "換色對象屬於別的角色，上傳或進入 Play 時不會換色。請改選這個角色自己的換色對象。";
+
         public static string T(string zh)
         {
             if(zh == null) return null;
@@ -30,6 +32,7 @@ namespace liltoon_MCR.ColorChanger
 
         static readonly Dictionary<string, string[]> Map = new Dictionary<string, string[]>
         {
+            { "換色對象屬於別的角色，上傳或進入 Play 時不會換色。請改選這個角色自己的換色對象。", new[] { "The recolor target belongs to another avatar, so nothing is recolored when uploading or entering Play mode. Choose a target on this avatar.", "色替え対象が別のアバターのものなので、アップロード時・Play 時に色替えしません。このアバターの色替え対象を選び直してください。", "색 변경 대상이 다른 아바타의 것이라 업로드하거나 Play 모드에 들어갈 때 색을 바꾸지 않습니다. 이 아바타의 색 변경 대상을 다시 선택하세요." } },
             { "點一下展開或收合；右鍵可以移除", new[] { "Click to open or close; right-click to remove", "クリックで開閉、右クリックで削除", "클릭하면 열고 닫기, 오른쪽 클릭으로 제거" } },
             { "拖曳可以調整順序（上面的先套用）", new[] { "Drag to reorder (upper ones apply first)", "ドラッグで順番を変更（上から先にかかります）", "끌어서 순서 변경 (위쪽이 먼저 적용)" } },
             { "這一端用頭髮本來的顏色", new[] { "Use the hair's own color at this end", "この端は髪のもとの色を使う", "이쪽 끝은 머리 원래 색 사용" } },

@@ -1288,24 +1288,24 @@ namespace lilMCR.PCSS
         }
         public static float GetCoverage(GameObject avatar)
         {
-            float v;
+            float v = CoverageFromLight(avatar);
+            if(v > 0f) return Mathf.Clamp(v, 0.5f, 2f);
             string key = CoverageKey(avatar);
             if(LilMCRPcssCoverageStore.Instance.TryGet(key, out v)) return Mathf.Clamp(v, 0.5f, 2f);
             if(EditorPrefs.HasKey(key)) return Mathf.Clamp(EditorPrefs.GetFloat(key, DefaultCoverage), 0.5f, 2f);
-            v = CoverageFromLight(avatar);
-            if(v > 0f) return Mathf.Clamp(v, 0.5f, 2f);
             return Mathf.Clamp(EditorPrefs.GetFloat(LegacyCoverageKey(avatar), DefaultCoverage), 0.5f, 2f);
         }
 
-        // The saved keys do not follow a duplicated avatar, a scene saved under a new name or a move to another PC, so the
-        // light keeps a copy in a field that only light baking uses and that is not in the build. 0: made before this copy.
+        // The saved keys do not follow a duplicated avatar, a scene saved under a new name or closed without saving, or a
+        // move to another PC, so the value on the light comes first: a field that only light baking uses and that is not in
+        // the build. 0: made before this copy.
         private static float CoverageFromLight(GameObject avatar)
         {
             Light l = FindLight(avatar);
             return l != null ? l.shadowRadius : 0f;
         }
 
-        // Saved in EditorPrefs; an in-memory copy records Undo so Ctrl+Z restores it together with the light.
+        // Saved on the light; without one in EditorPrefs, where an in-memory copy records Undo.
         public static void SetCoverage(GameObject avatar, float k)
         {
             string key = CoverageKey(avatar);
@@ -1316,6 +1316,17 @@ namespace lilMCR.PCSS
             k = Mathf.Clamp(k, 0.5f, 2f);
             store.Set(key, k);
             EditorPrefs.SetFloat(key, k);
+            WriteCoverage(avatar, k, "lilMCR PCSS Coverage");
+        }
+
+        private static void WriteCoverage(GameObject avatar, float k, string undoName)
+        {
+            Light l = FindLight(avatar);
+            if(l == null || l.shadowRadius == k) return;
+            Undo.RecordObject(l, undoName);
+            l.shadowRadius = k;
+            EditorUtility.SetDirty(l);
+            if(PrefabUtility.IsPartOfPrefabInstance(l)) PrefabUtility.RecordPrefabInstancePropertyModifications(l);
         }
 
         /// <summary>Writes the coverage values restored by Undo / Redo back to EditorPrefs.</summary>
@@ -1331,12 +1342,7 @@ namespace lilMCR.PCSS
             LilMCRPcssCoverageStore.Instance.Remove(key);
             EditorPrefs.DeleteKey(key);
             EditorPrefs.DeleteKey(LegacyCoverageKey(avatar));
-            Light l = FindLight(avatar);        // still there (switched off) when it belongs to a prefab
-            if(l == null || l.shadowRadius == 0f) return;
-            Undo.RecordObject(l, "lilMCR PCSS Remove");
-            l.shadowRadius = 0f;
-            EditorUtility.SetDirty(l);
-            if(PrefabUtility.IsPartOfPrefabInstance(l)) PrefabUtility.RecordPrefabInstancePropertyModifications(l);
+            WriteCoverage(avatar, 0f, "lilMCR PCSS Remove");        // the light is still there (switched off) when it belongs to a prefab
         }
 
         /// <summary>Approximate size of one shadow-map texel on the avatar (millimeters).</summary>

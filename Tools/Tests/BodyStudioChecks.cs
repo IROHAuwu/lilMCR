@@ -1150,9 +1150,58 @@ public static class BodyStudioChecks
         Require(fitted.sweater - plain.sweater < .003f, $"the charm pushes the sweater {plain} {fitted}");
     }
 
+    // Trousers on their own skeleton, attached by VRCFury after Body Studio has run: no fit for the place they are taken from.
+    static void VrcFuryClothesAreNotFitted()
+    {
+        Type Vf(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VF.Model." + name)).FirstOrDefault(x => x != null);
+        if (Vf("Feature.ArmatureLink") == null) { Debug.Log("BODY SKIP VRCFury is not installed"); return; }
+        Avatar();
+        var plainBody = body;
+        body = Thighs("Body", (a, h) => .082f, 1f);
+        Object.DestroyImmediate(plainBody.gameObject);
+        var trousers = Thighs("Trousers", (a, h) => .0845f, 1f);
+        var outfit = Child(root.transform, "Outfit", 0, 0);
+        var skeleton = Object.Instantiate(root.transform.Find("Armature").gameObject, outfit, false).transform;
+        trousers.transform.SetParent(outfit, false);
+        trousers.bones = trousers.bones.Select(b => skeleton.GetComponentsInChildren<Transform>().First(x => x.name == b.name)).ToArray();
+        trousers.rootBone = trousers.bones[0];
+        var source = trousers.sharedMesh.vertices;
+        studio.toggle.enabled = false;
+
+        // How far the build moves the vertices of the mesh itself.
+        float Fitted(float height)
+        {
+            studio.main = BodyMainParams.Default();
+            studio.main.overallHeight = height;
+            studio.main.thighThickness = SymmetricFloat.Create(1.25f);
+            var copy = Object.Instantiate(root);
+            try
+            {
+                AvatarProcessor.ProcessAvatar(copy);
+                return Apart(copy.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Trousers").sharedMesh.vertices, source);
+            }
+            finally { Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets(); }
+        }
+        bool Warned() => BodyStudioBoneResolver.RunDoctorChecks(root, studio).Any(w => w.Code == "BS_VRCFURY_LINK" && w.Context is Component c && c.transform == outfit);
+
+        Require(!Warned(), "a warning without a link");
+        Require(Fitted(1.03f) > .002f, "the trousers are not fitted without a link, the test covers nothing");
+
+        object link = System.Activator.CreateInstance(Vf("Feature.ArmatureLink"), true);
+        link.GetType().GetField("propBone", All).SetValue(link, trousers.rootBone.gameObject);
+        link.GetType().GetField("recursive", All).SetValue(link, true);
+        var fury = outfit.gameObject.AddComponent(Vf("VRCFury"));
+        fury.GetType().GetField("content", All).SetValue(fury, link);
+
+        Require(Warned(), "no warning for the linked trousers");
+        float left = Fitted(1.03f), thicker = Fitted(1f);
+        Require(left < 1e-5f, $"the linked trousers are fitted {left * 1000:F1} mm before they are moved");
+        Require(thicker > .002f, "thicker legs alone do not move the trousers any more");
+    }
+
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
         FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
-        OneMenu, OneMenuContainerOff };
+        VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 
     static void InOpenScene(Action test)
     {

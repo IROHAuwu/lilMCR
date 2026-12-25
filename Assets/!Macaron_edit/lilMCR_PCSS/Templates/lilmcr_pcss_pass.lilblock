@@ -43,6 +43,7 @@
             #pragma skip_variants LIGHTMAP_SHADOW_MIXING
             #pragma skip_variants SHADOWS_SHADOWMASK
             #pragma multi_compile_instancing
+            #pragma multi_compile_fog
             #if !defined(LIL_LITE)
                 #pragma shader_feature_local _ _MCR_INDENT_ON
                 #pragma shader_feature_local _ _MCR_INDENT_BREAST_ON

@@ -370,6 +370,150 @@ public static class HairEyeChecks
         }
     }
 
+    // Three squares in one slot: something to remove, the eyes, the skin. The first two have the same UVs, like the halves of a face.
+    static Mesh Squares(Vector3 move, bool dropVertices, params int[] kept)
+    {
+        var points = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>(); var cut = new List<Vector3>();
+        for (int square = 0; square < 3; square++)
+        {
+            bool keep = kept.Contains(square);
+            if (!keep && dropVertices) continue;
+            if (keep) tris.AddRange(new[] { 0, 1, 2, 1, 3, 2 }.Select(i => i + points.Count));
+            for (int i = 0; i < 4; i++)
+            {
+                points.Add(new Vector3(square * 3 + i % 2, i / 2, 0f) + move);
+                uvs.Add(new Vector2(i % 2, i / 2 + (square == 2 ? 5 : 0)));
+                cut.Add(square == 0 ? Vector3.back : Vector3.zero);
+            }
+        }
+        var mesh = new Mesh { name = "Face", vertices = points.ToArray(), uv = uvs.ToArray(), triangles = tris.ToArray() };
+        mesh.RecalculateNormals(); mesh.RecalculateTangents();
+        mesh.AddBlendShapeFrame("Cut", 100f, cut.ToArray(), null, null);
+        return mesh;
+    }
+
+    // Sheer Hair with the second square selected.
+    static Component HairOnSquares(List<Object> made, out SkinnedMeshRenderer face, out FieldInfo triangleCount, out object area)
+    {
+        var root = new GameObject("HairRemovedFaces"); root.AddComponent<Animator>(); made.Add(root);
+        SkinnedMeshRenderer Part(string name, Mesh mesh)
+        {
+            var g = new GameObject(name); g.transform.SetParent(root.transform, false); made.Add(mesh);
+            var m = new Material(Shader.Find("lilToon")) { name = name }; made.Add(m);
+            var r = g.AddComponent<SkinnedMeshRenderer>(); r.sharedMesh = mesh; r.sharedMaterials = new[] { m }; return r;
+        }
+        face = Part("Face", Squares(Vector3.zero, false, 0, 1, 2));
+        var strands = Part("Hair", new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } });
+        var holder = new GameObject("SheerHair"); holder.transform.SetParent(root.transform, false);
+        var s = holder.AddComponent(Find("Macaron.Hair.MacaronSheerHair")); var type = s.GetType();
+        type.GetField("face").SetValue(s, face);
+        var target = Activator.CreateInstance(Find("Macaron.Hair.HairTarget"));
+        target.GetType().GetField("renderer").SetValue(target, strands);
+        ((IList)type.GetField("hair").GetValue(s)).Add(target);
+        area = Activator.CreateInstance(Find("Macaron.Hair.FaceSelection"));
+        area.GetType().GetField("triangles").SetValue(area, new[] { 2, 3 });
+        triangleCount = area.GetType().GetField("triangleCount");
+        triangleCount.SetValue(area, 6);
+        ((IList)type.GetField("selection").GetValue(s)).Add(area);
+        return s;
+    }
+
+    // The corners of the area the hair is see-through over, once for each of the three levels.
+    static bool ShowsEyes(Mesh mesh, Material[] materials, Vector3 move)
+    {
+        var points = mesh.vertices;
+        var eyes = new[] { 0, 1, 2, 1, 3, 2 }.Select(i => new Vector3(3 + i % 2, i / 2, 0f) + move).ToArray();
+        var masks = Enumerable.Range(0, mesh.subMeshCount).Where(i => i < materials.Length && materials[i] != null && materials[i].shader.name == "Hidden/Macaron/HairMask").ToArray();
+        return masks.Length == 3 && masks.All(i => mesh.GetTriangles(i).Select(v => points[v]).SequenceEqual(eyes));
+    }
+
+    // Other tools remove faces from the slot of the eyes before Sheer Hair runs: the numbers of the selected triangles change.
+    static void CheckRemovedFaces()
+    {
+        var made = new List<Object>();
+        try
+        {
+            var s = HairOnSquares(made, out var face, out var triangleCount, out var area);
+            var inputs = Find("Macaron.Hair.HairInput").GetMethod("FromRenderers", Static);
+            void Build(string what, Mesh left, Mesh before, int count, Action<string, object> check)
+            {
+                if (left != face.sharedMesh) made.Add(left);
+                triangleCount.SetValue(area, count);
+                var input = (IDictionary)inputs.Invoke(null, new object[] { s });
+                object state = input[face];
+                state.GetType().GetField("mesh").SetValue(state, left);
+                state.GetType().GetField("before").SetValue(state, before);
+                object result = Find("Macaron.Hair.HairBuilder").GetMethod("Build", Static).Invoke(null, new object[] { s, input, true });
+                try { check(what + ": ", result); }
+                finally { result.GetType().GetMethod("Destroy").Invoke(result, null); }
+            }
+            Action<string, object> Eyes(Vector3 move) => (what, result) =>
+            {
+                Require(Field<string>(result, "error") == null, what + Field<string>(result, "error"));
+                object output = Field<IDictionary>(result, "outputs")[face];
+                Require(ShowsEyes(Field<Mesh>(output, "mesh"), Field<Material[]>(output, "materials"), move), what + "the area is not the eyes");
+            };
+            void Refused(string what, object result) => Require(Field<string>(result, "error") != null, what + "accepted");
+            void NoArea(string what, object result)
+            {
+                Require(Field<string>(result, "error") == null, what + Field<string>(result, "error"));
+                Require(Field<IDictionary>(result, "outputs").Count == 0 && Field<List<string>>(result, "warnings").Count == 1, what + "no word about it");
+            }
+            Mesh whole = face.sharedMesh; Vector3 none = Vector3.zero, up = Vector3.up * .3f;
+            Build("nothing removed", whole, whole, 6, Eyes(none));
+            foreach (int count in new[] { 6, 0 })   // 0: a selection without the size of its slot
+            {
+                Build("build " + count, Squares(none, true, 1, 2), whole, count, Eyes(none));
+                Build("preview " + count, Squares(none, false, 1, 2), whole, count, Eyes(none));
+            }
+            Build("preview of a moved face", Squares(up, false, 1, 2), whole, 6, Eyes(up));
+            Build("the eyes removed", Squares(none, true, 0, 2), whole, 6, NoArea);
+            var empty = Squares(none, true, 0); empty.triangles = new int[3];
+            Build("the slot removed", empty, whole, 6, NoArea);
+            Build("another face", Squares(up, true, 1, 2), whole, 6, Refused);
+            Build("selected on another face", Squares(none, true, 1, 2), whole, 5, Refused);
+            Build("unknown before", Squares(none, true, 1, 2), null, 6, Refused);
+            Require(Field<int[]>(area, "triangles").SequenceEqual(new[] { 2, 3 }), "the selection of the component changed");
+        }
+        finally { foreach (var o in made) if (o != null) Object.DestroyImmediate(o); }
+    }
+
+    // The same through a whole build: a Shape Changer deletes the first square.
+    static void CheckFacesRemovedByModularAvatar()
+    {
+        Type Optional(string name) => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
+        Type changer = Optional("nadena.dev.modular_avatar.core.ModularAvatarShapeChanger"), descriptor = Optional("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor");
+        if (changer == null || descriptor == null) { Debug.Log("GEOMETRY SKIP Modular Avatar or the VRChat SDK is not installed"); return; }
+        var processor = Find("nadena.dev.ndmf.AvatarProcessor");
+        var made = new List<Object>();
+        try
+        {
+            var s = HairOnSquares(made, out var face, out _, out _);
+            var root = face.transform.root.gameObject; root.AddComponent(descriptor);
+            var cutter = new GameObject("Cutter"); cutter.transform.SetParent(root.transform, false);
+            var changes = cutter.AddComponent(changer);
+            var shape = Activator.CreateInstance(Find("nadena.dev.modular_avatar.core.ChangedShape"));
+            void Set(string name, object value) => shape.GetType().GetField(name).SetValue(shape, value);
+            var reference = Activator.CreateInstance(Find("nadena.dev.modular_avatar.core.AvatarObjectReference"));
+            reference.GetType().GetMethod("Set").Invoke(reference, new object[] { face.gameObject });
+            Set("Object", reference); Set("ShapeName", "Cut");
+            Set("ChangeType", Enum.Parse(Find("nadena.dev.modular_avatar.core.ShapeChangeType"), "Delete"));
+            ((IList)changer.GetProperty("Shapes").GetValue(changes)).Add(shape);
+
+            processor.GetMethod("ProcessAvatar", new[] { typeof(GameObject) }).Invoke(null, new object[] { root });
+
+            Require(s == null, "Sheer Hair was refused");
+            Require(face.sharedMesh.vertices.All(p => p.x > 2f), "Modular Avatar removed nothing");
+            Require(ShowsEyes(face.sharedMesh, face.sharedMaterials, Vector3.zero), "the area is not the eyes");
+        }
+        finally
+        {
+            // The build may have stored the materials of the test among its assets.
+            processor.GetMethod("CleanTemporaryAssets", Type.EmptyTypes).Invoke(null, null);
+            foreach (var o in made) if (o != null) Object.DestroyImmediate(o);
+        }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch project only");
@@ -397,6 +541,8 @@ public static class HairEyeChecks
         Test("hair shaders with Skin Press", CheckHairSkinPressVariants);
         Test("hair of another avatar", CheckForeignRenderers);
         Test("hair part without a material slot", CheckHiddenHairPart);
+        Test("hair area after faces were removed", CheckRemovedFaces);
+        Test("hair area after Modular Avatar removed faces", CheckFacesRemovedByModularAvatar);
         string result = $"GEOMETRY RESULT passed={passed} failed={failed}";
         Debug.Log(result);
         return result;

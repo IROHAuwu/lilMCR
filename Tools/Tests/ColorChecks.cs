@@ -531,6 +531,47 @@ public static class ColorChecks
         try { string shown = weigh(); root.SetActive(false); string hidden = weigh(); Check("hidden outfit keeps its weights", shown == hidden && shown.Contains(":"), shown + " / hidden " + hidden); }
         finally { ((IDisposable)session).Dispose(); Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
     }
+    // A component copied to another avatar still names the first one: that one must stay as it is.
+    static void TargetOnAnotherAvatar()
+    {
+        var descriptor = Find("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor"); var processor = Find("nadena.dev.ndmf.AvatarProcessor");
+        foreach (bool own in new[] { true, false })
+        {
+            var m = Mat("Target" + own, Png("target.png")); GameObject first = new GameObject("CC First", descriptor), second = new GameObject("CC Second", descriptor);
+            try
+            {
+                Renderer a = Quad(first, "A", m, new Rect(0, 0, 1, 1)), b = Quad(second, "B", m, new Rect(0, 0, 1, 1));
+                var c = Blue(first, m); c.transform.SetParent(second.transform, false); if (own) Set(c, "scope", second.transform);
+                processor.GetMethod("ProcessAvatar", new[] { typeof(GameObject) }).Invoke(null, new object[] { second });
+                Check(own ? "target on the same avatar" : "target on another avatar", a.sharedMaterial == m && (b.sharedMaterial != m) == own, "other avatar kept=" + (a.sharedMaterial == m) + " own avatar recolored=" + (b.sharedMaterial != m));
+            }
+            finally { Object.DestroyImmediate(first); Object.DestroyImmediate(second); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); processor.GetMethod("CleanTemporaryAssets", All).Invoke(null, null); }
+        }
+    }
+    // Automatic streaks come in left / right pairs, also on an avatar that is turned in the scene.
+    static void StreakPairs()
+    {
+        const string ns = "liltoon_MCR.ColorChanger."; Func<string, object> make = n => Activator.CreateInstance(Find(ns + n));
+        var root = new GameObject("CC Turned"); var got = new List<string>();
+        try
+        {
+            foreach (float turn in new[] { 0f, 90f })
+            {
+                root.transform.rotation = Quaternion.Euler(0, turn, 0); var session = make("CCSession"); object job = make("CCTexJob"), group = make("CCGroup"), main = make("CCFamily"), slot = make("CCSlot");
+                Set(session, "frame", Call(Find(ns + "CCAvatarFrame"), null, "Find", root)); Set(group, "family", main); Set(slot, "partPath", "Hair"); ((IList)Get(job, "groups")).Add(group); ((IList)Get(session, "outfitJobs")).Add(job);
+                Func<Vector3, float, object> piece = (at, area) =>
+                {
+                    var p = make("CCPiece"); Set(p, "slot", slot); Set(p, "area", area); Set(p, "visible", new[] { area }); Set(p, "anchor", 0); Set(p, "bounds", new Bounds(root.transform.TransformPoint(at), Vector3.one * .05f)); ((IList)Get(job, "pieces")).Add(p); return p;
+                };
+                piece(Vector3.zero, .888f); List<object>[] sides = new[] { -.1f, .1f }.Select(x => Enumerable.Range(0, 4).Select(i => piece(new Vector3(x, i * .1f, i * .03f), .014f)).ToList()).ToArray();
+                Call(session.GetType(), session, "BalanceStrands", main, new Vector3[4], 1f, 1f, 0f, 0f, make("CCOutfitSettings"));
+                string[] v = sides.Select(s => string.Concat(s.Select(p => (int)Get(p, "variant")))).ToArray(); got.Add(v[0]);
+                Check("streaks in pairs at " + turn, v[0] == v[1] && v[0].Contains('2') && v[0].Contains('3'), "left " + v[0] + " right " + v[1]); ((IDisposable)session).Dispose();
+            }
+            Check("streaks of a turned avatar", got[0] == got[1], string.Join(" / ", got));
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
     static void HairTexels()
     {
         const int N = 256; var tex = Png("hair.png", N, N);
@@ -762,7 +803,7 @@ public static class ColorChecks
     static void Fixed()
     {
         Test("hidden outfit", SwitchedOffHolder); Test("EditorOnly parent", EditorOnlyParent); Test("outfit animator", OutfitAnimator); Test("uv placement", UvPlacement);
-        Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("hair texels", HairTexels);
+        Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Test("streak pairs", StreakPairs); Pixels("target on another avatar", TargetOnAnotherAvatar); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("hair texels", HairTexels);
         Pixels("ears on the hair texture", EarsOnHairTexture); Pixels("hair outlines", HairOutlines); Pixels("outfit textures", OutfitTextures);
         Pixels("photo layer region", PhotoLayerRegion); Pixels("photo PSD copy and move", PhotoPsdCopyAndMove);
         Pixels("switched off features", SwitchedOffFeatures); Pixels("reused preview textures", ReusedPreviewTextures); Pixels("mask files", MaskFiles); Pixels("build texture", BuildTexture);

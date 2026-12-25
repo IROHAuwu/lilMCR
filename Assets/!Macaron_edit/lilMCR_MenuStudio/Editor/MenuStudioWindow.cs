@@ -649,8 +649,7 @@ namespace lilMCR.MenuStudio
             split = Mathf.Clamp(split, 0, pages.Count - 1);
             var shown = pages[split];
             int offset = 0;
-            int pageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
-            for (int i = 0; i < split; i++) offset += pageCap;
+            for (int i = 0; i < split; i++) offset += MSPage.MaxControls - 1;
 
             Rect rect = GUILayoutUtility.GetRect(WheelSize, WheelSize, GUILayout.Width(WheelSize), GUILayout.Height(WheelSize));
             Vector2 c = rect.center;
@@ -909,6 +908,8 @@ namespace lilMCR.MenuStudio
             string confirm = isHideOnly
                 ? MSText.F("要把「{0}」從選單中隱藏嗎？（可用 Ctrl+Z 復原）", MSEdit.PlainName(s.name))
                 : MSText.F("「{0}」裡面還有 {1} 個項目，一起刪除？", MSEdit.PlainName(s.name), inside);
+            int hidden = !s.IsVrcFury && (s.installTarget == null || MSEdit.IsItemOfAccessory(s)) ? MSVrcFury.CountUndeletable(s.submenu) : 0;
+            if (hidden > 0) confirm += "\n\n" + MSText.F("其中 {0} 個 VRCFury 項目不能刪除，只會從選單隱藏。", hidden);
             if ((isHideOnly || inside > 0) && !EditorUtility.DisplayDialog("Menu Studio", confirm, isHideOnly ? MSText.T("從選單隱藏") : MSText.T("刪除"), MSText.T("取消")))
                 return;
             Restructure(new[] { s }, () =>
@@ -1177,6 +1178,13 @@ namespace lilMCR.MenuStudio
 
         void Drop(MSSlot src, List<MSSlot> shown, int offset, int sector, bool groupReady, int hoverZone)
         {
+            int part = offset / (MSPage.MaxControls - 1);
+            if (sector == 0 && part > 0)
+            {
+                // Onto Previous: the end of the page before.
+                if (MSEdit.MoveOnWheel(src, page, offset, part - 1, avatar)) ForceDirty();
+                return;
+            }
             if (sector == 0 && page.parent != null && MSEdit.CanDropIntoPage(src, page.parent))
             {
                 // Onto Back: up one level, at the end of the parent menu.
@@ -1219,16 +1227,13 @@ namespace lilMCR.MenuStudio
                 }
                 return;
             }
-            int index = dstIndex + (hoverZone > 0 ? 1 : 0);
-            int maxPageCap = (VRCExpressionsMenu.MAX_CONTROLS > 1000 ? 8 : VRCExpressionsMenu.MAX_CONTROLS) - 1;
             if (dst.kind == MSSlotKind.More && dst.submenu != null && !src.IsVrcFury)
             {
                 if (MSEdit.CanDropIntoPage(src, dst.submenu) && MSEdit.Move(src, dst.submenu, 0, avatar)) ForceDirty();
                 return;
             }
-            // Taking a control off this page pulls the next one over: one further, or it stays here.
-            if (dst.kind == MSSlotKind.More && dst.submenu == null) index = offset + maxPageCap + (page.slots.IndexOf(src) < offset + maxPageCap ? 1 : 0);
-            if (MSEdit.Move(src, page, index, avatar)) ForceDirty();
+            bool next = dst.kind == MSSlotKind.More && dst.submenu == null;
+            if (MSEdit.MoveOnWheel(src, page, next ? dstIndex : dstIndex + (hoverZone > 0 ? 1 : 0), next ? part + 1 : part, avatar)) ForceDirty();
         }
 
         void ShowSlotContextMenu(MSSlot s)
@@ -1409,6 +1414,7 @@ namespace lilMCR.MenuStudio
                 {
                     if (s.item != item) continue;
                     if (p != page) Navigate(p);
+                    split = Mathf.Max(0, p.SplitPages(moreLabel, showMoreIndex).FindIndex(shown => shown.Contains(s)));
                     selected = s; renameFor = s; renameBuffer = item.name; focusRename = rename;
                     return;
                 }

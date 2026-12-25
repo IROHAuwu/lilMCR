@@ -1,6 +1,6 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules.
 // Unity -batchmode -projectPath <copy> -executeMethod EdgeFadeChecks.Run -logFile <log>   (with a graphics device)
-// In an open editor call EdgeFadeChecks.RunAll(): it runs the checks that touch neither the scene nor the project.
+// In an open editor call EdgeFadeChecks.RunAll(): it runs the checks that leave the scene and the project as they are.
 // Edge Fade UV coverage, Material Variants and reuse of its files, and the Mask Generator after a script reload.
 using System;
 using System.Collections.Generic;
@@ -134,22 +134,29 @@ public static class EdgeFadeChecks
     static Renderer Card(Material m)
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        return NewCard(m);
+    }
+
+    static Renderer NewCard(Material m)
+    {
         var root = new GameObject(Name); root.AddComponent<Animator>();
         var card = GameObject.CreatePrimitive(PrimitiveType.Quad); card.transform.SetParent(root.transform, false);
         var r = card.GetComponent<Renderer>(); r.sharedMaterial = m;
         return r;
     }
 
-    static Material Apply(Renderer r, float width, float unmix = 1f, bool fromTexture = false)
+    static List<string> applyMessages;
+    static Material Apply(Renderer r, float width, float unmix = 1f, bool fromTexture = false, string mode = "Transparent")
     {
         Type st = Find("lilMCR.EdgeFade.EdgeFadeSettings"), tt = Find("lilMCR.EdgeFade.EdgeFadeTarget"), apply = Find("lilMCR.EdgeFade.EdgeFadeApply");
         object s = Activator.CreateInstance(st), t = Activator.CreateInstance(tt);
         st.GetField("width").SetValue(s, width); st.GetField("maskResolution").SetValue(s, 256); st.GetField("unmix").SetValue(s, unmix);
+        st.GetField("renderMode").SetValue(s, Enum.Parse(st.GetNestedType("RenderMode"), mode));
         tt.GetField("renderer").SetValue(t, r); tt.GetField("triangleCount").SetValue(t, 2);
         tt.GetField("triangles").SetValue(t, new[] { 0, 1 }); tt.GetField("edgeTriangles").SetValue(t, fromTexture ? new int[0] : new[] { 0, 1 });
         var info = apply.GetMethod("ReadInfo", All).Invoke(null, new object[] { r.sharedMaterial });
         if (info != null) tt.GetField("originalMaterial").SetValue(t, apply.GetMethod("LoadOriginal", All).Invoke(null, new[] { info }));
-        var messages = new List<string>();
+        var messages = applyMessages = new List<string>();
         Require((bool)apply.GetMethod("Apply", All).Invoke(null, new[] { s, t, messages }), string.Join(" ", messages));
         return r.sharedMaterial;
     }
@@ -167,6 +174,86 @@ public static class EdgeFadeChecks
             Require(m.GetColor("_Color") == Color.red, "the values of the variant are lost");
         }
         Require(variant.isVariant && variant.parent == parent && variant.shader == MacaronCore.MainShader, "the source variant was changed");
+    }
+
+    // Apply again: a change made on the applied material stays, everything Edge Fade writes starts from the original.
+    static void CheckApplyAgain()
+    {
+        Material main = NewAsset(new Material(MacaronCore.MainShader), "Again.mat");
+        main.SetFloat("_Cutoff", .4f); main.SetFloat("_Cull", 0f); main.SetFloat("_ZWrite", 0f); main.renderQueue = 2100;
+        Material variant = NewAsset(new Material(main) { parent = main }, "AgainVariant.mat");
+        Material multi = NewAsset(new Material(Shader.Find("_lil/lilToonMulti")), "AgainMulti.mat");
+        Material plain = NewAsset(new Material(Shader.Find("lilToon")), "AgainPlain.mat");
+        string[] modeProperties = { "_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_AlphaToMask", "_ZWrite", "_ZTest", "_Cutoff", "_Cull" };
+        string Mode(Material m) => m.shader.name + " " + m.renderQueue + " " + string.Join(" ", modeProperties.Select(p => m.GetFloat(p)));
+        foreach (Material source in new[] { main, variant, plain, multi })
+        {
+            string before = EditorJsonUtility.ToJson(source);
+            var r = NewCard(source);
+            try
+            {
+                // What each mode makes of the untouched original.
+                var fresh = new Dictionary<string, string>();
+                string[] modes = { "Transparent", "AlphaToCoverage", "Keep" };
+                foreach (string mode in modes) { fresh[mode] = Mode(Apply(r, .1f, 1f, false, mode)); r.sharedMaterial = source; }
+
+                Material m = Apply(r, .1f);
+                string file = AssetDatabase.GetAssetPath(m);
+                m.SetFloat("_ShadowBorder", .123f);
+                m.SetFloat("_UseRim", 1f);
+                foreach (string mode in new[] { "Transparent", "AlphaToCoverage", "Transparent", "Keep", "AlphaToCoverage", "Keep", "Keep", "Transparent" })
+                {
+                    m.SetFloat("_AlphaMaskScale", .5f);
+                    m = Apply(r, .3f, 1f, false, mode);
+                    string what = source.name + ", " + mode + ": ";
+                    Require(AssetDatabase.GetAssetPath(m) == file, what + "new files");
+                    Require(Mathf.Abs(m.GetFloat("_ShadowBorder") - .123f) < 1e-4f && m.GetFloat("_UseRim") == 1f, what + "a change on the applied material is lost");
+                    Require(Mode(m) == fresh[mode], what + Mode(m) + ", from the original " + fresh[mode]);
+                    Require(m.GetFloat("_AlphaMaskScale") == 1f && m.GetFloat("_AlphaMaskMode") == 1f && AssetDatabase.GetAssetPath(m.GetTexture("_AlphaMask")) == file.Replace(".mat", "_Mask.png"), what + "wrong mask values");
+                }
+                // The mode of these is up to the user.
+                foreach (string mode in source == multi ? modes : new[] { "Keep" })
+                {
+                    m = Apply(r, .1f, 1f, false, mode);
+                    if (source == multi) m.SetFloat("_TransparentMode", 2f); else m.shader = Shader.Find("Hidden/lilToonTransparent");
+                    m.SetFloat("_DstBlend", 10f); m.SetFloat("_Cutoff", .002f); m.renderQueue = 2470;
+                    string own = Mode(m);
+                    m = Apply(r, .3f, 1f, false, mode);
+                    Require(Mode(m) == own && (source != multi || m.GetFloat("_TransparentMode") == 2f), source.name + ", " + mode + ": the mode set by hand is lost: " + Mode(m) + ", not " + own);
+                }
+                if (source == plain)
+                {
+                    m = Apply(r, .1f);
+                    m.shader = Shader.Find("Hidden/lilToonTransparentOutline");
+                    m = Apply(r, .3f);
+                    Require(m.shader.name == "Hidden/lilToonTransparentOutline" && m.GetFloat("_DstBlend") == 10f, "the outline switched on by hand is lost: " + m.shader.name);
+                    m = Apply(r, .3f, 1f, false, "Keep");
+                    Require(Mode(m) == fresh["Keep"], "Keep after a change of the shader: " + Mode(m));
+                }
+                Require(EditorJsonUtility.ToJson(source) == before, source.name + " was changed");
+                Require((bool)Find("lilMCR.EdgeFade.EdgeFadeApply").GetMethod("Restore", All).Invoke(null, new object[] { r, 0 }) && r.sharedMaterial == source, source.name + " does not come back");
+            }
+            finally { Object.DestroyImmediate(r.transform.root.gameObject); }
+        }
+    }
+
+    // Without its original an applied material is faded a second time: the user is told.
+    static void CheckLostOriginal()
+    {
+        var source = NewAsset(new Material(MacaronCore.MainShader), "Lost.mat");
+        var r = NewCard(source);
+        try
+        {
+            bool Warned(Material m) => applyMessages.Contains((string)Find("lilMCR.EdgeFade.EFText").GetMethod("F", All).Invoke(null,
+                new object[] { "{0}：這個材質已經含有邊緣淡出的遮罩（可能是轉換或複製出來的），再套用會疊加兩次淡出。請改從原本的材質套用。", new object[] { m.name } }));
+            var first = Apply(r, .1f);
+            Apply(r, .2f);
+            Require(!Warned(source) && !Warned(first), "a warning although the original is there");
+            AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(source));
+            Apply(r, .3f);
+            Require(Warned(first), "no warning about the second fade: " + string.Join(" ", applyMessages));
+        }
+        finally { Object.DestroyImmediate(r.transform.root.gameObject); }
     }
 
     // The NDMF preview of another tool keeps in-memory copies of the applied material.
@@ -254,13 +341,40 @@ public static class EdgeFadeChecks
 
     static readonly Action[] OpenProjectChecks = { CheckDoubledCard, CheckOldMask, CheckCull, CheckHover };
 
+    // These write files, which are deleted again.
+    static readonly Action[] FileChecks = { CheckApplyAgain, CheckLostOriginal };
+
+    static void WithFiles(Action check)
+    {
+        string generated = MacaronCore.GeneratedDir, parent = System.IO.Path.GetDirectoryName(generated).Replace('\\', '/');
+        bool hadGenerated = AssetDatabase.IsValidFolder(generated), hadParent = AssetDatabase.IsValidFolder(parent);
+        const string historyKey = "lilMCR.EdgeFade.FileHistory";
+        string history = SessionState.GetString(historyKey, "");
+        GameObject[] Markers() => Resources.FindObjectsOfTypeAll<GameObject>().Where(g => g.name.StartsWith("lilMCR Edge Fade Revision ")).ToArray();
+        GameObject[] markers = Markers();
+        Undo.IncrementCurrentGroup();
+        int group = Undo.GetCurrentGroup();
+        MacaronCore.EnsureFolder(Folder);
+        try { check(); }
+        finally
+        {
+            Undo.RevertAllDownToGroup(group);
+            SessionState.SetString(historyKey, history);
+            foreach (GameObject marker in Markers().Except(markers)) Object.DestroyImmediate(marker);
+            AssetDatabase.DeleteAsset(Folder);
+            AssetDatabase.DeleteAsset(generated + "/" + Name);
+            if (!hadGenerated) AssetDatabase.DeleteAsset(generated);
+            if (!hadParent && parent != "Assets") AssetDatabase.DeleteAsset(parent);
+        }
+    }
+
     public static string RunAll()
     {
         var report = new System.Text.StringBuilder();
         int failed = 0;
-        foreach (var check in OpenProjectChecks)
+        foreach (var check in OpenProjectChecks.Concat(FileChecks))
         {
-            try { check(); report.AppendLine("EDGEFADE PASS " + check.Method.Name); }
+            try { if (FileChecks.Contains(check)) WithFiles(check); else check(); report.AppendLine("EDGEFADE PASS " + check.Method.Name); }
             catch (Exception e) { failed++; report.AppendLine("EDGEFADE FAIL " + check.Method.Name + " | " + e.GetBaseException()); }
         }
         return report + "EDGEFADE RESULT failed=" + failed;
@@ -281,6 +395,7 @@ public static class EdgeFadeChecks
         Test("piece across the tile border", CheckAcrossBorder);
         Test("pick across the tile border", CheckPickAcrossBorder);
         foreach (var check in OpenProjectChecks) Test(check.Method.Name, check);
+        foreach (var check in FileChecks) Test(check.Method.Name, () => WithFiles(check));
         Test("material variant", CheckVariant);
         Test("apply again with preview copies", CheckReuse);
         Test("main texture that is not changed", CheckUnchangedMain);

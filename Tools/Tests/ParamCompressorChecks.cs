@@ -152,6 +152,40 @@ public static class ParamCompressorChecks
         Require(added != go && !outfit.activeSelf && MacaronParamCompressorSetup.Has(root), "compressor in a hidden outfit");
     }
 
+    // An avatar that is hidden in the scene costs the same as a visible one; a control that is switched off inside it costs nothing.
+    static void EstimateOfHiddenAvatar()
+    {
+        NewAvatar(true); AddBools("A", 300);
+        var scene = new GameObject("ParamCheckParent");
+        try
+        {
+            var radial = Child("Radial").AddComponent<lilMCR.MenuStudio.MacaronMenuRadial>();
+            radial.parameter = "Radial";
+            radial.drives.Add(new lilMCR.MenuStudio.MSDrive());
+            var cycle = Child("Cycle").AddComponent<lilMCR.MenuStudio.MacaronMenuCycle>();
+            cycle.parameter = "Cycle";
+            cycle.stateNames = new List<string> { "a", "b", "c" };
+            MacaronParamEstimate.Result Read() => MacaronParamEstimate.Estimate(root, compressor);
+            MacaronParamEstimate.Result shown = Read();
+            Require(shown.Before == 316, "visible avatar: " + shown.Before);
+            void Same(string when)
+            {
+                MacaronParamEstimate.Result r = Read();
+                Require(r.Before == shown.Before && r.AfterNative == shown.AfterNative && r.OptimizedInts == shown.OptimizedInts && r.After == shown.After,
+                    $"{when}: {r.Before} / {r.AfterNative} / {r.After} instead of {shown.Before} / {shown.AfterNative} / {shown.After}");
+            }
+            root.SetActive(false);
+            Same("hidden avatar");
+            root.SetActive(true);
+            root.transform.SetParent(scene.transform, false);
+            scene.SetActive(false);
+            Same("avatar in a hidden group");
+            radial.gameObject.SetActive(false);
+            Require(Read().Before == shown.Before - 8, "a radial that is switched off still counts: " + Read().Before);
+        }
+        finally { root.transform.SetParent(null, false); Object.DestroyImmediate(scene); }
+    }
+
     // The estimate reads the menu asset of an MA Menu Item, and MA Merge Motion, like the build that comes after Modular Avatar.
     static void EstimateReadsMenuAssetAndMergeMotion()
     {
@@ -280,7 +314,7 @@ public static class ParamCompressorChecks
         }
     }
 
-    static readonly Action[] OpenSceneChecks = { SwitchedOffCompressor, EstimateReadsMenuAssetAndMergeMotion, SteppedMaterialRadial, SwitchedMaterialsAreSynced };
+    static readonly Action[] OpenSceneChecks = { SwitchedOffCompressor, EstimateOfHiddenAvatar, EstimateReadsMenuAssetAndMergeMotion, SteppedMaterialRadial, SwitchedMaterialsAreSynced };
 
     public static string RunOpenScene()
     {

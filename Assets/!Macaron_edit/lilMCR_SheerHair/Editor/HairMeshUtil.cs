@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -292,6 +293,46 @@ namespace Macaron.Hair
 
     internal static class SelectionUtil
     {
+        /// <summary>
+        /// For every triangle a sub mesh had before: its number in the mesh that is left after a tool removed faces, -1 when it
+        /// is gone. Null when the mesh changed in any other way. Such a tool keeps the order of the triangles.
+        /// </summary>
+        public static int[] NumbersAfterRemoval(Mesh before, Mesh after, int sub)
+        {
+            int[] old = before.GetTriangles(sub), now = after.GetTriangles(sub);
+            int count = old.Length / 3, left = now.Length / 3;
+            if (left >= count) return null;
+            // Modular Avatar leaves one triangle without an area in a sub mesh that lost all of its faces.
+            if (left == 1 && now[0] == now[1] && now[1] == now[2]) return Enumerable.Repeat(-1, count).ToArray();
+
+            Vector3[] p0 = before.vertices, p1 = after.vertices;
+            Vector2[] uv0 = before.uv, uv1 = after.uv;
+            if (p0.Length != before.vertexCount || p1.Length != after.vertexCount) return null;
+            bool hasUv = uv0.Length == p0.Length && uv1.Length == p1.Length;
+            bool SameUv(int a, int b) => !hasUv || uv0[a].Equals(uv1[b]);
+            bool SamePlace(int a, int b) => p0[a].Equals(p1[b]) && SameUv(a, b);
+
+            int[] Walk(Func<int, int, bool> same)
+            {
+                var numbers = new int[count];
+                int next = 0;
+                for (int t = 0; t < count; t++)
+                {
+                    int a = t * 3, b = next * 3;
+                    bool found = next < left && same(old[a], now[b]) && same(old[a + 1], now[b + 1]) && same(old[a + 2], now[b + 2]);
+                    numbers[t] = found ? next++ : -1;
+                }
+                return next == left ? numbers : null;
+            }
+
+            // The preview keeps every vertex, a build drops the unused ones. With all vertices still there, their numbers also
+            // tell faces apart that lie on each other, and find them when a preview in between moved them.
+            bool allVertices = p1.Length >= p0.Length;
+            return (allVertices ? Walk((a, b) => a == b && SamePlace(a, b)) : null)
+                ?? Walk(SamePlace)
+                ?? (allVertices ? Walk((a, b) => a == b && SameUv(a, b)) : null);
+        }
+
         public static FaceSelection Get(MacaronSheerHair s, int sub, int triangleCount, bool create)
         {
             foreach (var sel in s.selection)

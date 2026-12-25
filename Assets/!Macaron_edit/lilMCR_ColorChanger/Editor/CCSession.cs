@@ -1386,7 +1386,8 @@ namespace liltoon_MCR.ColorChanger
             var pool = mine.Where(p => !biggest.Contains(p) && p.area <= thin * 1.05f && vis[p] / Mathf.Max(p.area, 1e-9f) >= 0.5f * median).ToList();
 
             // Mirror pairs across the avatar's center.
-            float cx = mine.Average(p => p.bounds.center.x);
+            Vector3 right = frame.right;
+            float cx = mine.Average(p => Vector3.Dot(p.bounds.center, right));
             var groups = new List<List<CCPiece>>();
             var used = new HashSet<CCPiece>();
             foreach(var p in pool.OrderByDescending(p => vis[p]))
@@ -1394,7 +1395,9 @@ namespace liltoon_MCR.ColorChanger
                 if(used.Contains(p)) continue;
                 used.Add(p);
                 var g = new List<CCPiece> { p };
-                Vector3 m = p.bounds.center; m.x = 2f * cx - m.x;
+                Vector3 m = p.bounds.center;
+                float side = Vector3.Dot(m, right);
+                m = m - right * side + right * (2f * cx - side);
                 float tol = 0.15f * Mathf.Max(p.bounds.size.magnitude, 1e-4f);
                 CCPiece twin = pool.Where(q => !used.Contains(q) && (q.bounds.center - m).magnitude < tol && q.area > 0.7f * p.area && q.area < 1.4f * p.area)
                                    .OrderBy(q => (q.bounds.center - m).magnitude).FirstOrDefault();

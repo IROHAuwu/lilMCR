@@ -23,21 +23,20 @@ namespace lilMCR.EdgeFade
                 warnings.Add(EFText.F("{0}：不是 lilToon 系列的 Shader，只替換了貼圖，請自行改成半透明模式。", m.name));
                 return;
             }
-            string name = m.shader.name;
-            if (name.Contains("Multi") || name.Contains("Fur") || name.Contains("Gem") || name.Contains("Refraction") || name.Contains("Overlay") || name.Contains("FakeShadow") || name.Contains("OutlineOnly"))
+            if (KeepsMode(m.shader.name))
             {
                 warnings.Add(EFText.F("{0}：這種 Shader 不會自動切換模式，只替換了貼圖。", m.name));
                 return;
             }
             bool transparent = c.renderMode == EdgeFadeSettings.RenderMode.Transparent;
-            if (!(transparent && name.Contains("Transparent")))
+            var shader = ModeShader(m, c.renderMode);
+            if (shader == null)
             {
-                var shader = Shader.Find(VariantName(name, transparent ? "Transparent" : "Cutout"));
-                if (shader == null)
-                {
-                    warnings.Add(EFText.F("{0}：找不到對應的半透明 Shader，只替換了貼圖。", m.name));
-                    return;
-                }
+                warnings.Add(EFText.F("{0}：找不到對應的半透明 Shader，只替換了貼圖。", m.name));
+                return;
+            }
+            if (!HasMode(m.shader.name, transparent))
+            {
                 if (m.isVariant) m.parent = null;    // Unity refuses to set the shader of a Material Variant
                 m.shader = shader;
             }
@@ -91,6 +90,73 @@ namespace lilMCR.EdgeFade
                 MacaronCore.SyncShaderKeywords(m);
                 MacaronCore.SyncCapturePass(m);
             }
+        }
+
+        static bool KeepsMode(string name)
+        {
+            return name.Contains("Multi") || name.Contains("Fur") || name.Contains("Gem") || name.Contains("Refraction") || name.Contains("Overlay") || name.Contains("FakeShadow") || name.Contains("OutlineOnly");
+        }
+
+        static bool HasMode(string name, bool transparent) { return transparent && name.Contains("Transparent"); }
+
+        /// <summary>The shader ApplyRenderMode gives a material; null when it leaves the mode of the material alone.</summary>
+        static Shader ModeShader(Material m, EdgeFadeSettings.RenderMode mode)
+        {
+            if (mode == EdgeFadeSettings.RenderMode.Keep || !m.HasProperty("_lilToonVersion") || KeepsMode(m.shader.name)) return null;
+            bool transparent = mode == EdgeFadeSettings.RenderMode.Transparent;
+            return HasMode(m.shader.name, transparent) ? m.shader : Shader.Find(VariantName(m.shader.name, transparent ? "Transparent" : "Cutout"));
+        }
+
+        static readonly string[] ModeProperties =
+        {
+            "_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_AlphaToMask", "_ZWrite", "_ZTest",
+            "_OutlineSrcBlend", "_OutlineDstBlend", "_OutlineAlphaToMask",
+        };
+
+        /// <summary>
+        /// Gives a copy of an applied material the original's value back wherever the earlier Apply wrote one. A mode that
+        /// Apply never touched (Keep, lilToon Multi, other shaders) was set by the user and stays.
+        /// </summary>
+        public static void ResetWritten(Material copy, Material original, EdgeFadeSettings.RenderMode before, EdgeFadeSettings.RenderMode next)
+        {
+            foreach (string p in new[] { "_MainTex", "_AlphaMask" })
+            {
+                if (!copy.HasProperty(p) || !original.HasProperty(p)) continue;
+                copy.SetTexture(p, original.GetTexture(p));
+                copy.SetTextureScale(p, original.GetTextureScale(p));
+                copy.SetTextureOffset(p, original.GetTextureOffset(p));
+            }
+            foreach (string p in new[] { "_AlphaMaskMode", "_AlphaMaskScale", "_AlphaMaskValue" }) CopyFloat(copy, original, p);
+
+            var written = ModeShader(original, before);
+            if (written == null) return;
+            // Another shader than the one Apply chose (outline switched on, converted to PCSS) is a change of the user:
+            // the next mode starts from it, and a shader without modes to switch to keeps its own.
+            bool keep = next == EdgeFadeSettings.RenderMode.Keep;
+            bool changed = copy.shader != written;
+            if (changed && !keep && ModeShader(copy, next) == null) return;
+            if ((!changed || keep) && copy.shader != original.shader)
+            {
+                if (copy.isVariant) copy.parent = null;
+                copy.shader = original.shader;
+            }
+            foreach (string p in ModeProperties) CopyFloat(copy, original, p);
+            if (before == EdgeFadeSettings.RenderMode.Transparent)
+            {
+                CopyFloat(copy, original, "_Cutoff");
+                CopyFloat(copy, original, "_Cull");
+            }
+            copy.renderQueue = original.renderQueue == original.shader.renderQueue ? -1 : original.renderQueue;
+            if (MacaronCore.IsMacaronMaterial(copy))
+            {
+                MacaronCore.SyncShaderKeywords(copy);
+                MacaronCore.SyncCapturePass(copy);
+            }
+        }
+
+        static void CopyFloat(Material to, Material from, string prop)
+        {
+            if (to.HasProperty(prop) && from.HasProperty(prop)) to.SetFloat(prop, from.GetFloat(prop));
         }
 
         static void Set(Material m, string prop, int value)

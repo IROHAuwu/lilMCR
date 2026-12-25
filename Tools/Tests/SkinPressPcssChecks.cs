@@ -56,7 +56,7 @@ public static class SkinPressPcssChecks
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }
 
-    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand, SheerHairArea };
+    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand, SheerHairArea, SheerHairPreview };
 
     public static string RunOpen()
     {
@@ -298,6 +298,82 @@ public static class SkinPressPcssChecks
             }
         }
         finally { AvatarProcessor.CleanTemporaryAssets(); }
+    }
+
+    // The same in the Scene view: Skin Press comes after Sheer Hair there and has to follow the parts that one put into other slots.
+    static void SheerHairPreview()
+    {
+        const string preview = "liltoon_MCR.Indent.MacaronIndentPreview", input = "Macaron.Hair.HairInput";
+        foreach (bool on in new[] { true, false })
+        foreach (bool whole in new[] { true, false })
+        {
+            string what = (on ? "on" : "off") + " by the panel, " + (whole ? "the whole slot: " : "a part of the slot: ");
+            var indent = NewAvatar(out GameObject avatar);
+            Material skin = NewMaterial("Face", !on), strand = NewMaterial("Hair", !on);
+            Renderer face = AddMesh(avatar, "Face", skin), strands = AddMesh(avatar, "Hair", strand);
+            indent.targetRenderers.Add(face);
+            indent.targetRenderers.Add(strands);
+            indent.SetMaterialSlot(face, 0, skin, on);
+            indent.SetMaterialSlot(strands, 0, strand, on);
+            var hair = new GameObject("SheerHair").AddComponent<Macaron.Hair.MacaronSheerHair>();
+            hair.transform.SetParent(avatar.transform, false);
+            hair.face = face;
+            hair.hair.Add(new Macaron.Hair.HairTarget { renderer = strands, slots = 1 });
+            int count = face.GetComponent<MeshFilter>().sharedMesh.triangles.Length / 3;
+            hair.selection.Add(new Macaron.Hair.FaceSelection { triangleCount = count, triangles = Enumerable.Range(0, whole ? count : 20).ToArray() });
+
+            object result = Call("Macaron.Hair.HairBuilder", "Build", hair, Call(input, "FromRenderers", hair), false);
+            var outputs = (System.Collections.IDictionary)result.GetType().GetField("outputs", All).GetValue(result);
+            var session = (IDisposable)Activator.CreateInstance(Find(preview + "+ScopedProxySession"));
+            var proxies = new List<GameObject>();
+            try
+            {
+                Call(preview, "UpdateSlotPreviews", avatar, null, null);
+                // One frame: the materials of Sheer Hair, then what Skin Press makes of them.
+                (Material[] before, Material[] after) Frame(Renderer original, Renderer proxy)
+                {
+                    Call(input, "Assign", proxy, outputs[original]);
+                    Material[] before = proxy.sharedMaterials;
+                    session.GetType().GetMethod("Apply", All).Invoke(session, new object[] { original, proxy });
+                    return (before, proxy.sharedMaterials);
+                }
+                int seen = 0;
+                foreach (Renderer original in new[] { face, strands })
+                {
+                    Renderer proxy = AddMesh(avatar, "Proxy", null);
+                    proxies.Add(proxy.gameObject);
+                    proxy.gameObject.hideFlags = HideFlags.HideAndDontSave;
+                    var (before, after) = Frame(original, proxy);
+                    Material[] next = Frame(original, proxy).after;
+                    for (int i = 0; i < before.Length; i++)
+                    {
+                        string name = before[i] != null ? before[i].name : "";
+                        bool area = name.Contains("Hair Area");
+                        if (!area && !name.Contains("Hair Sheer")) continue;
+                        seen++;
+                        Require(after[i].IsKeywordEnabled(MacaronCore.KeywordIndent) == on, what + name + " does not follow the setting");
+                        Require(after[i].renderQueue == before[i].renderQueue && after[i].shader == before[i].shader, what + name + " is drawn in another way");
+                        Require(next[i] == after[i], what + name + " is made again every frame");
+                        if (!area) continue;
+                        Require(after[i].GetFloat("_MCR_Active") == (on ? skin.GetFloat("_MCR_Active") : 0f), what + "lilMCR on the eyes: " + after[i].GetFloat("_MCR_Active"));
+                        Require(after[i].IsKeywordEnabled(MacaronCore.KeywordNoDepthFx), what + "the occlusion comes back over the eyes");
+                    }
+                    session.GetType().GetMethod("ReleaseAll", All).Invoke(session, null);
+                    Require(proxy.sharedMaterials.SequenceEqual(before), what + "the materials of Sheer Hair do not come back");
+                }
+                Require(seen == 5, what + seen + " parts");     // the eyes, the depth and three levels of the hair
+                Require((skin.GetFloat(Enable) > .5f) != on && (strand.GetFloat(Enable) > .5f) != on, what + "a material asset was changed");
+            }
+            finally
+            {
+                session.Dispose();
+                Call(preview, "UpdateSlotPreviews", null, null, null);
+                result.GetType().GetMethod("Destroy", All).Invoke(result, null);
+                foreach (GameObject proxy in proxies) Object.DestroyImmediate(proxy);
+            }
+            Object.DestroyImmediate(avatar);
+            foreach (string file in new[] { "Face.mat", "Hair.mat" }) AssetDatabase.DeleteAsset(Folder + "/" + file);
+        }
     }
 
     // The outfit clip of an avatar writes the slot's original material back; the panel's setting must win in the build.

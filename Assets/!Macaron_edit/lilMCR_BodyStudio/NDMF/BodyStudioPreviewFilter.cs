@@ -978,6 +978,8 @@ namespace lilMCR.BodyStudio
         private readonly List<Mesh> _created = new List<Mesh>();
         private readonly List<Renderer> _cachedBodyRenderers = new List<Renderer>();
         private readonly HashSet<Renderer> _cachedClothTargetSet = new HashSet<Renderer>();
+        private readonly Dictionary<Renderer, List<(Transform bone, Transform target)>> _linkedClothBones
+            = new Dictionary<Renderer, List<(Transform bone, Transform target)>>();
         private readonly Dictionary<Renderer, int> _appliedClothBsByOrig = new Dictionary<Renderer, int>();
         private readonly Dictionary<Renderer, int> _appliedNonClothBsByOrig = new Dictionary<Renderer, int>();
         private readonly Dictionary<Renderer, int> _rawClothBsScratch = new Dictionary<Renderer, int>();
@@ -1607,7 +1609,9 @@ namespace lilMCR.BodyStudio
                 if (!orig.gameObject.activeInHierarchy || !orig.enabled) continue;
                 if (!_baseProxyMeshes.TryGetValue(orig, out Mesh baseMesh) || baseMesh == null) continue;
 
-                bool isClothTarget = !isFastPass && needClothEval && hasBodyRefs && _cachedClothTargetSet.Contains(orig);
+                bool isClothTarget = !isFastPass && needClothEval && hasBodyRefs && _cachedClothTargetSet.Contains(orig)
+                    && !(_linkedClothBones.TryGetValue(orig, out var linkedBones)
+                        && BodyStudioVrcFuryLinks.LeftBehind(linkedBones, _cachedPreWorld, _cachedPostWorld));
                 OutputKey desiredHash;
                 if (isClothTarget)
                 {
@@ -1843,12 +1847,16 @@ namespace lilMCR.BodyStudio
         {
             _cachedBodyRenderers.Clear();
             _cachedClothTargetSet.Clear();
+            _linkedClothBones.Clear();
             BodyClothingClassification classification = BodyStudioClothingDetector.Detect(_avatarRoot, activeCloth, false);
+            var links = new BodyStudioVrcFuryLinks(_avatarRoot, BodyStudioBoneResolver.Resolve(_avatarRoot));
             for (int i = 0; i < classification.ClothingTargets.Count; i++)
             {
                 BodyClothingTarget t = classification.ClothingTargets[i];
-                if (t != null && !t.IsExcludedByUser && t.Renderer != null)
-                    _cachedClothTargetSet.Add(t.Renderer);
+                if (t == null || t.IsExcludedByUser || t.Renderer == null) continue;
+                _cachedClothTargetSet.Add(t.Renderer);
+                var linked = links.BonesOf(t.Renderer);
+                if (linked != null) _linkedClothBones[t.Renderer] = linked;
             }
             for (int i = 0; i < classification.BodyRenderers.Count; i++)
             {

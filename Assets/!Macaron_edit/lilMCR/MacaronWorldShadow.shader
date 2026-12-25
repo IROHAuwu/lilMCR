@@ -34,6 +34,7 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma multi_compile_fog
             #include "UnityCG.cginc"
             UNITY_DECLARE_SCREENSPACE_TEXTURE(_CameraDepthTexture);
             sampler2D _ShadowMap;
@@ -178,6 +179,11 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                     shadow *= (1.0 / 9.0);
                 }
                 shadow *= saturate(_Strength) * fade;
+                #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
+                    // The receiver is already fogged: the shadow fades by the receiver's own fog factor, so it does not darken the fog.
+                    UNITY_CALC_FOG_FACTOR(mul(UNITY_MATRIX_P, float4(view, 1)).z);
+                    shadow *= saturate(unityFogFactor);
+                #endif
                 half3 outCol = lerp(1.0.xxx, saturate(_Tint.rgb), shadow);
                 if(shadow > 0.001)
                 {

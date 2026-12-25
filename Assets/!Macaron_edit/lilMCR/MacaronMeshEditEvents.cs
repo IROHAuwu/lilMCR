@@ -464,6 +464,46 @@ namespace liltoon_MCR
         }
     }
 
+    /// <summary>
+    /// Material slots of a preview mesh whose material is a changed copy of another slot's (the sheer area of the face, the
+    /// layers of see-through hair). A later preview that has other settings for that slot makes the copy again from them.
+    /// </summary>
+    public static class MacaronPreviewSlots
+    {
+        public sealed class Copy
+        {
+            /// <summary>Slot of the scene renderer the copy belongs to.</summary>
+            public int Origin;
+            /// <summary>The material the copy was made of.</summary>
+            public Material Source;
+            /// <summary>Makes such a copy of a material. The caller owns it.</summary>
+            public Func<Material, Material> Make;
+        }
+
+        private static readonly Dictionary<Mesh, Dictionary<int, Copy>> Meshes = new Dictionary<Mesh, Dictionary<int, Copy>>();
+
+        /// <summary>The mesh has to be given to <see cref="Remove"/> before it is destroyed.</summary>
+        public static void Add(Mesh mesh, int slot, int origin, Material source, Func<Material, Material> make)
+        {
+            if (!Meshes.TryGetValue(mesh, out Dictionary<int, Copy> slots)) Meshes.Add(mesh, slots = new Dictionary<int, Copy>());
+            slots[slot] = new Copy { Origin = origin, Source = source, Make = make };
+        }
+
+        public static void Remove(Mesh mesh)
+        {
+            Meshes.Remove(mesh);
+        }
+
+        /// <summary>The copies on the mesh a preview renderer shows, by slot. Null when there are none.</summary>
+        public static IReadOnlyDictionary<int, Copy> On(Renderer renderer)
+        {
+            if (Meshes.Count == 0) return null;
+            Mesh mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                : renderer.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
+            return mesh != null && Meshes.TryGetValue(mesh, out Dictionary<int, Copy> slots) ? slots : null;
+        }
+    }
+
     /// <summary>Writes bone weights to a mesh whose vertices need not all have some.</summary>
     public static class MacaronMeshWeights
     {

@@ -10,6 +10,7 @@ using UnityEngine;
 using Object = UnityEngine.Object;
 
 [assembly: ExportsPlugin(typeof(Macaron.Hair.HairPlugin))]
+[assembly: ExportsPlugin(typeof(Macaron.Hair.HairPluginFaceMemory))]
 
 namespace Macaron.Hair
 {
@@ -43,6 +44,8 @@ namespace Macaron.Hair
                 if (HairBuildValidation.NeedsHair(s))
                 {
                     var input = HairInput.FromRenderers(s);
+                    var faces = ctx.GetState<HairPluginFaceMemory.Faces>().before;
+                    if (s.face && input.TryGetValue(s.face, out var face) && faces.TryGetValue(s.face, out var before)) face.before = before;
                     var result = HairBuilder.Build(s, input, isPluginBuild: true);
                     if (result.error != null)
                     {
@@ -51,7 +54,12 @@ namespace Macaron.Hair
                         continue;
                     }
                     foreach (var w in result.warnings) Debug.LogWarning("[lilMCR Sheer Hair] " + w, s);
-                    foreach (var pair in result.outputs) HairInput.Assign(pair.Key, pair.Value);
+                    foreach (var pair in result.outputs)
+                    {
+                        HairInput.Assign(pair.Key, pair.Value);
+                        // The faces that went to a sub mesh of their own are not removed: a second component must not take them for it.
+                        faces.Remove(pair.Key);
+                    }
                     HairBuilder.RecordBuildClones(ctx.AvatarRootObject, result);
                     foreach (var o in result.created) ctx.AssetSaver.SaveAsset(o);
                 }
@@ -60,6 +68,40 @@ namespace Macaron.Hair
                 Object.DestroyImmediate(s);
                 if (go != ctx.AvatarRootObject && go.name != "lilMCR" && go.transform.childCount == 0 && go.GetComponents<Component>().Length == 1)
                     Object.DestroyImmediate(go);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Remembers the face mesh the area was selected on: Modular Avatar can remove faces from it before Sheer Hair runs. A plugin
+    /// of its own, because other modules run between Modular Avatar and Sheer Hair and name Sheer Hair as a whole.
+    /// </summary>
+    public sealed class HairPluginFaceMemory : Plugin<HairPluginFaceMemory>
+    {
+        internal sealed class Faces
+        {
+            public readonly Dictionary<Renderer, Mesh> before = new Dictionary<Renderer, Mesh>();
+        }
+
+        public override string QualifiedName => "macaron.lilmcr-hair.face-memory";
+        public override string DisplayName => "lilMCR Sheer Hair (before Modular Avatar)";
+
+        protected override void Configure()
+        {
+            // Face Fix can move the vertices, Eye AO Guard adds some.
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("macaron.lilmcr-face-fix")
+                .AfterPlugin("macaron.lilmcr-eye-ao-guard")
+                .BeforePlugin("nadena.dev.modular-avatar")
+                .Run("lilMCR Sheer Hair: remember the face mesh", Remember);
+        }
+
+        static void Remember(BuildContext ctx)
+        {
+            foreach (var s in ctx.AvatarRootObject.GetComponentsInChildren<MacaronSheerHair>(true))
+            {
+                var mesh = s.face ? HairBuilder.GetMesh(s.face) : null;
+                if (mesh) ctx.GetState<Faces>().before[s.face] = mesh;
             }
         }
     }
@@ -109,7 +151,7 @@ namespace Macaron.Hair
                 HairSourceWatch.Track(original);
                 var mats = proxy.sharedMaterials;
                 foreach (var m in mats) if (m != null) context.Observe(m);
-                input[original] = new RendererState(HairBuilder.GetMesh(proxy), mats);
+                input[original] = new RendererState(HairBuilder.GetMesh(proxy), mats) { before = HairBuilder.GetMesh(original) };
             }
             HairBuildResult result = null;
             try { result = HairBuilder.Build(s, input); }

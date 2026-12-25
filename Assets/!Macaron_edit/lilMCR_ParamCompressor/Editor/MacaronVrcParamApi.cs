@@ -440,9 +440,9 @@ namespace liltoon_MCR
             return false;
         }
 
-        public static bool IsBehaviourActive(Component comp)
+        public static bool IsBehaviourActive(Component comp, Transform avatarRoot)
         {
-            if(comp == null || !comp.gameObject.activeInHierarchy) return false;
+            if(comp == null || !MacaronCore.IsActiveInAvatar(comp.transform, avatarRoot)) return false;
             var b = comp as Behaviour;
             return b == null || b.enabled;
         }

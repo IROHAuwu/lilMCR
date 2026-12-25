@@ -218,34 +218,45 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
 //   - stencil cannot modify the buffer (Comp Disabled, WriteMask 0, or Pass/Fail/ZFail all Keep),
 //     OR Base already wrote the exact same constant stencil value to every pixel ForwardAdd (ZTest LEqual) can pass
 //     (Comp Always, ZFail Keep, Pass Keep/Zero/Replace, Base ZTest LEqual/Always — preserves World Shadow fast path),
-//   - a plain ForwardAdd pass: outline, one-pass outline, fur, tessellation, gem, refraction and fake shadow are left as
-//     they are. lilMCR PCSS's own multiply pass is a separate pass and is not affected.
-#if defined(LIL_PASS_FORWARDADD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
+//   - the plain, fur (body and shells) and opaque outline passes. Cutout / transparent outline (lilToon's outline depth test
+//     fails the alpha rule there), one-pass outline, gem, refraction and fake shadow are left as they are.
+//     lilMCR PCSS's own multiply pass is a separate pass and is not affected.
+#if defined(LIL_PASS_FORWARDADD) && (!defined(LIL_OUTLINE) || LIL_RENDER == 0) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
 #define MCR_HAS_SKIP_BLACK_FORWARDADD 1
-bool Macaron_SkipBlackForwardAdd()
+// Render states of the outline / the fur shells. Declared here and not in LIL_CUSTOM_PROPERTIES: only these passes read them,
+// and every stage of a pass sees the same list.
+#if defined(LIL_OUTLINE)
+float _OutlineColorMask, _OutlineZTest, _OutlineDstBlendFA, _OutlineBlendOpFA, _OutlineBlendOpAlphaFA, _OutlineBlendOpAlpha, _OutlineSrcBlendAlpha, _OutlineDstBlendAlpha;
+float _OutlineStencilComp, _OutlineStencilWriteMask, _OutlineStencilPass, _OutlineStencilFail, _OutlineStencilZFail;
+#elif defined(LIL_FUR)
+float _FurColorMask, _FurZTest, _FurDstBlendFA, _FurBlendOpFA, _FurBlendOpAlphaFA, _FurBlendOpAlpha, _FurSrcBlendAlpha, _FurDstBlendAlpha;
+float _FurStencilComp, _FurStencilWriteMask, _FurStencilPass, _FurStencilFail, _FurStencilZFail;
+#endif
+// colorState: ColorMask, ZTest, DstBlendFA, BlendOpFA. alphaState: BlendOpAlphaFA, BlendOpAlpha, SrcBlendAlpha, DstBlendAlpha.
+// stencilState: Comp, WriteMask, Pass, Fail. lessWritesAlpha: ZTest Less counts as LEqual for the alpha rule.
+bool Macaron_BlackDrawAddsNothing(float4 colorState, float4 alphaState, float4 stencilState, float stencilZFail, bool lessWritesAlpha)
 {
-    if(any(_LightColor0.rgb != 0.0)) return false;
-    int colorMask = (int)round(_ColorMask);
+    int colorMask = (int)round(colorState.x);
     if((colorMask & 14) != 0)
     {
-        int dst = (int)round(_DstBlendFA);
-        int op = (int)round(_BlendOpFA);
+        int dst = (int)round(colorState.z);
+        int op = (int)round(colorState.w);
         if(dst != 1 || !(op == 0 || op == 2 || op == 4)) return false;
     }
-    int zTest = (int)round(_ZTest);
-    int comp = (int)round(_StencilComp);
+    int zTest = (int)round(colorState.y);
+    int comp = (int)round(stencilState.x);
     if((colorMask & 1) != 0)
     {
-        int alphaOp = (int)round(_BlendOpAlphaFA);
+        int alphaOp = (int)round(alphaState.x);
         if(alphaOp == 4)
         {
             #if defined(LIL_FEATURE_DISTANCE_FADE) && !defined(LIL_LITE) && defined(LIL_RENDER) && LIL_RENDER == 2
                 if(_DistanceFade.z != 0.0 && _DistanceFadeColor.a != 1.0) return false;
             #endif
-            int baseAlphaOp = (int)round(_BlendOpAlpha);
-            int baseSrcA = (int)round(_SrcBlendAlpha);
-            int baseDstA = (int)round(_DstBlendAlpha);
-            bool baseWroteAlpha = (zTest == 4 || zTest == 8)
+            int baseAlphaOp = (int)round(alphaState.y);
+            int baseSrcA = (int)round(alphaState.z);
+            int baseDstA = (int)round(alphaState.w);
+            bool baseWroteAlpha = (zTest == 4 || zTest == 8 || (lessWritesAlpha && zTest == 2))
                 && (comp == 8 || comp == 0)
                 && (baseAlphaOp == 4 || (baseAlphaOp == 0 && baseSrcA == 1 && (baseDstA == 1 || baseDstA == 10)));
             if(!baseWroteAlpha) return false;
@@ -255,19 +266,53 @@ bool Macaron_SkipBlackForwardAdd()
             return false;
         }
     }
-    int writeMask = (int)round(_StencilWriteMask);
-    int passOp = (int)round(_StencilPass);
-    int failOp = (int)round(_StencilFail);
-    int zfailOp = (int)round(_StencilZFail);
+    int writeMask = (int)round(stencilState.y);
+    int passOp = (int)round(stencilState.z);
+    int failOp = (int)round(stencilState.w);
+    int zfailOp = (int)round(stencilZFail);
     if(comp == 0 || writeMask == 0 || (passOp == 0 && failOp == 0 && zfailOp == 0)) return true;
     if(comp == 8 && zfailOp == 0 && passOp <= 2 && (zTest == 4 || zTest == 8)) return true;
     return false;
 }
+bool Macaron_SkipBlackForwardAdd()
+{
+    if(any(_LightColor0.rgb != 0.0)) return false;
+#if defined(LIL_OUTLINE)
+    // A missing property reads 0: a color mask of 0 is not trusted here.
+    if(_OutlineColorMask < 0.5) return false;
+    // An opaque outline always writes alpha 1. ZTest Less in its base pass leaves out only pixels at exactly the depth of what
+    // is there already, the outline itself or the opaque body: alpha 1 as well.
+    return Macaron_BlackDrawAddsNothing(
+        float4(_OutlineColorMask, _OutlineZTest, _OutlineDstBlendFA, _OutlineBlendOpFA),
+        float4(_OutlineBlendOpAlphaFA, _OutlineBlendOpAlpha, _OutlineSrcBlendAlpha, _OutlineDstBlendAlpha),
+        float4(_OutlineStencilComp, _OutlineStencilWriteMask, _OutlineStencilPass, _OutlineStencilFail), _OutlineStencilZFail, true);
+#else
+    bool addsNothing = Macaron_BlackDrawAddsNothing(
+        float4(_ColorMask, _ZTest, _DstBlendFA, _BlendOpFA),
+        float4(_BlendOpAlphaFA, _BlendOpAlpha, _SrcBlendAlpha, _DstBlendAlpha),
+        float4(_StencilComp, _StencilWriteMask, _StencilPass, _StencilFail), _StencilZFail, false);
+    #if defined(LIL_FUR)
+        // The body and the shell pass share this code and nothing tells them apart: both sets of states have to allow it.
+        if(_FurColorMask < 0.5) return false;
+        addsNothing = addsNothing && Macaron_BlackDrawAddsNothing(
+            float4(_FurColorMask, _FurZTest, _FurDstBlendFA, _FurBlendOpFA),
+            float4(_FurBlendOpAlphaFA, _FurBlendOpAlpha, _FurSrcBlendAlpha, _FurDstBlendAlpha),
+            float4(_FurStencilComp, _FurStencilWriteMask, _FurStencilPass, _FurStencilFail), _FurStencilZFail, false);
+    #endif
+    return addsNothing;
+#endif
+}
 #if !defined(LIL_TESSELLATION)
 // lilToon's vert() uses this macro once: right after its Invisible return, with the output already set to zero.
 #undef LIL_INITIALIZE_VERTEX_OUTPUT_STEREO
-#define LIL_INITIALIZE_VERTEX_OUTPUT_STEREO(o) UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); [branch] if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) return LIL_V2F_OUT
+#define LIL_INITIALIZE_VERTEX_OUTPUT_STEREO(o) UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o); [branch] if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) return o
 #define MCR_VERTEX_EARLY_RETURN
+#if defined(LIL_FUR)
+// The geometry shader of the fur shells adds noise to the fur direction: empty vertices would still give slivers. It uses this
+// macro before the first vertex is appended.
+#undef LIL_TRANSFER_VERTEX_OUTPUT_STEREO
+#define LIL_TRANSFER_VERTEX_OUTPUT_STEREO(i,o) UNITY_TRANSFER_VERTEX_OUTPUT_STEREO(i,o); [branch] if(Macaron_SkipBlackForwardAdd() || Macaron_IsWorldCapture()) return
+#endif
 #endif
 #elif defined(LIL_PASS_FORWARD) && !defined(LIL_OUTLINE) && !defined(LIL_ONEPASS_OUTLINE) && !defined(LIL_FUR) && !defined(LIL_TESSELLATION) && !defined(LIL_GEM) && !defined(LIL_REFRACTION) && !defined(LIL_FAKESHADOW)
 #define LIL_CUSTOM_VERTEX_WS if(Macaron_IsWorldCapture()) { vertexInput.positionWS = LIL_MATRIX_M._m03_m13_m23; }

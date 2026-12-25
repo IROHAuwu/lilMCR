@@ -69,6 +69,7 @@ namespace lilMCR.MenuStudio
             { "（找不到物件）", new[] { "(object missing)", "（オブジェクトが見つかりません）", "(오브젝트 없음)" } },
             { "快照", new[] { "Snapshot", "スナップショット", "스냅샷" } },
             { "上一頁", new[] { "Previous page", "前のページ", "이전 페이지" } },
+            { "其中 {0} 個 VRCFury 項目不能刪除，只會從選單隱藏。", new[] { "{0} VRCFury items in it cannot be deleted; they are only hidden from the menu.", "そのうち {0} 個の VRCFury 項目は削除できないため、メニューから非表示にするだけです。", "그중 VRCFury 항목 {0}개는 삭제할 수 없어 메뉴에서 숨기기만 합니다." } },
             { "已刪除（Ctrl+Z 可復原）", new[] { "Deleted (Ctrl+Z to undo)", "削除しました（Ctrl+Z で元に戻せます）", "삭제됨 (Ctrl+Z로 되돌리기)" } },
             { "配件「{0}」", new[] { "Accessory \"{0}\"", "アクセサリー「{0}」", "액세서리 \"{0}\"" } },
             { "選單檔", new[] { "Menu asset", "メニューアセット", "메뉴 에셋" } },

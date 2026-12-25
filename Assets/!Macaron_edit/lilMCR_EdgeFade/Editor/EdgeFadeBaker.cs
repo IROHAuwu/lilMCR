@@ -79,9 +79,10 @@ namespace lilMCR.EdgeFade
             var mat = SourceMaterial(t, mats);
             if (mat == null) return;
             // A copy of an applied material (made by an avatar conversion, or duplicated by hand) no longer knows its
-            // original: fading it again stacks a second fade on the first.
+            // original, and one that came with an exported package may not find it: fading it again stacks a second
+            // fade on the first.
             var oldMask = mat.HasProperty("_AlphaMask") ? mat.GetTexture("_AlphaMask") : null;
-            if (oldMask != null && EdgeFadeApply.ReadInfo(mat) == null && IsEdgeFadeMask(AssetDatabase.GetAssetPath(oldMask)))
+            if (oldMask != null && IsEdgeFadeMask(AssetDatabase.GetAssetPath(oldMask)))
                 r.warnings.Add(EFText.F("{0}：這個材質已經含有邊緣淡出的遮罩（可能是轉換或複製出來的），再套用會疊加兩次淡出。請改從原本的材質套用。", mat.name));
             int sub = Mathf.Min(t.slot, mesh.subMeshCount - 1);
             var tris = mesh.GetTriangles(sub);
@@ -198,8 +199,13 @@ namespace lilMCR.EdgeFade
             Dilate(mask, covered, R, 6);
 
             // Output material (preview-only until EdgeFadeApply writes clean assets to disk).
-            var copy = new Material(mat) { name = mat.name + "_EdgeFade", hideFlags = HideFlags.HideAndDontSave };
+            // Apply again keeps what was changed on the applied material; only what Edge Fade writes starts from the original.
+            var current = mats != null && t.slot >= 0 && t.slot < mats.Length ? mats[t.slot] : null;
+            var applied = current != null && current != mat ? EdgeFadeApply.ReadInfo(current) : null;
+            if (applied != null && EdgeFadeApply.LoadOriginal(applied) != mat) applied = null;
+            var copy = new Material(applied != null ? current : mat) { name = mat.name + "_EdgeFade", hideFlags = HideFlags.HideAndDontSave };
             r.created.Add(copy);
+            if (applied != null) EdgeFadeMaterials.ResetWritten(copy, mat, EdgeFadeApply.ReadSettings(applied).renderMode, c.renderMode);
             var view = MaskTexture(mask, R, mat.name + "_EdgeFadeMask");
             r.created.Add(view);
             var output = new EdgeFadeOutput { renderer = t.renderer, slot = t.slot, source = mat, material = copy, maskView = view, info = info };

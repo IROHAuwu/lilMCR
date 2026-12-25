@@ -17,6 +17,8 @@ namespace Macaron.Hair
     {
         public Mesh mesh;
         public Material[] materials;
+        /// <summary>The mesh of the renderer before other tools worked on it. Null when not known.</summary>
+        public Mesh before;
         public RendererState(Mesh mesh, Material[] materials) { this.mesh = mesh; this.materials = materials; }
     }
 
@@ -94,7 +96,11 @@ namespace Macaron.Hair
 
         public void Destroy()
         {
-            foreach (var o in created) if (o != null && !EditorUtility.IsPersistent(o)) Object.DestroyImmediate(o);
+            foreach (var o in created)
+            {
+                if (o is Mesh mesh) MacaronPreviewSlots.Remove(mesh);
+                if (o != null && !EditorUtility.IsPersistent(o)) Object.DestroyImmediate(o);
+            }
             created.Clear();
             materialClones.Clear();
         }
@@ -235,7 +241,7 @@ namespace Macaron.Hair
             if (result.error != null) return;
             var faceIn = input[s.face];
             var faceGeometry = faceIn.mesh;
-            bool see = s.sheerBangs;
+            bool see = s.sheerBangs && selection.Count > 0;
             bool shadow = s.castShadow;
 
             var faceMats = PadMaterials(faceIn.materials, faceGeometry.subMeshCount);
@@ -335,7 +341,11 @@ namespace Macaron.Hair
                 AddMask(s, face, selection, receivers, qMask, result);
                 if (s.areaOcclusionOff)
                 {
+                    var areaSources = isPluginBuild ? null : face.materials.ToArray();
                     var areaSplits = SplitArea(face, selection, face.originalSubMeshes, src => Cached(src, "Hair Area", MakeAreaMaterial));
+                    if (!isPluginBuild)
+                        foreach (var (origSub, newSub, _) in areaSplits)
+                            MacaronPreviewSlots.Add(face.mesh, newSub, origSub, areaSources[origSub], MakeAreaMaterial);
                     if (areaSplits.Count > 0 && isPluginBuild)
                     {
                         var recvSet = new HashSet<int>(receivers);
@@ -378,8 +388,15 @@ namespace Macaron.Hair
             // The shadow after every hair draw, then the translucent copies (else a later hair would cover the eyes again).
             int qAfterHair = Math.Max(Math.Max(qHairMax, qFace), qHairFloor) + 1;
             int qShadow = shadowBefore ? qShadowEarly : qAfterHair;
+            void AddHairLayer(Work w, int slot, int[] tris, Material src, string role, Func<Material, Material> make)
+            {
+                var mat = Cached(src, role, make);
+                if (mat == null) return;
+                if (!isPluginBuild) MacaronPreviewSlots.Add(w.mesh, w.mesh.subMeshCount, slot, src, make);
+                AddSubMesh(w, tris, mat);
+            }
             foreach (var (w, slot, src) in shadowWork)
-                AddSubMesh(w, w.mesh.GetTriangles(slot), Cached(src, "Hair Fake Shadow", m => MakeShadow(look, m, qShadow)));
+                AddHairLayer(w, slot, w.mesh.GetTriangles(slot), src, "Hair Fake Shadow", m => MakeShadow(look, m, qShadow));
             if (see)
             {
                 // After the face's own overlays too (eye highlights etc.): the hair depth written below would hide them.
@@ -396,13 +413,12 @@ namespace Macaron.Hair
                 {
                     var tris = w.mesh.GetTriangles(slot);
                     // Nearest hair surface first, so only it is blended over the eyes (see MacaronHairDepth.shader).
-                    AddSubMesh(w, tris, Cached(src, "Hair Sheer Depth", m => MakeDepth(depthShader, m, qDepth)));
+                    AddHairLayer(w, slot, tris, src, "Hair Sheer Depth", m => MakeDepth(depthShader, m, qDepth));
                     foreach (int level in Levels(s))
                     {
                         float opacity = LevelOpacity(s, level);
                         bool occOff = s.areaOcclusionOff;
-                        var mat = Cached(src, "Hair Sheer " + level, m => MakeTranslucent(m, level, opacity, qT, occOff, result.warnings));
-                        if (mat != null) AddSubMesh(w, tris, mat);
+                        AddHairLayer(w, slot, tris, src, "Hair Sheer " + level, m => MakeTranslucent(m, level, opacity, qT, occOff, result.warnings));
                     }
                 }
             }

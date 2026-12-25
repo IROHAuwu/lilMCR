@@ -611,7 +611,7 @@ public static class MenuStudioChecks
             other.GetComponentsInChildren<ModularAvatarMenuItem>(true).Single(i => i.name == "A").isDefault = true;
             Call(Preview, "SetToggle", item, true, avatar);
             foreach (var (source, name, expected) in new[] { (avatar.gameObject, "MenuCheck(Clone)", false), (avatar.gameObject, "VRCF Test Copy for MenuCheck", false),
-                (other, "OtherMenuCheck(Clone)", true), (other, "VRCF Test Copy for OtherMenuCheck", true) })
+                (other, "OtherMenuCheck(Clone)", true), (other, "VRCF Test Copy for OtherMenuCheck", true), (other, "Renamed", true) })
             {
                 var copy = UnityEngine.Object.Instantiate(source); made.Add(copy);
                 copy.name = name;
@@ -702,6 +702,181 @@ public static class MenuStudioChecks
         finally { UnityEngine.Object.DestroyImmediate(window); }
     }
 
+    static object Inside(object page, string submenu) => Get(Slot(page, submenu), "submenu");
+
+    // An accessory goes to the other page as a whole, also past a control VRCFury put in front of "More".
+    static void AccessoryOnALongVrcFuryPage()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        for (int i = 1; i <= 7; i++) Create("Toggle", "M" + i);
+        Accessory("Hat", Menu("HatMenu", Switch("H1"), Switch("H2")), null);
+        object root = Root();
+        Require((bool)Call(Edit, "Move", Slot(root, "H1"), root, 0, avatar), "accessory to the front");
+        Fury("Toggle", ("name", "A"));
+        Shows(Root(), "H1,H2,M1,M2,M3,M4,M5,More,A", "fixture");
+        object more = Page("More");
+        Require((bool)Call(Edit, "Move", Slot(Get(more, "parent"), "H1"), more, 0, avatar), "accessory to More");
+        Shows(Root(), "M1,M2,M3,M4,M5,M6,M7,More,A", "root page without the accessory");
+        Shows(Page("More"), "H1,H2", "second page with the accessory");
+        more = Page("More");
+        Require((bool)Call(Edit, "Move", Slot(more, "H2"), Get(more, "parent"), int.MaxValue, avatar), "accessory back");
+        Shows(Root(), "M1,M2,M3,M4,M5,H1,H2,More,A", "root page with the accessory");
+
+        FuryOn(avatar.gameObject, "ReorderMenuItem", ("path", "A"), ("position", 7));
+        Shows(Root(), "M1,M2,M3,M4,M5,H1,H2,A,More", "A in front of More");
+        more = Page("More");
+        Require((bool)Call(Edit, "Move", Slot(more, "M7"), Get(more, "parent"), int.MaxValue, avatar), "M7 back");
+        Shows(Root(), "M1,M2,M3,M4,M5,M7,H1,A,More", "root page with M7");
+    }
+
+    // Pages that exist only in the window: a drop on More or Previous, and a new control behind More.
+    static void WheelPagesOfALongMenu()
+    {
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        for (int i = 1; i <= 8; i++) Create("Toggle", "T" + i);
+        var window = ScriptableObject.CreateInstance(Find("lilMCR.MenuStudio.MenuStudioWindow"));
+        void Run(string method, params object[] args) => window.GetType().GetMethod(method, All).Invoke(window, args);
+        try
+        {
+            Put(window, "avatar", avatar);
+            Run("Rebuild");
+            Run("Create", Enum.Parse(Kind, "Toggle"), "New");
+            Require((int)Get(window, "split") == 1, "the wheel does not show the new control");
+            object page = Get(window, "page");
+            Run("Drop", Slot(page, "T8"), null, 7, 0, false, 0);
+            Shows(Root(), "T1,T2,T3,T4,T5,T6,T8,T7,New", "T8 on Previous");
+            Run("Rebuild");
+            page = Get(window, "page");
+            var first = ((IList)page.GetType().GetMethod("SplitPages", Type.EmptyTypes).Invoke(page, null))[0];
+            Run("Drop", Slot(page, "T1"), first, 0, 8, false, 0);
+            Shows(Root(), "T2,T3,T4,T5,T6,T8,T7,T1,New", "T1 on More");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(window); }
+    }
+
+    // Needs lilycalInventory and VRCFury.
+    static void LilycalOnALongVrcFuryPage()
+    {
+        var prop = Installed("jp.lilxyzw.lilycalinventory.runtime.Prop");
+        if (prop == null || Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP lilycalInventory or VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        for (int i = 1; i <= 8; i++) Create("Toggle", "M" + i);
+        Child("Glasses").AddComponent(prop);
+        Fury("Toggle", ("name", "A"));
+        Shows(Root(), "Glasses,M1,M2,M3,M4,M5,M6,More,A", "fixture");
+        foreach (string step in new[] { "a new menu object", "its menu object" })
+        {
+            object more = Page("More");
+            Require((bool)Call(Edit, "Move", Slot(Get(more, "parent"), "Glasses"), more, 0, avatar), "to More with " + step);
+            Shows(Root(), "M1,M2,M3,M4,M5,M6,M7,More,A", "root page with " + step);
+            Shows(Page("More"), "Glasses,M8", "second page with " + step);
+            more = Page("More");
+            Require((bool)Call(Edit, "Move", Slot(more, "Glasses"), Get(more, "parent"), int.MaxValue, avatar), "back with " + step);
+            Shows(Root(), "M1,M2,M3,M4,M5,M6,Glasses,More,A", "root page after the way back with " + step);
+        }
+    }
+
+    static int FuryComponents() => avatar.GetComponentsInChildren(Installed("VF.Model.VRCFury"), true).Length;
+
+    // Only its path puts a VRCFury toggle into an MA folder.
+    static void VrcFuryTogglesStayInTheirFolder()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        Create("Toggle", "Own");
+        foreach (string name in new[] { "Hat", "Shoes", "Coat", "Boots" }) Fury("Toggle", ("name", name));
+        object root = Root();
+        Require(Call(Edit, "Group", Slot(root, "Shoes"), Slot(root, "Hat"), root, 1, "New", avatar) != null, "not grouped");
+        root = Root();
+        Require(Call(Edit, "Group", Slot(root, "Boots"), Slot(root, "Coat"), root, 2, "New", avatar) != null, "not grouped again");
+        Shows(Root(), "Own,New,New 2", "two folders");
+        Shows(Page("New"), "Hat,Shoes", "first folder");
+        Shows(Page("New 2"), "Coat,Boots", "second folder");
+
+        Undo.IncrementCurrentGroup();
+        Call(Edit, "RenameSlot", Slot(Root(), "New"), "Clothes", avatar);
+        Shows(Root(), "Own,Clothes,New 2", "after renaming");
+        Shows(Page("Clothes"), "Hat,Shoes", "renamed folder");
+        Undo.IncrementCurrentGroup();
+        root = Root();
+        Require((bool)Call(Edit, "Move", Slot(root, "Clothes"), Inside(root, "New 2"), int.MaxValue, avatar), "not moved");
+        Shows(Root(), "Own,New 2", "after moving");
+        Shows(Page("New 2"), "Clothes,Coat,Boots", "outer folder");
+        Shows(Inside(Page("New 2"), "Clothes"), "Hat,Shoes", "moved folder");
+        Undo.PerformUndo();
+        Shows(Root(), "Own,Clothes,New 2", "undo of the move");
+        Shows(Page("Clothes"), "Hat,Shoes", "folder after the undo");
+        root = Root();
+        Undo.IncrementCurrentGroup();
+        Require((bool)Call(Edit, "MergeSubmenus", Slot(root, "Clothes"), Slot(root, "New 2")), "not merged");
+        Shows(Root(), "Own,New 2", "after merging");
+        Shows(Page("New 2"), "Hat,Shoes,Coat,Boots", "merged folder");
+        Undo.IncrementCurrentGroup();
+        Call(Edit, "Delete", Slot(Root(), "New 2"), avatar);
+        Shows(Root(), "Own", "after deleting");
+        Require(FuryComponents() == 0, "toggles left: " + FuryComponents());
+        Undo.PerformUndo();
+        Shows(Page("New 2"), "Hat,Shoes,Coat,Boots", "undo of the deletion");
+    }
+
+    // VRCFury finds a folder behind "More" only by a path through it.
+    static void VrcFuryTogglesFollowBehindMore()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        Create("SubMenu", "First");
+        for (int i = 1; i <= 6; i++) Create("Toggle", "M" + i);
+        Create("SubMenu", "Last");
+        Fury("Toggle", ("name", "First/Hat"));
+        Fury("Toggle", ("name", "Last/Coat"));
+        Shows(Root(), "First,M1,M2,M3,M4,M5,M6,Last", "fixture");
+        Create("Toggle", "M7");
+        Create("SubMenu", "Empty");
+        Shows(Page("Last"), "Coat", "folder that went behind More");
+        object root = Root();
+        Require((bool)Call(Edit, "Move", Slot(Inside(root, "First"), "Hat"), Inside(root, "Empty"), int.MaxValue, avatar), "not moved");
+        Shows(Root(), "First,M1,M2,M3,M4,M5,M6,Last,M7,Empty", "root page");
+        Shows(Page("Empty"), "Hat", "folder behind More");
+        Call(Edit, "Delete", Slot(Root(), "M1"), avatar);
+        Shows(Root(), "First,M2,M3,M4,M5,M6,Last,M7,Empty", "root page with Last in front of More");
+        Shows(Page("Last"), "Coat", "folder that came back");
+        Shows(Page("Empty"), "Hat", "folder that is still behind More");
+    }
+
+    // The controls of a menu asset keep their path, so a rule of the avatar has to bring them along.
+    static void VrcFuryMenuAssetStaysInItsFolder()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        Create("SubMenu", "Props");
+        object entry = System.Activator.CreateInstance(Installed("VF.Model.Feature.FullController+MenuEntry"), true);
+        object reference = System.Activator.CreateInstance(Installed("VF.Model.GuidMenu"), true);
+        Put(reference, "objRef", Menu("Lamps", Switch("Lamp")));
+        Put(entry, "menu", reference);
+        Put(entry, "prefix", "Props");
+        var entries = (IList)System.Activator.CreateInstance(typeof(List<>).MakeGenericType(entry.GetType()));
+        entries.Add(entry);
+        Fury("FullController", ("menus", entries));
+        Shows(Page("Props"), "Lamp", "fixture");
+        foreach (string name in new[] { "Things", "Stuff", "Props" })
+        {
+            Call(Edit, "RenameSlot", Slots(Root())[0], name, avatar);
+            Shows(Root(), name, "renamed to " + name);
+            Shows(Page(name), "Lamp", "in " + name);
+            Require(FuryComponents() == (name == "Props" ? 1 : 2), "rules for " + name + ": " + (FuryComponents() - 1));
+        }
+        Require((int)Call(Find("lilMCR.MenuStudio.MSVrcFury"), "CountUndeletable", Page("Props")) == 1, "the question does not say that it is only hidden");
+        Call(Edit, "Delete", Slot(Root(), "Props"), avatar);
+        Shows(Root(), "", "after deleting");
+    }
+
     static void TwoVrcFuryTogglesOfOnePath()
     {
         if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
@@ -757,7 +932,8 @@ public static class MenuStudioChecks
     }
 
     static readonly Action[] OpenSceneChecks = { PreviewLeavesOtherAvatars, RenameOneOfTwoVrcFuryToggles, RenameKeepsPaths, ToolsStayInTheirMenu, EditorOnlyIsNotUploaded, PreviewLeavesTheBuildCopy, MiddleStepOfABlendTree,
-        VrcFuryAfterALongPage, TwoVrcFuryTogglesOfOnePath, DeleteOneControlOfAnAccessory, DirectBlendTreeTargets, ClickThroughAnAutomaticGroup, ControlsThatWorkAreNotReported,
+        VrcFuryAfterALongPage, AccessoryOnALongVrcFuryPage, WheelPagesOfALongMenu, LilycalOnALongVrcFuryPage, VrcFuryTogglesStayInTheirFolder,
+        VrcFuryTogglesFollowBehindMore, VrcFuryMenuAssetStaysInItsFolder, TwoVrcFuryTogglesOfOnePath, DeleteOneControlOfAnAccessory, DirectBlendTreeTargets, ClickThroughAnAutomaticGroup, ControlsThatWorkAreNotReported,
         MergeMotionPreview, SnapshotOfAnInvertedToggle, IconOfHiddenClothing, VrcFuryMenuOrder, VrcFuryRulesHitEveryMatch, LilycalMenuOrder };
 
     const string GeneratedFolder = "Assets/lilMCR";   // Menu Studio saves the empty menu of an avatar below it

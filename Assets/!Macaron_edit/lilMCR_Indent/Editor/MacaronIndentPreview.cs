@@ -251,13 +251,16 @@ namespace liltoon_MCR.Indent
                 proxy.GetSharedMaterials(ProxyMaterialsScratch);
                 Material[] writableMats = null;
                 overridesByProxy.TryGetValue(proxy, out Dictionary<int, SlotOverride> proxyOverrides);
+                IReadOnlyDictionary<int, MacaronPreviewSlots.Copy> copies = MacaronPreviewSlots.On(proxy);
 
                 for (int slot = 0; slot < ProxyMaterialsScratch.Count; slot++)
                 {
                     Material currentMat = ProxyMaterialsScratch[slot];
                     SlotOverride existing = null;
                     bool hasExisting = proxyOverrides != null && proxyOverrides.TryGetValue(slot, out existing);
-                    bool hasPreview = SlotPreviews.TryGetValue((original, slot), out SlotPreview p) && p.Temporary != null;
+                    MacaronPreviewSlots.Copy copy = null;
+                    if (copies != null && copies.TryGetValue(slot, out copy) && copy.Source == null) copy = null;
+                    bool hasPreview = SlotPreviews.TryGetValue((original, copy != null ? copy.Origin : slot), out SlotPreview p) && p.Temporary != null;
 
                     if (!hasPreview)
                     {
@@ -277,7 +280,8 @@ namespace liltoon_MCR.Indent
 
                     if (hasExisting && currentMat == existing.Applied)
                     {
-                        if (existing.SourceTemp == p.Temporary && existing.Original == original)
+                        if (existing.SourceTemp == p.Temporary && existing.Original == original &&
+                            (copy == null || existing.AppliedVersion == p.Version))
                         {
                             if (existing.OwnsApplied && existing.AppliedVersion != p.Version && existing.Applied != null)
                             {
@@ -297,6 +301,14 @@ namespace liltoon_MCR.Indent
                         proxyOverrides.Remove(slot);
                         hasExisting = false;
                     }
+                    else if (hasExisting && copy != null && currentMat == existing.UpstreamBase && existing.Applied != null &&
+                        existing.SourceTemp == p.Temporary && existing.Original == original && existing.AppliedVersion == p.Version)
+                    {
+                        // NDMF puts the upstream materials back every frame. The upstream preview makes a new one when its source changes.
+                        if (writableMats == null) writableMats = proxy.sharedMaterials;
+                        if (slot < writableMats.Length) writableMats[slot] = existing.Applied;
+                        continue;
+                    }
                     else if (hasExisting)
                     {
                         // Upstream filter replaced the slot material; drop stale override safely.
@@ -308,7 +320,7 @@ namespace liltoon_MCR.Indent
                     if (currentMat == null) continue;
 
                     SlotOverride createdOverride;
-                    if (currentMat == p.Source)
+                    if (copy == null && currentMat == p.Source)
                     {
                         createdOverride = new SlotOverride
                         {
@@ -328,19 +340,22 @@ namespace liltoon_MCR.Indent
                     }
                     else
                     {
-                        if (!currentMat.HasProperty("_MCR_IndentEnable")) continue;
+                        // The settings go into the material a copy was made of, then the copy is made again: what it switches
+                        // off depends on whether Skin Press is on.
+                        Material basis = copy != null ? copy.Source : currentMat;
+                        if (!basis.HasProperty("_MCR_IndentEnable")) continue;
                         // Temporary copies of Source from other previews carry its settings. An asset is another material that a
                         // Material Setter put into the slot: like in the build, the slot's setting does not apply to it.
-                        bool ownSettings = EditorUtility.IsPersistent(currentMat);
-                        if (ownSettings && !(p.OverrideTessParams && MacaronIndentMaterialSync.IsOn(currentMat))) continue;
-                        Shader origShader = currentMat.shader;
-                        int origRq = currentMat.renderQueue;
-                        float origTessMode = MacaronIndentTessellation.GetMaterialTessMode(currentMat);
-                        float origTessEnable = MacaronIndentTessellation.GetMaterialTessEnabledFloat(currentMat);
-                        float origTessMaxFactor = MacaronIndentTessellation.GetMaterialTessMaxFactor(currentMat);
-                        float origTessTargetEdge = MacaronIndentTessellation.GetMaterialTessTargetEdge(currentMat);
+                        bool ownSettings = basis != p.Source && EditorUtility.IsPersistent(basis);
+                        if (ownSettings && !(p.OverrideTessParams && MacaronIndentMaterialSync.IsOn(basis))) continue;
+                        Shader origShader = basis.shader;
+                        int origRq = basis.renderQueue;
+                        float origTessMode = MacaronIndentTessellation.GetMaterialTessMode(basis);
+                        float origTessEnable = MacaronIndentTessellation.GetMaterialTessEnabledFloat(basis);
+                        float origTessMaxFactor = MacaronIndentTessellation.GetMaterialTessMaxFactor(basis);
+                        float origTessTargetEdge = MacaronIndentTessellation.GetMaterialTessTargetEdge(basis);
 
-                        Material applied = new Material(currentMat)
+                        Material applied = new Material(basis)
                         {
                             name = currentMat.name + MacaronIndent.PreviewMaterialSuffix,
                             hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave,
@@ -364,6 +379,14 @@ namespace liltoon_MCR.Indent
                             AppliedVersion = p.Version,
                         };
                         ApplySlotPreviewToOverride(createdOverride, p);
+                        if (copy != null)
+                        {
+                            Material made = copy.Make(applied);
+                            made.name = applied.name;
+                            made.hideFlags = applied.hideFlags;
+                            UnityEngine.Object.DestroyImmediate(applied);
+                            createdOverride.Applied = applied = made;
+                        }
                         OwnedCloneUpstream[applied] = currentMat;
                     }
 

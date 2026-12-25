@@ -24,6 +24,8 @@ namespace liltoon_MCR.ColorChanger
             EditorGUI.BeginChangeCheck();
             var sc = (Transform)EditorGUILayout.ObjectField(new GUIContent(CCText.T("換色對象"), CCText.T("要換色的角色或衣裝。空白 = 這個物件本身")), c.scope, typeof(Transform), true);
             if(EditorGUI.EndChangeCheck()) { Undo.RecordObject(c, "Scope"); c.scope = sc; EditorUtility.SetDirty(c); PrefabUtility.RecordPrefabInstancePropertyModifications(c); }
+            Transform avatar = MacaronCore.FindAvatarRoot(c.transform);
+            if(avatar != null && !c.Scope.transform.IsChildOf(avatar)) EditorGUILayout.HelpBox(CCText.T(CCText.OtherAvatar), MessageType.Warning);
             if(MacaronGUI.BigButton(CCText.T("開啟換色視窗"), 32f)) CCWindow.OpenFor(c.Scope);
         }
     }

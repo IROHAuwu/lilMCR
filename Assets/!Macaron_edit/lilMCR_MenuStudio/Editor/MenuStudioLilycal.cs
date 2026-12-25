@@ -908,7 +908,8 @@ namespace lilMCR.MenuStudio
             return true;
         }
 
-        public static bool MoveToPage(MSSlot slot, MSPage targetPage, int index, VRCAvatarDescriptor avatar)
+        /// <param name="parent">The page's object and the place on it, as MSEdit found it.</param>
+        public static bool MoveToPage(MSSlot slot, MSPage targetPage, Transform parent, int sibling)
         {
             string reason;
             if (!CanMove(slot, out reason) || targetPage == null) return false;
@@ -923,7 +924,7 @@ namespace lilMCR.MenuStudio
             // STRICT GUARD: NEVER call SetParent on clothing / Mesh / bone GameObjects (slot.liSourceObject).
             if (targetPage.Editable && targetPage.childRoot != null)
             {
-                return MoveViaProxyToMAPage(slot, targetPage, index);
+                return MoveViaProxyToMAPage(slot, parent, sibling);
             }
 
             return false;
@@ -1007,7 +1008,7 @@ namespace lilMCR.MenuStudio
             }
         }
 
-        static bool MoveViaProxyToMAPage(MSSlot slot, MSPage targetPage, int index)
+        static bool MoveViaProxyToMAPage(MSSlot slot, Transform parent, int sibling)
         {
             if (slot.liComponent == null) return false;
             Undo.IncrementCurrentGroup();
@@ -1022,7 +1023,7 @@ namespace lilMCR.MenuStudio
                     && MSModel.CanRestructure(slot.item.transform) && !IsProtectedTransform(slot.item.transform)
                     && !IsProxyReferencedByOtherLI(avatar, slot.item, slot.liComponent, slot.liCostumeIndex))
                 {
-                    if (!MSEdit.MoveTransformToPage(slot.item.transform, targetPage, index)) return false;
+                    if (!MSEdit.MoveObject(slot.item.transform, parent, sibling)) return false;
 
                     var soExisting = new SerializedObject(slot.liComponent);
                     SerializedProperty poExisting, maExisting, nameExisting;
@@ -1045,7 +1046,7 @@ namespace lilMCR.MenuStudio
                 var ctrlType = slot.type == VRCExpressionsMenu.Control.ControlType.SubMenu && slot.liCostumeIndex < 0 && IsMenuFolder(slot.liComponent)
                     ? VRCExpressionsMenu.Control.ControlType.SubMenu
                     : slot.type;
-                var proxy = MSEdit.CreateProxyMenuItemForLI(targetPage, index, MSEdit.PlainName(slot.name), slot.icon, ctrlType);
+                var proxy = MSEdit.CreateProxyMenuItemForLI(parent, sibling, MSEdit.PlainName(slot.name), slot.icon, ctrlType);
                 if (proxy == null) return false;
 
                 var oldCoLocatedItem = (slot.item != null && slot.liSourceObject != null && slot.item.gameObject == slot.liSourceObject)

@@ -959,6 +959,12 @@ TEXTURE2D(_lilMCRPCSS_TransMask);
 #endif
 #include "mcr_hidden_parts.hlsl"
 
+// The pass multiplies a color that already has the fog in it. The shadow fades out by the same factor, so that it darkens the
+// surface and not the fog in front of it. In a variant without fog nothing of this is compiled.
+#if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
+    #define LMP_FOG
+#endif
+
 struct lmpAppdata
 {
     float4 positionOS   : POSITION;
@@ -982,6 +988,9 @@ struct lmpV2F
     float2 uv0          : TEXCOORD2;
 #if defined(MCR_HIDE_UDIM)
     float2 udimUV       : TEXCOORD3;
+#endif
+#if defined(LMP_FOG)
+    float fog           : TEXCOORD4;
 #endif
     LIL_VERTEX_OUTPUT_STEREO
 };
@@ -1197,6 +1206,9 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
         lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);   // same transform as lilToon's passes
         o.positionCS = p.positionCS;
         o.positionWS = p.positionWS;
+    #if defined(LMP_FOG)
+        o.fog = lilCalcFogFactor(p.positionCS.z);   // same place and depth as in lilToon's passes
+    #endif
     #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE) && !defined(LIL_FUR)
         MCR_INDENT_STEP_CS(o.positionCS, p.positionWS, input.uv6)
     #endif
@@ -1755,6 +1767,9 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
 #endif
     // No implicit-gradient texture reads occur after this per-pixel early out.
     float weight = LMP_Weight() * alpha * mask;
+#if defined(LMP_FOG)
+    if(input.fog <= 0.0) weight = 0.0;
+#endif
     [branch]
     if(weight <= 0.0) return float4(1.0, 1.0, 1.0, LMP_NO_LIGHT);
     float shadow = 0.0, cast = 0.0, fade = 0.0;
@@ -1893,9 +1908,15 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
 #if defined(_LMP_TRANS_ON) && defined(LMP_ACTIVE)
     // Blend DstColor SrcAlpha: the pixel becomes dst * (rgb + a). What does not fit into rgb goes into a.
     float3 factor = result * (1.0 + glow);
+    #if defined(LMP_FOG)
+        factor = lerp(1.0.xxx, factor, saturate(input.fog));
+    #endif
     float over = saturate(max(factor.r, max(factor.g, factor.b)) - 1.0);
     return float4(saturate(factor - over), over);
 #else
+    #if defined(LMP_FOG)
+        result = lerp(1.0.xxx, result, saturate(input.fog));
+    #endif
     return float4(result, LMP_NO_LIGHT);
 #endif
 }

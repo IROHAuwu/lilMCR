@@ -64,6 +64,14 @@ namespace lilMCR.EdgeFade
             catch { return null; }
         }
 
+        /// <summary>The settings of the Apply that made the material.</summary>
+        internal static EdgeFadeSettings ReadSettings(AppliedInfo info)
+        {
+            var settings = new EdgeFadeSettings();
+            if (!string.IsNullOrEmpty(info.settings)) JsonUtility.FromJsonOverwrite(info.settings, settings);
+            return settings;
+        }
+
         /// <summary>
         /// Updates an applied Edge Fade material's importer userData inside the caller's active Undo group
         /// via EdgeFadeFileUndo so Ctrl+Z restores the material metadata atomically with mesh edits.

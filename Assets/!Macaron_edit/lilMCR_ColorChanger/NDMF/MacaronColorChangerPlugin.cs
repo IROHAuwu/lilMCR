@@ -55,6 +55,12 @@ namespace liltoon_MCR.ColorChanger
             foreach(var comp in comps)
             {
                 if(comp == null || !comp.enabled || SwitchedOff(comp)) continue;
+                // A component copied to another avatar still names the first one, which is no build copy.
+                if(!comp.Scope.transform.IsChildOf(avatar.transform))
+                {
+                    Debug.LogWarning("[lilMCR Color Changer] " + comp.name + ": " + CCText.T(CCText.OtherAvatar), comp);
+                    continue;
+                }
                 using(var session = new CCSession())
                 {
                     try

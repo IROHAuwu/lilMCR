@@ -48,8 +48,7 @@ namespace lilMCR.MenuStudio
                 bool hasCompressor = false;
                 foreach (var comp in Uploaded<Component>(avatar))
                 {
-                    if (comp != null && comp.GetType().Name == "MacaronParamCompressor"
-                        && comp.gameObject.activeInHierarchy && (!(comp is Behaviour b) || b.enabled))
+                    if (comp != null && comp.GetType().Name == "MacaronParamCompressor" && MSScope.Counts(comp as Behaviour, false))
                     {
                         hasCompressor = true;
                         break;
@@ -94,7 +93,7 @@ namespace lilMCR.MenuStudio
             var localOnlyPress = new HashSet<string>(StringComparer.Ordinal);
             foreach (var cy in Uploaded<MacaronMenuCycle>(avatar))
             {
-                if (cy != null && cy.enabled && cy.gameObject.activeInHierarchy && !string.IsNullOrEmpty(cy.parameter)
+                if (MSScope.Counts(cy, false) && !string.IsNullOrEmpty(cy.parameter)
                     && cy.stateNames != null && cy.stateNames.Count >= 2)
                 {
                     localOnlyPress.Add(cy.PressParameter);
@@ -104,7 +103,7 @@ namespace lilMCR.MenuStudio
             }
             foreach (var sn in Uploaded<MacaronMenuSnapshot>(avatar))
             {
-                if (sn != null && sn.enabled && sn.gameObject.activeInHierarchy && !string.IsNullOrEmpty(sn.pressParameter)
+                if (MSScope.Counts(sn, false) && !string.IsNullOrEmpty(sn.pressParameter)
                     && sn.values != null && sn.values.Count > 0)
                     localOnlyPress.Add(sn.pressParameter);
             }

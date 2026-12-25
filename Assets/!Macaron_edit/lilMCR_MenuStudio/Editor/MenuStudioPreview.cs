@@ -330,10 +330,15 @@ namespace lilMCR.MenuStudio
 
         static int BestCopyScore(GameObject built)
         {
-            int best = 0;
+            int best = 0, avatars = 0;
             foreach (var d in Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
-                if (!d.transform.IsChildOf(built.transform)) best = Math.Max(best, CopyScore(d.name, built.name));
-            return best;
+            {
+                if (d.transform.IsChildOf(built.transform)) continue;
+                avatars++;
+                best = Math.Max(best, CopyScore(d.name, built.name));
+            }
+            // A copy with a name of its own: only with one avatar in the scene it is clear whose copy it is.
+            return best == 0 && avatars > 1 ? -1 : best;
         }
 
         /// <summary>The avatar around t if built is a copy of it, else null: another avatar may have the same menu paths.</summary>

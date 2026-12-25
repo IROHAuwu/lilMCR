@@ -4029,6 +4029,19 @@ namespace lilMCR.BodyStudio
                 });
             }
 
+            var links = new BodyStudioVrcFuryLinks(avatarRoot, map);
+            if (links.Components.Count > 0
+                && Array.Exists(avatarRoot.GetComponentsInChildren<Renderer>(true), r => links.BonesOf(r) != null))
+            {
+                list.Add(new BodyDoctorWarning
+                {
+                    Level = BodyDoctorSeverity.Warning,
+                    Code = "BS_VRCFURY_LINK",
+                    MessageKey = "部分衣服或配件使用 VRCFury Armature Link 連接。這些衣服不會跟著變粗或變細，移動骨骼時也不會套用防穿模，預覽中會停在原位。請改用 Modular Avatar 的 Merge Armature。",
+                    Context = links.Components[0],
+                });
+            }
+
             if (studio != null && studio.toggle != null && studio.toggle.enabled)
             {
                 if (!BodyStudioMenuIntegrator.IsModularAvatarAvailable)

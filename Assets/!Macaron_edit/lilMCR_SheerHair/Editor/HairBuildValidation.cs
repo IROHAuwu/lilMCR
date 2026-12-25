@@ -1,5 +1,6 @@
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
@@ -78,6 +79,7 @@ namespace Macaron.Hair
 
             if (s.sheerBangs)
             {
+                bool removed = false;
                 if (s.selection != null)
                     foreach (var area in s.selection)
                     {
@@ -85,12 +87,20 @@ namespace Macaron.Hair
                         int slot = area.subMesh;
                         if (!HasTriangles(face, slot)) return InvalidArea;
                         int count = (int)(face.mesh.GetIndexCount(slot) / 3);
-                        if (area.triangleCount != 0 && area.triangleCount != count) return InvalidArea;
-                        foreach (int triangle in area.triangles)
+                        var picked = area;
+                        if (WithoutRemovedFaces(face, area, count, out int[] left))
+                        {
+                            removed = true;
+                            if (left.Length == 0) continue;
+                            picked = new FaceSelection { subMesh = slot, triangleCount = count, triangles = left };
+                        }
+                        if (picked.triangleCount != 0 && picked.triangleCount != count) return InvalidArea;
+                        foreach (int triangle in picked.triangles)
                             if (triangle < 0 || triangle >= count) return InvalidArea;
-                        selection.Add(area);
+                        selection.Add(picked);
                     }
-                if (selection.Count == 0) return HT.T("請選取透髮的眼睛或眉毛區域，或關閉透髮。");
+                if (selection.Count == 0 && removed) warnings?.Add(HT.T("透髮區域的面都已被其他工具（例如 Modular Avatar）移除，因此不套用透髮。"));
+                else if (selection.Count == 0) return HT.T("請選取透髮的眼睛或眉毛區域，或關閉透髮。");
             }
             if (s.castShadow)
             {
@@ -99,6 +109,23 @@ namespace Macaron.Hair
                 return HT.T("請勾選可接收假影的臉部材質槽，或關閉假影。");
             }
             return null;
+        }
+
+        // Another tool (Modular Avatar: Shape Changer, Mesh Cutter) removed faces of the slot since the area was selected.
+        static bool WithoutRemovedFaces(RendererState face, FaceSelection area, int count, out int[] left)
+        {
+            left = null;
+            int slot = area.subMesh;
+            if (!face.before || face.before == face.mesh || slot >= face.before.subMeshCount ||
+                face.before.GetTopology(slot) != MeshTopology.Triangles) return false;
+            int before = (int)(face.before.GetIndexCount(slot) / 3);
+            if (before == count || area.triangleCount != 0 && area.triangleCount != before) return false;
+            foreach (int triangle in area.triangles)
+                if (triangle < 0 || triangle >= before) return false;
+            int[] numbers = SelectionUtil.NumbersAfterRemoval(face.before, face.mesh, slot);
+            if (numbers == null) return false;
+            left = area.triangles.Select(t => numbers[t]).Where(t => t >= 0).ToArray();
+            return true;
         }
 
         static string InvalidArea => HT.T("臉部網格、材質槽或三角形已失效，請重新選取透髮區域。");
