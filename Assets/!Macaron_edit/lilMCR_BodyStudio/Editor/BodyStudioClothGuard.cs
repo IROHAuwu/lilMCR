@@ -17,7 +17,130 @@ namespace lilMCR.BodyStudio
         private const int FlipSmoothPasses = 24;
         private const float LinkedLayerSlack = 0.0015f;
 
-        public static void ApplyRigidIslandsKabsch(
+        /// <summary>
+        /// Turns raw displacements into ones that keep the garment whole: limits them against each other, then moves the rigid
+        /// pieces with the cloth they sit on.
+        /// </summary>
+        public static void KeepInOnePiece(
+            BodyClothGraph graph,
+            int[] allTris,
+            Vector3[] weldRestPos,
+            Vector3[] weldPostPos,
+            float[] weldOrigDist,
+            float[] signedGap,
+            Vector3[] weldNormal,
+            BodyClothSettings settings,
+            Vector3[] u)
+        {
+            ApplyDisplacementSlopeGuard(graph, allTris, weldPostPos, signedGap, weldNormal, settings.maxEdgeStrain, u);
+            ApplyRigidIslandsKabsch(graph, weldRestPos, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.dCap, u);
+
+            // A locked part of a connected garment now stands at its own height, so the cloth sewn to it has to follow.
+            if (graph.HasSewnRigidPiece)
+                ApplyDisplacementSlopeGuard(graph, allTris, weldPostPos, signedGap, weldNormal, settings.maxEdgeStrain, u);
+        }
+
+        /// <summary>What the rigid pieces of a garment need from its rest pose. Valid for one array of rest positions.</summary>
+        internal sealed class RigidPieces
+        {
+            public Vector3[] WeldRestPos;
+            public int[][] PatchWelds;        // per island: the cloth it sits on, null for an island without a host
+            public float[][] PatchWeights;
+        }
+
+        private static RigidPieces CollectRigidPieces(BodyClothGraph graph, Vector3[] weldRestPos)
+        {
+            RigidPieces pieces = graph.RigidPieces;
+            if (pieces != null && pieces.WeldRestPos == weldRestPos) return pieces;
+
+            int islandCount = graph.RigidIslands.Count;
+            pieces = new RigidPieces { WeldRestPos = weldRestPos, PatchWelds = new int[islandCount][], PatchWeights = new float[islandCount][] };
+
+            // Soft welds sorted along the longest side, so that each piece only looks at a slice of the garment.
+            var soft = new List<int>(graph.WeldCount);
+            Vector3 min = Vector3.positiveInfinity;
+            Vector3 max = Vector3.negativeInfinity;
+            for (int w = 0; w < graph.WeldCount; w++)
+            {
+                if (graph.IsWeldRigid[w]) continue;
+                soft.Add(w);
+                min = Vector3.Min(min, weldRestPos[w]);
+                max = Vector3.Max(max, weldRestPos[w]);
+            }
+            if (soft.Count >= 3)
+            {
+                Vector3 size = max - min;
+                int axis = size.x >= size.y && size.x >= size.z ? 0 : (size.y >= size.z ? 1 : 2);
+                int[] order = soft.ToArray();
+                var along = new float[order.Length];
+                for (int i = 0; i < order.Length; i++) along[i] = weldRestPos[order[i]][axis];
+                Array.Sort(along, order);
+
+                for (int idx = 0; idx < islandCount; idx++)
+                {
+                    int[] island = graph.RigidIslands[idx];
+                    if (island == null || island.Length < 2) continue;
+                    pieces.PatchWelds[idx] = FindHostPatch(island, weldRestPos, order, along, axis, out pieces.PatchWeights[idx]);
+                }
+            }
+            graph.RigidPieces = pieces;
+            return pieces;
+        }
+
+        // The soft cloth around the point nearest to a small piece (button, buckle, stud), in ascending order. Null: it has none.
+        private static int[] FindHostPatch(int[] island, Vector3[] weldRestPos, int[] order, float[] along, int axis, out float[] weights)
+        {
+            weights = null;
+            Vector3 center = Vector3.zero;
+            for (int k = 0; k < island.Length; k++) center += weldRestPos[island[k]];
+            center /= island.Length;
+            float radiusSq = 0f;
+            for (int k = 0; k < island.Length; k++) radiusSq = Mathf.Max(radiusSq, (weldRestPos[island[k]] - center).sqrMagnitude);
+            float radius = Mathf.Sqrt(radiusSq);
+            if (radius > 0.08f) return null;
+
+            const float margin = 1e-5f;    // for rounding
+            float reach = Mathf.Max(radius + 0.025f, 0.04f);
+            int host = -1;
+            float hostDistSq = reach * reach;
+            for (int i = LowerBound(along, center[axis] - reach - margin); i < order.Length && along[i] <= center[axis] + reach + margin; i++)
+            {
+                float dSq = (weldRestPos[order[i]] - center).sqrMagnitude;
+                if (dSq > hostDistSq || (dSq == hostDistSq && host >= 0 && order[i] > host)) continue;
+                hostDistSq = dSq;
+                host = order[i];
+            }
+            if (host < 0) return null;
+
+            Vector3 hostPos = weldRestPos[host];
+            float patchRadius = Mathf.Max(radius * 1.8f, 0.025f);
+            var patch = new List<int>(64);
+            for (int i = LowerBound(along, hostPos[axis] - patchRadius - margin); i < order.Length && along[i] <= hostPos[axis] + patchRadius + margin; i++)
+            {
+                if ((weldRestPos[order[i]] - hostPos).sqrMagnitude <= patchRadius * patchRadius) patch.Add(order[i]);
+            }
+            patch.Sort();
+
+            float sigma = 0.5f * patchRadius;
+            float inv2SigmaSq = 1f / Mathf.Max(1e-8f, 2f * sigma * sigma);
+            weights = new float[patch.Count];
+            for (int i = 0; i < weights.Length; i++) weights[i] = Mathf.Exp(-(weldRestPos[patch[i]] - hostPos).sqrMagnitude * inv2SigmaSq);
+            return patch.ToArray();
+        }
+
+        private static int LowerBound(float[] sorted, float value)
+        {
+            int lo = 0, hi = sorted.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (sorted[mid] < value) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+
+        private static void ApplyRigidIslandsKabsch(
             BodyClothGraph graph,
             Vector3[] weldRestPos,
             Vector3[] weldPostPos,
@@ -28,149 +151,99 @@ namespace lilMCR.BodyStudio
             Vector3[] u)
         {
             if (graph.RigidIslands.Count == 0) return;
-
-            var nonRigidWelds = new List<int>(graph.WeldCount);
-            for (int w = 0; w < graph.WeldCount; w++)
-            {
-                if (!graph.IsWeldRigid[w]) nonRigidWelds.Add(w);
-            }
+            RigidPieces pieces = CollectRigidPieces(graph, weldRestPos);
 
             for (int idx = 0; idx < graph.RigidIslands.Count; idx++)
             {
                 int[] island = graph.RigidIslands[idx];
                 if (island == null || island.Length < 2) continue;
 
-                Vector3 cRest = Vector3.zero;
                 float maxIslandGap = 0f;
                 for (int k = 0; k < island.Length; k++)
                 {
                     int w = island[k];
-                    cRest += weldRestPos[w];
                     if (weldOrigDist[w] > 0f && signedGap[w] > maxIslandGap)
                         maxIslandGap = signedGap[w];
                 }
-                cRest /= island.Length;
-
-                float rIslSq = 0f;
-                for (int k = 0; k < island.Length; k++)
-                {
-                    float dSq = (weldRestPos[island[k]] - cRest).sqrMagnitude;
-                    if (dSq > rIslSq) rIslSq = dSq;
-                }
-                float rIsl = Mathf.Sqrt(rIslSq);
 
                 // Case 1: Small rigid accessory (button/buckle/stud) tethered to its host cloth patch.
-                if (nonRigidWelds.Count >= 3 && rIsl <= 0.08f)
+                int[] patchWelds = pieces.PatchWelds[idx];
+                if (patchWelds != null)
                 {
-                    int anchorW = -1;
-                    float anchorDistSq = float.MaxValue;
-                    for (int i = 0; i < nonRigidWelds.Count; i++)
+                    float[] patchWeights = pieces.PatchWeights[idx];
+                    Vector3 pHostBar = Vector3.zero;
+                    Vector3 qHostBar = Vector3.zero;
+                    float wHostSum = 0f;
+                    float maxHostDispSq = 0f;
+                    for (int i = 0; i < patchWelds.Length; i++)
                     {
-                        int nw = nonRigidWelds[i];
-                        float dSq = (weldRestPos[nw] - cRest).sqrMagnitude;
-                        if (dSq < anchorDistSq)
+                        float wt = patchWeights[i];
+                        Vector3 p = weldPostPos[patchWelds[i]];
+                        Vector3 d = u[patchWelds[i]];
+                        if (d.sqrMagnitude > maxHostDispSq) maxHostDispSq = d.sqrMagnitude;
+                        pHostBar += p * wt;
+                        qHostBar += (p + d) * wt;
+                        wHostSum += wt;
+                    }
+
+                    if (maxHostDispSq <= 1e-12f && maxIslandGap <= 1e-6f)
+                    {
+                        for (int k = 0; k < island.Length; k++) u[island[k]] = Vector3.zero;
+                        continue;
+                    }
+
+                    pHostBar /= wHostSum;
+                    qHostBar /= wHostSum;
+
+                    Quaternion rotHost = Quaternion.identity;
+                    if (patchWelds.Length >= 3)
+                    {
+                        Matrix4x4 H = new Matrix4x4();
+                        for (int i = 0; i < patchWelds.Length; i++)
                         {
-                            anchorDistSq = dSq;
-                            anchorW = nw;
+                            int hw = patchWelds[i];
+                            float wt = patchWeights[i];
+                            Vector3 dp = weldPostPos[hw] - pHostBar;
+                            Vector3 dq = (weldPostPos[hw] + u[hw]) - qHostBar;
+                            H.m00 += wt * dq.x * dp.x; H.m01 += wt * dq.x * dp.y; H.m02 += wt * dq.x * dp.z;
+                            H.m10 += wt * dq.y * dp.x; H.m11 += wt * dq.y * dp.y; H.m12 += wt * dq.y * dp.z;
+                            H.m20 += wt * dq.z * dp.x; H.m21 += wt * dq.z * dp.y; H.m22 += wt * dq.z * dp.z;
+                        }
+                        float hNormSq =
+                            H.m00 * H.m00 + H.m01 * H.m01 + H.m02 * H.m02 +
+                            H.m10 * H.m10 + H.m11 * H.m11 + H.m12 * H.m12 +
+                            H.m20 * H.m20 + H.m21 * H.m21 + H.m22 * H.m22;
+                        if (hNormSq > 1e-16f && !float.IsNaN(hNormSq) && !float.IsInfinity(hNormSq))
+                            rotHost = ClampRotationAngle(SolveOptimalProperRotationHorn(in H), 30f);
+                    }
+
+                    Vector3 avgPushDir = Vector3.zero;
+                    float maxNeed = 0f;
+                    for (int k = 0; k < island.Length; k++)
+                    {
+                        int w = island[k];
+                        Vector3 qRigid = rotHost * (weldPostPos[w] - pHostBar) + qHostBar;
+                        Vector3 dispRigid = qRigid - weldPostPos[w];
+                        u[w] = dispRigid;
+
+                        if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
+                        {
+                            float remain = signedGap[w] - Vector3.Dot(dispRigid, weldNormal[w]);
+                            if (remain > 0f)
+                            {
+                                avgPushDir += weldNormal[w] * remain;
+                                if (remain > maxNeed) maxNeed = remain;
+                            }
                         }
                     }
 
-                    float attachThresh = Mathf.Max(rIsl + 0.025f, 0.04f);
-                    if (anchorW >= 0 && anchorDistSq <= attachThresh * attachThresh)
+                    if (maxNeed > 1e-5f && avgPushDir.sqrMagnitude > 1e-8f)
                     {
-                        Vector3 anchorRest = weldRestPos[anchorW];
-                        float patchRadius = Mathf.Max(rIsl * 1.8f, 0.025f);
-                        float patchRadiusSq = patchRadius * patchRadius;
-                        float sigma = 0.5f * patchRadius;
-                        float inv2SigmaSq = 1f / Mathf.Max(1e-8f, 2f * sigma * sigma);
-
-                        Vector3 pHostBar = Vector3.zero;
-                        Vector3 qHostBar = Vector3.zero;
-                        float wHostSum = 0f;
-                        float maxHostDispSq = 0f;
-                        int patchCount = 0;
-                        var patchWelds = new List<int>(64);
-                        var patchWeights = new List<float>(64);
-
-                        for (int i = 0; i < nonRigidWelds.Count; i++)
-                        {
-                            int hw = nonRigidWelds[i];
-                            float dSq = (weldRestPos[hw] - anchorRest).sqrMagnitude;
-                            if (dSq > patchRadiusSq) continue;
-                            float wt = Mathf.Exp(-dSq * inv2SigmaSq);
-                            Vector3 p = weldPostPos[hw];
-                            Vector3 d = u[hw];
-                            if (d.sqrMagnitude > maxHostDispSq) maxHostDispSq = d.sqrMagnitude;
-                            pHostBar += p * wt;
-                            qHostBar += (p + d) * wt;
-                            wHostSum += wt;
-                            patchCount++;
-                            patchWelds.Add(hw);
-                            patchWeights.Add(wt);
-                        }
-
-                        if (maxHostDispSq <= 1e-12f && maxIslandGap <= 1e-6f)
-                        {
-                            for (int k = 0; k < island.Length; k++) u[island[k]] = Vector3.zero;
-                            continue;
-                        }
-
-                        if (wHostSum > 1e-8f)
-                        {
-                            pHostBar /= wHostSum;
-                            qHostBar /= wHostSum;
-
-                            Quaternion rotHost = Quaternion.identity;
-                            if (patchCount >= 3)
-                            {
-                                Matrix4x4 H = new Matrix4x4();
-                                for (int i = 0; i < patchWelds.Count; i++)
-                                {
-                                    int hw = patchWelds[i];
-                                    float wt = patchWeights[i];
-                                    Vector3 dp = weldPostPos[hw] - pHostBar;
-                                    Vector3 dq = (weldPostPos[hw] + u[hw]) - qHostBar;
-                                    H.m00 += wt * dq.x * dp.x; H.m01 += wt * dq.x * dp.y; H.m02 += wt * dq.x * dp.z;
-                                    H.m10 += wt * dq.y * dp.x; H.m11 += wt * dq.y * dp.y; H.m12 += wt * dq.y * dp.z;
-                                    H.m20 += wt * dq.z * dp.x; H.m21 += wt * dq.z * dp.y; H.m22 += wt * dq.z * dp.z;
-                                }
-                                float hNormSq =
-                                    H.m00 * H.m00 + H.m01 * H.m01 + H.m02 * H.m02 +
-                                    H.m10 * H.m10 + H.m11 * H.m11 + H.m12 * H.m12 +
-                                    H.m20 * H.m20 + H.m21 * H.m21 + H.m22 * H.m22;
-                                if (hNormSq > 1e-16f && !float.IsNaN(hNormSq) && !float.IsInfinity(hNormSq))
-                                    rotHost = ClampRotationAngle(SolveOptimalProperRotationHorn(in H), 30f);
-                            }
-
-                            Vector3 avgPushDir = Vector3.zero;
-                            float maxNeed = 0f;
-                            for (int k = 0; k < island.Length; k++)
-                            {
-                                int w = island[k];
-                                Vector3 qRigid = rotHost * (weldPostPos[w] - pHostBar) + qHostBar;
-                                Vector3 dispRigid = qRigid - weldPostPos[w];
-                                u[w] = dispRigid;
-
-                                if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                                {
-                                    float remain = signedGap[w] - Vector3.Dot(dispRigid, weldNormal[w]);
-                                    if (remain > 0f)
-                                    {
-                                        avgPushDir += weldNormal[w] * remain;
-                                        if (remain > maxNeed) maxNeed = remain;
-                                    }
-                                }
-                            }
-
-                            if (maxNeed > 1e-5f && avgPushDir.sqrMagnitude > 1e-8f)
-                            {
-                                Vector3 extraShift = avgPushDir.normalized * Mathf.Min(maxNeed, Mathf.Min(dCap, 0.006f));
-                                for (int k = 0; k < island.Length; k++)
-                                    u[island[k]] += extraShift;
-                            }
-                            continue;
-                        }
+                        Vector3 extraShift = avgPushDir.normalized * Mathf.Min(maxNeed, Mathf.Min(dCap, 0.006f));
+                        for (int k = 0; k < island.Length; k++)
+                            u[island[k]] += extraShift;
                     }
+                    continue;
                 }
 
                 // Case 2: Standalone rigid island or large manually-locked submesh.

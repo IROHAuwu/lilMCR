@@ -2496,6 +2496,8 @@ namespace lilMCR.BodyStudio
         // Rigid islands (in welded vertex indices)
         public readonly List<int[]> RigidIslands = new List<int[]>();
         public readonly bool[] IsWeldRigid;
+        public bool HasSewnRigidPiece { get; private set; }    // a locked submesh that shares mesh edges with soft cloth
+        internal BodyClothGuard.RigidPieces RigidPieces;       // rest data of the islands, made when first needed
 
         // Original CSR for GPU K3 (indexed by original vertex index)
         public readonly uint[] OrigAdjOffsets;
@@ -2535,6 +2537,21 @@ namespace lilMCR.BodyStudio
             for (int v = 0; v < origVertCount; v++)
             {
                 OrigVertStiffness[v] = vertStiffness[vertToWeld[v]];
+            }
+        }
+
+        internal void AddRigidIslands(List<int[]> islands)
+        {
+            RigidIslands.AddRange(islands);
+            for (int i = 0; i < islands.Count; i++)
+            {
+                foreach (int w in islands[i])
+                {
+                    for (int e = AdjOffsets[w]; e < AdjOffsets[w + 1]; e++)
+                    {
+                        if (!IsWeldRigid[AdjNeighbors[e]]) HasSewnRigidPiece = true;
+                    }
+                }
             }
         }
 
@@ -2586,6 +2603,7 @@ namespace lilMCR.BodyStudio
                 OrigAdjOffsets, OrigAdjNeighbors, OrigAdjSmoothWeights);
             linked.LinkStart = linkStart;
             linked.RigidIslands.AddRange(RigidIslands);
+            linked.HasSewnRigidPiece = HasSewnRigidPiece;
             return linked;
         }
 
@@ -2839,7 +2857,7 @@ namespace lilMCR.BodyStudio
                 adjOffsets, adjNeighbors, adjEdgeWeights, adjSmoothWeights,
                 vertStiff, isWeldRigid,
                 origOffsets, origNeighbors, origSmoothWeights);
-            result.RigidIslands.AddRange(rigidIslands);
+            result.AddRigidIslands(rigidIslands);
             return result;
         }
 
