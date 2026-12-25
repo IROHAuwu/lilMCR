@@ -314,7 +314,8 @@ public static class FloorChecks
                 float displacement = hips.position.y - origin.y - scale;
                 if (protect && !toggle) Near("toes", toes.position.y, restFeet - manual - expectedMA);
                 if (!protect || legs == 1) Near("hips", displacement, -manual - expectedMA);
-                if (toggle && protect) Near("toggle", displacement, .89f*(legs-1f)*scale - manual - expectedMA);
+                // The in-game toggle leaves longer legs out (the Animator holds the joints), so the floor must not count them.
+                if (toggle && protect) Near("toggle", displacement, -manual - expectedMA);
                 // NDMF's VRChatPlatform writes the descriptor via TransformVector.
                 Near("eyes", desc.ViewPosition.y, 1.67f + displacement);
                 Debug.Log($"FLOOR PASS {name} hips={displacement:F5} eyes={desc.ViewPosition.y:F5}");

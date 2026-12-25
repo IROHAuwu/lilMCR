@@ -561,6 +561,22 @@ public static class ColorChecks
         try { string shown = weigh(); root.SetActive(false); string hidden = weigh(); Check("hidden outfit keeps its weights", shown == hidden && shown.Contains(":"), shown + " / hidden " + hidden); }
         finally { ((IDisposable)session).Dispose(); Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
     }
+    // The surface nearest to the viewer counts: three of the views come from the front with full or 0.8 weight, one from behind with 0.6.
+    static void VisibleSurface()
+    {
+        var tex = Png("white.png"); var root = new GameObject("CC Layers");
+        Material front = Uniform("Front", tex, new Color(.9f, .2f, .2f)), back = Uniform("Back", tex, new Color(.2f, .3f, .9f));
+        Quad(root, "Front", front, new Rect(0, 0, 1, 1), 0, .02f); Quad(root, "Back", back, new Rect(0, 0, 1, 1), 0, -.02f);
+        var c = Recolor(root, (front, "Outfit"), (back, "Outfit")); var session = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCSession"));
+        try
+        {
+            Call(session.GetType(), session, "Analyze", root, c, true);
+            Func<Material, float> seen = m => ((IList)Get(session, "outfitJobs")).Cast<object>().Where(j => ((IList)Get(j, "slots")).Cast<object>().Any(x => (Material)Get(x, "material") == m)).Sum(j => ((float[])Get(j, "visible")).Sum());
+            float f = seen(front), b = seen(back);
+            Check("front counts more than back", b > 0 && f > 2 * b, "front " + f + " back " + b);
+        }
+        finally { ((IDisposable)session).Dispose(); Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
+    }
     // A component copied to another avatar still names the first one: that one must stay as it is.
     static void TargetOnAnotherAvatar()
     {
@@ -834,7 +850,7 @@ public static class ColorChecks
     static void Fixed()
     {
         Test("hidden outfit", SwitchedOffHolder); Test("EditorOnly parent", EditorOnlyParent); Test("outfit animator", OutfitAnimator); Test("uv placement", UvPlacement);
-        Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Test("streak pairs", StreakPairs); Pixels("target on another avatar", TargetOnAnotherAvatar); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("hair texels", HairTexels);
+        Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Test("streak pairs", StreakPairs); Pixels("target on another avatar", TargetOnAnotherAvatar); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("visible surface", VisibleSurface); Pixels("hair texels", HairTexels);
         Pixels("ears on the hair texture", EarsOnHairTexture); Pixels("hair outlines", HairOutlines); Pixels("outfit textures", OutfitTextures);
         Pixels("photo layer region", PhotoLayerRegion); Pixels("photo PSD copy and move", PhotoPsdCopyAndMove);
         Pixels("switched off features", SwitchedOffFeatures); Pixels("reused preview textures", ReusedPreviewTextures); Pixels("mask files", MaskFiles); Pixels("build texture", BuildTexture); Pixels("categories follow", CategoriesFollow);

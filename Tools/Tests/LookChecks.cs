@@ -503,7 +503,7 @@ public static class LookChecks
         {
             GameObject prop = GameObject.CreatePrimitive(PrimitiveType.Cube);
             prop.name = "Prop"; prop.transform.SetParent(root.transform, false);
-            prop.transform.localPosition = new Vector3(0f, 0.75f, 0f); prop.transform.localScale = Vector3.one * 0.2f;
+            prop.transform.localPosition = new Vector3(0f, 0.75f, 0f); // At scale 1: a smaller mesh gets a longer reach.
             prop.GetComponent<Renderer>().sharedMaterial = worn;
 
             var clip = new AnimationClip { name = "PcssScale" };

@@ -865,7 +865,8 @@ namespace liltoon_MCR.ColorChanger
                 {
                     Vector3 eye = b.center + view.Key * radius * 2f;
                     Matrix4x4 v = Matrix4x4.TRS(eye, Quaternion.LookRotation(-view.Key, up), new Vector3(1f, 1f, -1f)).inverse;
-                    Matrix4x4 p = GL.GetGPUProjectionMatrix(Matrix4x4.Ortho(-radius, radius, -radius, radius, 0.01f, radius * 4f), true);
+                    // SetViewProjectionMatrices converts the projection for the graphics API itself: converted twice, the farthest surface wins.
+                    Matrix4x4 p = Matrix4x4.Ortho(-radius, radius, -radius, radius, 0.01f, radius * 4f);
                     using(var cmd = new UnityEngine.Rendering.CommandBuffer())
                     {
                         cmd.SetRenderTarget(rt);
