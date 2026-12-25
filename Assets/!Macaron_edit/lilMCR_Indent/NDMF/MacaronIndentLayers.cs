@@ -332,11 +332,15 @@ namespace liltoon_MCR.Indent
                 if (!first.TryGetValue(s.points[v], out same[v])) first[s.points[v]] = same[v] = v;
                 depth[same[v]] = Mathf.Min(depth[same[v]], depth[v]);
             }
-            var edges = new List<(int a, int b, float most)>();
+            // Who is next to whom: the neighbours of v are ends[starts[v]] to ends[starts[v + 1] - 1].
+            var edges = new List<Vector2Int>();
+            var starts = new int[depth.Length + 1];
             void Edge(int a, int b)
             {
                 if (!covers[a].turned || !covers[b].turned || same[a] == same[b]) return;
-                edges.Add((same[a], same[b], Steep * (s.points[a] - s.points[b]).magnitude));
+                edges.Add(new Vector2Int(same[a], same[b]));
+                starts[same[a] + 1]++;
+                starts[same[b] + 1]++;
             }
             foreach (Triangle t in triangles)
             {
@@ -345,15 +349,33 @@ namespace liltoon_MCR.Indent
                 Edge(t.vb, t.vc);
                 Edge(t.vc, t.va);
             }
-            bool changed = true;
-            for (int round = 0; changed && round < 256; round++)
+            for (int v = 0; v < depth.Length; v++) starts[v + 1] += starts[v];
+            var next = (int[])starts.Clone();
+            var ends = new int[2 * edges.Count];
+            foreach (Vector2Int e in edges)
             {
-                changed = false;
-                for (int i = 0; i < edges.Count; i++)
+                ends[next[e.x]++] = e.y;
+                ends[next[e.y]++] = e.x;
+            }
+            // Every vertex may lower the ones next to it, and only one that was lowered itself has to look again.
+            var waiting = new Queue<int>();
+            var waits = new bool[depth.Length];
+            for (int v = 0; v < depth.Length; v++)
+                if (starts[v] < starts[v + 1]) { waiting.Enqueue(v); waits[v] = true; }
+            while (waiting.Count > 0)
+            {
+                int v = waiting.Dequeue();
+                waits[v] = false;
+                float from = depth[v];
+                Vector3 p = s.points[v];
+                for (int i = starts[v]; i < starts[v + 1]; i++)
                 {
-                    (int a, int b, float most) = edges[(round & 1) == 0 ? i : edges.Count - 1 - i];
-                    if (depth[a] > depth[b] + most) { depth[a] = depth[b] + most; changed = true; }
-                    else if (depth[b] > depth[a] + most) { depth[b] = depth[a] + most; changed = true; }
+                    int to = ends[i];
+                    if (depth[to] <= from) continue;
+                    float step = Steep * (p - s.points[to]).magnitude, most = from + step;
+                    if (!(depth[to] > most)) continue;
+                    depth[to] = most;
+                    if (!waits[to]) { waiting.Enqueue(to); waits[to] = true; }
                 }
             }
             for (int v = 0; v < depth.Length; v++)

@@ -78,15 +78,19 @@ static float mcrClothed = -1.0;
 #define MCR_INDENT_UV6_FRAME(t) if(dot(t.xyz, t.xyz) <= 1e-12) t = float4(1.0, 0.0, 0.0, 1.0);
 
 // Is anything of this group worn? A column of the texture lists the clothes over it, below the shape of the breasts. A piece
-// is there when everything it needs is on: eight switches in each of r, g and b, which animations keep in _MCR_IndentWorn.
-// MacaronIndentSwitches writes both.
+// is there when everything it needs is on: eight switches in each of r, g and b. The first column says which were on when the
+// avatar was built, and animations keep in _MCR_IndentSwitched which are the other way round now. MacaronIndentSwitches writes both.
+// There it is the animated value of the object less what it was: up to 1 for one that was off, down to -1 for one that was on. An
+// object is on as soon as its value is more than 0.001 away from zero, so while two animations blend it is there until the end.
+#define MCR_INDENT_SWITCHED(v) dot(step(0.5, abs(v + 0.499)), bits)
 bool MCR_IndentWorn(int group)
 {
     const float4 bits = float4(1.0, 2.0, 4.0, 8.0);
     uint3 on = uint3(
-        dot(step(0.5, _MCR_IndentWorn0), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn1), bits),
-        dot(step(0.5, _MCR_IndentWorn2), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn3), bits),
-        dot(step(0.5, _MCR_IndentWorn4), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn5), bits));
+        MCR_INDENT_SWITCHED(_MCR_IndentSwitched0) + 16.0 * MCR_INDENT_SWITCHED(_MCR_IndentSwitched1),
+        MCR_INDENT_SWITCHED(_MCR_IndentSwitched2) + 16.0 * MCR_INDENT_SWITCHED(_MCR_IndentSwitched3),
+        MCR_INDENT_SWITCHED(_MCR_IndentSwitched4) + 16.0 * MCR_INDENT_SWITCHED(_MCR_IndentSwitched5));
+    on ^= uint3(_MCR_IndentBreastShape.Load(int3(0, 64, 0)).rgb + 0.5);
     bool worn = false;
     [loop]
     for(int i = 0; i < 64; i++)
@@ -102,7 +106,7 @@ bool MCR_IndentWorn(int group)
 void MCR_IndentUV6Now(inout float2 uv6)
 {
     [branch]
-    if(uv6.y > 448.0 && _MCR_IndentUV6Ready > 0.5)
+    if(uv6.y > 448.0 && _MCR_IndentUV6Ready > 0.5 && MCR_IndentActive())      // switched off, nothing reads UV6
     {
         float group = floor(uv6.y / 256.0 + 0.25);
         uv6.y -= 256.0 * group;
