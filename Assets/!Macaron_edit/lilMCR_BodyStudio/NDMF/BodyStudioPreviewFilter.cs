@@ -2101,6 +2101,7 @@ namespace lilMCR.BodyStudio
 
             key.AddRounded(cloth.epsilonMin);
             key.AddRounded(cloth.laplacianStiffness);
+            key.AddRounded(cloth.maxEdgeStrain);
             int locks = cloth.rigidSubMeshLocks != null ? cloth.rigidSubMeshLocks.Count : 0;
             for (int i = 0; i < locks; i++)
             {
