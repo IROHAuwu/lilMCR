@@ -10,7 +10,7 @@ namespace lilMCR.BodyStudio
     /// computes axis-agnostic bone deformation targets and pre/post world matrices,
     /// estimates body metrics, and runs Doctor compatibility diagnostics.
     /// </summary>
-    public static class BodyStudioBoneResolver
+    public static partial class BodyStudioBoneResolver
     {
         private sealed class CacheEntry
         {
@@ -32,6 +32,9 @@ namespace lilMCR.BodyStudio
             public Transform SourceBone;
             public Transform TargetBone;
             public bool UseSkinMatrix;
+            // The bone itself is put under TargetBone, not one above it.
+            public bool IsRoot;
+            public Component Owner;
         }
 
         private struct VisemeCacheEntry
@@ -174,6 +177,7 @@ namespace lilMCR.BodyStudio
                 s_baselineCache.Clear();
                 s_headBoundsCache.Clear();
                 s_maBindingCache.Clear();
+                s_attachmentCache.Clear();
                 s_visemeCache.Clear();
                 s_footVertCache.Clear();
                 return;
@@ -184,6 +188,7 @@ namespace lilMCR.BodyStudio
             s_baselineCache.Remove(id);
             s_headBoundsCache.Remove(id);
             s_maBindingCache.Remove(id);
+            s_attachmentCache.Remove(id);
             s_visemeCache.Remove(id);
             s_footVertCache.Clear();
         }
@@ -894,6 +899,7 @@ namespace lilMCR.BodyStudio
         {
             if (parentLimb == null || directSkinnedBones == null || (parentLocalScale - Vector3.one).sqrMagnitude <= 1e-8f)
                 return;
+            NoteLimb(mapByBone, parentLimb, parentLimb);
 
             for (int i = 0; i < parentLimb.childCount; i++)
             {
@@ -915,6 +921,7 @@ namespace lilMCR.BodyStudio
                         Vector3 auxScale = MapScaleToChildDirectional(c.localRotation, parentLocalScale);
                         MergeTarget(mapByBone, c, auxScale, Vector3.zero, true, false, -1);
                     }
+                    NoteLimb(mapByBone, c, parentLimb);
                 }
 
                 // Handle chained twist/helper children (e.g. twist1 -> twist2) without compounding scale.
@@ -1034,6 +1041,7 @@ namespace lilMCR.BodyStudio
                         Vector3 gcScale = MapScaleToChildDirectional(invLimbRot * gc.rotation, rootLimbScale);
                         MergeTarget(mapByBone, gc, gcScale, gcPosDelta, true, false, -1);
                     }
+                    NoteLimb(mapByBone, gc, rootLimb);
                 }
                 else if (gcPosDelta.sqrMagnitude > 1e-12f)
                 {
@@ -1146,6 +1154,7 @@ namespace lilMCR.BodyStudio
             Vector3? obliqueDir = null)
         {
             if (parentBone == null || Mathf.Approximately(lengthScale, 1f)) return;
+            NoteLength(mapByBone, parentBone, lenAxis, lengthScale, obliqueDir);
 
             Transform[] followers =
             {
@@ -1710,6 +1719,7 @@ namespace lilMCR.BodyStudio
             Vector3? obliqueDir = null)
         {
             if (parentBone == null || Mathf.Approximately(parentLengthScale, 1f)) return;
+            NoteLength(mapByBone, parentBone, parentLenAxis, parentLengthScale, obliqueDir);
             Transform handledChild = null;
             if (childBone != null)
             {
@@ -2039,7 +2049,7 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            PropagateModularAvatarBindings(avatarRoot, map, preWorld, propagatingWorld, postWorld);
+            PropagateModularAvatarBindings(avatarRoot, map, preWorld, propagatingWorld, postWorld, targets);
         }
 
         private static Dictionary<Transform, BodyBoneTransformTarget> TargetsByBone(List<BodyBoneTransformTarget> targets)
@@ -2154,15 +2164,20 @@ namespace lilMCR.BodyStudio
             return result;
         }
 
+        /// <summary>targets: see AddAttachedTargets. isolatedScales: false when postWorld is a live pose, which does not contain them.</summary>
         internal static void PropagateModularAvatarBindings(
             GameObject avatarRoot,
             BodyBoneMap map,
             Dictionary<Transform, Matrix4x4> preWorld,
             Dictionary<Transform, Matrix4x4> propagatingWorld,
-            Dictionary<Transform, Matrix4x4> postWorld)
+            Dictionary<Transform, Matrix4x4> postWorld,
+            List<BodyBoneTransformTarget> targets,
+            bool isolatedScales = true)
         {
             List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
             if (bindings == null || bindings.Count == 0) return;
+            var attached = AttachedTargets(targets);
+            var moved = attached != null ? new HashSet<Transform>() : null;
 
             for (int i = 0; i < bindings.Count; i++)
             {
@@ -2171,6 +2186,14 @@ namespace lilMCR.BodyStudio
                 if (!preWorld.TryGetValue(b.SourceBone, out Matrix4x4 srcPre)) continue;
                 if (!preWorld.TryGetValue(b.TargetBone, out Matrix4x4 dstPre)) continue;
                 if (!propagatingWorld.TryGetValue(b.TargetBone, out Matrix4x4 dstProp)) continue;
+
+                if (attached != null && !b.UseSkinMatrix
+                    && TryPlaceAttached(b, srcPre, attached, moved, preWorld, propagatingWorld, out Matrix4x4 prop, out Matrix4x4 isolated))
+                {
+                    propagatingWorld[b.SourceBone] = prop;
+                    postWorld[b.SourceBone] = isolatedScales ? prop * isolated : prop;
+                    continue;
+                }
 
                 Matrix4x4 dstPreInv = dstPre.inverse;
                 Matrix4x4 propDelta = dstProp * dstPreInv;
@@ -2254,14 +2277,14 @@ namespace lilMCR.BodyStudio
 
                 if (!followers[i].IsMerge)
                 {
-                    CollectSubtreeBindings(ma.transform, target, bindings);
+                    CollectSubtreeBindings(ma.transform, target, bindings, ma);
                     return;
                 }
 
                 string prefix = (s_maMergePrefixField != null ? s_maMergePrefixField.GetValue(ma) as string : null) ?? "";
                 string suffix = (s_maMergeSuffixField != null ? s_maMergeSuffixField.GetValue(ma) as string : null) ?? "";
                 bindings.Add(new MaBoneBinding { SourceBone = ma.transform, TargetBone = target, UseSkinMatrix = true });
-                CollectMergeArmatureBindingsRecursive(ma.transform, target, prefix, suffix, map, bindings);
+                CollectMergeArmatureBindingsRecursive(ma, ma.transform, target, prefix, suffix, map, bindings);
             }
             for (int i = 0; i < followers.Count; i++) Emit(i);
 
@@ -2354,6 +2377,7 @@ namespace lilMCR.BodyStudio
         }
 
         private static void CollectMergeArmatureBindingsRecursive(
+            Component owner,
             Transform srcBone,
             Transform dstBone,
             string prefix,
@@ -2374,7 +2398,7 @@ namespace lilMCR.BodyStudio
                         TargetBone = dc,
                         UseSkinMatrix = true,
                     });
-                    CollectMergeArmatureBindingsRecursive(sc, dc, prefix, suffix, map, bindings);
+                    CollectMergeArmatureBindingsRecursive(owner, sc, dc, prefix, suffix, map, bindings);
                 }
                 else if (IsOptionalTorsoBridgeName(stripped) && sc.childCount > 0)
                 {
@@ -2385,11 +2409,11 @@ namespace lilMCR.BodyStudio
                         TargetBone = dstBone,
                         UseSkinMatrix = true,
                     });
-                    CollectMergeArmatureBindingsRecursive(sc, dstBone, prefix, suffix, map, bindings);
+                    CollectMergeArmatureBindingsRecursive(owner, sc, dstBone, prefix, suffix, map, bindings);
                 }
                 else
                 {
-                    CollectSubtreeBindings(sc, dstBone, bindings);
+                    CollectSubtreeBindings(sc, dstBone, bindings, owner);
                 }
             }
         }
@@ -2472,16 +2496,18 @@ namespace lilMCR.BodyStudio
             return null;
         }
 
-        private static void CollectSubtreeBindings(Transform rootBone, Transform targetBone, List<MaBoneBinding> bindings)
+        private static void CollectSubtreeBindings(Transform rootBone, Transform targetBone, List<MaBoneBinding> bindings, Component owner, bool isRoot = true)
         {
             bindings.Add(new MaBoneBinding
             {
                 SourceBone = rootBone,
                 TargetBone = targetBone,
                 UseSkinMatrix = false,
+                IsRoot = isRoot,
+                Owner = owner,
             });
             for (int c = 0; c < rootBone.childCount; c++)
-                CollectSubtreeBindings(rootBone.GetChild(c), targetBone, bindings);
+                CollectSubtreeBindings(rootBone.GetChild(c), targetBone, bindings, owner, false);
         }
 
         private static void BuildHierarchyMatrices(
@@ -4107,34 +4133,21 @@ namespace lilMCR.BodyStudio
             BodyProtectionSettings protection,
             MacaronBodyStudio explicitStudio = null)
         {
-            if (protection == null || !protection.enableObliqueBoneScale || avatarRoot == null)
-                return false;
+            return protection != null && protection.enableObliqueBoneScale && avatarRoot != null
+                && !HasInGameToggle(avatarRoot, explicitStudio);
+        }
 
-            if (BodyStudioMenuIntegrator.IsModularAvatarAvailable)
+        internal static bool HasInGameToggle(GameObject avatarRoot, MacaronBodyStudio explicitStudio = null)
+        {
+            if (!BodyStudioMenuIntegrator.IsModularAvatarAvailable) return false;
+            if (explicitStudio == null)
             {
-                if (explicitStudio != null)
-                {
-                    if (explicitStudio.toggle != null && explicitStudio.toggle.enabled)
-                        return false;
-                }
-                else
-                {
-                    BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(avatarRoot);
-                    if (draft != null)
-                    {
-                        if (draft.toggle != null && draft.toggle.enabled)
-                            return false;
-                    }
-                    else
-                    {
-                        MacaronBodyStudio studio = FindActiveStudio(avatarRoot);
-                        if (studio == null) studio = avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
-                        if (studio != null && studio.toggle != null && studio.toggle.enabled)
-                            return false;
-                    }
-                }
+                BodyStudioDraft draft = BodyStudioPreviewState.GetDraftOverrideFor(avatarRoot);
+                if (draft != null) return draft.toggle != null && draft.toggle.enabled;
+                explicitStudio = FindActiveStudio(avatarRoot);
+                if (explicitStudio == null) explicitStudio = avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
             }
-            return true;
+            return explicitStudio != null && explicitStudio.toggle != null && explicitStudio.toggle.enabled;
         }
 
         internal static bool TryResolveObliqueDirection(Transform bone, Transform childBone, out Vector3 uHat)

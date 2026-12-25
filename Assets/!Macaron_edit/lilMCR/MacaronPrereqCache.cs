@@ -40,6 +40,8 @@ namespace liltoon_MCR
         {
             EditorApplication.hierarchyChanged -= Invalidate;
             EditorApplication.hierarchyChanged += Invalidate;
+            EditorApplication.projectChanged -= MarkDepthUseDirty;
+            EditorApplication.projectChanged += MarkDepthUseDirty;
             UndoHook(true);
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneOpened += OnSceneOpened;
@@ -62,6 +64,74 @@ namespace liltoon_MCR
         public static void Invalidate()
         {
             Cache.Clear();
+            MarkDepthUseDirty();
+        }
+
+        // What on an avatar still reads the depth texture. The answer takes a walk over all animation clips, so windows get
+        // the last one and the walk runs after OnGUI. The material switches are read each time: they need no walk.
+        private sealed class DepthUse
+        {
+            public bool Dirty = true, Queued;
+            public bool Complete;       // false: Materials are only the worn ones, one of which used depth
+            public bool Other = true;   // World Shadow, an animation or a menu needs the light
+            public double NextWalk;
+            public List<Material> Materials = new List<Material>();
+
+            public bool Unused { get { return Complete && !Other && !HasAnyDepthFeatureEnabled(Materials); } }
+        }
+
+        private const double DepthWalkInterval = 2.0;
+        private static readonly Dictionary<int, DepthUse> DepthUses = new Dictionary<int, DepthUse>();
+
+        /// <summary>Asks for a new check of what uses the Depth Source (a clip or a menu may have been edited).</summary>
+        public static void MarkDepthUseDirty()
+        {
+            foreach(DepthUse use in DepthUses.Values) use.Dirty = true;
+        }
+
+        /// <summary>True when avatar has a working lilMCR Depth Source that nothing of lilMCR uses. Made for OnGUI: returns the
+        /// last known answer (false until the first check has run) and checks later when something changed.</summary>
+        public static bool IsDepthLightUnused(GameObject avatar)
+        {
+            GameObject found;
+            if(GetDepthStatus(avatar, out found) != DepthSourceStatus.Ready) return false;
+            Transform own = MacaronContainer.FindDepthSource(avatar);
+            if(own == null || found != own.gameObject) return false;
+
+            int id = avatar.GetInstanceID();
+            DepthUse use;
+            if(!DepthUses.TryGetValue(id, out use))
+            {
+                if(DepthUses.Count >= MaxEntries) DepthUses.Clear();
+                DepthUses[id] = use = new DepthUse();
+            }
+            bool outdated = use.Dirty && EditorApplication.timeSinceStartup >= use.NextWalk;
+            if(!use.Queued && (outdated || (!use.Complete && !HasAnyDepthFeatureEnabled(use.Materials))))
+            {
+                use.Queued = true;
+                EditorApplication.delayCall += () => RefreshDepthUse(avatar, use);
+            }
+            return use.Unused;
+        }
+
+        private static void RefreshDepthUse(GameObject avatar, DepthUse use)
+        {
+            use.Queued = false;
+            if(avatar == null) return;
+            bool before = use.Unused;
+            use.Dirty = false;
+            use.Complete = false;
+            use.Materials.Clear();
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true)) use.Materials.AddRange(r.sharedMaterials);
+            if(!HasAnyDepthFeatureEnabled(use.Materials))
+            {
+                use.Complete = true;
+                use.Other = true;       // stays when the walk throws
+                use.Materials = MacaronCore.CollectAvatarMaterials(avatar);
+                use.Other = MacaronDepthSource.NeededWhateverMaterialsUse(avatar);
+            }
+            use.NextWalk = EditorApplication.timeSinceStartup + DepthWalkInterval;
+            if(use.Unused != before) UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }
 
         /// <summary>True for lilMCR sections that sample _CameraDepthTexture and require a Depth Source light.</summary>

@@ -314,7 +314,117 @@ public static class ParamCompressorChecks
         }
     }
 
-    static readonly Action[] OpenSceneChecks = { SwitchedOffCompressor, EstimateOfHiddenAvatar, EstimateReadsMenuAssetAndMergeMotion, SteppedMaterialRadial, SwitchedMaterialsAreSynced };
+    static readonly string[] FeatureTextures = { "_MCR_SkinTex", "_MCR_SkinMask", "_MCR_OccMask", "_MCR_ShadowMask" };
+    static int Held(Material m) => FeatureTextures.Count(p => m.GetTexture(p) != null);
+
+    // A material with every feature texture assigned and in sync, so that nothing but the textures asks for a build copy.
+    static Material Textured(string name, Texture texture, params string[] on)
+    {
+        var m = new Material(Shader.Find("Macaron/lilToon"));
+        foreach (string p in new[] { "_MCR_SkinEnable", "_MCR_OccEnable", "_MCR_ShadowEnable", "_MCR_DepthRimEnable" }) m.SetFloat(p, on.Contains(p) ? 1f : 0f);
+        foreach (string p in FeatureTextures) m.SetTexture(p, texture);
+        MacaronCore.SyncShaderKeywordsForBuild(m, false, false);
+        MacaronCore.SyncCapturePass(m);
+        Require(Held(m) == 4 && m.IsKeywordEnabled("_MCR_MASKS_ON"), "the keyword sync empties the slots too early");
+        AssetDatabase.CreateAsset(m, Folder + "/" + name + ".mat");
+        return m;
+    }
+
+    static Renderer Quad(string name, Material material)
+    {
+        GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        quad.name = name;
+        quad.transform.SetParent(root.transform, false);
+        quad.GetComponent<Renderer>().sharedMaterial = material;
+        return quad.GetComponent<Renderer>();
+    }
+
+    static Texture NewTexture()
+    {
+        var texture = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = "Mask" };
+        AssetDatabase.CreateAsset(texture, Folder + "/Mask.asset");
+        return texture;
+    }
+
+    // Complete build: textures of features that are off stay out of the avatar, those that an animation can switch on stay in.
+    static void UnusedTexturesStayOut()
+    {
+        NewAvatar(true);
+        Texture texture = NewTexture();
+        var plain = new Material(Shader.Find("Standard"));
+        AssetDatabase.CreateAsset(plain, Folder + "/Plain.mat");
+        Material off = Textured("Off", texture), used = Textured("Used", texture, "_MCR_SkinEnable", "_MCR_ShadowEnable"), animated = Textured("Animated", texture),
+            swapped = Textured("Swapped", texture), set = Textured("Set", texture);
+        Renderer offQuad = Quad("OffQuad", off), usedQuad = Quad("UsedQuad", used), animatedQuad = Quad("AnimatedQuad", animated), setQuad = Quad("SetQuad", plain);
+        Quad("SwapQuad", plain);
+        Child("Setter").AddComponent<ModularAvatarMaterialSetter>().Objects = new List<MaterialSwitchObject> {
+            new MaterialSwitchObject { Object = new AvatarObjectReference(setQuad.gameObject), Material = set, MaterialIndex = 0 } };
+
+        var clip = new AnimationClip { name = "Switches" };
+        foreach (string p in new[] { "_MCR_SkinEnable", "_MCR_OccEnable" })
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("AnimatedQuad", typeof(MeshRenderer), "material." + p), AnimationCurve.Constant(0f, 1f, 1f));
+        AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("SwapQuad", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+            new[] { new ObjectReferenceKeyframe { value = swapped } });
+        AssetDatabase.CreateAsset(clip, Folder + "/Switches.anim");
+        var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/Switches.controller");
+        controller.layers[0].stateMachine.AddState("Switches").motion = clip;
+        var merge = Child("Merge").AddComponent<ModularAvatarMergeAnimator>();
+        merge.animator = controller;
+        merge.layerType = VRCAvatarDescriptor.AnimLayerType.FX;
+        merge.pathMode = MergeAnimatorPathMode.Absolute;
+
+        AvatarProcessor.ProcessAvatar(root);
+
+        void Empty(Material m, Material source, string what)
+        {
+            Require(m != null && m != source && m.shader == source.shader, what + " ends with " + m);
+            Require(Held(m) == 0, what + " keeps " + Held(m) + " textures");
+            Require(!m.IsKeywordEnabled("_MCR_MASKS_ON"), what + " still samples masks");
+        }
+        Empty(offQuad.sharedMaterial, off, "the worn material");
+        Empty(setQuad.sharedMaterial, set, "MA Material Setter");
+        Material inClip = MacaronCore.CollectAvatarScopedAnimationClips(root).SelectMany(c => AnimationUtility.GetObjectReferenceCurveBindings(c.Clip)
+            .SelectMany(b => AnimationUtility.GetObjectReferenceCurve(c.Clip, b))).Select(k => k.value as Material).FirstOrDefault(m => m != null && MacaronCore.IsMacaronMaterial(m));
+        Empty(inClip, swapped, "the clip");
+        Require(Held(usedQuad.sharedMaterial) == 4, "a feature that is on lost a texture");
+        Require(Held(animatedQuad.sharedMaterial) == 4, "an animated feature lost a texture");
+        foreach (Material m in new[] { off, used, animated, swapped, set }) Require(Held(m) == 4, "a project material was changed: " + m.name);
+    }
+
+    // Only the passes: a feature that a later pass turns back on in a copy keeps its textures, and so does a material of the scene.
+    static void LateSwitchKeepsTextures()
+    {
+        NewAvatar(true);
+        Texture texture = NewTexture();
+        Renderer late = Quad("Late", Textured("Late", texture)), off = Quad("Off", Textured("Off", texture)), scene = Quad("Scene", null);
+        var inScene = new Material(Textured("Scene", texture));
+        scene.sharedMaterial = inScene;
+        Material first = null;
+        try
+        {
+            var ctx = new BuildContext(root, null);
+            MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx);
+            first = late.sharedMaterial;
+            Require(Held(first) == 4 && !AssetDatabase.Contains(first), "the textures left before the last pass");
+            var copy = new Material(first);
+            MacaronBuildMaterialMap.RecordClone(root, first, copy);
+            MacaronCore.SyncShaderKeywordsForBuild(copy, true, false, false, true);
+            late.sharedMaterial = copy;
+            MacaronParamCompressorPass.ClearUnusedTextures(ctx);
+            Require(Held(off.sharedMaterial) == 0, "unused textures stay");
+            Require(Held(copy) == 4, "a feature switched on by a later pass lost a texture");
+            Require(scene.sharedMaterial == inScene && Held(inScene) == 4, "a material of the scene was changed");
+        }
+        finally
+        {
+            MacaronBuildMaterialMap.Clear(root);
+            foreach (Material m in new[] { first, late.sharedMaterial, off.sharedMaterial, inScene })
+                if (m != null && !AssetDatabase.Contains(m)) Object.DestroyImmediate(m);
+        }
+    }
+
+    static readonly Action[] OpenSceneChecks = { SwitchedOffCompressor, EstimateOfHiddenAvatar, EstimateReadsMenuAssetAndMergeMotion, SteppedMaterialRadial, SwitchedMaterialsAreSynced,
+        UnusedTexturesStayOut, LateSwitchKeepsTextures };
 
     public static string RunOpenScene()
     {

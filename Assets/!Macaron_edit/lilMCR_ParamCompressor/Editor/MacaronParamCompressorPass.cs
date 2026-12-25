@@ -48,7 +48,8 @@ namespace liltoon_MCR
                 .AfterPlugin("liltoon_MCR.color-changer")
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR: sync material keywords & capture pass", ctx => MacaronParamCompressorPass.SyncAnimatedDepthKeywords(ctx))
-                .Then.Run("lilMCR: sync shadow direction defaults", ctx => MacaronParamCompressorPass.SyncShadowDirectionDefaultsForBuild(ctx));
+                .Then.Run("lilMCR: sync shadow direction defaults", ctx => MacaronParamCompressorPass.SyncShadowDirectionDefaultsForBuild(ctx))
+                .Then.Run("lilMCR: sync Local Only lights", ctx => MacaronParamCompressorPass.SyncLocalOnlyLightsForBuild(ctx));
             // The settings are read and the component removed first, so Avatar Optimizer never meets an unknown
             // component ("unknown component" warning, and less optimization around it).
             InPhase(BuildPhase.Resolving)
@@ -74,6 +75,7 @@ namespace liltoon_MCR
                 .AfterPlugin("com.vrcfury.vrcfury")
                 .AfterPlugin("jp.lilxyzw.lilycalinventory")
                 .Run("lilMCR: Offset Rim height gradient", ctx => MacaronRimGradientPass.Execute(ctx))
+                .Then.Run("lilMCR: textures of unused features", ctx => MacaronParamCompressorPass.ClearUnusedTextures(ctx))
                 .Then.Run("lilMCR Param Compressor", ctx => MacaronParamCompressorPass.Execute(ctx));
         }
     }
@@ -85,6 +87,7 @@ namespace liltoon_MCR
         private sealed class MaterialSyncRemapState
         {
             public readonly Dictionary<Material, Material> Remap = new Dictionary<Material, Material>();
+            public bool UnusedTextures;     // a clone holds textures of a feature that is off
         }
 
         /// <summary>
@@ -96,6 +99,8 @@ namespace liltoon_MCR
         {
             if(ctx == null || ctx.AvatarRootObject == null) return;
             List<Material> avatarMaterials = MacaronCore.CollectAvatarMaterials(ctx.AvatarRootObject);
+            // The list covers what clips and components refer to, so the scan below can only name materials that are in it.
+            if(!avatarMaterials.Exists(MacaronCore.IsMacaronMaterial)) return;
             MacaronCore.AnimatedMaterials animated = MacaronCore.CollectAnimatedMaterials(ctx.AvatarRootObject);
             HashSet<Material> animatedDepth = animated.Depth, animatedIndent = animated.Indent, animatedOcc = animated.OccMethod, animatedSkin = animated.Skin;
             Dictionary<Material, MacaronLook> animatedLook = animated.Look;
@@ -115,6 +120,7 @@ namespace liltoon_MCR
             if(candidates.Count == 0) return;
 
             var remap = new Dictionary<Material, Material>();
+            bool unusedTextures = false;
             for(int i = 0; i < candidates.Count; i++)
             {
                 Material m = candidates[i];
@@ -125,7 +131,8 @@ namespace liltoon_MCR
                 bool allowSkin = animatedSkin.Contains(m);
                 MacaronLook keepLook;
                 animatedLook.TryGetValue(m, out keepLook);
-                if(!MacaronCore.NeedsBuildMaterialSync(m, allowDepth, allowIndent, allowOcc, allowSkin, keepLook)) continue;
+                if(!MacaronCore.NeedsBuildMaterialSync(m, allowDepth, allowIndent, allowOcc, allowSkin, keepLook)
+                    && !MacaronCore.ClearUnusedTextures(m, false)) continue;
 
                 if(AssetDatabase.Contains(m))
                 {
@@ -133,6 +140,7 @@ namespace liltoon_MCR
                     if(clone == null) continue;
                     MacaronCore.SyncShaderKeywordsForBuild(clone, allowDepth, allowIndent, allowOcc, allowSkin, keepLook);
                     MacaronCore.SyncCapturePass(clone);
+                    unusedTextures |= MacaronCore.ClearUnusedTextures(clone, false);
                     SaveAsset(ctx, clone);
                     remap[m] = clone;
                     MacaronBuildMaterialMap.RecordClone(ctx.AvatarRootObject, m, clone);
@@ -149,9 +157,24 @@ namespace liltoon_MCR
             ReplaceVrcFuryMaterials(ctx.AvatarRootObject, remap);
 
             MaterialSyncRemapState state = ctx.GetState<MaterialSyncRemapState>();
+            state.UnusedTextures = unusedTextures;
             foreach(KeyValuePair<Material, Material> kv in remap)
             {
                 state.Remap[kv.Key] = kv.Value;
+            }
+        }
+
+        /// <summary>Empties the texture slots of features that the finished build copies have compiled out. No animation can
+        /// change a keyword, so from here on nothing can read them.</summary>
+        public static void ClearUnusedTextures(BuildContext ctx)
+        {
+            if(ctx == null || ctx.AvatarRootObject == null || !ctx.GetState<MaterialSyncRemapState>().UnusedTextures) return;
+            foreach(Material m in MacaronCore.CollectAvatarMaterials(ctx.AvatarRootObject))
+            {
+                // IsTemporaryAsset is also true for a material that lives in the user's scene.
+                bool ownCopy = EditorUtility.IsPersistent(m) || MacaronBuildMaterialMap.ResolveOriginal(ctx.AvatarRootObject, m) != m;
+                if(!ownCopy || !ctx.IsTemporaryAsset(m)) continue;
+                if(MacaronCore.ClearUnusedTextures(m, true)) EditorUtility.SetDirty(m);
             }
         }
 
@@ -224,6 +247,26 @@ namespace liltoon_MCR
             catch(Exception e)
             {
                 Debug.LogWarning("[lilMCR] Failed to sync ShadowDirection defaults for build: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Lets the depth light and the PCSS light run for other players when a material they can see needs them, although the
+        /// Light Adjuster was made while every material was Local Only. Never mutates disk assets or Undo.
+        /// </summary>
+        public static void SyncLocalOnlyLightsForBuild(BuildContext ctx)
+        {
+            if(ctx == null || ctx.AvatarRootObject == null) return;
+            try
+            {
+                MacaronLightAdjuster.SyncLocalOnlyLightsForBuild(
+                    ctx.AvatarRootObject,
+                    o => ctx.IsTemporaryAsset(o),
+                    o => SaveAsset(ctx, o));
+            }
+            catch(Exception e)
+            {
+                Debug.LogWarning("[lilMCR] Failed to sync the Local Only lights for build: " + e.Message);
             }
         }
 

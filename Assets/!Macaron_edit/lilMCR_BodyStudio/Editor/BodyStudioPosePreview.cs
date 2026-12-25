@@ -333,7 +333,7 @@ namespace lilMCR.BodyStudio
             }
             s_cachedBoneMap = map;
             s_hipsBone = map.Hips;
-            s_cachedBoneTargets = BodyStudioBoneResolver.ComputeBoneTargets(avatarRoot, map, in main, in fine, in prot);
+            s_cachedBoneTargets = BodyStudioBoneResolver.ComputePreviewTargets(avatarRoot, map, in main, in fine, prot);
             s_maSourceBones = BodyStudioBoneResolver.CollectModularAvatarSourceBones(avatarRoot, map);
             if (s_maSourceBones != null && s_maSourceBones.Count > 1)
             {
@@ -529,7 +529,7 @@ namespace lilMCR.BodyStudio
                 postWorld[kv.Key] = live;
             }
 
-            BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, s_cachedBoneMap, preWorld, propWorld, postWorld);
+            BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, s_cachedBoneMap, preWorld, propWorld, postWorld, s_cachedBoneTargets, isolatedScales: false);
 
             // Apply top-down so each outfit bone's parent.worldToLocalMatrix reflects the already-posed parent.
             for (int i = 0; i < s_maSourceBones.Count; i++)

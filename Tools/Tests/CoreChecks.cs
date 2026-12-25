@@ -490,10 +490,37 @@ public static class CoreChecks
         Require(!MacaronDepthSource.NeedsDepthSource(avatar), "a control that is switched off counts");
     });
 
+    // Another tool's output from a receiver copy carries the tags of the copy, but the tool finds it by its folder.
+    static void CheckWorldShadowLeavesToolFolders() => InOpenScene("WorldShadowFolderCheck", avatar =>
+    {
+        Part(avatar.transform, "Body", LilMaterial("Body"));
+        Part(avatar.transform, "Brows", LilMaterial("Brows"));
+        Renderer body = avatar.transform.Find("Body").GetComponent<Renderer>(), brows = avatar.transform.Find("Brows").GetComponent<Renderer>();
+        string receivers = MacaronWorldShadowReceivers.MaterialFolder(Folder);
+        MacaronWorldShadowReceivers.Apply(avatar, receivers);
+
+        MacaronCore.EnsureFolder(Folder + "/EdgeFade");
+        string output = Folder + "/EdgeFade/Brows.mat";
+        AssetDatabase.CreateAsset(new Material(brows.sharedMaterial), output);
+        brows.sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(output);
+        Require(MacaronWorldShadowReceivers.IsReceiverCopy(brows.sharedMaterial), "fixture: the output has no tags of the copy");
+        MacaronCore.EnsureFolder(Folder + "/WorldShadow 1");
+        string old = Folder + "/WorldShadow 1/Body_WSR.mat";
+        Require(AssetDatabase.MoveAsset(AssetDatabase.GetAssetPath(body.sharedMaterial), old) == "", "fixture: not moved");
+
+        foreach (Vector4? capture in new Vector4?[] { null, new Vector4(1f, 2f, 3f, 4f) })
+        {
+            MacaronWorldShadowReceivers.Apply(avatar, receivers, capture);
+            Require(AssetDatabase.GetAssetPath(brows.sharedMaterial) == output, "the output went to " + AssetDatabase.GetAssetPath(brows.sharedMaterial));
+        }
+        Require(AssetDatabase.GetAssetPath(body.sharedMaterial) == receivers + "/Body_WSR.mat", "a copy of an earlier version stays in " + AssetDatabase.GetAssetPath(body.sharedMaterial));
+    });
+
     static readonly Action[] OpenSceneChecks =
     {
         CheckMergeMotion, CheckConverterOutfitSwaps, CheckIndirectOwners, CheckVrcFurySwitches, CheckDepthStatusInactiveAvatar, CheckUntouchedInstaller,
         CheckNoUnusedCopies, CheckRestoreRemovesMasterSwitch, CheckMenuStudioDepthSwitch,
+        CheckWorldShadowLeavesToolFolders,
     };
 
     static string RunChecks(IEnumerable<Action> checks, out int failed)

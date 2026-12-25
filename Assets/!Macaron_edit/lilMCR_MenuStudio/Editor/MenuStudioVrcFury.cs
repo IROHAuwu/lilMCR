@@ -1401,6 +1401,10 @@ namespace lilMCR.MenuStudio
         }
 
         static bool s_keeping, s_withoutMoves;
+        // While the controls of several folders move one after the other, a rule still finds the ones that go last at the old
+        // path. So the path changes are collected, and the rules follow when everything is in place.
+        static bool s_rulesLater;
+        static readonly List<(string from, string to)> s_ruleMoves = new List<(string, string)>();
 
         /// <summary>
         /// Runs a change of the MA menu and takes the VRCFury controls along whose folder has another path after it: it was
@@ -1428,6 +1432,7 @@ namespace lilMCR.MenuStudio
                 Undo.FlushUndoRecordObjects();
                 var now = FolderPaths(new MSModel(avatar));
                 var builtNow = built != null ? BuiltFolderPaths(avatar) : null;
+                s_rulesLater = true;
                 foreach (var c in before)
                 {
                     string path;
@@ -1437,22 +1442,26 @@ namespace lilMCR.MenuStudio
                         && moved != null && moved != was) path = moved;
                     if (path != c.path) MoveContents(avatar, c, path);
                 }
+                RewriteRulePaths(avatar, s_ruleMoves);
             }
             finally
             {
-                s_keeping = false;
+                s_keeping = s_rulesLater = false;
+                s_ruleMoves.Clear();
                 Undo.CollapseUndoOperations(group);
             }
         }
 
-        /// <summary>The VRCFury controls of a folder whose controls all went to another one.</summary>
+        /// <summary>The VRCFury controls of a folder whose controls all went to another one. Only inside KeepInFolders.</summary>
         public static void MoveContents(VRCAvatarDescriptor avatar, List<MSPage> from, MSPage to)
         {
             var contents = CollectContents(from[0]).FindAll(c => from.Contains(c.page));
             if (avatar == null || contents.Count == 0) return;
             string path;
             if (!FolderPaths(new MSModel(avatar)).TryGetValue(FolderOf(to), out path) || path == null) return;
+            s_rulesLater = true;
             foreach (var c in contents) if (c.path != path) MoveContents(avatar, c, path);
+            s_rulesLater = false;
         }
 
         /// <summary>The VRCFury controls in a folder that is gone, and in the folders below it.</summary>
@@ -1707,11 +1716,8 @@ namespace lilMCR.MenuStudio
                 {
                     if (c == null || s_contentField == null) continue;
                     var f = s_contentField.GetValue(c);
-                    if (f != null && f.GetType() == s_setIconType && string.Equals(GetString(s_setIconPath, f), path, StringComparison.Ordinal))
-                    {
-                        match = c;
-                        break;
-                    }
+                    // Rules run in component order: the last one of a path decides.
+                    if (f != null && f.GetType() == s_setIconType && string.Equals(GetString(s_setIconPath, f), path, StringComparison.Ordinal)) match = c;
                 }
                 bool created = false;
                 if (match == null)
@@ -1852,6 +1858,14 @@ namespace lilMCR.MenuStudio
         static void RewriteRulePaths(VRCAvatarDescriptor avatar, string oldPrefix, string newPrefix)
         {
             if (avatar == null || string.IsNullOrEmpty(oldPrefix)) return;
+            if (s_rulesLater) s_ruleMoves.Add((oldPrefix, newPrefix));
+            else RewriteRulePaths(avatar, new List<(string from, string to)> { (oldPrefix, newPrefix) });
+        }
+
+        /// <summary>Each icon and order rule follows the longest path it is on or below, once.</summary>
+        static void RewriteRulePaths(VRCAvatarDescriptor avatar, List<(string from, string to)> moves)
+        {
+            if (moves.Count == 0) return;
             HashSet<string> used = null;
             foreach (var c in avatar.GetComponents(s_vrcFuryType))
             {
@@ -1862,7 +1876,14 @@ namespace lilMCR.MenuStudio
                 string propName = ft == s_setIconType || ft == s_reorderMenuItemType ? "path" : null;
                 if (propName == null) continue;
                 string cur = ft == s_setIconType ? GetString(s_setIconPath, f) : GetString(s_reorderPath, f);
-                if (cur != oldPrefix && !cur.StartsWith(oldPrefix + "/", StringComparison.Ordinal)) continue;
+                string oldPrefix = null, newPrefix = null;
+                foreach (var m in moves)
+                    if ((oldPrefix == null || m.from.Length > oldPrefix.Length) && (cur == m.from || cur.StartsWith(m.from + "/", StringComparison.Ordinal)))
+                    {
+                        oldPrefix = m.from;
+                        newPrefix = m.to;
+                    }
+                if (oldPrefix == null) continue;
                 string next;
                 if (cur == oldPrefix) next = newPrefix ?? "";
                 else if (string.IsNullOrEmpty(newPrefix)) next = cur.Substring(oldPrefix.Length + 1);

@@ -301,12 +301,15 @@ namespace liltoon_MCR
             importer.SaveAndReimport();
         }
 
-        // Moves a copy into the avatar's receiver folder (same GUID: every reference stays).
+        // Moves a copy of an earlier version from its "WorldShadow N" folder into the avatar's receiver folder (same GUID:
+        // every reference stays). A copy elsewhere is the output another tool made of a receiver copy, tags included: that
+        // tool finds its files by their folder.
         static void Relocate(Material m, string folder)
         {
             string current = AssetDatabase.GetAssetPath(m);
             if(string.IsNullOrEmpty(current) || !AssetDatabase.IsMainAsset(m)) return;
-            if(System.IO.Path.GetDirectoryName(current).Replace('\\','/') == folder) return;
+            string parent = System.IO.Path.GetDirectoryName(current).Replace('\\','/');
+            if(parent == folder || !System.IO.Path.GetFileName(parent).StartsWith("WorldShadow", System.StringComparison.Ordinal)) return;
             string error = AssetDatabase.MoveAsset(current, AssetDatabase.GenerateUniqueAssetPath(folder+"/"+System.IO.Path.GetFileName(current)));
             if(!string.IsNullOrEmpty(error)) Debug.LogWarning("[lilMCR World Shadow] " + error);
         }

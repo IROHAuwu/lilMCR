@@ -50,6 +50,7 @@ namespace liltoon_MCR
         private bool drawingLil;          // true while the lilToon rows are drawn / applied
         private DepthSourceStatus currentDepthStatus;
         private bool currentDepthLocked;
+        private bool depthLightUnused;    // changes only on Layout
 
         [MenuItem("Macaron/lilMCR/Batch Settings 一括設定", false, 1)]
         public static void Open()
@@ -135,6 +136,7 @@ namespace liltoon_MCR
         // Only the avatar source depends on the hierarchy; folder / project sources are rescanned on project changes.
         private void OnHierarchyChange() { if(source == Source.Avatar) { targetsDirty = true; Repaint(); } }
         private void OnProjectChange() { targetsDirty = true; Repaint(); }
+        private void OnFocus() { MacaronPrereqCache.MarkDepthUseDirty(); }
 
         private bool EnsureWork()
         {
@@ -175,6 +177,7 @@ namespace liltoon_MCR
                 ? MacaronPrereqCache.GetDepthStatus(avatar)
                 : DepthSourceStatus.Unknown;
             currentDepthLocked = MacaronPrereqCache.IsDepthLocked(currentDepthStatus);
+            if(Event.current.type == EventType.Layout) depthLightUnused = source == Source.Avatar && MacaronPrereqCache.IsDepthLightUnused(avatar);
 
             scroll = EditorGUILayout.BeginScrollView(scroll);
 
@@ -232,6 +235,7 @@ namespace liltoon_MCR
                 {
                     DrawDepthLockBanner(avatar, currentDepthStatus, activeCache);
                 }
+                else if(depthLightUnused && avatar != null) MacaronDepthSource.DrawUnusedNotice(avatar);
                 foreach(Material m in activeCache)
                 {
                     if(MacaronCore.Exceeds64TextureBudget(m))

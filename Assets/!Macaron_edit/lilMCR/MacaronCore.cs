@@ -630,6 +630,43 @@ namespace liltoon_MCR
             return !UsesCasterMask(m);
         }
 
+        // Whether a mask that _MCR_MASKS_ON gates is assigned; those of Skin Press and the droplets count only while they are in use.
+        private static bool HoldsMask(Material m, bool indent, bool droplet)
+        {
+            for(int i = 0; i < MaskTextureProps.Length; i++)
+            {
+                string prop = MaskTextureProps[i];
+                if(!indent && prop == "_MCR_IndentMask") continue;
+                if(!droplet && prop == PropDropletMask) continue;
+                if(m.HasProperty(prop) && m.GetTexture(prop) != null) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Takes the Part Detail and depth effect textures out of a build clone whose keywords compiled these features
+        /// out: they would still be uploaded with the avatar. Only for finished materials, because a later pass can sync a copy
+        /// of the clone with another set of animations and turn the feature back on. apply = false only reports a change.</summary>
+        public static bool ClearUnusedTextures(Material m, bool apply)
+        {
+            if(!IsMacaronMaterial(m)) return false;
+            bool changed = false;
+            // Families that do not declare the keyword are left alone: their code may not depend on it.
+            if(DeclaresKeyword(m, KeywordSkin) && !m.IsKeywordEnabled(KeywordSkin) && !IsOn(m, "_MCR_SkinEnable"))
+            {
+                changed |= ClearTexture(m, "_MCR_SkinTex", apply);
+                changed |= ClearTexture(m, "_MCR_SkinMask", apply);
+            }
+            if(DeclaresKeyword(m, KeywordNoDepthFx) && m.IsKeywordEnabled(KeywordNoDepthFx) && !UsesDepthFeatures(m)
+                && !Array.Exists(OccMethodKeywords, k => m.IsKeywordEnabled(k)))
+            {
+                bool masks = ClearTexture(m, "_MCR_OccMask", apply);
+                masks |= ClearTexture(m, "_MCR_ShadowMask", apply);
+                if(masks && apply && !HoldsMask(m, m.IsKeywordEnabled(KeywordIndent), m.IsKeywordEnabled(KeywordDroplet))) m.DisableKeyword(KeywordMasks);
+                changed |= masks;
+            }
+            return changed;
+        }
+
         /// <summary>SyncShaderKeywords for NDMF build clones. forceAllowIndent keeps _MCR_INDENT_ON, and lets _MCR_IndentMask
         /// count for _MCR_MASKS_ON, on a material whose _MCR_IndentEnable is 0 at rest but turned on by an animation.
         /// forceAllowSkin keeps _MCR_SKIN_ON when _MCR_SkinEnable is animated on at runtime. keepLook keeps the keywords of
@@ -654,18 +691,7 @@ namespace liltoon_MCR
             bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
             bool wantDroplet = WantDroplet(m, keepLook | StoredKeepLook(m));
-            bool wantMasks = false;
-            for(int i = 0; i < MaskTextureProps.Length; i++)
-            {
-                string prop = MaskTextureProps[i];
-                if(!wantIndent && prop == "_MCR_IndentMask") continue;
-                if(!wantDroplet && prop == PropDropletMask) continue;
-                if(m.HasProperty(prop) && m.GetTexture(prop) != null)
-                {
-                    wantMasks = true;
-                    break;
-                }
-            }
+            bool wantMasks = HoldsMask(m, wantIndent, wantDroplet);
             if(m.IsKeywordEnabled(KeywordSkin) != wantSkin) return true;
             if(m.IsKeywordEnabled(KeywordMasks) != wantMasks) return true;
             if(m.IsKeywordEnabled(KeywordIndent) != wantIndent) return true;
@@ -835,18 +861,7 @@ namespace liltoon_MCR
             bool wantSkin = forceAllowSkin || (m.HasProperty("_MCR_SkinEnable") && m.GetFloat("_MCR_SkinEnable") > 0.5f);
             bool wantIndent = forceAllowIndent || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
             bool wantDroplet = WantDroplet(m, keepLook | StoredKeepLook(m));
-            bool wantMasks = false;
-            for(int i = 0; i < MaskTextureProps.Length; i++)
-            {
-                string prop = MaskTextureProps[i];
-                if(!wantIndent && prop == "_MCR_IndentMask") continue;
-                if(!wantDroplet && prop == PropDropletMask) continue;
-                if(m.HasProperty(prop) && m.GetTexture(prop) != null)
-                {
-                    wantMasks = true;
-                    break;
-                }
-            }
+            bool wantMasks = HoldsMask(m, wantIndent, wantDroplet);
             bool changed = false;
             if(m.IsKeywordEnabled(KeywordSkin) != wantSkin)
             {

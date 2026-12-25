@@ -1600,7 +1600,7 @@ namespace liltoon_MCR
         //   - the menu's main switch (Macaron/Active) is off: occlusion, contact shadow and World Shadow are all off;
         //   - Local Only on another player's client (IsLocal false): nothing of lilMCR is drawn there. Local Only is
         //     either the menu item (Macaron/LocalOnly) or the material switch on every Macaron material of the avatar
-        //     (checked when this is generated: run "Add / Update" again after changing the material switch).
+        //     (checked when this is generated; the build looks again, see SyncLocalOnlyLightsForBuild).
         // No layer when none of these can happen. A client whose animator does not run keeps the light on, as before.
         private static List<Light> FindRigLights(Transform avatarRoot, string rigName)
         {
@@ -1637,10 +1637,20 @@ namespace liltoon_MCR
             List<Light> pcssLights = FindRigLights(avatarRoot, PcssRigName);
             if(depthLights.Count == 0 && pcssLights.Count == 0) return;
 
-            bool anyMacaron = false;
-            bool allMacaronLocalOnly = true;
-            bool anyPcss = false;
-            bool allPcssLocalOnly = true;
+            bool anyMacaron, anyPcss, allMacaronLocalOnly, allPcssLocalOnly;
+            ReadLocalOnly(controller, avatarRoot, renderers, out anyMacaron, out allMacaronLocalOnly, out anyPcss, out allPcssLocalOnly);
+            AddDepthLightLayer(controller, avatarRoot, depthLights, pcssLights, hasActive, hasLocalOnly,
+                anyMacaron && allMacaronLocalOnly, anyPcss && allPcssLocalOnly, null);
+        }
+
+        // Which materials of the avatar are Local Only. An animated switch counts as not Local Only.
+        private static void ReadLocalOnly(AnimatorController controller, Transform avatarRoot, List<Renderer> renderers,
+            out bool anyMacaron, out bool allMacaronLocalOnly, out bool anyPcss, out bool allPcssLocalOnly)
+        {
+            anyMacaron = false;
+            allMacaronLocalOnly = true;
+            anyPcss = false;
+            allPcssLocalOnly = true;
 
             var uniqueMaterials = new HashSet<Material>();
             if(renderers != null)
@@ -1703,22 +1713,99 @@ namespace liltoon_MCR
                     }
                 }
             }
+        }
 
-            bool depthStaticLocalOnly = anyMacaron && allMacaronLocalOnly;
-            bool pcssStaticLocalOnly = anyPcss && allPcssLocalOnly;
-
+        // saveClip: where the clips are stored (null = in the controller asset).
+        private static void AddDepthLightLayer(AnimatorController controller, Transform avatarRoot, List<Light> depthLights, List<Light> pcssLights,
+            bool hasActive, bool hasLocalOnly, bool depthStaticLocalOnly, bool pcssStaticLocalOnly, Action<UnityEngine.Object> saveClip)
+        {
             if(depthLights.Count > 0 && pcssLights.Count > 0 && depthStaticLocalOnly == pcssStaticLocalOnly)
             {
                 var merged = new List<Light>(depthLights.Count + pcssLights.Count);
                 var seen = new HashSet<Light>();
                 foreach(Light l in depthLights) if(seen.Add(l)) merged.Add(l);
                 foreach(Light l in pcssLights) if(seen.Add(l)) merged.Add(l);
-                AddManagedLightLayer(controller, avatarRoot, merged, DepthLightLayerName, "Depth Light", hasActive, hasLocalOnly, depthStaticLocalOnly);
+                AddManagedLightLayer(controller, avatarRoot, merged, DepthLightLayerName, "Depth Light", hasActive, hasLocalOnly, depthStaticLocalOnly, saveClip);
                 return;
             }
 
-            AddManagedLightLayer(controller, avatarRoot, depthLights, DepthLightLayerName, "Depth Light", hasActive, hasLocalOnly, depthStaticLocalOnly);
-            AddManagedLightLayer(controller, avatarRoot, pcssLights, PcssLightLayerName, "PCSS Light", hasActive, hasLocalOnly, pcssStaticLocalOnly);
+            AddManagedLightLayer(controller, avatarRoot, depthLights, DepthLightLayerName, "Depth Light", hasActive, hasLocalOnly, depthStaticLocalOnly, saveClip);
+            AddManagedLightLayer(controller, avatarRoot, pcssLights, PcssLightLayerName, "PCSS Light", hasActive, hasLocalOnly, pcssStaticLocalOnly, saveClip);
+        }
+
+        // True for a layer of AddManagedLightLayer that turns the lights off on every other client.
+        private static bool IsStaticLocalOnlyLayer(AnimatorControllerLayer layer)
+        {
+            if(layer == null || layer.stateMachine == null || (layer.name != DepthLightLayerName && layer.name != PcssLightLayerName)) return false;
+            foreach(ChildAnimatorState cs in layer.stateMachine.states)
+            {
+                if(cs.state == null || cs.state.name != "On") continue;
+                foreach(AnimatorStateTransition t in cs.state.transitions)
+                {
+                    AnimatorCondition[] conditions = t.conditions;
+                    if(conditions.Length == 1 && conditions[0].parameter == "IsLocal" && conditions[0].mode == AnimatorConditionMode.IfNot) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// NDMF Resolving hook (before Modular Avatar merges the FX controllers). The light layers keep the lights off on every
+        /// other client when all materials were Local Only at the last "Add / Update". If a material others can see needs a
+        /// light now (Local Only switched off, or a part added), the layers are made again in the build's copy of the controller.
+        /// </summary>
+        public static bool SyncLocalOnlyLightsForBuild(GameObject avatar, Func<UnityEngine.Object, bool> isTemporaryAsset, Action<UnityEngine.Object> saveTempAsset)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null) return false;
+            Transform existing = FindAdjuster(avatar);
+            if(existing == null) return false;
+            Type tMerge = MAType("ModularAvatarMergeAnimator");
+            Component merge = tMerge != null ? existing.GetComponent(tMerge) : null;
+            AnimatorController ctrl = merge != null ? GetMember(merge, "animator") as AnimatorController : null;
+            if(ctrl == null) return false;
+            var localOnlyLayers = new List<AnimatorControllerLayer>();
+            foreach(AnimatorControllerLayer l in ctrl.layers) if(IsStaticLocalOnlyLayer(l)) localOnlyLayers.Add(l);
+            if(localOnlyLayers.Count == 0 || !IsGeneratedController(ctrl)) return false;
+
+            bool anyMacaron, anyPcss, allMacaronLocalOnly, allPcssLocalOnly;
+            ReadLocalOnly(ctrl, avatar.transform, TargetRenderers(avatar), out anyMacaron, out allMacaronLocalOnly, out anyPcss, out allPcssLocalOnly);
+            bool othersNeedDepth = anyMacaron && !allMacaronLocalOnly;
+            bool othersNeedPcss = anyPcss && !allPcssLocalOnly;
+            List<Light> depthLights = FindRigLights(avatar.transform, MacaronCore.DepthSourceName);
+            List<Light> pcssLights = FindRigLights(avatar.transform, PcssRigName);
+            var needed = new HashSet<string>();
+            if(othersNeedDepth) foreach(Light l in depthLights) needed.Add(AnimationUtility.CalculateTransformPath(l.transform, avatar.transform));
+            if(othersNeedPcss) foreach(Light l in pcssLights) needed.Add(AnimationUtility.CalculateTransformPath(l.transform, avatar.transform));
+            bool stale = false;
+            foreach(AnimatorControllerLayer l in localOnlyLayers)
+                foreach(ChildAnimatorState cs in l.stateMachine.states)
+                {
+                    AnimationClip clip = cs.state != null ? cs.state.motion as AnimationClip : null;
+                    if(clip == null) continue;
+                    foreach(EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip)) stale |= needed.Contains(b.path);
+                }
+            if(!stale) return false;
+
+            bool alreadyTemp = isTemporaryAsset != null && isTemporaryAsset(ctrl);
+            AnimatorController target = AssetDatabase.Contains(ctrl) && !alreadyTemp
+                ? MacaronBuildClipUtility.CloneControllerStandalone(ctrl, avatar, saveTempAsset)
+                : ctrl;
+            if(target == null) return false;
+            target.layers = Array.FindAll(target.layers, l => l.name != DepthLightLayerName && l.name != PcssLightLayerName);
+            bool hasActive = false, hasLocalOnly = false;
+            foreach(AnimatorControllerParameter p in target.parameters)
+            {
+                if(p.name == ActiveParam) hasActive = true;
+                else if(p.name == "Macaron/LocalOnly") hasLocalOnly = true;
+            }
+            AddDepthLightLayer(target, avatar.transform, depthLights, pcssLights, hasActive, hasLocalOnly, !othersNeedDepth, !othersNeedPcss,
+                saveTempAsset ?? (_ => { }));
+            if(target != ctrl) SetMember(merge, "animator", target, true);
+            return true;
+#else
+            return false;
+#endif
         }
 
         private static void AddManagedLightLayer(
@@ -1729,7 +1816,8 @@ namespace liltoon_MCR
             string clipPrefix,
             bool hasActive,
             bool hasLocalOnly,
-            bool staticLocalOnly)
+            bool staticLocalOnly,
+            Action<UnityEngine.Object> saveClip)
         {
             if(lights == null || lights.Count == 0) return;
             if(!hasActive && !hasLocalOnly && !staticLocalOnly) return;
@@ -1761,7 +1849,8 @@ namespace liltoon_MCR
                     AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Light), "m_Enabled"),
                         AnimationCurve.Constant(0f, 1f / 60f, i));
                 }
-                AssetDatabase.AddObjectToAsset(clip, controller);
+                if(saveClip != null) saveClip(clip);
+                else AssetDatabase.AddObjectToAsset(clip, controller);
                 states[i] = sm.AddState(i == 0 ? "Off" : "On");
                 states[i].motion = clip;
                 states[i].writeDefaultValues = false;   // MA "Match Avatar Write Defaults" adjusts this at build

@@ -1,11 +1,13 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules.
 // Unity -batchmode -nographics -projectPath <copy> -executeMethod EditorOptimizationChecks.Run -logFile <log>
+// In an open editor call EditorOptimizationChecks.RunOpenScene() instead: it returns the report and changes neither the scene nor the project.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using liltoon_MCR;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -147,16 +149,144 @@ public static class EditorOptimizationChecks
         finally { Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
     }
 
+    // The notice "nothing uses the depth light" and its button.
+    static void CheckUnusedDepthLight()
+    {
+        var root = new GameObject("DepthLightCheck");
+        var worn = new Material(Shader.Find("Macaron/lilToon"));
+        var swapped = new Material(worn);
+        var clip = new AnimationClip();
+        // As on an avatar: files. Unity does not list what a controller in memory refers to.
+        const string folder = "Assets/lilMCR_OptimizationCheck";
+        AssetDatabase.CreateFolder("Assets", "lilMCR_OptimizationCheck");
+        AssetDatabase.CreateAsset(swapped, folder + "/Swapped.mat");
+        AssetDatabase.CreateAsset(clip, folder + "/Clip.anim");
+        try
+        {
+            var body = new GameObject("Body");
+            body.transform.SetParent(root.transform);
+            body.AddComponent<MeshRenderer>().sharedMaterial = worn;
+            string[] switches = { "_MCR_OccEnable", "_MCR_ShadowEnable", "_MCR_DepthRimEnable" };
+            foreach (string s in switches) { worn.SetFloat(s, 0f); swapped.SetFloat(s, 0f); }
+            MacaronDepthSource.InstallAndSync(root);
+
+            var uses = (System.Collections.IDictionary)typeof(MacaronPrereqCache).GetField("DepthUses", Static).GetValue(null);
+            var refresh = typeof(MacaronPrereqCache).GetMethod("RefreshDepthUse", Static);
+            bool Unused()
+            {
+                MacaronPrereqCache.Invalidate();
+                MacaronPrereqCache.IsDepthLightUnused(root);
+                refresh.Invoke(null, new[] { root, uses[root.GetInstanceID()] });
+                return MacaronPrereqCache.IsDepthLightUnused(root);
+            }
+
+            Require(!MacaronPrereqCache.IsDepthLightUnused(root), "an answer before the first check: it ran inside OnGUI");
+            Require(Unused(), "a light nothing uses is not noticed");
+            foreach (string s in switches)
+            {
+                worn.SetFloat(s, 1f);
+                Require(!MacaronPrereqCache.IsDepthLightUnused(root), s + " is switched on and the notice stays");
+                Require(!Unused(), s + " needs the light");
+                Require(!MacaronDepthSource.RemoveUnused(root) && MacaronContainer.FindDepthSource(root) != null, s + ": the light was removed");
+                worn.SetFloat(s, 0f);
+            }
+
+            root.AddComponent<Animator>().runtimeAnimatorController = AnimatorController.CreateAnimatorControllerAtPathWithClip(folder + "/Controller.controller", clip);
+            Require(Unused(), "an empty clip counts");
+            var slot = EditorCurveBinding.PPtrCurve("Body", typeof(MeshRenderer), "m_Materials.Array.data[0]");
+            AnimationUtility.SetObjectReferenceCurve(clip, slot, new[] { new ObjectReferenceKeyframe { value = swapped } });
+            Require(Unused(), "a swapped material without depth effects counts");
+            swapped.SetFloat("_MCR_OccEnable", 1f);
+            Require(!Unused(), "a material that a clip brings in needs the light");
+            AnimationUtility.SetObjectReferenceCurve(clip, slot, null);
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Body", typeof(MeshRenderer), "material._MCR_ShadowEnable"), AnimationCurve.Constant(0f, 1f, 1f));
+            Require(!Unused() && !MacaronDepthSource.RemoveUnused(root), "a clip that switches a depth effect on needs the light");
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Body", typeof(MeshRenderer), "material._MCR_ShadowEnable"), null);
+
+            var worldShadow = new GameObject(MacaronContainer.WorldShadowName);
+            worldShadow.transform.SetParent(MacaronContainer.FindDepthSource(root).parent);
+            Require(!Unused(), "World Shadow needs the light");
+            Object.DestroyImmediate(worldShadow);
+
+            Require(Unused() && MacaronDepthSource.RemoveUnused(root), "the light was not removed");
+            Require(MacaronContainer.FindDepthSource(root) == null && !MacaronPrereqCache.IsDepthLightUnused(root), "the light is still there");
+            Undo.PerformUndo();
+            Require(MacaronContainer.FindDepthSource(root) != null, "one undo does not bring the light back");
+        }
+        finally
+        {
+            Undo.ClearUndo(root);
+            Object.DestroyImmediate(root);
+            Object.DestroyImmediate(worn);
+            AssetDatabase.DeleteAsset(folder);
+        }
+    }
+
+    /// <summary>Times the clip walks of a build on an avatar in the scene (nothing is changed): the one of the keyword sync,
+    /// which an avatar without a lilMCR material skips, and the one of the Offset Rim gradient. The material list is what a
+    /// check before the second walk would cost.</summary>
+    public static string TimeClipWalks(GameObject avatar, int runs = 7)
+    {
+        if (avatar == null) return "no avatar";
+        int clips = 0, curves = 0, swaps = 0, materials = 0, macaron = 0;
+        void List()
+        {
+            List<Material> all = MacaronCore.CollectAvatarMaterials(avatar);
+            materials = all.Count;
+            macaron = all.Count(MacaronCore.IsMacaronMaterial);
+        }
+        void Keywords() => MacaronCore.CollectAnimatedMaterials(avatar);
+        void Gradient()
+        {
+            clips = swaps = 0;
+            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar))
+            {
+                clips++;
+                foreach (EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip))
+                {
+                    if (!typeof(Renderer).IsAssignableFrom(b.type) || !MacaronBuildClipUtility.TryParseMaterialSlotIndex(b.propertyName, out _)) continue;
+                    swaps++;
+                    Array.Exists(AnimationUtility.GetObjectReferenceCurve(scoped.Clip, b), k => MacaronCore.UsesRimGradient(k.value as Material));
+                }
+            }
+        }
+        string Time(string name, Action walk)
+        {
+            var ms = new double[Math.Max(1, runs)];
+            for (int i = 0; i < ms.Length; i++)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                walk();
+                ms[i] = watch.Elapsed.TotalMilliseconds;
+            }
+            double first = ms[0];
+            Array.Sort(ms);
+            return $"{name}: first {first:F1} ms, median {ms[ms.Length / 2]:F1} ms, best {ms[0]:F1} ms\n";
+        }
+        string report = Time("material list", List) + Time("keyword sync walk", Keywords) + Time("Offset Rim walk", Gradient);
+        foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar)) curves += AnimationUtility.GetCurveBindings(scoped.Clip).Length;
+        return $"{avatar.name}: {clips} clips, {curves} curves, {swaps} material swaps, {materials} materials ({macaron} lilMCR), {Math.Max(1, runs)} runs\n" + report;
+    }
+
+    static readonly Action[] Checks = { CheckUv, CheckLid, CheckOverlay, CheckHierarchy, CheckClothing, CheckUnusedDepthLight };
+
+    public static string RunOpenScene()
+    {
+        var log = new System.Text.StringBuilder();
+        int failed = 0;
+        foreach (Action test in Checks)
+        {
+            try { test(); log.AppendLine("OPT PASS " + test.Method.Name); }
+            catch (Exception e) { log.AppendLine("OPT FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
+        }
+        return log.Append($"OPT RESULT passed={Checks.Length - failed} failed={failed}").ToString();
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
-        int failed = 0, passed = 0;
-        foreach (var test in new Action[] { CheckUv, CheckLid, CheckOverlay, CheckHierarchy, CheckClothing })
-        {
-            try { test(); Debug.Log("OPT PASS " + test.Method.Name); passed++; }
-            catch (Exception e) { Debug.LogError("OPT FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
-        }
-        Debug.Log($"OPT RESULT passed={passed} failed={failed}");
-        EditorApplication.Exit(failed == 0 ? 0 : 1);
+        string report = RunOpenScene();
+        Debug.Log(report);
+        EditorApplication.Exit(report.EndsWith("failed=0") ? 0 : 1);
     }
 }

@@ -746,6 +746,16 @@ namespace lilMCR.BodyStudio
         public Vector3 PropagatedScaleMultiplier;
         public bool HasObliqueScaleRotation;
         public Quaternion ObliqueScaleRotation;
+
+        /// <summary>Length part of the scale and its direction in the bone. 0 when the length does not change.</summary>
+        public float LengthScale;
+        public Vector3 LengthDirection;
+        /// <summary>The limb bone whose stretch this bone shows: itself, or the limb of a twist / helper bone.</summary>
+        public Transform StretchedLimb;
+        /// <summary>Preview only: the avatar bone that Modular Avatar will put this bone under, and how the build moves it there,
+        /// in the space of that bone.</summary>
+        public Transform AttachedTo;
+        public Matrix4x4 AttachedOffset;
     }
 
     /// <summary>

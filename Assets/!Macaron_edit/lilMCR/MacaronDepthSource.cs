@@ -16,13 +16,13 @@ namespace liltoon_MCR
         public static bool NeedsDepthSource(GameObject avatar)
         {
             if(avatar == null) return false;
-            if(MacaronContainer.FindWorldShadow(avatar) != null) return true;
-            if(MacaronCore.HasAnimatedDepthProps(avatar)) return true;
-            foreach(Material m in MacaronCore.CollectAvatarMaterials(avatar))
-            {
-                if(MacaronCore.IsMacaronMaterial(m) && MacaronCore.UsesDepthFeatures(m)) return true;
-            }
-            return false;
+            return NeededWhateverMaterialsUse(avatar) || MacaronPrereqCache.HasAnyDepthFeatureEnabled(MacaronCore.CollectAvatarMaterials(avatar));
+        }
+
+        /// <summary>True when a World Shadow rig, or an animation or menu that can switch a depth feature on, needs the light.</summary>
+        internal static bool NeededWhateverMaterialsUse(GameObject avatar)
+        {
+            return MacaronContainer.FindWorldShadow(avatar) != null || MacaronCore.HasAnimatedDepthProps(avatar);
         }
 
         /// <summary>
@@ -145,6 +145,35 @@ namespace liltoon_MCR
                 }
             }
             MacaronPrereqCache.Invalidate();
+            return true;
+        }
+
+        /// <summary>Removes the Depth Source and its light menu layer in one Undo step. Checks the avatar again first:
+        /// returns false and changes nothing when something needs the light.</summary>
+        public static bool RemoveUnused(GameObject avatar)
+        {
+            if(avatar == null || EditorUtility.IsPersistent(avatar)) return false;
+            bool removed = false;
+            if(!NeedsDepthSource(avatar))
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.SetCurrentGroupName("lilMCR Remove Depth Source");
+                int group = Undo.GetCurrentGroup();
+                removed = Remove(avatar);
+                if(removed) MacaronLightAdjuster.SyncManagedLights(avatar);
+                Undo.CollapseUndoOperations(group);
+            }
+            MacaronPrereqCache.Invalidate();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            return removed;
+        }
+
+        /// <summary>Notice and button for a light nothing uses. Returns true when the button was pressed.</summary>
+        internal static bool DrawUnusedNotice(GameObject avatar)
+        {
+            EditorGUILayout.HelpBox(ML.T("這個角色的材質、動畫和選單都沒有用到深度光源，但它仍會算 1 盞燈，也會增加顯示卡的負擔。如果角色上有其他著色器需要它，請保留。"), MessageType.Info);
+            if(!GUILayout.Button(ML.T("移除深度光源"), GUILayout.Height(22f))) return false;
+            RemoveUnused(avatar);
             return true;
         }
 

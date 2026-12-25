@@ -750,6 +750,8 @@ namespace liltoon_MCR
             new[] { "深度光源：已停用", "Depth Light: Disabled", "深度ライト：無効", "깊이 라이트: 비활성" },
             new[] { "深度光源：未安裝", "Depth Light: Missing", "深度ライト：未導入", "깊이 라이트: 미설치" },
             new[] { "安裝深度光源", "Install Depth Light", "深度ライトを追加", "깊이 라이트 설치" },
+            new[] { "移除深度光源", "Remove Depth Light", "深度ライトを削除", "깊이 라이트 제거" },
+            new[] { "這個角色的材質、動畫和選單都沒有用到深度光源，但它仍會算 1 盞燈，也會增加顯示卡的負擔。如果角色上有其他著色器需要它，請保留。", "No material, animation or menu of this avatar uses the Depth Light. It still counts as 1 light and costs GPU time. Keep it if another shader on the avatar needs it.", "このアバターのマテリアル・アニメーション・メニューは、どれも深度ライトを使っていません。それでもライト 1 灯として数えられ、GPU の負荷にもなります。ほかのシェーダーが必要とする場合は残してください。", "이 아바타의 머티리얼, 애니메이션, 메뉴는 깊이 라이트를 사용하지 않습니다. 그래도 라이트 1개로 계산되고 GPU 부담도 생깁니다. 아바타의 다른 셰이더에 필요하다면 그대로 두세요." },
             new[] { "重新啟用深度光源", "Re-enable Depth Light", "深度ライトを再有効化", "깊이 라이트 다시 켜기" },
             new[] { "一鍵安裝深度光源並解鎖", "Install Depth Light & Unlock", "ワンクリックで深度ライトを追加して解除", "원클릭으로 깊이 라이트 설치 및 잠금 해제" },
             new[] { "一鍵重新啟用深度光源", "Re-enable Depth Light & Unlock", "ワンクリックで深度ライトを再有効化", "원클릭으로 깊이 라이트 다시 켜기" },

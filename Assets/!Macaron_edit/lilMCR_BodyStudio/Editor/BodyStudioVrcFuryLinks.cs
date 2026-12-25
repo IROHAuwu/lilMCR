@@ -51,16 +51,63 @@ namespace lilMCR.BodyStudio
             SerializedProperty linkTo = link.FindPropertyRelative("linkTo");
             if (prop == null || linkTo == null || !linkTo.isArray || !prop.transform.IsChildOf(avatarRoot)) return false;
 
+            // VRCFury converts links of its older versions only in its own build step, which comes later. Until then the
+            // newer fields hold their initial values. A new link has no version before it is saved for the first time.
+            int version = link.FindPropertyRelative("version")?.intValue ?? -1;
+            bool oldTarget = version >= 0 && version < 6, oldMode = version >= 0 && version < 7;
+
             Transform target = null;
-            for (int i = 0; i < linkTo.arraySize && target == null; i++)
+            if (oldTarget) target = ResolveOldTarget(link, avatarRoot, map);
+            for (int i = 0; !oldTarget && i < linkTo.arraySize && target == null; i++)
                 target = ResolveTarget(linkTo.GetArrayElementAtIndex(i), avatarRoot, map);
             if (target == null || target.IsChildOf(prop.transform)) return false;
 
             string suffix = link.FindPropertyRelative("removeBoneSuffix")?.stringValue;
             if (string.IsNullOrWhiteSpace(suffix))
                 suffix = prop.name != target.name && target.name.Length > 0 && prop.name.Contains(target.name) ? prop.name.Replace(target.name, "") : null;
-            AddBones(prop.transform, target, link.FindPropertyRelative("recursive")?.boolValue ?? false, suffix);
+            bool recursive = oldMode
+                ? OldModeMerges(link, version, prop.transform, avatarRoot)
+                : link.FindPropertyRelative("recursive")?.boolValue ?? false;
+            AddBones(prop.transform, target, recursive, suffix);
             return true;
+        }
+
+        private static Transform ResolveOldTarget(SerializedProperty link, Transform avatarRoot, BodyBoneMap map)
+        {
+            string path = link.FindPropertyRelative("bonePathOnAvatar")?.stringValue;
+            if (!string.IsNullOrWhiteSpace(path)) return avatarRoot.Find(path);
+
+            int bone = link.FindPropertyRelative("boneOnAvatar")?.intValue ?? 0;
+            Transform target = HumanBone(map, bone, false);
+            SerializedProperty fallbacks = link.FindPropertyRelative("fallbackBones");
+            for (int i = 0; target == null && fallbacks != null && i < fallbacks.arraySize; i++)
+                target = HumanBone(map, fallbacks.GetArrayElementAtIndex(i).intValue, false);
+            if (target == null) target = HumanBone(map, bone, true);
+            return target != null && target.IsChildOf(avatarRoot) ? target : null;
+        }
+
+        // ArmatureLinkMode: 0 SkinRewrite, 1 MergeAsChildren, 2 ParentConstraint, 3 ReparentRoot, 4 Auto.
+        private static bool OldModeMerges(SerializedProperty link, int version, Transform prop, Transform avatarRoot)
+        {
+            int mode = version < 1 ? 0 : link.FindPropertyRelative("linkMode")?.intValue ?? 4;
+            if (mode != 4) return mode != 3;
+            foreach (SkinnedMeshRenderer skin in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (skin == null || skin.transform.IsChildOf(prop)) continue;
+                if (skin.rootBone != null && skin.rootBone.IsChildOf(prop)) return true;
+                if (Array.Exists(skin.bones, b => b != null && b.IsChildOf(prop))) return true;
+            }
+            return false;
+        }
+
+        /// <summary>orAbove: a bone that the avatar does not have falls back to the one above it.</summary>
+        private static Transform HumanBone(BodyBoneMap map, int bone, bool orAbove)
+        {
+            Transform target = null;
+            if (map == null || !map.IsHumanoid || map.Animator == null) return null;
+            for (; target == null && bone >= 0 && bone < (int)HumanBodyBones.LastBone; bone = orAbove ? HumanTrait.GetParentBone(bone) : -1)
+                target = map.Animator.GetBoneTransform((HumanBodyBones)bone);
+            return target;
         }
 
         private static Transform ResolveTarget(SerializedProperty to, Transform avatarRoot, BodyBoneMap map)
@@ -71,13 +118,7 @@ namespace lilMCR.BodyStudio
             if (to.FindPropertyRelative("useBone")?.boolValue ?? false)
             {
                 int bone = to.FindPropertyRelative("bone")?.intValue ?? -1;
-                target = null;
-                if (map != null && map.IsHumanoid && map.Animator != null)
-                {
-                    // A bone that the avatar does not have falls back to the one above it.
-                    for (; target == null && bone >= 0 && bone < (int)HumanBodyBones.LastBone; bone = hasOffset ? -1 : HumanTrait.GetParentBone(bone))
-                        target = map.Animator.GetBoneTransform((HumanBodyBones)bone);
-                }
+                target = HumanBone(map, bone, !hasOffset);
             }
             else if (to.FindPropertyRelative("useObj")?.boolValue ?? false)
             {

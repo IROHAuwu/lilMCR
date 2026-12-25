@@ -161,7 +161,7 @@ namespace lilMCR.MenuStudio
         internal static bool IsFaceEmoInstaller(ModularAvatarMenuInstaller inst)
         {
             if (inst == null) return false;
-            var avatar = inst.GetComponentInParent<VRCAvatarDescriptor>();
+            var avatar = inst.GetComponentInParent<VRCAvatarDescriptor>(true);
             Transform stop = avatar != null ? avatar.transform : null;
             Transform prefabRoot = PrefabUtility.GetNearestPrefabInstanceRoot(inst.gameObject) != null
                 ? PrefabUtility.GetNearestPrefabInstanceRoot(inst.gameObject).transform : null;
@@ -870,7 +870,7 @@ namespace lilMCR.MenuStudio
             var ok = new List<GameObject>();
             var bad = new List<string>();
             var comp = owner as Component;
-            var avatar = comp != null ? comp.GetComponentInParent<VRCAvatarDescriptor>() : null;
+            var avatar = comp != null ? comp.GetComponentInParent<VRCAvatarDescriptor>(true) : null;
             foreach (var o in objects)
             {
                 var go = o as GameObject;

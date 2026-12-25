@@ -771,6 +771,128 @@ public static class BodyStudioChecks
         using (var p = new Preview(mesh)) { float off = Apart(p.Frame(), want); Require(off < 1e-4f, $"head is {off:F5} m away from the build"); }
     }
 
+    static GameObject Block(string name, Transform parent, Vector3 at, float tilt)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube); go.name = name;
+        Object.DestroyImmediate(go.GetComponent<Collider>());
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = at; go.transform.localRotation = Quaternion.Euler(tilt, 0, tilt / 2); go.transform.localScale = Vector3.one * .03f;
+        return go;
+    }
+
+    // Outfit bones that the avatar does not have, and accessories without bones, are shown where the build puts them.
+    static void PreviewPlacesExtras()
+    {
+        var pose = Find("lilMCR.BodyStudio.BodyStudioPosePreview");
+        foreach (string mode in new[] { "straight", "oblique", "animated", "object toggle" })
+        {
+            Avatar(rig: bone =>
+            {
+                foreach (int s in new[] { -1, 1 }) bone(s < 0 ? "LeftFoot" : "RightFoot").localPosition = new Vector3(.28f * s, -.34f, .1f);
+                bone("RightHand").localPosition = new Vector3(.18f, -.16f, 0);
+            });
+            var armature = root.transform.Find("Armature");
+            var outfit = Child(root.transform, "Outfit", 0, 0);
+            var merged = Object.Instantiate(armature.gameObject, outfit).transform; merged.name = "Armature";
+            Transform Worn(string name) => merged.GetComponentsInChildren<Transform>().First(t => t.name == name);
+            merged.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(armature.gameObject);
+
+            var ribbon = Child(Worn("LeftLowerLeg"), "Ribbon", .03f, -.3f, .05f);
+            var garter = Child(Worn("LeftUpperLeg"), "Garter", -.07f, -.2f, .03f);
+            // A bone that carries a component stays in the build, and what hangs on it moves in another way.
+            if (mode != "animated" && mode != "object toggle") Worn("LeftUpperLeg").gameObject.AddComponent(Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider"));
+            var bones = new[] { Worn("LeftLowerLeg"), ribbon, Child(ribbon, "RibbonEnd", 0, -.05f, .02f), garter, Child(Worn("RightLowerLeg"), "Knee_Helper", .02f, -.1f, .03f),
+                Child(Worn("RightLowerArm"), "Sleeve", .1f, -.03f), Child(Worn("Spine"), "Belt", .1f, .08f, .1f) };
+            bones[4].localRotation = Quaternion.Euler(0, 0, 40);
+            var mesh = PerBone("Extras", outfit, bones);
+
+            Block("Pad", BoneOf("RightUpperLeg"), new Vector3(.08f, -.25f, .02f), 30);
+            Block("Watch", BoneOf("RightLowerArm"), new Vector3(.12f, -.03f, .02f), 25);
+            Block("Buckle", Worn("LeftLowerArm"), new Vector3(-.1f, .04f, 0), 20);
+            var holster = Block("Holster", root.transform, new Vector3(.3f, 1.5f, .05f), 50).AddComponent<ModularAvatarBoneProxy>();
+            holster.target = BoneOf("RightUpperArm"); holster.attachmentMode = BoneProxyAttachmentMode.AsChildKeepWorldPose;
+            var blocks = new[] { "Pad", "Watch", "Buckle", "Holster" };
+
+            studio.main = BodyMainParams.Default(); studio.cloth.enabled = false; studio.toggle.enabled = false;
+            studio.protection.enableObliqueBoneScale = mode == "oblique";
+            studio.main.legLength = SymmetricFloat.Create(1.2f); studio.main.armLength = SymmetricFloat.Create(1.15f); studio.main.torsoLength = 1.1f;
+            studio.main.thighThickness = SymmetricFloat.Create(1.3f); studio.main.calfThickness = SymmetricFloat.Create(1.4f); studio.main.armThickness = SymmetricFloat.Create(1.25f);
+
+            UnityEditor.Animations.AnimatorController controller = null; AnimationClip clip = null, still = new AnimationClip(); GameObject copy = null;
+            try
+            {
+                var menu = Child(root.transform, "Switch", 0, 0).gameObject;
+                if (mode == "animated")
+                {
+                    clip = new AnimationClip(); clip.SetCurve("Outfit", typeof(GameObject), "m_IsActive", AnimationCurve.Constant(0, 1, 1));
+                    controller = new UnityEditor.Animations.AnimatorController { name = "Switch" };
+                    controller.AddLayer("Switch"); controller.layers[0].stateMachine.AddState("On").motion = clip;
+                    var animator = menu.AddComponent<ModularAvatarMergeAnimator>();
+                    animator.animator = controller; animator.pathMode = MergeAnimatorPathMode.Absolute; animator.layerType = VRCAvatarDescriptor.AnimLayerType.FX;
+                }
+                else if (mode == "object toggle")
+                {
+                    menu.AddComponent<ModularAvatarMenuInstaller>();
+                    menu.AddComponent<ModularAvatarMenuItem>().Control = new VRCExpressionsMenu.Control { name = "Switch", type = VRCExpressionsMenu.Control.ControlType.Toggle, value = 1,
+                        parameter = new VRCExpressionsMenu.Control.Parameter { name = "BodyChecksSwitch" } };
+                    var target = new AvatarObjectReference(); target.Set(outfit.gameObject);
+                    menu.AddComponent<ModularAvatarObjectToggle>().Objects = new List<ToggledObject> { new ToggledObject { Object = target, Active = false } };
+                }
+
+                BodyStudioBoneResolver.InvalidateCache(root);
+                var map = BodyStudioBoneResolver.Resolve(root);
+                object targets = Call(null, Resolver, "ComputePreviewTargets", root, map, studio.main, studio.fine, studio.protection);
+                object floor = Call(null, Resolver, "PreviewFloor", root, Call(null, Resolver, "FloorMarkers", root));
+                var args = new object[] { root, map, studio.main, studio.fine, studio.protection, null, null, 0f, 0f, floor, targets };
+                Call(null, Resolver, "ComputePrePostBoneMatricesInternal", args);
+                var post = (Dictionary<Transform, Matrix4x4>)args[6];
+
+                copy = Object.Instantiate(root);
+                AvatarProcessor.ProcessAvatar(copy);
+                Transform Built(string name) => copy.GetComponentsInChildren<Transform>(true).First(t => t.name == name || t.name.StartsWith(name + "$"));
+                Vector3[] Corners(Matrix4x4 m) => new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward }.Select(m.MultiplyPoint3x4).ToArray();
+                foreach (string name in blocks)
+                {
+                    float off = Apart(Corners(post[BoneOf(name)]), Corners(Built(name).localToWorldMatrix));
+                    Require(off < 1e-4f, $"{mode}: {name} is {off * 1000:F1} mm off");
+                }
+
+                void Compare(string when, Vector3[] shown)
+                {
+                    var want = Baked(Built("Extras").GetComponent<SkinnedMeshRenderer>());
+                    for (int i = 0; i < want.Length; i++)
+                        Require(Vector3.Distance(shown[i], want[i]) < 1e-4f, $"{mode}, {when}: {bones[i / 3].name} is {Vector3.Distance(shown[i], want[i]) * 1000:F1} mm off");
+                }
+                using (var preview = new Preview(mesh))
+                {
+                    Compare("at rest", preview.Frame());
+                    var bent = Quaternion.Euler(50, 0, 0); string leg = "Armature/Hips/LeftUpperLeg/LeftLowerLeg";
+                    still.SetCurve("Armature", typeof(Transform), "localPosition.x", AnimationCurve.Constant(0, 1, 0));
+                    Require((bool)Call(null, pose, "Sample", root, Enum.ToObject(Find("lilMCR.BodyStudio.BodyStudioPoseKind"), 4), still, 0f), "pose preview did not start");
+                    // What Sample does after a clip has turned the bone.
+                    Call(null, pose, "RestoreRestTransformsOnly"); root.transform.Find(leg).localRotation = bent; Call(null, pose, "ApplyRigidBoneDeltasOnPose", root);
+                    copy.transform.Find(leg).localRotation = bent;
+                    Compare("in a pose", preview.Frame());
+                    root.transform.Find(leg).localRotation = Quaternion.identity;
+                    Call(null, pose, "Stop");
+                }
+
+                // An in-game toggle of Body Studio animates only the bones of the avatar.
+                studio.toggle.enabled = true;
+                var plain = (List<BodyBoneTransformTarget>)Call(null, Resolver, "ComputePreviewTargets", root, map, studio.main, studio.fine, studio.protection);
+                Require(plain.All(t => t.Bone != ribbon && t.Bone.name != "Pad"), "extras move although the in-game toggle leaves them");
+            }
+            finally
+            {
+                Call(null, pose, "Stop");
+                Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets();
+                Object.DestroyImmediate(mesh.sharedMesh); Object.DestroyImmediate(root);
+                if (controller != null) Object.DestroyImmediate(controller.layers[0].stateMachine);
+                Object.DestroyImmediate(controller); Object.DestroyImmediate(clip); Object.DestroyImmediate(still);
+            }
+        }
+    }
+
     static void FloorRules()
     {
         Avatar(); studio.main = BodyMainParams.Default(); studio.protection.floorOffsetY = .05f;
@@ -1169,12 +1291,16 @@ public static class BodyStudioChecks
         studio.toggle.enabled = false;
 
         // How far the build moves the vertices of the mesh itself.
-        float Fitted(float height)
+        float Fitted(float height, float gap = 0)
         {
             studio.main = BodyMainParams.Default();
+            studio.fine.thighGap = SymmetricFloat.Create(gap);
             studio.main.overallHeight = height;
             studio.main.thighThickness = SymmetricFloat.Create(1.25f);
             var copy = Object.Instantiate(root);
+            // The build takes assets that are no files into its temporary ones, which are deleted afterwards.
+            var animator = copy.GetComponent<Animator>();
+            animator.avatar = Object.Instantiate(animator.avatar);
             try
             {
                 AvatarProcessor.ProcessAvatar(copy);
@@ -1186,6 +1312,7 @@ public static class BodyStudioChecks
 
         Require(!Warned(), "a warning without a link");
         Require(Fitted(1.03f) > .002f, "the trousers are not fitted without a link, the test covers nothing");
+        Require(Fitted(1f, .02f) > .002f, "the trousers are not fitted with moved legs, the test covers nothing");
 
         object link = System.Activator.CreateInstance(Vf("Feature.ArmatureLink"), true);
         link.GetType().GetField("propBone", All).SetValue(link, trousers.rootBone.gameObject);
@@ -1197,9 +1324,18 @@ public static class BodyStudioChecks
         float left = Fitted(1.03f), thicker = Fitted(1f);
         Require(left < 1e-5f, $"the linked trousers are fitted {left * 1000:F1} mm before they are moved");
         Require(thicker > .002f, "thicker legs alone do not move the trousers any more");
+
+        // The state of a prefab from an older VRCFury: it had other fields for the target and the kind of link. Only the legs move here.
+        void Old(string field, int value) { var f = link.GetType().GetField(field, All); f.SetValue(link, Enum.ToObject(f.FieldType, value)); }
+        link.GetType().GetField("recursive", All).SetValue(link, false);
+        link.GetType().GetProperty("Version", All).SetValue(link, 5);
+        Old("boneOnAvatar", (int)HumanBodyBones.Hips); Old("linkMode", 0);
+        Require(Warned(), "no warning for trousers with an old link");
+        left = Fitted(1f, .02f);
+        Require(left < 1e-5f, $"the trousers with an old link are fitted {left * 1000:F1} mm before they are moved");
     }
 
-    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
+    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster, PreviewPlacesExtras,
         FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 

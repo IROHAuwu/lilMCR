@@ -736,7 +736,8 @@ namespace lilMCR.BodyStudio
                         preWorld[bt] = (restWorld != null && restWorld.TryGetValue(bt, out Matrix4x4 rw)) ? rw : live;
                     }
                 }
-                BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, boneMap, preWorld, propWorld, posedWorld);
+                BodyStudioBoneResolver.PropagateModularAvatarBindings(avatarRoot, boneMap, preWorld, propWorld, posedWorld,
+                    BodyStudioPosePreview.BoneTargets, isolatedScales: false);
 
                 postWorld = new Dictionary<Transform, Matrix4x4>(posedWorld.Count);
                 foreach (var kv in posedWorld)
@@ -764,7 +765,8 @@ namespace lilMCR.BodyStudio
                     in draft.fine,
                     in prot,
                     out _,
-                    out postWorld, out _, out _, floor);
+                    out postWorld, out _, out _, floor,
+                    BodyStudioBoneResolver.ComputePreviewTargets(avatarRoot, boneMap, in draft.main, in draft.fine, prot));
             }
 
             _lastPostWorld = postWorld;

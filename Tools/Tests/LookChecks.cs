@@ -1177,6 +1177,107 @@ public static class LookChecks
         finally { Object.DestroyImmediate(root); }
     }
 
+    // What a client shows once the layers have settled, with the main switch on and the Local Only menu item off.
+    static bool LightOn(GameObject avatar, AnimatorController fx, Light light, bool wearer)
+    {
+        string path = AnimationUtility.CalculateTransformPath(light.transform, avatar.transform);
+        Func<AnimatorCondition, bool> met = c =>
+        {
+            float v = c.parameter == "Macaron/Active" || c.parameter == "IsLocal" && wearer ? 1f : 0f;
+            switch (c.mode)
+            {
+                case AnimatorConditionMode.If: return v > 0.5f;
+                case AnimatorConditionMode.IfNot: return v < 0.5f;
+                case AnimatorConditionMode.Greater: return v > c.threshold;
+                case AnimatorConditionMode.Less: return v < c.threshold;
+                case AnimatorConditionMode.Equals: return v == c.threshold;
+                default: return v != c.threshold;
+            }
+        };
+        bool on = light.enabled;
+        foreach (AnimatorControllerLayer layer in fx.layers)
+        {
+            AnimatorState state = layer.stateMachine != null ? layer.stateMachine.defaultState : null;
+            for (int i = 0; state != null && i < 4; i++)
+            {
+                AnimatorStateTransition next = state.transitions.FirstOrDefault(t => t.destinationState != null && t.conditions.All(met));
+                if (next == null) break;
+                state = next.destinationState;
+            }
+            var clip = state != null ? state.motion as AnimationClip : null;
+            if (clip == null) continue;
+            foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
+                if (b.type == typeof(Light) && b.path == path) on = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0f) > 0.5f;
+        }
+        return on;
+    }
+
+    // The light layers are made while every material is Local Only. A material the others can see later gets its light in the
+    // build, only that light, and the file of the controller stays as it is.
+    static void LocalOnlyLightsInTheBuild()
+    {
+        var root = new GameObject("LookLocalOnlyAvatar");
+        GameObject built = null;
+        try
+        {
+            var descriptor = root.AddComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            root.AddComponent<Animator>();
+            descriptor.customizeAnimationLayers = true;
+            descriptor.baseAnimationLayers = new[] { new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer {
+                type = VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX, animatorController = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/LocalOnlyFx.controller") } };
+            descriptor.specialAnimationLayers = new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+            Func<string, string, Material> part = (name, shader) =>
+            {
+                Material m = Set(New(shader), MacaronLocalOnly.Prop, 1f);
+                AssetDatabase.CreateAsset(m, Folder + "/LocalOnly" + name + ".mat");
+                GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Object.DestroyImmediate(go.GetComponent<Collider>());
+                go.name = name;
+                go.transform.SetParent(root.transform, false);
+                go.GetComponent<Renderer>().sharedMaterial = m;
+                return m;
+            };
+            Material body = part("Body", Main), face = part("Face", Pcss);
+
+            MacaronDepthSource.Ensure(root);
+            Transform at = MacaronContainer.EnsureRoot(root);
+            foreach (string name in new[] { MacaronContainer.PcssLightName, "Heading", "Direction", "Key Light" })
+            {
+                var t = new GameObject(name).transform;
+                t.SetParent(at, false);
+                at = t;
+            }
+            at.gameObject.AddComponent<Light>();
+            Require(MacaronLightAdjuster.Generate(root, Folder) == MacaronLightAdjuster.Result.Added, "no Light Adjuster");
+            var controller = (AnimatorController)root.GetComponentInChildren<ModularAvatarMergeAnimator>(true).animator;
+            string file = System.IO.File.ReadAllText(AssetDatabase.GetAssetPath(controller));
+
+            foreach (var c in new[] { new { body = 1f, face = 1f, depth = false, pcss = false }, new { body = 0f, face = 1f, depth = true, pcss = false },
+                new { body = 1f, face = 0f, depth = true, pcss = true } })
+            {
+                body.SetFloat(MacaronLocalOnly.Prop, c.body);
+                face.SetFloat(MacaronLocalOnly.Prop, c.face);
+                built = Object.Instantiate(root);
+                nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(built);
+                var fx = (AnimatorController)built.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>().baseAnimationLayers
+                    .First(l => l.type == VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+                Light depth = MacaronContainer.FindDepthSource(built).GetComponentInChildren<Light>(true), pcss = MacaronContainer.FindPcssRig(built).GetComponentInChildren<Light>(true);
+                string step = "Local Only on Body " + c.body + ", on Face " + c.face + ": ";
+                Require(LightOn(built, fx, depth, true) && LightOn(built, fx, pcss, true), step + "a light is off for the wearer");
+                Require(LightOn(built, fx, depth, false) == c.depth, step + "depth light for others " + !c.depth);
+                Require(LightOn(built, fx, pcss, false) == c.pcss, step + "PCSS light for others " + !c.pcss);
+                Object.DestroyImmediate(built);
+            }
+            AssetDatabase.SaveAssets();
+            Require(System.IO.File.ReadAllText(AssetDatabase.GetAssetPath(controller)) == file, "the project's controller was changed");
+        }
+        finally
+        {
+            Object.DestroyImmediate(root);
+            if (built != null) Object.DestroyImmediate(built);
+        }
+    }
+
     public static string RunAll()
     {
         var report = new StringBuilder();
@@ -1188,7 +1289,7 @@ public static class LookChecks
             foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection, OpaqueShadowPassHasNoPosition,
                 ShadowPassesKnowTheFog, BlackLightLeavesOutFur,
                 PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy, PcssCoverageFollowsLight,
-                BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
+                BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps, LocalOnlyLightsInTheBuild })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }
                 catch (Exception e)

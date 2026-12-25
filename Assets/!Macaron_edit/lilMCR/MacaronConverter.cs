@@ -55,6 +55,7 @@ namespace liltoon_MCR
         private List<Entry> plan = new List<Entry>();
         private List<MacaronContainer.LegacyObjectInfo> legacyRootObjects = new List<MacaronContainer.LegacyObjectInfo>();
         private bool planDirty = true;
+        private bool depthLightUnused;      // changes only on Layout
         private bool showList;
         // Materials the user excluded: kept in the project's user settings (asset GUIDs), so running the Converter
         // again after adding clothes does not ask for them again.
@@ -205,7 +206,7 @@ namespace liltoon_MCR
 
         private void OnHierarchyChange() { planDirty = true; Repaint(); }
         private void OnProjectChange() { sourceCache.Clear(); planDirty = true; Repaint(); }
-        private void OnFocus() { planDirty = true; }
+        private void OnFocus() { planDirty = true; MacaronPrereqCache.MarkDepthUseDirty(); }
 
         //------------------------------------------------------------------------------------------
         // GUI
@@ -451,6 +452,7 @@ namespace liltoon_MCR
             if(hasLilMcrMats)
             {
                 DepthSourceStatus depthStatus = MacaronPrereqCache.GetDepthStatus(avatar);
+                if(Event.current.type == EventType.Layout) depthLightUnused = MacaronPrereqCache.IsDepthLightUnused(avatar);
                 GUILayout.Space(4f);
                 using(new EditorGUILayout.HorizontalScope())
                 {
@@ -478,6 +480,7 @@ namespace liltoon_MCR
                     }
                     GUILayout.FlexibleSpace();
                 }
+                if(depthLightUnused && MacaronDepthSource.DrawUnusedNotice(avatar)) planDirty = true;
             }
 
             if(legacyRootObjects.Count > 0)

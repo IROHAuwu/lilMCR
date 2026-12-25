@@ -931,7 +931,89 @@ public static class MenuStudioChecks
         Require(Rules("SetIcon") == "Clothes/Bow,Clothes/Cap" && Rules("ReorderMenuItem") == "Clothes/Bow,Clothes/Cap", "rules at the end: " + Rules("SetIcon") + " / " + Rules("ReorderMenuItem"));
     }
 
-    static readonly Action[] OpenSceneChecks = { PreviewLeavesOtherAvatars, RenameOneOfTwoVrcFuryToggles, RenameKeepsPaths, ToolsStayInTheirMenu, EditorOnlyIsNotUploaded, PreviewLeavesTheBuildCopy, MiddleStepOfABlendTree,
+    // Icon and order rules follow a folder and the folders inside it: each stays one rule, in its place among the others.
+    static void VrcFuryRulesFollowNestedFolders()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        MacaronCore.EnsureFolder(Folder);
+        Texture2D NewIcon(string name)
+        {
+            var t = new Texture2D(4, 4);
+            AssetDatabase.CreateAsset(t, Folder + "/" + name + ".asset");
+            return t;
+        }
+        Texture2D icon = NewIcon("Icon"), other = NewIcon("Other");
+        Create("SubMenu", "A");
+        Create("SubMenu", "Sub");
+        object root = Root();
+        Require((bool)Call(Edit, "Move", Slot(root, "Sub"), Inside(root, "A"), 0, avatar), "folder not nested");
+        foreach (string path in new[] { "A/T", "A/T", "A/Sub/X", "A/Sub/Y", "A/Sub/Z" }) Fury("Toggle", ("name", path));
+        void Icon(string path, Texture2D texture)
+        {
+            object reference = System.Activator.CreateInstance(Installed("VF.Model.GuidTexture2d"), true);
+            Put(reference, "objRef", texture);
+            FuryOn(avatar.gameObject, "SetIcon", ("path", path), ("icon", reference));
+        }
+        Icon("A/T", icon);
+        Icon("A/Sub/X", icon);
+        FuryOn(avatar.gameObject, "ReorderMenuItem", ("path", "A/Sub/Y"), ("position", 0));
+        FuryOn(avatar.gameObject, "ReorderMenuItem", ("path", "A/Sub/Z"), ("position", 0));
+        void Check(string name)
+        {
+            Require(FuryComponents() == 9, name + ": " + (FuryComponents() - 5) + " rules instead of 4");
+            Shows(Page(name), "Sub,T,T", name);
+            Shows(Inside(Page(name), "Sub"), "Z,Y,X", name + "/Sub");
+            Require(Slots(Page(name)).Skip(1).All(s => (Texture2D)Get(s, "icon") == icon), "icons of " + name);
+            Require((Texture2D)Get(Slot(Inside(Page(name), "Sub"), "X"), "icon") == icon, "icon in " + name + "/Sub");
+        }
+        Check("A");
+        string last = "A";
+        foreach (string name in new[] { "B", "C", "A" })
+        {
+            Undo.IncrementCurrentGroup();
+            Require((bool)Call(Edit, "RenameSlot", Slot(Root(), last), name, avatar), "not renamed");
+            Check(last = name);
+        }
+        Undo.PerformUndo();
+        Check("C");
+        Create("SubMenu", "Target");
+        root = Root();
+        Require((bool)Call(Edit, "MergeSubmenus", Slot(root, "C"), Slot(root, "Target")), "not merged");
+        Check("Target");
+
+        // Two rules of one path: the last one decides, so that one gets the new icon.
+        Icon("Target/Sub/X", icon);
+        Require((bool)Call(Find("lilMCR.MenuStudio.MSVrcFury"), "UpsertSetIcon", avatar, "Target/Sub/X", other), "icon not set");
+        Require((Texture2D)Get(Slot(Inside(Page("Target"), "Sub"), "X"), "icon") == other, "the new icon is not shown");
+    }
+
+    // On an avatar that is switched off a control keeps its one menu object as well.
+    static void LilycalOnAHiddenAvatar()
+    {
+        var prop = Installed("jp.lilxyzw.lilycalinventory.runtime.Prop");
+        if (prop == null) { Debug.Log("MENU SKIP lilycalInventory is not installed"); return; }
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        Create("SubMenu", "Folder");
+        Create("Toggle", "M");
+        Child("Glasses").AddComponent(prop);
+        avatar.gameObject.SetActive(false);
+        for (int i = 1; i <= 2; i++)
+        {
+            object root = Root();
+            Require((bool)Call(Edit, "Move", Slot(root, "Glasses"), Inside(root, "Folder"), 0, avatar), "into the folder, round " + i);
+            Shows(Page("Folder"), "Glasses", "folder in round " + i);
+            root = Root();
+            Require((bool)Call(Edit, "Move", Slot(Inside(root, "Folder"), "Glasses"), root, int.MaxValue, avatar), "back, round " + i);
+            Shows(Page("Folder"), "", "empty folder in round " + i);
+            int objects = avatar.GetComponentsInChildren<MacaronMenuProxyMarker>(true).Length;
+            Require(objects == 1, objects + " menu objects for one control in round " + i);
+        }
+    }
+
+    static readonly Action[] OpenSceneChecks = { PreviewLeavesOtherAvatars, VrcFuryRulesFollowNestedFolders, LilycalOnAHiddenAvatar, RenameOneOfTwoVrcFuryToggles, RenameKeepsPaths, ToolsStayInTheirMenu, EditorOnlyIsNotUploaded, PreviewLeavesTheBuildCopy, MiddleStepOfABlendTree,
         VrcFuryAfterALongPage, AccessoryOnALongVrcFuryPage, WheelPagesOfALongMenu, LilycalOnALongVrcFuryPage, VrcFuryTogglesStayInTheirFolder,
         VrcFuryTogglesFollowBehindMore, VrcFuryMenuAssetStaysInItsFolder, TwoVrcFuryTogglesOfOnePath, DeleteOneControlOfAnAccessory, DirectBlendTreeTargets, ClickThroughAnAutomaticGroup, ControlsThatWorkAreNotReported,
         MergeMotionPreview, SnapshotOfAnInvertedToggle, IconOfHiddenClothing, VrcFuryMenuOrder, VrcFuryRulesHitEveryMatch, LilycalMenuOrder };

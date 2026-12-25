@@ -387,6 +387,12 @@ namespace lilMCR.BodyStudio
                     hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(prefix));
                     hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(suffix));
                 }
+                // An outfit that is switched on and off is merged in another way.
+                foreach (var (toggle, objects) in BodyStudioBoneResolver.ObjectToggles(avatarRoot))
+                {
+                    hash = unchecked(hash * 31 + toggle.GetInstanceID());
+                    foreach (Transform t in objects) hash = unchecked(hash * 31 + t.GetInstanceID());
+                }
             }
 
             if (tProxy != null)
@@ -1342,7 +1348,8 @@ namespace lilMCR.BodyStudio
             BodyBoneMap boneMap = BodyStudioBoneResolver.Resolve(_avatarRoot);
             bool poseMoved = SyncStructure(boneMap);
             bool allowOblique = BodyStudioBoneResolver.IsStaticObliqueAllowed(_avatarRoot, activeProtection, studio);
-            string skeletonParamHash = ComputeSkeletonParamHash(in activeMain, in activeFine, activeProtection, allowOblique);
+            bool inGameToggle = BodyStudioBoneResolver.HasInGameToggle(_avatarRoot, studio);
+            string skeletonParamHash = ComputeSkeletonParamHash(in activeMain, in activeFine, activeProtection, allowOblique, inGameToggle);
             string clothConfigHash = clothPreviewOn || heatmapOn ? ComputeClothConfigHash(activeCloth, clothPreviewOn) : "OFF";
 
             double now = EditorApplication.timeSinceStartup;
@@ -1473,6 +1480,7 @@ namespace lilMCR.BodyStudio
                 {
                     List<BodyBoneTransformTarget> targets = BodyStudioBoneResolver.ComputeBoneTargets(
                         _avatarRoot, boneMap, in activeMain, in activeFine, allowOblique);
+                    BodyStudioBoneResolver.AddAttachedTargets(_avatarRoot, boneMap, activeProtection, targets);
                     BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                         _avatarRoot,
                         boneMap,
@@ -2016,12 +2024,14 @@ namespace lilMCR.BodyStudio
             in BodyMainParams main,
             in BodyFineParams fine,
             BodyProtectionSettings protection,
-            bool allowOblique)
+            bool allowOblique,
+            bool inGameToggle)
         {
             NumberKey sb = _paramKey;
             sb.Begin();
             sb.Add(_structureBinding);
             sb.Add(allowOblique ? 1 : 0);
+            sb.Add(inGameToggle ? 1 : 0);
             for (int i = 0; i < _scaleAdjusters.Length; i++)
             {
                 if (_scaleAdjusters[i] == null) continue;
@@ -2105,6 +2115,7 @@ namespace lilMCR.BodyStudio
             {
                 sb.Add(protection.floorProtection ? 1 : 0);
                 sb.AddRounded(protection.floorOffsetY);
+                sb.Add(protection.handleDirectBoneParentedAccessories ? 1 : 0);
             }
             return sb.End();
         }

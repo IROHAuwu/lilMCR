@@ -745,7 +745,7 @@ namespace lilMCR.MenuStudio
             MacaronGUI.Banner("lilMCR Menu Studio · Snapshot", MSText.T("快照"));
             ML.LanguagePopup();
             var s = (MacaronMenuSnapshot)target;
-            var avatar = s.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            var avatar = s.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>(true);
             MSComponentGUI.Snapshot(s, avatar != null ? avatar.gameObject : null);
         }
     }

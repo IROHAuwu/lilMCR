@@ -22,7 +22,7 @@ namespace lilMCR.MenuStudio
         {
             MacaronGUI.Banner("lilMCR Menu Studio", MSText.T("這個物件裡是 Avatar 自己的選單（MA 物件）。"));
             ML.LanguagePopup();
-            if (MacaronGUI.BigButton(MSText.T("開啟 Menu Studio"), 28)) MenuStudioWindow.OpenFor(((Component)target).GetComponentInParent<VRCAvatarDescriptor>());
+            if (MacaronGUI.BigButton(MSText.T("開啟 Menu Studio"), 28)) MenuStudioWindow.OpenFor(((Component)target).GetComponentInParent<VRCAvatarDescriptor>(true));
         }
     }
 
@@ -230,7 +230,7 @@ namespace lilMCR.MenuStudio
         {
             var go = Selection.activeGameObject;
             if (go == null) return;
-            var d = go.GetComponentInParent<VRCAvatarDescriptor>();
+            var d = go.GetComponentInParent<VRCAvatarDescriptor>(true);
             if (d != null && d != avatar) { MSPreview.EndAll(); avatar = d; page = null; selected = null; ForceDirty(); }
         }
 

@@ -144,7 +144,7 @@ namespace lilMCR.MenuStudio
             if (go.GetComponentInChildren<Renderer>(true) != null) return true;
             if (go.GetComponentInChildren<MeshFilter>(true) != null) return true;
 
-            var avatar = go.GetComponentInParent<VRCAvatarDescriptor>();
+            var avatar = go.GetComponentInParent<VRCAvatarDescriptor>(true);
             if (avatar != null)
             {
                 var t = go.transform;
@@ -231,7 +231,7 @@ namespace lilMCR.MenuStudio
         {
             var ov = GetParentOverride(comp);
             if (ov != null) return ov;
-            var avatar = comp.GetComponentInParent<VRCAvatarDescriptor>();
+            var avatar = comp.GetComponentInParent<VRCAvatarDescriptor>(true);
             var stop = avatar != null ? avatar.transform : null;
             for (var t = comp.transform.parent; t != null && t != stop; t = t.parent)
             {
@@ -993,7 +993,7 @@ namespace lilMCR.MenuStudio
                 so.ApplyModifiedProperties();
                 EditorUtility.SetDirty(slot.liComponent);
 
-                var avatar = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                var avatar = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>(true);
                 if (oldProxy != null && IsMenuStudioProxy(oldProxy.gameObject) && oldProxy.transform.childCount == 0
                     && !IsClothingOrStructuralObject(oldProxy.gameObject) && MSModel.CanRestructure(oldProxy.transform)
                     && !IsProxyReferencedByOtherLI(avatar, oldProxy, slot.liComponent, slot.liCostumeIndex))
@@ -1016,7 +1016,7 @@ namespace lilMCR.MenuStudio
             Undo.SetCurrentGroupName(UndoName);
             try
             {
-                var avatar = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>();
+                var avatar = slot.liComponent.GetComponentInParent<VRCAvatarDescriptor>(true);
 
                 // Case A: Already uses an independent menu-only proxy object not shared with other LI components
                 if (slot.item != null && slot.liSourceObject != null && slot.item.gameObject != slot.liSourceObject
