@@ -73,10 +73,16 @@ public static class ShaderStripperChecks
             try
             {
                 object needs = Needs(material);
-                for (int i = 0; i < material.passCount; i++)
-                    Require(!Unused("Hidden/Macaron/ltspass_opaque", material.GetPassName(i), needs), info.name + " loses " + material.GetPassName(i));
+                string[] sources = EditorUtility.CollectDependencies(new Object[] { shader }).OfType<Shader>().Select(x => x.name).Where(x => x.Contains("/ltspass_")).ToArray();
+                Require(sources.Length > 0 == File.ReadAllText(path).Contains("/ltspass_"), info.name + ": the shared shader is not found");
+                foreach (string source in sources)
+                {
+                    for (int i = 0; i < material.passCount; i++)
+                        Require(!Unused(source, material.GetPassName(i), needs), info.name + " loses " + material.GetPassName(i) + " of " + source);
+                    Require(Unused(source, "NOTHING", needs), info.name + ": the passes of " + source + " are not known");
+                }
                 shaders++;
-                if (File.ReadAllText(path).Contains("ltspass_")) { shared++; Require(!Unused("x/ltspass_x", "FORWARD", needs), info.name + " has no FORWARD"); }
+                if (sources.Length > 0) shared++;
             }
             finally { Object.DestroyImmediate(material); }
         }
@@ -87,7 +93,7 @@ public static class ShaderStripperChecks
     static void WhatIsUnused()
     {
         const string pass = "Hidden/Macaron/ltspass_transparent";
-        Material one = New(OnePass, 3), two = New(TwoPassOutline, 1), animated = New(OnePass, -1);
+        Material one = New(OnePass, 3), two = New(TwoPassOutline, 1), tess = New("Hidden/Macaron/Tessellation/TwoPassTransparent", 3), animated = New(OnePass, -1);
         object needs = Needs(one);
         Require(Unused(pass, "FORWARD_BACK", needs) && Unused(pass, "FORWARD_OUTLINE", needs), "back and outline kept without a material");
         Require(!Unused(pass, "FORWARD", needs) && !Unused(pass, "SHADOW_CASTER", needs), "a used pass is gone");
@@ -95,12 +101,15 @@ public static class ShaderStripperChecks
         Require(!AllMethods(needs), "all methods without an animated one");
         needs = Needs(one, two);
         Require(!Unused(pass, "FORWARD_BACK", needs) && !Unused(pass, "FORWARD_OUTLINE", needs), "back or outline gone with a two-pass material");
+        needs = Needs(one, tess);
+        Require(Unused(pass, "FORWARD_BACK", needs) && !Unused("Hidden/Macaron/ltspass_tess_transparent", "FORWARD_BACK", needs), "the back pass of another shader decides");
+        Require(!Unused("Hidden/Macaron/ltspass_cutout", "FORWARD_BACK", needs), "a pass of a shader nobody is known to use is gone");
         Require(AllMethods(Needs(one, animated)), "an animated method is not seen");
         needs.GetType().GetField("Known").SetValue(needs, false);
         Require(!Unused(pass, "NOTHING", needs), "stripped without knowing the materials");
         var plain = new Material(Shader.Find("Standard"));
         Require(!Unused(pass, "FORWARD_BACK", Needs(plain)), "stripped although no lilMCR material was read");
-        foreach (Material m in new[] { one, two, animated, plain }) Object.DestroyImmediate(m);
+        foreach (Material m in new[] { one, two, tess, animated, plain }) Object.DestroyImmediate(m);
     }
 
     // Builds a prefab the way the SDK does. Returns the path of the bundle.

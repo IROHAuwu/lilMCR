@@ -21,7 +21,7 @@ namespace liltoon_MCR
     //          (SPOT + SHADOWS_DEPTH) and the shadowless DIRECTIONAL fallback.
     //   Rule 2 (VRChat Avatar builds only): clear the unused Meta pass.
     //   Rule 3 (VRChat Avatar builds only): strip static/dynamic lightmap and editor visualization variants.
-    //   Rule 4 (VRChat Avatar builds only): clear passes of the shared ltspass_* shaders that no material of the avatar draws
+    //   Rule 4 (VRChat Avatar builds only): clear passes of the shared ltspass_* shaders that no material using that shader draws
     //          (the back pass without a two-pass material, the outline passes without an outline).
     //   Rule 5 (VRChat Avatar builds only): strip the variants that hold all occlusion methods. Unity always adds the variant
     //          without keywords; here it is by far the slowest to compile, and only an animated method needs it.
@@ -58,7 +58,8 @@ namespace liltoon_MCR
             public bool Known;
             /// <summary>Some material has no occlusion method keyword, so it draws with the variant that holds all of them.</summary>
             public bool AllMethods;
-            public readonly HashSet<string> Passes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>By name of a shared pass shader: the passes that the materials using it draw.</summary>
+            public readonly Dictionary<string, HashSet<string>> Passes = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         }
 
         // The keywords that share one line in lilCustomShaderInsert.lilblock.
@@ -208,12 +209,18 @@ namespace liltoon_MCR
             s_elapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - startTicks;
         }
 
+        private static bool IsSharedPassShader(string shaderName)
+        {
+            return shaderName.IndexOf("/ltspass_", StringComparison.Ordinal) >= 0;
+        }
+
         /// <summary>True when passName belongs to a shared pass shader and no material of the avatar draws it.</summary>
         internal static bool IsUnusedPass(string shaderName, string passName, AvatarNeeds needs)
         {
+            HashSet<string> drawn;
+            if(!needs.Known || string.IsNullOrEmpty(passName) || !needs.Passes.TryGetValue(shaderName, out drawn)) return false;
             // Every surface shader draws FORWARD: without it the names were not readable.
-            if(!needs.Known || string.IsNullOrEmpty(passName) || !needs.Passes.Contains("FORWARD")) return false;
-            return shaderName.IndexOf("/ltspass_", StringComparison.Ordinal) >= 0 && !needs.Passes.Contains(passName);
+            return drawn.Contains("FORWARD") && !drawn.Contains(passName);
         }
 
         // A pass or stage that does not have the keywords must stay whole, so the variants only go where others have one.
@@ -285,21 +292,40 @@ namespace liltoon_MCR
             foreach(Material m in materials)
             {
                 if(m == null || m.shader == null) continue;
-                if(seen.Add(m.shader))
-                {
-                    ShaderData shaderData = ShaderUtil.GetShaderData(m.shader);
-                    for(int s = 0; s < shaderData.SubshaderCount; s++)
-                    {
-                        ShaderData.Subshader subshader = shaderData.GetSubshader(s);
-                        for(int p = 0; p < subshader.PassCount; p++) needs.Passes.Add(subshader.GetPass(p).Name);
-                    }
-                }
+                if(seen.Add(m.shader)) AddPasses(needs, m.shader);
                 if(!needs.AllMethods && m.HasProperty("_MCR_Active"))
                 {
                     LocalKeyword[] methods = FindOcclusionKeywords(m.shader);
                     needs.AllMethods = methods.Length > 0 && !Array.Exists(methods, k => m.IsKeywordEnabled(k));
                 }
             }
+        }
+
+        private static void AddPasses(AvatarNeeds needs, Shader shader)
+        {
+            HashSet<string> names = null;
+            foreach(UnityEngine.Object o in EditorUtility.CollectDependencies(new UnityEngine.Object[] { shader }))
+            {
+                var shared = o as Shader;
+                if(shared == null || !IsSharedPassShader(shared.name)) continue;
+                if(names == null) names = PassNames(shader);
+                HashSet<string> drawn;
+                if(!needs.Passes.TryGetValue(shared.name, out drawn))
+                    needs.Passes[shared.name] = drawn = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                drawn.UnionWith(names);
+            }
+        }
+
+        private static HashSet<string> PassNames(Shader shader)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ShaderData shaderData = ShaderUtil.GetShaderData(shader);
+            for(int s = 0; s < shaderData.SubshaderCount; s++)
+            {
+                ShaderData.Subshader subshader = shaderData.GetSubshader(s);
+                for(int p = 0; p < subshader.PassCount; p++) names.Add(subshader.GetPass(p).Name);
+            }
+            return names;
         }
 
         private static bool IsAllowedPcssVariant(ShaderKeywordSet kws)
