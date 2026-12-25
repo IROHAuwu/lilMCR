@@ -55,6 +55,7 @@ namespace lilMCR.BodyStudio
         private const int AbsoluteMaxHashNodes = 16 * 1024 * 1024; // 128 MB at 8 bytes/node
         private const double OverflowCheckIntervalSeconds = 0.5;
         private const int SmoothIterations = 4;
+        private const float RigidClearanceOffset = 10f; // real clearances stay within a few centimeters; same value in the compute shader
 
         private const string HeatmapBufferKeyword = "_MCR_HEATMAP_BUFFER";
         private static readonly HashSet<BodyStudioPreviewGPU> ActiveInstances = new HashSet<BodyStudioPreviewGPU>();
@@ -506,6 +507,7 @@ namespace lilMCR.BodyStudio
         private ComputeBuffer _dispPing;
         private ComputeBuffer _dispPong;
         private ComputeBuffer _pushNormal;
+        private ComputeBuffer _clothPostPos;
         private ComputeBuffer _outVerts;
         private ComputeBuffer _outNormals;
         private ComputeBuffer _heatmapOut;
@@ -515,6 +517,9 @@ namespace lilMCR.BodyStudio
         private Vector3[] _outPosScratch = Array.Empty<Vector3>();
         private Vector3[] _outNrmScratch = Array.Empty<Vector3>();
         private Vector4[] _readVertsScratch = Array.Empty<Vector4>();
+        private Vector4[] _dispScratch = Array.Empty<Vector4>();
+        private Vector4[] _pushNormalScratch = Array.Empty<Vector4>();
+        private Vector4[] _postPosScratch = Array.Empty<Vector4>();
         private Vector4[] _readNormalsScratch = Array.Empty<Vector4>();
         private Vector2[] _readHeatmapScratch = Array.Empty<Vector2>();
         private readonly uint[] _hashCounterReadback = new uint[HashCounterLength];
@@ -724,7 +729,9 @@ namespace lilMCR.BodyStudio
             public Vector4[] BoneIndices;
             public Vector4[] BoneWeights;
             public BodyClothGraph Graph;
-            public float[] OrigClearance;
+            public float[] OrigClearance;    // vertices of rigid pieces carry RigidClearanceOffset
+            public Vector3[] WeldRestWorld;
+            public int[] Tris;
         }
 
         public BodyStudioPreviewGPU()
@@ -1456,6 +1463,16 @@ namespace lilMCR.BodyStudio
             BodyStudioMeshEval.PackTop4Weights(sourceMesh, vc, out Vector4[] bi, out Vector4[] bw);
             BodyClothGraph graph = BodyClothGraph.Build(targetRenderer, sourceMesh, restPos, settings);
 
+            var clothRestWorld = new Vector3[vc];
+            if (clothPreSkins != null && clothPreSkins.Length > 0)
+                EvaluateTop4Skinned(restPos, bi, bw, clothPreSkins, clothFallbackPre, clothRestWorld);
+            else
+            {
+                for (int v = 0; v < vc; v++) clothRestWorld[v] = clothFallbackPre.MultiplyPoint3x4(restPos[v]);
+            }
+            var weldRestWorld = new Vector3[graph.WeldCount];
+            for (int w = 0; w < weldRestWorld.Length; w++) weldRestWorld[w] = clothRestWorld[graph.WeldToVerts[w][0]];
+
             var origClearance = new float[vc];
             if (bodyInputs.Count > 0)
             {
@@ -1475,14 +1492,6 @@ namespace lilMCR.BodyStudio
                 }
                 BodySurfaceBvh restBvh = _cachedRestBodyBvh;
 
-                var clothRestWorld = new Vector3[vc];
-                if (clothPreSkins != null && clothPreSkins.Length > 0)
-                    EvaluateTop4Skinned(restPos, bi, bw, clothPreSkins, clothFallbackPre, clothRestWorld);
-                else
-                {
-                    for (int v = 0; v < vc; v++) clothRestWorld[v] = clothFallbackPre.MultiplyPoint3x4(restPos[v]);
-                }
-
                 float restEps = Mathf.Max(1e-4f, settings != null ? settings.epsilonMin : 0.0015f);
                 float maxRestDist = Mathf.Max(0.12f, (settings != null ? settings.dCap : 0.025f) * 3.0f);
                 float maxRestDistSq = maxRestDist * maxRestDist;
@@ -1498,11 +1507,11 @@ namespace lilMCR.BodyStudio
                 for (int v = 0; v < vc; v++) origClearance[v] = 1f;
             }
 
-            // Mark rigid-locked vertices as negative clearance in GPU preview so they don't distort independently.
+            // Marks the vertices that must move as one piece. They take no part in the smoothing.
             for (int v = 0; v < vc; v++)
             {
                 int wid = graph.VertToWeld[v];
-                if (graph.IsWeldRigid[wid]) origClearance[v] = -1f;
+                if (graph.IsWeldRigid[wid]) origClearance[v] -= RigidClearanceOffset;
             }
 
             var clothVerts4 = new Vector4[vc];
@@ -1539,6 +1548,8 @@ namespace lilMCR.BodyStudio
                 BoneWeights = bw,
                 Graph = graph,
                 OrigClearance = origClearance,
+                WeldRestWorld = weldRestWorld,
+                Tris = sourceMesh.triangles,
             };
             entry.LastBatch = _clothBatch;
             entry.IsOverflow = !TryReserveRestSlot(cacheKey);
@@ -1852,6 +1863,7 @@ namespace lilMCR.BodyStudio
             EnsureBuffer(ref _dispPing, clothVc, 16);
             EnsureBuffer(ref _dispPong, clothVc, 16);
             EnsureBuffer(ref _pushNormal, clothVc, 16);
+            EnsureBuffer(ref _clothPostPos, clothVc, 16);
             EnsureBuffer(ref _outVerts, clothVc, 16);
             EnsureBuffer(ref _outNormals, clothVc, 16);
 
@@ -1876,13 +1888,14 @@ namespace lilMCR.BodyStudio
             shader.SetFloat("_EpsilonMin", epsMin);
             shader.SetFloat("_DCap", dCap);
             shader.SetFloat("_LaplacianStiffness", lap);
+            shader.SetFloat("_MaxKeptDepth", BodyClothGuard.MaxKeptDepth);
             shader.SetMatrix("_ClothFallbackPre", clothFallbackPre);
             shader.SetMatrix("_ClothFallbackPost", clothFallbackPost);
 
             ComputeBuffer finalDisp = _dispPing;
             if (applyClothDisplacement)
             {
-                // K2_QueryClearance (2 UAVs)
+                // K2_QueryClearance (3 UAVs)
                 int k2 = shader.FindKernel("K2_QueryClearance");
                 shader.SetBuffer(k2, "_ClothRestVerts", buffers.RestVerts);
                 shader.SetBuffer(k2, "_ClothBoneIndices", buffers.BoneIndices);
@@ -1895,6 +1908,7 @@ namespace lilMCR.BodyStudio
                 shader.SetBuffer(k2, "_HashNodes", _hashNodes);
                 shader.SetBuffer(k2, "_RWDispPing", _dispPing);
                 shader.SetBuffer(k2, "_RWPushNormal", _pushNormal);
+                shader.SetBuffer(k2, "_RWPostPos", _clothPostPos);
                 shader.Dispatch(k2, (clothVc + 63) / 64, 1, 1);
 
                 // K3_SmoothField (1 UAV, ping-pong 4 iterations)
@@ -1914,6 +1928,21 @@ namespace lilMCR.BodyStudio
                     shader.SetBuffer(k3, "_RWDispOut", dst);
                     shader.Dispatch(k3, (clothVc + 63) / 64, 1, 1);
                     finalDisp = dst;
+                }
+
+                if (_dispScratch.Length < clothVc)
+                {
+                    _dispScratch = new Vector4[clothVc];
+                    _pushNormalScratch = new Vector4[clothVc];
+                    _postPosScratch = new Vector4[clothVc];
+                }
+                finalDisp.GetData(_dispScratch, 0, 0, clothVc);
+                if (HasContact(_dispScratch, clothVc))
+                {
+                    _pushNormal.GetData(_pushNormalScratch, 0, 0, clothVc);
+                    _clothPostPos.GetData(_postPosScratch, 0, 0, clothVc);
+                    KeepClothInOnePiece(rest, settings, _postPosScratch, _pushNormalScratch, _dispScratch);
+                    finalDisp.SetData(_dispScratch, 0, 0, clothVc);
                 }
             }
 
@@ -2130,6 +2159,52 @@ namespace lilMCR.BodyStudio
             return previewMesh;
         }
 
+        // disp.w: 0 or less without a contact, else the distance to push out. Rigid pieces store -1 - distance.
+        private static bool HasContact(Vector4[] disp, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (disp[i].w > 0f || disp[i].w < -1f) return true;
+            }
+            return false;
+        }
+
+        // The smoothing alone leaves neighbours that disagree torn apart and rigid pieces behind, so the preview ends with
+        // the same steps as the build.
+        private static void KeepClothInOnePiece(
+            RestMeshCacheEntry rest, BodyClothSettings settings, Vector4[] postPos, Vector4[] pushNormal, Vector4[] disp)
+        {
+            if (settings == null) settings = BodyClothSettings.Default();
+            BodyClothGraph graph = rest.Graph;
+            int wc = graph.WeldCount;
+            var weldPost = new Vector3[wc];
+            var weldNormal = new Vector3[wc];
+            var weldOrigDist = new float[wc];
+            var need = new float[wc];
+            var u = new Vector3[wc];
+            for (int w = 0; w < wc; w++)
+            {
+                int v = graph.WeldToVerts[w][0];
+                weldPost[w] = postPos[v];
+                weldOrigDist[w] = rest.OrigClearance[v] + (graph.IsWeldRigid[w] ? RigidClearanceOffset : 0f);
+                Vector3 d = disp[v];
+                if (!IsFiniteVector(d) || !IsFiniteVector(weldPost[w])) continue;
+                u[w] = d;
+                weldNormal[w] = pushNormal[v];
+                need[w] = Mathf.Max(0f, graph.IsWeldRigid[w] ? -1f - disp[v].w : disp[v].w);
+            }
+
+            BodyClothGuard.ApplyDisplacementSlopeGuard(graph, rest.Tris, weldPost, need, weldNormal, settings.maxEdgeStrain, u);
+            BodyClothGuard.ApplyRigidIslandsKabsch(graph, rest.WeldRestWorld, weldPost, weldOrigDist, need, weldNormal, settings.dCap, u);
+
+            for (int v = 0; v < rest.ClothVertCount; v++)
+            {
+                Vector3 d = u[graph.VertToWeld[v]];
+                if (!IsFiniteVector(d)) d = Vector3.zero;
+                disp[v] = new Vector4(d.x, d.y, d.z, disp[v].w);
+            }
+        }
+
         private static Mesh SolveCpuFallbackPreview(
             int targetRendererId,
             Mesh sourceMesh,
@@ -2183,11 +2258,14 @@ namespace lilMCR.BodyStudio
                 postPos[i] = mPost.MultiplyPoint3x4(rest.RestPos[i]);
 
                 float dOrig = rest.OrigClearance[i];
-                if (dOrig <= 0f)
+                bool rigid = dOrig < -0.5f * RigidClearanceOffset;
+                if (rigid)
                 {
+                    dOrig += RigidClearanceOffset;
                     deltaReq[i] = -1f;
-                    continue;
                 }
+                if (dOrig < -BodyClothGuard.MaxKeptDepth)
+                    continue;
 
                 if (!postBvh.QueryClosest(postPos[i], maxQueryDist * maxQueryDist, out float dNew, out Vector3 nOut, out _, stack))
                     continue;
@@ -2195,7 +2273,7 @@ namespace lilMCR.BodyStudio
                 float nScale = ComputeShrinkScaleAlongNormal(in mPre, in mPost, nOut);
                 float effEps = epsMin * nScale;
                 float effCap = dCap * nScale;
-                float dTarget = Mathf.Max(effEps, Mathf.Min(dOrig * nScale, effCap));
+                float dTarget = dOrig > 0f ? Mathf.Max(effEps, Mathf.Min(dOrig * nScale, effCap)) : dOrig;
                 float maxFalseInsideDepth = Mathf.Max(effCap * 2.0f, 0.045f * nScale);
                 float distantRestThresh = Mathf.Max(dCap * 3.0f, 0.075f);
                 bool falseInside = (dNew < -maxFalseInsideDepth) || (dOrig > distantRestThresh && dNew < -0.02f * nScale);
@@ -2203,9 +2281,9 @@ namespace lilMCR.BodyStudio
                 {
                     float maxPush = Mathf.Max(effCap * 1.8f, 0.045f * nScale);
                     float dd = Mathf.Min(dTarget - dNew, maxPush);
-                    disp[i] = nOut * dd;
                     pushN[i] = nOut;
-                    deltaReq[i] = dd;
+                    deltaReq[i] = rigid ? -1f - dd : dd;
+                    if (!rigid) disp[i] = nOut * dd;
                 }
             }
 
@@ -2243,6 +2321,14 @@ namespace lilMCR.BodyStudio
                         dispNext[i] = u;
                     }
                     var tmp = disp; disp = dispNext; dispNext = tmp;
+                }
+
+                var dispReq = new Vector4[vc];
+                for (int i = 0; i < vc; i++) dispReq[i] = new Vector4(disp[i].x, disp[i].y, disp[i].z, deltaReq[i]);
+                if (HasContact(dispReq, vc))
+                {
+                    KeepClothInOnePiece(rest, settings, Array.ConvertAll(postPos, p => (Vector4)p), Array.ConvertAll(pushN, n => (Vector4)n), dispReq);
+                    for (int i = 0; i < vc; i++) disp[i] = dispReq[i];
                 }
             }
 
@@ -2289,6 +2375,7 @@ namespace lilMCR.BodyStudio
                         float nScale = ComputeShrinkScaleAlongNormal(in preMats[i], in postMats[i], nHm);
                         float effCap = dCap * nScale;
                         float dOrig = rest.OrigClearance[i];
+                        if (dOrig < -0.5f * RigidClearanceOffset) dOrig += RigidClearanceOffset;
                         float maxFalseInsideDepth = Mathf.Max(effCap * 2.2f, 0.055f * nScale);
                         bool falseInside = (dHm < -maxFalseInsideDepth)
                             || (dOrig > distantRestThresh && dHm < -0.025f * nScale);
@@ -2739,6 +2826,7 @@ namespace lilMCR.BodyStudio
             ReleaseBuffer(ref _dispPing);
             ReleaseBuffer(ref _dispPong);
             ReleaseBuffer(ref _pushNormal);
+            ReleaseBuffer(ref _clothPostPos);
             ReleaseBuffer(ref _outVerts);
             ReleaseBuffer(ref _outNormals);
             ReleaseBuffer(ref _heatmapOut);
@@ -2754,6 +2842,9 @@ namespace lilMCR.BodyStudio
             _overflowMinHashNodesByTris.Clear();
             _warnedOverflowKeys.Clear();
             _readVertsScratch = Array.Empty<Vector4>();
+            _dispScratch = Array.Empty<Vector4>();
+            _pushNormalScratch = Array.Empty<Vector4>();
+            _postPosScratch = Array.Empty<Vector4>();
             _outPosScratch = _outNrmScratch = Array.Empty<Vector3>();
             _readNormalsScratch = Array.Empty<Vector4>();
             _readHeatmapScratch = Array.Empty<Vector2>();

@@ -671,8 +671,117 @@ public static class BodyStudioChecks
         finally { ((IDisposable)view).Dispose(); Object.DestroyImmediate(other); }
     }
 
+    // Tubes around both thighs. The cloth follows its leg only halfway, so thicker legs push it, and each leg into the other.
+    static SkinnedMeshRenderer Thighs(string name, Func<float, float, float> radius, float follow, Vector3? button = null)
+    {
+        const int around = 40, along = 50;
+        var bones = new[] { BoneOf("Hips"), BoneOf("LeftUpperLeg"), BoneOf("RightUpperLeg") };
+        var v = new List<Vector3>(); var w = new List<BoneWeight>(); var t = new List<int>();
+        for (int leg = 1; leg <= 2; leg++)
+        {
+            int start = v.Count;
+            for (int y = 0; y <= along; y++)
+                for (int x = 0; x < around; x++)
+                {
+                    float a = x * Mathf.PI * 2 / around, h = y / (float)along;
+                    v.Add(new Vector3(bones[leg].position.x + Mathf.Cos(a) * radius(a, h), .6f + .33f * h, Mathf.Sin(a) * radius(a, h)));
+                    w.Add(new BoneWeight { boneIndex0 = leg, weight0 = follow, boneIndex1 = 0, weight1 = 1 - follow });
+                }
+            for (int y = 0; y < along; y++)
+                for (int x = 0; x < around; x++)
+                {
+                    int i = start + y * around + x, j = start + y * around + (x + 1) % around;
+                    t.AddRange(new[] { i, i + around, j, j, i + around, j + around });
+                }
+        }
+        if (button is Vector3 at)
+        {
+            int start = v.Count;
+            foreach (var o in new[] { new Vector3(-.005f, 0, 0), new Vector3(.005f, 0, 0), new Vector3(0, .009f, 0), new Vector3(0, .004f, .004f) })
+            {
+                v.Add(at + o); w.Add(new BoneWeight { boneIndex0 = 1, weight0 = follow, boneIndex1 = 0, weight1 = 1 - follow });
+            }
+            foreach (int i in new[] { 0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 2, 1 }) t.Add(start + i);
+        }
+        var go = new GameObject(name); go.transform.SetParent(root.transform, false);
+        var mesh = new Mesh { name = name, vertices = v.ToArray(), triangles = t.ToArray(), boneWeights = w.ToArray() };
+        mesh.RecalculateNormals(); mesh.RecalculateTangents(); mesh.RecalculateBounds();
+        mesh.bindposes = bones.Select(b => b.worldToLocalMatrix * go.transform.localToWorldMatrix).ToArray();
+        AssetDatabase.CreateAsset(mesh, AssetDatabase.GenerateUniqueAssetPath(Folder + "/" + name + ".asset"));
+        var r = go.AddComponent<SkinnedMeshRenderer>();
+        r.sharedMesh = mesh; r.bones = bones; r.rootBone = bones[0]; r.localBounds = mesh.bounds; r.sharedMaterial = body.sharedMaterial;
+        return r;
+    }
+
+    static Vector3[] Baked(SkinnedMeshRenderer r)
+    {
+        var mesh = new Mesh();
+        try { r.BakeMesh(mesh, true); return mesh.vertices.Select(r.transform.TransformPoint).ToArray(); }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
+    static void Whole(string where, int[] tris, Vector3[] plain, Vector3[] fitted, int button)
+    {
+        int torn = 0, moved = 0;
+        for (int i = 0; i < tris.Length; i++)
+        {
+            int a = tris[i], b = tris[i % 3 == 2 ? i - 2 : i + 1];
+            float ratio = Vector3.Distance(fitted[a], fitted[b]) / Vector3.Distance(plain[a], plain[b]);
+            if (ratio > 1.9f || ratio < .5f) torn++;
+        }
+        for (int i = 0; i < button; i++) if (Vector3.Distance(plain[i], fitted[i]) > .002f) moved++;
+        Require(moved > button / 10, $"{where}: only {moved} vertices were moved, the test covers nothing");
+        Require(torn == 0, $"{where}: {torn} torn or crushed edges");
+        // The button sits on the front of the left leg: its closest cloth vertex must have moved with it.
+        int near = Enumerable.Range(0, button).OrderBy(i => Vector3.Distance(plain[i], plain[button])).First();
+        float drift = Vector3.Distance(fitted[button] - plain[button], fitted[near] - plain[near]);
+        Require(drift < .004f, $"{where}: the button is {drift * 1000:F1} mm off its cloth");
+        Debug.Log($"BODY INFO {where}: {moved} of {button} vertices moved");
+    }
+
+    static void ClothStaysWhole()
+    {
+        Avatar();
+        var plainBody = body;
+        var skin = body = Thighs("Body", (a, h) => .082f, 1f);
+        Object.DestroyImmediate(plainBody.gameObject);
+        // A patch of the trousers already sits a little inside the skin, as on many outfits.
+        var trousers = Thighs("Trousers", (a, h) => Mathf.Sin(a * 3) * Mathf.Sin(h * 9) > .75f ? .0812f : .0845f, .5f, new Vector3(BoneOf("LeftUpperLeg").position.x, .75f, .0865f));
+        int[] tris = trousers.sharedMesh.triangles; int button = trousers.sharedMesh.vertexCount - 4;
+        studio.main = BodyMainParams.Default(); studio.toggle.enabled = false;
+        studio.main.thighThickness = SymmetricFloat.Create(1.35f);
+
+        var post = Post(out var pre);
+        var source = trousers.sharedMesh;
+        var bodyRefs = new List<(Renderer renderer, Mesh mesh, Renderer weightSource)> { (skin, skin.sharedMesh, null) };
+        using (var gpu = new BodyStudioPreviewGPU())
+        {
+            Vector3[] Shown(bool fit)
+            {
+                var args = new object[] { trousers, source, bodyRefs, pre, post, studio.cloth, null, null, null, fit };
+                var mesh = (Mesh)Call(gpu, typeof(BodyStudioPreviewGPU), "SolvePreviewMesh", args);
+                try { trousers.sharedMesh = mesh; return Baked(trousers); }
+                finally { trousers.sharedMesh = source; Object.DestroyImmediate(mesh); }
+            }
+            Whole("preview", tris, Shown(false), Shown(true), button);
+        }
+
+        Vector3[] Built(bool fit)
+        {
+            var copy = Object.Instantiate(root);
+            try
+            {
+                copy.GetComponentInChildren<MacaronBodyStudio>(true).cloth.enabled = fit;
+                AvatarProcessor.ProcessAvatar(copy);
+                return Baked(copy.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Trousers"));
+            }
+            finally { Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets(); }
+        }
+        Whole("build", tris, Built(false), Built(true), button);
+    }
+
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, RigidLock, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
-        FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature };
+        FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole };
 
     static void InOpenScene(Action test)
     {
