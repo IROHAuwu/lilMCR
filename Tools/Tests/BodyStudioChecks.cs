@@ -780,6 +780,26 @@ public static class BodyStudioChecks
         return go;
     }
 
+    // An animation that switches the objects on and off, merged from a new object "Switch".
+    static UnityEditor.Animations.AnimatorController Switch(params string[] paths)
+    {
+        var clip = new AnimationClip();
+        foreach (string path in paths) clip.SetCurve(path, typeof(GameObject), "m_IsActive", AnimationCurve.Constant(0, 1, 1));
+        var controller = new UnityEditor.Animations.AnimatorController { name = "Switch" };
+        controller.AddLayer("Switch"); controller.layers[0].stateMachine.AddState("On").motion = clip;
+        var animator = Child(root.transform, "Switch", 0, 0).gameObject.AddComponent<ModularAvatarMergeAnimator>();
+        animator.animator = controller; animator.pathMode = MergeAnimatorPathMode.Absolute; animator.layerType = VRCAvatarDescriptor.AnimLayerType.FX;
+        return controller;
+    }
+
+    static void Destroy(UnityEditor.Animations.AnimatorController controller)
+    {
+        if (controller == null) return;
+        var machine = controller.layers[0].stateMachine;
+        foreach (var state in machine.states) { Object.DestroyImmediate(state.state.motion); Object.DestroyImmediate(state.state); }
+        Object.DestroyImmediate(machine); Object.DestroyImmediate(controller);
+    }
+
     // Outfit bones that the avatar does not have, and accessories without bones, are shown where the build puts them.
     static void PreviewPlacesExtras()
     {
@@ -800,7 +820,7 @@ public static class BodyStudioChecks
             var ribbon = Child(Worn("LeftLowerLeg"), "Ribbon", .03f, -.3f, .05f);
             var garter = Child(Worn("LeftUpperLeg"), "Garter", -.07f, -.2f, .03f);
             // A bone that carries a component stays in the build, and what hangs on it moves in another way.
-            if (mode != "animated" && mode != "object toggle") Worn("LeftUpperLeg").gameObject.AddComponent(Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider"));
+            if (mode != "animated") Worn("LeftUpperLeg").gameObject.AddComponent(Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider"));
             var bones = new[] { Worn("LeftLowerLeg"), ribbon, Child(ribbon, "RibbonEnd", 0, -.05f, .02f), garter, Child(Worn("RightLowerLeg"), "Knee_Helper", .02f, -.1f, .03f),
                 Child(Worn("RightLowerArm"), "Sleeve", .1f, -.03f), Child(Worn("Spine"), "Belt", .1f, .08f, .1f) };
             bones[4].localRotation = Quaternion.Euler(0, 0, 40);
@@ -818,20 +838,13 @@ public static class BodyStudioChecks
             studio.main.legLength = SymmetricFloat.Create(1.2f); studio.main.armLength = SymmetricFloat.Create(1.15f); studio.main.torsoLength = 1.1f;
             studio.main.thighThickness = SymmetricFloat.Create(1.3f); studio.main.calfThickness = SymmetricFloat.Create(1.4f); studio.main.armThickness = SymmetricFloat.Create(1.25f);
 
-            UnityEditor.Animations.AnimatorController controller = null; AnimationClip clip = null, still = new AnimationClip(); GameObject copy = null;
+            UnityEditor.Animations.AnimatorController controller = null; AnimationClip still = new AnimationClip(); GameObject copy = null;
             try
             {
-                var menu = Child(root.transform, "Switch", 0, 0).gameObject;
-                if (mode == "animated")
-                {
-                    clip = new AnimationClip(); clip.SetCurve("Outfit", typeof(GameObject), "m_IsActive", AnimationCurve.Constant(0, 1, 1));
-                    controller = new UnityEditor.Animations.AnimatorController { name = "Switch" };
-                    controller.AddLayer("Switch"); controller.layers[0].stateMachine.AddState("On").motion = clip;
-                    var animator = menu.AddComponent<ModularAvatarMergeAnimator>();
-                    animator.animator = controller; animator.pathMode = MergeAnimatorPathMode.Absolute; animator.layerType = VRCAvatarDescriptor.AnimLayerType.FX;
-                }
+                if (mode == "animated") controller = Switch("Outfit");
                 else if (mode == "object toggle")
                 {
+                    var menu = Child(root.transform, "Switch", 0, 0).gameObject;
                     menu.AddComponent<ModularAvatarMenuInstaller>();
                     menu.AddComponent<ModularAvatarMenuItem>().Control = new VRCExpressionsMenu.Control { name = "Switch", type = VRCExpressionsMenu.Control.ControlType.Toggle, value = 1,
                         parameter = new VRCExpressionsMenu.Control.Parameter { name = "BodyChecksSwitch" } };
@@ -887,8 +900,126 @@ public static class BodyStudioChecks
                 Call(null, pose, "Stop");
                 Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets();
                 Object.DestroyImmediate(mesh.sharedMesh); Object.DestroyImmediate(root);
-                if (controller != null) Object.DestroyImmediate(controller.layers[0].stateMachine);
-                Object.DestroyImmediate(controller); Object.DestroyImmediate(clip); Object.DestroyImmediate(still);
+                Destroy(controller); Object.DestroyImmediate(still);
+            }
+        }
+    }
+
+    // Two copies of one outfit, one of them switched on and off by two objects above each other, are the same after the build.
+    static void SwitchedOutfitLikeUnswitched()
+    {
+        foreach (string own in new[] { "nothing", "a collider", "a PhysBone blocker", "a scale adjuster" })
+        {
+            Avatar();
+            var armature = root.transform.Find("Armature");
+            var outfit = Child(Child(root.transform, "Wardrobe", 0, 0), "Outfit", 0, 0);
+            var merged = Object.Instantiate(armature.gameObject, outfit).transform; merged.name = "Armature";
+            Transform Worn(string name) => merged.GetComponentsInChildren<Transform>().First(t => t.name == name);
+            merged.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(armature.gameObject);
+            foreach (string bone in new[] { "LeftUpperLeg", "LeftLowerLeg", "LeftLowerArm" })
+            {
+                if (own == "a collider") Worn(bone).gameObject.AddComponent(Find("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider"));
+                if (own == "a PhysBone blocker") Worn(bone).gameObject.AddComponent<ModularAvatarPBBlocker>();
+                if (own == "a scale adjuster") Worn(bone).gameObject.AddComponent<ModularAvatarScaleAdjuster>().Scale = new Vector3(1.1f, 1, 1.1f);
+            }
+            var ribbon = Child(Worn("LeftLowerLeg"), "Ribbon", .03f, -.3f, .05f);
+            var knee = Child(Worn("RightLowerLeg"), "Knee_Helper", .02f, -.1f, .03f); knee.localRotation = Quaternion.Euler(0, 0, 40);
+            var mesh = PerBone("Extras", outfit, Worn("LeftLowerLeg"), ribbon, Child(ribbon, "RibbonEnd", 0, -.05f, .02f), knee,
+                Child(Worn("LeftUpperLeg"), "Garter", -.07f, -.2f, .03f), Child(Worn("Spine"), "Belt", .1f, .08f, .1f));
+            Block("Buckle", Worn("LeftLowerArm"), new Vector3(-.1f, .04f, 0), 20);
+            var contact = Child(Worn("LeftUpperLeg"), "Socket", .05f, -.25f, .06f).gameObject.AddComponent(Find("VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver"));
+            contact.GetType().GetField("position").SetValue(contact, new Vector3(.02f, -.01f, .03f));
+
+            studio.main = BodyMainParams.Default(); studio.cloth.enabled = false; studio.toggle.enabled = false;
+            studio.main.legLength = SymmetricFloat.Create(1.2f); studio.main.armLength = SymmetricFloat.Create(1.15f); studio.main.torsoLength = 1.1f;
+            studio.main.thighThickness = SymmetricFloat.Create(1.3f); studio.main.calfThickness = SymmetricFloat.Create(1.4f); studio.main.armThickness = SymmetricFloat.Create(1.25f);
+            UnityEditor.Animations.AnimatorController controller = null; GameObject plain = null, switched = null;
+            try
+            {
+                plain = Object.Instantiate(root);
+                controller = Switch("Wardrobe", "Wardrobe/Outfit");
+                switched = Object.Instantiate(root);
+                // A build takes assets that are no files into its own folder and first deletes the one of an avatar with the same name.
+                foreach (var avatar in new[] { plain, switched })
+                {
+                    avatar.name = avatar == plain ? "RigPlain" : "RigSwitched";
+                    var animator = avatar.GetComponent<Animator>(); animator.avatar = Object.Instantiate(animator.avatar);
+                    foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)) r.sharedMesh = Object.Instantiate(r.sharedMesh);
+                    foreach (var r in avatar.GetComponentsInChildren<MeshFilter>(true)) if (!AssetDatabase.Contains(r.sharedMesh)) r.sharedMesh = Object.Instantiate(r.sharedMesh);
+                    AvatarProcessor.ProcessAvatar(avatar);
+                }
+
+                Transform[] Built(GameObject avatar, string name) => avatar.GetComponentsInChildren<Transform>(true).Where(t => t.name == name || t.name.StartsWith(name + "$")).ToArray();
+                Transform One(GameObject avatar, string name) => Built(avatar, name).First();
+                Require(One(switched, "Ribbon").parent.name.StartsWith("Outfit$") && One(plain, "Ribbon").parent.name.StartsWith("LeftLowerLeg"), own + ": the switch of Modular Avatar is not where the check expects it");
+                float moved = Vector3.Distance(One(plain, "LeftLowerLeg").InverseTransformPoint(One(plain, "Ribbon").position), armature.Find("Hips/LeftUpperLeg/LeftLowerLeg").InverseTransformPoint(ribbon.position));
+                Require(moved > .05f, own + ": the length of the leg does not move the ribbon");
+
+                Vector3[] Corners(Transform t) => new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward }.Select(t.TransformPoint).ToArray();
+                void Same(string what, Vector3[] a, Vector3[] b) => Require(Apart(a, b) < 1e-4f, $"on a bone with {own}: {what} of the switched outfit is {Apart(a, b) * 1000:F1} mm off");
+                void Compare(string when)
+                {
+                    foreach (string name in new[] { "Ribbon", "RibbonEnd", "Knee_Helper", "Garter", "Belt", "Buckle", "Socket", "Hips", "LeftFoot" })
+                        Same(name + when, Corners(One(switched, name)), Corners(One(plain, name)));
+                    Vector3 Contact(GameObject avatar) { var c = One(avatar, "Socket").GetComponent(contact.GetType()); return c.transform.TransformPoint((Vector3)c.GetType().GetField("position").GetValue(c)); }
+                    Same("the contact" + when, new[] { Contact(switched) }, new[] { Contact(plain) });
+                    Same("the mesh" + when, Baked(One(switched, "Extras").GetComponent<SkinnedMeshRenderer>()), Baked(One(plain, "Extras").GetComponent<SkinnedMeshRenderer>()));
+                    if (own != "a collider") return;
+                    foreach (string bone in new[] { "LeftUpperLeg", "LeftLowerLeg", "LeftLowerArm" })
+                    {
+                        Transform[] a = Built(switched, bone), b = Built(plain, bone);
+                        Require(a.Length == 2 && b.Length == 2, bone + ": the outfit bone with the collider is missing");
+                        for (int i = 0; i < 2; i++) Same($"{a[i].name}{when}", Corners(a[i]), Corners(b[i]));
+                    }
+                }
+                Compare("");
+                foreach (var avatar in new[] { plain, switched }) avatar.transform.Find("Armature/Hips/LeftUpperLeg/LeftLowerLeg").localRotation = Quaternion.Euler(50, 0, 0);
+                Compare(" with a bent knee");
+            }
+            finally
+            {
+                Object.DestroyImmediate(plain); Object.DestroyImmediate(switched); AvatarProcessor.CleanTemporaryAssets();
+                Object.DestroyImmediate(mesh.sharedMesh); Object.DestroyImmediate(root); Destroy(controller);
+            }
+        }
+    }
+
+    // Heels that come with an outfit are part of the floor height in the preview, on top of the user's floor marker.
+    static void FloorUnderMergedShoes()
+    {
+        foreach (bool marker in new[] { false, true })
+        {
+            Avatar(); studio.main.overallHeight = 1.2f; studio.cloth.enabled = false;
+            var armature = root.transform.Find("Armature");
+            var outfit = Child(root.transform, "Outfit", 0, 0);
+            var merged = Object.Instantiate(armature.gameObject, outfit).transform; merged.name = "Armature";
+            merged.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(armature.gameObject);
+            var feet = new[] { "Left", "Right" }.Select(side => merged.Find($"Hips/{side}UpperLeg/{side}LowerLeg/{side}Foot")).ToArray();
+            var mesh = PerBone("Heels", outfit, feet);
+            mesh.sharedMesh.vertices = mesh.sharedMesh.vertices.Select(v => v + Vector3.down * .12f).ToArray();
+            if (marker) Child(feet[0], "Marker", 0, -.12f).gameObject.AddComponent<ModularAvatarFloorAdjuster>();
+            GameObject copy = null;
+            try
+            {
+                float Shown(object floor)
+                {
+                    var args = new object[] { root, BodyStudioBoneResolver.Resolve(root), studio.main, studio.fine, studio.protection, null, null, 0f, 0f, floor, null };
+                    Call(null, Resolver, "ComputePrePostBoneMatricesInternal", args);
+                    return ((Dictionary<Transform, Matrix4x4>)args[6])[armature.Find("Hips")].m13;
+                }
+                BodyStudioBoneResolver.InvalidateCache(root);
+                float hips = Shown(Call(null, Resolver, "PreviewFloor", root, Call(null, Resolver, "FloorMarkers", root)));
+                copy = Object.Instantiate(root);
+                AvatarProcessor.ProcessAvatar(copy);
+                Close(hips, copy.transform.Find("Armature/Hips").position.y, "hips above the floor in heels, marker " + marker);
+                outfit.tag = "EditorOnly"; BodyStudioBoneResolver.InvalidateCache(root);
+                float barefoot = Shown(Call(null, Resolver, "PreviewFloor", root, Array.Empty<Component>()));
+                Require(marker || hips - barefoot > .005f, "the heels do not change the floor height");
+            }
+            finally
+            {
+                Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets();
+                Object.DestroyImmediate(mesh.sharedMesh); Object.DestroyImmediate(root);
             }
         }
     }
@@ -1336,7 +1467,7 @@ public static class BodyStudioChecks
     }
 
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster, PreviewPlacesExtras,
-        FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
+        SwitchedOutfitLikeUnswitched, FloorUnderMergedShoes, FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         VrcFuryClothesAreNotFitted, OneMenu, OneMenuContainerOff };
 
     static void InOpenScene(Action test)

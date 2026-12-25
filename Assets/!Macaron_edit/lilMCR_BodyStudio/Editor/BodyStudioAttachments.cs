@@ -16,15 +16,11 @@ namespace lilMCR.BodyStudio
         private sealed class MaAttachment
         {
             public Transform Bone;
-            // Whose place it has under Bone: its own, or that of the outfit bone above it when Held.
-            public Transform Pose;
+            public Transform Root;
             // The outfit bone above it stays as an object of its own.
             public bool Kept;
-            // The outfit is switched on and off: MA puts an object that carries the switch between Bone and Roots.
-            public bool Held;
             public bool Skinned;
             public bool Rigid;
-            public readonly List<Transform> Roots = new List<Transform>(1);
         }
 
         private sealed class MaAttachments
@@ -32,12 +28,23 @@ namespace lilMCR.BodyStudio
             public readonly Dictionary<Transform, Transform> Merged = new Dictionary<Transform, Transform>();
             public readonly Dictionary<Transform, MaAttachment> ByRoot = new Dictionary<Transform, MaAttachment>();
             public readonly List<MaAttachment> All = new List<MaAttachment>();
+            // Outfit bones with something attached that MA removes, unless a switch of the outfit is in the way.
+            public readonly HashSet<Transform> Removed = new HashSet<Transform>();
+            public MaFeet Feet;
 
             public Transform Final(Transform bone)
             {
                 for (int i = 0; i < 32 && bone != null && Merged.TryGetValue(bone, out Transform next); i++) bone = next;
                 return bone;
             }
+        }
+
+        /// <summary>Outfit bones that become the feet of the avatar (Merged) or hang on them (Attached).</summary>
+        internal sealed class MaFeet
+        {
+            public readonly HashSet<Transform> Merged = new HashSet<Transform>();
+            public readonly HashSet<Transform> Attached = new HashSet<Transform>();
+            public bool Contains(Transform t) => t != null && (Merged.Contains(t) || Attached.Contains(t));
         }
 
         private static readonly Dictionary<int, (int token, MaAttachments attachments)> s_attachmentCache = new Dictionary<int, (int, MaAttachments)>();
@@ -76,11 +83,11 @@ namespace lilMCR.BodyStudio
             foreach (MaAttachment a in ma.All)
             {
                 if (!a.Skinned || !byBone.TryGetValue(a.Bone, out BodyBoneTransformTarget t) || !IsStretched(in t)) continue;
-                Transform root = a.Roots[0];
+                Transform root = a.Root;
                 // A bone with the name of its parent counts as a second copy of it.
-                if (!a.Held && !a.Kept && IsMergedDuplicateChild(root, a.Bone, null)) continue;
+                if (!a.Kept && IsMergedDuplicateChild(root, a.Bone, null)) continue;
 
-                Vector3 place = a.Bone.InverseTransformPoint(a.Pose.position);
+                Vector3 place = a.Bone.InverseTransformPoint(root.position);
                 if (a.Kept)
                 {
                     // BodyStudioBonePass.CompensateDirectChildrenOfIsolatedDup, which needs the skeleton of one of these options.
@@ -92,7 +99,7 @@ namespace lilMCR.BodyStudio
                 Vector3 shift = Vector3.zero;
                 if (t.LengthScale > 0f) shift = t.LengthDirection * (Vector3.Dot(place, t.LengthDirection) * (t.LengthScale - 1f));
 
-                if (!a.Held && t.StretchedLimb != null && IsLimbAuxBoneName(root.name) && byBone.TryGetValue(t.StretchedLimb, out BodyBoneTransformTarget limb))
+                if (t.StretchedLimb != null && IsLimbAuxBoneName(root.name) && byBone.TryGetValue(t.StretchedLimb, out BodyBoneTransformTarget limb))
                 {
                     if (directSkinned == null)
                     {
@@ -139,17 +146,16 @@ namespace lilMCR.BodyStudio
 
         private static void AttachTargets(Dictionary<Transform, BodyBoneTransformTarget> added, MaAttachment a, Matrix4x4 offset)
         {
-            foreach (Transform root in a.Roots)
-                added[root] = new BodyBoneTransformTarget
-                {
-                    Bone = root,
-                    ScaleMultiplier = Vector3.one,
-                    FingerLengthAxis = -1,
-                    PropagatedScaleMultiplier = Vector3.one,
-                    ObliqueScaleRotation = Quaternion.identity,
-                    AttachedTo = a.Bone,
-                    AttachedOffset = offset,
-                };
+            added[a.Root] = new BodyBoneTransformTarget
+            {
+                Bone = a.Root,
+                ScaleMultiplier = Vector3.one,
+                FingerLengthAxis = -1,
+                PropagatedScaleMultiplier = Vector3.one,
+                ObliqueScaleRotation = Quaternion.identity,
+                AttachedTo = a.Bone,
+                AttachedOffset = offset,
+            };
         }
 
         // The same as ApplyLimbAuxiliaryBones does for the helper bones of the avatar.
@@ -162,7 +168,7 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> humanoid,
             HashSet<Transform> physBones)
         {
-            Transform root = a.Roots[0], limbBone = limb.Bone;
+            Transform root = a.Root, limbBone = limb.Bone;
             float length = limb.LengthScale > 0f ? limb.LengthScale : 1f;
             if (a.Bone != limbBone)
             {
@@ -218,16 +224,15 @@ namespace lilMCR.BodyStudio
                         cur = bone;
                         continue;
                     }
-                    if ((a == null || !a.Held) && (cur.name == MacaronContainer.RootName || IsVirtualScaleTransformName(cur.name)
+                    if (cur.name == MacaronContainer.RootName || IsVirtualScaleTransformName(cur.name)
                         || cur.name.StartsWith("$", StringComparison.Ordinal)
-                        || cur.name.StartsWith(bone.name + "$", StringComparison.OrdinalIgnoreCase))) break;
+                        || cur.name.StartsWith(bone.name + "$", StringComparison.OrdinalIgnoreCase)) break;
                     if (smr != null && Array.Exists(smr.bones, b => b != null && ma.Final(UnwrapVirtualScaleBone(b)) == bone)) break;
 
-                    Transform pose = a != null ? a.Pose : cur;
-                    Matrix4x4 local = a != null ? bone.worldToLocalMatrix * pose.localToWorldMatrix : Matrix4x4.identity;
+                    Matrix4x4 local = a != null ? bone.worldToLocalMatrix * cur.localToWorldMatrix : Matrix4x4.identity;
                     Vector3 place = a != null ? (Vector3)local.GetColumn(3) : cur.localPosition;
                     Vector3 shift = IsolatedScaleMatrix(in t).MultiplyPoint3x4(place) - place;
-                    Quaternion rotation = a != null ? Quaternion.Inverse(bone.rotation) * pose.rotation : cur.localRotation;
+                    Quaternion rotation = a != null ? Quaternion.Inverse(bone.rotation) * cur.rotation : cur.localRotation;
                     if (t.HasObliqueScaleRotation) rotation = Quaternion.Inverse(t.ObliqueScaleRotation) * rotation;
                     Vector3 scale = MapScaleToChildDirectional(rotation, t.ScaleMultiplier);
                     if (a == null)
@@ -337,35 +342,58 @@ namespace lilMCR.BodyStudio
                 else if (b.IsRoot) roots[b.SourceBone] = b;
             }
 
-            HashSet<Transform> switched = null, referenced = null;
-            var groups = new Dictionary<Transform, MaAttachment>();
+            HashSet<Transform> referenced = null;
             foreach (MaBoneBinding b in roots.Values)
             {
                 bool merge = b.Owner.GetType() == s_cachedMaMergeType;
                 Transform bone = ma.Final(b.TargetBone), above = merge ? b.SourceBone.parent : b.TargetBone;
-                bool held = false;
-                if (merge)
+                var a = new MaAttachment { Bone = bone, Root = b.SourceBone };
+                if (ma.Merged.ContainsKey(above))
                 {
-                    if (switched == null) switched = CollectSwitchedObjects(avatarRoot);
-                    for (Transform t = b.Owner.transform; t != null && t != avatarRoot.transform && !held; t = t.parent) held = switched.Contains(t);
+                    if (referenced == null) referenced = CollectReferencedBones(avatarRoot, ma);
+                    a.Kept = !merge || referenced.Contains(above) || HasOwnComponents(above, bone);
+                    if (!a.Kept) ma.Removed.Add(above);
                 }
-
-                if (!held || !groups.TryGetValue(above, out MaAttachment a))
-                {
-                    a = new MaAttachment { Bone = bone, Pose = held ? above : b.SourceBone, Held = held };
-                    if (ma.Merged.ContainsKey(above))
-                    {
-                        if (referenced == null) referenced = CollectReferencedBones(avatarRoot, ma);
-                        a.Kept = !merge || referenced.Contains(above) || HasOwnComponents(above, bone);
-                    }
-                    ma.All.Add(a);
-                    if (held) groups[above] = a;
-                }
-                a.Roots.Add(b.SourceBone);
+                ma.All.Add(a);
                 ma.ByRoot[b.SourceBone] = a;
             }
+            ma.Feet = CollectMergedFeet(avatarRoot.transform, map, ma);
             s_attachmentCache[id] = (token, ma);
             return ma;
+        }
+
+        internal static MaFeet MergedFeet(GameObject avatarRoot)
+        {
+            BodyBoneMap map = Resolve(avatarRoot);
+            List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
+            return bindings != null && bindings.Count > 0 ? ResolveAttachments(avatarRoot, map).Feet : null;
+        }
+
+        /// <summary>For SetPassThrough: outfit bones that are left over after the merge only when the outfit is switched on and off.</summary>
+        internal static HashSet<Transform> CollectRemovedOutfitBones(GameObject avatarRoot, BodyBoneMap map)
+        {
+            List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
+            return bindings != null && bindings.Count > 0 ? ResolveAttachments(avatarRoot, map).Removed : new HashSet<Transform>();
+        }
+
+        private static MaFeet CollectMergedFeet(Transform avatarRoot, BodyBoneMap map, MaAttachments ma)
+        {
+            var own = new HashSet<Transform>();
+            foreach (Transform t in new[] { map.LeftFoot, map.RightFoot, map.LeftToes, map.RightToes })
+                if (t != null) CollectFootSubBones(t, own);
+            if (own.Count == 0) return null;
+
+            var feet = new MaFeet();
+            // What an attachment hangs on comes before it in the list.
+            foreach (MaAttachment a in ma.All)
+                if ((own.Contains(a.Bone) || feet.Attached.Contains(a.Bone)) && !HasExcludedToken(a.Root.name) && !IsEditorOnly(a.Root, avatarRoot))
+                    CollectFootSubBones(a.Root, feet.Attached);
+            foreach (Transform merged in ma.Merged.Keys)
+            {
+                Transform bone = ma.Final(merged);
+                if (own.Contains(bone) || feet.Attached.Contains(bone)) feet.Merged.Add(merged);
+            }
+            return feet.Merged.Count + feet.Attached.Count > 0 ? feet : null;
         }
 
         // Modular Avatar removes a merged bone unless it has components or something other than a mesh refers to it.
@@ -433,58 +461,6 @@ namespace lilMCR.BodyStudio
                 if (target != null) bones.Add(target);
             }
             return bones;
-        }
-
-        /// <summary>Objects that an animation or an MA Object Toggle switches on and off.</summary>
-        private static HashSet<Transform> CollectSwitchedObjects(GameObject avatarRoot)
-        {
-            var switched = new HashSet<Transform>();
-            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatarRoot))
-                foreach (EditorCurveBinding binding in AnimationUtility.GetCurveBindings(scoped.Clip))
-                {
-                    if (binding.type != typeof(GameObject) || binding.propertyName != "m_IsActive") continue;
-                    Transform t = scoped.PathRoot.Find(binding.path);
-                    if (t != null) switched.Add(t);
-                }
-
-            // A toggle without a menu item only sets the initial state, unless it is switched itself.
-            Type item = FindType("nadena.dev.modular_avatar.core.ModularAvatarMenuItem");
-            var toggles = new List<(Transform toggle, List<Transform> objects)>();
-            foreach (var (component, objects) in ObjectToggles(avatarRoot))
-                if (!IsEditorOnly(component.transform, avatarRoot.transform)) toggles.Add((component.transform, objects));
-            for (bool again = true; again;)
-            {
-                again = false;
-                for (int i = toggles.Count - 1; i >= 0; i--)
-                {
-                    bool works = false;
-                    for (Transform t = toggles[i].toggle; t != null && t != avatarRoot.transform && !works; t = t.parent)
-                        works = switched.Contains(t) || (item != null && t.GetComponent(item) != null);
-                    if (!works) continue;
-                    switched.UnionWith(toggles[i].objects);
-                    toggles.RemoveAt(i);
-                    again = true;
-                }
-            }
-            return switched;
-        }
-
-        internal static IEnumerable<(Component toggle, List<Transform> objects)> ObjectToggles(GameObject avatarRoot)
-        {
-            Type type = FindType("nadena.dev.modular_avatar.core.ModularAvatarObjectToggle");
-            if (type == null) yield break;
-            foreach (Component c in avatarRoot.GetComponentsInChildren(type, true))
-            {
-                var objects = new List<Transform>();
-                if (c != null && BodyStudioMenuIntegrator.GetMember(c, "Objects") is System.Collections.IEnumerable entries)
-                    foreach (object entry in entries)
-                    {
-                        object reference = BodyStudioMenuIntegrator.GetMember(entry, "Object");
-                        var go = reference?.GetType().GetMethod("Get", new[] { typeof(Component) })?.Invoke(reference, new object[] { c }) as GameObject;
-                        if (go != null) objects.Add(go.transform);
-                    }
-                if (c != null) yield return (c, objects);
-            }
         }
     }
 }

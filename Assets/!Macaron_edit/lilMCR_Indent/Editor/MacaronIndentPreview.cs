@@ -1609,6 +1609,7 @@ namespace liltoon_MCR.Indent
             if (activeAvatar == null || testHand.scene != activeAvatar.scene || (lostIndent && indent == null))
             {
                 ClearAllTrackedPreviewMPB();
+                PreviewedComponents.Clear(); // a destroyed one would count as a change on every update
                 testHandPreviewDirty = false;
                 hasCachedTestHandState = true;
                 return false;

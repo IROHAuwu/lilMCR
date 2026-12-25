@@ -424,9 +424,8 @@ namespace lilMCR.BodyStudio
         {
             if (current == null || excludedSubtrees.Contains(current)) return;
 
-            for (int i = 0; i < current.childCount; i++)
+            foreach (Transform child in ChildBones(current))
             {
-                Transform child = current.GetChild(i);
                 if (child == null || excludedSubtrees.Contains(child)) continue;
                 if (HasExcludedToken(child.name)) continue;
 
@@ -444,9 +443,8 @@ namespace lilMCR.BodyStudio
         {
             if (rootBone == null || list.Contains(rootBone)) return;
             list.Add(rootBone);
-            for (int i = 0; i < rootBone.childCount; i++)
+            foreach (Transform child in ChildBones(rootBone))
             {
-                Transform child = rootBone.GetChild(i);
                 if (child == null || humanoidSet.Contains(child) || HasExcludedToken(child.name)) continue;
                 CollectBoneChain(child, humanoidSet, list);
             }
@@ -774,6 +772,47 @@ namespace lilMCR.BodyStudio
         private static Type physBoneType;
         private static System.Reflection.FieldInfo physBoneRoot, physBoneIgnore;
 
+        private static HashSet<Transform> s_passThrough;
+
+        /// <summary>
+        /// Set only while the build deforms the skeleton: objects between a bone of the avatar and outfit bones that are there because
+        /// Modular Avatar switches the outfit on and off. What hangs on them counts as hanging on the bone above, as without the switch.
+        /// </summary>
+        internal static void SetPassThrough(HashSet<Transform> objects)
+        {
+            s_passThrough = objects != null && objects.Count > 0 ? objects : null;
+        }
+
+        internal static bool IsPassThrough(Transform t) => s_passThrough != null && t != null && s_passThrough.Contains(t);
+
+        internal static IEnumerable<Transform> ChildBones(Transform parent)
+        {
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform c = parent.GetChild(i);
+                if (!IsPassThrough(c)) yield return c;
+                else foreach (Transform below in ChildBones(c)) yield return below;
+            }
+        }
+
+        internal static Transform ParentBone(Transform t)
+        {
+            Transform p = t.parent;
+            while (IsPassThrough(p)) p = p.parent;
+            return p;
+        }
+
+        private static Vector3 PlaceIn(Transform bone, Transform child)
+        {
+            return child.parent == bone ? child.localPosition : bone.InverseTransformPoint(child.position);
+        }
+
+        /// <summary>An offset in the space of bone as an offset for child.localPosition.</summary>
+        private static Vector3 ToOwnParent(Transform bone, Transform child, Vector3 offset)
+        {
+            return child.parent == bone ? offset : child.parent.InverseTransformVector(bone.TransformVector(offset));
+        }
+
         private static HashSet<Transform> CollectPhysBoneSubtrees(Transform avatarRoot)
         {
             var set = new HashSet<Transform>();
@@ -875,7 +914,7 @@ namespace lilMCR.BodyStudio
                     return true;
                 }
                 if (string.Equals(name, pName, StringComparison.OrdinalIgnoreCase)
-                    && candidate.localPosition.sqrMagnitude <= 1e-6f)
+                    && PlaceIn(parentBone, candidate).sqrMagnitude <= 1e-6f)
                 {
                     return true;
                 }
@@ -901,24 +940,24 @@ namespace lilMCR.BodyStudio
                 return;
             NoteLimb(mapByBone, parentLimb, parentLimb);
 
-            for (int i = 0; i < parentLimb.childCount; i++)
+            foreach (Transform c in ChildBones(parentLimb))
             {
-                Transform c = parentLimb.GetChild(i);
                 if (c == null || humanoidSet.Contains(c) || physBoneSet.Contains(c)) continue;
                 if (IsMergedDuplicateChild(c, parentLimb, preMaBoneMap)) continue;
                 if (!IsLimbAuxBoneName(c.name)) continue;
 
                 if (directSkinnedBones.Contains(c))
                 {
+                    Quaternion inLimb = c.parent == parentLimb ? c.localRotation : Quaternion.Inverse(parentLimb.rotation) * c.rotation;
                     if (obliqueRot.HasValue)
                     {
-                        Quaternion cObRot = Quaternion.Inverse(c.localRotation) * obliqueRot.Value;
+                        Quaternion cObRot = Quaternion.Inverse(inLimb) * obliqueRot.Value;
                         bool useCOb = Quaternion.Angle(cObRot, Quaternion.identity) > 1e-3f;
                         MergeTarget(mapByBone, c, parentLocalScale, Vector3.zero, true, false, -1, useCOb, cObRot);
                     }
                     else
                     {
-                        Vector3 auxScale = MapScaleToChildDirectional(c.localRotation, parentLocalScale);
+                        Vector3 auxScale = MapScaleToChildDirectional(inLimb, parentLocalScale);
                         MergeTarget(mapByBone, c, auxScale, Vector3.zero, true, false, -1);
                     }
                     NoteLimb(mapByBone, c, parentLimb);
@@ -998,9 +1037,8 @@ namespace lilMCR.BodyStudio
                 ? (rootLimb.rotation * obliqueRot.Value)
                 : rootLimb.rotation;
             Quaternion invLimbRot = Quaternion.Inverse(limbIsoWorldRot);
-            for (int i = 0; i < currentAux.childCount; i++)
+            foreach (Transform gc in ChildBones(currentAux))
             {
-                Transform gc = currentAux.GetChild(i);
                 if (gc == null || humanoidSet.Contains(gc) || physBoneSet.Contains(gc)) continue;
                 if (IsMergedDuplicateChild(gc, currentAux, preMaBoneMap)) continue;
                 if (!IsLimbAuxBoneName(gc.name)) continue;
@@ -1014,7 +1052,7 @@ namespace lilMCR.BodyStudio
                         Vector3 u = obliqueDir.Value;
                         float lenOffset = Vector3.Dot(relInLimb, u) * (rootLenScale - 1f);
                         if (Mathf.Abs(lenOffset) > 1e-7f)
-                            gcPosDelta = currentAux.InverseTransformVector(rootLimb.TransformVector(u * lenOffset));
+                            gcPosDelta = gc.parent.InverseTransformVector(rootLimb.TransformVector(u * lenOffset));
                     }
                     else
                     {
@@ -1023,7 +1061,7 @@ namespace lilMCR.BodyStudio
                         {
                             Vector3 limbDelta = Vector3.zero;
                             limbDelta[rootLenAxis] = lenOffset;
-                            gcPosDelta = currentAux.InverseTransformVector(rootLimb.TransformVector(limbDelta));
+                            gcPosDelta = gc.parent.InverseTransformVector(rootLimb.TransformVector(limbDelta));
                         }
                     }
                 }
@@ -1171,49 +1209,51 @@ namespace lilMCR.BodyStudio
                 Transform f = followers[i];
                 if (f == null || f == parentBone || !f.IsChildOf(parentBone)) continue;
 
-                Transform direct = f;
-                while (direct.parent != null && direct.parent != parentBone)
-                    direct = direct.parent;
+                Transform direct = f, above = ParentBone(f);
+                while (above != null && above != parentBone)
+                {
+                    direct = above;
+                    above = ParentBone(direct);
+                }
 
-                if (direct.parent != parentBone || !handledDirectChildren.Add(direct)) continue;
+                if (above != parentBone || !handledDirectChildren.Add(direct)) continue;
 
                 Vector3 delta = Vector3.zero;
                 if (obliqueDir.HasValue)
                 {
                     Vector3 u = obliqueDir.Value;
-                    delta = u * (Vector3.Dot(direct.localPosition, u) * (lengthScale - 1f));
+                    delta = u * (Vector3.Dot(PlaceIn(parentBone, direct), u) * (lengthScale - 1f));
                 }
                 else
                 {
-                    delta[lenAxis] = direct.localPosition[lenAxis] * (lengthScale - 1f);
+                    delta[lenAxis] = PlaceIn(parentBone, direct)[lenAxis] * (lengthScale - 1f);
                 }
-                MergeTarget(mapByBone, direct, Vector3.one, delta, false, false, -1);
+                MergeTarget(mapByBone, direct, Vector3.one, ToOwnParent(parentBone, direct, delta), false, false, -1);
             }
 
             // Also propagate torso length to any auxiliary skinned bone directly under parentBone
             // (e.g. twist/helper/rib/back strap bones), skipping virtual scale proxies and non-skinned rigid accessories.
             if (skinnedBoneSet != null)
             {
-                for (int i = 0; i < parentBone.childCount; i++)
+                foreach (Transform c in ChildBones(parentBone))
                 {
-                    Transform c = parentBone.GetChild(i);
                     if (c == null || handledDirectChildren.Contains(c)) continue;
                     if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || IsMergedDuplicateChild(c, parentBone, preMaBoneMap)) continue;
                     if (!skinnedBoneSet.Contains(c)) continue;
                     if (obliqueDir.HasValue)
                     {
                         Vector3 u = obliqueDir.Value;
-                        float offset = Vector3.Dot(c.localPosition, u) * (lengthScale - 1f);
+                        float offset = Vector3.Dot(PlaceIn(parentBone, c), u) * (lengthScale - 1f);
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
-                        MergeTarget(mapByBone, c, Vector3.one, u * offset, false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, u * offset), false, false, -1);
                     }
                     else
                     {
-                        float offset = c.localPosition[lenAxis] * (lengthScale - 1f);
+                        float offset = PlaceIn(parentBone, c)[lenAxis] * (lengthScale - 1f);
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
                         Vector3 delta = Vector3.zero;
                         delta[lenAxis] = offset;
-                        MergeTarget(mapByBone, c, Vector3.one, delta, false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, delta), false, false, -1);
                     }
                 }
             }
@@ -1298,7 +1338,8 @@ namespace lilMCR.BodyStudio
                 for (int i = 0; i < hipAux.Count; i++)
                 {
                     Transform hb = hipAux[i];
-                    if (hb == null || (hb.parent != null && hipSet.Contains(hb.parent))) continue;
+                    Transform above = hb != null ? ParentBone(hb) : null;
+                    if (hb == null || (above != null && hipSet.Contains(above))) continue;
                     Vector3 hLocalScale = MapAvatarVectorToBoneLocalScale(rootTf, hb, avatarHipScale);
                     Vector3 hLocalDelta = WorldDeltaToParentLocal(hb, hWorldOffset);
                     MergeTarget(mapByBone, hb, hLocalScale, hLocalDelta, false, false, -1);
@@ -1553,9 +1594,8 @@ namespace lilMCR.BodyStudio
         private static Transform FindNonColliderChild(Transform parent)
         {
             if (parent == null) return null;
-            for (int i = 0; i < parent.childCount; i++)
+            foreach (Transform c in ChildBones(parent))
             {
-                Transform c = parent.GetChild(i);
                 if (c != null && !HasExcludedToken(c.name)) return c;
             }
             return null;
@@ -1766,26 +1806,25 @@ namespace lilMCR.BodyStudio
             // so isolated limb scaling never leaves them anchored at the unscaled 1.0x position.
             if (skinnedBoneSet != null)
             {
-                for (int i = 0; i < parentBone.childCount; i++)
+                foreach (Transform c in ChildBones(parentBone))
                 {
-                    Transform c = parentBone.GetChild(i);
                     if (c == null || c == handledChild) continue;
                     if (IsVirtualScaleTransformName(c.name) || c.name == "lilMCR" || IsMergedDuplicateChild(c, parentBone, preMaBoneMap)) continue;
                     if (!skinnedBoneSet.Contains(c)) continue;
                     if (obliqueDir.HasValue)
                     {
                         Vector3 u = obliqueDir.Value;
-                        float offset = Vector3.Dot(c.localPosition, u) * (parentLengthScale - 1f);
+                        float offset = Vector3.Dot(PlaceIn(parentBone, c), u) * (parentLengthScale - 1f);
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
-                        MergeTarget(mapByBone, c, Vector3.one, u * offset, false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, u * offset), false, false, -1);
                     }
                     else
                     {
-                        float offset = c.localPosition[parentLenAxis] * (parentLengthScale - 1f);
+                        float offset = PlaceIn(parentBone, c)[parentLenAxis] * (parentLengthScale - 1f);
                         if (Mathf.Abs(offset) <= 1e-7f) continue;
                         Vector3 delta = Vector3.zero;
                         delta[parentLenAxis] = offset;
-                        MergeTarget(mapByBone, c, Vector3.one, delta, false, false, -1);
+                        MergeTarget(mapByBone, c, Vector3.one, ToOwnParent(parentBone, c, delta), false, false, -1);
                     }
                 }
             }
@@ -1947,13 +1986,16 @@ namespace lilMCR.BodyStudio
             internal readonly Vector3 MarkerOffset;
             internal readonly float MarkerHeight;
             internal readonly bool Conflict;
+            // Shoes that Modular Avatar will put on the feet, null when there are none.
+            internal readonly MaFeet Feet;
             internal string HeightKey => Conflict ? "conflict" : MarkerHeight.ToString("R");
 
-            internal FloorPreview(Vector3 offset, float height, bool conflict)
+            internal FloorPreview(Vector3 offset, float height, bool conflict, MaFeet feet)
             {
                 MarkerOffset = offset;
                 MarkerHeight = height;
                 Conflict = conflict;
+                Feet = feet;
             }
 
             private float BodyDeltaY(BodyProtectionSettings protection, float before, float after)
@@ -1980,7 +2022,8 @@ namespace lilMCR.BodyStudio
         internal static FloorPreview PreviewFloor(GameObject avatarRoot, Component[] markers)
         {
             Component marker = SingleActiveFloor(markers, out bool conflict, avatarRoot);
-            if (marker == null) return new FloorPreview(Vector3.zero, 0f, conflict);
+            MaFeet feet = MergedFeet(avatarRoot);
+            if (marker == null) return new FloorPreview(Vector3.zero, 0f, conflict, feet);
             var restWorld = BodyStudioPosePreview.ActiveAvatar == avatarRoot
                 ? BodyStudioPosePreview.RestWorldMatrices : null;
             Vector3 offset = marker.transform.position - avatarRoot.transform.position;
@@ -2002,7 +2045,7 @@ namespace lilMCR.BodyStudio
                 if (lengthSquared > Mathf.Epsilon)
                     height = Vector3.Dot(toLocal.MultiplyVector(offset), up) / lengthSquared;
             }
-            return new FloorPreview(offset, height, false);
+            return new FloorPreview(offset, height, false, feet);
         }
 
         internal static void ComputePrePostBoneMatricesInternal(
@@ -2033,8 +2076,11 @@ namespace lilMCR.BodyStudio
             BuildHierarchyMatrices(avatarRoot.transform, avatarRoot.transform.localToWorldMatrix, true, targetByBone, preWorld, propagatingWorld, postWorld);
 
             Component[] adjusters = ScaleAdjusters(avatarRoot);
-            yBefore = MeasureFootReferenceY(avatarRoot, map, preWorld, ScaleAdjusterSkins(adjusters, null, preWorld));
-            yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld, ScaleAdjusterSkins(adjusters, targets, postWorld));
+            // The shoes have to be on the feet before their soles are measured.
+            if (previewFloor.Feet != null)
+                PropagateModularAvatarBindings(avatarRoot, map, preWorld, propagatingWorld, postWorld, targets);
+            yBefore = MeasureFootReferenceY(avatarRoot, map, preWorld, ScaleAdjusterSkins(adjusters, null, preWorld), previewFloor.Feet);
+            yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld, ScaleAdjusterSkins(adjusters, targets, postWorld), previewFloor.Feet);
 
             // Combine automatic floor protection and manual Y offset once so deltaY is never subtracted twice.
             float effectiveDeltaY = previewFloor.FloorDeltaY(protection, yBefore, yAfter);
@@ -2613,6 +2659,16 @@ namespace lilMCR.BodyStudio
             Dictionary<Transform, Matrix4x4> boneWorldMatrices,
             Dictionary<Transform, Matrix4x4> scaleAdjusterSkins = null)
         {
+            return MeasureFootReferenceY(avatarRoot, map, boneWorldMatrices, scaleAdjusterSkins, null);
+        }
+
+        internal static float MeasureFootReferenceY(
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            Dictionary<Transform, Matrix4x4> boneWorldMatrices,
+            Dictionary<Transform, Matrix4x4> scaleAdjusterSkins,
+            MaFeet mergedFeet)
+        {
             if (avatarRoot == null || boneWorldMatrices == null) return 0f;
             if (map == null || map.AvatarRoot != avatarRoot) map = Resolve(avatarRoot);
 
@@ -2621,6 +2677,7 @@ namespace lilMCR.BodyStudio
             if (map.RightFoot != null) CollectFootSubBones(map.RightFoot, footBones);
             if (map.LeftToes != null) CollectFootSubBones(map.LeftToes, footBones);
             if (map.RightToes != null) CollectFootSubBones(map.RightToes, footBones);
+            if (mergedFeet != null) footBones.UnionWith(mergedFeet.Attached);
 
             // A floor marker below a foot is a user setting, not the sole of a shoe.
             // Keep actual foot/toe bones and all skinned geometry in the measurement.
@@ -2636,6 +2693,8 @@ namespace lilMCR.BodyStudio
                     if (y < minY) minY = y;
                 }
             }
+
+            if (mergedFeet != null) footBones.UnionWith(mergedFeet.Merged);
 
             if (footBones.Count > 0)
             {
@@ -2672,9 +2731,8 @@ namespace lilMCR.BodyStudio
         private static void CollectFootSubBones(Transform root, HashSet<Transform> set)
         {
             if (root == null || !set.Add(root)) return;
-            for (int i = 0; i < root.childCount; i++)
+            foreach (Transform c in ChildBones(root))
             {
-                Transform c = root.GetChild(i);
                 if (c != null && !HasExcludedToken(c.name))
                     CollectFootSubBones(c, set);
             }

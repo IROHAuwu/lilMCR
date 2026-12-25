@@ -2950,7 +2950,7 @@ namespace lilMCR.BodyStudio
                 out float yAfter, floor, targets);
 
             footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld,
-                BodyStudioBoneResolver.ScaleAdjusterSkins(BodyStudioBoneResolver.ScaleAdjusters(avatar), targets, postWorld));
+                BodyStudioBoneResolver.ScaleAdjusterSkins(BodyStudioBoneResolver.ScaleAdjusters(avatar), targets, postWorld), floor.Feet);
 
             if (hasBaseViewPos)
             {

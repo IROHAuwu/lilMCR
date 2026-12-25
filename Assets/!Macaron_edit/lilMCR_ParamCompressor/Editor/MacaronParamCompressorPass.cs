@@ -169,10 +169,18 @@ namespace liltoon_MCR
         public static void ClearUnusedTextures(BuildContext ctx)
         {
             if(ctx == null || ctx.AvatarRootObject == null || !ctx.GetState<MaterialSyncRemapState>().UnusedTextures) return;
-            foreach(Material m in MacaronCore.CollectAvatarMaterials(ctx.AvatarRootObject))
+            var materials = new HashSet<Material>(MacaronCore.CollectAvatarMaterials(ctx.AvatarRootObject));
+            // Unity does not list what a controller refers to that exists only in memory, as after Avatar Optimizer.
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(ctx.AvatarRootObject))
+                foreach(EditorCurveBinding binding in AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip))
+                    foreach(ObjectReferenceKeyframe key in AnimationUtility.GetObjectReferenceCurve(scoped.Clip, binding))
+                        if(key.value is Material swapped && swapped != null) materials.Add(swapped);
+            foreach(Material m in materials)
             {
-                // IsTemporaryAsset is also true for a material that lives in the user's scene.
-                bool ownCopy = EditorUtility.IsPersistent(m) || MacaronBuildMaterialMap.ResolveOriginal(ctx.AvatarRootObject, m) != m;
+                // IsTemporaryAsset is also true for a material that lives in the user's scene. Other plugins (Avatar Optimizer
+                // copies every material) report their copies to NDMF only.
+                bool ownCopy = EditorUtility.IsPersistent(m) || MacaronBuildMaterialMap.ResolveOriginal(ctx.AvatarRootObject, m) != m
+                    || ObjectRegistry.GetReference(m).Object != m;
                 if(!ownCopy || !ctx.IsTemporaryAsset(m)) continue;
                 if(MacaronCore.ClearUnusedTextures(m, true)) EditorUtility.SetDirty(m);
             }

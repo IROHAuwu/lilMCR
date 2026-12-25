@@ -32,6 +32,8 @@ namespace lilMCR.BodyStudio
             public MacaronBodyStudio ActiveStudio;
             public Dictionary<Transform, Transform> PreMaBoneMap;
             public BodyBonePassResult BoneResult;
+            // Null with the in-game toggle, which animates only the bones of the avatar.
+            public HashSet<Transform> ObjectsBeforeMa, RemovedOutfitBones;
         }
 
         protected override void Configure()
@@ -89,6 +91,11 @@ namespace lilMCR.BodyStudio
             BodyBoneMap preMap = BodyStudioBoneResolver.Resolve(ctx.AvatarRootObject);
             state.PreMaBoneMap = BodyStudioBoneResolver.CapturePreMaSkinBoneMap(ctx.AvatarRootObject, preMap);
             BodyStudioToggleBaker.PrepareToggleTargets(ctx, active, null, state.PreMaBoneMap);
+            if (state.PreMaBoneMap.Count > 0 && (active.toggle == null || !active.toggle.enabled))
+            {
+                state.RemovedOutfitBones = BodyStudioBoneResolver.CollectRemovedOutfitBones(ctx.AvatarRootObject, preMap);
+                state.ObjectsBeforeMa = new HashSet<Transform>(ctx.AvatarRootObject.GetComponentsInChildren<Transform>(true));
+            }
             sw.Stop();
             BodyStudioDiagnosticsExporter.RecordPassTiming(ctx.AvatarRootObject, 0, sw.Elapsed.TotalMilliseconds);
         }
@@ -102,9 +109,40 @@ namespace lilMCR.BodyStudio
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             BodyStudioBoneResolver.InvalidateCache(ctx.AvatarRootObject);
-            state.BoneResult = BodyStudioBonePass.Execute(ctx, state.ActiveStudio, state.PreMaBoneMap);
+            if (state.ObjectsBeforeMa != null)
+                BodyStudioBoneResolver.SetPassThrough(FindPassThrough(ctx.AvatarRootObject, state.ObjectsBeforeMa, state.RemovedOutfitBones));
+            try { state.BoneResult = BodyStudioBonePass.Execute(ctx, state.ActiveStudio, state.PreMaBoneMap); }
+            finally { BodyStudioBoneResolver.SetPassThrough(null); }
             sw.Stop();
             BodyStudioDiagnosticsExporter.RecordPassTiming(ctx.AvatarRootObject, 1, sw.Elapsed.TotalMilliseconds);
+        }
+
+        /// <summary>
+        /// When an outfit is switched on and off, Merge Armature puts an empty object "name$GUID" for each switch between the bone of
+        /// the avatar and what it moves there, and leaves merged bones below it that it removes otherwise.
+        /// </summary>
+        private static HashSet<Transform> FindPassThrough(GameObject avatarRoot, HashSet<Transform> before, HashSet<Transform> removed)
+        {
+            Type tag = BodyStudioBoneResolver.FindType("nadena.dev.modular_avatar.core.AvatarTagComponent");
+            var found = new HashSet<Transform>();
+            // Parents come first.
+            foreach (Transform t in avatarRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (before.Contains(t))
+                {
+                    if (removed.Contains(t) && found.Contains(t.parent)) found.Add(t);
+                    continue;
+                }
+                int dollar = t.name.Length - 37;
+                if (dollar < 0 || IsVirtualScaleBone(t) || t.name[dollar] != '$' || !Guid.TryParseExact(t.name.Substring(dollar + 1), "D", out _)) continue;
+                if (Array.TrueForAll(t.GetComponents<Component>(), c => c is Transform || (tag != null && tag.IsInstanceOfType(c)))) found.Add(t);
+            }
+            // An object of another plugin that moves a mesh is a bone.
+            if (found.Count > 0)
+                foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    foreach (Transform bone in smr.bones)
+                        if (bone != null && !before.Contains(bone)) found.Remove(bone);
+            return found;
         }
 
         private static void RunPass2(BuildContext ctx)

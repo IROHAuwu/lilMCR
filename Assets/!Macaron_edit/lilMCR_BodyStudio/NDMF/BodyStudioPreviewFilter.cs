@@ -387,12 +387,6 @@ namespace lilMCR.BodyStudio
                     hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(prefix));
                     hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(suffix));
                 }
-                // An outfit that is switched on and off is merged in another way.
-                foreach (var (toggle, objects) in BodyStudioBoneResolver.ObjectToggles(avatarRoot))
-                {
-                    hash = unchecked(hash * 31 + toggle.GetInstanceID());
-                    foreach (Transform t in objects) hash = unchecked(hash * 31 + t.GetInstanceID());
-                }
             }
 
             if (tProxy != null)
@@ -1948,6 +1942,7 @@ namespace lilMCR.BodyStudio
             _scaleAdjusters = BodyStudioBoneResolver.ScaleAdjusters(_avatarRoot);
             _footRenderers.Clear();
             _rigidRenderers.Clear();
+            var mergedFeet = BodyStudioBoneResolver.MergedFeet(_avatarRoot);
 
             Transform rootTf = _avatarRoot.transform;
             var seen = new HashSet<Transform>();
@@ -1968,7 +1963,7 @@ namespace lilMCR.BodyStudio
                 {
                     if (bones[b] == null) _rigidRenderers.Add(orig);
                     Watch(bones[b]);
-                    if (IsFootBone(bones[b], map)) _footRenderers.Add(orig);
+                    if (IsFootBone(bones[b], map) || (mergedFeet != null && mergedFeet.Contains(bones[b]))) _footRenderers.Add(orig);
                 }
             }
             _boneCount = posed.Count;

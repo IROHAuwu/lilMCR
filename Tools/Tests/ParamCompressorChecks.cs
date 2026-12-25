@@ -347,9 +347,19 @@ public static class ParamCompressorChecks
     }
 
     // Complete build: textures of features that are off stay out of the avatar, those that an animation can switch on stay in.
-    static void UnusedTexturesStayOut()
+    static void UnusedTexturesStayOut() => UnusedTexturesStayOut(null);
+
+    // Avatar Optimizer copies every material of the avatar again.
+    static void UnusedTexturesStayOutWithOptimizer()
+    {
+        Type optimizer = TypeCache.GetTypesDerivedFrom<Component>().FirstOrDefault(t => t.FullName == "Anatawa12.AvatarOptimizer.TraceAndOptimize");
+        if (optimizer != null) UnusedTexturesStayOut(optimizer);
+    }
+
+    static void UnusedTexturesStayOut(Type optimizer)
     {
         NewAvatar(true);
+        if (optimizer != null) root.AddComponent(optimizer);
         Texture texture = NewTexture();
         var plain = new Material(Shader.Find("Standard"));
         AssetDatabase.CreateAsset(plain, Folder + "/Plain.mat");
@@ -424,7 +434,7 @@ public static class ParamCompressorChecks
     }
 
     static readonly Action[] OpenSceneChecks = { SwitchedOffCompressor, EstimateOfHiddenAvatar, EstimateReadsMenuAssetAndMergeMotion, SteppedMaterialRadial, SwitchedMaterialsAreSynced,
-        UnusedTexturesStayOut, LateSwitchKeepsTextures };
+        UnusedTexturesStayOut, UnusedTexturesStayOutWithOptimizer, LateSwitchKeepsTextures };
 
     public static string RunOpenScene()
     {

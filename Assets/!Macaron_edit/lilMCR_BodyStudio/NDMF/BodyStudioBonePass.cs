@@ -226,7 +226,7 @@ namespace lilMCR.BodyStudio
 
                         // Skip direct/nested descendants under t.Bone or another duplicate of the same bone to avoid double-shifting.
                         if (hasPosDelta && dup.parent != null && t.Bone.parent != null
-                            && dup.parent != t.Bone && !mergedDupSet.Contains(dup.parent)
+                            && !dup.IsChildOf(t.Bone) && !HasAncestorInSet(dup, mergedDupSet)
                             && processedPosDups.Add(dup))
                         {
                             Vector3 worldDelta = t.Bone.parent.TransformVector(t.LocalPositionDelta);
@@ -302,7 +302,7 @@ namespace lilMCR.BodyStudio
                                 }
                             }
                         }
-                        else if ((hasPropScale || hasPosDelta) && dup.parent != t.Bone)
+                        else if ((hasPropScale || hasPosDelta) && BodyStudioBoneResolver.ParentBone(dup) != t.Bone)
                         {
                             if (canRebind)
                             {
@@ -320,6 +320,8 @@ namespace lilMCR.BodyStudio
                     }
                 }
             }
+
+            skeletonSet?.RemoveWhere(BodyStudioBoneResolver.IsPassThrough);
 
             if (directRebindTargets.Count > 0 || rebindDupToIsoBone.Count > 0 || rebindDupToPropBone.Count > 0)
             {
@@ -828,15 +830,15 @@ namespace lilMCR.BodyStudio
             HashSet<Transform> compensatedChildren,
             HashSet<Transform> adjustedAccessoryRoots)
         {
-            if (dup == null || targetBone == null || dup.childCount == 0) return;
+            // The children of a bone that is passed through are handled as children of the bone above it.
+            if (dup == null || targetBone == null || dup.childCount == 0 || BodyStudioBoneResolver.IsPassThrough(dup)) return;
             if (!rawPreWorld.TryGetValue(targetBone, out Matrix4x4 bonePre)) return;
             Matrix4x4 bonePreInv = bonePre.inverse;
             Matrix4x4 isoLocal = BuildLocalScaleOperator(targetDeltaScale, targetObliqueRot);
             Quaternion isoWorldRot = targetBone.rotation * targetObliqueRot;
 
-            for (int i = 0; i < dup.childCount; i++)
+            foreach (Transform c in BodyStudioBoneResolver.ChildBones(dup))
             {
-                Transform c = dup.GetChild(i);
                 if (c == null || compensatedChildren.Contains(c)) continue;
                 if (targetBoneSet.Contains(c) || (targetByDup != null && targetByDup.ContainsKey(c))) continue;
                 if (BodyStudioPlugin.IsVirtualScaleBone(c)
@@ -857,7 +859,7 @@ namespace lilMCR.BodyStudio
                 if (deltaInBone.sqrMagnitude > 1e-12f)
                 {
                     Vector3 worldShift = targetBone.TransformVector(deltaInBone);
-                    c.localPosition += dup.InverseTransformVector(worldShift);
+                    c.localPosition += c.parent.InverseTransformVector(worldShift);
                 }
 
                 if (isRigidAccessory)
@@ -894,14 +896,17 @@ namespace lilMCR.BodyStudio
                 queue.Enqueue(c);
             }
 
-            for (int i = 0; i < bone.childCount; i++)
-                TryAdd(bone.GetChild(i));
+            void TryAddChildren(Transform t)
+            {
+                foreach (Transform c in BodyStudioBoneResolver.ChildBones(t)) TryAdd(c);
+            }
 
-            Transform parent = bone.parent;
+            TryAddChildren(bone);
+
+            Transform parent = BodyStudioBoneResolver.ParentBone(bone);
             if (parent != null)
             {
-                for (int i = 0; i < parent.childCount; i++)
-                    TryAdd(parent.GetChild(i));
+                TryAddChildren(parent);
 
                 if (mergedDupsByBone != null && mergedDupsByBone.TryGetValue(parent, out List<Transform> parentDups))
                 {
@@ -909,38 +914,26 @@ namespace lilMCR.BodyStudio
                     {
                         Transform pDup = parentDups[p];
                         if (pDup == null) continue;
-                        for (int i = 0; i < pDup.childCount; i++)
-                            TryAdd(pDup.GetChild(i));
+                        TryAddChildren(pDup);
                     }
                 }
                 else if (parent != avatarRoot && !string.IsNullOrEmpty(parent.name))
                 {
-                    for (int i = 0; i < parent.childCount; i++)
-                    {
-                        Transform pChild = parent.GetChild(i);
-                        if (!IsMergedDuplicateOfBone(pChild, parent.name)) continue;
-                        for (int j = 0; j < pChild.childCount; j++)
-                            TryAdd(pChild.GetChild(j));
-                    }
-                    Transform grandParent = parent.parent;
+                    foreach (Transform pChild in BodyStudioBoneResolver.ChildBones(parent))
+                        if (IsMergedDuplicateOfBone(pChild, parent.name)) TryAddChildren(pChild);
+
+                    Transform grandParent = BodyStudioBoneResolver.ParentBone(parent);
                     if (grandParent != null)
                     {
-                        for (int i = 0; i < grandParent.childCount; i++)
-                        {
-                            Transform gpChild = grandParent.GetChild(i);
-                            if (!IsMergedDuplicateOfBone(gpChild, parent.name)) continue;
-                            for (int j = 0; j < gpChild.childCount; j++)
-                                TryAdd(gpChild.GetChild(j));
-                        }
+                        foreach (Transform gpChild in BodyStudioBoneResolver.ChildBones(grandParent))
+                            if (IsMergedDuplicateOfBone(gpChild, parent.name)) TryAddChildren(gpChild);
                     }
                 }
             }
 
             while (queue != null && queue.Count > 0)
             {
-                Transform cur = queue.Dequeue();
-                for (int i = 0; i < cur.childCount; i++)
-                    TryAdd(cur.GetChild(i));
+                TryAddChildren(queue.Dequeue());
             }
 
             return found;
@@ -1038,10 +1031,10 @@ namespace lilMCR.BodyStudio
 
         private static Transform FindDirectScaleProxy(Transform bone)
         {
-            if (bone == null) return null;
-            for (int i = 0; i < bone.childCount; i++)
+            // The scale of a bone that is passed through counts as one of the bone above it.
+            if (bone == null || BodyStudioBoneResolver.IsPassThrough(bone)) return null;
+            foreach (Transform c in BodyStudioBoneResolver.ChildBones(bone))
             {
-                Transform c = bone.GetChild(i);
                 if (c != null && BodyStudioPlugin.IsVirtualScaleBone(c)
                     && !c.name.EndsWith("_BodyStudioScale", StringComparison.Ordinal))
                 {
@@ -1312,12 +1305,13 @@ namespace lilMCR.BodyStudio
                             if (axis >= 0)
                             {
                                 Transform t = string.IsNullOrEmpty(b.path) ? basis : basis.Find(b.path);
-                                if (t != null && BodyStudioPlugin.IsVirtualScaleBone(t)
+                                Transform scaled = t != null ? BodyStudioBoneResolver.ParentBone(t) : null;
+                                if (scaled != null && BodyStudioPlugin.IsVirtualScaleBone(t)
                                     && !t.name.EndsWith("_BodyStudioScale", StringComparison.Ordinal)
-                                    && t.parent != null && appliedScales.ContainsKey(t.parent)
-                                    && (skippedBones == null || !skippedBones.Contains(t.parent)))
+                                    && appliedScales.ContainsKey(scaled)
+                                    && (skippedBones == null || !skippedBones.Contains(scaled)))
                                 {
-                                    targetBone = t.parent;
+                                    targetBone = scaled;
                                 }
                             }
                         }
@@ -1447,7 +1441,7 @@ namespace lilMCR.BodyStudio
             foreach (var kv in isolatedScales)
             {
                 Transform bone = kv.Key;
-                if (bone == null) continue;
+                if (bone == null || BodyStudioBoneResolver.IsPassThrough(bone)) continue;
                 if (!appliedScales.TryGetValue(bone, out Vector3 deltaScale)) continue;
                 if ((deltaScale - Vector3.one).sqrMagnitude <= 1e-8f) continue;
 
@@ -1456,9 +1450,8 @@ namespace lilMCR.BodyStudio
                     : Quaternion.identity;
                 Matrix4x4 isoLocal = BuildLocalScaleOperator(deltaScale, obRot);
 
-                for (int i = 0; i < bone.childCount; i++)
+                foreach (Transform child in BodyStudioBoneResolver.ChildBones(bone))
                 {
-                    Transform child = bone.GetChild(i);
                     if (child == null || skeletonSet.Contains(child)) continue;
                     if (compensatedDupChildren != null && compensatedDupChildren.Contains(child)) continue;
                     if (targetByDup != null && targetByDup.ContainsKey(child)) continue;
@@ -1471,8 +1464,14 @@ namespace lilMCR.BodyStudio
                     if (!HasRigidOrNonBoneDrivenRenderer(child, bone)) continue;
 
                     // Preserve exact Transform path (never reparent) so m_IsActive / material animations stay valid.
-                    child.localPosition = isoLocal.MultiplyPoint3x4(child.localPosition);
-                    Quaternion relRot = Quaternion.Inverse(obRot) * child.localRotation;
+                    Quaternion rotation = child.localRotation;
+                    if (child.parent == bone) child.localPosition = isoLocal.MultiplyPoint3x4(child.localPosition);
+                    else
+                    {
+                        child.position = bone.TransformPoint(isoLocal.MultiplyPoint3x4(bone.InverseTransformPoint(child.position)));
+                        rotation = Quaternion.Inverse(bone.rotation) * child.rotation;
+                    }
+                    Quaternion relRot = Quaternion.Inverse(obRot) * rotation;
                     Vector3 compScale = MapDeltaScaleToChildWithoutShear(relRot, deltaScale);
                     child.localScale = Vector3.Scale(child.localScale, compScale);
                     adjustedAccessoryRoots?.Add(child);
@@ -1505,7 +1504,7 @@ namespace lilMCR.BodyStudio
                         Transform b = bones[bi];
                         if (b == null) continue;
                         if (BodyStudioPlugin.IsVirtualScaleBone(b) && b.parent != null)
-                            b = b.parent;
+                            b = BodyStudioBoneResolver.ParentBone(b);
                         if (b == parentBone)
                         {
                             drivenByParentBone = true;
