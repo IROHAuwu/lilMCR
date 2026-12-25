@@ -36,6 +36,7 @@ float _MaxQueryDist;
 float _EpsilonMin;
 float _DCap;
 float _LaplacianStiffness;
+float _MaxKeptDepth;
 float4x4 _BodyFallbackWorld;
 float4x4 _ClothFallbackPre;
 float4x4 _ClothFallbackPost;
@@ -76,11 +77,10 @@ RWStructuredBuffer<uint> _RWCellHead;
 RWStructuredBuffer<HashNode> _RWHashNodes;
 RWStructuredBuffer<uint> _RWHashCounter; // [0] = raw attempted node count, [1] = overflow flag (1u when truncated)
 
-// K2 UAVs (4 UAVs <= 7)
-RWStructuredBuffer<float4> _RWClothWorldPos;
-RWStructuredBuffer<float4> _RWDispPing;
-RWStructuredBuffer<float4> _RWDispPong;
+// K2 UAVs (3 UAVs <= 7)
+RWStructuredBuffer<float4> _RWDispPing;    // w: distance to push out; rigid pieces store -1 - distance
 RWStructuredBuffer<float4> _RWPushNormal;
+RWStructuredBuffer<float4> _RWPostPos;
 
 // K3 UAVs (1 UAV <= 7)
 RWStructuredBuffer<float4> _RWDispOut;
@@ -436,6 +436,13 @@ bool QueryBodySignedDistance(
     return true;
 }
 
+// Vertices of rigid pieces are stored 10 m lower. Real clearances stay within a few centimeters.
+float DecodeOrigClearance(float stored, out bool rigid)
+{
+    rigid = stored < -5.0;
+    return rigid ? stored + 10.0 : stored;
+}
+
 [numthreads(64, 1, 1)]
 void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
 {
@@ -444,14 +451,15 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
 
     float4x4 mPost = ComputeBlendedSkinMatrix(i, _ClothBoneIndices, _ClothBoneWeights, _ClothPostSkinMats, _ClothFallbackPost);
     float3 pPost = mul(mPost, float4(_ClothRestVerts[i].xyz, 1.0)).xyz;
-    float dOrig = _ClothOrigClearance[i];
+    _RWPostPos[i] = float4(pPost, 1.0);
+    bool rigid;
+    float dOrig = DecodeOrigClearance(_ClothOrigClearance[i], rigid);
+    float idle = rigid ? -1.0 : 0.0;
 
-    _RWClothWorldPos[i] = float4(pPost, dOrig);
-
-    if (dOrig <= 0.0)
+    // Cloth that sat deep in the skin has no contact of its own and follows its neighbours.
+    if (dOrig < -_MaxKeptDepth)
     {
-        _RWDispPing[i] = float4(0.0, 0.0, 0.0, -1.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, -1.0);
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, idle);
         _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
         return;
     }
@@ -462,8 +470,7 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     float dNew;
     if (!QueryBodySignedDistance(pPost, bestNormal, diffBest, dist, dNew))
     {
-        _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, idle);
         _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
         return;
     }
@@ -472,7 +479,7 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     float nScale = ComputeShrinkScaleAlongNormal(mPre, mPost, bestNormal);
     float effEps = _EpsilonMin * nScale;
     float effCap = _DCap * nScale;
-    float dPreserve = min(dOrig * nScale, effCap);
+    float dPreserve = dOrig > 0.0 ? min(dOrig * nScale, effCap) : dOrig;
 
     float maxFalseInsideDepth = max(effCap * 2.0, 0.045 * nScale);
     float distantRestThresh = max(_DCap * 3.0, 0.075);
@@ -481,7 +488,7 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     if (!falseInside && dNew < dPreserve - 1e-5)
     {
         float lossFrac = saturate((dPreserve - dNew) / max(dPreserve, 1e-4));
-        float dTarget = lerp(dPreserve, max(effEps, dPreserve), lossFrac);
+        float dTarget = dPreserve > 0.0 ? lerp(dPreserve, max(effEps, dPreserve), lossFrac) : dPreserve;
         float maxPush = max(effCap * 1.8, 0.045 * nScale);
         float deltaD = min(dTarget - dNew, maxPush);
         float3 nPush = bestNormal;
@@ -490,15 +497,12 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
             float3 outwardVec = diffBest / dist;
             if (dot(outwardVec, bestNormal) > 0.85) nPush = outwardVec;
         }
-        float4 initDisp = float4(nPush * deltaD, deltaD);
-        _RWDispPing[i] = initDisp;
-        _RWDispPong[i] = initDisp;
+        _RWDispPing[i] = rigid ? float4(0.0, 0.0, 0.0, -1.0 - deltaD) : float4(nPush * deltaD, deltaD);
         _RWPushNormal[i] = float4(nPush, 1.0);
     }
     else
     {
-        _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
+        _RWDispPing[i] = float4(0.0, 0.0, 0.0, idle);
         _RWPushNormal[i] = float4(bestNormal, 0.0);
     }
 }
@@ -613,7 +617,8 @@ void K4_ApplyPreview(uint3 id : SV_DispatchThreadID)
     {
         float nScale = ComputeShrinkScaleAlongNormal(mPre, mPost, hmNormal);
         float effCap = _DCap * nScale;
-        float dOrig = _ClothOrigClearance[i];
+        bool rigid;
+        float dOrig = DecodeOrigClearance(_ClothOrigClearance[i], rigid);
         float maxFalseInsideDepth = max(effCap * 2.2, 0.055 * nScale);
         float distantRestThresh = max(_DCap * 3.0, 0.075);
         bool falseInside = (hmSignedDist < -maxFalseInsideDepth)

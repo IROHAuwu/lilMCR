@@ -200,6 +200,7 @@ namespace liltoon_MCR.ColorChanger
                 imp.wrapModeU = kv.Key.wrapModeU;
                 imp.wrapModeV = kv.Key.wrapModeV;
                 imp.wrapModeW = kv.Key.wrapModeW;
+                imp.filterMode = kv.Key.filterMode;
                 imp.alphaIsTransparency = true;
                 imp.maxTextureSize = Mathf.Max(kv.Key.width, kv.Key.height) > 2048 ? 4096 : 2048;
                 imp.textureCompression = TextureImporterCompression.CompressedHQ;

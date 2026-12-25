@@ -156,13 +156,8 @@ namespace liltoon_MCR
 #endif
             if(!(eye > 0.1f))
             {
-                bool any = false;
-                Bounds b = new Bounds();
-                foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(false))
-                {
-                    if(!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
-                }
-                eye = any ? (b.max.y - avatar.transform.position.y) * EyePerHeight : 1.3f;
+                Bounds b;
+                eye = MacaronCore.TryGetActiveBounds(avatar, null, out b) ? (b.max.y - avatar.transform.position.y) * EyePerHeight : 1.3f;
             }
             return eye;
         }

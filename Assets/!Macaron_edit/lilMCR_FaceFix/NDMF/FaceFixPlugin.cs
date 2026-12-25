@@ -144,6 +144,30 @@ namespace lilMCR.FaceFix
             return edits;
         }
 
+        /// <summary>The clips of an avatar whose mesh asset already holds the repair.</summary>
+        static void PatchPermanentBake(GameObject avatar, MacaronFaceFix c, HashSet<string> rememberedKeys, HashSet<AnimationClip> resetClips,
+            HashSet<RuntimeAnimatorController> skipControllers, Action<Object> save)
+        {
+            // Saved weights exist only when the edit was baked into the base; the mode may have been changed since then.
+            var baked = new Dictionary<string, float>(StringComparer.Ordinal);
+            if (c.originalBakedWeights != null)
+                foreach (var saved in c.originalBakedWeights)
+                    if (!string.IsNullOrEmpty(saved.name)) baked[saved.name] = saved.weight;
+            bool baseBake = baked.Count > 0 && c.applyMode == MacaronFaceFix.ApplyMode.BakeBase;
+
+            Dictionary<string, float> edits = null;
+            if (!baseBake || (rememberedKeys != null && rememberedKeys.Count > 0))
+            {
+                Mesh analyzeMesh = c.originalMeshBackup != null ? c.originalMeshBackup : c.faceRenderer.sharedMesh;
+                FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer,
+                    meshOverride: analyzeMesh, bypassCache: true,
+                    rememberedKeys: rememberedKeys, rememberedResetClips: resetClips);
+                edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: baseBake);
+                resetClips = analysis.cache.triturboResetClips;
+            }
+            FaceFixAnimPatch.ApplyWithBaked(avatar, c.faceRenderer, edits, baked, save, resetClips, null, skipControllers);
+        }
+
         static void Apply(BuildContext ctx)
         {
             GameObject avatar = ctx.AvatarRootObject;
@@ -179,35 +203,28 @@ namespace lilMCR.FaceFix
                                         ObjectRegistry.RegisterReplacedObject(prevFaceMesh, res.mesh);
                                     c.faceRenderer.sharedMesh = res.mesh;
                                     bool bakeBase = c.applyMode == MacaronFaceFix.ApplyMode.BakeBase;
+                                    var baked = new Dictionary<string, float>(StringComparer.Ordinal);
                                     if (bakeBase)
                                     {
                                         for (int i = 0; i < res.weightsToZero.Count; i++)
-                                            c.faceRenderer.SetBlendShapeWeight(res.weightsToZero[i], 0f);
+                                        {
+                                            int shape = res.weightsToZero[i];
+                                            baked[res.mesh.GetBlendShapeName(shape)] = c.faceRenderer.GetBlendShapeWeight(shape);
+                                            c.faceRenderer.SetBlendShapeWeight(shape, 0f);
+                                        }
                                     }
                                     // Expressions that only reset an edit key to 0 keep the edit instead (copies of the clips).
                                     // In BakeBase mode, only unbaked triturboNonFtOnly modifiers still need clip patching.
                                     var edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: bakeBase);
-                                    if (edits.Count > 0)
-                                        FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o),
-                                            analysis.cache.triturboResetClips, null, skipControllers);
+                                    FaceFixAnimPatch.ApplyWithBaked(avatar, c.faceRenderer, edits, baked, o => ctx.AssetSaver.SaveAsset(o),
+                                        analysis.cache.triturboResetClips, null, skipControllers);
                                 }
                                 else
                                 {
                                     res?.Destroy();
                                 }
                             }
-                            else if (c.applyMode == MacaronFaceFix.ApplyMode.NonDestructive || (rememberedKeys != null && rememberedKeys.Count > 0))
-                            {
-                                Mesh analyzeMesh = c.originalMeshBackup != null ? c.originalMeshBackup : c.faceRenderer.sharedMesh;
-                                FaceFixAnalysis analysis = FaceFixAnalyzer.Analyze(avatar, c, c.faceRenderer,
-                                    meshOverride: analyzeMesh, bypassCache: true,
-                                    rememberedKeys: rememberedKeys, rememberedResetClips: resetClips);
-                                bool bakeBase = c.applyMode == MacaronFaceFix.ApplyMode.BakeBase;
-                                var edits = CollectPatchEdits(analysis, triturboNonFtOnlyOnly: bakeBase);
-                                if (edits.Count > 0)
-                                    FaceFixAnimPatch.Apply(avatar, c.faceRenderer, edits, o => ctx.AssetSaver.SaveAsset(o),
-                                        analysis.cache.triturboResetClips, null, skipControllers);
-                            }
+                            else PatchPermanentBake(avatar, c, rememberedKeys, resetClips, skipControllers, o => ctx.AssetSaver.SaveAsset(o));
                         }
                     }
                 }

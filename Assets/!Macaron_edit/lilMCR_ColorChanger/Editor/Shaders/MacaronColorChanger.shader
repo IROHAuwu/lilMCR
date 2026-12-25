@@ -670,9 +670,10 @@ Shader "Hidden/lilMCR/ColorChanger"
             #pragma fragment frag
             #pragma target 3.5
             float _CCJob;
+            float4 _CCUvST;
             struct VisIn { float4 vertex : POSITION; float2 uv : TEXCOORD0; };
             struct VisOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
-            VisOut vert(VisIn v) { VisOut o; o.pos = UnityObjectToClipPos(v.vertex); o.uv = v.uv; return o; }
+            VisOut vert(VisIn v) { VisOut o; o.pos = UnityObjectToClipPos(v.vertex); o.uv = v.uv * _CCUvST.xy + _CCUvST.zw; return o; }
             float4 frag(VisOut i) : SV_Target { return float4(i.uv, _CCJob, 1); }
             ENDCG
         }

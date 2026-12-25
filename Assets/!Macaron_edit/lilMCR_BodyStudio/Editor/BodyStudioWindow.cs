@@ -43,6 +43,10 @@ namespace lilMCR.BodyStudio
         [SerializeField] private BodyStudioDraft workingDraft;
         [SerializeField] private BodyStudioDraft baselineDraft;
         [SerializeField] private bool draftInitialized;
+        // When the working draft was last changed / the avatar was chosen (ticks). Undo takes the first one back together
+        // with the values, so a step that belongs to an earlier avatar shows itself: Undo.ClearUndo does not remove it.
+        [SerializeField] private long draftStamp;
+        [SerializeField] private long avatarStamp;
 
         private BodyStudioSilhouetteView previewView;
         private readonly BodyStudioPresetView presetView = new BodyStudioPresetView();
@@ -85,6 +89,7 @@ namespace lilMCR.BodyStudio
         private double nextAutoRefreshTime;
         private int lastAvatarTransformCount = -1;
         private int lastAvatarRendererCount = -1;
+        private int lastActiveRendererHash;
         private int lastStudioInstanceId;
         private int lastObservedTopoRev = -1;
         private string statusBanner;
@@ -263,7 +268,8 @@ namespace lilMCR.BodyStudio
             if (circumferenceTargetInputs == null || circumferenceTargetInputs.Length != 5)
                 circumferenceTargetInputs = new float[5];
 
-            TryResolveFromSelection();
+            // After a script reload the window keeps the avatar it was editing.
+            if (!IsSceneObject(avatar)) TryResolveFromSelection();
             cachesDirty = true;
             UndoHook(true);
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
@@ -347,11 +353,18 @@ namespace lilMCR.BodyStudio
         private void UndoHook(bool on) { Undo.undoRedoPerformed -= HandleUndoRedo; if (on) Undo.undoRedoPerformed += HandleUndoRedo; }
 #endif
 
+        private void StampDraft() { draftStamp = Math.Max(DateTime.UtcNow.Ticks, draftStamp + 1); }
+
         private void HandleUndoRedo()
         {
             GUIUtility.keyboardControl = 0;
             EditorGUIUtility.editingTextField = false;
             regionExpanded.Clear();
+            if (draftStamp < avatarStamp)
+            {
+                draftStamp = avatarStamp;
+                LoadDraftFromScene();
+            }
             if (workingDraft == null) workingDraft = BodyStudioDraft.Default();
             workingDraft.Clamp();
             SyncDraftWithComponent();
@@ -398,6 +411,7 @@ namespace lilMCR.BodyStudio
                 {
                     BodyStudioDraft synced = BodyStudioDraft.FromComponent(cachedStudio);
                     Undo.RecordObject(this, BodyStudioMeshEditSync.UndoLabel);
+                    StampDraft();
                     baselineDraft = synced;
                     workingDraft = synced.Clone();
                 }
@@ -413,6 +427,7 @@ namespace lilMCR.BodyStudio
                     if (basePlan.HasChanges || workPlan.HasChanges)
                     {
                         Undo.RecordObject(this, BodyStudioMeshEditSync.UndoLabel);
+                        StampDraft();
                         if (basePlan.HasChanges)
                         {
                             BodyStudioMeshEditSync.ApplyClothSyncPlan(
@@ -464,22 +479,35 @@ namespace lilMCR.BodyStudio
             return count;
         }
 
+        private int CountRenderers(GameObject root, out int activeHash)
+        {
+            root.GetComponentsInChildren(true, hierarchyRenderers);
+            activeHash = 17;
+            for (int i = 0; i < hierarchyRenderers.Count; i++)
+                activeHash = unchecked(activeHash * 31 + (hierarchyRenderers[i].gameObject.activeInHierarchy ? hierarchyRenderers[i].GetInstanceID() : 0));
+            int count = hierarchyRenderers.Count;
+            hierarchyRenderers.Clear();
+            return count;
+        }
+
         private void OnHierarchyChanged()
         {
             if (!IsSceneObject(avatar)) return;
             // Ignore hierarchy churn while AnimationMode pose preview is active.
             if (BodyStudioPosePreview.IsActive) return;
             int tfCount = CountChildren(avatar, hierarchyTransforms);
-            int rendCount = CountChildren(avatar, hierarchyRenderers);
+            int rendCount = CountRenderers(avatar, out int activeHash);
             MacaronBodyStudio st = FindStudioOnAvatar(avatar);
             int stId = st != null ? st.GetInstanceID() : 0;
-            if (tfCount == lastAvatarTransformCount && rendCount == lastAvatarRendererCount && stId == lastStudioInstanceId)
+            if (tfCount == lastAvatarTransformCount && rendCount == lastAvatarRendererCount
+                && activeHash == lastActiveRendererHash && stId == lastStudioInstanceId)
             {
                 // Ignore NDMF background preview proxy hierarchy churn to prevent 2D/UI flicker
                 return;
             }
             lastAvatarTransformCount = tfCount;
             lastAvatarRendererCount = rendCount;
+            lastActiveRendererHash = activeHash;
             lastStudioInstanceId = stId;
             cachesDirty = true;
             draftDirtyCacheValid = false;
@@ -518,7 +546,7 @@ namespace lilMCR.BodyStudio
                 if (IsSceneObject(avatar))
                 {
                     lastAvatarTransformCount = CountChildren(avatar, hierarchyTransforms);
-                    lastAvatarRendererCount = CountChildren(avatar, hierarchyRenderers);
+                    lastAvatarRendererCount = CountRenderers(avatar, out lastActiveRendererHash);
                     cachesDirty = true;
                     InvalidatePlacementCache();
                     BodyStudioBoneResolver.InvalidateCache(avatar);
@@ -569,6 +597,10 @@ namespace lilMCR.BodyStudio
                 else RevertDraftToBaseline();
             }
 
+            // The steps recorded so far belong to the draft of the old avatar.
+            Undo.FlushUndoRecordObjects();
+            StampDraft();
+            avatarStamp = draftStamp;
             avatar = resolved;
             editViewPosition = false;
             statusBanner = null;
@@ -777,7 +809,7 @@ namespace lilMCR.BodyStudio
             if (needHeavyRefresh)
             {
                 lastAvatarTransformCount = CountChildren(avatar, hierarchyTransforms);
-                lastAvatarRendererCount = CountChildren(avatar, hierarchyRenderers);
+                lastAvatarRendererCount = CountRenderers(avatar, out lastActiveRendererHash);
                 cachedBaselineProfile = BodyStudioBoneResolver.MeasureBaselineProfile(avatar, cachedBoneMap);
                 cachedDoctorWarnings = BodyStudioBoneResolver.RunDoctorChecks(avatar, cachedStudio) ?? new List<BodyDoctorWarning>();
                 cachedClothing = BodyStudioClothingDetector.Detect(avatar, workingDraft != null ? workingDraft.cloth : null, false);
@@ -1057,7 +1089,7 @@ namespace lilMCR.BodyStudio
                                 {
                                     showDoctorTab = false;
                                     if (activeTab == BodyStudioTab.Presets)
-                                        activeTab = BodyStudioTab.Main;
+                                        SwitchToMainTab();
                                     showHeatmapPanel = true;
                                 }
                             }
@@ -1182,7 +1214,7 @@ namespace lilMCR.BodyStudio
                     {
                         showDoctorTab = false;
                         if (activeTab == BodyStudioTab.Presets)
-                            activeTab = BodyStudioTab.Main;
+                            SwitchToMainTab();
                         SetRegionExpanded(selectedRegion, true);
                         pendingScrollRegion = selectedRegion;
                         Repaint();
@@ -1235,7 +1267,7 @@ namespace lilMCR.BodyStudio
                 {
                     showDoctorTab = false;
                     if (activeTab == BodyStudioTab.Presets)
-                        activeTab = BodyStudioTab.Main;
+                        SwitchToMainTab();
                     SetRegionExpanded(selectedRegion, true);
                     Repaint();
                 }
@@ -2084,9 +2116,17 @@ namespace lilMCR.BodyStudio
             }
         }
 
+        private void SwitchToMainTab()
+        {
+            activeTab = BodyStudioTab.Main;
+            selectedRegion = BodyStudioSilhouetteView.NormalizeRegionForTab(selectedRegion, activeTab);
+        }
+
         private void DrawDetectedClothingList()
         {
-            int count = cachedClothing != null ? cachedClothing.ClothingTargets.Count : 0;
+            // Kept for the whole pass: an edit below drops cachedClothing.
+            List<BodyClothingTarget> targets = cachedClothing?.ClothingTargets;
+            int count = targets != null ? targets.Count : 0;
             int bodyCount = cachedClothing != null ? cachedClothing.BodyRenderers.Count : 0;
 
             using (new EditorGUILayout.HorizontalScope())
@@ -2101,7 +2141,7 @@ namespace lilMCR.BodyStudio
                 }
             }
 
-            if (cachedClothing == null || count == 0)
+            if (count == 0)
             {
                 EditorGUILayout.LabelField(BodyStudioLocalization.T("未偵測到衣服 SkinnedMeshRenderer。"), EditorStyles.wordWrappedMiniLabel);
                 return;
@@ -2109,7 +2149,7 @@ namespace lilMCR.BodyStudio
 
             for (int i = 0; i < count; i++)
             {
-                BodyClothingTarget item = cachedClothing.ClothingTargets[i];
+                BodyClothingTarget item = targets[i];
                 if (item == null || item.Renderer == null) continue;
 
                 bool included = !workingDraft.cloth.IsRendererExcluded(item.Renderer);
@@ -2689,6 +2729,7 @@ namespace lilMCR.BodyStudio
         private void SetViewOffset(Vector3 offset, string undoLabel = "Adjust ViewPosition Offset")
         {
             Undo.RecordObject(this, undoLabel);
+            StampDraft();
             if (workingDraft.protection == null) workingDraft.protection = BodyProtectionSettings.Default();
             workingDraft.protection.viewPositionOffset = offset;
             workingDraft.protection.Clamp();
@@ -2880,14 +2921,16 @@ namespace lilMCR.BodyStudio
             BodyProtectionSettings p = workingDraft.protection ?? BodyProtectionSettings.Default();
             BodyMainParams main = workingDraft.main;
             BodyFineParams fine = workingDraft.fine;
+            List<BodyBoneTransformTarget> targets = BodyStudioBoneResolver.ComputeBoneTargets(avatar, map, in main, in fine, in p);
             BodyStudioBoneResolver.ComputePrePostBoneMatricesInternal(
                 avatar, map, in main, in fine, in p,
                 out Dictionary<Transform, Matrix4x4> preWorld,
                 out Dictionary<Transform, Matrix4x4> postWorld,
                 out float yBefore,
-                out float yAfter, floor);
+                out float yAfter, floor, targets);
 
-            footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld);
+            footWorldY = BodyStudioBoneResolver.MeasureFootReferenceY(avatar, map, postWorld,
+                BodyStudioBoneResolver.ScaleAdjusterSkins(BodyStudioBoneResolver.ScaleAdjusters(avatar), targets, postWorld));
 
             if (hasBaseViewPos)
             {
@@ -3550,6 +3593,7 @@ namespace lilMCR.BodyStudio
                 BodyStudioMenuIntegrator.CleanupInGameToggleSetup(avatar);
 
             Undo.RecordObject(this, "Apply lilMCR Body Studio");
+            StampDraft();
             cachedStudio = targetStudio;
             baselineDraft = BodyStudioDraft.FromComponent(targetStudio);
             workingDraft = baselineDraft.Clone();
@@ -3592,6 +3636,7 @@ namespace lilMCR.BodyStudio
             bool prevClothEn = workingDraft.cloth != null && workingDraft.cloth.enabled;
 
             Undo.RecordObject(this, undoLabel);
+            StampDraft();
             edit(workingDraft);
             workingDraft.Clamp();
             workingDraft.protection.Clamp();

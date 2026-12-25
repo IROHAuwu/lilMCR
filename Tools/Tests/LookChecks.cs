@@ -9,6 +9,7 @@ using System.Text;
 using liltoon_MCR;
 using liltoon_MCR.ColorChanger;
 using liltoon_MCR.Indent;
+using lilMCR.PCSS;
 using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -213,6 +214,132 @@ public static class LookChecks
         Require(v.Success, string.Join(" ", keywords) + " does not compile");
         return v.ConstantBuffers.First(x => x.Name == "$Globals").Size;
     }
+
+    static ShaderData.Pass Pass(string shader, string name)
+    {
+        ShaderData.Subshader sub = ShaderUtil.GetShaderData(Shader.Find(shader)).GetSubshader(0);
+        return Enumerable.Range(0, sub.PassCount).Select(sub.GetPass).First(x => x.Name == name);
+    }
+
+    static ShaderData.VariantCompileInfo Compile(ShaderData.Pass pass, UnityEditor.Rendering.ShaderType stage, string keywords)
+    {
+        ShaderData.VariantCompileInfo v = pass.CompileVariant(stage, keywords.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries),
+            UnityEditor.Rendering.ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+        Require(v.Success, pass.Name + " " + stage + " " + keywords + ": " + string.Join(" / ", v.Messages.Select(x => x.message + " @" + x.line).Distinct()));
+        return v;
+    }
+
+    // The passes with a vertex function of their own read the data of lilToon's UDIM Discard and ID Mask, so hidden parts of a
+    // mesh cast no World Shadow and no PCSS shadow. (Whether lilToon compiles these features depends on its shader settings.)
+    static void HiddenPartsInOwnPasses()
+    {
+        foreach (string shader in new[] { Pcss, "Macaron/PCSS/lilToonMulti", "Hidden/Macaron/PCSS/Tessellation/Opaque" })
+            foreach (string name in new[] { "MCR_WORLD_CAPTURE", "LILMCR_PCSS_SHADOW" })
+                foreach (string press in new[] { "", " _MCR_INDENT_ON" })
+                {
+                    string keywords = (name == "LILMCR_PCSS_SHADOW" ? "SPOT SHADOWS_DEPTH" : "") + press;
+                    ShaderData.VariantCompileInfo v = Compile(Pass(shader, name), UnityEditor.Rendering.ShaderType.Vertex, keywords);
+                    Compile(Pass(shader, name), UnityEditor.Rendering.ShaderType.Fragment, keywords);
+                    if (shader.Contains("Multi"))        // always compiled in this one
+                        Require(v.Attributes.Contains(UnityEngine.Rendering.VertexAttribute.TexCoord1) && v.Attributes.Contains(UnityEngine.Rendering.VertexAttribute.TexCoord7),
+                            shader + " " + name + keywords + " does not read the UV sets");
+                }
+    }
+
+    // lilToonMulti compiles the main color correction by keyword; the tint of the PCSS shadow needs it like the surface.
+    static void MultiPcssFollowsMainColorCorrection()
+    {
+        ShaderData.Pass pass = Pass("Macaron/PCSS/lilToonMulti", "LILMCR_PCSS_SHADOW");
+        byte[] plain = Compile(pass, UnityEditor.Rendering.ShaderType.Fragment, "SPOT SHADOWS_DEPTH").ShaderData;
+        byte[] corrected = Compile(pass, UnityEditor.Rendering.ShaderType.Fragment, "SPOT SHADOWS_DEPTH EFFECT_HUE_VARIATION").ShaderData;
+        Require(!plain.SequenceEqual(corrected), "the keyword changes nothing");
+    }
+
+    // An avatar with a PCSS light: "Worn" is on the renderer, "Clipped" comes with a clip, "Set" with an MA Material Setter.
+    static void WithPcssAvatar(Action<GameObject, Material[]> check)
+    {
+        var root = new GameObject("LookPcssAvatar", typeof(VRC.SDK3.Avatars.Components.VRCAvatarDescriptor));   // MA references need an avatar root
+        try
+        {
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            body.name = "Body";
+            body.transform.SetParent(root.transform, false);
+            Material[] materials = new[] { "Worn", "Clipped", "Set" }.Select(name =>
+            {
+                Material m = New(Pcss);
+                AssetDatabase.CreateAsset(m, Folder + "/Pcss" + name + ".mat");
+                return m;
+            }).ToArray();
+            body.GetComponent<Renderer>().sharedMaterial = materials[0];
+            var clip = new AnimationClip { name = "PcssSwap" };
+            AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("Body", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0f, value = materials[1] } });
+            AssetDatabase.CreateAsset(clip, Folder + "/PcssSwap.anim");
+            var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/PcssSwap.controller");
+            controller.AddMotion(clip);
+            root.AddComponent<Animator>().runtimeAnimatorController = controller;
+            var setter = new GameObject("Setter");
+            setter.transform.SetParent(root.transform, false);
+            setter.AddComponent<ModularAvatarMaterialSetter>().Objects = new List<MaterialSwitchObject> {
+                new MaterialSwitchObject { Object = new AvatarObjectReference(body), Material = materials[2], MaterialIndex = 0 } };
+            LilMCRPcssSetup.Apply(root);
+            check(root, materials);
+        }
+        finally
+        {
+            LilMCRPcssSetup.Remove(root, true);
+            AssetDatabase.DeleteAsset(LilMCRPcssSetup.AvatarFolder(root));
+            if (AssetDatabase.IsValidFolder(LilMCRPcssSetup.AssetFolder) && AssetDatabase.FindAssets("", new[] { LilMCRPcssSetup.AssetFolder }).Length == 0)
+                AssetDatabase.DeleteAsset(LilMCRPcssSetup.AssetFolder);
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    // Every PCSS material the avatar can end up with follows its light, not only the worn one.
+    static void PcssMaterialsOfTheMenu() => WithPcssAvatar((avatar, materials) =>
+    {
+        Vector4 Projection(Material m) => m.GetVector("_lilMCRPCSS_Projection");
+        void Follow(string when)
+        {
+            int id = int.Parse(LilMCRPcssSetup.FindLight(avatar).cookie.name.Split('_').Last());
+            foreach (Material m in materials)
+                Require(m.GetFloat("_lilMCRPCSS_LightId") == id && Projection(m) == Projection(materials[0]) && m.GetFloat("_lilMCRPCSS_Reach") == materials[0].GetFloat("_lilMCRPCSS_Reach"),
+                    when + ": " + AssetDatabase.GetAssetPath(m));
+        }
+        Follow("Apply");
+        Vector4 before = Projection(materials[0]);
+        LilMCRPcssSetup.SetCoverage(avatar, 1f);
+        LilMCRPcssSetup.SetDirection(avatar, Vector3.forward, true);
+        Require(Projection(materials[0]) != before, "the coverage changed nothing");
+        Follow("coverage");
+        LilMCRPcssSetup.SetCoverage(avatar, 2f);
+        LilMCRPcssSetup.SetDirection(avatar, Vector3.right, false);
+        Follow("drag");
+        LilMCRPcssSharedShadow.SetForAvatar(avatar, false);
+        Require(materials.All(m => m.GetFloat(LilMCRPcssSharedShadow.Property) == 0f), "self shadows only");
+        Require(LilMCRPcssSetup.Remove(avatar) == 3 && !materials.Any(LilMCRPcssSetup.IsPcss), "a material keeps the PCSS shader after Remove");
+    });
+
+    // The coverage goes with a duplicated avatar, whose name and object ID have no saved value.
+    static void PcssCoverageOfCopy() => WithPcssAvatar((avatar, materials) =>
+    {
+        LilMCRPcssSetup.SetCoverage(avatar, 1.5f);
+        LilMCRPcssSetup.SetDirection(avatar, Vector3.forward, true);
+        GameObject copy = Object.Instantiate(avatar);
+        try
+        {
+            copy.name = "LookPcssAvatarCopy";
+            float angle = LilMCRPcssSetup.FindLight(copy).spotAngle;
+            Require(Mathf.Approximately(LilMCRPcssSetup.GetCoverage(copy), 1.5f), "coverage of the copy: " + LilMCRPcssSetup.GetCoverage(copy));
+            LilMCRPcssSetup.SetDirection(copy, Vector3.right, true);
+            Require(LilMCRPcssSetup.FindLight(copy).spotAngle == angle, "the light of the copy covers less");
+            string[] Copies() => AssetDatabase.FindAssets("t:Material", new[] { LilMCRPcssSetup.AvatarFolder(copy) });
+            int count = Copies().Length;
+            LilMCRPcssSetup.SetDirection(copy, Vector3.forward, true);
+            Require(Copies().Length == count, "every change leaves another material file");
+        }
+        finally { AssetDatabase.DeleteAsset(LilMCRPcssSetup.AvatarFolder(copy)); Object.DestroyImmediate(copy); }
+    });
 
     static void PatternTexture()
     {
@@ -910,7 +1037,8 @@ public static class LookChecks
         AssetDatabase.CreateFolder("Assets", Folder.Substring("Assets/".Length));
         try
         {
-            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, PatternTexture, PcssRemovedAndAddedAgain,
+            foreach (Action check in new Action[] { OffByDefault, KeywordsFollowSwitches, UnsupportedFamilies, SizeAndDensity, LooksHaveTheirOwnBuffers, HiddenPartsInOwnPasses, MultiPcssFollowsMainColorCorrection,
+                PatternTexture, PcssRemovedAndAddedAgain, PcssMaterialsOfTheMenu, PcssCoverageOfCopy,
                 BuildClone, WorldLockOnlyWhereAnimated, AnimatedSwitches, BuildCopiesKeepAnimatedLooks, SwitchedMaterialsKeepLooks, ResetAndCopy, TiersKeepLooks, TableAndTexts, BatchWindow, RimFollowsLightMenu, RimGradientBuild, RimGradientSwaps })
             {
                 try { check(); report.AppendLine("PASS " + check.Method.Name); }

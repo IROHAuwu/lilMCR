@@ -643,7 +643,8 @@ namespace lilMCR.MenuStudio
                     var go = o.Object != null ? o.Object.Get(ot) : null;
                     if (go == null) continue;
                     compared++;
-                    if (go.activeSelf != o.Active) return false;
+                    // an inverted component gives its objects the listed state while the item is off
+                    if ((go.activeSelf != o.Active) != ot.Inverted) return false;
                 }
             }
             if (compared > 0) return true;

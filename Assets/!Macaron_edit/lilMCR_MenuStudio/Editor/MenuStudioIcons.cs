@@ -204,6 +204,21 @@ namespace lilMCR.MenuStudio
         }
 
         /// <summary>
+        /// The renderers that show when the object itself is shown: clothing that is hidden in the scene still gets its icon,
+        /// while the parts switched off inside it stay out.
+        /// </summary>
+        static Renderer[] VisibleRenderers(GameObject target)
+        {
+            if (target.activeInHierarchy) return target.GetComponentsInChildren<Renderer>(false);
+            return Array.FindAll(target.GetComponentsInChildren<Renderer>(true), r =>
+            {
+                for (var t = r.transform; t != target.transform; t = t.parent)
+                    if (!t.gameObject.activeSelf) return false;
+                return true;
+            });
+        }
+
+        /// <summary>
         /// Renders the renderers under an object (alone, on a transparent background) into a 128 px icon, from the
         /// front by default. yaw / pitch turn the camera around the object. Skinned meshes are baked in their current pose,
         /// sampling active NDMF preview proxies when present so Body Studio deformations appear accurately.
@@ -211,7 +226,7 @@ namespace lilMCR.MenuStudio
         public static Texture2D Capture(GameObject target, float yaw, float pitch, float zoom, string fileName)
         {
             if (target == null) return null;
-            var renderers = target.GetComponentsInChildren<Renderer>(false);
+            var renderers = VisibleRenderers(target);
             if (renderers.Length == 0) return null;
             const int size = 128;
             var pru = new PreviewRenderUtility();

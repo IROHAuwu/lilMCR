@@ -1614,15 +1614,16 @@ namespace liltoon_MCR
                     entries.Add(isExcl ? new Entry { Material = unwrapped, Renderer = r, Action = Job.Exclude } : Classify(unwrapped, r));
                 }
             }
-            Transform root = targetAvatar.transform;
-            foreach(AnimationClip clip in MacaronCore.CollectAvatarAnimationClips(targetAvatar))
+            foreach(MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(targetAvatar))
             {
-                if(clip == null) continue;
+                AnimationClip clip = scoped.Clip;
+                Transform pathRoot = scoped.PathRoot;
+                if(clip == null || pathRoot == null) continue;
                 foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
                 {
                     if(!typeof(Renderer).IsAssignableFrom(b.type) ||
                         !b.propertyName.StartsWith("m_Materials.Array.data[", StringComparison.Ordinal)) continue;
-                    Transform t = string.IsNullOrEmpty(b.path) ? root : root.Find(b.path);
+                    Transform t = string.IsNullOrEmpty(b.path) ? pathRoot : pathRoot.Find(b.path);
                     Renderer r = t != null ? t.GetComponent(b.type) as Renderer : null;
                     if(r == null || !(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
                     foreach(ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(clip, b))
@@ -1814,6 +1815,28 @@ namespace liltoon_MCR
                     }
                 }
             }
+
+            foreach(Component merge in MacaronCore.MergeMotions(avatar))
+            {
+                Transform pr = MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform);
+                if(pr != null && byRoot.TryGetValue(pr, out var localMap)) RebindMergeMotion(merge, localMap, saveAsset);
+            }
+        }
+
+        private static void RebindMergeMotion(Component merge, Dictionary<AnimationClip, AnimationClip> clipMap, Action<UnityEngine.Object> saveAsset)
+        {
+            Motion motion = MacaronCore.ReadMergeMotion(merge);
+            Motion rebound = RebindOneMotion(motion, clipMap, saveAsset);
+            if(rebound != null && rebound != motion) MacaronCore.WriteMergeMotion(merge, rebound);
+        }
+
+        /// <summary>A motion with the clips of clipMap swapped in. A BlendTree that holds one of them is always copied:
+        /// components with other path roots may share it.</summary>
+        public static Motion RebindOneMotion(Motion motion, Dictionary<AnimationClip, AnimationClip> clipMap, Action<UnityEngine.Object> saveAsset)
+        {
+            var tree = motion as BlendTree;
+            if(tree != null && !BlendTreeContainsClip(tree, clipMap, new HashSet<BlendTree>())) return motion;
+            return ReplaceMotionClips(motion, clipMap, new Dictionary<BlendTree, BlendTree>(), _ => true, saveAsset, true);
         }
 
         public static bool TryParseMaterialSlotIndex(string propertyName, out int slotIndex)
@@ -1884,6 +1907,12 @@ namespace liltoon_MCR
                         else if(pAnim != null) pAnim.SetValue(merge, rebound, null);
                     }
                 }
+            }
+
+            foreach(Component merge in MacaronCore.MergeMotions(avatar))
+            {
+                if(rootScopeOnly && MacaronCore.ResolveMergeAnimatorPathRoot(merge, avatar.transform) != avatar.transform) continue;
+                RebindMergeMotion(merge, clipMap, saveAsset);
             }
         }
 

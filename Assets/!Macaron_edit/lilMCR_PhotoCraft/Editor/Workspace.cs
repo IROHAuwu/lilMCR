@@ -175,7 +175,7 @@ namespace Chromaloom
             scroll=Vector2.zero;Repaint();
         }
         void NewLayer(Group g,Channel c,bool ink){
-            Add(g,c,ink);focus.region=region;tool=ink?4:0;frameMode=0;scroll=layerScroll=Vector2.zero;
+            Add(g,c,ink);if(!ink)focus.region=region;tool=ink?4:0;frameMode=0;scroll=layerScroll=Vector2.zero;
         }
         void OnGUI(){
             wantsMouseMove=true;

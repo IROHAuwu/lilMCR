@@ -48,6 +48,15 @@ namespace liltoon_MCR.ColorChanger
             return string.Join("/", names);
         }
 
+        // The build deletes everything below an object tagged EditorOnly, not only the tagged object itself.
+        public static bool IsEditorOnly(Renderer r, Transform root)
+        {
+            if(r.CompareTag("EditorOnly")) return true;
+            for(Transform t = r.transform; t != null && t != root; t = t.parent)
+                if(t.CompareTag("EditorOnly")) return true;
+            return false;
+        }
+
         public static List<CCSlot> CollectSlots(GameObject root)
         {
             var list = new List<CCSlot>();
@@ -58,7 +67,7 @@ namespace liltoon_MCR.ColorChanger
             foreach(Renderer r in root.GetComponentsInChildren<Renderer>(true))
             {
                 if(!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue;
-                if(r.CompareTag("EditorOnly")) continue;
+                if(IsEditorOnly(r, root.transform)) continue;
                 bool other = false;
                 for(Transform t = r.transform; t != null && t != root.transform; t = t.parent)
                     if(otherScopes.Contains(t)) { other = true; break; }
@@ -69,7 +78,8 @@ namespace liltoon_MCR.ColorChanger
                 int n = Mathf.Min(mats.Length, mesh.subMeshCount);
                 string path = PathFrom(root.transform, r.transform);
                 bool shown = r.enabled;
-                for(Transform t = r.transform; t != null && shown; t = t.parent) { shown &= t.gameObject.activeSelf; if(t == root.transform) break; }
+                // A target that is itself switched off (an outfit for a menu toggle) is weighed as if it were worn.
+                for(Transform t = r.transform; t != null && t != root.transform && shown; t = t.parent) shown &= t.gameObject.activeSelf;
                 for(int i = 0; i < n; i++)
                 {
                     if(mats[i] == null) continue;
@@ -414,26 +424,69 @@ namespace liltoon_MCR.ColorChanger
             return result;
         }
 
+        // Tiling (xy) and offset (zw) of the main texture: lilToon reads it at uv * xy + zw.
+        public static Vector4 MainST(Material m)
+        {
+            if(m == null || !m.HasProperty("_MainTex")) return new Vector4(1f, 1f, 0f, 0f);
+            Vector2 sc = m.GetTextureScale("_MainTex"), of = m.GetTextureOffset("_MainTex");
+            return new Vector4(sc.x, sc.y, of.x, of.y);
+        }
+
+        // How many tiles a triangle is followed beyond its own on each side.
+        const int MaxTiles = 2;
+        // Less than half a texel of the largest map: a triangle that ends on the border does not wrap.
+        const float WrapEps = 1e-4f;
+
+        static void TileSpan(float a, float b, float c, bool repeat, out int lo, out int hi)
+        {
+            lo = hi = 0;
+            if(!repeat) return;
+            lo = Mathf.Max(-MaxTiles, (int)Mathf.Floor(Mathf.Min(a, Mathf.Min(b, c)) + WrapEps));
+            hi = Mathf.Min(MaxTiles, (int)Mathf.Ceil(Mathf.Max(a, Mathf.Max(b, c)) - WrapEps) - 1);
+        }
+
         public static void AppendUv(CCUvMesh dst, CCSlot s, Func<int, Vector4> attrA, Func<int, Vector4> attrB, Func<int, int, int, bool> triFilter = null, Func<int, bool> triIndexFilter = null)
         {
             if(!LoadGeometry(s)) return;
             int[] t = s.triangles;
+            Vector4 st = MainST(s.material);
+            Vector2 sc = new Vector2(st.x, st.y), of = new Vector2(st.z, st.w);
+            Texture main = s.material != null ? CCMaterials.MainTex(s.material) : null;
+            bool repeatU = main != null && main.wrapModeU == TextureWrapMode.Repeat, repeatV = main != null && main.wrapModeV == TextureWrapMode.Repeat;
             for(int i = 0; i + 2 < t.Length; i += 3)
             {
                 if(triFilter != null && !triFilter(t[i], t[i + 1], t[i + 2])) continue;
                 if(triIndexFilter != null && !triIndexFilter(i / 3)) continue;
-                Vector2 u0 = s.uvs[t[i]], u1 = s.uvs[t[i + 1]], u2 = s.uvs[t[i + 2]];
+                Vector2 u0 = Vector2.Scale(s.uvs[t[i]], sc) + of, u1 = Vector2.Scale(s.uvs[t[i + 1]], sc) + of, u2 = Vector2.Scale(s.uvs[t[i + 2]], sc) + of;
                 Vector2 shift = new Vector2(Mathf.Floor((u0.x + u1.x + u2.x) / 3f), Mathf.Floor((u0.y + u1.y + u2.y) / 3f));
+                u0 -= shift; u1 -= shift; u2 -= shift;
                 int b = dst.uv.Count;
                 for(int k = 0; k < 3; k++)
                 {
                     int vi = t[i + k];
-                    Vector2 u = s.uvs[vi] - shift;
+                    Vector2 u = k == 0 ? u0 : k == 1 ? u1 : u2;
                     dst.uv.Add(new Vector3(u.x, u.y, 0f));
                     dst.attrA.Add(attrA(vi));
                     dst.attrB.Add(attrB(vi));
                     dst.tris.Add(b + k);
                 }
+                int loU, hiU, loV, hiV;
+                TileSpan(u0.x, u1.x, u2.x, repeatU, out loU, out hiU);
+                TileSpan(u0.y, u1.y, u2.y, repeatV, out loV, out hiV);
+                for(int y = loV; y <= hiV; y++)
+                    for(int x = loU; x <= hiU; x++)
+                    {
+                        if(x == 0 && y == 0) continue;
+                        int w = dst.uv.Count;
+                        for(int k = 0; k < 3; k++)
+                        {
+                            Vector3 u = dst.uv[b + k];
+                            dst.uv.Add(new Vector3(u.x - x, u.y - y, 0f));
+                            dst.attrA.Add(dst.attrA[b + k]);
+                            dst.attrB.Add(dst.attrB[b + k]);
+                            dst.wrapped.Add(w + k);
+                        }
+                    }
             }
         }
     }

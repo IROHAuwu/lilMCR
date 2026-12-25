@@ -69,6 +69,12 @@ namespace liltoon_MCR.ColorChanger
             return n;
         }
 
+        // A shadow color texture of the LUT type is looked up by color, not by UV. Left as it is, it follows the new colors.
+        public static bool IsShadowLut(Material m, string prop)
+        {
+            return prop.StartsWith("_Shadow", StringComparison.Ordinal) && m.HasProperty("_ShadowColorType") && m.GetFloat("_ShadowColorType") == 1f;
+        }
+
         static readonly string[] SkipColorProps = { "_Color", "_MCR_SkinScatterColor", "_MCR_SkinMottleColor", "_MCR_SkinSheerColor" };
 
         public static bool IsSupported(Material m)

@@ -548,15 +548,26 @@ namespace liltoon_MCR.ColorChanger
             set { EditorPrefs.SetString("lilMCR.ColorChanger.ImageFolder", value ?? ""); }
         }
 
+        // Outfit prefabs often have an Animator of their own, so the nearest one is not always the avatar.
+        static GameObject AvatarOf(GameObject inside)
+        {
+            Transform avatar = null, animated = null;
+            for(Transform t = inside.transform; t != null; t = t.parent)
+            {
+                if(CCMaterials.IsAvatarRoot(t.gameObject)) avatar = t;
+                if(t.GetComponent<Animator>() != null) animated = t;
+            }
+            return avatar != null ? avatar.gameObject : animated != null ? animated.gameObject : inside;
+        }
+
         public static bool ReadAvatarColors(GameObject inside, out Color hair, out Color eye, out bool hasHair, out bool hasEye)
         {
             hair = Color.gray; eye = Color.gray; hasHair = false; hasEye = false;
             if(inside == null) return false;
-            Animator anim = inside.GetComponentInParent<Animator>(true);
-            GameObject avatar = anim != null ? anim.gameObject : inside;
+            GameObject avatar = AvatarOf(inside);
             using(var s = new CCSession())
             {
-                s.Analyze(avatar, avatar.GetComponent<MacaronColorChanger>(), false);
+                s.Analyze(avatar, MacaronColorChanger.FindFor(avatar), false);
                 var hj = s.hairJobs.Where(j => j.category == CCCategory.Hair).OrderByDescending(j => j.meshArea).FirstOrDefault();
                 if(hj != null) { hair = CCMath.LabToSrgb(hj.reference); hasHair = true; }
                 var ej = s.eyeJobs.FirstOrDefault(j => j.iris != null);

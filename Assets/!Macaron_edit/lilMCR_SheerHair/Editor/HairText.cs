@@ -29,6 +29,7 @@ namespace Macaron.Hair
         {
             { "Sheer Hair 設定未完成", new[] { "Sheer Hair is not configured", "Sheer Hair の設定が完了していません", "Sheer Hair 설정이 완료되지 않았습니다" } },
             { "請指定有網格的臉部 Renderer。", new[] { "Assign a face Renderer with a mesh.", "メッシュがある顔の Renderer を指定してください。", "메시가 있는 얼굴 Renderer를 지정하세요." } },
+            { "這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。", new[] { "This face Renderer belongs to another avatar. Choose the face of this avatar.", "この顔の Renderer は別のアバターのものです。このアバター自身の顔を指定してください。", "이 얼굴 Renderer는 다른 아바타의 것입니다. 이 아바타의 얼굴을 지정하세요." } },
             { "請指定頭髮 Renderer，並勾選至少一個含三角形的 lilToon 或 lilMCR 頭髮材質槽。FakeShadow 不能單獨使用。", new[] { "Assign a hair Renderer and select a lilToon or lilMCR hair slot with triangles. FakeShadow alone cannot be used.", "髪の Renderer を指定し、三角形を含む lilToon または lilMCR の髪のスロットを選択してください。FakeShadow 単独では使用できません。", "머리카락 Renderer를 지정하고 삼각형이 있는 lilToon 또는 lilMCR 머리카락 슬롯을 선택하세요. FakeShadow만 사용할 수 없습니다." } },
             { "已略過「{0}」，沒有勾選可用的頭髮材質槽。", new[] { "Skipped “{0}” because no usable hair slot is selected.", "有効な髪のスロットが選択されていないため「{0}」をスキップしました。", "사용 가능한 머리카락 슬롯이 선택되지 않아 “{0}”을 건너뛰었습니다." } },
             { "請選取透髮的眼睛或眉毛區域，或關閉透髮。", new[] { "Select the eye or brow area or disable Sheer Hair.", "目または眉の範囲を選択するか、透け髪をオフにしてください。", "눈이나 눈썹 영역을 선택하거나 앞머리 투과를 끄세요." } },

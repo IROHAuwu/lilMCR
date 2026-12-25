@@ -724,7 +724,8 @@ namespace liltoon_MCR.MeshEditor
             if (usedIdx.Count == 0)
                 return Fail(MT.T("選取的面沒有骨骼權重，無法建立獨立骨架；請改用「獨立為新物件」。"));
 
-            // 3. Kept bones: weighted bones plus every ancestor up to the avatar root (the main skeleton path); nothing else.
+            // 3. Kept bones: weighted bones plus every ancestor up to the avatar root (the main skeleton path).
+            // Step 7 adds the ends of PhysBone chains.
             var keep = new HashSet<Transform>();
             Action<Transform> keepChain = tf =>
             {
@@ -800,7 +801,8 @@ namespace liltoon_MCR.MeshEditor
             if (dstSmr != null)
             {
                 Undo.RecordObject(dstSmr, "lilMCR Detach Independent");
-                dstSmr.rootBone = srcSmr.rootBone != null && map.TryGetValue(srcSmr.rootBone, out Transform rb) ? rb : newBones[0];
+                // Without a root bone the bounds belong to the renderer itself: the copy stays without one too.
+                if (srcSmr.rootBone != null && map.TryGetValue(srcSmr.rootBone, out Transform rb)) dstSmr.rootBone = rb;
                 if (srcSmr.probeAnchor != null && map.TryGetValue(srcSmr.probeAnchor, out Transform pa)) dstSmr.probeAnchor = pa;
                 dstSmr.localBounds = srcSmr.localBounds;
             }
@@ -919,7 +921,12 @@ namespace liltoon_MCR.MeshEditor
                 if (maType != null) break;
             }
             if (maType == null) return false;
-            foreach (Transform top in tops)
+            // A kept bone that an outfit merges into the avatar needs its own component too. Modular Avatar then takes the
+            // copy first; otherwise the original may have left its parent before the copy looks for it there.
+            var targets = new List<Transform>(tops);
+            foreach (Transform kept in map.Keys)
+                if (kept.GetComponent(maType) != null && !tops.Contains(kept)) targets.Add(kept);
+            foreach (Transform top in targets)
             {
                 Component c = Undo.AddComponent(map[top].gameObject, maType);
                 var so = new SerializedObject(c);
@@ -931,6 +938,45 @@ namespace liltoon_MCR.MeshEditor
             }
             return true;
         }
+
+#if LILMCR_VRCSDK_AVATARS
+        private static bool MayBeMoved(Transform bone)
+        {
+            foreach (Component c in bone.GetComponents<Component>())
+                if (c != null && !(c is Transform || c is VRCPhysBoneBase || c is VRCPhysBoneColliderBase || c is ContactBase || c is Renderer || c is MeshFilter)) return true;
+            return false;
+        }
+
+        // A PhysBone turns a bone towards its children: without any the bone is stiff, with fewer it may turn differently.
+        // Creates the children the copied chain lacks (they carry no weights, so nothing else copies them). Branches
+        // beside a copied one get their first bone only.
+        private static void CompletePhysBoneChain(
+            VRCPhysBone pb, Transform src, Transform dst, HashSet<Transform> pbRoots, Dictionary<Transform, Transform> map,
+            Func<Transform, bool> isCopy, Func<Transform, Transform, Transform> create)
+        {
+            var children = new List<Transform>();
+            bool ends = true;
+            foreach (Transform child in src)
+            {
+                if (pb.ignoreTransforms != null && pb.ignoreTransforms.Contains(child)) continue;
+                if (pb.ignoreOtherPhysBones && pbRoots.Contains(child)) continue;
+                children.Add(child);
+                if (map.ContainsKey(child)) ends = false;
+            }
+            foreach (Transform child in children)
+            {
+                bool known = map.TryGetValue(child, out Transform copy);
+                if (!known)
+                {
+                    if (!isCopy(dst)) continue;
+                    copy = create(child, dst);
+                }
+                if (known || ends) CompletePhysBoneChain(pb, child, copy, pbRoots, map, isCopy, create);
+                // Multi Child Type "First" depends on the order.
+                if (copy.parent == dst && isCopy(copy)) copy.SetAsLastSibling();
+            }
+        }
+#endif
 
         private static int CopyPhysBonesToIndependent(Transform avatarRoot, Transform container, Dictionary<Transform, Transform> map)
         {
@@ -947,12 +993,41 @@ namespace liltoon_MCR.MeshEditor
                 }
             }
 
-            int copied = 0;
+            var chains = new List<(VRCPhysBone pb, Transform src, Transform dst)>();
+            var pbRoots = new HashSet<Transform>();
             foreach (VRCPhysBone srcPb in avatarRoot.GetComponentsInChildren<VRCPhysBone>(true))
             {
                 if (srcPb == null || srcPb.transform.IsChildOf(container)) continue;
                 Transform srcRoot = srcPb.rootTransform != null ? srcPb.rootTransform : srcPb.transform;
-                if (humanoid.Contains(srcRoot) || !map.TryGetValue(srcRoot, out Transform dstRoot)) continue;
+                pbRoots.Add(srcRoot);
+                if (!humanoid.Contains(srcRoot) && map.TryGetValue(srcRoot, out Transform dstRoot)) chains.Add((srcPb, srcRoot, dstRoot));
+            }
+
+            int copied = 0;
+            foreach (var (srcPb, srcRoot, dstRoot) in chains)
+            {
+                // Modular Avatar joins bones of the same name with the originals and drops the PhysBone of the copy.
+                // Another name keeps the copied chain apart. Where something else moves the original bones (animation,
+                // a constraint, a component of another tool) the copy has to stay joined, or it would not follow.
+                bool ownChain = dstRoot.parent != container && !srcPb.isAnimated;
+                foreach (Transform h in humanoid) if (h.IsChildOf(srcRoot)) ownChain = false;
+                foreach (Transform kept in map.Keys) if (ownChain && kept.IsChildOf(srcRoot) && MayBeMoved(kept)) ownChain = false;
+                if (ownChain)
+                {
+                    if (dstRoot.name == srcRoot.name) dstRoot.name = srcRoot.name + "_Independent";
+                    CompletePhysBoneChain(srcPb, srcRoot, dstRoot, pbRoots, map, _ => true, (src, parent) =>
+                    {
+                        var end = new GameObject(src.name);
+                        Undo.RegisterCreatedObjectUndo(end, "lilMCR Detach Independent");
+                        end.layer = src.gameObject.layer;
+                        end.transform.SetParent(parent, false);
+                        end.transform.localPosition = src.localPosition;
+                        end.transform.localRotation = src.localRotation;
+                        end.transform.localScale = src.localScale;
+                        map.Add(src, end.transform);
+                        return end.transform;
+                    });
+                }
 
                 VRCPhysBone dstPb;
                 if (srcPb.transform == srcRoot)
@@ -1181,7 +1256,7 @@ namespace liltoon_MCR.MeshEditor
 
         private static bool ValidateInputs(Renderer source, int slot, bool[] selectedTris, out Mesh mesh, out int selCount, out string error, bool allowMixedTopology = false)
         {
-            mesh = GetSharedMesh(source);
+            mesh = source != null ? GetSharedMesh(source) : null;
             selCount = 0;
             error = null;
             if (source == null || mesh == null) { error = MT.T("找不到 Mesh；請選擇 SkinnedMeshRenderer 或 MeshRenderer。"); return false; }
@@ -1322,7 +1397,8 @@ namespace liltoon_MCR.MeshEditor
                 MeshTopology topo = mesh.GetTopology(sm);
                 spec.SubmeshTopologies.Add(topo);
                 spec.Submeshes.Add(topo == MeshTopology.Triangles ? mesh.GetTriangles(sm) : mesh.GetIndices(sm));
-                spec.Materials.Add(mats != null && sm < mats.Length ? MacaronCore.UnwrapPreviewMaterial(mats[sm]) : null);
+                // Unity does not draw a submesh without a slot: such a part stays without one.
+                if (mats != null && sm < mats.Length) spec.Materials.Add(MacaronCore.UnwrapPreviewMaterial(mats[sm]));
             }
             // Material slots past the last submesh (extra passes) are kept as they are.
             if (mats != null)
@@ -1509,7 +1585,7 @@ namespace liltoon_MCR.MeshEditor
                 {
                     dst.SetTriangles(perSm[sm].ToArray(), sm, false);
                 }
-                outMaterials.Add(sm < spec.Materials.Count ? spec.Materials[sm] : null);
+                if (sm < spec.Materials.Count) outMaterials.Add(spec.Materials[sm]);
             }
             outMaterials.AddRange(spec.ExtraMaterials);
 
@@ -1549,17 +1625,7 @@ namespace liltoon_MCR.MeshEditor
                 }
 
                 dst.bindposes = spec.Bindposes;
-                var naCounts = new NativeArray<byte>(newCounts, Allocator.Temp);
-                var naWeights = new NativeArray<BoneWeight1>(newWeightsList.ToArray(), Allocator.Temp);
-                try
-                {
-                    dst.SetBoneWeights(naCounts, naWeights);
-                }
-                finally
-                {
-                    naCounts.Dispose();
-                    naWeights.Dispose();
-                }
+                MacaronMeshWeights.Write(dst, newCounts, newWeightsList.ToArray());
             }
 
             // Preserve all multi-frame BlendShapes cleanly
@@ -2045,6 +2111,8 @@ namespace liltoon_MCR.MeshEditor
             mirroredPhysBoneCount = 0;
             var remap = new Dictionary<int, int>(usedIndices.Count);
             var tfMap = new Dictionary<Transform, Transform>();
+            // Created bones, and whether the parent they hang on is posed as a mirror image.
+            var created = new Dictionary<Transform, bool>();
 
             // Build lookup of existing bones in skeleton
             Animator anim = avatarRoot.GetComponent<Animator>();
@@ -2150,28 +2218,13 @@ namespace liltoon_MCR.MeshEditor
                     return existingChild;
                 }
 
-                var clonedGo = new GameObject(newName);
-                Undo.RegisterCreatedObjectUndo(clonedGo, "lilMCR Mirror Bone");
-                clonedGo.transform.SetParent(mirroredParent, false);
-                clonedGo.layer = src.gameObject.layer;
-
-                // Exact rigid right-handed X-mirror pose across avatarRoot (X' = -M X, Y' = M Y, Z' = M Z)
-                Vector3 worldPos = avatarMirrorWS.MultiplyPoint3x4(src.position);
-                Vector3 mFwd = avatarMirrorWS.MultiplyVector(src.forward);
-                Vector3 mUp = avatarMirrorWS.MultiplyVector(src.up);
-                Quaternion worldRot = (mFwd.sqrMagnitude > 1e-8f && mUp.sqrMagnitude > 1e-8f)
-                    ? Quaternion.LookRotation(mFwd.normalized, mUp.normalized)
-                    : src.rotation;
-
-                clonedGo.transform.SetPositionAndRotation(worldPos, worldRot);
-                clonedGo.transform.localScale = src.localScale;
-                EditorUtility.SetDirty(clonedGo);
-
-                tfMap[src] = clonedGo.transform;
-                tfMap[clonedGo.transform] = src;
-                rendererBonesByName[newName] = clonedGo.transform;
+                Transform clone = CreateMirroredBone(src, mirroredParent, newName, avatarMirrorWS);
+                created.Add(clone, created.TryGetValue(mirroredParent, out bool posed) ? posed : IsMirroredPose(src.parent, mirroredParent, avatarMirrorWS));
+                tfMap[src] = clone;
+                tfMap[clone] = src;
+                rendererBonesByName[newName] = clone;
                 clonedCounter++;
-                return clonedGo.transform;
+                return clone;
             }
 
             foreach (int srcIdx in usedIndices)
@@ -2187,7 +2240,15 @@ namespace liltoon_MCR.MeshEditor
                 {
                     dstIdx = bones.Count;
                     bones.Add(dstBone);
-                    bindposes.Add(dstBone.worldToLocalMatrix * rendererTransform.localToWorldMatrix);
+                    // The mirrored part belongs where the source part is seen mirrored, also when the skeleton is not in its
+                    // bind pose (fitted outfit, posed avatar). With the two sides posed differently that place would be wrong
+                    // for the other side: there the renderer's own space stands for the bind pose.
+                    bool mirrored = created.TryGetValue(dstBone, out bool parentPosed) ? parentPosed : IsMirroredPose(srcBone, dstBone, avatarMirrorWS);
+                    Matrix4x4 rendererL2W = rendererTransform.localToWorldMatrix;
+                    bindposes.Add(mirrored
+                        ? dstBone.worldToLocalMatrix * avatarMirrorWS * srcBone.localToWorldMatrix * bindposes[srcIdx]
+                            * rendererTransform.worldToLocalMatrix * avatarMirrorWS * rendererL2W
+                        : dstBone.worldToLocalMatrix * rendererL2W);
                     boneToIndex.Add(dstBone, dstIdx);
                 }
                 remap[srcIdx] = dstIdx;
@@ -2197,10 +2258,43 @@ namespace liltoon_MCR.MeshEditor
 #if LILMCR_VRCSDK_AVATARS
             if (autoCloneMissing)
             {
-                mirroredPhysBoneCount = MirrorLinkedPhysBones(avatarRoot, avatarMirrorWS, usedIndices, bones, tfMap);
+                mirroredPhysBoneCount = MirrorLinkedPhysBones(avatarRoot, avatarMirrorWS, usedIndices, bones, tfMap, created, ref createdBoneCount);
             }
 #endif
             return remap;
+        }
+
+        // Exact rigid right-handed X-mirror pose across avatarRoot (X' = -M X, Y' = M Y, Z' = M Z)
+        private static Transform CreateMirroredBone(Transform src, Transform parent, string name, Matrix4x4 avatarMirrorWS)
+        {
+            var go = new GameObject(name);
+            Undo.RegisterCreatedObjectUndo(go, "lilMCR Mirror Bone");
+            go.transform.SetParent(parent, false);
+            go.layer = src.gameObject.layer;
+
+            Vector3 worldPos = avatarMirrorWS.MultiplyPoint3x4(src.position);
+            Vector3 mFwd = avatarMirrorWS.MultiplyVector(src.forward);
+            Vector3 mUp = avatarMirrorWS.MultiplyVector(src.up);
+            Quaternion worldRot = (mFwd.sqrMagnitude > 1e-8f && mUp.sqrMagnitude > 1e-8f)
+                ? Quaternion.LookRotation(mFwd.normalized, mUp.normalized)
+                : src.rotation;
+
+            go.transform.SetPositionAndRotation(worldPos, worldRot);
+            go.transform.localScale = src.localScale;
+            EditorUtility.SetDirty(go);
+            return go.transform;
+        }
+
+        // Same place, and every axis of the mirrored bone along an axis of the other one (rigs differ in which).
+        private static bool IsMirroredPose(Transform src, Transform dst, Matrix4x4 avatarMirrorWS)
+        {
+            if (Vector3.Distance(avatarMirrorWS.MultiplyPoint3x4(src.position), dst.position) > 0.015f) return false;
+            foreach (Vector3 axis in new[] { src.right, src.up, src.forward })
+            {
+                Vector3 d = Quaternion.Inverse(dst.rotation) * avatarMirrorWS.MultiplyVector(axis).normalized;
+                if (Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y), Mathf.Abs(d.z)) < 0.9994f) return false;   // 2 degrees
+            }
+            return true;
         }
 
 #if LILMCR_VRCSDK_AVATARS
@@ -2209,7 +2303,9 @@ namespace liltoon_MCR.MeshEditor
             Matrix4x4 avatarMirrorWS,
             HashSet<int> usedIndices,
             List<Transform> bones,
-            Dictionary<Transform, Transform> tfMap)
+            Dictionary<Transform, Transform> tfMap,
+            Dictionary<Transform, bool> created,
+            ref int createdBoneCount)
         {
             var usedSrcSet = new HashSet<Transform>();
             foreach (int idx in usedIndices)
@@ -2246,6 +2342,19 @@ namespace liltoon_MCR.MeshEditor
                 if (!tfMap.TryGetValue(srcRoot, out Transform dstRoot) || dstRoot == null || dstRoot == srcRoot)
                     continue;
                 if (pbRoots.Contains(dstRoot)) continue;
+
+                int ends = 0;
+                CompletePhysBoneChain(srcPb, srcRoot, dstRoot, pbRoots, tfMap, created.ContainsKey, (src, parent) =>
+                {
+                    string endName = SwapSideToken(src.name);
+                    Transform end = CreateMirroredBone(src, parent, string.IsNullOrEmpty(endName) ? src.name + "_Mirrored" : endName, avatarMirrorWS);
+                    created.Add(end, created[parent]);
+                    tfMap[src] = end;
+                    tfMap[end] = src;
+                    ends++;
+                    return end;
+                });
+                createdBoneCount += ends;
 
                 VRCPhysBone dstPb;
                 if (srcPb.transform == srcRoot)

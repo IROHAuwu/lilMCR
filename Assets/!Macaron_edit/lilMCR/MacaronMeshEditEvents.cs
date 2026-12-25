@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 
 namespace liltoon_MCR
@@ -84,6 +85,7 @@ namespace liltoon_MCR
         private Vector3[] _newVerts;
         private Vector2[] _newUvs;
         private bool _geoVertsLoaded;
+        private float _geoGrid;
         private Dictionary<GeoUvVertKey, List<int>> _newVertByGeo;
         private Dictionary<int, Dictionary<TriGeoKey, List<int>>> _newTriByGeoPerSubmesh;
         private Dictionary<int, int[]> _prevTrisPerSubmesh;
@@ -93,11 +95,11 @@ namespace liltoon_MCR
         {
             private readonly int px, py, pz, ux, uy;
 
-            public GeoUvVertKey(Vector3 p, Vector2 uv)
+            public GeoUvVertKey(Vector3 p, Vector2 uv, float grid)
             {
-                px = Mathf.RoundToInt(p.x * 20000f);
-                py = Mathf.RoundToInt(p.y * 20000f);
-                pz = Mathf.RoundToInt(p.z * 20000f);
+                px = Mathf.RoundToInt(p.x * grid);
+                py = Mathf.RoundToInt(p.y * grid);
+                pz = Mathf.RoundToInt(p.z * grid);
                 ux = Mathf.RoundToInt(uv.x * 65536f);
                 uy = Mathf.RoundToInt(uv.y * 65536f);
             }
@@ -153,15 +155,15 @@ namespace liltoon_MCR
             }
         }
 
-        private static TriGeoKey MakeTriGeoKey(Vector3[] verts, Vector2[] uvs, int i0, int i1, int i2)
+        private TriGeoKey MakeTriGeoKey(Vector3[] verts, Vector2[] uvs, int i0, int i1, int i2)
         {
             Vector2 u0 = uvs != null && i0 < uvs.Length ? uvs[i0] : Vector2.zero;
             Vector2 u1 = uvs != null && i1 < uvs.Length ? uvs[i1] : Vector2.zero;
             Vector2 u2 = uvs != null && i2 < uvs.Length ? uvs[i2] : Vector2.zero;
             return new TriGeoKey(
-                new GeoUvVertKey(verts[i0], u0),
-                new GeoUvVertKey(verts[i1], u1),
-                new GeoUvVertKey(verts[i2], u2));
+                new GeoUvVertKey(verts[i0], u0, _geoGrid),
+                new GeoUvVertKey(verts[i1], u1, _geoGrid),
+                new GeoUvVertKey(verts[i2], u2, _geoGrid));
         }
 
         private void EnsureGeoVerts()
@@ -178,6 +180,7 @@ namespace liltoon_MCR
                 _newVerts = NewMesh.vertices;
                 _newUvs = NewMesh.uv;
             }
+            _geoGrid = MacaronMeshEditEvents.GridPerUnit(20000f, _prevVerts, _newVerts);
         }
 
         /// <summary>
@@ -375,7 +378,7 @@ namespace liltoon_MCR
                 for (int i = 0; i < _newVerts.Length; i++)
                 {
                     Vector2 uv = _newUvs != null && i < _newUvs.Length ? _newUvs[i] : Vector2.zero;
-                    var key = new GeoUvVertKey(_newVerts[i], uv);
+                    var key = new GeoUvVertKey(_newVerts[i], uv, _geoGrid);
                     if (!_newVertByGeo.TryGetValue(key, out List<int> list))
                     {
                         list = new List<int>(1);
@@ -386,7 +389,7 @@ namespace liltoon_MCR
             }
 
             Vector2 prevUv = _prevUvs != null && oldVertexIndex < _prevUvs.Length ? _prevUvs[oldVertexIndex] : Vector2.zero;
-            var prevKey = new GeoUvVertKey(_prevVerts[oldVertexIndex], prevUv);
+            var prevKey = new GeoUvVertKey(_prevVerts[oldVertexIndex], prevUv, _geoGrid);
             return _newVertByGeo.TryGetValue(prevKey, out List<int> found)
                 ? (IReadOnlyList<int>)found
                 : Array.Empty<int>();
@@ -445,6 +448,65 @@ namespace liltoon_MCR
                     Debug.LogException(ex);
                 }
             }
+        }
+
+        /// <summary>
+        /// Grid steps per mesh unit for matching vertex positions: <paramref name="perUnit"/> on meshes of one unit or more,
+        /// finer in proportion on smaller ones (many models store 1/100 of their size and scale it up in the transform).
+        /// </summary>
+        public static float GridPerUnit(float perUnit, params Vector3[][] positions)
+        {
+            float reach = 0f;
+            foreach (Vector3[] list in positions)
+                if (list != null)
+                    foreach (Vector3 p in list) reach = Mathf.Max(reach, Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.y), Mathf.Abs(p.z)));
+            return perUnit / Mathf.Clamp(reach, 1e-6f, 1f);
+        }
+    }
+
+    /// <summary>Writes bone weights to a mesh whose vertices need not all have some.</summary>
+    public static class MacaronMeshWeights
+    {
+        /// <summary>
+        /// Mesh.SetBoneWeights refuses the weights of the whole mesh when one vertex has none. Mesh.boneWeights takes such a
+        /// vertex, with the same empty weights as in the source mesh.
+        /// </summary>
+        public static void Write(Mesh mesh, byte[] counts, BoneWeight1[] weights)
+        {
+            int empty = 0, most = 0;
+            foreach (byte c in counts) { if (c == 0) empty++; most = Math.Max(most, c); }
+            if (empty > 0 && most <= 4)
+            {
+                var four = new BoneWeight[counts.Length];
+                for (int v = 0, at = 0; v < counts.Length; at += counts[v++])
+                {
+                    var b = new BoneWeight();
+                    if (counts[v] > 0) { b.boneIndex0 = weights[at].boneIndex; b.weight0 = weights[at].weight; }
+                    if (counts[v] > 1) { b.boneIndex1 = weights[at + 1].boneIndex; b.weight1 = weights[at + 1].weight; }
+                    if (counts[v] > 2) { b.boneIndex2 = weights[at + 2].boneIndex; b.weight2 = weights[at + 2].weight; }
+                    if (counts[v] > 3) { b.boneIndex3 = weights[at + 3].boneIndex; b.weight3 = weights[at + 3].weight; }
+                    four[v] = b;
+                }
+                mesh.boneWeights = four;
+                return;
+            }
+            if (empty > 0)
+            {
+                // More than 4 bones on some vertex: only SetBoneWeights keeps them. The empty vertex gets one entry, which Unity counts as the first bone.
+                var filled = new byte[counts.Length];
+                var all = new List<BoneWeight1>(weights.Length + empty);
+                for (int v = 0, at = 0; v < counts.Length; v++)
+                {
+                    filled[v] = (byte)Math.Max((int)counts[v], 1);
+                    if (counts[v] == 0) all.Add(new BoneWeight1());
+                    for (int c = counts[v]; c > 0; c--) all.Add(weights[at++]);
+                }
+                counts = filled;
+                weights = all.ToArray();
+            }
+            using (var c = new NativeArray<byte>(counts, Allocator.Temp))
+            using (var w = new NativeArray<BoneWeight1>(weights, Allocator.Temp))
+                mesh.SetBoneWeights(c, w);
         }
     }
 }

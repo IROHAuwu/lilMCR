@@ -1468,19 +1468,31 @@ namespace liltoon_MCR
                 VRCExpressionParameters.ValueType vt;
                 if(valueTypes.TryGetValue(p, out vt) && vt == VRCExpressionParameters.ValueType.Float)
                 {
-                    var clip = state.motion as AnimationClip;
-                    if(clip != null)
-                    {
-                        AnimationClip over;
-                        if(clipOverrides != null && clipOverrides.TryGetValue(clip, out over) && over != null) clip = over;
-                        CollectSteppedMotionTimeKeys(clip, GetOrCreate(observations, p));
-                    }
+                    if(state.motion != null) CollectSteppedMotionTimeKeys(state.motion, clipOverrides, new HashSet<Motion>(), GetOrCreate(observations, p));
                 }
             }
         }
 
+        // Motion Time drives every clip below a BlendTree with the same normalized time.
+        private static void CollectSteppedMotionTimeKeys(Motion motion, Dictionary<AnimationClip, AnimationClip> clipOverrides, HashSet<Motion> visited, ParamObservation obs)
+        {
+            if(motion == null || !visited.Add(motion)) return;
+            var tree = motion as BlendTree;
+            if(tree != null)
+            {
+                ChildMotion[] children = tree.children;
+                for(int i = 0; i < children.Length; i++) CollectSteppedMotionTimeKeys(children[i].motion, clipOverrides, visited, obs);
+                return;
+            }
+            var clip = motion as AnimationClip;
+            if(clip == null) return;
+            AnimationClip over;
+            if(clipOverrides != null && clipOverrides.TryGetValue(clip, out over) && over != null) clip = over;
+            CollectSteppedMotionTimeKeys(clip, obs);
+        }
+
         /// <summary>
-        /// Detects stepped / constant-tangent or GameObject.m_IsActive keyframes on a Motion Time clip so dense
+        /// Detects stepped / constant-tangent, GameObject.m_IsActive or object swap (material...) keyframes on a Motion Time clip so dense
         /// discrete radial switches (e.g., 20-step outfit or frame selectors) are protected from low-bit quantization.
         /// </summary>
         private static void CollectSteppedMotionTimeKeys(AnimationClip clip, ParamObservation obs)
@@ -1488,6 +1500,14 @@ namespace liltoon_MCR
             if(clip == null || obs == null) return;
             float len = clip.length;
             if(len <= 1e-5f) return;
+            foreach(EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+            {
+                ObjectReferenceKeyframe[] keys = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                if(keys == null || !Array.Exists(keys, k => k.value != keys[0].value)) continue;     // holds one value all the time
+                for(int k = 0; k < keys.Length; k++)
+                    ParamObservation.AddUniqueFloat(obs.SteppedMotionTimeKeys, Mathf.Clamp01(keys[k].time / len));
+            }
+
             EditorCurveBinding[] bindings = AnimationUtility.GetCurveBindings(clip);
             if(bindings == null || bindings.Length == 0) return;
 
@@ -1906,6 +1926,18 @@ namespace liltoon_MCR
                 }
             }
 
+            // ModularAvatarMergeBlendTree (MA Merge Motion)
+            Type maMotionType = VrcParamApi.MaMergeBlendTreeType;
+            if(maMotionType != null)
+            {
+                foreach(Component c in avatarRoot.GetComponentsInChildren(maMotionType, true))
+                {
+                    if(c == null || VrcParamApi.IsEditorOnly(c.transform, root)) continue;
+                    ScanMotion(VrcParamApi.ReadMember(c, "BlendTree") as Motion, null, valueTypes, observations, null, null,
+                        new HashSet<BlendTree>(), new HashSet<AnimationClip>(), hasCandidateFloat, c.gameObject, remap);
+                }
+            }
+
             // 2. ModularAvatarMenuInstaller
             Type maInstallType = VrcParamApi.MaMenuInstallerType;
             if(maInstallType != null)
@@ -1936,6 +1968,10 @@ namespace liltoon_MCR
                     var ctrl = VrcParamApi.ReadMember(c, "Control") as VRCExpressionsMenu.Control;
                     if(ctrl == null) continue;
                     ScanMenuControl(ctrl, valueTypes, observations, c.gameObject, remap);
+                    // With another source Modular Avatar ignores a menu asset that is still in the field.
+                    if(ctrl.type == VRCExpressionsMenu.Control.ControlType.SubMenu && ctrl.subMenu != null
+                        && string.Equals(VrcParamApi.ReadMember(c, "MenuSource")?.ToString(), "MenuAsset", StringComparison.Ordinal))
+                        ScanExpressionsMenu(ctrl.subMenu, valueTypes, observations, new HashSet<VRCExpressionsMenu>(), c.gameObject, remap);
 
                     bool autoVal = VrcParamApi.ReadMember(c, "automaticValue") is bool av && av;
                     if(autoVal && ctrl.parameter != null && !string.IsNullOrEmpty(ctrl.parameter.name))

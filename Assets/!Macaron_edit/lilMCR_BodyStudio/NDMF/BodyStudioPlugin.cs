@@ -36,6 +36,10 @@ namespace lilMCR.BodyStudio
 
         protected override void Configure()
         {
+            InPhase(BuildPhase.Resolving)
+                .BeforePlugin("nadena.dev.modular-avatar")
+                .Run("lilMCR Body Studio: rest pose", ctx => BodyStudioPosePreview.RestoreRestPoseOnClone(ctx.AvatarRootObject));
+
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("macaron.lilmcr-eye-ao-guard")
                 .BeforePlugin("macaron.lilmcr-menu-studio")
@@ -63,20 +67,13 @@ namespace lilMCR.BodyStudio
             var studios = ctx.AvatarRootObject.GetComponentsInChildren<MacaronBodyStudio>(true);
             if (studios == null || studios.Length == 0) return;
 
-            MacaronBodyStudio active = null;
+            MacaronBodyStudio active = BodyStudioBoneResolver.FindActiveStudio(ctx.AvatarRootObject);
             for (int i = 0; i < studios.Length; i++)
             {
                 MacaronBodyStudio s = studios[i];
-                if (s == null || !s.enabled || !s.gameObject.activeInHierarchy) continue;
-                if (active == null)
-                {
-                    active = s;
-                }
-                else
-                {
-                    Debug.LogWarning("[lilMCR Body Studio] Multiple active MacaronBodyStudio components found; ignoring '"
-                        + s.name + "'.", s);
-                }
+                if (s == null || s == active || !s.enabled || !s.gameObject.activeInHierarchy) continue;
+                Debug.LogWarning("[lilMCR Body Studio] Multiple active MacaronBodyStudio components found; ignoring '"
+                    + s.name + "'.", s);
             }
 
             if (active == null)

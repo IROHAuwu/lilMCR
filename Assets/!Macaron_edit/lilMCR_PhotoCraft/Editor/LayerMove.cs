@@ -68,7 +68,7 @@ namespace Chromaloom
             if(next==MovePosition(d))return false;
             if(d.row!=null){
                 d.row.x=next.x;d.row.y=d.doc.height-next.y-d.row.h;d.row.pixelRevision++;
-                Changed(d.group,d.channel);
+                if(moveDrag==d)Changed(d.group,d.channel,d.row,d);else Changed(d.group,d.channel);
             }else{
                 d.layer.offset=next;
                 UpdateLayer(d.group,d.channel);
@@ -80,7 +80,7 @@ namespace Chromaloom
         {
             var d=moveDrag;
             if(d==null)return;
-            moveDrag=null;
+            moveDrag=null;d.doc?.ReleaseBelow();
             if(cancel||MovePosition(d)==d.start){
                 if(cancel)ApplyCanvasMove(d,d.start);
                 d.group.dirty=d.groupDirty;

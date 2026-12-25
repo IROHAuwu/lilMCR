@@ -54,6 +54,9 @@ namespace liltoon_MCR
             InPhase(BuildPhase.Resolving)
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Param Compressor: read settings", ctx => MacaronParamCompressorPass.TakeSettings(ctx));
+            InPhase(BuildPhase.Generating)
+                .BeforePlugin("nadena.dev.modular-avatar")
+                .Run("lilMCR: one menu", ctx => MacaronLightAdjuster.PlaceModulesInRootMenu(ctx.AvatarRootObject));
             // Remap material-swap animation clips to any cloned build materials created during Resolving, then
             // capture a pre-AAO animator range snapshot (after MA has merged everything, before AAO's
             // EntryExitToBlendTree converts Int layers to Float BlendTrees and wraps Set drivers in __AAO_tmp_).
@@ -142,7 +145,19 @@ namespace liltoon_MCR
             }
             if(remap.Count == 0) return;
 
-            foreach(Renderer r in ctx.AvatarRootObject.GetComponentsInChildren<Renderer>(true))
+            ReplaceRendererMaterials(ctx.AvatarRootObject, remap);
+            ReplaceVrcFuryMaterials(ctx.AvatarRootObject, remap);
+
+            MaterialSyncRemapState state = ctx.GetState<MaterialSyncRemapState>();
+            foreach(KeyValuePair<Material, Material> kv in remap)
+            {
+                state.Remap[kv.Key] = kv.Value;
+            }
+        }
+
+        private static void ReplaceRendererMaterials(GameObject avatar, Dictionary<Material, Material> remap)
+        {
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
             {
                 if(r == null) continue;
                 Material[] mats = r.sharedMaterials;
@@ -150,7 +165,7 @@ namespace liltoon_MCR
                 for(int i = 0; i < mats.Length; i++)
                 {
                     Material repl;
-                    if(mats[i] != null && remap.TryGetValue(mats[i], out repl))
+                    if(mats[i] != null && remap.TryGetValue(mats[i], out repl) && repl != null)
                     {
                         mats[i] = repl;
                         changed = true;
@@ -158,11 +173,36 @@ namespace liltoon_MCR
                 }
                 if(changed) r.sharedMaterials = mats;
             }
+        }
 
-            MaterialSyncRemapState state = ctx.GetState<MaterialSyncRemapState>();
-            foreach(KeyValuePair<Material, Material> kv in remap)
+        // VRCFury makes the clips of its "Material Swap" actions after NDMF has finished, from the materials its components
+        // reference. Any material reference in its serialized data is handled, so it depends on no version of VRCFury.
+        private static void ReplaceVrcFuryMaterials(GameObject avatar, Dictionary<Material, Material> remap)
+        {
+            Type type = VrcParamApi.VrcFuryComponentType;
+            if(type == null) return;
+            foreach(Component c in avatar.GetComponentsInChildren(type, true))
             {
-                state.Remap[kv.Key] = kv.Value;
+                if(c == null || EditorUtility.IsPersistent(c)) continue;
+                using(var so = new SerializedObject(c))
+                {
+                    // [SerializeReference] data can point back at itself.
+                    var seenReferences = new HashSet<long>();
+                    bool changed = false, enter = true;
+                    SerializedProperty p = so.GetIterator();
+                    while(p.Next(enter))
+                    {
+                        enter = p.propertyType == SerializedPropertyType.Generic
+                            || (p.propertyType == SerializedPropertyType.ManagedReference && seenReferences.Add(p.managedReferenceId));
+                        if(p.propertyType != SerializedPropertyType.ObjectReference) continue;
+                        var current = p.objectReferenceValue as Material;
+                        Material replacement;
+                        if(current == null || !remap.TryGetValue(current, out replacement) || replacement == null) continue;
+                        p.objectReferenceValue = replacement;
+                        changed = true;
+                    }
+                    if(changed) so.ApplyModifiedPropertiesWithoutUndo();
+                }
             }
         }
 
@@ -190,12 +230,15 @@ namespace liltoon_MCR
         /// <summary>
         /// Remaps Renderer material-swap ObjectReference curves in avatar animation clips so keyframes pointing to
         /// original disk .mat assets use the synced build clones created during Resolving without mutating disk clips.
+        /// Renderer slots too: Modular Avatar applies a Material Setter / Swap that is always on directly, without a clip.
         /// </summary>
         public static void RemapMaterialSyncClips(BuildContext ctx)
         {
             if(ctx == null || ctx.AvatarRootObject == null) return;
             MaterialSyncRemapState state = ctx.GetState<MaterialSyncRemapState>();
             if(state == null || state.Remap.Count == 0) return;
+
+            ReplaceRendererMaterials(ctx.AvatarRootObject, state.Remap);
 
             var session = new MacaronBuildClipUtility.BuildClipSession(
                 ctx.AvatarRootObject,
@@ -457,7 +500,8 @@ namespace liltoon_MCR
             return bits;
         }
 
-        private static Plan MakePlan(List<VRCExpressionParameters.Parameter> numbers, List<VRCExpressionParameters.Parameter> bools, int steps)
+        private static Plan MakePlan(List<VRCExpressionParameters.Parameter> numbers, List<VRCExpressionParameters.Parameter> bools, int steps,
+            Dictionary<VRCExpressionParameters.Parameter, int> bitCosts)
         {
             var plan = new Plan();
             int nps = Mathf.Clamp(Mathf.CeilToInt((float)numbers.Count / steps), 1, MaxNumbersPerState);
@@ -471,9 +515,8 @@ namespace liltoon_MCR
             if(plan.StateCount == 0) return plan;
             plan.PointerBits = PointerBitsFor(plan.StateCount);
             plan.Added = plan.PointerBits + 8 * plan.NumbersPerState + plan.BoolsPerState;
-            int removed = 0;
-            for(int i = 0; i < plan.Numbers.Count; i++) removed += ParamBitCost(plan.Numbers[i]);
-            for(int i = 0; i < plan.Bools.Count; i++) removed += ParamBitCost(plan.Bools[i]);
+            int removed = plan.Bools.Count;     // 1 bit each
+            for(int i = 0; i < plan.Numbers.Count; i++) removed += bitCosts[plan.Numbers[i]];
             plan.Removed = removed;
             return plan;
         }
@@ -488,10 +531,14 @@ namespace liltoon_MCR
             Plan bestFit = null;
             Plan bestOverflow = null;
 
+            // ParamBitCost is a reflection call and there are thousands of candidate plans.
+            var bitCosts = new Dictionary<VRCExpressionParameters.Parameter, int>(numbers.Count);
+            for(int i = 0; i < numbers.Count; i++) bitCosts[numbers[i]] = ParamBitCost(numbers[i]);
+
             var sortedNumbers = new List<VRCExpressionParameters.Parameter>(numbers);
             sortedNumbers.Sort((a, b) =>
             {
-                int cmp = ParamBitCost(b).CompareTo(ParamBitCost(a));
+                int cmp = bitCosts[b].CompareTo(bitCosts[a]);
                 return cmp != 0 ? cmp : string.CompareOrdinal(a.name, b.name);
             });
 
@@ -504,7 +551,7 @@ namespace liltoon_MCR
                 var narrow = new List<VRCExpressionParameters.Parameter>();
                 for(int i = 0; i < sortedNumbers.Count; i++)
                 {
-                    if(ParamBitCost(sortedNumbers[i]) * steps > 8) worthwhile.Add(sortedNumbers[i]);
+                    if(bitCosts[sortedNumbers[i]] * steps > 8) worthwhile.Add(sortedNumbers[i]);
                     else narrow.Add(sortedNumbers[i]);
                 }
 
@@ -530,13 +577,13 @@ namespace liltoon_MCR
                 }
 
                 for(int bi = 0; bi < boolCandidates.Count; bi++)
-                    EvaluateCandidate(MakePlan(none, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                    EvaluateCandidate(MakePlan(none, boolCandidates[bi], steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
 
                 if(worthwhile.Count > 0)
                 {
-                    EvaluateCandidate(MakePlan(worthwhile, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                    EvaluateCandidate(MakePlan(worthwhile, none, steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                     for(int bi = 0; bi < boolCandidates.Count; bi++)
-                        EvaluateCandidate(MakePlan(worthwhile, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                        EvaluateCandidate(MakePlan(worthwhile, boolCandidates[bi], steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
 
                     // Fill any already-paid free slots in the last state with highest-cost narrow numbers (0 extra slot cost).
                     if(narrow.Count > 0)
@@ -549,9 +596,9 @@ namespace liltoon_MCR
                             var filled = new List<VRCExpressionParameters.Parameter>(worthwhile.Count + take);
                             filled.AddRange(worthwhile);
                             for(int k = 0; k < take; k++) filled.Add(narrow[k]);
-                            EvaluateCandidate(MakePlan(filled, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                            EvaluateCandidate(MakePlan(filled, none, steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                             for(int bi = 0; bi < boolCandidates.Count; bi++)
-                                EvaluateCandidate(MakePlan(filled, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                                EvaluateCandidate(MakePlan(filled, boolCandidates[bi], steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                         }
                     }
 
@@ -561,9 +608,9 @@ namespace liltoon_MCR
                         if(cap >= worthwhile.Count) break;
                         if(cap <= nps) continue;
                         List<VRCExpressionParameters.Parameter> prefix = worthwhile.GetRange(0, cap);
-                        EvaluateCandidate(MakePlan(prefix, none, steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                        EvaluateCandidate(MakePlan(prefix, none, steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                         for(int bi = 0; bi < boolCandidates.Count; bi++)
-                            EvaluateCandidate(MakePlan(prefix, boolCandidates[bi], steps), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
+                            EvaluateCandidate(MakePlan(prefix, boolCandidates[bi], steps, bitCosts), cost, limit, maxSteps, ref bestFit, ref bestOverflow);
                     }
                 }
             }
@@ -634,7 +681,7 @@ namespace liltoon_MCR
             public MacaronParamRangeAnalyzer.PreAaoSnapshot PreAaoSnapshot;
         }
 
-        private static MacaronParamCompressor FirstActive(MacaronParamCompressor[] comps)
+        internal static MacaronParamCompressor FirstActive(MacaronParamCompressor[] comps)
         {
             for(int i = 0; i < comps.Length; i++)
             {

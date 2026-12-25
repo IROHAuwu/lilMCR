@@ -229,7 +229,7 @@ public sealed partial class PhotoCraft {
         if(EditorGUIUtility.editingTextField||ev.type!=EventType.KeyDown)return;
         if(ev.keyCode==KeyCode.Space)spacePan=true;
         else if(ev.keyCode==KeyCode.LeftBracket)radius=Mathf.Max(1,radius/1.2f);
-        else if(ev.keyCode==KeyCode.RightBracket)radius=Mathf.Min(2048,radius*1.2f);
+        else if(ev.keyCode==KeyCode.RightBracket)radius=Mathf.Min(2048,Mathf.Max(radius*1.2f,radius+.5f));
         else if((ev.control||ev.command)&&ev.keyCode==KeyCode.D)ClearSelectionWithUndo(c);
         else if(ev.control&&ev.keyCode==KeyCode.Alpha0)ResetView();
         else if(ev.control&&ev.keyCode==KeyCode.G&&c.psd?.active!=null)WrapLayer(g,c);

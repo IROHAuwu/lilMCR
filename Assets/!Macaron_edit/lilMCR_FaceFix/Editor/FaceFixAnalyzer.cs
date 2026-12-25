@@ -85,6 +85,7 @@ namespace lilMCR.FaceFix
         public bool managedByTriturbo;
         public bool hasAnimZeroConflict;
         public bool hasAnimActive;
+        public float animHeldWeight = float.NaN;   // the one value every clip that uses the key holds it at; NaN: they differ or move it
         public float eyeUnitPeak;
         public float coreEyeUnitPeak;
         public float eyeSocketEnergyRatio;
@@ -486,7 +487,8 @@ namespace lilMCR.FaceFix
 
             var animZero = new HashSet<string>(StringComparer.Ordinal);
             var animActive = new HashSet<string>(StringComparer.Ordinal);
-            ScanAvatarAnimations(avatarRoot, smr, animZero, animActive);
+            var animHeld = new Dictionary<string, float>(StringComparer.Ordinal);
+            ScanAvatarAnimations(avatarRoot, smr, animZero, animActive, animHeld);
 
             float blinkE2L = DotMasked(blinkDelta, blinkDelta, c.leftEyeMask);
             float blinkE2R = DotMasked(blinkDelta, blinkDelta, c.rightEyeMask);
@@ -548,6 +550,7 @@ namespace lilMCR.FaceFix
                     managedByTriturbo = c.triturboManagedModifiers.Contains(name),
                     hasAnimZeroConflict = animZero.Contains(name),
                     hasAnimActive = animActive.Contains(name),
+                    animHeldWeight = animHeld.TryGetValue(name, out float held) ? held : float.NaN,
                     eyeUnitPeak = MaxMaskedMag(deltaV, c.eyelidMask),
                     coreEyeUnitPeak = coreEyeUnitPeak,
                     eyeSocketEnergyRatio = eyeSocketEnergyRatio,
@@ -648,7 +651,8 @@ namespace lilMCR.FaceFix
                     isRigidWholeMouth = st.isRigidWholeMouth,
                     managedByTriturbo = st.managedByTriturbo,
                     hasAnimZeroConflict = st.hasAnimZeroConflict,
-                    hasAnimActive = st.hasAnimActive,
+                    // Clips that hold the key at the edit's own weight show the very face the repair is made for.
+                    hasAnimActive = st.hasAnimActive && !(Mathf.Abs(st.animHeldWeight - w) <= 0.01f),
                     isOverdriven = w < -0.01f || w > 100.01f,
                     modifierForced = forcedModSet.Contains(st.name),
                     modifierExcluded = excludedModSet.Contains(st.name),
@@ -2416,7 +2420,8 @@ namespace lilMCR.FaceFix
             }
         }
 
-        static void ScanAvatarAnimations(GameObject avatarRoot, SkinnedMeshRenderer smr, HashSet<string> animZero, HashSet<string> animActive)
+        static void ScanAvatarAnimations(GameObject avatarRoot, SkinnedMeshRenderer smr, HashSet<string> animZero, HashSet<string> animActive,
+            Dictionary<string, float> animHeld)
         {
             if (avatarRoot == null || smr == null) return;
             var pathByRoot = new Dictionary<Transform, string>();
@@ -2440,16 +2445,20 @@ namespace lilMCR.FaceFix
                     const string prefix = "blendShape.";
                     if (b.propertyName == null || !b.propertyName.StartsWith(prefix, StringComparison.Ordinal)) continue;
                     string shape = b.propertyName.Substring(prefix.Length);
-                    if (animZero.Contains(shape) && animActive.Contains(shape)) continue;
+                    bool heldOpen = !animHeld.TryGetValue(shape, out float held) || !float.IsNaN(held);
+                    if (!heldOpen && animZero.Contains(shape) && animActive.Contains(shape)) continue;
                     AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, b);
                     if (curve == null || curve.length == 0) continue;
                     for (int k = 0; k < curve.length; k++)
                     {
-                        if (animZero.Contains(shape) && animActive.Contains(shape)) break;
                         float v = curve[k].value;
                         if (Mathf.Abs(v) <= 0.01f) animZero.Add(shape);
                         if (Mathf.Abs(v) > 0.01f) animActive.Add(shape);
                     }
+                    if (!heldOpen || FaceFixAnimPatch.Holds(curve, 0f)) continue;
+                    float value = curve[0].value;
+                    bool same = FaceFixAnimPatch.Holds(curve, value) && (!animHeld.ContainsKey(shape) || Mathf.Abs(held - value) <= 0.01f);
+                    animHeld[shape] = same ? value : float.NaN;
                 }
             }
         }

@@ -217,12 +217,14 @@ namespace Chromaloom
             foreach(int i in g.slots){
                 if(!Matches(g,i,materials))throw new Exception(L("材質已變更，請重新讀取。","マテリアルが変更されました。再読み込みしてください。"));
                 var sourceMat=g.source;
+                // The channels are written to the material on the model; after "reopen draft" its shader can differ from the draft's.
+                var target=g.original;
                 var groupRef=g;
                 bool copyGradation=g.original!=g.source&&sourceMat&&sourceMat.HasProperty("_MainGradationStrength");
                 float gradation=copyGradation?sourceMat.GetFloat("_MainGradationStrength"):0f;
                 liltoon_MCR.MacaronPreviewCoordinator.SetPropertyBlockLayer(mesh,i,MpbLayerId,mp=>{
-                    if(!sourceMat||groupRef.channels==null)return;
-                    foreach(var c in groupRef.channels)c.Set(sourceMat,mp);
+                    if(!sourceMat||!target||groupRef.channels==null)return;
+                    foreach(var c in groupRef.channels)c.Set(target,mp);
                     if(copyGradation)mp.SetFloat("_MainGradationStrength",gradation);
                 },MpbLayerPriority);
                 g.activeSlots.Add(i);
@@ -237,20 +239,20 @@ namespace Chromaloom
         {
             foreach(var c in g.channels)
                 if(c.psd!=null&&c.input&&(c.enabled||c==channel)&&!c.result)
-                    c.Render(Fx,g.source.HasProperty(c.hsvg));
+                    c.Render(Fx,g.original.HasProperty(c.hsvg));
             bool previous=g.psdPreview;
             g.psdPreview=g.channels.Any(c=>c.enabled&&c.psd!=null&&c.result);
-            RefreshCanvas(channel,g.source);
+            RefreshCanvas(channel,g.original);
             if(!compare&&(g.psdPreview||previous))Preview(g);
         }
 
         void UpdateLayer(Group g,Channel c){
-            c.Render(Fx,g.source.HasProperty(c.hsvg));
+            c.Render(Fx,g.original.HasProperty(c.hsvg));
             UpdateLayerAppearance(g,c);
         }
         void UpdateLayerAppearance(Group g,Channel c){
             g.dirty=true;
-            RefreshCanvas(c,g.source);Preview(g);
+            RefreshCanvas(c,g.original);Preview(g);
         }
         void Add(Group g,Channel c,bool paint){
             focus=new Edit{paint=paint,title=(paint?L("繪製 ","描画 "):L("調整 ","調整 "))+(c.edits.Count+1)};
@@ -342,7 +344,7 @@ namespace Chromaloom
             if(!Matches(g))throw new Exception(L("模型已改變","モデルが変更されました。"));
             if((!allowExitingEditMode&&EditorApplication.isPlayingOrWillChangePlaymode)||EditorApplication.isPlaying||AnimationMode.InAnimationMode())throw new Exception(L("請先退出播放或動畫預覽","再生またはアニメーションのプレビューを終了してください。"));
             if(!AssetDatabase.Contains(g.source)||g.channels.Any(c=>c.input&&!AssetDatabase.Contains(c.input)))throw new Exception(L("請使用專案內的材質和貼圖。","プロジェクト内のマテリアルとテクスチャを使用してください。"));
-            foreach(var c in g.channels)c.Render(Fx,g.source.HasProperty(c.hsvg));
+            foreach(var c in g.channels)c.Render(Fx,g.original.HasProperty(c.hsvg));
             if(merge)Validate(g.original,g.channels);
             const string folder="Assets/lilMCR/PhotoCraft";
             if(!AssetDatabase.IsValidFolder("Assets/lilMCR"))AssetDatabase.CreateFolder("Assets","lilMCR");
@@ -440,8 +442,8 @@ namespace Chromaloom
             var tmp=Instantiate(draft);
             Restore(g);foreach(var c in g.channels)c.Clear();
             ReleaseCanvas();focus=null;ClearUndo();g.source=tmp.start;g.channels=tmp.channels;DestroyImmediate(tmp);
-            foreach(var c in g.channels){c.Index();c.Render(Fx,g.source.HasProperty(c.hsvg));}
-            g.dirty=true;RefreshCanvas(g.channels[g.tab],g.source);Preview(g);
+            foreach(var c in g.channels){c.Index();c.Render(Fx,g.original.HasProperty(c.hsvg));}
+            g.dirty=true;RefreshCanvas(g.channels[g.tab],g.original);Preview(g);
         }
     }
 }

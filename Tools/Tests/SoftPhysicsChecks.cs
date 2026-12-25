@@ -1342,6 +1342,11 @@ public static class SoftPhysicsChecks
 
     // ------------------------------------------------------------------ menu
 
+    // lilMCR > Soft Physics > the switch, each with an icon.
+    static bool InSoftMenu(VRCAvatarDescriptor d, Func<VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control, bool> match)
+        => d.expressionsMenu.controls.Any(m => m.name == "lilMCR" && m.icon && m.subMenu != null
+            && m.subMenu.controls.Any(c => c.icon && c.subMenu != null && c.subMenu.controls.Any(x => x.icon && match(x))));
+
     static void MenuParameters()
     {
         foreach (SoftMenu menu in Enum.GetValues(typeof(SoftMenu)))
@@ -1359,7 +1364,7 @@ public static class SoftPhysicsChecks
                     Check(label + "starts on", all.All(p => p.defaultValue == 1f && p.saved));
                     Check(label + "no leftovers", d.GetComponentsInChildren<Transform>(true).All(t => t.name != "MCR_SoftMenu"));
                     if (menu == SoftMenu.None) continue;
-                    Check(label + "in the menu", d.expressionsMenu != null && d.expressionsMenu.controls.Any(c => c.subMenu != null && c.subMenu.controls.Any(x => x.parameter?.name == "MCR_Soft/Motion")));
+                    Check(label + "in the menu", d.expressionsMenu != null && InSoftMenu(d, x => x.parameter?.name == "MCR_Soft/Motion"));
                     var fx = d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
                     Check(label + "animator parameter", fx.parameters.Any(p => p.name == "MCR_Soft/Motion" && p.type == AnimatorControllerParameterType.Float && p.defaultFloat == 1f));
                     foreach (VRCPhysBoneBase pb in d.GetComponentsInChildren<VRCPhysBoneBase>(true).Where(b => b.GetRootTransform().name != "Pendulum"))
@@ -3247,7 +3252,7 @@ public static class SoftPhysicsChecks
                 string quality = Get(Plan(f), "quality").ToString();
                 var d = f.Build().GetComponent<VRCAvatarDescriptor>();
                 bool shapes = d.GetComponentsInChildren<SkinnedMeshRenderer>(true).Any(r => Enumerable.Range(0, r.sharedMesh.blendShapeCount).Any(i => r.sharedMesh.GetBlendShapeName(i).StartsWith("MCR_Soft_")));
-                bool entry = d.expressionsMenu.controls.Any(c => c.subMenu != null && c.subMenu.controls.Any(x => x.subParameters != null && x.subParameters.Any(p => p?.name == "MCR_Soft/Shape")));
+                bool entry = InSoftMenu(d, x => x.subParameters != null && x.subParameters.Any(p => p?.name == "MCR_Soft/Shape"));
                 bool synced = d.expressionParameters.parameters.Any(p => p.name == "MCR_Soft/Shape");
                 Debug.Log($"MCR INFO menu: {quality}, shapes {shapes}, entry {entry}, synced {synced}");
                 Check($"{quality}: menu entry {entry} and parameter {synced} as the shapes {shapes}", entry == shapes && synced == shapes);

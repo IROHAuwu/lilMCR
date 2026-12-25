@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
+using liltoon_MCR;
 using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEngine;
@@ -294,6 +296,8 @@ namespace lilMCR.MenuStudio
             var raw = model.avatar.GetComponentsInChildren(s_menuBaseType, true);
             var activeList = new List<Component>();
             var absorbedDressers = new HashSet<Component>();
+            s_hierarchyOrder.Clear();
+            for (int i = 0; i < raw.Length; i++) if (raw[i] != null) s_hierarchyOrder[raw[i]] = i;
 
             foreach (var c in raw)
             {
@@ -365,6 +369,7 @@ namespace lilMCR.MenuStudio
                     liComponent = c,
                     liSourceObject = c.gameObject,
                     liParentFolder = ResolveFolderParent(c),
+                    liOrder = OrderOf(c),
                 };
                 folderSlotPending[c] = slot;
             }
@@ -386,15 +391,19 @@ namespace lilMCR.MenuStudio
 
             // Collect AutoDressers (not absorbed into CostumeChanger) & AutoDresserSettings
             Component dresserSettings = null;
+            int settingsCount = 0;
             var freeDressers = new List<Component>();
             foreach (var c in activeList)
             {
                 if (s_autoDresserSettingsType != null && s_autoDresserSettingsType.IsInstanceOfType(c))
-                    dresserSettings = c;
+                {
+                    if (MacaronCore.IsActiveInAvatar(c.transform, root)) { dresserSettings = c; settingsCount++; }
+                }
                 else if (s_autoDresserType != null && s_autoDresserType.IsInstanceOfType(c) && !absorbedDressers.Contains(c))
                     freeDressers.Add(c);
             }
 
+            if (settingsCount != 1) dresserSettings = null;   // lilycalInventory uses them only when there is one
             if (freeDressers.Count > 0)
                 AddAutoDressers(model, freeDressers, dresserSettings, folderPages, maSlotByItem);
 
@@ -451,8 +460,48 @@ namespace lilMCR.MenuStudio
                     liComponent = c,
                     liSourceObject = c.gameObject,
                     liParentFolder = ResolveFolderParent(c),
+                    liOrder = OrderOf(c),
                 });
             }
+            SortPages(model);
+            s_hierarchyOrder.Clear();
+        }
+
+        static readonly Dictionary<Component, int> s_hierarchyOrder = new Dictionary<Component, int>();
+
+        /// <summary>Position in the hierarchy; the object lilycalInventory adds for dressers without settings comes first (-1).</summary>
+        static int OrderOf(Component c)
+        {
+            int i;
+            return c != null && s_hierarchyOrder.TryGetValue(c, out i) ? i : -1;
+        }
+
+        /// <summary>
+        /// The order of the built menu. lilycalInventory adds all kinds together in hierarchy order to the avatar's menu,
+        /// before MA adds what installers bring. Under an MA menu item it adds children one kind after the other instead.
+        /// </summary>
+        static void SortPages(MSModel model)
+        {
+            foreach (var page in model.pages.Values)
+            {
+                var own = page.slots.FindAll(s => s.kind == MSSlotKind.LilycalInventory);
+                if (own.Count == 0) continue;
+                bool underItem = MSModel.PathTo(page).Exists(p => p.owner != null);
+                page.slots.RemoveAll(s => s.kind == MSSlotKind.LilycalInventory);
+                int at = underItem ? -1 : page.slots.FindIndex(s => s.installer != null);
+                page.slots.InsertRange(at >= 0 ? at : page.slots.Count,
+                    own.OrderBy(s => underItem ? KindRank(s) : 0).ThenBy(s => s.liOrder).ToList());
+            }
+        }
+
+        static int KindRank(MSSlot s)
+        {
+            if (s.liAutoDresser) return 3;
+            if (s.liComponent == null || IsMenuFolder(s.liComponent)) return 0;
+            if (s_smoothChangerType != null && s_smoothChangerType.IsInstanceOfType(s.liComponent)) return 2;
+            if (s_costumeChangerType != null && s_costumeChangerType.IsInstanceOfType(s.liComponent)) return 3;
+            if (s_presetType != null && s_presetType.IsInstanceOfType(s.liComponent)) return 4;
+            return 1;
         }
 
         static void AddCostumeChanger(
@@ -522,6 +571,7 @@ namespace lilMCR.MenuStudio
                         liComponent = changer,
                         liSourceObject = changer.gameObject,
                         liParentFolder = ResolveFolderParent(changer),
+                        liOrder = OrderOf(changer),
                     });
                 }
             }
@@ -565,6 +615,7 @@ namespace lilMCR.MenuStudio
                     liCostumeIndex = i,
                     liParentFolder = ovFolder,
                     liSourceObject = changer.gameObject,
+                    liOrder = OrderOf(changer),
                 });
             }
         }
@@ -576,7 +627,7 @@ namespace lilMCR.MenuStudio
             Dictionary<Component, MSPage> folderPages,
             Dictionary<ModularAvatarMenuItem, MSSlot> maSlotByItem)
         {
-            string groupName = settingsComp != null ? RawMenuName(settingsComp) : "Costume";
+            string groupName = settingsComp != null ? RawMenuName(settingsComp) : "AutoDresser";   // the names lilycalInventory uses
             var groupIcon = settingsComp != null && s_iconField != null ? s_iconField.GetValue(settingsComp) as Texture2D : null;
             var settingsMA = GetParentOverrideMA(settingsComp);
             MSPage groupPage = null;
@@ -588,7 +639,7 @@ namespace lilMCR.MenuStudio
             {
                 var baseParent = settingsComp != null ? GetBasePage(model, ResolveFolderParent(settingsComp), folderPages) : model.root;
                 string leaf;
-                MSPage targetParent = ResolveSlashPath(model, baseParent, groupName, out leaf, settingsComp != null ? settingsComp : dressers[0]);
+                MSPage targetParent = ResolveSlashPath(model, baseParent, groupName, out leaf, settingsComp);
                 groupPage = new MSPage
                 {
                     key = settingsComp != null ? (object)settingsComp : "LI AutoDresser",
@@ -606,6 +657,7 @@ namespace lilMCR.MenuStudio
                     liComponent = settingsComp,
                     liSourceObject = settingsComp != null ? settingsComp.gameObject : null,
                     liAutoDresser = true,
+                    liOrder = OrderOf(settingsComp),
                 });
             }
 
@@ -626,7 +678,7 @@ namespace lilMCR.MenuStudio
                 var folder = ResolveFolderParent(d);
                 MSPage targetBase = folder != null ? GetBasePage(model, folder, folderPages) : (groupPage ?? model.root);
                 string leaf;
-                MSPage targetPage = ResolveSlashPath(model, targetBase, RawMenuName(d), out leaf, d);
+                MSPage targetPage = ResolveSlashPath(model, targetBase, RawMenuName(d), out leaf, settingsComp);
                 var icon = s_iconField != null ? s_iconField.GetValue(d) as Texture2D : null;
                 targetPage.slots.Add(new MSSlot
                 {
@@ -638,6 +690,7 @@ namespace lilMCR.MenuStudio
                     liParentFolder = folder,
                     liSourceObject = d.gameObject,
                     liAutoDresser = true,
+                    liOrder = OrderOf(settingsComp),   // the dressers become choices of one Costume Changer there
                 });
             }
         }
@@ -681,7 +734,8 @@ namespace lilMCR.MenuStudio
                 MSSlot found = null;
                 foreach (var existing in cur.slots)
                 {
-                    if (existing.type == VRCExpressionsMenu.Control.ControlType.SubMenu &&
+                    // What an installer brings joins the menu later, so it cannot take these controls.
+                    if (existing.installer == null && existing.type == VRCExpressionsMenu.Control.ControlType.SubMenu &&
                         string.Equals(MSEdit.PlainName(existing.name), MSEdit.PlainName(folderName), StringComparison.Ordinal))
                     {
                         found = existing;
@@ -708,6 +762,7 @@ namespace lilMCR.MenuStudio
                     submenu = sub,
                     liComponent = null,
                     liSourceObject = null,
+                    liOrder = OrderOf(contextComp),
                 });
                 cur = sub;
             }

@@ -98,11 +98,11 @@ namespace lilMCR.EyeAOCap
             if (!separate)
             {
                 var origFaceMesh = face.sharedMesh;
-                var combined = EyeCapBuilder.CombineWithFace(origFaceMesh, result.cap);
+                var mats = face.sharedMaterials.ToList();
+                var combined = EyeCapBuilder.CombineWithFace(origFaceMesh, result.cap, mats.Count);
                 ctx.AssetSaver.SaveAsset(combined);
                 MacaronBuildMaterialMap.RegisterObjectReplacement(ctx.AvatarRootObject, origFaceMesh, combined);
-                var mats = face.sharedMaterials.ToList();
-                while (mats.Count < origFaceMesh.subMeshCount) mats.Add(mats.Count > 0 ? mats[mats.Count - 1] : null);
+                while (mats.Count < origFaceMesh.subMeshCount) mats.Add(mat);
                 mats.Add(mat);
                 face.sharedMesh = combined;
                 face.sharedMaterials = mats.ToArray();
@@ -231,45 +231,24 @@ namespace lilMCR.EyeAOCap
             public static bool CreateMenuToggle(GameObject avatarRoot, GameObject lid, string label, string parameterName, bool defaultOn)
             {
                 Type tItem = MAType("ModularAvatarMenuItem");
-                Type tInstaller = MAType("ModularAvatarMenuInstaller");
                 Type tToggle = MAType("ModularAvatarObjectToggle");
                 Type tToggled = MAType("ToggledObject");
                 Type tRef = MAType("AvatarObjectReference");
-                if (tItem == null || tInstaller == null || tToggle == null || tToggled == null || tRef == null) return false;
+                if (tItem == null || tToggle == null || tToggled == null || tRef == null) return false;
                 if (FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control") == null) return false;
 
                 // MA shows the menu item's object name when no label is set.
                 var menu = new GameObject(label);
-                Transform mcrRoot = MacaronContainer.FindRoot(avatarRoot);
-                Component rootMenuItem = mcrRoot != null && mcrRoot.gameObject.activeInHierarchy
-                    ? mcrRoot.GetComponent(tItem)
-                    : null;
-                bool nestUnderMcrRoot = false;
-                if (rootMenuItem is Behaviour rootBeh && rootBeh.enabled)
-                {
-                    object rootCtrl = GetMember(rootMenuItem, "Control");
-                    object rootCtrlType = rootCtrl != null ? GetMember(rootCtrl, "type") : null;
-                    object rootMenuSource = GetMember(rootMenuItem, "MenuSource");
-                    nestUnderMcrRoot = rootCtrlType != null && rootCtrlType.ToString() == "SubMenu"
-                        && rootMenuSource != null && rootMenuSource.ToString() == "Children";
-                }
-                if (nestUnderMcrRoot)
-                {
-                    menu.transform.SetParent(mcrRoot, false);
-                }
-                else
-                {
-                    menu.transform.SetParent(avatarRoot.transform, false);
-                    menu.AddComponent(tInstaller);
-                }
+                menu.transform.SetParent(avatarRoot.transform, false);
 
                 Component item = menu.AddComponent(tItem);
-                object ctrl = CreateVrcMenuControl(label, "Toggle", parameterName, 1f);
+                object ctrl = CreateVrcMenuControl(label, "Toggle", parameterName, 1f, MacaronLightAdjuster.MenuIcon("MCR_Icon_EyeWhite"));
                 if (ctrl != null) SetMember(item, "Control", ctrl);
                 SetMember(item, "isSynced", true);
                 SetMember(item, "isSaved", true);
                 SetMember(item, "isDefault", defaultOn);
-                SetMember(item, "automaticValue", true);
+                // Two faces share the parameter: with automatic values MA would give each toggle a value of its own.
+                SetMember(item, "automaticValue", false);
                 SetMember(item, "label", label);
 
                 Component toggle = menu.AddComponent(tToggle);
@@ -279,6 +258,7 @@ namespace lilMCR.EyeAOCap
                 SetMember(entry, "Active", true);
                 objs.Add(entry);
                 SetMember(toggle, "Objects", objs);
+                MacaronLightAdjuster.PlaceInRootMenu(avatarRoot, menu);
                 return true;
             }
 
@@ -292,13 +272,14 @@ namespace lilMCR.EyeAOCap
                 return obj;
             }
 
-            private static object CreateVrcMenuControl(string name, string controlTypeName, string paramName, float value)
+            private static object CreateVrcMenuControl(string name, string controlTypeName, string paramName, float value, Texture2D icon)
             {
                 Type ctrlType = FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu+Control");
                 if (ctrlType == null) return null;
 
                 object ctrl = Activator.CreateInstance(ctrlType);
                 SetMember(ctrl, "name", name);
+                SetMember(ctrl, "icon", icon);
                 SetEnum(ctrl, "type", controlTypeName);
                 // A fixed ASCII name: an automatic parameter would be named after the label, which follows the lilMCR
                 // language, so switching the language would rename the parameter and drop the saved state.
@@ -440,7 +421,7 @@ namespace lilMCR.EyeAOCap
                 try
                 {
                     if (result.cap == null) break;
-                    combined = EyeCapBuilder.CombineWithFace(srcMesh, result.cap);
+                    combined = EyeCapBuilder.CombineWithFace(srcMesh, result.cap, proxySmr.sharedMaterials.Length);
                     combined.hideFlags = HideFlags.HideAndDontSave;
                     mat = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
                     int sub = combined.subMeshCount;
@@ -449,7 +430,7 @@ namespace lilMCR.EyeAOCap
                     {
                         proxySmr.sharedMesh = combined;
                         var list = new List<Material>(mats);
-                        while (list.Count < sub - 1) list.Add(list.Count > 0 ? list[list.Count - 1] : null);
+                        while (list.Count < sub - 1) list.Add(mat);
                         list.Add(mat);
                         proxySmr.sharedMaterials = list.ToArray();
                     }
@@ -504,7 +485,7 @@ namespace lilMCR.EyeAOCap
                 if (mats.Length > sub - 1) return;
                 smr.sharedMesh = mesh;
                 var list = new List<Material>(mats);
-                while (list.Count < sub - 1) list.Add(list.Count > 0 ? list[list.Count - 1] : null);
+                while (list.Count < sub - 1) list.Add(mat);
                 list.Add(mat);
                 smr.sharedMaterials = list.ToArray();
             }

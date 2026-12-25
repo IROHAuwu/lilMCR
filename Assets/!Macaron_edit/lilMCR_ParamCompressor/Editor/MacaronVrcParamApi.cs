@@ -357,6 +357,7 @@ namespace liltoon_MCR
         private static FieldInfo s_raycastParamField;
 
         private static Type s_vrcFuryType;
+        private static Type s_vrcFuryComponentType;     // base class of every VRCFury component
         private static FieldInfo s_vfContentField;
         private static FieldInfo s_vfConfigField;
         private static FieldInfo s_vfConfigFeaturesField;
@@ -367,6 +368,7 @@ namespace liltoon_MCR
         private static FieldInfo s_maNativeFtBehaviorsField;
 
         private static Type s_maMergeAnimatorType;
+        private static Type s_maMergeBlendTreeType;
         private static Type s_maMenuInstallerType;
         private static Type s_maMenuItemType;
         private static Type s_msCycleType;
@@ -384,9 +386,11 @@ namespace liltoon_MCR
                 {
                     if(s_vrcRaycastType == null) s_vrcRaycastType = asm.GetType("VRC.SDK3.Avatars.Components.VRCRaycast", false);
                     if(s_vrcFuryType == null) s_vrcFuryType = asm.GetType("VF.Model.VRCFury", false);
+                    if(s_vrcFuryComponentType == null) s_vrcFuryComponentType = asm.GetType("VF.Component.VRCFuryComponent", false);
                     if(s_maSyncParamSeqType == null) s_maSyncParamSeqType = asm.GetType("nadena.dev.modular_avatar.core.ModularAvatarSyncParameterSequence", false);
                     if(s_maNativeFtType == null) s_maNativeFtType = asm.GetType("nadena.dev.modular_avatar.core.ModularAvatarNativeFT", false);
                     if(s_maMergeAnimatorType == null) s_maMergeAnimatorType = asm.GetType("nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator", false);
+                    if(s_maMergeBlendTreeType == null) s_maMergeBlendTreeType = asm.GetType("nadena.dev.modular_avatar.core.ModularAvatarMergeBlendTree", false);
                     if(s_maMenuInstallerType == null) s_maMenuInstallerType = asm.GetType("nadena.dev.modular_avatar.core.ModularAvatarMenuInstaller", false);
                     if(s_maMenuItemType == null) s_maMenuItemType = asm.GetType("nadena.dev.modular_avatar.core.ModularAvatarMenuItem", false);
                     if(s_msCycleType == null) s_msCycleType = asm.GetType("lilMCR.MenuStudio.MacaronMenuCycle", false);
@@ -416,7 +420,9 @@ namespace liltoon_MCR
             catch(Exception) { }
         }
 
+        public static Type VrcFuryComponentType { get { EnsureTypesResolved(); return s_vrcFuryComponentType ?? s_vrcFuryType; } }
         public static Type MaMergeAnimatorType { get { EnsureTypesResolved(); return s_maMergeAnimatorType; } }
+        public static Type MaMergeBlendTreeType { get { EnsureTypesResolved(); return s_maMergeBlendTreeType; } }
         public static Type MaMenuInstallerType { get { EnsureTypesResolved(); return s_maMenuInstallerType; } }
         public static Type MaMenuItemType { get { EnsureTypesResolved(); return s_maMenuItemType; } }
         public static Type MsCycleType { get { EnsureTypesResolved(); return s_msCycleType; } }

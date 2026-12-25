@@ -12,17 +12,25 @@ namespace lilMCR.FaceFix
     /// most of them as 0, just to reset the face; for an edit key that would undo the user's edit and leave the repair
     /// mismatched. A curve on an edit key whose keys are all 0 is turned into the user's edit weight in a copy of the
     /// clip; curves where an expression really uses the key (any non-zero key) are left as they are.
+    /// For an edit written into the base mesh it is the other way round: a curve that holds the key at the edit weight
+    /// would add the edit a second time and is turned into 0.
     /// Only copies are changed (saved with the build); the project's animations are never touched.
     /// </summary>
     internal static class FaceFixAnimPatch
     {
         const string ShapePrefix = "blendShape.";
 
-        /// <summary>Patches the avatar's controllers (descriptor layers, Animators, MA Merge Animator). Returns patched curves.</summary>
+        /// <summary>Patches the avatar's controllers (descriptor layers, Animators, MA Merge Animator) and MA Merge Motions. Returns patched curves.</summary>
         public static int Apply(GameObject avatar, SkinnedMeshRenderer face, Dictionary<string, float> editWeights, Action<UnityEngine.Object> save,
-            HashSet<AnimationClip> skipClips = null, HashSet<string> skipClipNames = null, HashSet<RuntimeAnimatorController> skipControllers = null)
+            HashSet<AnimationClip> skipClips = null, HashSet<string> skipClipNames = null, HashSet<RuntimeAnimatorController> skipControllers = null) =>
+            ApplyWithBaked(avatar, face, editWeights, null, save, skipClips, skipClipNames, skipControllers);
+
+        /// <summary>bakedWeights: former weights of the edit keys that are now part of the base mesh.</summary>
+        public static int ApplyWithBaked(GameObject avatar, SkinnedMeshRenderer face, Dictionary<string, float> editWeights, Dictionary<string, float> bakedWeights,
+            Action<UnityEngine.Object> save, HashSet<AnimationClip> skipClips, HashSet<string> skipClipNames, HashSet<RuntimeAnimatorController> skipControllers)
         {
-            if (avatar == null || face == null || editWeights == null || editWeights.Count == 0) return 0;
+            if (avatar == null || face == null) return 0;
+            if ((editWeights == null || editWeights.Count == 0) && (bakedWeights == null || bakedWeights.Count == 0)) return 0;
             int patched = 0;
 
             var clippedByPath = new Dictionary<string, Dictionary<AnimationClip, AnimationClip>>(StringComparer.Ordinal);
@@ -38,30 +46,7 @@ namespace lilMCR.FaceFix
                 }
                 if (reboundCache.TryGetValue(rc, out var cachedRebound)) return cachedRebound;
 
-                if (!clippedByPath.TryGetValue(path, out var pathClipCache))
-                {
-                    pathClipCache = new Dictionary<AnimationClip, AnimationClip>();
-                    clippedByPath[path] = pathClipCache;
-                }
-
-                var localMap = new Dictionary<AnimationClip, AnimationClip>();
-                foreach (var clip in MacaronCore.CollectControllerClips(rc))
-                {
-                    if (clip == null || localMap.ContainsKey(clip)) continue;
-                    if (ShouldSkipClip(clip, skipClips, skipClipNames)) continue;
-                    if (!pathClipCache.TryGetValue(clip, out var copy))
-                    {
-                        copy = PatchClip(clip, path, editWeights, ref patched);
-                        pathClipCache[clip] = copy;
-                        if (copy != null)
-                        {
-                            if (save != null) save(copy);
-                            MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, copy);
-                        }
-                    }
-                    if (copy != null) localMap[clip] = copy;
-                }
-
+                var localMap = PatchClips(MacaronCore.CollectControllerClips(rc), path);
                 if (localMap.Count == 0)
                 {
                     reboundCache[rc] = rc;
@@ -72,6 +57,34 @@ namespace lilMCR.FaceFix
                 var result = rebound != null ? rebound : rc;
                 reboundCache[rc] = result;
                 return result;
+            }
+
+            Dictionary<AnimationClip, AnimationClip> PatchClips(List<AnimationClip> clips, string path)
+            {
+                if (!clippedByPath.TryGetValue(path, out var pathClipCache))
+                {
+                    pathClipCache = new Dictionary<AnimationClip, AnimationClip>();
+                    clippedByPath[path] = pathClipCache;
+                }
+
+                var localMap = new Dictionary<AnimationClip, AnimationClip>();
+                foreach (var clip in clips)
+                {
+                    if (clip == null || localMap.ContainsKey(clip)) continue;
+                    if (ShouldSkipClip(clip, skipClips, skipClipNames)) continue;
+                    if (!pathClipCache.TryGetValue(clip, out var copy))
+                    {
+                        copy = PatchClip(clip, path, editWeights, bakedWeights, ref patched);
+                        pathClipCache[clip] = copy;
+                        if (copy != null)
+                        {
+                            if (save != null) save(copy);
+                            MacaronBuildMaterialMap.RegisterObjectReplacement(avatar, clip, copy);
+                        }
+                    }
+                    if (copy != null) localMap[clip] = copy;
+                }
+                return localMap;
             }
 
             // VRCAvatarDescriptor layers: paths from the avatar root
@@ -141,6 +154,16 @@ namespace lilMCR.FaceFix
                 var rebound = PatchController(rc, path);
                 if (rebound != null && rebound != rc) Write(m, "animator", rebound);
             }
+
+            // MA Merge Motion (Blend Tree): the same path rules
+            foreach (var m in MacaronCore.MergeMotions(avatar))
+            {
+                var motion = MacaronCore.ReadMergeMotion(m);
+                Transform basis = MacaronCore.ResolveMergeAnimatorPathRoot(m, avatar.transform);
+                if (motion == null || !face.transform.IsChildOf(basis)) continue;
+                var map = PatchClips(MacaronCore.CollectMotionClips(motion), AnimationUtility.CalculateTransformPath(face.transform, basis));
+                if (map.Count > 0) MacaronCore.WriteMergeMotion(m, MacaronBuildClipUtility.RebindOneMotion(motion, map, save));
+            }
             return patched;
         }
 
@@ -175,20 +198,25 @@ namespace lilMCR.FaceFix
             return false;
         }
 
-        /// <summary>A copy of the clip with all-zero edit-key curves set to the edit weight, or null when nothing changes.</summary>
-        static AnimationClip PatchClip(AnimationClip clip, string facePath, Dictionary<string, float> editWeights, ref int patched)
+        /// <summary>
+        /// A copy of the clip with all-zero edit-key curves set to the edit weight and baked keys held at their former
+        /// weight set to 0, or null when nothing changes.
+        /// </summary>
+        static AnimationClip PatchClip(AnimationClip clip, string facePath, Dictionary<string, float> editWeights, Dictionary<string, float> bakedWeights, ref int patched)
         {
             AnimationClip copy = null;
             foreach (var b in AnimationUtility.GetCurveBindings(clip))
             {
                 if (b.type != typeof(SkinnedMeshRenderer) || b.path != facePath || b.propertyName == null || !b.propertyName.StartsWith(ShapePrefix, StringComparison.Ordinal)) continue;
-                float w;
-                if (!editWeights.TryGetValue(b.propertyName.Substring(ShapePrefix.Length), out w)) continue;
+                string shape = b.propertyName.Substring(ShapePrefix.Length);
+                float from = 0f, to = 0f;
+                if ((editWeights == null || !editWeights.TryGetValue(shape, out to))
+                    && (bakedWeights == null || !bakedWeights.TryGetValue(shape, out from))) continue;
                 var curve = AnimationUtility.GetEditorCurve(clip, b);
-                if (curve == null || curve.length == 0 || !AllZero(curve)) continue;
+                if (curve == null || curve.length == 0 || !Holds(curve, from)) continue;
                 if (copy == null) { copy = UnityEngine.Object.Instantiate(clip); copy.name = clip.name; }
                 var keys = curve.keys;
-                for (int k = 0; k < keys.Length; k++) { keys[k].value = w; keys[k].inTangent = 0f; keys[k].outTangent = 0f; }
+                for (int k = 0; k < keys.Length; k++) { keys[k].value = to; keys[k].inTangent = 0f; keys[k].outTangent = 0f; }
                 AnimationUtility.SetEditorCurve(copy, b, new AnimationCurve(keys));
                 patched++;
             }
@@ -201,13 +229,14 @@ namespace lilMCR.FaceFix
             return u * u * u * p0 + 3.0 * u * u * s * p1 + 3.0 * u * s * s * p2 + s * s * s * p3;
         }
 
-        static bool AllZero(AnimationCurve c)
+        /// <summary>Does the curve stay at the value all the time (within 0.01)?</summary>
+        internal static bool Holds(AnimationCurve c, float held)
         {
             var keys = c.keys;
             if (keys == null || keys.Length == 0) return true;
             for (int i = 0; i < keys.Length; i++)
             {
-                if (Mathf.Abs(keys[i].value) > 0.01f) return false;
+                if (Mathf.Abs(keys[i].value - held) > 0.01f) return false;
                 if (i + 1 < keys.Length)
                 {
                     float dt = keys[i + 1].time - keys[i].time;
@@ -224,8 +253,8 @@ namespace lilMCR.FaceFix
                         double w0 = useOutW ? Math.Max(0.0, Math.Min(1.0, (double)keys[i].outWeight)) : (1.0 / 3.0);
                         double w1 = useInW ? Math.Max(0.0, Math.Min(1.0, (double)keys[i + 1].inWeight)) : (1.0 / 3.0);
 
-                        double p0 = keys[i].value;
-                        double p3 = keys[i + 1].value;
+                        double p0 = (double)keys[i].value - held;
+                        double p3 = (double)keys[i + 1].value - held;
                         double p1 = p0 + (double)outTan * w0 * dt;
                         double p2 = p3 - (double)inTan * w1 * dt;
 

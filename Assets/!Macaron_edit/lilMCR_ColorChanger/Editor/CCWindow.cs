@@ -291,7 +291,7 @@ namespace liltoon_MCR.ColorChanger
             foreach(Renderer r in target.GetComponentsInChildren<Renderer>(true))
             {
                 if(!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue;
-                if(r.CompareTag("EditorOnly")) continue;
+                if(CCMesh.IsEditorOnly(r, target.transform)) continue;
                 Mesh m = CCMesh.SharedMesh(r);
                 sb.Append(r.GetInstanceID()).Append(':').Append(m != null ? m.GetInstanceID() : 0).Append(';');
             }
@@ -1458,9 +1458,10 @@ namespace liltoon_MCR.ColorChanger
         {
             EditorGUILayout.LabelField(T("每一列是衣裝裡的一個原色：膠囊左半是原色、右半是換色後，下面的細條是面積。右邊選單可以改成別的配色角色，或選「自訂顏色…」。"), EditorStyles.wordWrappedMiniLabel);
             familiesByMesh = CCUI.LabeledSwitch(T("按網格分開列出"), familiesByMesh, T("同一個原色出現在好幾個網格時是連動的；只想改某一個網格，請用「部分換色」分頁。"));
+            var matched = session.MatchOverrides(o.overrides);
             if(!familiesByMesh)
             {
-                foreach(var f in session.families) DrawFamilyRow(f, o, f.area);
+                foreach(var f in session.families) DrawFamilyRow(f, o, matched, f.area);
                 return;
             }
             var shown = new HashSet<CCFamily>();
@@ -1498,7 +1499,7 @@ namespace liltoon_MCR.ColorChanger
                 foreach(var kv in fam.OrderByDescending(k => k.Value))
                 {
                     if(kv.Value / Mathf.Max(tot, 1e-6f) < 0.01f) continue;
-                    DrawFamilyRow(kv.Key, o, kv.Value / Mathf.Max(tot, 1e-6f), shown.Contains(kv.Key));
+                    DrawFamilyRow(kv.Key, o, matched, kv.Value / Mathf.Max(tot, 1e-6f), shown.Contains(kv.Key));
                     shown.Add(kv.Key);
                 }
                 EditorGUI.indentLevel--;
@@ -1508,10 +1509,11 @@ namespace liltoon_MCR.ColorChanger
         bool familiesByMesh = true;
         readonly HashSet<Renderer> openMeshes = new HashSet<Renderer>();
 
-        void DrawFamilyRow(CCFamily f, CCOutfitSettings o, float share, bool linked = false)
+        void DrawFamilyRow(CCFamily f, CCOutfitSettings o, Dictionary<string, CCFamilyOverride> matched, float share, bool linked = false)
         {
             {
-                CCFamilyOverride ov = o.overrides.FirstOrDefault(x => x.key == f.key);
+                CCFamilyOverride ov;
+                matched.TryGetValue(f.key, out ov);
                 int indent = EditorGUI.indentLevel;
                 EditorGUI.indentLevel = 0;
                 using(new EditorGUILayout.HorizontalScope())
@@ -1536,6 +1538,7 @@ namespace liltoon_MCR.ColorChanger
                     {
                         if(working != null) Undo.RecordObject(working, "lilMCR Color Changer");
                         if(ov == null) { ov = new CCFamilyOverride { key = f.key, color = f.Result }; o.overrides.Add(ov); }
+                        ov.key = f.key;
                         ov.useColor = sel == custom;
                         ov.role = sel == 0 || sel == custom ? CCRole.Auto : (CCRole)(sel - 1);
                         ov.color = sel == custom && !use ? f.Result : nc;
@@ -1730,7 +1733,8 @@ namespace liltoon_MCR.ColorChanger
             showHairGroups = MacaronGUI.InsetFoldout(showHairGroups, F("頭髮的原色對照表（{0}）", hs.families.Count));
             if(!showHairGroups) return;
             EditorGUILayout.LabelField(T("膠囊左半是頭髮原本的顏色、右半是換色後。角色會依整體的明暗關係自動分配；可以改角色或選「自訂顏色…」。"), EditorStyles.wordWrappedMiniLabel);
-            foreach(var f in hs.families) DrawFamilyRow(f, proxy, f.area);
+            var matched = hs.MatchOverrides(proxy.overrides);
+            foreach(var f in hs.families) DrawFamilyRow(f, proxy, matched, f.area);
         }
 
         static void SetHairColor(CCHairSettings h, int i, Color c)

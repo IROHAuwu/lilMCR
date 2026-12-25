@@ -918,7 +918,7 @@ namespace liltoon_MCR
                     if(IsAnimatedDepthPropName(bindings[i].propertyName)) return true;
                 }
             }
-            return false;
+            return VrcFuryAnimatedGroups(avatar, AnimDepth) != 0;
         }
 
         /// <summary>Returns the set of materials on avatar whose depth feature enable switches are animated by any clip
@@ -982,7 +982,7 @@ namespace liltoon_MCR
             return (int)AnimatedLookOf(propName) << AnimLookShift;
         }
 
-        /// <summary>The materials of an avatar whose switches are animated by any clip or Menu Studio control.</summary>
+        /// <summary>The materials of an avatar whose switches are animated by any clip, Menu Studio control or VRCFury component.</summary>
         public sealed class AnimatedMaterials
         {
             public readonly HashSet<Material> Depth, Indent, OccMethod, Skin;
@@ -1066,6 +1066,9 @@ namespace liltoon_MCR
             // Also scan Menu Studio components (Radial / Puppet / Cycle), which remain serialized authoring components
             // during BuildPhase.Resolving and only generate AnimationClips later in BuildPhase.Generating.
             CollectMenuStudioAnimatedMaterials(avatar, groups, animatedTransforms, result);
+
+            // VRCFury makes its clips after NDMF has finished, for objects and materials that are not known here.
+            unresolved |= VrcFuryAnimatedGroups(avatar, groups);
 
             if(unresolved != 0)
             {
@@ -1161,6 +1164,56 @@ namespace liltoon_MCR
                     if(go != null) AddAnimatedTarget(go.transform, group, animatedTransforms, result);
                 }
             }
+        }
+
+        // The groups that VRCFury components animate: "Material Property" actions, and the clips and controllers they
+        // reference. Read from the serialized data by field name only, so it depends on no version of VRCFury.
+        private static int VrcFuryAnimatedGroups(GameObject avatar, int groups)
+        {
+            Type type = MacaronLightAdjuster.FindType("VF.Component.VRCFuryComponent") ?? MacaronLightAdjuster.FindType("VF.Model.VRCFury");
+            if(type == null || !typeof(Component).IsAssignableFrom(type)) return 0;
+
+            int found = 0;
+            var clips = new List<AnimationClip>();
+            var seenClips = new HashSet<AnimationClip>();
+            foreach(Component c in avatar.GetComponentsInChildren(type, true))
+            {
+                if(c == null) continue;
+                using(var so = new SerializedObject(c))
+                {
+                    // [SerializeReference] data can point back at itself.
+                    var seenReferences = new HashSet<long>();
+                    SerializedProperty p = so.GetIterator();
+                    bool enter = true;
+                    while(p.Next(enter))
+                    {
+                        enter = false;
+                        switch(p.propertyType)
+                        {
+                            case SerializedPropertyType.Generic:
+                                enter = true;
+                                break;
+                            case SerializedPropertyType.ManagedReference:
+                                enter = seenReferences.Add(p.managedReferenceId);
+                                break;
+                            case SerializedPropertyType.String:
+                                if(p.name == "propertyName") found |= AnimatedGroupOf("material." + p.stringValue) & groups;
+                                break;
+                            case SerializedPropertyType.ObjectReference:
+                                UnityEngine.Object value = p.objectReferenceValue;
+                                if(value is RuntimeAnimatorController) CollectControllerClips((RuntimeAnimatorController)value, clips, seenClips);
+                                else if(value is Motion) CollectMotionClips((Motion)value, clips, seenClips, new HashSet<UnityEditor.Animations.BlendTree>());
+                                break;
+                        }
+                    }
+                }
+            }
+            foreach(AnimationClip clip in clips)
+            {
+                if(found == groups) break;
+                foreach(EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip)) found |= AnimatedGroupOf(b.propertyName) & groups;
+            }
+            return found;
         }
 
         private static string AdjusterControllerPath(GameObject avatar)
@@ -1574,6 +1627,48 @@ namespace liltoon_MCR
                 if(r is MeshRenderer) list.Add(r);
             }
             return list;
+        }
+
+        /// <summary>True when nothing below avatar switches t off. An avatar that is itself switched off in the scene
+        /// (or its parent) does not count: VRChat always shows it.</summary>
+        public static bool IsActiveInAvatar(Transform t, Transform avatar)
+        {
+            for(; t != null && t != avatar; t = t.parent)
+                if(!t.gameObject.activeSelf) return false;
+            return true;
+        }
+
+        /// <summary>World bounds of the renderers that are active in avatar. False when there is none.</summary>
+        internal static bool TryGetActiveBounds(GameObject avatar, Predicate<Renderer> include, out Bounds bounds)
+        {
+            bounds = new Bounds();
+            bool any = false;
+            foreach(Renderer r in avatar.GetComponentsInChildren<Renderer>(true))
+            {
+                if(!IsActiveInAvatar(r.transform, avatar.transform) || (include != null && !include(r))) continue;
+                Bounds b = WorldBounds(r);
+                if(!any) { bounds = b; any = true; } else bounds.Encapsulate(b);
+            }
+            return any;
+        }
+
+        // Renderer.bounds is not kept up to date on inactive objects.
+        private static Bounds WorldBounds(Renderer r)
+        {
+            if(r.gameObject.activeInHierarchy) return r.bounds;
+            Bounds local;
+            var filter = r.GetComponent<MeshFilter>();
+            if(r is SkinnedMeshRenderer) local = ((SkinnedMeshRenderer)r).localBounds;
+            else if(r is MeshRenderer && filter != null && filter.sharedMesh != null) local = filter.sharedMesh.bounds;
+            else return r.bounds;
+            Matrix4x4 m = ObjectSpaceTransform(r).localToWorldMatrix;
+            Vector3 extents = Vector3.zero;
+            for(int axis = 0; axis < 3; axis++)
+            {
+                Vector3 v = m.GetColumn(axis) * local.extents[axis];
+                extents += new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
+            }
+            return new Bounds(m.MultiplyPoint3x4(local.center), extents * 2f);
         }
 
         /// <summary>Writes the avatar axis of every given material that appears in the avatar. Returns the count.</summary>

@@ -858,7 +858,7 @@ namespace lilMCR.BodyStudio
             }
             catch { }
 
-            return "v2.1.0+";
+            return "unknown";
         }
 
         private static string SanitizeVersionIdentifier(string ver)
@@ -1132,7 +1132,7 @@ namespace lilMCR.BodyStudio
                 BodyStudioClothLayerTelemetryDiag src = s_recordedClothLayers[i];
                 var copy = new BodyStudioClothLayerTelemetryDiag
                 {
-                    rendererName = anonymizer.MapCustomLabel(src.rendererName, "Mesh"),
+                    rendererName = anonymizer.MapRendererName(src.rendererName),
                     vertexCount = src.vertexCount,
                     weldedVertexCount = src.weldedVertexCount,
                     activeSetIterations = src.activeSetIterations,
@@ -2141,6 +2141,17 @@ namespace lilMCR.BodyStudio
                     _rendererMap.Add(r, tok);
                 }
                 return tok;
+            }
+
+            /// <summary>For a recorded name without its object: the token this renderer has elsewhere in the report.</summary>
+            public string MapRendererName(string raw)
+            {
+                if (_enabled && _avatarRoot != null)
+                {
+                    foreach (Renderer r in _avatarRoot.GetComponentsInChildren<Renderer>(true))
+                        if (string.Equals(r.name, raw, StringComparison.Ordinal)) return MapRenderer(r);
+                }
+                return MapCustomLabel(raw, "ClothLayer");
             }
 
             public string MapMaterial(Material m)

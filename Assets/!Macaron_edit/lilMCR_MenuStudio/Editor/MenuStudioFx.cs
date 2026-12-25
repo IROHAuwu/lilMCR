@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
+using liltoon_MCR;
 
 namespace lilMCR.MenuStudio
 {
@@ -216,9 +217,33 @@ namespace lilMCR.MenuStudio
             if (clip != null) { if (!needBlend) clips.Add(clip); return; }
             var tree = m as BlendTree;
             if (tree == null) return;
-            bool by = tree.blendParameter == onlyBlendBy || (tree.blendType != BlendTreeType.Simple1D && tree.blendParameterY == onlyBlendBy);
+            bool direct = tree.blendType == BlendTreeType.Direct;   // each child has a parameter of its own; the tree's two are unused
+            bool by = !direct && (tree.blendParameter == onlyBlendBy || (tree.blendType != BlendTreeType.Simple1D && tree.blendParameterY == onlyBlendBy));
             foreach (var child in tree.children)
-                Collect(child.motion, clips, onlyBlendBy, value, needBlend && !by);
+                Collect(child.motion, clips, onlyBlendBy, value, needBlend && !by && !(direct && child.directBlendParameter == onlyBlendBy));
+        }
+
+        /// <summary>The parameters the avatar's MA Merge Motions (Blend Tree) blend by.</summary>
+        public static void AddMergeMotionParameters(GameObject avatar, HashSet<string> names)
+        {
+            foreach (var m in MacaronCore.MergeMotions(avatar)) AddBlendParameters(MacaronCore.ReadMergeMotion(m), names);
+        }
+
+        static void AddBlendParameters(Motion m, HashSet<string> names)
+        {
+            var tree = m as BlendTree;
+            if (tree == null) return;
+            bool direct = tree.blendType == BlendTreeType.Direct;
+            if (!direct)
+            {
+                names.Add(tree.blendParameter ?? "");
+                if (tree.blendType != BlendTreeType.Simple1D) names.Add(tree.blendParameterY ?? "");
+            }
+            foreach (var child in tree.children)
+            {
+                if (direct) names.Add(child.directBlendParameter ?? "");
+                AddBlendParameters(child.motion, names);
+            }
         }
     }
 }

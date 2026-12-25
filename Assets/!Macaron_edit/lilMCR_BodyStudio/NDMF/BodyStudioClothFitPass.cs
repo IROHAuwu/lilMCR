@@ -22,11 +22,13 @@ namespace lilMCR.BodyStudio
         private const int MaxActiveSetIters = 4;
         private const int MaxPcgIters = 50;
         private const float PcgRelTol = 5e-4f;
-        private const int XpbdStrainIters = 8;
-        private const int FlipRollbackPasses = 4;
         private const int PcgParallelThreshold = 4096;
         private const int BvhParallelThreshold = 1024;
         private const float DistantLayerCutoffMeters = 0.08f;
+        private const float StackedLinkDistance = 0.003f;
+        private const float MinLayerGap = 0.0002f;
+        private const float LayerContactTolerance = 0.0003f;
+        private const int MaxLayerRounds = 2;
 
         public static List<ClothFitBlendShapeResult> Execute(
             BuildContext ctx,
@@ -161,10 +163,12 @@ namespace lilMCR.BodyStudio
         {
             public readonly BodySurfaceBvh RestBvh;
             public readonly BodySurfaceBvh PostBvh;
-            public StackedLayerBvh(BodySurfaceBvh restBvh, BodySurfaceBvh postBvh)
+            public readonly bool[] IgnoredVerts;    // parts that lie on top of the garment being solved, or null
+            public StackedLayerBvh(BodySurfaceBvh restBvh, BodySurfaceBvh postBvh, bool[] ignoredVerts)
             {
                 RestBvh = restBvh;
                 PostBvh = postBvh;
+                IgnoredVerts = ignoredVerts;
             }
         }
 
@@ -183,6 +187,7 @@ namespace lilMCR.BodyStudio
             public Mesh Mesh;
             public Vector3[] RestPos;
             public Vector3[] RestNormals;
+            public Vector3[] RestWorldPos;
             public int[] ActiveTris;
         }
 
@@ -196,10 +201,12 @@ namespace lilMCR.BodyStudio
             public int[] AllTris;
             public int[] NonCollapsedTris;
             public float[] OrigClearance;
+            public BodySurfaceAnchor[] OrigBodyAnchor;    // invalid where no body surface is near
             public float MeanPositiveClearance;
             public BodyClothGraph Graph;
             public Matrix4x4[] PreBlendedMats;
-            public BodySurfaceBvh LayerBvh;     // built the first time an outer layer needs it
+            public BodySurfaceBvh LayerBvh;
+            public readonly Dictionary<RestTarget, int[]> WeldsOver = new Dictionary<RestTarget, int[]>();
         }
 
         private sealed class PreparedTarget
@@ -209,6 +216,22 @@ namespace lilMCR.BodyStudio
             public Matrix4x4[] PostBlendedMats;
             public Vector3 PostMin;
             public Vector3 PostMax;
+
+            // One value per weld, filled by FindContacts.
+            public float[] OrigDist;
+            public Vector3[] WeldRestPos;
+            public Vector3[] WeldPostPos;
+            public Vector3[] ContactNormal;
+            public float[] ContactGap;
+            public int Violations;
+
+            public Vector3[] Solved;
+            public bool UsedFallback;
+            public string Warning;
+            public int ActiveSetIterations;
+            public int PcgIterations;
+            public bool CanStack;
+            public BodySurfaceBvh SolvedBvh;    // only while it pushes the garments around it
         }
 
         private static RestPose BuildRestPose(
@@ -239,9 +262,12 @@ namespace lilMCR.BodyStudio
                 EvaluatePositions(restPos, restNrm, srcMesh, preSkinMats, in fallbackPre, restWorldPos, preBlendedMats);
 
                 var origClearance = new float[vc];
-                EvaluateOrigClearanceParallel(restWorldPos, rest.BodyBvh, settings.epsilonMin, settings.dCap, origClearance, out float meanPos);
+                var origBodyAnchor = new BodySurfaceAnchor[vc];
+                EvaluateOrigClearanceParallel(restWorldPos, rest.BodyBvh, settings.epsilonMin, settings.dCap, origClearance, origBodyAnchor, out float meanPos);
 
                 int[] allTris = BodyStudioMeshEval.CollectAllTriangles(srcMesh);
+                int[] activeTris = BodySurfaceBvh.FilterNonCollapsedTriangles(target.Renderer, srcMesh, restPos, respectShapes, precollectedTris: allTris);
+                BodySurfaceBvh layerBvh = BodySurfaceBvh.BuildFromWorldSurface(restWorldPos, activeTris);
                 rest.Targets.Add(new RestTarget
                 {
                     Target = target,
@@ -250,11 +276,13 @@ namespace lilMCR.BodyStudio
                     RestNormals = restNrm,
                     RestWorldPos = restWorldPos,
                     AllTris = allTris,
-                    NonCollapsedTris = BodySurfaceBvh.FilterNonCollapsedTriangles(target.Renderer, srcMesh, restPos, respectShapes, precollectedTris: allTris),
+                    NonCollapsedTris = activeTris,
                     OrigClearance = origClearance,
+                    OrigBodyAnchor = origBodyAnchor,
                     MeanPositiveClearance = meanPos,
-                    Graph = BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings),
+                    Graph = LinkStackedSurfaces(BodyClothGraph.Build(target.Renderer, srcMesh, restPos, settings), restWorldPos, activeTris, layerBvh),
                     PreBlendedMats = preBlendedMats,
+                    LayerBvh = layerBvh,
                 });
             }
             if (rest.Targets.Count == 0) return rest;
@@ -267,9 +295,67 @@ namespace lilMCR.BodyStudio
                 BodyStudioMeshEval.ReadRestMeshWithBlendShapes(br, bm, respectShapes, out Vector3[] bRestPos, out Vector3[] bRestNrm);
                 int[] bActiveTris = BodySurfaceBvh.FilterNonCollapsedTriangles(br, bm, bRestPos, respectShapes);
                 if (bActiveTris.Length < 3) continue;
-                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestNormals = bRestNrm, ActiveTris = bActiveTris });
+                Vector3[] bRestWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(br, bm, bRestPos, bRestNrm, preWorld, out _);
+                rest.Bodies.Add(new RestBody { Renderer = br, Mesh = bm, RestPos = bRestPos, RestNormals = bRestNrm, RestWorldPos = bRestWorld, ActiveTris = bActiveTris });
             }
             return rest;
+        }
+
+        // Bows, trims, collars and linings are often loose pieces, or far apart along the mesh, although they lie on each other.
+        // Joining them lets the solver move such a stack as one, so one layer does not pass through the other.
+        private static BodyClothGraph LinkStackedSurfaces(BodyClothGraph graph, Vector3[] worldPos, int[] tris, BodySurfaceBvh bvh)
+        {
+            int wc = graph.WeldCount;
+            if (wc < 4 || bvh.TriangleCount == 0) return graph;
+
+            var normals = new Vector3[wc];
+            for (int t = 0; t + 2 < tris.Length; t += 3)
+            {
+                Vector3 a = worldPos[tris[t]];
+                Vector3 n = Vector3.Cross(worldPos[tris[t + 1]] - a, worldPos[tris[t + 2]] - a);
+                normals[graph.VertToWeld[tris[t]]] += n;
+                normals[graph.VertToWeld[tris[t + 1]]] += n;
+                normals[graph.VertToWeld[tris[t + 2]]] += n;
+            }
+
+            int[] bvhTris = bvh.Triangles;
+            var found = new int[wc];
+            var ranges = Partitioner.Create(0, wc, Math.Max(512, wc / (Environment.ProcessorCount * 2)));
+            Parallel.ForEach(ranges, range =>
+            {
+                var stack = new int[64];
+                var ringMark = new int[wc];
+                for (int w = range.Item1; w < range.Item2; w++)
+                {
+                    found[w] = -1;
+                    float mag = normals[w].magnitude;
+                    if (mag <= 1e-12f) continue;
+                    int id = w + 1;
+                    ringMark[w] = id;
+                    for (int e = graph.AdjOffsets[w]; e < graph.AdjOffsets[w + 1]; e++)
+                    {
+                        int near = graph.AdjNeighbors[e];
+                        ringMark[near] = id;
+                        for (int k = graph.AdjOffsets[near]; k < graph.AdjOffsets[near + 1]; k++) ringMark[graph.AdjNeighbors[k]] = id;
+                    }
+                    found[w] = bvh.QueryStackedTriangle(
+                        worldPos[graph.WeldToVerts[w][0]], normals[w] / mag, StackedLinkDistance, graph.VertToWeld, ringMark, id, stack);
+                }
+            });
+
+            var links = new List<(int a, int b)>();
+            var seen = new HashSet<long>();
+            for (int w = 0; w < wc; w++)
+            {
+                if (found[w] < 0) continue;
+                for (int c = 0; c < 3; c++)
+                {
+                    int other = graph.VertToWeld[bvhTris[found[w] * 3 + c]];
+                    long key = w < other ? ((long)w << 32) | (uint)other : ((long)other << 32) | (uint)w;
+                    if (seen.Add(key)) links.Add((w, other));
+                }
+            }
+            return graph.WithLinks(links);
         }
 
         private static void EvaluatePositions(
@@ -325,6 +411,12 @@ namespace lilMCR.BodyStudio
                     PostBlendedMats = postBlendedMats,
                     PostMin = postMin,
                     PostMax = postMax,
+                    // Only active, close layers push the ones around them.
+                    CanStack = settings.multiLayerOrdering
+                        && renderer.gameObject.activeInHierarchy
+                        && renderer.enabled
+                        && !rt.Target.IsDirectBoneParented
+                        && rt.MeanPositiveClearance < DistantLayerCutoffMeters,
                 });
             }
 
@@ -347,110 +439,47 @@ namespace lilMCR.BodyStudio
                 RestBody body = rest.Bodies[i];
                 Vector3[] bWorld = BodyStudioMeshEval.EvaluateWorldPositionsFromRest(body.Renderer, body.Mesh, body.RestPos, body.RestNormals, postWorld, out _);
                 BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(bWorld, body.ActiveTris);
-                if (bvh.TriangleCount > 0) bodyBvhs.Add(bvh);
+                if (bvh.TriangleCount == 0) continue;
+                bvh.AttachRestSurface(body.RestWorldPos);
+                bodyBvhs.Add(bvh);
             }
             if (bodyBvhs.Count == 0) return;
 
-            var stackedLayers = new List<StackedLayerBvh>(prepared.Count);
-            var filteredLayers = new List<StackedLayerBvh>(prepared.Count);
-            float pad = settings.dCap + 0.12f;
-            Vector3 padVec = new Vector3(pad, pad, pad);
+            SolveLayers(prepared, bodyBvhs, settings);
 
             for (int layerIdx = 0; layerIdx < prepared.Count; layerIdx++)
             {
                 PreparedTarget item = prepared[layerIdx];
-                int vc = item.Rest.RestPos.Length;
+                Renderer renderer = item.Rest.Target.Renderer;
+                if (!string.IsNullOrEmpty(item.Warning))
+                    Debug.LogWarning("[lilMCR Body Studio] " + renderer.name + ": " + item.Warning, renderer);
 
-                // Keep body BVHs separate from stacked inner cloth layers (each paired with its rest BVH).
-                filteredLayers.Clear();
-                Vector3 qMin = item.PostMin - padVec;
-                Vector3 qMax = item.PostMax + padVec;
-                for (int b = 0; b < stackedLayers.Count; b++)
-                {
-                    StackedLayerBvh innerLayer = stackedLayers[b];
-                    if (BodySurfaceBvh.AabbOverlaps(qMin, qMax, innerLayer.PostBvh.RootMin, innerLayer.PostBvh.RootMax))
-                        filteredLayers.Add(innerLayer);
-                }
-
-                Vector3[] solvedWorldDisp = SolveClothLayer(
-                    item,
-                    bodyBvhs,
-                    filteredLayers,
-                    settings,
-                    out bool usedFallback,
-                    out string warningMessage,
-                    out int weldedVertexCount,
-                    out int activeSetIterations,
-                    out int pcgIterations);
-
-                if (!string.IsNullOrEmpty(warningMessage))
-                    Debug.LogWarning("[lilMCR Body Studio] " + item.Rest.Target.Renderer.name + ": " + warningMessage, item.Rest.Target.Renderer);
-
+                int vc = item.Solved.Length;
                 BodyStudioDiagnosticsExporter.RecordClothFitLayerTelemetry(
                     ctx != null ? ctx.AvatarRootObject : null,
                     new BodyStudioClothLayerTelemetryDiag
                     {
-                        rendererName = item.Rest.Target != null && item.Rest.Target.Renderer != null ? item.Rest.Target.Renderer.name : "Cloth",
+                        rendererName = renderer.name,
                         vertexCount = vc,
-                        weldedVertexCount = weldedVertexCount,
-                        activeSetIterations = activeSetIterations,
-                        pcgIterations = pcgIterations,
-                        converged = !usedFallback,
-                        usedFallback = usedFallback,
+                        weldedVertexCount = item.Rest.Graph.WeldCount,
+                        activeSetIterations = item.ActiveSetIterations,
+                        pcgIterations = item.PcgIterations,
+                        converged = !item.UsedFallback,
+                        usedFallback = item.UsedFallback,
                     });
 
                 int movedCount = 0;
                 for (int v = 0; v < vc; v++)
                 {
-                    if (solvedWorldDisp[v].sqrMagnitude > 1e-12f) movedCount++;
+                    if (item.Solved[v].sqrMagnitude > 1e-12f) movedCount++;
                 }
-
-                // Only build a per-layer BVH for active, close inner layers that overlap at least one outer layer.
-                bool canStackLayer = settings.multiLayerOrdering
-                    && (layerIdx + 1 < prepared.Count)
-                    && item.Rest.Target.Renderer.gameObject.activeInHierarchy
-                    && item.Rest.Target.Renderer.enabled
-                    && !item.Rest.Target.IsDirectBoneParented
-                    && item.Rest.MeanPositiveClearance < DistantLayerCutoffMeters;
-
-                if (canStackLayer)
-                {
-                    var solvedWorldPos = new Vector3[vc];
-                    for (int v = 0; v < vc; v++)
-                        solvedWorldPos[v] = item.PostWorldPos[v] + solvedWorldDisp[v];
-
-                    ComputeAabb(solvedWorldPos, out Vector3 solvedMin, out Vector3 solvedMax);
-                    Vector3 sMinPad = solvedMin - padVec;
-                    Vector3 sMaxPad = solvedMax + padVec;
-
-                    bool hasOverlappingOuter = false;
-                    for (int j = layerIdx + 1; j < prepared.Count; j++)
-                    {
-                        if (BodySurfaceBvh.AabbOverlaps(sMinPad, sMaxPad, prepared[j].PostMin, prepared[j].PostMax))
-                        {
-                            hasOverlappingOuter = true;
-                            break;
-                        }
-                    }
-
-                    if (hasOverlappingOuter)
-                    {
-                        BodySurfaceBvh postLayerBvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.Rest.NonCollapsedTris);
-                        BodySurfaceBvh restLayerBvh = item.Rest.LayerBvh
-                            ?? (item.Rest.LayerBvh = BodySurfaceBvh.BuildFromWorldSurface(item.Rest.RestWorldPos, item.Rest.NonCollapsedTris));
-                        if (postLayerBvh.TriangleCount > 0 && restLayerBvh.TriangleCount > 0)
-                            stackedLayers.Add(new StackedLayerBvh(restLayerBvh, postLayerBvh));
-                    }
-                }
-
-                if (movedCount == 0)
-                    continue;
+                if (movedCount == 0) continue;
 
                 // Map solved world displacement back to object space.
                 var objDisp = new Vector3[vc];
                 for (int v = 0; v < vc; v++)
                 {
-                    Vector3 wd = solvedWorldDisp[v];
+                    Vector3 wd = item.Solved[v];
                     objDisp[v] = wd.sqrMagnitude > 1e-14f
                         ? InvertAffineVector(in item.PostBlendedMats[v], wd)
                         : Vector3.zero;
@@ -458,7 +487,7 @@ namespace lilMCR.BodyStudio
 
                 ApplyDisplacementToTargetMesh(
                     ctx,
-                    item.Rest.Target.Renderer,
+                    renderer,
                     item.Rest.SourceMesh,
                     item.Rest.AllTris,
                     objDisp,
@@ -466,10 +495,174 @@ namespace lilMCR.BodyStudio
                     blendShapeName,
                     presetIndex,
                     movedCount,
-                    usedFallback,
+                    item.UsedFallback,
                     clonedMeshCache,
                     boundsCache,
                     results);
+            }
+        }
+
+        // Solves the garments from the inside out and leaves the displacement in each PreparedTarget.
+        private static void SolveLayers(List<PreparedTarget> prepared, IReadOnlyList<BodySurfaceBvh> bodyBvhs, BodyClothSettings settings)
+        {
+            var innerLayers = new List<StackedLayerBvh>(prepared.Count);
+            var interlocked = new List<(PreparedTarget garment, int[] welds)>(prepared.Count);
+            float pad = settings.dCap + 0.12f;
+            Vector3 padVec = new Vector3(pad, pad, pad);
+
+            for (int layerIdx = 0; layerIdx < prepared.Count; layerIdx++)
+            {
+                PreparedTarget item = prepared[layerIdx];
+
+                // The order holds for whole garments. The bow of a shirt can still lie on top of the sweater over that shirt:
+                // it does not push the sweater, the sweater pushes it.
+                innerLayers.Clear();
+                interlocked.Clear();
+                for (int i = 0; i < layerIdx; i++)
+                {
+                    PreparedTarget inner = prepared[i];
+                    if (inner.SolvedBvh == null
+                        || !BodySurfaceBvh.AabbOverlaps(item.PostMin - padVec, item.PostMax + padVec, inner.SolvedBvh.RootMin, inner.SolvedBvh.RootMax))
+                        continue;
+                    int[] over = WeldsOver(inner.Rest, item.Rest, settings.dCap);
+                    innerLayers.Add(new StackedLayerBvh(inner.Rest.LayerBvh, inner.SolvedBvh, VertexMask(inner.Rest.Graph, over)));
+                    if (over.Length > 0) interlocked.Add((inner, over));
+                }
+
+                FindContacts(item, bodyBvhs, innerLayers, settings);
+                item.Solved = SolveClothLayer(item, settings);
+
+                if (!item.CanStack) continue;
+                bool coversLater = OverlapsLaterLayer(prepared, layerIdx, padVec);
+                if (interlocked.Count == 0 && !coversLater) continue;
+
+                BodySurfaceBvh solvedBvh = BuildSolvedBvh(item);
+                if (solvedBvh.TriangleCount == 0 || item.Rest.LayerBvh.TriangleCount == 0) continue;
+                if (coversLater) item.SolvedBvh = solvedBvh;
+
+                var layer = new StackedLayerBvh(item.Rest.LayerBvh, solvedBvh, null);
+                for (int i = 0; i < interlocked.Count; i++)
+                {
+                    (PreparedTarget inner, int[] over) = interlocked[i];
+                    bool moved = false;
+                    for (int round = 0; round < MaxLayerRounds && AddContactsOver(inner, over, in layer, settings); round++)
+                    {
+                        inner.Solved = SolveClothLayer(inner, settings);
+                        moved = true;
+                    }
+                    if (moved) inner.SolvedBvh = BuildSolvedBvh(inner);
+                }
+            }
+        }
+
+        private static bool[] VertexMask(BodyClothGraph graph, int[] welds)
+        {
+            if (welds.Length == 0) return null;
+            var mask = new bool[graph.VertToWeld.Length];
+            for (int i = 0; i < welds.Length; i++)
+            {
+                foreach (int v in graph.WeldToVerts[welds[i]]) mask[v] = true;
+            }
+            return mask;
+        }
+
+        private static BodySurfaceBvh BuildSolvedBvh(PreparedTarget item)
+        {
+            var solvedWorldPos = new Vector3[item.Solved.Length];
+            for (int v = 0; v < solvedWorldPos.Length; v++) solvedWorldPos[v] = item.PostWorldPos[v] + item.Solved[v];
+            BodySurfaceBvh bvh = BodySurfaceBvh.BuildFromWorldSurface(solvedWorldPos, item.Rest.NonCollapsedTris);
+            if (bvh.TriangleCount > 0) bvh.AttachRestSurface(item.Rest.RestWorldPos);
+            return bvh;
+        }
+
+        private static bool OverlapsLaterLayer(List<PreparedTarget> prepared, int layerIdx, Vector3 pad)
+        {
+            PreparedTarget item = prepared[layerIdx];
+            ComputeAabb(item.PostWorldPos, item.Solved, out Vector3 min, out Vector3 max);
+            for (int j = layerIdx + 1; j < prepared.Count; j++)
+            {
+                if (BodySurfaceBvh.AabbOverlaps(min - pad, max + pad, prepared[j].PostMin, prepared[j].PostMax)) return true;
+            }
+            return false;
+        }
+
+        // Welds of a garment that lay on top of another one before the change, although the garment as a whole goes under it.
+        // A shirt between the lining and the front of a jacket has a part of the jacket below it too, but stays inside.
+        private static int[] WeldsOver(RestTarget upper, RestTarget lower, float dCap)
+        {
+            if (upper.WeldsOver.TryGetValue(lower, out int[] known)) return known;
+
+            BodyClothGraph graph = upper.Graph;
+            BodySurfaceBvh bvh = lower.LayerBvh;
+            var over = new bool[graph.WeldCount];
+            if (bvh.TriangleCount > 0)
+            {
+                float reach = LayerReach(dCap);
+                Parallel.ForEach(Partitioner.Create(0, graph.WeldCount, Math.Max(512, graph.WeldCount / (Environment.ProcessorCount * 2))), range =>
+                {
+                    var stack = new int[64];
+                    for (int w = range.Item1; w < range.Item2; w++)
+                    {
+                        int v = graph.WeldToVerts[w][0];
+                        if (!upper.OrigBodyAnchor[v].IsValid || upper.OrigClearance[v] <= 0f) continue;
+                        float maxDist = Mathf.Min(reach, upper.OrigClearance[v]);
+                        Vector3 p = upper.RestWorldPos[v];
+                        Vector3 up = upper.OrigBodyAnchor[v].Normal;
+                        over[w] = bvh.QueryBelow(p, up, maxDist * maxDist, null, out float dist, out _, out _, stack)
+                            && dist > MinLayerGap
+                            && !bvh.Covers(p, up, reach, stack);
+                    }
+                });
+            }
+
+            var welds = new List<int>();
+            for (int w = 0; w < over.Length; w++) if (over[w]) welds.Add(w);
+            known = welds.ToArray();
+            upper.WeldsOver.Add(lower, known);
+            return known;
+        }
+
+        // Looks for welds that are still too low above the outer garment and raises what the solver asks of them.
+        private static bool AddContactsOver(PreparedTarget upper, int[] over, in StackedLayerBvh layer, BodyClothSettings settings)
+        {
+            var stack = new int[64];
+            bool changed = false;
+            RestTarget rest = upper.Rest;
+            for (int i = 0; i < over.Length; i++)
+            {
+                int w = over[i];
+                int v = rest.Graph.WeldToVerts[w][0];
+                Vector3 u = upper.Solved[v];
+                float missing = LayerContactTolerance;
+                if (!EvaluateLayerContact(
+                    in layer, upper.OrigDist[w], in rest.OrigBodyAnchor[v], upper.WeldRestPos[w], upper.WeldPostPos[w] + u,
+                    in rest.PreBlendedMats[v], in upper.PostBlendedMats[v], settings.epsilonMin, settings.dCap,
+                    ContactQueryDistSq(settings.dCap), stack, ref missing, out Vector3 normal))
+                    continue;
+                upper.ContactNormal[w] = normal;
+                upper.ContactGap[w] = missing + Vector3.Dot(u, normal);
+                upper.Violations++;
+                changed = true;
+            }
+            return changed;
+        }
+
+        private static float LayerReach(float dCap) => Mathf.Max(dCap * 1.5f, 0.035f);
+
+        private static float ContactQueryDistSq(float dCap)
+        {
+            float dist = Mathf.Max(0.12f, dCap * 3.0f);
+            return dist * dist;
+        }
+
+        private static void ComputeAabb(Vector3[] points, Vector3[] offsets, out Vector3 min, out Vector3 max)
+        {
+            min = max = points.Length > 0 ? points[0] + offsets[0] : Vector3.zero;
+            for (int i = 1; i < points.Length; i++)
+            {
+                Vector3 p = points[i] + offsets[i];
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
             }
         }
 
@@ -496,6 +689,7 @@ namespace lilMCR.BodyStudio
             float epsMin,
             float dCap,
             float[] origClearance,
+            BodySurfaceAnchor[] origBodyAnchor,
             out float meanPositive)
         {
             int vc = restWorldPos.Length;
@@ -517,8 +711,9 @@ namespace lilMCR.BodyStudio
                         origClearance[v] = openHoleFallback;
                         continue;
                     }
-                    bool hit = restBodyBvh.QueryClosest(p, cutoffSq, out float d, out _, out _, stack);
+                    bool hit = restBodyBvh.QueryClosest(p, cutoffSq, out float d, out Vector3 n, out Vector3 q, stack);
                     origClearance[v] = hit ? d : openHoleFallback;
+                    if (hit) origBodyAnchor[v] = new BodySurfaceAnchor(q, n, d);
                 }
             }
             else
@@ -536,8 +731,9 @@ namespace lilMCR.BodyStudio
                             origClearance[v] = openHoleFallback;
                             continue;
                         }
-                        bool hit = restBodyBvh.QueryClosest(p, cutoffSq, out float d, out _, out _, stack);
+                        bool hit = restBodyBvh.QueryClosest(p, cutoffSq, out float d, out Vector3 n, out Vector3 q, stack);
                         origClearance[v] = hit ? d : openHoleFallback;
+                        if (hit) origBodyAnchor[v] = new BodySurfaceAnchor(q, n, d);
                     }
                 });
             }
@@ -555,27 +751,15 @@ namespace lilMCR.BodyStudio
             meanPositive = count > 0 ? (float)(sum / count) : 0f;
         }
 
-        private static Vector3[] SolveClothLayer(
+        private static void FindContacts(
             PreparedTarget item,
             IReadOnlyList<BodySurfaceBvh> bodyBvhs,
             IReadOnlyList<StackedLayerBvh> stackedLayers,
-            BodyClothSettings settings,
-            out bool usedFallback,
-            out string warningMessage,
-            out int weldedVertexCount,
-            out int activeSetIterations,
-            out int pcgIterations)
+            BodyClothSettings settings)
         {
-            usedFallback = false;
-            warningMessage = null;
-            activeSetIterations = 0;
-            pcgIterations = 0;
-
             BodyClothGraph graph = item.Rest.Graph;
             Vector3[] postWorldPos = item.PostWorldPos;
-            int vc = item.Rest.RestPos.Length;
             int wc = graph.WeldCount;
-            weldedVertexCount = wc;
 
             // Aggregate per-vertex d_orig, rest positions, and post-deform positions to welded super-vertices.
             var weldOrigDist = new float[wc];
@@ -595,15 +779,13 @@ namespace lilMCR.BodyStudio
                 weldPostPos[w] = postWorldPos[members[0]];
             }
 
-            var weldNewDist = new float[wc];
             var weldNormal = new Vector3[wc];
             var signedGap = new float[wc];
             int initialViolations = 0;
 
             float epsMin = settings.epsilonMin;
             float dCap = settings.dCap;
-            float maxQueryDist = Mathf.Max(0.12f, dCap * 3.0f);
-            float queryMaxDistSq = maxQueryDist * maxQueryDist;
+            float queryMaxDistSq = ContactQueryDistSq(dCap);
 
             if (wc < BvhParallelThreshold)
             {
@@ -612,10 +794,10 @@ namespace lilMCR.BodyStudio
                 {
                     int repVert = graph.WeldToVerts[w][0];
                     if (EvaluateWeldedClearanceAt(
-                        w, repVert, bodyBvhs, stackedLayers, weldOrigDist, weldRestPos, weldPostPos,
+                        w, repVert, bodyBvhs, stackedLayers, weldOrigDist, item.Rest.OrigBodyAnchor, weldRestPos, weldPostPos,
                         item.Rest.PreBlendedMats, item.PostBlendedMats,
                         epsMin, dCap, queryMaxDistSq, stack,
-                        weldNewDist, weldNormal, signedGap))
+                        weldNormal, signedGap))
                     {
                         initialViolations++;
                     }
@@ -632,10 +814,10 @@ namespace lilMCR.BodyStudio
                     {
                         int repVert = graph.WeldToVerts[w][0];
                         if (EvaluateWeldedClearanceAt(
-                            w, repVert, bodyBvhs, stackedLayers, weldOrigDist, weldRestPos, weldPostPos,
+                            w, repVert, bodyBvhs, stackedLayers, weldOrigDist, item.Rest.OrigBodyAnchor, weldRestPos, weldPostPos,
                             item.Rest.PreBlendedMats, item.PostBlendedMats,
                             epsMin, dCap, queryMaxDistSq, stack,
-                            weldNewDist, weldNormal, signedGap))
+                            weldNormal, signedGap))
                         {
                             localViolations++;
                         }
@@ -644,11 +826,40 @@ namespace lilMCR.BodyStudio
                 });
             }
 
+            item.OrigDist = weldOrigDist;
+            item.WeldRestPos = weldRestPos;
+            item.WeldPostPos = weldPostPos;
+            item.ContactNormal = weldNormal;
+            item.ContactGap = signedGap;
+            item.Violations = initialViolations;
+        }
+
+        private static Vector3[] SolveClothLayer(
+            PreparedTarget item,
+            BodyClothSettings settings)
+        {
+            item.UsedFallback = false;
+            item.Warning = null;
+            item.ActiveSetIterations = 0;
+            item.PcgIterations = 0;
+
+            BodyClothGraph graph = item.Rest.Graph;
+            int vc = item.Rest.RestPos.Length;
+            int wc = graph.WeldCount;
+            float[] weldOrigDist = item.OrigDist;
+            Vector3[] weldRestPos = item.WeldRestPos;
+            Vector3[] weldPostPos = item.WeldPostPos;
+            Vector3[] weldNormal = item.ContactNormal;
+            float[] signedGap = item.ContactGap;
+
             var outWorldDisp = new Vector3[vc];
-            if (initialViolations == 0)
+            if (item.Violations == 0)
                 return outWorldDisp;
 
             // Precompute welded edge stiffness row sums for SPD system & Jacobi preconditioner.
+            float wLap = Mathf.Max(0.01f, settings.laplacianStiffness);
+            var lapWeights = new float[graph.AdjEdgeWeights.Length];
+            for (int e = 0; e < lapWeights.Length; e++) lapWeights[e] = wLap * graph.AdjEdgeWeights[e];
             var rowEdgeSum = new float[wc];
             for (int w = 0; w < wc; w++)
             {
@@ -659,7 +870,6 @@ namespace lilMCR.BodyStudio
                 rowEdgeSum[w] = s;
             }
 
-            float wLap = Mathf.Max(0.01f, settings.laplacianStiffness);
             float wAnchor = 0.005f * wLap;
             float wContact = Mathf.Max(0.5f, settings.contactWeight) * 20f;
             float wTan = 0.08f * wContact;
@@ -685,7 +895,7 @@ namespace lilMCR.BodyStudio
                 for (int w = 0; w < wc; w++)
                 {
                     bool nextActive = false;
-                    if (weldOrigDist[w] > 0f)
+                    if (weldNormal[w] != Vector3.zero)
                     {
                         float gap = signedGap[w];
                         if (outer == 0)
@@ -703,9 +913,9 @@ namespace lilMCR.BodyStudio
 
                 if (outer > 0 && !activeChanged) break;
 
-                activeSetIterations++;
+                item.ActiveSetIterations++;
                 if (!SolvePcgSystem(
-                    graph, wLap, wContact, wTan, alphaDiag, active, weldNormal, b, u, r, z, p, q, ref pcgIterations))
+                    graph, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, b, u, r, z, p, q, ref item.PcgIterations))
                 {
                     pcgFailed = true;
                     break;
@@ -714,45 +924,38 @@ namespace lilMCR.BodyStudio
 
             if (pcgFailed || HasInvalidVectors(u))
             {
-                usedFallback = true;
-                warningMessage = "PCG solver did not converge cleanly; fell back to damped normal-only push.";
-                ComputeSafeNormalFallback(graph, weldOrigDist, signedGap, weldNormal, settings.laplacianStiffness, u);
+                item.UsedFallback = true;
+                item.Warning = "PCG solver did not converge cleanly; fell back to damped normal-only push.";
+                ComputeSafeNormalFallback(graph, signedGap, weldNormal, settings.laplacianStiffness, u);
+                BodyClothGuard.ApplyDisplacementSlopeGuard(graph, item.Rest.AllTris, weldPostPos, signedGap, weldNormal, settings.maxEdgeStrain, u);
             }
             else
             {
                 // Enforce exact normal lower bound on penetrating vertices.
                 for (int w = 0; w < wc; w++)
                 {
-                    if (weldOrigDist[w] <= 0f || graph.IsWeldRigid[w]) continue;
-                    float gap = signedGap[w];
-                    if (gap <= 0f) continue;
-                    Vector3 n = weldNormal[w];
-                    float proj = Vector3.Dot(u[w], n);
-                    if (proj < gap) u[w] += n * (gap - proj);
+                    if (graph.IsWeldRigid[w]) continue;
+                    float need = signedGap[w] - Vector3.Dot(u[w], weldNormal[w]);
+                    if (need > 0f) u[w] += weldNormal[w] * need;
                 }
 
+                BodyClothGuard.ApplyDisplacementSlopeGuard(graph, item.Rest.AllTris, weldPostPos, signedGap, weldNormal, settings.maxEdgeStrain, u);
+
                 // Rigid island Kabsch-Procrustes projection (proper rotation det(R) = +1) with host-cloth tethering.
-                ApplyRigidIslandsKabsch(graph, weldRestPos, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.dCap, u);
-
-                // XPBD distance strain projection guard (> maxEdgeStrain).
-                ApplyXpbdStrainGuard(graph, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.maxEdgeStrain, u);
-
-                // Flipped triangle damped rollback guard.
-                ApplyFlippedTriangleGuard(graph, item.Rest.AllTris, weldPostPos, weldOrigDist, signedGap, weldNormal, u);
+                // Comes last, so that buttons and buckles follow the cloth where it ends up.
+                BodyClothGuard.ApplyRigidIslandsKabsch(graph, weldRestPos, weldPostPos, weldOrigDist, signedGap, weldNormal, settings.dCap, u);
 
                 if (HasInvalidVectors(u))
                 {
-                    usedFallback = true;
-                    warningMessage = "Post-solve guard detected invalid displacement; fell back to safe normal push.";
-                    ComputeSafeNormalFallback(graph, weldOrigDist, signedGap, weldNormal, settings.laplacianStiffness, u);
+                    item.UsedFallback = true;
+                    item.Warning = "Post-solve guard detected invalid displacement; fell back to safe normal push.";
+                    ComputeSafeNormalFallback(graph, signedGap, weldNormal, settings.laplacianStiffness, u);
+                    BodyClothGuard.ApplyDisplacementSlopeGuard(graph, item.Rest.AllTris, weldPostPos, signedGap, weldNormal, settings.maxEdgeStrain, u);
                 }
             }
 
-            for (int v = 0; v < vc; v++)
-            {
-                int w = graph.VertToWeld[v];
-                outWorldDisp[v] = (weldOrigDist[w] > 0f || graph.IsWeldRigid[w]) ? u[w] : Vector3.zero;
-            }
+            // Vertices without a contact move with the cloth around them.
+            for (int v = 0; v < vc; v++) outWorldDisp[v] = u[graph.VertToWeld[v]];
             return outWorldDisp;
         }
 
@@ -762,6 +965,7 @@ namespace lilMCR.BodyStudio
             IReadOnlyList<BodySurfaceBvh> bodyBvhs,
             IReadOnlyList<StackedLayerBvh> stackedLayers,
             float[] weldOrigDist,
+            BodySurfaceAnchor[] origBodyAnchor,
             Vector3[] weldRestPos,
             Vector3[] weldPostPos,
             Matrix4x4[] preBlendedMats,
@@ -770,123 +974,152 @@ namespace lilMCR.BodyStudio
             float dCap,
             float queryMaxDistSq,
             int[] stack,
-            float[] weldNewDist,
             Vector3[] weldNormal,
             float[] signedGap)
         {
-            float dOrigBody = weldOrigDist[w];
-            if (dOrigBody <= 0f)
-            {
-                weldNewDist[w] = 1f;
-                weldNormal[w] = Vector3.up;
-                signedGap[w] = 0f;
-                return false;
-            }
+            // No contact: a zero normal keeps this vertex out of every later step.
+            weldNormal[w] = Vector3.zero;
+            signedGap[w] = 0f;
 
-            bool hasMats = preBlendedMats != null && postBlendedMats != null && (uint)repVert < (uint)preBlendedMats.Length;
-            float bestGap = 0f;
-            float bestDist = 1f;
-            Vector3 bestNormal = Vector3.up;
+            // Cloth that already sat slightly in the skin may stay there, but not sink deeper than it was.
+            float dOrigBody = weldOrigDist[w];
+            if (dOrigBody < -BodyClothGuard.MaxKeptDepth) return false;
+
+            float bestGap = float.NegativeInfinity;
+            Vector3 bestNormal = Vector3.zero;
 
             // Step A: Body reference BVHs compared strictly against rest clearance to body.
-            if (BodySurfaceBvh.QueryMultiBvh(
-                bodyBvhs, weldPostPos[w], queryMaxDistSq,
-                out float dNewB, out Vector3 nOutB, out _, stack))
+            // Only the skin this vertex lay over counts: with thicker thighs the nearest surface can be the other leg.
+            bool hasBodyAnchor = origBodyAnchor[repVert].IsValid;
+            float bodyReach = Mathf.Max(0.06f, dCap * 2.3f);    // a contact farther away than this asks for nothing
+            if (hasBodyAnchor && BodySurfaceBvh.QueryMultiBvhNear(
+                bodyBvhs, weldPostPos[w], Mathf.Min(queryMaxDistSq, bodyReach * bodyReach), in origBodyAnchor[repVert],
+                out float dNewB, out Vector3 nOutB, out Vector3 qPostB, stack))
             {
-                float nScaleB = hasMats
-                    ? ComputeShrinkScaleAlongNormal(in preBlendedMats[repVert], in postBlendedMats[repVert], nOutB)
-                    : 1f;
+                float nScaleB = ComputeShrinkScaleAlongNormal(in preBlendedMats[repVert], in postBlendedMats[repVert], nOutB);
                 float effEpsB = epsMin * nScaleB;
                 float effCapB = dCap * nScaleB;
-                float dPreserveB = Mathf.Min(dOrigBody * nScaleB, effCapB);
-                if (dNewB < dPreserveB - 1e-5f)
+                float dPreserveB = dOrigBody > 0f ? Mathf.Min(dOrigBody * nScaleB, effCapB) : dOrigBody;
+                float gapB = ContactGap(dNewB, dPreserveB, effEpsB, 1e-5f);
+                // Guard against open-rim false-inside hits and teleported / animated BoneProxy props.
+                float maxFalseInsideDepth = Mathf.Max(0.055f * nScaleB, effCapB * 2.2f);
+                float distantRestThresh = Mathf.Max(0.08f, dCap * 3.0f);
+                if (!ExceedsSurfaceShift(gapB, in origBodyAnchor[repVert], qPostB, weldRestPos[w], weldPostPos[w], in preBlendedMats[repVert], in postBlendedMats[repVert])
+                    && !(dNewB < -maxFalseInsideDepth || gapB > Mathf.Max(0.08f * nScaleB, effCapB * 3.0f) || (dOrigBody > distantRestThresh && gapB > 0f)))
                 {
-                    float lossFrac = Mathf.Clamp01((dPreserveB - dNewB) / Mathf.Max(dPreserveB, 1e-4f));
-                    float dTargetB = Mathf.Lerp(dPreserveB, Mathf.Max(effEpsB, dPreserveB), lossFrac);
-                    float gapB = dTargetB - dNewB;
-                    // Guard against open-rim false-inside hits and teleported / animated BoneProxy props.
-                    float maxFalseInsideDepth = Mathf.Max(0.055f * nScaleB, effCapB * 2.2f);
-                    float distantRestThresh = Mathf.Max(0.08f, dCap * 3.0f);
-                    if (dNewB < -maxFalseInsideDepth || gapB > Mathf.Max(0.08f * nScaleB, effCapB * 3.0f) || (dOrigBody > distantRestThresh && dNewB < -0.025f * nScaleB))
-                        gapB = 0f;
-                    if (gapB > bestGap)
+                    bestGap = gapB;
+                    bestNormal = nOutB;
+
+                    // Skin on the other side can come closer, like a breast that grows into the fold below it. Step away from
+                    // it only as far as there is room above the own skin; two legs that overlap leave none.
+                    if (gapB < 0f && dOrigBody > 0f
+                        && BodySurfaceBvh.QueryMultiBvh(bodyBvhs, weldPostPos[w], dNewB * dNewB, out float dOther, out Vector3 nOther, out _, stack)
+                        && dOther < 0f && dOther > -maxFalseInsideDepth)
                     {
-                        bestGap = gapB;
-                        bestDist = dNewB;
-                        bestNormal = nOutB;
+                        float gapOther = Mathf.Min(dPreserveB, effEpsB) - dOther;
+                        float opposing = -Vector3.Dot(nOther, nOutB);
+                        if (opposing > 0f) gapOther = Mathf.Min(gapOther, -gapB / opposing);
+                        if (gapOther > 1e-5f)
+                        {
+                            bestGap = gapOther;
+                            bestNormal = nOther;
+                        }
                     }
                 }
             }
 
             // Step B: Stacked inner cloth layers compared strictly against each layer's own rest BVH.
-            if (stackedLayers != null && stackedLayers.Count > 0)
+            if (dOrigBody > 0f && stackedLayers != null && stackedLayers.Count > 0)
             {
-                float restQueryMaxDistSq = Mathf.Max(queryMaxDistSq, 0.04f);
-                Vector3 pPost = weldPostPos[w];
-                Vector3 pRest = weldRestPos[w];
                 for (int i = 0; i < stackedLayers.Count; i++)
                 {
                     StackedLayerBvh layer = stackedLayers[i];
-                    if (BodySurfaceBvh.AabbDistSq(pPost, layer.PostBvh.RootMin, layer.PostBvh.RootMax) >= queryMaxDistSq)
-                        continue;
-
-                    if (!layer.PostBvh.QueryClosest(pPost, queryMaxDistSq, out float dNewL, out Vector3 nPostL, out _, stack))
-                        continue;
-
-                    if (!layer.RestBvh.QueryClosest(pRest, restQueryMaxDistSq, out float dOrigL, out Vector3 nRestL, out _, stack))
-                        continue;
-
-                    // Open-shell rest-side gate: skip vertices not strictly outside this inner layer at rest.
-                    if (dOrigL <= 0.0002f)
-                        continue;
-
-                    // Normal orientation consistency gate: reject back-face flips and cross-fold jumps.
-                    Vector3 nExpected = hasMats
-                        ? BodyStudioMeshEval.TransformNormalSafe(in postBlendedMats[repVert], MultiplyTransposeLinear(in preBlendedMats[repVert], nRestL))
-                        : nRestL;
-                    if (Vector3.Dot(nExpected, nPostL) < 0.35f)
-                        continue;
-
-                    float nScaleL = hasMats
-                        ? ComputeShrinkScaleAlongNormal(in preBlendedMats[repVert], in postBlendedMats[repVert], nPostL)
-                        : 1f;
-                    float effEpsL = epsMin * nScaleL;
-                    float effCapL = dCap * nScaleL;
-                    float dPreserveL = Mathf.Min(dOrigL * nScaleL, effCapL);
-                    if (dNewL >= dPreserveL - 1e-4f)
-                        continue;
-
-                    float maxInnerFalseDepth = Mathf.Max(0.035f * nScaleL, effCapL * 1.5f);
-                    if (dNewL < -maxInnerFalseDepth)
-                        continue;
-
-                    float lossFracL = Mathf.Clamp01((dPreserveL - dNewL) / Mathf.Max(dPreserveL, 1e-4f));
-                    float dTargetL = Mathf.Lerp(dPreserveL, Mathf.Max(effEpsL, dPreserveL), lossFracL);
-                    float gapL = dTargetL - dNewL;
-                    if (gapL > Mathf.Max(0.05f * nScaleL, effCapL * 2.0f))
-                        continue;
-
-                    if (gapL > bestGap)
-                    {
-                        bestGap = gapL;
-                        bestDist = dNewL;
-                        bestNormal = nPostL;
-                    }
+                    if (EvaluateLayerContact(
+                        in layer, dOrigBody, in origBodyAnchor[repVert], weldRestPos[w], weldPostPos[w], in preBlendedMats[repVert], in postBlendedMats[repVert],
+                        epsMin, dCap, queryMaxDistSq, stack, ref bestGap, out Vector3 normalL))
+                        bestNormal = normalL;
                 }
             }
 
-            weldNewDist[w] = bestDist;
+            if (float.IsNegativeInfinity(bestGap)) return false;
             weldNormal[w] = bestNormal;
             signedGap[w] = bestGap;
             return bestGap > 1e-6f;
         }
 
-        private static Vector3 MultiplyTransposeLinear(in Matrix4x4 m, Vector3 v)
+        // Contact with the part of a layer that lay under this vertex. Returns whether it asks for more than bestGap.
+        private static bool EvaluateLayerContact(
+            in StackedLayerBvh layer,
+            float dOrigBody,
+            in BodySurfaceAnchor bodyAnchor,
+            Vector3 pRest,
+            Vector3 pPost,
+            in Matrix4x4 preMat,
+            in Matrix4x4 postMat,
+            float epsMin,
+            float dCap,
+            float queryMaxDistSq,
+            int[] stack,
+            ref float bestGap,
+            out Vector3 normal)
         {
-            return new Vector3(
-                m.m00 * v.x + m.m10 * v.y + m.m20 * v.z,
-                m.m01 * v.x + m.m11 * v.y + m.m21 * v.z,
-                m.m02 * v.x + m.m12 * v.y + m.m22 * v.z);
+            normal = Vector3.zero;
+
+            // Only look as far as a hit can still pass the checks below.
+            float postReach = LayerReach(dCap) + epsMin + Mathf.Max(0f, float.IsNegativeInfinity(bestGap) ? float.PositiveInfinity : -bestGap);
+            float postQueryMaxDistSq = Mathf.Min(queryMaxDistSq, postReach * postReach);
+            if (BodySurfaceBvh.AabbDistSq(pPost, layer.PostBvh.RootMin, layer.PostBvh.RootMax) >= postQueryMaxDistSq)
+                return false;
+
+            // The layer is not below this vertex when the skin is closer: the hit is on its hem, off to the side.
+            float restReach = bodyAnchor.IsValid ? dOrigBody + 0.002f : float.PositiveInfinity;
+            float restQueryMaxDistSq = Mathf.Min(Mathf.Max(queryMaxDistSq, 0.04f), restReach * restReach);
+            if (!layer.RestBvh.QueryBelow(
+                    pRest, bodyAnchor.Normal, restQueryMaxDistSq, layer.IgnoredVerts, out float dOrigL, out Vector3 nRestL, out Vector3 qRestL, stack)
+                || dOrigL <= MinLayerGap)
+                return false;
+
+            // Only the part of the layer this vertex lay over counts: no back faces, no jumps across folds.
+            var anchorL = new BodySurfaceAnchor(qRestL, nRestL, dOrigL);
+            if (!layer.PostBvh.QueryClosestUnder(
+                pPost, postQueryMaxDistSq, in anchorL, pRest, layer.IgnoredVerts, out float dNewL, out Vector3 nPostL, out Vector3 qPostL, stack))
+                return false;
+
+            float nScaleL = ComputeShrinkScaleAlongNormal(in preMat, in postMat, nPostL);
+            float effCapL = dCap * nScaleL;
+            if (dNewL < -Mathf.Max(0.035f * nScaleL, effCapL * 1.5f)) return false;
+
+            float gapL = ContactGap(dNewL, Mathf.Min(dOrigL * nScaleL, effCapL), epsMin * nScaleL, 1e-4f);
+            if (gapL <= bestGap
+                || gapL > Mathf.Max(0.05f * nScaleL, effCapL * 2.0f)
+                || ExceedsSurfaceShift(gapL, in anchorL, qPostL, pRest, pPost, in preMat, in postMat))
+                return false;
+
+            bestGap = gapL;
+            normal = nPostL;
+            return true;
+        }
+
+        // How far the vertex has to move along the surface normal. Positive: the clearance it had shrank and is given back.
+        // Negative: it still has room, and may be dragged towards the surface by this much before it would sink in.
+        private static float ContactGap(float dNew, float dPreserve, float eps, float tolerance)
+        {
+            if (dNew >= dPreserve - tolerance) return Mathf.Min(0f, Mathf.Min(dPreserve, eps) - dNew);
+            if (dPreserve <= 0f) return dPreserve - dNew;
+            float lossFrac = Mathf.Clamp01((dPreserve - dNew) / Mathf.Max(dPreserve, 1e-4f));
+            return Mathf.Lerp(dPreserve, Mathf.Max(eps, dPreserve), lossFrac) - dNew;
+        }
+
+        // Clearance cannot shrink by more than the surface moved relative to the vertex. A larger gap comes from a hit whose
+        // inside / outside sign cannot be trusted, such as at the open end of an arm or on the rim of an open cloth shell.
+        private static bool ExceedsSurfaceShift(
+            float gap, in BodySurfaceAnchor anchor, Vector3 postPoint, Vector3 restPos, Vector3 postPos,
+            in Matrix4x4 preMat, in Matrix4x4 postMat)
+        {
+            if (gap <= 0.002f || !anchor.IsValid) return false;
+            Vector3 toAnchor = postMat.MultiplyVector(InvertAffineVector(in preMat, anchor.Point - restPos));
+            float allowed = (gap - 0.002f) / 1.25f;
+            return (postPoint - (postPos + toAnchor)).sqrMagnitude < allowed * allowed;
         }
 
         private static float ComputeShrinkScaleAlongNormal(in Matrix4x4 mPre, in Matrix4x4 mPost, Vector3 worldNormal)
@@ -901,7 +1134,7 @@ namespace lilMCR.BodyStudio
 
         private static bool SolvePcgSystem(
             BodyClothGraph graph,
-            float wLap,
+            float[] lapWeights,
             float wContact,
             float wTan,
             float[] alphaDiag,
@@ -916,6 +1149,8 @@ namespace lilMCR.BodyStudio
             ref int totalPcgIters)
         {
             int wc = graph.WeldCount;
+            int[] offsets = graph.AdjOffsets;
+            int[] neighbors = graph.AdjNeighbors;
 
             // Compute initial residual r = b - H * u, preconditioned z = M^-1 * r.
             double bb = 0.0;
@@ -925,7 +1160,7 @@ namespace lilMCR.BodyStudio
             {
                 for (int w = 0; w < wc; w++)
                 {
-                    Vector3 hu = ComputeRowMatVec(graph, wLap, wContact, wTan, alphaDiag, active, weldNormal, u, w);
+                    Vector3 hu = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, u, w);
                     Vector3 rw = b[w] - hu;
                     r[w] = rw;
                     Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], weldNormal[w], rw);
@@ -945,7 +1180,7 @@ namespace lilMCR.BodyStudio
                     double localRz = 0.0;
                     for (int w = range.Item1; w < range.Item2; w++)
                     {
-                        Vector3 hu = ComputeRowMatVec(graph, wLap, wContact, wTan, alphaDiag, active, weldNormal, u, w);
+                        Vector3 hu = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, u, w);
                         Vector3 rw = b[w] - hu;
                         r[w] = rw;
                         Vector3 zw = ApplyShermanMorrisonPrecond(alphaDiag[w], wContact, wTan, active[w], weldNormal[w], rw);
@@ -980,7 +1215,7 @@ namespace lilMCR.BodyStudio
                 {
                     for (int w = 0; w < wc; w++)
                     {
-                        Vector3 qv = ComputeRowMatVec(graph, wLap, wContact, wTan, alphaDiag, active, weldNormal, p, w);
+                        Vector3 qv = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, p, w);
                         q[w] = qv;
                         pq += Vector3.Dot(p[w], qv);
                     }
@@ -992,7 +1227,7 @@ namespace lilMCR.BodyStudio
                         double localPq = 0.0;
                         for (int w = range.Item1; w < range.Item2; w++)
                         {
-                            Vector3 qv = ComputeRowMatVec(graph, wLap, wContact, wTan, alphaDiag, active, weldNormal, p, w);
+                            Vector3 qv = ComputeRowMatVec(offsets, neighbors, lapWeights, wContact, wTan, alphaDiag, active, weldNormal, p, w);
                             q[w] = qv;
                             localPq += Vector3.Dot(p[w], qv);
                         }
@@ -1071,8 +1306,9 @@ namespace lilMCR.BodyStudio
         }
 
         private static Vector3 ComputeRowMatVec(
-            BodyClothGraph graph,
-            float wLap,
+            int[] offsets,
+            int[] neighbors,
+            float[] lapWeights,
             float wContact,
             float wTan,
             float[] alphaDiag,
@@ -1081,19 +1317,28 @@ namespace lilMCR.BodyStudio
             Vector3[] vec,
             int w)
         {
-            Vector3 val = vec[w] * alphaDiag[w];
-            int start = graph.AdjOffsets[w];
-            int end = graph.AdjOffsets[w + 1];
-            for (int e = start; e < end; e++)
+            // Written out per axis: this is the innermost loop of the build, and Mono does not inline the vector operators.
+            ref readonly Vector3 v = ref vec[w];
+            float diag = alphaDiag[w];
+            float x = v.x * diag, y = v.y * diag, z = v.z * diag;
+            int end = offsets[w + 1];
+            for (int e = offsets[w]; e < end; e++)
             {
-                val -= vec[graph.AdjNeighbors[e]] * (wLap * graph.AdjEdgeWeights[e]);
+                ref readonly Vector3 n = ref vec[neighbors[e]];
+                float weight = lapWeights[e];
+                x -= n.x * weight;
+                y -= n.y * weight;
+                z -= n.z * weight;
             }
             if (active[w])
             {
                 Vector3 n = weldNormal[w];
-                val += vec[w] * wTan + n * ((wContact - wTan) * Vector3.Dot(n, vec[w]));
+                float along = (wContact - wTan) * (n.x * v.x + n.y * v.y + n.z * v.z);
+                x += v.x * wTan + n.x * along;
+                y += v.y * wTan + n.y * along;
+                z += v.z * wTan + n.z * along;
             }
-            return val;
+            return new Vector3(x, y, z);
         }
 
         private static Vector3 ApplyShermanMorrisonPrecond(
@@ -1111,508 +1356,6 @@ namespace lilMCR.BodyStudio
             return (r - n * (factor * Vector3.Dot(n, r))) * (1f / alphaEff);
         }
 
-        private static void ApplyRigidIslandsKabsch(
-            BodyClothGraph graph,
-            Vector3[] weldRestPos,
-            Vector3[] weldPostPos,
-            float[] weldOrigDist,
-            float[] signedGap,
-            Vector3[] weldNormal,
-            float dCap,
-            Vector3[] u)
-        {
-            if (graph.RigidIslands.Count == 0) return;
-
-            var nonRigidWelds = new List<int>(graph.WeldCount);
-            for (int w = 0; w < graph.WeldCount; w++)
-            {
-                if (!graph.IsWeldRigid[w]) nonRigidWelds.Add(w);
-            }
-
-            for (int idx = 0; idx < graph.RigidIslands.Count; idx++)
-            {
-                int[] island = graph.RigidIslands[idx];
-                if (island == null || island.Length < 2) continue;
-
-                Vector3 cRest = Vector3.zero;
-                float maxIslandGap = 0f;
-                for (int k = 0; k < island.Length; k++)
-                {
-                    int w = island[k];
-                    cRest += weldRestPos[w];
-                    if (weldOrigDist[w] > 0f && signedGap[w] > maxIslandGap)
-                        maxIslandGap = signedGap[w];
-                }
-                cRest /= island.Length;
-
-                float rIslSq = 0f;
-                for (int k = 0; k < island.Length; k++)
-                {
-                    float dSq = (weldRestPos[island[k]] - cRest).sqrMagnitude;
-                    if (dSq > rIslSq) rIslSq = dSq;
-                }
-                float rIsl = Mathf.Sqrt(rIslSq);
-
-                // Case 1: Small rigid accessory (button/buckle/stud) tethered to its host cloth patch.
-                if (nonRigidWelds.Count >= 3 && island.Length <= 500 && rIsl <= 0.08f)
-                {
-                    int anchorW = -1;
-                    float anchorDistSq = float.MaxValue;
-                    for (int i = 0; i < nonRigidWelds.Count; i++)
-                    {
-                        int nw = nonRigidWelds[i];
-                        float dSq = (weldRestPos[nw] - cRest).sqrMagnitude;
-                        if (dSq < anchorDistSq)
-                        {
-                            anchorDistSq = dSq;
-                            anchorW = nw;
-                        }
-                    }
-
-                    float attachThresh = Mathf.Max(rIsl + 0.025f, 0.04f);
-                    if (anchorW >= 0 && anchorDistSq <= attachThresh * attachThresh)
-                    {
-                        Vector3 anchorRest = weldRestPos[anchorW];
-                        float patchRadius = Mathf.Max(rIsl * 1.8f, 0.025f);
-                        float patchRadiusSq = patchRadius * patchRadius;
-                        float sigma = 0.5f * patchRadius;
-                        float inv2SigmaSq = 1f / Mathf.Max(1e-8f, 2f * sigma * sigma);
-
-                        Vector3 pHostBar = Vector3.zero;
-                        Vector3 qHostBar = Vector3.zero;
-                        float wHostSum = 0f;
-                        float maxHostDispSq = 0f;
-                        int patchCount = 0;
-                        var patchWelds = new List<int>(64);
-                        var patchWeights = new List<float>(64);
-
-                        for (int i = 0; i < nonRigidWelds.Count; i++)
-                        {
-                            int hw = nonRigidWelds[i];
-                            float dSq = (weldRestPos[hw] - anchorRest).sqrMagnitude;
-                            if (dSq > patchRadiusSq) continue;
-                            float wt = Mathf.Exp(-dSq * inv2SigmaSq);
-                            Vector3 p = weldPostPos[hw];
-                            Vector3 d = u[hw];
-                            if (d.sqrMagnitude > maxHostDispSq) maxHostDispSq = d.sqrMagnitude;
-                            pHostBar += p * wt;
-                            qHostBar += (p + d) * wt;
-                            wHostSum += wt;
-                            patchCount++;
-                            patchWelds.Add(hw);
-                            patchWeights.Add(wt);
-                        }
-
-                        if (maxHostDispSq <= 1e-12f && maxIslandGap <= 1e-6f)
-                        {
-                            for (int k = 0; k < island.Length; k++) u[island[k]] = Vector3.zero;
-                            continue;
-                        }
-
-                        if (wHostSum > 1e-8f)
-                        {
-                            pHostBar /= wHostSum;
-                            qHostBar /= wHostSum;
-
-                            Quaternion rotHost = Quaternion.identity;
-                            if (patchCount >= 3)
-                            {
-                                Matrix4x4 H = new Matrix4x4();
-                                for (int i = 0; i < patchWelds.Count; i++)
-                                {
-                                    int hw = patchWelds[i];
-                                    float wt = patchWeights[i];
-                                    Vector3 dp = weldPostPos[hw] - pHostBar;
-                                    Vector3 dq = (weldPostPos[hw] + u[hw]) - qHostBar;
-                                    H.m00 += wt * dq.x * dp.x; H.m01 += wt * dq.x * dp.y; H.m02 += wt * dq.x * dp.z;
-                                    H.m10 += wt * dq.y * dp.x; H.m11 += wt * dq.y * dp.y; H.m12 += wt * dq.y * dp.z;
-                                    H.m20 += wt * dq.z * dp.x; H.m21 += wt * dq.z * dp.y; H.m22 += wt * dq.z * dp.z;
-                                }
-                                float hNormSq =
-                                    H.m00 * H.m00 + H.m01 * H.m01 + H.m02 * H.m02 +
-                                    H.m10 * H.m10 + H.m11 * H.m11 + H.m12 * H.m12 +
-                                    H.m20 * H.m20 + H.m21 * H.m21 + H.m22 * H.m22;
-                                if (hNormSq > 1e-16f && !float.IsNaN(hNormSq) && !float.IsInfinity(hNormSq))
-                                    rotHost = ClampRotationAngle(SolveOptimalProperRotationHorn(in H), 30f);
-                            }
-
-                            Vector3 avgPushDir = Vector3.zero;
-                            float maxNeed = 0f;
-                            for (int k = 0; k < island.Length; k++)
-                            {
-                                int w = island[k];
-                                Vector3 qRigid = rotHost * (weldPostPos[w] - pHostBar) + qHostBar;
-                                Vector3 dispRigid = qRigid - weldPostPos[w];
-                                u[w] = dispRigid;
-
-                                if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                                {
-                                    float remain = signedGap[w] - Vector3.Dot(dispRigid, weldNormal[w]);
-                                    if (remain > 0f)
-                                    {
-                                        avgPushDir += weldNormal[w] * remain;
-                                        if (remain > maxNeed) maxNeed = remain;
-                                    }
-                                }
-                            }
-
-                            if (maxNeed > 1e-5f && avgPushDir.sqrMagnitude > 1e-8f)
-                            {
-                                Vector3 extraShift = avgPushDir.normalized * Mathf.Min(maxNeed, Mathf.Min(dCap, 0.006f));
-                                for (int k = 0; k < island.Length; k++)
-                                    u[island[k]] += extraShift;
-                            }
-                            continue;
-                        }
-                    }
-                }
-
-                // Case 2: Standalone rigid island or large manually-locked submesh.
-                if (maxIslandGap <= 1e-6f)
-                {
-                    bool anyMoved = false;
-                    for (int k = 0; k < island.Length; k++)
-                    {
-                        if (u[island[k]].sqrMagnitude > 1e-12f) { anyMoved = true; break; }
-                    }
-                    if (!anyMoved)
-                    {
-                        for (int k = 0; k < island.Length; k++) u[island[k]] = Vector3.zero;
-                        continue;
-                    }
-                }
-
-                Vector3 pBar = Vector3.zero;
-                Vector3 qBar = Vector3.zero;
-                float totalW = 0f;
-
-                for (int k = 0; k < island.Length; k++)
-                {
-                    int w = island[k];
-                    Vector3 p = weldPostPos[w];
-                    Vector3 disp = u[w];
-                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                    {
-                        float proj = Vector3.Dot(disp, weldNormal[w]);
-                        if (proj < signedGap[w])
-                            disp += weldNormal[w] * (signedGap[w] - proj);
-                    }
-                    float weight = (weldOrigDist[w] > 0f && signedGap[w] > 0f) ? 2f : 1f;
-                    pBar += p * weight;
-                    qBar += (p + disp) * weight;
-                    totalW += weight;
-                }
-
-                if (totalW <= 1e-6f) continue;
-                pBar /= totalW;
-                qBar /= totalW;
-
-                // Cross-covariance H = sum w_i (q_i - qBar)(p_i - pBar)^T
-                Matrix4x4 HStand = new Matrix4x4();
-                for (int k = 0; k < island.Length; k++)
-                {
-                    int w = island[k];
-                    Vector3 dp = weldPostPos[w] - pBar;
-                    Vector3 disp = u[w];
-                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                    {
-                        float proj = Vector3.Dot(disp, weldNormal[w]);
-                        if (proj < signedGap[w])
-                            disp += weldNormal[w] * (signedGap[w] - proj);
-                    }
-                    Vector3 dq = (weldPostPos[w] + disp) - qBar;
-                    float weight = (weldOrigDist[w] > 0f && signedGap[w] > 0f) ? 2f : 1f;
-
-                    HStand.m00 += weight * dq.x * dp.x; HStand.m01 += weight * dq.x * dp.y; HStand.m02 += weight * dq.x * dp.z;
-                    HStand.m10 += weight * dq.y * dp.x; HStand.m11 += weight * dq.y * dp.y; HStand.m12 += weight * dq.y * dp.z;
-                    HStand.m20 += weight * dq.z * dp.x; HStand.m21 += weight * dq.z * dp.y; HStand.m22 += weight * dq.z * dp.z;
-                }
-
-                // Horn's (1987) Unit Quaternion method guarantees proper rotation det(R) = +1 (no reflections).
-                Quaternion rot = ClampRotationAngle(SolveOptimalProperRotationHorn(in HStand), 25f);
-                Vector3 trans = qBar - pBar;
-                float maxTrans = Mathf.Min(0.08f, Mathf.Max(maxIslandGap * 1.5f, 0.005f));
-                float transMag = trans.magnitude;
-                if (transMag > maxTrans && transMag > 1e-6f)
-                    trans *= maxTrans / transMag;
-                Vector3 clampedQBar = pBar + trans;
-
-                // Apply bounded rigid motion and check if island still needs averaged clearance shift.
-                Vector3 standPushDir = Vector3.zero;
-                float standMaxNeed = 0f;
-
-                for (int k = 0; k < island.Length; k++)
-                {
-                    int w = island[k];
-                    Vector3 qRigid = rot * (weldPostPos[w] - pBar) + clampedQBar;
-                    Vector3 dispRigid = qRigid - weldPostPos[w];
-                    u[w] = dispRigid;
-
-                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                    {
-                        float remain = signedGap[w] - Vector3.Dot(dispRigid, weldNormal[w]);
-                        if (remain > 0f)
-                        {
-                            standPushDir += weldNormal[w] * remain;
-                            if (remain > standMaxNeed) standMaxNeed = remain;
-                        }
-                    }
-                }
-
-                if (standMaxNeed > 1e-5f && standPushDir.sqrMagnitude > 1e-8f)
-                {
-                    Vector3 extraShift = standPushDir.normalized * Mathf.Min(standMaxNeed, Mathf.Min(dCap, 0.02f));
-                    for (int k = 0; k < island.Length; k++)
-                        u[island[k]] += extraShift;
-                }
-            }
-        }
-
-        private static Quaternion ClampRotationAngle(Quaternion q, float maxDeg)
-        {
-            if (q.w < 0f)
-            {
-                q.x = -q.x;
-                q.y = -q.y;
-                q.z = -q.z;
-                q.w = -q.w;
-            }
-            float angle = 2f * Mathf.Acos(Mathf.Clamp(q.w, -1f, 1f)) * Mathf.Rad2Deg;
-            if (angle <= maxDeg || angle < 1e-4f) return q;
-            return Quaternion.Slerp(Quaternion.identity, q, maxDeg / angle);
-        }
-
-        // Horn's 4x4 symmetric Davenport K-matrix solved by Jacobi eigendecomposition.
-        // Always produces a unit quaternion corresponding to det(R) = +1.
-        private static Quaternion SolveOptimalProperRotationHorn(in Matrix4x4 H)
-        {
-            double Sxx = H.m00, Sxy = H.m01, Sxz = H.m02;
-            double Syx = H.m10, Syy = H.m11, Syz = H.m12;
-            double Szx = H.m20, Szy = H.m21, Szz = H.m22;
-
-            //Wait: H = sum dq * dp^T, Horn maps trace(R * H) -> symmetric 4x4 N matrix
-            // Note: trace(R * sum dq dp^T) = sum dq^T R dp, so N uses transpose(H) entries:
-            double[,] N = new double[4, 4];
-            N[0, 0] = Sxx + Syy + Szz;
-            N[0, 1] = N[1, 0] = Szy - Syz;
-            N[0, 2] = N[2, 0] = Sxz - Szx;
-            N[0, 3] = N[3, 0] = Syx - Sxy;
-
-            N[1, 1] = Sxx - Syy - Szz;
-            N[1, 2] = N[2, 1] = Sxy + Syx;
-            N[1, 3] = N[3, 1] = Szx + Sxz;
-
-            N[2, 2] = -Sxx + Syy - Szz;
-            N[2, 3] = N[3, 2] = Syz + Szy;
-
-            N[3, 3] = -Sxx - Syy + Szz;
-
-            double[,] V = new double[4, 4];
-            for (int i = 0; i < 4; i++) V[i, i] = 1.0;
-
-            for (int sweep = 0; sweep < 16; sweep++)
-            {
-                double offDiag = 0.0;
-                for (int r = 0; r < 4; r++)
-                    for (int c = r + 1; c < 4; c++)
-                        offDiag += N[r, c] * N[r, c];
-                if (offDiag < 1e-24) break;
-
-                for (int p = 0; p < 3; p++)
-                {
-                    for (int q = p + 1; q < 4; q++)
-                    {
-                        double apq = N[p, q];
-                        if (Math.Abs(apq) < 1e-16) continue;
-                        double tau = (N[q, q] - N[p, p]) / (2.0 * apq);
-                        double t = tau >= 0.0
-                            ? 1.0 / (tau + Math.Sqrt(1.0 + tau * tau))
-                            : -1.0 / (-tau + Math.Sqrt(1.0 + tau * tau));
-                        double c = 1.0 / Math.Sqrt(1.0 + t * t);
-                        double s = t * c;
-
-                        double app = N[p, p];
-                        double aqq = N[q, q];
-                        N[p, p] = app - t * apq;
-                        N[q, q] = aqq + t * apq;
-                        N[p, q] = N[q, p] = 0.0;
-
-                        for (int r = 0; r < 4; r++)
-                        {
-                            if (r == p || r == q) continue;
-                            double arp = N[r, p];
-                            double arq = N[r, q];
-                            N[r, p] = N[p, r] = c * arp - s * arq;
-                            N[r, q] = N[q, r] = s * arp + c * arq;
-                        }
-
-                        for (int r = 0; r < 4; r++)
-                        {
-                            double vrp = V[r, p];
-                            double vrq = V[r, q];
-                            V[r, p] = c * vrp - s * vrq;
-                            V[r, q] = s * vrp + c * vrq;
-                        }
-                    }
-                }
-            }
-
-            int bestCol = 0;
-            double bestVal = N[0, 0];
-            for (int i = 1; i < 4; i++)
-            {
-                if (N[i, i] > bestVal)
-                {
-                    bestVal = N[i, i];
-                    bestCol = i;
-                }
-            }
-
-            float qw = (float)V[0, bestCol];
-            float qx = (float)V[1, bestCol];
-            float qy = (float)V[2, bestCol];
-            float qz = (float)V[3, bestCol];
-            float lenSq = qw * qw + qx * qx + qy * qy + qz * qz;
-            if (lenSq < 1e-12f || float.IsNaN(lenSq)) return Quaternion.identity;
-            float inv = 1f / Mathf.Sqrt(lenSq);
-            return new Quaternion(qx * inv, qy * inv, qz * inv, qw * inv);
-        }
-
-        private static void ApplyXpbdStrainGuard(
-            BodyClothGraph graph,
-            Vector3[] weldPostPos,
-            float[] weldOrigDist,
-            float[] signedGap,
-            Vector3[] weldNormal,
-            float maxEdgeStrain,
-            Vector3[] u)
-        {
-            int wc = graph.WeldCount;
-            float maxStrain = Mathf.Max(1.05f, maxEdgeStrain);
-
-            // Check if any edge exceeds strain limit before running XPBD iterations.
-            bool hasExcessiveStrain = false;
-            for (int a = 0; a < wc && !hasExcessiveStrain; a++)
-            {
-                int start = graph.AdjOffsets[a];
-                int end = graph.AdjOffsets[a + 1];
-                Vector3 pa = weldPostPos[a];
-                Vector3 xa = pa + u[a];
-                for (int e = start; e < end; e++)
-                {
-                    int b = graph.AdjNeighbors[e];
-                    if (b <= a) continue;
-                    float restLen = Vector3.Distance(pa, weldPostPos[b]);
-                    if (restLen < 1e-5f) continue;
-                    float curLen = Vector3.Distance(xa, weldPostPos[b] + u[b]);
-                    if (curLen > restLen * maxStrain)
-                    {
-                        hasExcessiveStrain = true;
-                        break;
-                    }
-                }
-            }
-            if (!hasExcessiveStrain) return;
-
-            for (int it = 0; it < XpbdStrainIters; it++)
-            {
-                for (int a = 0; a < wc; a++)
-                {
-                    float invMa = (weldOrigDist[a] <= 0f || graph.IsWeldRigid[a]) ? 0f : 1f;
-                    int start = graph.AdjOffsets[a];
-                    int end = graph.AdjOffsets[a + 1];
-                    for (int e = start; e < end; e++)
-                    {
-                        int b = graph.AdjNeighbors[e];
-                        if (b <= a) continue;
-                        float invMb = (weldOrigDist[b] <= 0f || graph.IsWeldRigid[b]) ? 0f : 1f;
-                        float wSum = invMa + invMb;
-                        if (wSum <= 0f) continue;
-
-                        float restLen = Vector3.Distance(weldPostPos[a], weldPostPos[b]);
-                        if (restLen < 1e-5f) continue;
-                        float maxAllowed = restLen * maxStrain;
-
-                        Vector3 xa = weldPostPos[a] + u[a];
-                        Vector3 xb = weldPostPos[b] + u[b];
-                        Vector3 diff = xb - xa;
-                        float curLen = diff.magnitude;
-                        if (curLen <= maxAllowed || curLen < 1e-7f) continue;
-
-                        Vector3 corr = diff * ((curLen - maxAllowed) / (curLen * wSum));
-                        if (invMa > 0f) u[a] += corr * invMa;
-                        if (invMb > 0f) u[b] -= corr * invMb;
-                    }
-                }
-
-                // Re-enforce contact lower bound so XPBD never pushes back into body.
-                for (int w = 0; w < wc; w++)
-                {
-                    if (weldOrigDist[w] <= 0f || graph.IsWeldRigid[w] || signedGap[w] <= 0f) continue;
-                    float proj = Vector3.Dot(u[w], weldNormal[w]);
-                    if (proj < signedGap[w])
-                        u[w] += weldNormal[w] * (signedGap[w] - proj);
-                }
-            }
-        }
-
-        private static void ApplyFlippedTriangleGuard(
-            BodyClothGraph graph,
-            int[] allTris,
-            Vector3[] weldPostPos,
-            float[] weldOrigDist,
-            float[] signedGap,
-            Vector3[] weldNormal,
-            Vector3[] u)
-        {
-            int wc = graph.WeldCount;
-            var dampMark = new bool[wc];
-
-            for (int pass = 0; pass < FlipRollbackPasses; pass++)
-            {
-                Array.Clear(dampMark, 0, wc);
-                bool anyFlipped = false;
-
-                for (int t = 0; t + 2 < allTris.Length; t += 3)
-                {
-                    int wa = graph.VertToWeld[allTris[t]];
-                    int wb = graph.VertToWeld[allTris[t + 1]];
-                    int wcIdx = graph.VertToWeld[allTris[t + 2]];
-                    if (wa == wb || wb == wcIdx || wcIdx == wa) continue;
-
-                    Vector3 pa = weldPostPos[wa], pb = weldPostPos[wb], pc = weldPostPos[wcIdx];
-                    Vector3 nBefore = Vector3.Cross(pb - pa, pc - pa);
-                    float sqBefore = nBefore.sqrMagnitude;
-                    if (sqBefore <= 1e-16f) continue;
-
-                    Vector3 qa = pa + u[wa], qb = pb + u[wb], qc = pc + u[wcIdx];
-                    Vector3 nAfter = Vector3.Cross(qb - qa, qc - qa);
-                    float sqAfter = nAfter.sqrMagnitude;
-                    if (sqAfter <= 1e-16f || Vector3.Dot(nBefore, nAfter) < 0f)
-                    {
-                        anyFlipped = true;
-                        dampMark[wa] = true;
-                        dampMark[wb] = true;
-                        dampMark[wcIdx] = true;
-                    }
-                }
-
-                if (!anyFlipped) break;
-
-                for (int w = 0; w < wc; w++)
-                {
-                    if (!dampMark[w] || graph.IsWeldRigid[w]) continue;
-                    u[w] *= 0.5f;
-                    if (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                    {
-                        float proj = Vector3.Dot(u[w], weldNormal[w]);
-                        if (proj < signedGap[w] * 0.5f)
-                            u[w] += weldNormal[w] * (signedGap[w] * 0.5f - proj);
-                    }
-                }
-            }
-        }
-
         private static bool HasInvalidVectors(Vector3[] arr)
         {
             for (int i = 0; i < arr.Length; i++)
@@ -1628,7 +1371,6 @@ namespace lilMCR.BodyStudio
 
         private static void ComputeSafeNormalFallback(
             BodyClothGraph graph,
-            float[] weldOrigDist,
             float[] signedGap,
             Vector3[] weldNormal,
             float lapStiff,
@@ -1636,11 +1378,7 @@ namespace lilMCR.BodyStudio
         {
             int wc = graph.WeldCount;
             for (int w = 0; w < wc; w++)
-            {
-                u[w] = (weldOrigDist[w] > 0f && signedGap[w] > 0f)
-                    ? weldNormal[w] * Mathf.Min(signedGap[w], 0.10f)
-                    : Vector3.zero;
-            }
+                u[w] = weldNormal[w] * Mathf.Clamp(signedGap[w], 0f, 0.10f);
 
             var next = new Vector3[wc];
             float alpha = Mathf.Clamp(lapStiff * 0.5f, 0.1f, 0.6f);
@@ -1648,25 +1386,19 @@ namespace lilMCR.BodyStudio
             {
                 for (int w = 0; w < wc; w++)
                 {
-                    if (weldOrigDist[w] <= 0f) { next[w] = Vector3.zero; continue; }
                     int start = graph.AdjOffsets[w];
                     int end = graph.AdjOffsets[w + 1];
                     Vector3 sum = Vector3.zero;
                     float wSum = 0f;
                     for (int e = start; e < end; e++)
                     {
-                        int nb = graph.AdjNeighbors[e];
-                        if (weldOrigDist[nb] <= 0f) continue;
                         float ew = graph.AdjSmoothWeights[e];
-                        sum += u[nb] * ew;
+                        sum += u[graph.AdjNeighbors[e]] * ew;
                         wSum += ew;
                     }
                     Vector3 val = wSum > 1e-8f ? Vector3.Lerp(u[w], sum / wSum, alpha) : u[w];
-                    if (signedGap[w] > 0f)
-                    {
-                        float proj = Vector3.Dot(val, weldNormal[w]);
-                        if (proj < signedGap[w]) val += weldNormal[w] * (signedGap[w] - proj);
-                    }
+                    float need = signedGap[w] - Vector3.Dot(val, weldNormal[w]);
+                    if (need > 0f) val += weldNormal[w] * need;
                     next[w] = val;
                 }
                 Array.Copy(next, u, wc);

@@ -55,6 +55,8 @@ namespace liltoon_MCR
             controller.AddParameter(parameter, AnimatorControllerParameterType.Bool);
             var cp = controller.parameters; cp[0].defaultBool = true; controller.parameters = cp;
             controller.AddParameter(new AnimatorControllerParameter { name = "Macaron/Active", type = AnimatorControllerParameterType.Bool, defaultBool = true });
+            controller.AddParameter("Macaron/LocalOnly", AnimatorControllerParameterType.Bool);
+            controller.AddParameter("IsLocal", AnimatorControllerParameterType.Bool);
             var sm = controller.layers[0].stateMachine;
             AnimatorState[] states = new AnimatorState[2];
             for(int i=0;i<2;i++)
@@ -67,14 +69,18 @@ namespace liltoon_MCR
                 states[i] = sm.AddState(clip.name); states[i].motion = clip; states[i].writeDefaultValues = false;
             }
             sm.defaultState = states[0];
-            for(int i=0;i<2;i++)
+            void Transition(int from, params (AnimatorConditionMode mode, string parameter)[] conditions)
             {
-                var tr = states[i].AddTransition(states[1-i]); tr.hasExitTime = false; tr.duration = 0;
-                tr.AddCondition(i == 0 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, parameter);
-                if(i == 0) { tr.AddCondition(AnimatorConditionMode.If, 0, "Macaron/Active"); }
+                var tr = states[from].AddTransition(states[1-from]); tr.hasExitTime = false; tr.duration = 0;
+                foreach(var c in conditions) tr.AddCondition(c.mode, 0, c.parameter);
             }
-            var inactive = states[1].AddTransition(states[0]); inactive.hasExitTime = false; inactive.duration = 0;
-            inactive.AddCondition(AnimatorConditionMode.IfNot, 0, "Macaron/Active");
+            // Local Only on another player's client: the shaders capture nothing there (mcr_world_capture_match.hlsl),
+            // so the camera and the projection stay off.
+            Transition(0, (AnimatorConditionMode.If, parameter), (AnimatorConditionMode.If, "Macaron/Active"), (AnimatorConditionMode.IfNot, "Macaron/LocalOnly"));
+            Transition(0, (AnimatorConditionMode.If, parameter), (AnimatorConditionMode.If, "Macaron/Active"), (AnimatorConditionMode.If, "IsLocal"));
+            Transition(1, (AnimatorConditionMode.IfNot, parameter));
+            Transition(1, (AnimatorConditionMode.IfNot, "Macaron/Active"));
+            Transition(1, (AnimatorConditionMode.If, "Macaron/LocalOnly"), (AnimatorConditionMode.IfNot, "IsLocal"));
             var merge = GetOrAdd(root, MAType("ModularAvatarMergeAnimator"));
             SetMember(merge, "animator", controller, true);
             SetMember(merge, "layerType", VRCAvatarDescriptor.AnimLayerType.FX, true);
@@ -306,7 +312,7 @@ namespace liltoon_MCR
         }
 #endif
 
-        private static Type FindType(string fullName)
+        internal static Type FindType(string fullName)
         {
             Type t;
             if(typeCache.TryGetValue(fullName, out t)) return t;   // cleared on domain reload
@@ -787,6 +793,102 @@ namespace liltoon_MCR
 #endif
         }
 
+        //------------------------------------------------------------------------------------------
+        // Build: every menu entry lilMCR generates belongs into the lilMCR menu.
+
+        public const string BuildMenuName = "lilMCR_Menu";
+
+        /// <summary>A menu icon of lilMCR/Icons by its file name, null when it is missing.</summary>
+        public static Texture2D MenuIcon(string name)
+        {
+#if VRC_SDK_VRCSDK3
+            return LoadMenuIcon(name);
+#else
+            return null;
+#endif
+        }
+
+        /// <summary>
+        /// Build copy only, before Modular Avatar. Puts an object with a generated menu item into the lilMCR menu, which
+        /// is made when the avatar has none. An entry the user arranged (inside another submenu, by an install target or
+        /// into another menu) stays there.
+        /// </summary>
+        public static void PlaceInRootMenu(GameObject avatar, GameObject entry)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null || entry == null) return;
+            Type tInstaller = MAType("ModularAvatarMenuInstaller");
+            Type tItem = MAType("ModularAvatarMenuItem");
+            Component own = entry.GetComponent(tInstaller);
+            if(ShowsChildren(entry.transform.parent, tItem))
+            {
+                if(own != null) UnityEngine.Object.DestroyImmediate(own);   // would show the entry a second time
+                return;
+            }
+            Type tTarget = MAType("ModularAvatarMenuInstallTarget");
+            if(own != null && (!IsDefaultMenuInstaller(own) || (tTarget != null && Array.Exists(avatar.GetComponentsInChildren(tTarget, true),
+                t => GetMember(t, "installer") as UnityEngine.Object == own)))) return;
+
+            Transform menu = MacaronContainer.FindRoot(avatar);
+            if(!ShowsChildren(menu, tItem) || menu.GetComponent(tItem) == null)
+            {
+                menu = avatar.transform.Find(BuildMenuName);
+                if(menu == null)
+                {
+                    menu = new GameObject(BuildMenuName).transform;
+                    menu.SetParent(avatar.transform, false);
+                    menu.gameObject.AddComponent(tInstaller);
+                    SetSubMenu(menu.gameObject.AddComponent(tItem), "lilMCR", LoadMenuIcon("MCR_Icon_LightRoot"));
+                }
+            }
+            if(own == null && menu.gameObject.activeInHierarchy)
+            {
+                entry.transform.SetParent(menu, false);
+                return;
+            }
+            // The entry has to stay where it is: its clips use its path, or the lilMCR object is switched off, which would
+            // switch off what the entry controls. The menu refers to it instead.
+            if(own == null) own = entry.AddComponent(tInstaller);
+            if(tTarget == null) return;
+            var link = new GameObject(entry.name);
+            link.transform.SetParent(menu, false);
+            SetMember(link.AddComponent(tTarget), "installer", own, true);
+#endif
+        }
+
+        /// <summary>Build copy only: modules an older version left outside the lilMCR object get into the menu too.</summary>
+        public static void PlaceModulesInRootMenu(GameObject avatar)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null) return;
+            Type tItem = MAType("ModularAvatarMenuItem");
+            foreach(Transform module in new[] { FindAdjuster(avatar), MacaronContainer.FindWorldShadow(avatar) })
+            {
+                if(module == null || module.GetComponent(tItem) == null || module.GetComponent(MAType("ModularAvatarMenuInstaller")) == null) continue;
+                if(!ShowsChildren(module.parent, tItem)) PlaceInRootMenu(avatar, module.gameObject);
+            }
+#endif
+        }
+
+#if VRC_SDK_VRCSDK3
+        // Modular Avatar lists the menu items directly below such an object, whether or not it is active.
+        private static bool ShowsChildren(Transform t, Type tItem)
+        {
+            if(t == null) return false;
+            Component item = t.GetComponent(tItem);
+            if(item != null)
+            {
+                var control = GetMember(item, "Control") as VRCExpressionsMenu.Control;
+                return control != null && control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
+                    && GetMember(item, "MenuSource")?.ToString() == "Children"
+                    && GetMember(item, "menuSource_otherObjectChildren") as UnityEngine.Object == null;
+            }
+            Type tGroup = MAType("ModularAvatarMenuGroup");
+            Component group = tGroup != null ? t.GetComponent(tGroup) : null;
+            return group != null && GetMember(group, "targetObject") as UnityEngine.Object == null;
+        }
+#endif
+
         public static void CleanupRootMenuIfEmpty(GameObject avatar)
         {
 #if VRC_SDK_VRCSDK3
@@ -940,8 +1042,9 @@ namespace liltoon_MCR
             if(installer == null) return false;
             object enabledObj = GetMember(installer, "enabled");
             if(enabledObj is bool en && !en) return false;
-            if(GetMember(installer, "menuToAppend") != null) return false;
-            if(GetMember(installer, "installTargetMenu") != null) return false;
+            // As UnityEngine.Object: an empty field of a loaded component holds an object that only Unity's == treats as null.
+            if(GetMember(installer, "menuToAppend") as UnityEngine.Object != null) return false;
+            if(GetMember(installer, "installTargetMenu") as UnityEngine.Object != null) return false;
             return true;
         }
 

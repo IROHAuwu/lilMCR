@@ -21,6 +21,9 @@ namespace liltoon_MCR.NeckSeam
         // Blend masks and color textures follow the material's tiling; strength masks and plain masks are read
         // on the main UV as they are.
         public bool MaskUsesTiling { get; private set; }
+        // lilToon's shadow only: with 1 (Flat) or 2 (SDF) the strength mask holds the shape of the shadow, not its strength.
+        public string TypeProperty => Stem + "MaskType";
+        public int TypeOf(Material m) => m && m.HasProperty(TypeProperty) ? Mathf.RoundToInt(m.GetFloat(TypeProperty)) : 0;
         // A UV texture that colors the effect directly (emission map) and must agree with the copied mask.
         public string ColorMap { get; private set; }
 
@@ -87,6 +90,7 @@ namespace liltoon_MCR.NeckSeam
                 foreach (var (name, kind) in c.Settings(Reference.shader))
                     if (m.HasProperty(name)) Transfer(Reference, m, name, kind, c.KeepsTexture(name));
                 m.SetFloat(c.Switch, 1);
+                if (m.HasProperty(c.TypeProperty)) m.SetFloat(c.TypeProperty, 0);    // the mask written below is a strength
                 if (c.ColorMap != null && m.HasProperty(c.ColorMap)) m.SetTexture(c.ColorMap, null);
             }
             if (c.AmountIsColor)
@@ -166,10 +170,13 @@ namespace liltoon_MCR.NeckSeam
                 bool ownOn = On(own, f), refOn = On(reference, f);
                 if (!ownOn && !refOn) continue;
                 if (!own.HasProperty(f.MaskProperty) || !own.HasProperty(f.Switch)) continue;
+                int refType = refOn ? f.TypeOf(reference) : 0;
+                if (ownOn && f.TypeOf(own) != 0) continue;
+                bool meet = halfway && refType == 0;     // the other side is left as it is: come all the way
                 if (f.ColorMap != null && ownOn && refOn) continue;
                 if (f.ColorMap != null && refOn && reference.HasProperty(f.ColorMap + "_UVMode") && reference.GetFloat(f.ColorMap + "_UVMode") != 0) continue;
                 Vector4 os = ownOn ? AmountOf(own, f) : Vector4.zero, rs = refOn ? AmountOf(reference, f) : Vector4.zero;
-                if (ownOn && refOn && os == rs && !own.GetTexture(f.MaskProperty) && !reference.GetTexture(f.MaskProperty)) continue;
+                if (ownOn && refOn && os == rs && !own.GetTexture(f.MaskProperty) && (refType == 1 || !reference.GetTexture(f.MaskProperty))) continue;
                 Vector4 ns = ownOn && refOn ? Max(os, rs) : ownOn ? os : rs;
 
                 var ownMask = ownOn ? new MaskReader(own, f.MaskProperty, !f.MaskUsesTiling, maxSize) : null;
@@ -185,10 +192,12 @@ namespace liltoon_MCR.NeckSeam
                     if (refOn)
                     {
                         var main = Vector2.Scale(seeds[i].OtherUV, refST) + refOff;
-                        g = Mul(rs, refMask.At(main));
+                        Vector4 strength = refType == 1 ? Vector4.one : refMask.At(main);
+                        if (refType == 2) strength = Vector4.one * strength.w;
+                        g = Mul(rs, strength);
                         if (refMap != null) g = Mul(g, refMap.Sample(Vector2.Scale(seeds[i].OtherUV, mapST) + mapOff));
                     }
-                    if (halfway)
+                    if (meet)
                     {
                         var mine = ownOn ? Mul(os, ownMask.At(Vector2.Scale(seeds[i].OwnUV, ownST) + ownOff)) : Vector4.zero;
                         g = (g + mine) * .5f;

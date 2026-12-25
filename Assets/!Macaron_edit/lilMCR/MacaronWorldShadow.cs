@@ -18,6 +18,13 @@ namespace liltoon_MCR
         public const string ObjectName = MacaronContainer.WorldShadowName;
         public const string CapturePath = "Heading/Direction/Capture";
         public const string ProjectionPath = "Heading/Direction/Projection";
+        // VRChat places the name plate and the chat box above the renderer bounds it measures while the avatar loads, inactive
+        // objects included. The projection volume is far taller than the avatar, so its mesh is stored VolumeScale times
+        // smaller and rests in the middle of the avatar; Direction.anim gives it its real size and place RevealDelay seconds
+        // after loading. The rest scale stays 1, so the volume is small whether or not the scale is measured. A power of two
+        // keeps the shader's positions exact.
+        public const float VolumeScale = 1024f;
+        public const float RevealDelay = 2f;
         GameObject avatar;
         List<MacaronContainer.LegacyObjectInfo> legacyRootObjects = new List<MacaronContainer.LegacyObjectInfo>();
         bool legacyDirty = true;
@@ -312,6 +319,7 @@ namespace liltoon_MCR
             folder=MacaronWorldShadowReceivers.MaterialFolder(folder);
             Undo.IncrementCurrentGroup(); int group=Undo.GetCurrentGroup(); Undo.SetCurrentGroupName("Macaron Repair World Shadow");
             MacaronDepthSource.Ensure(avatar);
+            MacaronLightAdjuster.SyncManagedLights(avatar);
             string result=MacaronWorldShadowReceivers.Apply(avatar,folder);
             MacaronCore.SyncCapturePasses(avatar);
             var capture = module.GetComponentInChildren<Camera>(true);
@@ -373,18 +381,13 @@ namespace liltoon_MCR
             direction.Normalize();
             Vector3 light = space == 0 ? -avatar.transform.right*direction.x + avatar.transform.up*direction.y + avatar.transform.forward*direction.z : direction;
             light.Normalize();
-            var bounds = new Bounds(avatar.transform.position + avatar.transform.up, Vector3.one * 0.1f);
-            bool hasBounds = false;
             var previous = MacaronContainer.FindWorldShadow(avatar);
             // Reject an immutable previous rig before creating assets or changing the lamp and receivers.
             if(previous != null && !MacaronContainer.CanRestructure(previous.gameObject))
                 throw new InvalidOperationException(ML.T("既有的世界落影物件屬於 Prefab 內部結構，請先在 Prefab 模式（Prefab Stage）開啟此角色後再更新。"));
-            foreach(var r in avatar.GetComponentsInChildren<Renderer>(false))
-            {
-                if(previous != null && r.transform.IsChildOf(previous)) continue;
-                if(!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue;
-                if(!hasBounds) { bounds = r.bounds; hasBounds = true; } else bounds.Encapsulate(r.bounds);
-            }
+            Bounds bounds;
+            if(!MacaronCore.TryGetActiveBounds(avatar, r => (r is SkinnedMeshRenderer || r is MeshRenderer) && (previous == null || !r.transform.IsChildOf(previous)), out bounds))
+                bounds = new Bounds(avatar.transform.position + avatar.transform.up, Vector3.one * 0.1f);
             var unsupported = new HashSet<string>();
             int supported = 0;
             foreach(var r in avatar.GetComponentsInChildren<Renderer>(true))
@@ -420,6 +423,7 @@ namespace liltoon_MCR
             material.SetTexture("_ShadowMap", rt);
             material.SetFloat("_CaptureKey", captureKey);
             material.SetFloat("_Extent", extent); material.SetFloat("_Near", near); material.SetFloat("_Far", far);
+            material.SetFloat("_VolumeScale", VolumeScale);
             material.SetFloat("_Strength", strength); material.SetFloat("_Softness", softness);
             if(tint.HasValue) material.SetColor("_Tint", tint.Value);
             material.SetFloat("_Bias", Mathf.Max(0.008f, extent / resolution * 3));
@@ -428,6 +432,7 @@ namespace liltoon_MCR
             AssetDatabase.CreateAsset(mesh, assets + "/Volume.asset");
             Undo.IncrementCurrentGroup(); int group = Undo.GetCurrentGroup(); Undo.SetCurrentGroupName("Macaron World Shadow");
             MacaronDepthSource.Ensure(avatar);
+            MacaronLightAdjuster.SyncManagedLights(avatar);
             // The avatar's receiver materials live in one fixed folder next to the per-generation ones: an old
             // "WorldShadow N" folder then holds nothing the avatar still uses and can be deleted safely.
             string receivers = MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(folder), new Vector4(extent, near, far, captureKey));
@@ -476,18 +481,18 @@ namespace liltoon_MCR
             // Local complete avatar and remote avatars. Only tagged owner samples cast.
             camera.cullingMask = (1 << Layer("MirrorReflection",18)) | (1 << Layer("Player",9));
             var volume = new GameObject("Projection"); volume.transform.SetParent(aim.transform, false);
-            volume.transform.localPosition = capture.transform.localPosition;
             volume.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = volume.AddComponent<MeshRenderer>(); renderer.sharedMaterial = material;
             renderer.allowOcclusionWhenDynamic = false;
             renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off; renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            // Capture and Projection are saved inactive; the Animator on Direction plays Direction.anim, which turns them on.
+            // Capture and Projection are saved inactive; the Animator on Direction plays Direction.anim, which turns them on
+            // (Projection after RevealDelay, together with its real size and place, the one of Capture).
             // If animations do not run on this avatar (e.g. blocked by Safety), the capture camera and volume stay off.
             capture.SetActive(false);
             volume.SetActive(false);
             var directionAnimator = aim.AddComponent<Animator>();
-            directionAnimator.runtimeAnimatorController = DirectionController(assets);
+            directionAnimator.runtimeAnimatorController = DirectionController(assets, capture.transform.localPosition);
             directionAnimator.applyRootMotion = false;
             directionAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             Undo.RegisterCreatedObjectUndo(root, "Macaron World Shadow");
@@ -503,23 +508,88 @@ namespace liltoon_MCR
             return module.Find(ProjectionPath) ?? module.Find("Projection");
         }
 
-        // Direction.anim: switch clip that activates the "Projection" child (path relative to Direction).
-        static UnityEditor.Animations.AnimatorController DirectionController(string folder)
+        // Direction.anim: switch clip that activates "Capture" and "Projection" (paths relative to Direction).
+        static UnityEditor.Animations.AnimatorController DirectionController(string folder, Vector3 position)
         {
             var clip = new AnimationClip { name = "Direction" };
             AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Capture", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Projection", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
+            SetReveal(clip, "Projection", Vector3.one, position);
             AssetDatabase.CreateAsset(clip, folder + "/Direction.anim");
             var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath(folder + "/Direction.controller");
-            var state = controller.layers[0].stateMachine.AddState("Direction");
-            state.motion = clip; state.writeDefaultValues = false;
-            controller.layers[0].stateMachine.defaultState = state;
+            AddDirectionState(controller, clip);
             return controller;
+        }
+
+        static void AddDirectionState(UnityEditor.Animations.AnimatorController controller, AnimationClip clip)
+        {
+            var machine = controller.layers[0].stateMachine;
+            var state = machine.AddState("Direction");
+            state.motion = clip; state.writeDefaultValues = false;
+            machine.defaultState = state;
+        }
+
+        // The volume stays off, small and inside the avatar for RevealDelay seconds, then turns on at its real size and place
+        // in the same frame.
+        static void SetReveal(AnimationClip clip, string path, Vector3 rest, Vector3 position)
+        {
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), Step(0, 1));
+            for(int i=0;i<3;i++)
+            {
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalScale." + "xyz"[i]), Step(rest[i], rest[i] * VolumeScale));
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalPosition." + "xyz"[i]), Step(0, position[i]));
+            }
+        }
+
+        static AnimationCurve Step(float before, float after)
+        {
+            return new AnimationCurve(new Keyframe(0, before, 0, float.PositiveInfinity), new Keyframe(RevealDelay, after, float.PositiveInfinity, 0));
+        }
+
+        /// <summary>
+        /// Gives a module made by an earlier version the small volume, on the build copy only: the avatar needs a new
+        /// upload, not a new Create / Update. Same shadow. False when there is nothing to change.
+        /// The new objects are not saved here; NDMF stores everything the built avatar references.
+        /// </summary>
+        public static bool UpgradeForBuild(GameObject avatar)
+        {
+            var module = MacaronContainer.FindWorldShadow(avatar);
+            var projection = module == null ? null : FindProjection(module);
+            if(projection == null) return false;
+            var filter = projection.GetComponent<MeshFilter>();
+            var renderer = projection.GetComponent<MeshRenderer>();
+            var animator = projection.parent.GetComponent<Animator>();
+            var mesh = filter == null ? null : filter.sharedMesh;
+            var material = renderer == null ? null : renderer.sharedMaterial;
+            if(mesh == null || material == null || animator == null) return false;
+            if(!material.HasProperty("_VolumeScale") || material.GetFloat("_VolumeScale") != 1f) return false;
+            // Only the controller this tool makes: one layer whose default state turns the projection on.
+            var controller = animator.runtimeAnimatorController as UnityEditor.Animations.AnimatorController;
+            if(controller == null || controller.layers.Length != 1) return false;
+            var current = controller.layers[0].stateMachine.defaultState;
+            var source = current == null ? null : current.motion as AnimationClip;
+            if(source == null || AnimationUtility.GetEditorCurve(source, EditorCurveBinding.FloatCurve(projection.name, typeof(GameObject), "m_IsActive")) == null) return false;
+
+            var clip = UnityEngine.Object.Instantiate(source); clip.name = source.name;
+            SetReveal(clip, projection.name, projection.localScale, projection.localPosition);
+            var delayed = new UnityEditor.Animations.AnimatorController { name = controller.name };
+            delayed.AddLayer("Base Layer");
+            AddDirectionState(delayed, clip);
+            var small = UnityEngine.Object.Instantiate(mesh); small.name = mesh.name;
+            var vertices = small.vertices;
+            for(int i=0;i<vertices.Length;i++) vertices[i] /= VolumeScale;
+            small.vertices = vertices; small.RecalculateBounds();
+            var scaled = new Material(material) { name = material.name };
+            scaled.SetFloat("_VolumeScale", VolumeScale);
+            projection.gameObject.SetActive(false);
+            projection.localPosition = Vector3.zero;
+            filter.sharedMesh = small; renderer.sharedMaterial = scaled; animator.runtimeAnimatorController = delayed;
+            return true;
         }
 
         static int Layer(string name, int fallback) { int l = LayerMask.NameToLayer(name); return l < 0 ? fallback : l; }
         static Mesh Volume(float e, float n, float f)
         {
+            e /= VolumeScale; n /= VolumeScale; f /= VolumeScale;
             var m = new Mesh { name = "MCR Shadow Volume" };
             m.vertices = new[] {new Vector3(-e,-e,n),new Vector3(e,-e,n),new Vector3(e,e,n),new Vector3(-e,e,n),
                 new Vector3(-e,-e,f),new Vector3(e,-e,f),new Vector3(e,e,f),new Vector3(-e,e,f)};

@@ -957,6 +957,7 @@ TEXTURE2D(_lilMCRPCSS_TransMask);
 #if defined(_LMP_HALFTONE_ON)
     #include "mcr_look.hlsl"
 #endif
+#include "mcr_hidden_parts.hlsl"
 
 struct lmpAppdata
 {
@@ -969,6 +970,7 @@ struct lmpAppdata
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
     float2 uv6          : TEXCOORD6;
 #endif
+    MCR_HIDDEN_APPDATA
     LIL_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -978,6 +980,9 @@ struct lmpV2F
     float3 positionWS   : TEXCOORD0;
     float3 normalWS     : TEXCOORD1;
     float2 uv0          : TEXCOORD2;
+#if defined(MCR_HIDE_UDIM)
+    float2 udimUV       : TEXCOORD3;
+#endif
     LIL_VERTEX_OUTPUT_STEREO
 };
 
@@ -1155,6 +1160,9 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
     #if defined(LMP_WORLD_CAPTURE)
         if(Macaron_IsWorldCapture()) activeDraw = false;
     #endif
+    #if defined(MCR_HIDE_UDIM) || defined(MCR_HIDE_ID)
+        if(activeDraw && MCR_VERTEX_HIDDEN(input)) { o.positionCS = 0.0/0.0; return o; }
+    #endif
     }
     if(activeDraw)
     {
@@ -1194,6 +1202,9 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
     #endif
         o.normalWS = lilTransformNormalOStoWS(input.normalOS, true);
         o.uv0 = input.uv0;
+    #if defined(MCR_HIDE_UDIM)
+        o.udimUV = Macaron_UdimUV(input.uv0, input.uv1, input.uv2, input.uv3);
+    #endif
     }
 #endif
     return o;   // not this avatar's light: collapsed, nothing is drawn
@@ -1354,6 +1365,12 @@ struct lmpTessAppdata
     float2 uv6          : TEXCOORD1;
     float4 smoothHand   : TEXCOORD2;
 #endif
+#if defined(MCR_HIDE_UDIM) || defined(MCR_HIDE_ID)
+    float hidden        : TEXCOORD3;
+#endif
+#if defined(MCR_HIDE_UDIM)
+    float2 udimUV       : TEXCOORD4;
+#endif
     LIL_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -1365,6 +1382,12 @@ lmpTessAppdata lmpVertTess(lmpAppdata input)
     o.positionOS = input.positionOS;
     o.normalOS   = input.normalOS;
     o.uv0        = input.uv0;
+#if defined(MCR_HIDE_UDIM) || defined(MCR_HIDE_ID)
+    o.hidden     = MCR_VERTEX_HIDDEN(input) ? 1.0 : 0.0;
+#endif
+#if defined(MCR_HIDE_UDIM)
+    o.udimUV     = Macaron_UdimUV(input.uv0, input.uv1, input.uv2, input.uv3);
+#endif
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
     MCR_INDENT_UV6_NOW(input.uv6)
     o.uv6        = input.uv6;
@@ -1406,6 +1429,9 @@ lmpTessellationFactors lmpHullConst(InputPatch<lmpTessAppdata, 3> input)
         if(Macaron_IsWorldCapture()) return output;
     #endif
     if(!LMP_IsKeyLight()) return output;
+    #if defined(MCR_HIDE_UDIM) || defined(MCR_HIDE_ID)
+        if(input[0].hidden + input[1].hidden + input[2].hidden > 0.0) return output;
+    #endif
 
     LIL_VERTEX_POSITION_INPUTS(input[0].positionOS, vertexInput_0);
     LIL_VERTEX_POSITION_INPUTS(input[1].positionOS, vertexInput_1);
@@ -1501,6 +1527,9 @@ lmpV2F lmpDomain(lmpTessellationFactors hsConst, const OutputPatch<lmpTessAppdat
     LIL_TRI_INTERPOLATION(input, output, bary, positionOS);
     LIL_TRI_INTERPOLATION(input, output, bary, normalOS);
     LIL_TRI_INTERPOLATION(input, output, bary, uv0);
+#if defined(MCR_HIDE_UDIM)
+    output.uv1 = output.uv2 = output.uv3 = bary.x * input[0].udimUV + bary.y * input[1].udimUV + bary.z * input[2].udimUV;
+#endif
 
     float nLen2 = dot(output.normalOS, output.normalOS);
     output.normalOS = nLen2 > 1e-12 ? output.normalOS * rsqrt(nLen2) : float3(0.0, 1.0, 0.0);
@@ -1628,7 +1657,7 @@ float LMP_MergePattern(float shadow, float pattern, float strength)
     #define LMP_NO_LIGHT 1.0
 #endif
 
-// Limits: only the main texture alpha, the alpha mask, Macaron's global mask, the PCSS mask, Tessellation (on ltspass_tess_*),
+// Limits: only the main texture alpha, the alpha mask, UDIM Discard, ID Mask, Macaron's global mask, the PCSS mask, Tessellation (on ltspass_tess_*),
 // and Skin Press vertex displacement are evaluated. lilToon's Dissolve, Parallax and other custom vertex displacements are not reproduced.
 float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
 {
@@ -1636,6 +1665,9 @@ float4 lmpFrag(lmpV2F input LIL_VFACE(facing)) : SV_Target
 #if defined(LMP_WORLD_CAPTURE)
     // Do not multiply signed owner/depth data in the dedicated capture camera.
     if(Macaron_IsWorldCapture()) discard;
+#endif
+#if defined(MCR_HIDE_UDIM)
+    Macaron_ClipUdim(input.udimUV);
 #endif
     // Main texture UV with lilToon's scroll / rotation, like Macaron's own passes.
 #if defined(LIL_FEATURE_ANIMATE_MAIN_UV) || defined(LIL_LITE)

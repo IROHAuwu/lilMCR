@@ -24,6 +24,7 @@ namespace liltoon_MCR
 
         private readonly List<Material> targets = new List<Material>();
         private readonly HashSet<Material> excluded = new HashSet<Material>();
+        private List<Material> excludedSaved = new List<Material>();     // survives a script reload like avatar; a HashSet does not
         private bool targetsDirty = true;
         private bool showTargets;
 
@@ -81,7 +82,12 @@ namespace liltoon_MCR
             w.Repaint();
         }
 
-        private void OnEnable() { targetsDirty = true; UndoHook(true); }
+        private void OnEnable()
+        {
+            targetsDirty = true;
+            UndoHook(true);
+            foreach(Material m in excludedSaved) if(m != null) excluded.Add(m);
+        }
         // lilMCR listens on Undo.undoRedoEvent (Unity 2022.2+), not Undo.undoRedoPerformed: one throwing handler there
         // (the VRChat SDK's Expressions Menu editor after its menu is closed) stops every handler after it.
 #if UNITY_2022_2_OR_NEWER
@@ -199,6 +205,7 @@ namespace liltoon_MCR
                 if(EditorGUI.EndChangeCheck())
                 {
                     excluded.Clear();
+                    excludedSaved.Clear();
                     CollectTargets();
                     activeCache = ActiveTargets();
                     lilCache = LilScopeTargets();
@@ -311,6 +318,7 @@ namespace liltoon_MCR
                 if(now != on)
                 {
                     if(now) excluded.Remove(m); else excluded.Add(m);
+                    excludedSaved = new List<Material>(excluded);
                     activeCache = ActiveTargets();
                     lilCache = LilScopeTargets();
                     mixedCache.Clear();

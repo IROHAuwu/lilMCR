@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace lilMCR.EyeAOCap
@@ -451,7 +452,15 @@ namespace lilMCR.EyeAOCap
         {
             a.span = 0.06f;
             if (leftEye != null && rightEye != null) a.span = Mathf.Max((leftEye.position - rightEye.position).magnitude, 0.005f);
-            else if (head != null) a.span = 0.06f * Mathf.Abs(head.lossyScale.y);
+            else if (head != null)
+            {
+                float size = Mathf.Abs(head.lossyScale.y);
+                // An FBX in another unit has an armature scaled by 100 (or 0.01): that factor is not the size of the avatar.
+                var owner = head.GetComponentInParent<Animator>(true);
+                float avatar = owner != null ? Mathf.Abs(owner.transform.lossyScale.y) : size;
+                if (size > avatar * 5f || size * 5f < avatar) size = avatar;
+                a.span = 0.06f * size;
+            }
             a.center = leftEye != null && rightEye != null ? (leftEye.position + rightEye.position) * 0.5f
                 : head != null ? head.position : face.bounds.center;
         }
@@ -541,7 +550,7 @@ namespace lilMCR.EyeAOCap
         {
             var n = NewellNormal(l.world);
             if (n.sqrMagnitude < 1e-20f) return false;
-            Basis(n.normalized, out var u, out var w);
+            Basis(n / n.magnitude, out var u, out var w);
             int m = l.world.Length;
             var q = new Vector2(Vector3.Dot(p - l.centroid, u), Vector3.Dot(p - l.centroid, w));
             bool inside = false;
@@ -737,7 +746,9 @@ namespace lilMCR.EyeAOCap
                 for (int i = 0; i < m; i++) p3[i] = pos[outline[i]];
                 Vector3 newell = NewellNormal(p3);
                 if (newell.sqrMagnitude < 1e-20f) continue;
-                Vector3 planeN = newell.normalized;
+                // Not .normalized: it gives zero below a length of 1e-5, and this is an area in mesh units, which are
+                // 1/100 of a meter below an armature scaled by 100.
+                Vector3 planeN = newell / newell.magnitude;
                 // Toward the eye: against the face normals around the rim.
                 Vector3 avgN = Vector3.zero;
                 foreach (int v in outline) avgN += nrm[v];
@@ -758,7 +769,7 @@ namespace lilMCR.EyeAOCap
                 var p2 = new Vector2[m];
                 for (int i = 0; i < m; i++) { var d = p3[i] - c; p2[i] = new Vector2(Vector3.Dot(d, u), Vector3.Dot(d, w)); }
 
-                var ears = EarClip(p2);
+                var ears = EarClip(p2, 1e-12f * Mathf.Min(1f, toMesh * toMesh));
                 int baseIndex = map.Count;
                 for (int i = 0; i < m; i++) { map.Add(outline[i]); offsets.Add(into * (s.inset * toMesh)); }
 
@@ -902,9 +913,46 @@ namespace lilMCR.EyeAOCap
                 outCount.Add((byte)list.Count);
                 foreach (var p in list) outW.Add(new BoneWeight1 { boneIndex = p.Key, weight = p.Value / total });
             }
-            using (var c = new NativeArray<byte>(outCount.ToArray(), Allocator.Temp))
-            using (var w = new NativeArray<BoneWeight1>(outW.ToArray(), Allocator.Temp))
-                cap.SetBoneWeights(c, w);
+            WriteBoneWeights(cap, outCount.ToArray(), outW.ToArray());
+        }
+
+        /// <summary>
+        /// Mesh.SetBoneWeights refuses the weights of the whole mesh when one vertex has none (loose vertices of the face
+        /// may). Mesh.boneWeights takes such a vertex, with the same empty weights as in the source mesh.
+        /// </summary>
+        static void WriteBoneWeights(Mesh mesh, byte[] counts, BoneWeight1[] weights)
+        {
+            int empty = 0, most = 0;
+            foreach (byte c in counts) { if (c == 0) empty++; most = Mathf.Max(most, c); }
+            if (empty > 0 && most <= 4)
+            {
+                var four = new BoneWeight[counts.Length];
+                for (int v = 0, at = 0; v < counts.Length; at += counts[v++])
+                {
+                    var b = new BoneWeight();
+                    if (counts[v] > 0) { b.boneIndex0 = weights[at].boneIndex; b.weight0 = weights[at].weight; }
+                    if (counts[v] > 1) { b.boneIndex1 = weights[at + 1].boneIndex; b.weight1 = weights[at + 1].weight; }
+                    if (counts[v] > 2) { b.boneIndex2 = weights[at + 2].boneIndex; b.weight2 = weights[at + 2].weight; }
+                    if (counts[v] > 3) { b.boneIndex3 = weights[at + 3].boneIndex; b.weight3 = weights[at + 3].weight; }
+                    four[v] = b;
+                }
+                mesh.boneWeights = four;
+                return;
+            }
+            if (empty > 0)
+            {
+                // More than 4 bones on some vertex: only SetBoneWeights keeps them. An entry without weight stands for "none".
+                var all = new List<BoneWeight1>(weights.Length + empty);
+                for (int v = 0, at = 0; v < counts.Length; v++)
+                {
+                    if (counts[v] == 0) { all.Add(new BoneWeight1()); counts[v] = 1; continue; }
+                    for (int c = counts[v]; c > 0; c--) all.Add(weights[at++]);
+                }
+                weights = all.ToArray();
+            }
+            using (var c = new NativeArray<byte>(counts, Allocator.Temp))
+            using (var w = new NativeArray<BoneWeight1>(weights, Allocator.Temp))
+                mesh.SetBoneWeights(c, w);
         }
 
         static void CopyBlendShapes(Mesh src, Mesh cap, List<int> map, List<(int[] corners, float[] weights, float lift)> interior, List<string> kept)
@@ -970,7 +1018,11 @@ namespace lilMCR.EyeAOCap
         //------------------------------------------------------------------------------------------
         // Face mesh + lid as an extra sub mesh (Submesh output and the NDMF preview)
 
-        public static Mesh CombineWithFace(Mesh face, Mesh cap)
+        /// <summary>
+        /// drawnSlots = material slots of the face. Unity does not draw a sub mesh without a slot; the lid's own slot comes
+        /// after all of them, so those sub meshes get a slot too and are left empty to stay invisible.
+        /// </summary>
+        public static Mesh CombineWithFace(Mesh face, Mesh cap, int drawnSlots)
         {
             int n = face.vertexCount, m = cap.vertexCount, total = n + m;
             var mesh = new Mesh { name = face.name + "_EyeAOGuard" };
@@ -982,34 +1034,56 @@ namespace lilMCR.EyeAOCap
             if (nn.Count == n) { tmp3.Clear(); cap.GetNormals(tmp3); nn.AddRange(tmp3); mesh.SetNormals(nn); }
             var tt = new List<Vector4>(); face.GetTangents(tt);
             if (tt.Count == n) { for (int i = 0; i < m; i++) tt.Add(new Vector4(1, 0, 0, 1)); mesh.SetTangents(tt); }
-            var cc = new List<Color>(); face.GetColors(cc);
-            if (cc.Count == n) { for (int i = 0; i < m; i++) cc.Add(Color.white); mesh.SetColors(cc); }
+            if (face.HasVertexAttribute(VertexAttribute.Color))
+            {
+                // Same format as the face: 8 bit colors written as Color would take 16 bytes per vertex.
+                if (face.GetVertexAttributeFormat(VertexAttribute.Color) == VertexAttributeFormat.UNorm8)
+                {
+                    var cc = new List<Color32>(); face.GetColors(cc);
+                    if (cc.Count == n) { for (int i = 0; i < m; i++) cc.Add(new Color32(255, 255, 255, 255)); mesh.SetColors(cc); }
+                }
+                else
+                {
+                    var cc = new List<Color>(); face.GetColors(cc);
+                    if (cc.Count == n) { for (int i = 0; i < m; i++) cc.Add(Color.white); mesh.SetColors(cc); }
+                }
+            }
             for (int ch = 0; ch < 8; ch++)
             {
-                var uv = new List<Vector4>();
-                face.GetUVs(ch, uv);
-                if (uv.Count != n) continue;
-                for (int i = 0; i < m; i++) uv.Add(Vector4.zero);
-                mesh.SetUVs(ch, uv);
+                var attribute = VertexAttribute.TexCoord0 + ch;
+                if (!face.HasVertexAttribute(attribute)) continue;
+                int dimension = face.GetVertexAttributeDimension(attribute);
+                if (dimension <= 2)
+                {
+                    var uv = new List<Vector2>(total); face.GetUVs(ch, uv);
+                    if (uv.Count == n) { for (int i = 0; i < m; i++) uv.Add(Vector2.zero); mesh.SetUVs(ch, uv); }
+                }
+                else if (dimension == 3)
+                {
+                    var uv = new List<Vector3>(total); face.GetUVs(ch, uv);
+                    if (uv.Count == n) { for (int i = 0; i < m; i++) uv.Add(Vector3.zero); mesh.SetUVs(ch, uv); }
+                }
+                else
+                {
+                    var uv = new List<Vector4>(total); face.GetUVs(ch, uv);
+                    if (uv.Count == n) { for (int i = 0; i < m; i++) uv.Add(Vector4.zero); mesh.SetUVs(ch, uv); }
+                }
             }
             mesh.bindposes = face.bindposes;
             var fb = face.GetBonesPerVertex(); var fw = face.GetAllBoneWeights();
             var cb = cap.GetBonesPerVertex(); var cw = cap.GetAllBoneWeights();
             if (fb.Length == n)
             {
-                using (var b = new NativeArray<byte>(fb.Length + cb.Length, Allocator.Temp))
-                using (var w = new NativeArray<BoneWeight1>(fw.Length + cw.Length, Allocator.Temp))
-                {
-                    var bb = b; var ww = w;
-                    NativeArray<byte>.Copy(fb, 0, bb, 0, fb.Length);
-                    if (cb.Length > 0) NativeArray<byte>.Copy(cb, 0, bb, fb.Length, cb.Length);
-                    NativeArray<BoneWeight1>.Copy(fw, 0, ww, 0, fw.Length);
-                    if (cw.Length > 0) NativeArray<BoneWeight1>.Copy(cw, 0, ww, fw.Length, cw.Length);
-                    mesh.SetBoneWeights(bb, ww);
-                }
+                var counts = new byte[fb.Length + cb.Length];
+                var weights = new BoneWeight1[fw.Length + cw.Length];
+                NativeArray<byte>.Copy(fb, 0, counts, 0, fb.Length);
+                if (cb.Length > 0) NativeArray<byte>.Copy(cb, 0, counts, fb.Length, cb.Length);
+                if (fw.Length > 0) NativeArray<BoneWeight1>.Copy(fw, 0, weights, 0, fw.Length);
+                if (cw.Length > 0) NativeArray<BoneWeight1>.Copy(cw, 0, weights, fw.Length, cw.Length);
+                WriteBoneWeights(mesh, counts, weights);
             }
             mesh.subMeshCount = face.subMeshCount + 1;
-            for (int s = 0; s < face.subMeshCount; s++) mesh.SetIndices(face.GetIndices(s), face.GetTopology(s), s, false);
+            for (int s = 0; s < face.subMeshCount && s < drawnSlots; s++) mesh.SetIndices(face.GetIndices(s), face.GetTopology(s), s, false);
             var capTris = cap.GetTriangles(0);
             for (int i = 0; i < capTris.Length; i++) capTris[i] += n;
             mesh.SetTriangles(capTris, face.subMeshCount, false);
@@ -1066,8 +1140,8 @@ namespace lilMCR.EyeAOCap
 
         internal struct Tri { public int a, b, c; }
 
-        /// <summary>Ear clipping of a simple polygon (either winding). Returns corner indices.</summary>
-        internal static List<Tri> EarClip(Vector2[] p)
+        /// <summary>Ear clipping of a simple polygon (either winding). Corners up to the area "flat" are not ears. Returns corner indices.</summary>
+        internal static List<Tri> EarClip(Vector2[] p, float flat = 1e-12f)
         {
             int n = p.Length;
             var result = new List<Tri>();
@@ -1083,7 +1157,7 @@ namespace lilMCR.EyeAOCap
                 for (int k = 0; k < idx.Count; k++)
                 {
                     int i0 = idx[(k + idx.Count - 1) % idx.Count], i1 = idx[k], i2 = idx[(k + 1) % idx.Count];
-                    if (Cross(p[i0], p[i1], p[i2]) <= 1e-12f) continue;     // reflex or flat
+                    if (Cross(p[i0], p[i1], p[i2]) <= flat) continue;     // reflex or flat
                     bool inside = false;
                     for (int j = 0; j < idx.Count && !inside; j++)
                     {

@@ -13,11 +13,13 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
         _Far ("Far", Float) = 8
         _EdgeFade ("Edge fade", Range(0.01,0.3)) = 0.08
         [Toggle] _FlipY ("Flip capture Y", Float) = 0
+        [HideInInspector] _VolumeScale ("Meters per mesh unit", Float) = 1
         [HideInInspector] _ReceiverMask ("Avatar exclusion bit", Float) = 128
     }
     SubShader
     {
-        Tags { "Queue"="AlphaTest+49" "RenderType"="Transparent" "IgnoreProjector"="True" "DisableBatching"="True" }
+        // VRCFallback: with this avatar's shaders blocked (Safety) the volume must vanish, not turn into a solid box.
+        Tags { "Queue"="AlphaTest+49" "RenderType"="Transparent" "IgnoreProjector"="True" "DisableBatching"="True" "VRCFallback"="Hidden" }
         Pass
         {
             Blend DstColor Zero
@@ -38,7 +40,7 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
             float4 _ShadowMap_TexelSize;
             float4 _Tint;
             float _CaptureKey;
-            float _Strength, _Softness, _Bias, _Extent, _Near, _Far, _EdgeFade, _FlipY;
+            float _Strength, _Softness, _Bias, _Extent, _Near, _Far, _EdgeFade, _FlipY, _VolumeScale;
             struct appdata { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct v2f { float4 pos : SV_POSITION; float4 screen : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             v2f vert(appdata v)
@@ -120,7 +122,7 @@ Shader "Hidden/liltoon_MCR/WorldShadow"
                     view.xy = ray * view.z;
                 }
                 float3 world = mul(UNITY_MATRIX_I_V, float4(view, 1)).xyz;
-                float3 p = mul(unity_WorldToObject, float4(world,1)).xyz;
+                float3 p = mul(unity_WorldToObject, float4(world,1)).xyz * _VolumeScale;
                 float2 suv = p.xy / (2 * _Extent) + 0.5;
                 if(!(all(suv > 0) && all(suv < 1) && p.z > _Near && p.z < _Far)) discard;
                 float edge = min(min(suv.x, suv.y), min(1-suv.x, 1-suv.y));

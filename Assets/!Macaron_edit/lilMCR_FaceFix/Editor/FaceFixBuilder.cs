@@ -2430,6 +2430,13 @@ namespace lilMCR.FaceFix
                 return false;
             }
 
+            // Without the original there is nothing to bake from: the baked mesh already holds the repair.
+            if (OriginalIsLost(comp))
+            {
+                assetPathOrError = FaceFixText.T(OriginalLostText);
+                return false;
+            }
+
             var smr = comp.faceRenderer;
             bool wasBakedActive = comp.IsPermanentBakeActive;
             Mesh sourceMesh = wasBakedActive && comp.originalMeshBackup != null
@@ -2554,9 +2561,14 @@ namespace lilMCR.FaceFix
             return true;
         }
 
-        public static void RestorePermanentAsset(MacaronFaceFix comp)
+        internal const string OriginalLostText = "找不到原始 Mesh（檔案已刪除或改名），無法還原或重新燒入。請先在臉部 Renderer 指定原始 Mesh。";
+
+        static bool OriginalIsLost(MacaronFaceFix comp) => comp.IsPermanentBakeActive && comp.originalMeshBackup == null;
+
+        /// <summary>False when nothing was restored because the original mesh does not exist any more.</summary>
+        public static bool RestorePermanentAsset(MacaronFaceFix comp)
         {
-            if (comp == null || comp.faceRenderer == null) return;
+            if (comp == null || comp.faceRenderer == null || OriginalIsLost(comp)) return false;
             var smr = comp.faceRenderer;
 
             Undo.IncrementCurrentGroup();
@@ -2588,6 +2600,7 @@ namespace lilMCR.FaceFix
             Undo.CollapseUndoOperations(undoGroup);
 
             FaceFixMeshAssetJanitor.AfterOperation();
+            return true;
         }
     }
 

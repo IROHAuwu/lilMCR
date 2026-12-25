@@ -36,6 +36,7 @@ namespace lilMCR.MenuStudio
         struct LayerSource
         {
             public AnimatorController controller;
+            public Motion motion;   // an MA Merge Motion (no controller)
             public Transform pathRoot;
         }
 
@@ -551,7 +552,11 @@ namespace lilMCR.MenuStudio
             {
                 float cur;
                 if (s_fxAvatar == avatar && s_fxParams.TryGetValue(s.parameter, out cur))
+                {
+                    // MA numbers automatic values at build; until then every member of a group has the same one.
+                    if (s.item != null && s.item.automaticValue) return s.item.isDefault;
                     return Mathf.Approximately(cur, s.value);
+                }
                 if (s.item != null && s.item.isDefault) return true;
                 return Mathf.Approximately(GetDefaultParam(avatar, s.parameter), s.value);
             }
@@ -637,10 +642,13 @@ namespace lilMCR.MenuStudio
             readonly Dictionary<string, float> expressions = new Dictionary<string, float>();
             readonly Dictionary<AnimatorController, Dictionary<string, float>> controllers
                 = new Dictionary<AnimatorController, Dictionary<string, float>>();
+            readonly List<LayerSource> sources;
+            Dictionary<string, float> merged;
 
-            public FxDefaults(VRCAvatarDescriptor avatar)
+            public FxDefaults(VRCAvatarDescriptor avatar, List<LayerSource> sources)
             {
                 this.avatar = avatar;
+                this.sources = sources;
                 var ps = avatar.expressionParameters != null ? avatar.expressionParameters.parameters : null;
                 if (ps != null)
                     foreach (var p in ps)
@@ -653,7 +661,7 @@ namespace lilMCR.MenuStudio
                 if (string.IsNullOrEmpty(parameter)) return 0f;
                 if (s_fxAvatar == avatar && s_fxParams.TryGetValue(parameter, out float live)) return live;
                 if (expressions.TryGetValue(parameter, out float value)) return value;
-                if (ctrl == null) return 0f;
+                if (ctrl == null) return Merged().TryGetValue(parameter, out value) ? value : 0f;
                 if (!controllers.TryGetValue(ctrl, out var values))
                 {
                     controllers.Add(ctrl, values = new Dictionary<string, float>());
@@ -671,6 +679,32 @@ namespace lilMCR.MenuStudio
                         }
                 }
                 return values.TryGetValue(parameter, out value) ? value : 0f;
+            }
+
+            /// <summary>
+            /// Defaults for an MA Merge Motion, which has no controller of its own (its always-on parameter is declared by
+            /// MA Parameters or by another controller of the avatar).
+            /// </summary>
+            Dictionary<string, float> Merged()
+            {
+                if (merged != null) return merged;
+                merged = new Dictionary<string, float>();
+                foreach (var c in avatar.GetComponentsInChildren<ModularAvatarParameters>(true))
+                    if (c.parameters != null)
+                        foreach (var p in c.parameters)
+                            if (!p.isPrefix && !string.IsNullOrEmpty(p.nameOrPrefix) && p.defaultValue != 0f && !merged.ContainsKey(p.nameOrPrefix))
+                                merged.Add(p.nameOrPrefix, p.defaultValue);
+                foreach (var src in sources)
+                {
+                    if (src.controller == null) continue;
+                    foreach (var p in src.controller.parameters)
+                    {
+                        if (string.IsNullOrEmpty(p.name) || merged.ContainsKey(p.name)) continue;
+                        merged.Add(p.name, p.type == AnimatorControllerParameterType.Float ? p.defaultFloat
+                            : p.type == AnimatorControllerParameterType.Int ? p.defaultInt : p.defaultBool ? 1f : 0f);
+                    }
+                }
+                return merged;
             }
         }
 
@@ -733,9 +767,14 @@ namespace lilMCR.MenuStudio
             if (avatar == null || s_fxParams.Count == 0) { SceneView.RepaintAll(); return; }
 
             var sources = GatherLayerSources(avatar);
-            var defaults = new FxDefaults(avatar);
+            var defaults = new FxDefaults(avatar, sources);
             foreach (var src in sources)
             {
+                if (src.motion != null)
+                {
+                    if (MotionMentionsAny(src.motion, s_fxParams)) ApplyMotion(src.pathRoot, src.motion, null, defaults, null);
+                    continue;
+                }
                 var ctrl = src.controller;
                 var layers = ctrl != null ? ctrl.layers : null;
                 if (layers == null) continue;
@@ -765,6 +804,15 @@ namespace lilMCR.MenuStudio
                     var ac = l.animatorController as AnimatorController;
                     if (ac != null) list.Add(new LayerSource { controller = ac, pathRoot = avatar.transform });
                 }
+            }
+            // MA puts these into one Direct tree in front of the other FX layers.
+            foreach (var m in MacaronCore.MergeMotions(avatar.gameObject))
+            {
+                var motion = MacaronCore.ReadMergeMotion(m);
+                if (motion != null) list.Add(new LayerSource { motion = motion, pathRoot = MacaronCore.ResolveMergeAnimatorPathRoot(m, avatar.transform) });
+            }
+            if (avatar.baseAnimationLayers != null)
+            {
                 foreach (var l in avatar.baseAnimationLayers)
                 {
                     if (l.isDefault || l.type != VRCAvatarDescriptor.AnimLayerType.FX) continue;
@@ -783,7 +831,7 @@ namespace lilMCR.MenuStudio
             }
             foreach (var m in avatar.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
             {
-                if (m == null || !m.enabled || !m.gameObject.activeInHierarchy) continue;
+                if (m == null) continue;   // MA merges those of hidden accessories too
                 var ac = m.animator as AnimatorController;
                 if (ac == null) continue;
                 Transform root = avatar.transform;
@@ -928,7 +976,7 @@ namespace lilMCR.MenuStudio
             var clip = motion as AnimationClip;
             if (clip != null)
             {
-                float t = state.timeParameterActive && !string.IsNullOrEmpty(state.timeParameter)
+                float t = state != null && state.timeParameterActive && !string.IsNullOrEmpty(state.timeParameter)
                     ? Mathf.Clamp01(defaults.Get(ctrl, state.timeParameter)) * clip.length
                     : clip.length;
                 ApplyClip(pathRoot, clip, t);
@@ -1156,6 +1204,17 @@ namespace lilMCR.MenuStudio
                     case "m_LocalRotation.z": return t.localRotation.z;
                     case "m_LocalRotation.w": return t.localRotation.w;
                 }
+            }
+            if (typeof(Renderer).IsAssignableFrom(b.type) && b.propertyName.StartsWith("material."))
+            {
+                var r = t.GetComponent(b.type) as Renderer;
+                string prop = b.propertyName.Substring("material.".Length);
+                int dot = prop.LastIndexOf('.');
+                int channel = dot > 0 && dot == prop.Length - 2 ? "xyzwrgba".IndexOf(prop[dot + 1]) & 3 : -1;
+                if (channel >= 0) prop = prop.Substring(0, dot);
+                if (r != null)
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null && m.HasProperty(prop)) return channel >= 0 ? m.GetVector(prop)[channel] : m.GetFloat(prop);
             }
             return 0f;
         }

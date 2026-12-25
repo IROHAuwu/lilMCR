@@ -215,7 +215,7 @@ namespace Chromaloom
                     Texture source;
                     if(a!=null){d.Load(a);source=a.Image;}
                     else if(e!=null){c.Canvas(e);source=e.canvas;}
-                    else source=c.input;
+                    else source=(c.psd!=null?(Texture)c.psd.PreviewComposite(w,h,out _):null)??c.input;
                     copied=ReadMaskedClipboard(source,local,area,w,h);
                 }
                 if(mutating)

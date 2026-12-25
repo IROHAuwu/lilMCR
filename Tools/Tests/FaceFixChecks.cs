@@ -123,6 +123,171 @@ public static class FaceFixChecks
         }
     }
 
+    // Resets inside an MA Merge Motion (Blend Tree) keep the edit like those of every other controller. Needs Modular Avatar.
+    public static void MergeMotionResets()
+    {
+        var mergeType = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("nadena.dev.modular_avatar.core.ModularAvatarMergeBlendTree")).FirstOrDefault(t => t != null);
+        if (mergeType == null) { Debug.Log("FACEFIX SKIP Modular Avatar is not installed"); return; }
+        var avatar = new GameObject("Avatar");
+        var made = new List<Object>();
+        AnimationClip Clip(string path, float value)
+        {
+            var clip = new AnimationClip { name = path + value };
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape.eye_big"), AnimationCurve.Constant(0f, 1f, value));
+            made.Add(clip);
+            return clip;
+        }
+        float Value(Motion motion)
+        {
+            var clip = (AnimationClip)motion;
+            return AnimationUtility.GetEditorCurve(clip, AnimationUtility.GetCurveBindings(clip).Single()).Evaluate(.5f);
+        }
+        try
+        {
+            var gimmick = new GameObject("Gimmick").transform; gimmick.SetParent(avatar.transform);
+            var face = new GameObject("Face").AddComponent<SkinnedMeshRenderer>(); face.transform.SetParent(gimmick);
+            AnimationClip reset = Clip("Face", 0f), used = Clip("Face", 60f), other = Clip("Gimmick/Face", 0f);
+            var tree = new UnityEditor.Animations.BlendTree { blendType = UnityEditor.Animations.BlendTreeType.Direct };
+            made.Add(tree);
+            foreach (var clip in new[] { reset, used, other }) tree.AddChild(clip);
+            var merge = gimmick.gameObject.AddComponent(mergeType);
+            MacaronCore.WriteMergeMotion(merge, tree);
+
+            var apply = Find("lilMCR.FaceFix.FaceFixAnimPatch").GetMethod("Apply", All);
+            object[] args = apply.GetParameters().Select(p => p.HasDefaultValue ? p.DefaultValue : null).ToArray();
+            args[0] = avatar; args[1] = face; args[2] = new Dictionary<string, float> { { "eye_big", 30f } }; args[3] = (Action<Object>)made.Add;
+            Require((int)apply.Invoke(null, args) == 1, "patched curves");
+            var patched = (UnityEditor.Animations.BlendTree)MacaronCore.ReadMergeMotion(merge);
+            Require(patched != tree && tree.children[0].motion == reset && Value(reset) == 0f, "the project's tree or clip was changed");
+            Require(Value(patched.children[0].motion) == 30f, "the reset still removes the edit");
+            Require(patched.children[1].motion == used && patched.children[2].motion == other, "a clip that needs no change was replaced");
+        }
+        finally
+        {
+            Object.DestroyImmediate(avatar);
+            foreach (var o in made) if (o != null) Object.DestroyImmediate(o);
+        }
+    }
+
+    static void EditCurve(AnimationClip clip, params float[] values) => AnimationUtility.SetEditorCurve(clip,
+        EditorCurveBinding.FloatCurve("Face", typeof(SkinnedMeshRenderer), "blendShape.eye_big"),
+        new AnimationCurve(values.Select((v, i) => new Keyframe(i, v, 0f, 0f)).ToArray()));
+
+    // A face with a blink and an edit key at 30, and an Animator whose clips write the edit key.
+    static void WithFace(Action<GameObject, MacaronFaceFix, Mesh, Func<AnimationClip[]>, List<Object>> check, params AnimationClip[] clips)
+    {
+        var avatar = new GameObject("Avatar");
+        var made = new List<Object>(clips);
+        try
+        {
+            var verts = new List<Vector3>(); var tris = new List<int>();
+            Sheet(12, .004f, 0f, 1f, verts, tris);
+            var mesh = new Mesh { name = "Face", vertices = verts.ToArray(), triangles = tris.ToArray() }; made.Add(mesh);
+            mesh.RecalculateNormals();
+            mesh.AddBlendShapeFrame("blink", 100f, verts.Select(v => Vector3.down * .01f).ToArray(), null, null);
+            mesh.AddBlendShapeFrame("eye_big", 100f, verts.Select(v => Vector3.up * .01f).ToArray(), null, null);
+            var face = new GameObject("Face").AddComponent<SkinnedMeshRenderer>(); face.transform.SetParent(avatar.transform);
+            face.sharedMesh = mesh;
+            face.SetBlendShapeWeight(1, 30f);
+            var controller = new UnityEditor.Animations.AnimatorController(); made.Add(controller);
+            controller.AddLayer("Expressions");
+            var states = controller.layers[0].stateMachine; made.Add(states);
+            foreach (var clip in clips)
+            {
+                var state = states.AddState(clip.name); made.Add(state);
+                state.motion = clip;
+            }
+            var animator = avatar.AddComponent<Animator>();
+            animator.runtimeAnimatorController = controller;
+            var fix = new GameObject("Fix").AddComponent<MacaronFaceFix>(); fix.transform.SetParent(avatar.transform);
+            fix.faceRenderer = face;
+            fix.forcedModifiers.Add("eye_big");
+            check(avatar, fix, mesh, () => animator.runtimeAnimatorController.animationClips, made);
+        }
+        finally
+        {
+            Object.DestroyImmediate(avatar);
+            foreach (var o in made) if (o != null) Object.DestroyImmediate(o);
+        }
+    }
+
+    static float EditValue(IEnumerable<AnimationClip> clips, string name)
+    {
+        var clip = clips.Single(c => c.name == name);
+        return AnimationUtility.GetEditorCurve(clip, AnimationUtility.GetCurveBindings(clip).Single()).Evaluate(.5f);
+    }
+
+    static AnimationClip EditClip(string name, params float[] values)
+    {
+        var clip = new AnimationClip { name = name };
+        EditCurve(clip, values);
+        return clip;
+    }
+
+    // A clip that holds the edit key at the user's own value: exact as it is in non-destructive mode, so no advice to bake.
+    public static void HeldEditIsNoConflict()
+    {
+        AnimationClip reset = EditClip("Reset", 0f, 0f), held = EditClip("Held", 30f, 30f);
+        WithFace((avatar, fix, mesh, clips, made) =>
+        {
+            int Used(float weight)
+            {
+                fix.faceRenderer.SetBlendShapeWeight(1, weight);
+                var analyze = Find("lilMCR.FaceFix.FaceFixAnalyzer").GetMethod("Analyze", All);
+                object[] args = analyze.GetParameters().Select(p => p.HasDefaultValue ? p.DefaultValue : null).ToArray();
+                args[0] = avatar; args[1] = fix; args[2] = fix.faceRenderer; args[4] = true;
+                object analysis = analyze.Invoke(null, args);
+                Require((int)analysis.GetType().GetField("selectedModifierCount", All).GetValue(analysis) == 1, "the edit key is not an edit");
+                return (int)analysis.GetType().GetField("animUsedModifierCount", All).GetValue(analysis);
+            }
+            Require(Used(30f) == 0, "a clip at the edit's own weight counts as a conflict");
+            Require(Used(20f) == 1, "a clip at another weight is no conflict");
+            EditCurve(held, 30f, 45f);
+            Require(Used(30f) == 1, "a clip that moves the key is no conflict");
+        }, reset, held);
+    }
+
+    // Clips of an avatar whose repaired mesh is an asset. What was baked decides, not the mode chosen later.
+    public static void PermanentBakeClips()
+    {
+        void Case(bool baseBake)
+        {
+            AnimationClip reset = EditClip("Reset", 0f, 0f), held = EditClip("Held", 30f, 30f), used = EditClip("Used", 60f, 60f);
+            WithFace((avatar, fix, mesh, clips, made) =>
+            {
+                var baked = Object.Instantiate(mesh); made.Add(baked);
+                fix.originalMeshBackup = mesh; fix.permanentBakedMesh = baked; fix.faceRenderer.sharedMesh = baked;
+                fix.applyMode = MacaronFaceFix.ApplyMode.BakeBase;
+                fix.faceRenderer.SetBlendShapeWeight(1, baseBake ? 0f : 30f);
+                if (baseBake) fix.originalBakedWeights.Add(new MacaronFaceFix.SavedWeight { name = "eye_big", weight = 30f });
+                Find("lilMCR.FaceFix.FaceFixPlugin").GetMethod("PatchPermanentBake", All)
+                    .Invoke(null, new object[] { avatar, fix, null, null, null, (Action<Object>)made.Add });
+                var built = clips();
+                string bake = baseBake ? "bake into the base: " : "non-destructive bake: ";
+                Require(EditValue(built, "Reset") == (baseBake ? 0f : 30f), bake + "a reset plays the edit key at " + EditValue(built, "Reset"));
+                Require(EditValue(built, "Held") == (baseBake ? 0f : 30f), bake + "a held edit plays the edit key at " + EditValue(built, "Held"));
+                Require(EditValue(built, "Used") == 60f, bake + "an expression that uses the key was changed");
+                Require(EditValue(new[] { reset, held, used }, "Held") == 30f && EditValue(new[] { reset, held, used }, "Reset") == 0f, "the project's clip was changed");
+            }, reset, held, used);
+        }
+        Case(false);
+        Case(true);
+    }
+
+    // Without the original mesh a restore can only pretend: the baked mesh would be repaired a second time.
+    public static void LostOriginalIsNotRestored()
+    {
+        WithFace((avatar, fix, mesh, clips, made) =>
+        {
+            fix.permanentBakedMesh = mesh;
+            object restored = Find("lilMCR.FaceFix.FaceFixBuilder").GetMethod("RestorePermanentAsset", All).Invoke(null, new object[] { fix });
+            Require(false.Equals(restored) && fix.IsPermanentBakeActive, "a bake without its original counts as restored");
+            fix.originalMeshBackup = Object.Instantiate(mesh); made.Add(fix.originalMeshBackup);
+            restored = Find("lilMCR.FaceFix.FaceFixBuilder").GetMethod("RestorePermanentAsset", All).Invoke(null, new object[] { fix });
+            Require(true.Equals(restored) && fix.faceRenderer.sharedMesh == fix.originalMeshBackup, "the original is not restored");
+        });
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch test only");
@@ -139,6 +304,10 @@ public static class FaceFixChecks
         }
         Case("tracking names", TrackingNames);
         Case("bake survives mesh swap", BakeSurvivesMeshSwap);
+        Case("resets in MA Merge Motion", MergeMotionResets);
+        Case("clip at the edit weight", HeldEditIsNoConflict);
+        Case("clips after a permanent bake", PermanentBakeClips);
+        Case("lost original mesh", LostOriginalIsNotRestored);
         Debug.Log($"FACEFIX RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }

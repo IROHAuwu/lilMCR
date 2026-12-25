@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using liltoon_MCR;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace lilMCR.EdgeFade
@@ -214,6 +216,7 @@ namespace lilMCR.EdgeFade
         {
             RegisterPreviewCoordinator();
             s_instances.Add(this);
+            wantsMouseMove = true;
             EditorApplication.update += Tick;
             AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
@@ -543,6 +546,8 @@ namespace lilMCR.EdgeFade
             {
                 EndScenePreview();
                 previewObject = EditorUtility.CreateGameObjectWithHideFlags("lilMCR_EdgeFade_Preview", HideFlags.HideAndDontSave);
+                // Prefab Mode draws its own scene only.
+                if (EditorSceneManager.IsPreviewScene(targetRenderer.gameObject.scene)) SceneManager.MoveGameObjectToScene(previewObject, targetRenderer.gameObject.scene);
                 if (targetRenderer is SkinnedMeshRenderer s)
                 {
                     var c = previewObject.AddComponent<SkinnedMeshRenderer>();

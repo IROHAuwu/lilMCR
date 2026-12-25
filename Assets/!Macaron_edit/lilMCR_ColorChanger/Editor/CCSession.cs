@@ -630,6 +630,8 @@ namespace liltoon_MCR.ColorChanger
                 for(int p = 0; p < count; p++) pieces.Add(new CCPiece { slot = s, index = p, hist = new float[G] });
                 var started = new bool[count];
                 int[] t = s.triangles;
+                Vector4 st = CCMesh.MainST(s.material);
+                Vector2 sc = new Vector2(st.x, st.y), of = new Vector2(st.z, st.w);
                 for(int i = 0; i + 2 < t.Length; i += 3)
                 {
                     CCPiece pc = pieces[pieceBase[s] + vp[t[i]]];
@@ -638,7 +640,7 @@ namespace liltoon_MCR.ColorChanger
                     pc.area += ar;
                     if(!started[vp[t[i]]]) { pc.bounds = new Bounds(p0, Vector3.zero); started[vp[t[i]]] = true; }
                     pc.bounds.Encapsulate(p0); pc.bounds.Encapsulate(p1); pc.bounds.Encapsulate(p2);
-                    Vector2 u0 = s.uvs[t[i]], u1 = s.uvs[t[i + 1]], u2 = s.uvs[t[i + 2]];
+                    Vector2 u0 = Vector2.Scale(s.uvs[t[i]], sc) + of, u1 = Vector2.Scale(s.uvs[t[i + 1]], sc) + of, u2 = Vector2.Scale(s.uvs[t[i + 2]], sc) + of;
                     Vector2 cen = (u0 + u1 + u2) / 3f;
                     foreach(var uv in new[] { cen, (cen + u0) * 0.5f, (cen + u1) * 0.5f, (cen + u2) * 0.5f })
                     {
@@ -744,6 +746,27 @@ namespace liltoon_MCR.ColorChanger
                 RenderTexture.active = prev;
                 ReleaseTemp(small);
             }
+            if(uvm.Wraps) { CCGpu.Raster(uvm, j.anchorRT, false, true); CCGpu.Dilate(j.anchorRT, 8, false); }
+        }
+
+        // World bounds from the serialized local bounds: those of a renderer that is switched off are not kept up to date.
+        static Bounds StaticBounds(Renderer r)
+        {
+            var smr = r as SkinnedMeshRenderer;
+            Matrix4x4 m = (smr != null && smr.rootBone != null ? smr.rootBone : r.transform).localToWorldMatrix;
+            Bounds local = r.localBounds;
+            Vector3 e = local.extents, x = m.MultiplyVector(new Vector3(e.x, 0f, 0f)), y = m.MultiplyVector(new Vector3(0f, e.y, 0f)), z = m.MultiplyVector(new Vector3(0f, 0f, e.z));
+            var half = new Vector3(Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x), Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y), Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z));
+            return new Bounds(m.MultiplyPoint3x4(local.center), half * 2f);
+        }
+
+        static Mesh WorldMesh(CCSlot s)
+        {
+            var m = new Mesh { hideFlags = HideFlags.HideAndDontSave, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            m.vertices = s.positions;
+            m.uv = s.uvs;
+            m.SetTriangles(s.triangles, 0, false);
+            return m;
         }
 
         // How much of each color the avatar actually shows. The outfit is drawn from six directions (front
@@ -755,14 +778,19 @@ namespace liltoon_MCR.ColorChanger
             var jobs = outfitJobs.Where(j => j.analysisPx != null && j.groups.Count > 0).ToList();
             if(jobs.Count == 0) return;
             var drawn = new List<KeyValuePair<CCSlot, int>>();
+            // The renderers of a target that is itself switched off cannot be drawn: their baked geometry is drawn instead,
+            // so an outfit that starts hidden gets the colors it was given while it was shown.
+            bool off = !root.activeInHierarchy;
+            var baked = new Dictionary<CCSlot, Mesh>();
             bool any = false;
             Bounds b = new Bounds();
             for(int ji = 0; ji < jobs.Count; ji++)
                 foreach(var s in jobs[ji].slots)
                 {
-                    if(s.renderer == null || !s.renderer.enabled || !s.renderer.gameObject.activeInHierarchy) continue;
+                    if(s.renderer == null || !s.renderer.enabled || (off ? !s.shownByDefault || !CCMesh.LoadGeometry(s) : !s.renderer.gameObject.activeInHierarchy)) continue;
                     drawn.Add(new KeyValuePair<CCSlot, int>(s, ji));
-                    if(!any) { b = s.renderer.bounds; any = true; } else b.Encapsulate(s.renderer.bounds);
+                    Bounds rb = off ? StaticBounds(s.renderer) : s.renderer.bounds;
+                    if(!any) { b = rb; any = true; } else b.Encapsulate(rb);
                 }
             if(!any) return;
             var embedded = jobs.Select(j => j.groups.Select(q => j.space.Embed(q.lab)).ToList()).ToList();
@@ -788,6 +816,7 @@ namespace liltoon_MCR.ColorChanger
             var caches = jobs.Select(_ => new Dictionary<int, int>()).ToList();
             try
             {
+                if(off) foreach(var kv in drawn) if(!baked.ContainsKey(kv.Key)) baked[kv.Key] = WorldMesh(kv.Key);
                 foreach(var view in views)
                 {
                     Vector3 eye = b.center + view.Key * radius * 2f;
@@ -801,7 +830,9 @@ namespace liltoon_MCR.ColorChanger
                         foreach(var kv in drawn)
                         {
                             cmd.SetGlobalFloat("_CCJob", (kv.Value + 0.5f) / 64f);
-                            cmd.DrawRenderer(kv.Key.renderer, mat, kv.Key.submesh, CCGpu.PassVisible);
+                            cmd.SetGlobalVector("_CCUvST", CCMesh.MainST(kv.Key.material));
+                            if(off) cmd.DrawMesh(baked[kv.Key], Matrix4x4.identity, mat, 0, CCGpu.PassVisible);
+                            else cmd.DrawRenderer(kv.Key.renderer, mat, kv.Key.submesh, CCGpu.PassVisible);
                         }
                         Graphics.ExecuteCommandBuffer(cmd);
                     }
@@ -844,6 +875,7 @@ namespace liltoon_MCR.ColorChanger
                 rt.Release();
                 UnityEngine.Object.DestroyImmediate(rt);
                 UnityEngine.Object.DestroyImmediate(read);
+                foreach(var m in baked.Values) UnityEngine.Object.DestroyImmediate(m);
             }
         }
 
@@ -1112,10 +1144,43 @@ namespace liltoon_MCR.ColorChanger
             rolesKey = key;
         }
 
-        void AssignRolesCore(CCOutfitSettings o)
+        // A family's color, and with it its key, moves a little when parts are shown, hidden or edited. A setting whose
+        // key is gone goes to the closest family that no other setting has, within half the distance at which families merge.
+        const float RematchDistance = 0.035f;
+
+        public Dictionary<string, CCFamilyOverride> MatchOverrides(List<CCFamilyOverride> overrides)
         {
             var ov = new Dictionary<string, CCFamilyOverride>();
-            if(o.overrides != null) foreach(var x in o.overrides) if(x != null && !string.IsNullOrEmpty(x.key)) ov[x.key] = x;
+            if(overrides == null) return ov;
+            foreach(var x in overrides) if(x != null && !string.IsNullOrEmpty(x.key)) ov[x.key] = x;
+            if(ov.Count == 0) return ov;
+            var free = families.Where(f => !ov.ContainsKey(f.key)).ToList();
+            var lost = new List<KeyValuePair<CCFamilyOverride, Vector3>>();
+            foreach(var x in ov.Values)
+            {
+                Color c;
+                if(x.key.Length < 7 || families.Any(f => f.key == x.key) || !ColorUtility.TryParseHtmlString(x.key.Substring(0, 7), out c)) continue;
+                lost.Add(new KeyValuePair<CCFamilyOverride, Vector3>(x, CCMath.SrgbToLab(c)));
+            }
+            while(free.Count > 0 && lost.Count > 0)
+            {
+                int bx = -1; CCFamily bf = null; float bd = RematchDistance;
+                for(int i = 0; i < lost.Count; i++)
+                    foreach(var f in free)
+                    {
+                        float d = (f.lab - lost[i].Value).magnitude;
+                        if(d < bd) { bd = d; bx = i; bf = f; }
+                    }
+                if(bf == null) break;
+                ov[bf.key] = lost[bx].Key;
+                free.Remove(bf); lost.RemoveAt(bx);
+            }
+            return ov;
+        }
+
+        void AssignRolesCore(CCOutfitSettings o)
+        {
+            var ov = MatchOverrides(o.overrides);
             var palette = new Vector3[CCPlan.Slots];
             for(int r = 0; r < CCPlan.Slots; r++) palette[r] = CCMath.SrgbToLab(o.Get(r));
 
@@ -1393,6 +1458,8 @@ namespace liltoon_MCR.ColorChanger
             readonly float[] area;
             readonly float total;
             readonly bool[] lockedAuto;
+            readonly List<float> coloredAreas = new List<float>(), anyAreas = new List<float>();
+            readonly int bigOnes;
             Vector3?[] manualColor;
 
             public CCPlan(List<CCFamily> families, float[,] adjacency, Vector3[] palette, CCOutfitSettings o)
@@ -1408,6 +1475,16 @@ namespace liltoon_MCR.ColorChanger
                 }
                 total = Mathf.Max(Enumerable.Range(0, n).Where(i => !lockedAuto[i]).Sum(i => area[i]), 1e-6f);
                 manualColor = new Vector3?[n];
+                float u = Mathf.Clamp01(o.neutralUse);
+                for(int i = 0; i < n; i++)
+                {
+                    if(lockedAuto[i]) continue;
+                    if(!fams[i].neutral) coloredAreas.Add(area[i]);
+                    if(!fams[i].neutral || u >= 0.05f) anyAreas.Add(area[i]);
+                    if(area[i] >= 0.01f && (!fams[i].neutral || u > 0.3f)) bigOnes++;
+                }
+                coloredAreas.Sort((x, y) => y.CompareTo(x));
+                anyAreas.Sort((x, y) => y.CompareTo(x));
             }
 
             public void SetManualColors(Vector3?[] colors) { manualColor = colors; }
@@ -1490,16 +1567,8 @@ namespace liltoon_MCR.ColorChanger
                 float u = Mathf.Clamp01(o.neutralUse);
                 // Colored area counts by how colorful it is: faint tints barely carry a palette color.
                 float colored = 0f;
-                var coloredAreas = new List<float>();
-                var anyAreas = new List<float>();
                 for(int i = 0; i < n; i++)
-                {
-                    if(lockedAuto[i]) continue;
-                    if(!fams[i].neutral) { colored += area[i] * Mathf.Clamp01(CCMath.ToLch(fams[i].lab).y / 0.08f); coloredAreas.Add(area[i]); }
-                    if(!fams[i].neutral || u >= 0.05f) anyAreas.Add(area[i]);
-                }
-                coloredAreas.Sort((x, y) => y.CompareTo(x));
-                anyAreas.Sort((x, y) => y.CompareTo(x));
+                    if(!lockedAuto[i] && !fams[i].neutral) colored += area[i] * Mathf.Clamp01(CCMath.ToLch(fams[i].lab).y / 0.08f);
                 for(int i = 0; i < n; i++)
                 {
                     float ai = area[i];
@@ -1544,7 +1613,6 @@ namespace liltoon_MCR.ColorChanger
                 // Pop and Detail are accents: they should stay small.
                 e += 1.0f * Mathf.Max(0f, share[2] / total - 0.2f);
                 e += 1.0f * Mathf.Max(0f, share[3] / total - 0.12f);
-                int bigOnes = Enumerable.Range(0, n).Count(i => !lockedAuto[i] && area[i] >= 0.01f && (!fams[i].neutral || u > 0.3f));
                 for(int s = 0; s < Mathf.Min(Slots, bigOnes); s++) if(share[s] <= 0f) e += 0.12f * (1f - 0.2f * s);
                 return e;
             }
@@ -1744,7 +1812,7 @@ namespace liltoon_MCR.ColorChanger
                     if(!partAttr.TryGetValue(s, out q)) continue;
                     CCMesh.AppendUv(uvc, s, vi => new Vector4(q[vi].x, q[vi].y, q[vi].z, 1f), vi => new Vector4(0, 0, 0, 1));
                 }
-                CCGpu.Raster(uvc, j.attrC, false);
+                CCGpu.Raster(uvc, j.attrC, false, true);
                 CCGpu.Dilate(j.attrC, 6, true);
 
                 j.attrA = CCGpu.NewDataRT(size.x, size.y);
@@ -1773,12 +1841,19 @@ namespace liltoon_MCR.ColorChanger
                             return new Vector4(inner, ear ? 1f : 0f, fb, 1f);
                         });
                 }
-                CCGpu.Raster(uvm, j.attrA, false);
-                CCGpu.Raster(uvm, j.attrB, true);
-                CCGpu.Dilate(j.attrA, 6, true);
-                CCGpu.Dilate(j.attrB, 6, true);
+                RasterAttributes(uvm, j.attrA, j.attrB, 6, false);
+                // Measured without the wrapped copies: they must not move the color the whole hair is keyed to.
                 j.reference = MeanLab(j, j.attrB, false);
+                if(uvm.Wraps) RasterAttributes(uvm, j.attrA, j.attrB, 6, true);
             }
+        }
+
+        static void RasterAttributes(CCUvMesh uvm, RenderTexture a, RenderTexture b, int dilate, bool wrap)
+        {
+            CCGpu.Raster(uvm, a, false, wrap);
+            CCGpu.Raster(uvm, b, true, wrap);
+            CCGpu.Dilate(a, dilate, true);
+            CCGpu.Dilate(b, dilate, true);
         }
 
         static float Percentile(List<float> v, float q, float fallback)
@@ -1909,10 +1984,7 @@ namespace liltoon_MCR.ColorChanger
                     CCMesh.AppendUv(rightM, s, attrA, attrB, (a, b, cc) => inArea(a, b, cc) && eyeOf(a) == rp);
                 }
             }
-            CCGpu.Raster(uvm, j.attrA, false);
-            CCGpu.Raster(uvm, j.attrB, true);
-            CCGpu.Dilate(j.attrA, 6, true);
-            CCGpu.Dilate(j.attrB, 6, true);
+            RasterAttributes(uvm, j.attrA, j.attrB, 6, false);
 
             if(bones && !left.Empty && !rightM.Empty)
             {
@@ -1947,6 +2019,7 @@ namespace liltoon_MCR.ColorChanger
                 RenderTexture.active = prev;
                 ReleaseTemp(small);
             }
+            if(uvm.Wraps) RasterAttributes(uvm, j.attrA, j.attrB, 6, true);
             Color[] px = CCGpu.ReadColors(j.Src, ad.x, ad.y);
             var samples = new List<Vector3>();
             var weights = new List<float>();
@@ -2031,8 +2104,10 @@ namespace liltoon_MCR.ColorChanger
                 if(FoundHair)
                     foreach(var j in hairJobs)
                     {
-                        if(hairByColor && j.category == CCCategory.Hair && !j.slots.All(x => Category(x.material) == CCCategory.EarTail)) continue;
-                        GenerateHair(j, s, r);
+                        // Hair recolored by its own colors is done above; ears or a tail on the same texture still take the hair settings.
+                        bool earsOnly = hairByColor && j.category == CCCategory.Hair && j.slots.Any(x => Category(x.material) != CCCategory.EarTail);
+                        if(earsOnly && !j.slots.Any(x => Category(x.material) == CCCategory.EarTail)) continue;
+                        GenerateHair(j, s, r, earsOnly);
                     }
                 if(s.eyes.recolor)
                     foreach(var j in eyeJobs) GenerateEye(j, s.eyes, r);
@@ -2192,12 +2267,11 @@ namespace liltoon_MCR.ColorChanger
             {
                 attrA = CCGpu.NewDataRT(size.x, size.y);
                 attrB = CCGpu.NewDataRT(size.x, size.y);
-                CCGpu.Raster(uvm, attrA, false);
-                CCGpu.Raster(uvm, attrB, true);
-                CCGpu.Dilate(attrA, filter == null ? 8 : 3, true);
-                CCGpu.Dilate(attrB, filter == null ? 8 : 3, true);
+                int grow = filter == null ? 8 : 3;
+                RasterAttributes(uvm, attrA, attrB, grow, false);
 
                 Vector3 reference = fromOriginal ? MeanLab(srcTex, attrB, srcTint) : MeanLab(input, attrB, tint);
+                if(uvm.Wraps) RasterAttributes(uvm, attrA, attrB, grow, true);
                 pass.SetFloat("_UseSrc", fromOriginal ? 1f : 0f);
                 if(fromOriginal) { pass.SetTexture("_SrcTex", srcTex); pass.SetVector("_SrcTint", LinearTint(srcTint)); }
                 pass.SetFloat("_Count", 0f);
@@ -2333,6 +2407,7 @@ namespace liltoon_MCR.ColorChanger
             rt.wrapModeU = like.wrapModeU;
             rt.wrapModeV = like.wrapModeV;
             rt.wrapModeW = like.wrapModeW;
+            rt.filterMode = like.filterMode;
             rt.name = like.name + " (lilMCR Color)";
             r.textures.Add(rt);
             return rt;
@@ -2359,8 +2434,7 @@ namespace liltoon_MCR.ColorChanger
         {
             const int E = PaletteSize;
             int count = Mathf.Min(j.groups.Count, E);
-            var manual = new HashSet<string>();
-            if(o.overrides != null) foreach(var x in o.overrides) if(x != null && (x.useColor || x.role != CCRole.Auto)) manual.Add(x.key);
+            var manual = new HashSet<string>(MatchOverrides(o.overrides).Where(kv => kv.Value.useColor || kv.Value.role != CCRole.Auto).Select(kv => kv.Key));
 
             const int V = 4;
             var t = new RecolorTables { xfer = DataTex(3, E * V), follow = DataTex(E, E), kept = DataTex(MaxParts, 1), piece = DataTex(MaxPieces, 1) };
@@ -2479,6 +2553,7 @@ namespace liltoon_MCR.ColorChanger
                     ResetMain(m, main);
                     foreach(string prop in CCMaterials.PaletteTextures)
                     {
+                        if(CCMaterials.IsShadowLut(src, prop)) continue;
                         Texture tex = src.HasProperty(prop) ? src.GetTexture(prop) : null;
                         if(tex != null) m.SetTexture(prop, tex == j.source ? main : keyed(tex, false));
                     }
@@ -2533,7 +2608,7 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
-        void GenerateHair(CCTexJob j, MacaronColorChanger s, Result r)
+        void GenerateHair(CCTexJob j, MacaronColorChanger s, Result r, bool earsOnly = false)
         {
             CCHairSettings h = s.hair;
             Material pass = CCGpu.Mat;
@@ -2559,7 +2634,7 @@ namespace liltoon_MCR.ColorChanger
                 gr[gcount] = new Vector4(g.start, g.end, g.strength, 0f);
                 gcount++;
             }
-            bool onlyEarJob = j.slots.All(x => Category(x.material) == CCCategory.EarTail);
+            bool onlyEarJob = earsOnly || j.slots.All(x => Category(x.material) == CCCategory.EarTail);
             bool earGrad = h.gradients.Any(g => g != null && g.enabled && g.includeEarTail);
             if(onlyEarJob)
             {
@@ -2596,33 +2671,41 @@ namespace liltoon_MCR.ColorChanger
             RenderTexture main = NewOutput(j.source, r);
             Graphics.Blit(j.Src, main, pass, CCGpu.PassHair);
 
-            bool onlyEar = j.category == CCCategory.Hair && j.slots.All(x => Category(x.material) == CCCategory.EarTail);
-            CCXfer change = CCXfer.Identity;
-            if(onlyEar) { if(earMode == 1) change = CCXfer.Between(j.reference, CCMath.SrgbToLab(h.earTailColor), 1f); else if(earMode == 0 && baseOn) change = CCXfer.Between(j.reference, baseTarget, 1f); }
-            else if(baseOn) change = CCXfer.Between(j.reference, baseTarget, 1f);
-            var cache = new Dictionary<Texture, RenderTexture>();
+            CCXfer hairChange = baseOn ? CCXfer.Between(j.reference, baseTarget, 1f) : CCXfer.Identity;
+            CCXfer earChange = earMode == 0 ? hairChange : earMode == 1 ? CCXfer.Between(j.reference, CCMath.SrgbToLab(h.earTailColor), 1f) : CCXfer.Identity;
+            var hairCache = new Dictionary<Texture, RenderTexture>();
+            // Ears with a color of their own need their own copies of the textures that take one color as a whole.
+            var earCache = earMode == 0 ? hairCache : new Dictionary<Texture, RenderTexture>();
+            var laidOut = new Dictionary<Texture, RenderTexture>();
+            var outlines = new Dictionary<Texture, RenderTexture>();
             foreach(var slot in j.slots)
             {
                 Material src = slot.material;
+                bool ear = Category(src) == CCCategory.EarTail;
+                if(earsOnly && !ear) continue;
+                CCXfer change = ear ? earChange : hairChange;
+                var cache = ear ? earCache : hairCache;
                 Material m = NewMaterial(src, r);
                 ResetMain(m, main);
                 foreach(string prop in CCMaterials.PaletteTextures)
                 {
-                    if(!src.HasProperty(prop)) continue;
+                    if(!src.HasProperty(prop) || CCMaterials.IsShadowLut(src, prop)) continue;
                     Texture t = src.GetTexture(prop);
                     if(t == null) continue;
                     if(t == j.source && !(prop == "_OutlineTex" && inner)) { m.SetTexture(prop, main); continue; }
                     bool outline = prop == "_OutlineTex";
                     RenderTexture o;
-                    if(!cache.TryGetValue(t, out o) || (outline && inner))
+                    bool flat = outline && inner;
+                    if(flat ? !outlines.TryGetValue(t, out o) : !cache.TryGetValue(t, out o) && !laidOut.TryGetValue(t, out o))
                     {
                         pass.SetVector("_Tint", Vector4.one);
                         pass.SetFloat("_InnerOn", outline ? 0f : (inner ? 1f : 0f));
                         o = NewOutput(t, r);
                         Graphics.Blit(t, o, pass, CCGpu.PassHair);
                         pass.SetFloat("_InnerOn", inner ? 1f : 0f);
-                        if(!outline) cache[t] = o;
+                        (flat ? outlines : laidOut)[t] = o;
                     }
+                    if(!outline) cache[t] = o;
                     m.SetTexture(prop, o);
                 }
                 ApplyTransferTo(src, m, j.source, main, change, cache, r);
@@ -2665,16 +2748,17 @@ namespace liltoon_MCR.ColorChanger
             pass.SetVector("_Tint", LinearTint(j.tint));
             RenderTexture main = NewOutput(j.source, r);
             Graphics.Blit(j.Src, main, pass, CCGpu.PassIris);
+            var layers = new Dictionary<Texture, RenderTexture>();
             foreach(var slot in j.slots)
             {
                 Material m = NewMaterial(slot.material, r);
                 ResetMain(m, main);
                 foreach(string n in j.bakedLayers) m.SetFloat("_UseMain" + n + "Tex", 0f);
-                if(!slot.boneEye && r.shifted.Add(m)) RecolorEyeLayers(m, j, e, r);
+                if(!slot.boneEye && r.shifted.Add(m)) RecolorEyeLayers(m, j, e, r, layers);
             }
         }
 
-        void RecolorEyeLayers(Material m, CCTexJob j, CCEyeSettings e, Result r)
+        void RecolorEyeLayers(Material m, CCTexJob j, CCEyeSettings e, Result r, Dictionary<Texture, RenderTexture> done)
         {
             string[] layers = { "2nd", "3rd" };
             foreach(string n in layers)
@@ -2689,13 +2773,18 @@ namespace liltoon_MCR.ColorChanger
                 }
                 Texture t = m.HasProperty(layerTexProp) ? m.GetTexture(layerTexProp) : null;
                 if(t == null || t.dimension != UnityEngine.Rendering.TextureDimension.Tex2D) continue;
-                Material pass = CCGpu.Mat;
-                pass.SetFloat("_UseAttr", 0f);
-                pass.SetFloat("_Outside", 0f);
-                pass.SetFloat("_AllIris", 1f);
-                pass.SetVector("_Tint", new Vector4(1, 1, 1, 1));
-                RenderTexture rt = NewOutput(t, r);
-                Graphics.Blit(t, rt, pass, CCGpu.PassIris);
+                RenderTexture rt;
+                if(!done.TryGetValue(t, out rt))
+                {
+                    Material pass = CCGpu.Mat;
+                    pass.SetFloat("_UseAttr", 0f);
+                    pass.SetFloat("_Outside", 0f);
+                    pass.SetFloat("_AllIris", 1f);
+                    pass.SetVector("_Tint", new Vector4(1, 1, 1, 1));
+                    rt = NewOutput(t, r);
+                    Graphics.Blit(t, rt, pass, CCGpu.PassIris);
+                    done[t] = rt;
+                }
                 m.SetTexture(layerTexProp, rt);
             }
             CCGpu.Mat.SetFloat("_AllIris", 0f);

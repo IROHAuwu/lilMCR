@@ -368,10 +368,16 @@ namespace lilMCR.BodyStudio
             var roots = new List<Transform>();
             CollectMatchingRoots(searchRoot, excludedSubtrees, humanoidSet, IsBreastBoneName, roots);
 
-            foreach (Transform rootBone in roots)
+            // A centre bone ("Breast_Root") adds the bones below it to the end of the list.
+            for (int i = 0; i < roots.Count; i++)
             {
+                Transform rootBone = roots[i];
                 int side = ClassifySide(avatarRoot, rootBone, map.UpperChest ?? map.Chest ?? map.Hips, leftSign);
-                if (side == 0) continue;
+                if (side == 0)
+                {
+                    CollectMatchingRoots(rootBone, excludedSubtrees, humanoidSet, IsBreastBoneName, roots);
+                    continue;
+                }
                 var targetList = side > 0 ? map.LeftBreastChain : map.RightBreastChain;
                 CollectBoneChain(rootBone, humanoidSet, targetList);
             }
@@ -389,10 +395,16 @@ namespace lilMCR.BodyStudio
             var roots = new List<Transform>();
             CollectMatchingRoots(map.Hips, excludedSubtrees, humanoidSet, IsHipAuxBoneName, roots);
 
-            foreach (Transform rootBone in roots)
+            // A centre bone ("Butt") adds the bones below it to the end of the list.
+            for (int i = 0; i < roots.Count; i++)
             {
+                Transform rootBone = roots[i];
                 int side = ClassifySide(avatarRoot, rootBone, map.Hips, leftSign);
-                if (side == 0) continue;
+                if (side == 0)
+                {
+                    CollectMatchingRoots(rootBone, excludedSubtrees, humanoidSet, IsHipAuxBoneName, roots);
+                    continue;
+                }
                 var targetList = side > 0 ? map.LeftHipAuxBones : map.RightHipAuxBones;
                 CollectBoneChain(rootBone, humanoidSet, targetList);
             }
@@ -439,11 +451,39 @@ namespace lilMCR.BodyStudio
         {
             if (string.IsNullOrEmpty(name)) return true;
             string low = name.ToLowerInvariant();
+            low = BlankWord(low, name, "forearm", null, false);
+            low = BlankWord(low, name, "swing");
+            low = BlankWord(low, name, "rear");
             for (int i = 0; i < ExcludeAuxTokens.Length; i++)
             {
                 if (low.Contains(ExcludeAuxTokens[i])) return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Blanks a harmless word that only contains a token ("Forearm" contains "ear") in low, the lower-case copy of name.
+        /// The word counts where it starts one ("Rear", not "InnerEar"), or anywhere except after notAfter when that is given.
+        /// wholeCase: a capital inside it means two words ("BrowNormal" is not "Brown").
+        /// </summary>
+        internal static string BlankWord(string low, string name, string word, string notAfter = "", bool wholeCase = true)
+        {
+            if (low.Length != name.Length) return low;
+            for (int i = low.IndexOf(word, StringComparison.Ordinal); i >= 0; i = low.IndexOf(word, i + 1, StringComparison.Ordinal))
+            {
+                if (string.IsNullOrEmpty(notAfter))
+                {
+                    if (notAfter != null && i > 0 && char.IsLetter(name[i - 1]) && !(char.IsLower(name[i - 1]) && char.IsUpper(name[i]))) continue;
+                }
+                else if (i >= notAfter.Length && string.CompareOrdinal(low, i - notAfter.Length, notAfter, 0, notAfter.Length) == 0) continue;
+
+                bool twoWords = false;
+                for (int k = i + 1; wholeCase && k < i + word.Length; k++)
+                    twoWords |= char.IsLower(name[k - 1]) && char.IsUpper(name[k]);
+                if (twoWords) continue;
+                low = low.Substring(0, i) + new string(' ', word.Length) + low.Substring(i + word.Length);
+            }
+            return low;
         }
 
         private static bool IsBreastBoneName(string name)
@@ -577,6 +617,16 @@ namespace lilMCR.BodyStudio
         {
             bool allowOblique = IsStaticObliqueAllowed(avatarRoot, protection, null);
             return ComputeBoneTargetsCore(avatarRoot, map, in main, in fine, allowOblique, preMaBoneMap);
+        }
+
+        internal static List<BodyBoneTransformTarget> ComputeBoneTargets(
+            GameObject avatarRoot,
+            BodyBoneMap map,
+            in BodyMainParams main,
+            in BodyFineParams fine,
+            bool allowOblique)
+        {
+            return ComputeBoneTargetsCore(avatarRoot, map, in main, in fine, allowOblique, null);
         }
 
         private static List<BodyBoneTransformTarget> ComputeBoneTargetsCore(
@@ -830,6 +880,7 @@ namespace lilMCR.BodyStudio
 
         private static void ApplyLimbAuxiliaryBones(
             Transform parentLimb,
+            Transform nextLimb,
             Vector3 parentLocalScale,
             int parentLenAxis,
             float parentLenScale,
@@ -870,6 +921,55 @@ namespace lilMCR.BodyStudio
                 ApplyChainedLimbAuxChildren(
                     parentLimb, parentLocalScale, parentLenAxis, parentLenScale,
                     c, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, obliqueRot, obliqueDir);
+            }
+
+            PropagateLengthThroughLimbHelpers(
+                parentLimb, nextLimb, parentLenAxis, parentLenScale,
+                directSkinnedBones, physBoneSet, mapByBone, preMaBoneMap, obliqueDir);
+        }
+
+        /// <summary>
+        /// With helper bones between two limb bones (UpperArm / Twist / LowerArm), PropagateLengthToChild moves only the first
+        /// one. Adds the length of every following section whose mesh is stretched, so the next limb bone stays at the end of it.
+        /// </summary>
+        private static void PropagateLengthThroughLimbHelpers(
+            Transform parentLimb,
+            Transform nextLimb,
+            int lenAxis,
+            float lenScale,
+            HashSet<Transform> directSkinnedBones,
+            HashSet<Transform> physBoneSet,
+            Dictionary<Transform, BodyBoneTransformTarget> mapByBone,
+            IReadOnlyDictionary<Transform, Transform> preMaBoneMap,
+            Vector3? obliqueDir)
+        {
+            if (nextLimb == null || nextLimb.parent == parentLimb || Mathf.Approximately(lenScale, 1f)
+                || !nextLimb.IsChildOf(parentLimb)) return;
+
+            var path = new List<Transform>(4);
+            for (Transform t = nextLimb; t != null && t != parentLimb; t = t.parent) path.Add(t);
+
+            bool IsScaledHelper(Transform t) => !physBoneSet.Contains(t)
+                && !IsMergedDuplicateChild(t, t.parent, preMaBoneMap) && IsLimbAuxBoneName(t.name);
+
+            bool helperChain = true;
+            for (int i = path.Count - 1; i > 0; i--)
+            {
+                Transform from = path[i];
+                Transform to = path[i - 1];
+                helperChain = helperChain && IsScaledHelper(from);
+                // The mesh of any other skinned bone keeps its length, so what follows keeps its distance as well.
+                if (!helperChain && directSkinnedBones.Contains(from)) continue;
+                // ApplyChainedLimbAuxChildren has moved it already.
+                if (helperChain && i > 1 && IsScaledHelper(to)) continue;
+
+                Vector3 dir = Vector3.zero;
+                if (obliqueDir.HasValue) dir = obliqueDir.Value;
+                else dir[lenAxis] = 1f;
+                Vector3 section = parentLimb.InverseTransformPoint(to.position) - parentLimb.InverseTransformPoint(from.position);
+                float offset = Vector3.Dot(section, dir) * (lenScale - 1f);
+                if (Mathf.Abs(offset) <= 1e-7f) continue;
+                MergeTarget(mapByBone, to, Vector3.one, from.InverseTransformVector(parentLimb.TransformVector(dir * offset)), false, false, -1);
             }
         }
 
@@ -1239,7 +1339,7 @@ namespace lilMCR.BodyStudio
                     bool useOb = (uaScale - Vector3.one).sqrMagnitude > 1e-8f;
                     MergeTarget(mapByBone, upperArm, uaScale, Vector3.zero, true, false, -1, useOb, uaRot);
                     PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet, preMaBoneMap, uaUHat);
-                    ApplyLimbAuxiliaryBones(upperArm, uaScale, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)uaRot : null, uaUHat);
+                    ApplyLimbAuxiliaryBones(upperArm, lowerArm, uaScale, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)uaRot : null, uaUHat);
                 }
                 else
                 {
@@ -1250,7 +1350,7 @@ namespace lilMCR.BodyStudio
                     us[depthAxis] = uDepthScale;
                     MergeTarget(mapByBone, upperArm, us, Vector3.zero, true, false, -1);
                     PropagateLengthToChild(mapByBone, upperArm, lowerArm, lenAxis, uLen, skinnedBoneSet, preMaBoneMap);
-                    ApplyLimbAuxiliaryBones(upperArm, us, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
+                    ApplyLimbAuxiliaryBones(upperArm, lowerArm, us, lenAxis, uLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
             }
 
@@ -1271,7 +1371,7 @@ namespace lilMCR.BodyStudio
                     bool useOb = (laScale - Vector3.one).sqrMagnitude > 1e-8f;
                     MergeTarget(mapByBone, lowerArm, laScale, Vector3.zero, true, false, -1, useOb, laRot);
                     PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet, preMaBoneMap, laUHat);
-                    ApplyLimbAuxiliaryBones(lowerArm, laScale, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)laRot : null, laUHat);
+                    ApplyLimbAuxiliaryBones(lowerArm, hand, laScale, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)laRot : null, laUHat);
                 }
                 else
                 {
@@ -1282,7 +1382,7 @@ namespace lilMCR.BodyStudio
                     ls[depthAxis] = lDepthScale;
                     MergeTarget(mapByBone, lowerArm, ls, Vector3.zero, true, false, -1);
                     PropagateLengthToChild(mapByBone, lowerArm, hand, lenAxis, lLen, skinnedBoneSet, preMaBoneMap);
-                    ApplyLimbAuxiliaryBones(lowerArm, ls, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
+                    ApplyLimbAuxiliaryBones(lowerArm, hand, ls, lenAxis, lLen, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
             }
 
@@ -1527,7 +1627,7 @@ namespace lilMCR.BodyStudio
                     bool useOb = (ulScale - Vector3.one).sqrMagnitude > 1e-8f;
                     MergeTarget(mapByBone, upperLeg, ulScale, gapDelta, true, false, -1, useOb, ulRot);
                     PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet, preMaBoneMap, ulUHat);
-                    ApplyLimbAuxiliaryBones(upperLeg, ulScale, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)ulRot : null, ulUHat);
+                    ApplyLimbAuxiliaryBones(upperLeg, lowerLeg, ulScale, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)ulRot : null, ulUHat);
                 }
                 else
                 {
@@ -1538,7 +1638,7 @@ namespace lilMCR.BodyStudio
                     us[depthAxis] = uDepthScale;
                     MergeTarget(mapByBone, upperLeg, us, gapDelta, true, false, -1);
                     PropagateLengthToChild(mapByBone, upperLeg, lowerLeg, lenAxis, finalScaleU, skinnedBoneSet, preMaBoneMap);
-                    ApplyLimbAuxiliaryBones(upperLeg, us, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
+                    ApplyLimbAuxiliaryBones(upperLeg, lowerLeg, us, lenAxis, finalScaleU, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
             }
 
@@ -1566,7 +1666,7 @@ namespace lilMCR.BodyStudio
                     bool useOb = (llScale - Vector3.one).sqrMagnitude > 1e-8f;
                     MergeTarget(mapByBone, lowerLeg, llScale, Vector3.zero, true, false, -1, useOb, llRot);
                     PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet, preMaBoneMap, llUHat);
-                    ApplyLimbAuxiliaryBones(lowerLeg, llScale, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)llRot : null, llUHat);
+                    ApplyLimbAuxiliaryBones(lowerLeg, foot, llScale, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap, useOb ? (Quaternion?)llRot : null, llUHat);
                 }
                 else
                 {
@@ -1577,7 +1677,7 @@ namespace lilMCR.BodyStudio
                     ls[depthAxis] = lDepthScale;
                     MergeTarget(mapByBone, lowerLeg, ls, Vector3.zero, true, false, -1);
                     PropagateLengthToChild(mapByBone, lowerLeg, foot, lenAxis, finalScaleL, skinnedBoneSet, preMaBoneMap);
-                    ApplyLimbAuxiliaryBones(lowerLeg, ls, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
+                    ApplyLimbAuxiliaryBones(lowerLeg, foot, ls, lenAxis, finalScaleL, directSkinnedBones, humanoidSet, physBoneSet, mapByBone, preMaBoneMap);
                 }
             }
 
@@ -1790,9 +1890,18 @@ namespace lilMCR.BodyStudio
             return type == null ? Array.Empty<Component>() : avatarRoot.GetComponentsInChildren(type, true);
         }
 
+        /// <summary>True for objects below avatarRoot that NDMF removes before any other pass.</summary>
+        internal static bool IsEditorOnly(Transform t, Transform avatarRoot)
+        {
+            for (; t != null && t != avatarRoot; t = t.parent)
+                if (t.CompareTag("EditorOnly")) return true;
+            return false;
+        }
+
         // Match MA's GetComponentsInChildren(false): it checks the GameObject,
         // not Behaviour.enabled. Two active markers cause MA to skip the pass.
-        internal static Component SingleActiveFloor(Component[] markers, out bool conflict)
+        // sceneRoot: the avatar while it is still in the scene, where EditorOnly objects have not been removed yet.
+        internal static Component SingleActiveFloor(Component[] markers, out bool conflict, GameObject sceneRoot = null)
         {
             conflict = false;
             Component active = null;
@@ -1800,6 +1909,7 @@ namespace lilMCR.BodyStudio
             foreach (Component marker in markers)
             {
                 if (marker == null || !marker.gameObject.activeInHierarchy) continue;
+                if (sceneRoot != null && IsEditorOnly(marker.transform, sceneRoot.transform)) continue;
                 if (active != null)
                 {
                     conflict = true;
@@ -1859,7 +1969,7 @@ namespace lilMCR.BodyStudio
 
         internal static FloorPreview PreviewFloor(GameObject avatarRoot, Component[] markers)
         {
-            Component marker = SingleActiveFloor(markers, out bool conflict);
+            Component marker = SingleActiveFloor(markers, out bool conflict, avatarRoot);
             if (marker == null) return new FloorPreview(Vector3.zero, 0f, conflict);
             var restWorld = BodyStudioPosePreview.ActiveAvatar == avatarRoot
                 ? BodyStudioPosePreview.RestWorldMatrices : null;
@@ -1906,16 +2016,15 @@ namespace lilMCR.BodyStudio
 
             if (map == null || map.AvatarRoot != avatarRoot) map = Resolve(avatarRoot);
             var targets = precomputedTargets ?? ComputeBoneTargets(avatarRoot, map, in main, in fine, in protection);
-            var targetByBone = new Dictionary<Transform, BodyBoneTransformTarget>(targets.Count);
-            for (int i = 0; i < targets.Count; i++)
-                targetByBone[targets[i].Bone] = targets[i];
+            var targetByBone = TargetsByBone(targets);
 
             // Capture preWorld and evaluate postWorld without floor offset first
             var propagatingWorld = new Dictionary<Transform, Matrix4x4>(128);
             BuildHierarchyMatrices(avatarRoot.transform, avatarRoot.transform.localToWorldMatrix, true, targetByBone, preWorld, propagatingWorld, postWorld);
 
-            yBefore = MeasureFootReferenceY(avatarRoot, map, preWorld);
-            yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld);
+            Component[] adjusters = ScaleAdjusters(avatarRoot);
+            yBefore = MeasureFootReferenceY(avatarRoot, map, preWorld, ScaleAdjusterSkins(adjusters, null, preWorld));
+            yAfter = MeasureFootReferenceY(avatarRoot, map, postWorld, ScaleAdjusterSkins(adjusters, targets, postWorld));
 
             // Combine automatic floor protection and manual Y offset once so deltaY is never subtracted twice.
             float effectiveDeltaY = previewFloor.FloorDeltaY(protection, yBefore, yAfter);
@@ -1933,6 +2042,74 @@ namespace lilMCR.BodyStudio
             PropagateModularAvatarBindings(avatarRoot, map, preWorld, propagatingWorld, postWorld);
         }
 
+        private static Dictionary<Transform, BodyBoneTransformTarget> TargetsByBone(List<BodyBoneTransformTarget> targets)
+        {
+            var byBone = new Dictionary<Transform, BodyBoneTransformTarget>(targets.Count);
+            for (int i = 0; i < targets.Count; i++)
+                byBone[targets[i].Bone] = targets[i];
+            return byBone;
+        }
+
+        private static Matrix4x4 IsolatedScaleMatrix(in BodyBoneTransformTarget t)
+        {
+            return t.HasObliqueScaleRotation
+                ? Matrix4x4.Rotate(t.ObliqueScaleRotation) * Matrix4x4.Scale(t.ScaleMultiplier) * Matrix4x4.Rotate(Quaternion.Inverse(t.ObliqueScaleRotation))
+                : Matrix4x4.Scale(t.ScaleMultiplier);
+        }
+
+        internal static Component[] ScaleAdjusters(GameObject avatarRoot)
+        {
+            Type type = BodyStudioMenuIntegrator.MAType("ModularAvatarScaleAdjuster");
+            return type == null ? Array.Empty<Component>() : avatarRoot.GetComponentsInChildren(type, true);
+        }
+
+        private static Func<Component, Vector3> s_readAdjusterScale;
+
+        internal static Vector3 ScaleAdjusterScale(Component adjuster)
+        {
+            if (s_readAdjusterScale == null)
+            {
+                var property = adjuster.GetType().GetProperty("Scale");
+                if (property != null && property.PropertyType == typeof(Vector3))
+                {
+                    var component = System.Linq.Expressions.Expression.Parameter(typeof(Component));
+                    s_readAdjusterScale = System.Linq.Expressions.Expression.Lambda<Func<Component, Vector3>>(
+                        System.Linq.Expressions.Expression.Property(
+                            System.Linq.Expressions.Expression.Convert(component, adjuster.GetType()), property), component).Compile();
+                }
+                else s_readAdjusterScale = c => BodyStudioMenuIntegrator.GetMember(c, "m_Scale") is Vector3 v ? v : Vector3.one;
+            }
+            return s_readAdjusterScale(adjuster);
+        }
+
+        /// <summary>
+        /// Matrices that skin the mesh on bones with an MA Scale Adjuster: MA binds it to a child of the bone that carries the
+        /// scale. targets: the deformation that is part of world, null for the rest pose. Null when the avatar has no adjuster.
+        /// </summary>
+        internal static Dictionary<Transform, Matrix4x4> ScaleAdjusterSkins(
+            Component[] adjusters,
+            List<BodyBoneTransformTarget> targets,
+            IReadOnlyDictionary<Transform, Matrix4x4> world)
+        {
+            if (adjusters.Length == 0) return null;
+            var targetByBone = targets != null ? TargetsByBone(targets) : null;
+            var skins = new Dictionary<Transform, Matrix4x4>(adjusters.Length);
+            for (int i = 0; i < adjusters.Length; i++)
+            {
+                if (adjusters[i] == null || !world.TryGetValue(adjusters[i].transform, out Matrix4x4 m)) continue;
+                Matrix4x4 scale = Matrix4x4.Scale(ScaleAdjusterScale(adjusters[i]));
+                // The build inserts a rotated scale below MA's.
+                if (targetByBone != null && targetByBone.TryGetValue(adjusters[i].transform, out BodyBoneTransformTarget t)
+                    && t.IsIsolatedScale && t.HasObliqueScaleRotation)
+                {
+                    Matrix4x4 isolated = IsolatedScaleMatrix(in t);
+                    scale = isolated.inverse * scale * isolated;
+                }
+                skins[adjusters[i].transform] = m * scale;
+            }
+            return skins;
+        }
+
         internal static Dictionary<Transform, Transform> CapturePreMaSkinBoneMap(GameObject avatarRoot, BodyBoneMap map)
         {
             var dict = new Dictionary<Transform, Transform>();
@@ -1947,6 +2124,20 @@ namespace lilMCR.BodyStudio
                     dict[b.SourceBone] = b.TargetBone;
             }
             return dict;
+        }
+
+        /// <summary>The bone that each bone below a Merge Armature or Bone Proxy ends up on or under.</summary>
+        internal static Dictionary<Transform, Transform> ModularAvatarTargets(GameObject avatarRoot, BodyBoneMap map)
+        {
+            var targets = new Dictionary<Transform, Transform>();
+            List<MaBoneBinding> bindings = ResolveModularAvatarBindings(avatarRoot, map);
+            if (bindings == null) return targets;
+            for (int i = 0; i < bindings.Count; i++)
+            {
+                MaBoneBinding b = bindings[i];
+                if (b.SourceBone != null && b.TargetBone != null) targets[b.SourceBone] = b.TargetBone;
+            }
+            return targets;
         }
 
         internal static List<Transform> CollectModularAvatarSourceBones(GameObject avatarRoot, BodyBoneMap map)
@@ -2035,66 +2226,69 @@ namespace lilMCR.BodyStudio
                 s_maProxySubPathField = tProxy.GetField("subPath", bf);
             }
 
-            if (tMerge != null)
+            var followers = new List<MaFollower>();
+            foreach (Component ma in SortedByDepth(avatarRoot, tMerge))
             {
-                Component[] mergeComps = avatarRoot.GetComponentsInChildren(tMerge, true);
-                var activeMerges = new List<(Component comp, int depth)>(mergeComps.Length);
-                for (int i = 0; i < mergeComps.Length; i++)
-                {
-                    Component c = mergeComps[i];
-                    if (c == null) continue;
-                    if (c is Behaviour beh && !beh.enabled) continue;
-                    activeMerges.Add((c, GetHierarchyDepth(c.transform, avatarRoot.transform)));
-                }
-                activeMerges.Sort((a, b) => a.depth.CompareTo(b.depth));
-
-                for (int i = 0; i < activeMerges.Count; i++)
-                {
-                    Component ma = activeMerges[i].comp;
-                    GameObject targetGo = ResolveMergeTargetGameObject(ma, avatarRoot, map);
-                    if (targetGo == null || targetGo.transform == ma.transform || targetGo.transform.IsChildOf(ma.transform))
-                        continue;
-
-                    string prefix = (s_maMergePrefixField != null ? s_maMergePrefixField.GetValue(ma) as string : null) ?? "";
-                    string suffix = (s_maMergeSuffixField != null ? s_maMergeSuffixField.GetValue(ma) as string : null) ?? "";
-
-                    bindings.Add(new MaBoneBinding
-                    {
-                        SourceBone = ma.transform,
-                        TargetBone = targetGo.transform,
-                        UseSkinMatrix = true,
-                    });
-
-                    CollectMergeArmatureBindingsRecursive(ma.transform, targetGo.transform, prefix, suffix, map, bindings);
-                }
+                GameObject targetGo = ResolveMergeTargetGameObject(ma, avatarRoot, map);
+                if (targetGo != null)
+                    followers.Add(new MaFollower { Component = ma, Target = targetGo.transform, IsMerge = true });
             }
+            foreach (Component bp in SortedByDepth(avatarRoot, tProxy))
+                followers.Add(new MaFollower { Component = bp, Target = ResolveBoneProxyTarget(bp, map) });
+            followers.RemoveAll(f => f.Target == null || f.Target.IsChildOf(f.Component.transform));
 
-            if (tProxy != null)
+            // The bindings are applied in list order: whatever moves the target of a component has to come first,
+            // and an outer component before one inside its own bones, which overrides it there.
+            var emitted = new bool[followers.Count];
+            void Emit(int i)
             {
-                Component[] proxyComps = avatarRoot.GetComponentsInChildren(tProxy, true);
-                var activeProxies = new List<(Component comp, int depth)>(proxyComps.Length);
-                for (int i = 0; i < proxyComps.Length; i++)
+                if (emitted[i]) return;
+                emitted[i] = true;
+                Component ma = followers[i].Component;
+                Transform target = followers[i].Target;
+                for (int k = 0; k < followers.Count; k++)
                 {
-                    Component c = proxyComps[i];
-                    if (c == null) continue;
-                    if (c is Behaviour beh && !beh.enabled) continue;
-                    activeProxies.Add((c, GetHierarchyDepth(c.transform, avatarRoot.transform)));
+                    Transform other = followers[k].Component.transform;
+                    if (!emitted[k] && (target.IsChildOf(other) || (other != ma.transform && ma.transform.IsChildOf(other)))) Emit(k);
                 }
-                activeProxies.Sort((a, b) => a.depth.CompareTo(b.depth));
 
-                for (int i = 0; i < activeProxies.Count; i++)
+                if (!followers[i].IsMerge)
                 {
-                    Component bp = activeProxies[i].comp;
-                    Transform targetBone = ResolveBoneProxyTarget(bp, map);
-                    if (targetBone == null || targetBone == bp.transform || targetBone.IsChildOf(bp.transform))
-                        continue;
-
-                    CollectSubtreeBindings(bp.transform, targetBone, bindings);
+                    CollectSubtreeBindings(ma.transform, target, bindings);
+                    return;
                 }
+
+                string prefix = (s_maMergePrefixField != null ? s_maMergePrefixField.GetValue(ma) as string : null) ?? "";
+                string suffix = (s_maMergeSuffixField != null ? s_maMergeSuffixField.GetValue(ma) as string : null) ?? "";
+                bindings.Add(new MaBoneBinding { SourceBone = ma.transform, TargetBone = target, UseSkinMatrix = true });
+                CollectMergeArmatureBindingsRecursive(ma.transform, target, prefix, suffix, map, bindings);
             }
+            for (int i = 0; i < followers.Count; i++) Emit(i);
 
             s_maBindingCache[id] = (tfCount, bindings);
             return bindings;
+        }
+
+        private struct MaFollower
+        {
+            public Component Component;
+            public Transform Target;
+            public bool IsMerge;
+        }
+
+        private static List<Component> SortedByDepth(GameObject avatarRoot, Type type)
+        {
+            var active = new List<(Component comp, int depth)>();
+            if (type != null)
+            {
+                foreach (Component c in avatarRoot.GetComponentsInChildren(type, true))
+                {
+                    if (c == null || (c is Behaviour beh && !beh.enabled)) continue;
+                    active.Add((c, GetHierarchyDepth(c.transform, avatarRoot.transform)));
+                }
+            }
+            active.Sort((a, b) => a.depth.CompareTo(b.depth));
+            return active.ConvertAll(a => a.comp);
         }
 
         private static int GetHierarchyDepth(Transform t, Transform root)
@@ -2374,7 +2568,9 @@ namespace lilMCR.BodyStudio
             if (avatarRoot == null || map == null) return null;
             if (map.Hips != null)
             {
-                if (map.Hips.parent != null && map.Hips.parent != avatarRoot.transform)
+                // MA's FloorAdjusterPass moves the hips and nothing beside them.
+                if (map.Hips.parent != null && map.Hips.parent != avatarRoot.transform
+                    && BodyStudioMenuIntegrator.MAType("ModularAvatarFloorAdjuster") == null)
                     return map.Hips.parent;
                 return map.Hips;
             }
@@ -2388,7 +2584,8 @@ namespace lilMCR.BodyStudio
         public static float MeasureFootReferenceY(
             GameObject avatarRoot,
             BodyBoneMap map,
-            Dictionary<Transform, Matrix4x4> boneWorldMatrices)
+            Dictionary<Transform, Matrix4x4> boneWorldMatrices,
+            Dictionary<Transform, Matrix4x4> scaleAdjusterSkins = null)
         {
             if (avatarRoot == null || boneWorldMatrices == null) return 0f;
             if (map == null || map.AvatarRoot != avatarRoot) map = Resolve(avatarRoot);
@@ -2421,6 +2618,7 @@ namespace lilMCR.BodyStudio
                 foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     if (smr == null || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null) continue;
+                    if (IsEditorOnly(smr.transform, avatarRoot.transform)) continue;
                     if (ShouldSkipForReferenceMeasurement(smr, visemeSmr, visemeIsUnifiedBody)) continue;
 
                     Transform[] bones = smr.bones;
@@ -2437,7 +2635,7 @@ namespace lilMCR.BodyStudio
                     }
                     if (!hasFootBone) continue;
 
-                    float meshMinY = EvaluateSkinnedFootMinY(smr, bones, footBones, boneWorldMatrices);
+                    float meshMinY = EvaluateSkinnedFootMinY(smr, bones, footBones, boneWorldMatrices, scaleAdjusterSkins);
                     if (meshMinY < minY) minY = meshMinY;
                 }
             }
@@ -2914,7 +3112,8 @@ namespace lilMCR.BodyStudio
             SkinnedMeshRenderer smr,
             Transform[] bones,
             HashSet<Transform> footBones,
-            Dictionary<Transform, Matrix4x4> boneWorldMatrices)
+            Dictionary<Transform, Matrix4x4> boneWorldMatrices,
+            Dictionary<Transform, Matrix4x4> scaleAdjusterSkins)
         {
             Mesh mesh = smr.sharedMesh;
             if (!mesh.isReadable) return float.PositiveInfinity;
@@ -2932,7 +3131,8 @@ namespace lilMCR.BodyStudio
                 Transform b = bones[i];
                 if (b != null)
                 {
-                    Matrix4x4 w = boneWorldMatrices.TryGetValue(b, out Matrix4x4 bm) ? bm : b.localToWorldMatrix;
+                    if (scaleAdjusterSkins == null || !scaleAdjusterSkins.TryGetValue(b, out Matrix4x4 w))
+                        w = boneWorldMatrices.TryGetValue(b, out Matrix4x4 bm) ? bm : b.localToWorldMatrix;
                     skinMats[i] = w * cache.Bindposes[i];
                 }
                 else
@@ -3418,12 +3618,12 @@ namespace lilMCR.BodyStudio
             return false;
         }
 
-        private static bool ShouldSkipHeadMeasurementRenderer(Renderer r, Transform mcrContainer)
+        private static bool ShouldSkipHeadMeasurementRenderer(Renderer r, Transform mcrContainer, Transform avatarRoot)
         {
             if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) return true;
             if (mcrContainer != null && r.transform.IsChildOf(mcrContainer)) return true;
             if (string.Equals(r.gameObject.name, "lilMCR_EyeAOGuard_Lid", StringComparison.Ordinal)) return true;
-            if (string.Equals(r.gameObject.tag, "EditorOnly", StringComparison.Ordinal)) return true;
+            if (IsEditorOnly(r.transform, avatarRoot)) return true;
             return false;
         }
 
@@ -3464,7 +3664,7 @@ namespace lilMCR.BodyStudio
                 Transform mcrContainer = liltoon_MCR.MacaronContainer.FindRoot(avatarRoot);
                 foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
-                    if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer) || smr.sharedMesh == null) continue;
+                    if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer, avatarRoot.transform) || smr.sharedMesh == null) continue;
                     hash = (hash * 31) ^ smr.GetInstanceID();
                     hash = (hash * 31) ^ smr.sharedMesh.GetInstanceID();
                 }
@@ -3472,7 +3672,7 @@ namespace lilMCR.BodyStudio
                 {
                     foreach (MeshRenderer mr in map.Head.GetComponentsInChildren<MeshRenderer>(true))
                     {
-                        if (ShouldSkipHeadMeasurementRenderer(mr, mcrContainer)) continue;
+                        if (ShouldSkipHeadMeasurementRenderer(mr, mcrContainer, avatarRoot.transform)) continue;
                         MeshFilter mf = mr.GetComponent<MeshFilter>();
                         if (mf == null || mf.sharedMesh == null) continue;
                         hash = (hash * 31) ^ mr.GetInstanceID();
@@ -3516,7 +3716,7 @@ namespace lilMCR.BodyStudio
             for (int s = 0; s < allSmrs.Length; s++)
             {
                 SkinnedMeshRenderer smr = allSmrs[s];
-                if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer) || smr.sharedMesh == null) continue;
+                if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer, avatarRoot.transform) || smr.sharedMesh == null) continue;
                 Mesh mesh = smr.sharedMesh;
                 if (!mesh.isReadable) continue;
 
@@ -3594,7 +3794,7 @@ namespace lilMCR.BodyStudio
                 for (int s = 0; s < allSmrs.Length; s++)
                 {
                     SkinnedMeshRenderer smr = allSmrs[s];
-                    if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer) || smr.sharedMesh == null || smr.sharedMesh.vertexCount == 0)
+                    if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer, avatarRoot.transform) || smr.sharedMesh == null || smr.sharedMesh.vertexCount == 0)
                         continue;
                     string rawName = smr.name;
                     string nm = rawName.ToLowerInvariant();
@@ -3661,7 +3861,7 @@ namespace lilMCR.BodyStudio
             for (int s = 0; s < allSmrs.Length; s++)
             {
                 SkinnedMeshRenderer smr = allSmrs[s];
-                if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer) || smr.sharedMesh == null || smr.sharedMesh.vertexCount == 0)
+                if (ShouldSkipHeadMeasurementRenderer(smr, mcrContainer, avatarRoot.transform) || smr.sharedMesh == null || smr.sharedMesh.vertexCount == 0)
                     continue;
                 if (smr.bounds.max.y < minCapY) continue;
 
@@ -3693,7 +3893,7 @@ namespace lilMCR.BodyStudio
 
             foreach (MeshRenderer mr in head.GetComponentsInChildren<MeshRenderer>(true))
             {
-                if (ShouldSkipHeadMeasurementRenderer(mr, mcrContainer)) continue;
+                if (ShouldSkipHeadMeasurementRenderer(mr, mcrContainer, avatarRoot.transform)) continue;
                 if (mr.bounds.max.y < minCapY) continue;
                 if (ContainsAnyToken(mr.name, HeadCrownExcludeTokens)) continue;
 
@@ -3757,7 +3957,7 @@ namespace lilMCR.BodyStudio
                 {
                     Level = BodyDoctorSeverity.Warning,
                     Code = "BS_DUPLICATE_COMPONENT",
-                    MessageKey = "偵測到多個 lilMCR Body Studio 元件，建置時僅會套用第一個啟用中的元件。",
+                    MessageKey = "偵測到多個 lilMCR Body Studio 元件，建置時僅會套用一個啟用中的元件：優先使用 lilMCR 容器內的元件，否則使用階層中的第一個。",
                     Context = studios[1],
                 });
             }
@@ -3814,7 +4014,7 @@ namespace lilMCR.BodyStudio
             }
 
             Component[] floorAdjs = FloorMarkers(avatarRoot);
-            Component floor = SingleActiveFloor(floorAdjs, out bool conflict);
+            Component floor = SingleActiveFloor(floorAdjs, out bool conflict, avatarRoot);
             if (floor != null || conflict)
             {
                 list.Add(new BodyDoctorWarning
@@ -3874,6 +4074,20 @@ namespace lilMCR.BodyStudio
 
         private const float ObliqueAxisMaxCardinalDot = 0.85f;
 
+        /// <summary>The component that is previewed and built: the one in the lilMCR container, else the first active one.</summary>
+        internal static MacaronBodyStudio FindActiveStudio(GameObject avatarRoot)
+        {
+            if (avatarRoot == null) return null;
+            Transform t = liltoon_MCR.MacaronContainer.FindBodyStudio(avatarRoot);
+            MacaronBodyStudio named = t != null ? t.GetComponent<MacaronBodyStudio>() : null;
+            if (named != null && named.enabled && named.gameObject.activeInHierarchy) return named;
+            foreach (MacaronBodyStudio comp in avatarRoot.GetComponentsInChildren<MacaronBodyStudio>(true))
+            {
+                if (comp != null && comp.enabled && comp.gameObject.activeInHierarchy) return comp;
+            }
+            return null;
+        }
+
         internal static bool IsStaticObliqueAllowed(
             GameObject avatarRoot,
             BodyProtectionSettings protection,
@@ -3899,7 +4113,8 @@ namespace lilMCR.BodyStudio
                     }
                     else
                     {
-                        MacaronBodyStudio studio = avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
+                        MacaronBodyStudio studio = FindActiveStudio(avatarRoot);
+                        if (studio == null) studio = avatarRoot.GetComponentInChildren<MacaronBodyStudio>(true);
                         if (studio != null && studio.toggle != null && studio.toggle.enabled)
                             return false;
                     }

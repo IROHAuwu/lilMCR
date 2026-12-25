@@ -34,6 +34,12 @@ namespace lilMCR.BodyStudio
             "服", "衣装", "スカート", "シャツ", "パンツ", "靴", "靴下", "下着"
         };
 
+        // Names of clothes that also contain "body".
+        private static readonly string[] BodyGarmentHints =
+        {
+            "suit", "leotard", "harness", "wear", "corset", "bodycon", "スーツ"
+        };
+
         private static readonly string[] BodyMatHints =
         {
             "body", "skin", "素体", "肌"
@@ -49,6 +55,11 @@ namespace lilMCR.BodyStudio
             "hair", "ahoge", "twintail", "ponytail", "odango", "kemono", "mimi", "cushion",
             "eyelash", "eyebrow", "lash", "brow", "teeth", "tooth", "tongue", "halo",
             "髪", "前髪", "横髪", "後髪", "耳", "尻尾", "しっぽ", "羽", "翼", "アホ毛", "角"
+        };
+
+        private static readonly string[] HarmlessCjkWords =
+        {
+            "羽織", "羽衣", "合羽", "羽絨", "羽绒", "角帯", "角色", "三角", "四角"
         };
 
         private static readonly string[] DefaultExcludeDelimitedTokens =
@@ -95,7 +106,7 @@ namespace lilMCR.BodyStudio
                 out HashSet<Renderer> sheerHairRenderers,
                 out HashSet<Transform> hairCompTransforms,
                 out HashSet<Transform> mergeArmatureTransforms);
-            HashSet<Transform> headSubtree = CollectHeadSubtree(avatarRoot);
+            var headMeshes = new BodyStudioHeadMeshes(avatarRoot);
 
             List<Renderer> allRenderers = MacaronCore.AvatarRenderers(avatarRoot);
             var validCandidates = new List<Renderer>(allRenderers.Count);
@@ -109,7 +120,7 @@ namespace lilMCR.BodyStudio
                 Mesh mesh = GetSharedMesh(r);
                 if (mesh == null || mesh.vertexCount == 0 || !HasAnyTriangles(mesh)) continue;
 
-                if (IsDefaultExcluded(r, rootTf, visemeFace, visemeIsUnifiedBody, sheerHairRenderers, hairCompTransforms, headSubtree))
+                if (IsDefaultExcluded(r, rootTf, visemeFace, visemeIsUnifiedBody, sheerHairRenderers, hairCompTransforms, headMeshes))
                 {
                     result.ExcludedRenderers.Add(r);
                     continue;
@@ -221,6 +232,20 @@ namespace lilMCR.BodyStudio
             return false;
         }
 
+        /// <summary>Lower-case name without the words that only contain a token for hair and face parts ("Brown" has "brow").</summary>
+        private static string LowerForExcludeTokens(string name)
+        {
+            string low = name.ToLowerInvariant();
+            low = BodyStudioBoneResolver.BlankWord(low, name, "brown", "eye");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "flash");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "splash");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "slash");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "clash");
+            for (int i = 0; i < HarmlessCjkWords.Length; i++)
+                low = low.Replace(HarmlessCjkWords[i], " ");
+            return low;
+        }
+
         private static bool IsHardNonClothPropOrKemono(string objName)
         {
             if (string.IsNullOrEmpty(objName)) return false;
@@ -242,7 +267,7 @@ namespace lilMCR.BodyStudio
 
             if (HasStrongClothingName(objName)) return false;
 
-            if (ContainsAny(lower, DefaultExcludeNameTokens)) return true;
+            if (ContainsAny(LowerForExcludeTokens(objName), DefaultExcludeNameTokens)) return true;
             if (ContainsDelimitedToken(objName, DefaultExcludeDelimitedTokens)) return true;
             return false;
         }
@@ -261,6 +286,11 @@ namespace lilMCR.BodyStudio
                 }
             }
             return false;
+        }
+
+        internal static bool HasWord(string name, string word)
+        {
+            return !string.IsNullOrEmpty(name) && TokenizeIdentifier(name).Contains(word);
         }
 
         private static List<string> TokenizeIdentifier(string text)
@@ -307,35 +337,6 @@ namespace lilMCR.BodyStudio
             return words;
         }
 
-        private static HashSet<Transform> CollectHeadSubtree(GameObject avatarRoot)
-        {
-            var set = new HashSet<Transform>();
-            if (avatarRoot == null) return set;
-
-            Animator anim = avatarRoot.GetComponent<Animator>();
-            if (anim == null || !anim.isHuman)
-            {
-                foreach (Animator a in avatarRoot.GetComponentsInChildren<Animator>(true))
-                {
-                    if (a != null && a.isHuman) { anim = a; break; }
-                }
-            }
-
-            Transform head = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
-            if (head == null) return set;
-
-            var queue = new Queue<Transform>();
-            queue.Enqueue(head);
-            while (queue.Count > 0)
-            {
-                Transform t = queue.Dequeue();
-                if (!set.Add(t)) continue;
-                for (int c = 0; c < t.childCount; c++)
-                    queue.Enqueue(t.GetChild(c));
-            }
-            return set;
-        }
-
         private static bool HasHairMaterial(Renderer r)
         {
             if (r == null) return false;
@@ -356,28 +357,6 @@ namespace lilMCR.BodyStudio
             return validCount > 0;
         }
 
-        private static bool IsHeadSubtreeOnlyRenderer(Renderer r, HashSet<Transform> headSubtree)
-        {
-            if (r == null || headSubtree == null || headSubtree.Count == 0) return false;
-            if (r is SkinnedMeshRenderer smr)
-            {
-                Transform[] bones = smr.bones;
-                if (bones == null || bones.Length == 0)
-                    return headSubtree.Contains(r.transform);
-
-                bool hasAnyBone = false;
-                for (int i = 0; i < bones.Length; i++)
-                {
-                    Transform b = bones[i];
-                    if (b == null) continue;
-                    hasAnyBone = true;
-                    if (!headSubtree.Contains(b)) return false;
-                }
-                return hasAnyBone;
-            }
-            return r is MeshRenderer && headSubtree.Contains(r.transform);
-        }
-
         private static bool HasAnyTriangles(Mesh mesh)
         {
             int subCount = mesh.subMeshCount;
@@ -396,7 +375,7 @@ namespace lilMCR.BodyStudio
             bool visemeIsUnifiedBody,
             HashSet<Renderer> sheerHairRenderers,
             HashSet<Transform> hairCompTransforms,
-            HashSet<Transform> headSubtree)
+            BodyStudioHeadMeshes headMeshes)
         {
             bool isUnifiedVisemeBody = visemeIsUnifiedBody && visemeFace != null && r == visemeFace;
             if (visemeFace != null && r == visemeFace && !isUnifiedVisemeBody) return true;
@@ -422,14 +401,11 @@ namespace lilMCR.BodyStudio
                 return true;
 
             bool strongClothName = HasStrongClothingName(r.gameObject.name);
-            if (!strongClothName)
-            {
-                if (HasHairMaterial(r))
-                    return true;
+            if (!strongClothName && HasHairMaterial(r))
+                return true;
 
-                if (IsHeadSubtreeOnlyRenderer(r, headSubtree))
-                    return true;
-            }
+            if (headMeshes.Contains(r, strongClothName))
+                return true;
 
             for (Transform cur = r.transform; cur != null; cur = cur.parent)
             {
@@ -441,8 +417,7 @@ namespace lilMCR.BodyStudio
 
                 if (cur != r.transform && cur != avatarRoot && !strongClothName)
                 {
-                    string ancLow = cur.name.ToLowerInvariant();
-                    if (ContainsAny(ancLow, DefaultExcludeNameTokens) || ContainsDelimitedToken(cur.name, DefaultExcludeDelimitedTokens))
+                    if (ContainsAny(LowerForExcludeTokens(cur.name), DefaultExcludeNameTokens) || ContainsDelimitedToken(cur.name, DefaultExcludeDelimitedTokens))
                         return true;
                 }
 
@@ -490,6 +465,18 @@ namespace lilMCR.BodyStudio
             var scored = useActiveOnly ? activeScored : allScored;
             int bestScore = useActiveOnly ? bestActiveScore : bestAllScore;
 
+            // A "Bodysuit" scores like a body. It is one only when no other mesh is named like a body (70 is out of reach without).
+            int bestRealBody = int.MinValue;
+            for (int i = 0; i < scored.Count; i++)
+            {
+                if (scored[i].score > bestRealBody && !IsBodyGarment(scored[i].r)) bestRealBody = scored[i].score;
+            }
+            if (bestRealBody >= 70)
+            {
+                scored.RemoveAll(c => IsBodyGarment(c.r));
+                bestScore = bestRealBody;
+            }
+
             if (scored.Count == 0) return;
 
             if (bestScore >= 100)
@@ -527,6 +514,11 @@ namespace lilMCR.BodyStudio
                 bodyList.Add(best);
         }
 
+        private static bool IsBodyGarment(Renderer r)
+        {
+            return ContainsAny(r.gameObject.name, BodyGarmentHints);
+        }
+
         private static int ScoreBodyCandidate(SkinnedMeshRenderer smr, HashSet<Transform> torsoBones, bool isUnifiedVisemeBody)
         {
             int score = 0;
@@ -560,7 +552,7 @@ namespace lilMCR.BodyStudio
                     if (m == null) continue;
                     string mn = m.name.ToLowerInvariant();
                     if (ContainsAny(mn, BodyMatHints)) hasSkinMat = true;
-                    if (ContainsAny(mn, NonBodyMatHints)) hasNonBodyMat = true;
+                    if (ContainsAny(LowerForExcludeTokens(m.name), NonBodyMatHints)) hasNonBodyMat = true;
                 }
                 if (hasSkinMat && !hasNonBodyMat) score += 25;
                 else if (hasSkinMat) score += 10;
@@ -1261,6 +1253,26 @@ namespace lilMCR.BodyStudio
         }
     }
 
+    /// <summary>The spot of a surface that a cloth vertex lay over before the pose changed.</summary>
+    internal readonly struct BodySurfaceAnchor
+    {
+        public const float MinFacingDot = 0.35f;
+
+        public readonly Vector3 Point;
+        public readonly Vector3 Normal;
+        public readonly float RadiusSq;
+        public bool IsValid => RadiusSq > 0f;
+
+        /// <summary>clearance: distance of the vertex to the surface. The spot below a vertex shifts more the higher it floats.</summary>
+        public BodySurfaceAnchor(Vector3 point, Vector3 normal, float clearance)
+        {
+            Point = point;
+            Normal = normal;
+            float radius = 0.03f + 0.5f * Mathf.Abs(clearance);
+            RadiusSq = radius * radius;
+        }
+    }
+
     /// <summary>
     /// Flat-array AABB BVH with Baerentzen & Aanaes angle-weighted pseudonormals
     /// for exact O(log M) closest-point signed distance queries on reference surfaces.
@@ -1308,6 +1320,10 @@ namespace lilMCR.BodyStudio
         private readonly Vector3[] _triCentroid;
         private readonly BvhNode[] _nodes;
         private int _nodeCount;
+        private Vector3[] _restFaceNormals;
+        private Vector3[] _restVerts;
+        private Vector3[] _restTriMin;
+        private Vector3[] _restTriMax;
 
         public int TriangleCount => _triCount;
         public Vector3[] Vertices => _verts;
@@ -1339,6 +1355,28 @@ namespace lilMCR.BodyStudio
             {
                 BuildRecursive(0, _triCount);
             }
+        }
+
+        /// <summary>Stores where each triangle was before the pose changed. restVerts uses the vertex indices of this surface.</summary>
+        public void AttachRestSurface(Vector3[] restVerts)
+        {
+            if (restVerts == null || restVerts.Length != _verts.Length) return;
+            var normals = new Vector3[_triCount];
+            _restTriMin = new Vector3[_triCount];
+            _restTriMax = new Vector3[_triCount];
+            for (int t = 0; t < _triCount; t++)
+            {
+                Vector3 a = restVerts[_tris[t * 3]];
+                Vector3 b = restVerts[_tris[t * 3 + 1]];
+                Vector3 c = restVerts[_tris[t * 3 + 2]];
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                float mag = n.magnitude;
+                normals[t] = mag > 1e-12f ? n / mag : _faceNormals[t];
+                _restTriMin[t] = Vector3.Min(a, Vector3.Min(b, c));
+                _restTriMax[t] = Vector3.Max(a, Vector3.Max(b, c));
+            }
+            _restFaceNormals = normals;
+            _restVerts = restVerts;
         }
 
         private static bool IsDegenerateTriangle(Vector3 a, Vector3 b, Vector3 c, float minCrossSq = WorldDegenerateCrossSqThreshold)
@@ -1972,6 +2010,112 @@ namespace lilMCR.BodyStudio
             out Vector3 closestPoint,
             int[] stackScratch)
         {
+            return QueryClosestNear(p, maxDistSq, default, out signedDist, out outwardNormal, out closestPoint, stackScratch);
+        }
+
+        /// <summary>
+        /// Closest point among the triangles that belong to <paramref name="anchor"/>: those that were near it and faced the
+        /// same way before the pose changed. A point next to one leg never finds the other leg, however far they overlap.
+        /// Needs <see cref="AttachRestSurface"/>; the default anchor accepts every triangle.
+        /// </summary>
+        public bool QueryClosestNear(
+            Vector3 p,
+            float maxDistSq,
+            in BodySurfaceAnchor anchor,
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
+            return QueryFiltered(p, maxDistSq, in anchor, null, null, Vector3.zero, out signedDist, out outwardNormal, out closestPoint, stackScratch);
+        }
+
+        /// <summary>
+        /// <see cref="QueryClosestNear"/> for another garment. Leaves out the triangles that had restPos behind them before the
+        /// pose changed, because they lay on top of it, and those that touch one of the ignored vertices.
+        /// </summary>
+        public bool QueryClosestUnder(
+            Vector3 p,
+            float maxDistSq,
+            in BodySurfaceAnchor anchor,
+            Vector3 restPos,
+            bool[] ignoredVerts,
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
+            return QueryFiltered(p, maxDistSq, in anchor, restPos, ignoredVerts, Vector3.zero, out signedDist, out outwardNormal, out closestPoint, stackScratch);
+        }
+
+        /// <summary>
+        /// Closest point of the part of this surface that lies under p and faces <paramref name="up"/>, the direction away from
+        /// the skin. The underside of a bow above p or the lining of a jacket around it does not count.
+        /// </summary>
+        public bool QueryBelow(
+            Vector3 p, Vector3 up, float maxDistSq, bool[] ignoredVerts,
+            out float dist, out Vector3 normal, out Vector3 closestPoint, int[] stackScratch)
+        {
+            return QueryFiltered(p, maxDistSq, default, null, ignoredVerts, up, out dist, out normal, out closestPoint, stackScratch) && dist > 0f;
+        }
+
+        /// <summary>Whether a line from p along <paramref name="up"/> goes out through this surface within maxDist.</summary>
+        public bool Covers(Vector3 p, Vector3 up, float maxDist, int[] stackScratch)
+        {
+            if (_triCount == 0) return false;
+            Vector3 end = p + up * maxDist;
+            Vector3 segMin = Vector3.Min(p, end);
+            Vector3 segMax = Vector3.Max(p, end);
+
+            int sp = 0;
+            stackScratch[sp++] = 0;
+            while (sp > 0)
+            {
+                ref readonly BvhNode node = ref _nodes[stackScratch[--sp]];
+                if (!AabbOverlaps(segMin, segMax, node.Min, node.Max)) continue;
+                if (!node.IsLeaf)
+                {
+                    if (sp + 1 < stackScratch.Length)
+                    {
+                        stackScratch[sp++] = node.LeftOrStart;
+                        stackScratch[sp++] = node.RightOrCount;
+                    }
+                    continue;
+                }
+
+                int last = node.LeftOrStart + node.RightOrCount;
+                for (int k = node.LeftOrStart; k < last; k++)
+                {
+                    int t = _triOrder[k];
+                    float facing = Vector3.Dot(_faceNormals[t], up);
+                    if (facing <= 1e-4f) continue;
+                    Vector3 a = _verts[_tris[t * 3]];
+                    float along = Vector3.Dot(a - p, _faceNormals[t]) / facing;
+                    if (along <= 0f || along > maxDist) continue;
+                    Vector3 b = _verts[_tris[t * 3 + 1]];
+                    Vector3 c = _verts[_tris[t * 3 + 2]];
+                    Vector3 hit = p + up * along;
+                    if (Vector3.Dot(Vector3.Cross(b - a, hit - a), _faceNormals[t]) >= 0f
+                        && Vector3.Dot(Vector3.Cross(c - b, hit - b), _faceNormals[t]) >= 0f
+                        && Vector3.Dot(Vector3.Cross(a - c, hit - c), _faceNormals[t]) >= 0f)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private bool QueryFiltered(
+            Vector3 p,
+            float maxDistSq,
+            in BodySurfaceAnchor anchor,
+            Vector3? restPos,
+            bool[] ignoredVerts,
+            Vector3 up,    // only what lies under p along this direction, zero: everything
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
             if (_triCount == 0 || AabbDistSq(p, _nodes[0].Min, _nodes[0].Max) >= maxDistSq)
             {
                 signedDist = 1f;
@@ -1980,6 +2124,10 @@ namespace lilMCR.BodyStudio
                 return false;
             }
 
+            bool useAnchor = anchor.IsValid && _restFaceNormals != null;
+            bool useUp = up != Vector3.zero;
+            bool useRestPos = useAnchor && restPos.HasValue;
+            Vector3 rest = restPos.GetValueOrDefault();
             float bestDistSq = maxDistSq;
             int bestTri = -1;
             int bestRegionKind = 2;
@@ -2001,13 +2149,21 @@ namespace lilMCR.BodyStudio
                     for (int k = node.LeftOrStart; k < end; k++)
                     {
                         int t = _triOrder[k];
+                        if (useAnchor
+                            && (Vector3.Dot(_restFaceNormals[t], anchor.Normal) < BodySurfaceAnchor.MinFacingDot
+                                || AabbDistSq(anchor.Point, _restTriMin[t], _restTriMax[t]) > anchor.RadiusSq))
+                            continue;
+                        if (useUp && Vector3.Dot(_faceNormals[t], up) <= 0f) continue;
                         int ia = _tris[t * 3];
                         int ib = _tris[t * 3 + 1];
                         int ic = _tris[t * 3 + 2];
+                        if (ignoredVerts != null && (ignoredVerts[ia] || ignoredVerts[ib] || ignoredVerts[ic])) continue;
+                        if (useRestPos && Vector3.Dot(rest - _restVerts[ia], _restFaceNormals[t]) < 0f) continue;
 
                         Vector3 q = ClosestPointOnTriangle(
                             p, _verts[ia], _verts[ib], _verts[ic],
                             out int regionKind, out int regionLocalIdx);
+                        if (useUp && Vector3.Dot(p - q, up) <= 0f) continue;
 
                         float dSq = (p - q).sqrMagnitude;
                         if (dSq < bestDistSq)
@@ -2087,10 +2243,74 @@ namespace lilMCR.BodyStudio
             return true;
         }
 
+        /// <summary>
+        /// Finds the closest triangle that lies above or below p like another cloth layer: the offset runs along both the normal
+        /// at p and the face normal, and no corner is marked with ringId (the direct neighbourhood of p). Returns -1 if none.
+        /// </summary>
+        public int QueryStackedTriangle(
+            Vector3 p, Vector3 normal, float maxDist, int[] vertToWeld, int[] ringMark, int ringId, int[] stackScratch)
+        {
+            const float sameSpotSq = 1e-10f;
+            const float minAlong = 0.7f;
+            float bestDistSq = maxDist * maxDist;
+            int bestTri = -1;
+            if (_triCount == 0) return -1;
+
+            int sp = 0;
+            stackScratch[sp++] = 0;
+            while (sp > 0)
+            {
+                ref readonly BvhNode node = ref _nodes[stackScratch[--sp]];
+                if (AabbDistSq(p, node.Min, node.Max) >= bestDistSq) continue;
+                if (!node.IsLeaf)
+                {
+                    if (sp + 2 <= stackScratch.Length)
+                    {
+                        stackScratch[sp++] = node.LeftOrStart;
+                        stackScratch[sp++] = node.RightOrCount;
+                    }
+                    continue;
+                }
+
+                int end = node.LeftOrStart + node.RightOrCount;
+                for (int k = node.LeftOrStart; k < end; k++)
+                {
+                    int t = _triOrder[k];
+                    int ia = _tris[t * 3], ib = _tris[t * 3 + 1], ic = _tris[t * 3 + 2];
+                    Vector3 diff = p - ClosestPointOnTriangle(p, _verts[ia], _verts[ib], _verts[ic], out _, out _);
+                    float dSq = diff.sqrMagnitude;
+                    if (dSq >= bestDistSq) continue;
+                    if (ringMark[vertToWeld[ia]] == ringId || ringMark[vertToWeld[ib]] == ringId || ringMark[vertToWeld[ic]] == ringId)
+                        continue;
+                    if (dSq > sameSpotSq)
+                    {
+                        float min = minAlong * Mathf.Sqrt(dSq);
+                        if (Mathf.Abs(Vector3.Dot(diff, normal)) < min || Mathf.Abs(Vector3.Dot(diff, _faceNormals[t])) < min) continue;
+                    }
+                    bestDistSq = dSq;
+                    bestTri = t;
+                }
+            }
+            return bestTri;
+        }
+
         public static bool QueryMultiBvh(
             IReadOnlyList<BodySurfaceBvh> bvhs,
             Vector3 p,
             float maxDistSq,
+            out float signedDist,
+            out Vector3 outwardNormal,
+            out Vector3 closestPoint,
+            int[] stackScratch)
+        {
+            return QueryMultiBvhNear(bvhs, p, maxDistSq, default, out signedDist, out outwardNormal, out closestPoint, stackScratch);
+        }
+
+        public static bool QueryMultiBvhNear(
+            IReadOnlyList<BodySurfaceBvh> bvhs,
+            Vector3 p,
+            float maxDistSq,
+            in BodySurfaceAnchor anchor,
             out float signedDist,
             out Vector3 outwardNormal,
             out Vector3 closestPoint,
@@ -2110,7 +2330,7 @@ namespace lilMCR.BodyStudio
                 if (bvh == null || bvh.TriangleCount == 0) continue;
                 if (AabbDistSq(p, bvh.RootMin, bvh.RootMax) >= bestDistSq) continue;
 
-                if (bvh.QueryClosest(p, bestDistSq, out float sd, out Vector3 n, out Vector3 q, stackScratch))
+                if (bvh.QueryClosestNear(p, bestDistSq, in anchor, out float sd, out Vector3 n, out Vector3 q, stackScratch))
                 {
                     float dSq = sd * sd;
                     if (dSq < bestDistSq)
@@ -2270,6 +2490,9 @@ namespace lilMCR.BodyStudio
         public readonly float[] VertStiffness;    // per-weld (h_ref / h_i)^4 clamped
         public readonly float[] OrigVertStiffness;
 
+        // Per weld, where its joints to other cloth layers start in the adjacency (after its mesh edges). Null without joints.
+        public int[] LinkStart { get; private set; }
+
         // Rigid islands (in welded vertex indices)
         public readonly List<int[]> RigidIslands = new List<int[]>();
         public readonly bool[] IsWeldRigid;
@@ -2313,6 +2536,57 @@ namespace lilMCR.BodyStudio
             {
                 OrigVertStiffness[v] = vertStiffness[vertToWeld[v]];
             }
+        }
+
+        /// <summary>A copy whose solver adjacency also joins the given weld pairs. The preview arrays stay as they are.</summary>
+        public BodyClothGraph WithLinks(List<(int a, int b)> links)
+        {
+            if (links == null || links.Count == 0) return this;
+
+            var extra = new int[WeldCount + 1];
+            for (int i = 0; i < links.Count; i++)
+            {
+                extra[links[i].a]++;
+                extra[links[i].b]++;
+            }
+            var offsets = new int[WeldCount + 1];
+            for (int w = 0; w < WeldCount; w++)
+                offsets[w + 1] = offsets[w] + (AdjOffsets[w + 1] - AdjOffsets[w]) + extra[w];
+
+            int total = offsets[WeldCount];
+            var neighbors = new int[total];
+            var edgeWeights = new float[total];
+            var smoothWeights = new float[total];
+            var next = new int[WeldCount];
+            var linkStart = new int[WeldCount];
+            for (int w = 0; w < WeldCount; w++)
+            {
+                int count = AdjOffsets[w + 1] - AdjOffsets[w];
+                Array.Copy(AdjNeighbors, AdjOffsets[w], neighbors, offsets[w], count);
+                Array.Copy(AdjEdgeWeights, AdjOffsets[w], edgeWeights, offsets[w], count);
+                Array.Copy(AdjSmoothWeights, AdjOffsets[w], smoothWeights, offsets[w], count);
+                next[w] = linkStart[w] = offsets[w] + count;
+            }
+            for (int i = 0; i < links.Count; i++)
+            {
+                (int a, int b) = links[i];
+                float weight = 0.5f * (VertStiffness[a] + VertStiffness[b]);
+                neighbors[next[a]] = b;
+                edgeWeights[next[a]] = weight;
+                smoothWeights[next[a]++] = 1f;
+                neighbors[next[b]] = a;
+                edgeWeights[next[b]] = weight;
+                smoothWeights[next[b]++] = 1f;
+            }
+
+            var linked = new BodyClothGraph(
+                OrigVertCount, WeldCount, VertToWeld, WeldToVerts,
+                offsets, neighbors, edgeWeights, smoothWeights,
+                VertStiffness, IsWeldRigid,
+                OrigAdjOffsets, OrigAdjNeighbors, OrigAdjSmoothWeights);
+            linked.LinkStart = linkStart;
+            linked.RigidIslands.AddRange(RigidIslands);
+            return linked;
         }
 
         private static float ComputeMeshToWorldScale(Renderer renderer, Mesh mesh)
@@ -2611,7 +2885,7 @@ namespace lilMCR.BodyStudio
             var queue = new Queue<int>(256);
             var comp = new List<int>(256);
             var compBones = new HashSet<int>();
-            int maxAutoVerts = Math.Min(500, Math.Max(4, wc / 4));
+            int maxAutoVerts = Math.Max(4, wc / 4);    // the size below decides: a detailed bell has thousands of vertices
 
             for (int start = 0; start < wc; start++)
             {
@@ -2655,12 +2929,34 @@ namespace lilMCR.BodyStudio
                     && diag <= 0.065f
                     && compBones.Count <= 2;
 
-                if (hasManualRigid || isAutoRigid)
+                if (isAutoRigid)
                 {
                     int[] island = comp.ToArray();
                     rigidIslands.Add(island);
                     for (int i = 0; i < island.Length; i++)
                         isWeldRigid[island[i]] = true;
+                }
+                else if (hasManualRigid)
+                {
+                    // The lock covers its own vertices only, not the rest of the garment they are connected to.
+                    for (int i = 0; i < comp.Count; i++)
+                    {
+                        if (!manualRigidWeld[comp[i]] || isWeldRigid[comp[i]]) continue;
+                        var island = new List<int> { comp[i] };
+                        isWeldRigid[comp[i]] = true;
+                        for (int at = 0; at < island.Count; at++)
+                        {
+                            var nbrs = nbrLists[island[at]];
+                            for (int k = 0; k < nbrs.Count; k++)
+                            {
+                                int nb = nbrs[k].nbr;
+                                if (!manualRigidWeld[nb] || isWeldRigid[nb]) continue;
+                                isWeldRigid[nb] = true;
+                                island.Add(nb);
+                            }
+                        }
+                        rigidIslands.Add(island.ToArray());
+                    }
                 }
             }
         }
