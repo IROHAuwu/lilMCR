@@ -184,6 +184,7 @@ namespace lilMCR.FaceFix
             { "繼續", new[] { "Continue", "続行", "계속" } },
             { "取消", new[] { "Cancel", "キャンセル", "취소" } },
             { "已完成永久燒入：{0}", new[] { "Permanent bake saved: {0}", "永久ベイクを保存しました：{0}", "영구 베이크 저장 완료: {0}" } },
+            { "找不到原始 Mesh（檔案已刪除或改名），無法還原或重新燒入。請先在臉部 Renderer 指定原始 Mesh。", new[] { "The original mesh is missing (its file was deleted or renamed), so it cannot be restored or baked again. Assign the original mesh to the face renderer first.", "元の Mesh が見つかりません（ファイルの削除または名前の変更）。復元も再焼き込みもできません。先に顔の Renderer に元の Mesh を設定してください。", "원본 Mesh를 찾을 수 없습니다(파일이 삭제되었거나 이름이 바뀜). 복원하거나 다시 베이크할 수 없습니다. 먼저 얼굴 Renderer에 원본 Mesh를 지정하세요." } },
             { "已還原原始 Mesh 與權重。", new[] { "Restored original mesh and weights.", "元の Mesh とウェイトを復元しました。", "원본 Mesh와 가중치를 복원했습니다." } },
             { "沒有已啟用的改編鍵，無需建立永久燒入網格。", new[] {
                 "No active modifier BlendShapes are selected; nothing to bake.",

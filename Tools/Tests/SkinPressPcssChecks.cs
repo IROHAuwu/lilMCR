@@ -2,6 +2,7 @@
 // Unity -batchmode -projectPath <copy> -executeMethod SkinPressPcssChecks.Run -logFile <log>   (with a graphics device)
 // Skin Press set for one mesh only: it survives material swap clips in the build, leaves with the mesh, and the target
 // list is stored on prefab instances. The receiver also covers meshes that start hidden. The PCSS passes compile with it.
+// In an open editor call SkinPressPcssChecks.RunOpen(): only the checks that need no scene of their own, nothing is left behind.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,7 +33,7 @@ public static class SkinPressPcssChecks
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Disposable batch project only");
         int failed = 0;
-        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers, TessellatedPcss })
+        foreach (Action check in new Action[] { SwapClipOn, SwapClipOff, RemovedMesh, UncheckedMaterial, PrefabInstance, HiddenBounds, LayerCells, EmptyMeshLayers, TessellatedPcss }.Concat(Open))
         {
             try
             {
@@ -53,6 +54,156 @@ public static class SkinPressPcssChecks
         AssetDatabase.DeleteAsset(Folder);
         Debug.Log("SKINPRESS RESULT failed=" + failed);
         EditorApplication.Exit(failed == 0 ? 0 : 1);
+    }
+
+    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand };
+
+    public static string RunOpen()
+    {
+        int passed = 0, failed = 0;
+        Object[] selection = Selection.objects;
+        foreach (Action check in Open)
+        {
+            var before = new HashSet<GameObject>(UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects());
+            try
+            {
+                MacaronCore.EnsureFolder(Folder);
+                check();
+                Debug.Log("SKINPRESS PASS " + check.Method.Name);
+                passed++;
+            }
+            catch (Exception e)
+            {
+                failed++;
+                Debug.LogError("SKINPRESS FAIL " + check.Method.Name + " | " + e.GetBaseException());
+            }
+            finally
+            {
+                foreach (GameObject left in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
+                    if (!before.Contains(left)) Object.DestroyImmediate(left);
+                AssetDatabase.DeleteAsset(Folder);
+            }
+        }
+        Selection.objects = selection.Where(o => o != null).ToArray();
+        string result = $"SKINPRESS RESULT passed={passed} failed={failed}";
+        Debug.Log(result);
+        return result;
+    }
+
+    // Another mesh dragged into a row of the target list.
+    static void ReplacedMesh()
+    {
+        const string panel = "liltoon_MCR.Indent.MacaronIndentInspector";
+        var indent = NewAvatar(out GameObject avatar);
+        NewAvatar(out GameObject other);
+        Material shared = NewMaterial("Shared", true);
+        Renderer body = AddMesh(avatar, "Body", shared), optimized = AddMesh(avatar, "Body_optimized", shared), foreign = AddMesh(other, "Foreign", NewMaterial("Foreign", false));
+        indent.targetRenderers.Add(body);
+
+        Call(panel, "ReplaceTargetRenderer", avatar, indent, 0, foreign);
+        Require(indent.targetRenderers.Single() == body, "a mesh of another avatar took the row");
+        Call(panel, "ReplaceTargetRenderer", avatar, indent, 0, optimized);
+        Require(indent.targetRenderers.Single() == optimized, "the mesh was not replaced");
+        Require(shared.GetFloat(Enable) > .5f, "Skin Press went off on the material of the new mesh");
+        indent.targetRenderers.Add(body);
+        Call(panel, "ReplaceTargetRenderer", avatar, indent, 1, optimized);
+        Require(indent.targetRenderers.SequenceEqual(new[] { optimized, body }), "a mesh is listed twice");
+        indent.targetRenderers.RemoveAt(1);
+        Call(panel, "ReplaceTargetRenderer", avatar, indent, 0, null);
+        Require(shared.GetFloat(Enable) < .5f, "Skin Press stays on without a target mesh");
+    }
+
+    // The preview dents the meshes of every active component, like the build.
+    static void PreviewComponents()
+    {
+        var first = NewAvatar(out GameObject avatar);
+        Material m = NewMaterial("Body", true);
+        Renderer body = AddMesh(avatar, "Body", m), outfit = AddMesh(avatar, "Outfit", m);
+        List<Renderer> Targets() => (List<Renderer>)Call("liltoon_MCR.Indent.MacaronIndentPreview", "CollectTargetRenderers", avatar);
+        first.targetRenderers.Add(body);
+        var second = new GameObject("OutfitSkinPress").AddComponent<MacaronIndent>();
+        second.transform.SetParent(avatar.transform, false);
+        second.targetRenderers.Add(outfit);
+        Require(Targets().SequenceEqual(new[] { body, outfit }), "two components: " + string.Join(", ", Targets().Select(x => x.name)));
+        first.gameObject.SetActive(false);
+        Require(Targets().SequenceEqual(new[] { outfit }), "an inactive component still takes part");
+        second.enabled = false;
+        Require(Targets().Count == 0, "only inactive components, but meshes are pressed");
+        Object.DestroyImmediate(first); Object.DestroyImmediate(second);
+        Require(Targets().Count == 2, "without a component every lilMCR mesh counts");
+    }
+
+    // A slot setting belongs to one material. A copy of it made by another preview keeps the setting, another asset does not get it.
+    static void SwappedAssetInPreview()
+    {
+        const string preview = "liltoon_MCR.Indent.MacaronIndentPreview";
+        var indent = NewAvatar(out GameObject avatar);
+        Material source = NewMaterial("Body", false), swapped = NewMaterial("Swapped", false);
+        Renderer body = AddMesh(avatar, "Body", source), proxy = AddMesh(avatar, "Proxy", swapped);
+        proxy.gameObject.hideFlags = HideFlags.HideAndDontSave;
+        indent.targetRenderers.Add(body);
+        indent.SetMaterialSlot(body, 0, source, true);
+        var copy = new Material(source);
+        var session = (IDisposable)Activator.CreateInstance(Find(preview + "+ScopedProxySession"));
+        try
+        {
+            Call(preview, "UpdateSlotPreviews", avatar, null, null);
+            void Apply() => session.GetType().GetMethod("Apply", All).Invoke(session, new object[] { body, proxy });
+            Apply();
+            Require(proxy.sharedMaterial == swapped, "a swapped-in material gets the setting of the slot's own material");
+            proxy.sharedMaterial = copy;
+            Apply();
+            Require(proxy.sharedMaterial != copy && proxy.sharedMaterial.GetFloat(Enable) > .5f && copy.GetFloat(Enable) < .5f, "a temporary copy lost the setting");
+        }
+        finally
+        {
+            session.Dispose();
+            Call(preview, "UpdateSlotPreviews", null, null, null);
+            Object.DestroyImmediate(copy);
+            Object.DestroyImmediate(proxy.gameObject);
+        }
+    }
+
+    // OnEnable also runs on every script reload: the selection must not take the window away from its avatar.
+    static void WindowKeepsAvatar()
+    {
+        NewAvatar(out GameObject avatar); NewAvatar(out GameObject other);
+        var window = ScriptableObject.CreateInstance<MacaronIndentWindow>();
+        try
+        {
+            FieldInfo field = typeof(MacaronIndentWindow).GetField("avatar", All);
+            field.SetValue(window, avatar);
+            Selection.activeGameObject = other;
+            typeof(MacaronIndentWindow).GetMethod("OnEnable", All).Invoke(window, null);
+            Require((GameObject)field.GetValue(window) == avatar, "the window moved to the selected avatar");
+        }
+        finally { Object.DestroyImmediate(window); }
+    }
+
+    static void RebuiltTestHand()
+    {
+        const string preview = "liltoon_MCR.Indent.MacaronIndentPreview";
+        if ((GameObject)Call(preview, "FindSceneTestHand") != null) { Debug.Log("SKINPRESS SKIP a test hand is in the scene"); return; }
+        NewAvatar(out GameObject avatar);
+        GameObject hand = null;
+        try
+        {
+            Undo.IncrementCurrentGroup();
+            hand = (GameObject)Call(preview, "CreateTestHand", avatar);
+            Undo.IncrementCurrentGroup();
+            Call(preview, "CreateTestHand", avatar);
+            Undo.FlushUndoRecordObjects();
+            Require(hand.transform.childCount == 6, "nodes of the rebuilt hand: " + hand.transform.childCount);
+            Undo.PerformUndo();
+            Require(hand.transform.childCount == 6, "nodes after undo: " + hand.transform.childCount);
+            Undo.PerformRedo();
+            Require(hand.transform.childCount == 6, "nodes after redo: " + hand.transform.childCount);
+        }
+        finally
+        {
+            Call(preview, "DestroySceneTestHand");
+            Call(preview, "SetAvatar", new object[] { null });
+        }
     }
 
     static Material NewMaterial(string name, bool on)

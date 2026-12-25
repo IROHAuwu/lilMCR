@@ -1167,7 +1167,7 @@ namespace liltoon_MCR.Indent
                 foreach(var renderer in receiver.shaderTargetRenderers)
                     if(renderer != null) active.Add(renderer);
             }
-            HashSet<Material> animatedIndentMats = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
+            HashSet<Material> animatedIndentMats = null;    // reads every clip: only when a material asks for it
             var missing = new List<string>();
             foreach(var renderer in ctx.AvatarRootObject.GetComponentsInChildren<Renderer>(false))
             {
@@ -1178,7 +1178,11 @@ namespace liltoon_MCR.Indent
                     var material = materials[i];
                     if(material == null || !material.HasProperty("_MCR_IndentEnable")) continue;
                     bool activeAtRest = material.GetFloat("_MCR_IndentEnable") > 0.5f;
-                    if(!activeAtRest && !animatedIndentMats.Contains(material)) continue;
+                    if(!activeAtRest)
+                    {
+                        if(animatedIndentMats == null) animatedIndentMats = MacaronCore.CollectAnimatedIndentMaterials(ctx.AvatarRootObject);
+                        if(!animatedIndentMats.Contains(material)) continue;
+                    }
                     missing.Add($"{AnimationUtility.CalculateTransformPath(renderer.transform, ctx.AvatarRootTransform)} [{i + 1}] / {material.name}");
                 }
             }
