@@ -11,10 +11,10 @@ namespace liltoon_MCR.Indent
     /// <summary>
     /// Clothes that are taken off and put on in game. What lies under them has to know whether they are there, or it would step
     /// back from the camera and leave room for clothes that nobody sees. Every animation that switches such clothes switches a
-    /// number in the materials below them as well, with the same keys, so both always agree: whatever menu, layer or tool it
-    /// comes from, and without a parameter of its own. The number says whether that piece is switched since the build. So zero
-    /// is always right as long as no animation has a say, and zero is what an animator with Write Defaults takes when the first
-    /// material of the renderer is another shader's. UV6 names a group for every vertex, and the texture of the breasts lists
+    /// number in the materials below them as well, with the same curve, so both always agree: whatever menu, layer or tool it
+    /// comes from, also half way between two animations, and without a parameter of its own. The number is the value of the
+    /// object less what it was in the build. So zero is always right as long as no animation has a say, and zero is what an
+    /// animator with Write Defaults takes when the first material of the renderer is another shader's. UV6 names a group for every vertex, and the texture of the breasts lists
     /// for each group which clothes cover it and what has to be on for those to be seen. mcr_indent.hlsl reads both.
     /// </summary>
     internal sealed class MacaronIndentSwitches
@@ -25,6 +25,7 @@ namespace liltoon_MCR.Indent
         const int FirstGroup = 2, LastGroup = 63;         // 0: covered, or nothing to cover. 1: bare for good.
         const int Terms = 63;
         const int Never = -2, Always = -1;
+        const float Least = 0.001f;                       // for Unity an object is on when the animated value is further from zero
 
         sealed class Switch
         {
@@ -84,7 +85,7 @@ namespace liltoon_MCR.Indent
                     AnimationCurve curve = AnimationUtility.GetEditorCurve(scoped.Clip, b);
                     if (curve == null || curve.length == 0) continue;
                     s.curves.Add((scoped.Clip, root, b));
-                    foreach (Keyframe k in curve.keys) s.changes |= k.value > 0.5f != s.on;
+                    foreach (Keyframe k in curve.keys) s.changes |= Mathf.Abs(k.value) > Least != s.on;
                     // An animator further down cannot reach everything. Then this one stays as it is now.
                     if (!reachable.TryGetValue(root, out bool all)) reachable[root] = all = renderers.All(r => PathOf(r, root) != null);
                     if (!all) s.id = -2;
@@ -219,17 +220,12 @@ namespace liltoon_MCR.Indent
             session.CommitRebindings();
         }
 
-        // Something is there or not, also between two keys.
         static AnimationCurve Switched(AnimationCurve from, bool on)
         {
-            var curve = new AnimationCurve(Array.ConvertAll(from.keys, k => new Keyframe(k.time, k.value > 0.5f != on ? 1f : 0f))) { preWrapMode = from.preWrapMode, postWrapMode = from.postWrapMode };
-            for (int i = 0; i < curve.length; i++)
-            {
-                AnimationUtility.SetKeyBroken(curve, i, true);
-                AnimationUtility.SetKeyLeftTangentMode(curve, i, AnimationUtility.TangentMode.Constant);
-                AnimationUtility.SetKeyRightTangentMode(curve, i, AnimationUtility.TangentMode.Constant);
-            }
-            return curve;
+            Keyframe[] keys = from.keys;
+            if (on) for (int i = 0; i < keys.Length; i++) keys[i].value -= 1f;
+            from.keys = keys;       // the curve is a copy already, and keeps its tangents and wrap modes
+            return from;
         }
 
         /// <summary>

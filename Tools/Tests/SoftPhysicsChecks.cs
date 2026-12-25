@@ -2909,19 +2909,22 @@ public static class SoftPhysicsChecks
                         }
                     return worn;
                 }
+                AnimationClip Wear(int n) => n < 0 ? null : clips.First(c => c.name == "Wear" + n);
                 int skin = 0, naked = 0;
-                foreach (int n in asBuilt.Keys)
+                // While one animation fades into another, everything is there that either of them wears, however little is left of it.
+                foreach ((int n, AnimationClip to, AnimationClip from, float left) in asBuilt.Keys.Select(n => (n, Wear(n), (AnimationClip)null, 0f))
+                    .Concat(new[] { (1, 8), (8, 1), (6, 1), (1, 6), (6, 8), (2, 4), (4, 2) }.SelectMany(x => new[] { 0.01f, 0.5f, 0.99f }.Select(w => (x.Item1 | x.Item2, Wear(x.Item1), Wear(x.Item2), w)))))
                 {
                     bool[] worn = Worn(n);
                     foreach (SkinnedMeshRenderer r in skins)
                     {
                         bool seen = r.name == "Body" || r.name == "Shirt" && worn[0] || r.name == "Dress" && worn[1] && worn[2] || r.name == "Coat" && worn[3];
                         if (!seen) continue;
-                        float[] is0 = Covered(r, Set(r, n < 0 ? null : clips.First(c => c.name == "Wear" + n)));
+                        float[] is0 = Covered(r, from == null ? Set(r, to) : Set(r, to).Zip(Set(r, from), (a, b) => Vector4.Lerp(a, b, left)).ToArray());
                         Vector2[] uv = asBuilt[n][r.name];
                         Check("no groups without a switch", uv.All(p => p.y < 448f));
                         int wrong = uv.Where((p, i) => (p.y > 1.001f && p.y < 192f ? 1f : 0f) != is0[i]).Count(), covered = is0.Count(x => x > 0f);
-                        Check($"wear {n}, {r.name}: {covered} covered, {wrong} not as built that way", wrong == 0);
+                        Check($"wear {n}{(from == null ? "" : $", {from.name} fades, {left} left")}, {r.name}: {covered} covered, {wrong} not as built that way", wrong == 0);
                         if (r.name != "Body") continue;
                         if (n == 15) skin = covered;
                         if (n == 0) naked = covered;

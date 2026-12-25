@@ -80,13 +80,16 @@ static float mcrClothed = -1.0;
 // Is anything of this group worn? A column of the texture lists the clothes over it, below the shape of the breasts. A piece
 // is there when everything it needs is on: eight switches in each of r, g and b. The first column says which were on when the
 // avatar was built, and animations keep in _MCR_IndentSwitched which are the other way round now. MacaronIndentSwitches writes both.
+// There it is the animated value of the object less what it was: up to 1 for one that was off, down to -1 for one that was on. An
+// object is on as soon as its value is more than 0.001 away from zero, so while two animations blend it is there until the end.
+#define MCR_INDENT_SWITCHED(v) dot(step(0.5, abs(v + 0.499)), bits)
 bool MCR_IndentWorn(int group)
 {
     const float4 bits = float4(1.0, 2.0, 4.0, 8.0);
     uint3 on = uint3(
-        dot(step(0.5, _MCR_IndentSwitched0), bits) + 16.0 * dot(step(0.5, _MCR_IndentSwitched1), bits),
-        dot(step(0.5, _MCR_IndentSwitched2), bits) + 16.0 * dot(step(0.5, _MCR_IndentSwitched3), bits),
-        dot(step(0.5, _MCR_IndentSwitched4), bits) + 16.0 * dot(step(0.5, _MCR_IndentSwitched5), bits));
+        MCR_INDENT_SWITCHED(_MCR_IndentSwitched0) + 16.0 * MCR_INDENT_SWITCHED(_MCR_IndentSwitched1),
+        MCR_INDENT_SWITCHED(_MCR_IndentSwitched2) + 16.0 * MCR_INDENT_SWITCHED(_MCR_IndentSwitched3),
+        MCR_INDENT_SWITCHED(_MCR_IndentSwitched4) + 16.0 * MCR_INDENT_SWITCHED(_MCR_IndentSwitched5));
     on ^= uint3(_MCR_IndentBreastShape.Load(int3(0, 64, 0)).rgb + 0.5);
     bool worn = false;
     [loop]
