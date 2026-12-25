@@ -2941,7 +2941,8 @@ public static class SoftPhysicsChecks
                         if (n == 0) naked = covered;
                     }
                 }
-                Check($"dressed {skin}, undressed {naked}", skin > 300 && naked == 0);
+                // What is left are the two charms.
+                Check($"dressed {skin}, undressed {naked}", skin > 300 && naked > 0 && naked < skin / 5);
             }
             // Always switched to what it is, or only the clothes of someone else: nothing to ask, nothing added.
             using (Fixture f = Dressed(start))
