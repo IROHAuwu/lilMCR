@@ -28,11 +28,17 @@ namespace lilMCR.SoftPhysics
         static double countedAt;
         static int counted;
 
-        // Reading every tool's parameters takes too long for each redraw.
+        static bool changed = true;
+
+        [InitializeOnLoadMethod]
+        static void Watch() { ObjectChangeEvents.changesPublished += (ref ObjectChangeEventStream _) => changed = true; }
+
+        // Reading every tool's parameters takes too long for each redraw, and the preview redraws all the time.
         static int Used(MacaronSoftPhysics c)
         {
             double now = EditorApplication.timeSinceStartup;
-            if (c == countedFor && now - countedAt < 3.0) return counted;
+            if (c == countedFor && (!changed || now - countedAt < 3.0 || GUIUtility.hotControl != 0)) return counted;
+            changed = false;
             Transform root = c != null && SyncedBits != null ? MacaronCore.FindAvatarRoot(c.transform) : null;
             counted = root != null ? SyncedBits(root.gameObject) : -1;
             countedFor = c;
@@ -292,6 +298,14 @@ namespace lilMCR.SoftPhysics
             }
         }
 
+        /// <summary>An avatar that is put away in the scene as a whole can still be uploaded.</summary>
+        internal static bool Off(MacaronSoftPhysics c, Transform avatar)
+        {
+            for (Transform t = c.transform; t != null && t != avatar; t = t.parent)
+                if (!t.gameObject.activeSelf) return true;
+            return !c.enabled;
+        }
+
         void DrawPlan(MacaronSoftPhysics c)
         {
 #if !LILMCR_VRCSDK_AVATARS
@@ -308,6 +322,11 @@ namespace lilMCR.SoftPhysics
             }
             if (root.GetComponentsInChildren<MacaronSoftPhysics>(true).Length > 1)
                 EditorGUILayout.HelpBox(SoftText.T("這個角色有多個 Soft Physics，只會套用第一個啟用的。"), MessageType.Warning);
+            if (Off(c, root))
+            {
+                EditorGUILayout.HelpBox(SoftText.T("元件是關閉的，上傳時不會套用。"), MessageType.Warning);
+                return;
+            }
             // The analysis reads whole meshes; redo it after a change, not on every repaint.
             if (plan == null || (dirty && Event.current.type == EventType.Layout && GUIUtility.hotControl == 0))
             {
@@ -329,7 +348,7 @@ namespace lilMCR.SoftPhysics
                 Line(plan.left.own.Count + plan.right.own.Count + plan.both.Count > 0
                     ? SoftText.T("沿用角色原本的 PhysBone，只在複本上改數值。")
                     : SoftText.T("角色沒有胸部 PhysBone，會在複本上新增。"));
-                if (SoftPlan.Asleep(plan.left.own) || SoftPlan.Asleep(plan.right.own) || SoftPlan.Asleep(plan.both))
+                if (plan.Wakes)
                     Line(SoftText.T("角色原本的胸部 PhysBone 是關閉的，會在複本上打開；同一邊有好幾條、由選單挑選的則維持原樣。"));
                 Line(SoftText.F("新增：PhysBone {0}、碰撞體 {1}、Contact {2}，同步參數 {3} bit", plan.add.physBones, plan.add.colliders, plan.add.contacts,
                     SoftText.MenuBits(c.menu, plan.quality == SoftQuality.Low)));

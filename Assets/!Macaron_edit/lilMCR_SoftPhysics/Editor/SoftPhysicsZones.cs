@@ -1,6 +1,5 @@
 #if LILMCR_VRCSDK_AVATARS
 using System.Collections.Generic;
-using Unity.Collections;
 using UnityEngine;
 using VRC.Dynamics;
 using VRC.SDK3.Dynamics.PhysBone.Components;
@@ -315,6 +314,7 @@ namespace lilMCR.SoftPhysics
         /// <summary>Moves part of the host's weight to the zone bones. Returns null when this renderer has none in reach.</summary>
         public Mesh Split(SkinnedMeshRenderer r, SoftSkin skin, Mesh source, bool owned)
         {
+            if (!System.Array.Exists(skin.leftWeight, w => w > 0f) && !System.Array.Exists(skin.rightWeight, w => w > 0f)) return null;
             Transform[] bones = r.bones;
             Matrix4x4[] bind = source.bindposes;
             var counts = source.GetBonesPerVertex();
@@ -389,11 +389,8 @@ namespace lilMCR.SoftPhysics
             {
                 result = owned ? source : Object.Instantiate(source);
                 if (!owned) result.name = source.name + "_MCR_Soft";
-                var array = new NativeArray<BoneWeight1>(outWeights.ToArray(), Allocator.Temp);
                 result.bindposes = newBind.ToArray();
-                var perVertex = new NativeArray<byte>(outCounts, Allocator.Temp);
-                try { result.SetBoneWeights(perVertex, array); }
-                finally { perVertex.Dispose(); array.Dispose(); }
+                SoftSkin.Write(result, outCounts, outWeights);
                 r.bones = newBones.ToArray();
             }
             return result;

@@ -1,5 +1,6 @@
 #if LILMCR_VRCSDK_AVATARS
 using System;
+using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Dynamics.Constraint;
 using VRC.SDK3.Dynamics.Contact;
@@ -18,8 +19,8 @@ namespace lilMCR.SoftPhysics
         /// <param name="only">Leaves out everything else. Null counts all.</param>
         public static SoftCost Of(GameObject avatar, Component only = null)
         {
-            var stats = new AvatarPerformanceStats(false);
-            AvatarPerformance.IgnoreDelegate skip = c => only != null ? c != only : EditorOnly(c);
+            var stats = new AvatarPerformanceStats(Mobile);
+            AvatarPerformance.IgnoreDelegate skip = c => only != null ? c != only : EditorOnly(c, avatar.transform);
             foreach (AbstractPerformanceScanner s in new AbstractPerformanceScanner[] { new PhysBonePerformanceScanner(), new ContactPerformanceScanner(), new ConstraintsPerformanceScanner() })
                 s.RunPerformanceScan(avatar, stats, skip);
             AvatarPerformanceStats.PhysBoneStats bones = stats.physBone.GetValueOrDefault();
@@ -30,16 +31,20 @@ namespace lilMCR.SoftPhysics
             };
         }
 
-        static bool EditorOnly(Component c)
+        // A phone's ranks end much earlier. Which ones count is decided by the platform the avatar is built for.
+        static bool Mobile { get { return EditorUserBuildSettings.activeBuildTarget == BuildTarget.Android || EditorUserBuildSettings.activeBuildTarget == BuildTarget.iOS; } }
+
+        // A folder above the avatar may be marked as well. That says nothing about the avatar itself.
+        internal static bool EditorOnly(Component c, Transform avatar)
         {
-            for (Transform t = c.transform; t != null; t = t.parent)
+            for (Transform t = c.transform; t != null && t != avatar; t = t.parent)
                 if (t.CompareTag("EditorOnly")) return true;
             return false;
         }
 
         static SoftCost Limit(PerformanceRating rating)
         {
-            AvatarPerformanceStatsLevel l = AvatarPerformanceStats.GetStatLevelForRating(rating, false);
+            AvatarPerformanceStatsLevel l = AvatarPerformanceStats.GetStatLevelForRating(rating, Mobile);
             return new SoftCost
             {
                 physBones = l.physBone.componentCount, transforms = l.physBone.transformCount, colliders = l.physBone.colliderCount, checks = l.physBone.collisionCheckCount,

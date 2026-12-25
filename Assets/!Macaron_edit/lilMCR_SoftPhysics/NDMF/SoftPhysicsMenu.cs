@@ -31,9 +31,10 @@ namespace lilMCR.SoftPhysics
             GameObject avatar = ctx.AvatarRootObject;
             MacaronSoftPhysics settings = SoftPhysicsPlugin.Active(avatar);
             if (settings == null || settings.menu == SoftMenu.None) return;
-            SoftPlan plan = SoftPlan.Create(avatar, settings);
-            if (!plan.Ok) return;       // the main pass reports why
-            // Automatic quality is decided once more when all parts are on the avatar. Without shapes the entry goes, see NoShapes.
+            SoftPlan plan = SoftPlan.Create(avatar, settings, true);
+            // Bones and skin may still come with an outfit. If they do not, the main pass says so and takes the menu out again.
+            if (!plan.Ok && plan.issue != SoftIssue.NoBones && plan.issue != SoftIssue.NoSkin) return;
+            // Automatic quality is decided once more when all parts are on the avatar. Without shapes the entry goes, see Remove.
             bool shapes = settings.quality != SoftQuality.Low;
             var state = ctx.GetState<SoftMenuState>();
             var parameters = new List<ParameterConfig>();
@@ -100,23 +101,26 @@ namespace lilMCR.SoftPhysics
         }
 #endif
 
-        /// <summary>The build ended up without shapes, so the menu must not offer them. Edits what Modular Avatar made, never an asset of the user.</summary>
-        public static void NoShapes(BuildContext ctx)
+        /// <summary>The build ended up without what these parameters control, so the menu must not offer it. Edits what Modular Avatar made, never an asset of the user.</summary>
+        public static void Remove(BuildContext ctx, params string[] names)
         {
+            bool Ours(string name) { return name != null && System.Array.IndexOf(names, name) >= 0; }
             var d = ctx.AvatarRootObject.GetComponent<VRCAvatarDescriptor>();
             if (d == null) return;
-            var seen = new HashSet<VRCExpressionsMenu>();
+            HashSet<VRCExpressionsMenu> seen = new HashSet<VRCExpressionsMenu>(), emptied = new HashSet<VRCExpressionsMenu>();
             void Clear(VRCExpressionsMenu menu)
             {
                 if (menu == null || !seen.Add(menu) || menu.controls == null) return;
-                if (ctx.IsTemporaryAsset(menu))
-                    menu.controls.RemoveAll(c => c != null && (c.parameter?.name == Shape || (c.subParameters != null && System.Array.Exists(c.subParameters, p => p?.name == Shape))));
                 foreach (VRCExpressionsMenu.Control c in menu.controls) Clear(c?.subMenu);
+                if (!ctx.IsTemporaryAsset(menu)) return;
+                int removed = menu.controls.RemoveAll(c => c != null && (Ours(c.parameter?.name) || (c.subParameters != null && System.Array.Exists(c.subParameters, p => Ours(p?.name)))
+                    || (c.subMenu != null && emptied.Contains(c.subMenu))));
+                if (removed > 0 && menu.controls.Count == 0) emptied.Add(menu);
             }
             Clear(d.expressionsMenu);
             VRCExpressionParameters list = d.expressionParameters;
             if (list != null && list.parameters != null && ctx.IsTemporaryAsset(list))
-                list.parameters = System.Array.FindAll(list.parameters, p => p == null || p.name != Shape);
+                list.parameters = System.Array.FindAll(list.parameters, p => p == null || !Ours(p.name));
         }
 
         /// <summary>Modular Avatar has consumed the components by now; only empty objects are left.</summary>

@@ -1,6 +1,7 @@
 #if LILMCR_VRCSDK_AVATARS
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using UnityEngine;
 using VRC.Dynamics;
@@ -167,7 +168,8 @@ namespace lilMCR.SoftPhysics
             return this;
         }
 
-        public static SoftPlan Create(GameObject avatar, MacaronSoftPhysics settings)
+        /// <param name="onlyCheck">Stops as soon as it is clear whether it can be built. Only Ok and the issue count then.</param>
+        public static SoftPlan Create(GameObject avatar, MacaronSoftPhysics settings, bool onlyCheck = false)
         {
             var plan = new SoftPlan();
             Animator anim = avatar != null ? avatar.GetComponent<Animator>() : null;
@@ -203,6 +205,8 @@ namespace lilMCR.SoftPhysics
                 if (topL == null) topL = autoL;
                 if (topR == null) topR = autoR;
             }
+            // Chosen by someone who faces the avatar: left is the avatar's own left.
+            else if (Across(topL, plan.frame) > Across(topR, plan.frame)) (topL, topR) = (topR, topL);
             if (topL == null || topR == null || !topL.IsChildOf(hips) || !topR.IsChildOf(hips)) return plan.Fail(SoftIssue.NoBones);
             if (topL == topR || topL.IsChildOf(topR) || topR.IsChildOf(topL)) return plan.Fail(SoftIssue.SameSide, topL.name);
             if (HoldsHumanoid(anim, topL) || HoldsHumanoid(anim, topR)) return plan.Fail(SoftIssue.NoBones);
@@ -218,7 +222,8 @@ namespace lilMCR.SoftPhysics
             if (skin == null) return plan.Fail(SoftIssue.NoSkin);
             if (!Uniform(chest)) return plan.Fail(SoftIssue.BadScale, chest.name);
 
-            VRCPhysBoneBase[] all = avatar.GetComponentsInChildren<VRCPhysBoneBase>(true);
+            // What is marked as editor only is gone when the avatar is built.
+            VRCPhysBoneBase[] all = Array.FindAll(avatar.GetComponentsInChildren<VRCPhysBoneBase>(true), b => !SoftCost.EditorOnly(b, avatar.transform));
             var roots = new HashSet<Transform>();
             foreach (VRCPhysBoneBase pb in all) roots.Add(pb.GetRootTransform());
             foreach (VRCPhysBoneBase pb in all)
@@ -239,6 +244,7 @@ namespace lilMCR.SoftPhysics
             if (!plan.Measure(plan.left, skin) || !plan.Measure(plan.right, skin)) return plan.Fail(SoftIssue.NoSkin);
             foreach (SoftSidePlan side in new[] { plan.left, plan.right })
                 if (!Uniform(side.main)) return plan.Fail(SoftIssue.BadScale, side.main.name);
+            if (onlyCheck) { plan.read.Clear(); return plan; }
 
             plan.ribs = Ribs(plan, skin);
             foreach (SoftSidePlan side in new[] { plan.left, plan.right }) side.slope = plan.ribs.Slope(side.shape.center.x);
@@ -251,7 +257,7 @@ namespace lilMCR.SoftPhysics
             {
                 foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
-                    if (settings.excludedRenderers != null && settings.excludedRenderers.Contains(r)) continue;
+                    if (settings.excludedRenderers != null && settings.excludedRenderers.Contains(r) || SoftCost.EditorOnly(r, avatar.transform)) continue;
                     SoftSkin s = plan.Read(r);
                     if (s != null) plan.skins.Add(new KeyValuePair<SkinnedMeshRenderer, SoftSkin>(r, s));
                 }
@@ -475,7 +481,7 @@ namespace lilMCR.SoftPhysics
         void FindWalls()
         {
             foreach (SoftSidePlan side in new[] { left, right })
-                foreach (VRCPhysBoneBase pb in side.own)
+                foreach (VRCPhysBoneBase pb in Splits ? both.Concat(side.own) : side.own)
                 {
                     if (pb.colliders == null) continue;
                     foreach (VRCPhysBoneColliderBase c in pb.colliders)
@@ -524,23 +530,32 @@ namespace lilMCR.SoftPhysics
                 if (t != root && IsHumanoid(anim, t) && t != anim.GetBoneTransform(HumanBodyBones.UpperChest)) return;
                 if (t != root && Named(t.name) && !HoldsHumanoid(anim, t))
                 {
-                    float min = float.MaxValue, max = float.MinValue;
-                    foreach (Transform c in t.GetComponentsInChildren<Transform>(true))
+                    // A bone for both sides carries something over there. A pendant that hangs in the middle is no reason to look on.
+                    float own = frame.ToLocal(t.position).x, other = float.MinValue;
+                    Transform[] below = t.GetComponentsInChildren<Transform>(true);
+                    foreach (Transform c in below) other = Mathf.Max(other, -Mathf.Sign(own) * frame.ToLocal(c.position).x);
+                    int size = below.Length;
+                    if (Mathf.Abs(own) > 1e-4f && other < 0.25f * Mathf.Abs(own))
                     {
-                        float x = frame.ToLocal(c.position).x;
-                        min = Mathf.Min(min, x);
-                        max = Mathf.Max(max, x);
+                        if (own < 0f) { if (size > bestL) { bestL = size; foundL = t; } }
+                        else if (size > bestR) { bestR = size; foundR = t; }
+                        return;
                     }
-                    int size = t.GetComponentsInChildren<Transform>(true).Length;
-                    const float eps = 1e-4f;
-                    if (max < -eps) { if (size > bestL) { bestL = size; foundL = t; } return; }
-                    if (min > eps) { if (size > bestR) { bestR = size; foundR = t; } return; }
                 }
                 for (int i = 0; i < t.childCount; i++) Visit(t.GetChild(i));
             }
             if (root != null) Visit(root);
             left = foundL;
             right = foundR;
+        }
+
+        // Where a bone and everything on it is on average, from the avatar's left to its right.
+        static float Across(Transform top, SoftFrame frame)
+        {
+            float sum = 0f;
+            Transform[] all = top.GetComponentsInChildren<Transform>(true);
+            foreach (Transform t in all) sum += frame.ToLocal(t.position).x;
+            return sum / all.Length;
         }
 
         static bool IsHumanoid(Animator anim, Transform t)
@@ -637,7 +652,7 @@ namespace lilMCR.SoftPhysics
             foreach (SkinnedMeshRenderer r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 if (chosen != null && r != chosen) continue;
-                if (!UsesSides(r)) continue;
+                if (!UsesSides(r) || SoftCost.EditorOnly(r, avatar.transform)) continue;
                 SoftSkin s = Read(r);
                 if (s == null) continue;
                 int count = 0;
@@ -910,18 +925,27 @@ namespace lilMCR.SoftPhysics
             return q >= SoftQuality.High && (t.flow > 0f || t.side > 0f || t.flatten > 0f || t.lengthen > 0f || t.spread > 0f);
         }
 
+        // One PhysBone for both sides becomes two. Chains that lie next to it switched off are left out then, see SoftRig.
+        bool Splits { get { return both.Count == 1 && (left.own.Count == 0 && right.own.Count == 0 || !Asleep(both) && LeftOut(left.own) && LeftOut(right.own)); } }
+
+        static bool LeftOut(List<VRCPhysBoneBase> list) { return list.Count == 0 || Asleep(list); }
+
+        /// <summary>Some of the avatar's own chains are off and will be switched on.</summary>
+        internal bool Wakes { get { return Asleep(left.own) && LeftOut(both) || Asleep(right.own) && LeftOut(both) || Asleep(both) && left.own.Count + right.own.Count == 0; } }
+
         // What SoftRig makes of the current quality, in the SDK's way of counting. The dents add their contacts in PlanPress.
         SoftCost Cost()
         {
             var c = new SoftCost();
             bool ultra = quality >= SoftQuality.Ultra, flows = Flows(quality);
-            // One PhysBone for both sides is split in two.
-            bool split = both.Count == 1 && left.own.Count == 0 && right.own.Count == 0;
+            bool split = Splits;
+            // As SoftRig.LeaveOut has it: what is left out stays on the avatar as it is and adds nothing.
+            List<VRCPhysBoneBase> shared = !split && Asleep(both) && left.own.Count + right.own.Count > 0 ? new List<VRCPhysBoneBase>() : both;
             bool swings = true;
             int feel = 0;       // sides with a chain that collides: the SDK counts only colliders that something uses
             foreach (SoftSidePlan side in new[] { left, right })
             {
-                if (both.Count > 0 && side.own.Count == 0 && !split) { swings = false; continue; }
+                if (shared.Count > 0 && !split && (side.own.Count == 0 || Asleep(side.own) && !Asleep(shared))) { swings = false; continue; }
                 List<VRCPhysBoneBase> old = split ? both : side.own;
                 foreach (VRCPhysBoneBase pb in old) Chain(ref c, pb, SwingBones, ultra ? 1 : 0, !split || side == left);
                 if (old.Count == 0) Chain(ref c, null, SwingBones, ultra ? 1 : 0, false);
@@ -932,8 +956,8 @@ namespace lilMCR.SoftPhysics
                 if (flows) c.constraints += Outward(side, swing, tuning) != 0f ? 3 : 1;
             }
             if (!split)
-                foreach (VRCPhysBoneBase pb in both) Chain(ref c, pb, alone[pb].transforms, 0, true);
-            if (ArmsPush && (feel > 0 || both.Exists(Collides))) c.colliders += arms.FindAll(a => a.own == null || !used.Contains(a.own)).Count;
+                foreach (VRCPhysBoneBase pb in shared) Chain(ref c, pb, alone[pb].transforms, 0, true);
+            if (ArmsPush && (feel > 0 || shared.Exists(Collides))) c.colliders += arms.FindAll(a => a.own == null || !used.Contains(a.own)).Count;
             if (ultra && swings) { c.colliders += feel; c.constraints++; }
             if (flows) { c.physBones++; c.transforms += 2; c.contacts += 4; }
             if (zones) { c.physBones += 2; c.transforms += 2 * (1 + SoftZoneSide.Count); }
@@ -950,7 +974,7 @@ namespace lilMCR.SoftPhysics
         void Chain(ref SoftCost c, VRCPhysBoneBase old, int bones, int walls, bool replaces)
         {
             var with = new List<VRCPhysBoneColliderBase>();
-            if (old != null && old.colliders != null) with.AddRange(old.colliders.FindAll(x => x != null && !this.walls.Contains(x) && !Replaced(x)));
+            if (old != null && old.colliders != null) with.AddRange(old.colliders.FindAll(x => x != null && (!this.walls.Contains(x) || both.Contains(old) && !Splits) && !Replaced(x)));
             if (old == null || Collides(old))
             {
                 if (ArmsPush) walls += arms.FindAll(a => a.own == null || !with.Contains(a.own)).Count;

@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace lilMCR.SoftPhysics
@@ -341,7 +342,7 @@ namespace lilMCR.SoftPhysics
 
         Sample[] Measure()
         {
-            var list = new System.Collections.Generic.List<Sample>(2 * (Grid + 1) * (Grid + 1) * (Grid + 1));
+            var list = new System.Collections.Generic.List<Vector3>(2 * (Grid + 1) * (Grid + 1) * (Grid + 1));
             foreach (SoftSide s in new[] { left, right })
             {
                 float r = s.radius * Reach;
@@ -350,14 +351,14 @@ namespace lilMCR.SoftPhysics
                         for (int k = 0; k <= Grid; k++)
                         {
                             var p = new Vector3(s.center.x + r * (2f * i / Grid - 1f), s.center.y + r * (2f * j / Grid - 1f), s.wall + s.depth * 1.05f * k / Grid);
-                            if (Reaches(s, p)) list.Add(At(p));
+                            if (Reaches(s, p)) list.Add(p);
                         }
             }
-            var more = new System.Collections.Generic.List<Vector3>();
-            leftTrack.Fill(more);
-            rightTrack.Fill(more);
-            foreach (Vector3 p in more) list.Add(At(p));
-            return list.ToArray();
+            leftTrack.Fill(list);
+            rightTrack.Fill(list);
+            var result = new Sample[list.Count];
+            Parallel.For(0, result.Length, i => result[i] = At(list[i]));
+            return result;
         }
 
         Sample At(Vector3 p)

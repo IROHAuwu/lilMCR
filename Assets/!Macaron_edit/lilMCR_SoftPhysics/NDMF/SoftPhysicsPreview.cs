@@ -4,8 +4,10 @@ using System.Reflection;
 using liltoon_MCR;
 using nadena.dev.ndmf;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using VRC.SDK3.Avatars.ScriptableObjects;
 using Object = UnityEngine.Object;
 
 namespace lilMCR.SoftPhysics
@@ -77,7 +79,8 @@ namespace lilMCR.SoftPhysics
         float byHand;                       // seconds in which the body still follows the mouse without delay
         Vector4 moved, movedBefore;         // metres, and degrees around the body's own axis
         float phase, blend = 1f, unit = 1f, carry;
-        double last, lastSeen;
+        double last, lastSeen, woken;
+        int went = 1;                       // steps of the last picture
         string problem;
         int builtFrom, asked;               // settings the shapes were generated with, and the ones wanted now
         double askedAt;
@@ -166,9 +169,10 @@ namespace lilMCR.SoftPhysics
             if (EditorApplication.isPlayingOrWillChangePlaymode) { problem = SoftText.T("Play Mode 中不能使用預覽。"); return; }
             Transform source = MacaronCore.FindAvatarRoot(settings.transform);
             if (source == null) { problem = SoftText.T("請把這個元件放在角色底下。"); return; }
-            if (!settings.enabled || !settings.gameObject.activeInHierarchy) { problem = SoftText.T("元件是關閉的，上傳時不會套用。"); return; }
+            if (SoftPhysicsInspector.Off(settings, source)) { problem = SoftText.T("元件是關閉的，上傳時不會套用。"); return; }
 
             GameObject copy = null;
+            HashSet<int> loaded = Loaded();
             Action<SoftPlan, SoftRigResult> take = (p, r) => plan = p;
             SoftPhysicsPlugin.Built += take;
             try
@@ -196,6 +200,7 @@ namespace lilMCR.SoftPhysics
             {
                 SoftPhysicsPlugin.Built -= take;
                 if (copy != null) { Collect(source.gameObject, copy); DestroyImmediate(copy); }
+                CollectSince(loaded);
                 EditorUtility.ClearProgressBar();
             }
             if (sim == null) Clear(true);
@@ -304,6 +309,41 @@ namespace lilMCR.SoftPhysics
             if (mesh != null) found(mesh);
             foreach (Material m in r.sharedMaterials)
                 if (m != null) found(m);
+        }
+
+        // A build also copies all controllers and menus of the avatar, several thousand objects, some of them more than once.
+        // Unity never removes them by itself while the scene stays open, so every rebuild made the editor slower.
+        static readonly Type[] Built =
+        {
+            typeof(UnityEngine.Motion), typeof(RuntimeAnimatorController), typeof(AnimatorStateMachine), typeof(AnimatorState), typeof(AnimatorTransitionBase),
+            typeof(StateMachineBehaviour), typeof(AvatarMask), typeof(VRCExpressionsMenu), typeof(VRCExpressionParameters),
+            typeof(Avatar),
+            typeof(Mesh),       // skinned ones: the steps between the avatar's own and the last one
+            typeof(Material),   // lilToon's: what an animation puts on, and steps in between. With the pictures made for them
+        };
+
+        static HashSet<int> Loaded()
+        {
+            var ids = new HashSet<int>();
+            foreach (Type t in Built)
+                foreach (Object o in Resources.FindObjectsOfTypeAll(t)) ids.Add(o.GetInstanceID());
+            foreach (Object o in Resources.FindObjectsOfTypeAll(typeof(Texture))) ids.Add(o.GetInstanceID());
+            return ids;
+        }
+
+        // What came since then and is no file. What a tool keeps for its next build is marked to stay.
+        void CollectSince(HashSet<int> before)
+        {
+            bool New(Object o) { return o != null && !before.Contains(o.GetInstanceID()) && !EditorUtility.IsPersistent(o) && (o.hideFlags & HideFlags.DontUnloadUnusedAsset) == 0; }
+            foreach (Type t in Built)
+                foreach (Object o in Resources.FindObjectsOfTypeAll(t))
+                    if (New(o) && (!(o is Mesh mesh) || mesh.bindposeCount > 0) && (!(o is Material m) || (m.shader != null && m.shader.name.Contains("lilToon")))) made.Add(o);
+            var pictures = new HashSet<Object>();
+            foreach (Object o in made)
+                if (o is Material m && m != null)
+                    foreach (int id in m.GetTexturePropertyNameIDs())
+                        if (New(m.GetTexture(id))) pictures.Add(m.GetTexture(id));
+            made.AddRange(pictures);
         }
 
         void Clear() { Clear(false); }
@@ -457,12 +497,26 @@ namespace lilMCR.SoftPhysics
         void Tick()
         {
             double now = EditorApplication.timeSinceStartup;
-            float dt = Mathf.Min(0.1f, (float)(now - last));
-            if (now - lastSeen > 0.5) { last = now; return; }     // hidden behind another tab: no work
+            if (now - lastSeen > 0.5)
+            {
+                // Hidden behind another tab: no work, and asking for a picture does nothing. But the editor may also have stood
+                // still that long itself, and then only the mouse would wake this up again.
+                last = now;
+                if (now - woken < 0.25) return;
+                woken = now;
+                Repaint();
+                return;
+            }
             Refresh(now);
             if (sim == null) { last = now; return; }
-            if (dt < SoftSimChain.Step) return;
-            last = now;
+            // Whole steps, and the rest of the time counts for the next picture. The editor comes by a little early or late. One step
+            // is still the right one then: none and two in turns look like dropped frames. The same goes for two on a slow screen.
+            double due = (now - last) / SoftSimChain.Step;
+            if (due < 0.25) return;
+            int steps = Math.Abs(due - went) < 0.75 ? went : Math.Max(1, (int)Math.Min(Math.Round(due), MostSteps + 1));
+            if (steps > MostSteps) { steps = MostSteps; last = now; }
+            else last += steps * SoftSimChain.Step;
+            went = steps;
             if (holder == null || plan.body == null) { Clear(); Repaint(); return; }
             if (settings != null)
             {
@@ -470,7 +524,7 @@ namespace lilMCR.SoftPhysics
                 if (!t.Equals(tuned)) Adjust(t);
                 if (!settings.look.Equals(looked)) Look();
             }
-            Advance(dt);
+            Run(steps);
             Draw();
             Repaint();
         }
@@ -486,11 +540,18 @@ namespace lilMCR.SoftPhysics
 
         internal void Advance(float seconds)
         {
+            int steps = 0;
+            for (carry += seconds; carry >= SoftSimChain.Step; carry -= SoftSimChain.Step) steps++;
+            Run(steps);
+        }
+
+        const int MostSteps = 6;        // after a pause it goes on where it was
+
+        void Run(int steps)
+        {
             Play();
-            carry += seconds;
-            while (carry >= SoftSimChain.Step)
+            for (; steps > 0; steps--)
             {
-                carry -= SoftSimChain.Step;
                 if (tumble) body.x = Mathf.Repeat(body.x + 36f * SoftSimChain.Step + 180f, 360f) - 180f;
                 turned = Quaternion.RotateTowards(turned, Pose, (byHand > 0f ? 900f : 240f) * SoftSimChain.Step);
                 byHand -= SoftSimChain.Step;
@@ -529,10 +590,10 @@ namespace lilMCR.SoftPhysics
             switch (motion)
             {
                 case Motion.UpDown:
-                    phase += step * rate;
+                    phase = Mathf.Repeat(phase + step * rate, 1f);
                     return new Vector4(0f, 0.01f * size * Mathf.Sin(2f * Mathf.PI * phase), 0f, 0f);
                 case Motion.LeftRight:
-                    phase += step * rate;
+                    phase = Mathf.Repeat(phase + step * rate, 1f);
                     return new Vector4(0.01f * size * Mathf.Sin(2f * Mathf.PI * phase), 0f, 0f, 0f);
                 case Motion.HalfTurn:
                 {

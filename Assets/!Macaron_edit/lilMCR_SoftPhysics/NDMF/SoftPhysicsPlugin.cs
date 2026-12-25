@@ -4,6 +4,7 @@ using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
 using nadena.dev.ndmf.localization;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using liltoon_MCR;
 using VRC.Dynamics;
@@ -114,6 +115,7 @@ namespace lilMCR.SoftPhysics
             {
                 Built?.Invoke(plan, null);
                 ErrorReport.ReportError(Messages, ErrorSeverity.NonFatal, KeySkipped, SoftText.Issue(plan));
+                if (ctx.GetState<SoftMenuState>().motion != null) SoftMenuBuilder.Remove(ctx, SoftMenuBuilder.Motion, SoftMenuBuilder.Shape);
                 return;
             }
             // Turning every animator controller into a virtual one and back takes up to a second on a large avatar. A pass that asks
@@ -139,20 +141,47 @@ namespace lilMCR.SoftPhysics
             var own = new HashSet<Mesh>();      // meshes made here, free to edit again
             // The shapes come first: they need the untouched skin. The zones then share out the weights of the same meshes.
             Dictionary<SoftShape, List<SkinnedMeshRenderer>> targets = AddShapes(ctx, plan, own);
-            SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Animated(services, c, false), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c));
+            SoftRigResult rig = SoftRig.Apply(plan, c => Animated(services, c, true), c => Animated(services, c, false), c => Switched(services, c, avatar.transform), c => EnabledAnimated(services, c),
+                name => IsRead(ctx, services, name));
             SplitWeights(ctx, plan, own);
             FitClothes(ctx, plan, own);
             var menu = ctx.GetState<SoftMenuState>();
             if (menu.shape != null && targets.Count == 0)
             {
-                SoftMenuBuilder.NoShapes(ctx);
+                SoftMenuBuilder.Remove(ctx, SoftMenuBuilder.Shape);
                 menu.shape = null;
             }
+            if (menu.motion != null) SoftRig.Separate(plan, rig, c => Switched(services, c, avatar.transform));
             SoftFx.Build(services, rig, targets, menu.shape, menu.motion,
                 (name, ours) => ErrorReport.ReportError(Messages, ErrorSeverity.NonFatal, ours ? KeyReserved : KeyConverted, name));
             Built?.Invoke(plan, rig);
             Debug.Log($"[lilMCR Soft Physics] {plan.quality}: PhysBones +{rig.physBonesAdded}, colliders +{rig.collidersAdded}, constraints +{rig.constraintsAdded}, contacts +{rig.contactsAdded}, "
                 + $"shape strength {(plan.field != null ? plan.field.Limiter : 0f):P0}, zones {(plan.zoneSet != null ? plan.zoneSet.Left.angle : 0f):0.0} deg, swing below {Mathf.Max(plan.tuning.pitch, plan.tuning.yaw):0} deg");
+        }
+
+        // Whether an animator, the menu or an app outside of the game can use what a PhysBone with this parameter reports.
+        static bool IsRead(BuildContext ctx, AnimatorServicesContext services, string parameter)
+        {
+            var names = new HashSet<string>(Array.ConvertAll(new[] { "_IsGrabbed", "_IsPosed", "_Angle", "_Stretch", "_Squish" }, end => parameter + end));
+            foreach (VirtualAnimatorController c in services.ControllerContext.Controllers.Values)
+                if (c != null)
+                    foreach (string name in c.Parameters.Keys)
+                        if (names.Contains(name)) return true;
+            // VRCFury merges its controllers later. They are only references on its components now.
+            foreach (MonoBehaviour b in ctx.AvatarRootObject.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (b == null || b.GetType().Namespace == null || !b.GetType().Namespace.StartsWith("VF.", StringComparison.Ordinal)) continue;
+                using (var o = new SerializedObject(b))
+                    for (SerializedProperty p = o.GetIterator(); p.Next(true);)
+                        if (p.propertyType == SerializedPropertyType.ObjectReference && p.objectReferenceValue is RuntimeAnimatorController r)
+                        {
+                            while (r is AnimatorOverrideController over) r = over.runtimeAnimatorController;
+                            if (r is AnimatorController c && Array.Exists(c.parameters, x => names.Contains(x.name))) return true;
+                        }
+            }
+            var d = ctx.AvatarRootObject.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            return d != null && d.expressionParameters != null && d.expressionParameters.parameters != null
+                && Array.Exists(d.expressionParameters.parameters, p => p != null && names.Contains(p.name));
         }
 
         static bool EnabledAnimated(AnimatorServicesContext services, Component c)
