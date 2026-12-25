@@ -133,15 +133,16 @@ public static class ShadowLockChecks
         return rig;
     }
 
-    static void WithAvatar(Action<GameObject, Material> check)
+    static void WithAvatar(Action<GameObject, Material> check, bool emptyScene = true)
     {
-        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        if (emptyScene) EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         MacaronCore.EnsureFolder(Folder);
         var selection = Enumerable.Range(0, MacaronLightAdjuster.ItemCount).Select(MacaronLightAdjuster.ItemEnabled).ToArray();
+        GameObject avatar = null;
         try
         {
             for (int i = 0; i < selection.Length; i++) MacaronLightAdjuster.SetItemEnabled(i, true);
-            var avatar = new GameObject("ShadowLockCheck");
+            avatar = new GameObject("ShadowLockCheck");
             avatar.transform.rotation = Quaternion.Euler(0f, 57f, 0f);
             var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
             body.name = "Body";
@@ -154,7 +155,8 @@ public static class ShadowLockChecks
         finally
         {
             for (int i = 0; i < selection.Length; i++) MacaronLightAdjuster.SetItemEnabled(i, selection[i]);
-            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            if (emptyScene) EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            else UnityEngine.Object.DestroyImmediate(avatar);
             AssetDatabase.DeleteAsset(Folder);
         }
     }
@@ -264,6 +266,20 @@ public static class ShadowLockChecks
         Require(FrozenPaths(avatar).Length == 2, "light added after the menu");
     });
 
+    // "Remove PCSS" only switches a light off that is part of a Prefab: world-space materials then keep their own direction again.
+    static void CheckSwitchedOffLight() => WithAvatar((avatar, material) =>
+    {
+        var rig = AddRig(avatar);
+        Update(avatar);
+        Require(FrozenPaths(avatar).Length == 2, "with the light");
+        rig.gameObject.SetActive(false);
+        MacaronLightAdjuster.SyncManagedLights(avatar);
+        Require(FrozenPaths(avatar).Length == 1, "a light that is switched off still counts");   // also checks the material value 2
+        rig.gameObject.SetActive(true);
+        MacaronLightAdjuster.SyncManagedLights(avatar);
+        Require(FrozenPaths(avatar).Length == 2, "light switched on again");
+    }, false);
+
     // A rotation constraint the user put on the light is neither changed, animated nor removed.
     static void CheckOwnConstraint() => WithAvatar((avatar, material) =>
     {
@@ -342,7 +358,7 @@ public static class ShadowLockChecks
     {
         int failed = 0, passed = 0;
         var log = new StringBuilder();
-        foreach (var test in new Action[] { CheckCost, CheckUndo, CheckUpgrade, CheckOwnConstraint, CheckMeasure, CheckWorldDefaults, CheckTexts })
+        foreach (var test in new Action[] { CheckCost, CheckUndo, CheckUpgrade, CheckSwitchedOffLight, CheckOwnConstraint, CheckMeasure, CheckWorldDefaults, CheckTexts })
         {
             try { test(); log.AppendLine("SHADOW LOCK PASS " + test.Method.Name); passed++; }
             catch (Exception e) { log.AppendLine("SHADOW LOCK FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }

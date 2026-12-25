@@ -310,16 +310,13 @@ namespace liltoon_MCR
                     return;
                 }
                 var rc = obj as RuntimeAnimatorController;
-                if(rc != null)
+                foreach(AnimationClip clip in rc != null ? CollectControllerClips(rc) : CollectMotionClips(obj as Motion))
                 {
-                    foreach(AnimationClip clip in CollectControllerClips(rc))
-                    {
-                        if(clip == null) continue;
-                        string cp = AssetDatabase.GetAssetPath(clip);
-                        if(string.IsNullOrEmpty(cp) || !checkedExternalAnimAssets.Add(cp)) continue;
-                        hit(cp);
-                        foreach(string dep in AssetDatabase.GetDependencies(cp, false)) hit(dep);
-                    }
+                    if(clip == null) continue;
+                    string cp = AssetDatabase.GetAssetPath(clip);
+                    if(string.IsNullOrEmpty(cp) || !checkedExternalAnimAssets.Add(cp)) continue;
+                    hit(cp);
+                    foreach(string dep in AssetDatabase.GetDependencies(cp, false)) hit(dep);
                 }
             };
 
@@ -350,6 +347,18 @@ namespace liltoon_MCR
                     if(MacaronCore.IsNdmfPreviewObject(c.gameObject)) continue;
                     UnityEngine.Object ctrl = ReadObjectMember(c, "animator");
                     if(ctrl != null) checkExternalAnimAsset(ctrl);
+                }
+            }
+            Type mergeMotionType = MacaronLightAdjuster.MAType(MergeMotionType);
+            if(mergeMotionType != null)
+            {
+                foreach(UnityEngine.Object obj in UnityEngine.Object.FindObjectsOfType(mergeMotionType, true))
+                {
+                    Component c = obj as Component;
+                    if(c == null || EditorUtility.IsPersistent(c)) continue;
+                    if(avatar != null && c.transform.IsChildOf(avatar.transform)) continue;
+                    if(MacaronCore.IsNdmfPreviewObject(c.gameObject)) continue;
+                    checkExternalAnimAsset(ReadMergeMotion(c));
                 }
             }
 
@@ -495,7 +504,18 @@ namespace liltoon_MCR
 
         private static bool IsAnimationAssetPath(string path)
         {
-            return IsControllerAssetPath(path) || path.EndsWith(".anim", StringComparison.OrdinalIgnoreCase);
+            return IsControllerAssetPath(path) || path.EndsWith(".anim", StringComparison.OrdinalIgnoreCase)
+                || AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(BlendTree);
+        }
+
+        // Blend trees saved as an asset of their own have no fixed file extension.
+        private static IEnumerable<string> BlendTreeAssetPaths()
+        {
+            foreach(string guid in AssetDatabase.FindAssets("t:BlendTree", new[] { "Assets" }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if(!string.IsNullOrEmpty(path) && AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(BlendTree)) yield return path;
+            }
         }
 
         private static HashSet<string> FindDiskExternalReferencesFast(
@@ -655,12 +675,16 @@ namespace liltoon_MCR
                         {
                             pTargets = new List<string>(childTargets.Count);
                             selfToCandidates.Add(parent, pTargets);
-                            bfs.Enqueue(parent);
                         }
+                        // Again for every new target: the parent's own parents need it as well.
+                        bool added = false;
                         for(int j = 0; j < childTargets.Count; j++)
                         {
-                            if(!pTargets.Contains(childTargets[j])) pTargets.Add(childTargets[j]);
+                            if(pTargets.Contains(childTargets[j])) continue;
+                            pTargets.Add(childTargets[j]);
+                            added = true;
                         }
+                        if(added) bfs.Enqueue(parent);
                     }
                 }
 
@@ -724,6 +748,14 @@ namespace liltoon_MCR
                             || string.Equals(ext, ".anim", StringComparison.OrdinalIgnoreCase);
                     }
                     if(match && !skipFullPaths.Contains(full)) filesToScan.Add(full);
+                }
+                if(!controllersOnly)
+                {
+                    foreach(string tree in BlendTreeAssetPaths())
+                    {
+                        string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(projectRoot, tree));
+                        if(!skipFullPaths.Contains(full)) filesToScan.Add(full);
+                    }
                 }
 
                 var nonYamlFiles = new ConcurrentBag<string>();
@@ -864,6 +896,11 @@ namespace liltoon_MCR
                 if(allCandidates.Contains(path) || selfOwnedAnimAssets.Contains(path)) continue;
                 foreach(string dep in AssetDatabase.GetDependencies(path, true)) AddDiskHit(dep, diskQuery, variantOf, external);
                 if(external.Count == diskQuery.Count) return external;
+            }
+            foreach(string path in BlendTreeAssetPaths())
+            {
+                if(allCandidates.Contains(path) || selfOwnedAnimAssets.Contains(path)) continue;
+                foreach(string dep in AssetDatabase.GetDependencies(path, true)) AddDiskHit(dep, diskQuery, variantOf, external);
             }
 
             return external;
@@ -1175,6 +1212,14 @@ namespace liltoon_MCR
             }
         }
 
+        /// <summary>Every AnimationClip of a motion: the clip itself, or all clips of a BlendTree.</summary>
+        public static List<AnimationClip> CollectMotionClips(Motion motion)
+        {
+            var result = new List<AnimationClip>();
+            CollectMotionClips(motion, result, new HashSet<AnimationClip>(), new HashSet<BlendTree>());
+            return result;
+        }
+
         private static void CollectMotionClips(
             Motion motion,
             ICollection<AnimationClip> dest,
@@ -1199,13 +1244,35 @@ namespace liltoon_MCR
             }
         }
 
-        internal static Transform ResolveMergeAnimatorPathRoot(Component mergeAnimator, Transform avatarRoot)
+        private const string MergeMotionType = "ModularAvatarMergeBlendTree";
+
+        /// <summary>The MA Merge Motion (Blend Tree) components of an avatar. Modular Avatar merges inactive ones too.</summary>
+        public static Component[] MergeMotions(GameObject avatar)
+        {
+            Type type = avatar != null ? MacaronLightAdjuster.MAType(MergeMotionType) : null;
+            return type != null ? avatar.GetComponentsInChildren(type, true) : Array.Empty<Component>();
+        }
+
+        /// <summary>The blend tree (or clip) of an MA Merge Motion.</summary>
+        public static Motion ReadMergeMotion(Component mergeMotion)
+        {
+            // Modular Avatar 2 replaces the field BlendTree by the property Motion.
+            return (MacaronLightAdjuster.GetMember(mergeMotion, "BlendTree") ?? MacaronLightAdjuster.GetMember(mergeMotion, "Motion")) as Motion;
+        }
+
+        public static void WriteMergeMotion(Component mergeMotion, Motion motion)
+        {
+            if(!MacaronLightAdjuster.SetMember(mergeMotion, "BlendTree", motion, false)) MacaronLightAdjuster.SetMember(mergeMotion, "Motion", motion, true);
+        }
+
+        /// <summary>The object the curve paths of an MA Merge Animator or MA Merge Motion start at.</summary>
+        public static Transform ResolveMergeAnimatorPathRoot(Component mergeAnimator, Transform avatarRoot)
         {
             if(mergeAnimator == null) return avatarRoot;
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             Type t = mergeAnimator.GetType();
             object modeVal = null;
-            FieldInfo fMode = t.GetField("pathMode", flags);
+            FieldInfo fMode = t.GetField("pathMode", flags) ?? t.GetField("PathMode", flags);
             if(fMode != null) modeVal = fMode.GetValue(mergeAnimator);
             else
             {
@@ -1216,7 +1283,7 @@ namespace liltoon_MCR
             if(modeVal != null && Convert.ToInt32(modeVal) == 0)
             {
                 Transform basis = mergeAnimator.transform;
-                FieldInfo fRel = t.GetField("relativePathRoot", flags);
+                FieldInfo fRel = t.GetField("relativePathRoot", flags) ?? t.GetField("RelativePathRoot", flags);
                 object refObj = fRel != null ? fRel.GetValue(mergeAnimator) : null;
                 if(refObj != null)
                 {
@@ -1238,7 +1305,7 @@ namespace liltoon_MCR
 
         /// <summary>
         /// Collects every AnimationClip on <paramref name="avatar"/> paired with its curve path basis Transform
-        /// (handling Animator sub-roots and ModularAvatarMergeAnimator Relative vs Absolute pathMode).
+        /// (handling Animator sub-roots and the Relative vs Absolute path mode of MA Merge Animator / Merge Motion).
         /// </summary>
         public static List<ScopedAnimationClip> CollectAvatarScopedAnimationClips(GameObject avatar)
         {
@@ -1254,11 +1321,16 @@ namespace liltoon_MCR
                 if(rc == null || pathRoot == null) return;
                 scratch.Clear();
                 CollectControllerClips(rc, scratch, new HashSet<AnimationClip>());
+                AddScratch(ctrlObj, pathRoot);
+            }
+
+            void AddScratch(UnityEngine.Object source, Transform pathRoot)
+            {
                 for(int i = 0; i < scratch.Count; i++)
                 {
                     AnimationClip clip = scratch[i];
                     if(clip != null && seenPairs.Add((clip, pathRoot)))
-                        result.Add(new ScopedAnimationClip { Clip = clip, PathRoot = pathRoot, Controller = ctrlObj });
+                        result.Add(new ScopedAnimationClip { Clip = clip, PathRoot = pathRoot, Controller = source });
                 }
             }
 
@@ -1282,10 +1354,18 @@ namespace liltoon_MCR
                     if(ctrl != null) AddFromController(ctrl, ResolveMergeAnimatorPathRoot(c, avatar.transform));
                 }
             }
+            foreach(Component c in MergeMotions(avatar))
+            {
+                Motion motion = ReadMergeMotion(c);
+                if(motion == null) continue;
+                scratch.Clear();
+                CollectMotionClips(motion, scratch, new HashSet<AnimationClip>(), new HashSet<BlendTree>());
+                AddScratch(motion, ResolveMergeAnimatorPathRoot(c, avatar.transform));
+            }
             return result;
         }
 
-        /// <summary>Animation clips of the controllers on avatar (Animators, VRC descriptor layers, MA Merge Animator),
+        /// <summary>Animation clips on avatar (Animators, VRC descriptor layers, MA Merge Animator, MA Merge Motion),
         /// each once. Clips of an AnimatorOverrideController are the overriding ones.</summary>
         public static List<AnimationClip> CollectAvatarAnimationClips(GameObject avatar)
         {
@@ -1318,6 +1398,8 @@ namespace liltoon_MCR
                     if(ctrl != null) visit(ctrl);
                 }
             }
+            foreach(Component c in MergeMotions(avatar))
+                CollectMotionClips(ReadMergeMotion(c), result, seen, new HashSet<BlendTree>());
             return result;
         }
 
@@ -1329,14 +1411,11 @@ namespace liltoon_MCR
                 string p = AssetDatabase.GetAssetPath(obj);
                 if(!string.IsNullOrEmpty(p)) onPath(p);
                 var rc = obj as RuntimeAnimatorController;
-                if(rc != null)
+                foreach(AnimationClip clip in rc != null ? CollectControllerClips(rc) : CollectMotionClips(obj as Motion))
                 {
-                    foreach(AnimationClip clip in CollectControllerClips(rc))
-                    {
-                        if(clip == null) continue;
-                        string cp = AssetDatabase.GetAssetPath(clip);
-                        if(!string.IsNullOrEmpty(cp)) onPath(cp);
-                    }
+                    if(clip == null) continue;
+                    string cp = AssetDatabase.GetAssetPath(clip);
+                    if(!string.IsNullOrEmpty(cp)) onPath(cp);
                 }
             };
 
@@ -1360,6 +1439,7 @@ namespace liltoon_MCR
                     if(ctrl != null) visitController(ctrl);
                 }
             }
+            foreach(Component c in MergeMotions(root.gameObject)) visitController(ReadMergeMotion(c));
         }
 
 #if VRC_SDK_VRCSDK3 || LILMCR_VRCSDK_AVATARS

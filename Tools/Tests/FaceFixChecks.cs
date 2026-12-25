@@ -123,6 +123,52 @@ public static class FaceFixChecks
         }
     }
 
+    // Resets inside an MA Merge Motion (Blend Tree) keep the edit like those of every other controller. Needs Modular Avatar.
+    public static void MergeMotionResets()
+    {
+        var mergeType = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("nadena.dev.modular_avatar.core.ModularAvatarMergeBlendTree")).FirstOrDefault(t => t != null);
+        if (mergeType == null) { Debug.Log("FACEFIX SKIP Modular Avatar is not installed"); return; }
+        var avatar = new GameObject("Avatar");
+        var made = new List<Object>();
+        AnimationClip Clip(string path, float value)
+        {
+            var clip = new AnimationClip { name = path + value };
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape.eye_big"), AnimationCurve.Constant(0f, 1f, value));
+            made.Add(clip);
+            return clip;
+        }
+        float Value(Motion motion)
+        {
+            var clip = (AnimationClip)motion;
+            return AnimationUtility.GetEditorCurve(clip, AnimationUtility.GetCurveBindings(clip).Single()).Evaluate(.5f);
+        }
+        try
+        {
+            var gimmick = new GameObject("Gimmick").transform; gimmick.SetParent(avatar.transform);
+            var face = new GameObject("Face").AddComponent<SkinnedMeshRenderer>(); face.transform.SetParent(gimmick);
+            AnimationClip reset = Clip("Face", 0f), used = Clip("Face", 60f), other = Clip("Gimmick/Face", 0f);
+            var tree = new UnityEditor.Animations.BlendTree { blendType = UnityEditor.Animations.BlendTreeType.Direct };
+            made.Add(tree);
+            foreach (var clip in new[] { reset, used, other }) tree.AddChild(clip);
+            var merge = gimmick.gameObject.AddComponent(mergeType);
+            MacaronCore.WriteMergeMotion(merge, tree);
+
+            var apply = Find("lilMCR.FaceFix.FaceFixAnimPatch").GetMethod("Apply", All);
+            object[] args = apply.GetParameters().Select(p => p.HasDefaultValue ? p.DefaultValue : null).ToArray();
+            args[0] = avatar; args[1] = face; args[2] = new Dictionary<string, float> { { "eye_big", 30f } }; args[3] = (Action<Object>)made.Add;
+            Require((int)apply.Invoke(null, args) == 1, "patched curves");
+            var patched = (UnityEditor.Animations.BlendTree)MacaronCore.ReadMergeMotion(merge);
+            Require(patched != tree && tree.children[0].motion == reset && Value(reset) == 0f, "the project's tree or clip was changed");
+            Require(Value(patched.children[0].motion) == 30f, "the reset still removes the edit");
+            Require(patched.children[1].motion == used && patched.children[2].motion == other, "a clip that needs no change was replaced");
+        }
+        finally
+        {
+            Object.DestroyImmediate(avatar);
+            foreach (var o in made) if (o != null) Object.DestroyImmediate(o);
+        }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch test only");
@@ -139,6 +185,7 @@ public static class FaceFixChecks
         }
         Case("tracking names", TrackingNames);
         Case("bake survives mesh swap", BakeSurvivesMeshSwap);
+        Case("resets in MA Merge Motion", MergeMotionResets);
         Debug.Log($"FACEFIX RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }

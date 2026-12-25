@@ -184,7 +184,7 @@ namespace liltoon_MCR
         {
             foundObject = null;
             Transform holder = MacaronContainer.FindDepthSource(avatar);
-            if(holder != null && HasActiveDirectionalShadowLight(holder))
+            if(holder != null && HasActiveDirectionalShadowLight(holder, avatar.transform))
             {
                 foundObject = holder.gameObject;
                 return DepthSourceStatus.Ready;
@@ -193,7 +193,7 @@ namespace liltoon_MCR
             // Accept any user-placed active Directional shadow light under the avatar (zero false lock).
             foreach(Light l in avatar.GetComponentsInChildren<Light>(true))
             {
-                if(IsActiveDirectionalShadowLight(l))
+                if(IsActiveDirectionalShadowLight(l, avatar.transform))
                 {
                     foundObject = l.gameObject;
                     return DepthSourceStatus.Ready;
@@ -217,19 +217,19 @@ namespace liltoon_MCR
             return DepthSourceStatus.Missing;
         }
 
-        private static bool HasActiveDirectionalShadowLight(Transform holder)
+        private static bool HasActiveDirectionalShadowLight(Transform holder, Transform avatar)
         {
             foreach(Light l in holder.GetComponentsInChildren<Light>(true))
             {
-                if(IsActiveDirectionalShadowLight(l)) return true;
+                if(IsActiveDirectionalShadowLight(l, avatar)) return true;
             }
             return false;
         }
 
-        private static bool IsActiveDirectionalShadowLight(Light l)
+        private static bool IsActiveDirectionalShadowLight(Light l, Transform avatar)
         {
             return l != null
-                && l.gameObject.activeInHierarchy
+                && MacaronCore.IsActiveInAvatar(l.transform, avatar)
                 && l.enabled
                 && l.type == LightType.Directional
                 && l.shadows != LightShadows.None;

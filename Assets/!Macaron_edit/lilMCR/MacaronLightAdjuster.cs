@@ -55,6 +55,8 @@ namespace liltoon_MCR
             controller.AddParameter(parameter, AnimatorControllerParameterType.Bool);
             var cp = controller.parameters; cp[0].defaultBool = true; controller.parameters = cp;
             controller.AddParameter(new AnimatorControllerParameter { name = "Macaron/Active", type = AnimatorControllerParameterType.Bool, defaultBool = true });
+            controller.AddParameter("Macaron/LocalOnly", AnimatorControllerParameterType.Bool);
+            controller.AddParameter("IsLocal", AnimatorControllerParameterType.Bool);
             var sm = controller.layers[0].stateMachine;
             AnimatorState[] states = new AnimatorState[2];
             for(int i=0;i<2;i++)
@@ -67,14 +69,18 @@ namespace liltoon_MCR
                 states[i] = sm.AddState(clip.name); states[i].motion = clip; states[i].writeDefaultValues = false;
             }
             sm.defaultState = states[0];
-            for(int i=0;i<2;i++)
+            void Transition(int from, params (AnimatorConditionMode mode, string parameter)[] conditions)
             {
-                var tr = states[i].AddTransition(states[1-i]); tr.hasExitTime = false; tr.duration = 0;
-                tr.AddCondition(i == 0 ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, parameter);
-                if(i == 0) { tr.AddCondition(AnimatorConditionMode.If, 0, "Macaron/Active"); }
+                var tr = states[from].AddTransition(states[1-from]); tr.hasExitTime = false; tr.duration = 0;
+                foreach(var c in conditions) tr.AddCondition(c.mode, 0, c.parameter);
             }
-            var inactive = states[1].AddTransition(states[0]); inactive.hasExitTime = false; inactive.duration = 0;
-            inactive.AddCondition(AnimatorConditionMode.IfNot, 0, "Macaron/Active");
+            // Local Only on another player's client: the shaders capture nothing there (mcr_world_capture_match.hlsl),
+            // so the camera and the projection stay off.
+            Transition(0, (AnimatorConditionMode.If, parameter), (AnimatorConditionMode.If, "Macaron/Active"), (AnimatorConditionMode.IfNot, "Macaron/LocalOnly"));
+            Transition(0, (AnimatorConditionMode.If, parameter), (AnimatorConditionMode.If, "Macaron/Active"), (AnimatorConditionMode.If, "IsLocal"));
+            Transition(1, (AnimatorConditionMode.IfNot, parameter));
+            Transition(1, (AnimatorConditionMode.IfNot, "Macaron/Active"));
+            Transition(1, (AnimatorConditionMode.If, "Macaron/LocalOnly"), (AnimatorConditionMode.IfNot, "IsLocal"));
             var merge = GetOrAdd(root, MAType("ModularAvatarMergeAnimator"));
             SetMember(merge, "animator", controller, true);
             SetMember(merge, "layerType", VRCAvatarDescriptor.AnimLayerType.FX, true);
@@ -306,7 +312,7 @@ namespace liltoon_MCR
         }
 #endif
 
-        private static Type FindType(string fullName)
+        internal static Type FindType(string fullName)
         {
             Type t;
             if(typeCache.TryGetValue(fullName, out t)) return t;   // cleared on domain reload
@@ -940,8 +946,9 @@ namespace liltoon_MCR
             if(installer == null) return false;
             object enabledObj = GetMember(installer, "enabled");
             if(enabledObj is bool en && !en) return false;
-            if(GetMember(installer, "menuToAppend") != null) return false;
-            if(GetMember(installer, "installTargetMenu") != null) return false;
+            // As UnityEngine.Object: an empty field of a loaded component holds an object that only Unity's == treats as null.
+            if(GetMember(installer, "menuToAppend") as UnityEngine.Object != null) return false;
+            if(GetMember(installer, "installTargetMenu") as UnityEngine.Object != null) return false;
             return true;
         }
 

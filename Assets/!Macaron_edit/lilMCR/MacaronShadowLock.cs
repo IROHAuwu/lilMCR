@@ -209,7 +209,8 @@ namespace liltoon_MCR
             if(frozen != null) targets.Add(frozen);
             bool pcss = false;
             Transform rig = MacaronContainer.FindPcssRig(avatarRoot.gameObject);
-            if(rig != null && rig.parent != null && rig.GetComponentInChildren<Light>(true) != null)
+            // "Remove PCSS" can only switch a light off that is part of a Prefab.
+            if(rig != null && rig.parent != null && rig.gameObject.activeSelf && rig.GetComponentInChildren<Light>(true) != null)
             {
                 if(Follow(rig, rig.parent)) { targets.Add(rig); pcss = true; }
                 else Debug.LogWarning("[lilMCR Light Adjuster] " + rig.name + " has a rotation constraint of its own; Lock to World does not change it.", rig);

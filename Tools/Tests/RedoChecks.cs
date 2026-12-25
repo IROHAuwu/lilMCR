@@ -102,6 +102,11 @@ public static class RedoChecks
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Undo.ClearAll();
+        CreateAvatar();
+    }
+
+    static void CreateAvatar()
+    {
         MacaronCore.EnsureFolder(Folder);
         avatar = new GameObject("RedoCheck");
         avatar.AddComponent<Animator>();
@@ -482,6 +487,83 @@ public static class RedoChecks
         NewAvatar(); ToPcss(); Step(() => MacaronWorldShadow.Generate(avatar, Folder, 0, new Vector3(.3f, .8f, .5f))); string a = World();
         U(); R(); Eq(a, World(), "world shadow redo"); Step(() => MacaronWorldShadow.Generate(avatar, Folder, 0, new Vector3(.1f, .8f, .5f))); U(); Eq(a, World(), "world shadow update undo");
     }
+    static readonly Vector3 WorldDirection = new Vector3(.3f, .8f, .5f);
+
+    // World Shadow adds the Depth Light: a Light Adjuster that is already there has to switch it off like any other.
+    static void WorldShadowDrivesDepthLight()
+    {
+        CreateAvatar(); ToPcss(); MacaronDepthSource.Remove(avatar); Gen(avatar, -1);
+        void Driven(string step)
+        {
+            var light = MacaronContainer.FindDepthSource(avatar).GetComponentInChildren<Light>(true);
+            string path = AnimationUtility.CalculateTransformPath(light.transform, avatar.transform);
+            var values = Ctrl(MacaronLightAdjuster.FindAdjuster(avatar)).layers.SelectMany(l => l.stateMachine.states).Select(s => s.state.motion).OfType<AnimationClip>()
+                .Select(c => AnimationUtility.GetEditorCurve(c, EditorCurveBinding.FloatCurve(path, typeof(Light), "m_Enabled"))).Where(c => c != null).Select(c => c.Evaluate(0)).OrderBy(v => v).ToArray();
+            Require(values.SequenceEqual(new[] { 0f, 1f }), step + ": the menu does not switch the depth light: " + values.Length);
+        }
+        MacaronWorldShadow.Generate(avatar, Folder, 0, WorldDirection);
+        Driven("create");
+        MacaronDepthSource.Remove(avatar); MacaronLightAdjuster.SyncManagedLights(avatar);
+        MacaronWorldShadow.RepairExisting(avatar);
+        Driven("repair");
+    }
+
+    static void WorldShadowSizeOfInactiveAvatar()
+    {
+        CreateAvatar(); ToPcss();
+        float Size()
+        {
+            MacaronWorldShadow.Generate(avatar, Folder, 0, WorldDirection);
+            return MacaronContainer.FindWorldShadow(avatar).GetComponentInChildren<Camera>(true).orthographicSize;
+        }
+        float on = Size();
+        avatar.SetActive(false);
+        float off = Size();
+        Require(on > .76f && Mathf.Abs(on - off) < .01f * on, "capture size: active " + on + ", inactive " + off);
+        body.gameObject.SetActive(false);
+        Require(Size() < .76f, "a hidden part counts for an inactive avatar");
+    }
+
+    // Camera and projection are on exactly where the shaders can capture something.
+    static void WorldShadowStates()
+    {
+        CreateAvatar(); ToPcss(); MacaronWorldShadow.Generate(avatar, Folder, 0, WorldDirection);
+        var controller = Ctrl(MacaronContainer.FindWorldShadow(avatar));
+        var states = controller.layers[0].stateMachine.states.Select(s => s.state).ToDictionary(s => s.name);
+        for (int i = 0; i < 16; i++)
+        {
+            var value = new Dictionary<string, bool> { { "Macaron/WorldShadow", (i & 1) != 0 }, { "Macaron/Active", (i & 2) != 0 }, { "Macaron/LocalOnly", (i & 4) != 0 }, { "IsLocal", (i & 8) != 0 } };
+            bool want = value["Macaron/WorldShadow"] && value["Macaron/Active"] && (!value["Macaron/LocalOnly"] || value["IsLocal"]);
+            bool Leaves(string state) => states[state].transitions.Any(t => t.conditions.All(c => value[c.parameter] == (c.mode == UnityEditor.Animations.AnimatorConditionMode.If)));
+            Require(Leaves("Off") == want && Leaves("On") == !want, string.Join(", ", value.Select(v => v.Key + "=" + v.Value)));
+        }
+        foreach (string name in new[] { "Macaron/LocalOnly", "IsLocal" })
+            Require(!controller.parameters.Single(p => p.name == name).defaultBool, name + " default");
+    }
+
+    static readonly Action[] OpenSceneChecks = { WorldShadowDrivesDepthLight, WorldShadowSizeOfInactiveAvatar, WorldShadowStates };
+
+    static void InOpenScene(Action test)
+    {
+        avatar = null;
+        try { test(); }
+        finally { if (avatar != null) Object.DestroyImmediate(avatar); }
+    }
+
+    /// <summary>For an open editor: only the checks that leave the open scene alone. Returns the report.</summary>
+    public static string RunOpenScene()
+    {
+        var folders = new[] { Folder, MacaronCore.GeneratedDir + "/RedoCheck", MacaronCore.ConvertedMaterialsDir + "/RedoCheck" }.Where(f => !AssetDatabase.IsValidFolder(f)).ToArray();
+        var log = new System.Text.StringBuilder();
+        foreach (Action test in OpenSceneChecks)
+        {
+            try { InOpenScene(test); log.AppendLine("REDO PASS " + test.Method.Name); }
+            catch (Exception e) { log.AppendLine("REDO FAIL " + test.Method.Name + " " + e.GetBaseException()); }
+        }
+        foreach (string folder in folders) if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
+        return log.ToString();
+    }
+
     static void Migrate()
     {
         NewAvatar(); ToPcss(); MacaronWorldShadow.Generate(avatar, Folder, 0, new Vector3(.3f, .8f, .5f)); MacaronDepthSource.InstallAndSync(avatar); Gen(avatar, -1);
@@ -520,9 +602,10 @@ public static class RedoChecks
             TestHand, Compressor, EyeCap, FaceFix, SheerHair, PcssLight, PcssApply, LightAdjusterWithPcss, MenuRoot, MenuItems, MenuMove, MenuGroup,
             MenuDelete, MenuDuplicate, MenuToggle, SkinPressWithMenu, LightAdjusterAfterSkinPress, RemoveSkinPress, RemoveDepthSource, RemoveLightAdjuster,
             WorldShadow, Converter, PcssRemove, DisableDepthFeatures, MenuOnlyButton, MenuOnlyManyMaterials, BodyStudioToggle, RemoveBodyStudioToggle,
-            PcssRemoveCtrl, PcssApplyCtrl, PcssBetween, DepthOffCtrl, DepthOnCtrl, Duplicate, SharedController, PrefabInstance, Many, Deleted, SceneSwitch, SkinCtrl, SkinTwiceCtrl, WorldCtrl, Migrate, DirectionSteps, MenuOnlyNewWithPcss, SkinThenAdjuster })
+            PcssRemoveCtrl, PcssApplyCtrl, PcssBetween, DepthOffCtrl, DepthOnCtrl, Duplicate, SharedController, PrefabInstance, Many, Deleted, SceneSwitch, SkinCtrl, SkinTwiceCtrl, WorldCtrl, Migrate, DirectionSteps, MenuOnlyNewWithPcss, SkinThenAdjuster }
+            .Concat(OpenSceneChecks))
         {
-            try { test(); Debug.Log("REDO PASS " + test.Method.Name); passed++; }
+            try { if (OpenSceneChecks.Contains(test)) InOpenScene(test); else test(); Debug.Log("REDO PASS " + test.Method.Name); passed++; }
             catch (Exception e) { Debug.LogError("REDO FAIL " + test.Method.Name + " " + e.GetBaseException()); failed++; }
         }
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

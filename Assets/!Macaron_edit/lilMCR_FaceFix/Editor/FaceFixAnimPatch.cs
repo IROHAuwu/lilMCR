@@ -18,7 +18,7 @@ namespace lilMCR.FaceFix
     {
         const string ShapePrefix = "blendShape.";
 
-        /// <summary>Patches the avatar's controllers (descriptor layers, Animators, MA Merge Animator). Returns patched curves.</summary>
+        /// <summary>Patches the avatar's controllers (descriptor layers, Animators, MA Merge Animator) and MA Merge Motions. Returns patched curves.</summary>
         public static int Apply(GameObject avatar, SkinnedMeshRenderer face, Dictionary<string, float> editWeights, Action<UnityEngine.Object> save,
             HashSet<AnimationClip> skipClips = null, HashSet<string> skipClipNames = null, HashSet<RuntimeAnimatorController> skipControllers = null)
         {
@@ -38,6 +38,21 @@ namespace lilMCR.FaceFix
                 }
                 if (reboundCache.TryGetValue(rc, out var cachedRebound)) return cachedRebound;
 
+                var localMap = PatchClips(MacaronCore.CollectControllerClips(rc), path);
+                if (localMap.Count == 0)
+                {
+                    reboundCache[rc] = rc;
+                    return rc;
+                }
+
+                var rebound = MacaronBuildClipUtility.RebindOneController(rc, localMap, null, save, avatar);
+                var result = rebound != null ? rebound : rc;
+                reboundCache[rc] = result;
+                return result;
+            }
+
+            Dictionary<AnimationClip, AnimationClip> PatchClips(List<AnimationClip> clips, string path)
+            {
                 if (!clippedByPath.TryGetValue(path, out var pathClipCache))
                 {
                     pathClipCache = new Dictionary<AnimationClip, AnimationClip>();
@@ -45,7 +60,7 @@ namespace lilMCR.FaceFix
                 }
 
                 var localMap = new Dictionary<AnimationClip, AnimationClip>();
-                foreach (var clip in MacaronCore.CollectControllerClips(rc))
+                foreach (var clip in clips)
                 {
                     if (clip == null || localMap.ContainsKey(clip)) continue;
                     if (ShouldSkipClip(clip, skipClips, skipClipNames)) continue;
@@ -61,17 +76,7 @@ namespace lilMCR.FaceFix
                     }
                     if (copy != null) localMap[clip] = copy;
                 }
-
-                if (localMap.Count == 0)
-                {
-                    reboundCache[rc] = rc;
-                    return rc;
-                }
-
-                var rebound = MacaronBuildClipUtility.RebindOneController(rc, localMap, null, save, avatar);
-                var result = rebound != null ? rebound : rc;
-                reboundCache[rc] = result;
-                return result;
+                return localMap;
             }
 
             // VRCAvatarDescriptor layers: paths from the avatar root
@@ -140,6 +145,16 @@ namespace lilMCR.FaceFix
                 string path = AnimationUtility.CalculateTransformPath(face.transform, basis);
                 var rebound = PatchController(rc, path);
                 if (rebound != null && rebound != rc) Write(m, "animator", rebound);
+            }
+
+            // MA Merge Motion (Blend Tree): the same path rules
+            foreach (var m in MacaronCore.MergeMotions(avatar))
+            {
+                var motion = MacaronCore.ReadMergeMotion(m);
+                Transform basis = MacaronCore.ResolveMergeAnimatorPathRoot(m, avatar.transform);
+                if (motion == null || !face.transform.IsChildOf(basis)) continue;
+                var map = PatchClips(MacaronCore.CollectMotionClips(motion), AnimationUtility.CalculateTransformPath(face.transform, basis));
+                if (map.Count > 0) MacaronCore.WriteMergeMotion(m, MacaronBuildClipUtility.RebindOneMotion(motion, map, save));
             }
             return patched;
         }

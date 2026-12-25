@@ -312,6 +312,7 @@ namespace liltoon_MCR
             folder=MacaronWorldShadowReceivers.MaterialFolder(folder);
             Undo.IncrementCurrentGroup(); int group=Undo.GetCurrentGroup(); Undo.SetCurrentGroupName("Macaron Repair World Shadow");
             MacaronDepthSource.Ensure(avatar);
+            MacaronLightAdjuster.SyncManagedLights(avatar);
             string result=MacaronWorldShadowReceivers.Apply(avatar,folder);
             MacaronCore.SyncCapturePasses(avatar);
             var capture = module.GetComponentInChildren<Camera>(true);
@@ -373,18 +374,13 @@ namespace liltoon_MCR
             direction.Normalize();
             Vector3 light = space == 0 ? -avatar.transform.right*direction.x + avatar.transform.up*direction.y + avatar.transform.forward*direction.z : direction;
             light.Normalize();
-            var bounds = new Bounds(avatar.transform.position + avatar.transform.up, Vector3.one * 0.1f);
-            bool hasBounds = false;
             var previous = MacaronContainer.FindWorldShadow(avatar);
             // Reject an immutable previous rig before creating assets or changing the lamp and receivers.
             if(previous != null && !MacaronContainer.CanRestructure(previous.gameObject))
                 throw new InvalidOperationException(ML.T("既有的世界落影物件屬於 Prefab 內部結構，請先在 Prefab 模式（Prefab Stage）開啟此角色後再更新。"));
-            foreach(var r in avatar.GetComponentsInChildren<Renderer>(false))
-            {
-                if(previous != null && r.transform.IsChildOf(previous)) continue;
-                if(!(r is SkinnedMeshRenderer) && !(r is MeshRenderer)) continue;
-                if(!hasBounds) { bounds = r.bounds; hasBounds = true; } else bounds.Encapsulate(r.bounds);
-            }
+            Bounds bounds;
+            if(!MacaronCore.TryGetActiveBounds(avatar, r => (r is SkinnedMeshRenderer || r is MeshRenderer) && (previous == null || !r.transform.IsChildOf(previous)), out bounds))
+                bounds = new Bounds(avatar.transform.position + avatar.transform.up, Vector3.one * 0.1f);
             var unsupported = new HashSet<string>();
             int supported = 0;
             foreach(var r in avatar.GetComponentsInChildren<Renderer>(true))
@@ -428,6 +424,7 @@ namespace liltoon_MCR
             AssetDatabase.CreateAsset(mesh, assets + "/Volume.asset");
             Undo.IncrementCurrentGroup(); int group = Undo.GetCurrentGroup(); Undo.SetCurrentGroupName("Macaron World Shadow");
             MacaronDepthSource.Ensure(avatar);
+            MacaronLightAdjuster.SyncManagedLights(avatar);
             // The avatar's receiver materials live in one fixed folder next to the per-generation ones: an old
             // "WorldShadow N" folder then holds nothing the avatar still uses and can be deleted safely.
             string receivers = MacaronWorldShadowReceivers.Apply(avatar, MacaronWorldShadowReceivers.MaterialFolder(folder), new Vector4(extent, near, far, captureKey));
