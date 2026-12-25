@@ -2511,7 +2511,7 @@ public static class SoftPhysicsChecks
             points.SetIndices(Enumerable.Range(0, n).ToArray(), MeshTopology.Points, 0);
             var block = new MaterialPropertyBlock();
             r.GetPropertyBlock(block);
-            for (int i = 0; worn != null && i < worn.Length; i++) material.SetVector("_MCR_IndentWorn" + i, worn[i]);
+            for (int i = 0; worn != null && i < worn.Length; i++) material.SetVector("_MCR_IndentSwitched" + i, worn[i]);
             material.SetFloat("_TestShow", worn != null ? 1f : 0f);
             foreach (string x in worn != null ? new string[0] : new[] { "MCR_Indent", "MCR_SoftPair" })
             {
@@ -2886,7 +2886,11 @@ public static class SoftPhysicsChecks
                 var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 foreach (SkinnedMeshRenderer r in skins)
                     foreach (Material m in r.sharedMaterials)
+                    {
                         Check($"the picture of {r.name} is final", m.GetTexture("_MCR_IndentBreastShape") is Texture2D t && !t.isReadable);
+                        // An animator with Write Defaults takes its zero from a first material that does not know the numbers.
+                        Check($"nothing on {r.name} is switched yet", Enumerable.Range(0, 6).All(i => m.HasProperty("_MCR_IndentSwitched" + i) && m.GetVector("_MCR_IndentSwitched" + i) == Vector4.zero));
+                    }
                 float[] Covered(SkinnedMeshRenderer r, Vector4[] worn)
                 {
                     Pressed(shader, r, out _, out Vector3[] left, worn: worn);
@@ -2895,13 +2899,13 @@ public static class SoftPhysicsChecks
                 }
                 Vector4[] Set(SkinnedMeshRenderer r, AnimationClip clip)
                 {
-                    var worn = Enumerable.Range(0, 6).Select(i => r.sharedMaterial.GetVector("_MCR_IndentWorn" + i)).ToArray();
+                    var worn = Enumerable.Range(0, 6).Select(i => r.sharedMaterial.GetVector("_MCR_IndentSwitched" + i)).ToArray();
                     if (clip == null) return worn;
                     foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
-                        if (b.propertyName.StartsWith("material._MCR_IndentWorn") && b.path == AnimationUtility.CalculateTransformPath(r.transform, built.transform))
+                        if (b.propertyName.StartsWith("material._MCR_IndentSwitched") && b.path == AnimationUtility.CalculateTransformPath(r.transform, built.transform))
                         {
                             Check("the type of the renderer", b.type == typeof(SkinnedMeshRenderer));
-                            worn[b.propertyName["material._MCR_IndentWorn".Length] - '0']["xyzw".IndexOf(b.propertyName.Last())] = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0.5f);
+                            worn[b.propertyName["material._MCR_IndentSwitched".Length] - '0']["xyzw".IndexOf(b.propertyName.Last())] = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0.5f);
                         }
                     return worn;
                 }
@@ -2931,7 +2935,7 @@ public static class SoftPhysicsChecks
                 f.AnimateActive("Shirt");
                 GameObject built = f.Build();
                 AnimationClip[] clips = ((AnimatorController)built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController).animationClips;
-                Check("never off: no curves", clips.All(c => AnimationUtility.GetCurveBindings(c).All(b => !b.propertyName.Contains("_MCR_IndentWorn"))));
+                Check("never off: no curves", clips.All(c => AnimationUtility.GetCurveBindings(c).All(b => !b.propertyName.Contains("_MCR_IndentSwitched"))));
             }
         }
         finally { Object.DestroyImmediate(shader); }
@@ -2969,10 +2973,10 @@ public static class SoftPhysicsChecks
                 SkinnedMeshRenderer body = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body");
                 int Covered(AnimationClip clip)
                 {
-                    var worn = Enumerable.Range(0, 6).Select(i => body.sharedMaterial.GetVector("_MCR_IndentWorn" + i)).ToArray();
+                    var worn = Enumerable.Range(0, 6).Select(i => body.sharedMaterial.GetVector("_MCR_IndentSwitched" + i)).ToArray();
                     foreach (EditorCurveBinding b in clip != null ? AnimationUtility.GetCurveBindings(clip) : new EditorCurveBinding[0])
-                        if (b.propertyName.StartsWith("material._MCR_IndentWorn") && b.path == "Body")
-                            worn[b.propertyName["material._MCR_IndentWorn".Length] - '0']["xyzw".IndexOf(b.propertyName.Last())] = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0.5f);
+                        if (b.propertyName.StartsWith("material._MCR_IndentSwitched") && b.path == "Body")
+                            worn[b.propertyName["material._MCR_IndentSwitched".Length] - '0']["xyzw".IndexOf(b.propertyName.Last())] = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0.5f);
                     Pressed(shader, body, out _, out Vector3[] left, worn: worn);
                     return left.Count(p => p.y > 1.001f && p.y < 192f);
                 }

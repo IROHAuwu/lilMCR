@@ -12,15 +12,16 @@ namespace liltoon_MCR.Indent
     /// Clothes that are taken off and put on in game. What lies under them has to know whether they are there, or it would step
     /// back from the camera and leave room for clothes that nobody sees. Every animation that switches such clothes switches a
     /// number in the materials below them as well, with the same keys, so both always agree: whatever menu, layer or tool it
-    /// comes from, and without a parameter of its own. UV6 names a group for every vertex, and the texture of the breasts lists
+    /// comes from, and without a parameter of its own. The number says whether that piece is switched since the build. So zero
+    /// is always right as long as no animation has a say, and zero is what an animator with Write Defaults takes when the first
+    /// material of the renderer is another shader's. UV6 names a group for every vertex, and the texture of the breasts lists
     /// for each group which clothes cover it and what has to be on for those to be seen. mcr_indent.hlsl reads both.
     /// </summary>
     internal sealed class MacaronIndentSwitches
     {
-        internal const string Property = "_MCR_IndentWorn";
+        internal const string Property = "_MCR_IndentSwitched";
         const int Vectors = 6;
-        // The first half is on in a material that says nothing about it, the second half off.
-        const int Half = 2 * Vectors, Slots = 2 * Half;
+        const int Slots = 4 * Vectors;
         const int FirstGroup = 2, LastGroup = 63;         // 0: covered, or nothing to cover. 1: bare for good.
         const int Terms = 63;
         const int Never = -2, Always = -1;
@@ -154,17 +155,16 @@ namespace liltoon_MCR.Indent
             return key;
         }
 
-        /// <summary>Once every vertex has asked. The clothes over the most vertices come first, should there be too many.</summary>
+        /// <summary>
+        /// Once every vertex has asked. Should there be too many, what is on now comes first, for without a place it would cover for
+        /// good. After that the clothes over the most vertices.
+        /// </summary>
         public void Settle()
         {
             foreach (Key k in keys.Values)
                 foreach (int id in k.needs.SelectMany(n => needs[n]).Distinct()) switches[id].count += k.count;
-            var free = new[] { 0, Half };
-            Switch[] wanted = switches.Where(s => s.count > 0).OrderByDescending(s => s.count).ThenBy(s => s.id).ToArray();
-            void Place(Switch s, int half) { if (s.slot < 0 && free[half] < (half + 1) * Half) s.slot = free[half]++; }
-            // What is on now and finds no place would cover for good, so nothing else may take its half before all of them had their turn.
-            foreach (Switch s in wanted) Place(s, s.on ? 0 : 1);
-            foreach (Switch s in wanted) Place(s, s.on ? 1 : 0);
+            int free = 0;
+            foreach (Switch s in switches.Where(s => s.count > 0).OrderByDescending(s => s.on).ThenByDescending(s => s.count).ThenBy(s => s.id).Take(Slots)) s.slot = free++;
             foreach (Key k in keys.Values)
             {
                 k.terms = new List<int[]>();
@@ -190,7 +190,7 @@ namespace liltoon_MCR.Indent
         /// <summary>0: stays as it is now.</summary>
         public static byte GroupOf(object key) { return ((Key)key).group; }
 
-        /// <summary>The animations, the texture and the materials, once all of them are final.</summary>
+        /// <summary>The animations, once all of them are final.</summary>
         public void Write(Func<UnityEngine.Object, bool> isTemporary, Action<UnityEngine.Object> save)
         {
             var asks = new Dictionary<Switch, HashSet<Renderer>>();
@@ -208,7 +208,7 @@ namespace liltoon_MCR.Indent
                 if (!asks.TryGetValue(s, out HashSet<Renderer> set)) continue;
                 foreach ((AnimationClip clip, Transform root, EditorCurveBinding binding) in s.curves)
                 {
-                    AnimationCurve curve = Stepped(AnimationUtility.GetEditorCurve(clip, binding));
+                    AnimationCurve curve = Switched(AnimationUtility.GetEditorCurve(clip, binding), s.on);
                     if (!added.TryGetValue((clip, root), out var list)) added[(clip, root)] = list = new List<(EditorCurveBinding, AnimationCurve)>();
                     foreach (Renderer r in set)
                         if (r != null) list.Add((EditorCurveBinding.FloatCurve(PathOf(r, root), r.GetType(), "material." + Property + s.slot / 4 + "." + "xyzw"[s.slot % 4]), curve));
@@ -217,21 +217,12 @@ namespace liltoon_MCR.Indent
             foreach (var x in added)
                 AnimationUtility.SetEditorCurves(session.GetWritableClip(x.Key.Item1, x.Key.Item2), x.Value.Select(c => c.Item1).ToArray(), x.Value.Select(c => c.Item2).ToArray());
             session.CommitRebindings();
-
-            var renderers = new HashSet<Renderer>(asks.Values.SelectMany(s => s));
-            foreach (Material m in Materials(renderers).Where(isTemporary))
-                foreach (Switch s in asks.Keys)
-                {
-                    Vector4 v = m.GetVector(Property + s.slot / 4);
-                    v[s.slot % 4] = s.on ? 1f : 0f;
-                    m.SetVector(Property + s.slot / 4, v);
-                }
         }
 
         // Something is there or not, also between two keys.
-        static AnimationCurve Stepped(AnimationCurve from)
+        static AnimationCurve Switched(AnimationCurve from, bool on)
         {
-            var curve = new AnimationCurve(from.keys) { preWrapMode = from.preWrapMode, postWrapMode = from.postWrapMode };
+            var curve = new AnimationCurve(Array.ConvertAll(from.keys, k => new Keyframe(k.time, k.value > 0.5f != on ? 1f : 0f))) { preWrapMode = from.preWrapMode, postWrapMode = from.postWrapMode };
             for (int i = 0; i < curve.length; i++)
             {
                 AnimationUtility.SetKeyBroken(curve, i, true);
@@ -241,30 +232,10 @@ namespace liltoon_MCR.Indent
             return curve;
         }
 
-        // The ones they wear and the ones an animation gives them.
-        HashSet<Material> Materials(ICollection<Renderer> renderers)
-        {
-            var result = new HashSet<Material>();
-            void Take(Material m) { if (m != null && m.IsKeywordEnabled(MacaronCore.KeywordIndentBreast) && m.HasProperty(Property + 0)) result.Add(m); }
-            foreach (Renderer r in renderers) foreach (Material m in r.sharedMaterials) Take(m);
-            foreach (MacaronCore.ScopedAnimationClip scoped in MacaronCore.CollectAvatarScopedAnimationClips(avatar))
-            {
-                Transform root = scoped.PathRoot != null ? scoped.PathRoot : avatar.transform;
-                foreach (EditorCurveBinding b in AnimationUtility.GetObjectReferenceCurveBindings(scoped.Clip))
-                {
-                    if (!typeof(Renderer).IsAssignableFrom(b.type) || !MacaronBuildClipUtility.TryParseMaterialSlotIndex(b.propertyName, out _)) continue;
-                    Transform t = string.IsNullOrEmpty(b.path) ? root : root.Find(b.path);
-                    if (t == null || !(t.GetComponent(b.type) is Renderer r) || !renderers.Contains(r)) continue;
-                    foreach (ObjectReferenceKeyframe k in AnimationUtility.GetObjectReferenceCurve(scoped.Clip, b)) Take(k.value as Material);
-                }
-            }
-            return result;
-        }
-
         /// <summary>
         /// The third quarter of the texture of the breasts: a column per group, a row per piece of clothing over it. Red, green
-        /// and blue hold what has to be on for that one, eight switches each. No alpha ends the list. After this the texture is
-        /// final, and nothing needs it in main memory any longer.
+        /// and blue hold what has to be on for that one, eight switches each. No alpha ends the list. The first column holds what was
+        /// on when the avatar was built. After this the texture is final, and nothing needs it in main memory any longer.
         /// </summary>
         public static void Seal(MacaronIndentSwitches switches, IEnumerable<Renderer> renderers)
         {
@@ -273,20 +244,22 @@ namespace liltoon_MCR.Indent
             {
                 if (!picture.isReadable) continue;
                 if (switches != null)
+                {
+                    picture.SetPixel(0, picture.width, Bits(switches.switches.Where(s => s.on && s.slot >= 0)));
                     for (int g = 0; g < switches.groups.Count; g++)
                         for (int i = 0; i < switches.groups[g].Count; i++)
-                        {
-                            var need = new Vector3Int();
-                            foreach (int id in switches.groups[g][i])
-                            {
-                                int slot = switches.switches[id].slot;
-                                need[slot / 8] |= 1 << slot % 8;
-                            }
-                            picture.SetPixel(FirstGroup + g, picture.width + i, new Color(need.x, need.y, need.z, 1f));
-                        }
+                            picture.SetPixel(FirstGroup + g, picture.width + i, Bits(switches.groups[g][i].Select(id => switches.switches[id])));
+                }
                 picture.Apply(false, true);
                 EditorUtility.SetDirty(picture);
             }
+        }
+
+        static Color Bits(IEnumerable<Switch> of)
+        {
+            var bits = new Vector3Int();
+            foreach (Switch s in of) bits[s.slot / 8] |= 1 << s.slot % 8;
+            return new Color(bits.x, bits.y, bits.z, 1f);
         }
     }
 }

@@ -78,15 +78,16 @@ static float mcrClothed = -1.0;
 #define MCR_INDENT_UV6_FRAME(t) if(dot(t.xyz, t.xyz) <= 1e-12) t = float4(1.0, 0.0, 0.0, 1.0);
 
 // Is anything of this group worn? A column of the texture lists the clothes over it, below the shape of the breasts. A piece
-// is there when everything it needs is on: eight switches in each of r, g and b, which animations keep in _MCR_IndentWorn.
-// MacaronIndentSwitches writes both.
+// is there when everything it needs is on: eight switches in each of r, g and b. The first column says which were on when the
+// avatar was built, and animations keep in _MCR_IndentSwitched which are the other way round now. MacaronIndentSwitches writes both.
 bool MCR_IndentWorn(int group)
 {
     const float4 bits = float4(1.0, 2.0, 4.0, 8.0);
     uint3 on = uint3(
-        dot(step(0.5, _MCR_IndentWorn0), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn1), bits),
-        dot(step(0.5, _MCR_IndentWorn2), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn3), bits),
-        dot(step(0.5, _MCR_IndentWorn4), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn5), bits));
+        dot(step(0.5, _MCR_IndentSwitched0), bits) + 16.0 * dot(step(0.5, _MCR_IndentSwitched1), bits),
+        dot(step(0.5, _MCR_IndentSwitched2), bits) + 16.0 * dot(step(0.5, _MCR_IndentSwitched3), bits),
+        dot(step(0.5, _MCR_IndentSwitched4), bits) + 16.0 * dot(step(0.5, _MCR_IndentSwitched5), bits));
+    on ^= uint3(_MCR_IndentBreastShape.Load(int3(0, 64, 0)).rgb + 0.5);
     bool worn = false;
     [loop]
     for(int i = 0; i < 64; i++)

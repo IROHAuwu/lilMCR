@@ -24,12 +24,12 @@
         float4 _MCR_IndentBreastShadow; \
         float4 _MCR_IndentBreastLook; \
         float4 _MCR_IndentBreastFrame; \
-        float4 _MCR_IndentWorn0; \
-        float4 _MCR_IndentWorn1; \
-        float4 _MCR_IndentWorn2; \
-        float4 _MCR_IndentWorn3; \
-        float4 _MCR_IndentWorn4; \
-        float4 _MCR_IndentWorn5;
+        float4 _MCR_IndentSwitched0; \
+        float4 _MCR_IndentSwitched1; \
+        float4 _MCR_IndentSwitched2; \
+        float4 _MCR_IndentSwitched3; \
+        float4 _MCR_IndentSwitched4; \
+        float4 _MCR_IndentSwitched5;
     #define MCR_BREAST_CUSTOM_UNIFORMS \
         TEXTURE2D(_MCR_IndentBreastShape); \
         uniform float4x4 _VRChatContact_Transforms_MCR_SoftPair[9]; \
