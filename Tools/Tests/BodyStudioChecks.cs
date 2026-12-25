@@ -434,6 +434,63 @@ public static class BodyStudioChecks
         finally { Object.DestroyImmediate(suit); }
     }
 
+    // Hair follows its bones only, whatever it is called and however it is attached. Hoods and scarves are clothes.
+    static void HairIsNoCloth()
+    {
+        Avatar(false);
+        var cloth = BodyClothSettings.Default();
+        Transform armature = root.transform.Find("Armature"), head = BoneOf("Head"), chest = BoneOf("Chest"), neck = BoneOf("Neck");
+        Transform Own(string outfit) { var t = Object.Instantiate(armature.gameObject, Child(root.transform, outfit, 0, 0)).transform; t.name = "Armature"; return t; }
+        // Every bone of the armature is listed, as exporters do it; only the given ones carry weight.
+        SkinnedMeshRenderer Worn(string name, Transform bones, params (string bone, float share)[] weights)
+        {
+            var list = bones.GetComponentsInChildren<Transform>(true).ToList();
+            var r = Skinned(name, bones == armature ? root.transform : bones.parent, bones.Find("Hips"), .2f);
+            var bw = new BoneWeight();
+            int At(int i) => list.FindIndex(t => t.name == weights[i].bone);
+            bw.boneIndex0 = At(0); bw.weight0 = weights[0].share;
+            if (weights.Length > 1) { bw.boneIndex1 = At(1); bw.weight1 = weights[1].share; }
+            r.sharedMesh.boneWeights = Enumerable.Repeat(bw, r.sharedMesh.vertexCount).ToArray();
+            r.sharedMesh.bindposes = list.Select(b => b.worldToLocalMatrix * r.transform.localToWorldMatrix).ToArray();
+            r.bones = list.ToArray();
+            return r;
+        }
+
+        Child(Child(head, "Back01", 0, -.1f, -.1f), "Back02", 0, -.3f);
+        Worn("Long", armature, ("Head", .4f), ("Back02", .6f));
+        Worn("LongOnChest", armature, ("Back02", .8f), ("Chest", .2f));
+        Worn("Twintail_Ribbon", armature, ("Back01", 1f));
+        var merged = Own("StyleA");
+        Worn("StyleA_Mesh", merged, ("Head", .3f), ("Back02", .7f));
+        merged.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(armature.gameObject);
+        Worn("StyleB_Mesh", Own("StyleB"), ("Head", .3f), ("Back02", .7f));
+        var proxied = Child(Child(root.transform, "StyleC", 0, 0), "Roots", 0, 1.6f); Child(proxied, "Strand", 0, -.2f);
+        var loose = Skinned("StyleC_Mesh", proxied.parent, BoneOf("Hips"), .2f);
+        loose.bones = new[] { proxied, proxied.GetChild(0), proxied.GetChild(0) };
+        var proxy = proxied.gameObject.AddComponent<ModularAvatarBoneProxy>(); proxy.target = head;
+
+        Worn("Hood_Up", armature, ("Head", .6f), ("Chest", .4f));
+        Worn("Snood", armature, ("Neck", .7f), ("Chest", .3f));
+        Child(chest, "End", 0, -.3f);
+        Worn("Muffler", armature, ("Neck", .3f), ("End", .7f));
+        var coat = Own("Coat");
+        Worn("Coat_Mesh", coat, ("Chest", .9f), ("Head", .1f));
+        coat.gameObject.AddComponent<ModularAvatarMergeArmature>().mergeTarget.Set(armature.gameObject);
+
+        void Check(string when)
+        {
+            BodyStudioBoneResolver.InvalidateCache(root);
+            var found = BodyStudioClothingDetector.Detect(root, cloth, false);
+            string clothes = string.Join(",", found.ClothingTargets.Select(t => t.Renderer.name).OrderBy(n => n, StringComparer.Ordinal));
+            Require(clothes == "Coat_Mesh,Hood_Up,Muffler,Snood" && found.BodyRenderers.Single() == body, $"{when}: clothes [{clothes}]");
+        }
+        Check("in the scene");
+        // The solver runs after Modular Avatar has merged the armatures.
+        AvatarProcessor.ProcessAvatar(root);
+        Check("after the merge");
+        AvatarProcessor.CleanTemporaryAssets();
+    }
+
     static void RigidLock()
     {
         Avatar();
@@ -789,7 +846,40 @@ public static class BodyStudioChecks
         Whole("build", tris, Built(false), Built(true), button);
     }
 
-    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, RigidLock, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
+    // A charm of the shirt lies on top of the sweater. The sweater grows more than the charm, which has to stay outside.
+    static void CharmStaysOutside()
+    {
+        Avatar();
+        var plainBody = body;
+        body = Thighs("Body", (a, h) => .082f, 1f);
+        Object.DestroyImmediate(plainBody.gameObject);
+        float leg = BoneOf("LeftUpperLeg").position.x;
+        Thighs("Shirt", (a, h) => .084f, .6f, new Vector3(leg, .75f, .0905f));
+        Thighs("Sweater", (a, h) => .088f, 1f);
+        studio.main = BodyMainParams.Default(); studio.toggle.enabled = false;
+        studio.main.thighThickness = SymmetricFloat.Create(1.35f);
+
+        (float charm, float sweater, float shirt) Built(bool fit)
+        {
+            var copy = Object.Instantiate(root);
+            try
+            {
+                copy.GetComponentInChildren<MacaronBodyStudio>(true).cloth.enabled = fit;
+                AvatarProcessor.ProcessAvatar(copy);
+                Vector3[] Of(string name) => Baked(copy.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == name));
+                bool Front(Vector3 p) => Mathf.Abs(p.x - leg) < .02f && Mathf.Abs(p.y - .75f) < .03f && p.z > 0;
+                var shirt = Of("Shirt"); int cloth = shirt.Length - 4;
+                return (shirt.Skip(cloth).Min(p => p.z), Of("Sweater").Where(Front).Max(p => p.z), shirt.Take(cloth).Where(Front).Max(p => p.z));
+            }
+            finally { Object.DestroyImmediate(copy); AvatarProcessor.CleanTemporaryAssets(); }
+        }
+        var plain = Built(false); var fitted = Built(true);
+        Require(plain.charm < plain.sweater, $"the charm stays outside on its own, the test covers nothing {plain}");
+        Require(fitted.charm > fitted.sweater && fitted.sweater > fitted.shirt, $"wrong order {fitted}");
+        Require(fitted.sweater - plain.sweater < .003f, $"the charm pushes the sweater {plain} {fitted}");
+    }
+
+    static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
         FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole };
 
     static void InOpenScene(Action test)
