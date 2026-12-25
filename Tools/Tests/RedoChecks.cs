@@ -553,7 +553,8 @@ public static class RedoChecks
     /// <summary>For an open editor: only the checks that leave the open scene alone. Returns the report.</summary>
     public static string RunOpenScene()
     {
-        var folders = new[] { Folder, MacaronCore.GeneratedDir + "/RedoCheck", MacaronCore.ConvertedMaterialsDir + "/RedoCheck" }.Where(f => !AssetDatabase.IsValidFolder(f)).ToArray();
+        var folders = new[] { Folder, MacaronCore.GeneratedDir + "/RedoCheck", MacaronCore.ConvertedMaterialsDir + "/RedoCheck",
+            MacaronCore.GeneratedDir + "/lilMCR_PCSS/RedoCheck", MacaronCore.GeneratedDir + "/lilMCR_PCSS" }.Where(f => !AssetDatabase.IsValidFolder(f)).ToArray();
         var log = new System.Text.StringBuilder();
         foreach (Action test in OpenSceneChecks)
         {

@@ -918,6 +918,7 @@ namespace lilMCR.BodyStudio
         {
             internal string Params;
             internal int Pose;
+            internal int Objects;
             internal int ActiveMask;
             internal int FootShapes;
             internal float MarkerHeight;
@@ -926,7 +927,7 @@ namespace lilMCR.BodyStudio
 
             internal bool Same(in MatrixKey o)
             {
-                return Pose == o.Pose && ActiveMask == o.ActiveMask && FootShapes == o.FootShapes
+                return Pose == o.Pose && Objects == o.Objects && ActiveMask == o.ActiveMask && FootShapes == o.FootShapes
                     && MarkerHeight.Equals(o.MarkerHeight) && MarkerConflict == o.MarkerConflict
                     && PosePreview == o.PosePreview && string.Equals(Params, o.Params, StringComparison.Ordinal);
             }
@@ -1009,10 +1010,15 @@ namespace lilMCR.BodyStudio
         private int _structureTopology;
         private int _structureBinding;
         private readonly HashSet<Renderer> _footRenderers = new HashSet<Renderer>();
+        // Renderers that follow their own transform instead of bones.
+        private readonly HashSet<Renderer> _rigidRenderers = new HashSet<Renderer>();
+        // The bones and their parents come first (_boneCount), then the transforms of the renderers only.
         private Transform[] _posedTransforms = Array.Empty<Transform>();
+        private int _boneCount;
         private LocalPose[] _poses = Array.Empty<LocalPose>();
         private Vector3 _rootScale;
         private int _poseRevision;
+        private int _objectRevision;
         private Component[] _scaleAdjusters = Array.Empty<Component>();
         private double _pendingDownstreamAt;
         private int _cachedFloorKey;
@@ -1453,6 +1459,7 @@ namespace lilMCR.BodyStudio
             {
                 poseMoved |= SyncPose();
                 matrixKey.Pose = _poseRevision;
+                matrixKey.Objects = _objectRevision;
                 matrixKey.FootShapes = activeProtection.floorProtection
                     ? ComputeFootRenderersBlendShapeHash(_pairs, _baseProxyMeshes, _footRenderers)
                     : 0;
@@ -1605,6 +1612,7 @@ namespace lilMCR.BodyStudio
                 {
                     int perClothBs = _appliedClothBsByOrig.TryGetValue(orig, out int cbs) ? cbs : 0;
                     int targetBs = respectShapes ? unchecked((_appliedBodyBsHash * 397) ^ perClothBs) : perClothBs;
+                    if (_rigidRenderers.Contains(orig)) targetBs = unchecked(targetBs * 31 + _objectRevision);
                     desiredHash = new OutputKey(clothPreviewOn ? OutputKind.Cloth : OutputKind.ClothHeatmap, skeletonHash, clothConfigHash, targetBs);
                 }
                 else
@@ -1620,6 +1628,7 @@ namespace lilMCR.BodyStudio
                         nonClothBs = AccumulateRendererBlendShapeHash(17, orig, _origToPairIdx, _pairs, _baseProxyMeshes);
                         _appliedNonClothBsByOrig[orig] = nonClothBs;
                     }
+                    if (_rigidRenderers.Contains(orig)) nonClothBs = unchecked(nonClothBs * 31 + _objectRevision);
                     desiredHash = new OutputKey(OutputKind.Skeleton, skeletonHash, null, nonClothBs);
                 }
 
@@ -1921,6 +1930,7 @@ namespace lilMCR.BodyStudio
             _structureBinding = binding;
             _scaleAdjusters = BodyStudioBoneResolver.ScaleAdjusters(_avatarRoot);
             _footRenderers.Clear();
+            _rigidRenderers.Clear();
 
             Transform rootTf = _avatarRoot.transform;
             var seen = new HashSet<Transform>();
@@ -1935,15 +1945,18 @@ namespace lilMCR.BodyStudio
             {
                 Renderer orig = _pairs[i].original;
                 if (orig == null) continue;
-                Watch(orig.transform);
                 Transform[] bones = orig is SkinnedMeshRenderer smr ? smr.bones : null;
-                if (bones == null) continue;
+                if (bones == null || bones.Length == 0) { _rigidRenderers.Add(orig); continue; }
                 for (int b = 0; b < bones.Length; b++)
                 {
+                    if (bones[b] == null) _rigidRenderers.Add(orig);
                     Watch(bones[b]);
                     if (IsFootBone(bones[b], map)) _footRenderers.Add(orig);
                 }
             }
+            _boneCount = posed.Count;
+            for (int i = 0; i < _pairs.Count; i++)
+                if (_pairs[i].original != null) Watch(_pairs[i].original.transform);
 
             var known = new Dictionary<Transform, LocalPose>(_posedTransforms.Length);
             for (int i = 0; i < _posedTransforms.Length; i++)
@@ -1974,7 +1987,7 @@ namespace lilMCR.BodyStudio
         private bool SyncPose()
         {
             Vector3 rootScale = _avatarRoot.transform.localScale;
-            bool moved = !rootScale.Equals(_rootScale);
+            bool moved = !rootScale.Equals(_rootScale), objects = false;
             _rootScale = rootScale;
             for (int i = 0; i < _posedTransforms.Length; i++)
             {
@@ -1982,8 +1995,10 @@ namespace lilMCR.BodyStudio
                 LocalPose pose = LocalPose.Read(_posedTransforms[i]);
                 if (pose.Same(in _poses[i])) continue;
                 _poses[i] = pose;
-                moved = true;
+                if (i < _boneCount) moved = true;
+                else objects = true;
             }
+            if (objects) _objectRevision++;
             if (moved) _poseRevision++;
             return moved;
         }

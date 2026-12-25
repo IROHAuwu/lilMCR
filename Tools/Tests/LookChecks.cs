@@ -333,8 +333,12 @@ public static class LookChecks
             Require(Mathf.Approximately(LilMCRPcssSetup.GetCoverage(copy), 1.5f), "coverage of the copy: " + LilMCRPcssSetup.GetCoverage(copy));
             LilMCRPcssSetup.SetDirection(copy, Vector3.right, false);
             Require(LilMCRPcssSetup.FindLight(copy).spotAngle == angle, "the light of the copy covers less");
+            string[] Copies() => AssetDatabase.FindAssets("t:Material", new[] { LilMCRPcssSetup.AvatarFolder(copy) });
+            int count = Copies().Length;
+            LilMCRPcssSetup.SetDirection(copy, Vector3.forward, true);
+            Require(Copies().Length == count, "every change leaves another material file");
         }
-        finally { Object.DestroyImmediate(copy); }
+        finally { AssetDatabase.DeleteAsset(LilMCRPcssSetup.AvatarFolder(copy)); Object.DestroyImmediate(copy); }
     });
 
     static void PatternTexture()

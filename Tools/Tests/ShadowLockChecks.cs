@@ -274,7 +274,12 @@ public static class ShadowLockChecks
         Require(FrozenPaths(avatar).Length == 2, "with the light");
         rig.gameObject.SetActive(false);
         MacaronLightAdjuster.SyncManagedLights(avatar);
-        Require(FrozenPaths(avatar).Length == 1, "a light that is switched off still counts");   // also checks the material value 2
+        Require(FrozenPaths(avatar).Length == 2, "a light that a menu toggle switches on later");
+        var light = rig.GetComponentInChildren<Light>(true);
+        light.enabled = false;
+        MacaronLightAdjuster.SyncManagedLights(avatar);
+        Require(FrozenPaths(avatar).Length == 1, "a removed light still counts");   // also checks the material value 2
+        light.enabled = true;
         rig.gameObject.SetActive(true);
         MacaronLightAdjuster.SyncManagedLights(avatar);
         Require(FrozenPaths(avatar).Length == 2, "light switched on again");

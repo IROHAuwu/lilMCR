@@ -550,6 +550,8 @@ public static class BodyStudioChecks
             key = live.Key;
             root.transform.position += new Vector3(3, 0, 1); live.Frame();
             Require(ReferenceEquals(key, live.Key), "moving the whole avatar rebuilds the preview");
+            mesh.transform.localPosition += new Vector3(.2f, 0, 0); live.Frame();
+            Require(ReferenceEquals(key, live.Key), "moving a renderer object rebuilds the other meshes");
         }
     }
 
@@ -577,7 +579,11 @@ public static class BodyStudioChecks
         Child(root.transform, "Marker", 0, .03f).gameObject.AddComponent<ModularAvatarFloorAdjuster>();
         var off = Child(root.transform, "OldOutfit", 0, 0); off.tag = "EditorOnly";
         Child(off, "OldMarker", 0, .2f).gameObject.AddComponent<ModularAvatarFloorAdjuster>();
-        Close(At(Post(out _), "Hips").y, At(pre, "Hips").y - .08f, "hips with a second marker that is not uploaded");
+        BodyStudioBoneResolver.InvalidateCache(root);
+        object floor = Call(null, Resolver, "PreviewFloor", root, Call(null, Resolver, "FloorMarkers", root));
+        var args = new object[] { root, BodyStudioBoneResolver.Resolve(root), studio.main, studio.fine, studio.protection, null, null, 0f, 0f, floor, null };
+        Call(null, Resolver, "ComputePrePostBoneMatricesInternal", args);
+        Close(At((Dictionary<Transform, Matrix4x4>)args[6], "Hips").y, At(pre, "Hips").y - .08f, "hips with a second marker that is not uploaded");
         Require(!BodyStudioBoneResolver.RunDoctorChecks(root, studio).Any(w => w.Code == "BS_MA_FLOOR_CONFLICT"), "conflict with a marker that is not uploaded");
     }
 
@@ -587,7 +593,7 @@ public static class BodyStudioChecks
         float want = At(Post(out _), "Head").y;
         var old = Child(root.transform, "OldPrefab", 0, 0); old.SetAsFirstSibling();
         old.gameObject.AddComponent<MacaronBodyStudio>().main.overallHeight = .9f;
-        AvatarProcessor.ProcessAvatar(root);
+        using (new OverrideTemporaryDirectoryScope(Folder)) AvatarProcessor.ProcessAvatar(root);
         Close(root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head).position.y, want, "head height in the build");
     }
 
@@ -651,6 +657,9 @@ public static class BodyStudioChecks
         finally
         {
             Selection.objects = selected;
+            // Leaves no Redo step that brings the marker back.
+            if (marker == null && !ReferenceEquals(marker, null)) Undo.PerformRedo();
+            if (marker != null) Undo.ClearUndo(marker);
             Object.DestroyImmediate(w); Object.DestroyImmediate(marker); Object.DestroyImmediate(first); Object.DestroyImmediate(second);
         }
     }
