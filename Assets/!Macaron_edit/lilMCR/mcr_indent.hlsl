@@ -102,7 +102,7 @@ bool MCR_IndentWorn(int group)
 void MCR_IndentUV6Now(inout float2 uv6)
 {
     [branch]
-    if(uv6.y > 448.0 && _MCR_IndentUV6Ready > 0.5)
+    if(uv6.y > 448.0 && _MCR_IndentUV6Ready > 0.5 && MCR_IndentActive())      // switched off, nothing reads UV6
     {
         float group = floor(uv6.y / 256.0 + 0.25);
         uv6.y -= 256.0 * group;
