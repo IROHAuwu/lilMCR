@@ -31,6 +31,7 @@ MCR_TESS_CP vertTess(appdata input)
     LIL_SETUP_INSTANCE_ID(input);
     mcrTessControlPoint o;
     LIL_INITIALIZE_STRUCT(mcrTessControlPoint, o);
+    MCR_INDENT_UV6_NOW(input.uv6)
     o.app = appdataOriginalToCopy(input);
     if(MCR_IndentActive())
     {

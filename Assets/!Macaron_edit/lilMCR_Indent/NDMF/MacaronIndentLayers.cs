@@ -56,6 +56,7 @@ namespace liltoon_MCR.Indent
             public int[] seen;              // the last way that looked at a triangle, which lies in several cells
             public int way;
             public readonly List<Hit> hits = new List<Hit>();
+            public readonly List<int> found = new List<int>();      // clothes that are switched
         }
 
         struct Hit
@@ -184,8 +185,13 @@ namespace liltoon_MCR.Indent
         }
 
         /// <summary>Per vertex of each renderer: what the outermost layer above it is like. Renderers with nothing above them are left out.</summary>
-        internal static Dictionary<Renderer, SmoothNormalBaker.Cover[]> Measure(GameObject avatar)
+        internal static Dictionary<Renderer, SmoothNormalBaker.Cover[]> Measure(GameObject avatar) { return Find(avatar, false, out _); }
+
+        /// <param name="animated">Look for clothes that are switched in game. The vertices under them get a group.</param>
+        /// <param name="switches">Null when there are none.</param>
+        internal static Dictionary<Renderer, SmoothNormalBaker.Cover[]> Find(GameObject avatar, bool animated, out MacaronIndentSwitches switches)
         {
+            switches = null;
             var result = new Dictionary<Renderer, SmoothNormalBaker.Cover[]>();
             var breasts = new List<Vector4>();
             Vector3 front = Vector3.zero;
@@ -209,6 +215,13 @@ namespace liltoon_MCR.Indent
                 if (s != null) surfaces.Add(s);
             }
             if (triangles.Count == 0) return result;
+            if (animated && surfaces.Count > 1)
+            {
+                switches = new MacaronIndentSwitches(avatar, surfaces.ConvertAll(s => s.renderer));
+                if (switches.None) switches = null;
+            }
+            MacaronIndentSwitches asked = switches;
+            var waiting = new List<(SmoothNormalBaker.Cover[] covers, object[] keys)>();
 
             var outward = new Outward(breasts, front.normalized, triangles);
             // Every vertex looks for itself, so the order does not matter.
@@ -216,15 +229,17 @@ namespace liltoon_MCR.Indent
             for (int i = 0; i < surfaces.Count; i++)
             {
                 Surface s = surfaces[i];
-                var asked = new List<int>();
+                var near = new List<int>();
                 for (int v = 0; v < s.points.Length; v++)
-                    if (s.wanted[v] && s.normals[v].sqrMagnitude >= 0.5f) asked.Add(v);
-                if (asked.Count == 0) continue;
+                    if (s.wanted[v] && s.normals[v].sqrMagnitude >= 0.5f) near.Add(v);
+                if (near.Count == 0) continue;
                 var covers = new SmoothNormalBaker.Cover[s.points.Length];
                 var depth = new float[s.points.Length];
                 int renderer = i;
                 Matrix4x4 turn = s.place.transpose;
-                Parallel.ForEach(Partitioner.Create(0, asked.Count, 256), range =>
+                int[] seen = asked?.Between(i);
+                var above = asked != null ? new int[s.points.Length][] : null;
+                Parallel.ForEach(Partitioner.Create(0, near.Count, 256), range =>
                 {
                     Search search = searches.Value;
                     int own = 0;        // the slot of the vertex
@@ -235,9 +250,19 @@ namespace liltoon_MCR.Indent
                         Triangle t = triangles[h.triangle];
                         return t.renderer == renderer ? t.slot != own : !s.worn || surfaces[t.renderer].worn;
                     };
+                    // False when one of them is always there.
+                    bool Switched()
+                    {
+                        foreach (Hit h in search.hits)
+                        {
+                            Triangle t = triangles[h.triangle];
+                            if (t.renderer == renderer ? t.slot != own : !MacaronIndentSwitches.Add(seen[t.renderer], search.found)) return false;
+                        }
+                        return true;
+                    }
                     for (int k = range.Item1; k < range.Item2; k++)
                     {
-                        int v = asked[k];
+                        int v = near[k];
                         Vector3 up = outward.Of(s.points[v], s.normals[v]);
                         var cover = new SmoothNormalBaker.Cover
                         {
@@ -252,14 +277,22 @@ namespace liltoon_MCR.Indent
                         if (hits.Count > 0) depth[v] = Mathf.Min(Below(hits, surfaces, triangles, Gap * scale), Most * scale);
                         own = s.slots[v];
                         cover.bare = !hits.Exists(clothes);
-                        if (cover.bare)
+                        search.found.Clear();
+                        bool switched = seen != null && Switched();
+                        if (cover.bare || switched)
                         {
                             // Too far to be pressed together, so the least there is will do.
                             Above(s.points[v], up, arm, Far * scale, scale, triangles, grid, search);
-                            if (hits.Exists(clothes))
+                            if (cover.bare && hits.Exists(clothes))
                             {
                                 cover.bare = false;
                                 depth[v] = Mathf.Max(depth[v], Step * scale);
+                            }
+                            if (switched && Switched() && search.found.Count > 0)
+                            {
+                                search.found.Sort();
+                                above[v] = search.found.ToArray();
+                                if (cover.bare) depth[v] = Mathf.Max(depth[v], Step * scale);
                             }
                         }
                         covers[v] = cover;
@@ -272,7 +305,16 @@ namespace liltoon_MCR.Indent
                     if (covers[v].steps == 0) covers[v].bare = false;       // nothing to tell
                 }
                 result[s.renderer] = covers;
+                if (asked == null) continue;
+                var keys = new object[covers.Length];
+                for (int v = 0; v < covers.Length; v++)
+                    if (above[v] != null && covers[v].steps > 0) keys[v] = asked.KeyOf(above[v], s.renderer);
+                waiting.Add((covers, keys));
             }
+            asked?.Settle();
+            foreach ((SmoothNormalBaker.Cover[] covers, object[] keys) in waiting)
+                for (int v = 0; v < covers.Length; v++)
+                    if (keys[v] != null) covers[v].group = MacaronIndentSwitches.GroupOf(keys[v]);
             return result;
         }
 

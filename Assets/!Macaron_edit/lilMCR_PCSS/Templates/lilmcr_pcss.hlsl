@@ -1167,6 +1167,7 @@ lmpV2F lmpVertImpl(lmpAppdata input, bool fromDomain, float3 preSmoothOS, int pr
     if(activeDraw)
     {
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+        MCR_INDENT_UV6_NOW(input.uv6)
         float2 uvMain = input.uv0 * _MainTex_ST.xy + _MainTex_ST.zw;
         #if defined(LIL_FEATURE_ANIMATE_MAIN_UV)
             uvMain = lilCalcUV(input.uv0, _MainTex_ST, _MainTex_ScrollRotate);
@@ -1388,6 +1389,7 @@ lmpTessAppdata lmpVertTess(lmpAppdata input)
     o.udimUV     = Macaron_UdimUV(input.uv0, input.uv1, input.uv2, input.uv3);
 #endif
 #if defined(_MCR_INDENT_ON) && !defined(LIL_LITE)
+    MCR_INDENT_UV6_NOW(input.uv6)
     o.uv6        = input.uv6;
     #if defined(LMP_ACTIVE)
         [branch]

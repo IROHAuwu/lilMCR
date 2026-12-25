@@ -55,6 +55,7 @@ float3 MCR_IndentOctDecodeTS(float2 e)
 // the left. The first step is left out, it means a hand. See MacaronIndentShares.
 #if defined(_MCR_INDENT_ON) && defined(_MCR_INDENT_BREAST_ON)
 #define MCR_INDENT_UV6_NORMAL(oy) oy -= 4.0 * floor(0.25 * oy + 0.5);
+// 512 and more: that depends on what is worn in game, see MCR_IndentUV6Now. After it only what follows is left.
 // 256 more: all the clothes above it are put away, so the skin is bare. The corners of a tessellated triangle may differ. The
 // domain takes it off for each of them and keeps how much of the point is clothed. An arm is no part of the chest, however
 // close to it. It is marked like a hand, which also has to be asked per corner: between two shares UV6.x passes that mark.
@@ -71,9 +72,45 @@ static float mcrClothed = -1.0;
     }
 #define MCR_INDENT_UV6_SHARE(ox, hand) if(abs(uv6.x) > 6.0) { hand = 0; ox = uv6.x - 4.0 * floor(0.25 * uv6.x + 0.5); }
 #define MCR_INDENT_UV6_NO_HAND(x) if(abs(x) > 6.0) return 0;
+// First of all, once per vertex of the mesh.
+#define MCR_INDENT_UV6_NOW(uv6) MCR_IndentUV6Now(uv6);
 // The direction in UV6 matters on every mesh here, so one without tangents gets the frame the build used for it.
 #define MCR_INDENT_UV6_FRAME(t) if(dot(t.xyz, t.xyz) <= 1e-12) t = float4(1.0, 0.0, 0.0, 1.0);
+
+// Is anything of this group worn? A column of the texture lists the clothes over it, below the shape of the breasts. A piece
+// is there when everything it needs is on: eight switches in each of r, g and b, which animations keep in _MCR_IndentWorn.
+// MacaronIndentSwitches writes both.
+bool MCR_IndentWorn(int group)
+{
+    const float4 bits = float4(1.0, 2.0, 4.0, 8.0);
+    uint3 on = uint3(
+        dot(step(0.5, _MCR_IndentWorn0), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn1), bits),
+        dot(step(0.5, _MCR_IndentWorn2), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn3), bits),
+        dot(step(0.5, _MCR_IndentWorn4), bits) + 16.0 * dot(step(0.5, _MCR_IndentWorn5), bits));
+    bool worn = false;
+    [loop]
+    for(int i = 0; i < 64; i++)
+    {
+        float4 need = _MCR_IndentBreastShape.Load(int3(group, 64 + i, 0));
+        if(need.a < 0.5) break;
+        if(all((uint3(need.rgb + 0.5) & ~on) == 0u)) { worn = true; break; }
+    }
+    return worn;
+}
+
+// Under clothes that are off there is no layer to keep clear and nothing to step back from: only the direction is left.
+void MCR_IndentUV6Now(inout float2 uv6)
+{
+    [branch]
+    if(uv6.y > 448.0 && _MCR_IndentUV6Ready > 0.5)
+    {
+        float group = floor(uv6.y / 256.0 + 0.25);
+        uv6.y -= 256.0 * group;
+        if(!MCR_IndentWorn((int)group)) uv6.y -= 4.0 * floor(0.25 * uv6.y + 0.5);
+    }
+}
 #else
+#define MCR_INDENT_UV6_NOW(uv6)
 #define MCR_INDENT_UV6_NORMAL(oy)
 #define MCR_INDENT_UV6_TRI(layer, uv6A, uv6B, uv6C, bary)
 #define MCR_INDENT_UV6_SHARE(ox, hand)
@@ -647,7 +684,7 @@ float4 MCR_BreastShape(float2 at, float right, float slopes)
 {
     float2 cell = clamp((at / max(_MCR_IndentBreastFrame.x, MCR_TINY) * 0.5 + 0.5) * MCR_PRESS_CELLS, 0.5, MCR_PRESS_CELLS - 0.5);
     cell += MCR_PRESS_CELLS * float2(right > 0.0 ? 1.0 : 0.0, slopes);
-    return LIL_SAMPLE_2D_LOD(_MCR_IndentBreastShape, lil_sampler_linear_repeat, cell / (2.0 * MCR_PRESS_CELLS), 0);
+    return LIL_SAMPLE_2D_LOD(_MCR_IndentBreastShape, lil_sampler_linear_repeat, cell * float2(0.5, 0.25) / MCR_PRESS_CELLS, 0);
 }
 
 // Where the inner skin of one side is now at this height and depth, from the middle (x), how that changes with them (yz), and
