@@ -567,28 +567,68 @@ namespace lilMCR.SoftPhysics
                 all[same[s.b]] += s.area * s.corners.y;
                 all[same[s.c]] += s.area * s.corners.z;
             }
+            // The places inside of triangles come first, then the vertices. Only the first ones tie vertices together.
+            int inside = samples.Count;
+            while (inside > 0 && samples[inside - 1].a == samples[inside - 1].b) inside--;
+            var tied = new bool[at.Length];
+            var ends = new Vector3Int[inside];
+            for (int k = 0; k < inside; k++)
+            {
+                Sample s = samples[k];
+                ends[k] = new Vector3Int(same[s.a], same[s.b], same[s.c]);
+                tied[ends[k].x] = tied[ends[k].y] = tied[ends[k].z] = true;
+            }
+            var together = new List<int>();         // vertices
+            for (int v = 0; v < tied.Length; v++)
+                if (tied[v] && all[v] > 0f) together.Add(v);
+            var corners = new List<int>();          // samples: the vertices among them
+            for (int k = inside; k < samples.Count; k++)
+                if (tied[same[samples[k].a]]) corners.Add(k);
             // The bones have nothing to do with each other.
             Parallel.For(0, n, i =>
             {
                 bool any = false;
-                for (int k = i; k < wanted.Length && !any; k += n) any = wanted[k] != 0f;
-                if (!any) return;
                 var now = new float[all.Length];
-                var missing = new float[all.Length];
-                for (int round = 0; round < Rounds; round++)
+                for (int k = 0; k < samples.Count; k++)
                 {
-                    Array.Clear(missing, 0, missing.Length);
-                    for (int k = 0; k < samples.Count; k++)
+                    float w = wanted[k * n + i];
+                    if (w == 0f) continue;
+                    if (k < inside || tied[same[samples[k].a]]) { any = true; continue; }
+                    // Nothing else pulls at this one. It is there after a round or two.
+                    int v = same[samples[k].a];
+                    for (int round = 0; round < Rounds; round++)
+                    {
+                        float was = now[v], m = samples[k].area * (w - was);
+                        now[v] += m / all[v];
+                        if (now[v] == was) break;
+                    }
+                }
+                var missing = any ? new float[all.Length] : null;
+                for (int round = 0; any && round < Rounds; round++)
+                {
+                    foreach (int v in together) missing[v] = 0f;
+                    for (int k = 0; k < inside; k++)
                     {
                         Sample s = samples[k];
-                        int a = same[s.a], b = same[s.b], c = same[s.c];
+                        int a = ends[k].x, b = ends[k].y, c = ends[k].z;
                         float m = s.area * (wanted[k * n + i] - s.corners.x * now[a] - s.corners.y * now[b] - s.corners.z * now[c]);
                         missing[a] += s.corners.x * m;
                         missing[b] += s.corners.y * m;
                         missing[c] += s.corners.z * m;
                     }
-                    for (int v = 0; v < all.Length; v++)
-                        if (all[v] > 0f) now[v] += missing[v] / all[v];
+                    foreach (int k in corners)
+                    {
+                        int v = same[samples[k].a];
+                        float m = samples[k].area * (wanted[k * n + i] - now[v]);
+                        missing[v] += m;
+                    }
+                    any = false;
+                    foreach (int v in together)
+                    {
+                        float was = now[v];
+                        now[v] += missing[v] / all[v];
+                        any |= now[v] != was;
+                    }
                 }
                 for (int v = 0; v < all.Length; v++) change[v * n + i] = now[v];
             });

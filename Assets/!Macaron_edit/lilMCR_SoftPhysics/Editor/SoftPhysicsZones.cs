@@ -1,5 +1,6 @@
 #if LILMCR_VRCSDK_AVATARS
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using VRC.Dynamics;
 using VRC.SDK3.Dynamics.PhysBone.Components;
@@ -234,7 +235,10 @@ namespace lilMCR.SoftPhysics
             float slope = 1.5f / blockRadius;
             const int grid = 14;
             float cell = 0.5f * new Vector3(2f * reach / grid, 2f * reach / grid, s.depth / grid).magnitude;
-            for (int i = 0; i <= grid; i++)
+            object gate = new object();
+            // Only the smallest one counts, so the order does not matter.
+            Parallel.For(0, grid + 1, () => 1f, (i, _, least) =>
+            {
                 for (int j = 0; j <= grid; j++)
                     for (int k = 1; k <= grid; k++)
                     {
@@ -251,9 +255,11 @@ namespace lilMCR.SoftPhysics
                                 Raw(s, zone, p + new Vector3(e, 0, 0)) - Raw(s, zone, p - new Vector3(e, 0, 0)),
                                 Raw(s, zone, p + new Vector3(0, e, 0)) - Raw(s, zone, p - new Vector3(0, e, 0)),
                                 Raw(s, zone, p + new Vector3(0, 0, e)) - Raw(s, zone, p - new Vector3(0, 0, e))) / (2f * e);
-                            turn = Mathf.Min(turn, room / (w + (p - pivot).magnitude * (g.magnitude + w * edge)));
+                            least = Mathf.Min(least, room / (w + (p - pivot).magnitude * (g.magnitude + w * edge)));
                         }
                     }
+                return least;
+            }, least => { lock (gate) turn = Mathf.Min(turn, least); });
             return turn;
         }
 

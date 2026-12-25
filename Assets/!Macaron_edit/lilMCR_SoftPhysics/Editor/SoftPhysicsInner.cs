@@ -1,5 +1,6 @@
 #if LILMCR_VRCSDK_AVATARS
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace lilMCR.SoftPhysics
@@ -272,14 +273,17 @@ namespace lilMCR.SoftPhysics
             for (int pass = 0; pass < 2; pass++)
             {
                 float[] a = pass == 0 ? from : once, b = pass == 0 ? once : new float[from.Length];
-                for (int y = 0; y < Lines; y++)
+                bool across = pass == 0;
+                Parallel.For(0, Lines, y =>
+                {
                     for (int z = 0; z < Lines; z++)
                     {
                         float v = 0f;
                         for (int i = -reach; i <= reach; i++)
-                            v += bell[i + reach] * (pass == 0 ? a[y * Lines + Mathf.Clamp(z + i, 0, Lines - 1)] : a[Mathf.Clamp(y + i, 0, Lines - 1) * Lines + z]);
+                            v += bell[i + reach] * (across ? a[y * Lines + Mathf.Clamp(z + i, 0, Lines - 1)] : a[Mathf.Clamp(y + i, 0, Lines - 1) * Lines + z]);
                         b[y * Lines + z] = v / sum;
                     }
+                });
                 if (pass == 1) once = b;
             }
             for (int y = 0; y < Lines; y++)
