@@ -793,6 +793,102 @@ namespace liltoon_MCR
 #endif
         }
 
+        //------------------------------------------------------------------------------------------
+        // Build: every menu entry lilMCR generates belongs into the lilMCR menu.
+
+        public const string BuildMenuName = "lilMCR_Menu";
+
+        /// <summary>A menu icon of lilMCR/Icons by its file name, null when it is missing.</summary>
+        public static Texture2D MenuIcon(string name)
+        {
+#if VRC_SDK_VRCSDK3
+            return LoadMenuIcon(name);
+#else
+            return null;
+#endif
+        }
+
+        /// <summary>
+        /// Build copy only, before Modular Avatar. Puts an object with a generated menu item into the lilMCR menu, which
+        /// is made when the avatar has none. An entry the user arranged (inside another submenu, by an install target or
+        /// into another menu) stays there.
+        /// </summary>
+        public static void PlaceInRootMenu(GameObject avatar, GameObject entry)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null || entry == null) return;
+            Type tInstaller = MAType("ModularAvatarMenuInstaller");
+            Type tItem = MAType("ModularAvatarMenuItem");
+            Component own = entry.GetComponent(tInstaller);
+            if(ShowsChildren(entry.transform.parent, tItem))
+            {
+                if(own != null) UnityEngine.Object.DestroyImmediate(own);   // would show the entry a second time
+                return;
+            }
+            Type tTarget = MAType("ModularAvatarMenuInstallTarget");
+            if(own != null && (!IsDefaultMenuInstaller(own) || (tTarget != null && Array.Exists(avatar.GetComponentsInChildren(tTarget, true),
+                t => GetMember(t, "installer") as UnityEngine.Object == own)))) return;
+
+            Transform menu = MacaronContainer.FindRoot(avatar);
+            if(!ShowsChildren(menu, tItem) || menu.GetComponent(tItem) == null)
+            {
+                menu = avatar.transform.Find(BuildMenuName);
+                if(menu == null)
+                {
+                    menu = new GameObject(BuildMenuName).transform;
+                    menu.SetParent(avatar.transform, false);
+                    menu.gameObject.AddComponent(tInstaller);
+                    SetSubMenu(menu.gameObject.AddComponent(tItem), "lilMCR", LoadMenuIcon("MCR_Icon_LightRoot"));
+                }
+            }
+            if(own == null && menu.gameObject.activeInHierarchy)
+            {
+                entry.transform.SetParent(menu, false);
+                return;
+            }
+            // The entry has to stay where it is: its clips use its path, or the lilMCR object is switched off, which would
+            // switch off what the entry controls. The menu refers to it instead.
+            if(own == null) own = entry.AddComponent(tInstaller);
+            if(tTarget == null) return;
+            var link = new GameObject(entry.name);
+            link.transform.SetParent(menu, false);
+            SetMember(link.AddComponent(tTarget), "installer", own, true);
+#endif
+        }
+
+        /// <summary>Build copy only: modules an older version left outside the lilMCR object get into the menu too.</summary>
+        public static void PlaceModulesInRootMenu(GameObject avatar)
+        {
+#if VRC_SDK_VRCSDK3
+            if(!Available || avatar == null) return;
+            Type tItem = MAType("ModularAvatarMenuItem");
+            foreach(Transform module in new[] { FindAdjuster(avatar), MacaronContainer.FindWorldShadow(avatar) })
+            {
+                if(module == null || module.GetComponent(tItem) == null || module.GetComponent(MAType("ModularAvatarMenuInstaller")) == null) continue;
+                if(!ShowsChildren(module.parent, tItem)) PlaceInRootMenu(avatar, module.gameObject);
+            }
+#endif
+        }
+
+#if VRC_SDK_VRCSDK3
+        // Modular Avatar lists the menu items directly below such an object, whether or not it is active.
+        private static bool ShowsChildren(Transform t, Type tItem)
+        {
+            if(t == null) return false;
+            Component item = t.GetComponent(tItem);
+            if(item != null)
+            {
+                var control = GetMember(item, "Control") as VRCExpressionsMenu.Control;
+                return control != null && control.type == VRCExpressionsMenu.Control.ControlType.SubMenu
+                    && GetMember(item, "MenuSource")?.ToString() == "Children"
+                    && GetMember(item, "menuSource_otherObjectChildren") as UnityEngine.Object == null;
+            }
+            Type tGroup = MAType("ModularAvatarMenuGroup");
+            Component group = tGroup != null ? t.GetComponent(tGroup) : null;
+            return group != null && GetMember(group, "targetObject") as UnityEngine.Object == null;
+        }
+#endif
+
         public static void CleanupRootMenuIfEmpty(GameObject avatar)
         {
 #if VRC_SDK_VRCSDK3

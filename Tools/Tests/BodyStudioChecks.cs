@@ -169,6 +169,89 @@ public static class BodyStudioChecks
         Require(menu.Contains("A=Icon0") && menu.Contains("B=Icon1") && menu.Contains("=Icon4"), "built menu lost icons: " + menu);
     }
 
+    // Every switch lilMCR makes is in the lilMCR menu, once and with an icon, however the avatar is set up.
+    static void OneMenu()
+    {
+        var bridge = Find("lilMCR.EyeAOCap.EyeCapPlugin").GetNestedType("EyeCapMaBridge", BindingFlags.NonPublic);
+        void Module(Transform parent, string name, string label)
+        {
+            var go = new GameObject(name); go.transform.SetParent(parent, false);
+            go.AddComponent<ModularAvatarMenuInstaller>();
+            var item = go.AddComponent<ModularAvatarMenuItem>();
+            item.label = label;
+            item.Control = new VRCExpressionsMenu.Control { name = label, icon = icons[0], type = VRCExpressionsMenu.Control.ControlType.SubMenu };
+            item.MenuSource = SubmenuSource.Children;
+        }
+        string Tree(VRCExpressionsMenu m, int depth = 0) => m == null || depth > 6 ? "" : string.Join(",", m.controls.Select(c =>
+            c.name + (c.icon ? "" : "(no icon)") + (c.subMenu ? "[" + Tree(c.subMenu, depth + 1) + "]" : "")));
+        var log = new List<string>();
+        void Case(string name, string wanted, bool presets, Action prepare)
+        {
+            Avatar();
+            if (presets) Presets("A", "B"); else studio.toggle.enabled = true;
+            studio.toggle.menuDisplayName = "Body";
+            Sync();
+            prepare();
+            var lid = new GameObject("Lid"); lid.transform.SetParent(root.transform, false);
+            Require((bool)Call(null, bridge, "CreateMenuToggle", root, lid, "Eye", "Macaron/EyeAOGuard", true), "no eye toggle");
+            AvatarProcessor.ProcessAvatar(root);
+            string got = Tree(root.GetComponent<VRCAvatarDescriptor>().expressionsMenu);
+            var order = got.Split(',', '[', ']').Where(x => x != "").OrderBy(x => x).ToArray();
+            if (!got.StartsWith("lilMCR[") || got.IndexOf("lilMCR[", 1) >= 0 || got.Contains("(no icon)") || !order.SequenceEqual(wanted.Split(',').OrderBy(x => x)))
+                log.Add(name + ": " + got);
+            // Only one entry at the top.
+            if (root.GetComponent<VRCAvatarDescriptor>().expressionsMenu.controls.Count != 1) log.Add(name + ": more than one entry at the top: " + got);
+            Debug.Log("BODY INFO menu, " + name + ": " + got);
+            Object.DestroyImmediate(root);
+        }
+        Transform Container() => MacaronContainer.FindRoot(root);
+        Case("made by the window", "lilMCR,Body,Eye", false, () => { });
+        Case("presets", "lilMCR,Body,A,B,Eye", true, () => { });
+        Case("no menu on the lilMCR object", "lilMCR,Body,Eye", false, () =>
+        {
+            Object.DestroyImmediate(Container().GetComponent<ModularAvatarMenuItem>());
+            Object.DestroyImmediate(Container().GetComponent<ModularAvatarMenuInstaller>());
+        });
+        Case("no icons from an older version", "lilMCR,Body,A,B,Eye", true, () => { foreach (var i in studio.GetComponentsInChildren<ModularAvatarMenuItem>(true)) i.Control.icon = null; });
+        Case("older layout", "lilMCR,Body,Eye,Light", false, () => Module(root.transform, MacaronContainer.LegacyLightAdjusterName, "Light"));
+        Case("only the older layout", "lilMCR,Light,Eye", false, () =>
+        {
+            Object.DestroyImmediate(Container().gameObject);
+            Module(root.transform, MacaronContainer.LegacyLightAdjusterName, "Light");
+        });
+        Case("studio on another object", "lilMCR,Body,Eye", false, () => studio.transform.SetParent(Child(root.transform, "Mine", 0, 0), false));
+        Require(log.Count == 0, string.Join(" | ", log));
+
+        // An entry the user moved into a submenu of their own stays there.
+        Avatar(); studio.toggle.enabled = true; studio.toggle.menuDisplayName = "Body"; Sync();
+        Module(root.transform, "Own", "Own");
+        studio.transform.SetParent(root.transform.Find("Own"), false);
+        AvatarProcessor.ProcessAvatar(root);
+        string own = Tree(root.GetComponent<VRCAvatarDescriptor>().expressionsMenu);
+        Object.DestroyImmediate(root);
+        Debug.Log("BODY INFO menu, moved by the user: " + own);
+        Require(own.Contains("Own[Body]") && own.IndexOf("Body") == own.LastIndexOf("Body"), "moved by the user: " + own);
+    }
+
+    // The lilMCR object is switched off: the switch still has to work, so it is not put below that object.
+    static void OneMenuContainerOff()
+    {
+        Avatar(false);
+        var container = MacaronContainer.EnsureRoot(root, false).gameObject;
+        container.AddComponent<ModularAvatarMenuInstaller>();
+        var item = container.AddComponent<ModularAvatarMenuItem>();
+        item.label = "lilMCR"; item.MenuSource = SubmenuSource.Children;
+        item.Control = new VRCExpressionsMenu.Control { name = "lilMCR", icon = icons[0], type = VRCExpressionsMenu.Control.ControlType.SubMenu };
+        container.SetActive(false);
+        var entry = new GameObject("Entry"); entry.transform.SetParent(root.transform, false);
+        entry.AddComponent<ModularAvatarMenuItem>().Control = new VRCExpressionsMenu.Control { name = "Entry", type = VRCExpressionsMenu.Control.ControlType.Toggle, parameter = new VRCExpressionsMenu.Control.Parameter { name = "P" } };
+        MacaronLightAdjuster.PlaceInRootMenu(root, entry);
+        Require(entry.activeInHierarchy, "the entry is switched off with the lilMCR object");
+        AvatarProcessor.ProcessAvatar(root);
+        var menu = root.GetComponent<VRCAvatarDescriptor>().expressionsMenu;
+        Require(menu.controls.Count == 1 && menu.controls[0].subMenu.controls.Single().name == "Entry", "not in the lilMCR menu: " + BuiltMenu());
+    }
+
     static EditorWindow Open() { var w = (EditorWindow)ScriptableObject.CreateInstance(Win); Call(w, Win, "SetAvatar", root); return w; }
     static BodyStudioDraft Draft(EditorWindow w) => (BodyStudioDraft)Win.GetField("workingDraft", All).GetValue(w);
     static bool Dirty(EditorWindow w) => (bool)Call(w, Win, "IsDraftDirty");
@@ -790,7 +873,8 @@ public static class BodyStudioChecks
     }
 
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, RigidLock, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
-        FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole };
+        FloorRules, TwoStudios, PoseClone, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
+        OneMenu, OneMenuContainerOff };
 
     static void InOpenScene(Action test)
     {

@@ -42,23 +42,19 @@ namespace lilMCR.SoftPhysics
             var root = new GameObject("MCR_SoftMenu");
             state.root = root;
             root.SetActive(false);
-            Transform container = MacaronContainer.FindRoot(avatar);
-            var owner = container != null && container.gameObject.activeInHierarchy ? container.GetComponent<ModularAvatarMenuItem>() : null;
-            bool nested = owner != null && owner.enabled && owner.MenuSource == SubmenuSource.Children
-                && owner.Control != null && owner.Control.type == Control.ControlType.SubMenu;
-            root.transform.SetParent(nested ? container : avatar.transform, false);
-            if (!nested) root.AddComponent<ModularAvatarMenuInstaller>();
-            Item(root, SoftText.T("柔體物理"), Control.ControlType.SubMenu, null);
+            root.transform.SetParent(avatar.transform, false);
+            Item(root, SoftText.T("柔體物理"), Control.ControlType.SubMenu, null, "MCR_Icon_Soft");
+            MacaronLightAdjuster.PlaceInRootMenu(avatar, root);
 
             state.motion = Motion;
             parameters.Add(Config(Motion, ParameterSyncType.Bool));
-            Item(Child(root, "Motion"), SoftText.T("晃動"), Control.ControlType.Toggle, Motion);
+            Item(Child(root, "Motion"), SoftText.T("晃動"), Control.ControlType.Toggle, Motion, "MCR_Icon_SoftMotion");
             if (shapes)
             {
                 bool strength = settings.menu == SoftMenu.Strength;
                 state.shape = Shape;
                 parameters.Add(Config(Shape, strength ? ParameterSyncType.Float : ParameterSyncType.Bool));
-                Item(Child(root, "Shape"), SoftText.T("變形"), strength ? Control.ControlType.RadialPuppet : Control.ControlType.Toggle, Shape);
+                Item(Child(root, "Shape"), SoftText.T("變形"), strength ? Control.ControlType.RadialPuppet : Control.ControlType.Toggle, Shape, "MCR_Icon_SoftShape");
             }
             root.AddComponent<ModularAvatarParameters>().parameters = parameters;
             root.SetActive(true);
@@ -73,13 +69,14 @@ namespace lilMCR.SoftPhysics
             return go;
         }
 
-        static void Item(GameObject go, string label, Control.ControlType type, string parameter)
+        static void Item(GameObject go, string label, Control.ControlType type, string parameter, string icon)
         {
             var item = go.AddComponent<ModularAvatarMenuItem>();
             bool radial = type == Control.ControlType.RadialPuppet;
             item.Control = new Control
             {
                 name = label,
+                icon = MacaronLightAdjuster.MenuIcon(icon),
                 type = type,
                 value = 1f,
                 parameter = new Control.Parameter { name = radial || parameter == null ? "" : parameter },
