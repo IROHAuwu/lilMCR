@@ -219,6 +219,12 @@
         [HideInInspector] _MCR_IndentBreastShadow ("Indent Breast Shadow (rgb), Strength (a)", Color) = (0.68,0.56,0.58,0.35)
         [HideInInspector] _MCR_IndentBreastLook ("Indent Breast Shadow Range (x), Shadow Softness (y), Normal Strength (z)", Vector) = (1.35,1.2,0.55,0)
         [HideInInspector] _MCR_IndentBreastFrame ("Indent Breast Shape: Half Size (x), Right Mark Higher (y), Further In Front (z), Step Back Under Clothes (w)", Vector) = (0.07,0,0,0)
+        [HideInInspector] _MCR_IndentWorn0 ("Indent Clothes Worn 1-4", Vector) = (1,1,1,1)
+        [HideInInspector] _MCR_IndentWorn1 ("Indent Clothes Worn 5-8", Vector) = (1,1,1,1)
+        [HideInInspector] _MCR_IndentWorn2 ("Indent Clothes Worn 9-12", Vector) = (1,1,1,1)
+        [HideInInspector] _MCR_IndentWorn3 ("Indent Clothes Worn 13-16", Vector) = (0,0,0,0)
+        [HideInInspector] _MCR_IndentWorn4 ("Indent Clothes Worn 17-20", Vector) = (0,0,0,0)
+        [HideInInspector] _MCR_IndentWorn5 ("Indent Clothes Worn 21-24", Vector) = (0,0,0,0)
         [HideInInspector] [NoScaleOffset] _MCR_IndentBreastShape ("Indent Breast Shape", 2D) = "black" {}
 
         // Optional finishing effects. With GT7 at zero, the original output is unchanged.

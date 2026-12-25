@@ -41,6 +41,7 @@ mcrCaptureV2F mcrCaptureVert(mcrCaptureAppdata input)
         uvMain = lilCalcUV(input.uv0, _MainTex_ST, _MainTex_ScrollRotate);
     #endif
     float unusedShadow = 0.0;
+    MCR_INDENT_UV6_NOW(input.uv6)
     Macaron_IndentOS(input.positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, false, unusedShadow);
 #endif
     lilVertexPositionInputs p = lilGetVertexPositionInputs(input.positionOS);

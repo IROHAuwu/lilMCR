@@ -58,7 +58,7 @@ public static class SoftPhysicsChecks
         foreach (Action test in new Action[] { Tuning, ShareCode, FieldIsOneToOne, SlidesAroundTheRibs, SensorIsMonotonic, BuildKeepsLayers, ArmsFitTheAvatar, CollidersOfTheAvatar, AutoKeepsTheRank, AutoKeepsEveryRank, CostIsWhatTheSdkCounts, ChainsNextToEachOther, SharedPhysBoneIsSplit, SwitchedOffPhysBonesAreWoken, MixedChainIsLeftAlone, OtherRigs, SideParameters, MotionSwitchOfOneObject, MenuGoesWithTheRig, SliderExtremes,
             ZonesKeepRestAndLayers, FullVerticesSwitchZonesOff, FlatBoneSwitchesZonesOff, MenuParameters, MenuReachesToggledBones, SkinPressMaterials, PlainMaterials, LayersUnderPutAwayClothes, PressLook, SkinPressSwitchedPerMesh, HiddenSkinKeepsItsSize, SimulatorSettles, SpreadsOnTheBack, PreviewLeavesTheSceneAlone, MouseTurnsTheBody,
             NoShapeGoesBelowZero, ParametersOfTheAvatar, MenuOnlyWithShapes, ClosedPreviewStaysClosed, ClosedPreviewLeavesNothing, PreviewKeepsRunning, OddMeshesAndScales, BothSidesMeet, HeldSideStays, AnimationsPlay, WalkAndRunAreReal, NoCostWithoutTheComponent,
-            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, ClothesFollowTheSkin, PressedSkinStaysWhole, CoveredSkinStepsBack, SettingsShowAtOnce, RingsTurnOneAxis })
+            SmallTrianglesHaveNormals, DepthOfLayersIsEven, ValleyIsFound, ClothesFollowTheSkin, PressedSkinStaysWhole, CoveredSkinStepsBack, ClothesComeOffInGame, ManyClothesComeOff, SettingsShowAtOnce, RingsTurnOneAxis })
         {
             try { test(); }
             catch (Exception e)
@@ -463,13 +463,14 @@ public static class SoftPhysicsChecks
             Play(clip);
         }
 
-        void Play(AnimationClip clip)
+        /// <summary>One FX layer with a state per clip.</summary>
+        public void Play(params AnimationClip[] clips)
         {
             var machine = new AnimatorStateMachine { name = "Toggle" };
             // AddState and AddLayer record undo steps, which mark the open scene as changed.
-            var state = new AnimatorState { name = "On", motion = clip };
-            machine.states = new[] { new ChildAnimatorState { state = state } };
-            machine.defaultState = state;
+            var states = clips.Select(c => new AnimatorState { name = clips.Length == 1 ? "On" : c.name, motion = c }).ToArray();
+            machine.states = states.Select(s => new ChildAnimatorState { state = s }).ToArray();
+            machine.defaultState = states[0];
             var controller = new AnimatorController { name = "ToggleFX" };
             controller.layers = new[] { new AnimatorControllerLayer { name = "Toggle", defaultWeight = 1f, stateMachine = machine } };
             var d = root.GetComponent<VRCAvatarDescriptor>();
@@ -478,7 +479,9 @@ public static class SoftPhysicsChecks
             {
                 new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller, isEnabled = true },
             };
-            owned.AddRange(new Object[] { clip, state, machine, controller });
+            owned.AddRange(clips);
+            owned.AddRange(states);
+            owned.AddRange(new Object[] { machine, controller });
         }
 
         public GameObject Build()
@@ -1767,7 +1770,7 @@ public static class SoftPhysicsChecks
                     // Lengths in the material are for an avatar at scale 1, the shader scales them.
                     Vector4 frame = m.GetVector("_MCR_IndentBreastFrame");
                     var shape = m.GetTexture("_MCR_IndentBreastShape") as Texture2D;
-                    Check(label + $"the shape between them {1000f * frame.x:F1}", shape != null && shape.width == 64 && shape.height == 64 && Mathf.Abs(frame.x * size - 1.25f * left.lossyScale.x) < 0.2f * left.lossyScale.x);
+                    Check(label + $"the shape between them {1000f * frame.x:F1}", shape != null && shape.width == 64 && shape.height == 128 && !shape.isReadable && Mathf.Abs(frame.x * size - 1.25f * left.lossyScale.x) < 0.2f * left.lossyScale.x);
                 }
                 Check(label + $"between them {1000f * l:F1} {1000f * r:F1}", l > 0f && r > 0f && Mathf.Abs(l - left.lossyScale.y) < 1e-4f && Mathf.Abs(r - right.lossyScale.y) < 1e-4f);
                 foreach (Transform t in new[] { left, right })
@@ -2416,7 +2419,7 @@ public static class SoftPhysicsChecks
         #define LIL_SAMPLE_2D_LOD(t,s,u,l) t.SampleLevel(s,u,l)
         #define LIL_COMMON_INCLUDED 1
         #define LIL_MATRIX_M _TestMatrix
-        float4x4 _TestView, _TestProj; float _TestStep; float4 _TestCorners, _TestSides;
+        float4x4 _TestView, _TestProj; float _TestStep, _TestShow; float4 _TestCorners, _TestSides;
         #define LIL_MATRIX_V _TestView
         #define LIL_MATRIX_P _TestProj
         struct lilFragData { float3 N,origN,L,V,reflectionN,matcapN,matcap2ndN; float3x3 TBN,cameraMatrix; float ln,nvabs,nv; float2 uvRim,uvMat,uvMain; };
@@ -2430,6 +2433,7 @@ public static class SoftPhysicsChecks
         {
             float shade = 0.0;
             float4 p = i.p; float3 n = i.n; float4 t = i.t;
+            MCR_INDENT_UV6_NOW(i.uv6)
             Macaron_IndentOS(p, n, t, i.uv6, i.uv, true, shade);
             V o;
             o.w = float4(lilTransformOStoWS(p.xyz), i.id + 1.0);
@@ -2440,6 +2444,7 @@ public static class SoftPhysicsChecks
                 MCR_INDENT_UV6_TRI(i.uv6.y, float2(_TestSides.x, _TestCorners.x), float2(_TestSides.y, _TestCorners.y), float2(_TestSides.z, _TestCorners.z), bary)
             }
             if(_TestStep > 0.5) MCR_IndentStepBack(o.w.xyz, i.uv6);
+            if(_TestShow > 0.5) o.w.xyz = float3(i.uv6, 0.0);
             float2 at = (float2(i.id % (uint)_TestSize.x, i.id / (uint)_TestSize.x) + 0.5) / _TestSize.xy * 2.0 - 1.0;
             #if UNITY_UV_STARTS_AT_TOP
                 at.y = -at.y;
@@ -2456,8 +2461,9 @@ public static class SoftPhysicsChecks
 
     /// <summary>World places of all vertices of a renderer of the preview, before and after Skin Press. With a camera: where the
     /// depth of the skin is drawn for it. With corners: as a point of a tessellated triangle that has these
-    /// three values in UV6.y, and in UV6.x those of sides.</summary>
-    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null, Vector3? corners = null, Vector3 sides = default)
+    /// three values in UV6.y, and in UV6.x those of sides. With worn, the numbers of the switched clothes: what is left of UV6
+    /// instead of the places.</summary>
+    static void Pressed(Shader shader, SkinnedMeshRenderer r, out Vector3[] before, out Vector3[] after, Matrix4x4? view = null, Matrix4x4? projection = null, Vector3? corners = null, Vector3 sides = default, Vector4[] worn = null)
     {
         Material from = r.sharedMaterials.First(m => m != null && m.IsKeywordEnabled("_MCR_INDENT_BREAST_ON"));
         var material = new Material(shader);
@@ -2494,7 +2500,9 @@ public static class SoftPhysicsChecks
             points.SetIndices(Enumerable.Range(0, n).ToArray(), MeshTopology.Points, 0);
             var block = new MaterialPropertyBlock();
             r.GetPropertyBlock(block);
-            foreach (string x in new[] { "MCR_Indent", "MCR_SoftPair" })
+            for (int i = 0; worn != null && i < worn.Length; i++) material.SetVector("_MCR_IndentWorn" + i, worn[i]);
+            material.SetFloat("_TestShow", worn != null ? 1f : 0f);
+            foreach (string x in worn != null ? new string[0] : new[] { "MCR_Indent", "MCR_SoftPair" })
             {
                 material.SetMatrixArray("_VRChatContact_Transforms_" + x, block.GetMatrixArray("_VRChatContact_Transforms_" + x));
                 material.SetVectorArray("_VRChatContact_Data_" + x, block.GetVectorArray("_VRChatContact_Data_" + x));
@@ -2801,6 +2809,158 @@ public static class SoftPhysicsChecks
                     }
                     finally { Object.DestroyImmediate(w); }
                 }
+        }
+        finally { Object.DestroyImmediate(shader); }
+    }
+
+    // Clothes that a menu takes off and puts on: by the object, by an object above it, by the renderer. In every combination the skin
+    // and what lies between has to know what covers it, exactly as an avatar that was built in these clothes.
+    static void ClothesComeOffInGame()
+    {
+        if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+        Shader shader = Pressing(), look = Shader.Find("Macaron/lilToon");
+        Check("test shader: " + string.Join(" / ", ShaderUtil.GetShaderMessages(shader).Select(m => m.message)), !ShaderUtil.ShaderHasError(shader));
+        // What is worn when the avatar is built: shirt, outfit, its dress, coat.
+        bool[] start = { true, true, true, false };
+        Fixture Dressed(bool[] worn)
+        {
+            var f = new Fixture(true);
+            SkinnedMeshRenderer dress = f.Patch("Dress", 24, 0.012f, 0.7f), coat = f.Patch("Coat", 24, 0.03f, 0.7f);
+            Half(f.cloth);
+            var outfit = new GameObject("Outfit");
+            outfit.transform.SetParent(f.root.transform, false);
+            dress.transform.SetParent(outfit.transform, false);
+            f.body.sharedMaterial = f.Own(new Material(look) { name = "Skin" });
+            f.cloth.sharedMaterial = dress.sharedMaterial = coat.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
+            f.cloth.gameObject.SetActive(worn[0]);
+            outfit.SetActive(worn[1]);
+            dress.enabled = worn[2];
+            coat.gameObject.SetActive(worn[3]);
+            return f;
+        }
+        try
+        {
+            var kinds = new[] { ("Shirt", typeof(GameObject), "m_IsActive"), ("Outfit", typeof(GameObject), "m_IsActive"), ("Outfit/Dress", typeof(SkinnedMeshRenderer), "m_Enabled"), ("Coat", typeof(GameObject), "m_IsActive") };
+            using (Fixture f = Dressed(start))
+            {
+                // One clip per combination, like an outfit menu.
+                f.Play(Enumerable.Range(0, 16).Select(n =>
+                {
+                    var clip = new AnimationClip { name = "Wear" + n };
+                    for (int i = 0; i < 4; i++)
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(kinds[i].Item1, kinds[i].Item2, kinds[i].Item3), AnimationCurve.Constant(0f, 1f, (n >> i & 1) != 0 ? 1f : 0f));
+                    return clip;
+                }).ToArray());
+                AnimationClip[] own = ((AnimatorController)f.root.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers[0].animatorController).animationClips;
+                int before = own.Sum(c => AnimationUtility.GetCurveBindings(c).Length);
+                GameObject built = f.Build();
+                Check("the user's clips stay", own.Sum(c => AnimationUtility.GetCurveBindings(c).Length) == before);
+                var d = built.GetComponent<VRCAvatarDescriptor>();
+                AnimationClip[] clips = ((AnimatorController)d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController).animationClips;
+                Check("no parameter for it", d.expressionParameters == null || d.expressionParameters.parameters.All(p => p.name.StartsWith("MCR_Soft/")));
+                var skins = built.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                foreach (SkinnedMeshRenderer r in skins)
+                    foreach (Material m in r.sharedMaterials)
+                        Check("the picture is final", !m.GetTexture("_MCR_IndentBreastShape").isReadable);
+                float[] Covered(SkinnedMeshRenderer r, Vector4[] worn)
+                {
+                    Pressed(shader, r, out _, out Vector3[] left, worn: worn);
+                    Check($"only the plain marks are left of {r.name}", left.All(p => p.y > -1.001f && p.y < 192f + 256f));
+                    return left.Select(p => p.y > 1.001f && p.y < 192f ? 1f : 0f).ToArray();
+                }
+                Vector4[] Set(SkinnedMeshRenderer r, AnimationClip clip)
+                {
+                    var worn = Enumerable.Range(0, 6).Select(i => r.sharedMaterial.GetVector("_MCR_IndentWorn" + i)).ToArray();
+                    if (clip == null) return worn;
+                    foreach (EditorCurveBinding b in AnimationUtility.GetCurveBindings(clip))
+                        if (b.propertyName.StartsWith("material._MCR_IndentWorn") && b.path == AnimationUtility.CalculateTransformPath(r.transform, built.transform))
+                        {
+                            Check("the type of the renderer", b.type == typeof(SkinnedMeshRenderer));
+                            worn[b.propertyName["material._MCR_IndentWorn".Length] - '0']["xyzw".IndexOf(b.propertyName.Last())] = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0.5f);
+                        }
+                    return worn;
+                }
+                int skin = 0, naked = 0;
+                // -1: before any animation has run.
+                foreach (int n in new[] { -1, 15, 0, 1, 2, 4, 6, 7, 8, 9, 14 })
+                {
+                    bool[] worn = n < 0 ? start : Enumerable.Range(0, 4).Select(i => (n >> i & 1) != 0).ToArray();
+                    using (Fixture g = Dressed(worn))
+                    {
+                        var same = g.Build().GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                        foreach (SkinnedMeshRenderer r in skins)
+                        {
+                            bool seen = r.name == "Body" || r.name == "Shirt" && worn[0] || r.name == "Dress" && worn[1] && worn[2] || r.name == "Coat" && worn[3];
+                            if (!seen) continue;
+                            float[] is0 = Covered(r, Set(r, n < 0 ? null : clips.First(c => c.name == "Wear" + n)));
+                            var uv = new List<Vector2>();
+                            same.First(x => x.name == r.name).sharedMesh.GetUVs(6, uv);
+                            Check("no groups without a switch", uv.All(p => p.y < 448f));
+                            int wrong = uv.Where((p, i) => (p.y > 1.001f && p.y < 192f ? 1f : 0f) != is0[i]).Count(), covered = is0.Count(x => x > 0f);
+                            Check($"wear {n}, {r.name}: {covered} covered, {wrong} not as built that way", wrong == 0);
+                            if (r.name != "Body") continue;
+                            if (n == 15) skin = covered;
+                            if (n == 0) naked = covered;
+                        }
+                    }
+                }
+                Check($"dressed {skin}, undressed {naked}", skin > 300 && naked == 0);
+            }
+            // Always switched to what it is, or only the clothes of someone else: nothing to ask, nothing added.
+            using (Fixture f = Dressed(start))
+            {
+                f.AnimateActive("Shirt");
+                GameObject built = f.Build();
+                AnimationClip[] clips = ((AnimatorController)built.GetComponent<VRCAvatarDescriptor>().baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController).animationClips;
+                Check("never off: no curves", clips.All(c => AnimationUtility.GetCurveBindings(c).All(b => !b.propertyName.Contains("_MCR_IndentWorn"))));
+            }
+        }
+        finally { Object.DestroyImmediate(shader); }
+    }
+
+    // A wardrobe with more switches than there is room for. The ones without a place count as they were when the avatar was built.
+    static void ManyClothesComeOff()
+    {
+        if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
+        Shader shader = Pressing(), look = Shader.Find("Macaron/lilToon");
+        try
+        {
+            using (var f = new Fixture(true))
+            {
+                f.body.sharedMaterial = f.Own(new Material(look) { name = "Skin" });
+                Material cloth = f.cloth.sharedMaterial = f.Own(new Material(look) { name = "Cloth" });
+                const int count = 30;
+                f.cloth.gameObject.SetActive(false);
+                for (int i = 0; i < count; i++)
+                {
+                    SkinnedMeshRenderer r = f.Patch("Wear" + i, 12, 0.004f + 0.0005f * i, 0.7f);
+                    r.sharedMaterial = cloth;
+                    r.gameObject.SetActive(i == 3);
+                }
+                f.Play(Enumerable.Range(0, count + 1).Select(n =>
+                {
+                    var clip = new AnimationClip { name = "Only" + n };
+                    for (int i = 0; i < count; i++)
+                        AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Wear" + i, typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0f, 1f, i == n ? 1f : 0f));
+                    return clip;
+                }).ToArray());
+                GameObject built = f.Build();
+                var d = built.GetComponent<VRCAvatarDescriptor>();
+                AnimationClip[] clips = ((AnimatorController)d.baseAnimationLayers.First(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController).animationClips;
+                SkinnedMeshRenderer body = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(r => r.name == "Body");
+                int Covered(AnimationClip clip)
+                {
+                    var worn = Enumerable.Range(0, 6).Select(i => body.sharedMaterial.GetVector("_MCR_IndentWorn" + i)).ToArray();
+                    foreach (EditorCurveBinding b in clip != null ? AnimationUtility.GetCurveBindings(clip) : new EditorCurveBinding[0])
+                        if (b.propertyName.StartsWith("material._MCR_IndentWorn") && b.path == "Body")
+                            worn[b.propertyName["material._MCR_IndentWorn".Length] - '0']["xyzw".IndexOf(b.propertyName.Last())] = AnimationUtility.GetEditorCurve(clip, b).Evaluate(0.5f);
+                    Pressed(shader, body, out _, out Vector3[] left, worn: worn);
+                    return left.Count(p => p.y > 1.001f && p.y < 192f);
+                }
+                int first = Covered(null);
+                int[] each = Enumerable.Range(0, count + 1).Select(n => Covered(clips.First(c => c.name == "Only" + n))).ToArray();
+                Check($"many: {string.Join(" ", each)}, at first {first}", first > 300 && each[3] == first && each[count] == 0 && each.Take(count).Count(n => n > 300) >= 24);
+            }
         }
         finally { Object.DestroyImmediate(shader); }
     }

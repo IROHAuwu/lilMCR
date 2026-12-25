@@ -17,7 +17,7 @@ namespace liltoon_MCR.Indent
         private const float PositionQuantizeScale = 10000f;
         private const float SmallMesh = 0.02f;
         private const float HandOffset = 4f;
-        private const int BareSteps = 64;            // more than a depth can have
+        private const int GroupSteps = 64;           // more than a depth can have
         private const float ShareSteps = 64f;       // for a whole share; the shader holds the same number, times HandOffset
         private const float HandWeightThreshold = 0.5f;
         /// <summary>For a mesh that has no tangents. The shader uses the same one.</summary>
@@ -65,6 +65,8 @@ namespace liltoon_MCR.Indent
             public byte steps;
             /// <summary>All of it is put away: the vertex is bare at the moment.</summary>
             public bool bare;
+            /// <summary>Not 0: whether anything covers it depends on what is worn in game. See MacaronIndentSwitches.</summary>
+            public byte group;
             /// <summary><see cref="normal"/> takes the place of the vertex's own smooth normal.</summary>
             public bool turned;
             /// <summary>The direction it is pressed in, encoded in the tangent space of the vertex.</summary>
@@ -129,7 +131,7 @@ namespace liltoon_MCR.Indent
                     int steps = Mathf.RoundToInt(ShareSteps * Mathf.Clamp(shares[i], -1f, 1f));
                     if (Mathf.Abs(steps) > 1) oct.x += HandOffset * steps;
                 }
-                oct.y += HandOffset * (cover.bare ? BareSteps + cover.steps : cover.steps);
+                oct.y += HandOffset * (GroupSteps * (cover.group > 0 ? cover.group : cover.bare ? 1 : 0) + cover.steps);
                 uv6.Add(oct);
             }
 

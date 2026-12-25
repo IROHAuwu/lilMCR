@@ -173,9 +173,9 @@ void Macaron_TransparentDepthDither(inout float alpha, float2 posCS)
         #define MCR_INDENT_UPDATE_NORMALS true
     #endif
     #if MCR_INDENT_FS_COMPILED
-        #define MCR_INDENT_OS_CALL { float mcrIndS = 0.0; float4 mcrIndPH = 0.0; float3 mcrIndN = float3(0.0, 1.0, 0.0); Macaron_IndentOS_Ex(positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, MCR_INDENT_UPDATE_NORMALS, mcrIndS, mcrIndPH, mcrIndN); mcrIndentPosHandVS = mcrIndPH; mcrIndentSmoothWSVS = mcrIndN; }
+        #define MCR_INDENT_OS_CALL MCR_INDENT_UV6_NOW(input.uv6) { float mcrIndS = 0.0; float4 mcrIndPH = 0.0; float3 mcrIndN = float3(0.0, 1.0, 0.0); Macaron_IndentOS_Ex(positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, MCR_INDENT_UPDATE_NORMALS, mcrIndS, mcrIndPH, mcrIndN); mcrIndentPosHandVS = mcrIndPH; mcrIndentSmoothWSVS = mcrIndN; }
     #else
-        #define MCR_INDENT_OS_CALL { float mcrIndS = 0.0; Macaron_IndentOS(positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, MCR_INDENT_UPDATE_NORMALS, mcrIndS); }
+        #define MCR_INDENT_OS_CALL MCR_INDENT_UV6_NOW(input.uv6) { float mcrIndS = 0.0; Macaron_IndentOS(positionOS, input.normalOS, input.tangentOS, input.uv6, uvMain, MCR_INDENT_UPDATE_NORMALS, mcrIndS); }
     #endif
 #else
     #define MCR_INDENT_OS_CALL

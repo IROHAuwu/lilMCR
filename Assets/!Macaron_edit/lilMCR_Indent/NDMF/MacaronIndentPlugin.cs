@@ -502,9 +502,10 @@ namespace liltoon_MCR.Indent
             // Both go into UV6 only. Measured before the first component changes a mesh.
             Dictionary<Renderer, SmoothNormalBaker.Cover[]> layers = null;
             Dictionary<Renderer, float[]> shares = null;
+            MacaronIndentSwitches switches = null;
             if (Array.Exists(components, c => c != null && c.enabled && c.gameObject.activeInHierarchy && c.bakeSmoothNormals))
             {
-                layers = MacaronIndentLayers.Measure(ctx.AvatarRootObject);
+                layers = MacaronIndentLayers.Find(ctx.AvatarRootObject, true, out switches);
                 shares = MacaronIndentShares.Measure(ctx.AvatarRootObject);
             }
 
@@ -601,6 +602,9 @@ namespace liltoon_MCR.Indent
                 animated.Look,
                 animatedTessMats,
                 cloneCache);
+
+            switches?.Write(o => ctx.IsTemporaryAsset(o), o => ctx.AssetSaver.SaveAsset(o));
+            MacaronIndentSwitches.Seal(switches, allTargetRenderers);
         }
 
         // A material object key replaces the entire slot, including the build-only keyword/UV6/Tessellation fixes.
