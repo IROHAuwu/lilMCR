@@ -545,7 +545,7 @@ public static class ColorChecks
                 processor.GetMethod("ProcessAvatar", new[] { typeof(GameObject) }).Invoke(null, new object[] { second });
                 Check(own ? "target on the same avatar" : "target on another avatar", a.sharedMaterial == m && (b.sharedMaterial != m) == own, "other avatar kept=" + (a.sharedMaterial == m) + " own avatar recolored=" + (b.sharedMaterial != m));
             }
-            finally { Object.DestroyImmediate(first); Object.DestroyImmediate(second); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); processor.GetMethod("CleanTemporaryAssets", All).Invoke(null, null); }
+            finally { Object.DestroyImmediate(first); Object.DestroyImmediate(second); processor.GetMethod("CleanTemporaryAssets", All).Invoke(null, null); foreach (var o in trash) if (o) Object.DestroyImmediate(o); trash.Clear(); }
         }
     }
     // Automatic streaks come in left / right pairs, also on an avatar that is turned in the scene.
@@ -651,7 +651,8 @@ public static class ColorChecks
         });
         run("CC Clip", root =>
         {
-            var clip = new AnimationClip { legacy = true }; trash.Add(clip); clip.SetCurve("A", typeof(MeshRenderer), "material._UseMatCap", AnimationCurve.Constant(0, 1, 1)); root.AddComponent<Animation>().AddClip(clip, "on");
+            var clip = new AnimationClip(); clip.SetCurve("A", typeof(MeshRenderer), "material._UseMatCap", AnimationCurve.Constant(0, 1, 1)); AssetDatabase.CreateAsset(clip, Dir + "/On.anim");
+            root.AddComponent<Animator>().runtimeAnimatorController = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPathWithClip(Dir + "/On.controller", clip);
         }, (c, session, result) => Check("feature that a clip switches on", recolored(result), "textures=" + count(result)));
         run("CC Menu", root =>
         {

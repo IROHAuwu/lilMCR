@@ -815,8 +815,8 @@ public static class MeshSafetyChecks
         {
             Undo.RevertAllDownToGroup(group);
             if (avatar != null) Object.DestroyImmediate(avatar);
-            foreach (Mesh m in Resources.FindObjectsOfTypeAll<Mesh>()) if (m.name == "Cloth" && m.hideFlags == HideFlags.HideAndDontSave) Object.DestroyImmediate(m);
             nadena.dev.ndmf.AvatarProcessor.CleanTemporaryAssets();
+            foreach (Mesh m in Resources.FindObjectsOfTypeAll<Mesh>()) if (m.name == "Cloth" && m.hideFlags == HideFlags.HideAndDontSave) Object.DestroyImmediate(m);
             AssetDatabase.DeleteAsset(output);
             if (!hadFolder) AssetDatabase.DeleteAsset("Assets/lilMCR/MeshEditor");
             if (!hadParent) AssetDatabase.DeleteAsset("Assets/lilMCR");
