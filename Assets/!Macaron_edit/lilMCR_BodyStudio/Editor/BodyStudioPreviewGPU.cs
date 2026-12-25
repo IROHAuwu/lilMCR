@@ -2194,10 +2194,10 @@ namespace lilMCR.BodyStudio
                 u[w] = d;
                 weldNormal[w] = pushNormal[v];
                 need[w] = Mathf.Max(0f, graph.IsWeldRigid[w] ? -1f - disp[v].w : disp[v].w);
+                if (graph.IsWeldRigid[w]) u[w] = weldNormal[w] * need[w];    // the smoothing leaves rigid pieces at zero
             }
 
-            BodyClothGuard.ApplyDisplacementSlopeGuard(graph, rest.Tris, weldPost, need, weldNormal, settings.maxEdgeStrain, u);
-            BodyClothGuard.ApplyRigidIslandsKabsch(graph, rest.WeldRestWorld, weldPost, weldOrigDist, need, weldNormal, settings.dCap, u);
+            BodyClothGuard.KeepInOnePiece(graph, rest.Tris, rest.WeldRestWorld, weldPost, weldOrigDist, need, weldNormal, settings, u);
 
             for (int v = 0; v < rest.ClothVertCount; v++)
             {
