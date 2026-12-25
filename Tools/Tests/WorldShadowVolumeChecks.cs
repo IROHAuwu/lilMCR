@@ -65,10 +65,13 @@ public static class WorldShadowVolumeChecks
         mesh.RecalculateBounds();
         filter.sharedMesh = mesh;
         p.GetComponent<MeshRenderer>().sharedMaterial.SetFloat("_VolumeScale", 1);
+        p.localPosition = p.parent.Find("Capture").localPosition;
+        p.localScale = Vector3.one;
         var clip = Clip;
         AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Projection", typeof(GameObject), "m_IsActive"), new AnimationCurve(new Keyframe(0, 1)));
         foreach (string axis in new[] { "x", "y", "z" })
-            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Projection", typeof(Transform), "m_LocalScale." + axis), null);
+            foreach (string property in new[] { "m_LocalScale.", "m_LocalPosition." })
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Projection", typeof(Transform), property + axis), null);
     }
 
     static float Top(bool withModule) =>
@@ -89,7 +92,6 @@ public static class WorldShadowVolumeChecks
             Require(Mathf.Abs(Top(true) - body) < 1e-4f, step + ": top " + Top(true) + " instead of " + body + " at " + t + " s");
             Require(!Projection.gameObject.activeSelf, step + ": volume on at " + t + " s");
         }
-        // The volume itself may be above the avatar, but no larger than a few millimetres.
         Require(Projection.GetComponent<Renderer>().bounds.size.magnitude < .05f * avatar.transform.lossyScale.x + .05f, step + ": volume size");
     }
 
