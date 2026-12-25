@@ -327,13 +327,40 @@ namespace lilMCR.MenuStudio
             sibling = parent != null ? parent.childCount : 0;
             if (parent == null) return false;
             // The first slot at or after the index that lives directly under this page's object gives the position.
-            for (int i = Mathf.Max(0, index); i < page.slots.Count; i++)
-            {
-                var h = page.slots[i].MoveHandle;
-                if (h == null) h = page.slots[i].item != null ? page.slots[i].item.transform : null;
-                if (h != null && h.parent == parent) { sibling = h.GetSiblingIndex(); return true; }
-            }
+            if (index == int.MaxValue) return true;
+            for (; page != null; page = RestOf(page), index = 0)
+                for (int i = Mathf.Max(0, index); i < page.slots.Count; i++)
+                {
+                    var h = page.slots[i].MoveHandle;
+                    if (h == null) h = page.slots[i].item != null ? page.slots[i].item.transform : null;
+                    if (h != null && h.parent == parent) { sibling = h.GetSiblingIndex(); return true; }
+                }
             return true;
+        }
+
+        /// <summary>The page behind "More" of a page that was split as Modular Avatar does: both show children of one object.</summary>
+        static MSPage RestOf(MSPage page)
+        {
+            foreach (var s in page.slots)
+                if (s.kind == MSSlotKind.More && s.submenu != null && s.submenu.childRoot == page.childRoot) return s.submenu;
+            return null;
+        }
+
+        /// <summary>
+        /// The index that puts the slot on this page. A control that leaves the first page pulls one of the rest over, one
+        /// that comes to it pushes one out.
+        /// </summary>
+        static int IndexOnSplitPage(MSSlot slot, MSPage page, int index)
+        {
+            if (page.childRoot == null) return index;
+            bool fromBefore = false, fromRest = false;
+            for (var p = page.parent; p != null && p.childRoot == page.childRoot; p = p.parent) fromBefore |= p.slots.Contains(slot);
+            for (var p = RestOf(page); p != null; p = RestOf(p)) fromRest |= p.slots.Contains(slot);
+            if (fromBefore && index != int.MaxValue) index++;
+            var rest = RestOf(page);
+            if (rest == null || index == int.MaxValue && !fromRest) return index;
+            int more = page.slots.FindIndex(s => s.submenu == rest);
+            return Mathf.Min(index, fromRest ? more - 1 : more);
         }
 
         /// <summary>Creates a lightweight menu-only MA Menu Item proxy for a lilycalInventory component without moving the outfit object.</summary>
@@ -516,7 +543,7 @@ namespace lilMCR.MenuStudio
             if (!page.Editable) return false;
             Transform parent;
             int sibling;
-            if (!InsertPoint(page, index, out parent, out sibling)) return false;
+            if (!InsertPoint(page, IndexOnSplitPage(slot, page, index), out parent, out sibling)) return false;
 
             Transform handle = slot.MoveHandle;
             if (handle == null || !MSModel.CanRestructure(handle))

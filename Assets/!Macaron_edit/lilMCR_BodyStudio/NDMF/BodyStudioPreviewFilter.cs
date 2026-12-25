@@ -343,6 +343,7 @@ namespace lilMCR.BodyStudio
                 hash = unchecked(hash * 31 + r.GetInstanceID());
                 hash = unchecked(hash * 31 + (m != null ? m.GetInstanceID() : 0));
                 hash = unchecked(hash * 31 + (m != null ? m.vertexCount : 0));
+                hash = unchecked(hash * 31 + (BodyStudioBoneResolver.IsEditorOnly(r.transform, avatarRoot.transform) ? 1 : 0));
                 if (r is SkinnedMeshRenderer smr)
                 {
                     Transform[] bones = smr.bones;

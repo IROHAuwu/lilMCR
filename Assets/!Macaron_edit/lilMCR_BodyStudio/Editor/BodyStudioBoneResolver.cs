@@ -3335,6 +3335,7 @@ namespace lilMCR.BodyStudio
                 foreach (SkinnedMeshRenderer smr in avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     if (smr == null || !smr.gameObject.activeInHierarchy || smr.sharedMesh == null) continue;
+                    if (IsEditorOnly(smr.transform, avatarRoot.transform)) continue;
                     if (smr.sharedMesh.vertexCount > maxVerts)
                     {
                         maxVerts = smr.sharedMesh.vertexCount;

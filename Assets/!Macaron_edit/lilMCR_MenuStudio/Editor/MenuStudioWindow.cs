@@ -1215,7 +1215,7 @@ namespace lilMCR.MenuStudio
                 {
                     ForceDirty();
                     Rebuild();
-                    foreach (var s in page.slots) if (s.item == folder) { selected = s; renameFor = s; renameBuffer = folder.name; focusRename = true; }
+                    SelectNew(folder, true);
                 }
                 return;
             }
@@ -1226,7 +1226,8 @@ namespace lilMCR.MenuStudio
                 if (MSEdit.CanDropIntoPage(src, dst.submenu) && MSEdit.Move(src, dst.submenu, 0, avatar)) ForceDirty();
                 return;
             }
-            if (dst.kind == MSSlotKind.More && dst.submenu == null) index = offset + maxPageCap;
+            // Taking a control off this page pulls the next one over: one further, or it stays here.
+            if (dst.kind == MSSlotKind.More && dst.submenu == null) index = offset + maxPageCap + (page.slots.IndexOf(src) < offset + maxPageCap ? 1 : 0);
             if (MSEdit.Move(src, page, index, avatar)) ForceDirty();
         }
 
@@ -1400,6 +1401,19 @@ namespace lilMCR.MenuStudio
                 EditorGUILayout.LabelField(page.IsRoot ? MSText.T("先按上面的「開始編輯」。") : MSText.T("這一頁不能編輯。"), EditorStyles.miniLabel);
         }
 
+        /// <summary>Selects a control that was just made. On a long page it can be behind "More".</summary>
+        void SelectNew(ModularAvatarMenuItem item, bool rename)
+        {
+            foreach (var p in new[] { page }.Concat(model.pages.Values.ToList()))
+                foreach (var s in p.slots)
+                {
+                    if (s.item != item) continue;
+                    if (p != page) Navigate(p);
+                    selected = s; renameFor = s; renameBuffer = item.name; focusRename = rename;
+                    return;
+                }
+        }
+
         void Create(MSNewKind kind, string name)
         {
             int index = selected != null ? page.slots.IndexOf(selected) + 1 : int.MaxValue;
@@ -1409,7 +1423,7 @@ namespace lilMCR.MenuStudio
             var snap = item.GetComponent<MacaronMenuSnapshot>();
             if (snap != null && avatar != null) snap.values = MSComponentGUI.CaptureNow(avatar.gameObject, snap);   // starts as the look right now
             Rebuild();
-            foreach (var s in page.slots) if (s.item == item) { selected = s; renameFor = s; renameBuffer = item.name; focusRename = kind != MSNewKind.Spacer; }
+            SelectNew(item, kind != MSNewKind.Spacer);
             Repaint();   // runs from the + Add menu, outside a GUI pass, so no ExitGUI here
         }
 

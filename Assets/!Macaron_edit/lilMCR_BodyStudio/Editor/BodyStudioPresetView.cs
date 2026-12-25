@@ -58,6 +58,7 @@ namespace lilMCR.BodyStudio
             BodyBaselineProfile baselineProfile,
             float availableWidth,
             Action<BodyStudioPresetData> applyPreset,
+            Action<string> setActiveName,
             Action<string, MessageType> setBanner)
         {
             InitStyles();
@@ -67,7 +68,7 @@ namespace lilMCR.BodyStudio
             if (cachedAnimePresets == null) cachedAnimePresets = BodyStudioPreset.GetAnimeArchetypePresets();
             IReadOnlyList<BodyStudioPresetData> userPresets = BodyStudioUserPresetStore.LoadAll();
 
-            DrawQuickSaveCard(draft, availableWidth, applyPreset, setBanner);
+            DrawQuickSaveCard(draft, availableWidth, applyPreset, setActiveName, setBanner);
             GUILayout.Space(4f);
             DrawBaselineProfileBanner(baselineProfile);
             GUILayout.Space(4f);
@@ -80,7 +81,7 @@ namespace lilMCR.BodyStudio
 
             if (showUser)
             {
-                DrawUserPresetsSection(userPresets, draft, availableWidth, applyPreset, setBanner);
+                DrawUserPresetsSection(userPresets, draft, availableWidth, applyPreset, setActiveName, setBanner);
                 GUILayout.Space(6f);
             }
 
@@ -138,6 +139,7 @@ namespace lilMCR.BodyStudio
             BodyStudioDraft draft,
             float availableWidth,
             Action<BodyStudioPresetData> applyPreset,
+            Action<string> setActiveName,
             Action<string, MessageType> setBanner)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -160,7 +162,7 @@ namespace lilMCR.BodyStudio
                         BodyStudioPresetData saved = BodyStudioUserPresetStore.SaveNew(chosenName, saveDescInput, draft);
                         if (saved != null)
                         {
-                            draft.activePresetName = saved.name;
+                            setActiveName?.Invoke(saved.name);
                             saveDescInput = "";
                             setBanner?.Invoke(BodyStudioLocalization.F("已儲存自訂預設：{0}", saved.name), MessageType.Info);
                         }
@@ -200,7 +202,7 @@ namespace lilMCR.BodyStudio
                         }
                         else
                         {
-                            setBanner?.Invoke(BodyStudioLocalization.F("無法解析剪貼簿中的 JSON：{0}", err), MessageType.Warning);
+                            setBanner?.Invoke(BodyStudioLocalization.F("無法解析剪貼簿中的 JSON：{0}", BodyStudioLocalization.T(err)), MessageType.Warning);
                         }
                     }
 
@@ -231,7 +233,7 @@ namespace lilMCR.BodyStudio
                                 }
                                 else
                                 {
-                                    setBanner?.Invoke(BodyStudioLocalization.F("無法載入預設檔案：{0}", err), MessageType.Warning);
+                                    setBanner?.Invoke(BodyStudioLocalization.F("無法載入預設檔案：{0}", BodyStudioLocalization.T(err)), MessageType.Warning);
                                 }
                             }
                             catch (Exception ex)
@@ -312,6 +314,7 @@ namespace lilMCR.BodyStudio
             BodyStudioDraft draft,
             float availableWidth,
             Action<BodyStudioPresetData> applyPreset,
+            Action<string> setActiveName,
             Action<string, MessageType> setBanner)
         {
             showUserSection = MacaronGUI.ParentFoldout(
@@ -348,7 +351,7 @@ namespace lilMCR.BodyStudio
                             {
                                 if (BodyStudioUserPresetStore.Rename(p.id, renameNameInput, renameDescInput))
                                 {
-                                    if (isActive && draft != null) draft.activePresetName = renameNameInput.Trim();
+                                    if (isActive) setActiveName?.Invoke(renameNameInput.Trim());
                                     editingPresetId = null;
                                 }
                             }

@@ -80,13 +80,21 @@ namespace liltoon_MCR.Indent
 
         protected override void Configure()
         {
+            // Before Sheer Hair, which copies the materials to sub meshes of its own.
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("nadena.dev.modular-avatar")
+                .AfterPlugin("nadena.dev.modular-avatar.late-transform-stages")
+                .AfterPlugin("liltoon_MCR.color-changer")
+                .AfterPlugin("liltoon_MCR.param-compressor")
+                .BeforePlugin("macaron.lilmcr-hair")
+                .BeforePlugin("com.anatawa12.avatar-optimizer")
+                .Run("lilMCR Contact Indent: apply scoped material slots", ApplyMaterialSlots);
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
                 .AfterPlugin("macaron.lilmcr-hair")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run("lilMCR Contact Indent: apply scoped material slots", ApplyMaterialSlots)
-                .PreviewingWith(new MacaronIndentPreviewFilter())
-                .Then.Run("lilMCR Contact Indent: snapshot target meshes", Snapshot);
+                .Run("lilMCR Contact Indent: snapshot target meshes", Snapshot)
+                .PreviewingWith(new MacaronIndentPreviewFilter());
 
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("com.anatawa12.avatar-optimizer")
@@ -957,8 +965,10 @@ namespace liltoon_MCR.Indent
             Material origin = MacaronBuildMaterialMap.ResolveOriginal(avatarRoot, src);
             bool allowIndent = (src.HasProperty("_MCR_IndentEnable") && src.GetFloat("_MCR_IndentEnable") > 0.5f)
                 || ContainsAnimated(animatedIndentMats, src, null, origin);
-            bool allowDepth = ContainsAnimated(animatedDepthMats, src, null, origin);
-            bool allowOcc = ContainsAnimated(animatedOccMats, src, null, origin);
+            // Sheer Hair marks the parts that stay without depth effects, also when an animation switches those on for the renderer.
+            bool keepNoDepth = src.GetTag(MacaronCore.KeywordNoDepthFx, false, "") == "1";
+            bool allowDepth = !keepNoDepth && ContainsAnimated(animatedDepthMats, src, null, origin);
+            bool allowOcc = !keepNoDepth && ContainsAnimated(animatedOccMats, src, null, origin);
             bool allowSkin = ContainsAnimated(animatedSkinMats, src, null, origin);
             MacaronLook keepLook = AnimatedLooks(animatedLooks, src, null, origin);
 

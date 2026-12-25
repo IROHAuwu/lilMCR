@@ -30,6 +30,10 @@ namespace lilMCR.EyeAOCap
         // zh -> { en, ja, ko }
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。", new[] {
+                "This face Renderer belongs to another avatar. Choose the face of this avatar.",
+                "この顔の Renderer は別のアバターのものです。このアバター自身の顔を指定してください。",
+                "이 얼굴 Renderer는 다른 아바타의 것입니다. 이 아바타의 얼굴을 지정하세요." } },
             { "Scene 預覽", new[] {
                 "Scene Preview",
                 "Scene プレビュー",

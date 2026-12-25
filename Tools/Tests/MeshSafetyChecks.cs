@@ -690,8 +690,118 @@ public static class MeshSafetyChecks
         }
     }
 
+    // An edit starts from the mesh of the edit before it: its file name must not grow until the path is too long for Windows.
+    static void ManyEditsKeepAShortName()
+    {
+        var hips = OpenAvatar();
+        Cloth(avatar.transform, Enumerable.Range(0, 7).Select(i => i == 0 ? hips : Bone("B" + i, hips, Vector3.up * .1f * i)).ToArray());
+        for (int i = 0; i < 5; i++)
+        {
+            Op(i == 2 ? "FlipUpsideDownSelected" : "DeleteSelected", FacesOf(0));
+            string file = AssetDatabase.GetAssetPath(body.sharedMesh).Split('/').Last();
+            Require(file.StartsWith("Cloth_") && file.Length <= "Cloth_Deleted 10.asset".Length, "file after " + (i + 1) + " edits: '" + file + "'");
+        }
+    }
+
+    // The PhysBone sits on a centre bone, or both sides have one already: the mirrored chain needs its end all the same.
+    static void MirroredChainBelowOtherPhysBone()
+    {
+        foreach (string where in new[] { "centre", "both sides", "ignored" })
+        {
+            if (avatar != null) Object.DestroyImmediate(avatar);
+            var hips = OpenAvatar();
+            bool sides = where == "both sides";
+            var start = Bone(sides ? "Leg.L" : "Skirt", hips, new Vector3(sides ? .1f : 0f, 0, -.1f));
+            var goal = sides ? Bone("Leg.R", hips, new Vector3(-.1f, 0, -.1f)) : start;
+            var ribbon = Bone("Ribbon.L", start, new Vector3(.1f, .1f, 0));
+            Bone("Tip", ribbon, Vector3.up * .1f);
+            var pb = start.gameObject.AddComponent<VRCPhysBone>();
+            if (sides) goal.gameObject.AddComponent<VRCPhysBone>();
+            if (where == "ignored") pb.ignoreTransforms = new List<Transform> { ribbon };
+            Cloth(avatar.transform, hips, ribbon);
+            Op("MirrorSelected", FacesOf(1), true, true);
+            var copy = goal.Find("Ribbon.R");
+            Require(copy != null, where + ": no mirrored chain");
+            Require(copy.childCount == (where == "ignored" ? 0 : 1), where + ": " + copy.childCount + " children at the last weighted bone");
+            Require(avatar.GetComponentsInChildren<VRCPhysBone>(true).Length == (sides ? 2 : 1), where + ": number of PhysBones");
+        }
+    }
+
+    // Lashes and lips have triangles far below a millimetre. A flat or empty triangle is never hit.
+    static void PickSmallTriangles()
+    {
+        var hit = Find("liltoon_MCR.MeshEditor.MeshEditorSceneBridge").GetMethod("RayTriangleIntersect", All);
+        bool Hit(Vector3 a, Vector3 b, Vector3 c, Vector3 direction)
+        {
+            Vector3 middle = (a + b + c) / 3f;
+            return (bool)hit.Invoke(null, new object[] { new Ray(middle - direction.normalized, direction), a, b, c, 0f, false });
+        }
+        foreach (float edge in new[] { .05f, .001f, .0002f })
+        {
+            Vector3 b = Vector3.right * edge, c = Vector3.up * edge;
+            Require(Hit(Vector3.zero, b, c, Vector3.forward), "a triangle of " + edge + " m is not hit");
+            Require(!Hit(Vector3.zero, b, c, Vector3.right), "a triangle of " + edge + " m is hit from its edge");
+        }
+        Require(!Hit(Vector3.zero, Vector3.zero, Vector3.up, Vector3.forward), "an empty triangle is hit");
+    }
+
+    static SkinnedMeshRenderer BlinkingFace()
+    {
+        const int n = 12;
+        var verts = Enumerable.Range(0, n * n).Select(i => new Vector3(i % n, i / n, 0f) * .004f).ToArray();
+        var tris = new List<int>();
+        for (int y = 0; y < n - 1; y++) for (int x = 0; x < n - 1; x++) { int i = y * n + x; tris.AddRange(new[] { i, i + 1, i + n, i + 1, i + n + 1, i + n }); }
+        var mesh = new Mesh { name = "Cloth", hideFlags = HideFlags.HideAndDontSave, vertices = verts, triangles = tris.ToArray() };
+        mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        mesh.AddBlendShapeFrame("blink", 100f, verts.Select(v => Vector3.down * .01f).ToArray(), null, null);
+        mesh.AddBlendShapeFrame("eye_big", 100f, verts.Select(v => Vector3.up * .01f).ToArray(), null, null);
+        var face = new GameObject("Face").AddComponent<SkinnedMeshRenderer>();
+        face.transform.SetParent(avatar.transform, false);
+        face.sharedMesh = mesh; face.sharedMaterials = new Material[1];
+        face.SetBlendShapeWeight(1, 30f);
+        return face;
+    }
+
+    // Face Fix or Eye AO Guard copied from one avatar to another still points at the first one's face, which the build must not touch.
+    static void FaceOfAnotherAvatar()
+    {
+        foreach (bool lid in new[] { false, true }) foreach (bool own in new[] { true, false })
+        {
+            if (avatar != null) Object.DestroyImmediate(avatar);
+            string what = lid ? "Eye AO Guard" : "Face Fix";
+            OpenAvatar();
+            var first = BlinkingFace();
+            GameObject other = avatar;
+            try
+            {
+                OpenAvatar();
+                var second = BlinkingFace();
+                Mesh a = first.sharedMesh, b = second.sharedMesh;
+                var tool = new GameObject("Tool"); tool.transform.SetParent(avatar.transform, false);
+                if (lid)
+                {
+                    var c = tool.AddComponent<lilMCR.EyeAOCap.MacaronEyeAOCap>();
+                    c.sourceRenderer = own ? second : first; c.blinkShapeName = "blink"; c.menuToggle = false;
+                    c.rimMode = lilMCR.EyeAOCap.MacaronEyeAOCap.RimMode.BlinkRegion; c.outputMode = lilMCR.EyeAOCap.MacaronEyeAOCap.OutputMode.Submesh;
+                }
+                else
+                {
+                    var c = tool.AddComponent<lilMCR.FaceFix.MacaronFaceFix>();
+                    c.faceRenderer = own ? second : first; c.forcedModifiers.Add("eye_big");
+                    c.applyMode = lilMCR.FaceFix.MacaronFaceFix.ApplyMode.BakeBase;
+                }
+                nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(avatar);
+                Require(second.sharedMesh != b == own, what + (own ? " does nothing on its own avatar" : " changed a face it does not point at"));
+                Require(first.sharedMesh == a && first.sharedMaterials.Length == 1 && first.sharedMaterials[0] == null && first.GetBlendShapeWeight(1) == 30f && first.transform.childCount == 0,
+                    what + " changed the face of another avatar");
+            }
+            finally { Object.DestroyImmediate(other); }
+        }
+    }
+
     static readonly Action[] OpenProjectChecks = { HiddenSubmeshStaysHidden, DeletedRenderer, VertexWithoutWeights, MirrorPosed, MirroredChainMoves,
-        DetachedOutfitFollows, AnimatedChainStaysJoined, BoundsWithoutRootBone, SmallUnits };
+        DetachedOutfitFollows, AnimatedChainStaysJoined, BoundsWithoutRootBone, SmallUnits,
+        ManyEditsKeepAShortName, MirroredChainBelowOtherPhysBone, PickSmallTriangles, FaceOfAnotherAvatar };
 
     static void InOpenProject(Action check)
     {

@@ -560,13 +560,15 @@ namespace lilMCR.BodyStudio
             {
                 RigidSubMeshLock entry = rigidSubMeshLocks[i];
                 if (entry == null || !entry.isRigid) continue;
+                // A SubMesh number means nothing once its renderer is deleted.
+                if (entry.renderer == null && entry.material == null) continue;
                 bool rendererMatch = entry.renderer == null || entry.renderer == r;
                 if (!rendererMatch) continue;
                 bool subMeshMatch = entry.subMeshIndex < 0 || entry.subMeshIndex == subMeshIndex;
                 bool matMatch = entry.material == null || entry.material == mat;
                 if (entry.subMeshIndex >= 0 && subMeshMatch && (entry.material == null || matMatch)) return true;
                 if (entry.subMeshIndex < 0 && entry.material != null && matMatch) return true;
-                if (entry.subMeshIndex < 0 && entry.material == null && entry.renderer != null) return true;
+                if (entry.subMeshIndex < 0 && entry.material == null) return true;
             }
             return false;
         }

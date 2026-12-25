@@ -8,8 +8,8 @@ using System.Collections.Generic;
 
 namespace Chromaloom
 {
-    // The paint layers are stored in this asset: as text each pixel would take eight characters.
-    [PreferBinarySerialization] public sealed class ColorRecipe : ScriptableObject
+    // Not [PreferBinarySerialization]: the usual .gitattributes of Unity projects treats *.asset as text and would damage it.
+    public sealed class ColorRecipe : ScriptableObject
     {
         public Material start;
         public Channel[] channels;

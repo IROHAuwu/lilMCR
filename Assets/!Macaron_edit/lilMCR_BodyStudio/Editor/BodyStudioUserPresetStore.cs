@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 
@@ -388,7 +389,8 @@ namespace lilMCR.BodyStudio
 
         private static bool LooksLikeLibraryBundle(string json)
         {
-            return json.IndexOf("\"presets\"", StringComparison.Ordinal) >= 0;
+            // With the colon only the key matches, not a preset of that name.
+            return Regex.IsMatch(json, "\"presets\"\\s*:");
         }
 
         private static BodyStudioPresetData NormalizeLoadedEntry(BodyStudioPresetData item, string filePath, HashSet<string> usedIds)

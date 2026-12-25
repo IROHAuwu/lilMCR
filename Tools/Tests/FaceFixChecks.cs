@@ -288,6 +288,26 @@ public static class FaceFixChecks
         });
     }
 
+    // Mesh Editor steps back past the mesh the bake started from, to the one of the prefab: the edit is on no mesh then.
+    public static void RestoreToAnEarlierMesh()
+    {
+        WithFace((avatar, fix, mesh, clips, made) =>
+        {
+            Mesh edited = Object.Instantiate(mesh), baked = Object.Instantiate(mesh); made.Add(edited); made.Add(baked);
+            fix.originalMeshBackup = edited; fix.permanentBakedMesh = baked;
+            fix.originalBakedWeights.Add(new MacaronFaceFix.SavedWeight { name = "eye_big", weight = 60f });
+            fix.faceRenderer.sharedMesh = mesh;
+            fix.faceRenderer.SetBlendShapeWeight(1, 0f);
+            MacaronMeshEditEvents.Notify(new MacaronMeshEditEvent
+            {
+                Operation = MacaronMeshEditOperation.Restore, AvatarRoot = avatar.transform, SourceRenderer = fix.faceRenderer,
+                PreviousMesh = baked, NewMesh = mesh, SourceMeshChanged = true,
+            });
+            Require(!fix.IsPermanentBakeActive, "the bake is still active on a mesh without it");
+            Require(fix.faceRenderer.GetBlendShapeWeight(1) == 60f, "the edit is lost: " + fix.faceRenderer.GetBlendShapeWeight(1));
+        });
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch test only");
@@ -308,6 +328,7 @@ public static class FaceFixChecks
         Case("clip at the edit weight", HeldEditIsNoConflict);
         Case("clips after a permanent bake", PermanentBakeClips);
         Case("lost original mesh", LostOriginalIsNotRestored);
+        Case("restore to an earlier mesh", RestoreToAnEarlierMesh);
         Debug.Log($"FACEFIX RESULT passed={passed} failed={failed}");
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }

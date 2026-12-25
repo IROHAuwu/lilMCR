@@ -82,9 +82,9 @@ namespace lilMCR.FaceFix
 
                 Undo.RecordObject(comp, UndoLabel);
 
+                // Not only for originalMeshBackup: Mesh Editor may step back further, to the mesh of the prefab or FBX.
                 bool restoredWeights = false;
                 if (evt.NewMesh != null
-                    && evt.NewMesh == comp.originalMeshBackup
                     && comp.originalBakedWeights != null
                     && comp.originalBakedWeights.Count > 0)
                 {

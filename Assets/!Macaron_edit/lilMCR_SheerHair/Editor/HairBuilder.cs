@@ -428,7 +428,8 @@ namespace Macaron.Hair
             var mats = (state.materials ?? Array.Empty<Material>()).ToList();
             var extras = mats.Count > sub ? mats.GetRange(sub, mats.Count - sub) : new List<Material>();
             if (mats.Count > sub) mats.RemoveRange(sub, mats.Count - sub);
-            while (mats.Count < sub) mats.Add(null);
+            // Unity does not draw a sub mesh without a material slot. The slots added here must not make it visible.
+            for (int i = mats.Count; i < sub; i++) { mats.Add(null); mesh.SetTriangles(Array.Empty<int>(), i, false); }
             var w = new Work { renderer = r, mesh = mesh, materials = mats, originalSubMeshes = sub };
             // Materials beyond the sub mesh count draw the last sub mesh again. New sub meshes are added below, so
             // turn those into explicit sub meshes first. An existing FakeShadow material on the hair is replaced.
@@ -443,6 +444,7 @@ namespace Macaron.Hair
                     if (IsFakeShadowMaterial(mats[i]))
                     {
                         mats[i] = null;
+                        mesh.SetTriangles(Array.Empty<int>(), i, false);
                         if (reportDrop) result.warnings.Add(HT.F("{0}：原本的 FakeShadow 材質已由本工具的假影取代。", r.name));
                     }
             works[r] = w;
@@ -709,6 +711,8 @@ namespace Macaron.Hair
             bool keepIndent = m.IsKeywordEnabled(MacaronCore.KeywordIndent)
                 || (m.HasProperty("_MCR_IndentEnable") && m.GetFloat("_MCR_IndentEnable") > 0.5f);
             if (!keepIndent && m.HasProperty("_MCR_Active")) m.SetFloat("_MCR_Active", 0f);
+            // The switches below may be animated on the whole renderer. Skin Press syncs the keywords once more and must leave them off here.
+            if (keepIndent) m.SetOverrideTag(MacaronCore.KeywordNoDepthFx, "1");
             if (m.HasProperty("_MCR_OccEnable")) m.SetFloat("_MCR_OccEnable", 0f);
             if (m.HasProperty("_MCR_ShadowEnable")) m.SetFloat("_MCR_ShadowEnable", 0f);
             if (m.HasProperty("_MCR_DepthRimEnable")) m.SetFloat("_MCR_DepthRimEnable", 0f);

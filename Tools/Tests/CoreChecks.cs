@@ -425,6 +425,9 @@ public static class CoreChecks
         const string cleanup = "Macaron.Converter.RestoreCleanup";
         bool hadCleanup = EditorPrefs.HasKey(cleanup), oldCleanup = EditorPrefs.GetBool(cleanup, true);
         bool[] items = Enumerable.Range(0, MacaronLightAdjuster.ItemCount).Select(MacaronLightAdjuster.ItemEnabled).ToArray();
+        var all = (Array)typeof(MacaronLightAdjuster).GetProperty("Items", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        string[] keys = all.Cast<object>().Select(x => "Macaron.LightAdjuster.Item." + x.GetType().GetField("Key").GetValue(x)).ToArray();
+        bool[] had = keys.Select(EditorPrefs.HasKey).ToArray();
         var window = ScriptableObject.CreateInstance<MacaronConverter>();
         try
         {
@@ -455,7 +458,8 @@ public static class CoreChecks
         finally
         {
             Object.DestroyImmediate(window);
-            for (int i = 0; i < items.Length; i++) MacaronLightAdjuster.SetItemEnabled(i, items[i]);
+            for (int i = 0; i < items.Length; i++)
+                if (had[i]) MacaronLightAdjuster.SetItemEnabled(i, items[i]); else EditorPrefs.DeleteKey(keys[i]);
             if (hadCleanup) EditorPrefs.SetBool(cleanup, oldCleanup); else EditorPrefs.DeleteKey(cleanup);
         }
     });

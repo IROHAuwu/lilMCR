@@ -60,6 +60,7 @@ namespace lilMCR.BodyStudio
             { "已儲存預設檔案：{0}", new[] { "Saved preset file: {0}", "プリセットファイルを保存：{0}", "프리셋 파일 저장됨: {0}" } },
             { "已載入預設檔案：{0}", new[] { "Loaded preset file: {0}", "プリセットファイルを読込：{0}", "프리셋 파일 불러옴: {0}" } },
             { "無法載入預設檔案：{0}", new[] { "Failed to load preset file: {0}", "プリセットファイルの読込に失敗：{0}", "프리셋 파일 불러오기 실패: {0}" } },
+            { "這份 JSON 不是單一的 Body Studio 體型預設。", new[] { "This JSON is not a single Body Studio preset.", "この JSON は単体の Body Studio プリセットではありません。", "이 JSON은 단일 Body Studio 프리셋이 아닙니다." } },
             { "全部重設", new[] { "Reset All", "すべてリセット", "모두 초기화" } },
             { "重設確認", new[] { "Confirm Reset", "リセットの確認", "초기화 확인" } },
             { "確定要將所有主部位與細小部位數值恢復為預設嗎？（可用 Ctrl+Z 復原）", new[] { "Reset all Main and Fine body proportions back to defaults? (Ctrl+Z can undo)", "すべてのメイン部位・詳細部位の値を初期値に戻しますか？（Ctrl+Z で元に戻せます）", "모든 주요 부위 및 세부 부위 값을 기본값으로 초기화할까요? (Ctrl+Z로 되돌릴 수 있습니다)" } },

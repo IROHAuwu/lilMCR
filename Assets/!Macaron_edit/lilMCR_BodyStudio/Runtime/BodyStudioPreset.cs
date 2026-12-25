@@ -53,6 +53,7 @@ namespace lilMCR.BodyStudio
     public static class BodyStudioPreset
     {
         public const int CurrentFormatVersion = 1;
+        public const string NotAPresetKey = "這份 JSON 不是單一的 Body Studio 體型預設。";
 
         public static string ToJson(MacaronBodyStudio studio, string presetName = null, bool prettyPrint = true)
         {
@@ -102,6 +103,14 @@ namespace lilMCR.BodyStudio
             }
             try
             {
+                // JsonUtility ignores fields it does not know, so any JSON object would pass as a preset with default values.
+                var found = new BodyStudioPresetData { main = default, fine = default };
+                JsonUtility.FromJsonOverwrite(json, found);
+                if (found.main.Equals(default(BodyMainParams)) && found.fine.Equals(default(BodyFineParams)))
+                {
+                    error = NotAPresetKey;
+                    return false;
+                }
                 var parsed = new BodyStudioPresetData();
                 JsonUtility.FromJsonOverwrite(json, parsed);
                 if (parsed.version <= 0)

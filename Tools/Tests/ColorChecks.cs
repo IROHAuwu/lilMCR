@@ -203,7 +203,7 @@ public static class ColorChecks
     {
         var draft = ScriptableObject.CreateInstance(Find("Chromaloom.ColorRecipe")); AssetDatabase.CreateAsset(draft, Dir + "/Draft.asset"); AssetDatabase.SaveAssetIfDirty(draft);
         string head = Encoding.ASCII.GetString(File.ReadAllBytes(Dir + "/Draft.asset").Take(5).ToArray());
-        Check("photo draft is binary", head != "%YAML", "starts with " + head.Replace('\0', '.'));
+        Check("photo draft survives git", EditorSettings.serializationMode != SerializationMode.ForceText || head == "%YAML", "starts with " + head.Replace('\0', '.'));
     }
     static void PhotoSaveUntouched()
     {

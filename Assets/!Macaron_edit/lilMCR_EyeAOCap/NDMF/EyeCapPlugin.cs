@@ -44,7 +44,10 @@ namespace lilMCR.EyeAOCap
                 {
                     if (c.enabled && c.gameObject.activeInHierarchy && c.sourceRenderer != null)
                     {
-                        if (done.Add(c.sourceRenderer)) Process(ctx, c);
+                        // A component copied to another avatar still points at the face of the first one, which is no build copy.
+                        if (!c.sourceRenderer.transform.IsChildOf(avatar.transform))
+                            Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.T("這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。"), c);
+                        else if (done.Add(c.sourceRenderer)) Process(ctx, c);
                         else Debug.LogWarning("[lilMCR Eye AO Guard] " + EyeCapText.F("{0} 已經有另一個 Eye AO Guard，這個不會套用。", c.sourceRenderer.name), c);
                     }
                 }

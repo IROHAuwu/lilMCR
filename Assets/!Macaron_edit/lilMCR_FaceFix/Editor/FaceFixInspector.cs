@@ -174,6 +174,8 @@ namespace lilMCR.FaceFix
                 {
                     if (siblingFixesDirty || cachedSiblingRoot == null)
                         RefreshSiblingFixes(c);
+                    if (cachedSiblingRoot != null && !c.faceRenderer.transform.IsChildOf(cachedSiblingRoot.transform))
+                        EditorGUILayout.HelpBox(FaceFixText.T("這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。"), MessageType.Warning);
                     if (cachedSiblingFixes != null)
                     {
                         for (int i = 0; i < cachedSiblingFixes.Length; i++)

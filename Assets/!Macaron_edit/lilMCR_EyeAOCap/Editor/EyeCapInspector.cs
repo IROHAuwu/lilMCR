@@ -250,6 +250,8 @@ namespace lilMCR.EyeAOCap
             if (c.sourceRenderer == null) return;
             var root = FindAvatarRoot(c.gameObject);
             if (root == null) return;
+            if (!c.sourceRenderer.transform.IsChildOf(root.transform))
+                EditorGUILayout.HelpBox(EyeCapText.T("這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。"), MessageType.Warning);
             // The build applies the first one in hierarchy order.
             foreach (var other in root.GetComponentsInChildren<MacaronEyeAOCap>(true))
             {

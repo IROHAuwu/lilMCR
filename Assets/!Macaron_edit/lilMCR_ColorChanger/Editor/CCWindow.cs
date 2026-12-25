@@ -166,7 +166,7 @@ namespace liltoon_MCR.ColorChanger
         // The Sheer Hair NDMF preview conflicts with this window's color preview: it stays off while the window is
         // shown (shared with Photo Craft, so neither tool switches it back on while the other is still open).
         bool sheerHairWarned;
-        void OnFocus() { PauseSheerHair(); }
+        void OnFocus() { PauseSheerHair(); if(session != null) session.ForgetSwitches(); }
         void OnBecameVisible() { PauseSheerHair(); }
         void OnBecameInvisible() { ResumeSheerHair(); }
         void PauseSheerHair()

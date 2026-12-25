@@ -597,6 +597,36 @@ public static class MenuStudioChecks
         Call(Preview, "EndAll");
     }
 
+    // Two avatars with the same menu paths: previewing one must not change the upload of the other.
+    static void PreviewLeavesOtherAvatars()
+    {
+        NewAvatar();
+        Call(Edit, "ExtractOwnMenu", avatar);
+        var item = Create("Toggle", "A");
+        var made = new List<GameObject>();
+        try
+        {
+            var other = UnityEngine.Object.Instantiate(avatar.gameObject); made.Add(other);
+            other.name = "OtherMenuCheck";
+            other.GetComponentsInChildren<ModularAvatarMenuItem>(true).Single(i => i.name == "A").isDefault = true;
+            Call(Preview, "SetToggle", item, true, avatar);
+            foreach (var (source, name, expected) in new[] { (avatar.gameObject, "MenuCheck(Clone)", false), (avatar.gameObject, "VRCF Test Copy for MenuCheck", false),
+                (other, "OtherMenuCheck(Clone)", true), (other, "VRCF Test Copy for OtherMenuCheck", true) })
+            {
+                var copy = UnityEngine.Object.Instantiate(source); made.Add(copy);
+                copy.name = name;
+                Call(Preview, "RestoreOnBuild", copy);
+                Require(copy.GetComponentsInChildren<ModularAvatarMenuItem>(true).Single(i => i.name == "A").isDefault == expected, name + ": uploaded default " + !expected);
+                UnityEngine.Object.DestroyImmediate(copy);
+            }
+        }
+        finally
+        {
+            Call(Preview, "EndAll");
+            foreach (var go in made) if (go != null) UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
     static void MiddleStepOfABlendTree()
     {
         NewAvatar();
@@ -647,6 +677,29 @@ public static class MenuStudioChecks
         Shows(Root(), "M1,M2,M3,M4,M5,M6,M7,More,A,Clothes", "root page");
         Shows(Page("More"), "M8,Clothes", "second page");
         Shows(Page("Clothes"), "Hat", "VRCFury's own folder");
+
+        // Both pages show children of one object.
+        object more = Page("More");
+        Require((bool)Call(Edit, "Move", Slot(Get(more, "parent"), "M3"), more, 0, avatar), "M3 to More");
+        Shows(Root(), "M1,M2,M4,M5,M6,M7,M8,More,A,Clothes", "root page without M3");
+        Shows(Page("More"), "M3,Clothes", "second page with M3");
+        more = Page("More");
+        Require((bool)Call(Edit, "Move", Slot(more, "M3"), Get(more, "parent"), int.MaxValue, avatar), "M3 back");
+        Shows(Root(), "M1,M2,M4,M5,M6,M7,M3,More,A,Clothes", "root page with M3");
+        object root = Root();
+        Require((bool)Call(Edit, "Move", Slot(root, "M1"), root, 7, avatar), "M1 to the end of its page");
+        Shows(Root(), "M2,M4,M5,M6,M7,M3,M1,More,A,Clothes", "root page with M1 last");
+
+        var window = ScriptableObject.CreateInstance(Find("lilMCR.MenuStudio.MenuStudioWindow"));
+        try
+        {
+            Put(window, "avatar", avatar);
+            window.GetType().GetMethod("Rebuild", All).Invoke(window, null);
+            window.GetType().GetMethod("Create", All).Invoke(window, new[] { Enum.Parse(Kind, "Toggle"), "New" });
+            Require(Get(window, "selected") != null && (string)Get(Get(window, "selected"), "name") == "New", "the new control is not selected");
+            Require(Slots(Get(window, "page")).Contains(Get(window, "selected")), "the page of the new control is not shown");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(window); }
     }
 
     static void TwoVrcFuryTogglesOfOnePath()
@@ -677,7 +730,33 @@ public static class MenuStudioChecks
         Require(rule == null, "a rule without a toggle was left");
     }
 
-    static readonly Action[] OpenSceneChecks = { RenameKeepsPaths, ToolsStayInTheirMenu, EditorOnlyIsNotUploaded, PreviewLeavesTheBuildCopy, MiddleStepOfABlendTree,
+    // Icon and order rules go by path. A renamed toggle takes them along, the other one of that path keeps them.
+    static void RenameOneOfTwoVrcFuryToggles()
+    {
+        if (Installed("VF.Model.VRCFury") == null) { Debug.Log("MENU SKIP VRCFury is not installed"); return; }
+        NewAvatar();
+        MacaronCore.EnsureFolder(Folder);
+        var icon = new Texture2D(4, 4);
+        AssetDatabase.CreateAsset(icon, Folder + "/Icon.asset");
+        foreach (string name in new[] { "Clothes/Hat", "Clothes/Hat", "Clothes/Shoes" }) Fury("Toggle", ("name", name));
+        object reference = System.Activator.CreateInstance(Installed("VF.Model.GuidTexture2d"), true);
+        Put(reference, "objRef", icon);
+        FuryOn(avatar.gameObject, "SetIcon", ("path", "Clothes/Hat"), ("icon", reference));
+        FuryOn(avatar.gameObject, "ReorderMenuItem", ("path", "Clothes/Hat"), ("position", 0));
+        string Rules(string feature) => string.Join(",", avatar.GetComponents(Installed("VF.Model.VRCFury")).Select(c => Get(c, "content"))
+            .Where(f => f != null && f.GetType().Name == feature).Select(f => (string)Get(f, "path")).OrderBy(p => p, StringComparer.Ordinal));
+        void Rename(string from, string to)
+        {
+            Require((bool)Call(Find("lilMCR.MenuStudio.MSVrcFury"), "RenameToggle", Slot(Page("Clothes"), from), to), "not renamed");
+            foreach (var s in Slots(Page("Clothes"))) Require((Texture2D)Get(s, "icon") == ((string)Get(s, "name") == "Shoes" ? null : icon), "icon of " + Get(s, "name") + " after " + from + " -> " + to);
+        }
+        Rename("Hat", "Cap");
+        Require(Rules("SetIcon") == "Clothes/Cap,Clothes/Hat" && Rules("ReorderMenuItem") == "Clothes/Cap,Clothes/Hat", "rules: " + Rules("SetIcon") + " / " + Rules("ReorderMenuItem"));
+        Rename("Hat", "Bow");
+        Require(Rules("SetIcon") == "Clothes/Bow,Clothes/Cap" && Rules("ReorderMenuItem") == "Clothes/Bow,Clothes/Cap", "rules at the end: " + Rules("SetIcon") + " / " + Rules("ReorderMenuItem"));
+    }
+
+    static readonly Action[] OpenSceneChecks = { PreviewLeavesOtherAvatars, RenameOneOfTwoVrcFuryToggles, RenameKeepsPaths, ToolsStayInTheirMenu, EditorOnlyIsNotUploaded, PreviewLeavesTheBuildCopy, MiddleStepOfABlendTree,
         VrcFuryAfterALongPage, TwoVrcFuryTogglesOfOnePath, DeleteOneControlOfAnAccessory, DirectBlendTreeTargets, ClickThroughAnAutomaticGroup, ControlsThatWorkAreNotReported,
         MergeMotionPreview, SnapshotOfAnInvertedToggle, IconOfHiddenClothing, VrcFuryMenuOrder, VrcFuryRulesHitEveryMatch, LilycalMenuOrder };
 

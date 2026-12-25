@@ -1224,14 +1224,14 @@ namespace lilMCR.MenuStudio
             foreach (var slot in toggles) RemoveAvatarRootRulesForPath(avatar, slot.vfSourcePath, slot.vfCurrentPath, ref used);
         }
 
-        /// <summary>The paths of every control in the menu: where rules find it first, and where it ends up.</summary>
-        static HashSet<string> MenuPaths(VRCAvatarDescriptor avatar)
+        /// <summary>The paths of every control in the menu: where it ends up, and with firstPaths also where rules find it first.</summary>
+        static HashSet<string> MenuPaths(VRCAvatarDescriptor avatar, bool firstPaths = true)
         {
             var paths = new HashSet<string>();
             foreach (var page in new MSModel(avatar).pages.Values)
                 foreach (var s in page.slots)
                 {
-                    paths.Add(s.vfSourcePath ?? "");
+                    if (firstPaths) paths.Add(s.vfSourcePath ?? "");
                     paths.Add(!string.IsNullOrEmpty(s.vfCurrentPath) ? s.vfCurrentPath : CombinePath(MSModel.BuildFolderPathForPage(page), s.name));
                 }
             paths.Remove("");
@@ -1645,6 +1645,7 @@ namespace lilMCR.MenuStudio
         static void RewriteRulePaths(VRCAvatarDescriptor avatar, string oldPrefix, string newPrefix)
         {
             if (avatar == null || string.IsNullOrEmpty(oldPrefix)) return;
+            HashSet<string> used = null;
             foreach (var c in avatar.GetComponents(s_vrcFuryType))
             {
                 if (c == null || s_contentField == null) continue;
@@ -1659,14 +1660,23 @@ namespace lilMCR.MenuStudio
                 if (cur == oldPrefix) next = newPrefix ?? "";
                 else if (string.IsNullOrEmpty(newPrefix)) next = cur.Substring(oldPrefix.Length + 1);
                 else next = newPrefix + cur.Substring(oldPrefix.Length);
-                var so = new SerializedObject(c);
+                // Another control of the same path stays where it is: it keeps the rule, the moved one gets a copy.
+                if (used == null) used = MenuPaths(avatar, false);
+                Component target = c;
+                if (used.Contains(cur))
+                {
+                    target = Undo.AddComponent(avatar.gameObject, s_vrcFuryType);
+                    if (target == null) continue;
+                    EditorUtility.CopySerialized(c, target);
+                }
+                var so = new SerializedObject(target);
                 var content = so.FindProperty("content");
                 var p = content != null ? content.FindPropertyRelative(propName) : null;
                 if (p == null) continue;
-                Undo.RecordObject(c, UndoName);
+                Undo.RecordObject(target, UndoName);
                 p.stringValue = next;
                 so.ApplyModifiedProperties();
-                EditorUtility.SetDirty(c);
+                EditorUtility.SetDirty(target);
             }
         }
 

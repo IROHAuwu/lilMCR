@@ -109,7 +109,7 @@ namespace lilMCR.FaceFix
 
             foreach (var c in avatar.GetComponentsInChildren<MacaronFaceFix>(true))
             {
-                if (!c.enabled || !c.gameObject.activeInHierarchy || c.faceRenderer == null) continue;
+                if (!c.enabled || !c.gameObject.activeInHierarchy || c.faceRenderer == null || !c.faceRenderer.transform.IsChildOf(avatar.transform)) continue;
                 if (state.keys.ContainsKey(c.faceRenderer)) continue;
 
                 FaceFixAnalyzer.CaptureTriturboState(avatar, c.faceRenderer, out var keys, out var resetClips);
@@ -178,7 +178,12 @@ namespace lilMCR.FaceFix
                 {
                     if (c.enabled && c.gameObject.activeInHierarchy && c.faceRenderer != null && c.faceRenderer.sharedMesh != null)
                     {
-                        if (!done.Add(c.faceRenderer))
+                        // A component copied to another avatar still points at the face of the first one, which is no build copy.
+                        if (!c.faceRenderer.transform.IsChildOf(avatar.transform))
+                        {
+                            Debug.LogWarning("[lilMCR Face Fix] " + FaceFixText.T("這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。"), c);
+                        }
+                        else if (!done.Add(c.faceRenderer))
                         {
                             Debug.LogWarning("[lilMCR Face Fix] " + FaceFixText.F("{0} 已經有另一個 Face Fix，這個元件不會重複套用。", c.faceRenderer.name), c);
                         }

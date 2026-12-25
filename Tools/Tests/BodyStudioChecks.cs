@@ -597,6 +597,14 @@ public static class BodyStudioChecks
             Require(cloth.IsSubMeshLockedRigid(body, 0, body.sharedMaterial), "a lock on all SubMeshes has no effect");
             cloth.rigidSubMeshLocks[0].renderer = null;
             Require(!cloth.IsSubMeshLockedRigid(body, 0, body.sharedMaterial), "an empty lock takes effect");
+            // The garment of the lock is deleted: its SubMesh number does not pass on to the others.
+            var jacket = Child(root.transform, "Jacket", 0, 0).gameObject.AddComponent<MeshRenderer>();
+            cloth.rigidSubMeshLocks[0].renderer = jacket; cloth.rigidSubMeshLocks[0].subMeshIndex = 1;
+            Require(cloth.IsSubMeshLockedRigid(jacket, 1, null), "a lock on one SubMesh has no effect");
+            Object.DestroyImmediate(jacket.gameObject);
+            Require(!cloth.IsSubMeshLockedRigid(body, 1, body.sharedMaterial), "the lock of a deleted garment takes effect on the body");
+            cloth.rigidSubMeshLocks[0].material = body.sharedMaterial; cloth.rigidSubMeshLocks[0].subMeshIndex = -1;
+            Require(cloth.IsSubMeshLockedRigid(body, 0, body.sharedMaterial), "a lock on a material has no effect");
         }
         finally { Object.DestroyImmediate(mesh); }
     }
@@ -861,6 +869,8 @@ public static class BodyStudioChecks
             BodyStudioPreviewState.NotifyTopologyChanged(); LieDown(); Tick(w);
             Close(Original(), original, "original height after a mesh change during the pose"); Close(Height0(), height, "baseline after a mesh change during the pose");
             LieDown(); Tick(w); Require(Posed(), "the regular refresh ends the pose");
+            studio.main.overallHeight += .02f; Tick(w); Tick(w);
+            Close(Original(), original, "original height after an Inspector edit during the pose"); Close(Height0(), height, "baseline after an Inspector edit during the pose");
         }
         finally
         {
@@ -868,6 +878,83 @@ public static class BodyStudioChecks
             if (w != null) Object.DestroyImmediate(w);
             Object.DestroyImmediate(clip);
         }
+    }
+
+    // An EditorOnly mesh is not in the build: the preview must not fit the clothes to it.
+    static void EditorOnlyIsNoBody()
+    {
+        Avatar();
+        var used = Skinned("Shinano_kisekae", root.transform, BoneOf("Hips"), .14f);
+        var spare = Child(root.transform, "Spare", 0, 0); Skinned("Dress", spare, BoneOf("Hips"), .17f);
+        object Signature() => Call(null, Filter, "ComputeAvatarTopologySignature", root, null, null);
+        object before = Signature();
+        body.tag = "EditorOnly"; spare.tag = "EditorOnly";
+        Require(!before.Equals(Signature()), "the preview does not notice the tag");
+        var cloth = BodyClothSettings.Default();
+        foreach (bool picked in new[] { false, true })
+        {
+            if (picked) cloth.bodyReferenceRenderers.Add(body);
+            var found = BodyStudioClothingDetector.Detect(root, cloth, false);
+            Require(found.BodyRenderers.Count == 1 && found.BodyRenderers[0] == used && found.ClothingTargets.Count == 0,
+                $"picked={picked}: body [{string.Join(",", found.BodyRenderers.Select(r => r.name))}] clothes [{string.Join(",", found.ClothingTargets.Select(t => t.Renderer.name))}]");
+        }
+    }
+
+    // Only a preset is a preset: another JSON would silently reset the proportions.
+    static void PresetFiles()
+    {
+        bool Reads(string json, out BodyStudioPresetData data) => BodyStudioPreset.TryFromJson(json, out data, out _);
+        string report = JsonUtility.ToJson(System.Activator.CreateInstance(Find("lilMCR.BodyStudio.BodyStudioDiagnosticReport")));
+        Require(report.Contains("\"main\""), "fixture");
+        foreach (string json in new[] { "{}", "{\"foo\":1}", "{\"version\":1,\"presets\":[]}", report })
+            Require(!Reads(json, out _), "taken for a preset: " + json.Substring(0, Math.Min(40, json.Length)));
+        var draft = BodyStudioDraft.Default(); draft.main.overallHeight = 1.2f;
+        string export = BodyStudioPreset.ToJson(draft, "presets");
+        Require(Reads(export, out var back) && back.name == "presets" && Mathf.Abs(back.main.overallHeight - 1.2f) < 1e-5f, "an export does not load");
+        // Exports of older versions know fewer values.
+        Require(Reads("{\"name\":\"Old\",\"main\":{\"overallHeight\":1.1}}", out back) && Mathf.Abs(back.main.overallHeight - 1.1f) < 1e-5f
+            && back.main.headSize == 1f && back.fine.spineLength == 1f, "an export with fewer values does not load");
+
+        var store = Find("lilMCR.BodyStudio.BodyStudioUserPresetStore");
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lilMCRBodyChecks_" + Guid.NewGuid().ToString("N"));
+        string Names() => string.Join(",", ((IReadOnlyList<BodyStudioPresetData>)Call(null, store, "LoadAll", true)).Select(p => p.name).OrderBy(n => n, StringComparer.Ordinal));
+        Call(null, store, "SetOverrideDirectoryForTests", dir);
+        try
+        {
+            var saved = (BodyStudioPresetData)Call(null, store, "SaveNew", "presets", "presets", draft);
+            Require(saved != null && Names() == "presets", "a preset with the name presets is lost: " + Names());
+            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "library.json"), "{\"version\":1,\"presets\":[" + BodyStudioPreset.ToJson(draft, "A") + "," + BodyStudioPreset.ToJson(draft, "B") + "]}");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "other.json"), "{\"foo\":1}");
+            Require(Names() == "A,B,presets", "library file: " + Names());
+            Require((bool)Call(null, store, "Rename", saved.id, "C", "") && Names() == "A,B,C", "rename: " + Names());
+            Require((bool)Call(null, store, "Delete", saved.id) && Names() == "A,B", "delete: " + Names());
+        }
+        finally
+        {
+            Call(null, store, "SetOverrideDirectoryForTests", (string)null);
+            if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);
+        }
+    }
+
+    static void WindowFollowsEdits()
+    {
+        Avatar(); var dress = Skinned("Dress", root.transform, BoneOf("Hips"), .17f); var w = Open();
+        try
+        {
+            Tick(w);
+            Call(w, Win, "MutateDraft", "Exclude", (Action<BodyStudioDraft>)(d => d.cloth.excludedRenderers.Add(dress)));
+            // The next Layout event refreshes, not the one after 2 s.
+            Require((bool)Win.GetProperty("CachesAreStale", All).GetValue(w), "the clothing list stays empty after an edit");
+            Tick(w); Require(!(bool)Win.GetProperty("CachesAreStale", All).GetValue(w), "the window refreshes with every event");
+            var found = (BodyClothingClassification)Win.GetField("cachedClothing", All).GetValue(w);
+            Require(found != null && found.ClothingTargets.Single().Renderer == dress && found.ClothingTargets[0].IsExcludedByUser, "the clothing list after an edit");
+
+            Require((bool)Call(w, Win, "ApplyDraft") && !w.hasUnsavedChanges, "apply");
+            Call(w, Win, "SetActivePresetName", "X");
+            Require(w.hasUnsavedChanges && Dirty(w), "the name of a saved preset is not seen as a change");
+            Require((bool)Call(w, Win, "ApplyDraft") && studio.activePresetName == "X" && !w.hasUnsavedChanges, "the name of a saved preset is not applied");
+        }
+        finally { Object.DestroyImmediate(w); }
     }
 
     static void WindowKeepsAvatar()
@@ -1064,7 +1151,7 @@ public static class BodyStudioChecks
     }
 
     static readonly Action[] OpenSceneChecks = { HelperBones, ClothNames, HairIsNoCloth, RigidLock, LockStaysSewn, CharmStaysOutside, MergeOrder, PreviewFollows, PreviewScaleAdjuster,
-        FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
+        FloorRules, TwoStudios, PoseClone, PoseIsNotMeasured, EditorOnlyIsNoBody, PresetFiles, WindowFollowsEdits, WindowKeepsAvatar, FlatPreviewSignature, ClothStaysWhole,
         OneMenu, OneMenuContainerOff };
 
     static void InOpenScene(Action test)

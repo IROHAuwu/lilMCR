@@ -1433,6 +1433,9 @@ namespace liltoon_MCR.MeshEditor
             return copy;
         }
 
+        // A mesh edited again would otherwise collect one tag per edit, until its path is too long for Windows.
+        private static readonly Regex OwnTags = new Regex(@"(_(Deleted|Detached|Independent|Remaining|Flipped|Mirrored|MirroredMerged)( \d+)?)+$");
+
         private static Mesh BuildMeshAsset(
             Renderer source,
             MeshSpec spec,
@@ -1448,7 +1451,7 @@ namespace liltoon_MCR.MeshEditor
             int vc = outVerts.Count;
             var dst = new Mesh
             {
-                name = spec.SourceMesh.name + "_" + tag,
+                name = OwnTags.Replace(spec.SourceMesh.name, "") + "_" + tag,
                 indexFormat = vc > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16,
             };
 
@@ -2325,6 +2328,19 @@ namespace liltoon_MCR.MeshEditor
                 }
             }
 
+            int ends = 0;
+            void CompleteChain(VRCPhysBone pb, Transform chain, Transform copy) =>
+                CompletePhysBoneChain(pb, chain, copy, pbRoots, tfMap, created.ContainsKey, (src, parent) =>
+                {
+                    string endName = SwapSideToken(src.name);
+                    Transform end = CreateMirroredBone(src, parent, string.IsNullOrEmpty(endName) ? src.name + "_Mirrored" : endName, avatarMirrorWS);
+                    created.Add(end, created[parent]);
+                    tfMap[src] = end;
+                    tfMap[end] = src;
+                    ends++;
+                    return end;
+                });
+
             int mirroredCount = 0;
             for (int i = 0; i < allPbs.Length; i++)
             {
@@ -2339,22 +2355,16 @@ namespace liltoon_MCR.MeshEditor
                 }
                 if (!touchesSelected) continue;
 
-                if (!tfMap.TryGetValue(srcRoot, out Transform dstRoot) || dstRoot == null || dstRoot == srcRoot)
-                    continue;
-                if (pbRoots.Contains(dstRoot)) continue;
-
-                int ends = 0;
-                CompletePhysBoneChain(srcPb, srcRoot, dstRoot, pbRoots, tfMap, created.ContainsKey, (src, parent) =>
+                if (!tfMap.TryGetValue(srcRoot, out Transform dstRoot) || dstRoot == null || dstRoot == srcRoot || pbRoots.Contains(dstRoot))
                 {
-                    string endName = SwapSideToken(src.name);
-                    Transform end = CreateMirroredBone(src, parent, string.IsNullOrEmpty(endName) ? src.name + "_Mirrored" : endName, avatarMirrorWS);
-                    created.Add(end, created[parent]);
-                    tfMap[src] = end;
-                    tfMap[end] = src;
-                    ends++;
-                    return end;
-                });
-                createdBoneCount += ends;
+                    // No copy of this PhysBone: the new bones hang below it (centre bone) or below the one of the other side.
+                    foreach (var pair in new List<KeyValuePair<Transform, Transform>>(tfMap))
+                        if (created.ContainsKey(pair.Value) && !created.ContainsKey(pair.Value.parent) && MovesBelowRoot(srcPb, srcRoot, pair.Key, pbRoots))
+                            CompleteChain(srcPb, pair.Key, pair.Value);
+                    continue;
+                }
+
+                CompleteChain(srcPb, srcRoot, dstRoot);
 
                 VRCPhysBone dstPb;
                 if (srcPb.transform == srcRoot)
@@ -2429,7 +2439,20 @@ namespace liltoon_MCR.MeshEditor
                 pbRoots.Add(dstRoot);
                 mirroredCount++;
             }
+            createdBoneCount += ends;
             return mirroredCount;
+        }
+
+        private static bool MovesBelowRoot(VRCPhysBone pb, Transform root, Transform bone, HashSet<Transform> pbRoots)
+        {
+            if (bone == root) return false;
+            for (Transform t = bone; t != null; t = t.parent)
+            {
+                if (t == root) return true;
+                if (pb.ignoreTransforms != null && pb.ignoreTransforms.Contains(t)) return false;
+                if (pb.ignoreOtherPhysBones && pbRoots.Contains(t)) return false;
+            }
+            return false;
         }
 #endif
 

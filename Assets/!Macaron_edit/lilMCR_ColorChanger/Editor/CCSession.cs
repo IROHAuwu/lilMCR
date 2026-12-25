@@ -2154,6 +2154,9 @@ namespace liltoon_MCR.ColorChanger
 
         HashSet<string> switchedFeatures;
 
+        /// <summary>A menu or a clip may have been made since: the next recoloring looks again.</summary>
+        internal void ForgetSwitches() { switchedFeatures = null; }
+
         HashSet<string> SwitchedFeatures()
         {
             if(switchedFeatures != null || root == null) return switchedFeatures ?? new HashSet<string>();

@@ -336,6 +336,40 @@ public static class HairEyeChecks
         finally { foreach (var o in made) if (o != null) Object.DestroyImmediate(o); }
     }
 
+    // Unity does not draw a sub mesh without a material slot. New sub meshes come after it, so it gets a slot: it must be empty then.
+    static void CheckHiddenHairPart()
+    {
+        var builder = Find("Macaron.Hair.HairBuilder");
+        var made = new List<Object>();
+        var result = Activator.CreateInstance(Find("Macaron.Hair.HairBuildResult"), true);
+        var works = (IDictionary)builder.GetField("works", Static).GetValue(null);
+        try
+        {
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, subMeshCount = 3 }; made.Add(mesh);
+            for (int i = 0; i < 3; i++) mesh.SetTriangles(new[] { 0, 1, 2 }, i);
+            var hair = new Material(Shader.Find("lilToon")); made.Add(hair);
+            var shadow = new Material(Shader.Find("Hidden/Macaron/HairFakeShadow")); made.Add(shadow);
+            var r = new GameObject("HairPartTest").AddComponent<SkinnedMeshRenderer>(); made.Add(r.gameObject);
+            foreach (bool drop in new[] { false, true })
+            {
+                works.Clear();
+                var state = Activator.CreateInstance(Find("Macaron.Hair.RendererState"), mesh, new[] { hair, shadow });
+                var work = builder.GetMethod("Begin", Static).Invoke(null, new object[] { r, state, result, drop, true, false });
+                var built = Field<Mesh>(work, "mesh"); var slots = Field<List<Material>>(work, "materials");
+                Require(built.subMeshCount == 3 && slots.Count == 3 && slots[0] == hair && built.GetIndexCount(0) == 3, "a drawn part changed");
+                Require(built.GetIndexCount(2) == 0, "a part without a material slot becomes visible");
+                Require(built.GetIndexCount(1) == (drop ? 0 : 3) && slots[1] == (drop ? null : shadow), "the FakeShadow part, replaced " + drop);
+            }
+            Require(mesh.GetIndexCount(2) == 3, "source mesh modified");
+        }
+        finally
+        {
+            works.Clear();
+            result.GetType().GetMethod("Destroy").Invoke(result, null);
+            foreach (var o in made) if (o != null) Object.DestroyImmediate(o);
+        }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch project only");
@@ -362,6 +396,7 @@ public static class HairEyeChecks
         Test("lid toggles of two faces", CheckLidToggles);
         Test("hair shaders with Skin Press", CheckHairSkinPressVariants);
         Test("hair of another avatar", CheckForeignRenderers);
+        Test("hair part without a material slot", CheckHiddenHairPart);
         string result = $"GEOMETRY RESULT passed={passed} failed={failed}";
         Debug.Log(result);
         return result;

@@ -238,7 +238,7 @@ namespace Chromaloom
         void DisplayGroupChannel(Group g,Channel channel)
         {
             foreach(var c in g.channels)
-                if(c.psd!=null&&c.input&&(c.enabled||c==channel)&&!c.result)
+                if(c.psd!=null&&c.input&&(c.enabled||c==channel)&&(!c.result||!c.psd.HasPreview))
                     c.Render(Fx,g.original.HasProperty(c.hsvg));
             bool previous=g.psdPreview;
             g.psdPreview=g.channels.Any(c=>c.enabled&&c.psd!=null&&c.result);

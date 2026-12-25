@@ -352,7 +352,8 @@ namespace liltoon_MCR.MeshEditor
             Vector3 e2 = v2 - v0;
             Vector3 pvec = Vector3.Cross(ray.direction, e2);
             float det = Vector3.Dot(e1, pvec);
-            if (Mathf.Abs(det) < 1e-7f) return false;
+            // Relative to the edges: dense parts have triangles far below a millimetre.
+            if (det * det <= 1e-12f * e1.sqrMagnitude * e2.sqrMagnitude) return false;
 
             // In Unity's left-handed coordinate space (clockwise front faces), det < 0 or dot(normal, ray.dir) < 0:
             Vector3 geoNormal = Vector3.Cross(e1, e2);

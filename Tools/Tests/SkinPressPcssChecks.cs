@@ -56,7 +56,7 @@ public static class SkinPressPcssChecks
         EditorApplication.Exit(failed == 0 ? 0 : 1);
     }
 
-    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand };
+    static Action[] Open => new Action[] { ReplacedMesh, PreviewComponents, SwappedAssetInPreview, WindowKeepsAvatar, RebuiltTestHand, SheerHairArea };
 
     public static string RunOpen()
     {
@@ -244,6 +244,62 @@ public static class SkinPressPcssChecks
         Call(Sync, "Poll");
     }
 
+    static VRCAvatarDescriptor PlayInFx(GameObject avatar, AnimationClip clip)
+    {
+        AssetDatabase.CreateAsset(clip, Folder + "/Outfit.anim");
+        var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/FX.controller");
+        controller.AddMotion(clip);
+        var descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
+        descriptor.customizeAnimationLayers = true;
+        descriptor.baseAnimationLayers = new[]
+        {
+            new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller, isDefault = false }
+        };
+        // Always present on an avatar set up in the SDK inspector; NDMF reads it.
+        descriptor.specialAnimationLayers = new[] { VRCAvatarDescriptor.AnimLayerType.Sitting, VRCAvatarDescriptor.AnimLayerType.TPose, VRCAvatarDescriptor.AnimLayerType.IKPose }
+            .Select(type => new VRCAvatarDescriptor.CustomAnimLayer { type = type, isDefault = true }).ToArray();
+        return descriptor;
+    }
+
+    // Sheer Hair moves the eyes to a sub mesh without depth effects. They dent with the skin around them, also when only the Skin Press
+    // panel switched it on, and a menu that animates the occlusion of the face does not bring it back there.
+    static void SheerHairArea()
+    {
+        try
+        {
+            foreach (bool panel in new[] { false, true })
+            {
+                string what = panel ? "on by the panel: " : "on in the material: ";
+                var indent = NewAvatar(out GameObject avatar);
+                Material source = NewMaterial("Face", !panel);
+                source.SetFloat("_MCR_OccEnable", 0f);
+                source.SetFloat("_MCR_ShadowEnable", 0f);
+                Renderer face = AddMesh(avatar, "Face", source), strands = AddMesh(avatar, "Hair", NewMaterial("Hair", false));
+                indent.targetRenderers.Add(face);
+                if (panel) indent.SetMaterialSlot(face, 0, source, true);
+                var hair = new GameObject("SheerHair").AddComponent<Macaron.Hair.MacaronSheerHair>();
+                hair.transform.SetParent(avatar.transform, false);
+                hair.face = face;
+                hair.hair.Add(new Macaron.Hair.HairTarget { renderer = strands, slots = 1 });
+                hair.selection.Add(new Macaron.Hair.FaceSelection { triangles = Enumerable.Range(0, 20).ToArray() });
+                var clip = new AnimationClip();
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Face", typeof(MeshRenderer), "material._MCR_OccEnable"), AnimationCurve.Constant(0f, 1f, 1f));
+                PlayInFx(avatar, clip);
+
+                AvatarProcessor.ProcessAvatar(avatar);
+
+                Material[] area = face.sharedMaterials.Where(m => m != null && m.name.Contains("Hair Area")).ToArray();
+                Require(area.Length == 1, what + area.Length + " sub meshes for the eyes");
+                Require(face.sharedMaterials[0].GetFloat(Enable) > .5f && !face.sharedMaterials[0].IsKeywordEnabled(MacaronCore.KeywordNoDepthFx), what + "the skin itself");
+                Require(area[0].GetFloat(Enable) > .5f && area[0].IsKeywordEnabled(MacaronCore.KeywordIndent), what + "the eyes do not dent with the skin");
+                Require(area[0].IsKeywordEnabled(MacaronCore.KeywordNoDepthFx), what + "the occlusion comes back over the eyes");
+                Object.DestroyImmediate(avatar);
+                foreach (string file in new[] { "Outfit.anim", "FX.controller", "Face.mat", "Hair.mat" }) AssetDatabase.DeleteAsset(Folder + "/" + file);
+            }
+        }
+        finally { AvatarProcessor.CleanTemporaryAssets(); }
+    }
+
     // The outfit clip of an avatar writes the slot's original material back; the panel's setting must win in the build.
     static void SwapClip(bool on)
     {
@@ -258,18 +314,7 @@ public static class SkinPressPcssChecks
         var keys = new[] { new ObjectReferenceKeyframe { time = 0f, value = source } };
         foreach (string path in new[] { "Body", "Other" })
             AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve(path, typeof(MeshRenderer), "m_Materials.Array.data[0]"), keys);
-        AssetDatabase.CreateAsset(clip, Folder + "/Outfit.anim");
-        var controller = AnimatorController.CreateAnimatorControllerAtPath(Folder + "/FX.controller");
-        controller.AddMotion(clip);
-        var descriptor = avatar.GetComponent<VRCAvatarDescriptor>();
-        descriptor.customizeAnimationLayers = true;
-        descriptor.baseAnimationLayers = new[]
-        {
-            new VRCAvatarDescriptor.CustomAnimLayer { type = VRCAvatarDescriptor.AnimLayerType.FX, animatorController = controller, isDefault = false }
-        };
-        // Always present on an avatar set up in the SDK inspector; NDMF reads it.
-        descriptor.specialAnimationLayers = new[] { VRCAvatarDescriptor.AnimLayerType.Sitting, VRCAvatarDescriptor.AnimLayerType.TPose, VRCAvatarDescriptor.AnimLayerType.IKPose }
-            .Select(type => new VRCAvatarDescriptor.CustomAnimLayer { type = type, isDefault = true }).ToArray();
+        VRCAvatarDescriptor descriptor = PlayInFx(avatar, clip);
 
         AvatarProcessor.ProcessAvatar(avatar);
 

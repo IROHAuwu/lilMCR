@@ -275,15 +275,16 @@ namespace lilMCR.MenuStudio
         {
             if (built == null) return 0;
             int restored = 0;
+            int best = s_saved.Count > 0 || s_originals.Count > 0 ? BestCopyScore(built) : 0;
             if (s_saved.Count > 0)
             {
                 foreach (var kv in s_saved)
                 {
                     var item = kv.Key;
                     if (item == null) continue;
-                    var desc = item.GetComponentInParent<VRCAvatarDescriptor>();
-                    if (desc == null || desc.gameObject == built) continue;
-                    var t = Counterpart(desc.transform, item.transform, built.transform);
+                    Transform root = CopiedAvatar(item.transform, built, best);
+                    if (root == null) continue;
+                    var t = Counterpart(root, item.transform, built.transform);
                     if (t == null) continue;
                     var src = item.GetComponents<ModularAvatarMenuItem>();
                     var dst = t.GetComponents<ModularAvatarMenuItem>();
@@ -301,10 +302,8 @@ namespace lilMCR.MenuStudio
                 foreach (var entry in s_originals.Values)
                 {
                     if (entry.isMpb || entry.target == null || entry.restoreOn == null) continue;
-                    Transform root = (s_fxAvatar != null && entry.target.IsChildOf(s_fxAvatar.transform))
-                        ? s_fxAvatar.transform
-                        : FindAvatarRoot(entry.target);
-                    if (root == null || root.gameObject == built) continue;
+                    Transform root = CopiedAvatar(entry.target, built, best);
+                    if (root == null) continue;
                     var t = Counterpart(root, entry.target, built.transform);
                     if (t != null)
                     {
@@ -320,6 +319,30 @@ namespace lilMCR.MenuStudio
             }
             MacaronPreviewCoordinator.ClearPropertyBlockLayer(built, MpbLayerId);
             return restored;
+        }
+
+        // The SDK, NDMF and VRCFury all name a build copy after its avatar ("Name(Clone)", "VRCF Test Copy for Name").
+        static int CopyScore(string avatar, string copy)
+        {
+            if (copy == avatar + "(Clone)") return int.MaxValue;
+            return avatar.Length > 0 && copy.Contains(avatar) ? avatar.Length : 0;
+        }
+
+        static int BestCopyScore(GameObject built)
+        {
+            int best = 0;
+            foreach (var d in Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
+                if (!d.transform.IsChildOf(built.transform)) best = Math.Max(best, CopyScore(d.name, built.name));
+            return best;
+        }
+
+        /// <summary>The avatar around t if built is a copy of it, else null: another avatar may have the same menu paths.</summary>
+        static Transform CopiedAvatar(Transform t, GameObject built, int best)
+        {
+            if (t.IsChildOf(built.transform)) return null;
+            for (var c = t; c != null; c = c.parent)
+                if (c.GetComponent<VRCAvatarDescriptor>() != null && CopyScore(c.name, built.name) == best) return c;
+            return null;
         }
 
         static MpbProps GetOrCreateMpbProps(Dictionary<int, MpbProps> dict, int rendererId, Renderer renderer)
@@ -398,13 +421,6 @@ namespace lilMCR.MenuStudio
                 }
             }
             list.Add(new SavedDrive { target = target, kind = kind, property = prop, value = value });
-        }
-
-        static Transform FindAvatarRoot(Transform t)
-        {
-            for (var c = t; c != null; c = c.parent)
-                if (c.GetComponent<VRCAvatarDescriptor>() != null) return c;
-            return null;
         }
 
         /// <summary>

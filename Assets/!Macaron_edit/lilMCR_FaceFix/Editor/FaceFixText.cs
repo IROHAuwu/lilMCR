@@ -29,6 +29,7 @@ namespace lilMCR.FaceFix
         // zh -> { en, ja, ko }
         static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
         {
+            { "這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。", new[] { "This face Renderer belongs to another avatar. Choose the face of this avatar.", "この顔の Renderer は別のアバターのものです。このアバター自身の顔を指定してください。", "이 얼굴 Renderer는 다른 아바타의 것입니다. 이 아바타의 얼굴을 지정하세요." } },
             { "找不到要修正的鍵。眨眼只閉一半時，在「進階設定」開啟「包含低信心目標」。", new[] { "No keys to fix. If the blink only half-closes, turn on \"Include low-confidence targets\" in Advanced.", "修正するキーが見つかりません。まばたきが半分しか閉じない場合は「詳細設定」で「低信頼ターゲットを含める」をオンにしてください。", "수정할 키가 없습니다. 눈 감기가 반만 닫히면 “고급 설정”에서 “낮은 신뢰도 대상 포함”을 켜세요." } },
             { "已永久燒入，Scene 顯示的就是結果。", new[] { "Permanently baked: the Scene shows the result.", "焼き込み済み：Scene に表示されているのが結果です。", "영구 베이크됨: Scene에 보이는 것이 결과입니다." } },
             { "已套用永久燒入。", new[] { "Permanent bake applied.", "永久焼き込みを適用済み。", "영구 베이크 적용됨." } },

@@ -485,7 +485,11 @@ namespace lilMCR.BodyStudio
             root.GetComponentsInChildren(true, hierarchyRenderers);
             activeHash = 17;
             for (int i = 0; i < hierarchyRenderers.Count; i++)
-                activeHash = unchecked(activeHash * 31 + (hierarchyRenderers[i].gameObject.activeInHierarchy ? hierarchyRenderers[i].GetInstanceID() : 0));
+            {
+                Renderer r = hierarchyRenderers[i];
+                bool counts = r.gameObject.activeInHierarchy && !BodyStudioBoneResolver.IsEditorOnly(r.transform, root.transform);
+                activeHash = unchecked(activeHash * 31 + (counts ? r.GetInstanceID() : 0));
+            }
             int count = hierarchyRenderers.Count;
             hierarchyRenderers.Clear();
             return count;
@@ -735,12 +739,13 @@ namespace lilMCR.BodyStudio
         {
             if (Event.current.type != EventType.Layout) return;
             if (GUIUtility.hotControl != 0) return;
-            double now = EditorApplication.timeSinceStartup;
-            if (cachesDirty || now >= nextAutoRefreshTime)
-            {
-                RefreshCachesNow();
-            }
+            if (CachesAreStale) RefreshCachesNow();
         }
+
+        // An edit that changes the clothing list drops it.
+        private bool CachesAreStale => cachesDirty
+            || EditorApplication.timeSinceStartup >= nextAutoRefreshTime
+            || (cachedClothing == null && IsSceneObject(avatar));
 
         private void RefreshCachesNow()
         {
@@ -790,6 +795,7 @@ namespace lilMCR.BodyStudio
             }
             else if (SyncDraftWithComponent())
             {
+                BodyStudioPosePreview.Stop();
                 cachedClothing = null;
                 InvalidatePlacementCache();
                 previewView?.MarkDraftDirty();
@@ -801,6 +807,7 @@ namespace lilMCR.BodyStudio
                 || cachedHeavyAvatarId != avatarId
                 || cachedHeavyTopoRev != curTopoRev
                 || cachedHeavyStudioId != lastStudioInstanceId;
+            if (needHeavyRefresh) BodyStudioPosePreview.Stop();
 
             cachedBoneMap = BodyStudioBoneResolver.Resolve(avatar);
             string curHash = workingDraft != null ? workingDraft.ComputeGeometryHash() : "";
@@ -1049,12 +1056,21 @@ namespace lilMCR.BodyStudio
                     var picked = (GameObject)EditorGUILayout.ObjectField(avatar, typeof(GameObject), true);
                     if (EditorGUI.EndChangeCheck())
                     {
-                        SetAvatar(picked);
+                        // SetAvatar can open a dialog, which breaks the layout groups that are open here.
+                        EditorApplication.delayCall += () =>
+                        {
+                            if (this == null) return;
+                            SetAvatar(picked);
+                            Repaint();
+                        };
                     }
 
                     if (GUILayout.Button(BodyStudioLocalization.T("自動偵測角色"), EditorStyles.miniButton, MacaronGUI.FitWidth(BodyStudioLocalization.T("自動偵測角色"), EditorStyles.miniButton, narrow ? 96f : 112f)))
                     {
-                        TryResolveFromSelection();
+                        EditorApplication.delayCall += () =>
+                        {
+                            if (this != null && TryResolveFromSelection()) Repaint();
+                        };
                     }
                 }
 
@@ -1328,6 +1344,7 @@ namespace lilMCR.BodyStudio
                         pendingClearBanner = false;
                         pendingClearInfoBanner = false;
                     },
+                    SetActivePresetName,
                     (msg, type) =>
                     {
                         statusBanner = msg;
@@ -3491,7 +3508,10 @@ namespace lilMCR.BodyStudio
 
                 if (GUILayout.Button(BodyStudioLocalization.T("取消"), MacaronGUI.FitWidth(BodyStudioLocalization.T("取消"), GUI.skin.button, 72f), GUILayout.Height(24f)))
                 {
-                    HandleCancelCloseButton();
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (this != null) HandleCancelCloseButton();
+                    };
                 }
 
                 bool canApply = (dirty || !hasComp) && !EditorApplication.isPlayingOrWillChangePlaymode;
@@ -3698,6 +3718,12 @@ namespace lilMCR.BodyStudio
             else pendingMetrics = true;
             SyncUnsavedState();
             Repaint();
+        }
+
+        private void SetActivePresetName(string presetName)
+        {
+            if (workingDraft != null && string.Equals(workingDraft.activePresetName, presetName, StringComparison.Ordinal)) return;
+            MutateDraft("Rename Preset", d => d.activePresetName = presetName);
         }
 
         private static bool HasLockedToggleObjects(MacaronBodyStudio studio)

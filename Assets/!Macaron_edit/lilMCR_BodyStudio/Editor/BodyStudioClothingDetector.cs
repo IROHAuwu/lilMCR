@@ -116,6 +116,7 @@ namespace lilMCR.BodyStudio
                 Renderer r = allRenderers[i];
                 if (r == null) continue;
                 if (mcrContainer != null && r.transform.IsChildOf(mcrContainer)) continue;
+                if (BodyStudioBoneResolver.IsEditorOnly(r.transform, rootTf)) continue;
 
                 Mesh mesh = GetSharedMesh(r);
                 if (mesh == null || mesh.vertexCount == 0 || !HasAnyTriangles(mesh)) continue;
@@ -138,7 +139,8 @@ namespace lilMCR.BodyStudio
                 for (int i = 0; i < clothSettings.bodyReferenceRenderers.Count; i++)
                 {
                     Renderer br = clothSettings.bodyReferenceRenderers[i];
-                    if (br != null && br.transform.IsChildOf(rootTf) && GetSharedMesh(br) != null)
+                    if (br != null && br.transform.IsChildOf(rootTf) && GetSharedMesh(br) != null
+                        && !BodyStudioBoneResolver.IsEditorOnly(br.transform, rootTf))
                     {
                         if (bodySet.Add(br)) result.BodyRenderers.Add(br);
                     }
