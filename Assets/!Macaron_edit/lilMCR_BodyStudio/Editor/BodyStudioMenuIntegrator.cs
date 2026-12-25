@@ -70,6 +70,7 @@ namespace lilMCR.BodyStudio
 
             // The controls below are rebuilt on every sync, also at build: keep the icons the user gave them.
             Texture2D rootIcon = GetIcon(go.GetComponent(tItem));
+            if (rootIcon == null) rootIcon = MacaronLightAdjuster.MenuIcon("MCR_Icon_Body");
             var presetIcons = new List<KeyValuePair<string, Texture2D>>();
             foreach (GameObject child in CollectGeneratedPresetChildren(studio.transform, tItem))
             {
@@ -213,6 +214,7 @@ namespace lilMCR.BodyStudio
                         int iconIndex = presetIcons.FindIndex(p => p.Key == presetName);
                         if (iconIndex < 0 && presetIcons.Count == presetCount) iconIndex = i;
                         Texture2D presetIcon = iconIndex >= 0 ? presetIcons[iconIndex].Value : null;
+                        if (presetIcon == null) presetIcon = MacaronLightAdjuster.MenuIcon("MCR_Icon_BodyPreset");
                         object childCtrl = CreateVrcMenuControl(presetName, "Toggle", paramName, i, presetIcon);
                         if (childCtrl != null) SetMember(childItem, "Control", childCtrl, false);
                         SetMember(childItem, "label", presetName, false);

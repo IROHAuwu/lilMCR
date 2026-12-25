@@ -79,14 +79,7 @@ namespace lilMCR.BodyStudio
 
             // Ensure MA MenuItem / Parameters exist on studio.gameObject
             BodyStudioMenuIntegrator.SyncInGameToggleSetupInternal(avatarRoot, studio, recordUndo: false);
-            Transform rootT = MacaronContainer.FindRoot(avatarRoot);
-            Type tItem = BodyStudioMenuIntegrator.MAType("ModularAvatarMenuItem");
-            Type tInstaller = BodyStudioMenuIntegrator.MAType("ModularAvatarMenuInstaller");
-            if (rootT != null && tItem != null && tInstaller != null && rootT.GetComponent(tItem) != null)
-            {
-                Component childInst = studio.GetComponent(tInstaller);
-                if (childInst != null) UnityEngine.Object.DestroyImmediate(childInst);
-            }
+            MacaronLightAdjuster.PlaceInRootMenu(avatarRoot, studio.gameObject);
 
             // Build in-memory FX controller (zero disk .asset files)
             AnimatorController controller = BuildInMemoryController(ctx, avatarRoot, studio, boneResult, specs, isBinary, state, preMaBoneMap);

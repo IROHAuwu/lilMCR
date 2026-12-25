@@ -267,8 +267,8 @@ public static class HairEyeChecks
                 var lid = new GameObject(name); lid.transform.SetParent(avatar.transform);
                 if (!(bool)bridge.GetMethod("CreateMenuToggle", Static).Invoke(null, new object[] { avatar, lid, name, "Macaron/EyeAOGuard", true })) return;
             }
-            var items = avatar.GetComponentsInChildren(Find("nadena.dev.modular_avatar.core.ModularAvatarMenuItem"), true);
-            Require(items.Length == 2, items.Length + " menu items");
+            var items = avatar.GetComponentsInChildren(Find("nadena.dev.modular_avatar.core.ModularAvatarMenuItem"), true).Where(i => i.name != "lilMCR_Menu").ToArray();
+            Require(items.Length == 2 && items.All(i => i.transform.parent.name == "lilMCR_Menu"), items.Length + " menu items in the lilMCR menu");
             foreach (var item in items)
             {
                 var automatic = item.GetType().GetField("automaticValue");

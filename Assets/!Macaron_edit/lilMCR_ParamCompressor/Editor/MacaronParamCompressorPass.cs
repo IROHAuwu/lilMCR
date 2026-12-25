@@ -54,6 +54,9 @@ namespace liltoon_MCR
             InPhase(BuildPhase.Resolving)
                 .BeforePlugin("nadena.dev.modular-avatar")
                 .Run("lilMCR Param Compressor: read settings", ctx => MacaronParamCompressorPass.TakeSettings(ctx));
+            InPhase(BuildPhase.Generating)
+                .BeforePlugin("nadena.dev.modular-avatar")
+                .Run("lilMCR: one menu", ctx => MacaronLightAdjuster.PlaceModulesInRootMenu(ctx.AvatarRootObject));
             // Remap material-swap animation clips to any cloned build materials created during Resolving, then
             // capture a pre-AAO animator range snapshot (after MA has merged everything, before AAO's
             // EntryExitToBlendTree converts Int layers to Float BlendTrees and wraps Set drivers in __AAO_tmp_).
