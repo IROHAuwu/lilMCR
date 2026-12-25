@@ -1,7 +1,7 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules.
 // Unity -batchmode -projectPath <copy> -executeMethod PhotoCraftChecks.Run -logFile <log>   (with a graphics device)
 // In an open editor call PhotoCraftChecks.RunAll(): it touches no scene and no asset.
-// PSD layer stack: a stroke that keeps the blend below the painted layer must give the same picture as a full blend.
+// PSD layer stack: a stroke that keeps the blend below the painted layer must give the same picture as a full blend. The same for a layer that is dragged.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -129,6 +129,44 @@ public static class PhotoCraftChecks
         Require(kept > 200, "the lower layers were kept only " + kept + " times");
     }
 
+    // Dragging a row changes its place, not its pixels; the rows below stay kept.
+    static void CheckMoves()
+    {
+        const int size = 64;
+        var modes = (string[])Doc.GetField("Modes", All).GetValue(null);
+        int kept = 0;
+        for (int seed = 0; seed < 30; seed++)
+        {
+            var random = new System.Random(seed);
+            object doc = NewDocument(size);
+            try
+            {
+                var rows = new List<object>();
+                for (int i = 0; i < 6; i++)
+                {
+                    object row = Add(doc, false); Fill(row, random); rows.Add(row);
+                    string mode = modes[random.Next(modes.Length)]; if (mode != "pass") Set(row, "mode", mode);
+                    Set(row, "clip", random.Next(4) == 0);
+                }
+                object moved = rows[random.Next(3, rows.Count)], drag = new object(); Color32[] last = null; int changed = 0;
+                for (int step = 0; step < 4; step++)
+                {
+                    Set(moved, "x", random.Next(-size, size)); Set(moved, "y", random.Next(-size, size));
+                    var part = Read(Compose(doc, size, moved, drag));
+                    if ((Object)Get(doc, "below") != null) kept++;
+                    if (last != null) changed += Different(last, part);
+                    last = part;
+                    if (step == 1) continue;
+                    int different = Different(part, Read(Compose(doc, size)));
+                    Require(different == 0, "seed " + seed + " step " + step + ": " + different + " pixels differ");
+                }
+                if (seed == 0) Require(changed > 0, "the moved row does not move");
+            }
+            finally { Clear(doc); }
+        }
+        Require(kept > 40, "the lower layers were kept only " + kept + " times");
+    }
+
     // Milliseconds per brush event of the stack alone; painted: 0 = top layer.
     public static string Time(int size, int layers, int painted, int frames = 10, int rounds = 9)
     {
@@ -160,7 +198,7 @@ public static class PhotoCraftChecks
     public static string RunAll()
     {
         int passed = 0, failed = 0;
-        foreach (var test in new Action[] { CheckStrokes })
+        foreach (var test in new Action[] { CheckStrokes, CheckMoves })
         {
             try { test(); Debug.Log("PHOTOCRAFT PASS " + test.Method.Name); passed++; }
             catch (Exception e) { Debug.LogError("PHOTOCRAFT FAIL " + test.Method.Name + " | " + e.GetBaseException()); failed++; }

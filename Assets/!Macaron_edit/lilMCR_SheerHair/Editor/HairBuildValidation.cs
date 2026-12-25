@@ -69,6 +69,7 @@ namespace Macaron.Hair
         {
             targets = null;
             selection = new List<FaceSelection>();
+            if (s.face && !HairInput.OnAvatar(s, s.face)) return HT.T("這個臉部 Renderer 屬於別的角色，請改選這個角色自己的臉部。");
             if (!s.face || !input.TryGetValue(s.face, out var face) || face == null || !face.mesh)
                 return HT.T("請指定有網格的臉部 Renderer。");
 

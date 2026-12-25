@@ -54,7 +54,7 @@ namespace liltoon_MCR.ColorChanger
 
             foreach(var comp in comps)
             {
-                if(comp == null || !comp.enabled || !comp.gameObject.activeInHierarchy) continue;
+                if(comp == null || !comp.enabled || SwitchedOff(comp)) continue;
                 using(var session = new CCSession())
                 {
                     try
@@ -91,11 +91,22 @@ namespace liltoon_MCR.ColorChanger
             }
         }
 
-        static void RecordSlotRemap(ClipRemapState state, Renderer renderer, int slotIndex, Material original, Material recolored)
+        // Off = the component's object, or one between it and its target, is inactive. A target that starts hidden (an outfit
+        // for a menu toggle) is still recolored.
+        internal static bool SwitchedOff(MacaronColorChanger comp)
+        {
+            Transform target = comp.Scope.transform;
+            if(!comp.transform.IsChildOf(target)) return !comp.gameObject.activeInHierarchy;
+            for(Transform t = comp.transform; t != null && t != target; t = t.parent) if(!t.gameObject.activeSelf) return true;
+            return false;
+        }
+
+        // earlier: how many entries other components left. This component's own clones are new, so none of its entries can be an original here.
+        static void RecordSlotRemap(ClipRemapState state, int earlier, Renderer renderer, int slotIndex, Material original, Material recolored)
         {
             if(renderer == null || slotIndex < 0 || original == null || recolored == null || recolored == original) return;
             bool updated = false;
-            for(int i = 0; i < state.SlotRemap.Count; i++)
+            for(int i = 0; i < earlier; i++)
             {
                 CCOutput.SlotClipRemap prev = state.SlotRemap[i];
                 if(prev.renderer == renderer && prev.slotIndex == slotIndex && prev.recolored == original)
@@ -119,6 +130,7 @@ namespace liltoon_MCR.ColorChanger
 
         static void RecordRemaps(ClipRemapState state, List<CCSlot> slots, Dictionary<Material, Material> map, List<CCSession.SlotMaterial> perSlot)
         {
+            int earlier = state.SlotRemap.Count;
             if(slots != null && map != null && map.Count > 0)
             {
                 var seen = new HashSet<(Renderer, int)>();
@@ -128,7 +140,7 @@ namespace liltoon_MCR.ColorChanger
                     foreach(var kv in map)
                     {
                         if(kv.Key != null && kv.Value != null && kv.Value != kv.Key)
-                            RecordSlotRemap(state, s.renderer, s.submesh, kv.Key, kv.Value);
+                            RecordSlotRemap(state, earlier, s.renderer, s.submesh, kv.Key, kv.Value);
                     }
                 }
             }
@@ -137,7 +149,7 @@ namespace liltoon_MCR.ColorChanger
                 foreach(var p in perSlot)
                 {
                     if(p == null) continue;
-                    RecordSlotRemap(state, p.renderer, p.index, p.original, p.material);
+                    RecordSlotRemap(state, earlier, p.renderer, p.index, p.original, p.material);
                 }
             }
         }

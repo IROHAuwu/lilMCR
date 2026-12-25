@@ -76,10 +76,8 @@ RWStructuredBuffer<uint> _RWCellHead;
 RWStructuredBuffer<HashNode> _RWHashNodes;
 RWStructuredBuffer<uint> _RWHashCounter; // [0] = raw attempted node count, [1] = overflow flag (1u when truncated)
 
-// K2 UAVs (4 UAVs <= 7)
-RWStructuredBuffer<float4> _RWClothWorldPos;
+// K2 UAVs (2 UAVs <= 7)
 RWStructuredBuffer<float4> _RWDispPing;
-RWStructuredBuffer<float4> _RWDispPong;
 RWStructuredBuffer<float4> _RWPushNormal;
 
 // K3 UAVs (1 UAV <= 7)
@@ -446,12 +444,9 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     float3 pPost = mul(mPost, float4(_ClothRestVerts[i].xyz, 1.0)).xyz;
     float dOrig = _ClothOrigClearance[i];
 
-    _RWClothWorldPos[i] = float4(pPost, dOrig);
-
     if (dOrig <= 0.0)
     {
         _RWDispPing[i] = float4(0.0, 0.0, 0.0, -1.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, -1.0);
         _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
         return;
     }
@@ -463,7 +458,6 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
     if (!QueryBodySignedDistance(pPost, bestNormal, diffBest, dist, dNew))
     {
         _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
         _RWPushNormal[i] = float4(0.0, 1.0, 0.0, 0.0);
         return;
     }
@@ -492,13 +486,11 @@ void K2_QueryClearance(uint3 id : SV_DispatchThreadID)
         }
         float4 initDisp = float4(nPush * deltaD, deltaD);
         _RWDispPing[i] = initDisp;
-        _RWDispPong[i] = initDisp;
         _RWPushNormal[i] = float4(nPush, 1.0);
     }
     else
     {
         _RWDispPing[i] = float4(0.0, 0.0, 0.0, 0.0);
-        _RWDispPong[i] = float4(0.0, 0.0, 0.0, 0.0);
         _RWPushNormal[i] = float4(bestNormal, 0.0);
     }
 }

@@ -7,7 +7,10 @@ namespace liltoon_MCR.ColorChanger
 {
     public static class CCUI
     {
-        static GUIStyle cardTitle, cardSub, chip, chipOn, seg, dropTitle, dropSub, statusStyle, swatchLabel;
+        static GUIStyle cardTitle, cardSub, chip, chipOn, seg, dropTitle, dropSub, statusStyle, swatchLabel, ticketTick;
+        // Palette names: [selected, too long for the ticket].
+        static readonly GUIStyle[,] ticketName = new GUIStyle[2, 2];
+        static readonly GUIContent measured = new GUIContent();
         static bool skinPro;
 
         static bool Pro { get { return EditorGUIUtility.isProSkin; } }
@@ -31,6 +34,16 @@ namespace liltoon_MCR.ColorChanger
             statusStyle = new GUIStyle(EditorStyles.miniLabel) { richText = true, wordWrap = true };
             swatchLabel = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter };
             swatchLabel.normal.textColor = Muted;
+            ticketTick = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 10 };
+            ticketTick.normal.textColor = new Color(0.2f, 0.2f, 0.25f);
+            for(int bold = 0; bold < 2; bold++)
+                for(int small = 0; small < 2; small++)
+                {
+                    var st = new GUIStyle(EditorStyles.centeredGreyMiniLabel);
+                    if(bold == 1) st.fontStyle = FontStyle.Bold;
+                    if(small == 1) st.fontSize = 8;
+                    ticketName[bold, small] = st;
+                }
         }
 
         public static void RoundRect(Rect r, Color c, float radius = 6f, float border = 0f)
@@ -254,14 +267,12 @@ namespace liltoon_MCR.ColorChanger
                 {
                     Rect dot = new Rect(band.x + 3f, band.y + 3f, 14f, 14f);
                     RoundRect(dot, Color.white, 7f);
-                    var ck = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 10 };
-                    ck.normal.textColor = new Color(0.2f, 0.2f, 0.25f);
-                    GUI.Label(dot, "✓", ck);
+                    GUI.Label(dot, "✓", ticketTick);
                 }
             }
-            var nameStyle = new GUIStyle(EditorStyles.centeredGreyMiniLabel);
-            if(selected) nameStyle.fontStyle = FontStyle.Bold;
-            if(nameStyle.CalcSize(new GUIContent(name)).x > r.width) nameStyle.fontSize = 8;
+            int on = selected ? 1 : 0;
+            measured.text = name;
+            GUIStyle nameStyle = ticketName[on, ticketName[on, 0].CalcSize(measured).x > r.width ? 1 : 0];
             GUI.Label(new Rect(r.x, r.y + 28f, r.width, 15f), name, nameStyle);
             EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
             return GUI.Button(r, new GUIContent("", name), GUIStyle.none);

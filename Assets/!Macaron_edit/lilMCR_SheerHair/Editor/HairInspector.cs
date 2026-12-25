@@ -334,6 +334,7 @@ namespace Macaron.Hair
                     s.face = face;
                     s.selection.Clear();
                     EditorUtility.SetDirty(s);
+                    HairUvWindow.RepaintIfOpen();
                 }
                 if (s.face == null) EditorGUILayout.HelpBox(HT.T("請指定臉部（通常是 Body 或 Face）。"), MessageType.Warning);
             }

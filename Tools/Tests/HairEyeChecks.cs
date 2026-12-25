@@ -1,5 +1,6 @@
 // In a disposable lilMCR project, copy this file to Assets/Editor.
 // Run Unity -batchmode -nographics -projectPath <copy> -executeMethod HairEyeChecks.Run -logFile <log>
+// In an open editor call HairEyeChecks.RunAll(): it leaves no object and no asset behind.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -165,9 +166,54 @@ public static class HairEyeChecks
         }
     }
 
+    // A Sheer Hair object copied to another avatar still points at the face and hair of the first one.
+    static void CheckForeignRenderers()
+    {
+        var made = new List<Object>();
+        GameObject Avatar(string name, out Renderer face, out Renderer hair)
+        {
+            var root = new GameObject(name); root.AddComponent<Animator>(); made.Add(root);
+            Renderer Part(string part)
+            {
+                var g = new GameObject(part); g.transform.SetParent(root.transform, false);
+                var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } }; made.Add(mesh);
+                var m = new Material(Shader.Find("lilToon")); made.Add(m);
+                var r = g.AddComponent<SkinnedMeshRenderer>(); r.sharedMesh = mesh; r.sharedMaterials = new[] { m }; return r;
+            }
+            face = Part("Face"); hair = Part("Hair"); return root;
+        }
+        try
+        {
+            Avatar("HairA", out var faceA, out var hairA); var b = Avatar("HairB", out var faceB, out var hairB);
+            // The component may sit in a hair prefab that has an Animator of its own.
+            var prefab = new GameObject("HairPrefab"); prefab.AddComponent<Animator>(); prefab.transform.SetParent(b.transform, false);
+            var s = prefab.AddComponent(Find("Macaron.Hair.MacaronSheerHair")); var type = s.GetType();
+            var targetType = Find("Macaron.Hair.HairTarget"); var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(targetType));
+            var target = Activator.CreateInstance(targetType); targetType.GetField("slots").SetValue(target, -1); list.Add(target);
+            type.GetField("hair").SetValue(s, list); type.GetField("sheerBangs").SetValue(s, false); type.GetField("castShadow").SetValue(s, true); type.GetField("receiverSlots").SetValue(s, 1);
+            string Problem(Renderer face, Renderer hair)
+            {
+                type.GetField("face").SetValue(s, face); targetType.GetField("renderer").SetValue(target, hair);
+                return (string)Find("Macaron.Hair.HairBuildValidation").GetMethod("Problem", Static).Invoke(null, new object[] { s });
+            }
+            Require(Problem(faceB, hairB) == null, "own renderers are refused: " + Problem(faceB, hairB));
+            Require(Problem(faceA, hairB) != null, "the face of another avatar is accepted");
+            Require(Problem(faceB, hairA) != null, "the hair of another avatar is accepted");
+            Problem(faceA, hairA);
+            var used = (IEnumerable)Find("Macaron.Hair.HairInput").GetMethod("Renderers", Static).Invoke(null, new object[] { s });
+            Require(!used.Cast<object>().Any(), "renderers of another avatar take part in the build");
+        }
+        finally { foreach (var o in made) if (o != null) Object.DestroyImmediate(o); }
+    }
+
     public static void Run()
     {
         if (!Application.isBatchMode) throw new InvalidOperationException("Batch project only");
+        EditorApplication.Exit(RunAll().EndsWith("failed=0") ? 0 : 1);
+    }
+
+    public static string RunAll()
+    {
         int passed=0, failed=0;
         void Test(string name, Action action)
         {
@@ -181,7 +227,9 @@ public static class HairEyeChecks
         Test("open at limit", () => CheckBoundary(100002,0));
         Test("eye hole window after a reload", CheckHoleWindowReload);
         Test("hair shaders with Skin Press", CheckHairSkinPressVariants);
-        Debug.Log($"GEOMETRY RESULT passed={passed} failed={failed}");
-        EditorApplication.Exit(failed==0 ? 0 : 1);
+        Test("hair of another avatar", CheckForeignRenderers);
+        string result = $"GEOMETRY RESULT passed={passed} failed={failed}";
+        Debug.Log(result);
+        return result;
     }
 }

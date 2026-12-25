@@ -319,8 +319,8 @@ namespace liltoon_MCR.ColorChanger
         {
             if (scope == null || renderer == null) return false;
             if (!(renderer is SkinnedMeshRenderer) && !(renderer is MeshRenderer)) return false;
-            if (renderer.CompareTag("EditorOnly")) return false;
             if (!renderer.transform.IsChildOf(scope.transform)) return false;
+            if (CCMesh.IsEditorOnly(renderer, scope.transform)) return false;
 
             // Mirror CCMesh.CollectSlots scope isolation when nested MacaronColorChanger components exist.
             MacaronColorChanger[] nested = scope.GetComponentsInChildren<MacaronColorChanger>(true);

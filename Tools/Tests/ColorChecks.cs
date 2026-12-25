@@ -1,5 +1,6 @@
 // Copy to Assets/Editor in a disposable Unity project containing all lilMCR modules and lilToon.
 // Unity -batchmode -projectPath <copy> -executeMethod ColorChecks.Run -logFile <log>   (with a graphics device)
+// In an open editor call ColorChecks.RunAll(): the checks that need no dialog and leave the Undo history and the scene alone.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -311,6 +312,261 @@ public static class ColorChecks
         Check("mesh editor texts", miss.Length == 0, "missing=" + miss.Length + " of " + map.Count);
     }
 
+    // ---- One mesh with chosen UVs under a target that is not an avatar; rules give the category of a material.
+    static readonly List<Object> trash = new List<Object>();
+    static Renderer Quad(GameObject parent, string name, Material m, Rect uv, float x = 0, float z = 0)
+    {
+        var g = new GameObject(name); g.transform.SetParent(parent.transform, false); g.transform.localPosition = new Vector3(x, 0, z);
+        var mesh = new Mesh { name = name, vertices = new[] { new Vector3(0, 0), new Vector3(1, 0), new Vector3(1, 1), new Vector3(0, 1) },
+            uv = new[] { new Vector2(uv.xMin, uv.yMin), new Vector2(uv.xMax, uv.yMin), new Vector2(uv.xMax, uv.yMax), new Vector2(uv.xMin, uv.yMax) },
+            triangles = new[] { 0, 1, 2, 0, 2, 3 } };
+        mesh.RecalculateNormals(); mesh.RecalculateBounds(); trash.Add(mesh);
+        g.AddComponent<MeshFilter>().sharedMesh = mesh; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterials = new[] { m }; return r;
+    }
+    static Component Recolor(GameObject target, params (Material m, string category)[] rules)
+    {
+        var holder = new GameObject("lilMCR_ColorChanger"); holder.transform.SetParent(target.transform, false);
+        var c = holder.AddComponent(Find("liltoon_MCR.ColorChanger.MacaronColorChanger")); Set(c, "scope", target.transform);
+        var rt = Find("liltoon_MCR.ColorChanger.CCMaterialRule"); var list = Array.CreateInstance(rt, rules.Length);
+        for (int i = 0; i < rules.Length; i++)
+        {
+            var one = Activator.CreateInstance(rt); Set(one, "key", Call(Find("liltoon_MCR.ColorChanger.CCMaterials"), null, "Key", rules[i].m));
+            Set(one, "category", Enum.Parse(Find("liltoon_MCR.ColorChanger.CCCategory"), rules[i].category)); list.SetValue(one, i);
+        }
+        Set(c, "materialRules", list); return c;
+    }
+    static void Recolored(GameObject target, Component c, Action<object, object> check)
+    {
+        var session = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCSession")); object result = null;
+        try
+        {
+            Call(session.GetType(), session, "Analyze", target, c, true); result = Call(session.GetType(), session, "Generate", c);
+            check(session, result);
+        }
+        finally { (result as IDisposable)?.Dispose(); ((IDisposable)session).Dispose(); Object.DestroyImmediate(target); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
+    }
+    static Material CloneOf(object result, Material m) { var d = (IDictionary)Get(result, "materials"); return d.Contains(m) ? (Material)d[m] : null; }
+    static Color[] Pixels(RenderTexture rt)
+    {
+        var t = (Texture2D)Call(Find("liltoon_MCR.ColorChanger.CCGpu"), null, "ReadBack", rt, false, false);
+        try { return t.GetPixels(); } finally { Object.DestroyImmediate(t); }
+    }
+    static float Far(Color a, Color b) => Mathf.Max(Mathf.Abs(a.r - b.r), Mathf.Max(Mathf.Abs(a.g - b.g), Mathf.Abs(a.b - b.b)));
+    static Material Uniform(string name, Texture2D tex, Color c, float offset = 0)
+    {
+        var m = Mat(name, tex); m.SetColor("_Color", c); m.SetTextureOffset("_MainTex", new Vector2(offset, 0)); return m;
+    }
+
+    static void SwitchedOffHolder()
+    {
+        var plugin = Find("liltoon_MCR.ColorChanger.MacaronColorChangerPlugin");
+        var root = new GameObject("CC Avatar"); var outfit = new GameObject("Outfit"); outfit.transform.SetParent(root.transform, false);
+        try
+        {
+            var c = Recolor(outfit); Func<bool> off = () => (bool)Call(plugin, null, "SwitchedOff", c);
+            bool shown = off(); outfit.SetActive(false); bool hidden = off(); c.gameObject.SetActive(false); bool holder = off();
+            Check("hidden outfit is recolored", !shown && !hidden && holder, "off while shown=" + shown + " while the outfit is hidden=" + hidden + " with the holder off=" + holder);
+        }
+        finally { Object.DestroyImmediate(root); }
+    }
+    static void EditorOnlyParent()
+    {
+        var root = new GameObject("CC Avatar"); var spare = new GameObject("Spare") { tag = "EditorOnly" }; spare.transform.SetParent(root.transform, false);
+        try
+        {
+            var m = Mat("Spare", null); Quad(spare, "Red", m, new Rect(0, 0, 1, 1)); Quad(root, "Worn", m, new Rect(0, 0, 1, 1));
+            var slots = (IList)Call(Find("liltoon_MCR.ColorChanger.CCMesh"), null, "CollectSlots", root);
+            Check("EditorOnly parent", slots.Count == 1 && ((Renderer)Get(slots[0], "renderer")).name == "Worn", "slots=" + string.Join(",", slots.Cast<object>().Select(x => ((Renderer)Get(x, "renderer")).name)));
+        }
+        finally { Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
+    }
+    static void OutfitAnimator()
+    {
+        var root = new GameObject("CC Avatar"); root.AddComponent<Animator>(); var outfit = new GameObject("Outfit"); outfit.AddComponent<Animator>(); outfit.transform.SetParent(root.transform, false);
+        try { var found = (GameObject)Call(Find("liltoon_MCR.ColorChanger.CCPalettes"), null, "AvatarOf", outfit); Check("outfit with an Animator", found == root, "avatar=" + found.name); }
+        finally { Object.DestroyImmediate(root); }
+    }
+    static List<Vector3> Uvs(Material m, Rect uv, out int wrapped)
+    {
+        var root = new GameObject("CC Uv");
+        try
+        {
+            Quad(root, "Q", m, uv); var mesh = Find("liltoon_MCR.ColorChanger.CCMesh"); var slot = ((IList)Call(mesh, null, "CollectSlots", root))[0];
+            var dst = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCUvMesh")); Func<int, Vector4> one = i => Vector4.one;
+            Call(mesh, null, "AppendUv", dst, slot, one, one, null, null); wrapped = ((IList)Get(dst, "wrapped")).Count / 3; return (List<Vector3>)Get(dst, "uv");
+        }
+        finally { Call(Find("liltoon_MCR.ColorChanger.CCMesh"), null, "FlushCache"); Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
+    }
+    static void UvPlacement()
+    {
+        var tex = Png("uv.png"); var m = Mat("Uv", tex); int n;
+        var plain = Uvs(m, new Rect(0, 0, 1, 1), out n);
+        Check("uv inside the texture", n == 0 && plain.Count == 6 && plain[0] == Vector3.zero && plain[2] == new Vector3(1, 1, 0), "wrapped=" + n + " vertices=" + plain.Count);
+        m.SetTextureOffset("_MainTex", new Vector2(.5f, 0)); var moved = Uvs(m, new Rect(0, 0, .5f, 1), out n);
+        Check("uv with an offset", n == 0 && moved.All(u => u.x >= .5f && u.x <= 1), "x=" + string.Join(",", moved.Select(u => u.x)));
+        m.SetTextureOffset("_MainTex", Vector2.zero); Uvs(m, new Rect(.75f, 0, .5f, 1), out n); int repeat = n;
+        var imp = (TextureImporter)AssetImporter.GetAtPath(Dir + "/uv.png"); imp.wrapMode = TextureWrapMode.Clamp; imp.SaveAndReimport(); Uvs(m, new Rect(.75f, 0, .5f, 1), out n);
+        Check("uv over the border", repeat == 2 && n == 0, "copies with Repeat=" + repeat + " with Clamp=" + n);
+    }
+    static void LostOverrides()
+    {
+        var math = Find("liltoon_MCR.ColorChanger.CCMath"); var ft = Find("liltoon_MCR.ColorChanger.CCFamily"); var ot = Find("liltoon_MCR.ColorChanger.CCFamilyOverride");
+        Func<string, Vector3> lab = hex => { ColorUtility.TryParseHtmlString(hex, out var c); return (Vector3)Call(math, null, "SrgbToLab", c); };
+        var session = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCSession")); var families = (IList)Get(session, "families");
+        foreach (string k in new[] { "#8E7FC1", "#202020", "#D04040" }) { var f = Activator.CreateInstance(ft); Set(f, "key", k); Set(f, "lab", lab(k)); Set(f, "area", .33f); families.Add(f); }
+        Func<string, Color, object> make = (key, color) => { var x = Activator.CreateInstance(ot); Set(x, "key", key); Set(x, "useColor", true); Set(x, "color", color); return x; };
+        var o = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCOutfitSettings")); var list = (IList)Get(o, "overrides");
+        // The first key is the same family with other weights; the second has its family; the third is a color the outfit no longer has.
+        list.Add(make("#887ABB", Color.green)); list.Add(make("#D04040", Color.blue)); list.Add(make("#40D040", Color.white));
+        Call(session.GetType(), session, "AssignRoles", o);
+        Func<int, Color> target = i => (Color)Call(math, null, "LabToSrgb", (Vector3)Get(families[i], "target"), 1f);
+        Check("manual color after a visibility change", Far(target(0), Color.green) < .02f && Far(target(2), Color.blue) < .02f && Far(target(1), Color.white) > .02f, "targets " + target(0) + " " + target(1) + " " + target(2));
+        list.Insert(0, make("#8E7FC1", Color.red)); Call(session.GetType(), session, "AssignRoles", o);
+        Check("exact key wins", Far(target(0), Color.red) < .02f, "target " + target(0));
+        ((IDisposable)session).Dispose();
+    }
+    static void ClipRemaps()
+    {
+        var plugin = Find("liltoon_MCR.ColorChanger.MacaronColorChangerPlugin"); var state = Activator.CreateInstance(plugin.GetNestedType("ClipRemapState", All), true);
+        var slotType = Find("liltoon_MCR.ColorChanger.CCSlot"); var root = new GameObject("CC Clips"); var m = Enumerable.Range(0, 4).Select(i => new Material(Shader.Find("lilToon"))).ToArray();
+        try
+        {
+            var r = Quad(root, "Q", m[0], new Rect(0, 0, 1, 1)); var slots = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(slotType));
+            var slot = Activator.CreateInstance(slotType); Set(slot, "renderer", r); slots.Add(slot);
+            Call(plugin, null, "RecordRemaps", state, slots, new Dictionary<Material, Material> { [m[0]] = m[1], [m[3]] = m[2] }, null);
+            Call(plugin, null, "RecordRemaps", state, slots, new Dictionary<Material, Material> { [m[1]] = m[2] }, null);
+            var list = ((IList)Get(state, "SlotRemap")).Cast<object>().ToList();
+            Check("clip remaps of two components", list.Count == 2 && (Material)Get(list[0], "original") == m[0] && (Material)Get(list[0], "recolored") == m[2] && (Material)Get(list[1], "original") == m[3], "entries=" + list.Count);
+        }
+        finally { Object.DestroyImmediate(root); foreach (var x in m.Concat(trash)) Object.DestroyImmediate(x); trash.Clear(); }
+    }
+    static void HiddenOutfitColors()
+    {
+        var tex = Png("white.png"); var root = new GameObject("CC Hidden");
+        Material front = Uniform("Front", tex, new Color(.9f, .2f, .2f)), side = Uniform("Side", tex, new Color(.2f, .3f, .9f)), under = Uniform("Under", tex, new Color(.1f, .8f, .2f));
+        Quad(root, "Front", front, new Rect(0, 0, 1, 1)); Quad(root, "Side", side, new Rect(0, 0, 1, 1), 1.2f); Quad(root, "Under", under, new Rect(0, 0, 1, 1), 0, .05f);
+        var c = Recolor(root, (front, "Outfit"), (side, "Outfit"), (under, "Outfit")); var session = Activator.CreateInstance(Find("liltoon_MCR.ColorChanger.CCSession"));
+        Func<string> weigh = () => { Call(session.GetType(), session, "Analyze", root, c, true); return string.Join(" ", ((IList)Get(session, "families")).Cast<object>().Select(f => Get(f, "key") + ":" + ((float)Get(f, "area")).ToString("F2"))); };
+        try { string shown = weigh(); root.SetActive(false); string hidden = weigh(); Check("hidden outfit keeps its weights", shown == hidden && shown.Contains(":"), shown + " / hidden " + hidden); }
+        finally { ((IDisposable)session).Dispose(); Object.DestroyImmediate(root); foreach (var o in trash) Object.DestroyImmediate(o); trash.Clear(); }
+    }
+    static void HairTexels()
+    {
+        const int N = 256; var tex = Png("hair.png", N, N);
+        foreach (bool offset in new[] { true, false })
+        {
+            var m = Uniform("Hair" + offset, tex, Color.white, offset ? .5f : 0); var root = new GameObject("CC Hair"); Quad(root, "Hair", m, offset ? new Rect(0, 0, .5f, 1) : new Rect(.75f, 0, .5f, 1));
+            var c = Recolor(root, (m, "Hair")); var h = Get(c, "hair"); Set(h, "enabled", true); Set(h, "color", new Color(.2f, .3f, .9f));
+            Recolored(root, c, (session, result) =>
+            {
+                var px = Pixels((RenderTexture)CloneOf(result, m).GetTexture("_MainTex")); var source = new Color(200 / 255f, 80 / 255f, 60 / 255f); Func<int, int, bool> dyed = (x, y) => Far(px[y * N + x], source) > .1f;
+                if (offset) Check("hair with a texture offset", dyed(192, 128) && dyed(250, 10) && !dyed(64, 128), "right=" + dyed(192, 128) + " left=" + dyed(64, 128));
+                else Check("hair over the texture border", dyed(8, 250) && dyed(248, 4) && dyed(40, 4) && !dyed(128, 128), "left=" + dyed(8, 250) + " right=" + dyed(248, 4) + " middle=" + dyed(128, 128));
+            });
+        }
+    }
+    static void EarsOnHairTexture()
+    {
+        var tex = Png("ear.png", 64, 64); Material hair = Mat("Hair", tex), ear = Mat("Ear", tex); var shade = new Color(.8f, .5f, .4f); foreach (var m in new[] { hair, ear }) m.SetColor("_ShadowColor", shade);
+        foreach (bool layout in new[] { true, false })
+        {
+            var root = new GameObject("CC Ear"); Quad(root, "Hair", hair, new Rect(0, 0, .5f, 1)); Quad(root, "Ear", ear, new Rect(.5f, 0, .5f, 1), 2);
+            var c = Recolor(root, (hair, "Hair"), (ear, "EarTail")); var h = Get(c, "hair"); Set(h, "enabled", true); Set(h, "color", new Color(.2f, .3f, .9f));
+            Set(h, "mode", layout ? 1 : 0); Set(h, "earTailMode", layout ? 1 : 2); Set(h, "earTailColor", new Color(.1f, .8f, .2f));
+            Recolored(root, c, (session, result) =>
+            {
+                Material a = CloneOf(result, hair), b = CloneOf(result, ear); if (a == null || b == null) { Check("ears on the hair texture", false, "layout=" + layout + " hair clone=" + a + " ear clone=" + b); return; }
+                var px = Pixels((RenderTexture)b.GetTexture("_MainTex"))[32 * 64 + 48];
+                if (layout) Check("ear color with the hair layout kept", px.g > px.r && px.g > px.b && a.GetTexture("_MainTex") != b.GetTexture("_MainTex"), "ear pixel " + px);
+                else Check("ears that stay as they are", Far(b.GetColor("_ShadowColor"), shade) < .002f && Far(a.GetColor("_ShadowColor"), shade) > .05f && Far(px, new Color(200 / 255f, 80 / 255f, 60 / 255f)) < .03f, "ear shadow " + b.GetColor("_ShadowColor") + " hair shadow " + a.GetColor("_ShadowColor") + " ear pixel " + px);
+            });
+        }
+    }
+    static void HairOutlines()
+    {
+        var tex = Png("o1.png", 64, 64); var line = Png("o2.png", 64, 64); var ms = new[] { Mat("O1", tex), Mat("O2", tex) }; var outline = Shader.Find("Hidden/lilToonOutline");
+        var root = new GameObject("CC Outline"); foreach (var m in ms) { m.shader = outline; m.SetTexture("_OutlineTex", line); Quad(root, m.name, m, new Rect(0, 0, 1, 1), Array.IndexOf(ms, m) * 2); }
+        var c = Recolor(root, (ms[0], "Hair"), (ms[1], "Hair")); var h = Get(c, "hair"); Set(h, "enabled", true); Set(h, "inner", true); Set(h, "color", new Color(.2f, .3f, .9f));
+        Recolored(root, c, (session, result) =>
+        {
+            int n = ((IList)Get(result, "textures")).Count; var a = CloneOf(result, ms[0]).GetTexture("_OutlineTex");
+            Check("one outline texture for all hair", n == 2 && a is RenderTexture && a == CloneOf(result, ms[1]).GetTexture("_OutlineTex"), "textures=" + n);
+        });
+    }
+    static void OutfitTextures()
+    {
+        var tex = Png("point.png", 64, 64); var imp = (TextureImporter)AssetImporter.GetAtPath(Dir + "/point.png"); imp.filterMode = FilterMode.Point; imp.SaveAndReimport(); tex = AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/point.png");
+        var lut = Png("lut.png", 256, 16); Material a = Mat("Lut", tex), b = Mat("Laid", tex); foreach (var m in new[] { a, b }) m.SetTexture("_ShadowColorTex", lut); a.SetFloat("_ShadowColorType", 1);
+        var root = new GameObject("CC Textures"); Quad(root, "A", a, new Rect(0, 0, 1, 1)); Quad(root, "B", b, new Rect(0, 0, 1, 1), 2);
+        var c = Recolor(root, (a, "Outfit"), (b, "Outfit")); var o = Get(c, "outfit"); Set(o, "enabled", true); Set(o, "customized", true); Set(o, "baseColor", new Color(.2f, .3f, .9f));
+        Recolored(root, c, (session, result) =>
+        {
+            Material x = CloneOf(result, a), y = CloneOf(result, b); var main = (RenderTexture)x.GetTexture("_MainTex");
+            Check("shadow color LUT stays", x.GetTexture("_ShadowColorTex") == lut && y.GetTexture("_ShadowColorTex") != lut, "LUT=" + x.GetTexture("_ShadowColorTex") + " laid out=" + y.GetTexture("_ShadowColorTex"));
+            var baked = (Texture2D)Call(Find("liltoon_MCR.ColorChanger.CCGpu"), null, "BakeAutoAlpha", main, "point");
+            Check("point filter stays", main.filterMode == FilterMode.Point && baked.filterMode == FilterMode.Point, "preview=" + main.filterMode + " build=" + baked.filterMode); Object.DestroyImmediate(baked);
+        });
+    }
+
+    static Shader McrShader() => AssetDatabase.FindAssets("t:Shader").Select(g => AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(g))).FirstOrDefault(x => x && x.FindPropertyIndex("_MCR_Main2ndTexHSVG") >= 0);
+    static void PhotoLayerRegion()
+    {
+        var r = Cube(Mat("Region", Png("region.png"))); var w = Photo(r);
+        try
+        {
+            var g = Groups(w)[0]; Set(w, "region", new Vector4(.25f, .25f, .5f, .5f)); Call(w.GetType(), w, "NewLayer", g, ((Array)Get(g, "channels")).GetValue(0), true);
+            var focus = Get(w, "focus"); Check("photo paint layer is not clipped", (Vector4)Get(focus, "region") == new Vector4(0, 0, 1, 1), "region=" + Get(focus, "region"));
+        }
+        finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
+    }
+    static void PhotoPsdCopyAndMove()
+    {
+        WritePsd(Dir + "/copy.psd", 64, 64); AssetDatabase.ImportAsset(Dir + "/copy.psd");
+        var r = Cube(Mat("Copy", AssetDatabase.LoadAssetAtPath<Texture2D>(Dir + "/copy.psd"))); var w = Photo(r); var t = w.GetType();
+        try
+        {
+            var g = Groups(w)[0]; var c = ((Array)Get(g, "channels")).GetValue(0); var d = Get(c, "psd"); if (d == null) throw new Exception("psd not indexed: " + Get(c, "psdNote"));
+            // Hidden layers only: the canvas is empty, the file on disk is not.
+            foreach (var row in (IList)Get(d, "roots")) Set(row, "hidden", true);
+            Call(t, w, "Changed", g, c, null, null); Set(w, "showPsdMainColor", true);
+            Call(t, w, "EditPixels", g, c, Enum.Parse(t.GetNestedType("PixelCommand", All), "Copy")); Set(w, "showPsdMainColor", false);
+            var copied = (Texture2D)Get(w, "pixelClipboard"); var readable = new Color[0];
+            if (copied) { var rt = RenderTexture.GetTemporary(copied.width, copied.height, 0, RenderTextureFormat.ARGB32); Graphics.Blit(copied, rt); readable = Pixels(rt); RenderTexture.ReleaseTemporary(rt); }
+            Check("photo copies the edited PSD", readable.Length > 0 && readable.All(p => p.a == 0), "pixels=" + readable.Length + " opaque=" + readable.Count(p => p.a > 0) + " message=" + Get(w, "message"));
+
+            var add = d.GetType().GetMethod("Add", All, null, new[] { typeof(bool) }, null);
+            for (int i = 0; i < 4; i++)
+            {
+                add.Invoke(d, new object[] { false }); var old = RenderTexture.active; RenderTexture.active = (RenderTexture)Get(Get(d, "active"), "paint"); GL.Clear(false, true, new Color(i * .2f, .5f, 1 - i * .2f, .6f)); RenderTexture.active = old;
+            }
+            var top = ((IList)Get(d, "roots"))[0]; Set(d, "active", top); Call(t, w, "Changed", g, c, null, null);
+            if (!(bool)Call(t, w, "StartCanvasMove", g, c, Vector2.zero)) throw new Exception("not movable: " + Get(w, "message"));
+            var drag = Get(w, "moveDrag"); bool kept = true, same = true;
+            foreach (var at in new[] { new Vector2Int(5, 3), new Vector2Int(-9, 20), new Vector2Int(17, -6) })
+            {
+                Call(t, w, "ApplyCanvasMove", drag, at); kept &= (Object)Get(d, "below") != null; var part = Pixels((RenderTexture)Get(d, "composite"));
+                Call(d.GetType(), d, "Compose", 64, 64, null, null); same &= part.SequenceEqual(Pixels((RenderTexture)Get(d, "composite")));
+            }
+            Call(t, w, "ApplyCanvasMove", drag, Get(drag, "start")); Call(t, w, "EndCanvasMove", false);
+            Check("photo PSD move keeps the layers below", kept && same && (Object)Get(d, "below") == null, "kept=" + kept + " same picture=" + same + " released=" + ((Object)Get(d, "below") == null));
+        }
+        finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
+    }
+    static void PhotoReopenOtherShader()
+    {
+        var mcr = McrShader(); if (!mcr) { Debug.Log("COLOR SKIP photo reopen with another shader needs a lilMCR shader"); return; }
+        var tex = Png("two.png"); var a = Mat("Two", tex); a.SetTexture("_Main2ndTex", tex); a.SetFloat("_UseMain2ndTex", 1); var tone = new Vector4(.3f, 1, 1, 1);
+        var r = Cube(a); var w = Photo(r);
+        try
+        {
+            Call(w.GetType(), w, "Save", Groups(w)[0], false, false); r.sharedMaterials[0].shader = mcr;
+            var g = Groups(w)[0]; Call(w.GetType(), w, "Reopen", g); var c = ((Array)Get(g, "channels")).GetValue(1); Set(c, "tone", tone); Call(w.GetType(), w, "UpdateLayer", g, c);
+            bool baked = (Object)Get(c, "result") != null; Call(w.GetType(), w, "Save", g, false, false);
+            Check("photo tone is applied once", !baked && r.sharedMaterials[0].GetVector("_MCR_Main2ndTexHSVG") == tone, "in the picture=" + baked + " in the material=" + r.sharedMaterials[0].GetVector("_MCR_Main2ndTexHSVG"));
+        }
+        finally { Object.DestroyImmediate(w); Object.DestroyImmediate(r.gameObject); }
+    }
+
     // Batch mode answers every dialog with Cancel. -dialogsBypassed: the project copy has the two dialogs of CCWindow taken out.
     static void Dialog(string name, Action a)
     {
@@ -319,6 +575,19 @@ public static class ColorChecks
     static void Pixels(string name, Action a)
     {
         if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) Debug.Log("COLOR SKIP " + name + " needs a graphics device"); else Test(name, a);
+    }
+    static void Fixed()
+    {
+        Test("hidden outfit", SwitchedOffHolder); Test("EditorOnly parent", EditorOnlyParent); Test("outfit animator", OutfitAnimator); Test("uv placement", UvPlacement);
+        Test("lost overrides", LostOverrides); Test("clip remaps", ClipRemaps); Pixels("hidden outfit colors", HiddenOutfitColors); Pixels("hair texels", HairTexels);
+        Pixels("ears on the hair texture", EarsOnHairTexture); Pixels("hair outlines", HairOutlines); Pixels("outfit textures", OutfitTextures);
+        Pixels("photo layer region", PhotoLayerRegion); Pixels("photo PSD copy and move", PhotoPsdCopyAndMove);
+    }
+    public static string RunAll()
+    {
+        failed = 0; AssetDatabase.CreateFolder("Assets", "ColorChecksTemp");
+        try { Fixed(); } finally { AssetDatabase.DeleteAsset(Dir); }
+        string result = "COLOR RESULT failed=" + failed; Debug.Log(result); return result;
     }
     public static void Run()
     {
@@ -333,6 +602,7 @@ public static class ColorChecks
             Test("psd keys", PsdKeys); Test("photo export", PhotoExport); Test("changer undo", ChangerUndo); Dialog("changer remove", ChangerRemoveUndo);
             Dialog("changer bake", ChangerBake); Test("eye layers", EyeLayers); Test("tone mask", ToneMask); Test("texts", Texts);
             Pixels("tone pixels", TonePixels); Pixels("part tone pixels", PartTonePixels);
+            Fixed(); Pixels("photo reopen with another shader", PhotoReopenOtherShader);
         }
         finally
         {

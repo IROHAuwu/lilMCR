@@ -269,7 +269,7 @@ namespace Chromaloom
 
         void RefreshTransformedLayer(RasterTransform op)
         {
-            if(op.doc!=null){op.doc.active=op.row;focus=null;frameMode=2;Changed(op.group,op.channel);}
+            if(op.doc!=null){op.doc.active=op.row;focus=null;frameMode=2;if(transformDrag==op)Changed(op.group,op.channel,op.row,op);else Changed(op.group,op.channel);}
             else{focus=op.layer;UpdateLayer(op.group,op.channel);}
             Repaint();
         }
@@ -277,7 +277,7 @@ namespace Chromaloom
         void EndLayerTransform(bool cancel)
         {
             var op=transformDrag;if(op==null)return;
-            transformDrag=null;
+            transformDrag=null;op.doc?.ReleaseBelow();
             if(op.control!=0&&GUIUtility.hotControl==op.control)GUIUtility.hotControl=0;
             if(!op.preview){Repaint();return;}
             var detached=op.before;

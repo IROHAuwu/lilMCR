@@ -22,13 +22,30 @@ namespace Macaron.Hair
 
     internal static class HairInput
     {
+        // A component copied to another avatar still points at the renderers of the first one. They are not part of this
+        // avatar's build copy: writing to them would change the scene.
+        public static bool OnAvatar(MacaronSheerHair s, Renderer r) { return r.transform.IsChildOf(OutermostAvatar(s.transform)); }
+
+        static Transform OutermostAvatar(Transform t)
+        {
+            Transform avatar = null, animated = null;
+            for (var p = t; p != null; p = p.parent)
+            {
+                if (p.GetComponent<Animator>()) animated = p;
+                foreach (var c in p.GetComponents<Component>())
+                    if (c != null && c.GetType().Name == "VRCAvatarDescriptor") avatar = p;
+            }
+            return avatar ? avatar : animated ? animated : t.root;
+        }
+
         public static IEnumerable<Renderer> Renderers(MacaronSheerHair s)
         {
             var set = new List<Renderer>();
-            if (s.face != null) set.Add(s.face);
+            var root = OutermostAvatar(s.transform);
+            if (s.face != null && s.face.transform.IsChildOf(root)) set.Add(s.face);
             if (s.hair != null)
                 foreach (var h in s.hair)
-                    if (h != null && h.renderer != null && !set.Contains(h.renderer)) set.Add(h.renderer);
+                    if (h != null && h.renderer != null && h.renderer.transform.IsChildOf(root) && !set.Contains(h.renderer)) set.Add(h.renderer);
             return set;
         }
 

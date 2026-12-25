@@ -566,6 +566,7 @@ namespace lilMCR.BodyStudio
                 bool matMatch = entry.material == null || entry.material == mat;
                 if (entry.subMeshIndex >= 0 && subMeshMatch && (entry.material == null || matMatch)) return true;
                 if (entry.subMeshIndex < 0 && entry.material != null && matMatch) return true;
+                if (entry.subMeshIndex < 0 && entry.material == null && entry.renderer != null) return true;
             }
             return false;
         }

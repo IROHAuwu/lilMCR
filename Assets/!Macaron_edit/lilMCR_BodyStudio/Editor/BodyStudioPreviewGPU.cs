@@ -503,7 +503,6 @@ namespace lilMCR.BodyStudio
         private ComputeBuffer _clothPreSkinMats;
         private ComputeBuffer _clothPostSkinMats;
 
-        private ComputeBuffer _clothWorldPos;
         private ComputeBuffer _dispPing;
         private ComputeBuffer _dispPong;
         private ComputeBuffer _pushNormal;
@@ -998,7 +997,7 @@ namespace lilMCR.BodyStudio
                     }
                 }
 
-                if (s_skelDragCache.Count > 64) s_skelDragCache.Clear();
+                if (s_skelDragCache.Count >= 64) TrimDragCache();
                 cache = new SkeletonDragCacheEntry
                 {
                     MeshId = meshId,
@@ -1097,6 +1096,16 @@ namespace lilMCR.BodyStudio
             cache.BoundPreviewMesh = previewMesh;
             cache.LastPostPoseHash = postHash;
             return true;
+        }
+
+        // Every visible renderer is updated in each slider step: dropping live entries here would make all of them miss again.
+        private static void TrimDragCache()
+        {
+            var dead = new List<int>();
+            foreach (var kv in s_skelDragCache)
+                if (kv.Value.BoundPreviewMesh == null) dead.Add(kv.Key);
+            for (int i = 0; i < dead.Count; i++) s_skelDragCache.Remove(dead[i]);
+            if (s_skelDragCache.Count >= 512) s_skelDragCache.Clear();
         }
 
         private static int HashSkinMatrices(Matrix4x4[] skins, in Matrix4x4 fb)
@@ -1840,7 +1849,6 @@ namespace lilMCR.BodyStudio
             EnsureBuffer(ref _clothPreSkinMats, cPre.Length, 64);
             EnsureBuffer(ref _clothPostSkinMats, cPost.Length, 64);
 
-            EnsureBuffer(ref _clothWorldPos, clothVc, 16);
             EnsureBuffer(ref _dispPing, clothVc, 16);
             EnsureBuffer(ref _dispPong, clothVc, 16);
             EnsureBuffer(ref _pushNormal, clothVc, 16);
@@ -1874,7 +1882,7 @@ namespace lilMCR.BodyStudio
             ComputeBuffer finalDisp = _dispPing;
             if (applyClothDisplacement)
             {
-                // K2_QueryClearance (4 UAVs)
+                // K2_QueryClearance (2 UAVs)
                 int k2 = shader.FindKernel("K2_QueryClearance");
                 shader.SetBuffer(k2, "_ClothRestVerts", buffers.RestVerts);
                 shader.SetBuffer(k2, "_ClothBoneIndices", buffers.BoneIndices);
@@ -1885,9 +1893,7 @@ namespace lilMCR.BodyStudio
                 shader.SetBuffer(k2, "_BodyTriWorld", _bodyTriWorld);
                 shader.SetBuffer(k2, "_CellHead", _cellHead);
                 shader.SetBuffer(k2, "_HashNodes", _hashNodes);
-                shader.SetBuffer(k2, "_RWClothWorldPos", _clothWorldPos);
                 shader.SetBuffer(k2, "_RWDispPing", _dispPing);
-                shader.SetBuffer(k2, "_RWDispPong", _dispPong);
                 shader.SetBuffer(k2, "_RWPushNormal", _pushNormal);
                 shader.Dispatch(k2, (clothVc + 63) / 64, 1, 1);
 
@@ -2730,7 +2736,6 @@ namespace lilMCR.BodyStudio
             ReleaseBuffer(ref _clothPreSkinMats);
             ReleaseBuffer(ref _clothPostSkinMats);
 
-            ReleaseBuffer(ref _clothWorldPos);
             ReleaseBuffer(ref _dispPing);
             ReleaseBuffer(ref _dispPong);
             ReleaseBuffer(ref _pushNormal);

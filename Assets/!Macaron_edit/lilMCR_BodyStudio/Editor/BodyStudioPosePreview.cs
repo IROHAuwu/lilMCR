@@ -63,6 +63,7 @@ namespace lilMCR.BodyStudio
         internal static IReadOnlyDictionary<Transform, Matrix4x4> RestWorldMatrices => s_restWorldByTf;
         internal static IReadOnlyDictionary<Transform, Matrix4x4> DeformedRestWorldMatrices => s_deformedRestWorldByTf;
         internal static IReadOnlyDictionary<Transform, Matrix4x4> PostRestWorldMatrices => s_postRestWorldByTf;
+        internal static List<BodyBoneTransformTarget> BoneTargets => s_cachedBoneTargets;
         private static Transform s_hipsBone;
         private static Transform s_floorPivot;
         private static Vector3 s_floorPivotRestWorldPos;

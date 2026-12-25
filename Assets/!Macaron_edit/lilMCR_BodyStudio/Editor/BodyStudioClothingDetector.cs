@@ -34,6 +34,12 @@ namespace lilMCR.BodyStudio
             "服", "衣装", "スカート", "シャツ", "パンツ", "靴", "靴下", "下着"
         };
 
+        // Names of clothes that also contain "body".
+        private static readonly string[] BodyGarmentHints =
+        {
+            "suit", "leotard", "harness", "wear", "corset", "bodycon", "スーツ"
+        };
+
         private static readonly string[] BodyMatHints =
         {
             "body", "skin", "素体", "肌"
@@ -49,6 +55,11 @@ namespace lilMCR.BodyStudio
             "hair", "ahoge", "twintail", "ponytail", "odango", "kemono", "mimi", "cushion",
             "eyelash", "eyebrow", "lash", "brow", "teeth", "tooth", "tongue", "halo",
             "髪", "前髪", "横髪", "後髪", "耳", "尻尾", "しっぽ", "羽", "翼", "アホ毛", "角"
+        };
+
+        private static readonly string[] HarmlessCjkWords =
+        {
+            "羽織", "羽衣", "合羽", "羽絨", "羽绒", "角帯", "角色", "三角", "四角"
         };
 
         private static readonly string[] DefaultExcludeDelimitedTokens =
@@ -221,6 +232,20 @@ namespace lilMCR.BodyStudio
             return false;
         }
 
+        /// <summary>Lower-case name without the words that only contain a token for hair and face parts ("Brown" has "brow").</summary>
+        private static string LowerForExcludeTokens(string name)
+        {
+            string low = name.ToLowerInvariant();
+            low = BodyStudioBoneResolver.BlankWord(low, name, "brown", "eye");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "flash");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "splash");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "slash");
+            low = BodyStudioBoneResolver.BlankWord(low, name, "clash");
+            for (int i = 0; i < HarmlessCjkWords.Length; i++)
+                low = low.Replace(HarmlessCjkWords[i], " ");
+            return low;
+        }
+
         private static bool IsHardNonClothPropOrKemono(string objName)
         {
             if (string.IsNullOrEmpty(objName)) return false;
@@ -242,7 +267,7 @@ namespace lilMCR.BodyStudio
 
             if (HasStrongClothingName(objName)) return false;
 
-            if (ContainsAny(lower, DefaultExcludeNameTokens)) return true;
+            if (ContainsAny(LowerForExcludeTokens(objName), DefaultExcludeNameTokens)) return true;
             if (ContainsDelimitedToken(objName, DefaultExcludeDelimitedTokens)) return true;
             return false;
         }
@@ -441,8 +466,7 @@ namespace lilMCR.BodyStudio
 
                 if (cur != r.transform && cur != avatarRoot && !strongClothName)
                 {
-                    string ancLow = cur.name.ToLowerInvariant();
-                    if (ContainsAny(ancLow, DefaultExcludeNameTokens) || ContainsDelimitedToken(cur.name, DefaultExcludeDelimitedTokens))
+                    if (ContainsAny(LowerForExcludeTokens(cur.name), DefaultExcludeNameTokens) || ContainsDelimitedToken(cur.name, DefaultExcludeDelimitedTokens))
                         return true;
                 }
 
@@ -490,6 +514,18 @@ namespace lilMCR.BodyStudio
             var scored = useActiveOnly ? activeScored : allScored;
             int bestScore = useActiveOnly ? bestActiveScore : bestAllScore;
 
+            // A "Bodysuit" scores like a body. It is one only when no other mesh is named like a body (70 is out of reach without).
+            int bestRealBody = int.MinValue;
+            for (int i = 0; i < scored.Count; i++)
+            {
+                if (scored[i].score > bestRealBody && !IsBodyGarment(scored[i].r)) bestRealBody = scored[i].score;
+            }
+            if (bestRealBody >= 70)
+            {
+                scored.RemoveAll(c => IsBodyGarment(c.r));
+                bestScore = bestRealBody;
+            }
+
             if (scored.Count == 0) return;
 
             if (bestScore >= 100)
@@ -527,6 +563,11 @@ namespace lilMCR.BodyStudio
                 bodyList.Add(best);
         }
 
+        private static bool IsBodyGarment(Renderer r)
+        {
+            return ContainsAny(r.gameObject.name, BodyGarmentHints);
+        }
+
         private static int ScoreBodyCandidate(SkinnedMeshRenderer smr, HashSet<Transform> torsoBones, bool isUnifiedVisemeBody)
         {
             int score = 0;
@@ -560,7 +601,7 @@ namespace lilMCR.BodyStudio
                     if (m == null) continue;
                     string mn = m.name.ToLowerInvariant();
                     if (ContainsAny(mn, BodyMatHints)) hasSkinMat = true;
-                    if (ContainsAny(mn, NonBodyMatHints)) hasNonBodyMat = true;
+                    if (ContainsAny(LowerForExcludeTokens(m.name), NonBodyMatHints)) hasNonBodyMat = true;
                 }
                 if (hasSkinMat && !hasNonBodyMat) score += 25;
                 else if (hasSkinMat) score += 10;
@@ -2655,12 +2696,34 @@ namespace lilMCR.BodyStudio
                     && diag <= 0.065f
                     && compBones.Count <= 2;
 
-                if (hasManualRigid || isAutoRigid)
+                if (isAutoRigid)
                 {
                     int[] island = comp.ToArray();
                     rigidIslands.Add(island);
                     for (int i = 0; i < island.Length; i++)
                         isWeldRigid[island[i]] = true;
+                }
+                else if (hasManualRigid)
+                {
+                    // The lock covers its own vertices only, not the rest of the garment they are connected to.
+                    for (int i = 0; i < comp.Count; i++)
+                    {
+                        if (!manualRigidWeld[comp[i]] || isWeldRigid[comp[i]]) continue;
+                        var island = new List<int> { comp[i] };
+                        isWeldRigid[comp[i]] = true;
+                        for (int at = 0; at < island.Count; at++)
+                        {
+                            var nbrs = nbrLists[island[at]];
+                            for (int k = 0; k < nbrs.Count; k++)
+                            {
+                                int nb = nbrs[k].nbr;
+                                if (!manualRigidWeld[nb] || isWeldRigid[nb]) continue;
+                                isWeldRigid[nb] = true;
+                                island.Add(nb);
+                            }
+                        }
+                        rigidIslands.Add(island.ToArray());
+                    }
                 }
             }
         }

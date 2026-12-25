@@ -12,8 +12,11 @@ namespace liltoon_MCR.ColorChanger
         public readonly List<Vector4> attrA = new List<Vector4>();
         public readonly List<Vector4> attrB = new List<Vector4>();
         public readonly List<int> tris = new List<int>();
+        // Copies of triangles that reach over the texture border, moved to where a repeating texture shows them.
+        public readonly List<int> wrapped = new List<int>();
 
         public bool Empty { get { return tris.Count == 0; } }
+        public bool Wraps { get { return wrapped.Count > 0; } }
 
         public void Add(CCUvMesh other)
         {
@@ -22,15 +25,24 @@ namespace liltoon_MCR.ColorChanger
             attrA.AddRange(other.attrA);
             attrB.AddRange(other.attrB);
             for(int i = 0; i < other.tris.Count; i++) tris.Add(other.tris[i] + baseIndex);
+            for(int i = 0; i < other.wrapped.Count; i++) wrapped.Add(other.wrapped[i] + baseIndex);
         }
 
-        public Mesh ToMesh()
+        // The wrapped copies come first: a triangle that really lies on a texel is drawn over them.
+        public Mesh ToMesh(bool wrap = false)
         {
             var m = new Mesh { hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
             m.SetVertices(uv);
             m.SetUVs(1, attrA);
             m.SetUVs(2, attrB);
-            m.SetTriangles(tris, 0, false);
+            if(wrap && Wraps)
+            {
+                var all = new List<int>(wrapped.Count + tris.Count);
+                all.AddRange(wrapped);
+                all.AddRange(tris);
+                m.SetTriangles(all, 0, false);
+            }
+            else m.SetTriangles(tris, 0, false);
             m.bounds = new Bounds(new Vector3(0.5f, 0.5f, 0f), new Vector3(4f, 4f, 4f));
             return m;
         }
@@ -123,11 +135,11 @@ namespace liltoon_MCR.ColorChanger
             RenderTexture.active = prev;
         }
 
-        public static void Raster(CCUvMesh src, RenderTexture rt, bool attributesB)
+        public static void Raster(CCUvMesh src, RenderTexture rt, bool attributesB, bool wrap = false)
         {
             Clear(rt, new Color(0, 0, 0, 0));
             if(src == null || src.Empty) return;
-            Mesh mesh = src.ToMesh();
+            Mesh mesh = src.ToMesh(wrap);
             RenderTexture prev = RenderTexture.active;
             bool pushed = false;
             try
@@ -301,7 +313,7 @@ namespace liltoon_MCR.ColorChanger
             tex.wrapModeU = rt.wrapModeU;
             tex.wrapModeV = rt.wrapModeV;
             tex.wrapModeW = rt.wrapModeW;
-            tex.filterMode = FilterMode.Bilinear;
+            tex.filterMode = rt.filterMode;
             tex.anisoLevel = 4;
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             TextureFormat fmt;
