@@ -106,12 +106,32 @@ public static class WorldShadowVolumeChecks
         }
     }
 
+    // The same through the Animator itself, frame by frame as in game.
+    static void CheckAnimator(string step)
+    {
+        Projection.gameObject.SetActive(false);
+        Projection.localScale = Vector3.one; Projection.localPosition = Vector3.zero;
+        var animator = Projection.parent.GetComponent<Animator>();
+        animator.Rebind();
+        float body = Top(false), time = 0;
+        int frames = 0;
+        for (; time < MacaronWorldShadow.RevealDelay * 3; time += .05f, frames++)
+        {
+            animator.Update(frames == 0 ? 0 : .05f);
+            bool on = Projection.gameObject.activeSelf, small = Mathf.Abs(Top(true) - body) < 1e-4f;
+            if (Mathf.Abs(time - MacaronWorldShadow.RevealDelay) < .11f) { Require(on != small, step + ": on and small at " + time + " s"); continue; }
+            Require(on == time > MacaronWorldShadow.RevealDelay && on != small, step + ": Animator, on " + on + ", small " + small + " at " + time + " s");
+        }
+    }
+
     static Color[] Shot(string name)
     {
         var ground = Put(GameObject.CreatePrimitive(PrimitiveType.Plane));
         var eye = Put(new GameObject("Eye"));
         var rt = new RenderTexture(512, 512, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
-        var white = new Material(Shader.Find("Unlit/Texture"));
+        // Evenly bright without a light, and with a ShadowCaster pass: the volume reads the camera's depth texture.
+        var white = new Material(Shader.Find("Standard")) { color = Color.black };
+        white.SetFloat("_Glossiness", 0); white.SetColor("_EmissionColor", Color.white * .8f); white.EnableKeyword("_EMISSION");
         try
         {
             ground.GetComponent<Renderer>().sharedMaterial = white;
@@ -122,7 +142,9 @@ public static class WorldShadowVolumeChecks
             camera.scene = scene; camera.targetTexture = rt; camera.depthTextureMode = DepthTextureMode.Depth;
             camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = Color.gray;
             camera.nearClipPlane = .1f; camera.farClipPlane = 60; camera.allowHDR = false; camera.allowMSAA = false;
-            eye.transform.position = new Vector3(3, 3.5f, -4); eye.transform.LookAt(Vector3.up * .3f);
+            float size = avatar.transform.lossyScale.x;
+            ground.transform.localScale = Vector3.one * size;
+            eye.transform.position = new Vector3(3, 3.5f, -4) * size; eye.transform.LookAt(Vector3.up * .3f * size);
             capture.Render(); camera.Render();
             var image = new Texture2D(512, 512, TextureFormat.RGBAFloat, false, true);
             RenderTexture.active = rt; image.ReadPixels(new Rect(0, 0, 512, 512), 0, 0); RenderTexture.active = null;
@@ -151,6 +173,7 @@ public static class WorldShadowVolumeChecks
     {
         NewAvatar(scale);
         CheckLoading("new");
+        CheckAnimator("new");
         Play(MacaronWorldShadow.RevealDelay);
         Bounds real = Projection.GetComponent<Renderer>().bounds;
         Color[] made = Shot("new");
@@ -163,7 +186,7 @@ public static class WorldShadowVolumeChecks
         Require(!MacaronWorldShadow.UpgradeForBuild(avatar), "a new module was upgraded");
 
         MakeOld();
-        Require(Top(true) > Top(false) + 1, "the older module does not reproduce the report");
+        Require(Top(true) > Top(false) + scale, "the older module does not reproduce the report");
         Play(0);
         CheckSame(real, "older module");
         Compare(Shot("old"), made, "older against new");
@@ -173,6 +196,7 @@ public static class WorldShadowVolumeChecks
         Require(MacaronWorldShadow.UpgradeForBuild(avatar), "the older module was not upgraded");
         Require(before.Select(o => EditorJsonUtility.ToJson(o)).SequenceEqual(was), "an asset of the older module was changed");
         CheckLoading("upgraded");
+        CheckAnimator("upgraded");
         CheckRevealed("upgraded", real);
         Compare(Shot("upgraded"), made, "upgraded against new");
         Require(!MacaronWorldShadow.UpgradeForBuild(avatar), "upgraded twice");
@@ -195,6 +219,7 @@ public static class WorldShadowVolumeChecks
         MakeOld();
         nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(avatar);
         CheckLoading("built");
+        CheckAnimator("built");
         Require(Clip != null && AssetDatabase.Contains(Clip) && AssetDatabase.Contains(Projection.GetComponent<MeshFilter>().sharedMesh)
             && AssetDatabase.Contains(Projection.GetComponent<Renderer>().sharedMaterial) && AssetDatabase.Contains(Projection.parent.GetComponent<Animator>().runtimeAnimatorController),
             "something of the built module is not saved");
@@ -223,6 +248,7 @@ public static class WorldShadowVolumeChecks
             ShaderUtil.allowAsyncCompilation = async;
             nadena.dev.ndmf.AvatarProcessor.CleanTemporaryAssets();
             AssetDatabase.DeleteAsset(Folder);
+            AssetDatabase.DeleteAsset(MacaronCore.GeneratedDir + "/lilMCR_PCSS/WorldShadowCheck");
         }
         log.Append("WORLDSHADOW RESULT passed=" + passed + " failed=" + failed);
         return log.ToString();
