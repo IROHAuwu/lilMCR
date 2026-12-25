@@ -1458,13 +1458,12 @@ namespace liltoon_MCR.ColorChanger
         {
             EditorGUILayout.LabelField(T("每一列是衣裝裡的一個原色：膠囊左半是原色、右半是換色後，下面的細條是面積。右邊選單可以改成別的配色角色，或選「自訂顏色…」。"), EditorStyles.wordWrappedMiniLabel);
             familiesByMesh = CCUI.LabeledSwitch(T("按網格分開列出"), familiesByMesh, T("同一個原色出現在好幾個網格時是連動的；只想改某一個網格，請用「部分換色」分頁。"));
+            var matched = session.MatchOverrides(o.overrides);
             if(!familiesByMesh)
             {
-                var all = session.MatchOverrides(o.overrides);
-                foreach(var f in session.families) DrawFamilyRow(f, o, all, f.area);
+                foreach(var f in session.families) DrawFamilyRow(f, o, matched, f.area);
                 return;
             }
-            var matched = session.MatchOverrides(o.overrides);
             var shown = new HashSet<CCFamily>();
             foreach(var grp in session.outfitJobs.SelectMany(j => j.slots.Select(sl => new { j, sl })).Where(x => x.sl.renderer != null).GroupBy(x => x.sl.renderer))
             {
